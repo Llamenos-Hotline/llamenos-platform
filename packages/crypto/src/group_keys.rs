@@ -184,8 +184,9 @@ fn check_reader_missed(to: &GroupState, signed: Option<&[String]>) -> Result<(),
 /// 3. that secret commits to the record ([`thread_key::open_generation_proven`]).
 ///    Any hub member can sign a record over the generation's public `pk`
 ///    naming a reader set of their choosing; only someone holding the key
-///    could make its secret commit to one. The unsigned generation 1, and a
-///    secret without the commitment, prove nothing (`reader_not_declared`).
+///    could make its secret commit to one, so a secret that commits to
+///    another record does not open (`decryption_failed`, as on adoption). The
+///    unsigned generation 1 proves nothing (`reader_not_declared`).
 #[allow(clippy::too_many_arguments)]
 fn generation_proof(
     ctx: &HubContext,
@@ -1848,7 +1849,10 @@ impl Keyring {
     /// headers leave its signed reader set (`thread_readers_mismatch`) or
     /// whose signer read none of the signed groups
     /// ([`thread_key::check_signer_reads`], #4035), and open its secret with an
-    /// epoch secret this device holds — through a header the signed set names.
+    /// epoch secret this device holds — through a header the signed set names
+    /// — requiring a signed generation's secret to commit to its record
+    /// ([`thread_key::open_generation`], `decryption_failed`): a record another
+    /// hub member signed over the generation's public `pk` is never adopted.
     /// The signer's standing NOW decides only whether anything new may be
     /// sealed to it (`thread_signer_revoked`, [`thread_key::check_signer_current`],
     /// at every seal); reading its history stays open to its readers.
@@ -2127,12 +2131,12 @@ struct OpenReq {
 /// function's [`Value`] form (the crate's own tests, the vectors and the desktop
 /// test build's mock, `mockClientCall`) a `sealTier` request carries `plaintextHex`
 /// and an `openTier` answer is `{plaintextHex}`, as the vectors record them.
-/// | `rewrap` | `{format, doc, tier, header, to, via?, generation?}` | [`Header`] — `to` is the header's own group (`rewrap_new_reader`); opened through `header`, or with `via` through that other header of the tier (#3716 ruling 2), which reaches `to` only when it is `admin` or `generation` (`{record, sealed}`, the generation whose `thread_key` tier this is) verifies, `via` opens its blob, its secret commits to the record and its signed reader set names `to` (`reader_not_declared` otherwise, and for `via` on a tier that is not thread content; `thread_readers_mismatch` for a served header outside the set, #4035); a `toThread` (a message moved to a later generation, #3716 ruling 3) is refused `invalid_format`; `epoch_memberless` / `rotation_pending` as the server's route |
-/// | `addReader` | `{format, doc, tier, headers, to, generation?}` | [`Header`] — a header for `to`, a group none of `headers` names (`reader_present`), opened through the first held of `headers`; `to` is the `admin` group, or a group the signed reader set of `generation` (`{record, sealed}`) names when the tier is that generation's own and the secret the opener opens commits to the record (#3716 ruling 4, #4035); `reader_not_declared` for any other |
+/// | `rewrap` | `{format, doc, tier, header, to, via?, generation?}` | [`Header`] — `to` is the header's own group (`rewrap_new_reader`); opened through `header`, or with `via` through that other header of the tier (#3716 ruling 2), which reaches `to` only when it is `admin` or `generation` (`{record, sealed}`, the generation whose `thread_key` tier this is) verifies, `via` opens its blob, its secret commits to the record (`decryption_failed` otherwise, as on adoption) and its signed reader set names `to` (`reader_not_declared` otherwise, and for `via` on a tier that is not thread content; `thread_readers_mismatch` for a served header outside the set, #4035); a `toThread` (a message moved to a later generation, #3716 ruling 3) is refused `invalid_format`; `epoch_memberless` / `rotation_pending` as the server's route |
+/// | `addReader` | `{format, doc, tier, headers, to, generation?}` | [`Header`] — a header for `to`, a group none of `headers` names (`reader_present`), opened through the first held of `headers`; `to` is the `admin` group, or a group the signed reader set of `generation` (`{record, sealed}`) names when the tier is that generation's own and the secret the opener opens commits to the record (`decryption_failed` otherwise, #3716 ruling 4, #4035); `reader_not_declared` for any other |
 /// | `rotateGroup` | `{hub, signerUserHead, target, reason}` | [`Rotation`]: `{link, grants, unreachable}` — append `link` WITH `grants` |
 /// | `pendingGrants` | `{hub, existing}` | `{grants, unreachable}` |
 /// | `mintThread` | `{hub, thread, gen, readers}` | [`Generation`] |
-/// | `adoptThread` | `{hub, generation}` | `{gen}` |
+/// | `adoptThread` | `{hub, generation}` | `{gen}` — the secret opened is the record's key and, for a signed generation, commits to the record (`decryption_failed` otherwise, #4035) |
 /// | `threadRid` | `{hub, thread}` | `{rid}` |
 /// | `threadSignerCurrent` | `{hub, record}` | `{current}` — `false` once the generation's signer device is removed or the signer holds no hub permission |
 /// | `openIndexKey` | `{wrap}` | `{commitVerified, version}` (the key stays in the crate) |
@@ -7050,7 +7054,8 @@ mod tests {
         // 2's PUBLIC key naming their own user group, at a head where they are
         // its member: it verifies, and the real tier's headers sit inside it.
         // But the secret the admin opens commits to the record its minter
-        // signed, not this one, so it proves nothing.
+        // signed, not this one, so it does not open under it: no proof, and no
+        // adoption — the accomplice's record is never what a reader holds.
         let accomplice_rec = Generation {
             record: thread_key::sign_record_with_readers(
                 HUB,
@@ -7072,8 +7077,16 @@ mod tests {
             proven_add(&mut kr_a, &user_x, &accomplice_rec)
                 .unwrap_err()
                 .code(),
-            "reader_not_declared"
+            "decryption_failed"
         );
+        // The admin holds the tier's admin header, which sits inside the
+        // accomplice's reader set, so adoption gets as far as the open.
+        assert_eq!(
+            kr_a.adopt_thread(HUB, &accomplice_rec).unwrap_err().code(),
+            "decryption_failed",
+            "an adopting keyring refuses the accomplice's record (#4035 F1)"
+        );
+        assert_eq!(kr_a.adopt_thread(HUB, &gen2).unwrap(), 2);
         // A generation proves its own tier only: never a message of its thread.
         assert_eq!(
             kr_a.add_reader(
@@ -7231,7 +7244,8 @@ mod tests {
                 "thread_readers_mismatch"
             );
         }
-        // …and the accomplice's record over the public key proves nothing.
+        // …and the accomplice's record over the public key proves nothing:
+        // the secret commits to the minter's record, so it does not open.
         assert_eq!(
             via(
                 &kr_a,
@@ -7244,7 +7258,7 @@ mod tests {
             )
             .unwrap_err()
             .code(),
-            "reader_not_declared"
+            "decryption_failed"
         );
         // Without the record, or on a message (a generation proves its own
         // tier only), a responders target is not provable through `admin`.
