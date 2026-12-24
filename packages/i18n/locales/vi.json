@@ -5039,7 +5039,7 @@
       "grantsPending": "Khóa mới cho {{count}} nhóm chưa được chia sẻ: thiết bị này giữ chúng an toàn và sẽ thử phân phát lại.",
       "erasureRevoked": "Thiết bị này đã gỡ {{count}} thành viên vì máy chủ báo rằng họ đã bị xóa hoặc bị vô hiệu hóa: {{members}}. Nếu có ai trong số họ không phải vậy, hãy cấp lại quyền truy cập cho họ.",
       "rewrapPending": "Đang chờ bọc lại cho {{count}} mục: chúng sẽ chuyển sang các khóa hiện tại vào lần tới thiết bị của quản trị viên chạy.",
-      "rewrapLapsed": "Headers naming {{count}} departed reader(s) remain: nobody can rotate those keys or act on them, so they are not pending work.",
+      "rewrapLapsed": "Vẫn còn các tiêu đề nêu tên {{count}} người đọc đã rời đi: không ai có thể xoay vòng các khóa đó hoặc xử lý chúng, nên chúng không phải việc đang chờ.",
       "rekeying": "Đang đổi khóa sau khi xóa {{count}} thành viên: việc gửi tới các nhóm mà họ có thể đọc được tạm dừng cho đến khi hoàn tất.",
       "rekeyFailedTitle": "Việc đổi khóa sau khi xóa thành viên chưa hoàn tất ({{count}})",
       "rekeyFailedBody": "Xóa {{member}}: {{error}}. Không có gì mới được gửi tới các nhóm mà người đó có thể đọc cho đến khi khóa được xoay vòng; thiết bị này sẽ tự động thử lại."

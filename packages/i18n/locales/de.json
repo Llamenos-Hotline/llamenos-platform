@@ -5039,7 +5039,7 @@
       "grantsPending": "Neue Schlüssel für {{count}} Gruppe(n) sind noch nicht verteilt: Dieses Gerät bewahrt sie sicher auf und versucht die Verteilung erneut.",
       "erasureRevoked": "Dieses Gerät hat {{count}} Mitglied(er) entfernt, weil der Server sie als gelöscht oder deaktiviert gemeldet hat: {{members}}. Falls das bei jemandem nicht zutrifft, erteile ihm erneut Zugriff.",
       "rewrapPending": "Neu-Verpackung ausstehend für {{count}} Eintrag/Einträge: Sie wechseln beim nächsten Lauf auf dem Gerät eines Admins zu den aktuellen Schlüsseln.",
-      "rewrapLapsed": "Headers naming {{count}} departed reader(s) remain: nobody can rotate those keys or act on them, so they are not pending work.",
+      "rewrapLapsed": "Es bleiben Header, die {{count}} ausgeschiedene(n) Leser benennen: Niemand kann diese Schlüssel rotieren oder darauf reagieren, daher sind sie keine ausstehende Arbeit.",
       "rekeying": "Schlüsselwechsel nach dem Entfernen von {{count}} Mitglied(ern): Senden an die Gruppen, die sie lesen konnten, ist pausiert, bis er abgeschlossen ist.",
       "rekeyFailedTitle": "Der Schlüsselwechsel nach einer Entfernung wurde nicht abgeschlossen ({{count}})",
       "rekeyFailedBody": "Entfernen von {{member}}: {{error}}. An die Gruppen, die diese Person lesen konnte, wird nichts Neues gesendet, bis die Schlüssel rotiert sind; dieses Gerät versucht es automatisch erneut."

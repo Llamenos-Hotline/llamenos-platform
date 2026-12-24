@@ -5040,7 +5040,7 @@
       "grantsPending": "Las nuevas claves de {{count}} grupo(s) aún no se han compartido: este dispositivo las guarda de forma segura y vuelve a intentar entregarlas.",
       "erasureRevoked": "Este dispositivo dio de baja a {{count}} miembro(s) porque el servidor informó que fueron borrados o desactivados: {{members}}. Si alguno no lo fue, vuelve a darle acceso.",
       "rewrapPending": "Reenvoltura pendiente para {{count}} elemento(s): pasarán a las claves actuales la próxima vez que se ejecute el dispositivo de un administrador.",
-      "rewrapLapsed": "Headers naming {{count}} departed reader(s) remain: nobody can rotate those keys or act on them, so they are not pending work.",
+      "rewrapLapsed": "Quedan encabezados que nombran a {{count}} lector(es) que se fueron: nadie puede rotar esas claves ni actuar sobre ellas, así que no son trabajo pendiente.",
       "rekeying": "Cambiando las claves tras quitar a {{count}} miembro(s): el envío a los grupos que podían leer está en pausa hasta que termine.",
       "rekeyFailedTitle": "El cambio de claves tras una baja no terminó ({{count}})",
       "rekeyFailedBody": "Al quitar a {{member}}: {{error}}. No se envía nada nuevo a los grupos que podía leer hasta que se roten las claves; este dispositivo lo reintenta automáticamente."

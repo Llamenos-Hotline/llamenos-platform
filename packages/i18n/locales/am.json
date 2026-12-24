@@ -5036,7 +5036,7 @@
       "grantsPending": "ለ{{count}} ቡድን(ኖች) አዲስ ቁልፎች ገና አልተጋሩም፡ ይህ መሣሪያ በደህና ያቆያቸዋል እና እንደገና ለማሰራጨት ይሞክራል።",
       "erasureRevoked": "አገልጋዩ እንደተሰረዙ ወይም እንደተሰናከሉ ስለዘገበ ይህ መሣሪያ {{count}} አባል(ት)ን አስወግዷል፡ {{members}}። ከነሱ ውስጥ እንደዚያ ያልሆነ ካለ እንደገና መዳረሻ ይስጡት።",
       "rewrapPending": "ለ{{count}} ንጥል(ሎች) እንደገና መጠቅለል በመጠባበቅ ላይ ነው፡ የአስተዳዳሪ መሣሪያ በሚቀጥለው ጊዜ ሲሠራ ወደ አሁኑ ቁልፎች ይዛወራሉ።",
-      "rewrapLapsed": "Headers naming {{count}} departed reader(s) remain: nobody can rotate those keys or act on them, so they are not pending work.",
+      "rewrapLapsed": "{{count}} የለቀቁ አንባቢ(ዎች) የሚጠቅሱ ራስጌዎች ይቀራሉ፡ ማንም እነዚህን ቁልፎች ማሽከርከር ወይም በእነሱ ላይ እርምጃ መውሰድ አይችልም፤ ስለዚህ በመጠባበቅ ላይ ያለ ሥራ አይደሉም።",
       "rekeying": "{{count}} አባላት ከተወገዱ በኋላ ቁልፎች እየተቀየሩ ነው፦ እስኪጠናቀቅ ድረስ ሊያነቧቸው ወደሚችሉ ቡድኖች መላክ ቆሟል።",
       "rekeyFailedTitle": "ከመወገድ በኋላ የቁልፍ ለውጥ አልተጠናቀቀም ({{count}})",
       "rekeyFailedBody": "{{member}}ን ማስወገድ፦ {{error}}። ቁልፎቹ እስኪቀየሩ ድረስ ሊያነባቸው ወደሚችላቸው ቡድኖች ምንም አዲስ ነገር አይላክም፤ ይህ መሣሪያ በራሱ እንደገና ይሞክራል።"
