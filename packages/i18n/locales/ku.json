@@ -5050,6 +5050,7 @@
     "panicWipeNotStarted": "Paqijkirina acîl dest pê nekir. Dîsa lê bitikîne.",
     "callNotEnded": "Bang neqediya. Dîsa li Biqede bitikîne.",
     "banNotStarted": "Asteng bike û biqede venebû. Dîsa lê bitikîne.",
-    "lockFailedClosed": "Sepan nekarî kilît bibe, ji ber vê yekê xwe girt da ku mifteyên te ji bîrê paqij bike."
+    "lockFailedClosed": "Sepan nekarî kilît bibe, ji ber vê yekê xwe girt da ku mifteyên te ji bîrê paqij bike.",
+    "wipeIncomplete": "Paqijkirin temam nebû. Mifteyên te yên bi PIN parastî hîn li ser vê cîhazê tomarkirî ne. Sepanê ji nû ve dest pê bike û dîsa biceribîne, an jî sepanê rake."
   }
 }

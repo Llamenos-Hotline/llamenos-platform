@@ -6,6 +6,7 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -21,6 +22,7 @@ import org.llamenos.hotline.service.ShiftHeartbeat
 import org.llamenos.hotline.telephony.LinphoneService
 import org.llamenos.hotline.ui.DeepLinkDestination
 import org.llamenos.hotline.ui.LlamenosNavigation
+import org.llamenos.hotline.ui.KeyWipeIncompleteDialog
 import org.llamenos.hotline.ui.LockFailureNoticeDialog
 import org.llamenos.hotline.ui.theme.LlamenosTheme
 import javax.inject.Inject
@@ -84,7 +86,12 @@ class MainActivity : ComponentActivity() {
                     pendingDeepLink = pendingDeepLink,
                     onDeepLinkConsumed = { pendingDeepLink = null },
                 )
-                LockFailureNoticeDialog(consume = { LockFailureNotice.consume(this) })
+                LockFailureNoticeDialog(
+                    isRecorded = { LockFailureNotice.isRecorded(this) },
+                    onDismiss = { LockFailureNotice.clear(this) },
+                )
+                val wipeIncomplete by keystoreService.wipeIncomplete.collectAsState()
+                KeyWipeIncompleteDialog(wipeIncomplete, onDismiss = keystoreService::acknowledgeWipeIncomplete)
             }
         }
     }

@@ -14,6 +14,9 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import org.llamenos.hotline.logging.AppLog
 
 /**
@@ -33,6 +36,11 @@ sealed class PinLockoutState {
     data class LockedOut(val until: Long) : PinLockoutState()
     /** Too many failed attempts — all keys have been wiped. */
     data object Wiped : PinLockoutState()
+    /**
+     * Too many failed attempts, and the wipe did not reach the disk: the PIN-encrypted keys
+     * are still stored on this device (#4065). Never shown as wiped.
+     */
+    data object WipeIncomplete : PinLockoutState()
 }
 
 /**
@@ -108,6 +116,34 @@ class KeystoreService @Inject constructor(
         )
     }
 
+    private val _wipeIncomplete = MutableStateFlow(false)
+
+    /**
+     * Whether a clear or wipe of this store did not reach the disk, and the user has not yet
+     * dismissed the notice that says so (#4065). The PIN-encrypted keys are then still on the
+     * device, though this process no longer reads them: a failed commit has already emptied
+     * the in-memory copy.
+     */
+    val wipeIncomplete: StateFlow<Boolean> = _wipeIncomplete.asStateFlow()
+
+    /** The user has read the notice behind [wipeIncomplete]. */
+    fun acknowledgeWipeIncomplete() {
+        _wipeIncomplete.value = false
+    }
+
+    /**
+     * Deletes every entry, synchronously, and answers whether that reached the disk. A clear
+     * that did not is tried once more; if that fails too, [wipeIncomplete] tells the user the
+     * keys are still on the device. Synchronous because a lock that follows may end the
+     * process (#4065), and a write still queued then never reaches the disk.
+     */
+    private fun clearToDisk(what: String): Boolean {
+        if (prefs.edit().clear().commit() || prefs.edit().clear().commit()) return true
+        AppLog.e(TAG, "$what did not reach the disk; the stored keys remain")
+        _wipeIncomplete.value = true
+        return false
+    }
+
     /**
      * Store a string value under the given key. The value is encrypted at rest.
      */
@@ -130,13 +166,10 @@ class KeystoreService @Inject constructor(
     }
 
     /**
-     * Clear all stored values. Used during account reset / logout.
+     * Clear all stored values. Used during account reset / logout. Answers whether the clear
+     * reached the disk (see [clearToDisk]).
      */
-    override fun clear() {
-        // Synchronous: a lock that follows may end the process (#4065), and an async write
-        // still queued then never reaches the disk.
-        if (!prefs.edit().clear().commit()) AppLog.e(TAG, "Clearing the keystore did not reach the disk")
-    }
+    override fun clear(): Boolean = clearToDisk("Clearing the keystore")
 
     /**
      * Check whether a key exists in the store.
@@ -197,10 +230,7 @@ class KeystoreService @Inject constructor(
             in 5..6 -> 30_000L
             in 7..8 -> 120_000L
             9 -> 600_000L
-            else -> {
-                wipeAllKeys()
-                return PinLockoutState.Wiped
-            }
+            else -> return if (wipeAllKeys()) PinLockoutState.Wiped else PinLockoutState.WipeIncomplete
         }
 
         if (lockoutMs > 0) {
@@ -232,11 +262,12 @@ class KeystoreService @Inject constructor(
     /**
      * Destroy all encrypted storage. Called during remote device wipe.
      * Removes all EncryptedSharedPreferences entries and invalidates the MasterKey.
+     * Answers whether the entries' removal reached the disk (see [clearToDisk]); the
+     * Keystore keys are deleted either way.
      */
-    fun wipeAll() {
-        // Clear ALL EncryptedSharedPreferences — no hardcoded key list. Synchronous: the lock
-        // that follows may end the process (#4065).
-        if (!prefs.edit().clear().commit()) AppLog.e(TAG, "Wiping the keystore did not reach the disk")
+    fun wipeAll(): Boolean {
+        // Clear ALL EncryptedSharedPreferences — no hardcoded key list.
+        val cleared = clearToDisk("Wiping the keystore")
         // Also delete the MasterKey and wake key from AndroidKeyStore
         try {
             val keyStore = java.security.KeyStore.getInstance("AndroidKeyStore")
@@ -246,15 +277,14 @@ class KeystoreService @Inject constructor(
         } catch (_: Exception) {
             // KeyStore may not be available on all devices
         }
+        return cleared
     }
 
     /**
      * Wipe all stored keys. Called when max PIN attempts are exceeded.
-     * This is a destructive, irrecoverable operation.
+     * This is a destructive, irrecoverable operation. Answers whether it reached the disk.
      */
-    private fun wipeAllKeys() {
-        if (!prefs.edit().clear().commit()) AppLog.e(TAG, "Wiping the keys did not reach the disk")
-    }
+    private fun wipeAllKeys(): Boolean = clearToDisk("Wiping the keys")
 
     // ── Biometric-protected PIN storage ─────────────────────────────────────
 

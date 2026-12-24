@@ -5050,6 +5050,7 @@
     "panicWipeNotStarted": "Tirtiridda degdegga ah ma bilaabmin. Mar kale taabo.",
     "callNotEnded": "Wicitaanka lama dhammayn. Mar kale taabo Dejiso.",
     "banNotStarted": "Mamnuuc oo dejiso lama furin. Mar kale taabo.",
-    "lockFailedClosed": "Abka ma xirmi karin, sidaa darteed wuu is xiray si furayaashaada looga tirtiro xusuusta."
+    "lockFailedClosed": "Abka ma xirmi karin, sidaa darteed wuu is xiray si furayaashaada looga tirtiro xusuusta.",
+    "wipeIncomplete": "Tirtiriddu ma dhammaystirmin. Furayaashaada PIN-ka lagu ilaaliyo weli waxay ku kaydsan yihiin qalabkan. Dib u bilow abka oo isku day mar kale, ama ka saar abka."
   }
 }

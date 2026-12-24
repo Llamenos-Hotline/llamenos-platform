@@ -5052,6 +5052,7 @@
     "panicWipeNotStarted": "A limpeza de emergência não foi iniciada. Toque novamente.",
     "callNotEnded": "Chamada não encerrada. Toque em Desligar novamente.",
     "banNotStarted": "Banir e desligar não abriu. Toque novamente.",
-    "lockFailedClosed": "O app não conseguiu bloquear, então se fechou para apagar suas chaves da memória."
+    "lockFailedClosed": "O app não conseguiu bloquear, então se fechou para apagar suas chaves da memória.",
+    "wipeIncomplete": "A limpeza não terminou. Suas chaves protegidas por PIN ainda estão armazenadas neste dispositivo. Reinicie o app e tente de novo, ou desinstale o app."
   }
 }

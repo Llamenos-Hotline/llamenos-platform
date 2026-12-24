@@ -1,6 +1,7 @@
 package org.llamenos.hotline.ui
 
 import androidx.compose.ui.test.junit4.createComposeRule
+import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
 import io.mockk.verifyOrder
@@ -42,6 +43,7 @@ class DeviceWipeEffectTest {
     fun `relay events do not wipe the device and a verified wipe does`() {
         WipeTestRelay().use { relay ->
             val keystore = mockk<KeystoreService>(relaxed = true)
+            every { keystore.wipeAll() } returns true
             var wipedReason: String? = null
             composeRule.setContent {
                 DeviceWipeEffect(relay.service, keystore, relay.crypto) { wipedReason = it }
@@ -74,6 +76,32 @@ class DeviceWipeEffectTest {
                 keystore.wipeAll()
                 relay.crypto.lock()
             }
+        }
+    }
+
+    @Test
+    fun `a wipe that did not reach the disk is never reported as done, and still locks`() {
+        WipeTestRelay().use { relay ->
+            // The store's own notice tells the user the keys remain (KeystoreServiceWipeFailureTest).
+            val keystore = mockk<KeystoreService>(relaxed = true)
+            every { keystore.wipeAll() } returns false
+            var wipedReason: String? = null
+            composeRule.setContent {
+                DeviceWipeEffect(relay.service, keystore, relay.crypto) { wipedReason = it }
+            }
+            composeRule.waitForIdle()
+
+            relay.service.handleServerMessage(
+                relay.server.wipeFrame(relay.devicePubkey, System.currentTimeMillis(), reason = "user-erasure"),
+            )
+            // The lock is the wipe's last step, so once it has run the wipe is over.
+            composeRule.waitUntil(timeoutMillis = 5_000) {
+                runCatching { verify(exactly = 1) { relay.crypto.lock() } }.isSuccess
+            }
+            composeRule.waitForIdle()
+
+            verify(exactly = 1) { keystore.wipeAll() }
+            assertNull("no wipe receipt: the keys are still on the device", wipedReason)
         }
     }
 }

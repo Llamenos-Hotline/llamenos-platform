@@ -5046,6 +5046,7 @@
     "panicWipeNotStarted": "Emergency wipe did not start. Tap it again.",
     "callNotEnded": "Call not ended. Tap Hang Up again.",
     "banNotStarted": "Ban and hang up did not open. Tap it again.",
-    "lockFailedClosed": "The app could not lock, so it closed itself to clear your keys from memory."
+    "lockFailedClosed": "The app could not lock, so it closed itself to clear your keys from memory.",
+    "wipeIncomplete": "The wipe did not finish. Your PIN-protected keys are still stored on this device. Restart the app and try again, or uninstall the app."
   }
 }

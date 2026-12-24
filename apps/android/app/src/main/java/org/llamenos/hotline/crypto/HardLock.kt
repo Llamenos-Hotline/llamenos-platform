@@ -20,14 +20,20 @@ fun interface HardLock {
  * The app's [HardLock]. It records why the app closed ([LockFailureNotice]) before ending the
  * process, and the next launch tells the user. A notice shown before the process ends would
  * go down with it.
+ *
+ * [kill] ends the process. Tests replace only it, so the recording they check is the app's.
  */
 @Singleton
-class ProcessHardLock @Inject constructor(
-    @ApplicationContext private val context: Context,
+class ProcessHardLock internal constructor(
+    private val context: Context,
+    private val kill: () -> Unit,
 ) : HardLock {
+    @Inject
+    constructor(@ApplicationContext context: Context) : this(context, { Process.killProcess(Process.myPid()) })
+
     override fun endProcess() {
         LockFailureNotice.record(context)
-        Process.killProcess(Process.myPid())
+        kill()
     }
 }
 
@@ -41,14 +47,20 @@ object LockFailureNotice {
     private const val KEY_CLOSED = "closed_because_lock_failed"
 
     fun record(context: Context) {
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(KEY_CLOSED, true).commit()
+        prefs(context).edit().putBoolean(KEY_CLOSED, true).commit()
     }
 
-    /** Whether to tell the user. Answers `true` once per recorded failure, then forgets it. */
-    fun consume(context: Context): Boolean {
-        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        if (!prefs.getBoolean(KEY_CLOSED, false)) return false
-        prefs.edit().remove(KEY_CLOSED).commit()
-        return true
+    /**
+     * Whether there is a failure to tell the user about. Reading it forgets nothing: the
+     * notice stays recorded until the user dismisses it ([clear]), so a launch that dies
+     * before they have seen it shows it again on the next one.
+     */
+    fun isRecorded(context: Context): Boolean = prefs(context).getBoolean(KEY_CLOSED, false)
+
+    /** The user has dismissed the notice. */
+    fun clear(context: Context) {
+        prefs(context).edit().remove(KEY_CLOSED).commit()
     }
+
+    private fun prefs(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 }

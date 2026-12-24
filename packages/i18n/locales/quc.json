@@ -5056,6 +5056,7 @@
     "panicWipeNotStarted": "Man xtikir ta ri Ruyujik Etamab'al rech K'ayewal. Tapitz'a' chi jumul.",
     "callNotEnded": "Man xk'is ta ri oyonik. Tapitz'a' chi jumul Tiq'at.",
     "banNotStarted": "Man xjaqataj ta ri Tq'atex xuquje' tiq'at. Tapitz'a' chi jumul.",
-    "lockFailedClosed": "Ri app man xtz'apix ta, rumal ri' xutz'apij ri' rib' chi xa rech kesach ri awe laweem pa ri na'tab'al."
+    "lockFailedClosed": "Ri app man xtz'apix ta, rumal ri' xutz'apij ri' rib' chi xa rech kesach ri awe laweem pa ri na'tab'al.",
+    "wipeIncomplete": "Man xkꞌis ta ri ruyujik. Ri awetal chajital rikꞌ ri PIN kꞌa kꞌo na pa re kꞌuxlabꞌal reꞌ. Chatikibꞌa chik ri app xuqujeʼ tarayij chik, on chawesaj ri app."
   }
 }

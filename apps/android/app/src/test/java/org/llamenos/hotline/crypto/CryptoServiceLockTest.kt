@@ -24,6 +24,9 @@ import org.robolectric.annotation.Config
  * A lock never reports the app as locked unless the native session cleared its device keys
  * (#4065). A clear that throws is retried once; if it throws again, the app ends its process
  * instead of showing itself locked, and the next launch tells the user why it closed.
+ *
+ * The hard lock is the app's [ProcessHardLock]; only the call that ends the process is
+ * replaced, so the record-then-end ordering checked here is the one that ships.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = ScreenshotTestApp::class)
@@ -34,11 +37,20 @@ class CryptoServiceLockTest {
 
     private val context: Context = ApplicationProvider.getApplicationContext()
 
-    /** Records each hard lock instead of ending the test process, as the app's does. */
+    /** How many times the process would have ended. */
     private var hardLocks = 0
-    private val hardLock = HardLock {
+    /** Whether the notice was already on disk when the process would have ended. */
+    private var recordedBeforeEnd: Boolean? = null
+    private val hardLock = ProcessHardLock(context) {
         hardLocks++
-        LockFailureNotice.record(context)
+        recordedBeforeEnd = LockFailureNotice.isRecorded(context)
+    }
+
+    private fun noticeDialog() = composeRule.setContent {
+        LockFailureNoticeDialog(
+            isRecorded = { LockFailureNotice.isRecorded(context) },
+            onDismiss = { LockFailureNotice.clear(context) },
+        )
     }
 
     private val unlocked = DeviceKeyState(
@@ -57,7 +69,7 @@ class CryptoServiceLockTest {
 
     @Before
     fun clearNotice() {
-        LockFailureNotice.consume(context)
+        LockFailureNotice.clear(context)
     }
 
     @Test
@@ -70,14 +82,27 @@ class CryptoServiceLockTest {
         assertEquals("the clear is retried once", 2, clears)
         assertTrue("the app must not show itself locked while the keys may be in memory", service.unlockedState.value)
         assertEquals("the process is ended instead", 1, hardLocks)
+        assertEquals("the notice is on disk before the process ends", true, recordedBeforeEnd)
 
         // The next launch says why the app closed.
-        composeRule.setContent { LockFailureNoticeDialog(consume = { LockFailureNotice.consume(context) }) }
+        noticeDialog()
         composeRule.onNodeWithTag("lock-failed-notice").assertIsDisplayed()
         composeRule.onNodeWithText(context.getString(R.string.one_tap_lock_failed_closed)).assertIsDisplayed()
+        assertTrue("showing the notice does not forget it", LockFailureNotice.isRecorded(context))
         composeRule.onNodeWithTag("lock-failed-notice-ok").performClick()
         composeRule.onNodeWithTag("lock-failed-notice").assertDoesNotExist()
-        assertFalse("it says so once", LockFailureNotice.consume(context))
+        assertFalse("dismissing it does: it says so once", LockFailureNotice.isRecorded(context))
+    }
+
+    @Test
+    fun `a launch that ends before the user dismisses the notice shows it again`() {
+        unlockedService { throw IllegalStateException("poisoned") }.lock()
+
+        // A launch shows the notice, and its process dies before anyone taps OK.
+        noticeDialog()
+        composeRule.onNodeWithTag("lock-failed-notice").assertIsDisplayed()
+
+        assertTrue("the next launch still has it to show", LockFailureNotice.isRecorded(context))
     }
 
     @Test
@@ -90,7 +115,7 @@ class CryptoServiceLockTest {
         assertEquals(2, clears)
         assertFalse("the second clear took: the app is locked", service.unlockedState.value)
         assertEquals("nothing to end", 0, hardLocks)
-        assertFalse("nothing to tell", LockFailureNotice.consume(context))
+        assertFalse("nothing to tell", LockFailureNotice.isRecorded(context))
     }
 
     @Test
@@ -103,12 +128,12 @@ class CryptoServiceLockTest {
         assertEquals(1, clears)
         assertFalse(service.unlockedState.value)
         assertEquals(0, hardLocks)
-        assertFalse(LockFailureNotice.consume(context))
+        assertFalse(LockFailureNotice.isRecorded(context))
     }
 
     @Test
     fun `a launch with no recorded failure shows no notice`() {
-        composeRule.setContent { LockFailureNoticeDialog(consume = { LockFailureNotice.consume(context) }) }
+        noticeDialog()
         composeRule.onNodeWithTag("lock-failed-notice").assertDoesNotExist()
     }
 }

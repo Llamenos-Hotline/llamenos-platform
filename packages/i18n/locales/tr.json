@@ -5051,6 +5051,7 @@
     "panicWipeNotStarted": "Acil silme başlamadı. Yeniden dokunun.",
     "callNotEnded": "Arama sonlandırılmadı. Kapat'a yeniden dokunun.",
     "banNotStarted": "Engelle ve kapat açılmadı. Yeniden dokunun.",
-    "lockFailedClosed": "Uygulama kilitlenemedi, bu yüzden anahtarlarınızı bellekten silmek için kendini kapattı."
+    "lockFailedClosed": "Uygulama kilitlenemedi, bu yüzden anahtarlarınızı bellekten silmek için kendini kapattı.",
+    "wipeIncomplete": "Silme işlemi tamamlanmadı. PIN ile korunan anahtarlarınız hâlâ bu cihazda kayıtlı. Uygulamayı yeniden başlatıp tekrar deneyin veya uygulamayı kaldırın."
   }
 }
