@@ -375,7 +375,8 @@ async function loadHubChainNow(hubId: string, fetchPage?: PageFetcher, served?: 
   // HubChainService and Android HubChainService do): a timed-out, 5xx or 429
   // sigchain request is "could not check", and must reject — never be
   // reported as a change nobody authorised.
-  const { chains: userChains, diverged } = await knownUserChains(hubId, await userChainsFor(links))
+  const servedUserChains = await userChainsFor(links)
+  const { chains: userChains, diverged } = await knownUserChains(hubId, servedUserChains)
   let verified: HubChainVerified
   // Only the crate's own answer is classified as a verdict. Storing what it
   // verified happens after, outside this classification: a vault error
@@ -424,6 +425,7 @@ async function loadHubChainNow(hubId: string, fetchPage?: PageFetcher, served?: 
   // commit between the two reads. The chain is read and verified once more, now
   // after the grants, and the refusal — if it stands — is that chain's.
   if (unjudged) return loadHubChainNow(hubId, fetchPage, unjudged)
+  await replayTruncatedUserChains(hubId, servedUserChains, userChains)
   return record(hubId, { kind: 'verified', verified, alerts: verified.alerts, at: Date.now() })
 }
 
@@ -506,9 +508,6 @@ export function resubmitHeldLinks(hubId: string): Promise<HubChainStatus> {
     for (let attempt = 1; attempt <= RESUBMIT_ATTEMPTS; attempt++) {
       const status = await loadHubChainNow(hubId)
       if (status.kind !== 'behind') {
-        // Another device may have put the hub links back first: the user
-        // chains this device holds still go back.
-        if (status.kind === 'verified') await replayHeldUserChains(hubId)
         return status
       }
       // This user's own lost user-chain links go in first: the hub links
@@ -531,7 +530,6 @@ export function resubmitHeldLinks(hubId: string): Promise<HubChainStatus> {
       }
     }
     const after = await loadHubChainNow(hubId)
-    if (after.kind === 'verified') await replayHeldUserChains(hubId)
     if (after.kind !== 'behind') return after
     const stalled = new HubChainResubmitStalledError(hubId, after.behind)
     console.error(`[hub-chain] ${stalled.message}`)
@@ -540,19 +538,27 @@ export function resubmitHeldLinks(hubId: string): Promise<HubChainStatus> {
 }
 
 /**
- * Every user chain held beside `hubId`'s chain, replayed in full where the
- * server's is a strict prefix of it (#3729): a lost link past every pinned
- * head — a device removal above all — goes back too, or the server would
- * treat a removed device as active again. One user's refusal does not stop
- * the others; the first is rethrown once all were tried.
+ * Every user chain this device verified `hubId` with that the server serves
+ * a strict prefix of, replayed in full (#3729): a lost link past every pinned
+ * head — a device removal above all — goes back too, or the server and every
+ * device that never held it would treat a removed device as active again.
+ * Run on every verification, so it never waits on the banner's re-submit,
+ * which is gone once the hub links are back. A refused or failed replay is
+ * logged and tried again on the next verification; it never turns a verified
+ * chain — which this device checked against the held user chain — into a
+ * refused one.
  */
-async function replayHeldUserChains(hubId: string): Promise<void> {
-  let failure: unknown = null
-  for (const held of (await getHubChainHeld(hubId))?.userChains ?? []) {
-    if (held.length === 0) continue
-    await replayLostUserLinks(held[0].signerPubkey, held, held.length).catch((err: unknown) => { failure ??= err })
+async function replayTruncatedUserChains(hubId: string, served: CrateSigchainLink[][], known: CrateSigchainLink[][]): Promise<void> {
+  const servedLength = new Map(served.filter(c => c.length > 0).map(c => [c[0].signerPubkey.toLowerCase(), c.length]))
+  for (const chain of known) {
+    if (chain.length === 0) continue
+    const user = chain[0].signerPubkey.toLowerCase()
+    const have = servedLength.get(user)
+    if (have === undefined || have >= chain.length) continue
+    await replayLostUserLinks(chain[0].signerPubkey, chain, chain.length).catch((err: unknown) => {
+      console.error(`[hub-chain] hub ${hubId}: the lost links of user ${user}'s chain could not be put back`, err)
+    })
   }
-  if (failure !== null) throw failure
 }
 
 /**

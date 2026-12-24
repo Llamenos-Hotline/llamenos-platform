@@ -1976,6 +1976,33 @@ describe('a server restored from a backup is behind, not forked (#3717)', () => 
       expect(mocks.server.get(hub)).toEqual(chain)
     })
 
+    it('a user chain the server serves short of the one this device verified with goes back on every verification, and a refused replay leaves the hub verified', async () => {
+      const hub = newHub()
+      crateAnswers(hub)
+      // MEMBER's hub link pins user seq 2; their third link (a device removal)
+      // is pinned by no hub link, and a restore lost it while the hub chain survived.
+      mocks.userChains.set(MEMBER, userChain(MEMBER, 3))
+      mocks.pins.set(H(4), { user: MEMBER, seq: 2 })
+      const chain = await deviceVerified(hub, 4)
+      mocks.server.set(hub, chain)
+      mocks.userChains.set(MEMBER, userChain(MEMBER, 2))
+      const identity = await import('./user-identity')
+      const replays: string[] = []
+      vi.mocked(identity.replayLostUserLinks).mockImplementation(async (user, held, upTo) => {
+        replays.push(`${user === MEMBER ? 'MEMBER' : user} to ${upTo} (holding ${held.length})`)
+        throw new Error('403')
+      })
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+      try {
+        expect((await loadHubChain(hub)).kind).toBe('verified')
+        expect((await loadHubChain(hub)).kind).toBe('verified')
+      } finally {
+        errors.mockRestore()
+        vi.mocked(identity.replayLostUserLinks).mockImplementation(async () => 0)
+      }
+      expect(replays).toEqual(['MEMBER to 3 (holding 3)', 'MEMBER to 3 (holding 3)'])
+    })
+
     it('a first-time signer the restored server will not serve is proved behind from the held user chain, never a fork', async () => {
       const hub = newHub()
       crateAnswers(hub)
