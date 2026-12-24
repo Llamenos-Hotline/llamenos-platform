@@ -262,10 +262,13 @@ BACKEND_TESTS_RE='^tests/(steps/(common/|fixtures\.ts$)|mocks/|helpers/|pages/in
 # one of THOSE drifts from the registry, so a diff confined to them must run
 # it — with the old `^packages/crypto/` alone, a mobile-only diff that broke
 # the Android label-id table skipped the suite and reported green (#1941).
+# The desktop shell is one of those readers too: the envelope test walks
+# apps/desktop/src and its puk_seed_boundary module reads apps/desktop/src/crypto.rs
+# (#4041), so a diff confined to the shell must run it.
 # Whole app prefixes rather than the exact directories the test walks today:
 # the test grows new readers, this regex does not, and a missed path fails
 # toward a silent skip while an extra one costs ~3.5 min on a hosted runner.
-CRYPTO_RE='^(packages/crypto/|apps/android/|apps/ios/|src/client/)'
+CRYPTO_RE='^(packages/crypto/|apps/android/|apps/ios/|apps/desktop/|src/client/)'
 ANSIBLE_RE='^deploy/ansible/'
 # ── Path flags that narrow a STEP inside a job that runs for a wider reason (#3800) ──
 # Each one names the files a particular step actually reads, so the step can be

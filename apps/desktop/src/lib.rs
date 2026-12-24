@@ -290,7 +290,7 @@ pub fn run() {
             crypto::recovery_share_contribute_from_state,
             crypto::recovery_share_liveness_proof_from_state,
             crypto::recovery_group_reconstruct_from_shares,
-            crypto::recovery_group_decrypt,
+            crypto::recovery_group_load_puk_seed,
             // C06: Missing IPC commands
             crypto::device_import_and_load,
             crypto::generate_backup_from_state,

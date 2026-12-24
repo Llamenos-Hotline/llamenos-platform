@@ -166,10 +166,19 @@ class ServerEventInteropTest {
         unlockFixtureReader("v2-vectors", f.recipientSecretHex, f.recipientPubkeyHex).also { services += it }
         assertEquals(org.llamenos.core.Shape.entries.size, f.positives.size)
         for (p in f.positives) {
+            val shape = shapeOf(p.shape)
+            if (shape == org.llamenos.core.Shape.PUK_SEED || shape == org.llamenos.core.Shape.RECOVERY_PUK_SEED) {
+                // A PUK seed never reaches Kotlin (#4041): the generic open refuses it.
+                // The crate opens these vectors itself (ffi_v3.rs v2_vector_tests).
+                expectCode(p.shape, "invalid_input") {
+                    org.llamenos.core.mobileShapeOpen(shape, p.aadFields, p.envelope.ffi())
+                }
+                continue
+            }
             assertEquals(
                 p.shape,
                 p.plaintextHex,
-                org.llamenos.core.mobileShapeOpen(shapeOf(p.shape), p.aadFields, p.envelope.ffi()),
+                org.llamenos.core.mobileShapeOpen(shape, p.aadFields, p.envelope.ffi()),
             )
         }
         for (n in f.negatives) {

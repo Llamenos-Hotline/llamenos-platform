@@ -2623,9 +2623,95 @@ pub fn verify_sigchain_in_context(
     verify_sigchain_with(links, &ctx)
 }
 
+/// The head of its own user chain a device persisted after it last verified
+/// that chain (`{userPubkey, seq, hash}`; docs/protocol/crypto/hmac-and-device-keys.md,
+/// "The verified head"). The device's own record, never the server's: every
+/// PUK operation is bound to it (#4042).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct HeldUserHead {
+    pub user_pubkey: String,
+    pub seq: u64,
+    pub hash: String,
+}
+
+/// A PUK operation's request: the user chain as served (the `verifySigchain`
+/// request) and `heldHead`, the head this device persisted for its own chain.
+/// `heldHead` is required: no PUK operation runs on a served chain alone.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct PukChainReq {
+    #[serde(deserialize_with = "user_chain_any_shape")]
+    links: Vec<SigchainLink>,
+    #[serde(default, deserialize_with = "user_chains_any_shape")]
+    user_chains: Vec<Vec<SigchainLink>>,
+    #[serde(default)]
+    hub_chains: Vec<Vec<HubChainLink>>,
+    #[serde(default)]
+    hub_anchors: Vec<HubAnchor>,
+    held_head: HeldUserHead,
+}
+
+fn head_not_extended(detail: String) -> CryptoError {
+    CryptoError::SigchainRejected {
+        code: "puk_head_not_extended",
+        detail,
+    }
+}
+
+/// Refuse a verified user chain that is not `held` or a strict extension of
+/// it (the #3729 rollback rule): it must be the same user's chain, and its
+/// link at `held.seq` must be the held head. `links` is hash-chained and
+/// verified, so that one link fixes every link below it. A served chain cut
+/// short before a `device_remove` still verifies; this is what stops a PUK
+/// operation on it from reaching the removed device again (#4042).
+fn extends_held_head(
+    links: &[SigchainLink],
+    verified: &SigchainVerifiedState,
+    held: &HeldUserHead,
+) -> Result<(), CryptoError> {
+    if !verified.user_pubkey.eq_ignore_ascii_case(&held.user_pubkey) {
+        return Err(head_not_extended(format!(
+            "the served chain is user {}'s, and the head this device holds is user {}'s",
+            verified.user_pubkey, held.user_pubkey
+        )));
+    }
+    let at = held
+        .seq
+        .checked_sub(1)
+        .and_then(|i| usize::try_from(i).ok())
+        .and_then(|i| links.get(i));
+    match at {
+        Some(link) if link.seq == held.seq && crate::ct_hex_eq(&link.entry_hash, &held.hash) => {
+            Ok(())
+        }
+        Some(_) => Err(head_not_extended(format!(
+            "the served chain has another link at seq {} than the head this device verified",
+            held.seq
+        ))),
+        None => Err(head_not_extended(format!(
+            "the served chain ends at seq {}, before the head this device verified at seq {}",
+            verified.head_seq, held.seq
+        ))),
+    }
+}
+
+/// The user chain in a PUK operation's `request`, verified in its hubs'
+/// context and checked against the device's held head ([`extends_held_head`]).
+fn verified_puk_chain(
+    request: Value,
+) -> Result<(Vec<SigchainLink>, SigchainVerifiedState), CryptoError> {
+    let r: PukChainReq = parse(request, "pukAddresses")?;
+    let verified =
+        verify_sigchain_in_context(&r.links, &r.user_chains, &r.hub_chains, &r.hub_anchors)?;
+    extends_held_head(&r.links, &verified, &r.held_head)?;
+    Ok((r.links, verified))
+}
+
 /// This device's PUK address in its user's chain, verified from `request`
-/// (the `verifySigchain` / `pukAddresses` request: `{links, userChains,
-/// hubChains, hubAnchors}`): the active device whose Ed25519 key is
+/// (the `pukAddresses` request: `{links, userChains, hubChains, hubAnchors,
+/// heldHead}`; the served chain must extend `heldHead`, see
+/// [`extends_held_head`]): the active device whose Ed25519 key is
 /// `device_pubkey`, named with the X25519 key `x25519_pubkey` this device
 /// holds. Every host's stateful PUK create and open resolves its address here,
 /// so a device restored under a new local ID still seals and opens at the ID
@@ -2635,22 +2721,18 @@ pub fn own_puk_address_in(
     device_pubkey: &str,
     x25519_pubkey: &str,
 ) -> Result<crate::puk::PukAddress, CryptoError> {
-    let r: SigchainReq = parse(request, "pukAddresses")?;
-    let verified =
-        verify_sigchain_in_context(&r.links, &r.user_chains, &r.hub_chains, &r.hub_anchors)?;
-    crate::puk::own_puk_address_of(&r.links, &verified, device_pubkey, x25519_pubkey)
+    let (links, verified) = verified_puk_chain(request)?;
+    crate::puk::own_puk_address_of(&links, &verified, device_pubkey, x25519_pubkey)
 }
 
 /// The verified chain and the PUK address of every active device in it, from
-/// `request` (the `pukAddresses` request: `{links, userChains, hubChains,
-/// hubAnchors}`; see [`crate::puk::puk_addresses_of`] for what is refused).
+/// `request` (the `pukAddresses` request; see [`crate::puk::puk_addresses_of`]
+/// for what is refused, and [`extends_held_head`]).
 fn puk_addresses_in(
     request: Value,
 ) -> Result<(SigchainVerifiedState, Vec<crate::puk::PukAddress>), CryptoError> {
-    let r: SigchainReq = parse(request, "pukAddresses")?;
-    let verified =
-        verify_sigchain_in_context(&r.links, &r.user_chains, &r.hub_chains, &r.hub_anchors)?;
-    let addresses = crate::puk::puk_addresses_of(&r.links, &verified)?;
+    let (links, verified) = verified_puk_chain(request)?;
+    let addresses = crate::puk::puk_addresses_of(&links, &verified)?;
     Ok((verified, addresses))
 }
 
@@ -2659,12 +2741,19 @@ fn puk_addresses_in(
 /// that chain names for each. The recipients are the crate's, never the
 /// host's: a device the chain removed, or never authorised, is not a
 /// recipient whatever the host believes, and a device the chain names without
-/// an address, or two under one ID, refuses the rotation by name (#4036).
+/// an address, or two under one ID, refuses the rotation by name (#4036). The
+/// served chain must extend the head the device holds ([`extends_held_head`]),
+/// so a chain cut short before a `device_remove` is refused, not sealed to
+/// (#4042).
 ///
 /// The rotating device (`device_pubkey`, holding `x25519_pubkey`) must be an
 /// active device of that chain with its own address, as create and open
-/// require ([`crate::puk::own_puk_address`]): a host cannot rotate this
+/// require ([`crate::puk::own_puk_address_of`]): a host cannot rotate this
 /// user's PUK to the devices of a chain that is not this device's user's.
+///
+/// `old_seed` never crosses a host boundary: the desktop shell passes the seed
+/// its Rust `CryptoState` holds, and mobile the seed its crate session holds
+/// (#4041). No binding takes it from Swift, Kotlin or the webview.
 pub fn rotate_puk_in(
     old_seed: &[u8; 32],
     old_gen: u32,
@@ -2672,11 +2761,9 @@ pub fn rotate_puk_in(
     device_pubkey: &str,
     x25519_pubkey: &str,
 ) -> Result<crate::puk::RotatePukResult, CryptoError> {
-    let r: SigchainReq = parse(request, "pukAddresses")?;
-    let verified =
-        verify_sigchain_in_context(&r.links, &r.user_chains, &r.hub_chains, &r.hub_anchors)?;
-    crate::puk::own_puk_address_of(&r.links, &verified, device_pubkey, x25519_pubkey)?;
-    let recipients = crate::puk::puk_addresses_of(&r.links, &verified)?;
+    let (links, verified) = verified_puk_chain(request)?;
+    crate::puk::own_puk_address_of(&links, &verified, device_pubkey, x25519_pubkey)?;
+    let recipients = crate::puk::puk_addresses_of(&links, &verified)?;
     crate::puk::rotate_puk(old_seed, old_gen, &recipients)
 }
 
@@ -3320,7 +3407,7 @@ fn parse<T: serde::de::DeserializeOwned>(v: Value, op: &str) -> Result<T, Crypto
 /// | `assemble` | `{unsigned, signerDevice, sig}` | [`HubChainLink`] |
 /// | `permsHash` | `{permissions}` | `{permsHash}` |
 /// | `verifySigchain` | `{links, userChains, hubChains, hubAnchors}` | [`SigchainVerifiedState`] |
-/// | `pukAddresses` | `{links, userChains, hubChains, hubAnchors}` | `{userPubkey, headSeq, headHash, addresses}`: the verified chain's user and head (for the same checks a `verifySigchain` caller applies), and the [`crate::puk::PukAddress`] (sigchain device ID, Ed25519 key, X25519 key) of every active device of the verified chain — the recipients of a PUK rotation, and where each device's envelope is addressed (#4036); an active device with no address (a recovered device: `recovery_device_add` names no `deviceId` or X25519 key, #4039) is refused as `puk_no_address`, never left out, and two active devices under one device ID as `puk_duplicate_device_id`. A host rotates through [`rotate_puk_in`], which resolves these itself |
+/// | `pukAddresses` | `{links, userChains, hubChains, hubAnchors, heldHead}`: `heldHead` ([`HeldUserHead`]) is the head this device persisted for its own chain, and is required | `{userPubkey, headSeq, headHash, addresses}`: the verified chain's user and head (for the same checks a `verifySigchain` caller applies), and the [`crate::puk::PukAddress`] (sigchain device ID, Ed25519 key, X25519 key) of every active device of the verified chain — the recipients of a PUK rotation, and where each device's envelope is addressed (#4036); an active device with no address (a recovered device: `recovery_device_add` names no `deviceId` or X25519 key, #4039) is refused as `puk_no_address`, never left out, and two active devices under one device ID as `puk_duplicate_device_id`. A served chain that is not `heldHead` or a strict extension of it is refused as `puk_head_not_extended` (#4042). A host rotates through [`rotate_puk_in`], which resolves these itself |
 /// | `sigchainAppendBody` | `{link}`: a held user-chain link, either shape | `{body}`: the `POST /users/:pubkey/sigchain` body re-submitting it with every signed field unchanged (`sigchain::append_body`); a link whose hash or signature is not its own is refused |
 /// | `approvalMessage` | `{approval, holderDevice}` | `{message}` (hex) |
 /// | `inviteCodeHash` | `{code}` | `{inviteCodeHash}` |

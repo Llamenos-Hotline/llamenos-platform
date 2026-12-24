@@ -1550,20 +1550,19 @@ const commands: Record<TauriIpcCommand | MockOnlyCommand, CommandHandler> = {
     return { success: true }
   },
 
-  // H16: Decrypt using stored recovery group key (one-shot, zeroized after)
-  recovery_group_decrypt: async (a) => {
+  // H16: Load the PUK seed sealed to the recovery group into state with the
+  // stored recovery group key (one-shot). The seed never returns to JS (#4041).
+  recovery_group_load_puk_seed: async (a) => {
     if (!mockRecoveryGroupKey) {
       throw new Error('No recovery group key loaded. Reconstruct from shares first.')
     }
-    const envelope = JSON.parse(a.ciphertextHex as string) as MockHpkeEnvelope
     const secretHex = bytesToHex(mockRecoveryGroupKey)
-
-    const plaintext = await shapeOpenMock('recovery-puk-seed', secretHex, [], envelope)
-
-    // Zeroize after use
+    // One-shot, whether or not the envelope opens — as in crypto.rs.
     mockRecoveryGroupKey = null
-
-    return bytesToHex(plaintext)
+    const envelope = JSON.parse(a.envelopeJson as string) as MockHpkeEnvelope
+    const seed = await shapeOpenMock('recovery-puk-seed', secretHex, [], envelope)
+    if (seed.length !== 32) throw new Error('PUK seed must be 32 bytes')
+    mockPukSeed = seed
   },
 
   // H17: Wipe all keys and vault
