@@ -1296,6 +1296,73 @@ pub(crate) fn generate_thread_key() -> Value {
         json!({"hub": HUB, "generation": wf}),
         "format_mismatch",
     ));
+    // Rule 5 for a reader (#3345): the volunteer holds a hub permission but
+    // reads neither of the claim generation's groups (the admin's user group
+    // and admins), so a generation they sign over it is refused on adoption.
+    let by_non_reader = thread_key::Generation {
+        record: thread_key::sign_record(
+            HUB,
+            &gen3.record,
+            &f.vol.signing_key(),
+            &pk(&f.vol),
+            gen3.record.head.as_ref().unwrap(),
+            &head_of(&f.users[1]),
+        ),
+        sealed: gen3.sealed.clone(),
+    };
+    // The reader set's shape (§2.7): admins and at most one other group. The
+    // headers are not signed, so one added to generation 2 (the responders
+    // and admins) for the admin's user group is refused, not adopted.
+    let mut three_groups = gen2.clone();
+    three_groups.sealed.headers.extend(
+        gen3.sealed
+            .headers
+            .iter()
+            .filter(|h| h.rid != f.group_id("admin"))
+            .cloned(),
+    );
+    steps.push(bad(
+        "a generation sealed to admins and two other groups",
+        "adoptThread",
+        json!({"hub": HUB, "generation": three_groups}),
+        "thread_unauthorised_signer",
+    ));
+    // A purpose group other than a channel's responders is no thread reader:
+    // generation 2's responders header swapped for one to `members`.
+    // Its own seeded stream, so no step after this one moves.
+    let mut r_members = rng("llamenos v2 vectors: thread-key members reader");
+    let now = f.ctx();
+    let members_recipients: Vec<_> = ["members", "admin"]
+        .iter()
+        .map(|s| {
+            now.current_recipient(&now.group_for("purpose", s).unwrap().group)
+                .unwrap()
+        })
+        .collect();
+    let members_reader = sealed::seal_tier_with_rng(
+        2,
+        &thread_key::generation_doc(HUB, &gen2.record),
+        Tier::ThreadKey,
+        &[0; 32],
+        &members_recipients,
+        now.head(),
+        &mut r_members,
+    )
+    .unwrap();
+    let mut members_gen = gen2.clone();
+    members_gen.sealed = members_reader;
+    steps.push(bad(
+        "a generation sealed to admins and a purpose group other than a channel's responders",
+        "adoptThread",
+        json!({"hub": HUB, "generation": members_gen}),
+        "thread_unauthorised_signer",
+    ));
+    steps.push(bad(
+        "a generation signed by a hub member who reads none of its groups",
+        "adoptThread",
+        json!({"hub": HUB, "generation": by_non_reader}),
+        "thread_unauthorised_signer",
+    ));
     let rid = thread_key::thread_rid(HUB, thread).unwrap();
     let mut server = vec![
         named(
@@ -1420,6 +1487,12 @@ pub(crate) fn generate_thread_key() -> Value {
             "thread_signer_revoked",
         ),
         bad(
+            "a new upload of a generation signed by a hub member who reads none of its groups",
+            "verifyGeneration",
+            json!({"chain": "$chain", "generation": by_non_reader}),
+            "thread_mint_not_reader",
+        ),
+        bad(
             "a generation the founder signed after their role was revoked",
             "verifyGeneration",
             json!({"chain": "$chainFounderRevoked", "generation": after_revocation}),
@@ -1427,7 +1500,7 @@ pub(crate) fn generate_thread_key() -> Value {
         ),
     ]);
     let mut out = f.header();
-    out["description"] = json!("Thread keys (wire spec §2.7): a server-minted generation 1 (no signer, no secret returned), the client-minted generation 2 on first open, generation 3 on claim to the claimant's user group and admins, messages under each, and the unsigned-seal, unsigned-generation, bad-signature and format refusals. A signed generation is judged at the heads it pins: its signer's device active at `signerUserHead`, its user holding a hub permission at `head` — the founder's in the bootstrap (`chainBootstrap`, the genesis and the admins group). The server's write guard (`verifyGeneration`) also refuses a signer no longer entitled now (`thread_signer_revoked`: the founder once a second admin revokes their role, `chainFounderRevoked`), a generation signed after the revocation (`thread_unauthorised_signer`), and one whose readers omit admins (`thread_admins_omitted`).");
+    out["description"] = json!("Thread keys (wire spec §2.7): a server-minted generation 1 (no signer, no secret returned), the client-minted generation 2 on first open, generation 3 on claim to the claimant's user group and admins, messages under each, and the unsigned-seal, unsigned-generation, bad-signature and format refusals. A signed generation is judged at the heads it pins: its signer's device active at `signerUserHead`, its user holding a hub permission at `head` — the founder's in the bootstrap (`chainBootstrap`, the genesis and the admins group). The server's write guard (`verifyGeneration`) also refuses a signer no longer entitled now (`thread_signer_revoked`: the founder once a second admin revokes their role, `chainFounderRevoked`), a generation signed after the revocation (`thread_unauthorised_signer`), a generation whose signer reads none of its groups (`thread_mint_not_reader`), and one whose readers omit admins (`thread_admins_omitted`). A reader refuses, on adoption, a generation whose signer read none of its groups at the head it pins (`thread_unauthorised_signer`, rule 5).");
     out["chainBootstrap"] = serde_json::to_value(boot_input).unwrap();
     out["chainFounderRevoked"] = serde_json::to_value(revoked_input).unwrap();
     out["thread"] = json!(thread);

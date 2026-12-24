@@ -40,7 +40,7 @@ use crate::errors::CryptoError;
 use crate::hpke_envelope::{decode_hex_exact, OsRng};
 use crate::hub_chain::ChainHead;
 use crate::hub_context::HubContext;
-use crate::hub_context::KIND_PURPOSE;
+use crate::hub_context::{KIND_PURPOSE, KIND_USER};
 use crate::kem;
 use crate::labels::{LABEL_V2_THREAD_ID, LABEL_V2_THREAD_KEY_SIG};
 use crate::sealed::{
@@ -53,6 +53,11 @@ pub const THREAD_KEY_TYPE: &str = "thread-key";
 
 /// The reader purpose every generation is sealed to (§2.7): `admins`.
 pub const ADMINS_PURPOSE: &str = "admin";
+
+/// The subject prefix of a channel's responders purpose group, the readers of
+/// an unclaimed thread (§2.7; `respondersGroup` in
+/// `packages/protocol/schemas/sealed.ts`).
+pub const RESPONDERS_PURPOSE_PREFIX: &str = "perm:conversations:claim-";
 
 /// A thread-key generation record (§2.7).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -234,6 +239,78 @@ pub fn verify_record(
         return Err(unauth(format!(
             "{} held no hub permission at seq {}, where it signed generation {}",
             sd.user, sd.head.seq, rec.gen
+        )));
+    }
+    Ok(())
+}
+
+/// Rule 5 for a READER, judged in the chain-derived state at the `head` the
+/// record pins — where it signed, like [`verify_record`], so the thread's
+/// history stays adoptable after the signer leaves a group:
+///
+/// - the generation's `thread_key` tier has one of the reader sets §2.7
+///   allows: `admins`, and at most one other group, which is a channel's
+///   responders ([`RESPONDERS_PURPOSE_PREFIX`]) or a user group (the
+///   claimant's). Its headers are not signed, so without this a signer who
+///   reads none of the thread's groups could add a header to a group of their
+///   own. Which of those groups the thread's state names is the caller's to
+///   compare; the crate does not know the conversation;
+/// - `signerUser` is a member of one of those groups. A hub member who reads
+///   none of a thread's groups may not choose its key.
+///
+/// Either failure is `thread_unauthorised_signer`. The crate's mint and the
+/// server's write guard ask the membership question of the CURRENT state
+/// (`thread_mint_not_reader`); this is the check a client makes for itself on
+/// adoption, never trusting that the server applied it. Groups are counted
+/// once however many epochs' headers name them. Call it on a record
+/// [`verify_record`] has accepted.
+pub fn check_signer_reads(ctx: &HubContext, generation: &Generation) -> Result<(), CryptoError> {
+    let Some(sd) = signed_part(&generation.record)? else {
+        return Ok(());
+    };
+    let gen = generation.record.gen;
+    let unauth = |d: String| rej("thread_unauthorised_signer", d);
+    let at = ctx.state_at(sd.head)?;
+    let mut groups: Vec<&crate::hub_chain::GroupState> = Vec::new();
+    for h in &generation.sealed.headers {
+        let g = (h.hk == HeaderKind::Group as u8 && h.tier == Tier::ThreadKey as u8)
+            .then(|| at.groups.iter().find(|g| crate::ct_hex_eq(&g.group, &h.rid)))
+            .flatten()
+            .ok_or_else(|| {
+                unauth(format!(
+                    "generation {gen}'s thread key is sealed to something other than a group of the chain at seq {}",
+                    sd.head.seq
+                ))
+            })?;
+        if !groups.iter().any(|x| x.group == g.group) {
+            groups.push(g);
+        }
+    }
+    let is_admins =
+        |g: &crate::hub_chain::GroupState| g.kind == KIND_PURPOSE && g.subject == ADMINS_PURPOSE;
+    let others: Vec<_> = groups.iter().filter(|g| !is_admins(g)).collect();
+    let shaped = groups.iter().any(|g| is_admins(g))
+        && match others.as_slice() {
+            [] => true,
+            [g] => {
+                g.kind == KIND_USER
+                    || (g.kind == KIND_PURPOSE && g.subject.starts_with(RESPONDERS_PURPOSE_PREFIX))
+            }
+            _ => false,
+        };
+    if !shaped {
+        return Err(unauth(format!(
+            "generation {gen}'s thread key is sealed to {} group(s), not admins and at most one responders or user group",
+            groups.len()
+        )));
+    }
+    if !groups
+        .iter()
+        .any(|g| g.members.iter().any(|m| m == sd.user))
+    {
+        return Err(unauth(format!(
+            "{} read none of generation {gen}'s groups at seq {}, where it signed it",
+            sd.user, sd.head.seq
         )));
     }
     Ok(())

@@ -1499,12 +1499,14 @@ impl Keyring {
         Ok(generation)
     }
 
-    /// Adopt a thread-key generation: verify its record and open its secret
-    /// with an epoch secret this device holds.
+    /// Adopt a thread-key generation: verify its record, refuse one whose
+    /// signer read none of its groups ([`thread_key::check_signer_reads`]),
+    /// and open its secret with an epoch secret this device holds.
     pub fn adopt_thread(&mut self, hub: &str, generation: &Generation) -> Result<u32, CryptoError> {
         let sk = {
             let ctx = self.ctx(hub)?;
             thread_key::verify_record(ctx, &generation.record, CRYPTO_FORMAT_CURRENT)?;
+            thread_key::check_signer_reads(ctx, generation)?;
             let mut found = None;
             for h in &generation.sealed.headers {
                 if let Some((f, sk)) = self.secret_for(hub, None, h) {

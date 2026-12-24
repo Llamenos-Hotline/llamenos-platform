@@ -781,6 +781,73 @@ describe('while the admin group is memberless, a caller\'s message on an existin
 })
 
 describe('device grant revocation (#3247 review)', () => {
+  const rkeyIdOf = (c: Client) => (JSON.parse(v2ServerCallJson(JSON.stringify({
+    op: 'rkeyId', format: DEVICE_KEM_FORMAT, rkey: bytesToHex(ml_kem768_x25519.keygen(c.kemSeed).publicKey),
+  }))) as { rkeyId: string }).rkeyId
+
+  it('revoking one of two devices rotates every epoch it held, under reason device; it opens nothing written afterwards, the surviving device opens everything (#3605)', async () => {
+    const { hubId, admin, vol1 } = await hub(true)
+    const dev2 = await addDevice(vol1)
+    await grantPending(hubId, admin)
+    await grantPending(hubId, vol1)
+    await dev2.sync(hubId)
+    const contact = sender()
+    const { conversationId: conv, messageId: before } = await receive(hubId, contact, 'before the revocation')
+    expect(await dev2.read(hubId, conv, before)).toBe('before the revocation')
+    const [revoked, surviving] = [rkeyIdOf(dev2), rkeyIdOf(vol1)]
+    const heldEpochs = async (rkeyId: string) => (await db.select({ group: groupGrants.groupId, epoch: groupGrants.epoch }).from(groupGrants)
+      .where(and(eq(groupGrants.hubId, hubId), eq(groupGrants.rkeyId, rkeyId))))
+    const held = await heldEpochs(revoked)
+    // The members group, the SMS responders and vol1's own user group.
+    expect(new Set(held.map(h => h.group)).size).toBe(3)
+
+    const devicePubkey = bytesToHex(ed25519.getPublicKey(dev2.signingSeed))
+    await appendUserLink(vol1, 'device_remove', { type: 'device_remove', deviceId: dev2.name, devicePubkey })
+    await db.transaction(tx => deleteRevokedDeviceGrantsInTx(tx, vol1.pubkey, devicePubkey, [hubId]))
+
+    // The departure enters hub state only through a hub link pinning the
+    // post-removal user head (#4024): the surviving device's own user-group
+    // rotation, which alone may sign reason `device`. Until it is signed, no
+    // admin device sees a purpose group pending.
+    admin.call('loadHub', { chain: await keys.chainInput(db, hubId) })
+    expect(admin.call<{ pending: unknown[] }>('rotationPending', { hub: hubId }).pending).toEqual([])
+    vol1.call('loadHub', { chain: await keys.chainInput(db, hubId) })
+    const own = vol1.call<{ pending: { group: string; kind: string; reason: string; device: boolean }[] }>('rotationPending', { hub: hubId }).pending
+    expect(own.filter(p => p.kind === 'user')).toEqual([expect.objectContaining({ reason: 'device', device: true })])
+    await rotate(hubId, vol1, { kind: 'user', subject: vol1.pubkey }, 'device')
+
+    // Now every purpose group the device held is pending, under reason `device`.
+    admin.call('loadHub', { chain: await keys.chainInput(db, hubId) })
+    const pending = admin.call<{ pending: { group: string; kind: string; reason: string; device: boolean }[] }>('rotationPending', { hub: hubId }).pending
+    expect(pending.length).toBeGreaterThan(0)
+    expect(pending.every(p => p.kind !== 'user' && p.reason === 'device' && p.device)).toBe(true)
+    for (const p of pending) await rotate(hubId, admin, { group: p.group }, p.reason)
+    await grantPending(hubId, admin)
+    await grantPending(hubId, vol1)
+    admin.call('loadHub', { chain: await keys.chainInput(db, hubId) })
+    expect(admin.call<{ pending: unknown[] }>('rotationPending', { hub: hubId }).pending).toEqual([])
+
+    // Every epoch the revoked device held has rotated, and each new epoch has
+    // an active holder: the surviving device holds a grant to it, and the
+    // revoked device holds none.
+    const current = (await keys.currentEpochs(hubId)).groups
+    const survivorHolds = await heldEpochs(surviving)
+    for (const { group, epoch } of held) {
+      const now = current.find(g => g.group === group)!
+      expect(now.epoch).toBeGreaterThan(epoch)
+      expect(survivorHolds).toContainEqual({ group, epoch: now.epoch })
+    }
+    expect(await heldEpochs(revoked)).toEqual([])
+
+    // What is written afterwards opens on the surviving device and never on the revoked one.
+    const { messageId: after } = await receive(hubId, contact, 'after the revocation')
+    await dev2.sync(hubId)
+    await vol1.sync(hubId)
+    expect(await dev2.read(hubId, conv, after)).toBe('refused:no_held_epoch')
+    expect(await vol1.read(hubId, conv, after)).toBe('after the revocation')
+    expect(await vol1.read(hubId, conv, before)).toBe('before the revocation')
+  }, SCENARIO_MS)
+
   it('deletes only grants addressed to the removed device, after verifying its user chain', async () => {
     const { hubId, admin, vol1 } = await hub(true)
     const dev2 = await addDevice(vol1)
