@@ -86,6 +86,9 @@ server = []
 # builds — never in release builds shipped to users. It reduces KDF brute-force
 # resistance from ~seconds to ~microseconds per guess.
 test-kdf = []
+# bench-seams: seeded entry points for the instruction benches (src/bench_seams.rs).
+# Enabled only by `bench-gate.ts`; it adds no behaviour and no production-cost change.
+bench-seams = []
 mobile = ["dep:uniffi"]
 uniffi-bindgen = ["mobile", "uniffi/cli"]
 

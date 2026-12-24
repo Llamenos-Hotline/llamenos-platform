@@ -103,6 +103,10 @@ pub mod index_key;
 
 pub mod thread_key;
 
+// Seeded mint entry points for the instruction benches only (see the module).
+#[cfg(any(test, feature = "bench-seams"))]
+pub mod bench_seams;
+
 pub mod group_keys;
 
 // === Erasure override + device wipe signatures ===
