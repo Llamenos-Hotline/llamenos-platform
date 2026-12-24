@@ -1347,6 +1347,7 @@ pub(crate) fn generate_thread_key() -> Value {
     let mut unsigned = gen2.clone();
     unsigned.record.signer = None;
     unsigned.record.signer_user = None;
+    unsigned.record.readers = None;
     unsigned.record.sig = None;
     steps.push(bad(
         "an unsigned generation 2",
@@ -1384,11 +1385,11 @@ pub(crate) fn generate_thread_key() -> Value {
         ),
         sealed: gen3.sealed.clone(),
     };
-    // The reader set's shape (§2.7): admins and at most one other group. The
-    // headers are not signed, so one added to generation 2 (the responders
-    // and admins) for the admin's user group is refused, not adopted.
-    let mut three_groups = gen2.clone();
-    three_groups.sealed.headers.extend(
+    // #4035: the reader set is signed. A header the server adds to
+    // generation 2 (the responders and admins) for the admin's user group is
+    // outside the set its signer signed, so it is refused, not adopted.
+    let mut widened = gen2.clone();
+    widened.sealed.headers.extend(
         gen3.sealed
             .headers
             .iter()
@@ -1396,13 +1397,56 @@ pub(crate) fn generate_thread_key() -> Value {
             .cloned(),
     );
     steps.push(bad(
-        "a generation sealed to admins and two other groups",
+        "a generation whose headers name a group its signed reader set does not",
+        "adoptThread",
+        json!({"hub": HUB, "generation": widened}),
+        "thread_readers_mismatch",
+    ));
+    let mut swapped = gen2.clone();
+    swapped.record.readers = gen3.record.readers.clone();
+    steps.push(bad(
+        "a generation whose signed reader set is swapped after signing",
+        "adoptThread",
+        json!({"hub": HUB, "generation": swapped}),
+        "thread_bad_signature",
+    ));
+    // The reader set's shape (§2.7), judged on the SIGNED set: admins and at
+    // most one other group, a channel's responders or a user group.
+    let gen2_head = gen2.record.head.clone().unwrap();
+    let admin_user_head = gen2.record.signer_user_head.clone().unwrap();
+    let user_a = gen3
+        .record
+        .readers
+        .as_ref()
+        .unwrap()
+        .iter()
+        .find(|g| **g != f.group_id("admin"))
+        .unwrap()
+        .clone();
+    let three_groups = thread_key::Generation {
+        record: thread_key::sign_record_with_readers(
+            HUB,
+            &gen2.record,
+            &f.admin.signing_key(),
+            &a,
+            &gen2_head,
+            &admin_user_head,
+            &thread_key::canonical_readers([
+                f.group_id("admin").as_str(),
+                f.group_id("perm:conversations:claim-sms").as_str(),
+                user_a.as_str(),
+            ]),
+        ),
+        sealed: gen2.sealed.clone(),
+    };
+    steps.push(bad(
+        "a generation whose signed reader set names admins and two other groups",
         "adoptThread",
         json!({"hub": HUB, "generation": three_groups}),
         "thread_unauthorised_signer",
     ));
     // A purpose group other than a channel's responders is no thread reader:
-    // generation 2's responders header swapped for one to `members`.
+    // a generation signed to `members` and admins, its headers to the same.
     // Its own seeded stream, so no step after this one moves.
     let mut r_members = rng("llamenos v2 vectors: thread-key members reader");
     let now = f.ctx();
@@ -1423,10 +1467,23 @@ pub(crate) fn generate_thread_key() -> Value {
         &mut r_members,
     )
     .unwrap();
-    let mut members_gen = gen2.clone();
-    members_gen.sealed = members_reader;
+    let members_gen = thread_key::Generation {
+        record: thread_key::sign_record_with_readers(
+            HUB,
+            &gen2.record,
+            &f.admin.signing_key(),
+            &a,
+            &gen2_head,
+            &admin_user_head,
+            &thread_key::canonical_readers([
+                f.group_id("admin").as_str(),
+                f.group_id("members").as_str(),
+            ]),
+        ),
+        sealed: members_reader,
+    };
     steps.push(bad(
-        "a generation sealed to admins and a purpose group other than a channel's responders",
+        "a generation signed to admins and a purpose group other than a channel's responders",
         "adoptThread",
         json!({"hub": HUB, "generation": members_gen}),
         "thread_unauthorised_signer",
@@ -1436,6 +1493,75 @@ pub(crate) fn generate_thread_key() -> Value {
         "adoptThread",
         json!({"hub": HUB, "generation": by_non_reader}),
         "thread_unauthorised_signer",
+    ));
+    // #4035: the signer is judged against the CURRENT chain too.
+    // `chainResponderLeft`: this file's chain, then the volunteer's bundle
+    // loses `conversations:claim-sms`, so they leave the responders group but
+    // still hold a hub permission (`calls:answer`). A generation the
+    // volunteer signed at generation 2's head, where they read the thread —
+    // minted then, or signed now and backdated to it, which no verifier can
+    // tell apart — stays adoptable (its history), but nothing new is sealed
+    // to it, by a client or the server, and the server stores no upload of it.
+    let mut left = Builder::new(HUB);
+    left.links = f.b.links.clone();
+    left.push(
+        &f.admin,
+        head_of(&f.users[0]),
+        bundle_body("role-volunteer", &["calls:answer"]),
+    );
+    let left_input = HubChainInput {
+        links: left.links.clone(),
+        ..f.input()
+    };
+    let by_departed = thread_key::Generation {
+        record: thread_key::sign_record(
+            HUB,
+            &gen2.record,
+            &f.vol.signing_key(),
+            &pk(&f.vol),
+            &gen2_head,
+            &head_of(&f.users[1]),
+        ),
+        sealed: gen2.sealed.clone(),
+    };
+    let mut left_kr = Keyring::new();
+    let left_head = call(
+        &mut left_kr,
+        &f.reader,
+        &a,
+        "loadHub",
+        json!({"chain": left_input}),
+    )
+    .unwrap();
+    steps.push(named(
+        ok(
+            "adoptThread",
+            json!({"hub": HUB, "generation": by_departed}),
+            json!({"gen": 2}),
+        ),
+        "a responder's generation, while they still read the thread",
+    ));
+    steps.push(named(
+        ok(
+            "loadHub",
+            json!({"chain": "$chainResponderLeft"}),
+            left_head,
+        ),
+        "the chain after the responder leaves the responders group",
+    ));
+    steps.push(named(
+        ok(
+            "adoptThread",
+            json!({"hub": HUB, "generation": by_departed}),
+            json!({"gen": 2}),
+        ),
+        "the departed responder's generation stays adoptable for its history",
+    ));
+    steps.push(bad(
+        "a seal to a generation whose signer is no longer a reader at the current state",
+        "sealTier",
+        json!({"doc": mdoc("msg-10"), "tier": "message", "plaintextHex": "00", "threads": [by_departed.record]}),
+        "thread_signer_revoked",
     ));
     let rid = thread_key::thread_rid(HUB, thread).unwrap();
     let mut server = vec![
@@ -1450,7 +1576,7 @@ pub(crate) fn generate_thread_key() -> Value {
         named(
             ok(
                 "verifyGeneration",
-                json!({"chain": "$chain", "generation": gen2}),
+                json!({"chain": "$chain", "generation": gen2, "readers": readers}),
                 json!({"ok": true}),
             ),
             "a signed generation",
@@ -1458,8 +1584,48 @@ pub(crate) fn generate_thread_key() -> Value {
         bad(
             "an unsigned generation 2",
             "verifyGeneration",
-            json!({"chain": "$chain", "generation": unsigned}),
+            json!({"chain": "$chain", "generation": unsigned, "readers": readers}),
             "thread_unsigned_generation",
+        ),
+        bad(
+            "a generation whose headers name a group its signed reader set does not",
+            "verifyGeneration",
+            json!({"chain": "$chain", "generation": widened, "readers": readers}),
+            "thread_readers_mismatch",
+        ),
+        bad(
+            "a generation whose signed reader set is not the thread rule's groups",
+            "verifyGeneration",
+            json!({"chain": "$chain", "generation": gen2, "readers": claim}),
+            "thread_readers_mismatch",
+        ),
+        named(
+            ok(
+                "threadSignerCurrent",
+                json!({"chain": "$chain", "record": by_departed.record}),
+                json!({"current": true}),
+            ),
+            "a responder's generation, while they still read the thread",
+        ),
+        named(
+            ok(
+                "threadSignerCurrent",
+                json!({"chain": "$chainResponderLeft", "record": by_departed.record}),
+                json!({"current": false}),
+            ),
+            "a generation whose signer is no longer a reader at the current state is not current",
+        ),
+        bad(
+            "a server seal to a generation whose signer is no longer a reader at the current state",
+            "sealFor",
+            json!({"chain": "$chainResponderLeft", "doc": mdoc("msg-11"), "tier": "message", "plaintextHex": "00", "threads": [by_departed.record]}),
+            "thread_signer_revoked",
+        ),
+        bad(
+            "an upload of a generation whose signer is no longer a reader at the current state",
+            "verifyGeneration",
+            json!({"chain": "$chainResponderLeft", "generation": by_departed, "readers": readers}),
+            "thread_mint_not_reader",
         ),
     ];
     // A responder may not publish a generation that locks admins out.
@@ -1470,7 +1636,7 @@ pub(crate) fn generate_thread_key() -> Value {
     server.push(bad(
         "a generation whose readers omit admins",
         "verifyGeneration",
-        json!({"chain": "$chain", "generation": no_admins}),
+        json!({"chain": "$chain", "generation": no_admins, "readers": readers}),
         "thread_admins_omitted",
     ));
     // Membership is the signer's permissions at the head it signed at, the
@@ -1549,7 +1715,7 @@ pub(crate) fn generate_thread_key() -> Value {
         named(
             ok(
                 "verifyGeneration",
-                json!({"chain": "$chainBootstrap", "generation": at_genesis}),
+                json!({"chain": "$chainBootstrap", "generation": at_genesis, "readers": [purpose("admin")]}),
                 json!({"ok": true}),
             ),
             "the founder's generation in the bootstrap",
@@ -1557,26 +1723,27 @@ pub(crate) fn generate_thread_key() -> Value {
         bad(
             "a new upload of the founder's generation after their role is revoked",
             "verifyGeneration",
-            json!({"chain": "$chainFounderRevoked", "generation": gen2}),
+            json!({"chain": "$chainFounderRevoked", "generation": gen2, "readers": readers}),
             "thread_signer_revoked",
         ),
         bad(
             "a new upload of a generation signed by a hub member who reads none of its groups",
             "verifyGeneration",
-            json!({"chain": "$chain", "generation": by_non_reader}),
+            json!({"chain": "$chain", "generation": by_non_reader, "readers": claim}),
             "thread_mint_not_reader",
         ),
         bad(
             "a generation the founder signed after their role was revoked",
             "verifyGeneration",
-            json!({"chain": "$chainFounderRevoked", "generation": after_revocation}),
+            json!({"chain": "$chainFounderRevoked", "generation": after_revocation, "readers": claim}),
             "thread_unauthorised_signer",
         ),
     ]);
     let mut out = f.header();
-    out["description"] = json!("Thread keys (wire spec §2.7): a server-minted generation 1 (no signer, no secret returned), the client-minted generation 2 on first open, generation 3 on claim to the claimant's user group and admins, messages under each, and the unsigned-seal, unsigned-generation, bad-signature and format refusals. A signed generation is judged at the heads it pins: its signer's device active at `signerUserHead`, its user holding a hub permission at `head` — the founder's in the bootstrap (`chainBootstrap`, the genesis and the admins group). The server's write guard (`verifyGeneration`) also refuses a signer no longer entitled now (`thread_signer_revoked`: the founder once a second admin revokes their role, `chainFounderRevoked`), a generation signed after the revocation (`thread_unauthorised_signer`), a generation whose signer reads none of its groups (`thread_mint_not_reader`), and one whose readers omit admins (`thread_admins_omitted`). A reader refuses, on adoption, a generation whose signer read none of its groups at the head it pins (`thread_unauthorised_signer`, rule 5).");
+    out["description"] = json!("Thread keys (wire spec §2.7): a server-minted generation 1 (no signer, no secret returned), the client-minted generation 2 on first open, generation 3 on claim to the claimant's user group and admins, messages under each, and the unsigned-seal, unsigned-generation, bad-signature and format refusals. A signed generation is judged at the heads it pins: its signer's device active at `signerUserHead`, its user holding a hub permission at `head` — the founder's in the bootstrap (`chainBootstrap`, the genesis and the admins group). The server's write guard (`verifyGeneration`) also refuses a signer no longer entitled now (`thread_signer_revoked`: the founder once a second admin revokes their role, `chainFounderRevoked`), a generation signed after the revocation (`thread_unauthorised_signer`), a generation whose signer reads none of its groups (`thread_mint_not_reader`), and one whose readers omit admins (`thread_admins_omitted`). A reader refuses, on adoption, a generation whose signer read none of its groups at the head it pins (`thread_unauthorised_signer`, rule 5). Each signed generation signs its reader set (`readers`, #4035): a reader refuses a header to a group outside it and the server a set other than the thread rule's (`thread_readers_mismatch`), the shape is judged on the signed set, and a generation whose signer is no longer a member of any of its groups at the current state (`chainResponderLeft`) stays adoptable for its history but is sealed to by no client or server (`thread_signer_revoked`) and stored by no server (`thread_mint_not_reader`).");
     out["chainBootstrap"] = serde_json::to_value(boot_input).unwrap();
     out["chainFounderRevoked"] = serde_json::to_value(revoked_input).unwrap();
+    out["chainResponderLeft"] = serde_json::to_value(left_input).unwrap();
     out["thread"] = json!(thread);
     out["steps"] = Value::Array(steps);
     out["serverSteps"] = Value::Array(server);
