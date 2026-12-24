@@ -152,6 +152,7 @@ routes.post('/header-work',
     const hubId = c.get('hubId') as string
     const services = c.get('services')
     if (await checkRateLimit(services.rateLimits, `header-work:${hubId}:${c.get('pubkey')}`, HEADER_WORK_PAGES_PER_MINUTE)) {
+      c.header('Retry-After', '60')
       return c.json({ error: 'Too many re-wrap pages this minute', code: 'rate_limited' }, 429)
     }
     const { cursor } = c.req.valid('json')

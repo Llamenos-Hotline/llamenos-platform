@@ -1192,16 +1192,18 @@ function judgeTier(ctx: WorkContext, headers: SealedHeader[], { source, readers,
     } else if (view.pendingRotation.has(g.group)) blocked = true
     else movable.push(h)
   }
+  // #4034 review F4: an `admin` header a non-manager added is provisional —
+  // nothing checked that it wraps the tier's key — so it never counts as the
+  // reader a deletion leaves behind; a manager who reads the tier through
+  // another header writes its own in its place.
+  const provisionalHeader = threadContent && provisional
+    ? headers.find(h => h.hk === 1 && h.rid === provisional.rid && h.epoch === provisional.epoch && !unmovable.includes(h))
+    : undefined
   const kept = ctx.manager ? headers.filter(h => !unmovable.includes(h)) : headers
-  const deleted = ctx.manager && kept.length > 0 ? unmovable : []
+  const deleted = ctx.manager && kept.some(h => h !== provisionalHeader) ? unmovable : []
   const items: Array<Pick<HeaderWorkItem, 'kind' | 'header' | 'headers' | 'to' | 'replaces'>> = []
   const callerHolds = (h: SealedHeader) => ctx.holders.get(epochKey(h.rid, h.epoch))?.has(ctx.caller) === true
   const adminWritable = admin !== undefined && !view.memberless.has(admin.group)
-  // #4034 review F4: an `admin` header a non-manager added is provisional; a
-  // manager who reads the tier through another header writes its own in its place.
-  const provisionalHeader = threadContent && provisional
-    ? kept.find(h => h.hk === 1 && h.rid === provisional.rid && h.epoch === provisional.epoch)
-    : undefined
   const replace = ctx.manager && adminWritable && provisionalHeader !== undefined && kept.some(h => h !== provisionalHeader && callerHolds(h))
   for (const h of ctx.manager ? movable : []) {
     if (replace && h === provisionalHeader) continue
@@ -1222,10 +1224,12 @@ function judgeTier(ctx: WorkContext, headers: SealedHeader[], { source, readers,
 }
 
 /** Which tier a {@link provisionalAdminHeaders} row names: a message, or a generation of a thread. */
-interface ProvisionalKey { hubId: string; source: 'message' | 'generation'; docId: string; gen: number }
+interface ProvisionalKey { hubId: string; source: 'message' | 'generation'; docId: string; gen: number; threadId: string; messageId: string | null }
 
-function provisionalKey(hubId: string, source: 'message' | 'generation', doc: { doc: string; schemaVersion?: number }): ProvisionalKey {
-  return { hubId, source, docId: doc.doc, gen: source === 'generation' ? doc.schemaVersion ?? 0 : 0 }
+function provisionalKey(hubId: string, source: 'message' | 'generation', doc: { doc: string; schemaVersion?: number; thread?: string }): ProvisionalKey {
+  return source === 'generation'
+    ? { hubId, source, docId: doc.doc, gen: doc.schemaVersion ?? 0, threadId: doc.doc, messageId: null }
+    : { hubId, source, docId: doc.doc, gen: 0, threadId: doc.thread ?? '', messageId: doc.doc }
 }
 
 const provisionalWhere = (k: ProvisionalKey) => and(
@@ -1251,9 +1255,10 @@ async function clearProvisional(tx: Writer, k: ProvisionalKey): Promise<void> {
 async function provisionalForThread(db: Reader, hubId: string, thread: string, messageIds: readonly string[]): Promise<Map<string, { rid: string; epoch: number }>> {
   const rows = await db.select().from(provisionalAdminHeaders).where(and(
     eq(provisionalAdminHeaders.hubId, hubId),
+    eq(provisionalAdminHeaders.threadId, thread),
     or(
-      and(eq(provisionalAdminHeaders.source, 'generation'), eq(provisionalAdminHeaders.docId, thread)),
-      messageIds.length === 0 ? sql`false` : and(eq(provisionalAdminHeaders.source, 'message'), inArray(provisionalAdminHeaders.docId, [...messageIds])),
+      eq(provisionalAdminHeaders.source, 'generation'),
+      messageIds.length === 0 ? sql`false` : inArray(provisionalAdminHeaders.docId, [...messageIds]),
     ),
   ))
   return new Map(rows.map(r => [`${r.source}:${r.docId}:${r.gen}`, { rid: r.rid, epoch: r.epoch }]))

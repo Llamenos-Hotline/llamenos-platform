@@ -1446,6 +1446,7 @@ describe('the re-wrap pass covers every header source (#3716)', () => {
     await appendSigned(hubId, admin, { type: 'role_revoke', user: vol2.pubkey, bundle: 'role-volunteer' })
     await rotateAfterRemoval(hubId, admin)
     const { messageId } = await receive(hubId, contact, 'repair me')
+    const { messageId: lone } = await receive(hubId, contact, 'only the responders header and a junk admin header')
     const admins = await groupId(hubId, ADMINS)
     const sealedHeaders = await headersOf(conv, messageId)
     expect(sealedHeaders.every(h => h.hk === 1)).toBe(true)
@@ -1453,26 +1454,50 @@ describe('the re-wrap pass covers every header source (#3716)', () => {
     // The tier lacks its admin header (as one sealed while admin was memberless does).
     await db.update(messages).set({ headers: sealedHeaders.filter(h => h !== genuineAdmin) }).where(eq(messages.id, messageId))
     for (const c of [admin, vol1]) await c.sync(hubId)
-    expect(await admin.open(hubId, conv, messageId)).toMatch(/^refused:/)
+    // Whether the tier's admin header alone opens it, on the admin's device:
+    // what an admin outside the responders group reads by.
+    const [{ blob }] = await db.select({ blob: messages.encryptedContent }).from(messages).where(eq(messages.id, messageId))
+    const opensByAdmin = async () => {
+      const adminHeaders = (await headersOf(conv, messageId)).filter(h => h.rid === admins.group)
+      try {
+        admin.call('openTier', { format: 2, doc: messageDocRef(hubId, conv, messageId), tier: 'message', blob, headers: adminHeaders })
+        return 'opens'
+      } catch (e) {
+        return (e as Error).message.split(':')[0]
+      }
+    }
     // vol1, a responder, writes an admin header that wraps nothing (the server cannot tell).
     const docScope = { hub: hubId, typeRef: 'message', doc: messageId, schemaVersion: 1, thread: conv }
     const junk: SealedHeader = { ...genuineAdmin, ct: 'ab'.repeat(48) }
     expect(await keys.replaceHeader(vol1.pubkey, docScope, null, junk, 'message', { manager: false })).toBe(true)
     expect(await db.select().from(provisionalAdminHeaders).where(eq(provisionalAdminHeaders.docId, messageId))).toHaveLength(1)
-    expect(await admin.open(hubId, conv, messageId)).toMatch(/^refused:/)
+    expect(await opensByAdmin()).not.toBe('opens')
     // Another responder's add is refused (the tier names admin), and nobody but a manager may replace it.
-    expect((await keys.replaceHeader(vol1.pubkey, docScope, null, junk, 'message', { manager: false }).catch(e => e)).code).toBe('rewrap_not_a_reader')
+    expect((await keys.replaceHeader(vol1.pubkey, docScope, null, junk, 'message', { manager: false }).catch(e => e)).code).toBe('reader_not_declared')
     expect((await keys.replaceHeader(vol1.pubkey, docScope, { tier: junk.tier, hk: 1, rid: junk.rid, epoch: junk.epoch }, genuineAdmin, 'message', { manager: false }).catch(e => e)).code).toBe('rewrap_not_a_reader')
     // A responder's pass is never served the replacement.
     const own = await rewrapPass(hubId, vol1, { manager: false })
     expect(own.kinds.filter(k => k.startsWith('add-replace'))).toEqual([])
+
+    // A provisional admin header is never the reader a ruling-1 deletion
+    // leaves behind: a tier whose only other header nobody can move keeps it.
+    const loneHeaders = await headersOf(conv, lone)
+    const loneAdmin = loneHeaders.find(h => h.rid === admins.group)!
+    const loneScope = { hub: hubId, typeRef: 'message', doc: lone, schemaVersion: 1, thread: conv }
+    await db.update(messages).set({ headers: loneHeaders.filter(h => h !== loneAdmin) }).where(eq(messages.id, lone))
+    expect(await keys.replaceHeader(vol1.pubkey, loneScope, null, { ...loneAdmin, ct: 'cd'.repeat(48) }, 'message', { manager: false })).toBe(true)
+    // Its responders header now names an epoch no current member holds.
+    const unheld = (await headersOf(conv, lone)).map(h => (h.rid === admins.group ? h : { ...h, epoch: 0 }))
+    await db.update(messages).set({ headers: unheld }).where(eq(messages.id, lone))
 
     // The hub admin manages roles and reads the tier through the responders header: its pass replaces the junk.
     const done = await rewrapPass(hubId, admin)
     expect(done.kinds).toContain(`add-replace:${admins.group}`)
     expect(await db.select().from(provisionalAdminHeaders).where(eq(provisionalAdminHeaders.docId, messageId))).toHaveLength(0)
     await admin.sync(hubId)
+    expect(await opensByAdmin()).toBe('opens')
     expect(await admin.read(hubId, conv, messageId)).toBe('repair me')
+    expect(await headersOf(conv, lone)).toEqual(unheld)
   }, SCENARIO_MS * 2)
 
   it('pages by message, not by whole thread: a long thread is worked in bounded pages and every header is reached (#4034 review F2)', async () => {

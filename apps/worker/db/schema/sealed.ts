@@ -19,6 +19,7 @@ import { sql } from 'drizzle-orm'
 import { bigint, check, index, integer, pgTable, primaryKey, smallint, text, timestamp } from 'drizzle-orm/pg-core'
 import { jsonb } from '../bun-jsonb'
 import { CRYPTO_FORMAT_V2, cryptoFormatCheck, cryptoFormatColumn } from '../crypto-format'
+import { conversations, messages } from './conversations'
 import { hubs } from './settings'
 
 export const groupGrants = pgTable(
@@ -177,9 +178,17 @@ export const provisionalAdminHeaders = pgTable(
     gen: integer('gen').notNull(),
     rid: text('rid').notNull(),
     epoch: integer('epoch').notNull(),
+    /** The thread the tier belongs to: the row goes with its conversation (retention, deletion). */
+    threadId: text('thread_id')
+      .notNull()
+      .references(() => conversations.id, { onDelete: 'cascade' }),
+    /** A message tier's message: the row goes with it. */
+    messageId: text('message_id').references(() => messages.id, { onDelete: 'cascade' }),
   },
   (table) => [
     primaryKey({ columns: [table.hubId, table.source, table.docId, table.gen] }),
     check('provisional_admin_headers_source_known', sql`${table.source} IN ('message', 'generation')`),
+    check('provisional_admin_headers_message_named', sql`(${table.source} = 'message') = (${table.messageId} IS NOT NULL)`),
+    index('provisional_admin_headers_thread_idx').on(table.threadId),
   ],
 )

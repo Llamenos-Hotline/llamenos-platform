@@ -37,6 +37,7 @@ import {
   type NotesExportFile,
   type DocRef,
   type HeaderWorkItem,
+  type HeaderWorkResponse,
   type SealedHeader,
   type SealedTier,
   type HostOpenableTierName,
@@ -48,6 +49,7 @@ import {
   type V2Unreachable,
 } from '@protocol/schemas/sealed'
 import { getGrantIndex, getMyGrants, postGrants, postHeaderWork, postRewrap } from './api'
+import { ApiError } from './api/client'
 import { CRYPTO_FORMAT_V2 } from '@protocol/crypto-format'
 import { getErasureNotices, getGrantOutbox, updateErasureNotices, updateGrantOutbox, v2Call, v2OpenTier, v2SealTier, type ErasureNotices } from './platform'
 import { KeyLockedError, getPublicKeyHex, isUnlocked, onLock, onUnlock } from './key-manager'
@@ -677,12 +679,23 @@ export async function rewrapStaleHeaders(hubId: string, { adminOnly }: { adminOn
   const signer = user()
   let replaced = 0
   let pending = 0
+  const resumeKey = `${hubId}:${adminOnly ?? ''}`
   for (let pass = 0; pass < 2; pass++) {
     pending = 0
     let minted = false
-    let cursor: string | undefined
+    let cursor: string | undefined = pass === 0 ? resumeAt.get(resumeKey) : undefined
+    let finished = false
     for (let page = 0; page < MAX_WORK_PAGES; page++) {
-      const work = await postHeaderWork(hubId, { cursor })
+      let work: HeaderWorkResponse
+      try {
+        work = await postHeaderWork(hubId, { cursor })
+      } catch (err) {
+        // Rate limited past the client's own retries: stop here and resume at
+        // this cursor next run, so the pass's tail is never starved by a
+        // restart from the front.
+        if (!(err instanceof ApiError && err.status === 429)) throw err
+        break
+      }
       for (const item of work.items) {
         if (adminOnly !== undefined && !(item.kind === 'add' && !item.replaces && 'group' in item.to && item.to.group === adminOnly)) continue
         try {
@@ -694,8 +707,18 @@ export async function rewrapStaleHeaders(hubId: string, { adminOnly }: { adminOn
           console.warn(`[group-keys] hub ${hubId}: ${item.kind} of ${item.source} ${item.doc.doc}/${item.tier} was not done`, err)
         }
       }
-      if (work.cursor === null) break
+      if (work.cursor === null) {
+        finished = true
+        break
+      }
       cursor = work.cursor
+    }
+    if (finished) resumeAt.delete(resumeKey)
+    else {
+      // Unfinished (rate limited, or the page budget spent): the rest is pending.
+      if (cursor !== undefined) resumeAt.set(resumeKey, cursor)
+      pending++
+      break
     }
     if (!minted) break
   }
@@ -703,8 +726,11 @@ export async function rewrapStaleHeaders(hubId: string, { adminOnly }: { adminOn
   return { replaced, pending }
 }
 
-/** A pass walks at most this many pages a run; the next run starts it again. */
+/** A pass walks at most this many pages a run; the next run resumes where it stopped. */
 const MAX_WORK_PAGES = 1000
+
+/** Where an unfinished pass resumes, by hub (and job): the cursor of its next page. */
+const resumeAt = new Map<string, string>()
 
 /** One item of the pass; whether a header was written (or a generation minted). */
 async function doHeaderWork(hubId: string, signer: string, item: HeaderWorkItem): Promise<boolean> {

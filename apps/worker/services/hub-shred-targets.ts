@@ -115,6 +115,9 @@ export const HUB_SHRED_TARGETS: readonly HubShredTarget[] = [
   // their names remain readable after a shred, and any "what does a shred
   // destroy" analysis must say so.
   ...HUB_KEY_MATERIAL_TABLES.map(table => ({ kind: 'delete-rows' as const, table, scope: BY_HUB })),
+  // Which thread tiers' admin headers are unchecked (#3716): ids and an epoch
+  // only, gone with the headers they describe.
+  { kind: 'delete-rows', table: 'provisional_admin_headers', scope: BY_HUB },
 
   // --- Class B: per-row recipient envelopes -------------------------------
   // There is no items_key table: each row's content key is HPKE-wrapped

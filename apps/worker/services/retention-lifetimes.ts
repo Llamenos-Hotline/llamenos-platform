@@ -57,6 +57,7 @@ export const TABLE_LIFETIMES: Record<string, Lifetime> = {
   // No foreign key to its conversation: `ConversationsService.delete` and the
   // messages purge delete them by name; a hub purge cascades them from `hubs`.
   thread_key_generations: child('conversations'),
+  provisional_admin_headers: child('conversations'),
 
   // --- audit ---------------------------------------------------------------
   audit_log: category('audit_log'),

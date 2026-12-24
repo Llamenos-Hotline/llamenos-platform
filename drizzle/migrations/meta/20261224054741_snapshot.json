@@ -1,5 +1,5 @@
 {
-  "id": "f5738f33-f642-43e8-b2bc-46aeaaf3576a",
+  "id": "de8a567f-d9c0-4468-91bc-cfacb53f0735",
   "prevId": "987807a2-8d9a-480b-b021-ef4e3b3b4190",
   "prevIds": [
     "987807a2-8d9a-480b-b021-ef4e3b3b4190"
@@ -3665,9 +3665,37 @@
           "type": "integer",
           "primaryKey": false,
           "notNull": true
+        },
+        "thread_id": {
+          "name": "thread_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "message_id": {
+          "name": "message_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
         }
       },
-      "indexes": {},
+      "indexes": {
+        "provisional_admin_headers_thread_idx": {
+          "name": "provisional_admin_headers_thread_idx",
+          "columns": [
+            {
+              "expression": "thread_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
       "foreignKeys": {
         "provisional_admin_headers_hub_id_hubs_id_fk": {
           "name": "provisional_admin_headers_hub_id_hubs_id_fk",
@@ -3675,6 +3703,32 @@
           "tableTo": "hubs",
           "columnsFrom": [
             "hub_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "provisional_admin_headers_thread_id_conversations_id_fk": {
+          "name": "provisional_admin_headers_thread_id_conversations_id_fk",
+          "tableFrom": "provisional_admin_headers",
+          "tableTo": "conversations",
+          "columnsFrom": [
+            "thread_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "provisional_admin_headers_message_id_messages_id_fk": {
+          "name": "provisional_admin_headers_message_id_messages_id_fk",
+          "tableFrom": "provisional_admin_headers",
+          "tableTo": "messages",
+          "columnsFrom": [
+            "message_id"
           ],
           "columnsTo": [
             "id"
@@ -3700,6 +3754,10 @@
         "provisional_admin_headers_source_known": {
           "name": "provisional_admin_headers_source_known",
           "value": "\"provisional_admin_headers\".\"source\" IN ('message', 'generation')"
+        },
+        "provisional_admin_headers_message_named": {
+          "name": "provisional_admin_headers_message_named",
+          "value": "(\"provisional_admin_headers\".\"source\" = 'message') = (\"provisional_admin_headers\".\"message_id\" IS NOT NULL)"
         }
       },
       "isRLSEnabled": false
