@@ -215,7 +215,13 @@ final class DeviceIdentityResumeTests: XCTestCase {
     /// The server's chain is complete and verifies in Rust: genesis then a
     /// generation-1 `puk_epoch`, the envelope stored for this device, and this
     /// device recorded the chain's head.
-    private func assertCompleteChain(file: StaticString = #filePath, line: UInt = #line) throws {
+    ///
+    /// `envelopeDevice` is the device that distributed the PUK envelope — this device,
+    /// unless it was restored since: a restore assigns a fresh `deviceId`, and the
+    /// envelope on the server is still the one the original device stored.
+    private func assertCompleteChain(
+        envelopeDevice: String? = nil, file: StaticString = #filePath, line: UInt = #line
+    ) throws {
         let links = SigchainServerURLProtocol.storedLinks
         XCTAssertEqual(links.map { $0["linkType"] as? String }, ["genesis", "puk_epoch"], file: file, line: line)
         let verified = try crypto.verifySigchain(linksJson: try serverChainJson())
@@ -228,7 +234,7 @@ final class DeviceIdentityResumeTests: XCTestCase {
         XCTAssertNotNil(epoch["signPubkey"] as? String, file: file, line: line)
         XCTAssertNotNil(epoch["dhPubkey"] as? String, file: file, line: line)
         let stored = SigchainServerURLProtocol.storedEnvelopes.map { "\($0["deviceId"] ?? ""):\($0["generation"] ?? "")" }
-        XCTAssertEqual(stored, ["\(crypto.deviceId ?? ""):1"], file: file, line: line)
+        XCTAssertEqual(stored, ["\(envelopeDevice ?? crypto.deviceId ?? ""):1"], file: file, line: line)
         XCTAssertEqual(
             try keychain.retrieveString(key: KeychainKey.sigchainHead), "\(user):2:\(verified.headHash)",
             file: file, line: line
@@ -319,6 +325,7 @@ final class DeviceIdentityResumeTests: XCTestCase {
         let head = try keychain.retrieveString(key: KeychainKey.sigchainHead)
         XCTAssertNotNil(head)
         let verified = SigchainServerURLProtocol.storedLinks
+        let originalDevice = try XCTUnwrap(crypto.deviceId)
         let recoveryKey = crypto.generateRecoveryKey()
         let backup = try crypto.createBackup(pin: pin, recoveryKey: recoveryKey)
         crypto.lock()
@@ -338,7 +345,10 @@ final class DeviceIdentityResumeTests: XCTestCase {
         XCTAssertEqual(SigchainServerURLProtocol.storedLinks.map(Self.signedFields), verified.map(Self.signedFields))
         XCTAssertEqual(SigchainServerURLProtocol.storedEnvelopes.count, 1)
         XCTAssertEqual(try keychain.retrieveString(key: KeychainKey.sigchainHead), head)
-        try assertCompleteChain()
+        // No new PUK envelope was distributed either: the one stored is still the
+        // original device's, even though the restored device has a new id.
+        XCTAssertNotEqual(crypto.deviceId, originalDevice)
+        try assertCompleteChain(envelopeDevice: originalDevice)
     }
 
     // MARK: - A re-submission the server does not keep
