@@ -1324,8 +1324,11 @@ function judgeTier(ctx: WorkContext, headers: SealedHeader[], { source, readers,
     if (callerHolds(h)) items.push({ kind: 'rewrap', header: h, headers: kept, to: { group: h.rid } })
   }
   // Ruling 2: opened through a header the caller holds that is not the
-  // provisional one (nothing checked that it wraps the tier's key).
-  const opener = kept.find(h => h.hk === 1 && h !== provisionalHeader && callerHolds(h))
+  // provisional one (nothing checked that it wraps the tier's key) — one this
+  // page does not re-wrap first, so the opener is still stored when the
+  // re-wrap through it is posted.
+  const openers = kept.filter(h => h.hk === 1 && h !== provisionalHeader && callerHolds(h))
+  const opener = openers.find(h => !movable.includes(h)) ?? openers[0]
   if (ctx.manager && proof && opener) {
     for (const h of proven) items.push({ kind: 'rewrap', header: h, via: opener, headers: kept, to: { group: h.rid }, generation: proof.generation })
   }
