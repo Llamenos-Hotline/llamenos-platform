@@ -369,9 +369,13 @@ export type IndexKeyWrap = z.infer<typeof indexKeyWrapSchema>
 
 /**
  * A thread-key generation record (§2.7). `signer`, `signerUser`, `head`,
- * `signerUserHead` and `sig` are null only at generation 1. The two heads are
- * where the signer is judged: its permission at `head`, its device at
+ * `signerUserHead`, `readers` and `sig` are null only at generation 1. The two
+ * heads are where the signer is judged: its permission at `head`, its device at
  * `signerUserHead` — a later removal does not reach back into history.
+ * `readers` is the signed reader set (#4035): the group ids the `thread_key`
+ * tier is sealed to, sorted ascending. A reader refuses a header to a group
+ * outside it, and nothing new is sealed to a generation whose signer is no
+ * longer a member of any of them.
  */
 export const threadGenerationRecordSchema = z.object({
   thread: idSchema,
@@ -382,6 +386,7 @@ export const threadGenerationRecordSchema = z.object({
   signerUser: hex32Schema.nullable(),
   head: chainHeadSchema.nullable(),
   signerUserHead: chainHeadSchema.nullable(),
+  readers: z.array(hex16Schema).min(1).max(MAX_SEALED_HEADERS).nullable(),
   sig: ed25519SignatureHexSchema.nullable(),
 })
 export type ThreadGenerationRecord = z.infer<typeof threadGenerationRecordSchema>
@@ -573,7 +578,8 @@ export interface V2ServerOps {
    */
   currentEpochs: { request: { chain: HubChainInput; existing?: GroupGrantIndex[] }; answer: CurrentEpochsResponse & { pendingRotation: string[]; memberless: string[]; lapsed: string[]; unheld: string[] } }
   mintThreadGen1: { request: { chain: HubChainInput; thread: string; readers: GroupRef[]; existing?: GroupGrantIndex[] }; answer: MintedGeneration1 }
-  verifyGeneration: { request: { chain: HubChainInput; generation: ThreadGeneration }; answer: { ok: true } }
+  /** `readers` is the thread's reader rule: the signed reader set must name exactly its groups (`thread_readers_mismatch`, #4035). */
+  verifyGeneration: { request: { chain: HubChainInput; generation: ThreadGeneration; readers: GroupRef[] }; answer: { ok: true } }
   /** `false` once the generation's signing device is removed or its signer holds no hub permission: it takes nothing new. */
   threadSignerCurrent: { request: { chain: HubChainInput; record: ThreadGenerationRecord }; answer: { current: boolean } }
   threadRid: { request: { hub: string; thread: string }; answer: { rid: string } }

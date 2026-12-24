@@ -1190,13 +1190,14 @@ describe('each sealed document type holds its own size bound (#2961 review)', ()
     const thread = crypto.randomUUID()
     const readers = [{ kind: 'purpose' as const, subject: 'members' }, { kind: 'purpose' as const, subject: 'admin' }]
     await db.transaction(tx => keys.mintGeneration1(tx, hubId, thread, readers))
-    await vol.load(hubId)
-    vol.call('adoptGrants', { hub: hubId, grants: await keys.grantsFor(hubId, vol.pubkey) })
-    const g2 = vol.call<ThreadGeneration>('mintThread', { hub: hubId, thread, gen: 2, readers })
+    // A signed generation's reader set has a thread's shape (§2.7, #4035):
+    // admins alone, as a waiting thread on a channel with no responders has.
+    const signedReaders = [{ kind: 'purpose' as const, subject: 'admin' }]
+    const g2 = admin.call<ThreadGeneration>('mintThread', { hub: hubId, thread, gen: 2, readers: signedReaders })
     const inflated = { ...g2, sealed: { ...g2.sealed, blob: g2.sealed.blob + '00'.repeat(1024) } }
-    const tooLarge = await db.transaction(tx => keys.putGeneration(tx, hubId, vol.pubkey, thread, inflated, readers)).catch(e => e)
+    const tooLarge = await db.transaction(tx => keys.putGeneration(tx, hubId, admin.pubkey, thread, inflated, signedReaders)).catch(e => e)
     expect(tooLarge).toMatchObject({ status: 413, code: 'sealed_too_large' })
-    await db.transaction(tx => keys.putGeneration(tx, hubId, vol.pubkey, thread, g2, readers))
+    await db.transaction(tx => keys.putGeneration(tx, hubId, admin.pubkey, thread, g2, signedReaders))
     expect((await keys.currentGeneration(thread))!.gen).toBe(2)
   })
 })
@@ -1225,28 +1226,33 @@ describe('sealFor and thread keys (§2.7)', () => {
     expect(vol.call<{ gen: number }>('adoptThread', { hub: hubId, generation: gens[0] })).toEqual({ gen: 1 })
     expect(text(vol.call<{ plaintextHex: string }>('openTier', { format: 2, doc: { hub: hubId, typeRef: 'message', doc: 'm-1', schemaVersion: 1, thread }, tier: 'message', blob: msg.blob, headers: msg.headers }).plaintextHex)).toBe('inbound')
 
-    // The first opener mints generation 2; a racing second generation 2 loses with 409.
-    const g2 = vol.call<ThreadGeneration>('mintThread', { hub: hubId, thread, gen: 2, readers })
-    await db.transaction(tx => keys.putGeneration(tx, hubId, vol.pubkey, thread, g2, readers))
+    // The first opener mints generation 2; a racing second generation 2 loses
+    // with 409. A signed generation's reader set has a thread's shape (§2.7,
+    // #4035): here admins alone, as on a channel with no responders group.
+    const signedReaders = [{ kind: 'purpose' as const, subject: 'admin' }]
+    const g2 = admin.call<ThreadGeneration>('mintThread', { hub: hubId, thread, gen: 2, readers: signedReaders })
+    await db.transaction(tx => keys.putGeneration(tx, hubId, admin.pubkey, thread, g2, signedReaders))
     expect((await keys.currentGeneration(thread))!.gen).toBe(2)
-    const racer = admin.call<ThreadGeneration>('mintThread', { hub: hubId, thread, gen: 2, readers })
-    await expect(db.transaction(tx => keys.putGeneration(tx, hubId, admin.pubkey, thread, racer, readers))).rejects.toMatchObject({ status: 409 })
-    // An unsigned generation after 1 is refused by name.
-    const unsigned = { ...g2, record: { ...g2.record, gen: 3, signer: null, signerUser: vol.pubkey, sig: null } }
-    expect(((await db.transaction(tx => keys.putGeneration(tx, hubId, vol.pubkey, thread, unsigned, readers)).catch(e => e)) as V2RejectedError).reason).toBe('thread_unsigned_generation')
-    // A generation sealed to a reader set the thread does not declare is refused by name.
-    const wider = vol.call<ThreadGeneration>('mintThread', { hub: hubId, thread, gen: 3, readers })
-    expect(((await db.transaction(tx => keys.putGeneration(tx, hubId, vol.pubkey, thread, wider, [{ kind: 'purpose', subject: 'admin' }])).catch(e => e)) as V2RejectedError).reason).toBe('reader_not_declared')
-    // A responder cannot publish a generation that locks admins out: the crate
-    // will not mint one, and the server's write guard refuses one whose
-    // headers leave admins out, and any declared reader set without them.
-    expect(() => vol.call('mintThread', { hub: hubId, thread, gen: 3, readers: [readers[0]] })).toThrow(/^thread_admins_omitted:/)
-    const adminGroup = (await keys.currentEpochs(hubId)).groups.find(g => g.kind === 'purpose' && g.subject === 'admin')!.group
-    const lockedOut = { ...wider, sealed: { ...wider.sealed, headers: wider.sealed.headers.filter(h => h.rid !== adminGroup) } }
-    expect(lockedOut.sealed.headers.length).toBe(wider.sealed.headers.length - 1)
+    const racer = admin.call<ThreadGeneration>('mintThread', { hub: hubId, thread, gen: 2, readers: signedReaders })
+    await expect(db.transaction(tx => keys.putGeneration(tx, hubId, admin.pubkey, thread, racer, signedReaders))).rejects.toMatchObject({ status: 409 })
     const refuse = async (g: ThreadGeneration, declared: typeof readers) =>
-      ((await db.transaction(tx => keys.putGeneration(tx, hubId, vol.pubkey, thread, g, declared)).catch(e => e)) as V2RejectedError).reason
-    expect(await refuse(lockedOut, readers)).toBe('thread_admins_omitted')
+      ((await db.transaction(tx => keys.putGeneration(tx, hubId, admin.pubkey, thread, g, declared)).catch(e => e)) as V2RejectedError).reason
+    // An unsigned generation after 1 is refused by name.
+    const unsigned = { ...g2, record: { ...g2.record, gen: 3, signer: null, signerUser: admin.pubkey, readers: null, sig: null } }
+    expect(await refuse(unsigned, signedReaders)).toBe('thread_unsigned_generation')
+    // A generation whose signed reader set is not the thread's rule is refused by name.
+    const next = admin.call<ThreadGeneration>('mintThread', { hub: hubId, thread, gen: 3, readers: signedReaders })
+    expect(await refuse(next, readers)).toBe('thread_readers_mismatch')
+    // A client cannot publish a generation that locks admins out: the crate
+    // will not mint one (nor one whose reader set has no thread's shape), and
+    // the server's write guard refuses one whose headers leave admins out, and
+    // any declared reader set without them.
+    expect(() => vol.call('mintThread', { hub: hubId, thread, gen: 3, readers: [readers[0]] })).toThrow(/^thread_admins_omitted:/)
+    expect(() => admin.call('mintThread', { hub: hubId, thread, gen: 3, readers })).toThrow(/^thread_unauthorised_signer:/)
+    const adminGroup = (await keys.currentEpochs(hubId)).groups.find(g => g.kind === 'purpose' && g.subject === 'admin')!.group
+    const lockedOut = { ...next, sealed: { ...next.sealed, headers: gens[0]!.sealed.headers.filter(h => h.rid !== adminGroup) } }
+    expect(lockedOut.sealed.headers.length).toBe(1)
+    expect(await refuse(lockedOut, signedReaders)).toBe('thread_admins_omitted')
     expect(await refuse(lockedOut, [readers[0]])).toBe('thread_admins_omitted')
     expect((await keys.currentGeneration(thread))!.gen).toBe(2)
   })

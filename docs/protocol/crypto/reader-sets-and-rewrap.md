@@ -37,11 +37,15 @@ It never adds a different one:
 - A thread's current generation is never changed in place. The next one is
   minted instead.
 - A message is never moved from one generation to another. A responders or
-  user group is never added. Both wait for the signed reader set (#4035).
-- A signed generation (generation 2 onwards) never loses a header. Its header
-  set is what every reader's adoption checks: `admin`, at most one other group,
-  and the signer a member of one of them. Deleting a header could make the
-  generation unadoptable for the readers who kept theirs. Only the unsigned
+  user group is never added. A signed generation now carries its signed reader
+  set (§2.7, #4044), which these operations would prove their targets from; they
+  are still to be built (#4035).
+- A signed generation (generation 2 onwards) never loses a header. Every
+  reader's adoption judges its signed reader set (`admin`, at most one other
+  group, the signer a member of one of them) and refuses a header outside that
+  set (`thread_readers_mismatch`); a missing header is not refused. So deleting
+  one no longer makes the generation unadoptable, but the pass still keeps it
+  until ruling 1 is extended to signed generations (#4035). Only the unsigned
   generation 1, a group-sealed message and a generic document lose a stale
   header nobody can move (ruling 1), and only while a header that a current
   reader opens stays on the tier.

@@ -138,8 +138,9 @@ ThreadGeneration = {
               "signer": hex (32) | null, "signerUser": hex (32) | null,
               "head": { "seq": int, "hash": hex (32) } | null,           // hub head it was minted at
               "signerUserHead": { "seq": int, "hash": hex (32) } | null, // signer's user head then
+              "readers": hex (16)[] | null,  // signed reader set: the groups the tier is sealed to, sorted (#4035)
               "sig": hex (64) | null },
-              // the last five are null only at generation 1, which the server mints
+              // the last six are null only at generation 1, which the server mints
   "sealed": SealedTier            // the generation's secret, the `thread-key` tier (5)
 }
 ```

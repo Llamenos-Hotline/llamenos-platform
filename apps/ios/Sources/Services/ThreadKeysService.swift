@@ -18,8 +18,10 @@ import Foundation
 /// mints the next generation. The server refuses any other reader set; a lost
 /// race (409) re-reads and adopts the winner's generation.
 ///
-/// A generation's signature covers its record, not its headers: who its secret was
-/// sealed to is metadata the server serves. So a reply is SEALED only to a fresh
+/// A generation's signature covers its record and its reader set (`readers`, #4035),
+/// not its headers: the crate refuses, on adoption, a header to a group outside the
+/// signed set, but which epochs the headers name is metadata the server serves. So a
+/// reply is SEALED only to a fresh
 /// generation this device minted itself this session — the one reader set it chose —
 /// and otherwise this device mints its own. Judging by served headers alone would let a
 /// server present an old generation, whose secret a removed member still holds, as
@@ -84,12 +86,15 @@ final class ThreadKeysService: ConversationThreadKeys {
     }
 
     /// Whether `generation` serves the thread's readers now: signed (generation 1 is
-    /// the server's, and clients seal nothing to it), and sealed to exactly the
-    /// rule's groups, each at its current epoch per this device's verified chain.
+    /// the server's, and clients seal nothing to it), its SIGNED reader set
+    /// (`record.readers`, #4035) exactly the rule's groups, and sealed to each of them
+    /// at its current epoch per this device's verified chain.
     static func isFresh(_ generation: ThreadGeneration, readers: [(kind: String, subject: String)], groups: [HubChainGroup]) -> Bool {
         guard generation.record.signer != nil else { return false }
         let wanted = readers.map { reader in groups.first { $0.kind.rawValue == reader.kind && $0.subject == reader.subject } }
         guard wanted.allSatisfy({ $0 != nil }) else { return false }
+        let wantedIds = Array(Set(wanted.compactMap { $0?.group })).sorted()
+        guard (generation.record.readers ?? []) == wantedIds else { return false }
         let headers = generation.sealed.headers
         return headers.count == wanted.count && wanted.allSatisfy { group in
             headers.contains { $0.hk == 1 && $0.rid == group!.group && $0.epoch == group!.epoch }

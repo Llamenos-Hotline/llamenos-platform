@@ -387,10 +387,15 @@ describe('the thread key follows the conversation\'s readers (wire §2.7 rules 2
     await vol2.adoptThread(hubId, conv)
     const g2 = vol2.call<ThreadGeneration>('mintThread', { hub: hubId, thread: conv, gen: 2, readers: waitingReaders })
     await service.putThreadGeneration(conv, vol2.pubkey, g2)
-    // A generation to any other reader set is refused by name. A responder
-    // may mint it, but the declared waiting-thread readers do not include members.
-    const wider = vol1.call<ThreadGeneration>('mintThread', { hub: hubId, thread: conv, gen: 3, readers: [{ kind: 'purpose', subject: 'members' }, ADMINS] })
-    expect(((await service.putThreadGeneration(conv, vol1.pubkey, wider).catch(e => e)) as V2RejectedError).reason).toBe('reader_not_declared')
+    // A generation to any other reader set is refused by name. The crate will
+    // not even mint one no reader would adopt (members is no thread reader);
+    // one of an allowed shape that is not this thread's rule — admins alone,
+    // on a waiting SMS thread — is minted, signed, and refused by the server,
+    // which compares the SIGNED reader set with the rule (#4035).
+    expect(() => vol1.call('mintThread', { hub: hubId, thread: conv, gen: 3, readers: [{ kind: 'purpose', subject: 'members' }, ADMINS] })).toThrow(/^thread_unauthorised_signer:/)
+    await admin.sync(hubId)
+    const narrower = admin.call<ThreadGeneration>('mintThread', { hub: hubId, thread: conv, gen: 3, readers: [ADMINS] })
+    expect(((await service.putThreadGeneration(conv, admin.pubkey, narrower).catch(e => e)) as V2RejectedError).reason).toBe('thread_readers_mismatch')
     expect((await keys.generations(conv)).map(g => g.record.gen)).toEqual([1, 2])
 
     // Inbound now seals to generation 2, which every responder adopts.
@@ -1513,8 +1518,8 @@ describe('the re-wrap pass covers every header source (#3716)', () => {
     const gens = await keys.generations(conv)
     const next = admin.call<ThreadGeneration>('mintThread', { hub: hubId, thread: conv, gen: gens.at(-1)!.record.gen + 1, readers: threadReadersFor('sms', observer.pubkey) })
     expect(next.sealed.headers.map(h => h.rid)).toContain(accomplice.group)
-    // (An honest server would not store it: its readers are not the thread's.)
-    expect(await service.putThreadGeneration(conv, admin.pubkey, next).catch((e: { code?: string }) => e.code)).toBe('reader_not_declared')
+    // (An honest server would not store it: its SIGNED reader set is not the thread's rule, #4035.)
+    expect(await service.putThreadGeneration(conv, admin.pubkey, next).catch((e: { code?: string }) => e.code)).toBe('thread_readers_mismatch')
     // The move is refused by the crate, with or without `to`...
     const doc = messageDocRef(hubId, conv, messageId)
     for (const extra of [{}, { to: ADMINS }]) {
@@ -1726,10 +1731,12 @@ describe('the re-wrap pass covers every header source (#3716)', () => {
     await freshSession(admin, hubId)
     expect(await admin.adoptThread(hubId, conv)).toContain(2)
     expect(await admin.read(hubId, conv, messageId)).toBe('sealed to generation 2')
-    // Without the pass's restraint the crate refuses it: generation 2 with only
-    // its admin header names no group its signer read.
+    // Adoption no longer depends on the headers the server keeps (#4035): the
+    // generation's SIGNED reader set still names the user group its signer
+    // read, so generation 2 with only its admin header still adopts. The pass
+    // keeps the header anyway until ruling 1 is extended to signed generations.
     const adminOnly = { ...gen2After!, sealed: { ...gen2After!.sealed, headers: gen2After!.sealed.headers.filter(h => h.rid !== user2.group) } }
-    expect(() => admin.call('adoptThread', { hub: hubId, generation: adminOnly })).toThrow(/^thread_unauthorised_signer/)
+    expect(admin.call<{ gen: number }>('adoptThread', { hub: hubId, generation: adminOnly }).gen).toBe(2)
   }, SCENARIO_MS * 2)
 
   it("Fable's scenario B (#4034 review F1): a responders group loses its last member; the generation a responder signed keeps its responders header, and the admins still adopt it and read", async () => {
@@ -1815,9 +1822,11 @@ describe('the re-wrap pass covers every header source (#3716)', () => {
     await freshSession(vol1, hubId)
     expect(await vol1.adoptThread(hubId, conv)).toContain(2)
     expect(await vol1.read(hubId, conv, messageId)).toBe('on generation 2')
-    // Without its admin header the crate refuses the generation to the responder.
+    // Without its admin header the generation still adopts for the responder:
+    // its SIGNED reader set names admins, so a header the server withholds
+    // changes nothing about who reads it (#4035).
     const smsOnly = { ...gen2After!, sealed: { ...gen2After!.sealed, headers: gen2After!.sealed.headers.filter(h => h.rid !== admins0.group) } }
-    expect(() => vol1.call('adoptThread', { hub: hubId, generation: smsOnly })).toThrow(/^thread_unauthorised_signer/)
+    expect(vol1.call<{ gen: number }>('adoptThread', { hub: hubId, generation: smsOnly }).gen).toBe(2)
   }, SCENARIO_MS * 2)
 
   it('ruling 1 deletes only beside a header a current reader opens (#4034 review F3): a lapsed user-group header is not one', async () => {

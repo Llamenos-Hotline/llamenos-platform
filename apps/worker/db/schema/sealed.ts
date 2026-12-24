@@ -139,6 +139,12 @@ export const threadKeyGenerations = pgTable(
     /** The signer's user-chain head at signing: its device is judged there. */
     signerUserHeadSeq: integer('signer_user_head_seq'),
     signerUserHeadHash: text('signer_user_head_hash'),
+    /**
+     * The signed reader set (#4035): the group ids the `thread_key` tier is
+     * sealed to, sorted ascending, inside the signature. `null` only for
+     * generation 1.
+     */
+    readers: jsonb('readers').$type<string[]>(),
     sig: text('sig'),
     /** The `thread_key` tier: its blob and headers, as the crate seals them. */
     sealed: jsonb('sealed').notNull(),
@@ -150,7 +156,7 @@ export const threadKeyGenerations = pgTable(
     check('thread_key_generations_gen_positive', sql`${table.gen} >= 1`),
     check(
       'thread_key_generations_signed_after_1',
-      sql`(${table.gen} = 1) OR (${table.signer} IS NOT NULL AND ${table.signerUser} IS NOT NULL AND ${table.sig} IS NOT NULL AND ${table.headSeq} IS NOT NULL AND ${table.headHash} IS NOT NULL AND ${table.signerUserHeadSeq} IS NOT NULL AND ${table.signerUserHeadHash} IS NOT NULL)`,
+      sql`(${table.gen} = 1) OR (${table.signer} IS NOT NULL AND ${table.signerUser} IS NOT NULL AND ${table.sig} IS NOT NULL AND ${table.headSeq} IS NOT NULL AND ${table.headHash} IS NOT NULL AND ${table.signerUserHeadSeq} IS NOT NULL AND ${table.signerUserHeadHash} IS NOT NULL AND ${table.readers} IS NOT NULL)`,
     ),
     index('thread_key_generations_hub_idx').on(table.hubId),
   ],

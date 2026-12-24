@@ -91,8 +91,10 @@ interface ConversationThreadKeys {
  * seals to), a claim, a transfer and a rotation of a reader group. The server refuses
  * any other reader set. A lost race (409) re-reads and adopts the winner's generation.
  *
- * A generation's signature covers its record, not its headers: who its secret was
- * sealed to is metadata the server serves. So a reply is SEALED only to a fresh
+ * A generation's signature covers its record and its reader set (`readers`, #4035), not
+ * its headers: the crate refuses, on adoption, a header to a group outside the signed
+ * set, but which epochs the headers name is metadata the server serves. So a reply is
+ * SEALED only to a fresh
  * generation this device minted itself this session, the one reader set it chose, and
  * otherwise this device mints its own. If served headers alone decided, a server could
  * present an old generation, whose secret a removed member still holds, as sealed to
@@ -334,13 +336,15 @@ class ThreadKeysService @Inject constructor(
 
         /**
          * Whether [generation] serves the thread's readers now. It must be signed
-         * (generation 1 is the server's, and clients seal nothing to it), and sealed to
-         * exactly the rule's groups, each at its current epoch per this device's
+         * (generation 1 is the server's, and clients seal nothing to it), its SIGNED
+         * reader set (`record.readers`, #4035) must be exactly the rule's groups, and it
+         * must be sealed to each of them at its current epoch per this device's
          * verified chain.
          */
         fun isFresh(generation: SharedGeneration, readers: List<Reader>, groups: List<HubChainGroup>): Boolean {
             if (generation.record.signer == null) return false
             val wanted = readers.map { r -> groups.firstOrNull { it.kind.value == r.kind && it.subject == r.subject } ?: return false }
+            if ((generation.record.readers ?: emptyList()) != wanted.map { it.group }.distinct().sorted()) return false
             val headers = generation.sealed.headers
             return headers.size == wanted.size && wanted.all { group ->
                 headers.any { it.hk == 1 && it.rid == group.group && it.epoch == group.epoch.toLong() }

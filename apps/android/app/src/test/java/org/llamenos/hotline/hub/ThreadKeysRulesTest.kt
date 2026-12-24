@@ -33,8 +33,17 @@ class ThreadKeysRulesTest {
     private val assignee = group(SharedKind.User, USER, "g-user", 1)
     private val groups = listOf(responders, admins, assignee)
 
-    private fun generation(signer: String?, vararg to: Pair<String, Long>) = SharedGeneration(
-        record = SharedGenerationRecord(format = 2, gen = 2, pk = "11".repeat(32), thread = "conv-1", sig = signer?.let { "22".repeat(64) }, signer = signer),
+    /** A generation whose signed reader set is its headers' groups, sorted (#4035), unless [signed] names one. */
+    private fun generation(signer: String?, vararg to: Pair<String, Long>, signed: List<String>? = null) = SharedGeneration(
+        record = SharedGenerationRecord(
+            format = 2,
+            gen = 2,
+            pk = "11".repeat(32),
+            thread = "conv-1",
+            sig = signer?.let { "22".repeat(64) },
+            signer = signer,
+            readers = signer?.let { signed ?: to.map { it.first }.sorted() },
+        ),
         sealed = Sealed(
             blob = "",
             headers = to.map { (rid, epoch) ->
@@ -111,6 +120,19 @@ class ThreadKeysRulesTest {
         val readers = ThreadKeysService.threadReaders("sms", USER)
         assertFalse(
             ThreadKeysService.isFresh(generation("dev", "g-user" to 1L, "g-admin" to 3L, "g-resp" to 1L), readers, groups),
+        )
+    }
+
+    @Test
+    fun `the signed reader set, not the served headers, is compared with the rule`() {
+        val readers = ThreadKeysService.threadReaders("sms", USER)
+        assertFalse(ThreadKeysService.isFresh(generation("dev", "g-user" to 1L, "g-admin" to 3L, signed = listOf("g-admin")), readers, groups))
+        assertFalse(
+            ThreadKeysService.isFresh(
+                generation("dev", "g-user" to 1L, "g-admin" to 3L, signed = listOf("g-admin", "g-resp", "g-user")),
+                readers,
+                groups,
+            ),
         )
     }
 

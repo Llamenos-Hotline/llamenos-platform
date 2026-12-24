@@ -75,9 +75,10 @@ vi.mock('./group-keys', () => ({
 
 const tk = await import('./thread-keys')
 
-function generation(gen: number, signed: boolean, headers: Array<[string, number]>): ThreadGeneration {
+/** A generation whose signed reader set is `readers`, by default its headers' groups, sorted (#4035). */
+function generation(gen: number, signed: boolean, headers: Array<[string, number]>, readers: string[] = headers.map(([rid]) => rid).sort()): ThreadGeneration {
   return {
-    record: { thread: 'conv-1', gen, format: 2, pk: '00', signer: signed ? USER : null, signerUser: signed ? USER : null, head: signed ? HEAD : null, signerUserHead: signed ? HEAD : null, sig: signed ? '0'.repeat(128) : null },
+    record: { thread: 'conv-1', gen, format: 2, pk: '00', signer: signed ? USER : null, signerUser: signed ? USER : null, head: signed ? HEAD : null, signerUserHead: signed ? HEAD : null, readers: signed ? readers : null, sig: signed ? '0'.repeat(128) : null },
     sealed: { tier: 5, blob: '00', headers: headers.map(([rid, epoch]) => ({ tier: 5, hk: 1, rid, epoch, head: HEAD, enc: '00', ct: '00' })) },
   } as ThreadGeneration
 }
@@ -106,6 +107,12 @@ describe('generationIsFresh', () => {
     expect(tk.generationIsFresh(generation(2, true, [[SMS, 1], [ADMINS, 1]]), WAITING, STATE)).toBe(false)
     // After a claim the readers are the assignee's user group and admins.
     expect(tk.generationIsFresh(generation(2, true, [[SMS, 2], [ADMINS, 1]]), { ...WAITING, assignedTo: USER }, STATE)).toBe(false)
+  })
+
+  it('compares the SIGNED reader set with the rule, not the served headers (#4035)', () => {
+    // Headers that match the rule over a signed set that does not: the set is what was signed.
+    expect(tk.generationIsFresh(generation(2, true, [[SMS, 2], [ADMINS, 1]], [ADMINS]), WAITING, STATE)).toBe(false)
+    expect(tk.generationIsFresh(generation(2, true, [[SMS, 2], [ADMINS, 1]], [ADMINS, SMS, 'ff'.repeat(16)].sort()), WAITING, STATE)).toBe(false)
   })
 })
 

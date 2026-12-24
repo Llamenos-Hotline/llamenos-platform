@@ -776,8 +776,10 @@ export class GroupKeysService {
    * Whether `threadId`'s current generation still serves its readers: its
    * thread-key tier is sealed to exactly `readers`, each at its current epoch
    * per the chain, and its signer may still have something new sealed to it —
-   * the signing device is active and the signer holds a hub permission now
-   * (`threadSignerCurrent`, the crate rule a client's freshness check shares).
+   * the signing device is active, the signer holds a hub permission, and it is
+   * a member of one of the generation's signed reader groups now
+   * (`threadSignerCurrent`, the crate rule a client's freshness check shares;
+   * #4035).
    * A claim changes the readers, a removal rotates a group, and a signer's
    * departure ends what their generation takes; each leaves it stale until a
    * client mints the next, and inbound content meanwhile is sealed to the
@@ -908,6 +910,7 @@ export class GroupKeysService {
       headHash: null,
       signerUserHeadSeq: null,
       signerUserHeadHash: null,
+      readers: null,
       sig: null,
       sealed: minted.sealed,
     })
@@ -937,8 +940,10 @@ export class GroupKeysService {
     await holdHubForKeyWrite(tx, hubId)
     const view = await this.chainView(hubId, tx)
     // The crate's guard first, so a generation that omits admins is refused
-    // by that name rather than as a missing declared reader.
-    crate(() => v2ServerCall('verifyGeneration', { chain: view.chain, generation }))
+    // by that name rather than as a missing declared reader. It also refuses
+    // a signed reader set other than the thread rule's groups, and a header
+    // outside it (`thread_readers_mismatch`, #4035).
+    crate(() => v2ServerCall('verifyGeneration', { chain: view.chain, generation, readers }))
     checkHeadersExactly(view, 'thread-key', generation.sealed.headers, readers)
     const signerIsReader = readers.some(ref => resolveGroup(view.groups, ref)?.members.includes(caller))
     if (!signerIsReader) {
@@ -960,6 +965,7 @@ export class GroupKeysService {
       headHash: record.head?.hash ?? null,
       signerUserHeadSeq: record.signerUserHead?.seq ?? null,
       signerUserHeadHash: record.signerUserHead?.hash ?? null,
+      readers: record.readers,
       sig: record.sig,
       sealed: generation.sealed,
     }).onConflictDoNothing().returning({ g: threadKeyGenerations.gen })
@@ -1291,13 +1297,13 @@ function rowToHeader(r: typeof sealedDocumentHeaders.$inferSelect): SealedHeader
   return { tier: r.tier, hk: r.hk, rid: r.rid, epoch: r.epoch, head: { seq: r.headSeq, hash: r.headHash }, enc: r.enc, ct: r.ct }
 }
 
-/** A generation row as its record: the heads are null exactly when the signer is (generation 1). */
+/** A generation row as its record: the heads and the reader set are null exactly when the signer is (generation 1). */
 function rowToRecord(r: typeof threadKeyGenerations.$inferSelect): ThreadGenerationRecord {
   const head = r.headSeq !== null && r.headHash !== null ? { seq: r.headSeq, hash: r.headHash } : null
   const signerUserHead = r.signerUserHeadSeq !== null && r.signerUserHeadHash !== null
     ? { seq: r.signerUserHeadSeq, hash: r.signerUserHeadHash }
     : null
-  return { thread: r.threadId, gen: r.gen, format: r.cryptoFormat, pk: r.pk, signer: r.signer, signerUser: r.signerUser, head, signerUserHead, sig: r.sig }
+  return { thread: r.threadId, gen: r.gen, format: r.cryptoFormat, pk: r.pk, signer: r.signer, signerUser: r.signerUser, head, signerUserHead, readers: r.readers ?? null, sig: r.sig }
 }
 
 function rowToGrant(r: typeof groupGrants.$inferSelect): GroupGrant {

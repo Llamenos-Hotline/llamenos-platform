@@ -1679,6 +1679,12 @@ impl Keyring {
         sealed_groups.require_reader(0)?;
         let recipients = sealed_groups.recipients;
         let readers_of = reader_groups(&recipients);
+        // The signed reader set is every declared group, a memberless one
+        // included (it has no header until it has members, #4035).
+        let reader_set = readers
+            .iter()
+            .map(|r| r.resolve(ctx).map(|g| g.group.clone()))
+            .collect::<Result<Vec<_>, _>>()?;
         let (sk, generation) = thread_key::mint_generation(
             ctx,
             signer_user,
@@ -1687,6 +1693,7 @@ impl Keyring {
             gen,
             CRYPTO_FORMAT_CURRENT,
             &recipients,
+            &reader_set,
             rng,
         )?;
         self.hubs
@@ -1704,8 +1711,13 @@ impl Keyring {
     }
 
     /// Adopt a thread-key generation: verify its record, refuse one whose
-    /// signer read none of its groups ([`thread_key::check_signer_reads`]),
-    /// and open its secret with an epoch secret this device holds.
+    /// headers leave its signed reader set (`thread_readers_mismatch`) or
+    /// whose signer read none of the signed groups
+    /// ([`thread_key::check_signer_reads`], #4035), and open its secret with an
+    /// epoch secret this device holds — through a header the signed set names.
+    /// The signer's standing NOW decides only whether anything new may be
+    /// sealed to it (`thread_signer_revoked`, [`thread_key::check_signer_current`],
+    /// at every seal); reading its history stays open to its readers.
     pub fn adopt_thread(&mut self, hub: &str, generation: &Generation) -> Result<u32, CryptoError> {
         let sk = {
             let ctx = self.ctx(hub)?;
@@ -2313,8 +2325,8 @@ impl ThreadAssignee {
 /// | `currentEpochs` | `{chain, existing?}` | `{head, groups: [{group, kind, subject, epoch, format, members}], pendingRotation, memberless, lapsed, unheld}` — `pendingRotation` is `pendingRotationGroups`' `groups`, from the same verification; `memberless` the groups whose current epoch is memberless, which a tier carries no header for; `lapsed` the groups whose subject has left (a user group of someone holding no role, a revoked connector's group), whose epoch nobody can rotate and nobody current reads; `unheld` the groups whose current epoch the grant index `existing` leaves unheld ([`unheld_epochs`], #3729), which no header may name |
 /// | `sealFor` | `{chain, doc, tier, plaintextHex, groups, threads, inbound?, existing?}` | [`SealedTier`] — no header for a group whose current epoch is memberless; `epoch_memberless` if that leaves no reader, and for every seal while `admin`'s current epoch is memberless except `inbound` (a caller's message on its thread, `message` tier only; `tier_mismatch` otherwise); `epoch_unheld` for a group whose current epoch the grant index `existing` leaves unheld (#3729), and while `admin`'s is, except `inbound`, which leaves such a group out like a memberless one |
 /// | `mintThreadGen1` | `{chain, thread, readers, existing?}` | [`thread_key::MintedGeneration1`] |
-/// | `verifyGeneration` | `{chain, generation}` | `{ok: true}` — the record verifies, its signer is entitled now, and its secret is sealed to `admins` ([`thread_key::verify_generation_for_write`]) |
-/// | `threadSignerCurrent` | `{chain, record}` | `{current}` — `false` once the generation's signing device is removed or its signer holds no hub permission: a generation that may have nothing new sealed to it |
+/// | `verifyGeneration` | `{chain, generation, readers}` | `{ok: true}` — the record verifies, its signer is entitled now and a current member of one of its signed reader groups, its secret is sealed to `admins`, its headers stay inside its signed reader set ([`thread_key::verify_generation_for_write`]), and that set is exactly the groups `readers` (the thread's rule) names (`thread_readers_mismatch`, [`thread_key::check_rule_readers`]) |
+/// | `threadSignerCurrent` | `{chain, record}` | `{current}` — `false` once the generation's signing device is removed, its signer holds no hub permission, or its signer is no longer a member of any group its signed reader set names: a generation that may have nothing new sealed to it |
 /// | `threadRid` | `{hub, thread}` | `{rid}` |
 /// | `rkeyId` | `{format, rkey}` | `{rkeyId}` |
 /// | `threadAssignee` | `{chain, user}` | `{status}` — [`ThreadAssignee`] |
@@ -2458,8 +2470,10 @@ pub fn server_call(op: &str, request: Value) -> Result<Value, CryptoError> {
         }
         "threadSignerCurrent" => {
             // Whether a stored generation may still have something new sealed
-            // to it: its signer's device is active and the signer holds a hub
-            // permission now. A generation whose signer is not is stale (#3247).
+            // to it: its signer's device is active, the signer holds a hub
+            // permission, and it is a member of one of the generation's signed
+            // reader groups now. A generation whose signer is not is stale
+            // (#3247, #4035).
             #[derive(Deserialize)]
             #[serde(deny_unknown_fields)]
             struct R {
@@ -2476,10 +2490,19 @@ pub fn server_call(op: &str, request: Value) -> Result<Value, CryptoError> {
             struct R {
                 chain: HubChainInput,
                 generation: Generation,
+                /// The thread's reader rule (`threadReadersFor`): the signed
+                /// reader set must name exactly these groups (#4035).
+                readers: Vec<GroupRef>,
             }
             let r: R = parse(request, op)?;
             let ctx = HubContext::verify(&r.chain)?;
             thread_key::verify_generation_for_write(&ctx, &r.generation, CRYPTO_FORMAT_CURRENT)?;
+            let rule = r
+                .readers
+                .iter()
+                .map(|g| g.resolve(&ctx).map(|st| st.group.clone()))
+                .collect::<Result<Vec<_>, _>>()?;
+            thread_key::check_rule_readers(&r.generation.record, &rule)?;
             json!({"ok": true})
         }
         "threadRid" => {
@@ -3423,6 +3446,268 @@ mod tests {
         }
     }
 
+    /// #4035: a generation signs its reader set, and a reader takes who reads
+    /// it from that set, never from the headers the server serves. A header to
+    /// a group the set does not name is refused on adoption and by the
+    /// server's store (`thread_readers_mismatch`); a header the server
+    /// withholds is not (it costs availability, never secrecy); a reader set
+    /// altered after signing breaks the signature; and the server stores only
+    /// a set that is exactly the thread rule's groups.
+    #[test]
+    fn a_header_outside_the_signed_reader_set_is_refused() {
+        let (admin, resp) = (device(1), device(3));
+        let r = pk(&resp);
+        let cr = user_chain(&resp);
+        let (mut w, mut kr_a, mut kr_r) = responder_world(&admin, &resp, &cr, &[&resp]);
+        let readers = [purpose(SMS), purpose("admin")];
+        let rule = json!([purpose(SMS), purpose("admin")]);
+        let honest = kr_r
+            .mint_thread(&resp, &r, HUB, "conv-1", 2, &readers)
+            .unwrap();
+        let ctx = HubContext::verify(&w.input()).unwrap();
+        let (sms, admins) = (
+            ctx.group_for("purpose", SMS).unwrap().group.clone(),
+            ctx.group_for("purpose", "admin").unwrap().group.clone(),
+        );
+        assert_eq!(
+            honest.record.readers.as_deref(),
+            Some(thread_key::canonical_readers([sms.as_str(), admins.as_str()]).as_slice()),
+            "the minter signs the rule's groups, sorted"
+        );
+
+        // A third group's header — the admin's own user group, a shape a
+        // claimed thread has — added by the server to the responders'
+        // generation.
+        let a = pk(&admin);
+        let link = kr_a
+            .rotate_group(
+                &admin,
+                &a,
+                &head_of(&w.users[0]),
+                HUB,
+                &GroupRef {
+                    group: None,
+                    kind: Some("user".into()),
+                    subject: Some(a.clone()),
+                },
+                "create",
+                None,
+            )
+            .unwrap()
+            .link;
+        w.b.links.push(link);
+        kr_a.load_hub(&w.input()).unwrap();
+        let ctx = HubContext::verify(&w.input()).unwrap();
+        let user_a = ctx.group_for("user", &a).unwrap().group.clone();
+        let extra = sealed::seal_tier(
+            2,
+            &thread_key::generation_doc(HUB, &honest.record),
+            Tier::ThreadKey,
+            &[7; 32],
+            &[ctx.current_recipient(&user_a).unwrap()],
+            ctx.head(),
+        )
+        .unwrap();
+        let mut widened = honest.clone();
+        widened.sealed.headers.extend(extra.headers);
+        assert_eq!(
+            kr_a.adopt_thread(HUB, &widened).unwrap_err().code(),
+            "thread_readers_mismatch"
+        );
+        assert_eq!(
+            server_call(
+                "verifyGeneration",
+                json!({"chain": w.input(), "generation": widened, "readers": rule}),
+            )
+            .unwrap_err()
+            .code(),
+            "thread_readers_mismatch"
+        );
+
+        // A header the server withholds leaves the signed set intact: the
+        // admin still adopts through its own header.
+        let mut withheld = honest.clone();
+        withheld.sealed.headers.retain(|h| h.rid == admins);
+        assert_eq!(kr_a.adopt_thread(HUB, &withheld).unwrap(), 2);
+
+        // The reader set is signed: swapping it after signing — even for the
+        // claimed-thread shape — is a bad signature, not a different set.
+        let mut swapped = honest.clone();
+        swapped.record.readers = Some(thread_key::canonical_readers([
+            user_a.as_str(),
+            admins.as_str(),
+        ]));
+        assert_eq!(
+            kr_a.adopt_thread(HUB, &swapped).unwrap_err().code(),
+            "thread_bad_signature"
+        );
+        let mut dropped = honest.clone();
+        dropped.record.readers = None;
+        assert_eq!(
+            kr_a.adopt_thread(HUB, &dropped).unwrap_err().code(),
+            "thread_bad_signature"
+        );
+
+        // One encoding per set: unsorted, duplicated, upper-case or empty is
+        // malformed, whoever signed it.
+        let ordered = honest.record.readers.clone().unwrap();
+        for bad in [
+            vec![ordered[1].clone(), ordered[0].clone()],
+            vec![ordered[0].clone(), ordered[0].clone()],
+            vec![ordered[0].to_uppercase(), ordered[1].clone()],
+            vec![],
+        ] {
+            let mut rec = honest.record.clone();
+            rec.readers = Some(bad.clone());
+            rec.sig = Some(hex::encode([0u8; 64]));
+            let g = Generation {
+                record: rec,
+                sealed: honest.sealed.clone(),
+            };
+            assert_eq!(
+                kr_a.adopt_thread(HUB, &g).unwrap_err().code(),
+                "invalid_format",
+                "{bad:?}"
+            );
+        }
+
+        // The server stores only the rule's set: a responders generation
+        // uploaded for a thread whose rule names the claimant is refused.
+        let claim_rule = json!([{"kind": "user", "subject": a}, purpose("admin")]);
+        assert_eq!(
+            server_call(
+                "verifyGeneration",
+                json!({"chain": w.input(), "generation": honest, "readers": claim_rule}),
+            )
+            .unwrap_err()
+            .code(),
+            "thread_readers_mismatch"
+        );
+        server_call(
+            "verifyGeneration",
+            json!({"chain": w.input(), "generation": honest, "readers": rule}),
+        )
+        .unwrap();
+    }
+
+    /// #4035: the signer is judged against the CURRENT chain as well as the
+    /// head it pins. A generation pinned to a head where its signer read the
+    /// thread — minted then, or signed after the signer left and backdated to
+    /// it — whose signer is no longer a member of any of its signed groups is
+    /// refused at every seal and store (`thread_signer_revoked`, and
+    /// `thread_mint_not_reader` for an upload): nothing new reaches a key the
+    /// signer holds. Its history stays adoptable, so admins keep reading what
+    /// was written while the signer was a reader.
+    #[test]
+    fn a_generation_whose_signer_left_its_readers_is_sealed_to_by_nobody() {
+        let (admin, resp) = (device(1), device(3));
+        let r = pk(&resp);
+        let cr = user_chain(&resp);
+        let ca = user_chain(&admin);
+        let (mut w, mut kr_a, mut kr_r) = responder_world(&admin, &resp, &cr, &[&resp]);
+        // The responder also answers calls, so after losing the responders'
+        // permission they still hold a hub permission: only the reader-set
+        // membership question refuses them.
+        w.b.push(
+            &admin,
+            head_of(&ca),
+            bundle_body("role-caller", &["calls:answer"]),
+        )
+        .push(
+            &admin,
+            head_of(&ca),
+            json!({"type": "role_grant", "user": r, "bundle": "role-caller"}),
+        );
+        kr_r.load_hub(&w.input()).unwrap();
+        kr_a.load_hub(&w.input()).unwrap();
+        let readers = [purpose(SMS), purpose("admin")];
+        let rule = json!([purpose(SMS), purpose("admin")]);
+        let while_reader = kr_r
+            .mint_thread(&resp, &r, HUB, "conv-1", 2, &readers)
+            .unwrap();
+        let pinned = HubContext::verify(&w.input()).unwrap().head().clone();
+
+        w.b.push(
+            &admin,
+            head_of(&ca),
+            json!({"type": "role_revoke", "user": r, "bundle": "role-responder"}),
+        );
+        let now = HubContext::verify(&w.input()).unwrap();
+        assert!(now.verified.holds_permissions(&r));
+        kr_r.load_hub(&w.input()).unwrap();
+        kr_a.load_hub(&w.input()).unwrap();
+        // Signed after the revocation, pinning the head where they still read.
+        let backdated = Generation {
+            record: thread_key::sign_record(
+                HUB,
+                &GenerationRecord {
+                    gen: 3,
+                    ..while_reader.record.clone()
+                },
+                &resp.signing_key(),
+                &r,
+                &pinned,
+                &head_of(&cr),
+            ),
+            sealed: while_reader.sealed.clone(),
+        };
+        for g in [&while_reader, &backdated] {
+            thread_key::verify_record(&now, &g.record, 2).unwrap();
+            thread_key::check_signer_reads(&now, g).unwrap();
+            assert_eq!(
+                thread_key::check_signer_current(&now, &g.record)
+                    .unwrap_err()
+                    .code(),
+                "thread_signer_revoked"
+            );
+            assert_eq!(
+                server_call(
+                    "threadSignerCurrent",
+                    json!({"chain": w.input(), "record": g.record}),
+                )
+                .unwrap(),
+                json!({"current": false})
+            );
+            assert_eq!(
+                server_call(
+                    "verifyGeneration",
+                    json!({"chain": w.input(), "generation": g, "readers": rule}),
+                )
+                .unwrap_err()
+                .code(),
+                "thread_mint_not_reader"
+            );
+            assert_eq!(
+                server_step(
+                    "sealFor",
+                    json!({
+                        "chain": w.input(),
+                        "doc": {"hub": HUB, "typeRef": "message", "doc": "msg-9", "schemaVersion": 1, "thread": "conv-1"},
+                        "tier": "message", "plaintextHex": "00", "threads": [g.record],
+                    }),
+                )
+                .unwrap_err()
+                .code(),
+                "thread_signer_revoked"
+            );
+        }
+        // The minter's own seal is refused by the same rule.
+        assert_eq!(
+            kr_r.seal_tier(
+                &message_doc("m-2"),
+                Tier::Message,
+                b"new",
+                &[],
+                std::slice::from_ref(&while_reader.record),
+            )
+            .unwrap_err()
+            .code(),
+            "thread_signer_revoked"
+        );
+        // History: the admin adopts what was signed while the signer read it.
+        assert_eq!(kr_a.adopt_thread(HUB, &while_reader).unwrap(), 2);
+    }
+
     /// A permission to list conversations is not membership in their reader
     /// groups. The minter and the server's generation verifier both refuse it.
     #[test]
@@ -3471,7 +3756,7 @@ mod tests {
         assert_eq!(
             server_call(
                 "verifyGeneration",
-                json!({"chain": w.input(), "generation": while_responder}),
+                json!({"chain": w.input(), "generation": while_responder, "readers": [purpose(SMS), purpose("admin")]}),
             )
             .unwrap_err()
             .code(),
@@ -4201,7 +4486,7 @@ mod tests {
         for g in [&current, &forged(&head_of(&cr)), &before] {
             let code = server_call(
                 "verifyGeneration",
-                json!({"chain": w.input(), "generation": g}),
+                json!({"chain": w.input(), "generation": g, "readers": [purpose(SMS), purpose("admin")]}),
             )
             .unwrap_err()
             .code()
@@ -4214,7 +4499,7 @@ mod tests {
         assert_eq!(
             server_call(
                 "verifyGeneration",
-                json!({"chain": w.input(), "generation": forged(&head_of(&cr))}),
+                json!({"chain": w.input(), "generation": forged(&head_of(&cr)), "readers": [purpose(SMS), purpose("admin")]}),
             )
             .unwrap_err()
             .code(),
@@ -4265,7 +4550,7 @@ mod tests {
             .unwrap();
         server_call(
             "verifyGeneration",
-            json!({"chain": w.input(), "generation": honest}),
+            json!({"chain": w.input(), "generation": honest, "readers": [purpose(SMS), purpose("admin")]}),
         )
         .unwrap();
         let ctx = HubContext::verify(&w.input()).unwrap();
@@ -4275,7 +4560,7 @@ mod tests {
         assert_eq!(
             server_call(
                 "verifyGeneration",
-                json!({"chain": w.input(), "generation": locked_out}),
+                json!({"chain": w.input(), "generation": locked_out, "readers": [purpose(SMS), purpose("admin")]}),
             )
             .unwrap_err()
             .code(),
