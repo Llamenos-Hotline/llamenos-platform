@@ -1306,6 +1306,36 @@ pub(crate) fn generate_thread_key() -> Value {
         json!({"hub": HUB, "generation": three_groups}),
         "thread_unauthorised_signer",
     ));
+    // A purpose group other than a channel's responders is no thread reader:
+    // generation 2's responders header swapped for one to `members`.
+    // Its own seeded stream, so no step after this one moves.
+    let mut r_members = rng("llamenos v2 vectors: thread-key members reader");
+    let now = f.ctx();
+    let members_recipients: Vec<_> = ["members", "admin"]
+        .iter()
+        .map(|s| {
+            now.current_recipient(&now.group_for("purpose", s).unwrap().group)
+                .unwrap()
+        })
+        .collect();
+    let members_reader = sealed::seal_tier_with_rng(
+        2,
+        &thread_key::generation_doc(HUB, &gen2.record),
+        Tier::ThreadKey,
+        &[0; 32],
+        &members_recipients,
+        now.head(),
+        &mut r_members,
+    )
+    .unwrap();
+    let mut members_gen = gen2.clone();
+    members_gen.sealed = members_reader;
+    steps.push(bad(
+        "a generation sealed to admins and a purpose group other than a channel's responders",
+        "adoptThread",
+        json!({"hub": HUB, "generation": members_gen}),
+        "thread_unauthorised_signer",
+    ));
     steps.push(bad(
         "a generation signed by a hub member who reads none of its groups",
         "adoptThread",

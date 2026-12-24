@@ -54,6 +54,11 @@ pub const THREAD_KEY_TYPE: &str = "thread-key";
 /// The reader purpose every generation is sealed to (§2.7): `admins`.
 pub const ADMINS_PURPOSE: &str = "admin";
 
+/// The subject prefix of a channel's responders purpose group, the readers of
+/// an unclaimed thread (§2.7; `respondersGroup` in
+/// `packages/protocol/schemas/sealed.ts`).
+pub const RESPONDERS_PURPOSE_PREFIX: &str = "perm:conversations:claim-";
+
 /// A thread-key generation record (§2.7).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -244,10 +249,12 @@ pub fn verify_record(
 /// history stays adoptable after the signer leaves a group:
 ///
 /// - the generation's `thread_key` tier has one of the reader sets §2.7
-///   allows: `admins`, and at most one other group, which is a purpose group
-///   (the channel's responders) or a user group (the claimant's). Its headers
-///   are not signed, so without this a signer who reads none of the thread's
-///   groups could add a header to a group of their own;
+///   allows: `admins`, and at most one other group, which is a channel's
+///   responders ([`RESPONDERS_PURPOSE_PREFIX`]) or a user group (the
+///   claimant's). Its headers are not signed, so without this a signer who
+///   reads none of the thread's groups could add a header to a group of their
+///   own. Which of those groups the thread's state names is the caller's to
+///   compare; the crate does not know the conversation;
 /// - `signerUser` is a member of one of those groups. A hub member who reads
 ///   none of a thread's groups may not choose its key.
 ///
@@ -285,7 +292,10 @@ pub fn check_signer_reads(ctx: &HubContext, generation: &Generation) -> Result<(
     let shaped = groups.iter().any(|g| is_admins(g))
         && match others.as_slice() {
             [] => true,
-            [g] => g.kind == KIND_PURPOSE || g.kind == KIND_USER,
+            [g] => {
+                g.kind == KIND_USER
+                    || (g.kind == KIND_PURPOSE && g.subject.starts_with(RESPONDERS_PURPOSE_PREFIX))
+            }
             _ => false,
         };
     if !shaped {
