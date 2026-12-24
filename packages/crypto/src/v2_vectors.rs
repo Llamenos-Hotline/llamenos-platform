@@ -604,6 +604,16 @@ pub(crate) fn generate_sealed_document() -> Value {
         json!({"format": 2, "doc": message, "tier": "message", "header": fabricated, "via": [rewrapped], "to": {"kind": "purpose", "subject": "members"}}),
         "invalid_format",
     ));
+    // #3716 ruling 3, deferred (#4034 review round 4, F1): moving a message to
+    // a later thread generation would wrap its key to readers the server
+    // names (the thread's channel and assignee). The op takes no `toThread`
+    // until the reader set is signed (#4035).
+    steps.push(bad(
+        "a re-wrap moving a message to a later thread generation (`toThread`), which the op no longer takes",
+        "rewrap",
+        json!({"format": 2, "doc": message, "tier": "message", "header": rewrapped, "to": {"kind": "purpose", "subject": "admin"}, "toThread": {"thread": "conv-1", "gen": 3}}),
+        "invalid_format",
+    ));
 
     // A header sealed to a key of another format is refused at seal time.
     let mut wrong = ctx.current_recipient(&admin_group).unwrap();
