@@ -130,7 +130,8 @@ harness = false
 # `required-features`: the thread-key rows mint with a seeded RNG (src/bench_seams.rs).
 # Without the feature this target does not exist, so `cargo bench --bench instructions`
 # says so instead of failing to compile, and `--all-targets` skips it. Lint it with
-# `--features bench-seams` (`bun run crypto:clippy` does).
+# `--features bench-seams` alone (it refuses to build with `server` or `mobile`):
+# `bun run crypto:clippy` and CI's "Clippy (bench targets)" step do.
 [[bench]]
 name = "instructions"
 harness = false
