@@ -141,6 +141,36 @@ struct UsersView: View {
     }
 }
 
+// MARK: - RoleChangeConfirmation
+
+/// A role change waiting for the admin to compare the member's key fingerprint (#3971).
+/// Changing a role signs a grant for the member's key, so the change is confirmed only
+/// with that key's fingerprint on screen: there is none to confirm for the role the
+/// member already holds, or for a key the crate refuses (`fingerprint` nil).
+struct RoleChangeConfirmation {
+    let requested: UserRole
+    let fingerprint: String
+
+    init?(current: UserRole, requested: UserRole, fingerprint: String?) {
+        guard requested != current, let fingerprint else { return nil }
+        self.requested = requested
+        self.fingerprint = fingerprint
+    }
+
+    /// The fingerprint under its label, then what to do with it.
+    var message: String {
+        [
+            NSLocalizedString("hub_chain_fingerprint_label", comment: "Key fingerprint"),
+            fingerprint,
+            "",
+            NSLocalizedString(
+                "hub_chain_fingerprint_compare",
+                comment: "Compare the fingerprint before approving or changing roles"
+            ),
+        ].joined(separator: "\n")
+    }
+}
+
 // MARK: - UserRowView
 
 /// A single user row showing display name, pubkey, role badge, and status.
@@ -154,6 +184,9 @@ struct UserRowView: View {
     private var fingerprint: String? {
         try? appState.cryptoService.memberKeyFingerprint(signingPubkeyHex: user.pubkey)
     }
+
+    /// The role change the admin picked and has not yet confirmed against the fingerprint.
+    @State private var pendingRoleChange: RoleChangeConfirmation?
 
     var body: some View {
         HStack(spacing: 12) {
@@ -187,11 +220,13 @@ struct UserRowView: View {
                     statusBadge
                 }
 
-                // Changing a role signs a grant for this key (#3971): the number to compare first.
-                MemberFingerprintView(
-                    fingerprint: fingerprint,
-                    hint: NSLocalizedString("hub_chain_fingerprint_compare", comment: "Compare the fingerprint before approving or changing roles")
-                )
+                // A key the crate refuses is said to be one in the row (#3971). A valid key's
+                // fingerprint is shown where it is compared: in the confirmation of a role
+                // change, the moment its grant is signed. In every row, it and its hint
+                // tripled the row's height and hid most of a large hub's list.
+                if fingerprint == nil {
+                    MemberFingerprintView(fingerprint: nil)
+                }
             }
 
             Spacer()
@@ -221,9 +256,9 @@ struct UserRowView: View {
             Menu {
                 ForEach(UserRole.allCases, id: \.self) { role in
                     Button {
-                        if role != user.userRole, fingerprint != nil {
-                            onRoleChange(role)
-                        }
+                        pendingRoleChange = RoleChangeConfirmation(
+                            current: user.userRole, requested: role, fingerprint: fingerprint
+                        )
                     } label: {
                         HStack {
                             Text(role.displayName)
@@ -240,6 +275,21 @@ struct UserRowView: View {
             // to compare, never for one the crate refuses (#3971).
             .disabled(fingerprint == nil)
             .accessibilityIdentifier("role-menu-\(user.id)")
+        }
+        // Changing a role signs a grant for this key (#3971): the number to compare first.
+        .alert(
+            NSLocalizedString("users_change_role", comment: "Change role"),
+            isPresented: Binding(
+                get: { pendingRoleChange != nil },
+                set: { if !$0 { pendingRoleChange = nil } }
+            ),
+            presenting: pendingRoleChange
+        ) { change in
+            Button(change.requested.displayName) { onRoleChange(change.requested) }
+                .accessibilityIdentifier("confirm-role-change")
+            Button(NSLocalizedString("common_cancel", comment: "Cancel"), role: .cancel) {}
+        } message: { change in
+            Text(change.message)
         }
     }
 
