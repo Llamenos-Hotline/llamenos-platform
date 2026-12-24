@@ -36,6 +36,7 @@ import {
   SEALED_TIER_NUMBER,
   type NotesExportFile,
   type DocRef,
+  type HeaderWorkItem,
   type SealedHeader,
   type SealedTier,
   type HostOpenableTierName,
@@ -46,7 +47,7 @@ import {
   type V2SealTierRequest,
   type V2Unreachable,
 } from '@protocol/schemas/sealed'
-import { getGrantIndex, getMyGrants, getStaleHeaders, postGrants, postRewrap } from './api'
+import { getGrantIndex, getMyGrants, postGrants, postHeaderWork, postRewrap } from './api'
 import { CRYPTO_FORMAT_V2 } from '@protocol/crypto-format'
 import { getErasureNotices, getGrantOutbox, updateErasureNotices, updateGrantOutbox, v2Call, v2OpenTier, v2SealTier, type ErasureNotices } from './platform'
 import { KeyLockedError, getPublicKeyHex, isUnlocked, onLock, onUnlock } from './key-manager'
@@ -645,31 +646,81 @@ const TIER_NAME = Object.fromEntries(
 ) as Record<number, SealedTierName>
 
 /**
- * The A4 header re-wrap (#2961): move each header below its group's current
- * epoch to that epoch, keeping the DEK and the blob. Each replacement is a
- * compare-and-set on the old epoch, so a lost race is skipped and the next run
- * picks up whatever is still stale. A header this device holds no secret for
- * stays pending for a device that does.
+ * The re-wrap pass (#2961 A4, #3716): walk every header source the server
+ * keeps — the generic table, thread-key generations and messages — page by
+ * page, and do the work this device can:
+ *
+ * - `rewrap`: move a header below its group's current epoch up to it, keeping
+ *   the DEK — opened through the header, or (an admin, on thread content)
+ *   through the tier's admin header;
+ * - `add`: give a thread's admin or responders group the header a tier sealed
+ *   while its epoch was memberless lacks;
+ * - `move`: move a message sealed during a pending window to the thread's
+ *   fresh generation, minted by this device;
+ * - `mint`: mint the next generation of a thread whose current one needs work.
+ *
+ * Each write is a compare-and-set, so a lost race is skipped and the next run
+ * picks up what is still there. Work this device cannot do is counted and
+ * walked past: the server's cursor advances the pass, so it never starves. A
+ * mint or a move makes the old generation workable, so the pass then runs once
+ * more.
  */
 export async function rewrapStaleHeaders(hubId: string): Promise<{ replaced: number; pending: number }> {
   const signer = user()
-  const { stale } = await getStaleHeaders(hubId)
   let replaced = 0
-  for (const { doc, header } of stale) {
-    const tier = TIER_NAME[header.tier]
-    if (!tier || header.hk !== 1) continue
-    let to: SealedHeader
-    try {
-      to = await v2Call(signer, 'rewrap', { format: CRYPTO_FORMAT_V2, doc, tier, header, to: { group: header.rid } })
-    } catch (err) {
-      console.warn(`[group-keys] hub ${hubId}: header ${doc.doc}/${tier} was not re-wrapped`, err)
-      continue
+  let pending = 0
+  for (let pass = 0; pass < 2; pass++) {
+    pending = 0
+    let minted = false
+    let cursor: string | undefined
+    for (let page = 0; page < MAX_WORK_PAGES; page++) {
+      const work = await postHeaderWork(hubId, { cursor })
+      for (const item of work.items) {
+        try {
+          if (await doHeaderWork(hubId, signer, item)) replaced++
+          else pending++
+          minted ||= item.kind === 'mint' || item.kind === 'move'
+        } catch (err) {
+          pending++
+          console.warn(`[group-keys] hub ${hubId}: ${item.kind} of ${item.source} ${item.doc.doc}/${item.tier} was not done`, err)
+        }
+      }
+      if (work.cursor === null) break
+      cursor = work.cursor
     }
-    const from = { tier: header.tier, hk: header.hk, rid: header.rid, epoch: header.epoch }
-    if ((await postRewrap(hubId, { doc, from, to })).replaced) replaced++
+    if (!minted) break
   }
-  const pending = stale.length - replaced
   notePending(hubId, { rewrapPending: pending })
   return { replaced, pending }
 }
+
+/** A pass walks at most this many pages a run; the next run starts it again. */
+const MAX_WORK_PAGES = 1000
+
+/** One item of the pass; whether a header was written (or a generation minted). */
+async function doHeaderWork(hubId: string, signer: string, item: HeaderWorkItem): Promise<boolean> {
+  const tier = TIER_NAME[item.tier]
+  if (!tier) return false
+  const { source, doc, header } = item
+  if ('thread' in item.to) {
+    const { freshGeneration } = await import('./thread-keys')
+    const conv = { id: item.to.thread, channelType: item.to.channelType, assignedTo: item.to.assignedTo }
+    const record = await freshGeneration(hubId, conv, true)
+    if (item.kind === 'mint') return true
+    if (!header) return false
+    const to = await v2Call(signer, 'rewrap', { format: CRYPTO_FORMAT_V2, doc, tier, header, toThread: record })
+    return (await postRewrap(hubId, { source, doc, from: headerRef(header), to })).replaced
+  }
+  const group = { group: item.to.group }
+  if (item.kind === 'add') {
+    const to = await v2Call(signer, 'addReader', { format: CRYPTO_FORMAT_V2, doc, tier, headers: item.headers, to: group })
+    return (await postRewrap(hubId, { source, doc, from: null, to })).replaced
+  }
+  if (!header) return false
+  const via = item.headers.filter(h => h.rid !== header.rid)
+  const to = await v2Call(signer, 'rewrap', { format: CRYPTO_FORMAT_V2, doc, tier, header, via, to: group })
+  return (await postRewrap(hubId, { source, doc, from: headerRef(header), to })).replaced
+}
+
+const headerRef = (h: SealedHeader) => ({ tier: h.tier, hk: h.hk, rid: h.rid, epoch: h.epoch })
 

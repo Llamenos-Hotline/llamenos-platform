@@ -382,18 +382,89 @@ export const threadGenerationSchema = z.object({
 })
 export type ThreadGeneration = z.infer<typeof threadGenerationSchema>
 
-/** `GET /api/hubs/:hubId/keys/stale-headers`: headers below their group's current epoch, with their documents. */
+/**
+ * `GET /api/hubs/:hubId/keys/stale-headers`: the generic table's headers below their group's current epoch, with
+ * their documents — the iOS and Android jobs' queue until #3654 moves them to `header-work`, which reads every source.
+ */
 export const staleHeadersResponseSchema = z.object({ stale: z.array(z.object({ doc: docRefSchema, header: sealedHeaderSchema })) })
 export type StaleHeadersResponse = z.infer<typeof staleHeadersResponseSchema>
 
 /**
- * `POST /api/hubs/:hubId/keys/headers/rewrap`: one header moved to its group's
- * current epoch. The document is named whole — `(hub, typeRef, doc)` — because
- * a document id is unique only within its type in its hub.
+ * Where a header is stored (#3716): the generic `sealed_document_headers` table,
+ * a message row's `headers`, or a thread-key generation's sealed tier. The
+ * re-wrap queue reads all three, so no header escapes it.
+ */
+export const headerSourceSchema = z.enum(['document', 'message', 'generation'])
+export type HeaderSource = z.infer<typeof headerSourceSchema>
+
+/**
+ * One piece of the re-wrap pass's work (#3716), for the device that asked:
+ *
+ * - `rewrap`: `header` is below its group's current epoch; re-wrap it to that
+ *   epoch (`to.group` is its own group), opened through it or `headers`.
+ * - `move`: a message's `header` names a thread generation a removed reader
+ *   may hold, sealed after the link that made its group rotation pending
+ *   (ruling 3); move it to the thread's fresh generation, minted by this device.
+ * - `add`: the tier has no header for `to.group`, a declared reader of the
+ *   thread whose epoch was memberless when it was sealed (ruling 4 and its
+ *   mirror); add one, opened through `headers`.
+ * - `mint`: the thread's CURRENT generation needs one of the above. Its tier is
+ *   never changed in place — a re-wrapped or widened current generation would
+ *   look fresh while a removed reader still holds its secret — so the device
+ *   mints the next generation, and the old one is worked on the next pass.
+ *
+ * `doc` is the document the tier is sealed under: a message's carries its
+ * thread, a generation's is `generationDocRef`.
+ */
+export const headerWorkItemSchema = z.object({
+  source: headerSourceSchema,
+  kind: z.enum(['rewrap', 'move', 'add', 'mint']),
+  doc: docRefSchema,
+  tier: z.number().int(),
+  header: sealedHeaderSchema.optional(),
+  headers: z.array(sealedHeaderSchema),
+  /** A group (`rewrap`, `add`), or the thread whose fresh generation the device mints and moves to (`move`, `mint`). */
+  to: z.union([
+    z.object({ group: hex16Schema }),
+    z.object({ thread: idSchema, channelType: z.string(), assignedTo: z.string().nullable() }),
+  ]),
+})
+export type HeaderWorkItem = z.infer<typeof headerWorkItemSchema>
+
+/** `POST /api/hubs/:hubId/keys/header-work`: the next page of the pass, after `cursor`. */
+export const headerWorkBodySchema = z.object({ cursor: z.string().max(512).optional() })
+export type HeaderWorkBody = z.infer<typeof headerWorkBodySchema>
+
+/**
+ * A page of the pass: the work this device can do, the cursor of the next page
+ * (`null` once every source is walked), and how many headers nobody can move
+ * the server deleted in it (ruling 1). A device that cannot do an item skips
+ * it and walks on: the cursor, not the item, advances the pass.
+ */
+export const headerWorkResponseSchema = z.object({
+  items: z.array(headerWorkItemSchema),
+  cursor: z.string().nullable(),
+  deleted: z.number().int(),
+})
+export type HeaderWorkResponse = z.infer<typeof headerWorkResponseSchema>
+
+/** The thread-key tier's document: a generation's secret is sealed under the thread, at its generation. */
+export function generationDocRef(hub: string, thread: string, gen: number): DocRef {
+  return { hub, typeRef: THREAD_KEY_DOC_TYPE, doc: thread, schemaVersion: gen }
+}
+export const THREAD_KEY_DOC_TYPE = 'thread-key'
+
+/**
+ * `POST /api/hubs/:hubId/keys/headers/rewrap`: one header replaced by its
+ * re-wrap (`from` names it, compare-and-set on its epoch) or, with `from`
+ * `null`, a header added for a declared reader. The document is named whole —
+ * `(hub, typeRef, doc)` — because a document id is unique only within its type
+ * in its hub.
  */
 export const rewrapHeaderBodySchema = z.object({
+  source: headerSourceSchema.optional().default('document'),
   doc: docRefSchema,
-  from: z.object({ tier: z.number().int(), hk: z.number().int(), rid: hex16Schema, epoch: z.number().int() }),
+  from: z.object({ tier: z.number().int(), hk: z.number().int(), rid: hex16Schema, epoch: z.number().int() }).nullable(),
   to: sealedHeaderSchema,
 })
 export type RewrapHeaderBody = z.infer<typeof rewrapHeaderBodySchema>
@@ -566,7 +637,13 @@ export interface V2ClientOps {
   /** The host's own fork verdict on a hub: the keyring seals nothing there until a `loadHub` that extends the trusted head. */
   markForked: { request: { hub: string }; answer: { forked: true } }
   rotationPending: { request: { hub: string }; answer: { pending: V2RotationPending[] } }
-  rewrap: { request: { format: number; doc: DocRef; tier: SealedTierName; header: SealedHeader; to: GroupRef }; answer: SealedHeader }
+  /**
+   * Re-wrap `header` to its own group's current epoch (`to`), or a message's to a later generation of its
+   * thread minted here (`toThread`); opened through `header` or, failing that, the first held of `via` (#3716).
+   */
+  rewrap: { request: { format: number; doc: DocRef; tier: SealedTierName; header: SealedHeader; via?: SealedHeader[] } & ({ to: GroupRef } | { toThread: ThreadGenerationRecord }); answer: SealedHeader }
+  /** Add a header for `to`, a group none of `headers` names, opened through the first held of them (#3716 ruling 4). */
+  addReader: { request: { format: number; doc: DocRef; tier: SealedTierName; headers: SealedHeader[]; to: GroupRef }; answer: SealedHeader }
   rotateGroup: {
     request: { hub: string; signerUserHead: { seq: number; hash: string }; target: Partial<{ group: string; kind: string; subject: string }>; reason: GroupEpochReason }
     /** Append `link` WITH `grants` (`appendHubChainLinkBodySchema`): the epoch is then never held by this keyring alone. */

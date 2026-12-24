@@ -6,8 +6,9 @@
  *   GET  /grants          the grants addressed to the caller's devices
  *   GET  /grants/index    every grant's {group, epoch, rkeyId}: the pending-grant job's diff
  *   POST /grants          grants the caller's device made; each passes checks 1–3
- *   GET  /stale-headers   headers below their group's current epoch: the re-wrap job's queue
- *   POST /headers/rewrap  replace one header, compare-and-set on its old epoch
+ *   GET  /stale-headers   the generic table's stale headers: the mobile jobs' queue until #3654
+ *   POST /header-work     a page of the re-wrap pass over every header source (#3716)
+ *   POST /headers/rewrap  replace or add one header, compare-and-set
  *
  * Authority over a grant is the chain's, checked by the crate (`verifyGrant`),
  * at the head the grant names and again at the chain's head when it is uploaded:
@@ -23,6 +24,8 @@ import {
   currentEpochsResponseSchema,
   groupGrantIndexResponseSchema,
   groupGrantsResponseSchema,
+  headerWorkBodySchema,
+  headerWorkResponseSchema,
   postGroupGrantsBodySchema,
   postGroupGrantsResponseSchema,
   rewrapHeaderBodySchema,
@@ -124,51 +127,53 @@ routes.get('/stale-headers',
   },
 )
 
+routes.post('/header-work',
+  describeRoute({
+    tags: ['Hubs'],
+    summary: 'The next page of the re-wrap pass: the work this device can do in every header source (#3716)',
+    responses: { 200: { description: 'A page of work and the next cursor', content: { 'application/json': { schema: resolver(headerWorkResponseSchema) } } }, ...authErrors },
+  }),
+  validator('json', headerWorkBodySchema),
+  async (c) => {
+    const hubId = c.get('hubId') as string
+    const services = c.get('services')
+    const { cursor } = c.req.valid('json')
+    const page = await services.groupKeys.headerWork(hubId, c.get('pubkey'), cursor)
+    if (page.deleted > 0) await audit(services.audit, 'sealedHeadersPruned', c.get('pubkey'), { count: page.deleted }, undefined, hubId)
+    return c.json(page)
+  },
+)
+
 routes.post('/headers/rewrap',
   describeRoute({
     tags: ['Hubs'],
-    summary: 'Replace one header with its re-wrap to the current epoch (compare-and-set)',
-    responses: { 200: { description: 'Whether the header was replaced', content: { 'application/json': { schema: resolver(rewrapHeaderResponseSchema) } } }, ...authErrors, ...rejected },
+    summary: 'Replace one header with its re-wrap, or add one for a declared reader (compare-and-set)',
+    responses: { 200: { description: 'Whether the header was written', content: { 'application/json': { schema: resolver(rewrapHeaderResponseSchema) } } }, ...authErrors, ...rejected },
   }),
-  requirePermission('hubs:manage-members'),
   validator('json', rewrapHeaderBodySchema),
   async (c) => {
     const hubId = c.get('hubId') as string
     const services = c.get('services')
-    const { doc, from, to } = c.req.valid('json')
+    const { source, doc, from, to } = c.req.valid('json')
     if (doc.hub !== hubId) {
       return c.json({ error: 'A re-wrap names a document of the hub it is posted to', code: 'invalid_rewrap' }, 400)
     }
-    if (to.tier !== from.tier || to.hk !== from.hk || to.rid !== from.rid || to.epoch <= from.epoch) {
-      return c.json({ error: 'A re-wrap keeps the tier and recipient and moves to a later epoch', code: 'invalid_rewrap' }, 400)
-    }
-    // Thread-key headers never move by re-wrap: a claim or transfer mints a
-    // new generation (§2.7). Only group headers are re-wrapped.
-    if (to.hk !== 1) {
-      return c.json({ error: 'Only group-epoch headers are re-wrapped; a thread moves by a new generation', code: 'invalid_rewrap' }, 400)
-    }
-    // A re-wrap moves a header to its group's CURRENT epoch, never anywhere else.
-    // `replaceHeader` re-checks that under the hub's key-write lock, with the
-    // `epoch_memberless` and `rotation_pending` refusals an app-only user seal meets.
+    // Who may write a tier's header is decided in `replaceHeader`, under the
+    // hub's key-write lock (#3716): a member of the header's group; an admin
+    // through the tier's admin header, for a thread's responders or assignee;
+    // or, adding a declared reader, a member holding one of the tier's epochs.
     //
     // What no check here can establish: that `to` wraps the SAME DEK as the
-    // header it replaces. The server holds no secret that opens either. A wrap
-    // of another key cannot forge content (the blob's AEAD binds the DEK, so a
-    // wrong DEK only fails to open), but it does make the tier unreadable to
-    // that group. The route is therefore a role manager's alone, the manager
-    // must be a member of the header's group as the chain derives it
-    // (`replaceHeader` refuses anyone else, `rewrap_not_a_reader`), and every
-    // replacement is audited with who made it, so a destructive re-wrap is
-    // attributable (docs/protocol/rest/hubs-setup-and-audit.md).
-    const { groups } = await services.groupKeys.currentEpochs(hubId)
-    const g = groups.find(x => x.group === to.rid)
-    if (!g || g.epoch !== to.epoch) {
-      return c.json({ error: "A re-wrap moves a header to its group's current epoch", code: 'stale_epoch' }, 400)
-    }
-    const replaced = await services.groupKeys.replaceHeader(c.get('pubkey'), { hub: hubId, typeRef: doc.typeRef, doc: doc.doc }, from, to)
+    // tier. The server holds no secret that opens either. A wrap of another
+    // key cannot forge content (the blob's AEAD binds the DEK, so a wrong DEK
+    // only fails to open), but it does make the tier unreadable to that group.
+    // So only a reader of the tier writes one, and every write is audited with
+    // who made it, so a destructive re-wrap is attributable
+    // (docs/protocol/rest/hubs-setup-and-audit.md).
+    const replaced = await services.groupKeys.replaceHeader(c.get('pubkey'), { hub: hubId, typeRef: doc.typeRef, doc: doc.doc, schemaVersion: doc.schemaVersion, thread: doc.thread }, from, to, source)
     if (replaced) {
       await audit(services.audit, 'sealedHeaderRewrapped', c.get('pubkey'), {
-        typeRef: doc.typeRef, doc: doc.doc, tier: to.tier, group: to.rid, fromEpoch: from.epoch, toEpoch: to.epoch,
+        source, typeRef: doc.typeRef, doc: doc.doc, tier: to.tier, hk: to.hk, rid: to.rid, fromEpoch: from?.epoch ?? null, toEpoch: to.epoch,
       }, undefined, hubId)
     }
     return c.json({ replaced })

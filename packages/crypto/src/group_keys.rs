@@ -131,6 +131,51 @@ fn stale_epochs(ctx: &HubContext) -> impl Iterator<Item = (&GroupState, Rotation
     })
 }
 
+/// A thread's purpose reader: the `admin` group or a channel's responders
+/// group (`perm:conversations:claim-<channel>`, the protocol's `respondersGroup`).
+fn is_thread_purpose(g: &GroupState) -> bool {
+    g.kind == KIND_PURPOSE
+        && (g.subject == PURPOSE_ADMIN || g.subject.starts_with(RESPONDERS_PREFIX))
+}
+
+/// The subject prefix of every responders group (`respondersGroup` in the protocol).
+const RESPONDERS_PREFIX: &str = "perm:conversations:claim-";
+
+/// The bound on a re-wrap opened through ANOTHER header than the one it
+/// replaces (#3716 ruling 2). Opening `header` itself proves its group read
+/// the tier; opening a different one proves nothing about `header`, which the
+/// server could have forged to name any group. So such a re-wrap is only an
+/// admin's, through an `admin` group header, of thread content (a message or a
+/// generation's secret), to a group a thread's rule can name besides `admin`:
+/// a responders group or a user group (an assignee). A server that names a
+/// group that never read the thread can at most widen it to the readers it
+/// already chooses for a carrier thread by assigning it; any other document's
+/// header is re-wrapped only by a member of its own group.
+fn check_admin_rewrap(
+    ctx: &HubContext,
+    tier: Tier,
+    opener: &Header,
+    header: &Header,
+) -> Result<(), CryptoError> {
+    let opened = ctx.group(&opener.rid)?;
+    let target = ctx.group(&header.rid)?;
+    let admin_opener = opener.hk == HeaderKind::Group as u8
+        && opened.kind == KIND_PURPOSE
+        && opened.subject == PURPOSE_ADMIN;
+    let thread_target = target.kind == KIND_USER
+        || (target.kind == KIND_PURPOSE && target.subject.starts_with(RESPONDERS_PREFIX));
+    if admin_opener && thread_target && matches!(tier, Tier::Message | Tier::ThreadKey) {
+        return Ok(());
+    }
+    Err(rej(
+        "no_held_epoch",
+        format!(
+            "only a member of group {} re-wraps its header here: an admin re-wraps through the admin header only a thread's responders or assignee header",
+            header.rid
+        ),
+    ))
+}
+
 /// Where [`Keyring::rewrap`] moves a header: its own group's current epoch, or
 /// a later generation of a message's own thread (#3716 ruling 3).
 #[derive(Clone, Copy)]
@@ -1064,6 +1109,9 @@ impl Keyring {
             }
         };
         let (opener, secret) = self.opener(ctx, doc, std::iter::once(header).chain(via))?;
+        if !std::ptr::eq(opener, header) {
+            check_admin_rewrap(ctx, tier, opener, header)?;
+        }
         sealed::rewrap_header(format, doc, tier, opener, &secret, &r, ctx.head())
     }
 
@@ -1077,7 +1125,7 @@ impl Keyring {
     /// awaits a rotation. That `to` is one of the tier's declared readers is
     /// the server's rule: it serves this work only for those.
     pub fn add_reader(
-        &self,
+        &mut self,
         format: u32,
         doc: &DocRef,
         tier: Tier,
@@ -1087,6 +1135,15 @@ impl Keyring {
         let ctx = self.ctx(&doc.hub)?;
         check_thread_headers(doc, headers)?;
         let st = to.resolve(ctx)?;
+        if !matches!(tier, Tier::Message | Tier::ThreadKey) || !is_thread_purpose(st) {
+            return Err(rej(
+                "reader_not_declared",
+                format!(
+                    "a reader is added only to thread content, and only the admin or a responders group: never group {}",
+                    st.group
+                ),
+            ));
+        }
         if headers
             .iter()
             .any(|h| h.hk == HeaderKind::Group as u8 && h.rid == st.group)
@@ -1109,8 +1166,25 @@ impl Keyring {
                 ),
             )
         })?;
-        let (opener, secret) = self.opener(ctx, doc, headers)?;
-        sealed::rewrap_header(format, doc, tier, opener, &secret, &r, ctx.head())
+        let (group, epoch) = (st.group.clone(), r.epoch);
+        let header = {
+            let (opener, secret) = self.opener(ctx, doc, headers)?;
+            sealed::rewrap_header(format, doc, tier, opener, &secret, &r, ctx.head())?
+        };
+        // A generation this device minted keeps the reader set it seals by
+        // ([`Self::check_thread_writable`]) in step with its headers.
+        if tier == Tier::ThreadKey {
+            if let Some(held) = self
+                .hubs
+                .get_mut(&doc.hub)
+                .and_then(|k| k.threads.get_mut(&(doc.doc.clone(), doc.schema_version)))
+            {
+                if let Some(readers) = held.readers.as_mut() {
+                    readers.push((group, u64::from(epoch)));
+                }
+            }
+        }
+        Ok(header)
     }
 
     /// Build and sign a `group_epoch` link: a NEW group (`group = None`, epoch
