@@ -5,6 +5,61 @@ All notable changes to this project are documented in this file.
 Entries are generated for each release, newest first, and versions follow
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 0.23.3 (2026-12-24)
+
+### Features
+
+- growing the permission catalogue keeps every hub's admin and its chain history (#3648) (#3651)
+- release exact tested SHAs (#3802 stage 3) (#3846)
+- one Bun version everywhere — 1.5.0 + pin guard (#3865) (#3870)
+- text-lockfile migration — bun.lockb → bun.lock (#3865 follow-up) (#3883)
+- reader groups — format 2 under X-Wing, grants, headers, thread keys (#2961 stage 2) (#3247)
+- assign channels and numbers to hubs from the app; hub changes never stop delivery silently (#3954) (#4009)
+
+### Fixes
+
+- make new security events immediately eligible for upload (#3854)
+- extract the Windows liblinphone SDK zip with 7-Zip when unzip is absent (#3765)
+- upgrade Gradle and Kotlin toolchain (#3843)
+- trim client dependencies from server image (#3829)
+- stop the test suites leaking temp directories into /tmp (#3893) (#3894)
+- SMS works with a provider set up in the app, and a refused webhook no longer blocks its retry (#3927)
+- keep hub IDs, server responses and stack traces out of release logs (#3922)
+- let the answering volunteer play back a recording after the call ends (#3871) (#3926)
+- availability and shift-management permissions are grantable by name; reasons sealed to availability readers (#2821) (#3645)
+- stop OkHttp writing to logcat on Android 8–9, and check it in the built code (#3951)
+- audit recording playback and refuse it the same with or without a recording (#3952)
+- close sign-in and recovery gaps found by testing them end to end (#3942)
+- keep an inbound message when storing it fails, and refuse one meant for another hub (#3943)
+- store every message of a WhatsApp batch, and keep Telegram reply ids apart (#3957)
+- keep exception stack traces out of release logs (#3956)
+- make recovery share contribution atomic and keep first-admin bootstrap one-time (#3962)
+- sign in with discoverable passkeys (#3955)
+- make .env.example work as copied for local development (#3967)
+- upgrade to Tauri 2.13 and drop the glib and proc-macro-error ignores (#3968)
+- lock no yanked crate, and fail the required audit on one (#3978)
+- pin and record Tauri's prebuilt GStreamer plugin in Linux packages (#3983)
+- fail with a build hint when the crypto server library is missing, and document it (#3981)
+- authenticate each provider's inbound webhook as the provider sends it (#3973)
+- keep exception messages out of crash reports (#3986)
+- date webhook deliveries, key replays on the signed form, check the RBM agent (#3989)
+- store WhatsApp messages with no phone number, and key Telegram ids by chat (#3994)
+- upgrade domutils, es-toolkit and axios past new high advisories (#3997)
+- judge only installers, not the AppImage tools Tauri 2.13 leaves in bundle/ (#4003) (#4004)
+- drop all capabilities and add healthchecks across the Compose files and Ansible templates (#4002)
+- invites and claims no longer wait on, or race, the reader-group jobs (#4010) (#4011)
+- revoking a device ends every session, passkey and key it holds (#3945) (#4007)
+- crypto-guardrails reads single-quoted and template labels; register LABEL_BAN_KEY_FINGERPRINT (#3965) (#4005)
+- founding closes the dialog once the hub exists; harness founds like the app; group_epoch signer proof (#4000) (#4006)
+- verify the scenario hub as the promoted identity before the scenario acts (#4016) (#4018)
+- hub notices scroll with the dashboard instead of shrinking it (#4025) (#4026)
+- serialise changes to the set of active hubs so hub creation never 500s under concurrency (#4030) (#4031)
+- reader sets, empty expansions and mobile signing follow the signed catalogue (#3949) (#4017)
+
+### Performance
+
+- index what each wildcard covers instead of scanning the catalogue (#3982)
+
 ## 0.23.2 (2026-12-19)
 
 ### Features
