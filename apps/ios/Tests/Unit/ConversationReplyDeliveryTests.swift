@@ -96,7 +96,7 @@ private final class ReplyServerStubURLProtocol: URLProtocol {
         }
         if path.hasPrefix("/api/users/"), path.hasSuffix("/sigchain") {
             let user = path.split(separator: "/")[2]
-            return respond(200, ["links": VerifiedHubFixture.userChain(String(user))])
+            return respond(200, ["links": VerifiedHubFixture.userChain(String(user)).map(servedSigchainRecord)])
         }
         if method == "GET", path == "/api/hubs/\(VerifiedHubFixture.hubId)/conversations/conv-1" {
             return respond(200, [

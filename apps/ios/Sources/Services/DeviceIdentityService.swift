@@ -88,7 +88,7 @@ final class DeviceIdentityService {
         // A server restored from a backup — its chain a strict prefix of the one this
         // device verified — is behind, not rolled back: it gets the lost links back,
         // exactly as this device verified them, before anything is judged (#3729).
-        let own = OwnUserChain(keychainService: keychainService, apiService: apiService)
+        let own = OwnUserChain(keychainService: keychainService, apiService: apiService, cryptoService: cryptoService)
         if try await own.resubmitLost(user: user, served: try rawLinks(links)) {
             links = try await sigchain(of: user)
         }

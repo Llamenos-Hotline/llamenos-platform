@@ -394,7 +394,7 @@ final class HubChainService: @unchecked Sendable {
 
     // MARK: - This device's own user chain (#3729)
 
-    private var ownChain: OwnUserChain { OwnUserChain(keychainService: keychainService, apiService: apiService) }
+    private var ownChain: OwnUserChain { OwnUserChain(keychainService: keychainService, apiService: apiService, cryptoService: cryptoService) }
 
     /// This device's own user chain as it last verified it — only while it is this identity's.
     private func heldOwnUserChain() throws -> [Any] {

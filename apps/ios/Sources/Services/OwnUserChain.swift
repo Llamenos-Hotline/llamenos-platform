@@ -11,14 +11,15 @@ import Foundation
 struct OwnUserChain {
     let keychainService: KeychainService
     let apiService: APIService
+    let cryptoService: CryptoService
 
-    /// A user-chain link's entry hash, read by its shape as the crate reads it: a server
-    /// record (it carries `seqNo`) by `hash`, a crate link by `entryHash`. A link carrying
-    /// both hash fields has no single reading, and so none.
+    /// A user-chain link's entry hash, read as the crate reads a server record: one
+    /// carrying `seqNo` by its `hash`. Every user chain this device holds or is served is
+    /// the server's records (`GET /users/:pubkey/sigchain`), so anything else has no hash
+    /// here, and is never a prefix of anything.
     static func linkHash(_ link: Any) -> String? {
-        guard let object = link as? [String: Any] else { return nil }
-        if object["hash"] != nil && object["entryHash"] != nil { return nil }
-        return object["seqNo"] != nil ? object["hash"] as? String : object["entryHash"] as? String
+        guard let object = link as? [String: Any], object["seqNo"] != nil else { return nil }
+        return object["hash"] as? String
     }
 
     /// Whether `short` is a prefix of `long`: the same links by entry hash, as far as `short` reaches.
@@ -82,17 +83,29 @@ struct OwnUserChain {
     @discardableResult
     func resubmitLost(user: String, served: [Any]) async throws -> Bool {
         let lost = try lost(user: user, served: served)
-        for case let link as [String: Any] in lost {
-            var body: [String: Any] = [:]
-            for key in ["seqNo", "linkType", "payload", "signature", "prevHash", "hash", "signerDeviceId", "signerPubkey", "timestamp"] {
-                if let value = link[key], !(value is NSNull) { body[key] = value }
-            }
+        for link in lost {
             let (status, reply) = try await apiService.rawRequest(
-                method: "POST", path: "/api/users/\(user)/sigchain",
-                body: String(decoding: try JSONSerialization.data(withJSONObject: body), as: UTF8.self)
+                method: "POST", path: "/api/users/\(user)/sigchain", body: try resubmission(link)
             )
             guard status == 201 || status == 200 else { throw APIError.requestFailed(statusCode: status, body: reply) }
         }
         return !lost.isEmpty
     }
+
+    /// The append body that re-submits a held link, as the crate makes it
+    /// (`sigchainAppendBody`): every signed field exactly as this device verified it. This
+    /// device never reads or assembles a signed field (#3133). A link that does not carry
+    /// its own hash and signature, or one the append route cannot take, is refused by the
+    /// crate and throws — it is never re-built or re-signed.
+    private func resubmission(_ link: Any) throws -> String {
+        let request: [String: Any] = ["op": "sigchainAppendBody", "link": link]
+        let answer = try cryptoService.hubChainCall(
+            requestJson: String(decoding: try JSONSerialization.data(withJSONObject: request), as: UTF8.self)
+        )
+        guard let object = try JSONSerialization.jsonObject(with: Data(answer.utf8)) as? [String: Any],
+              let body = object["body"] as? [String: Any] else { throw NoAppendBody() }
+        return String(decoding: try JSONSerialization.data(withJSONObject: body), as: UTF8.self)
+    }
+
+    struct NoAppendBody: Error {}
 }

@@ -96,7 +96,7 @@ private final class RestoredServerStubURLProtocol: URLProtocol {
         } else if path.hasPrefix("/api/users/"), path.hasSuffix("/sigchain") {
             let user = path.dropFirst("/api/users/".count).dropLast("/sigchain".count)
             status = 200
-            reply = ["links": Self.userChains[String(user)] ?? []] as [String: Any]
+            reply = ["links": (Self.userChains[String(user)] ?? []).map(servedSigchainRecord)] as [String: Any]
         }
         Self.lock.unlock()
         let response = HTTPURLResponse(
