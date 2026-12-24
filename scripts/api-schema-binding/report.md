@@ -7,12 +7,12 @@ against the same source produces byte-identical output. Do not hand-edit; regene
 
 | Verdict | Count |
 |---|---|
-| BOUND | 416 |
+| BOUND | 418 |
 | N/A | 232 |
 | UNRESOLVED | 158 |
 | NO_SERVER_ROUTE | 2 |
 
-Client functions analyzed: **404**
+Client functions analyzed: **405**
 Server mount targets that could not be statically resolved: **0**
 
 ## Per-function bindings
@@ -202,15 +202,16 @@ Server mount targets that could not be statically resolved: **0**
 | `postGrants` | src/client/lib/api/group-keys.ts:32 | POST | `/hubs/:param/keys/grants` | BOUND | BOUND |  |
 | `postHeaderWork` | src/client/lib/api/group-keys.ts:38 | POST | `/hubs/:param/keys/header-work` | BOUND | BOUND |  |
 | `postRewrap` | src/client/lib/api/group-keys.ts:42 | POST | `/hubs/:param/keys/headers/rewrap` | BOUND | BOUND |  |
-| `getHubChainPage` | src/client/lib/api/hub-chain.ts:16 | GET | `/hubs/:param/chain` | N/A | BOUND |  |
-| `appendHubChainLink` | src/client/lib/api/hub-chain.ts:30 | POST | `/hubs/:param/chain` | UNRESOLVED | BOUND | server validates/returns a schema here but no client type could be statically determined<br>body is constructed from an inline object literal or non-identifier expression — no single declared body type |
-| `getHubFounding` | src/client/lib/api/hub-chain.ts:39 | GET | `/hubs/founding` | N/A | BOUND |  |
-| `getHubBundles` | src/client/lib/api/hub-chain.ts:48 | GET | `/hubs/:param/bundles` | N/A | BOUND |  |
-| `getErasedMembers` | src/client/lib/api/hub-chain.ts:56 | GET | `/hubs/:param/erased-members` | N/A | BOUND |  |
-| `getPendingMembers` | src/client/lib/api/hub-chain.ts:63 | GET | `/hubs/:param/pending-members` | N/A | BOUND |  |
-| `rejectPendingMember` | src/client/lib/api/hub-chain.ts:68 | DELETE | `/hubs/:param/pending-members/:param` | N/A | BOUND |  |
-| `getMyPendingHubs` | src/client/lib/api/hub-chain.ts:73 | GET | `/hubs/pending` | N/A | BOUND |  |
-| `getPendingHubChainPage` | src/client/lib/api/hub-chain.ts:78 | GET | `/hubs/pending/:param/chain` | N/A | BOUND |  |
+| `getHubChainPage` | src/client/lib/api/hub-chain.ts:19 | GET | `/hubs/:param/chain` | N/A | BOUND |  |
+| `liftHubRestoreHold` | src/client/lib/api/hub-chain.ts:27 | POST | `/hubs/:param/chain/hold/lift` | BOUND | BOUND |  |
+| `appendHubChainLink` | src/client/lib/api/hub-chain.ts:44 | POST | `/hubs/:param/chain` | UNRESOLVED | BOUND | server validates/returns a schema here but no client type could be statically determined<br>body is constructed from an inline object literal or non-identifier expression — no single declared body type |
+| `getHubFounding` | src/client/lib/api/hub-chain.ts:53 | GET | `/hubs/founding` | N/A | BOUND |  |
+| `getHubBundles` | src/client/lib/api/hub-chain.ts:62 | GET | `/hubs/:param/bundles` | N/A | BOUND |  |
+| `getErasedMembers` | src/client/lib/api/hub-chain.ts:70 | GET | `/hubs/:param/erased-members` | N/A | BOUND |  |
+| `getPendingMembers` | src/client/lib/api/hub-chain.ts:77 | GET | `/hubs/:param/pending-members` | N/A | BOUND |  |
+| `rejectPendingMember` | src/client/lib/api/hub-chain.ts:82 | DELETE | `/hubs/:param/pending-members/:param` | N/A | BOUND |  |
+| `getMyPendingHubs` | src/client/lib/api/hub-chain.ts:87 | GET | `/hubs/pending` | N/A | BOUND |  |
+| `getPendingHubChainPage` | src/client/lib/api/hub-chain.ts:92 | GET | `/hubs/pending/:param/chain` | N/A | BOUND |  |
 | `startOnboarding` | src/client/lib/api/hub-onboard.ts:11 | POST | `/hubs/:param/onboard` | UNRESOLVED | N/A | server validates/returns a schema here but no client type could be statically determined<br>body is constructed from an inline object literal or non-identifier expression — no single declared body type |
 | `getOnboardingStatus` | src/client/lib/api/hub-onboard.ts:21 | GET | `/hubs/:param/onboard/status` | N/A | N/A |  |
 | `completeOnboardingStep` | src/client/lib/api/hub-onboard.ts:29 | PUT | `/hubs/:param/onboard/step` | UNRESOLVED | N/A | server validates/returns a schema here but no client type could be statically determined<br>body is constructed from an inline object literal or non-identifier expression — no single declared body type |
