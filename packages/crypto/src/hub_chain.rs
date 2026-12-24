@@ -2623,12 +2623,6 @@ pub fn verify_sigchain_in_context(
     verify_sigchain_with(links, &ctx)
 }
 
-fn puk_addresses_in_request(r: &SigchainReq) -> Result<Vec<crate::puk::PukAddress>, CryptoError> {
-    let verified =
-        verify_sigchain_in_context(&r.links, &r.user_chains, &r.hub_chains, &r.hub_anchors)?;
-    crate::puk::puk_addresses_of(&r.links, &verified)
-}
-
 /// This device's PUK address in its user's chain, verified from `request`
 /// (the `verifySigchain` / `pukAddresses` request: `{links, userChains,
 /// hubChains, hubAnchors}`): the active device whose Ed25519 key is
@@ -2642,7 +2636,9 @@ pub fn own_puk_address_in(
     x25519_pubkey: &str,
 ) -> Result<crate::puk::PukAddress, CryptoError> {
     let r: SigchainReq = parse(request, "pukAddresses")?;
-    crate::puk::own_puk_address(&puk_addresses_in_request(&r)?, device_pubkey, x25519_pubkey)
+    let verified =
+        verify_sigchain_in_context(&r.links, &r.user_chains, &r.hub_chains, &r.hub_anchors)?;
+    crate::puk::own_puk_address_of(&r.links, &verified, device_pubkey, x25519_pubkey)
 }
 
 // ── Recovery approvals (D14, §5.8) ──
@@ -3285,7 +3281,7 @@ fn parse<T: serde::de::DeserializeOwned>(v: Value, op: &str) -> Result<T, Crypto
 /// | `assemble` | `{unsigned, signerDevice, sig}` | [`HubChainLink`] |
 /// | `permsHash` | `{permissions}` | `{permsHash}` |
 /// | `verifySigchain` | `{links, userChains, hubChains, hubAnchors}` | [`SigchainVerifiedState`] |
-/// | `pukAddresses` | `{links, userChains, hubChains, hubAnchors}` | `{addresses}`: the [`crate::puk::PukAddress`] (sigchain device ID, Ed25519 key, X25519 key) of every active device of the verified chain — the recipients of a PUK rotation, and where each device's envelope is addressed (#4036) |
+/// | `pukAddresses` | `{links, userChains, hubChains, hubAnchors}` | `{userPubkey, headSeq, headHash, addresses}`: the verified chain's user and head (for the same checks a `verifySigchain` caller applies), and the [`crate::puk::PukAddress`] (sigchain device ID, Ed25519 key, X25519 key) of every active device of the verified chain — the recipients of a PUK rotation, and where each device's envelope is addressed (#4036); an active device with no address (a recovered device: `recovery_device_add` names no `deviceId` or X25519 key) is refused as `puk_no_address`, never left out |
 /// | `sigchainAppendBody` | `{link}`: a held user-chain link, either shape | `{body}`: the `POST /users/:pubkey/sigchain` body re-submitting it with every signed field unchanged (`sigchain::append_body`); a link whose hash or signature is not its own is refused |
 /// | `approvalMessage` | `{approval, holderDevice}` | `{message}` (hex) |
 /// | `inviteCodeHash` | `{code}` | `{inviteCodeHash}` |
@@ -3327,7 +3323,18 @@ pub fn call(op: &str, request: Value) -> Result<Value, CryptoError> {
         }
         "pukAddresses" => {
             let r: SigchainReq = parse(request, op)?;
-            serde_json::json!({ "addresses": puk_addresses_in_request(&r)? })
+            let verified = verify_sigchain_in_context(
+                &r.links,
+                &r.user_chains,
+                &r.hub_chains,
+                &r.hub_anchors,
+            )?;
+            serde_json::json!({
+                "userPubkey": verified.user_pubkey,
+                "headSeq": verified.head_seq,
+                "headHash": verified.head_hash,
+                "addresses": crate::puk::puk_addresses_of(&r.links, &verified)?,
+            })
         }
         "build" => serde_json::to_value(build_intent(&parse(request, op)?)?)?,
         "vocabulary" => {

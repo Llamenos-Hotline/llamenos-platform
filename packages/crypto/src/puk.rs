@@ -94,18 +94,18 @@ pub struct PukAddress {
 }
 
 /// The PUK address of every ACTIVE device in `links`, in `verified`'s
-/// `active_device_pubkeys` order. `verified` must be the result of verifying
-/// exactly `links` (the callers below verify and walk the same slice), so each
-/// active device has exactly one adding link (`chain_key_reused` refuses a
-/// second) and a removed device has none counted.
+/// `active_device_pubkeys` order, or `None` for an active device the chain
+/// names without a device ID or an X25519 key. `verified` must be the result
+/// of verifying exactly `links` (every caller verifies and walks the same
+/// slice), so each active device has exactly one adding link
+/// (`chain_key_reused` refuses a second) and a removed device is not listed.
 ///
-/// A device the chain names without a device ID or an X25519 key cannot be
-/// sealed to, and is refused by name (`puk_no_address`) rather than left out
-/// of a rotation.
-pub(crate) fn puk_addresses_of(
+/// A `recovery_device_add` names neither field (wire spec §5.8), so a
+/// recovered device has no address: it cannot be sealed to.
+fn active_addresses(
     links: &[SigchainLink],
     verified: &SigchainVerifiedState,
-) -> Result<Vec<PukAddress>, CryptoError> {
+) -> Result<Vec<(String, Option<PukAddress>)>, CryptoError> {
     let mut named: std::collections::BTreeMap<String, (Option<String>, Option<String>)> =
         std::collections::BTreeMap::new();
     for link in links {
@@ -126,23 +126,83 @@ pub(crate) fn puk_addresses_of(
             );
         }
     }
-    verified
+    Ok(verified
         .active_device_pubkeys
         .iter()
-        .map(|device| match named.get(&device.to_ascii_lowercase()) {
-            Some((Some(device_id), Some(x25519))) if !device_id.is_empty() => Ok(PukAddress {
-                device_id: device_id.clone(),
-                device_pubkey: device.to_ascii_lowercase(),
-                x25519_pubkey: x25519.to_ascii_lowercase(),
-            }),
-            _ => Err(CryptoError::SigchainRejected {
-                code: "puk_no_address",
-                detail: format!(
+        .map(|device| {
+            let device = device.to_ascii_lowercase();
+            let address = match named.get(&device) {
+                Some((Some(device_id), Some(x25519))) if !device_id.is_empty() => {
+                    Some(PukAddress {
+                        device_id: device_id.clone(),
+                        device_pubkey: device.clone(),
+                        x25519_pubkey: x25519.to_ascii_lowercase(),
+                    })
+                }
+                _ => None,
+            };
+            (device, address)
+        })
+        .collect())
+}
+
+fn no_address(detail: String) -> CryptoError {
+    CryptoError::SigchainRejected {
+        code: "puk_no_address",
+        detail,
+    }
+}
+
+/// The PUK address of every active device in `links` (already verified as
+/// `verified`). A device with no address is refused by name
+/// (`puk_no_address`): a rotation must reach every device, never drop one.
+pub(crate) fn puk_addresses_of(
+    links: &[SigchainLink],
+    verified: &SigchainVerifiedState,
+) -> Result<Vec<PukAddress>, CryptoError> {
+    active_addresses(links, verified)?
+        .into_iter()
+        .map(|(device, address)| {
+            address.ok_or_else(|| {
+                no_address(format!(
                     "the sigchain names no device ID and X25519 key for active device {device}"
-                ),
-            }),
+                ))
+            })
         })
         .collect()
+}
+
+/// This device's PUK address in `links` (already verified as `verified`):
+/// the active device whose Ed25519 key is `device_pubkey`, which the chain
+/// must name with `x25519_pubkey` — the key this device holds — or nothing
+/// sealed to that address opens here. Only this device's entry is read, so
+/// another device's missing address never stops this one opening its own
+/// envelope.
+pub(crate) fn own_puk_address_of(
+    links: &[SigchainLink],
+    verified: &SigchainVerifiedState,
+    device_pubkey: &str,
+    x25519_pubkey: &str,
+) -> Result<PukAddress, CryptoError> {
+    let (_, address) = active_addresses(links, verified)?
+        .into_iter()
+        .find(|(device, _)| device.eq_ignore_ascii_case(device_pubkey))
+        .ok_or_else(|| {
+            no_address(format!(
+                "the sigchain does not authorise device {device_pubkey}"
+            ))
+        })?;
+    let own = address.ok_or_else(|| {
+        no_address(format!(
+            "the sigchain names no device ID and X25519 key for device {device_pubkey}"
+        ))
+    })?;
+    if !own.x25519_pubkey.eq_ignore_ascii_case(x25519_pubkey) {
+        return Err(no_address(format!(
+            "the sigchain names another X25519 key for device {device_pubkey} than the one it holds"
+        )));
+    }
+    Ok(own)
 }
 
 /// The PUK address of every active device of the user whose chain is `links`,
@@ -154,31 +214,19 @@ pub fn puk_addresses(links: &[SigchainLink]) -> Result<Vec<PukAddress>, CryptoEr
     puk_addresses_of(links, &verify_sigchain(links)?)
 }
 
-/// The PUK address `addresses` (from the user's verified chain) name for this
-/// device: the active device whose Ed25519 key is `device_pubkey`. The chain
-/// must name `x25519_pubkey` — the key this device holds — for it, or nothing
-/// sealed to that address opens here (`puk_no_address`).
+/// This device's PUK address in the user chain `links`, after verifying it
+/// (see [`own_puk_address_of`]).
 pub fn own_puk_address(
-    addresses: &[PukAddress],
+    links: &[SigchainLink],
     device_pubkey: &str,
     x25519_pubkey: &str,
 ) -> Result<PukAddress, CryptoError> {
-    let own = addresses
-        .iter()
-        .find(|a| a.device_pubkey.eq_ignore_ascii_case(device_pubkey))
-        .ok_or_else(|| CryptoError::SigchainRejected {
-            code: "puk_no_address",
-            detail: format!("the sigchain does not authorise device {device_pubkey}"),
-        })?;
-    if !own.x25519_pubkey.eq_ignore_ascii_case(x25519_pubkey) {
-        return Err(CryptoError::SigchainRejected {
-            code: "puk_no_address",
-            detail: format!(
-                "the sigchain names another X25519 key for device {device_pubkey} than the one it holds"
-            ),
-        });
-    }
-    Ok(own.clone())
+    own_puk_address_of(
+        links,
+        &verify_sigchain(links)?,
+        device_pubkey,
+        x25519_pubkey,
+    )
 }
 
 /// Open the PUK seed sealed to this device at `own` — its address in its
@@ -539,17 +587,17 @@ mod tests {
                 .to_string(),
         );
         assert_eq!(
-            own_puk_address(&puk_addresses(&chain).unwrap(), &pk(&a), &x25519(&a))
+            own_puk_address(&chain, &pk(&a), &x25519(&a))
                 .unwrap()
                 .device_id,
             "dev-a"
         );
         assert!(
-            own_puk_address(&addresses, &pk(&c), &x25519(&c)).is_err(),
+            own_puk_address(&chain, &pk(&c), &x25519(&c)).is_err(),
             "removed"
         );
         assert!(
-            own_puk_address(&addresses, &pk(&b), &x25519(&a)).is_err(),
+            own_puk_address(&chain, &pk(&b), &x25519(&a)).is_err(),
             "the chain names another X25519 key for b"
         );
     }
@@ -575,7 +623,7 @@ mod tests {
             .collect();
         let rotated = rotate_puk(&[7u8; 32], 1, &recipients).unwrap();
         for (device, env) in [&a, &b].into_iter().zip(&rotated.device_envelopes) {
-            let own = own_puk_address(&addresses, &pk(device), &x25519(device)).unwrap();
+            let own = own_puk_address(&chain, &pk(device), &x25519(device)).unwrap();
             assert_eq!(own.device_id, env.device_id);
             let seed = open_puk_seed(&device.encryption_seed, &own, &env.envelope).unwrap();
             assert_eq!(
@@ -613,6 +661,13 @@ mod tests {
             Err(CryptoError::SigchainRejected { code, .. }) => assert_eq!(code, "puk_no_address"),
             other => panic!("expected puk_no_address, got {other:?}"),
         }
+        // `a` still resolves, and opens, its own address: b's gap is b's alone.
+        assert_eq!(
+            own_puk_address(&chain, &pk(&a), &x25519(&a))
+                .unwrap()
+                .device_id,
+            "dev-a"
+        );
     }
 
     #[test]

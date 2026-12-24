@@ -1846,7 +1846,13 @@ mod tests {
         );
         assert_eq!(
             hex::encode(
-                puk::generation_walk(&gen2, 2, 1, &[rotated.clkr_chain_link_hex.clone()]).unwrap()
+                puk::generation_walk(
+                    &gen2,
+                    2,
+                    1,
+                    std::slice::from_ref(&rotated.clkr_chain_link_hex)
+                )
+                .unwrap()
             ),
             gen1_seed,
             "and reaches generation 1 through the CLKR link"
