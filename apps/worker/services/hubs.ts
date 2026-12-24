@@ -66,7 +66,7 @@ import {
 } from '../lib/hub-admin'
 import { HubNotFoundError, ServiceError } from './service-error'
 import { insertDefaultRetentionRows } from './retention-limits'
-import { clearRestoreHold, heldHubIds, restoreHoldUntil } from '../lib/restore-hold'
+import { heldHubIds, restoreHoldUntil } from '../lib/restore-hold'
 import {
   findAssignedHub,
   findRoutableNumber,
@@ -159,11 +159,6 @@ export class HubService {
   /** Which of `hubIds` are on a restore hold now. */
   async heldHubIds(hubIds: readonly string[]): Promise<Set<string>> {
     return heldHubIds(this.db, hubIds)
-  }
-
-  /** Lift `hubId`'s restore hold; answers whether it was still in force. */
-  async clearRestoreHold(hubId: string): Promise<boolean> {
-    return clearRestoreHold(this.db, hubId)
   }
 
   async getHubs(): Promise<{ hubs: Hub[] }> {

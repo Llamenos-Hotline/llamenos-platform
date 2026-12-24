@@ -21,9 +21,9 @@ import {
   hubChainQuerySchema,
   hubChainRejectedResponseSchema,
   hubChainResponseSchema,
-  hubChainHeadMovedResponseSchema,
   hubKeysRelayEventSchema,
   liftRestoreHoldBodySchema,
+  liftRestoreHoldConflictResponseSchema,
   liftRestoreHoldResponseSchema,
   type HubChainLink,
 } from '@protocol/schemas/hub-chain'
@@ -173,7 +173,7 @@ routes.post('/hold/lift',
   describeRoute({
     tags: ['Hubs'],
     summary: "Lift the hub's restore hold",
-    description: 'A role manager lifts the restore hold (#3729 rule 7) once their device reports the hub current: every link the restore lost is back on the server. The device names the head it verified, and the hold is lifted only while the server holds exactly that head — a device offline since the backup, which never saw the lost links, names the short chain, so the hold is lifted only once someone who saw them has replayed them up to where it says. The server cannot check more than that: whether a later link was lost too is the device\'s word.',
+    description: 'A role manager lifts the restore hold (#3729 rule 7) once the links the restore lost are back. The device names the head it verified, which the server must hold, and its anchor: the head it held BEFORE that read. The anchor must be a link past the head the restore left the chain at, and on the server\'s chain. A device offline since the backup holds nothing past the restored head — its first read after the restore moves its anchor only to it — so it cannot lift until a device that held more has replayed past it and it has read that. While a device has replayed a link the server still lacks, no lift is accepted. The checks and the clear run in one transaction under the chain lock. This is an honest-client check: the anchor is the device\'s word, and a manager set on lifting early can name any link the chain holds.',
     responses: {
       200: {
         description: 'The hold is lifted; `wasHeld` says whether it was still in force',
@@ -181,8 +181,8 @@ routes.post('/hold/lift',
       },
       ...authErrors,
       409: {
-        description: 'The server\'s head is not the one the device verified: the device verifies again before lifting',
-        content: { 'application/json': { schema: resolver(hubChainHeadMovedResponseSchema) } },
+        description: 'The server\'s head is not the one the device verified (`chain_head_moved`: verify again), the device\'s anchor is not a link past the restored head that the server holds (`restore_anchor_not_past`), or a device replayed a link the server still lacks (`restore_chain_behind`)',
+        content: { 'application/json': { schema: resolver(liftRestoreHoldConflictResponseSchema) } },
       },
     },
   }),
@@ -191,14 +191,19 @@ routes.post('/hold/lift',
   async (c) => {
     const hubId = c.get('hubId') as string
     const services = c.get('services')
-    const { head: verified } = c.req.valid('json')
-    const head = await services.hubChain.currentHead(hubId)
-    if (!head || head.seq !== verified.seq || head.hash !== verified.hash) {
-      return c.json({ error: 'The hub\'s chain is not at the head your device verified: verify it again', code: 'chain_head_moved' as const, head }, 409)
+    const { head: verified, anchor } = c.req.valid('json')
+    const lift = await services.hubChain.liftRestoreHold(hubId, verified, anchor)
+    switch (lift.kind) {
+      case 'head_moved':
+        return c.json({ error: 'The hub\'s chain is not at the head your device verified: verify it again', code: 'chain_head_moved' as const, head: lift.head }, 409)
+      case 'anchor_not_past':
+        return c.json({ error: `Your device held no link past the restored head (seq ${lift.restoredSeq}) that the server now holds: a device that held more must replay first`, code: 'restore_anchor_not_past' as const }, 409)
+      case 'chain_behind':
+        return c.json({ error: `A device replayed the link at seq ${lift.behindSeq}, which the server still lacks: the hold stays until it is back`, code: 'restore_chain_behind' as const }, 409)
+      case 'lifted':
+        if (lift.wasHeld) await audit(services.audit, 'hubRestoreHoldLifted', c.get('pubkey'), { seq: lift.head?.seq ?? 0, anchorSeq: anchor.seq }, undefined, hubId)
+        return c.json({ wasHeld: lift.wasHeld })
     }
-    const wasHeld = await services.hubs.clearRestoreHold(hubId)
-    if (wasHeld) await audit(services.audit, 'hubRestoreHoldLifted', c.get('pubkey'), { seq: head.seq }, undefined, hubId)
-    return c.json({ wasHeld })
   },
 )
 

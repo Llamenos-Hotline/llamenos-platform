@@ -52,7 +52,10 @@
     restore_source_dir: "{{ app_dir }}/backups" # override for cross-host restore
     restore_age_key_path: "{{ backup_age_private_key_path | default('') }}"
     # How long every hub stays on its restore hold (#3729 rule 7) unless a hub
-    # admin lifts it first: see docs/operations/backup-restore.md.
+    # admin lifts it first: see docs/operations/backup-restore.md. At least 1:
+    # a restored database without the hold never goes live, so 0 is refused
+    # before anything is touched. The hold does not lapse while a device has
+    # replayed a link the server still lacks.
     restore_hold_hours: 72
 
   pre_tasks:
@@ -75,6 +78,19 @@
       when:
         - backup_age_public_key | default('') | length > 0
         - restore_age_key_path | length == 0 or (age_key_stat.stat.exists | default(false) == false)
+      tags: always
+
+    - name: Refuse a restore without the restore hold
+      ansible.builtin.assert:
+        that:
+          - (restore_hold_hours | string) is match('^[0-9]+$')
+          - (restore_hold_hours | int) >= 1
+        fail_msg: >
+          restore_hold_hours is {{ restore_hold_hours }}; it must be a whole number of
+          hours, at least 1. Every hub of a restored database goes live on a restore
+          hold (#3729 rule 7): without it an admin device offline since the backup
+          would sign links onto the short chain and fork the hub for everyone else.
+        quiet: true
       tags: always
 
     - name: Display restore parameters
@@ -385,20 +401,28 @@
         # The restore hold (#3729 rule 7), set in the side database BEFORE the
         # swap, so a database without it never becomes live: if this fails,
         # the play fails here and the always: section restarts the app on the
-        # old, unreplaced database. Until members' devices replay the authority links the backup lacks,
-        # the server takes hub links only as replays, refuses the sign-in of a
-        # member who manages roles in no hub that is not held, and runs no
-        # re-wrap pass. A hub admin lifts it from the app once their device
-        # shows the hub current, or it lapses after restore_hold_hours. The
-        # column is added if the dump predates it; its migration adds it only
-        # if it is missing. The play fails if any hub is left unheld.
+        # old, unreplaced database. Until members' devices replay the authority
+        # links the backup lacks, the server takes hub links only as replays,
+        # refuses the sign-in of a member who manages roles in no hub that is
+        # not held, and runs no re-wrap pass. With the hold goes the head the
+        # restore left each hub's chain at (restore_head_seq): a hub admin's
+        # device lifts the hold only with an anchor past it that the server
+        # holds again, so an admin device offline since the backup cannot. The
+        # hold lapses after restore_hold_hours, except while a device has
+        # replayed a link the server still lacks (restore_behind_seq). The
+        # columns are added if the dump predates them; their migration adds
+        # them only if missing. The play fails if any hub is left unheld.
         - name: Put every hub in the side database on a restore hold before it is swapped in
           ansible.builtin.command:
             cmd: >
               docker compose -f {{ llamenos_compose_postgres }} exec -T postgres
               psql -U llamenos -d llamenos_restore -v ON_ERROR_STOP=1 -qtAc
               "ALTER TABLE hubs ADD COLUMN IF NOT EXISTS restore_hold_until timestamptz;
-              UPDATE hubs SET restore_hold_until = now() + make_interval(hours => {{ restore_hold_hours | int }});
+              ALTER TABLE hubs ADD COLUMN IF NOT EXISTS restore_head_seq integer;
+              ALTER TABLE hubs ADD COLUMN IF NOT EXISTS restore_behind_seq integer;
+              UPDATE hubs SET restore_hold_until = now() + make_interval(hours => {{ restore_hold_hours | int }}),
+              restore_head_seq = (SELECT max(l.seq) FROM hub_chain_links l WHERE l.hub_id = hubs.id),
+              restore_behind_seq = NULL;
               SELECT count(*) FROM hubs WHERE restore_hold_until IS NULL OR restore_hold_until <= now();"
           register: restore_hold_result
           changed_when: true
@@ -408,7 +432,6 @@
           when:
             - pg_backup_file is defined
             - not restore_dry_run
-            - (restore_hold_hours | int) > 0
           tags: [postgres]
 
         # Only now is the live database replaced. The app and every other

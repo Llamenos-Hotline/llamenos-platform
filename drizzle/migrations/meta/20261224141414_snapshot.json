@@ -2569,6 +2569,18 @@
           "primaryKey": false,
           "notNull": false
         },
+        "restore_head_seq": {
+          "name": "restore_head_seq",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "restore_behind_seq": {
+          "name": "restore_behind_seq",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
         "created_by": {
           "name": "created_by",
           "type": "text",

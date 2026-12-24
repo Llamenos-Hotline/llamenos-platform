@@ -22,12 +22,14 @@ export async function getHubChainPage(hubId: string, from: number) {
 
 /**
  * Lift the hub's restore hold (#3729 rule 7), naming the head this device
- * verified; the server refuses (409) when it holds another.
+ * verified and the anchor it held before that read; the server refuses (409)
+ * when it holds another head, or when the anchor is not a link past the
+ * restored head that it holds.
  */
-export async function liftHubRestoreHold(hubId: string, head: ChainHead) {
+export async function liftHubRestoreHold(hubId: string, head: ChainHead, anchor: ChainHead) {
   return request<LiftRestoreHoldResponse>(`/hubs/${encodeURIComponent(hubId)}/chain/hold/lift`, {
     method: 'POST',
-    body: JSON.stringify({ head } satisfies LiftRestoreHoldBody),
+    body: JSON.stringify({ head, anchor } satisfies LiftRestoreHoldBody),
   })
 }
 

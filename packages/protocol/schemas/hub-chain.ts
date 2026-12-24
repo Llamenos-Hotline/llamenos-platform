@@ -321,21 +321,46 @@ export const hubChainResponseSchema = z.object({
    * When the hub's restore hold lapses (ISO 8601), present only while it is
    * held (#3729 rule 7). While held the server takes hub links only as
    * replays, so no device signs a job for the hub; a role manager whose device
-   * reports the hub current lifts it (`POST /api/hubs/:hubId/chain/hold/lift`).
+   * held links past the restored head lifts it once they are back
+   * (`POST /api/hubs/:hubId/chain/hold/lift`). A time in the past means the
+   * lapse is waiting: a device replayed a link the server still lacks. Its
+   * presence is the verdict; no device clock is compared with it.
    */
   restoreHoldUntil: z.string().optional(),
 })
 export type HubChainResponse = z.infer<typeof hubChainResponseSchema>
 
 /**
- * `POST /api/hubs/:hubId/chain/hold/lift` (#3729 rule 7): the head the role
- * manager's device verified the hub at. The hold is lifted only while the
- * server holds exactly that head.
+ * `POST /api/hubs/:hubId/chain/hold/lift` (#3729 rule 7).
+ *
+ * - `head`: the head the role manager's device verified the hub at; the server
+ *   must hold exactly it.
+ * - `anchor`: the head the device held BEFORE that read (its persisted
+ *   verified anchor). It must be a link past the head the restore left the
+ *   chain at, and on the server's chain: a device offline since the backup
+ *   holds nothing past it, so it cannot lift until a device that held more has
+ *   replayed and it has read that.
  */
 export const liftRestoreHoldBodySchema = z.object({
   head: chainHeadSchema,
+  anchor: chainHeadSchema,
 })
 export type LiftRestoreHoldBody = z.infer<typeof liftRestoreHoldBodySchema>
+
+/**
+ * Why `POST /api/hubs/:hubId/chain/hold/lift` refused (409), besides
+ * `chain_head_moved`: the device's anchor is not a link past the restored head
+ * that the server holds (`restore_anchor_not_past`), or a device replayed a
+ * link the server still lacks (`restore_chain_behind`).
+ */
+export const liftRestoreHoldRefusalCodeSchema = z.enum(['restore_anchor_not_past', 'restore_chain_behind'])
+export type LiftRestoreHoldRefusalCode = z.infer<typeof liftRestoreHoldRefusalCodeSchema>
+
+/** The 409 of a lift refused for its anchor or a known-short chain. */
+export const liftRestoreHoldRefusedResponseSchema = z.object({
+  error: z.string(),
+  code: liftRestoreHoldRefusalCodeSchema,
+})
 
 /** `POST /api/hubs/:hubId/chain/hold/lift`: whether the restore hold was still in force when lifted. */
 export const liftRestoreHoldResponseSchema = z.object({
@@ -362,6 +387,9 @@ export const hubChainHeadMovedResponseSchema = z.object({
   code: z.literal('chain_head_moved'),
   head: chainHeadSchema.nullable(),
 })
+
+/** Every 409 of a lift: the head moved, or the anchor or a known-short chain refused it. */
+export const liftRestoreHoldConflictResponseSchema = z.union([hubChainHeadMovedResponseSchema, liftRestoreHoldRefusedResponseSchema])
 
 /**
  * The link is valid but would leave no member able to manage roles (409): the

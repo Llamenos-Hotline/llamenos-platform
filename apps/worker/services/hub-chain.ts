@@ -50,7 +50,7 @@ import {
 } from '../lib/hub-admin'
 import { CATALOG_VERSION, catalogVersionOf } from '@shared/permissions'
 import { createLogger } from '../lib/logger'
-import { assertNotHeld } from '../lib/restore-hold'
+import { assertNotHeld, liftRestoreHoldInTx, noteRestoreReplay, type RestoreHoldLift } from '../lib/restore-hold'
 
 const log = createLogger('services.hub-chain')
 
@@ -380,7 +380,26 @@ export class HubChainService {
   }
 
   async append(hubId: string, link: HubChainLink, opts: AppendOptions = {}): Promise<AppendEffects> {
+    // A replay during a restore hold is recorded before it is judged, in its
+    // own statement, so a refused one is recorded too: the server then knows a
+    // device holds a link it lacks, and the hold neither lapses nor lifts
+    // while it does (#3729 rule 7).
+    if (opts.replay) await noteRestoreReplay(this.db, hubId, link.seq)
     return this.db.transaction(tx => this.appendInTx(tx, hubId, link, opts))
+  }
+
+  /**
+   * Lift `hubId`'s restore hold (#3729 rule 7) for a device that verified the
+   * chain at `verified` and held `anchor` before that read. The head read,
+   * the checks and the clear are one transaction under the chain lock taken
+   * exclusively — the lock every append takes — so no link lands between the
+   * check and the clear.
+   */
+  async liftRestoreHold(hubId: string, verified: ChainHead, anchor: ChainHead): Promise<RestoreHoldLift> {
+    return this.db.transaction(async (tx) => {
+      await lockHubChainExclusive(tx, hubId)
+      return liftRestoreHoldInTx(tx, hubId, await this.head(tx, hubId), verified, anchor)
+    })
   }
 
   // --- Members whose account left (#2961 Model 3) ---

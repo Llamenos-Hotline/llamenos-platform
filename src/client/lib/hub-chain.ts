@@ -159,9 +159,9 @@ async function fetchChain(hubId: string, fetchPage: PageFetcher = getHubChainPag
   }
 }
 
-/** The device's chain is not verified current, so it cannot vouch that the restore hold may be lifted. */
+/** The device's chain is not verified current, or it holds no anchor, so it cannot vouch that the restore hold may be lifted. */
 export class HubNotCurrentError extends Error {
-  constructor(readonly hubId: string, readonly status: HubChainStatus['kind']) {
+  constructor(readonly hubId: string, readonly status: HubChainStatus['kind'] | 'unanchored') {
     super(`Hub ${hubId}'s chain is ${status}, not verified current on this device: the restore hold stays`)
     this.name = 'HubNotCurrentError'
   }
@@ -169,16 +169,22 @@ export class HubNotCurrentError extends Error {
 
 /**
  * Lift `hubId`'s restore hold (#3729 rule 7), as a role manager whose device
- * reports the hub current: its chain verifies here, the server is not behind
- * it, and the server holds the very head it verified — the server refuses the
- * lift otherwise. Only a device that was in use since the backup can say that
- * honestly; one offline since then never saw what the restore lost, which is
- * why lifting is an admin's decision, never a job.
+ * reports the hub current: its chain verifies here and the server holds the
+ * very head it verified. With it goes the anchor this device held BEFORE this
+ * read — its persisted verified head — and the server lifts only when that is
+ * a link past the head the restore left the chain at, on the chain it holds.
+ * A device offline since the backup held nothing past it (its first read
+ * after the restore moves its anchor only to the restored head), so it cannot
+ * lift until a device that held more has replayed and it has read that. That
+ * is why the anchor is read before the verification, which moves it. Lifting
+ * is an admin's decision, never a job.
  */
 export async function liftRestoreHold(hubId: string): Promise<void> {
+  const anchor = await getHubChainAnchor(hubId)
   const status = await loadHubChain(hubId)
   if (status.kind !== 'verified') throw new HubNotCurrentError(hubId, status.kind)
-  await liftHubRestoreHold(hubId, status.verified.head)
+  if (!anchor) throw new HubNotCurrentError(hubId, 'unanchored')
+  await liftHubRestoreHold(hubId, status.verified.head, anchor)
   restoreHolds.delete(hubId)
   record(hubId, status)
 }

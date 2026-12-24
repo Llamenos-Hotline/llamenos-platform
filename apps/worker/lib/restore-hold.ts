@@ -9,7 +9,7 @@
  * device already holds a different link for, which forks the hub for them.
  *
  * So the restore procedure sets `hubs.restore_hold_until` on every hub
- * (deploy/ansible/playbooks/restore.yml), and while it is in the future:
+ * (deploy/ansible/playbooks/restore.yml), and while it is in force:
  *
  *  - a hub link is taken only through the replay path (`replay: true`), never a
  *    new one (`HubChainService.appendInTx`);
@@ -23,10 +23,36 @@
  * Everything else goes on for whoever is signed in: reads, inbound calls and
  * messages, and replies to callers (rule 8: a carrier reply falls back to the
  * server seal, and a hold that kept responders out would stall every caller
- * through a restore). A role manager clears the hold once their device reports
- * the hub current (`POST /hubs/:hubId/chain/hold/lift`, naming the head it
- * verified, which must be the server's), or it lapses at its time. Each
- * refusal carries {@link RESTORE_HOLD_CODE}.
+ * through a restore).
+ *
+ * How it ends:
+ *
+ *  - **A lift** (`POST /hubs/:hubId/chain/hold/lift`) by a role manager whose
+ *    device verified the chain at the server's head AND whose anchor — the
+ *    head it held before the read it lifts from (#4027's held chains) — is a
+ *    link past the head the restore left the chain at (`restore_head_seq`,
+ *    recorded by the playbook with the hold) that the server now holds. A
+ *    device offline since the backup holds an anchor at or below the restored
+ *    head, and the first read after the restore moves it only TO the restored
+ *    head, so it can lift only once a device that held more has replayed past
+ *    it and it has read that; a device that held more lifts once the server
+ *    holds its anchor. Both checks and the clear run in one transaction under
+ *    the chain lock, so no append lands between them
+ *    ({@link liftRestoreHoldInTx}).
+ *  - **The lapse** at `restore_hold_until`, which waits while the server is
+ *    known to be behind: every replay during the hold records its seq
+ *    (`restore_behind_seq`), taken or not, and while the chain's head is below
+ *    it a device holds a link the server lacks — a replay refused because the
+ *    server can no longer take it (the rule-6 stall). Then the hold stays,
+ *    and no lift is accepted either: releasing the short chain would let new
+ *    links take positions that device already holds others for. Ending it is
+ *    the operator's deliberate decision (docs/operations/backup-restore.md).
+ *
+ * If nobody held a link past the backup, no lift is possible and the hold
+ * lapses at its time: a device that saw nothing newer is not told apart from
+ * one that saw nothing at all.
+ *
+ * Every refusal carries {@link RESTORE_HOLD_CODE}.
  *
  * Membership itself is the chain's: once a removal is replayed the server
  * stops listing the member, whatever the hold says. The sign-in refusal covers
@@ -39,12 +65,20 @@
  * hold stops honest devices — an offline admin's jobs, a role change made too
  * early — not a member set on forking the hub, who can sign links anyway.
  *
+ * The lift's checks are of the same kind: an honest device's anchor is the
+ * bar (the hold protects availability and honest devices). A role manager
+ * set on lifting early can name any anchor the chain holds; and any member
+ * can replay a bogus link to keep the hold from lapsing, which costs only
+ * availability, until the operator ends it.
+ *
  * The hold is the server's word, and costs only availability if it lies: a
  * server can refuse a link or a sign-in without it.
  */
-import { and, eq, gt, inArray, isNotNull } from 'drizzle-orm'
+import { and, eq, gt, inArray, isNotNull, lt, or, sql, type SQL } from 'drizzle-orm'
 import { hubs } from '../db/schema/settings'
+import { hubChainLinks } from '../db/schema/hub-chain'
 import { RESTORE_HOLD_CODE } from '@protocol/schemas/common'
+import type { ChainHead } from '@protocol/schemas/hub-chain'
 import { ServiceError } from '../services/service-error'
 import type { Database } from '../db'
 import { permissionGranted, resolveHubPermissions } from '@shared/permissions'
@@ -60,26 +94,96 @@ type Writer = Pick<Database, 'select' | 'update'>
 /** HTTP status of every restore-hold refusal: the hub is locked, not forbidden. */
 export const RESTORE_HOLD_STATUS = 423
 
-/** When `hubId`'s restore hold lapses, or `null` when the hub is not held now. */
+/** The seq of the hub row's stored chain head, 0 for none — a correlated subquery over `hubs`. */
+const chainHeadSeq = sql<number>`coalesce((select max(${hubChainLinks.seq}) from ${hubChainLinks} where ${hubChainLinks.hubId} = ${hubs.id}), 0)`
+
+/**
+ * A hub is held while its hold has not lapsed, or has lapsed but the server is
+ * known to lack a link a device replayed (its head is below `restore_behind_seq`).
+ */
+function heldAt(now: Date): SQL {
+  return and(
+    isNotNull(hubs.restoreHoldUntil),
+    or(
+      gt(hubs.restoreHoldUntil, now),
+      and(isNotNull(hubs.restoreBehindSeq), lt(chainHeadSeq, hubs.restoreBehindSeq)),
+    ),
+  ) as SQL
+}
+
+/**
+ * When `hubId`'s restore hold lapses, or `null` when the hub is not held now.
+ * A time in the past means the lapse is waiting: the server is behind a replay.
+ */
 export async function restoreHoldUntil(db: Reader, hubId: string, now: Date = new Date()): Promise<Date | null> {
-  const [row] = await db.select({ until: hubs.restoreHoldUntil }).from(hubs).where(eq(hubs.id, hubId))
-  const until = row?.until ?? null
-  return until !== null && until > now ? until : null
+  const [row] = await db.select({ until: hubs.restoreHoldUntil }).from(hubs).where(and(eq(hubs.id, hubId), heldAt(now)))
+  return row?.until ?? null
 }
 
 /** Which of `hubIds` are held now. */
 export async function heldHubIds(db: Reader, hubIds: readonly string[], now: Date = new Date()): Promise<Set<string>> {
   if (hubIds.length === 0) return new Set()
-  const rows = await db.select({ id: hubs.id }).from(hubs)
-    .where(and(inArray(hubs.id, [...hubIds]), isNotNull(hubs.restoreHoldUntil), gt(hubs.restoreHoldUntil, now)))
+  const rows = await db.select({ id: hubs.id }).from(hubs).where(and(inArray(hubs.id, [...hubIds]), heldAt(now)))
   return new Set(rows.map(r => r.id))
 }
 
-/** Clear `hubId`'s hold. Answers whether it was held. */
-export async function clearRestoreHold(db: Writer, hubId: string, now: Date = new Date()): Promise<boolean> {
-  const held = await restoreHoldUntil(db, hubId, now)
-  await db.update(hubs).set({ restoreHoldUntil: null }).where(eq(hubs.id, hubId))
-  return held !== null
+/**
+ * Record that a device replayed the link at `seq` while `hubId` is held. Run
+ * BEFORE the replay is judged, outside its transaction, so a refused replay is
+ * recorded too: that refusal is how the server learns it is behind.
+ */
+export async function noteRestoreReplay(db: Pick<Database, 'update'>, hubId: string, seq: number, now: Date = new Date()): Promise<void> {
+  // Only a hold still in force: a replay after the hold lapsed puts no hub
+  // back on hold.
+  await db.update(hubs)
+    .set({ restoreBehindSeq: sql`greatest(coalesce(${hubs.restoreBehindSeq}, 0), ${seq})` })
+    .where(and(eq(hubs.id, hubId), heldAt(now)))
+}
+
+/** What a lift of the restore hold came to ({@link liftRestoreHoldInTx}). */
+export type RestoreHoldLift =
+  /** Cleared; `wasHeld` false when it had already lapsed or been lifted. */
+  | { kind: 'lifted'; wasHeld: boolean; head: ChainHead | null }
+  /** The server's head is not the one the device verified. */
+  | { kind: 'head_moved'; head: ChainHead | null }
+  /** The device's anchor is not a link past the restored head that the server holds. */
+  | { kind: 'anchor_not_past'; restoredSeq: number }
+  /** A device replayed a link the server still lacks: the chain is known to be short. */
+  | { kind: 'chain_behind'; behindSeq: number; head: ChainHead | null }
+
+/**
+ * Lift `hubId`'s restore hold for a device that verified the chain at
+ * `verified` and held `anchor` before that read. `tx` must already hold the
+ * hub's chain lock exclusively and `head` be the head read under it: the
+ * checks and the clear are then one step no append can come between.
+ */
+export async function liftRestoreHoldInTx(
+  tx: Writer,
+  hubId: string,
+  head: ChainHead | null,
+  verified: ChainHead,
+  anchor: ChainHead,
+  now: Date = new Date(),
+): Promise<RestoreHoldLift> {
+  if (!head || head.seq !== verified.seq || head.hash !== verified.hash) return { kind: 'head_moved', head }
+  const [row] = await tx
+    .select({ until: hubs.restoreHoldUntil, restoredSeq: hubs.restoreHeadSeq, behindSeq: hubs.restoreBehindSeq })
+    .from(hubs)
+    .where(eq(hubs.id, hubId))
+  if (!row || row.until === null) return { kind: 'lifted', wasHeld: false, head }
+  const behind = row.behindSeq !== null && head.seq < row.behindSeq
+  if (behind) return { kind: 'chain_behind', behindSeq: row.behindSeq as number, head }
+  if (row.until > now) {
+    const restoredSeq = row.restoredSeq ?? 0
+    if (anchor.seq <= restoredSeq || anchor.seq > head.seq) return { kind: 'anchor_not_past', restoredSeq }
+    const [onChain] = await tx.select({ seq: hubChainLinks.seq }).from(hubChainLinks)
+      .where(and(eq(hubChainLinks.hubId, hubId), eq(hubChainLinks.seq, anchor.seq), eq(hubChainLinks.entryHash, anchor.hash)))
+    if (!onChain) return { kind: 'anchor_not_past', restoredSeq }
+  }
+  await tx.update(hubs)
+    .set({ restoreHoldUntil: null, restoreHeadSeq: null, restoreBehindSeq: null })
+    .where(eq(hubs.id, hubId))
+  return { kind: 'lifted', wasHeld: row.until > now, head }
 }
 
 /** The refusal every held surface answers with. */

@@ -141,6 +141,20 @@ export const hubs = pgTable('hubs', {
    * `null`: not held.
    */
   restoreHoldUntil: timestamp('restore_hold_until', { withTimezone: true }),
+  /**
+   * The seq of the head the restore left this hub's chain at, recorded by the
+   * restore procedure with the hold (`null`: the chain was empty). A lift is
+   * accepted only from a device whose anchor, held before it read the chain
+   * to lift, is a link past it that the server now holds.
+   */
+  restoreHeadSeq: integer('restore_head_seq'),
+  /**
+   * The highest seq a device replayed during the hold, whether or not the
+   * replay was taken. While the chain's head is below it the server is known
+   * to lack a link a device holds, so the hold does not lapse and no lift is
+   * accepted (`apps/worker/lib/restore-hold.ts`).
+   */
+  restoreBehindSeq: integer('restore_behind_seq'),
   createdBy: text('created_by').notNull(),
   createdAt: timestamp('created_at', { withTimezone: true })
     .notNull()

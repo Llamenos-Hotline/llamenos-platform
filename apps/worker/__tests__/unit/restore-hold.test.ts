@@ -4,8 +4,10 @@
  * - A sign-in is refused to a user every one of whose hubs is held and who
  *   manages roles in none of them: a member removed since the backup is listed
  *   again until the removal is replayed.
- * - The hold is lifted only by a role manager, and only while the server holds
- *   exactly the head that manager's device verified.
+ * - The lift route: only a role manager, with the verified head and the
+ *   anchor the device held before that read; each refusal's code. What the
+ *   anchor must be is judged in `liftRestoreHoldInTx`, exercised against
+ *   PostgreSQL in integration-bun/restore-hold-lift.test.ts.
  */
 import { describe, it, expect, vi } from 'vitest'
 import { Hono } from 'hono'
@@ -52,12 +54,13 @@ describe('restoreHoldRefusesSignIn', () => {
 
 describe('POST /hubs/:hubId/chain/hold/lift', () => {
   const HEAD = { seq: 7, hash: 'ab'.repeat(32) }
+  const ANCHOR = { seq: 6, hash: 'ef'.repeat(32) }
+  type Lift = Awaited<ReturnType<import('@worker/services/hub-chain').HubChainService['liftRestoreHold']>>
 
-  function liftApp(permissions: string[], wasHeld = true) {
+  function liftApp(permissions: string[], outcome: Lift = { kind: 'lifted', wasHeld: true, head: HEAD }) {
     const app = new Hono<AppEnv>()
     const services = {
-      hubChain: { currentHead: vi.fn().mockResolvedValue(HEAD) },
-      hubs: { clearRestoreHold: vi.fn().mockResolvedValue(wasHeld) },
+      hubChain: { liftRestoreHold: vi.fn().mockResolvedValue(outcome) },
       audit: { log: vi.fn() },
     }
     app.use('*', async (c, next) => {
@@ -68,32 +71,60 @@ describe('POST /hubs/:hubId/chain/hold/lift', () => {
       await next()
     })
     app.route('/hubs/:hubId/chain', hubChainRoutes)
-    const lift = (head: unknown) => app.request('/hubs/hub-1/chain/hold/lift', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ head }),
+    const lift = (body: unknown) => app.request('/hubs/hub-1/chain/hold/lift', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
     })
     return { lift, services }
   }
 
-  it('lifts the hold for a role manager whose device verified the head the server holds, and audits it', async () => {
+  it('lifts the hold for a role manager, passing the verified head and the pre-read anchor, and audits it', async () => {
     const { lift, services } = liftApp(['hubs:manage-members'])
-    const res = await lift(HEAD)
+    const res = await lift({ head: HEAD, anchor: ANCHOR })
     expect(res.status).toBe(200)
     expect(await res.json()).toEqual({ wasHeld: true })
-    expect(services.hubs.clearRestoreHold).toHaveBeenCalledWith('hub-1')
-    expect(services.audit.log).toHaveBeenCalledWith('hubRestoreHoldLifted', 'cc'.repeat(32), { seq: 7 }, 'hub-1')
+    expect(services.hubChain.liftRestoreHold).toHaveBeenCalledWith('hub-1', HEAD, ANCHOR)
+    expect(services.audit.log).toHaveBeenCalledWith('hubRestoreHoldLifted', 'cc'.repeat(32), { seq: 7, anchorSeq: 6 }, 'hub-1')
   })
 
-  it('refuses a device that verified another head: one offline since the backup names the short chain', async () => {
-    const { lift, services } = liftApp(['hubs:manage-members'])
-    const res = await lift({ seq: 5, hash: 'cd'.repeat(32) })
+  it('does not audit a lift of a hold that had already lapsed', async () => {
+    const { lift, services } = liftApp(['hubs:manage-members'], { kind: 'lifted', wasHeld: false, head: HEAD })
+    const res = await lift({ head: HEAD, anchor: ANCHOR })
+    expect(await res.json()).toEqual({ wasHeld: false })
+    expect(services.audit.log).not.toHaveBeenCalled()
+  })
+
+  it('answers 409 chain_head_moved when the server holds another head', async () => {
+    const { lift, services } = liftApp(['hubs:manage-members'], { kind: 'head_moved', head: HEAD })
+    const res = await lift({ head: { seq: 5, hash: 'cd'.repeat(32) }, anchor: ANCHOR })
     expect(res.status).toBe(409)
     expect(await res.json()).toMatchObject({ code: 'chain_head_moved', head: HEAD })
-    expect(services.hubs.clearRestoreHold).not.toHaveBeenCalled()
+    expect(services.audit.log).not.toHaveBeenCalled()
+  })
+
+  it('answers 409 restore_anchor_not_past for a device that held nothing past the restored head', async () => {
+    const { lift, services } = liftApp(['hubs:manage-members'], { kind: 'anchor_not_past', restoredSeq: 7 })
+    const res = await lift({ head: HEAD, anchor: HEAD })
+    expect(res.status).toBe(409)
+    expect(await res.json()).toMatchObject({ code: 'restore_anchor_not_past' })
+    expect(services.audit.log).not.toHaveBeenCalled()
+  })
+
+  it('answers 409 restore_chain_behind while a device has replayed a link the server lacks', async () => {
+    const { lift } = liftApp(['hubs:manage-members'], { kind: 'chain_behind', behindSeq: 8, head: HEAD })
+    const res = await lift({ head: HEAD, anchor: ANCHOR })
+    expect(res.status).toBe(409)
+    expect(await res.json()).toMatchObject({ code: 'restore_chain_behind' })
+  })
+
+  it('refuses a body without the anchor', async () => {
+    const { lift, services } = liftApp(['hubs:manage-members'])
+    expect((await lift({ head: HEAD })).status).toBe(400)
+    expect(services.hubChain.liftRestoreHold).not.toHaveBeenCalled()
   })
 
   it('refuses a member who does not manage roles', async () => {
     const { lift, services } = liftApp(['notes:create'])
-    expect((await lift(HEAD)).status).toBe(403)
-    expect(services.hubs.clearRestoreHold).not.toHaveBeenCalled()
+    expect((await lift({ head: HEAD, anchor: ANCHOR })).status).toBe(403)
+    expect(services.hubChain.liftRestoreHold).not.toHaveBeenCalled()
   })
 })
