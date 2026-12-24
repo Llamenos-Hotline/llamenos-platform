@@ -1,4 +1,6 @@
 import { Hono } from 'hono'
+import { RESTORE_HOLD_STATUS, restoreHoldError, restoreHoldRefusesSignIn } from '../lib/restore-hold'
+import { serviceErrorBody } from '../services/service-error'
 import { describeRoute, resolver } from 'hono-openapi'
 import { validator } from '../openapi/validator'
 import type { AppEnv } from '../types'
@@ -84,6 +86,13 @@ auth.post('/login',
       // A deactivated account gets the same answer as an unknown key, before the
       // role restore below can touch it.
       if (!volunteer || !volunteer.active) return c.json({ error: 'Authentication failed' }, 401)
+
+      // The restore hold (#3729 rule 7): a member removed since the backup is
+      // listed again until their removal is replayed. Said after the signature
+      // checked out, so it tells only the key's holder that the hub is held.
+      if (await restoreHoldRefusesSignIn(services, volunteer)) {
+        return c.json(serviceErrorBody(restoreHoldError('Sign-in is paused')), RESTORE_HOLD_STATUS)
+      }
 
       // Defensive: if this pubkey matches ADMIN_PUBKEY but has lost its admin role
       // (e.g., due to a race condition during test-reset), restore it immediately.

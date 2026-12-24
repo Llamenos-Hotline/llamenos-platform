@@ -66,6 +66,7 @@ import {
 } from '../lib/hub-admin'
 import { HubNotFoundError, ServiceError } from './service-error'
 import { insertDefaultRetentionRows } from './retention-limits'
+import { clearRestoreHold, heldHubIds, restoreHoldUntil } from '../lib/restore-hold'
 import {
   findAssignedHub,
   findRoutableNumber,
@@ -149,6 +150,21 @@ export const PURGE_HUB_NO_FK_TABLES = [
  */
 export class HubService {
   constructor(protected db: Database) {}
+
+  /** When `hubId`'s restore hold lapses, or `null` when it is not held now (#3729 rule 7). */
+  async restoreHoldUntil(hubId: string): Promise<Date | null> {
+    return restoreHoldUntil(this.db, hubId)
+  }
+
+  /** Which of `hubIds` are on a restore hold now. */
+  async heldHubIds(hubIds: readonly string[]): Promise<Set<string>> {
+    return heldHubIds(this.db, hubIds)
+  }
+
+  /** Lift `hubId`'s restore hold; answers whether it was still in force. */
+  async clearRestoreHold(hubId: string): Promise<boolean> {
+    return clearRestoreHold(this.db, hubId)
+  }
 
   async getHubs(): Promise<{ hubs: Hub[] }> {
     const rows = await this.db.select().from(hubsTable)

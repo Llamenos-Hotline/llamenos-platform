@@ -50,6 +50,7 @@ import {
 } from '../lib/hub-admin'
 import { CATALOG_VERSION, catalogVersionOf } from '@shared/permissions'
 import { createLogger } from '../lib/logger'
+import { assertNotHeld } from '../lib/restore-hold'
 
 const log = createLogger('services.hub-chain')
 
@@ -301,6 +302,12 @@ export class HubChainService {
     // Taken before the chain lock — the order HubService.createHub takes them in.
     await lockHubAdminSets(tx, [hubId])
     await lockHubChainExclusive(tx, hubId)
+    // The restore hold (#3729 rule 7): while the restored chain may be short,
+    // only a link a device already verified goes on it. A new one — an
+    // offline admin device's job, a role change — would take a position other
+    // devices hold a different link for. A genesis founds a new hub, which no
+    // restore covered.
+    if (!opts.replay && !opts.genesis) await assertNotHeld(tx, hubId, 'A new hub link is refused')
     const head = await this.head(tx, hubId)
     const expectedSeq = (head?.seq ?? 0) + 1
     if (link.seq !== expectedSeq || (link.prevHash ?? null) !== (head?.hash ?? null)) {

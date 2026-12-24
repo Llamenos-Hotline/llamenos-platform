@@ -1,0 +1,1 @@
+ALTER TABLE "hubs" ADD COLUMN "restore_hold_until" timestamp with time zone;

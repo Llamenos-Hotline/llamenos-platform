@@ -1855,3 +1855,67 @@ describe('the re-wrap pass covers every header source (#3716)', () => {
     expect(pass.waiting).toBeGreaterThanOrEqual(2)
   }, SCENARIO_MS * 2)
 })
+
+describe('a restore: no irreversible deletion while a group waits on a rotation, and none under the hold (#3729)', () => {
+  /**
+   * A fax group (vol1 its one member) whose epoch-1 header sits on a document
+   * beside the `admin` header; then a rotation to epoch 2 and every grant of
+   * the group lost, as a restore from a backup older than both loses them, and
+   * the rotation replayed without grants. Epoch 2 is unheld, so the group
+   * waits on its `restore` rotation — and its epoch-1 header looks like one
+   * nobody can move, because the grant that held it went with the restore.
+   */
+  async function restoredFax() {
+    const { hubId, admin, vol1 } = await hub(true)
+    const FAX = 'conversations:claim-fax'
+    await appendSigned(hubId, admin, bundle('role-fax', [FAX]))
+    await appendSigned(hubId, admin, { type: 'role_grant', user: vol1.pubkey, bundle: 'role-fax' })
+    await rotate(hubId, admin, { kind: 'purpose', subject: `perm:${FAX}` }, 'create')
+    await grantPending(hubId, admin)
+    const fax = await groupId(hubId, { kind: 'purpose', subject: `perm:${FAX}` })
+    await admin.sync(hubId)
+    const doc = { hub: hubId, typeRef: 'fax-note', doc: crypto.randomUUID(), schemaVersion: 1 }
+    const sealed = admin.call<SealedTier>('sealTier', { doc, tier: 'summary', plaintextHex: Buffer.from('fax').toString('hex'), groups: [ADMINS, { group: fax.group }] })
+    await keys.putHeaders(db, doc, [sealed])
+    // The rotation to epoch 2, then the restore that loses it and the group's grants.
+    const before = (await chain.head(db, hubId))!
+    admin.call('loadHub', { chain: await keys.chainInput(db, hubId) })
+    const lost = admin.call<V2Rotation>('rotateGroup', { hub: hubId, signerUserHead: admin.head, target: { group: fax.group }, reason: 'restore' })
+    await chain.append(hubId, lost.link, { grants: lost.grants })
+    await db.execute(sql`DELETE FROM hub_chain_links WHERE hub_id = ${hubId} AND seq > ${before.seq}`)
+    await db.delete(groupGrants).where(and(eq(groupGrants.hubId, hubId), eq(groupGrants.groupId, fax.group)))
+    // vol1's device replays the lost rotation (any member may: #3729 rule 1).
+    await chain.append(hubId, lost.link, { caller: vol1.pubkey, replay: true })
+    return { hubId, admin, vol1, fax, doc }
+  }
+
+  it('the stale header of a group awaiting its restore rotation is blocked and counted, never deleted by ruling 1', async () => {
+    const { hubId, admin, fax, doc } = await restoredFax()
+    const view = await keys.chainView(hubId)
+    expect(view.unheld.has(fax.group)).toBe(true)
+    const page = await keys.headerWork(hubId, admin.pubkey)
+    const docs = page.cursor === 't:' ? page : null
+    expect(docs).not.toBeNull()
+    expect(page.deleted).toBe(0)
+    expect(page.waiting).toBe(1)
+    const left = (await keys.headersOf({ hub: hubId, typeRef: 'fax-note' }, [doc.doc])).get(doc.doc)!
+    expect(left.map(h => h.rid).sort()).toEqual([(await groupId(hubId, ADMINS)).group, fax.group].sort())
+  }, SCENARIO_MS)
+
+  it('under the restore hold the pass runs nowhere, and a new hub link is refused while a replay is taken', async () => {
+    const { hubId, admin, vol1 } = await hub(true)
+    await db.update(hubs).set({ restoreHoldUntil: new Date(Date.now() + 3_600_000) }).where(eq(hubs.id, hubId))
+    expect(await keys.headerWork(hubId, admin.pubkey).catch(e => e)).toMatchObject({ status: 423, code: 'restore_hold' })
+    // A new link, by its own signer, is refused: an offline admin device's job would fork the hub.
+    const head = (await chain.head(db, hubId))!
+    const link = signHubLinkMock({ hub: hubId, seq: head.seq + 1, prevHash: head.hash, signerUser: admin.pubkey, signerUserHead: admin.head, body: { type: 'role_revoke', user: vol1.pubkey, bundle: 'role-volunteer' } }, admin.seedHex)
+    expect(await chain.append(hubId, link, { caller: admin.pubkey }).catch(e => e)).toMatchObject({ status: 423, code: 'restore_hold' })
+    expect(await chain.head(db, hubId)).toEqual(head)
+    // The same link as a replay (one a restore lost) is taken, by any member.
+    await chain.append(hubId, link, { caller: vol1.pubkey, replay: true })
+    expect((await chain.head(db, hubId))!.seq).toBe(head.seq + 1)
+    // A lapsed hold holds nothing.
+    await db.update(hubs).set({ restoreHoldUntil: new Date(Date.now() - 1_000) }).where(eq(hubs.id, hubId))
+    expect((await keys.headerWork(hubId, admin.pubkey)).items).toBeDefined()
+  }, SCENARIO_MS)
+})

@@ -1,4 +1,6 @@
 import { Hono } from 'hono'
+import { RESTORE_HOLD_STATUS, restoreHoldError, restoreHoldRefusesSignIn } from '../lib/restore-hold'
+import { serviceErrorBody } from '../services/service-error'
 import { describeRoute, resolver } from 'hono-openapi'
 import { validator } from '../openapi/validator'
 import type { AuthenticationResponseJSON, RegistrationResponseJSON } from '@simplewebauthn/server'
@@ -104,6 +106,11 @@ webauthn.post('/login/verify',
       // A passkey outlives its owner's deactivation; the account behind it does not.
       const owner = await services.identity.getUserInternal(matched.ownerPubkey)
       if (!owner?.active) return c.json({ error: 'Authentication failed' }, 401)
+      // The restore hold (#3729 rule 7), as on /auth/login: after the assertion
+      // verified, so only the passkey's holder learns the hub is held.
+      if (await restoreHoldRefusesSignIn(services, owner)) {
+        return c.json(serviceErrorBody(restoreHoldError('Sign-in is paused')), RESTORE_HOLD_STATUS)
+      }
       await services.identity.updateWebAuthnCounter({
         pubkey: matched.ownerPubkey,
         credId: matched.id,

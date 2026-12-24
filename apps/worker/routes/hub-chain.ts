@@ -22,6 +22,7 @@ import {
   hubChainRejectedResponseSchema,
   hubChainResponseSchema,
   hubKeysRelayEventSchema,
+  liftRestoreHoldResponseSchema,
   type HubChainLink,
 } from '@protocol/schemas/hub-chain'
 import { KIND_HUB_KEYS } from '@shared/event-kinds'
@@ -31,6 +32,9 @@ import { audit, ERASED_ACTOR } from '../services/audit'
 import { ServiceError } from '../services/service-error'
 import { getConnectionManager } from '../lib/ws-manager'
 import { revokeSipIdentityIfRoleless } from '../telephony/registrar'
+import { restoreHoldResponseSchema } from '@protocol/schemas/common'
+import { requirePermission } from '../middleware/permission-guard'
+import vocabulary from '../../../packages/protocol/hub-chain-permissions.json'
 
 const routes = new Hono<AppEnv>()
 
@@ -70,8 +74,10 @@ routes.get('/',
   async (c) => {
     const hubId = c.get('hubId') as string
     const { from, limit } = c.req.valid('query')
-    const page = await c.get('services').hubChain.read(hubId, from, limit)
-    return c.json({ hubId, ...page })
+    const services = c.get('services')
+    const page = await services.hubChain.read(hubId, from, limit)
+    const held = await services.hubs.restoreHoldUntil(hubId)
+    return c.json({ hubId, ...page, ...(held ? { restoreHoldUntil: held.toISOString() } : {}) })
   },
 )
 
@@ -92,6 +98,10 @@ routes.post('/',
       409: {
         description: 'The head moved (re-read, re-evaluate authority, re-sign and retry), or the link would leave no member able to manage roles (`chain_last_admin`)',
         content: { 'application/json': { schema: resolver(hubChainConflictResponseSchema) } },
+      },
+      423: {
+        description: 'The hub is on a restore hold (#3729 rule 7): only a replay (`replay: true`) is taken until a role manager lifts it',
+        content: { 'application/json': { schema: resolver(restoreHoldResponseSchema) } },
       },
     },
   }),
@@ -154,6 +164,29 @@ routes.post('/',
       }
       throw err
     }
+  },
+)
+
+routes.delete('/hold',
+  describeRoute({
+    tags: ['Hubs'],
+    summary: "Lift the hub's restore hold",
+    description: 'A role manager lifts the restore hold (#3729 rule 7) once their device reports the hub current: every link the restore lost is back on the server. The server cannot check that; the device that asks says so.',
+    responses: {
+      200: {
+        description: 'The hold is lifted; `wasHeld` says whether it was still in force',
+        content: { 'application/json': { schema: resolver(liftRestoreHoldResponseSchema) } },
+      },
+      ...authErrors,
+    },
+  }),
+  requirePermission(vocabulary.roleManagement),
+  async (c) => {
+    const hubId = c.get('hubId') as string
+    const services = c.get('services')
+    const wasHeld = await services.hubs.clearRestoreHold(hubId)
+    if (wasHeld) await audit(services.audit, 'hubRestoreHoldLifted', c.get('pubkey'), {}, undefined, hubId)
+    return c.json({ wasHeld })
   },
 )
 

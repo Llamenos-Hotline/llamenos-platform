@@ -163,6 +163,24 @@ export const errorResponseSchema = z.object({
 export type ErrorResponse = z.infer<typeof errorResponseSchema>
 
 /**
+ * The `code` of every refusal a hub's restore hold makes (#3729 rule 7), with
+ * HTTP 423: a new hub link (only replays are taken), a sign-in or hub request
+ * by a member who does not manage roles (the chain routes stay open), and the
+ * re-wrap pass. A client shows the hold; it never retries the same request
+ * until the hold is lifted or lapses.
+ */
+export const RESTORE_HOLD_CODE = 'restore_hold' as const
+
+/** The one value of `code` a restore-hold refusal carries — a named type so mobile codegen names it. */
+export const restoreHoldCodeSchema = z.enum([RESTORE_HOLD_CODE])
+
+/** `errorResponseSchema` narrowed to a restore-hold refusal; its `code` is mandatory. */
+export const restoreHoldResponseSchema = z.object({
+  error: z.string(),
+  code: restoreHoldCodeSchema,
+})
+
+/**
  * The machine-readable `code` of the one answer that means "this hub does not
  * exist" (#2872). It is what a client may act on by forgetting the hub; the
  * `error` prose beside it is for people and may be reworded or translated freely.
