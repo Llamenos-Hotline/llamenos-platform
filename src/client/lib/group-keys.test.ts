@@ -421,6 +421,26 @@ describe('rewrapStaleHeaders (A4, #3716)', () => {
     expect(asked.slice(before)).toEqual([undefined, 't:page-2'])
   })
 
+  it('does nothing with a move a server serves, however it names the readers: no mint, no re-wrap, nothing posted (#4034 review round 4, F1)', async () => {
+    const mdoc = { ...doc, typeRef: 'message', doc: 'm-1', thread: 'conv-1' }
+    const moved = header({ tier: 6, hk: 2, rid: 'e'.repeat(32), epoch: 1 })
+    // What a lying server would serve: the accomplice as the thread's assignee.
+    mocks.stale = [{ source: 'message', kind: 'move', doc: mdoc, tier: 6, header: moved, headers: [moved], to: { thread: 'conv-1', channelType: 'sms', assignedTo: 'a'.repeat(64) } }]
+    mocks.answers.rewrap = () => { throw new Error('nothing may be re-wrapped') }
+    mocks.answers.mintThread = () => { throw new Error('nothing may be minted') }
+    expect(await gk.rewrapStaleHeaders('hub-mv')).toEqual({ replaced: 0, pending: 1 })
+    expect(mocks.calls).toEqual([])
+    expect(mocks.rewraps).toEqual([])
+  })
+
+  it("reports the server's `waiting` headers as re-wrap pending, so the admin view never reads done over them (#4034 review F3)", async () => {
+    mocks.headerWork = ({ cursor }) => (cursor === undefined
+      ? { items: [], cursor: 't:', deleted: 0, waiting: 2 }
+      : { items: [], cursor: null, deleted: 0, waiting: 1 })
+    expect(await gk.rewrapStaleHeaders('hub-w')).toEqual({ replaced: 0, pending: 3 })
+    expect(gk.groupKeysPendingWork('hub-w')?.rewrapPending).toBe(3)
+  })
+
   it("on a responder's device, adds the admin header and nothing else a page holds — not even another group's add — and reports nothing to the admin view", async () => {
     const held = header({ rid: 'c'.repeat(32), tier: 6 })
     const added = header({ tier: 6, epoch: 2 })
