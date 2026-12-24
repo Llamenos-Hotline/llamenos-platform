@@ -11,6 +11,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -295,20 +296,19 @@ class HubChainService @Inject constructor(
     // ── Load ──
 
     /**
-     * When each member hub's restore hold lapses, in epoch millis, as its last chain read said
-     * (#3729 rule 7). While a hub is held the server takes its links only as replays, so this
-     * device signs no job in it ([restoreHeld]; [AdminJobRunner]).
+     * The member hubs whose last chain read reported a restore hold (#3729 rule 7). While a hub
+     * is held the server takes its links only as replays, so this device signs no job in it
+     * ([restoreHeld]; [AdminJobRunner]). The server leaves the field out once the hold is lifted
+     * or lapses, so its presence is the verdict: no device clock decides it.
      */
-    private val restoreHolds = MutableStateFlow<Map<String, Long>>(emptyMap())
+    private val restoreHolds = MutableStateFlow<Set<String>>(emptySet())
 
-    /** Whether [hubId] is on a restore hold, as its last chain read said and its time has not passed. */
-    fun restoreHeld(hubId: String, nowMillis: Long = System.currentTimeMillis()): Boolean =
-        (restoreHolds.value[hubId] ?: return false) > nowMillis
+    /** Whether [hubId]'s last chain read reported a restore hold. */
+    fun restoreHeld(hubId: String): Boolean = hubId in restoreHolds.value
 
     private fun recordRestoreHold(hubId: String, page: JsonObject) {
-        val until = (page["restoreHoldUntil"] as? JsonPrimitive)?.takeIf { it.isString }?.content
-            ?.let { runCatching { java.time.Instant.parse(it).toEpochMilli() }.getOrNull() }
-        restoreHolds.value = if (until == null) restoreHolds.value - hubId else restoreHolds.value + (hubId to until)
+        val held = page["restoreHoldUntil"].let { it != null && it !is JsonNull }
+        restoreHolds.update { if (held) it + hubId else it - hubId }
     }
 
     /** Every link, as the server's raw JSON. Pages are contiguous from seq 1. */

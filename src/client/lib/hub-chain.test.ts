@@ -2188,14 +2188,13 @@ describe('a server restored from a backup is behind, not forked (#3717)', () => 
 })
 
 describe('the restore hold (#3729 rule 7)', () => {
-  it('is read from the chain, and lapses at its time or when a read no longer reports it', async () => {
+  it('is read from the chain, and is gone once a read no longer reports it', async () => {
     const hub = newHub()
     mocks.server.set(hub, [link(hub, 1), link(hub, 2)])
     mocks.verify.mockReturnValue(verified(hub, 2))
     mocks.restoreHoldUntil = new Date(Date.now() + 3_600_000).toISOString()
     await loadHubChain(hub)
     expect(hubRestoreHeld(hub)).toBe(true)
-    expect(hubRestoreHeld(hub, Date.now() + 7_200_000)).toBe(false)
     mocks.restoreHoldUntil = undefined
     await loadHubChain(hub)
     expect(hubRestoreHeld(hub)).toBe(false)

@@ -77,6 +77,11 @@ final class HubChainService: @unchecked Sendable {
     let groupKeys: GroupKeysService
     private let lock = NSLock()
     private var statuses: [String: Status] = [:]
+    /// The member hubs whose last chain read reported a restore hold (#3729 rule 7). While a
+    /// hub is held the server takes its links only as replays, so this device signs no job in
+    /// it (``restoreHeld(hubId:)``, ``AdminJobRunner``). The server leaves the field out once
+    /// the hold is lifted or lapses, so its presence is the verdict: no device clock decides it.
+    private var restoreHolds: Set<String> = []
 
     init(apiService: APIService, cryptoService: CryptoService, keychainService: KeychainService) {
         self.apiService = apiService
@@ -88,6 +93,18 @@ final class HubChainService: @unchecked Sendable {
     func status(hubId: String) -> Status? {
         lock.lock(); defer { lock.unlock() }
         return statuses[hubId]
+    }
+
+    /// Whether `hubId`'s last chain read reported a restore hold (#3729 rule 7).
+    func restoreHeld(hubId: String) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        return restoreHolds.contains(hubId)
+    }
+
+    private func recordRestoreHold(_ hubId: String, page: [String: Any]) {
+        let held = page["restoreHoldUntil"].map { !($0 is NSNull) } ?? false
+        lock.lock(); defer { lock.unlock() }
+        if held { restoreHolds.insert(hubId) } else { restoreHolds.remove(hubId) }
     }
 
     private func record(_ hubId: String, _ status: Status) -> Status {
@@ -271,6 +288,7 @@ final class HubChainService: @unchecked Sendable {
                   let pageLinks = page["links"] as? [Any] else {
                 throw APIError.requestFailed(statusCode: status, body: body)
             }
+            recordRestoreHold(hubId, page: page)
             links.append(contentsOf: pageLinks)
             guard page["hasMore"] as? Bool == true, !pageLinks.isEmpty else { return links }
         }

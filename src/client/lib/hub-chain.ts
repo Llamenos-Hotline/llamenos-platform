@@ -130,17 +130,17 @@ async function forked(hubId: string, detail: string): Promise<HubChainStatus> {
 type PageFetcher = (hubId: string, from: number) => Promise<{ links: HubChainLink[]; hasMore: boolean; restoreHoldUntil?: string }>
 
 /**
- * When each member hub's restore hold lapses, as its last chain read said
- * (#3729 rule 7). While a hub is held the server takes its links only as
- * replays, so this device signs no job in it ({@link hubRestoreHeld}); a role
- * manager lifts it ({@link liftRestoreHold}).
+ * The member hubs whose last chain read reported a restore hold (#3729 rule
+ * 7). While a hub is held the server takes its links only as replays, so this
+ * device signs no job in it ({@link hubRestoreHeld}); a role manager lifts it
+ * ({@link liftRestoreHold}). The server leaves the field out once the hold is
+ * lifted or lapses, so its presence is the verdict: no device clock decides it.
  */
-const restoreHolds = new Map<string, number>()
+const restoreHolds = new Set<string>()
 
-/** Whether `hubId` is on a restore hold, as its last chain read said and its time has not passed. */
-export function hubRestoreHeld(hubId: string, now: number = Date.now()): boolean {
-  const until = restoreHolds.get(hubId)
-  return until !== undefined && until > now
+/** Whether `hubId`'s last chain read reported a restore hold. */
+export function hubRestoreHeld(hubId: string): boolean {
+  return restoreHolds.has(hubId)
 }
 
 async function fetchChain(hubId: string, fetchPage: PageFetcher = getHubChainPage): Promise<HubChainLink[]> {
@@ -151,9 +151,8 @@ async function fetchChain(hubId: string, fetchPage: PageFetcher = getHubChainPag
     // Only the member chain route says whether the hub is held; a pending
     // hub's read says nothing about it.
     if (fetchPage === getHubChainPage) {
-      const until = page.restoreHoldUntil === undefined ? NaN : Date.parse(page.restoreHoldUntil)
-      if (Number.isNaN(until)) restoreHolds.delete(hubId)
-      else restoreHolds.set(hubId, until)
+      if (page.restoreHoldUntil === undefined) restoreHolds.delete(hubId)
+      else restoreHolds.add(hubId)
     }
     if (!page.hasMore || page.links.length === 0) return links
     from = page.links[page.links.length - 1].seq + 1

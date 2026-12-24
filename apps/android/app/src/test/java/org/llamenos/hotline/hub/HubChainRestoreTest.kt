@@ -465,11 +465,10 @@ class HubChainRestoreTest {
     }
 
     @Test
-    fun `the restore hold is read from the chain, and lapses at its time or when a read no longer reports it`() = runTest {
+    fun `the restore hold is read from the chain, and is gone once a read no longer reports it`() = runTest {
         restoreHoldUntil = java.time.Instant.now().plusSeconds(3600).toString()
         deviceVerified(2)
         assertTrue(service.restoreHeld(hub))
-        assertFalse(service.restoreHeld(hub, System.currentTimeMillis() + 7_200_000))
         restoreHoldUntil = null
         service.load(hub)
         assertFalse(service.restoreHeld(hub))
