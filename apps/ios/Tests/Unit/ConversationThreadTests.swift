@@ -87,11 +87,14 @@ struct ConversationThreadTests {
         #expect(readers.map(\.subject) == ["perm:conversations:claim-sms", "admin"])
     }
 
-    private func generation(signed: Bool, headers: [(rid: String, epoch: Int)]) throws -> ThreadGeneration {
+    /// A generation whose signed reader set is `readers`, by default its headers' groups, sorted (#4035).
+    private func generation(signed: Bool, headers: [(rid: String, epoch: Int)], readers: [String]? = nil) throws -> ThreadGeneration {
+        let signedReaders = readers ?? headers.map { $0.rid }.sorted()
         let json: [String: Any] = [
             "record": [
                 "thread": "c1", "gen": 2, "format": 2, "pk": "00",
                 "signer": signed ? Self.device as Any : NSNull(), "signerUser": signed ? Self.device as Any : NSNull(),
+                "readers": signed ? signedReaders as Any : NSNull(),
                 "sig": signed ? String(repeating: "0", count: 128) as Any : NSNull(),
             ],
             "sealed": [
@@ -124,6 +127,9 @@ struct ConversationThreadTests {
         // A reader too many, or one missing.
         #expect(!ThreadKeysService.isFresh(try generation(signed: true, headers: [("aa", 2), ("bb", 1), ("cc", 1)]), readers: readers, groups: groups))
         #expect(!ThreadKeysService.isFresh(try generation(signed: true, headers: [("bb", 1)]), readers: readers, groups: groups))
+        // The SIGNED reader set is compared with the rule, not the served headers (#4035).
+        #expect(!ThreadKeysService.isFresh(try generation(signed: true, headers: [("aa", 2), ("bb", 1)], readers: ["bb"]), readers: readers, groups: groups))
+        #expect(!ThreadKeysService.isFresh(try generation(signed: true, headers: [("aa", 2), ("bb", 1)], readers: ["aa", "bb", "cc"]), readers: readers, groups: groups))
     }
 
     @Test func aGenerationWhoseSignerLeftIsStaleAndTheCrateIsAskedOnlyAboutOneFreshByItsHeaders() throws {
