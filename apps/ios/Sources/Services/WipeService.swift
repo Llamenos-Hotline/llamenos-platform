@@ -42,9 +42,14 @@ final class WipeService {
 
     /// Full destructive wipe — used by panic wipe and remote device wipe.
     /// Clears ALL sensitive data from all storage locations.
-    func wipeAll() {
+    ///
+    /// Answers whether the Keychain delete took (it is tried twice). When it did not, the
+    /// PIN-encrypted keys are still on the device: the caller tells the user, and never
+    /// reports the wipe as done (#4065). Every other step runs either way.
+    @discardableResult
+    func wipeAll() -> Bool {
         // 1. Keychain — delete ALL items (device keys, PIN data, biometric, wake keys)
-        keychainService.deleteAll()
+        let keychainCleared = keychainService.deleteAll()
 
         // 2. Wake key service (the Rust lock is the last step) — remove registered wake keypair
         wakeKeyService.cleanup()
@@ -113,6 +118,7 @@ final class WipeService {
         // lock that cannot clear them ends the process (#4065), so every step above that
         // removes something from disk must already have run.
         cryptoService.lock()
+        return keychainCleared
     }
 
     /// Logout cleanup — less aggressive, preserves device keys for re-login.

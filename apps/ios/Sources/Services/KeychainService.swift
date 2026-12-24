@@ -72,6 +72,21 @@ enum KeychainKey {
 final class KeychainService: @unchecked Sendable {
     private let service = "org.llamenos.hotline"
 
+    /// Deletes the Keychain items a query matches. Tests replace it to make a delete fail.
+    var secItemDelete: (CFDictionary) -> OSStatus = { SecItemDelete($0) }
+
+    /// Runs a delete, and once more if it fails. Answers whether the items are gone (a delete
+    /// that finds nothing has left nothing behind). A wipe, logout or reset whose delete did
+    /// not take must never be reported as done: the PIN-encrypted keys may still be on the
+    /// device (#4065).
+    private func deleteItems(_ query: [String: Any]) -> Bool {
+        for _ in 0..<2 {
+            let status = secItemDelete(query as CFDictionary)
+            if status == errSecSuccess || status == errSecItemNotFound { return true }
+        }
+        return false
+    }
+
     /// Store data in the Keychain. If an item with the same key already exists, it is updated.
     ///
     /// - Parameters:
@@ -173,14 +188,16 @@ final class KeychainService: @unchecked Sendable {
         return result as? Data
     }
 
-    /// Delete an item from the Keychain. No error if the item does not exist.
-    func delete(key: String) {
+    /// Delete an item from the Keychain. No error if the item does not exist. Answers whether
+    /// it is gone; a delete that fails is tried once more first.
+    @discardableResult
+    func delete(key: String) -> Bool {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
             kSecAttrAccount as String: key,
         ]
-        SecItemDelete(query as CFDictionary)
+        return deleteItems(query)
     }
 
     /// Delete every item whose account name starts with `prefix` — for records kept
@@ -232,13 +249,15 @@ final class KeychainService: @unchecked Sendable {
         deleteHubChainRecords()
     }
 
-    /// Delete all items for this service. Used during account reset / logout.
-    func deleteAll() {
+    /// Delete all items for this service. Used during account reset / logout. Answers whether
+    /// they are gone; a delete that fails is tried once more first.
+    @discardableResult
+    func deleteAll() -> Bool {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
         ]
-        SecItemDelete(query as CFDictionary)
+        return deleteItems(query)
     }
 
     // MARK: - Typed Convenience Methods

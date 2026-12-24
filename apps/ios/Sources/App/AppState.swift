@@ -83,8 +83,26 @@ final class AppState {
     /// Distinct from authStatus == .locked because it tracks the explicit "needs re-auth" state.
     var isLocked: Bool = false
     /// The last run closed itself because a lock could not clear the device keys (#4065,
-    /// ``HardLock``). Read once at launch; the app says so until the user dismisses it.
-    var showLockFailureNotice: Bool = LockFailureNotice.app.consume()
+    /// ``HardLock``). Read at launch; the app says so until the user dismisses it
+    /// (``dismissLockFailureNotice()``), and only that forgets it.
+    var showLockFailureNotice: Bool = LockFailureNotice.app.isRecorded
+    /// A wipe, logout or identity reset whose Keychain delete did not take, even on its
+    /// retry: the PIN-encrypted keys are still on this device (#4065). Shown until dismissed.
+    var showWipeIncompleteNotice: Bool = false
+
+    /// The user dismissed the lock-failure notice: forget it.
+    func dismissLockFailureNotice() {
+        LockFailureNotice.app.clear()
+        showLockFailureNotice = false
+    }
+
+    /// A wipe did not reach the Keychain. The keys are out of memory (the wipe locks), but
+    /// still stored: the app shows itself locked, never wiped, and tells the user.
+    func wipeDidNotComplete() {
+        showWipeIncompleteNotice = true
+        isLocked = true
+        resolveAuthStatus()
+    }
 
     /// The current user's role. Determines whether admin features are visible.
     /// Loaded from the server after authentication.
@@ -585,11 +603,17 @@ final class AppState {
 
     /// Handle a device wipe command from the server.
     func handleDeviceWipe(reason: String) {
-        wipeService.wipeAll()
+        let wiped = wipeService.wipeAll()
         threadKeysService.reset()
         hubChainService.groupKeys.reset()
         shiftClockService.reset()
         inviteEnrollment.reset()
+        // No wipe receipt for a wipe that left the keys in the Keychain (#4065).
+        guard wiped else {
+            logger.error("The remote wipe did not clear the Keychain; the stored keys remain")
+            wipeDidNotComplete()
+            return
+        }
         deviceWipeReason = reason
         isDeviceWiped = true
     }
@@ -637,10 +661,16 @@ final class AppState {
         hubChainService.groupKeys.reset()
         shiftClockService.reset()
         inviteEnrollment.reset()
-        authService.logout()
+        let cleared = authService.logout()
         refusedSigner = nil
-        isLocked = false
-        authStatus = .unauthenticated
+        if cleared {
+            isLocked = false
+            authStatus = .unauthenticated
+        } else {
+            // A logout whose Keychain delete did not take is not shown as done (#4065).
+            logger.error("Logout did not clear the Keychain; the stored keys remain")
+            wipeDidNotComplete()
+        }
         userRole = .volunteer
         permissionService.clear()
         unreadConversationCount = 0

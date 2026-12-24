@@ -265,14 +265,21 @@ final class PINViewModel {
     /// Apply escalating lockout policy after a failed PIN attempt (H7).
     private func handleFailedAttempt() {
         if PINLockout.shouldWipeKeys(forAttempts: failedAttempts) {
-            // Terminal: wipe all keys
+            // Terminal: wipe all keys. The keys go first (logout also clears the lockout
+            // state): the attempt counter must never reset while the keys it protects are
+            // still on the device — so a wipe whose Keychain delete did not take keeps it,
+            // and says the keys remain instead of "wiped" (#4065).
+            guard authService.logout() else {
+                errorMessage = NSLocalizedString(
+                    "one_tap_wipe_incomplete",
+                    comment: "The wipe did not finish. Your PIN-protected keys are still stored on this device."
+                )
+                return
+            }
             errorMessage = NSLocalizedString(
                 "error_pin_wiped",
                 comment: "Too many failed attempts. All keys have been wiped for security."
             )
-            // The keys go first (logout also clears the lockout state): the attempt counter
-            // must never reset while the keys it protects are still on the device.
-            authService.logout()
             clearLockoutState()
             return
         }

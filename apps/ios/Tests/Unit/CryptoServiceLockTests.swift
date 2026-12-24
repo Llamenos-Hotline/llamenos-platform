@@ -1,10 +1,14 @@
 import Foundation
+import Security
 import Testing
 @testable import Llamenos
 
 /// A lock never lets the app show itself locked unless the native session cleared its device
 /// keys (#4065). A clear that did not take is tried once more; if the keys are still there,
 /// the process ends instead, and the next launch tells the user why it closed.
+///
+/// Only the call that ends the process is replaced (and the notice's file is put somewhere
+/// temporary), so the record-before-the-native-call ordering checked here is the app's.
 @Suite("Lock that cannot clear the keys")
 struct CryptoServiceLockTests {
 
@@ -12,22 +16,27 @@ struct CryptoServiceLockTests {
     private final class FakeSession {
         var unlocked = true
         var clears = 0
-        var hardLocks = 0
+        var processEnds = 0
+        /// Whether the notice was on disk when the native clear was entered, each time.
+        var recordedDuringClear: [Bool] = []
+        /// Whether the notice was on disk when the process ended.
+        var recordedAtEnd: Bool?
         let clearsOn: Int?
         init(clearsOn: Int?) { self.clearsOn = clearsOn }
     }
 
     private func service(_ session: FakeSession, notice: LockFailureNotice) -> CryptoService {
         let service = CryptoService()
+        service.lockFailureNotice = notice
         service.clearNativeSession = {
+            session.recordedDuringClear.append(notice.isRecorded)
             session.clears += 1
             if let on = session.clearsOn, session.clears >= on { session.unlocked = false }
         }
         service.nativeSessionIsUnlocked = { session.unlocked }
-        // As the app's HardLock does, minus ending the test process.
-        service.hardLock = {
-            session.hardLocks += 1
-            notice.record()
+        service.endProcess = {
+            session.processEnds += 1
+            session.recordedAtEnd = notice.isRecorded
         }
         return service
     }
@@ -48,19 +57,31 @@ struct CryptoServiceLockTests {
 
         #expect(!locked, "the app must not show itself locked while the keys may be in memory")
         #expect(session.clears == 2, "the clear is tried once more")
-        #expect(session.hardLocks == 1, "the process is ended instead")
-        #expect(notice.consume(), "the next launch says why the app closed")
-        #expect(!notice.consume(), "and says it once")
+        #expect(session.processEnds == 1, "the process is ended instead")
+        #expect(session.recordedAtEnd == true, "the notice is on disk before the process ends")
+        #expect(notice.isRecorded, "the next launch says why the app closed")
     }
 
-    @Test func aClearThatTakesOnTheRetryLocks() {
+    /// A Rust panic inside the native clear traps in the binding, and no line after the call
+    /// runs: the notice must already be on disk when the call is entered.
+    @Test func theNoticeIsRecordedBeforeTheNativeClearIsEntered() {
+        let session = FakeSession(clearsOn: nil)
+        let notice = temporaryNotice()
+
+        service(session, notice: notice).lock()
+
+        #expect(session.recordedDuringClear == [true, true])
+    }
+
+    @Test func aClearThatTakesOnTheRetryLocksAndLeavesNothingToTell() {
         let session = FakeSession(clearsOn: 2)
         let notice = temporaryNotice()
 
         #expect(service(session, notice: notice).lock())
         #expect(session.clears == 2)
-        #expect(session.hardLocks == 0)
-        #expect(!notice.consume(), "nothing to tell")
+        #expect(session.processEnds == 0)
+        #expect(session.recordedDuringClear == [true, true], "recorded ahead of the call even when it succeeds")
+        #expect(!notice.isRecorded, "cleared once the lock took")
     }
 
     @Test func aClearThatTakesLocksWithNoRetry() {
@@ -69,7 +90,133 @@ struct CryptoServiceLockTests {
 
         #expect(service(session, notice: notice).lock())
         #expect(session.clears == 1)
-        #expect(session.hardLocks == 0)
-        #expect(!notice.consume())
+        #expect(session.processEnds == 0)
+        #expect(!notice.isRecorded)
+    }
+
+    @Test func aLockThatTakesKeepsANoticeFromAnEarlierRunTheUserHasNotSeen() {
+        let session = FakeSession(clearsOn: 1)
+        let notice = temporaryNotice()
+        notice.record()
+
+        #expect(service(session, notice: notice).lock())
+        #expect(notice.isRecorded, "only the user's dismissal forgets it")
+    }
+
+    @Test func readingTheNoticeForgetsNothingAndDismissingItDoes() {
+        let notice = temporaryNotice()
+        notice.record()
+
+        #expect(notice.isRecorded)
+        #expect(notice.isRecorded, "a launch that ends before the user has seen it shows it again")
+        notice.clear()
+        #expect(!notice.isRecorded)
+    }
+}
+
+/// A wipe or logout whose Keychain delete does not take is retried once and never reported as
+/// done (#4065). The real `KeychainService` runs; only `SecItemDelete` is replaced.
+@Suite("Keychain delete that does not take")
+struct KeychainDeleteFailureTests {
+
+    /// A `SecItemDelete` that fails until the `succeedsOn`-th call (never, if nil).
+    private final class FakeDelete {
+        var calls = 0
+        let succeedsOn: Int?
+        init(succeedsOn: Int?) { self.succeedsOn = succeedsOn }
+    }
+
+    private func keychain(_ fake: FakeDelete) -> KeychainService {
+        let keychain = KeychainService()
+        keychain.secItemDelete = { _ in
+            fake.calls += 1
+            if let on = fake.succeedsOn, fake.calls >= on { return errSecSuccess }
+            return errSecInteractionNotAllowed
+        }
+        return keychain
+    }
+
+    @Test func aWipeThatNeverTakesIsRetriedOnceAndReported() {
+        let fake = FakeDelete(succeedsOn: nil)
+
+        #expect(!keychain(fake).deleteAll())
+        #expect(fake.calls == 2)
+    }
+
+    @Test func aDeleteThatTakesOnTheRetryIsDone() {
+        let fake = FakeDelete(succeedsOn: 2)
+
+        #expect(keychain(fake).delete(key: KeychainKey.encryptedKeys))
+        #expect(fake.calls == 2)
+    }
+
+    @Test func aDeleteThatFindsNothingIsDone() {
+        let keychain = KeychainService()
+        var calls = 0
+        keychain.secItemDelete = { _ in
+            calls += 1
+            return errSecItemNotFound
+        }
+
+        #expect(keychain.delete(key: KeychainKey.encryptedKeys))
+        #expect(calls == 1)
+    }
+}
+
+/// `AppState` never shows the app locked, logged out or wiped when the step that would make
+/// it so did not happen (#4065).
+@MainActor
+@Suite("App state after a lock or logout that did not take")
+struct AppStateSecurityFailureTests {
+
+    private func appState() -> AppState {
+        let state = AppState(hubContext: HubContext())
+        state.cryptoService.lockFailureNotice = LockFailureNotice(
+            marker: FileManager.default.temporaryDirectory
+                .appendingPathComponent(UUID().uuidString, isDirectory: true)
+                .appendingPathComponent("lock-failure-notice")
+        )
+        return state
+    }
+
+    @Test func lockAppIsNeverShownLockedWhenTheNativeClearFails() {
+        let state = appState()
+        var processEnds = 0
+        state.cryptoService.clearNativeSession = {}
+        state.cryptoService.nativeSessionIsUnlocked = { true }
+        state.cryptoService.endProcess = { processEnds += 1 }
+        state.authStatus = .unlocked
+
+        state.lockApp()
+
+        #expect(state.authStatus != .locked, "the keys may still be in memory")
+        #expect(!state.isLocked)
+        #expect(processEnds == 1, "the process is ended instead")
+        #expect(state.cryptoService.lockFailureNotice.isRecorded, "and the next launch says why")
+    }
+
+    @Test func lockAppLocksWhenTheNativeClearTakes() {
+        let state = appState()
+        var unlocked = true
+        state.cryptoService.clearNativeSession = { unlocked = false }
+        state.cryptoService.nativeSessionIsUnlocked = { unlocked }
+        state.cryptoService.endProcess = { Issue.record("a lock that took must not end the process") }
+        state.authStatus = .unlocked
+
+        state.lockApp()
+
+        #expect(state.authStatus == .locked)
+        #expect(state.isLocked)
+    }
+
+    @Test func aLogoutWhoseKeychainDeleteFailsIsNotShownLoggedOutAndTheUserIsTold() {
+        let state = appState()
+        state.keychainService.secItemDelete = { _ in errSecInteractionNotAllowed }
+
+        state.didLogout()
+
+        #expect(state.showWipeIncompleteNotice, "the user is told the keys remain")
+        #expect(state.authStatus == .locked, "the keys are still stored: locked, not logged out")
+        #expect(state.authService.hasStoredKeys)
     }
 }

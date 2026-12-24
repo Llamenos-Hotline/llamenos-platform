@@ -224,24 +224,35 @@ final class AuthService {
 
     /// Completely remove all stored identity data. This is destructive — the user
     /// must create a new identity afterwards (device linking is not offered, #1028).
-    func logout() {
-        keychainService.delete(key: KeychainKey.encryptedKeys)
-        keychainService.delete(key: KeychainKey.hubURL)
-        keychainService.delete(key: KeychainKey.biometricEnabled)
-        keychainService.delete(key: KeychainKey.deviceID)
-        keychainService.delete(key: KeychainKey.acceptedSigningPubkey)
-        keychainService.deleteBiometricPIN()
-        keychainService.clearLockoutState()
+    ///
+    /// Answers whether the identity's items are gone from the Keychain. When a delete did not
+    /// take, even on its retry, the PIN-encrypted keys may still be on the device: the caller
+    /// must tell the user so and never report the logout or wipe as done (#4065).
+    @discardableResult
+    func logout() -> Bool {
+        let keysGone = keychainService.delete(key: KeychainKey.encryptedKeys)
+        // Every delete runs, whatever an earlier one answered.
+        let restGone = [
+            keychainService.delete(key: KeychainKey.hubURL),
+            keychainService.delete(key: KeychainKey.biometricEnabled),
+            keychainService.delete(key: KeychainKey.deviceID),
+            keychainService.delete(key: KeychainKey.acceptedSigningPubkey),
+            keychainService.delete(key: KeychainKey.biometricPIN),
+        ].allSatisfy { $0 }
+        // The attempt counter must never reset while the keys it protects are still on the
+        // device: the PIN-lockout wipe ends here.
+        if keysGone { keychainService.clearLockoutState() }
         // The hub chains this device verified name every member of each hub and
         // their roles: a signed-out device — and the PIN-lockout wipe, which ends
         // here — must not keep them.
         keychainService.deleteHubChainRecords()
-        hasStoredKeys = false
+        hasStoredKeys = !keysGone
         isBiometricEnabled = false
         hubURL = nil
         // Last: a lock that cannot clear the keys from memory ends the process (#4065), and
         // nothing above may be left on the device when it does.
         cryptoService.lock()
+        return keysGone && restGone
     }
 
     // MARK: - Credential Validation

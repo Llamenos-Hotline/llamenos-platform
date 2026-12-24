@@ -169,8 +169,23 @@ struct LlamenosApp: App {
                 )),
                 isPresented: $appState.showLockFailureNotice
             ) {
+                // Only the user's dismissal forgets the notice: a launch that ends before they
+                // have seen it shows it again.
+                Button(NSLocalizedString("common_ok", comment: "OK")) {
+                    appState.dismissLockFailureNotice()
+                }
+                .accessibilityIdentifier("lock-failed-notice-ok")
+            }
+            // A wipe, logout or reset whose Keychain delete did not take: the keys remain.
+            .alert(
+                Text(NSLocalizedString(
+                    "one_tap_wipe_incomplete",
+                    comment: "The wipe did not finish. Your PIN-protected keys are still stored on this device."
+                )),
+                isPresented: $appState.showWipeIncompleteNotice
+            ) {
                 Button(NSLocalizedString("common_ok", comment: "OK")) {}
-                    .accessibilityIdentifier("lock-failed-notice-ok")
+                    .accessibilityIdentifier("wipe-incomplete-notice-ok")
             }
             .environment(pressHold)
             .background(PressHoldInstaller(pressHold: pressHold))
