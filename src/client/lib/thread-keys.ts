@@ -36,7 +36,7 @@ import {
 import type { HubChainState } from '@protocol/schemas/hub-chain'
 import { getThreadGenerations, postThreadGeneration } from './api'
 import { ApiError, getApiErrorCode } from './api/client'
-import { loadHubChain } from './hub-chain'
+import { HubSealingStoppedError, isServerBehindRefusal, loadHubChain } from './hub-chain'
 import { openTier, sealFormat2 } from './group-keys'
 import { isRekeyingRefusal } from './rekeying'
 import { getPublicKeyHex, isUnlocked, KeyLockedError, onLock } from './key-manager'
@@ -111,9 +111,9 @@ function codeOf(err: unknown): string {
 
 async function verifiedState(hubId: string): Promise<HubChainState> {
   const status = await loadHubChain(hubId)
-  if (status.kind !== 'verified') {
-    throw new Error(`hub ${hubId}: its chain is not verified (${status.kind}); nothing is sealed to its groups`)
-  }
+  // Nothing is sealed to the groups of a hub whose chain is not verified. A
+  // `behind` one is told apart by the reply path ({@link isServerBehindRefusal}).
+  if (status.kind !== 'verified') throw new HubSealingStoppedError(hubId, status)
   return status.verified.state
 }
 
@@ -227,7 +227,9 @@ export async function sealThreadMessage(hubId: string, conv: ThreadConversation,
  * Seal a reply this user writes ({@link sealThreadMessage}), or `null` when
  * the server is to seal it: on a channel a carrier transmits, while a reader
  * group awaits a removal rotation this device's keyring refuses to mint or
- * seal for it (`rotation_pending`). The carrier sees that reply in clear, so
+ * seal for it (`rotation_pending`), or while the hub's server is BEHIND this
+ * device after a restore from a backup and sealing waits for the lost links
+ * (#3729). The carrier sees that reply in clear, so
  * refusing it would buy no confidentiality and cost the caller their reply
  * (#3247): it goes out with only the plaintext the carrier transmits, and the
  * server seals it to the current epoch as it seals the caller's inbound
@@ -237,7 +239,7 @@ export async function sealReply(hubId: string, conv: ThreadConversation, message
   try {
     return await sealThreadMessage(hubId, conv, messageId, text)
   } catch (err) {
-    if (carrierTransmits(conv.channelType) && isRekeyingRefusal(err)) return null
+    if (carrierTransmits(conv.channelType) && (isRekeyingRefusal(err) || isServerBehindRefusal(err))) return null
     throw err
   }
 }

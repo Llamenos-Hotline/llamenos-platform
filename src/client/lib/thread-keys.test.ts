@@ -51,9 +51,18 @@ vi.mock('./api', () => ({
     return { ok: true }
   }),
 }))
-vi.mock('./hub-chain', () => ({
-  loadHubChain: vi.fn(async () => ({ kind: 'verified', verified: { state: mocks.state } })),
-}))
+vi.mock('./hub-chain', () => {
+  class HubSealingStoppedError extends Error {
+    constructor(readonly hubId: string, readonly status: { kind: string }) {
+      super(`Sealing is stopped in hub ${hubId}: its authority chain is ${status.kind}`)
+    }
+  }
+  return {
+    HubSealingStoppedError,
+    isServerBehindRefusal: (err: unknown) => err instanceof HubSealingStoppedError && err.status.kind === 'behind',
+    loadHubChain: vi.fn(async () => ({ kind: 'verified', verified: { state: mocks.state } })),
+  }
+})
 vi.mock('./group-keys', () => ({
   openTier: vi.fn(),
   // The tier's plaintext crosses as bytes (#3247), recorded here as the text it carries.
@@ -213,7 +222,23 @@ describe('sealReply while a reader group awaits a removal rotation (#3247)', () 
     mocks.state = null
     const hubChain = await import('./hub-chain')
     vi.mocked(hubChain.loadHubChain).mockResolvedValueOnce({ kind: 'fork' } as never)
-    await expect(tk.sealReply('hub-1', WAITING, 'msg-1', 'hello')).rejects.toThrow(/not verified/)
+    await expect(tk.sealReply('hub-1', WAITING, 'msg-1', 'hello')).rejects.toThrow(/Sealing is stopped in hub hub-1/)
+  })
+
+  it('on a carrier channel, a server behind this device after a restore leaves the reply to the server to seal (#3729)', async () => {
+    mocks.state = null
+    const hubChain = await import('./hub-chain')
+    vi.mocked(hubChain.loadHubChain).mockResolvedValueOnce({ kind: 'behind' } as never)
+    expect(await tk.sealReply('hub-1', WAITING, 'msg-1', 'hello')).toBeNull()
+    expect(mocks.calls.some(c => c.op === 'sealTier')).toBe(false)
+    expect(mocks.posted).toHaveLength(0)
+  })
+
+  it('on a thread no carrier transmits, a behind server still refuses the reply', async () => {
+    mocks.state = null
+    const hubChain = await import('./hub-chain')
+    vi.mocked(hubChain.loadHubChain).mockResolvedValueOnce({ kind: 'behind' } as never)
+    await expect(tk.sealReply('hub-1', { ...WAITING, channelType: 'web' }, 'msg-1', 'hello')).rejects.toThrow(/Sealing is stopped/)
   })
 
   it('with no refusal, the reply is sealed by this device', async () => {

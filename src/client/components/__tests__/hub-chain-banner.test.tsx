@@ -33,10 +33,10 @@ const config = vi.hoisted(() => ({ currentHubId: 'hub-banner' }))
 vi.mock('@/lib/config', () => ({ useConfig: () => config }))
 vi.mock('@/lib/auth', () => ({ useAuth: () => ({ isKeyUnlocked: true }) }))
 vi.mock('@/lib/api', () => ({
-  getHubChainPage: vi.fn(async (hub: string) => ({ links: [...(mocks.served.get(hub) ?? [{ hub: HUB, seq: 1, entryHash: H(1) }])], head: null, hasMore: false })),
+  getHubChainPage: vi.fn(async (hub: string) => ({ links: [...(mocks.served.get(hub) ?? [{ hub: HUB, seq: 1, entryHash: H(1), signerUser: SIGNER, signerUserHead: { seq: 1, hash: H(0) } }])], head: null, hasMore: false })),
   getSigchain: vi.fn(async () => {
     if (mocks.sigchainFails) throw mocks.sigchainFails
-    return { links: [{ seqNo: 1 }] }
+    return { links: [{ seqNo: 1, signerPubkey: SIGNER }] }
   }),
   appendHubChainLink: vi.fn(async (hub: string, link: { hub: string; seq: number; entryHash: string }) => {
     if (!mocks.dropsAppends) mocks.served.get(hub)?.push(link)
@@ -52,13 +52,19 @@ vi.mock('@/lib/api', () => ({
 vi.mock('@/lib/platform', async importOriginal => ({
   ...(await importOriginal<typeof import('@/lib/platform')>()),
   hubChainCall: vi.fn(async (op: string, req: unknown) => (
-    op === 'usersNamed' ? { users: [SIGNER] } : op === 'verifyBehind' ? mocks.verifyBehind(req) : mocks.verify(req)
+    op === 'usersNamed' ? { users: [SIGNER] }
+      : op === 'verifyBehind' ? mocks.verifyBehind(req)
+      // A user chain is held to the pinned head, as one that does not verify alone is.
+      : op === 'verifySigchain' ? { userPubkey: SIGNER, activeDevicePubkeys: [SIGNER], headSeq: 0, headHash: '' }
+      : mocks.verify(req)
   )),
 }))
 vi.mock('@/lib/user-identity', () => ({
-  assertExtendsVerifiedHead: vi.fn(),
   initializeUserIdentity: vi.fn(),
   recordVerifiedHead: vi.fn(),
+  heldOwnUserChain: vi.fn(async () => []),
+  resubmitLostOwnLinks: vi.fn(async () => 0),
+  servedOwnChain: vi.fn(async () => []),
   toCryptoSigchainLink: (l: unknown) => l,
 }))
 
@@ -130,10 +136,10 @@ describe('HubChainBanner', () => {
     const hub = 'hub-banner-restored'
     config.currentHubId = hub
     try {
-      const chain = [1, 2, 3].map(seq => ({ hub, seq, entryHash: H(seq) }))
+      const chain = [1, 2, 3].map(seq => ({ hub, seq, entryHash: H(seq), signerUser: SIGNER, signerUserHead: { seq: 1, hash: H(0) } }))
       // This device verified seq 1..=3; the server was restored to seq 1.
       await setHubChainAnchor(hub, { seq: 3, hash: H(3) })
-      await setHubChainHeld(hub, { head: { seq: 3, hash: H(3) }, links: chain as never[] })
+      await setHubChainHeld(hub, { head: { seq: 3, hash: H(3) }, links: chain as never[], userChains: [] })
       mocks.served.set(hub, chain.slice(0, 1))
       mocks.verify.mockImplementation((req: { links: typeof chain; anchor?: { seq: number; hash: string } }) => {
         if (req.anchor && req.links[req.anchor.seq - 1]?.entryHash !== req.anchor.hash) throw new Error('chain_fork: the served chain ends before the trusted head at seq 3')
@@ -166,9 +172,9 @@ describe('HubChainBanner', () => {
     const hub = 'hub-banner-stalled'
     config.currentHubId = hub
     try {
-      const chain = [1, 2, 3].map(seq => ({ hub, seq, entryHash: H(seq) }))
+      const chain = [1, 2, 3].map(seq => ({ hub, seq, entryHash: H(seq), signerUser: SIGNER, signerUserHead: { seq: 1, hash: H(0) } }))
       await setHubChainAnchor(hub, { seq: 3, hash: H(3) })
-      await setHubChainHeld(hub, { head: { seq: 3, hash: H(3) }, links: chain as never[] })
+      await setHubChainHeld(hub, { head: { seq: 3, hash: H(3) }, links: chain as never[], userChains: [] })
       mocks.served.set(hub, chain.slice(0, 1))
       mocks.dropsAppends = true
       mocks.verify.mockImplementation(() => { throw new Error('chain_fork: the served chain ends before the trusted head at seq 3') })

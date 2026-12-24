@@ -39,6 +39,12 @@ const mocks = vi.hoisted(() => ({
   signers: [] as string[],
   /** What fetching a signer's user chain fails with, if anything. */
   sigchainFails: null as Error | null,
+  /** What fetching ONE user's chain fails with: a signer the server's chain does not name is refused it (403). */
+  sigchainFailsFor: new Map<string, Error>(),
+  /** The user chain the server stores per user, when a test sets one; otherwise a one-link chain. */
+  userChains: new Map<string, { seqNo: number; signerPubkey: string; entryHash: string }[]>(),
+  /** The user-chain head each hub link pins (by the link's entryHash): `usersNamed` names its user. */
+  pins: new Map<string, { user: string; seq: number }>(),
   appended: [] as unknown[],
   appendFails: [] as unknown[],
   /** The server answers every append with success and keeps none of them. */
@@ -108,7 +114,9 @@ vi.mock('./api', () => ({
   }),
   getSigchain: vi.fn(async (user: string) => {
     if (mocks.sigchainFails) throw mocks.sigchainFails
-    return { links: [{ seqNo: 1, signerPubkey: user }] }
+    const refused = mocks.sigchainFailsFor.get(user)
+    if (refused) throw refused
+    return { links: mocks.userChains.get(user) ?? [{ seqNo: 1, signerPubkey: user }] }
   }),
   appendHubChainLink: vi.fn(async (hub: string, link: unknown, grants?: unknown[]) => {
     const rotates = (link as { rotate?: string }).rotate !== undefined
@@ -169,13 +177,25 @@ vi.mock('./platform', async importOriginal => ({
     return next
   }),
   hubChainCall: vi.fn(async (op: string, req: unknown) => {
-    if (op === 'usersNamed') return { users: mocks.signers }
+    if (op === 'usersNamed') {
+      const { links } = req as { links: { entryHash: string }[] }
+      const pinned = links.flatMap(l => { const pin = mocks.pins.get(l.entryHash); return pin ? [pin.user] : [] })
+      return { users: [...new Set([...mocks.signers, ...pinned])] }
+    }
     if (op === 'verifyInvite') {
       const { invite } = req as { invite: { sig: string; inviter: string; bundles: string[] } }
       if (mocks.refusedInvites.has(invite.sig)) throw new Error('invite_bad_signature: signature by inviterDevice does not verify')
       return { hub: 'x', inviter: invite.inviter, inviteCodeHash: H(7), bundles: invite.bundles, anchor: { seq: 1, hash: H(1) } }
     }
-    if (op === 'verifySigchain') return { userPubkey: SIGNER, activeDevicePubkeys: [SIGNER], headSeq: 1, headHash: 'e'.repeat(64) }
+    if (op === 'verifySigchain') {
+      // A test's user chain (`userChain` in the #3729 tests) verifies as a whole unless a link is forged.
+      const chain = (req as { links?: { signerPubkey: string; entryHash?: string }[] }).links ?? []
+      if (chain.length > 0 && chain.every(l => l.entryHash !== undefined)) {
+        if (chain.some(l => l.entryHash === 'forged')) throw new Error('sigchain_bad_signature: a link signature does not verify')
+        return { userPubkey: chain[0].signerPubkey, activeDevicePubkeys: [SIGNER], headSeq: chain.length, headHash: chain[chain.length - 1].entryHash }
+      }
+      return { userPubkey: SIGNER, activeDevicePubkeys: [SIGNER], headSeq: 1, headHash: 'e'.repeat(64) }
+    }
     if (op === 'verifyBehind') return mocks.verifyBehind(req)
     return mocks.verify(req)
   }),
@@ -186,10 +206,10 @@ vi.mock('./platform', async importOriginal => ({
     inviterUserHead: intent.inviterUserHead, inviterDevice: SIGNER, sig: 's'.repeat(128),
   })),
   // A genesis has no `prev`: it is seq 1.
-  hubChainSign: vi.fn(async (req: { hub: string; prev: { seq: number } | null; signerUser: string; intent: unknown }) => {
+  hubChainSign: vi.fn(async (req: { hub: string; prev: { seq: number } | null; signerUser: string; signerUserHead: { seq: number; hash: string }; intent: unknown }) => {
     const seq = (req.prev?.seq ?? 0) + 1
     return {
-      link: { hub: req.hub, seq, entryHash: seq.toString(16).padStart(64, '0'), signerUser: req.signerUser, intent: req.intent },
+      link: { hub: req.hub, seq, entryHash: seq.toString(16).padStart(64, '0'), signerUser: req.signerUser, signerUserHead: req.signerUserHead, intent: req.intent },
       head: { seq, hash: seq.toString(16).padStart(64, '0') },
     }
   }),
@@ -250,7 +270,14 @@ function keyringCall(op: string, req: KeyringRequest): unknown {
     return {}
   }
 }
-vi.mock('./user-identity', () => ({ assertExtendsVerifiedHead: vi.fn(), initializeUserIdentity: vi.fn(), recordVerifiedHead: vi.fn(), toCryptoSigchainLink: (l: unknown) => l }))
+vi.mock('./user-identity', () => ({
+  initializeUserIdentity: vi.fn(),
+  recordVerifiedHead: vi.fn(),
+  heldOwnUserChain: vi.fn(async () => []),
+  resubmitLostOwnLinks: vi.fn(async () => 0),
+  servedOwnChain: vi.fn(async (user: string) => (await (await import('./api')).getSigchain(user)).links),
+  toCryptoSigchainLink: (l: unknown) => l,
+}))
 
 // Loaded before platform.ts is (through `importOriginal` below): platform.ts
 // imports '@tauri-apps/api/core' as it loads, and an import made while a mock
@@ -272,7 +299,11 @@ const HUB_PURPOSE_SUBJECTS = (await import('@shared/permissions')).hubPurposeGro
 afterEach(() => cleanup())
 
 const H = (n: number) => n.toString(16).padStart(64, '0')
-const link = (hub: string, seq: number) => ({ hub, seq, entryHash: H(seq), signerUser: H(99), body: { type: seq === 1 ? 'genesis' : 'policy' } })
+/** A link at `seq`; signed by the user `mocks.pins` names for it (at the head it names), else by H(99). */
+const link = (hub: string, seq: number) => {
+  const pin = mocks.pins.get(H(seq))
+  return { hub, seq, entryHash: H(seq), signerUser: pin?.user ?? H(99), signerUserHead: { seq: pin?.seq ?? 1, hash: H(0) }, body: { type: seq === 1 ? 'genesis' : 'policy' } }
+}
 const verified = (hub: string, seq: number) => ({ hub, head: { seq, hash: H(seq) }, state: {}, stateHash: H(0), alerts: [] })
 
 let hubCounter = 0
@@ -291,6 +322,9 @@ beforeEach(() => {
   mocks.fetchFails = false
   mocks.signers = []
   mocks.sigchainFails = null
+  mocks.sigchainFailsFor.clear()
+  mocks.userChains.clear()
+  mocks.pins.clear()
   mocks.verify.mockReset()
   mocks.verifyBehind.mockReset()
   mocks.server.clear()
@@ -469,12 +503,12 @@ describe('storing a verdict is not part of the verdict (#3721 review)', () => {
     // Once the vault takes writes again, the next check verifies and stores both.
     await expect(assertHubSealable(hub)).resolves.toBeUndefined()
     expect(await getHubChainAnchor(hub)).toEqual({ seq: 2, hash: H(2) })
-    expect(await getHubChainHeld(hub)).toEqual({ head: { seq: 2, hash: H(2) }, links: [link(hub, 1), link(hub, 2)] })
+    expect(await getHubChainHeld(hub)).toMatchObject({ head: { seq: 2, hash: H(2) }, links: [link(hub, 1), link(hub, 2)] })
   })
 
   it('the held chains of two hubs written at once are both kept', async () => {
     const [a, b] = [newHub(), newHub()]
-    const held = (hub: string) => ({ head: { seq: 1, hash: H(1) }, links: [link(hub, 1)] as never[] })
+    const held = (hub: string) => ({ head: { seq: 1, hash: H(1) }, links: [link(hub, 1)] as never[], userChains: [] })
     await Promise.all([setHubChainHeld(a, held(a)), setHubChainHeld(b, held(b))])
     expect(await getHubChainHeld(a)).toEqual(held(a))
     expect(await getHubChainHeld(b)).toEqual(held(b))
@@ -1674,14 +1708,28 @@ describe('a server restored from a backup is behind, not forked (#3717)', () => 
    * anchor. `verifyBehind`: the served chain must be a strict prefix of the
    * held one, ending below the anchor.
    */
+  type U = { signerPubkey: string; entryHash: string }[]
+  /** As the crate checks every link's pinned signer head against the supplied user chains. */
+  function checkPins(links: L[], userChains: U[] = []) {
+    for (const l of links) {
+      const pin = mocks.pins.get(l.entryHash)
+      if (!pin) continue
+      const chain = userChains.find(c => c[0]?.signerPubkey === pin.user)
+      if (!chain) throw new Error(`chain_user_unknown: no user chain was supplied for ${pin.user}`)
+      if (chain.length < pin.seq) throw new Error(`chain_user_head: ${pin.user}'s user chain has no link at seq ${pin.seq}`)
+    }
+  }
+
   function crateAnswers(hub: string) {
-    mocks.verify.mockImplementation((req: { links: L[]; anchor?: { seq: number; hash: string } }) => {
+    mocks.verify.mockImplementation((req: { links: L[]; userChains?: U[]; anchor?: { seq: number; hash: string } }) => {
       const { links, anchor } = req
       if (anchor && links[anchor.seq - 1]?.entryHash !== anchor.hash) throw new Error('chain_fork: the served chain does not contain the trusted head')
+      checkPins(links, req.userChains)
       return verified(hub, links.length)
     })
-    mocks.verifyBehind.mockImplementation((req: { links: L[]; held: L[]; anchor: { seq: number; hash: string } }) => {
+    mocks.verifyBehind.mockImplementation((req: { links: L[]; held: L[]; userChains?: U[]; anchor: { seq: number; hash: string } }) => {
       const { links, held, anchor } = req
+      checkPins(held, req.userChains)
       if (links.length === 0 || links.length >= anchor.seq) throw new Error('chain_fork: not below the anchor')
       if (held[anchor.seq - 1]?.entryHash !== anchor.hash || held.length <= links.length) throw new Error('chain_fork: the held chain does not reach the anchor')
       if (links.some((l, i) => l.entryHash !== held[i].entryHash)) throw new Error(`chain_fork: a different link at seq ${links.findIndex((l, i) => l.entryHash !== held[i].entryHash) + 1}`)
@@ -1775,7 +1823,7 @@ describe('a server restored from a backup is behind, not forked (#3717)', () => 
     mocks.server.set(hub, restored)
     expect((await loadHubChain(hub)).kind).toBe('verified')
     expect(await getHubChainAnchor(hub)).toEqual({ seq: 3, hash: H(3) })
-    expect(await getHubChainHeld(hub)).toEqual({ head: { seq: 3, hash: H(3) }, links: restored })
+    expect(await getHubChainHeld(hub)).toMatchObject({ head: { seq: 3, hash: H(3) }, links: restored })
     expect(mocks.verifyBehind).not.toHaveBeenCalled()
     await expect(assertHubSealable(hub)).resolves.toBeUndefined()
   })
@@ -1788,10 +1836,26 @@ describe('a server restored from a backup is behind, not forked (#3717)', () => 
     await appendIntents(hub, SIGNER, ({ head }) => (head.seq === 2 ? [{ type: 'roleRevoke', user: SIGNER, bundle: 'b' }] : []))
     const own = mocks.appended[0]
     expect(await getHubChainAnchor(hub)).toEqual({ seq: 3, hash: H(3) })
-    expect(await getHubChainHeld(hub)).toEqual({ head: { seq: 3, hash: H(3) }, links: [...chain, own] })
+    expect(await getHubChainHeld(hub)).toMatchObject({ head: { seq: 3, hash: H(3) }, links: [...chain, own] })
     // The server is restored to before this device's own link.
     mocks.server.set(hub, [...chain])
     expect(await loadHubChain(hub)).toMatchObject({ kind: 'behind', behind: { resubmit: [own] } })
+  })
+
+  it('a held chain recorded before #3729 (no user chains) reads as holding none, and the next load records them', async () => {
+    const hub = newHub()
+    crateAnswers(hub)
+    const chain = await deviceVerified(hub, 2)
+    // The record as a build before #3729 wrote it: `{head, links}`, no `userChains`.
+    const name = mockVaultStorageKey('llamenos-verified-hub-chain-links')
+    const stored = JSON.parse(localStorage.getItem(name) ?? '{}') as Record<string, { userChains?: unknown }>
+    delete stored[hub].userChains
+    localStorage.setItem(name, JSON.stringify(stored))
+    expect(await getHubChainHeld(hub)).not.toHaveProperty('userChains')
+
+    expect(await loadHubChain(hub)).toMatchObject({ kind: 'verified' })
+
+    expect(await getHubChainHeld(hub)).toEqual({ head: { seq: 2, hash: H(2) }, links: chain, userChains: [] })
   })
 
   it('a device that holds no links for the hub (an invite anchor only) cannot prove a restore: the fork stands', async () => {
@@ -1851,6 +1915,192 @@ describe('a server restored from a backup is behind, not forked (#3717)', () => 
     await wipeVaultFile()
     expect(await getHubChainHeld(hub)).toBeNull()
     expect(localStorage.getItem(mockVaultStorageKey('llamenos-verified-hub-chain-links'))).toBeNull()
+  })
+
+  describe('the user chains a restore lost (#3729)', () => {
+    const MEMBER = 'b'.repeat(64)
+    const NEWCOMER = 'c'.repeat(64)
+    const userLink = (user: string, seq: number) => ({ seqNo: seq, signerPubkey: user, entryHash: `${user.slice(0, 8)}-${seq}` })
+    const userChain = (user: string, n: number) => Array.from({ length: n }, (_, i) => userLink(user, i + 1))
+
+    it.each(['device_add', 'device_remove'])('a lost %s that a lost hub link pins is proved behind from the held user chain, never a fork', async () => {
+      const hub = newHub()
+      crateAnswers(hub)
+      // MEMBER's user chain had 2 links at the backup; the lost third (a device
+      // add or removal) is the head MEMBER's lost hub link at seq 4 pins.
+      mocks.userChains.set(MEMBER, userChain(MEMBER, 3))
+      mocks.pins.set(H(4), { user: MEMBER, seq: 3 })
+      const chain = await deviceVerified(hub, 5)
+      // The restore: the server's hub chain AND MEMBER's user chain are from the backup.
+      mocks.server.set(hub, chain.slice(0, 3))
+      mocks.userChains.set(MEMBER, userChain(MEMBER, 2))
+      const status = await loadHubChain(hub)
+      expect(status).toMatchObject({ kind: 'behind', behind: { servedHead: { seq: 3 }, resubmit: chain.slice(3) } })
+      // Proved from what this device holds: the user chain it verified seq 4 with.
+      const req = mocks.verifyBehind.mock.calls.at(-1)![0] as { userChains: U[] }
+      expect(req.userChains.find(c => c[0].signerPubkey === MEMBER)).toHaveLength(3)
+      await expect(assertHubSealable(hub)).rejects.toBeInstanceOf(HubSealingStoppedError)
+    })
+
+    it('a first-time signer the restored server will not serve is proved behind from the held user chain, never a fork', async () => {
+      const hub = newHub()
+      crateAnswers(hub)
+      // NEWCOMER's first hub link is the lost seq 4.
+      mocks.userChains.set(NEWCOMER, userChain(NEWCOMER, 2))
+      mocks.pins.set(H(4), { user: NEWCOMER, seq: 2 })
+      const chain = await deviceVerified(hub, 4)
+      mocks.server.set(hub, chain.slice(0, 3))
+      // The restored chain names no NEWCOMER, so the server refuses their user chain.
+      mocks.sigchainFailsFor.set(NEWCOMER, new Error('403 Forbidden'))
+      vi.mocked((await import('./api')).getSigchain).mockClear()
+      const status = await loadHubChain(hub)
+      expect(status).toMatchObject({ kind: 'behind', behind: { resubmit: [chain[3]] } })
+      expect(vi.mocked((await import('./api')).getSigchain).mock.calls.map(c => c[0])).not.toContain(NEWCOMER)
+    })
+
+    it('the same, where the first-time signer registered after the backup: the server holds no user chain for them at all', async () => {
+      const hub = newHub()
+      crateAnswers(hub)
+      mocks.userChains.set(NEWCOMER, userChain(NEWCOMER, 2))
+      mocks.pins.set(H(3), { user: NEWCOMER, seq: 2 })
+      const chain = await deviceVerified(hub, 3)
+      mocks.server.set(hub, chain.slice(0, 2))
+      mocks.sigchainFailsFor.set(NEWCOMER, new Error('404 Not Found'))
+      expect(await loadHubChain(hub)).toMatchObject({ kind: 'behind', behind: { resubmit: [chain[2]] } })
+    })
+
+    it('hub links re-submitted without their signer\'s user-chain links verify with the held user chain, never a fork', async () => {
+      const hub = newHub()
+      crateAnswers(hub)
+      mocks.userChains.set(MEMBER, userChain(MEMBER, 3))
+      mocks.pins.set(H(3), { user: MEMBER, seq: 3 })
+      await deviceVerified(hub, 3)
+      // Another device re-submitted the hub links; MEMBER's lost user-chain link is not back yet.
+      mocks.userChains.set(MEMBER, userChain(MEMBER, 2))
+      expect((await loadHubChain(hub)).kind).toBe('verified')
+      await expect(assertHubSealable(hub)).resolves.toBeUndefined()
+    })
+
+    it.each(['device_remove', 'device_add'])('a served user chain truncated before a held %s is not believed: the crate and the keyring get the held one', async () => {
+      const hub = newHub()
+      crateAnswers(hub)
+      mocks.userChains.set(MEMBER, userChain(MEMBER, 3))
+      // MEMBER's seq 2 link pins MEMBER's head BEFORE the device add or removal:
+      // that link is held because MEMBER's chain verifies as a whole.
+      mocks.pins.set(H(2), { user: MEMBER, seq: 1 })
+      await deviceVerified(hub, 2)
+      // The server serves MEMBER's chain without its third link.
+      mocks.userChains.set(MEMBER, userChain(MEMBER, 2))
+      mocks.verify.mockClear()
+      expect((await loadHubChain(hub)).kind).toBe('verified')
+      const req = mocks.verify.mock.calls.at(-1)![0] as { userChains: U[] }
+      expect(req.userChains.find(c => c[0].signerPubkey === MEMBER)).toHaveLength(3)
+      // And the held record keeps the longer chain.
+      expect((await getHubChainHeld(hub))!.userChains?.find(c => c[0].signerPubkey === MEMBER)).toHaveLength(3)
+    })
+
+    it('a user chain neither the server nor this device holds far enough is refused, never recorded as a fork', async () => {
+      const hub = newHub()
+      crateAnswers(hub)
+      const chain = await deviceVerified(hub, 3)
+      // The server now serves a hub chain whose seq 3 pins a MEMBER head nobody supplied.
+      mocks.pins.set(H(3), { user: MEMBER, seq: 5 })
+      mocks.userChains.set(MEMBER, userChain(MEMBER, 2))
+      const status = await loadHubChain(hub)
+      expect(status).toMatchObject({ kind: 'refused', code: 'chain_user_head' })
+      expect(chain).toHaveLength(3)
+      // Behind on a lost hub link AND unprovable on a user chain: refused, still never a fork.
+      // (The shorter chain does not name MEMBER at all, so nobody supplied MEMBER's chain.)
+      mocks.server.set(hub, chain.slice(0, 2))
+      expect(await loadHubChain(hub)).toMatchObject({ kind: 'refused', code: 'chain_user_unknown' })
+    })
+
+    it('a served user chain that DIFFERS from the held one is refused, never proved behind', async () => {
+      const hub = newHub()
+      crateAnswers(hub)
+      mocks.userChains.set(MEMBER, userChain(MEMBER, 3))
+      // MEMBER signed seq 2 (still served) and seq 4 (lost), so the restored chain names MEMBER.
+      mocks.pins.set(H(2), { user: MEMBER, seq: 1 })
+      mocks.pins.set(H(4), { user: MEMBER, seq: 3 })
+      const chain = await deviceVerified(hub, 4)
+      mocks.server.set(hub, chain.slice(0, 3))
+      // MEMBER's chain is as long as before the restore was claimed, but rewritten at seq 2.
+      mocks.userChains.set(MEMBER, [userLink(MEMBER, 1), { ...userLink(MEMBER, 2), entryHash: 'rewritten' }])
+      // The served hub chain is short (`chain_fork`): with a rewritten user chain, the fork stands.
+      const status = await loadHubChain(hub)
+      expect(status.kind).toBe('fork')
+      expect(status.kind === 'fork' && status.detail).toContain('differs from the one this device verified')
+      expect(mocks.verifyBehind).not.toHaveBeenCalled()
+    })
+
+    it('a user-chain refusal with a rewritten user chain is refused as diverged, not proved behind', async () => {
+      const hub = newHub()
+      crateAnswers(hub)
+      mocks.userChains.set(MEMBER, userChain(MEMBER, 3))
+      mocks.pins.set(H(3), { user: MEMBER, seq: 3 })
+      await deviceVerified(hub, 3)
+      mocks.userChains.set(MEMBER, [userLink(MEMBER, 1), { ...userLink(MEMBER, 2), entryHash: 'rewritten' }])
+      expect(await loadHubChain(hub)).toMatchObject({ kind: 'refused', code: 'chain_user_diverged' })
+    })
+
+    it('a valid hub chain served with a user chain that rewrites a held one is refused, and nothing it says is stored', async () => {
+      const hub = newHub()
+      crateAnswers(hub)
+      mocks.userChains.set(MEMBER, userChain(MEMBER, 2))
+      mocks.pins.set(H(2), { user: MEMBER, seq: 2 })
+      await deviceVerified(hub, 2)
+      mocks.server.get(hub)!.push(link(hub, 3))
+      mocks.userChains.set(MEMBER, [userLink(MEMBER, 1), { ...userLink(MEMBER, 2), entryHash: 'rewritten' }])
+      expect(await loadHubChain(hub)).toMatchObject({ kind: 'refused', code: 'chain_user_diverged' })
+      // The anchor did not move, and the held user chain is the one this device verified.
+      expect(await getHubChainAnchor(hub)).toEqual({ seq: 2, hash: H(2) })
+      const held = (await getHubChainHeld(hub))!.userChains?.find(c => c[0].signerPubkey === MEMBER)
+      expect(held?.map(l => l.entryHash)).toEqual(userChain(MEMBER, 2).map(l => l.entryHash))
+      await expect(assertHubSealable(hub)).rejects.toBeInstanceOf(HubSealingStoppedError)
+    })
+
+    it('a user-chain link no held link pins is never held: a server cannot plant evidence past what the crate checked', async () => {
+      const hub = newHub()
+      crateAnswers(hub)
+      mocks.pins.set(H(2), { user: MEMBER, seq: 2 })
+      // The server appends a forged third link to MEMBER's chain, past anything a hub link pins.
+      mocks.userChains.set(MEMBER, [...userChain(MEMBER, 2), { ...userLink(MEMBER, 3), entryHash: 'forged' }])
+      await deviceVerified(hub, 2)
+      expect((await getHubChainHeld(hub))!.userChains?.find(c => c[0].signerPubkey === MEMBER)?.map(l => l.entryHash)).toEqual(userChain(MEMBER, 2).map(l => l.entryHash))
+      // The honest chain, served next, is not read as diverging.
+      mocks.userChains.set(MEMBER, userChain(MEMBER, 3))
+      expect((await loadHubChain(hub)).kind).toBe('verified')
+    })
+
+    it('a chain_user_unknown with no held chain to prove from is refused, not forked', async () => {
+      const hub = newHub()
+      crateAnswers(hub)
+      mocks.server.set(hub, [link(hub, 1), link(hub, 2)])
+      mocks.pins.set(H(2), { user: NEWCOMER, seq: 1 })
+      // The server serves NEWCOMER an empty chain, and this device holds none to prove from.
+      mocks.userChains.set(NEWCOMER, [])
+      expect(await loadHubChain(hub)).toMatchObject({ kind: 'refused', code: 'chain_user_unknown' })
+    })
+
+    it('re-submits this user\'s own lost user-chain links before the hub links that pin them', async () => {
+      const hub = newHub()
+      crateAnswers(hub)
+      const chain = await deviceVerified(hub, 4)
+      mocks.server.set(hub, chain.slice(0, 2))
+      const order: string[] = []
+      const identity = await import('./user-identity')
+      vi.mocked(identity.resubmitLostOwnLinks).mockImplementationOnce(async () => { order.push('own user chain'); return 2 })
+      const api = await import('./api')
+      const append = vi.mocked(api.appendHubChainLink).getMockImplementation()!
+      vi.mocked(api.appendHubChainLink).mockImplementation(async (...args) => { order.push('hub link'); return append(...args) })
+      try {
+        expect((await resubmitHeldLinks(hub)).kind).toBe('verified')
+      } finally {
+        vi.mocked(api.appendHubChainLink).mockImplementation(append)
+      }
+      expect(order).toEqual(['own user chain', 'hub link', 'hub link'])
+      expect(mocks.server.get(hub)).toEqual(chain)
+    })
   })
 
   it('a signer\'s user chain that cannot be fetched while proving a restore rejects: no verdict, sealing paused', async () => {

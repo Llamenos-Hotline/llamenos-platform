@@ -105,7 +105,7 @@ private final class FoundingStubURLProtocol: URLProtocol {
             reply = ["grants": Self.grants]
         } else if path.hasPrefix("/api/users/"), path.hasSuffix("/sigchain") {
             let user = path.dropFirst("/api/users/".count).dropLast("/sigchain".count)
-            reply = ["links": Self.userChains[String(user)] ?? []]
+            reply = ["links": (Self.userChains[String(user)] ?? []).map(servedSigchainRecord)]
         } else {
             status = 404
             reply = ["error": "Not Found"]

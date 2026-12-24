@@ -30,7 +30,7 @@ import {
   verifySigchainMock,
   type MockPukState,
 } from '../../../tests/mocks/sigchain-mock'
-import type { DeviceKeyState, PukCreateResult, VerifiedSigchainHead } from './platform'
+import type { DeviceKeyState, PukCreateResult, StoredVerifiedSigchainHead, VerifiedSigchainHead } from './platform'
 import { ApiError } from './api/client'
 
 interface Device {
@@ -55,20 +55,27 @@ function newDevice(deviceId: string): Device {
 const server = {
   links: [] as SigchainLinkRecord[],
   envelopes: [] as DistributePukEnvelopesBody['envelopes'],
+  /**
+   * How many more appends it keeps; null keeps every one. Past it an append is
+   * answered as stored and not kept — a server that accepts a re-submission and loses it.
+   */
+  keep: null as number | null,
 }
 /** This device: its unlocked keys, the head it recorded, the PUK states Rust created. */
 const local = {
   device: null as Device | null,
-  head: null as VerifiedSigchainHead | null,
+  head: null as StoredVerifiedSigchainHead | null,
   puks: [] as MockPukState[],
 }
 
 vi.mock('./api/identity', () => ({
   getSigchain: vi.fn(async () => ({ links: [...server.links] })),
   appendSigchainLink: vi.fn(async (userPubkey: string, body: AppendSigchainLinkBody) => {
+    const keeps = server.keep === null || server.keep > 0
+    if (server.keep !== null) server.keep--
     const head = server.links.at(-1)
-    if (body.seqNo !== (head ? head.seqNo + 1 : 1)) throw new ApiError(409, 'sequence mismatch')
-    if ((body.prevHash ?? null) !== (head?.hash ?? null)) throw new ApiError(409, 'prevHash mismatch')
+    if (keeps && body.seqNo !== (head ? head.seqNo + 1 : 1)) throw new ApiError(409, 'sequence mismatch')
+    if (keeps && (body.prevHash ?? null) !== (head?.hash ?? null)) throw new ApiError(409, 'prevHash mismatch')
     const record: SigchainLinkRecord = {
       ...body,
       id: crypto.randomUUID(),
@@ -76,7 +83,7 @@ vi.mock('./api/identity', () => ({
       prevHash: body.prevHash ?? null,
       createdAt: new Date().toISOString(),
     }
-    server.links.push(record)
+    if (keeps) server.links.push(record)
     return record
   }),
   distributePukEnvelopes: vi.fn(async (body: DistributePukEnvelopesBody) => {
@@ -122,8 +129,9 @@ vi.mock('./platform', async importOriginal => {
   }
 })
 
-const { ensureDeviceIdentity, initializeUserIdentity, toCryptoSigchainLink } = await import('./user-identity')
+const { ensureDeviceIdentity, heldOwnUserChain, initializeUserIdentity, lostOwnLinks, toCryptoSigchainLink } = await import('./user-identity')
 const { distributePukEnvelopes, appendSigchainLink, getSigchain } = await import('./api/identity')
+const { pukCreateFromState, sigchainCreateLinkFromState, userInitPayloadFromState } = await import('./platform')
 
 /** Stop an initialisation after its genesis: the PUK envelope POST fails. */
 async function strandAfterGenesis(user: string): Promise<void> {
@@ -148,12 +156,13 @@ function expectCompleteChain(device: Device): void {
   expect(puk).toBeDefined()
   expect(epoch).toEqual({ type: 'puk_epoch', generation: 1, signPubkey: puk?.signPubkeyHex, dhPubkey: puk?.dhPubkeyHex })
   expect(server.envelopes.map(e => [e.deviceId, e.generation])).toEqual([[device.keys.deviceId, 1]])
-  expect(local.head).toEqual({ userPubkey: device.keys.signingPubkeyHex, seq: 2, hash: server.links[1].hash })
+  expect(local.head).toEqual({ userPubkey: device.keys.signingPubkeyHex, seq: 2, hash: server.links[1].hash, links: server.links.map(toCryptoSigchainLink) })
 }
 
 beforeEach(() => {
   server.links = []
   server.envelopes = []
+  server.keep = null
   local.device = null
   local.head = null
   local.puks = []
@@ -189,33 +198,62 @@ describe('ensureDeviceIdentity resumes a genesis-only chain (#3051)', () => {
     local.device = device
     await strandAfterGenesis(device.keys.signingPubkeyHex)
     // A build that took the stranded chain as initialised verified it and kept its head.
-    local.head = { userPubkey: device.keys.signingPubkeyHex, seq: 1, hash: server.links[0].hash }
+    local.head = { userPubkey: device.keys.signingPubkeyHex, seq: 1, hash: server.links[0].hash, links: [toCryptoSigchainLink(server.links[0])] }
 
     await ensureDeviceIdentity(device.keys.signingPubkeyHex)
 
     expectCompleteChain(device)
   })
 
-  it('a chain rolled back between the guard and the initialisation is refused, and nothing is signed', async () => {
+  it('a chain emptied between the guard and the initialisation gets this device\'s own genesis back, never a second one (#3729)', async () => {
     const device = newDevice('device-identity')
     local.device = device
     await strandAfterGenesis(device.keys.signingPubkeyHex)
-    local.head = { userPubkey: device.keys.signingPubkeyHex, seq: 1, hash: server.links[0].hash }
     const genesis = server.links[0]
-    vi.mocked(appendSigchainLink).mockClear()
+    local.head = { userPubkey: device.keys.signingPubkeyHex, seq: 1, hash: genesis.hash, links: [toCryptoSigchainLink(genesis)] }
     // The first read serves the chain this device verified; the read the
     // initialisation acts on serves it empty, inviting a second genesis.
     vi.mocked(getSigchain)
       .mockResolvedValueOnce({ links: [genesis], integrityBreak: null })
       .mockImplementationOnce(async () => { server.links = []; return { links: [], integrityBreak: null } })
 
-    await expect(ensureDeviceIdentity(device.keys.signingPubkeyHex)).rejects.toThrow(
-      'does not extend the head this device verified',
-    )
+    await ensureDeviceIdentity(device.keys.signingPubkeyHex)
+
+    // The empty chain is a strict prefix of the held one: the same genesis,
+    // byte for byte, went back first, and the initialisation resumed on it.
+    expect(server.links[0]).toMatchObject({ seqNo: 1, hash: genesis.hash, signature: genesis.signature, timestamp: genesis.timestamp })
+    expectCompleteChain(device)
+  })
+
+  it('a server behind this device on its own chain — a restore that lost a link — gets the lost links back before anything is signed (#3729)', async () => {
+    const device = newDevice('device-identity')
+    local.device = device
+    await initializeUserIdentity(device.keys.signingPubkeyHex)
+    const verified = [...server.links]
+    // The server is restored to a backup taken after the genesis only.
+    server.links = verified.slice(0, 1)
+    vi.mocked(appendSigchainLink).mockClear()
+
+    await ensureDeviceIdentity(device.keys.signingPubkeyHex)
+
+    // Exactly the lost link, re-submitted as this device verified it: nothing newly signed.
+    expect(vi.mocked(appendSigchainLink)).toHaveBeenCalledTimes(1)
+    expect(server.links.map(l => [l.seqNo, l.hash, l.signature, l.timestamp])).toEqual(verified.map(l => [l.seqNo, l.hash, l.signature, l.timestamp]))
+    expectCompleteChain(device)
+  })
+
+  it('a served chain that is shorter AND different is a rollback, not a restore: refused, and nothing is re-submitted', async () => {
+    const device = newDevice('device-identity')
+    local.device = device
+    await initializeUserIdentity(device.keys.signingPubkeyHex)
+    const forged = { ...server.links[0], hash: 'f'.repeat(64) }
+    server.links = [forged]
+    vi.mocked(appendSigchainLink).mockClear()
+
+    await expect(ensureDeviceIdentity(device.keys.signingPubkeyHex)).rejects.toThrow('does not extend the head this device verified')
 
     expect(vi.mocked(appendSigchainLink)).not.toHaveBeenCalled()
-    expect(server.links).toEqual([])
-    expect(server.envelopes).toEqual([])
+    expect(server.links).toEqual([forged])
   })
 
   it('a served genesis that does not verify is not extended, and no PUK is created for it', async () => {
@@ -250,22 +288,109 @@ describe('ensureDeviceIdentity resumes a genesis-only chain (#3051)', () => {
   })
 })
 
+describe('a head recorded before #3729 holds no links', () => {
+  /** The head as a build before #3729 wrote it: `{userPubkey, seq, hash}`, no links. */
+  function recordHeadWithoutLinks(device: Device): void {
+    const head = server.links.at(-1)
+    if (!head) throw new Error('no chain to record')
+    local.head = { userPubkey: device.keys.signingPubkeyHex, seq: head.seqNo, hash: head.hash }
+  }
+
+  it('holds no own chain and proves nothing lost, and the next verification records the links', async () => {
+    const device = newDevice('device-identity')
+    local.device = device
+    await initializeUserIdentity(device.keys.signingPubkeyHex)
+    recordHeadWithoutLinks(device)
+
+    expect(await heldOwnUserChain()).toEqual([])
+    expect(await lostOwnLinks(device.keys.signingPubkeyHex, server.links.slice(0, 1))).toEqual([])
+
+    await ensureDeviceIdentity(device.keys.signingPubkeyHex)
+
+    expectCompleteChain(device)
+    expect(await heldOwnUserChain()).toEqual([server.links.map(toCryptoSigchainLink)])
+  })
+
+  it('a server behind it is refused as a rollback, never answered with a TypeError, and nothing is re-submitted', async () => {
+    const device = newDevice('device-identity')
+    local.device = device
+    await initializeUserIdentity(device.keys.signingPubkeyHex)
+    recordHeadWithoutLinks(device)
+    server.links = server.links.slice(0, 1)
+    vi.mocked(appendSigchainLink).mockClear()
+
+    await expect(ensureDeviceIdentity(device.keys.signingPubkeyHex)).rejects.toThrow('does not extend the head this device verified')
+
+    expect(vi.mocked(appendSigchainLink)).not.toHaveBeenCalled()
+  })
+})
+
+/** The fields a link is signed and chained over, as sent or as stored. */
+function signedFields(l: AppendSigchainLinkBody | SigchainLinkRecord): unknown[] {
+  return [l.seqNo, l.linkType, l.payload, l.signature, l.prevHash ?? null, l.hash, l.signerDeviceId, l.signerPubkey, l.timestamp]
+}
+
+describe('a server that accepts the re-submission but does not keep it is still behind: refused (#3051, #3729)', () => {
+  /**
+   * The server loses the whole chain, then answers the re-submission as stored while
+   * keeping only `kept` of the links. The rollback guard runs on the RE-FETCHED chain,
+   * which is still behind the head this device verified: identity setup is refused,
+   * the head is unchanged, and nothing new is signed — no genesis, no puk_epoch, no PUK.
+   */
+  async function expectRefusedAfterLostResubmission(kept: number, run: (user: string) => Promise<unknown>): Promise<void> {
+    const device = newDevice('device-identity')
+    local.device = device
+    await initializeUserIdentity(device.keys.signingPubkeyHex)
+    const verified = [...server.links]
+    const head = local.head
+    server.links = []
+    server.keep = kept
+    vi.mocked(appendSigchainLink).mockClear()
+    vi.mocked(sigchainCreateLinkFromState).mockClear()
+    vi.mocked(userInitPayloadFromState).mockClear()
+    vi.mocked(pukCreateFromState).mockClear()
+
+    await expect(run(device.keys.signingPubkeyHex)).rejects.toThrow('does not extend the head this device verified')
+
+    // Only this device's own verified links went out, once each, byte for byte.
+    expect(vi.mocked(appendSigchainLink).mock.calls.map(([, body]) => signedFields(body))).toEqual(verified.map(signedFields))
+    expect(vi.mocked(sigchainCreateLinkFromState)).not.toHaveBeenCalled()
+    expect(vi.mocked(userInitPayloadFromState)).not.toHaveBeenCalled()
+    expect(vi.mocked(pukCreateFromState)).not.toHaveBeenCalled()
+    expect(local.head).toEqual(head)
+    expect(server.links.map(signedFields)).toEqual(verified.slice(0, kept).map(signedFields))
+  }
+
+  it('keeps nothing: ensureDeviceIdentity is refused', async () => {
+    await expectRefusedAfterLostResubmission(0, ensureDeviceIdentity)
+  })
+
+  it('keeps nothing: initializeUserIdentity is refused and signs no second genesis', async () => {
+    await expectRefusedAfterLostResubmission(0, initializeUserIdentity)
+  })
+
+  it('keeps the genesis only: the genesis-only chain behind the head is refused, never resumed with a new puk_epoch', async () => {
+    await expectRefusedAfterLostResubmission(1, ensureDeviceIdentity)
+  })
+})
+
 describe('initializeUserIdentity keeps the rollback guard (#3051)', () => {
-  it('refuses to sign a genesis over an empty chain when this device verified a head', async () => {
+  it('never signs a genesis over an empty chain when this device verified a head: its own links go back instead (#3729)', async () => {
     const device = newDevice('device-identity')
     local.device = device
     await initializeUserIdentity(device.keys.signingPubkeyHex)
     expectCompleteChain(device)
-    // The server rolls the chain back; the device kept its head (a re-import of
-    // the same identity keeps it, platform.ts persistAndUnlockDeviceKeys).
+    const verified = [...server.links]
+    // The server loses the chain; the device kept its head and links (a
+    // re-import of the same identity keeps them, platform.ts persistAndUnlockDeviceKeys).
     server.links = []
-    vi.mocked(appendSigchainLink).mockClear()
+    const puksBefore = local.puks.length
 
-    await expect(initializeUserIdentity(device.keys.signingPubkeyHex)).rejects.toThrow(
-      'does not extend the head this device verified',
-    )
+    await initializeUserIdentity(device.keys.signingPubkeyHex)
 
-    expect(vi.mocked(appendSigchainLink)).not.toHaveBeenCalled()
-    expect(server.links).toEqual([])
+    expect(server.links.map(l => [l.hash, l.signature])).toEqual(verified.map(l => [l.hash, l.signature]))
+    // No PUK was created, and no new link signed.
+    expect(local.puks).toHaveLength(puksBefore)
+    expectCompleteChain(device)
   })
 })
