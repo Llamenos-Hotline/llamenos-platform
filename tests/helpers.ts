@@ -510,6 +510,17 @@ export async function chooseFormRole(page: Page, roleId = 'role-volunteer'): Pro
   await page.locator(`[data-testid="${TestIds.USER_FORM_ROLE_OPTION}"][data-role-id="${roleId}"]`).click()
 }
 
+/**
+ * Resolve once the app has no chain verification, keyring sync or admin-job run in
+ * flight (`__TEST_KEYRING_SETTLED`, main.tsx) — the app's own statement that the
+ * background work which shares the hub's queue with a user's action is over. Bounded
+ * by the test's timeout, not a number chosen here: how long that work takes depends
+ * on the machine and on how many hubs the shared admin has joined.
+ */
+export async function waitForKeyringSettled(page: Page): Promise<void> {
+  await page.evaluate(() => (window as unknown as { __TEST_KEYRING_SETTLED: () => Promise<void> }).__TEST_KEYRING_SETTLED())
+}
+
 const isInviteCreate = (req: Request): boolean =>
   req.method() === 'POST' && new URL(req.url()).pathname.endsWith('/invites')
 
@@ -523,6 +534,14 @@ const isInviteCreate = (req: Request): boolean =>
  * generic error toast, so the page's console is the only place it survives).
  */
 async function submitInviteForm(page: Page, who: string): Promise<string> {
+  // The invite's chain append joins the hub's one-at-a-time queue, and right after
+  // an unlock the admin job runner holds that queue while it verifies and tops up
+  // every hub the shared admin has joined (36 by the time this ran in CI, ~27s on
+  // a loaded runner; run 51674565078 clicked with the create button on "Loading…"
+  // for 15s and no request sent, then the runner's appends landed). That wait is
+  // the app working, not the app ignoring the click; wait for the app to say it is
+  // done rather than budget for it inside the invite's own deadline.
+  await waitForKeyringSettled(page)
   const consoleErrors: string[] = []
   let requestSent = false
   const onConsole = (msg: ConsoleMessage) => { if (msg.type() === 'error') consoleErrors.push(msg.text()) }
@@ -534,16 +553,19 @@ async function submitInviteForm(page: Page, who: string): Promise<string> {
     // A rejection nobody awaits (the failure path below never does) is not a failure.
     created.catch(() => undefined)
     const errorToast = page.getByTestId('toast-error').first()
-    await page.getByTestId(TestIds.CREATE_INVITE_BTN).click()
+    const createBtn = page.getByTestId(TestIds.CREATE_INVITE_BTN)
+    await createBtn.click()
 
     const first = await Promise.race([
       created.then(() => 'response' as const),
       errorToast.waitFor({ state: 'visible', timeout: Timeouts.API }).then(() => 'toast' as const),
-    ]).catch((err: unknown) => {
+    ]).catch(async (err: unknown) => {
       // Neither the response nor an error toast arrived: say what the page did.
+      const stillSaving = await createBtn.isDisabled().catch(() => false)
       throw new Error(
         `creating the invite for ${who}: no answer within ${Timeouts.API}ms; the create request ` +
-        `${requestSent ? 'was sent and got no response' : 'was never sent'}; console errors: ` +
+        `${requestSent ? 'was sent and got no response' : 'was never sent'}; the create button ` +
+        `${stillSaving ? 'was still working (disabled)' : 'was no longer working'}; console errors: ` +
         (consoleErrors.length > 0 ? consoleErrors.join(' | ') : '(none)'),
         { cause: err },
       )
