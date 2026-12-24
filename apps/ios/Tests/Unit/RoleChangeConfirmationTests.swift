@@ -6,12 +6,14 @@ import XCTest
 /// every row of the volunteers list, where it and its hint tripled each row's height.
 final class RoleChangeConfirmationTests: XCTestCase {
 
+    private let pubkey = String(repeating: "ab", count: 32)
     private let fingerprint = "12345 67890 13579 24680 11223 34455"
 
     func testAChangeToAnotherRoleCarriesTheFingerprintToCompare() throws {
-        let change = try XCTUnwrap(
-            RoleChangeConfirmation(current: .volunteer, requested: .admin, fingerprint: fingerprint)
-        )
+        let change = try XCTUnwrap(RoleChangeConfirmation(
+            pubkey: pubkey, current: .volunteer, requested: .admin,
+            fingerprintOf: { $0 == self.pubkey ? self.fingerprint : nil }
+        ))
         XCTAssertEqual(change.requested, .admin)
         XCTAssertEqual(change.fingerprint, fingerprint)
         let lines = change.message.components(separatedBy: "\n")
@@ -22,11 +24,26 @@ final class RoleChangeConfirmationTests: XCTestCase {
         )
     }
 
+    /// What is confirmed is signed: the change names the key whose fingerprint it shows.
+    func testTheChangeIsBoundToTheKeyItFingerprinted() throws {
+        var asked: [String] = []
+        let change = try XCTUnwrap(RoleChangeConfirmation(
+            pubkey: pubkey, current: .volunteer, requested: .admin,
+            fingerprintOf: { asked.append($0); return self.fingerprint }
+        ))
+        XCTAssertEqual(asked, [pubkey], "The fingerprint shown is the one of the key being signed for")
+        XCTAssertEqual(change.pubkey, pubkey)
+    }
+
     func testTheRoleTheMemberHoldsNeedsNoConfirmation() {
-        XCTAssertNil(RoleChangeConfirmation(current: .admin, requested: .admin, fingerprint: fingerprint))
+        XCTAssertNil(RoleChangeConfirmation(
+            pubkey: pubkey, current: .admin, requested: .admin, fingerprintOf: { _ in self.fingerprint }
+        ))
     }
 
     func testAKeyTheCrateRefusesIsNeverConfirmedForAGrant() {
-        XCTAssertNil(RoleChangeConfirmation(current: .volunteer, requested: .admin, fingerprint: nil))
+        XCTAssertNil(RoleChangeConfirmation(
+            pubkey: pubkey, current: .volunteer, requested: .admin, fingerprintOf: { _ in nil }
+        ))
     }
 }

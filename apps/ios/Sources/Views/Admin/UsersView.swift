@@ -71,11 +71,11 @@ struct UsersView: View {
                     UserRowView(
                         user: user,
                         appState: appState,
-                        onRoleChange: { newRole in
+                        onRoleChange: { change in
                             Task {
                                 await viewModel.updateUserRole(
-                                    pubkey: user.pubkey,
-                                    newRole: newRole
+                                    pubkey: change.pubkey,
+                                    newRole: change.requested
                                 )
                             }
                         },
@@ -146,13 +146,17 @@ struct UsersView: View {
 /// A role change waiting for the admin to compare the member's key fingerprint (#3971).
 /// Changing a role signs a grant for the member's key, so the change is confirmed only
 /// with that key's fingerprint on screen: there is none to confirm for the role the
-/// member already holds, or for a key the crate refuses (`fingerprint` nil).
-struct RoleChangeConfirmation {
+/// member already holds, or for a key the crate refuses (`fingerprintOf` answers nil).
+/// The change carries the key it shows the fingerprint of, and confirming it signs for
+/// that key: never for whatever key the row holds by the time the admin confirms.
+struct RoleChangeConfirmation: Sendable {
+    let pubkey: String
     let requested: UserRole
     let fingerprint: String
 
-    init?(current: UserRole, requested: UserRole, fingerprint: String?) {
-        guard requested != current, let fingerprint else { return nil }
+    init?(pubkey: String, current: UserRole, requested: UserRole, fingerprintOf: (String) -> String?) {
+        guard requested != current, let fingerprint = fingerprintOf(pubkey) else { return nil }
+        self.pubkey = pubkey
         self.requested = requested
         self.fingerprint = fingerprint
     }
@@ -177,12 +181,14 @@ struct RoleChangeConfirmation {
 struct UserRowView: View {
     let user: ClientUser
     let appState: AppState
-    let onRoleChange: (UserRole) -> Void
+    let onRoleChange: (RoleChangeConfirmation) -> Void
     var canViewPermissions = false
 
     /// The listed key's fingerprint (#3971); nil for a key the crate refuses.
-    private var fingerprint: String? {
-        try? appState.cryptoService.memberKeyFingerprint(signingPubkeyHex: user.pubkey)
+    private var fingerprint: String? { keyFingerprint(user.pubkey) }
+
+    private func keyFingerprint(_ pubkey: String) -> String? {
+        try? appState.cryptoService.memberKeyFingerprint(signingPubkeyHex: pubkey)
     }
 
     /// The role change the admin picked and has not yet confirmed against the fingerprint.
@@ -257,7 +263,8 @@ struct UserRowView: View {
                 ForEach(UserRole.allCases, id: \.self) { role in
                     Button {
                         pendingRoleChange = RoleChangeConfirmation(
-                            current: user.userRole, requested: role, fingerprint: fingerprint
+                            pubkey: user.pubkey, current: user.userRole, requested: role,
+                            fingerprintOf: keyFingerprint
                         )
                     } label: {
                         HStack {
@@ -285,7 +292,7 @@ struct UserRowView: View {
             ),
             presenting: pendingRoleChange
         ) { change in
-            Button(change.requested.displayName) { onRoleChange(change.requested) }
+            Button(change.requested.displayName) { onRoleChange(change) }
                 .accessibilityIdentifier("confirm-role-change")
             Button(NSLocalizedString("common_cancel", comment: "Cancel"), role: .cancel) {}
         } message: { change in
