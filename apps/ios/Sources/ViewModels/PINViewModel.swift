@@ -270,8 +270,10 @@ final class PINViewModel {
                 "error_pin_wiped",
                 comment: "Too many failed attempts. All keys have been wiped for security."
             )
-            clearLockoutState()
+            // The keys go first (logout also clears the lockout state): the attempt counter
+            // must never reset while the keys it protects are still on the device.
             authService.logout()
+            clearLockoutState()
             return
         }
 

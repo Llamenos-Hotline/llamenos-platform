@@ -225,7 +225,6 @@ final class AuthService {
     /// Completely remove all stored identity data. This is destructive — the user
     /// must create a new identity afterwards (device linking is not offered, #1028).
     func logout() {
-        cryptoService.lock()
         keychainService.delete(key: KeychainKey.encryptedKeys)
         keychainService.delete(key: KeychainKey.hubURL)
         keychainService.delete(key: KeychainKey.biometricEnabled)
@@ -240,6 +239,9 @@ final class AuthService {
         hasStoredKeys = false
         isBiometricEnabled = false
         hubURL = nil
+        // Last: a lock that cannot clear the keys from memory ends the process (#4065), and
+        // nothing above may be left on the device when it does.
+        cryptoService.lock()
     }
 
     // MARK: - Credential Validation

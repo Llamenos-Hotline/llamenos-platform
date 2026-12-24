@@ -128,9 +128,9 @@ final class WipeService {
         // Disconnect WebSocket
         webSocketService.disconnect()
 
-        // Last: lock zeroizes device secrets and the format-2 keyring in Rust. A lock that
-        // cannot clear them ends the process (#4065), after the cleanup above.
-        cryptoService.lock()
+        // No lock here: `AuthService.logout()`, which `AppState.didLogout()` runs after this,
+        // locks as its last step, once the Keychain is empty. A lock that cannot clear the
+        // keys ends the process (#4065), so it must come after every deletion.
     }
 
     // MARK: - Private
