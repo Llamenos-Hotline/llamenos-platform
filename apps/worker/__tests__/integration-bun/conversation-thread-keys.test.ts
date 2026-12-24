@@ -39,7 +39,7 @@ import { ml_kem768_x25519 } from '@noble/post-quantum/hybrid.js'
 import { bytesToHex, hexToBytes, randomBytes } from '@noble/hashes/utils.js'
 import '../../db/pg-array-patch'
 import { createDatabase } from '../../db'
-import { auditLog, conversations, devices, envelopeRevocationJobs, groupGrants, hubs, messages, sealedDocumentHeaders, sigchainLinks, threadKeyGenerations, users } from '../../db/schema'
+import { auditLog, conversations, devices, envelopeRevocationJobs, groupGrants, hubs, messages, provisionalAdminHeaders, sealedDocumentHeaders, sigchainLinks, threadKeyGenerations, users } from '../../db/schema'
 import { AuditService } from '../../services/audit'
 import { ErasureService } from '../../services/erasure'
 import { createSettingsDomain } from '../../services/settings-domain'
@@ -53,7 +53,7 @@ import { v2ServerCallJson } from '@llamenos/crypto/ffi'
 import { DEVICE_KEM_FORMAT, createSigchainLinkMock, signDevicePopMock, userInitPayloadMock } from '../../../../tests/mocks/sigchain-mock'
 import { bundlePermsHashMock, newHubGenesisMock, signHubLinkMock } from '../../../../tests/mocks/hub-chain-mock'
 import type { ChainHead, HubChainLink } from '@protocol/schemas/hub-chain'
-import { HUB_VALUE_SCHEMA_VERSION, HUB_VALUE_TYPE, messageDocRef, respondersGroup, threadReadersFor, type GroupGrant, type GroupRef, type HubTier, type SealedHeader, type SealedTier, type ThreadGeneration, type ThreadGenerationRecord, type V2Rotation } from '@protocol/schemas/sealed'
+import { HUB_VALUE_SCHEMA_VERSION, HUB_VALUE_TYPE, generationDocRef, messageDocRef, respondersGroup, threadReadersFor, type GroupGrant, type GroupRef, type HeaderWorkItem, type HubTier, type SealedHeader, type SealedTier, type ThreadGeneration, type ThreadGenerationRecord, type V2Rotation } from '@protocol/schemas/sealed'
 import { CRYPTO_FORMAT_V2 } from '@protocol/crypto-format'
 import { CATALOG_VERSION, DEFAULT_ROLES, expandPermissions } from '@shared/permissions'
 import { requireDatabaseUrl } from '../helpers/database-url'
@@ -1044,13 +1044,11 @@ describe('erasure of a responder (#2961 Model 3)', () => {
 // ---------------------------------------------------------------------------
 
 /**
- * The re-wrap pass as the apps run it (`rewrapStaleHeaders`), on `device`'s
- * keyring: walk `headerWork` by its cursor, do each item through the crate,
- * post it, and walk past what fails. A mint or a move runs the pass once more.
- * `manager` false is a responder's device: served, and allowed, only the admin add.
+ * One work item done as the apps do it (`doHeaderWork`), on `device`'s
+ * keyring, through the crate and the server's compare-and-set. Whether the
+ * header was written; a crate or server refusal throws.
  */
-async function rewrapPass(hubId: string, device: Client, { limit, manager = true }: { limit?: number; manager?: boolean } = {}): Promise<{ replaced: number; skipped: number; deleted: number; kinds: string[] }> {
-  const out = { replaced: 0, skipped: 0, deleted: 0, kinds: [] as string[] }
+function itemWorker(hubId: string, device: Client, manager: boolean) {
   const minted = new Map<string, ThreadGenerationRecord>()
   const fresh = async (to: { thread: string; channelType: string; assignedTo: string | null }) => {
     const have = minted.get(to.thread)
@@ -1066,33 +1064,48 @@ async function rewrapPass(hubId: string, device: Client, { limit, manager = true
     return next.record
   }
   const ref = (h: SealedHeader) => ({ tier: h.tier, hk: h.hk, rid: h.rid, epoch: h.epoch })
+  return async (item: HeaderWorkItem): Promise<boolean> => {
+    const tier = item.tier === 6 ? 'message' : item.tier === 5 ? 'thread-key' : 'hub'
+    let to: SealedHeader
+    let from: ReturnType<typeof ref> | null = null
+    if ('thread' in item.to) {
+      const record = await fresh(item.to)
+      if (item.kind === 'mint') return true
+      to = device.call<SealedHeader>('rewrap', { format: 2, doc: item.doc, tier, header: item.header, toThread: record })
+      from = ref(item.header!)
+    } else if (item.kind === 'add') {
+      to = device.call<SealedHeader>('addReader', { format: 2, doc: item.doc, tier, headers: item.headers, to: item.to })
+      from = item.replaces ? ref(item.replaces) : null
+    } else {
+      to = device.call<SealedHeader>('rewrap', { format: 2, doc: item.doc, tier, header: item.header, to: item.to })
+      from = ref(item.header!)
+    }
+    return keys.replaceHeader(device.pubkey, { hub: hubId, typeRef: item.doc.typeRef, doc: item.doc.doc, schemaVersion: item.doc.schemaVersion, thread: item.doc.thread }, from, to, item.source, { manager })
+  }
+}
+
+/**
+ * The re-wrap pass as the apps run it (`rewrapStaleHeaders`), on `device`'s
+ * keyring: walk `headerWork` by its cursor, do each item ({@link itemWorker}),
+ * and walk past what fails. A mint or a move runs the pass once more.
+ * `manager` false is a responder's device: served, and allowed, only the admin add.
+ */
+async function rewrapPass(hubId: string, device: Client, { limit, messageLimit, manager = true }: { limit?: number; messageLimit?: number; manager?: boolean } = {}): Promise<{ replaced: number; skipped: number; deleted: number; kinds: string[]; pages: number }> {
+  const out = { replaced: 0, skipped: 0, deleted: 0, kinds: [] as string[], pages: 0 }
+  const work = itemWorker(hubId, device, manager)
   for (let pass = 0; pass < 2; pass++) {
     await device.sync(hubId)
     let cursor: string | undefined
     let again = false
     for (;;) {
-      const page = await keys.headerWork(hubId, device.pubkey, cursor, { limit, manager })
+      const page = await keys.headerWork(hubId, device.pubkey, cursor, { limit, messageLimit, manager })
+      out.pages++
       out.deleted += page.deleted
       for (const item of page.items) {
-        out.kinds.push(`${item.kind}:${'group' in item.to ? item.to.group : item.to.thread}`)
-        const tier = item.tier === 6 ? 'message' : item.tier === 5 ? 'thread-key' : 'hub'
+        out.kinds.push(`${item.kind}${item.replaces ? '-replace' : ''}:${'group' in item.to ? item.to.group : item.to.thread}`)
+        again ||= 'thread' in item.to
         try {
-          let to: SealedHeader | null = null
-          let from: ReturnType<typeof ref> | null = null
-          if ('thread' in item.to) {
-            const record = await fresh(item.to)
-            again = true
-            if (item.kind === 'mint') { out.replaced++; continue }
-            to = device.call<SealedHeader>('rewrap', { format: 2, doc: item.doc, tier, header: item.header, toThread: record })
-            from = ref(item.header!)
-          } else if (item.kind === 'add') {
-            to = device.call<SealedHeader>('addReader', { format: 2, doc: item.doc, tier, headers: item.headers, generation: item.generation, to: item.to })
-          } else {
-            to = device.call<SealedHeader>('rewrap', { format: 2, doc: item.doc, tier, header: item.header, via: item.headers.filter(h => h.rid !== item.header!.rid), to: item.to })
-            from = ref(item.header!)
-          }
-          const done = await keys.replaceHeader(device.pubkey, { hub: hubId, typeRef: item.doc.typeRef, doc: item.doc.doc, schemaVersion: item.doc.schemaVersion, thread: item.doc.thread }, from, to, item.source, { manager })
-          if (done) out.replaced++
+          if (await work(item)) out.replaced++
           else out.skipped++
         } catch {
           out.skipped++
@@ -1141,21 +1154,46 @@ describe('the re-wrap pass covers every header source (#3716)', () => {
     await appendSigned(hubId, admin, { type: 'role_revoke', user: vol2.pubkey, bundle: 'role-volunteer' })
     const during = await receive(hubId, contact, 'in the pending window')
     expect((await headersOf(before.conversationId, during.messageId))[0]).toMatchObject({ hk: 2, epoch: 1 })
+    // A reply vol1's device seals straight to the groups before it has seen
+    // the removal: its headers name the responders epoch vol2 held.
+    const replyId = crypto.randomUUID()
+    const groupSealed = vol1.call<SealedTier>('sealTier', {
+      doc: messageDocRef(hubId, before.conversationId, replyId), tier: 'message', plaintextHex: Buffer.from('straight to the groups').toString('hex'), groups: [SMS, ADMINS],
+    })
+    expect(groupSealed.headers.every(h => h.hk === 1)).toBe(true)
+    expect(groupSealed.headers.some(h => held.has(`${h.rid}:${h.epoch}`))).toBe(true)
+    await service.addMessage({ id: replyId, conversationId: before.conversationId, direction: 'outbound', authorPubkey: vol1.pubkey, content: { format: CRYPTO_FORMAT_V2, sealed: groupSealed } })
+    // The generations vol2 could open: those sealed to an epoch it held.
+    const heldGens = new Set((await keys.generations(before.conversationId))
+      .filter(g => g.sealed.headers.some(h => h.hk === 1 && held.has(`${h.rid}:${h.epoch}`)))
+      .map(g => g.record.gen))
+    expect(heldGens.has(1)).toBe(true)
     await rotateAfterRemoval(hubId, admin)
     await vol1.sync(hubId)
 
     await rewrapPass(hubId, admin)
 
+    // No group header — of a document, a generation's secret or a message,
+    // the reply sealed straight to the groups included — names a held epoch.
     const named = (await everyHeader(hubId)).filter(h => h.hk === 1 && held.has(`${h.rid}:${h.epoch}`))
     expect(named).toEqual([])
-    // Ruling 3: the window's message moved to a generation vol2 never held.
+    // No thread-key header of anything sealed from the removal on names a
+    // generation vol2 could open (ruling 3: the window's message moved).
+    const { rid: threadRid } = JSON.parse(v2ServerCallJson(JSON.stringify({ op: 'threadRid', hub: hubId, thread: before.conversationId }))) as { rid: string }
+    for (const id of [during.messageId, replyId]) {
+      const hs = await headersOf(before.conversationId, id)
+      expect(hs.filter(h => h.hk === 2 && (h.rid !== threadRid || heldGens.has(h.epoch)))).toEqual([])
+    }
     expect((await headersOf(before.conversationId, during.messageId))[0]!.epoch).toBeGreaterThan(1)
-    expect(await vol2.open(hubId, before.conversationId, during.messageId)).toBe('refused:no_held_epoch')
+    for (const id of [during.messageId, replyId]) {
+      expect(await vol2.open(hubId, before.conversationId, id)).toBe('refused:no_held_epoch')
+    }
     // Everyone still a reader reads everything.
     for (const c of [admin, vol1]) {
       await c.sync(hubId)
       expect(await c.read(hubId, before.conversationId, before.messageId)).toBe('before the removal')
       expect(await c.read(hubId, before.conversationId, during.messageId)).toBe('in the pending window')
+      expect(await c.read(hubId, before.conversationId, replyId)).toBe('straight to the groups')
     }
   }, SCENARIO_MS * 2)
 
@@ -1219,7 +1257,7 @@ describe('the re-wrap pass covers every header source (#3716)', () => {
     expect(rows.filter(r => stuck.includes(r.doc)).map(r => r.epoch)).toEqual([1, 1, 1])
   }, SCENARIO_MS)
 
-  it("ruling 4: a responder joining an empty responders group reads the message that waited for them; one sealed while it had members is never widened to it", async () => {
+  it('ruling 4 waits for the signed reader set (#4035): a responders group is never added to a tier, not served, not written, not accepted', async () => {
     const { hubId, admin, vol1, vol2, observer: manager } = await hub(true)
     // The hub admin holds every claim permission, so the responders group can
     // only empty without them: a role manager who reads as an admin
@@ -1254,30 +1292,29 @@ describe('the re-wrap pass covers every header source (#3716)', () => {
     await vol2.sync(hubId)
     expect(await vol2.read(hubId, conv, waiting.messageId)).toBe('refused:no_held_epoch')
 
-    // A responders add is never a responder's own work.
+    // Nothing signed names the thread's channel, so a memberless responders
+    // group is never offered as "missed": not to a responder, not to the role
+    // manager, and the crate refuses to write it.
     const own = await rewrapPass(hubId, vol2, { manager: false })
-    expect(own.kinds.filter(k => k === `add:${sms.group}`)).toEqual([])
-    // A message the server sealed to admins alone while the group HAD members
-    // was left out: neither served nor accepted.
-    const view = await keys.chainView(hubId)
-    const leftOut = await keys.sealFor(hubId, messageDocRef(hubId, conv, waiting.messageId), 'message', new TextEncoder().encode('admins only'), { groups: [ADMINS] }, db, view)
+    const done = await rewrapPass(hubId, manager)
+    expect([...own.kinds, ...done.kinds].filter(k => k.endsWith(sms.group))).toEqual([])
     await manager.sync(hubId)
-    const refused = (() => {
+    const waitingHeaders = await headersOf(conv, waiting.messageId)
+    const crateRefusal = (() => {
       try {
-        manager.call('addReader', { format: 2, doc: messageDocRef(hubId, conv, waiting.messageId), tier: 'message', headers: leftOut.headers, to: { group: sms.group } })
+        manager.call('addReader', { format: 2, doc: messageDocRef(hubId, conv, waiting.messageId), tier: 'message', headers: waitingHeaders, to: { group: sms.group } })
         return 'added'
       } catch (e) {
-        return (e as Error).message
+        return (e as Error).message.split(':')[0]
       }
     })()
-    expect(refused).toMatch(/reader_not_declared/)
-
-    // The role manager's pass adds the responders header; vol2 reads what waited.
-    const done = await rewrapPass(hubId, manager)
-    expect(done.kinds).toContain(`add:${sms.group}`)
-    expect((await headersOf(conv, waiting.messageId)).map(h => h.rid)).toContain(sms.group)
-    await vol2.sync(hubId)
-    expect(await vol2.read(hubId, conv, waiting.messageId)).toBe('waiting for a responder')
+    expect(crateRefusal).toBe('reader_not_declared')
+    // A header a client built anyway is refused by the server too.
+    const forged = { ...waitingHeaders[0]!, rid: sms.group, epoch: (await groupId(hubId, SMS)).epoch }
+    const serverRefusal = await keys.replaceHeader(manager.pubkey, { hub: hubId, typeRef: 'message', doc: waiting.messageId, schemaVersion: 1, thread: conv }, null, forged, 'message').catch(e => e)
+    expect((serverRefusal as { code?: string }).code).toBe('reader_not_declared')
+    expect((await headersOf(conv, waiting.messageId)).map(h => h.rid)).toEqual([admins.group])
+    expect(await vol2.read(hubId, conv, waiting.messageId)).toBe('refused:no_held_epoch')
   }, SCENARIO_MS * 2)
 
   it("a responder's device is refused every write but the admin add, and the pass deletes nothing for it", async () => {
@@ -1336,4 +1373,128 @@ describe('the re-wrap pass covers every header source (#3716)', () => {
     await admin.sync(hubId)
     expect(Buffer.from(admin.call<{ plaintextHex: string }>('openTier', { format: 2, doc, tier: 'summary', blob: sealed.blob, headers: left }).plaintextHex, 'hex').toString()).toBe('fax')
   }, SCENARIO_MS)
+
+  it('a lying server: a fabricated header naming an accomplice or a foreign channel gets nothing wrapped to it by the admin\'s device (#4034 review F1)', async () => {
+    const { hubId, admin, vol1 } = await hub(true)
+    const WHATSAPP = respondersGroup('whatsapp')
+    await rotate(hubId, admin, WHATSAPP, 'create')
+    await grantPending(hubId, admin)
+    const { conversationId: conv } = await receive(hubId, sender(), 'hello')
+    await admin.sync(hubId)
+    const [gen1] = await keys.generations(conv)
+    const admins = await groupId(hubId, ADMINS)
+    const adminHeader = gen1!.sealed.headers.find(h => h.rid === admins.group)!
+    // vol1 is the accomplice: the admin holds no epoch of vol1's user group.
+    const accomplice = await groupId(hubId, { kind: 'user', subject: vol1.pubkey })
+    const foreign = await groupId(hubId, WHATSAPP)
+    const work = itemWorker(hubId, admin, true)
+    for (const [target, epoch] of [[accomplice.group, accomplice.epoch], [foreign.group, 99]] as const) {
+      // What a lying server serves: a stale header for `target` beside the
+      // tier's genuine admin header, which the admin's device holds.
+      const fabricated: SealedHeader = { ...adminHeader, rid: target, epoch }
+      const item: HeaderWorkItem = {
+        source: 'generation', kind: 'rewrap', doc: generationDocRef(hubId, conv, 1), tier: 5,
+        header: fabricated, headers: [...gen1!.sealed.headers, fabricated], to: { group: target },
+      }
+      const refusal = await work(item).catch((e: Error) => e.message.split(':')[0])
+      expect(refusal).toBe('no_held_epoch')
+      // The round-2 request, opening through the admin header, is no longer taken at all.
+      expect(() => admin.call('rewrap', { format: 2, doc: item.doc, tier: 'thread-key', header: fabricated, via: [adminHeader], to: { group: target } })).toThrow(/unknown field `via`/)
+    }
+    const [after] = await keys.generations(conv)
+    expect(after!.sealed.headers).toEqual(gen1!.sealed.headers)
+    await vol1.sync(hubId)
+  }, SCENARIO_MS)
+
+  it("a generic document's admin header is never deleted by ruling 1, even when no current admin holds its epoch (#4034 review F3)", async () => {
+    const { hubId, admin, vol1, observer: manager } = await hub(true)
+    const bob = await makeClient('bob')
+    await appendSigned(hubId, admin, bundle('role-manager', ['hubs:manage-members']))
+    await appendSigned(hubId, admin, { type: 'role_grant', user: manager.pubkey, bundle: 'role-manager' })
+    await grantPending(hubId, admin)
+    const doc = { hub: hubId, typeRef: 'case-note', doc: crypto.randomUUID(), schemaVersion: 1 }
+    const sealed = admin.call<SealedTier>('sealTier', { doc, tier: 'summary', plaintextHex: Buffer.from('note').toString('hex'), groups: [ADMINS, { kind: 'purpose', subject: 'members' }] })
+    await keys.putHeaders(db, doc, [sealed])
+    const admins0 = await groupId(hubId, ADMINS)
+    // Every admin who held that epoch leaves; bob becomes the admin later.
+    await db.update(users).set({ active: false }).where(eq(users.pubkey, admin.pubkey))
+    await appendSigned(hubId, manager, { type: 'role_revoke', user: admin.pubkey, bundle: 'role-hub-admin' })
+    manager.call('loadHub', { chain: await keys.chainInput(db, hubId) })
+    for (const p of manager.call<{ pending: { group: string; kind: string; reason: string }[] }>('rotationPending', { hub: hubId }).pending.filter(p => p.kind !== 'user')) {
+      await rotate(hubId, manager, { group: p.group }, p.reason)
+    }
+    await appendSigned(hubId, manager, { type: 'role_grant', user: bob.pubkey, bundle: 'role-hub-admin' })
+    manager.call('loadHub', { chain: await keys.chainInput(db, hubId) })
+    await rotate(hubId, manager, { group: admins0.group }, 'first_member')
+    await grantPending(hubId, manager)
+    await vol1.sync(hubId)
+    const before = (await keys.headersOf({ hub: hubId, typeRef: 'case-note' }, [doc.doc])).get(doc.doc)!
+    const staleAdmin = before.find(h => h.rid === admins0.group)!
+    expect(staleAdmin.epoch).toBeLessThan((await groupId(hubId, ADMINS)).epoch)
+
+    await rewrapPass(hubId, manager)
+    const left = (await keys.headersOf({ hub: hubId, typeRef: 'case-note' }, [doc.doc])).get(doc.doc)!
+    // The members header is still there (re-wrapped or not), and so is the admin one: a document has no add path.
+    expect(left.find(h => h.rid === admins0.group)).toEqual(staleAdmin)
+    expect(left.length).toBe(before.length)
+  }, SCENARIO_MS * 2)
+
+  it("a responder's junk admin header never blocks repair: a role manager reading the tier replaces it (#4034 review F4)", async () => {
+    const { hubId, admin, vol1, vol2 } = await hub(true)
+    const contact = sender()
+    const { conversationId: conv } = await receive(hubId, contact, 'first')
+    await appendSigned(hubId, admin, { type: 'role_revoke', user: vol2.pubkey, bundle: 'role-volunteer' })
+    await rotateAfterRemoval(hubId, admin)
+    const { messageId } = await receive(hubId, contact, 'repair me')
+    const admins = await groupId(hubId, ADMINS)
+    const sealedHeaders = await headersOf(conv, messageId)
+    expect(sealedHeaders.every(h => h.hk === 1)).toBe(true)
+    const genuineAdmin = sealedHeaders.find(h => h.rid === admins.group)!
+    // The tier lacks its admin header (as one sealed while admin was memberless does).
+    await db.update(messages).set({ headers: sealedHeaders.filter(h => h !== genuineAdmin) }).where(eq(messages.id, messageId))
+    for (const c of [admin, vol1]) await c.sync(hubId)
+    expect(await admin.open(hubId, conv, messageId)).toMatch(/^refused:/)
+    // vol1, a responder, writes an admin header that wraps nothing (the server cannot tell).
+    const docScope = { hub: hubId, typeRef: 'message', doc: messageId, schemaVersion: 1, thread: conv }
+    const junk: SealedHeader = { ...genuineAdmin, ct: 'ab'.repeat(48) }
+    expect(await keys.replaceHeader(vol1.pubkey, docScope, null, junk, 'message', { manager: false })).toBe(true)
+    expect(await db.select().from(provisionalAdminHeaders).where(eq(provisionalAdminHeaders.docId, messageId))).toHaveLength(1)
+    expect(await admin.open(hubId, conv, messageId)).toMatch(/^refused:/)
+    // Another responder's add is refused (the tier names admin), and nobody but a manager may replace it.
+    expect((await keys.replaceHeader(vol1.pubkey, docScope, null, junk, 'message', { manager: false }).catch(e => e)).code).toBe('rewrap_not_a_reader')
+    expect((await keys.replaceHeader(vol1.pubkey, docScope, { tier: junk.tier, hk: 1, rid: junk.rid, epoch: junk.epoch }, genuineAdmin, 'message', { manager: false }).catch(e => e)).code).toBe('rewrap_not_a_reader')
+    // A responder's pass is never served the replacement.
+    const own = await rewrapPass(hubId, vol1, { manager: false })
+    expect(own.kinds.filter(k => k.startsWith('add-replace'))).toEqual([])
+
+    // The hub admin manages roles and reads the tier through the responders header: its pass replaces the junk.
+    const done = await rewrapPass(hubId, admin)
+    expect(done.kinds).toContain(`add-replace:${admins.group}`)
+    expect(await db.select().from(provisionalAdminHeaders).where(eq(provisionalAdminHeaders.docId, messageId))).toHaveLength(0)
+    await admin.sync(hubId)
+    expect(await admin.read(hubId, conv, messageId)).toBe('repair me')
+  }, SCENARIO_MS * 2)
+
+  it('pages by message, not by whole thread: a long thread is worked in bounded pages and every header is reached (#4034 review F2)', async () => {
+    const { hubId, admin, vol1, vol2 } = await hub(true)
+    const contact = sender()
+    const { conversationId: conv } = await receive(hubId, contact, 'first')
+    await appendSigned(hubId, admin, { type: 'role_revoke', user: vol2.pubkey, bundle: 'role-volunteer' })
+    await rotateAfterRemoval(hubId, admin)
+    const ids: string[] = []
+    for (let i = 0; i < 5; i++) ids.push((await receive(hubId, contact, `m${i}`)).messageId)
+    await appendSigned(hubId, admin, { type: 'role_grant', user: vol2.pubkey, bundle: 'role-volunteer' })
+    await appendSigned(hubId, admin, { type: 'role_revoke', user: vol2.pubkey, bundle: 'role-volunteer' })
+    await rotateAfterRemoval(hubId, admin)
+    await vol1.sync(hubId)
+    const sms = await groupId(hubId, SMS)
+    for (const id of ids) expect((await headersOf(conv, id)).find(h => h.rid === sms.group)!.epoch).toBeLessThan(sms.epoch)
+
+    const pass = await rewrapPass(hubId, admin, { messageLimit: 2 })
+    // Five messages at two a page: at least three thread pages in the pass.
+    expect(pass.pages).toBeGreaterThanOrEqual(3)
+    for (const id of ids) expect((await headersOf(conv, id)).find(h => h.rid === sms.group)!.epoch).toBe(sms.epoch)
+    // A cursor the pass did not issue is refused.
+    expect((await keys.headerWork(hubId, admin.pubkey, `m:${conv}`).catch(e => e)).code).toBe('invalid_cursor')
+  }, SCENARIO_MS * 2)
 })

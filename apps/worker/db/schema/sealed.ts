@@ -154,3 +154,32 @@ export const threadKeyGenerations = pgTable(
     index('thread_key_generations_hub_idx').on(table.hubId),
   ],
 )
+
+/**
+ * A thread tier's `admin` header written by a device without
+ * `hubs:manage-members` (the mirror of ruling 4, #3716). The server cannot
+ * tell whether such a header wraps the tier's DEK, so it stays provisional
+ * until a role manager reading the tier writes its own in its place; while
+ * it stands, it never blocks that repair (#4034 review F4). One per tier:
+ * a tier has one `admin` header. Ids and an epoch only, no content.
+ */
+export const provisionalAdminHeaders = pgTable(
+  'provisional_admin_headers',
+  {
+    hubId: text('hub_id')
+      .notNull()
+      .references(() => hubs.id, { onDelete: 'cascade' }),
+    /** `message` or `generation` (the header source). */
+    source: text('source').notNull(),
+    /** The message id, or the thread id for a generation. */
+    docId: text('doc_id').notNull(),
+    /** A generation's number; 0 for a message. */
+    gen: integer('gen').notNull(),
+    rid: text('rid').notNull(),
+    epoch: integer('epoch').notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.hubId, table.source, table.docId, table.gen] }),
+    check('provisional_admin_headers_source_known', sql`${table.source} IN ('message', 'generation')`),
+  ],
+)

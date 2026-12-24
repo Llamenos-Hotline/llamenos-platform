@@ -651,10 +651,11 @@ const TIER_NAME = Object.fromEntries(
  * page, and do the work this device can:
  *
  * - `rewrap`: move a header below its group's current epoch up to it, keeping
- *   the DEK — opened through the header, or (an admin, on thread content)
- *   through the tier's admin header;
- * - `add`: give a thread's admin or responders group the header a tier sealed
- *   while its epoch was memberless lacks;
+ *   the DEK, opened through the header itself (no other header stands in for
+ *   it until the reader set is signed, #4035);
+ * - `add`: give a thread tier the `admin` header it lacks, or (`replaces`)
+ *   write this role manager's own in place of a provisional one a responder
+ *   added;
  * - `move`: move a message sealed during a pending window to the thread's
  *   fresh generation, minted by this device;
  * - `mint`: mint the next generation of a thread whose current one needs work.
@@ -668,7 +669,7 @@ const TIER_NAME = Object.fromEntries(
  * A device whose user does not manage roles (a responder) passes `adminOnly`,
  * the `admin` group's id from its verified chain, and does exactly one thing
  * here: add that group's header to thread content it reads (the mirror of
- * ruling 4). The server serves it nothing else, and the device does not rely
+ * ruling 4), never a replacement. The server serves it nothing else, and the device does not rely
  * on that: anything else in a page is left alone, and nothing is reported to
  * the admin view.
  */
@@ -683,7 +684,7 @@ export async function rewrapStaleHeaders(hubId: string, { adminOnly }: { adminOn
     for (let page = 0; page < MAX_WORK_PAGES; page++) {
       const work = await postHeaderWork(hubId, { cursor })
       for (const item of work.items) {
-        if (adminOnly !== undefined && !(item.kind === 'add' && 'group' in item.to && item.to.group === adminOnly)) continue
+        if (adminOnly !== undefined && !(item.kind === 'add' && !item.replaces && 'group' in item.to && item.to.group === adminOnly)) continue
         try {
           if (await doHeaderWork(hubId, signer, item)) replaced++
           else pending++
@@ -721,12 +722,14 @@ async function doHeaderWork(hubId: string, signer: string, item: HeaderWorkItem)
   }
   const group = { group: item.to.group }
   if (item.kind === 'add') {
-    const to = await v2Call(signer, 'addReader', { format: CRYPTO_FORMAT_V2, doc, tier, headers: item.headers, ...(item.generation ? { generation: item.generation } : {}), to: group })
-    return (await postRewrap(hubId, { source, doc, from: null, to })).replaced
+    // With `replaces`, the tier's provisional admin header is left out of
+    // `headers`: the crate adds the admin header from this device's own read
+    // of the tier, which is written in the provisional one's place.
+    const to = await v2Call(signer, 'addReader', { format: CRYPTO_FORMAT_V2, doc, tier, headers: item.headers, to: group })
+    return (await postRewrap(hubId, { source, doc, from: item.replaces ? headerRef(item.replaces) : null, to })).replaced
   }
   if (!header) return false
-  const via = item.headers.filter(h => h.rid !== header.rid)
-  const to = await v2Call(signer, 'rewrap', { format: CRYPTO_FORMAT_V2, doc, tier, header, via, to: group })
+  const to = await v2Call(signer, 'rewrap', { format: CRYPTO_FORMAT_V2, doc, tier, header, to: group })
   return (await postRewrap(hubId, { source, doc, from: headerRef(header), to })).replaced
 }
 

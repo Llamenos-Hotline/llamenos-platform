@@ -33,13 +33,17 @@ import {
   staleHeadersResponseSchema,
 } from '@protocol/schemas/sealed'
 import { errorResponseSchema } from '@protocol/schemas/common'
-import { checkPermission, requirePermission } from '../middleware/permission-guard'
+import { checkPermission, requireAnyPermission, requirePermission } from '../middleware/permission-guard'
+import { checkRateLimit } from '../lib/helpers'
 import { audit } from '../services/audit'
 import { hubKeysRelayEventSchema } from '@protocol/schemas/hub-chain'
 import { KIND_HUB_KEYS } from '@shared/event-kinds'
 import { publishEvent } from '../lib/ws-events'
 
 const routes = new Hono<AppEnv>()
+
+/** A pass of a large hub is many pages; a device walks them back to back, and this bounds how fast. */
+const HEADER_WORK_PAGES_PER_MINUTE = 120
 
 const rejected = {
   400: {
@@ -131,12 +135,25 @@ routes.post('/header-work',
   describeRoute({
     tags: ['Hubs'],
     summary: 'The next page of the re-wrap pass: the work this device can do in every header source (#3716)',
-    responses: { 200: { description: 'A page of work and the next cursor', content: { 'application/json': { schema: resolver(headerWorkResponseSchema) } } }, ...authErrors },
+    responses: {
+      200: { description: 'A page of work and the next cursor', content: { 'application/json': { schema: resolver(headerWorkResponseSchema) } } },
+      429: { description: 'Too many pages this minute', content: { 'application/json': { schema: resolver(errorResponseSchema) } } },
+      ...authErrors,
+    },
   }),
+  // Only a device that can do some of the pass's work asks for it: a role
+  // manager, or a reader of conversations (who adds the `admin` header). Each
+  // page holds the hub's key-write lock while it reads up to
+  // HEADER_WORK_PAGE tiers and HEADER_WORK_MESSAGES messages, which delays
+  // chain appends queued behind it, so pages are rate limited per device user.
+  requireAnyPermission('hubs:manage-members', 'conversations:read-assigned', 'conversations:read-all'),
   validator('json', headerWorkBodySchema),
   async (c) => {
     const hubId = c.get('hubId') as string
     const services = c.get('services')
+    if (await checkRateLimit(services.rateLimits, `header-work:${hubId}:${c.get('pubkey')}`, HEADER_WORK_PAGES_PER_MINUTE)) {
+      return c.json({ error: 'Too many re-wrap pages this minute', code: 'rate_limited' }, 429)
+    }
     const { cursor } = c.req.valid('json')
     // A role manager is served the whole pass; any other device only the
     // `admin` add on thread content it reads (the mirror of ruling 4).
@@ -169,10 +186,10 @@ routes.post('/headers/rewrap',
       return c.json({ error: 'Re-wrapping a document header needs hubs:manage-members', code: 'forbidden' }, 403)
     }
     // Who may write a tier's header is decided in `replaceHeader`, under the
-    // hub's key-write lock (#3716): a member of the header's group; an admin
-    // through the tier's admin header, for a thread's responders or assignee;
-    // or, adding a declared reader the crate's rule says was missed, a member
-    // holding one of the tier's epochs.
+    // hub's key-write lock (#3716): a member of the header's group holding the
+    // epoch it replaces; a member holding one of the tier's epochs adding the
+    // `admin` header to thread content; or a role manager reading the tier
+    // through another header, replacing a provisional `admin` header.
     //
     // What no check here can establish: that `to` wraps the SAME DEK as the
     // tier. The server holds no secret that opens either. A wrap of another
