@@ -51,6 +51,9 @@
     restore_dry_run: false # true = log actions without executing
     restore_source_dir: "{{ app_dir }}/backups" # override for cross-host restore
     restore_age_key_path: "{{ backup_age_private_key_path | default('') }}"
+    # How long every hub stays on its restore hold (#3729 rule 7) unless a hub
+    # admin lifts it first: see docs/operations/backup-restore.md.
+    restore_hold_hours: 72
 
   pre_tasks:
     - name: Skip hosts without disk encryption (this play keeps data at rest)
@@ -487,6 +490,33 @@
             - pg_backup_file is defined
             - not restore_dry_run
             - (pg_restored_tables | default(0) | int) == 0
+          tags: [postgres]
+
+        # The restore hold (#3729 rule 7), set before the app takes traffic:
+        # until members' devices replay the authority links the backup lacks,
+        # the server takes hub links only as replays, refuses the sign-in of a
+        # member who manages roles in no hub that is not held, and runs no
+        # re-wrap pass. A hub admin lifts it from the app once their device
+        # shows the hub current, or it lapses after restore_hold_hours. The
+        # column is added if the dump predates it; its migration adds it only
+        # if it is missing. The play fails if any hub is left unheld.
+        - name: Put every hub on a restore hold before the app takes traffic
+          ansible.builtin.command:
+            cmd: >
+              docker compose -f {{ llamenos_compose_postgres }} exec -T postgres
+              psql -U llamenos -d llamenos -v ON_ERROR_STOP=1 -qtAc
+              "ALTER TABLE hubs ADD COLUMN IF NOT EXISTS restore_hold_until timestamptz;
+              UPDATE hubs SET restore_hold_until = now() + make_interval(hours => {{ restore_hold_hours | int }});
+              SELECT count(*) FROM hubs WHERE restore_hold_until IS NULL OR restore_hold_until <= now();"
+          register: restore_hold_result
+          changed_when: true
+          failed_when: >-
+            restore_hold_result.rc != 0
+            or (restore_hold_result.stdout_lines | default(['']) | last | trim) != '0'
+          when:
+            - pg_backup_file is defined
+            - not restore_dry_run
+            - (restore_hold_hours | int) > 0
           tags: [postgres]
 
         # The replaced database has been kept until now. The restored one holds

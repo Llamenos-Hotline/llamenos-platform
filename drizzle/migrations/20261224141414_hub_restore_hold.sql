@@ -1,1 +1,1 @@
-ALTER TABLE "hubs" ADD COLUMN "restore_hold_until" timestamp with time zone;
+ALTER TABLE "hubs" ADD COLUMN IF NOT EXISTS "restore_hold_until" timestamp with time zone;
