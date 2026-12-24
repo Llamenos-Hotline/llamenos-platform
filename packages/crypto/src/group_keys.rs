@@ -6333,7 +6333,7 @@ mod tests {
                 Tier::Message,
                 b"history",
                 &[],
-                &[gen2.record.clone()],
+                std::slice::from_ref(&gen2.record),
             )
             .unwrap();
         assert_eq!(msg.headers.len(), 1);

@@ -2315,6 +2315,10 @@
           "tier": 1
         },
         "tier": "message",
+        "to": {
+          "kind": "purpose",
+          "subject": "admin"
+        },
         "toThread": {
           "gen": 3,
           "thread": "conv-1"
