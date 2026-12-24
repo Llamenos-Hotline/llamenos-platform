@@ -30,7 +30,10 @@
 //! to tell two of their own backups apart, not enough to link the file to a
 //! public key. `t` is rounded to the hour to blunt timing correlation. The
 //! device id is deliberately absent: a restored key lands on a *different*
-//! device, which mints its own id and is re-authorized through the sigchain.
+//! device, which mints its own local id. It is still the device the user's
+//! sigchain names for those keys, and nothing re-authorises it: its PUK address
+//! is the id its chain names, which the crate reads from the verified chain
+//! ([`crate::puk::PukAddress`], #4036).
 //!
 //! ```json
 //! {

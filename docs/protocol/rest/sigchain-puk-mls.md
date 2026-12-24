@@ -62,6 +62,8 @@ Response: PukEnvelope
 Error: 404 if no envelope found
 ```
 
+`deviceId` is always the device's address in its verified chain (`hub_chain::call` `pukAddresses`; the `deviceId` a PUK create returns), never a client's local device ID. They differ on a device restored from a backup, which mints a new local ID (#4036; `docs/protocol/crypto/hmac-and-device-keys.md`, "The verified head").
+
 ### 4.39 MLS (Message Layer Security)
 
 Hub-scoped MLS handshake message routing (Phase 6). Only available under `/api/hubs/:hubId/mls/*`.
