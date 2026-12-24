@@ -294,11 +294,29 @@ class HubChainService @Inject constructor(
 
     // ── Load ──
 
+    /**
+     * When each member hub's restore hold lapses, in epoch millis, as its last chain read said
+     * (#3729 rule 7). While a hub is held the server takes its links only as replays, so this
+     * device signs no job in it ([restoreHeld]; [AdminJobRunner]).
+     */
+    private val restoreHolds = MutableStateFlow<Map<String, Long>>(emptyMap())
+
+    /** Whether [hubId] is on a restore hold, as its last chain read said and its time has not passed. */
+    fun restoreHeld(hubId: String, nowMillis: Long = System.currentTimeMillis()): Boolean =
+        (restoreHolds.value[hubId] ?: return false) > nowMillis
+
+    private fun recordRestoreHold(hubId: String, page: JsonObject) {
+        val until = (page["restoreHoldUntil"] as? JsonPrimitive)?.takeIf { it.isString }?.content
+            ?.let { runCatching { java.time.Instant.parse(it).toEpochMilli() }.getOrNull() }
+        restoreHolds.value = if (until == null) restoreHolds.value - hubId else restoreHolds.value + (hubId to until)
+    }
+
     /** Every link, as the server's raw JSON. Pages are contiguous from seq 1. */
     private suspend fun fetchLinks(hubId: String): List<JsonElement> {
         val links = mutableListOf<JsonElement>()
         while (true) {
             val page = apiService.request<JsonObject>("GET", apiService.hubPath(hubId, "/api/chain?from=${links.size + 1}"))
+            recordRestoreHold(hubId, page)
             val pageLinks = page["links"]?.jsonArray ?: JsonArray(emptyList())
             links.addAll(pageLinks)
             val hasMore = page["hasMore"]?.jsonPrimitive?.content == "true"

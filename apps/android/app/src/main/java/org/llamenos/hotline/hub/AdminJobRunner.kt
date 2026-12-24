@@ -32,22 +32,24 @@ import javax.inject.Singleton
  * redeemed it. So an admin decides each one ([approve], #3247).
  */
 @Singleton
-class AdminJobRunner @Inject constructor(
+class AdminJobRunner internal constructor(
     private val hubChain: HubChainService,
     private val apiService: ApiService,
+    /**
+     * In order, as desktop's `ADMIN_JOBS`: removals first (a group rotates only once its
+     * departed member is off the chain), then groups and this member's own user group (an epoch must
+     * exist before it is granted), then grants.
+     */
+    private val jobs: List<Job>,
 ) {
+    @Inject constructor(hubChain: HubChainService, apiService: ApiService) : this(hubChain, apiService, DEFAULT_JOBS)
+
     class Job(
         val id: String,
         val applies: suspend (HubChainService, HubChainState, String) -> Boolean,
         val run: suspend (HubChainService, ApiService, String, String, HubChainState) -> Unit,
     )
 
-    /**
-     * In order, as desktop's `ADMIN_JOBS`: removals first (a group rotates only once its
-     * departed member is off the chain), then groups and this member's own user group (an epoch must
-     * exist before it is granted), then grants.
-     */
-    private val jobs: List<Job> = DEFAULT_JOBS
     private val running = Mutex()
 
     /**
@@ -62,6 +64,10 @@ class AdminJobRunner @Inject constructor(
                 val status = attempt { hubChain.load(hubId) }.getOrNull()
                 val verified = hubChain.verified.value[hubId]
                 if (status !is HubChainService.Status.Verified || verified == null) continue
+                // A hub on a restore hold (#3729 rule 7) may hold a short chain this device takes
+                // for current — one offline since the backup does — so no job signs anything in it
+                // until a role manager lifts the hold.
+                if (hubChain.restoreHeld(hubId)) continue
                 for (job in jobs) {
                     if (!attempt { job.applies(hubChain, verified.state, signer) }.getOrDefault(false)) continue
                     attempt { job.run(hubChain, apiService, hubId, signer, verified.state) }

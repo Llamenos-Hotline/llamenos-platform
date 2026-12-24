@@ -17,6 +17,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
@@ -75,6 +76,9 @@ class HubChainRestoreTest {
     /** The server's stored chain. Appends extend it only at head + 1, as the server's compare-and-set does. */
     private val server = mutableListOf<JsonObject>()
 
+    /** The restore hold the server reports on its chain read (#3729 rule 7), as ISO 8601; null when not held. */
+    private var restoreHoldUntil: String? = null
+
     /** A server that answers an append 201 without keeping the link. */
     private var dropsAppends = false
 
@@ -95,7 +99,10 @@ class HubChainRestoreTest {
                     Answer(201, """{"head":{"seq":${l.seq()},"hash":"${l.hash()}"}}""")
                 }
             }
-            sent.path == chainPath -> Answer(200, """{"links":${JsonArray(server)},"hasMore":false}""")
+            sent.path == chainPath -> Answer(
+                200,
+                """{"links":${JsonArray(server)},"hasMore":false${restoreHoldUntil?.let { ""","restoreHoldUntil":"$it"""" } ?: ""}}""",
+            )
             sent.method == "POST" && sent.path.startsWith("/api/users/") && sent.path.endsWith("/sigchain") -> {
                 val user = sent.path.removePrefix("/api/users/").removeSuffix("/sigchain")
                 val b = Json.parseToJsonElement(sent.body).jsonObject
@@ -455,5 +462,30 @@ class HubChainRestoreTest {
         assertTrue(ThreadKeysService.serverSeals("sms", behind))
         assertTrue(!ThreadKeysService.serverSeals("web", behind))
         assertTrue(!ThreadKeysService.serverSeals("sms", HubChainService.SealingStoppedException(hub)))
+    }
+
+    @Test
+    fun `the restore hold is read from the chain, and lapses at its time or when a read no longer reports it`() = runTest {
+        restoreHoldUntil = java.time.Instant.now().plusSeconds(3600).toString()
+        deviceVerified(2)
+        assertTrue(service.restoreHeld(hub))
+        assertFalse(service.restoreHeld(hub, System.currentTimeMillis() + 7_200_000))
+        restoreHoldUntil = null
+        service.load(hub)
+        assertFalse(service.restoreHeld(hub))
+    }
+
+    @Test
+    fun `no admin job runs in a held hub, and every job runs once the hold is gone`() = runTest {
+        val ran = mutableListOf<String>()
+        val probe = AdminJobRunner.Job("probe", applies = { _, _, _ -> true }, run = { _, _, hubId, _, _ -> ran += hubId })
+        val runner = AdminJobRunner(service, backend.apiService, listOf(probe))
+        restoreHoldUntil = java.time.Instant.now().plusSeconds(3600).toString()
+        deviceVerified(2)
+        runner.run(listOf(hub), signer)
+        assertEquals("a held hub signs nothing", emptyList<String>(), ran)
+        restoreHoldUntil = null
+        runner.run(listOf(hub), signer)
+        assertEquals(listOf(hub), ran)
     }
 }
