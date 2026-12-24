@@ -3,8 +3,8 @@ package org.llamenos.hotline.hub
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
-import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
@@ -12,6 +12,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import org.llamenos.hotline.api.ApiService
+import org.llamenos.hotline.crypto.CryptoService
 import org.llamenos.hotline.crypto.KeyValueStore
 import org.llamenos.hotline.crypto.KeystoreService
 import org.llamenos.protocol.AppendSigchainLinkBody
@@ -27,6 +28,7 @@ import org.llamenos.protocol.AppendSigchainLinkBody
 class OwnUserChain(
     private val keyValueStore: KeyValueStore,
     private val apiService: ApiService,
+    private val cryptoService: CryptoService,
 ) {
     private val json = Json { ignoreUnknownKeys = true }
 
@@ -95,37 +97,35 @@ class OwnUserChain(
     }
 
     /**
-     * The append body that re-submits a held link: its signed fields exactly as this
-     * device verified them. A link the append route cannot take (an unknown link type,
-     * a missing field) throws — it is never re-built or re-signed.
+     * The append body that re-submits a held link, as the crate makes it
+     * (`sigchainAppendBody`): every signed field exactly as this device verified it.
+     * This device never reads or assembles a signed field (#3133). A link that does not
+     * carry its own hash and signature, or one the append route cannot take, is refused
+     * by the crate and throws — it is never re-built or re-signed.
      */
-    private fun resubmission(link: JsonElement): AppendSigchainLinkBody {
-        val record = link.jsonObject
-        val body = buildJsonObject {
-            for (key in RECORD_FIELDS) {
-                val value = record[key]
-                if (value != null && value !is JsonNull) put(key, value)
-            }
+    private suspend fun resubmission(link: JsonElement): AppendSigchainLinkBody {
+        val request = buildJsonObject {
+            put("op", "sigchainAppendBody")
+            put("link", link)
         }
+        val answer = json.parseToJsonElement(cryptoService.hubChainCall(request.toString())).jsonObject
+        val body = answer["body"] ?: throw IllegalStateException("The crate made no append body for a held link")
         return json.decodeFromJsonElement(AppendSigchainLinkBody.serializer(), body)
     }
 
     companion object {
         internal const val KEY_OWN_USER_CHAIN = "own-user-chain"
 
-        /** The fields of a server sigchain record the append route takes, as signed. */
-        private val RECORD_FIELDS = listOf("seqNo", "linkType", "payload", "signature", "prevHash", "hash", "signerDeviceId", "signerPubkey", "timestamp")
-
         /**
-         * A user-chain link's entry hash, read by its shape as the crate reads it: a server
-         * record (it carries `seqNo`) by `hash`, a crate link by `entryHash`. A link
-         * carrying both hash fields has no single reading, and so none.
+         * A user-chain link's entry hash, read as the crate reads a server record: one
+         * carrying `seqNo` by its `hash`. Every user chain this device holds or is served
+         * is the server's records (`GET /users/:pubkey/sigchain`), so anything else has
+         * no hash here, and is never a prefix of anything.
          */
         fun linkHash(link: JsonElement): String? {
             val obj = link as? JsonObject ?: return null
-            if (obj["hash"] != null && obj["entryHash"] != null) return null
-            val field = if (obj["seqNo"] != null) "hash" else "entryHash"
-            return (obj[field] as? kotlinx.serialization.json.JsonPrimitive)?.contentOrNull
+            if (obj["seqNo"] == null) return null
+            return (obj["hash"] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
         }
 
         /** Whether [short] is a prefix of [long]: the same links by entry hash, as far as [short] reaches. */

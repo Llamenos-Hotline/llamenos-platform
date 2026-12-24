@@ -50,11 +50,14 @@ class HubChainRestoreTest {
     /** The user chain the server stores per user; absent means the server serves none. */
     private val userChains = mutableMapOf<String, List<JsonObject>>()
 
+    /** A user-chain link as the server serves it (`GET /users/:pubkey/sigchain`). */
     private fun userLink(user: String, seq: Int, hash: String = "$user-$seq"): JsonObject = buildJsonObject {
-        put("seq", seq)
+        put("seqNo", seq)
         put("signerPubkey", user)
-        put("entryHash", hash)
+        put("hash", hash)
     }
+
+    private fun JsonElement.userHash() = jsonObject.getValue("hash").jsonPrimitive.content
 
     private fun userChain(user: String, n: Int) = (1..n).map { userLink(user, it) }
 
@@ -136,10 +139,10 @@ class HubChainRestoreTest {
                 }
                 "verifySigchain" -> {
                     val chain = req.getValue("links").jsonArray
-                    if (chain.any { it.jsonObject["entryHash"]?.jsonPrimitive?.content == "forged" }) throw rejected("sigchain_bad_signature", "a link does not verify")
+                    if (chain.any { it.jsonObject["hash"]?.jsonPrimitive?.content == "forged" }) throw rejected("sigchain_bad_signature", "a link does not verify")
                     val last = chain.last().jsonObject
                     """{"userPubkey":"${last.getValue("signerPubkey").jsonPrimitive.content}","activeDevicePubkeys":["$signer"],""" +
-                        """"headSeq":${chain.size},"headHash":"${last.getValue("entryHash").jsonPrimitive.content}"}"""
+                        """"headSeq":${chain.size},"headHash":"${last.userHash()}"}"""
                 }
                 "verify" -> {
                     val links = req.getValue("links").jsonArray
@@ -305,7 +308,7 @@ class HubChainRestoreTest {
         val held = Json.parseToJsonElement(store.retrieve(HubChainService.KEY_HELD_PREFIX + hub)!!).jsonObject
         return held["userChains"]?.jsonArray
             ?.firstOrNull { it.jsonArray.first().jsonObject.getValue("signerPubkey").jsonPrimitive.content == user }
-            ?.jsonArray?.map { it.jsonObject.getValue("entryHash").jsonPrimitive.content }
+            ?.jsonArray?.map { it.userHash() }
     }
 
     @Test
@@ -329,13 +332,13 @@ class HubChainRestoreTest {
         userChains[member] = userChain(member, 3)
         pins[2] = member to 1
         val chain = deviceVerified(4)
-        assertEquals(userChain(member, 3).map { it.hash() }, heldUserChain(member))
+        assertEquals(userChain(member, 3).map { it.userHash() }, heldUserChain(member))
         server.clear()
         server += chain.take(3)
         userChains[member] = userChain(member, 2)
 
         assertEquals(HubChainService.Status.Behind(3, chain.drop(3)), service.load(hub))
-        assertEquals("the held removal is kept", userChain(member, 3).map { it.hash() }, heldUserChain(member))
+        assertEquals("the held removal is kept", userChain(member, 3).map { it.userHash() }, heldUserChain(member))
     }
 
     @Test

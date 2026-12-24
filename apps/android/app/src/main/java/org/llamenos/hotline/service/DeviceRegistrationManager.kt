@@ -134,7 +134,7 @@ class DeviceRegistrationManager @Inject constructor(
             // A server restored from a backup — its chain a strict prefix of the one this
             // device verified — is behind, not rolled back: it gets the lost links back,
             // exactly as this device verified them, before anything is judged (#3729).
-            val own = OwnUserChain(keyValueStore, apiService)
+            val own = OwnUserChain(keyValueStore, apiService, cryptoService)
             if (own.resubmitLost(user, rawLinks(links))) links = apiService.getSigchain(user).links
             val known = verifiedHead(user)
             if (known != null) {

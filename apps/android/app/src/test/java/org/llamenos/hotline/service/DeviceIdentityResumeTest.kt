@@ -16,6 +16,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.int
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
@@ -191,6 +192,44 @@ class DeviceIdentityResumeTest {
             SigchainLink(id, seq.toULong(), prev, h, d.deviceId, d.user, hex(64), ts, payload)
         }
         coEvery { cryptoService.verifySigchain(any()) } answers { verify(firstArg()) }
+        coEvery { cryptoService.hubChainCall(any()) } answers {
+            val req = Json.parseToJsonElement(firstArg<String>()).jsonObject
+            val op = req.getValue("op").jsonPrimitive.content
+            check(op == "sigchainAppendBody") { "unexpected crate op $op" }
+            buildJsonObject { put("body", appendBody(req.getValue("link").jsonObject)) }.toString()
+        }
+    }
+
+    /**
+     * As the crate's `sigchainAppendBody` makes it (`sigchain::append_body`): the held
+     * link's signed fields unchanged, its link type the one its payload type names, and a
+     * link whose hash does not cover its fields refused.
+     */
+    private fun appendBody(record: JsonObject): JsonObject {
+        val l = crateShape(record)
+        val seq = l.getValue("seq").jsonPrimitive.content.toLong()
+        val prevHash = (l.getValue("prevHash") as? JsonPrimitive)?.takeIf { it !is JsonNull }?.content
+        val payloadJson = l.getValue("payloadJson").jsonPrimitive.content
+        val h = entryHash(seq, prevHash, l.getValue("timestamp").jsonPrimitive.content,
+            l.getValue("signerDeviceId").jsonPrimitive.content, l.getValue("signerPubkey").jsonPrimitive.content, payloadJson)
+        if (h != l.getValue("entryHash").jsonPrimitive.content) throw CryptoException("held sigchain link at seq $seq does not carry its own hash")
+        val payload = Json.parseToJsonElement(payloadJson).jsonObject
+        val linkType = when (val type = payload.getValue("type").jsonPrimitive.content) {
+            "user_init" -> "genesis"
+            "device_add", "device_remove", "key_rotate", "puk_epoch" -> type
+            else -> throw CryptoException("no append link type for $type")
+        }
+        return buildJsonObject {
+            put("seqNo", seq)
+            put("linkType", linkType)
+            put("payload", payload)
+            put("signature", record.getValue("signature"))
+            put("prevHash", prevHash?.let { JsonPrimitive(it) } ?: JsonNull)
+            put("hash", h)
+            put("signerDeviceId", record.getValue("signerDeviceId"))
+            put("signerPubkey", record.getValue("signerPubkey"))
+            put("timestamp", record.getValue("timestamp"))
+        }
     }
 
     /**
@@ -441,6 +480,29 @@ class DeviceIdentityResumeTest {
         assertEquals(puksBefore, puks.size)
         assertEquals(head, store.retrieve(KeystoreService.KEY_SIGCHAIN_HEAD))
         assertEquals(verified.take(kept).map { signedFields(it) }, links.map { signedFields(it) })
+    }
+
+    @Test
+    fun `a held link altered since it was verified is refused by the crate and never sent`() = runTest(testDispatcher) {
+        assertTrue(manager().ensureIdentity().isSuccess)
+        val head = store.retrieve(KeystoreService.KEY_SIGCHAIN_HEAD)
+        // The held record's puk_epoch now names another PUK: its hash no longer covers it.
+        val held = Json.parseToJsonElement(store.retrieve(org.llamenos.hotline.hub.OwnUserChain.KEY_OWN_USER_CHAIN)!!).jsonObject
+        val heldLinks = held.getValue("links").jsonArray
+        val epoch = heldLinks[1].jsonObject
+        val altered = JsonObject(epoch + ("payload" to JsonObject(epoch.getValue("payload").jsonObject + ("generation" to JsonPrimitive(2)))))
+        store.store(org.llamenos.hotline.hub.OwnUserChain.KEY_OWN_USER_CHAIN, JsonObject(held + ("links" to JsonArray(listOf(heldLinks[0], altered)))).toString())
+        links.retainAll { it.seqNo == 1 }
+        posted.clear()
+        clearMocks(cryptoService, answers = false)
+
+        val result = manager().ensureIdentity()
+
+        assertTrue(result.isFailure)
+        assertEquals(emptyList<AppendSigchainLinkBody>(), posted)
+        assertEquals(1, links.size)
+        coVerify(exactly = 0) { cryptoService.createSigchainLink(any(), any(), any(), any(), any()) }
+        assertEquals(head, store.retrieve(KeystoreService.KEY_SIGCHAIN_HEAD))
     }
 
     @Test

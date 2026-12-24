@@ -3020,6 +3020,7 @@ fn parse<T: serde::de::DeserializeOwned>(v: Value, op: &str) -> Result<T, Crypto
 /// | `assemble` | `{unsigned, signerDevice, sig}` | [`HubChainLink`] |
 /// | `permsHash` | `{permissions}` | `{permsHash}` |
 /// | `verifySigchain` | `{links, userChains, hubChains, hubAnchors}` | [`SigchainVerifiedState`] |
+/// | `sigchainAppendBody` | `{link}`: a held user-chain link, either shape | `{body}`: the `POST /users/:pubkey/sigchain` body re-submitting it with every signed field unchanged (`sigchain::append_body`); a link whose hash or signature is not its own is refused |
 /// | `approvalMessage` | `{approval, holderDevice}` | `{message}` (hex) |
 /// | `inviteCodeHash` | `{code}` | `{inviteCodeHash}` |
 /// | `inviteMessage` | `{intent, inviterDevice}` ([`HubInviteIntent`]) | `{message}` (hex) |
@@ -3090,6 +3091,17 @@ pub fn call(op: &str, request: Value) -> Result<Value, CryptoError> {
             }
             let r: R = parse(request, op)?;
             serde_json::json!({"users": users_named(&r.links)})
+        }
+        "sigchainAppendBody" => {
+            #[derive(Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct R {
+                link: Value,
+            }
+            let r: R = parse(request, op)?;
+            let link =
+                crate::sigchain::link_from_any_shape(r.link).map_err(CryptoError::InvalidInput)?;
+            serde_json::json!({"body": crate::sigchain::append_body(&link)?})
         }
         "approvalMessage" => {
             let r: ApprovalMessageReq = parse(request, op)?;

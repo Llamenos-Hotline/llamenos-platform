@@ -411,7 +411,7 @@ class HubChainService @Inject constructor(
 
     // ── This device's own user chain (#3729) ──
 
-    private val ownChain by lazy { OwnUserChain(keyValueStore, apiService) }
+    private val ownChain by lazy { OwnUserChain(keyValueStore, apiService, cryptoService) }
 
     /** This device's own user chain as it last verified it — only while it is this identity's. */
     private fun heldOwnUserChain(): List<JsonElement> {
