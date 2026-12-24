@@ -14,7 +14,8 @@
  *      2026-11-25-v2-device-linking-and-recovery §5 as revised 2026-11-26). No
  *      `device_add` can name the first device, so this is where its X-Wing key
  *      enters the chain; the key is fixed for the device's life.
- *   2. PUK generation 1: seed created in Rust CryptoState, HPKE-sealed to this
+ *   2. PUK generation 1: seed created in Rust CryptoState (it never enters
+ *      JavaScript, #4041) and bound to the head this device holds (#4042), HPKE-sealed to this
  *      device (LABEL_PUK_WRAP_TO_DEVICE, AAD `<label>:<deviceId>`, where
  *      `deviceId` is the id the chain names for this device's keys — not its
  *      local id after a restore, #4036), stored at POST /api/puk/envelopes. The envelope is stored BEFORE the chain claims
@@ -43,6 +44,7 @@ import {
   type SigchainPukEpochPayload,
 } from '@protocol/schemas'
 import type { AppendSigchainLinkBody } from '@protocol/schemas'
+import type { PukChainRequest } from '@protocol/schemas/hub-chain'
 import { appendSigchainLink, distributePukEnvelopes, getSigchain } from './api/identity'
 import { ApiError } from './api/client'
 import {
@@ -170,11 +172,16 @@ async function initializeUserIdentityNow(userPubkey: string): Promise<SigchainVe
     // The genesis is this device's by its KEYS (the user's key is this device's
     // signing key, checked above), never by its local device id: a device
     // restored from a backup holds the same keys under a new local id (#4036).
-    assertNamesHeldKemKey(await verifyAuthorisesDevice(userPubkey, links, device), device)
+    const verified = await verifyAuthorisesDevice(userPubkey, links, device)
+    assertNamesHeldKemKey(verified, device)
+    // The PUK is bound to the head this device holds (#4042): the chain just
+    // verified is recorded first (it extends any head held, checked above), and
+    // Rust refuses to create over a served chain that does not extend it.
+    await recordVerifiedHead(verified, links.map(toCryptoSigchainLink))
     // Rust seals the seed to the address the chain names for this device's keys
     // and says which it is: the envelope is stored there, the id the server
-    // authorises and the envelope's AAD binds.
-    const { pukState, envelope, deviceId } = await pukCreateFromState({ links: links.map(toCryptoSigchainLink) })
+    // authorises and the envelope's AAD binds. The seed stays in Rust (#4041).
+    const { pukState, envelope, deviceId } = await pukCreateFromState(await pukChainRequest(userPubkey, links))
     await distributePukEnvelopes({
       envelopes: [{ deviceId, generation: pukState.generation, envelope }],
     })
@@ -275,6 +282,26 @@ export async function recordVerifiedHead(verified: SigchainVerifiedState, links:
     throw new Error('The links recorded with a verified sigchain head must end at that head')
   }
   await setVerifiedSigchainHead({ userPubkey: verified.userPubkey, seq: verified.headSeq, hash: verified.headHash, links })
+}
+
+/**
+ * The chain request every PUK operation takes (create, open, rotate,
+ * `pukAddresses`): `links`, `userPubkey`'s chain as served, and the head this
+ * device persisted for it. Rust refuses a served chain that is not that head
+ * or a strict extension of it (`puk_head_not_extended`, #4042), so a chain cut
+ * short before a `device_remove` never re-admits the removed device. With no
+ * head held for `userPubkey` there is nothing to bind to, and no PUK
+ * operation runs: verify the chain first ({@link recordVerifiedHead}).
+ */
+export async function pukChainRequest(userPubkey: string, links: SigchainLinkRecord[]): Promise<PukChainRequest> {
+  const held = await getVerifiedSigchainHead()
+  if (!held || held.userPubkey !== userPubkey) {
+    throw new Error('No verified sigchain head is held for this user: a PUK operation needs one')
+  }
+  return {
+    links: links.map(toCryptoSigchainLink),
+    heldHead: { userPubkey: held.userPubkey, seq: held.seq, hash: held.hash },
+  }
 }
 
 /**

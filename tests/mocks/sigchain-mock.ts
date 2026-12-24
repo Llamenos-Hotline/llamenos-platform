@@ -558,10 +558,33 @@ export interface MockPukAddress {
   x25519Pubkey: string
 }
 
+/**
+ * The served links of a PUK chain request, checked against its `heldHead` —
+ * mirror of `hub_chain::verified_puk_chain` / `extends_held_head` (#4042): the
+ * head is required, and the served chain must be the same user's and carry
+ * the held head at its seq, so it is that head or a strict extension of it.
+ */
 function servedLinksMock(chain: unknown): MockSigchainLink[] {
-  const served = (chain as { links?: unknown[] } | null)?.links
+  const request = chain as { links?: unknown[]; heldHead?: unknown } | null
+  const served = request?.links
   if (!Array.isArray(served)) throw new Error('pukAddresses: links is required')
-  return served.map(crateShapeMock)
+  const held = request?.heldHead as { userPubkey?: unknown; seq?: unknown; hash?: unknown } | undefined
+  if (!held || typeof held.userPubkey !== 'string' || typeof held.seq !== 'number' || typeof held.hash !== 'string') {
+    throw new Error('pukAddresses: missing field `heldHead`')
+  }
+  const links = served.map(crateShapeMock)
+  const verified = verifySigchainMock(links)
+  if (verified.userPubkey.toLowerCase() !== held.userPubkey.toLowerCase()) {
+    throw new Error(`puk_head_not_extended: the served chain is user ${verified.userPubkey}'s, and the head this device holds is user ${held.userPubkey}'s`)
+  }
+  const at = held.seq >= 1 ? links[held.seq - 1] : undefined
+  if (!at) {
+    throw new Error(`puk_head_not_extended: the served chain ends at seq ${verified.headSeq}, before the head this device verified at seq ${held.seq}`)
+  }
+  if (at.seq !== held.seq || at.entryHash.toLowerCase() !== held.hash.toLowerCase()) {
+    throw new Error(`puk_head_not_extended: the served chain has another link at seq ${held.seq} than the head this device verified`)
+  }
+  return links
 }
 
 /**

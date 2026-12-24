@@ -380,14 +380,26 @@ pub fn mobile_shape_seal(
     shape::seal_to(&recipient_pubkey_hex, shape, &aad_fields, &plaintext)
 }
 
+/// Shapes whose plaintext is a PUK seed. The seed never crosses to Swift or
+/// Kotlin (#4041), so [`mobile_shape_open`] refuses them: a device opens its
+/// own PUK envelope with [`mobile_puk_unwrap_seed`], which keeps the seed in
+/// the session.
+const PUK_SEED_SHAPES: [Shape; 2] = [Shape::PukSeed, Shape::RecoveryPukSeed];
+
 /// Open an envelope of `shape` with the device's X25519 key from mobile state.
-/// Returns the plaintext as hex.
+/// Returns the plaintext as hex. A shape whose plaintext is a PUK seed is
+/// refused ([`PUK_SEED_SHAPES`]).
 #[uniffi::export]
 pub fn mobile_shape_open(
     shape: Shape,
     aad_fields: Vec<String>,
     envelope: HpkeEnvelope,
 ) -> Result<String, CryptoError> {
+    if PUK_SEED_SHAPES.contains(&shape) {
+        return Err(CryptoError::InvalidInput(format!(
+            "{shape:?} holds a PUK seed, which never leaves the crate: open it with mobile_puk_unwrap_seed"
+        )));
+    }
     with_secrets(|secrets, _| {
         let pt = shape::open_from(&secrets.encryption_seed, shape, &aad_fields, &envelope)?;
         Ok(hex::encode(&*pt))
@@ -1905,6 +1917,42 @@ mod tests {
         );
         mobile_lock();
         assert_eq!(loaded_puk_seed(), None);
+    }
+
+    /// #4041: the generic open never hands a PUK seed to the host — not the
+    /// envelope create returns, nor one sealed to a recovery group — though
+    /// both are valid envelopes the device key opens.
+    #[test]
+    fn mobile_shape_open_refuses_a_puk_seed() {
+        let _ = mobile_generate_and_load("open-dev".into(), "12345678".into()).unwrap();
+        let chain = chain_request(&[mobile_genesis()]);
+        let created: serde_json::Value =
+            serde_json::from_str(&mobile_puk_create(chain).unwrap()).unwrap();
+        let envelope: HpkeEnvelope = serde_json::from_value(created["envelope"].clone()).unwrap();
+        let fields = vec!["open-dev".to_string()];
+        assert!(
+            with_secrets(|secrets, _| Ok(shape::open_from(
+                &secrets.encryption_seed,
+                Shape::PukSeed,
+                &fields,
+                &envelope
+            )
+            .is_ok()))
+            .unwrap(),
+            "the envelope must be valid, or the refusal proves nothing"
+        );
+        assert!(mobile_shape_open(Shape::PukSeed, fields, envelope).is_err());
+
+        let ds = mobile_get_device_state().unwrap();
+        let recovery = shape::seal_to(
+            &ds.encryption_pubkey_hex,
+            Shape::RecoveryPukSeed,
+            &[],
+            &[7u8; 32],
+        )
+        .unwrap();
+        assert!(mobile_shape_open(Shape::RecoveryPukSeed, vec![], recovery).is_err());
+        mobile_lock();
     }
 
     /// #4042: a served chain cut short before a `device_remove` still verifies,
