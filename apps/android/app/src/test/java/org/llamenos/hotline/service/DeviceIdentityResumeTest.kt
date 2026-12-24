@@ -1,6 +1,8 @@
 package org.llamenos.hotline.service
 
+import io.mockk.clearMocks
 import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.CoroutineScope
@@ -102,10 +104,24 @@ class DeviceIdentityResumeTest {
         unlock(newDevice("device-identity"))
     }
 
+    /** Every append body the server was sent, in order. */
+    private val posted = mutableListOf<AppendSigchainLinkBody>()
+
+    /**
+     * How many more appends the server keeps; null keeps every one. Past it, an append
+     * is answered 201 and not kept — a server that accepts a re-submission and loses it.
+     */
+    private var keepAppends: Int? = null
+
     private fun append(user: String, body: AppendSigchainLinkBody): SigchainLinkRecord {
+        posted += body
+        val keep = keepAppends
+        if (keep != null) keepAppends = keep - 1
         val head = links.lastOrNull()
-        if (body.seqNo != (head?.seqNo ?: 0) + 1) throw ApiException(409, "sequence mismatch")
-        if (body.prevHash != head?.hash) throw ApiException(409, "prevHash mismatch")
+        if (keep == null || keep > 0) {
+            if (body.seqNo != (head?.seqNo ?: 0) + 1) throw ApiException(409, "sequence mismatch")
+            if (body.prevHash != head?.hash) throw ApiException(409, "prevHash mismatch")
+        }
         val link = SigchainResponseLink(
             createdAt = "2026-11-27T00:00:00Z",
             hash = body.hash,
@@ -120,7 +136,7 @@ class DeviceIdentityResumeTest {
             userPubkey = user,
             prevHash = body.prevHash,
         )
-        links.add(link)
+        if (keep == null || keep > 0) links.add(link)
         return SigchainLinkRecord(
             createdAt = link.createdAt, hash = link.hash, id = link.id, linkType = link.linkType,
             payload = link.payload, seqNo = link.seqNo, signature = link.signature,
@@ -336,19 +352,122 @@ class DeviceIdentityResumeTest {
         assertCompleteChain()
     }
 
+    /**
+     * The rollback guard (#3051) protects that this device never adopts or acts on a chain
+     * behind the head it verified — never signs a second genesis over an emptied chain. A
+     * server serving an EMPTIED chain after the same identity is restored is a strict
+     * prefix of the chain this device holds (#3729): the device re-submits its own verified
+     * links, byte for byte, which signs nothing new and never moves the head backwards, and
+     * the guard then runs on the re-fetched chain.
+     */
     @Test
-    fun `restoring the same identity keeps its head as the rollback guard`() = runTest(testDispatcher) {
+    fun `restoring the same identity re-submits its own links byte for byte to an emptied chain and signs nothing new`() = runTest(testDispatcher) {
         assertTrue(manager().ensureIdentity().isSuccess)
         val head = store.retrieve(KeystoreService.KEY_SIGCHAIN_HEAD)
+        val verified = links.toList()
 
         store.storeDeviceKeys(encryptedKeysFor(device))
 
         assertEquals(head, store.retrieve(KeystoreService.KEY_SIGCHAIN_HEAD))
-        // The guard still holds: the server rolling the chain back is refused, not re-initialised.
         links.clear()
-        assertTrue(manager().ensureIdentity().isFailure)
-        assertTrue(links.isEmpty())
+        posted.clear()
+        clearMocks(cryptoService, answers = false)
+        val puksBefore = puks.size
+
+        val result = manager().ensureIdentity()
+
+        assertTrue(result.exceptionOrNull()?.toString(), result.isSuccess)
+        assertEquals(verified.map { signedFields(it) }, posted.map { signedFields(it) })
+        assertEquals(verified.map { signedFields(it) }, links.map { signedFields(it) })
+        coVerify(exactly = 0) { cryptoService.createSigchainLink(any(), any(), any(), any(), any()) }
+        coVerify(exactly = 0) { cryptoService.userInitPayload() }
+        assertEquals(puksBefore, puks.size)
+        assertEquals(head, store.retrieve(KeystoreService.KEY_SIGCHAIN_HEAD))
     }
+
+    @Test
+    fun `a server behind on its own chain gets exactly the lost link back`() = runTest(testDispatcher) {
+        assertTrue(manager().ensureIdentity().isSuccess)
+        val verified = links.toList()
+        // The server is restored to a backup taken after the genesis only.
+        links.retainAll { it.seqNo == 1 }
+        posted.clear()
+        clearMocks(cryptoService, answers = false)
+
+        val result = manager().ensureIdentity()
+
+        assertTrue(result.exceptionOrNull()?.toString(), result.isSuccess)
+        assertEquals(listOf(signedFields(verified[1])), posted.map { signedFields(it) })
+        assertEquals(verified.map { signedFields(it) }, links.map { signedFields(it) })
+        coVerify(exactly = 0) { cryptoService.createSigchainLink(any(), any(), any(), any(), any()) }
+        assertCompleteChain()
+    }
+
+    @Test
+    fun `a server that accepts the re-submission but keeps nothing is refused and nothing new is signed`() = runTest(testDispatcher) {
+        assertResubmissionLostIsRefused(kept = 0)
+    }
+
+    @Test
+    fun `a server still behind the head after the re-submission is refused and nothing new is signed`() = runTest(testDispatcher) {
+        // It keeps the genesis and loses the puk_epoch: a genesis-only chain behind the head,
+        // which must not be "resumed" with a newly signed puk_epoch.
+        assertResubmissionLostIsRefused(kept = 1)
+    }
+
+    /**
+     * The server loses the whole chain, then answers the re-submission 201 while keeping
+     * only [kept] of the links: the re-fetched chain is still behind the head this device
+     * verified, so identity setup is refused — head unchanged, nothing signed, no PUK.
+     */
+    private suspend fun assertResubmissionLostIsRefused(kept: Int) {
+        assertTrue(manager().ensureIdentity().isSuccess)
+        val head = store.retrieve(KeystoreService.KEY_SIGCHAIN_HEAD)
+        val verified = links.toList()
+        links.clear()
+        posted.clear()
+        keepAppends = kept
+        clearMocks(cryptoService, answers = false)
+        val puksBefore = puks.size
+
+        val result = manager().ensureIdentity()
+
+        assertTrue(result.isFailure)
+        assertTrue(result.exceptionOrNull()?.message, result.exceptionOrNull()?.message?.contains("does not extend the head this device verified") == true)
+        // Only this device's own verified links were sent, once each: nothing newly signed.
+        assertEquals(verified.map { signedFields(it) }, posted.map { signedFields(it) })
+        coVerify(exactly = 0) { cryptoService.createSigchainLink(any(), any(), any(), any(), any()) }
+        coVerify(exactly = 0) { cryptoService.createInitialPuk() }
+        assertEquals(puksBefore, puks.size)
+        assertEquals(head, store.retrieve(KeystoreService.KEY_SIGCHAIN_HEAD))
+        assertEquals(verified.take(kept).map { signedFields(it) }, links.map { signedFields(it) })
+    }
+
+    @Test
+    fun `a served chain that is shorter AND different is refused and nothing is re-submitted over it`() = runTest(testDispatcher) {
+        assertTrue(manager().ensureIdentity().isSuccess)
+        val head = store.retrieve(KeystoreService.KEY_SIGCHAIN_HEAD)
+        val forged = links[0].copy(hash = "f".repeat(64))
+        links.clear()
+        links += forged
+        posted.clear()
+        clearMocks(cryptoService, answers = false)
+
+        val result = manager().ensureIdentity()
+
+        assertTrue(result.isFailure)
+        assertEquals(emptyList<AppendSigchainLinkBody>(), posted)
+        assertEquals(listOf(forged), links)
+        coVerify(exactly = 0) { cryptoService.createSigchainLink(any(), any(), any(), any(), any()) }
+        assertEquals(head, store.retrieve(KeystoreService.KEY_SIGCHAIN_HEAD))
+    }
+
+    /** The fields a link is signed and chained over, as sent or as stored. */
+    private fun signedFields(l: SigchainResponseLink) =
+        listOf(l.seqNo, l.linkType, l.payload, l.signature, l.prevHash, l.hash, l.signerDeviceID, l.signerPubkey, l.timestamp)
+
+    private fun signedFields(b: AppendSigchainLinkBody) =
+        listOf(b.seqNo, b.linkType.value, b.payload, b.signature, b.prevHash, b.hash, b.signerDeviceID, b.signerPubkey, b.timestamp)
 
     private fun encryptedKeysFor(d: Device) = EncryptedDeviceKeys(
         kdfVersion = 2u,

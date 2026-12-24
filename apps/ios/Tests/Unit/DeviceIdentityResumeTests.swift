@@ -13,12 +13,29 @@ private final class SigchainServerURLProtocol: URLProtocol {
     private static var links: [[String: Any]] = []
     private static var envelopes: [[String: Any]] = []
     private static var failNextEnvelopePost = false
+    private static var posted: [[String: Any]] = []
+    private static var keep: Int?
 
     static func reset() {
         lock.lock(); defer { lock.unlock() }
         links = []
         envelopes = []
         failNextEnvelopePost = false
+        posted = []
+        keep = nil
+    }
+
+    /// Every sigchain append body the server was sent, in order.
+    static var postedLinks: [[String: Any]] {
+        get { lock.lock(); defer { lock.unlock() }; return posted }
+        set { lock.lock(); defer { lock.unlock() }; posted = newValue }
+    }
+
+    /// How many more appends the server keeps; nil keeps every one. Past it an append is
+    /// answered 201 and not kept — a server that accepts a re-submission and loses it.
+    static func keepOnly(_ count: Int) {
+        lock.lock(); defer { lock.unlock() }
+        keep = count
     }
 
     static func failTheNextEnvelopePost() {
@@ -61,22 +78,27 @@ private final class SigchainServerURLProtocol: URLProtocol {
             return (200, ["links": links])
         }
         if path.hasSuffix("/sigchain"), method == "POST" {
+            posted.append(body)
+            let keeps = keep.map { $0 > 0 } ?? true
+            if let remaining = keep { keep = remaining - 1 }
             // As appendSigchainLinkBodySchema reads it: an absent `prevHash` IS null
             // (a genesis encodes none — synthesised Codable omits a nil optional), and
             // the stored record answers null for a genesis, as mapSigchainRow does.
             let prevHash = body["prevHash"] as? String
             let head = links.last
             let headSeq = head?["seqNo"] as? Int ?? 0
-            guard body["seqNo"] as? Int == headSeq + 1 else { return (409, ["error": "sequence mismatch"]) }
-            guard prevHash == head?["hash"] as? String else {
-                return (409, ["error": "prevHash mismatch"])
+            if keeps {
+                guard body["seqNo"] as? Int == headSeq + 1 else { return (409, ["error": "sequence mismatch"]) }
+                guard prevHash == head?["hash"] as? String else {
+                    return (409, ["error": "prevHash mismatch"])
+                }
             }
             var record = body
             record["prevHash"] = prevHash ?? NSNull()
             record["id"] = UUID().uuidString.lowercased()
             record["userPubkey"] = path.split(separator: "/").dropLast().last.map(String.init) ?? ""
             record["createdAt"] = "2026-11-27T00:00:00Z"
-            links.append(record)
+            if keeps { links.append(record) }
             return (201, record)
         }
         if path.hasSuffix("/api/puk/envelopes"), method == "POST" {
@@ -133,7 +155,8 @@ final class DeviceIdentityResumeTests: XCTestCase {
     private var keychain: KeychainService!
 
     private static let keychainKeys = [
-        KeychainKey.sigchainHead, KeychainKey.encryptedKeys, KeychainKey.deviceID, KeychainKey.biometricEnabled,
+        KeychainKey.sigchainHead, KeychainKey.ownUserChain, KeychainKey.encryptedKeys, KeychainKey.deviceID,
+        KeychainKey.biometricEnabled,
     ]
 
     override func setUp() async throws {
@@ -283,11 +306,19 @@ final class DeviceIdentityResumeTests: XCTestCase {
         XCTAssertEqual(crypto.signingPubkeyHex, restored.signingPubkeyHex)
     }
 
-    func testRestoringTheSameIdentityKeepsItsHeadAsTheRollbackGuard() async throws {
+    /// Was `testRestoringTheSameIdentityKeepsItsHeadAsTheRollbackGuard` (#3051): restoring
+    /// the same identity keeps its verified head, and the rollback guard still holds — this
+    /// device never adopts or acts on a chain behind that head, never signs a second genesis
+    /// over an emptied one. Since #3729 an EMPTIED served chain is a strict prefix of the
+    /// chain this device holds, so the device re-submits its own verified links byte for
+    /// byte: that signs nothing new and never moves the head backwards, and the guard runs
+    /// on the re-fetched chain (a server that does not keep them is refused, below).
+    func testRestoringTheSameIdentityResubmitsItsOwnLinksToAnEmptiedChainAndSignsNothingNew() async throws {
         _ = try crypto.generateDeviceKeys(deviceId: UUID().uuidString, pin: pin)
         try await identity().ensureIdentity()
         let head = try keychain.retrieveString(key: KeychainKey.sigchainHead)
         XCTAssertNotNil(head)
+        let verified = SigchainServerURLProtocol.storedLinks
         let recoveryKey = crypto.generateRecoveryKey()
         let backup = try crypto.createBackup(pin: pin, recoveryKey: recoveryKey)
         crypto.lock()
@@ -296,12 +327,92 @@ final class DeviceIdentityResumeTests: XCTestCase {
         _ = try auth.restoreIdentity(backupJson: backup, credential: recoveryKey, isRecoveryKey: true, pin: newPin)
 
         XCTAssertEqual(try keychain.retrieveString(key: KeychainKey.sigchainHead), head)
-        // The guard still holds: a server that rolls the chain back is refused, not re-initialised.
         SigchainServerURLProtocol.storedLinks = []
+        SigchainServerURLProtocol.postedLinks = []
+
+        try await identity().ensureIdentity()
+
+        // The same links went back byte for byte — no second genesis, no new puk_epoch —
+        // and the head this device verified is unchanged.
+        XCTAssertEqual(SigchainServerURLProtocol.postedLinks.map(Self.signedFields), verified.map(Self.signedFields))
+        XCTAssertEqual(SigchainServerURLProtocol.storedLinks.map(Self.signedFields), verified.map(Self.signedFields))
+        XCTAssertEqual(SigchainServerURLProtocol.storedEnvelopes.count, 1)
+        XCTAssertEqual(try keychain.retrieveString(key: KeychainKey.sigchainHead), head)
+        try assertCompleteChain()
+    }
+
+    // MARK: - A re-submission the server does not keep
+
+    func testAServerThatAcceptsTheResubmissionButKeepsNothingIsRefused() async throws {
+        try await assertRefusedAfterLostResubmission(kept: 0)
+    }
+
+    /// It keeps the genesis and loses the puk_epoch: a genesis-only chain behind the head,
+    /// which must not be "resumed" with a newly signed puk_epoch.
+    func testAServerStillBehindTheHeadAfterTheResubmissionIsRefused() async throws {
+        try await assertRefusedAfterLostResubmission(kept: 1)
+    }
+
+    func testAServedChainThatIsShorterAndDifferentIsRefusedAndNothingIsResubmitted() async throws {
+        _ = try crypto.generateDeviceKeys(deviceId: UUID().uuidString, pin: pin)
+        try await identity().ensureIdentity()
+        let head = try keychain.retrieveString(key: KeychainKey.sigchainHead)
+        var forged = try XCTUnwrap(SigchainServerURLProtocol.storedLinks.first)
+        forged["hash"] = String(repeating: "f", count: 64)
+        SigchainServerURLProtocol.storedLinks = [forged]
+        SigchainServerURLProtocol.postedLinks = []
+
         do {
             try await identity().ensureIdentity()
-            XCTFail("a rolled-back chain must be refused")
+            XCTFail("a chain that differs from the one this device verified must be refused")
         } catch DeviceIdentityService.IdentityError.chainRolledBack {}
-        XCTAssertTrue(SigchainServerURLProtocol.storedLinks.isEmpty)
+
+        XCTAssertTrue(SigchainServerURLProtocol.postedLinks.isEmpty)
+        XCTAssertEqual(SigchainServerURLProtocol.storedLinks.map(Self.signedFields), [Self.signedFields(forged)])
+        XCTAssertEqual(try keychain.retrieveString(key: KeychainKey.sigchainHead), head)
+    }
+
+    /// The server loses the whole chain, then answers the re-submission 201 while keeping
+    /// only `kept` of the links. The guard runs on the RE-FETCHED chain, still behind the
+    /// head this device verified: identity setup is refused (`chainRolledBack`), the head
+    /// is unchanged, and nothing new is signed — no genesis, no puk_epoch, no PUK.
+    private func assertRefusedAfterLostResubmission(kept: Int, file: StaticString = #filePath, line: UInt = #line) async throws {
+        _ = try crypto.generateDeviceKeys(deviceId: UUID().uuidString, pin: pin)
+        try await identity().ensureIdentity()
+        let head = try keychain.retrieveString(key: KeychainKey.sigchainHead)
+        let verified = SigchainServerURLProtocol.storedLinks
+        SigchainServerURLProtocol.storedLinks = []
+        SigchainServerURLProtocol.postedLinks = []
+        SigchainServerURLProtocol.keepOnly(kept)
+
+        do {
+            try await identity().ensureIdentity()
+            XCTFail("a chain still behind the verified head must be refused", file: file, line: line)
+        } catch DeviceIdentityService.IdentityError.chainRolledBack {}
+
+        // Only this device's own verified links went out, once each, byte for byte.
+        XCTAssertEqual(
+            SigchainServerURLProtocol.postedLinks.map(Self.signedFields), verified.map(Self.signedFields),
+            file: file, line: line
+        )
+        XCTAssertEqual(
+            SigchainServerURLProtocol.storedLinks.map(Self.signedFields), verified.prefix(kept).map(Self.signedFields),
+            file: file, line: line
+        )
+        XCTAssertEqual(SigchainServerURLProtocol.storedEnvelopes.count, 1, file: file, line: line)
+        XCTAssertEqual(try keychain.retrieveString(key: KeychainKey.sigchainHead), head, file: file, line: line)
+    }
+
+    /// The fields a link is signed and chained over, as sent or as stored, comparable:
+    /// the payload as sorted-key JSON, an absent `prevHash` as the genesis's null.
+    private static func signedFields(_ link: [String: Any]) -> [String] {
+        let payload = (try? JSONSerialization.data(withJSONObject: link["payload"] ?? [:], options: [.sortedKeys]))
+            .map { String(decoding: $0, as: UTF8.self) } ?? ""
+        let prevHash = link["prevHash"] as? String ?? "null"
+        return [
+            "\(link["seqNo"] as? Int ?? -1)", link["linkType"] as? String ?? "", payload, link["signature"] as? String ?? "",
+            prevHash, link["hash"] as? String ?? "", link["signerDeviceId"] as? String ?? "",
+            link["signerPubkey"] as? String ?? "", link["timestamp"] as? String ?? "",
+        ]
     }
 }

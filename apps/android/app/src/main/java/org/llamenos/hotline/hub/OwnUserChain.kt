@@ -14,6 +14,7 @@ import kotlinx.serialization.json.put
 import org.llamenos.hotline.api.ApiService
 import org.llamenos.hotline.crypto.KeyValueStore
 import org.llamenos.hotline.crypto.KeystoreService
+import org.llamenos.protocol.AppendSigchainLinkBody
 
 /**
  * This device's own user chain, as it last verified it, held beside the verified head
@@ -89,17 +90,24 @@ class OwnUserChain(
      */
     suspend fun resubmitLost(user: String, served: List<JsonElement>): Boolean {
         val lost = lost(user, served)
-        for (link in lost) {
-            val record = link.jsonObject
-            val body = buildJsonObject {
-                for (key in RECORD_FIELDS) {
-                    val value = record[key]
-                    if (value != null && value !is JsonNull) put(key, value)
-                }
-            }
-            apiService.request<JsonObject>("POST", "/api/users/$user/sigchain", body)
-        }
+        for (link in lost) apiService.appendSigchainLink(user, resubmission(link))
         return lost.isNotEmpty()
+    }
+
+    /**
+     * The append body that re-submits a held link: its signed fields exactly as this
+     * device verified them. A link the append route cannot take (an unknown link type,
+     * a missing field) throws — it is never re-built or re-signed.
+     */
+    private fun resubmission(link: JsonElement): AppendSigchainLinkBody {
+        val record = link.jsonObject
+        val body = buildJsonObject {
+            for (key in RECORD_FIELDS) {
+                val value = record[key]
+                if (value != null && value !is JsonNull) put(key, value)
+            }
+        }
+        return json.decodeFromJsonElement(AppendSigchainLinkBody.serializer(), body)
     }
 
     companion object {
