@@ -134,6 +134,59 @@ class KeystoreServiceWipeFailureTest {
     }
 
     @Test
+    fun `a wipe an earlier run could not finish is finished at the next launch`() {
+        commitsSucceedOn(null)
+        assertFalse(service.wipeAll())
+
+        // The next launch, on a disk that writes again.
+        commits = 0
+        commitsSucceedOn(1)
+        val nextLaunch = KeystoreService(context)
+        nextLaunch.finishPendingWipe()
+
+        assertEquals("the interrupted wipe is run again", 1, commits)
+        assertFalse(nextLaunch.wipeIncomplete.value)
+
+        // And once it is done, it is never run again.
+        KeystoreService(context).finishPendingWipe()
+        assertEquals(1, commits)
+    }
+
+    @Test
+    fun `a wipe that still fails at the next launch tells the user again`() {
+        commitsSucceedOn(null)
+        assertFalse(service.wipeAll())
+
+        val nextLaunch = KeystoreService(context)
+        nextLaunch.finishPendingWipe()
+
+        assertEquals("two attempts per run", 4, commits)
+        assertTrue(nextLaunch.wipeIncomplete.value)
+    }
+
+    @Test
+    fun `nothing is wiped at launch when no wipe was interrupted`() {
+        commitsSucceedOn(1)
+
+        service.finishPendingWipe()
+
+        assertEquals(0, commits)
+    }
+
+    @Test
+    fun `a lockout counter left by a failed wipe never reads as wiped while the keys remain`() {
+        every { prefs.getInt(KeystoreService.KEY_FAILED_ATTEMPTS, 0) } returns KeystoreService.MAX_ATTEMPTS
+        commitsSucceedOn(null)
+
+        assertEquals(PinLockoutState.WipeIncomplete, service.checkLockoutState())
+        assertTrue(service.wipeIncomplete.value)
+
+        commits = 0
+        commitsSucceedOn(1)
+        assertEquals("the wipe is retried, and only a wipe that takes reads as wiped", PinLockoutState.Wiped, service.checkLockoutState())
+    }
+
+    @Test
     fun `the user is told until they dismiss the notice`() {
         commitsSucceedOn(null)
         service.wipeAll()

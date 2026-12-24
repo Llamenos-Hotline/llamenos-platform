@@ -69,6 +69,9 @@ class MainActivity : ComponentActivity() {
         // Whole-app capture protection for the activity's lifetime (#3167) — before any content.
         CaptureProtection.apply(this)
         enableEdgeToEdge()
+        // A wipe an earlier run could not get to the disk is finished before anything reads
+        // the store, so the app never offers to unlock keys someone asked to destroy (#4065).
+        keystoreService.finishPendingWipe()
 
         // Parse deep link from the launching intent
         pendingDeepLink = intent?.data?.let { parseDeepLink(it) }

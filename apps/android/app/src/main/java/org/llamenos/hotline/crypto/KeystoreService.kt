@@ -138,10 +138,34 @@ class KeystoreService @Inject constructor(
      * process (#4065), and a write still queued then never reaches the disk.
      */
     private fun clearToDisk(what: String): Boolean {
-        if (prefs.edit().clear().commit() || prefs.edit().clear().commit()) return true
+        if (prefs.edit().clear().commit() || prefs.edit().clear().commit()) {
+            if (pendingWipe.contains(KEY_WIPE_PENDING)) pendingWipe.edit().remove(KEY_WIPE_PENDING).commit()
+            return true
+        }
         AppLog.e(TAG, "$what did not reach the disk; the stored keys remain")
+        // Kept outside the store whose write failed, so the next launch still finishes it.
+        pendingWipe.edit().putBoolean(KEY_WIPE_PENDING, true).commit()
         _wipeIncomplete.value = true
         return false
+    }
+
+    /**
+     * Records a clear that did not reach the disk ([clearToDisk]). Plain preferences, apart
+     * from the store, and holding nothing but the flag: a wipe the user or an admin asked for
+     * stays asked for until it is done.
+     */
+    private val pendingWipe: SharedPreferences by lazy {
+        context.getSharedPreferences(PENDING_WIPE_PREFS, Context.MODE_PRIVATE)
+    }
+
+    /**
+     * Finishes a clear an earlier run could not get to the disk. Called at launch, before
+     * anything reads the store: the keys left behind are ones someone asked to destroy, so
+     * the app must not offer to unlock them. A clear that fails again tells the user
+     * ([wipeIncomplete]).
+     */
+    fun finishPendingWipe() {
+        if (pendingWipe.getBoolean(KEY_WIPE_PENDING, false)) clearToDisk("Finishing an interrupted wipe")
     }
 
     /**
@@ -196,11 +220,15 @@ class KeystoreService @Inject constructor(
      *   - [PinLockoutState.Unlocked] if PIN entry is allowed
      *   - [PinLockoutState.LockedOut] if the user must wait
      *   - [PinLockoutState.Wiped] if keys were wiped due to too many attempts
+     *   - [PinLockoutState.WipeIncomplete] if that wipe still does not reach the disk
      */
     fun checkLockoutState(): PinLockoutState {
         val attempts = prefs.getInt(KEY_FAILED_ATTEMPTS, 0)
         if (attempts >= MAX_ATTEMPTS) {
-            return PinLockoutState.Wiped
+            // A completed wipe clears this counter too, so it is only still here when the
+            // lockout's wipe did not reach the disk: the keys are still stored. Try it again,
+            // and say "wiped" only if it takes (#4065).
+            return if (wipeAllKeys()) PinLockoutState.Wiped else PinLockoutState.WipeIncomplete
         }
 
         val lockoutUntil = prefs.getLong(KEY_LOCKOUT_UNTIL, 0L)
@@ -429,6 +457,8 @@ class KeystoreService @Inject constructor(
 
     companion object {
         private const val PREFS_FILE_NAME = "llamenos_secure_prefs"
+        private const val PENDING_WIPE_PREFS = "key_wipe_pending"
+        private const val KEY_WIPE_PENDING = "wipe_pending"
 
         /** Maximum PIN attempts before key wipe. */
         const val MAX_ATTEMPTS = 10
