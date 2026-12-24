@@ -950,7 +950,7 @@ external fun uniffi_llamenos_core_fn_func_mobile_puk_create(`chainJson`: RustBuf
 ): RustBuffer.ByValue
 external fun uniffi_llamenos_core_fn_func_mobile_puk_derive_state(`seedHex`: RustBuffer.ByValue,`generation`: Int,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
-external fun uniffi_llamenos_core_fn_func_mobile_puk_rotate(`oldSeedHex`: RustBuffer.ByValue,`oldGen`: Int,`remainingDevicesJson`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+external fun uniffi_llamenos_core_fn_func_mobile_puk_rotate(`oldSeedHex`: RustBuffer.ByValue,`oldGen`: Int,`chainJson`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
 external fun uniffi_llamenos_core_fn_func_mobile_puk_unwrap_seed(`envelope`: RustBuffer.ByValue,`chainJson`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
@@ -1309,7 +1309,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_llamenos_core_checksum_func_mobile_puk_derive_state() != 1813.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_llamenos_core_checksum_func_mobile_puk_rotate() != 2119.toShort()) {
+    if (lib.uniffi_llamenos_core_checksum_func_mobile_puk_rotate() != 34969.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_llamenos_core_checksum_func_mobile_puk_unwrap_seed() != 35234.toShort()) {
@@ -4690,14 +4690,18 @@ public object FfiConverterSequenceTypeSigchainVerifiedState: FfiConverterRustBuf
     
 
         /**
-         * Rotate the PUK to a new generation (stateless — takes seed directly).
+         * Rotate the PUK to a new generation (stateless — takes seed directly),
+         * sealed to every active device of the user chain `chain_json` (the
+         * `verifySigchain` request) at the address that chain names for it. The
+         * crate picks the recipients from the verified chain, never the host: a
+         * removed device is not one (see [`crate::hub_chain::rotate_puk_in`]).
          */
-    @Throws(CryptoException::class) fun `mobilePukRotate`(`oldSeedHex`: kotlin.String, `oldGen`: kotlin.UInt, `remainingDevicesJson`: kotlin.String): RotatePukResult {
+    @Throws(CryptoException::class) fun `mobilePukRotate`(`oldSeedHex`: kotlin.String, `oldGen`: kotlin.UInt, `chainJson`: kotlin.String): RotatePukResult {
             return FfiConverterTypeRotatePukResult.lift(
     uniffiRustCallWithError(CryptoException) { _status ->
     UniffiLib.uniffi_llamenos_core_fn_func_mobile_puk_rotate(
     
-        FfiConverterString.lower(`oldSeedHex`),FfiConverterUInt.lower(`oldGen`),FfiConverterString.lower(`remainingDevicesJson`),_status)
+        FfiConverterString.lower(`oldSeedHex`),FfiConverterUInt.lower(`oldGen`),FfiConverterString.lower(`chainJson`),_status)
 }
     )
     }

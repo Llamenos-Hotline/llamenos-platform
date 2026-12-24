@@ -2641,6 +2641,34 @@ pub fn own_puk_address_in(
     crate::puk::own_puk_address_of(&r.links, &verified, device_pubkey, x25519_pubkey)
 }
 
+/// The verified chain and the PUK address of every active device in it, from
+/// `request` (the `pukAddresses` request: `{links, userChains, hubChains,
+/// hubAnchors}`; see [`crate::puk::puk_addresses_of`] for what is refused).
+fn puk_addresses_in(
+    request: Value,
+) -> Result<(SigchainVerifiedState, Vec<crate::puk::PukAddress>), CryptoError> {
+    let r: SigchainReq = parse(request, "pukAddresses")?;
+    let verified =
+        verify_sigchain_in_context(&r.links, &r.user_chains, &r.hub_chains, &r.hub_anchors)?;
+    let addresses = crate::puk::puk_addresses_of(&r.links, &verified)?;
+    Ok((verified, addresses))
+}
+
+/// Rotate the PUK from `old_seed` (generation `old_gen`) to every active device
+/// of the user chain in `request` (the `pukAddresses` request), at the address
+/// that chain names for each. The recipients are the crate's, never the
+/// host's: a device the chain removed, or never authorised, is not a
+/// recipient whatever the host believes, and a device the chain names without
+/// an address, or two under one ID, refuses the rotation by name (#4036).
+pub fn rotate_puk_in(
+    old_seed: &[u8; 32],
+    old_gen: u32,
+    request: Value,
+) -> Result<crate::puk::RotatePukResult, CryptoError> {
+    let (_, recipients) = puk_addresses_in(request)?;
+    crate::puk::rotate_puk(old_seed, old_gen, &recipients)
+}
+
 // ── Recovery approvals (D14, §5.8) ──
 
 /// The approval a share holder signs for one recovery: the new device's keys,
@@ -3322,18 +3350,12 @@ pub fn call(op: &str, request: Value) -> Result<Value, CryptoError> {
             )?)?
         }
         "pukAddresses" => {
-            let r: SigchainReq = parse(request, op)?;
-            let verified = verify_sigchain_in_context(
-                &r.links,
-                &r.user_chains,
-                &r.hub_chains,
-                &r.hub_anchors,
-            )?;
+            let (verified, addresses) = puk_addresses_in(request)?;
             serde_json::json!({
                 "userPubkey": verified.user_pubkey,
                 "headSeq": verified.head_seq,
                 "headHash": verified.head_hash,
-                "addresses": crate::puk::puk_addresses_of(&r.links, &verified)?,
+                "addresses": addresses,
             })
         }
         "build" => serde_json::to_value(build_intent(&parse(request, op)?)?)?,

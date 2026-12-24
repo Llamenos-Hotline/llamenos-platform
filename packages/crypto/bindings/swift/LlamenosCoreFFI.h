@@ -569,7 +569,7 @@ RustBuffer uniffi_llamenos_core_fn_func_mobile_puk_derive_state(RustBuffer seed_
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_LLAMENOS_CORE_FN_FUNC_MOBILE_PUK_ROTATE
 #define UNIFFI_FFIDEF_UNIFFI_LLAMENOS_CORE_FN_FUNC_MOBILE_PUK_ROTATE
-RustBuffer uniffi_llamenos_core_fn_func_mobile_puk_rotate(RustBuffer old_seed_hex, uint32_t old_gen, RustBuffer remaining_devices_json, RustCallStatus *_Nonnull out_status
+RustBuffer uniffi_llamenos_core_fn_func_mobile_puk_rotate(RustBuffer old_seed_hex, uint32_t old_gen, RustBuffer chain_json, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_LLAMENOS_CORE_FN_FUNC_MOBILE_PUK_UNWRAP_SEED

@@ -736,20 +736,22 @@ pub fn mobile_puk_create(chain_json: String) -> Result<String, CryptoError> {
     })
 }
 
-/// Rotate the PUK to a new generation (stateless — takes seed directly).
+/// Rotate the PUK to a new generation (stateless — takes seed directly),
+/// sealed to every active device of the user chain `chain_json` (the
+/// `verifySigchain` request) at the address that chain names for it. The
+/// crate picks the recipients from the verified chain, never the host: a
+/// removed device is not one (see [`crate::hub_chain::rotate_puk_in`]).
 #[uniffi::export]
 pub fn mobile_puk_rotate(
     old_seed_hex: String,
     old_gen: u32,
-    remaining_devices_json: String,
+    chain_json: String,
 ) -> Result<RotatePukResult, CryptoError> {
     let old_seed_hex = Zeroizing::new(old_seed_hex);
-    let old_seed = crate::encryption::secret_from_hex(&old_seed_hex)?;
-
-    let remaining_devices: Vec<(String, String)> = serde_json::from_str(&remaining_devices_json)
-        .map_err(|e| CryptoError::InvalidInput(e.to_string()))?;
-
-    puk::rotate_puk(&old_seed, old_gen, &remaining_devices)
+    let old_seed = Zeroizing::new(crate::encryption::secret_from_hex(&old_seed_hex)?);
+    let request: serde_json::Value = serde_json::from_str(&chain_json)
+        .map_err(|e| CryptoError::InvalidFormat(format!("PUK chain request: {e}")))?;
+    crate::hub_chain::rotate_puk_in(&old_seed, old_gen, request)
 }
 
 /// Unwrap a PUK seed sealed to this device (`Shape::PukSeed`, bound to the
@@ -1815,26 +1817,11 @@ mod tests {
             gen1_seed
         );
 
-        // After a rotation to every device the chain names, which a host reads
-        // from `pukAddresses` (the restored device is the one the chain names).
-        let addresses =
-            crate::hub_chain::call("pukAddresses", serde_json::json!({ "links": [genesis] }))
-                .unwrap();
-        let recipients: Vec<(String, String)> = addresses["addresses"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|a| {
-                (
-                    a["deviceId"].as_str().unwrap().to_string(),
-                    a["x25519Pubkey"].as_str().unwrap().to_string(),
-                )
-            })
-            .collect();
-        assert_eq!(recipients.len(), 1);
-        assert_eq!(recipients[0].0, "original-dev");
-        let gen1 = crate::encryption::secret_from_hex(&gen1_seed).unwrap();
-        let rotated = puk::rotate_puk(&gen1, 1, &recipients).unwrap();
+        // After a rotation to every device the chain names, which the crate
+        // reads from the chain (the restored device is the one the chain names).
+        let rotated = mobile_puk_rotate(gen1_seed.clone(), 1, chain.clone()).unwrap();
+        assert_eq!(rotated.device_envelopes.len(), 1);
+        assert_eq!(rotated.device_envelopes[0].device_id, "original-dev");
         let gen2_seed =
             mobile_puk_unwrap_seed(rotated.device_envelopes[0].envelope.clone(), chain.clone())
                 .unwrap();
