@@ -43,6 +43,7 @@ import type { Database } from '../db'
 import { conversations, groupGrants, hubs, messages, provisionalAdminHeaders, sealedDocumentHeaders, threadKeyGenerations, users } from '../db/schema'
 import { allHubLinks, holdHubForKeyWrite, userChainsFor } from './hub-chain'
 import { ServiceError } from './service-error'
+import { assertNotHeld } from '../lib/restore-hold'
 
 type Tx = Parameters<Parameters<Database['transaction']>[0]>[0]
 type Reader = Pick<Database, 'select'>
@@ -537,6 +538,10 @@ export class GroupKeysService {
   async headerWork(hubId: string, caller: string, cursor?: string, { manager = true, limit = HEADER_WORK_PAGE, messageLimit = HEADER_WORK_MESSAGES }: { manager?: boolean; limit?: number; messageLimit?: number } = {}): Promise<HeaderWorkResponse> {
     return this.db.transaction(async (tx) => {
       await holdHubForKeyWrite(tx, hubId)
+      // The restore hold (#3729 rule 7): who holds which epoch is judged from
+      // a chain that may still be short, and ruling 1's deletions cannot be
+      // undone, so the pass waits for the hold to be lifted.
+      await assertNotHeld(tx, hubId, 'The re-wrap pass waits')
       const view = await this.chainView(hubId, tx)
       const ctx: WorkContext = { hubId, caller, view, manager, holders: await grantHolders(tx, hubId, view) }
       if (cursor === undefined || cursor.startsWith('d:')) {
@@ -1205,11 +1210,16 @@ function judgeTier(ctx: WorkContext, headers: SealedHeader[], { source, readers,
     }
     if (h.epoch >= g.epoch) continue
     stale.push(h)
-    if (view.memberless.has(g.group) || !anyHolder(h)) {
+    // A group awaiting a rotation is judged before ruling 1: a restore that
+    // lost its older epochs' grants makes its headers look unmovable, but the
+    // devices that hold those epochs may still re-wrap them once the group is
+    // rotated, and a deletion cannot be undone (#3729). Its headers wait,
+    // blocked and counted.
+    if (awaitsRotation(g.group)) blocked = true
+    else if (view.memberless.has(g.group) || !anyHolder(h)) {
       if (!threadContent && g.group === admin?.group) continue
       unmovable.push(h)
-    } else if (awaitsRotation(g.group)) blocked = true
-    else movable.push(h)
+    } else movable.push(h)
   }
   // #4034 review F4: an `admin` header a non-manager added is provisional —
   // nothing checked that it wraps the tier's key — so it never counts as the

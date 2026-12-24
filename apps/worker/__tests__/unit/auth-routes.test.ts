@@ -158,6 +158,8 @@ function createApp(userOverrides: Record<string, unknown> = {}) {
           { id: 'hub-c', status: 'archived' },
         ],
       }),
+      // No hub is on a restore hold unless a test says so (#3729 rule 7).
+      heldHubIds: vi.fn().mockResolvedValue(new Set<string>()),
     },
     audit: {},
   }
@@ -321,6 +323,23 @@ describe('auth routes', () => {
       expect(body.roles).toEqual(['role-volunteer'])
     })
 
+    it('refuses with 423 restore_hold a member whose every hub is held and who manages roles in none (#3729)', async () => {
+      mockVerifyAuthToken.mockResolvedValue(true)
+      const { app, user, services } = createApp()
+      Object.assign(user, { roles: [], hubRoles: [{ hubId: 'hub-a', roleIds: ['role-volunteer'] }] })
+      services.hubs.heldHubIds.mockResolvedValue(new Set(['hub-a']))
+
+      const res = await app.request('/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ pubkey: 'aabb1122eeff3344', timestamp: Date.now(), token: 'valid' }),
+      }, defaultEnv)
+
+      expect(res.status).toBe(423)
+      expect(await res.json()).toMatchObject({ code: 'restore_hold' })
+      expect(services.hubs.heldHubIds).toHaveBeenCalledWith(['hub-a'])
+    })
+
     it('rate limits in production', async () => {
       mockCheckRateLimit.mockResolvedValue(true)
       const { app } = createApp()
@@ -476,6 +495,16 @@ describe('auth routes', () => {
       expect(body.roles).toEqual(['role-volunteer'])
       expect(body.permissions).toEqual(['calls:answer'])
       expect(body.primaryRole).toMatchObject({ id: 'role-volunteer' })
+    })
+
+    it('refuses with 423 restore_hold a PIN unlock while every hub of the member is held (#3729)', async () => {
+      const { app, user, services } = createApp()
+      Object.assign(user, { roles: [], hubRoles: [{ hubId: 'hub-a', roleIds: ['role-volunteer'] }] })
+      services.hubs.heldHubIds.mockResolvedValue(new Set(['hub-a']))
+
+      const res = await app.request('/auth/me', {}, defaultEnv)
+      expect(res.status).toBe(423)
+      expect(await res.json()).toMatchObject({ code: 'restore_hold' })
     })
 
     /**

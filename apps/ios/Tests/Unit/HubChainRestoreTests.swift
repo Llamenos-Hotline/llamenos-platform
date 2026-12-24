@@ -20,6 +20,8 @@ private final class RestoredServerStubURLProtocol: URLProtocol {
     static var refusesUserAppends = false
     /// A server that answers an append 201 without keeping the link.
     static var dropsAppends = false
+    /// The restore hold the chain read reports (#3729 rule 7), as ISO 8601; nil when not held.
+    static var restoreHoldUntil: String?
     private static let lock = NSLock()
 
     static func reset(hubId: String, chain: [[String: Any]], userChains: [String: [Any]]) {
@@ -32,6 +34,12 @@ private final class RestoredServerStubURLProtocol: URLProtocol {
         posts = []
         refusesUserAppends = false
         dropsAppends = false
+        restoreHoldUntil = nil
+    }
+
+    static func hold(until: String?) {
+        lock.lock(); defer { lock.unlock() }
+        restoreHoldUntil = until
     }
 
     static func refuseUserAppends(_ refuse: Bool) {
@@ -118,7 +126,9 @@ private final class RestoredServerStubURLProtocol: URLProtocol {
             }
         } else if path == chainPath {
             status = 200
-            reply = ["hubId": Self.hubId, "links": Self.chain, "head": NSNull(), "hasMore": false] as [String: Any]
+            var page: [String: Any] = ["hubId": Self.hubId, "links": Self.chain, "head": NSNull(), "hasMore": false]
+            if let until = Self.restoreHoldUntil { page["restoreHoldUntil"] = until }
+            reply = page
         } else if path.hasPrefix("/api/users/"), path.hasSuffix("/sigchain"), request.httpMethod == "POST" {
             let user = String(path.dropFirst("/api/users/".count).dropLast("/sigchain".count))
             let sent = (try? JSONSerialization.jsonObject(with: body())) as? [String: Any] ?? [:]
@@ -198,12 +208,16 @@ final class HubChainRestoreTests: XCTestCase {
     }
 
     private func makeService() throws -> HubChainService {
+        try makeServiceAndAPI().service
+    }
+
+    private func makeServiceAndAPI() throws -> (service: HubChainService, api: APIService) {
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [RestoredServerStubURLProtocol.self]
         let crypto = CryptoService()
         let api = APIService(cryptoService: crypto, hubContext: HubContext(), sessionConfiguration: config)
         try api.configure(hubURLString: "https://hub-chain-restore.test")
-        return HubChainService(apiService: api, cryptoService: crypto, keychainService: KeychainService())
+        return (HubChainService(apiService: api, cryptoService: crypto, keychainService: KeychainService()), api)
     }
 
     private func sealable(_ service: HubChainService) async -> Bool {
@@ -474,5 +488,47 @@ final class HubChainRestoreTests: XCTestCase {
         let status = try await service.load(hubId: hubId)
         guard case .refused(let code, _) = status else { return XCTFail("expected refused, got \(status)") }
         XCTAssertTrue(["chain_user_head", "chain_user_unknown"].contains(code), code)
+    }
+
+    // MARK: - The restore hold (#3729 rule 7)
+
+    func testTheRestoreHoldIsReadFromTheChainAndIsGoneOnceAReadNoLongerReportsIt() async throws {
+        let service = try makeService()
+        RestoredServerStubURLProtocol.hold(until: "2099-01-01T00:00:00.000Z")
+        try await deviceVerified(service, 6)
+        XCTAssertTrue(service.restoreHeld(hubId: hubId))
+        RestoredServerStubURLProtocol.hold(until: nil)
+        _ = try await service.load(hubId: hubId)
+        XCTAssertFalse(service.restoreHeld(hubId: hubId))
+    }
+
+    func testNoAdminJobRunsInAHeldHubAndEveryJobRunsOnceTheHoldIsGone() async throws {
+        let (service, api) = try makeServiceAndAPI()
+        let ran = RanHubs()
+        let probe = AdminJobRunner.Job(id: "probe", applies: { _, _, _ in true }, run: { _, _, hub, _, _ in ran.add(hub) })
+        let runner = AdminJobRunner(hubChain: service, apiService: api, jobs: [probe])
+        RestoredServerStubURLProtocol.hold(until: "2099-01-01T00:00:00.000Z")
+        try await deviceVerified(service, 6)
+        await runner.run(hubIds: [hubId], signer: "c")
+        XCTAssertEqual(ran.all, [], "a held hub signs nothing")
+        RestoredServerStubURLProtocol.hold(until: nil)
+        await runner.run(hubIds: [hubId], signer: "c")
+        XCTAssertEqual(ran.all, [hubId])
+    }
+}
+
+/// The hubs a probe job ran in, across the runner's concurrency domain.
+private final class RanHubs: @unchecked Sendable {
+    private let lock = NSLock()
+    private var hubs: [String] = []
+
+    func add(_ hub: String) {
+        lock.lock(); defer { lock.unlock() }
+        hubs.append(hub)
+    }
+
+    var all: [String] {
+        lock.lock(); defer { lock.unlock() }
+        return hubs
     }
 }

@@ -526,7 +526,8 @@
     "selectBackupFile": "Select backup file",
     "loginFailed": "Login failed",
     "passkeyLoginFailed": "Passkey login failed",
-    "failedUpdateAvailability": "Failed to update availability"
+    "failedUpdateAvailability": "Failed to update availability",
+    "restoreHold": "Naka-pause ang pag-sign in habang ibinabalik ang server mula sa backup. Subukang muli kapag naalis na ng admin ng hub ang hold."
   },
   "authTokenLabel": "Auth Token",
   "back": "Back",
@@ -4924,7 +4925,12 @@
       "sealingStopped": "Walang bagong ie-encrypt sa hub na ito hangga't hindi ito nalulutas ng isang admin. Maaaring ibang kasaysayan ang ipinapakita sa iyo ng server kaysa sa ibang miyembro.",
       "staleSigner": "Ang isang kamakailang pagbabago sa hub na ito ay nilagdaan ng device na inalis na ng may-ari nito ({{count}}).",
       "uncheckedTitle": "Hindi masuri ang tala ng awtoridad ng hub na ito",
-      "uncheckedBody": "Walang bagong ie-encrypt sa hub na ito hangga't hindi nagtatagumpay ang pagsusuri. Sinusubukang muli…"
+      "uncheckedBody": "Walang bagong ie-encrypt sa hub na ito hangga't hindi nagtatagumpay ang pagsusuri. Sinusubukang muli…",
+      "restoreHoldTitle": "Naka-hold ang hub na ito dahil sa restore",
+      "restoreHoldBody": "Ibinalik ang server mula sa isang backup. Hangga't hindi inaalis ng admin ng hub ang hold, walang tinatanggap na pagbabago sa mga role o key at ang mga pagbabagong hawak na ng mga device lang ang maibabalik. Tuloy ang mga mensahe at tawag.",
+      "restoreHoldLiftHint": "Alisin lang ito kapag ang isang device na ginamit mula noong backup ay walang ipinapakitang nawalang pagbabago para sa hub na ito.",
+      "restoreHoldLift": "Alisin ang hold",
+      "restoreHoldLiftFailed": "Hindi naalis ang hold: hindi ipinapakita ng device na ito na updated ang hub. Ibalik muna ang mga nawalang pagbabago."
     },
     "pending": {
       "title": "Naghihintay na kumpirmahin ng isang admin ang iyong access",

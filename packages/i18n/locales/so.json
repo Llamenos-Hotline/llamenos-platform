@@ -196,7 +196,8 @@
     "selectBackupFile": "Dooro faylka kaydka",
     "passkeyLoginFailed": "Soo galitaanka furaha amniga waa la guul dareystay",
     "loginFailed": "Login failed",
-    "failedUpdateAvailability": "Failed to update availability"
+    "failedUpdateAvailability": "Failed to update availability",
+    "restoreHold": "Gelitaanka waa la hakiyay inta seerfarka laga soo celinayo kayd. Isku day mar kale marka maamulaha xaruntu ka qaado hakinta."
   },
   "banList": {
     "add": "Mamnuucid Kudar",
@@ -4922,7 +4923,12 @@
       "sealingStopped": "Wax cusub laguma sir-dhigi doono xaruntan ilaa maamule xalliyo. Server-ku waxa laga yaabaa inuu ku tusayo taariikh ka duwan tan xubnaha kale.",
       "staleSigner": "Isbeddel dhowaan ka dhacay xaruntan waxaa saxeexay qalab uu milkiiluhu ka saaray ({{count}}).",
       "uncheckedTitle": "Lama hubin karin diiwaanka awoodda xaruntan",
-      "uncheckedBody": "Wax cusub laguma sir-qarin doono xaruntan ilaa hubintu ay guulaysato. Dib ayaa loo isku dayayaa…"
+      "uncheckedBody": "Wax cusub laguma sir-qarin doono xaruntan ilaa hubintu ay guulaysato. Dib ayaa loo isku dayayaa…",
+      "restoreHoldTitle": "Xaruntan waa la hakiyay soo celin awgeed",
+      "restoreHoldBody": "Seerfarka waxaa laga soo celiyay kayd. Ilaa maamulaha xaruntu ka qaado hakinta, wax isbeddel ah oo ku saabsan doorarka ama furayaasha lama aqbalo, waxaana la soo celin karaa oo keliya isbeddellada qalabku hore u hayeen. Fariimaha iyo wicitaannadu way sii socdaan.",
+      "restoreHoldLiftHint": "Ka qaad oo keliya marka qalab la isticmaalayay tan iyo kaydka uusan muujin isbeddel lumay oo xaruntan ah.",
+      "restoreHoldLift": "Ka qaad hakinta",
+      "restoreHoldLiftFailed": "Hakinta lama qaadin: qalabkani ma muujinayo in xaruntu cusub tahay. Marka hore soo celi isbeddellada lumay."
     },
     "pending": {
       "title": "Waxaa la sugayaa in maamule xaqiijiyo gelitaankaaga",

@@ -46,6 +46,8 @@ const mocks = vi.hoisted(() => ({
    * then, in the same hold, rotates every group they are the first member of.
    */
   signedIn: [] as string[],
+  /** The hubs on a restore hold, as their last chain read said (#3729 rule 7). */
+  held: new Set<string>(),
 }))
 
 vi.mock('./api', () => ({
@@ -65,6 +67,7 @@ vi.mock('./hub-chain', async importOriginal => ({
   appendKeyringLinks: vi.fn(async (_hub: string, _signer: string, next: (v: { state: HubChainState }, head: unknown) => Promise<unknown>) => {
     await next({ state: mocks.state as HubChainState }, { seq: 1, hash: '0'.repeat(64) })
   }),
+  hubRestoreHeld: vi.fn((hub: string) => mocks.held.has(hub)),
   loadHubChain: vi.fn(async () => {
     if (mocks.loadFails) throw mocks.loadFails
     return { ...mocks.status, verified: { state: mocks.state } }
@@ -506,5 +509,24 @@ describe('runAdminJobs across hubs', () => {
     await run
     // The jobs themselves still run one hub at a time, in order.
     expect(ran).toEqual(['start:hub-1', 'end:hub-1', 'start:hub-2', 'end:hub-2', 'start:hub-3', 'end:hub-3'])
+  })
+})
+
+// #3729 rule 7: a hub on a restore hold may hold a short chain this device
+// takes for current (one offline since the backup does), so no job signs
+// anything in it until a role manager lifts the hold.
+describe('runAdminJobs under a restore hold', () => {
+  afterEach(() => mocks.held.clear())
+
+  it('runs no job in a held hub, and every job in the hub beside it', async () => {
+    mocks.state = stateWith({ adminPerms: ALL, defined: [] })
+    mocks.held.add('hub-1')
+    const ran: string[] = []
+    const job = { id: 'probe', applies: () => true, async run(hubId: string) { ran.push(hubId) } }
+    await runAll(['hub-1', 'hub-2'], ADMIN, [job])
+    expect(ran).toEqual(['hub-2'])
+    mocks.held.clear()
+    await runAll(['hub-1'], ADMIN, [job])
+    expect(ran).toEqual(['hub-2', 'hub-1'])
   })
 })

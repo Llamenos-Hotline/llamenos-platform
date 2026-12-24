@@ -22,6 +22,9 @@ import {
   hubChainRejectedResponseSchema,
   hubChainResponseSchema,
   hubKeysRelayEventSchema,
+  liftRestoreHoldBodySchema,
+  liftRestoreHoldConflictResponseSchema,
+  liftRestoreHoldResponseSchema,
   type HubChainLink,
 } from '@protocol/schemas/hub-chain'
 import { KIND_HUB_KEYS } from '@shared/event-kinds'
@@ -31,6 +34,9 @@ import { audit, ERASED_ACTOR } from '../services/audit'
 import { ServiceError } from '../services/service-error'
 import { getConnectionManager } from '../lib/ws-manager'
 import { revokeSipIdentityIfRoleless } from '../telephony/registrar'
+import { restoreHoldResponseSchema } from '@protocol/schemas/common'
+import { requirePermission } from '../middleware/permission-guard'
+import vocabulary from '../../../packages/protocol/hub-chain-permissions.json'
 
 const routes = new Hono<AppEnv>()
 
@@ -70,8 +76,10 @@ routes.get('/',
   async (c) => {
     const hubId = c.get('hubId') as string
     const { from, limit } = c.req.valid('query')
-    const page = await c.get('services').hubChain.read(hubId, from, limit)
-    return c.json({ hubId, ...page })
+    const services = c.get('services')
+    const page = await services.hubChain.read(hubId, from, limit)
+    const held = await services.hubs.restoreHoldUntil(hubId)
+    return c.json({ hubId, ...page, ...(held ? { restoreHoldUntil: held.toISOString() } : {}) })
   },
 )
 
@@ -93,13 +101,17 @@ routes.post('/',
         description: 'The head moved (re-read, re-evaluate authority, re-sign and retry), or the link would leave no member able to manage roles (`chain_last_admin`)',
         content: { 'application/json': { schema: resolver(hubChainConflictResponseSchema) } },
       },
+      423: {
+        description: 'The hub is on a restore hold (#3729 rule 7): only a replay (`replay: true`) is taken until a role manager lifts it',
+        content: { 'application/json': { schema: resolver(restoreHoldResponseSchema) } },
+      },
     },
   }),
   validator('json', appendHubChainLinkBodySchema),
   async (c) => {
     const hubId = c.get('hubId') as string
     const services = c.get('services')
-    const { link, grants, replay } = c.req.valid('json')
+    const { link, grants, replay, heldSeq } = c.req.valid('json')
     const actor = c.get('pubkey')
     try {
       // A rotation's grants commit with its link, and a `group_epoch` whose
@@ -107,7 +119,7 @@ routes.post('/',
       // never on the chain held only by the memory of the device that made it.
       // A replay (#3729 rule 1) is any member's: a link a restore lost, signed
       // by whoever signed it, whose grants the restore lost with it.
-      const effects = await services.hubChain.append(hubId, link, { caller: actor, grants, replay })
+      const effects = await services.hubChain.append(hubId, link, { caller: actor, grants, replay, heldSeq })
       await audit(services.audit, 'hubChainLinkAppended', actor, {
         seq: link.seq,
         type: link.body.type,
@@ -153,6 +165,44 @@ routes.post('/',
         return c.json({ error: err.message, code: 'chain_last_admin' as const }, 409)
       }
       throw err
+    }
+  },
+)
+
+routes.post('/hold/lift',
+  describeRoute({
+    tags: ['Hubs'],
+    summary: "Lift the hub's restore hold",
+    description: 'A role manager lifts the restore hold (#3729 rule 7) once the links the restore lost are back. The device names the head it verified, which the server must hold, and its anchor: the head it held BEFORE that read. The anchor must be a link past the head the restore left the chain at, and on the server\'s chain. This is a weak, honest-client check: every verification moves a device\'s anchor to the server\'s head, so it guarantees only that some device has replayed a link past the restored head and the lifter has read it — a device offline since the backup passes it once it has. The anchor is the device\'s word, and a manager set on lifting early can name any link the chain holds. The real guard: while a device has replayed (and the crate verified) a link whose held head the server still lacks, no lift is accepted. A device holding lost links that has not replayed yet is protected only by the hold\'s time. The checks and the clear run in one transaction under the chain lock.',
+    responses: {
+      200: {
+        description: 'The hold is lifted; `wasHeld` says whether it was still in force',
+        content: { 'application/json': { schema: resolver(liftRestoreHoldResponseSchema) } },
+      },
+      ...authErrors,
+      409: {
+        description: 'The server\'s head is not the one the device verified (`chain_head_moved`: verify again), the device\'s anchor is not a link past the restored head that the server holds (`restore_anchor_not_past`), or a device replayed a link the server still lacks (`restore_chain_behind`)',
+        content: { 'application/json': { schema: resolver(liftRestoreHoldConflictResponseSchema) } },
+      },
+    },
+  }),
+  requirePermission(vocabulary.roleManagement),
+  validator('json', liftRestoreHoldBodySchema),
+  async (c) => {
+    const hubId = c.get('hubId') as string
+    const services = c.get('services')
+    const { head: verified, anchor } = c.req.valid('json')
+    const lift = await services.hubChain.liftRestoreHold(hubId, verified, anchor)
+    switch (lift.kind) {
+      case 'head_moved':
+        return c.json({ error: 'The hub\'s chain is not at the head your device verified: verify it again', code: 'chain_head_moved' as const, head: lift.head }, 409)
+      case 'anchor_not_past':
+        return c.json({ error: `Your device held no link past the restored head (seq ${lift.restoredSeq}) that the server now holds: a device that held more must replay first`, code: 'restore_anchor_not_past' as const }, 409)
+      case 'chain_behind':
+        return c.json({ error: `A device replayed the link at seq ${lift.behindSeq}, which the server still lacks: the hold stays until it is back`, code: 'restore_chain_behind' as const }, 409)
+      case 'lifted':
+        if (lift.wasHeld) await audit(services.audit, 'hubRestoreHoldLifted', c.get('pubkey'), { seq: lift.head?.seq ?? 0, anchorSeq: anchor.seq }, undefined, hubId)
+        return c.json({ wasHeld: lift.wasHeld })
     }
   },
 )

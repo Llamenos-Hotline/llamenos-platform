@@ -182,10 +182,11 @@ Order:
 
 1. Stop every service Compose project under `{{ app_dir }}/services/*/`
 2. Decrypt and restore the config archive (the whole `services/` tree, plus the Caddyfile)
-3. Start PostgreSQL only; drop, recreate and `pg_restore` the database
-4. Validate — count tables in the `public` schema; **fail loudly if zero**
-5. Stop RustFS, write the restored objects back into its data volume, start it
-6. Start every service Compose project and wait for `/api/health`
+3. Start PostgreSQL only; `pg_restore` into a side database and check it holds every table the dump lists
+4. Put every hub in the side database on a **restore hold** (see [The restore hold](#the-restore-hold)); if that fails, the play stops and the live database is not replaced
+5. Swap the side database in, then validate: count tables in the `public` schema; **fail loudly if zero**
+6. Stop RustFS, write the restored objects back into its data volume, start it
+7. Start every service Compose project and wait for `/api/health`
 
 ### Point-in-time (from a specific backup)
 
@@ -253,7 +254,10 @@ this:
 - The next time a hub admin opens the app, it rotates each unheld group to
   a new epoch (recorded with the reason `restore`) and grants it to the
   members. A member's own user group is rotated by that member's app. From
-  then on the hub encrypts normally.
+  then on the hub encrypts normally. That rotation is a new chain link, so
+  the [restore hold](#the-restore-hold) refuses it: inbound messages wait on
+  `epoch_unheld` until the hold is lifted. Lift it as soon as the lost links
+  are back.
 
 What was encrypted to the lost epoch before the backup is still readable by
 the devices that hold it. What was encrypted to it after the backup is gone
@@ -308,13 +312,157 @@ at a position it has already verified raises the fork alert and keeps
 encryption stopped in that hub. A restore cannot produce that state, but a
 server rewriting history can, and the two are never treated the same.
 
+**Put back the removal of an admin first, before anything else.** An admin
+removed after the backup is listed as an admin again on the restored
+server, with every power an admin has, until the link that removed them is
+back. Ask a hub admin who saw that removal to open the app and restore the
+lost links before anyone else does anything in the hub.
+
 **After a restore, let members' devices reconnect before anyone changes a
 role, invites someone or removes a member.** A change written to the
 restored server first takes a position in the chain that devices have
 already seen holding a different link. For those devices the hub is then
-forked, and there is no route back from that. Ask one admin who was active
-since the backup to open the app and restore the lost links. Check that
-their banner has cleared. Then let normal administration resume.
+forked, and there is no route back from that. The restore hold below makes
+the server refuse such a change until a hub admin lifts it.
+
+#### The restore hold
+
+The restore playbook puts every hub on a restore hold in the restored
+database before it replaces the live one, so the app never serves a restored
+database without the hold. With the hold it records each hub's restored
+head: the last link the backup holds. The hold lasts `restore_hold_hours`
+(72 by default; set it with `-e restore_hold_hours=N`) unless a hub admin
+lifts it first. `N` must be a whole number, at least 1: the playbook refuses
+0 before it touches anything, because a restored database without the hold
+must never go live. While a hub is held:
+
+- **Only lost links go back on its chain.** The server takes a hub link
+  only as a re-submission of one a device already verified. Any new change
+  (a role change, an invite approval, a removal, a key rotation) is refused
+  with `restore_hold`. Every app also stops running its automatic admin work
+  in the hub. Without the hold, an admin device that was offline since the
+  backup would see the restored chain as current and sign its work onto it,
+  which forks the hub for everyone who saw the lost links.
+- **Sign-ins are paused for members who cannot lift it.** A user whose every
+  hub is held, and who is an admin (manages roles) in none of them, is told
+  that sign-in is paused, whether they sign in with a key, unlock with their
+  PIN or use a passkey. A member removed after the backup is listed in the
+  hub again until their removal is put back, and this keeps their app out
+  meanwhile. Members who are already signed in carry on working.
+- **Calls, messages and replies to callers continue.** Inbound calls and
+  messages are received as usual. A reply a responder sends on an SMS,
+  WhatsApp or Signal thread goes out even while their app shows the server
+  as behind: the server encrypts it for the hub, as it does the caller's own
+  message.
+- **The header clean-up pass does not run.** It decides from the chain
+  which encrypted copies nobody can still open, and its deletions cannot be
+  undone, so it waits for the hold to be lifted.
+
+**Lifting the hold.** Put back the removal of any admin first (see above).
+Then ask a hub admin who was using the app since the backup to open it.
+Their banner offers to restore the lost links. Once that has worked and the
+banner reads *"This hub is on a restore hold"*, the admin can choose **Lift
+the hold**. Do it promptly: until it is lifted, the `restore` rotation of
+every group whose key the restore lost is refused, and inbound messages to
+those groups wait on `epoch_unheld`.
+
+The server lifts the hold only when all of these hold:
+
+- the device verified the hub's chain at exactly the head the server holds;
+- the device's own record of the chain, from before it read the server's
+  chain to lift, ends at a link *past the restored head*, and the server
+  now holds that very link;
+- no device has re-submitted a link the server still lacks (see below).
+
+The second check is weaker than it reads. Every time an app reads the
+hub's chain, its record moves up to the server's head, and the desktop app
+reads every hub an admin belongs to in the background, held or not. So as soon as
+**any** device has put back one link past the restored head, an admin
+whose device was offline since the backup holds a record that passes once
+their app has read the result. What the check does guarantee is that no
+lift happens before at least one lost link is back, and that the lifting
+device has seen it. Before that, the server refuses the lift
+(`restore_anchor_not_past`).
+
+The real guard is the third check, and it covers only devices that have
+already re-submitted. A device that saw newer changes but has not been
+opened since the restore is protected by nothing but the hold's time. So
+before you lift, wait until the admins and members who were using the app
+since the backup have opened it and their banners no longer show the hub
+as behind. The checks are made against what an honest app reports: the
+hold protects the hub's availability and the members whose apps follow the
+rules, not against an admin set on lifting it early.
+
+If nobody's device saw a change after the backup, nobody can lift the hold,
+and it lapses at its time.
+
+**Admins who use only the mobile apps cannot lift the hold yet.** The
+Android and iOS apps put the lost links back, but they have no **Lift the
+hold** action (it is planned). An admin with only a phone can either let
+the hold lapse at its time, or ask you, the operator, to end it as below
+once the banners show the links are back.
+
+**When the hold does not lapse.** Each re-submission names the newest link
+the device holds. Once the server has checked the re-submitted link and
+found it valid, it records that name, even if it then refuses the link for
+another reason. A re-submitted link that does not check out records
+nothing. While the server's chain is short of a link a device said it
+holds, the hold stays past its time, and no lift is accepted
+(`restore_chain_behind`). That covers a re-submission that stopped part-way,
+including one that stopped at a link the server can no longer take (see
+the next section), as long as the device put back a valid link first. The hub then
+stays held until the links are back, or until you decide to end it. Ending
+it is a deliberate operator action on the host, for a hub you have decided
+to let go on from a short chain, knowing that the devices holding the
+missing links will see a fork:
+
+```bash
+docker compose -f /opt/llamenos/services/postgres/docker-compose.yml \
+  exec -T postgres psql -U llamenos -d llamenos -c \
+  "UPDATE hubs SET restore_hold_until = NULL, restore_head_seq = NULL, restore_behind_seq = NULL WHERE id = '<hub id>'"
+```
+
+What the hold does not do:
+
+- A member removed after the backup who **does not sign in**, but has an app
+  that is still open, or sends signed requests directly, can still reach the
+  hub until their removal is put back. Restore the lost links first thing.
+- A re-submission is the device's word. The server cannot tell a lost link
+  from a new one its own signer sends the same way. The hold stops honest
+  devices from forking the hub. It does not stop a member set on doing it,
+  who could sign changes anyway. The same goes for the newest link a
+  re-submission names: a member who holds a real lost link could re-submit
+  it naming a newer one that does not exist, and keep the hold from
+  lapsing. A link that does not check out names nothing. That costs only
+  availability, and you end it as above.
+- The hold is the server's word too. A server that lied about it could only
+  refuse things, which it can do anyway.
+
+#### An account registered after the backup
+
+The server's copy of such an account is gone: its profile, its devices, its
+passkeys and its own signed device list (user chain). Its app finds that the
+server no longer knows its keys and cannot sign in. The person needs a new
+invite from a hub admin.
+
+The hub links that gave the account its membership were signed by an admin.
+They go back like any other lost link, and every other member's device keeps
+verifying the hub (a member whose user chain the server does not hold is
+read as *behind*, never as a fork). One part does not go back yet. Each
+member's app signs one hub link of its own at first launch, so an account
+that opened the app after the backup has signed at least one. Putting that
+link back needs the account's user chain on the server. Other members can
+re-submit a user chain only for an account the server still has, and this
+one is gone. Until a release fixes this (tracked in #3729), the chain cannot
+be brought past that member's first link of their own. Devices that saw it
+stay *behind* and seal nothing in that hub. Once one of them has
+re-submitted the admin-signed links before it (each re-submission names the
+newest link the device holds), the server knows it is behind: the hold no longer
+lapses and no admin can lift it (`restore_chain_behind`), so the hub stays
+held until you end the hold as above. Do not re-invite that member or end
+the hold while devices still show the hub as behind: the new member's
+approval is a new link, and it would take a position those devices hold a
+different link for, which forks the hub for them.
 
 A device that only ever held an invite for the hub, and had never verified
 its chain, holds no links it could re-submit. If the restore removed the

@@ -1234,6 +1234,19 @@ follows.
   takes such a link from a member of a hub whose chain names that user, and checks it exactly as
   it checks a new link. On every verification, a client also replays in full each user chain the
   server serves a strict prefix of, so a lost device removal past every pinned head goes back too.
+- **The restore hold (#3729 rule 7).** The restore procedure sets a hold on every hub
+  (`hubs.restore_hold_until`). While it is in force, `GET /hubs/:hubId/chain` carries
+  `restoreHoldUntil`, and the server refuses with `423 restore_hold`: any hub link that is not a
+  replay, the re-wrap pass (`POST /hubs/:hubId/keys/header-work`), and the sign-in
+  (`POST /auth/login`, `GET /auth/me`, `POST /webauthn/login/verify`) of a user every one of whose
+  hubs is held and who holds role management in none of them. A client signs no admin job in a hub
+  whose last chain read carried `restoreHoldUntil`. No device clock is involved: the server leaves
+  the field out once the hold is lifted or lapses. A role manager lifts the hold with
+  `POST /hubs/:hubId/chain/hold/lift {head}`, naming the head their device verified the hub at.
+  The server refuses it (`409 chain_head_moved`) unless it holds exactly that head. A client
+  offers this only while the hub verifies, never while it is `behind`, and never on its own. Reads,
+  inbound traffic and a carrier reply that falls back to the server seal (#3247) are not held. The
+  hold is the server's word, and a lying server can only refuse, which it can do anyway.
 - **Every client resumes.** Once the server holds the links again, each client's next verification
   passes against its unchanged anchor. A client whose anchor is at or below the restored head never
   sees any of this: it follows the restored chain.

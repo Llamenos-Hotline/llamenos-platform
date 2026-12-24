@@ -184,6 +184,19 @@
             (3, 'volunteer-c', '{{ roundtrip_marker }}-three');
           CREATE TABLE shifts (id integer PRIMARY KEY, label text NOT NULL);
           INSERT INTO shifts VALUES (1, 'overnight'), (2, 'weekend');
+          -- The tables the restore hold (#3729 rule 7) reads and writes in the
+          -- side database before the swap: every app dump carries them. hubs
+          -- is written without the hold's columns, as a dump taken before
+          -- their migration would be, so the restore must add them. hub-b
+          -- has no chain: its recorded head is NULL.
+          CREATE TABLE hubs (id text PRIMARY KEY, name text NOT NULL);
+          INSERT INTO hubs VALUES ('hub-a', 'Hub A'), ('hub-b', 'Hub B');
+          CREATE TABLE hub_chain_links (
+            hub_id  text    NOT NULL REFERENCES hubs (id),
+            seq     integer NOT NULL CHECK (seq >= 1),
+            PRIMARY KEY (hub_id, seq)
+          );
+          INSERT INTO hub_chain_links VALUES ('hub-a', 1), ('hub-a', 2), ('hub-a', 3);
           SQL
       changed_when: true
 
@@ -342,7 +355,7 @@
           set -euo pipefail
           docker compose -f {{ llamenos_compose_postgres }} exec -T postgres \
             psql -U llamenos -d llamenos -v ON_ERROR_STOP=1 \
-            -c "DROP TABLE IF EXISTS crisis_notes, shifts CASCADE;"
+            -c "DROP TABLE IF EXISTS crisis_notes, shifts, hub_chain_links, hubs CASCADE;"
           docker compose -f {{ llamenos_compose_rustfs }} exec -T rustfs \
             sh -c 'rm -rf /data/llamenos-files'
       changed_when: true
@@ -403,6 +416,23 @@
       register: rt_restored_shifts
       changed_when: false
 
+    # The hold is set from restore_hold_hours (verify-backup-restore.sh
+    # passes it to both plays); the hours left are read back rounded down,
+    # so a hold of restore_hold_hours set a few seconds ago reads one less.
+    - name: Read the restore hold the restore put on every hub
+      ansible.builtin.shell:
+        executable: /bin/bash
+        cmd: |
+          set -euo pipefail
+          docker compose -f {{ llamenos_compose_postgres }} exec -T postgres \
+            psql -U llamenos -d llamenos -tAc \
+            "SELECT id || '|' || coalesce(restore_head_seq::text, 'none') || '|'
+              || coalesce(restore_behind_seq::text, 'none') || '|'
+              || coalesce(floor(extract(epoch FROM restore_hold_until - now()) / 3600)::text, 'unheld')
+             FROM hubs ORDER BY id"
+      register: rt_restored_holds
+      changed_when: false
+
     - name: Read the restored object back
       ansible.builtin.shell:
         executable: /bin/bash
@@ -429,6 +459,7 @@
           Before backup : {{ rt_before.stdout_lines | default(['(not captured)']) }}
           After restore : {{ rt_restored.stdout_lines }}
           Shifts        : {{ rt_restored_shifts.stdout_lines }}
+          Restore holds : {{ rt_restored_holds.stdout_lines }}
           Object store  : {{ rt_restored_object.stdout | default('(missing)') }}
           Service .env  : SERVER_SECRET present = {{ rt_restored_env.stdout | trim }}
 
@@ -448,6 +479,18 @@
           - rt_restored_shifts.stdout_lines | length == 2
           - "'1|overnight' in rt_restored_shifts.stdout_lines"
         fail_msg: "Restored shifts do not match: {{ rt_restored_shifts.stdout_lines }}"
+        quiet: true
+
+    - name: Assert every hub came back on a restore hold, with the head the restore left it at
+      ansible.builtin.assert:
+        that:
+          - rt_restored_holds.stdout_lines | length == 2
+          - "'hub-a|3|none|' ~ (restore_hold_hours | int - 1) in rt_restored_holds.stdout_lines"
+          - "'hub-b|none|none|' ~ (restore_hold_hours | int - 1) in rt_restored_holds.stdout_lines"
+        fail_msg: >-
+          The restored hubs are not each held for {{ restore_hold_hours }}h with
+          the head their chain was restored at (id|head|behind|hours left):
+          {{ rt_restored_holds.stdout_lines }}
         quiet: true
 
     - name: Assert the object store came back
@@ -472,4 +515,5 @@
         msg: >-
           Backup/restore round trip verified: database content, object
           store and service configuration were destroyed and recovered
-          from encrypted backups, and no artifact leaked a secret.
+          from encrypted backups, every hub came back on a restore hold,
+          and no artifact leaked a secret.

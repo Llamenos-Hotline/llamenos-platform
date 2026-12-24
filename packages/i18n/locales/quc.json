@@ -196,7 +196,8 @@
     "selectBackupFile": "Tacha' ri ruyakb'al wuj",
     "passkeyLoginFailed": "Man xtikir ta xok rik'in ewan etal",
     "loginFailed": "Login failed",
-    "failedUpdateAvailability": "Failed to update availability"
+    "failedUpdateAvailability": "Failed to update availability",
+    "restoreHold": "Ri okibʼal xtaneb' are kakitzalij ri server che jun kopia. Chatojtobʼej chik are chi ri administrador re ri centro xresaj ri tanem."
   },
   "banList": {
     "add": "Titz'aqatisax Q'atoj",
@@ -4922,7 +4923,12 @@
       "sealingStopped": "Man kab'an ta chi k'u'x ri k'ak' pa we k'olib'al chi' are taq jun ajchak'ib' kusolij. Rik'in jub'iq' ri server kuk'ut jun jalan nab'e chawe chuwach ri e kik'.",
       "staleSigner": "Jun k'ak' jalwachinik pa we k'olib'al xb'an ruk' jun ch'akb'al ri xresaj ri rajaw ({{count}}).",
       "uncheckedTitle": "Man xkwin ta xnik'oj ri utz'ib'axik ri uchuqa'b' we jun k'olib'al",
-      "uncheckedBody": "Man k'o ta jun k'ak' xtewax pa we jun k'olib'al k'a xtutzin na ri nik'oxik. Kitij chi jumul…"
+      "uncheckedBody": "Man k'o ta jun k'ak' xtewax pa we jun k'olib'al k'a xtutzin na ri nik'oxik. Kitij chi jumul…",
+      "restoreHoldTitle": "Le jun centro ri' xtaneb' rumal ri kitzalixik",
+      "restoreHoldBody": "Ri server xtzalix che jun kopia. Kʼa are taj kresaj ri tanem jun administrador re ri centro, man kakʼamawarisax ta jalwachinik pa ri roles o ri llaves, xa ri jalwachinik ri kʼo chi pa ri dispositivos kʼo kʼu kakowin kakitzalij. Ri mensajes rachiʼl ri llamadas kekʼojeʼ na.",
+      "restoreHoldLiftHint": "Chawesaj xa are chi jun dispositivo ri xkoj tzaqat che ri kopia man kukʼut ta jalwachinik ri xsach che le jun centro ri'.",
+      "restoreHoldLift": "Chesaj ri tanem",
+      "restoreHoldLiftFailed": "Man xesax ta ri tanem: le dispositivo ri' man kukʼut ta chi ri centro kʼo pa ri kʼakʼ. Nabʼe chatzalij ri jalwachinik ri xsachik."
     },
     "pending": {
       "title": "Tajin kak'iy chi jun b'anel kujikib'aj ri awokem",

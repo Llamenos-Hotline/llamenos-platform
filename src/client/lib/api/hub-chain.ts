@@ -2,6 +2,9 @@ import { request } from './client'
 import type { AppendHubChainLinkBody, GroupGrant } from '@protocol/schemas/sealed'
 import type {
   AppendHubChainLinkResponse,
+  ChainHead,
+  LiftRestoreHoldBody,
+  LiftRestoreHoldResponse,
   HubChainLink,
   HubChainResponse,
   HubErasedMembersResponse,
@@ -18,17 +21,30 @@ export async function getHubChainPage(hubId: string, from: number) {
 }
 
 /**
+ * Lift the hub's restore hold (#3729 rule 7), naming the head this device
+ * verified and the anchor it held before that read; the server refuses (409)
+ * when it holds another head, or when the anchor is not a link past the
+ * restored head that it holds.
+ */
+export async function liftHubRestoreHold(hubId: string, head: ChainHead, anchor: ChainHead) {
+  return request<LiftRestoreHoldResponse>(`/hubs/${encodeURIComponent(hubId)}/chain/hold/lift`, {
+    method: 'POST',
+    body: JSON.stringify({ head, anchor } satisfies LiftRestoreHoldBody),
+  })
+}
+
+/** The replay half of an append body: the seq of the head the replaying device holds (#3729 rule 7). */
+type HubChainReplay = Required<Pick<AppendHubChainLinkBody, 'heldSeq'>>
+
+/**
  * Append one signed link; a 409 means the head moved (re-read, re-evaluate,
  * re-sign). A `group_epoch` link goes with its epoch's `grants` (`rotateGroup`'s
- * answer): the server stores both or neither.
+ * answer): the server stores both or neither. `replay`: a faithful
+ * re-submission of a link a server restored from a backup lost (#3729 rule 1),
+ * whoever signed it; it carries no grants. Every new link is this device's own.
  */
-/**
- * Append one link. `replay`: a faithful re-submission of a link a server
- * restored from a backup lost (#3729 rule 1), whoever signed it; it carries no
- * grants. Every new link is this device's own.
- */
-export async function appendHubChainLink(hubId: string, link: HubChainLink, grants?: GroupGrant[], replay = false) {
-  const body: AppendHubChainLinkBody = replay ? { link, replay } : grants && grants.length > 0 ? { link, grants } : { link }
+export async function appendHubChainLink(hubId: string, link: HubChainLink, grants?: GroupGrant[], replay?: HubChainReplay) {
+  const body: AppendHubChainLinkBody = replay ? { link, replay: true, heldSeq: replay.heldSeq } : grants && grants.length > 0 ? { link, grants } : { link }
   return request<AppendHubChainLinkResponse>(`/hubs/${encodeURIComponent(hubId)}/chain`, {
     method: 'POST',
     body: JSON.stringify(body),

@@ -132,6 +132,29 @@ export const hubs = pgTable('hubs', {
    * adding it moves no existing schedule.
    */
   timezone: text('timezone').notNull().default('UTC'),
+  /**
+   * The restore hold (#3729 rule 7): set by the restore procedure on every hub,
+   * cleared by a role manager whose device reports the hub current, or lapsed
+   * at this time. While it is in the future the server takes hub links only as
+   * replays, refuses the sign-in of a member who manages roles in no hub that is
+   * not held, and runs no re-wrap pass (`apps/worker/lib/restore-hold.ts`).
+   * `null`: not held.
+   */
+  restoreHoldUntil: timestamp('restore_hold_until', { withTimezone: true }),
+  /**
+   * The seq of the head the restore left this hub's chain at, recorded by the
+   * restore procedure with the hold (`null`: the chain was empty). A lift is
+   * accepted only from a device whose anchor, held before it read the chain
+   * to lift, is a link past it that the server now holds.
+   */
+  restoreHeadSeq: integer('restore_head_seq'),
+  /**
+   * The highest seq a device replayed during the hold, whether or not the
+   * replay was taken. While the chain's head is below it the server is known
+   * to lack a link a device holds, so the hold does not lapse and no lift is
+   * accepted (`apps/worker/lib/restore-hold.ts`).
+   */
+  restoreBehindSeq: integer('restore_behind_seq'),
   createdBy: text('created_by').notNull(),
   createdAt: timestamp('created_at', { withTimezone: true })
     .notNull()

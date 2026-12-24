@@ -196,7 +196,8 @@
     "selectBackupFile": "Yedek dosyası seçin",
     "passkeyLoginFailed": "Geçiş anahtarı ile giriş başarısız",
     "loginFailed": "Login failed",
-    "failedUpdateAvailability": "Failed to update availability"
+    "failedUpdateAvailability": "Failed to update availability",
+    "restoreHold": "Sunucu bir yedekten geri yüklenirken oturum açma duraklatıldı. Bir merkez yöneticisi beklemeyi kaldırınca yeniden deneyin."
   },
   "banList": {
     "add": "Engel Ekle",
@@ -4922,7 +4923,12 @@
       "sealingStopped": "Bir yönetici bunu çözene kadar bu merkezde yeni hiçbir şey şifrelenmeyecek. Sunucu size diğer üyelerden farklı bir geçmiş gösteriyor olabilir.",
       "staleSigner": "Bu merkezdeki yakın tarihli bir değişiklik, sahibinin kaldırdığı bir cihazla imzalandı ({{count}}).",
       "uncheckedTitle": "Bu merkezin yetki kaydı denetlenemedi",
-      "uncheckedBody": "Denetim başarılı olana kadar bu merkezde yeni hiçbir şey şifrelenmeyecek. Yeniden deneniyor…"
+      "uncheckedBody": "Denetim başarılı olana kadar bu merkezde yeni hiçbir şey şifrelenmeyecek. Yeniden deneniyor…",
+      "restoreHoldTitle": "Bu merkez geri yükleme nedeniyle beklemede",
+      "restoreHoldBody": "Sunucu bir yedekten geri yüklendi. Bir merkez yöneticisi beklemeyi kaldırana kadar rol veya anahtar değişikliği kabul edilmez ve yalnızca cihazların zaten sahip olduğu değişiklikler geri yüklenebilir. Mesajlar ve aramalar devam eder.",
+      "restoreHoldLiftHint": "Yalnızca yedekten bu yana kullanılan bir cihaz bu merkez için kayıp değişiklik göstermediğinde kaldırın.",
+      "restoreHoldLift": "Beklemeyi kaldır",
+      "restoreHoldLiftFailed": "Bekleme kaldırılmadı: bu cihaz merkezi güncel göstermiyor. Önce kayıp değişiklikleri geri yükleyin."
     },
     "pending": {
       "title": "Erişiminizin bir yönetici tarafından onaylanması bekleniyor",

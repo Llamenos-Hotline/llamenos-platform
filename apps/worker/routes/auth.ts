@@ -1,4 +1,7 @@
 import { Hono } from 'hono'
+import { RESTORE_HOLD_STATUS, restoreHoldError, restoreHoldRefusesSignIn } from '../lib/restore-hold'
+import { serviceErrorBody } from '../services/service-error'
+import { restoreHoldResponseSchema } from '@protocol/schemas/common'
 import { describeRoute, resolver } from 'hono-openapi'
 import { validator } from '../openapi/validator'
 import type { AppEnv } from '../types'
@@ -37,6 +40,10 @@ auth.post('/login',
         },
       },
       ...publicErrors,
+      423: {
+        description: 'Every hub of the user is on a restore hold and they manage roles in none (#3729 rule 7)',
+        content: { 'application/json': { schema: resolver(restoreHoldResponseSchema) } },
+      },
     },
   }),
   validator('json', loginBodySchema),
@@ -84,6 +91,13 @@ auth.post('/login',
       // A deactivated account gets the same answer as an unknown key, before the
       // role restore below can touch it.
       if (!volunteer || !volunteer.active) return c.json({ error: 'Authentication failed' }, 401)
+
+      // The restore hold (#3729 rule 7): a member removed since the backup is
+      // listed again until their removal is replayed. Said after the signature
+      // checked out, so it tells only the key's holder that the hub is held.
+      if (await restoreHoldRefusesSignIn(services, volunteer)) {
+        return c.json(serviceErrorBody(restoreHoldError('Sign-in is paused')), RESTORE_HOLD_STATUS)
+      }
 
       // Defensive: if this pubkey matches ADMIN_PUBKEY but has lost its admin role
       // (e.g., due to a race condition during test-reset), restore it immediately.
@@ -170,6 +184,10 @@ auth.get('/me',
         },
       },
       ...authErrors,
+      423: {
+        description: 'Every hub of the user is on a restore hold and they manage roles in none (#3729 rule 7)',
+        content: { 'application/json': { schema: resolver(restoreHoldResponseSchema) } },
+      },
     },
   }),
   async (c) => {
@@ -177,6 +195,14 @@ auth.get('/me',
     const pubkey = c.get('pubkey')
     const user = c.get('user')
     const allRoles = c.get('allRoles')
+
+    // The restore hold (#3729 rule 7): every app reads its profile here when
+    // it is unlocked, so this is the sign-in of a device that already holds
+    // its keys, as /auth/login is for one importing them. A member already
+    // signed in keeps working; their next sign-in waits for the hold.
+    if (await restoreHoldRefusesSignIn(services, user)) {
+      return c.json(serviceErrorBody(restoreHoldError('Sign-in is paused')), RESTORE_HOLD_STATUS)
+    }
 
     // Describes the account for client UI gating: everything the user holds,
     // globally or in any hub. A member whose roles are all hub-scoped (hub
