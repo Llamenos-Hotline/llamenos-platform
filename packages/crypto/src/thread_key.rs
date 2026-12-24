@@ -239,6 +239,41 @@ pub fn verify_record(
     Ok(())
 }
 
+/// Rule 5 for a READER: a signed generation's `signerUser` is a member of one
+/// of the groups its `thread_key` tier is sealed to, in the chain-derived state
+/// at the `head` it pins — judged where it signed, like [`verify_record`], so
+/// the thread's history stays adoptable after the signer leaves the group. A
+/// hub member who reads none of a thread's groups may not choose its key: such
+/// a generation is refused (`thread_unauthorised_signer`). The crate's mint and
+/// the server's write guard ask the same of the CURRENT state
+/// (`thread_mint_not_reader`); this is the check a client makes for itself on
+/// adoption, never trusting that the server applied it. Call it on a record
+/// [`verify_record`] has accepted.
+pub fn check_signer_reads(ctx: &HubContext, generation: &Generation) -> Result<(), CryptoError> {
+    let Some(sd) = signed_part(&generation.record)? else {
+        return Ok(());
+    };
+    let at = ctx.state_at(sd.head)?;
+    let reads = generation.sealed.headers.iter().any(|h| {
+        h.hk == HeaderKind::Group as u8
+            && h.tier == Tier::ThreadKey as u8
+            && at.groups.iter().any(|g| {
+                crate::ct_hex_eq(&g.group, &h.rid) && g.members.iter().any(|m| m == sd.user)
+            })
+    });
+    if reads {
+        Ok(())
+    } else {
+        Err(rej(
+            "thread_unauthorised_signer",
+            format!(
+                "{} read none of generation {}'s groups at seq {}, where it signed it",
+                sd.user, generation.record.gen, sd.head.seq
+            ),
+        ))
+    }
+}
+
 /// Whether anything NEW may be sealed to a verified generation: its signer
 /// holds the secret, so a signer whose device has since been removed, or whose
 /// role has since been revoked, is refused (`thread_signer_revoked`) — as a
