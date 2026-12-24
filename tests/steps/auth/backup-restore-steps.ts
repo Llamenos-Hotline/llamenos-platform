@@ -172,6 +172,11 @@ When('I choose my encrypted backup file using only the keyboard', async ({ page,
   const focusedTestId = () => page.evaluate(
     () => document.activeElement?.getAttribute('data-testid') ?? null,
   )
+  // The walk starts once the login page has rendered. "I am on the login
+  // screen" waits only for domcontentloaded, and a Tab pressed before React
+  // renders moves nothing: on a loaded runner the page appeared with four of
+  // the twelve presses left, and focus stopped on the theme buttons.
+  await expect(page.getByTestId('backup-file-btn')).toBeVisible({ timeout: Timeouts.ELEMENT })
   for (let i = 0; i < 12 && (await focusedTestId()) !== 'backup-file-btn'; i++) {
     await page.keyboard.press('Tab')
   }
