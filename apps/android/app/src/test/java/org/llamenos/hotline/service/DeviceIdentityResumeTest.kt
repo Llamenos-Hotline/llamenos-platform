@@ -42,6 +42,7 @@ import org.llamenos.protocol.DistributePukEnvelopesBody
 import org.llamenos.protocol.DistributePukEnvelopesBodyEnvelope
 import org.llamenos.protocol.DistributePukEnvelopesResponse
 import org.llamenos.protocol.SigchainLinkRecord
+import org.llamenos.protocol.SigchainLinkType
 import org.llamenos.protocol.SigchainResponse
 import org.llamenos.protocol.SigchainResponseLink
 import java.security.MessageDigest
@@ -368,8 +369,8 @@ class DeviceIdentityResumeTest {
         assertEquals("${device.user}:2:${links[1].hash}", store.retrieve(KeystoreService.KEY_SIGCHAIN_HEAD))
     }
 
-    private fun cryptoLinksJson(): String = JsonArray(
-        links.map { l ->
+    private fun cryptoLinksJson(chain: List<SigchainResponseLink> = links): String = JsonArray(
+        chain.map { l ->
             buildJsonObject {
                 put("seq", l.seqNo)
                 put("prevHash", l.prevHash?.let { JsonPrimitive(it) } ?: JsonNull)
@@ -660,6 +661,49 @@ class DeviceIdentityResumeTest {
         assertEquals(listOf(forged), links)
         coVerify(exactly = 0) { cryptoService.createSigchainLink(any(), any(), any(), any(), any()) }
         assertEquals(head, store.retrieve(KeystoreService.KEY_SIGCHAIN_HEAD))
+    }
+
+    /**
+     * [chain] re-signed from its genesis with [timestamp]: the same links, the same
+     * user and device, every hash recomputed — a chain that verifies but forks from
+     * [chain] at seq 1.
+     */
+    private fun forkedFromGenesis(chain: List<SigchainResponseLink>, timestamp: String): List<SigchainResponseLink> {
+        var prev: String? = null
+        return chain.mapIndexed { i, l ->
+            val ts = if (i == 0) timestamp else l.timestamp
+            val h = entryHash(l.seqNo.toLong(), prev, ts, l.signerDeviceID, l.signerPubkey, l.payload.toString())
+            l.copy(timestamp = ts, prevHash = prev, hash = h).also { prev = h }
+        }
+    }
+
+    /**
+     * #4047 (F1): the chain re-fetched after this device's own `puk_epoch` append is
+     * recorded only if it extends the head this device holds. A server that answers
+     * the re-fetch with a fork — a valid chain of the same user that does not carry
+     * the held genesis — is refused, and the held head stays where it was.
+     */
+    @Test
+    fun `a re-fetch after the puk_epoch append that forks from the held head is not recorded`() = runTest(testDispatcher) {
+        coEvery { apiService.getSigchain(any()) } answers {
+            val served = links.toList()
+            if (served.any { it.linkType == SigchainLinkType.PukEpoch.value }) {
+                forkedFromGenesis(served, "2026-12-24T00:00:00Z").let { SigchainResponse(links = it) }
+            } else {
+                SigchainResponse(links = served)
+            }
+        }
+
+        val result = manager().ensureIdentity()
+
+        assertTrue(result.isFailure)
+        assertTrue(
+            result.exceptionOrNull()?.message,
+            result.exceptionOrNull()?.message.orEmpty().contains("does not extend the head this device verified"),
+        )
+        // The fork verifies on its own: only the held head refuses it.
+        verify(cryptoLinksJson(forkedFromGenesis(links, "2026-12-24T00:00:00Z")))
+        assertEquals("${device.user}:1:${links[0].hash}", store.retrieve(KeystoreService.KEY_SIGCHAIN_HEAD))
     }
 
     /** The fields a link is signed and chained over, as sent or as stored. */
