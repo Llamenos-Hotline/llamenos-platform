@@ -289,6 +289,16 @@ async function knownUserChains(hubId: string, served: CrateSigchainLink[][]): Pr
  * read-modify-write — read it, verify against it, advance it — and two of them
  * interleaving let a server time a SHORTER chain to finish last and roll the
  * anchor back, so a fork above the regressed anchor would pass (#3133 review).
+ *
+ * THE PER-HUB ORDERING INVARIANT (#4069): a hub's items run one at a time, in
+ * the order they were queued — no item is reordered, dropped or run beside
+ * another of the same hub, whoever queued it. Two appends to one hub never
+ * interleave. User work goes first by not queueing background work early,
+ * never by jumping a queue: the admin job runner queues a step only when it is
+ * about to run it, after every queued item has run (`runAdminJobsNow` in
+ * admin-jobs.ts). So a user action in hub H waits at most for H's one item in
+ * flight, and a background step that runs after a user append verifies again
+ * and decides on the head that append left.
  */
 const hubQueues = new Map<string, Promise<unknown>>()
 function serialisedForHub<T>(hubId: string, step: () => Promise<T>): Promise<T> {
