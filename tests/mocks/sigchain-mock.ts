@@ -530,6 +530,68 @@ export function pukWrapAad(deviceId: string): Uint8Array {
   return utf8ToBytes(`${LABEL_PUK_WRAP_TO_DEVICE}:${deviceId}`)
 }
 
+/**
+ * A user-chain link in the crate's shape, from either shape the crate accepts
+ * (`sigchain::link_from_any_shape`): its own, or the server's record (`seqNo`,
+ * `hash`, `prevHash` with `""` for the genesis, `payload` as an object).
+ */
+function crateShapeMock(link: unknown): MockSigchainLink {
+  const l = link as Record<string, unknown>
+  if (!('seqNo' in l)) return l as unknown as MockSigchainLink
+  return {
+    id: String(l.id ?? ''),
+    seq: l.seqNo as number,
+    prevHash: l.prevHash === '' || l.prevHash == null ? null : (l.prevHash as string),
+    entryHash: l.hash as string,
+    signerDeviceId: l.signerDeviceId as string,
+    signerPubkey: l.signerPubkey as string,
+    signature: l.signature as string,
+    timestamp: l.timestamp as string,
+    payloadJson: JSON.stringify(l.payload),
+  }
+}
+
+/** packages/crypto `puk::PukAddress`. */
+export interface MockPukAddress {
+  deviceId: string
+  devicePubkey: string
+  x25519Pubkey: string
+}
+
+/**
+ * Mirror of `puk::own_puk_address_of` over a verified chain (`hub_chain::
+ * own_puk_address_in`): the device ID and X25519 key the link that added the
+ * active device whose signing key is `devicePubkey` names, which must be the
+ * X25519 key the device holds. Never the device's local ID (#4036).
+ */
+export function ownPukAddressMock(
+  chain: unknown,
+  device: { signingPubkeyHex: string; encryptionPubkeyHex: string },
+): MockPukAddress {
+  const served = (chain as { links?: unknown[] } | null)?.links
+  if (!Array.isArray(served)) throw new Error('pukAddresses: links is required')
+  const links = served.map(crateShapeMock)
+  const verified = verifySigchainMock(links)
+  const want = device.signingPubkeyHex.toLowerCase()
+  if (!verified.activeDevicePubkeys.some(p => p.toLowerCase() === want)) {
+    throw new Error(`puk_no_address: the sigchain does not authorise device ${device.signingPubkeyHex}`)
+  }
+  let address: MockPukAddress | null = null
+  for (const link of links) {
+    const p = JSON.parse(link.payloadJson) as Record<string, unknown>
+    if (!['user_init', 'device_add', 'recovery_device_add'].includes(p.type as string)) continue
+    if (typeof p.devicePubkey !== 'string' || p.devicePubkey.toLowerCase() !== want) continue
+    address = typeof p.deviceId === 'string' && p.deviceId !== '' && typeof p.deviceEncryptionPubkey === 'string'
+      ? { deviceId: p.deviceId, devicePubkey: want, x25519Pubkey: p.deviceEncryptionPubkey.toLowerCase() }
+      : null
+  }
+  if (!address) throw new Error(`puk_no_address: the sigchain names no device ID and X25519 key for device ${device.signingPubkeyHex}`)
+  if (address.x25519Pubkey !== device.encryptionPubkeyHex.toLowerCase()) {
+    throw new Error(`puk_no_address: the sigchain names another X25519 key for device ${device.signingPubkeyHex} than the one it holds`)
+  }
+  return address
+}
+
 /** Mirror of `puk::create_initial_puk`. `seed` is injectable for vector tests only. */
 export async function createInitialPukMock(
   deviceEncryptionPubkeyHex: string,

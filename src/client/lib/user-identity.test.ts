@@ -26,6 +26,7 @@ import type {
 import {
   createInitialPukMock,
   createSigchainLinkMock,
+  ownPukAddressMock,
   sigchainAppendBodyMock,
   userInitPayloadMock,
   verifySigchainMock,
@@ -111,11 +112,15 @@ vi.mock('./platform', async importOriginal => {
       const d = unlocked()
       return userInitPayloadMock(d.signingSeed, d.keys.deviceId, d.keys.encryptionPubkeyHex, d.keys.kemPubkeyHex)
     }),
-    pukCreateFromState: vi.fn(async (): Promise<PukCreateResult> => {
+    // As the crate does (`hub_chain::own_puk_address_in`): the envelope is sealed
+    // and addressed to the id the verified chain names for this device's keys,
+    // never its local id (#4036).
+    pukCreateFromState: vi.fn(async (chain: unknown): Promise<PukCreateResult> => {
       const d = unlocked()
-      const { state, envelope } = await createInitialPukMock(d.keys.encryptionPubkeyHex, d.keys.deviceId)
+      const own = ownPukAddressMock(chain, d.keys)
+      const { state, envelope } = await createInitialPukMock(own.x25519Pubkey, own.deviceId)
       local.puks.push(state)
-      return { pukState: state, envelope }
+      return { pukState: state, envelope, deviceId: own.deviceId }
     }),
     sigchainCreateLinkFromState: vi.fn(async (id: string, seq: number, prevHash: string | null, timestamp: string, payloadJson: string) => {
       const d = unlocked()
@@ -290,6 +295,54 @@ describe('ensureDeviceIdentity resumes a genesis-only chain (#3051)', () => {
 
     expect(server.links).toEqual([genesis])
     expect(server.envelopes).toEqual([])
+  })
+})
+
+/**
+ * #4036: a same-identity restore loads the backed-up keys under a NEW local
+ * device id (the backup carries none; key-manager `restoreFromBackup` mints
+ * one). The user's chain still names the original id, and the server
+ * authorises PUK envelopes, and the envelope's AAD binds, only that id.
+ */
+describe('a device restored under a new local id (#4036)', () => {
+  /** The same keys as `device`, under the new local id a restore mints. */
+  function restored(device: Device): Device {
+    return { signingSeed: device.signingSeed, keys: { ...device.keys, deviceId: 'device-restored' } }
+  }
+
+  it('resumes its genesis-only chain, and its PUK is sealed and stored at the id the chain names', async () => {
+    const original = newDevice('device-identity')
+    local.device = original
+    await strandAfterGenesis(original.keys.signingPubkeyHex)
+
+    local.device = restored(original)
+    await ensureDeviceIdentity(original.keys.signingPubkeyHex)
+
+    // expectCompleteChain asserts the envelope is at the ORIGINAL id, the one
+    // the chain names — never 'device-restored'.
+    expectCompleteChain(original)
+    // The puk_epoch is signed by the same keys; the server authorises signers by key.
+    expect(server.links[1].signerPubkey).toBe(original.keys.signingPubkeyHex)
+  })
+
+  it('over a chain that already holds its puk_epoch, creates no PUK and signs nothing: the stored envelope is its own', async () => {
+    const original = newDevice('device-identity')
+    local.device = original
+    await initializeUserIdentity(original.keys.signingPubkeyHex)
+    const chain = [...server.links]
+    vi.mocked(pukCreateFromState).mockClear()
+    vi.mocked(sigchainCreateLinkFromState).mockClear()
+
+    local.device = restored(original)
+    await ensureDeviceIdentity(original.keys.signingPubkeyHex)
+
+    expect(server.links).toEqual(chain)
+    expect(vi.mocked(pukCreateFromState)).not.toHaveBeenCalled()
+    expect(vi.mocked(sigchainCreateLinkFromState)).not.toHaveBeenCalled()
+    expect(server.envelopes.map(e => e.deviceId)).toEqual(['device-identity'])
+    // The address a PUK open resolves from this chain for the restored device's
+    // keys is the one that envelope is stored at.
+    expect(ownPukAddressMock({ links: chain.map(toCryptoSigchainLink) }, restored(original).keys).deviceId).toBe('device-identity')
   })
 })
 
