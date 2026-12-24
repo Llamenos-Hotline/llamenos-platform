@@ -15,6 +15,7 @@ private final class SigchainServerURLProtocol: URLProtocol {
     private static var failNextEnvelopePost = false
     private static var posted: [[String: Any]] = []
     private static var keep: Int?
+    private static var fork: [[String: Any]]?
 
     static func reset() {
         lock.lock(); defer { lock.unlock() }
@@ -23,6 +24,15 @@ private final class SigchainServerURLProtocol: URLProtocol {
         failNextEnvelopePost = false
         posted = []
         keep = nil
+        fork = nil
+    }
+
+    /// Once the stored chain holds a `puk_epoch`, answer every GET with `chain`
+    /// instead — a server that answers the re-fetch after the device's own append
+    /// with another chain.
+    static func serveOnceInitialised(_ chain: [[String: Any]]) {
+        lock.lock(); defer { lock.unlock() }
+        fork = chain
     }
 
     /// Every sigchain append body the server was sent, in order.
@@ -75,6 +85,9 @@ private final class SigchainServerURLProtocol: URLProtocol {
     private static func answer(method: String, path: String, body: [String: Any]) -> (Int, Any) {
         lock.lock(); defer { lock.unlock() }
         if path.hasSuffix("/sigchain"), method == "GET" {
+            if let served = fork, links.contains(where: { $0["linkType"] as? String == "puk_epoch" }) {
+                return (200, ["links": served])
+            }
             return (200, ["links": links])
         }
         if path.hasSuffix("/sigchain"), method == "POST" {
@@ -198,9 +211,9 @@ final class DeviceIdentityResumeTests: XCTestCase {
         XCTAssertEqual(SigchainServerURLProtocol.storedLinks.map { $0["linkType"] as? String }, ["genesis"])
     }
 
-    /// The server's chain in the crate's `SigchainLink` JSON shape.
-    private func serverChainJson() throws -> String {
-        let links = SigchainServerURLProtocol.storedLinks.map { l -> [String: Any] in
+    /// The server's chain (or `served`) in the crate's `SigchainLink` JSON shape.
+    private func serverChainJson(_ served: [[String: Any]]? = nil) throws -> String {
+        let links = (served ?? SigchainServerURLProtocol.storedLinks).map { l -> [String: Any] in
             let payload = String(decoding: (try? JSONSerialization.data(withJSONObject: l["payload"] ?? [:])) ?? Data(), as: UTF8.self)
             return [
                 "id": l["id"] ?? "", "seq": l["seqNo"] ?? 0, "prevHash": l["prevHash"] ?? NSNull(),
@@ -517,6 +530,45 @@ final class DeviceIdentityResumeTests: XCTestCase {
         )
         XCTAssertEqual(SigchainServerURLProtocol.storedEnvelopes.count, 1, file: file, line: line)
         XCTAssertEqual(try keychain.retrieveString(key: KeychainKey.sigchainHead), head, file: file, line: line)
+    }
+
+    /// #4047 (F1): the chain re-fetched after this device's own `puk_epoch` append is
+    /// recorded only if it extends the head this device holds. A server that answers
+    /// the re-fetch with a fork — a genesis of this same device, signed in Rust at
+    /// another time, valid on its own — is refused (`chainRolledBack`), and the held
+    /// head stays at the genesis this device verified.
+    func testARefetchAfterThePukEpochAppendThatForksFromTheHeldHeadIsNotRecorded() async throws {
+        _ = try crypto.generateDeviceKeys(deviceId: UUID().uuidString, pin: pin)
+        let user = try XCTUnwrap(crypto.signingPubkeyHex)
+        let payloadJson = try crypto.userInitPayload()
+        let payload = try XCTUnwrap(
+            try JSONSerialization.jsonObject(with: Data(payloadJson.utf8)) as? [String: Any]
+        )
+        let id = UUID().uuidString.lowercased()
+        let timestamp = "2026-12-24T00:00:00Z"
+        let forked = try crypto.createSigchainLink(
+            id: id, seq: 1, prevHash: nil, timestamp: timestamp, payloadJson: payloadJson
+        )
+        let forkRecord: [String: Any] = [
+            "id": id, "seqNo": 1, "linkType": "genesis", "payload": payload,
+            "signature": forked.signature, "prevHash": NSNull(), "hash": forked.entryHash,
+            "signerDeviceId": forked.signerDeviceId, "signerPubkey": forked.signerPubkey,
+            "timestamp": timestamp, "userPubkey": user, "createdAt": "2026-11-27T00:00:00Z",
+        ]
+        // The fork verifies in Rust on its own: only the held head refuses it.
+        XCTAssertEqual(try crypto.verifySigchain(linksJson: try serverChainJson([forkRecord])).headSeq, 1)
+        SigchainServerURLProtocol.serveOnceInitialised([forkRecord])
+
+        do {
+            try await identity().ensureIdentity()
+            XCTFail("a re-fetched chain that forks from the held head must not be recorded")
+        } catch DeviceIdentityService.IdentityError.chainRolledBack {}
+
+        let stored = SigchainServerURLProtocol.storedLinks
+        XCTAssertEqual(stored.map { $0["linkType"] as? String }, ["genesis", "puk_epoch"])
+        let genesisHash = try XCTUnwrap(stored.first?["hash"] as? String)
+        XCTAssertNotEqual(genesisHash, forked.entryHash)
+        XCTAssertEqual(try keychain.retrieveString(key: KeychainKey.sigchainHead), "\(user):1:\(genesisHash)")
     }
 
     /// The fields a link is signed and chained over, as sent or as stored, comparable:
