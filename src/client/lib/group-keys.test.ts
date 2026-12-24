@@ -82,7 +82,7 @@ vi.mock('./api', () => ({
     mocks.posted.push(body.grants)
     return { stored: body.grants.length }
   }),
-  getStaleHeaders: vi.fn(async () => ({ stale: mocks.stale })),
+  postHeaderWork: vi.fn(async () => ({ items: mocks.stale, cursor: null, deleted: 0 })),
   postRewrap: vi.fn(async (_hub: string, body: unknown) => { mocks.rewraps.push(body); return { replaced: mocks.replaced } }),
 }))
 
@@ -334,21 +334,23 @@ describe('opening at a writer head ahead of the verified chain', () => {
   })
 })
 
-describe('rewrapStaleHeaders (A4)', () => {
+describe('rewrapStaleHeaders (A4, #3716)', () => {
   const doc = { hub: 'hub-1', typeRef: 'tag', doc: 'tag-1', schemaVersion: 1 }
+  const item = (h: SealedHeader, d = doc, headers: SealedHeader[] = [h]) => ({ source: 'document' as const, kind: 'rewrap' as const, doc: d, tier: h.tier, header: h, headers, to: { group: h.rid } })
 
-  it("re-wraps each group header to its group's current epoch, compare-and-set on the old one", async () => {
+  it("re-wraps each group header to its group's current epoch, opened through it or the tier's other headers, compare-and-set on the old one", async () => {
     const old = header({ epoch: 1 })
+    const other = header({ rid: 'c'.repeat(32), epoch: 3 })
     const moved = header({ epoch: 2 })
-    mocks.stale = [{ doc, header: old }]
+    mocks.stale = [item(old, doc, [old, other])]
     mocks.answers.rewrap = moved
     expect(await gk.rewrapStaleHeaders('hub-1')).toEqual({ replaced: 1, pending: 0 })
-    expect(mocks.calls[0]).toEqual({ op: 'rewrap', request: { format: 2, doc, tier: 'hub', header: old, to: { group: GROUP } } })
-    expect(mocks.rewraps).toEqual([{ doc, from: { tier: 4, hk: 1, rid: GROUP, epoch: 1 }, to: moved }])
+    expect(mocks.calls[0]).toEqual({ op: 'rewrap', request: { format: 2, doc, tier: 'hub', header: old, via: [other], to: { group: GROUP } } })
+    expect(mocks.rewraps).toEqual([{ source: 'document', doc, from: { tier: 4, hk: 1, rid: GROUP, epoch: 1 }, to: moved }])
   })
 
-  it('leaves pending a header this device holds no secret for, and one that lost the race', async () => {
-    mocks.stale = [{ doc, header: header() }, { doc: { ...doc, doc: 'tag-2' }, header: header() }]
+  it('counts, and walks past, a header this device holds no secret for, and one that lost the race', async () => {
+    mocks.stale = [item(header()), item(header(), { ...doc, doc: 'tag-2' })]
     let n = 0
     mocks.answers.rewrap = () => {
       if (n++ === 0) throw new Error('no_held_epoch: no secret')
@@ -362,10 +364,15 @@ describe('rewrapStaleHeaders (A4)', () => {
     warn.mockRestore()
   })
 
-  it('never re-wraps a thread-key header: a thread generation is not an epoch', async () => {
-    mocks.stale = [{ doc, header: header({ hk: 2 }) }]
-    expect(await gk.rewrapStaleHeaders('hub-1')).toEqual({ replaced: 0, pending: 1 })
-    expect(mocks.calls).toEqual([])
+  it('adds a missing declared reader through the tier\'s headers, posting it with no `from`', async () => {
+    const held = header({ rid: 'c'.repeat(32), tier: 6 })
+    const added = header({ tier: 6, epoch: 2 })
+    const mdoc = { ...doc, typeRef: 'message', thread: 'conv-1' }
+    mocks.stale = [{ source: 'message', kind: 'add', doc: mdoc, tier: 6, headers: [held], to: { group: GROUP } }]
+    mocks.answers.addReader = added
+    expect(await gk.rewrapStaleHeaders('hub-1')).toEqual({ replaced: 1, pending: 0 })
+    expect(mocks.calls[0]).toEqual({ op: 'addReader', request: { format: 2, doc: mdoc, tier: 'message', headers: [held], to: { group: GROUP } } })
+    expect(mocks.rewraps).toEqual([{ source: 'message', doc: mdoc, from: null, to: added }])
   })
 })
 

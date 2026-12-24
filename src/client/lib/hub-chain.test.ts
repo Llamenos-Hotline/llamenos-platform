@@ -151,7 +151,7 @@ vi.mock('./api', () => ({
   getActiveHub: vi.fn(),
   getErasedMembers: vi.fn(async () => ({ members: mocks.erased })),
   getPendingMembers: vi.fn(async () => ({ members: [] })),
-  getStaleHeaders: vi.fn(async () => ({ stale: [] })),
+  postHeaderWork: vi.fn(async () => ({ items: [], cursor: null, deleted: 0 })),
   getMyGrants: vi.fn(async () => ({ grants: (mocks.granted as { ownerUser: string }[]).filter(g => g.ownerUser === SIGNER) })),
   getGrantIndex: vi.fn(async () => ({ existing: (mocks.granted as { group: string; epoch: number; rkeyId: string }[]).map(({ group, epoch, rkeyId }) => ({ group, epoch, rkeyId })) })),
   postGrants: vi.fn(async (_hub: string, body: { grants: unknown[] }) => {
