@@ -39,6 +39,75 @@ pub const ARGON2_P_COST: u32 = 1;
 /// Length of every key this crate derives with Argon2id (an AES-256-GCM KEK).
 pub const ARGON2_OUTPUT_LEN: usize = 32;
 
+/// Most threads the Argon2id lane pool runs: the production lane count. More
+/// threads than lanes would idle; a backup carrying more lanes than this shares
+/// these threads, with an identical result.
+const MAX_LANE_THREADS: usize = ARGON2_P_COST as usize;
+
+/// Why an Argon2id derivation produced no key.
+#[derive(Debug)]
+pub enum KdfError {
+    /// Argon2 refused the parameters or inputs, or the memory matrix could not
+    /// be allocated.
+    Argon2(argon2::Error),
+    /// Not even one lane thread could be started. Nothing was derived — there is
+    /// no sequential fallback that could derive a different key — and the next
+    /// call tries to start the pool again.
+    LanePool(String),
+}
+
+impl std::fmt::Display for KdfError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            KdfError::Argon2(e) => write!(f, "{e}"),
+            KdfError::LanePool(e) => write!(f, "Argon2id lane threads could not start: {e}"),
+        }
+    }
+}
+
+impl std::error::Error for KdfError {}
+
+impl From<argon2::Error> for KdfError {
+    fn from(e: argon2::Error) -> Self {
+        KdfError::Argon2(e)
+    }
+}
+
+static LANE_POOL: std::sync::Mutex<Option<std::sync::Arc<rayon::ThreadPool>>> =
+    std::sync::Mutex::new(None);
+
+/// The pool Argon2id's lanes run on — the crate's own, never rayon's global
+/// pool. rayon builds its global pool on first use and, if it cannot spawn its
+/// threads, panics on that call and every later one ("The global thread pool
+/// has not been initialized"); a host app's own rayon work would also queue in
+/// front of an unlock there. This pool is started on the first derivation with
+/// `min(available parallelism, MAX_LANE_THREADS)` threads, then with one thread
+/// if that fails; if both fail the error is returned and nothing is cached, so
+/// the next derivation tries again.
+fn lane_pool() -> Result<std::sync::Arc<rayon::ThreadPool>, KdfError> {
+    let mut slot = LANE_POOL
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(pool) = slot.as_ref() {
+        return Ok(pool.clone());
+    }
+    let wanted = std::thread::available_parallelism()
+        .map_or(1, std::num::NonZeroUsize::get)
+        .clamp(1, MAX_LANE_THREADS);
+    let build = |threads: usize| {
+        rayon::ThreadPoolBuilder::new()
+            .num_threads(threads)
+            .thread_name(|i| format!("llamenos-argon2-{i}"))
+            .build()
+    };
+    let pool = build(wanted)
+        .or_else(|_| build(1))
+        .map_err(|e| KdfError::LanePool(e.to_string()))?;
+    let pool = std::sync::Arc::new(pool);
+    *slot = Some(pool.clone());
+    Ok(pool)
+}
+
 /// The crate's one Argon2id call: Argon2id v0x13 over `credential` and `salt`
 /// with the given cost, into a 32-byte key that is wiped on drop.
 ///
@@ -46,7 +115,7 @@ pub const ARGON2_OUTPUT_LEN: usize = 32;
 /// `encrypt_with_pin`, the backup PIN block), and so does the desktop shell.
 /// `p_cost` is the Argon2 lane count — a KDF parameter that is part of the
 /// output, never a thread count. With argon2's `parallel` feature the lanes of
-/// each slice are computed on rayon's pool; Argon2 makes lanes within a slice
+/// each slice are computed on [`lane_pool`]; Argon2 makes lanes within a slice
 /// independent by construction, so the scheduling can change how fast the key
 /// is produced and never which key (pinned by `tests/fixtures/argon2id-kdf-vectors.json`).
 ///
@@ -61,7 +130,21 @@ pub fn derive_argon2id_key(
     m_cost_kib: u32,
     t_cost: u32,
     p_cost: u32,
-) -> Result<zeroize::Zeroizing<[u8; ARGON2_OUTPUT_LEN]>, argon2::Error> {
+) -> Result<zeroize::Zeroizing<[u8; ARGON2_OUTPUT_LEN]>, KdfError> {
+    let pool = lane_pool()?;
+    derive_argon2id_key_on(&pool, credential, salt, m_cost_kib, t_cost, p_cost)
+}
+
+/// [`derive_argon2id_key`] with its lanes on `pool`. Separate so the tests can
+/// pin the key on pools of every size, one thread included.
+fn derive_argon2id_key_on(
+    pool: &rayon::ThreadPool,
+    credential: &[u8],
+    salt: &[u8],
+    m_cost_kib: u32,
+    t_cost: u32,
+    p_cost: u32,
+) -> Result<zeroize::Zeroizing<[u8; ARGON2_OUTPUT_LEN]>, KdfError> {
     let params = argon2::Params::new(m_cost_kib, t_cost, p_cost, Some(ARGON2_OUTPUT_LEN))?;
     let block_count = params.block_count();
     let argon2 = argon2::Argon2::new(argon2::Algorithm::Argon2id, argon2::Version::V0x13, params);
@@ -74,7 +157,9 @@ pub fn derive_argon2id_key(
         .map_err(|_| argon2::Error::OutOfMemory)?;
     blocks.resize(block_count, argon2::Block::default());
     let mut key = zeroize::Zeroizing::new([0u8; ARGON2_OUTPUT_LEN]);
-    argon2.hash_password_into_with_memory(credential, salt, key.as_mut(), blocks.as_mut_slice())?;
+    pool.install(|| {
+        argon2.hash_password_into_with_memory(credential, salt, key.as_mut(), blocks.as_mut_slice())
+    })?;
     Ok(key)
 }
 
@@ -83,7 +168,7 @@ pub fn derive_argon2id_key(
 pub fn derive_argon2id_key_at_build_params(
     credential: &[u8],
     salt: &[u8],
-) -> Result<zeroize::Zeroizing<[u8; ARGON2_OUTPUT_LEN]>, argon2::Error> {
+) -> Result<zeroize::Zeroizing<[u8; ARGON2_OUTPUT_LEN]>, KdfError> {
     derive_argon2id_key(
         credential,
         salt,
@@ -202,9 +287,14 @@ mod tests {
     }
 
     fn key_of(v: &Value) -> String {
+        key_on(&lane_pool().unwrap(), v)
+    }
+
+    fn key_on(pool: &rayon::ThreadPool, v: &Value) -> String {
         let salt = hex::decode(v["saltHex"].as_str().unwrap()).unwrap();
         let n = |k: &str| u32::try_from(v[k].as_u64().unwrap()).unwrap();
-        let key = derive_argon2id_key(
+        let key = derive_argon2id_key_on(
+            pool,
             v["credential"].as_str().unwrap().as_bytes(),
             &salt,
             n("mCostKib"),
@@ -283,11 +373,11 @@ mod tests {
         assert!(opened >= 1, "no blob for the build's parameter set");
     }
 
-    /// Parallel and sequential lanes agree (#3281): the production vector derived
-    /// on a one-thread pool (lanes strictly one after another), on pools of
-    /// exactly `p`, fewer and more threads than `p`, and on rayon's global pool,
-    /// is the pinned key every time. The thread count is scheduling, never a KDF
-    /// parameter.
+    /// Parallel and sequential lanes agree (#3281): every multi-lane vector
+    /// derived on a one-thread pool (lanes strictly one after another), on pools
+    /// of exactly `p`, fewer and more threads than `p`, and on the crate's lane
+    /// pool, is the pinned key every time. The thread count is scheduling, never
+    /// a KDF parameter.
     #[test]
     fn parallel_and_sequential_lanes_derive_the_same_pinned_key() {
         let f = load();
@@ -301,10 +391,20 @@ mod tests {
                     .num_threads(threads)
                     .build()
                     .unwrap();
-                assert_eq!(pool.install(|| key_of(v)), want, "{threads} thread(s): {v}");
+                assert_eq!(key_on(&pool, v), want, "{threads} thread(s): {v}");
             }
-            assert_eq!(key_of(v), want, "global pool: {v}");
+            assert_eq!(key_of(v), want, "lane pool: {v}");
         }
+    }
+
+    /// The lane pool is started once and reused, with no more threads than the
+    /// production lane count.
+    #[test]
+    fn the_lane_pool_is_shared_and_bounded() {
+        let a = lane_pool().unwrap();
+        let b = lane_pool().unwrap();
+        assert!(std::sync::Arc::ptr_eq(&a, &b));
+        assert!((1..=MAX_LANE_THREADS).contains(&a.current_num_threads()));
     }
 
     /// The device-key and backup KDFs are this same function at the same

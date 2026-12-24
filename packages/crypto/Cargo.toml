@@ -42,13 +42,17 @@ hkdf = "0.12"
 # Argon2id (kdf_params::derive_argon2id_key, the crate's one call). 0.6 feature set,
 # spelled out with default features off (defaults: alloc, getrandom, password-hash —
 # the PHC-string hasher and its salt RNG, none of which the crate uses):
-#   parallel — lanes of each slice on rayon's pool (#3281). Argon2 makes the lanes
+#   parallel — lanes of each slice on a rayon pool (#3281). Argon2 makes the lanes
 #              of a slice independent, so the key is unchanged; the known answers
 #              in tests/fixtures/argon2id-kdf-vectors.json pin it.
 #   zeroize  — wipes argon2's initial hash and final block hash. The memory matrix
 #              itself is allocated and wiped by derive_argon2id_key.
 # `alloc` (hash_password_into) is off: the crate supplies the matrix.
 argon2 = { version = "0.6", default-features = false, features = ["parallel", "zeroize"] }
+# The Argon2id lane pool (kdf_params::lane_pool): the crate's own threads, never
+# rayon's global pool, which panics for good if its threads cannot start. The
+# same rayon that argon2's `parallel` feature brings; no other crate.
+rayon = "1.12"
 
 # Hashing
 sha2 = "0.10"
@@ -123,10 +127,6 @@ rand_chacha = "0.10"
 # criterion's HTML/plot and rayon features are off: no plotting stack, and the
 # gate never reads its output.
 criterion = { version = "0.8", default-features = false, features = ["cargo_bench_support"] }
-# Thread pools of a chosen size, so kdf_params' tests derive the pinned Argon2id
-# key with lanes run one after another and in parallel (#3281). Already in the
-# graph through argon2's `parallel` feature; test-only here.
-rayon = "1.12"
 gungraun = "0.20"
 
 # Benchmarks. `cargo bench` always builds with `[profile.bench]`, which inherits
