@@ -28,8 +28,9 @@
 //! own: it reads host sources outside the crate (the desktop shell, the Kotlin
 //! and Swift bindings), and that target is the one that runs when the crate is
 //! unchanged (`CRYPTO_CRATE=false` in ci.yml), so a change to a host file still
-//! reaches this guard. Reading the repo through `super::read` keeps
-//! `repo_root()` in that one file, which `ci-tooling-inputs.test.ts` requires.
+//! reaches this guard. It reads the repo through the parent's `read`, so the
+//! repo-root lookup stays in that one file, which `ci-tooling-inputs.test.ts`
+//! requires.
 
 use super::read;
 
