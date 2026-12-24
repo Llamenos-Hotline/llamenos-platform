@@ -516,7 +516,8 @@
     "selectBackupFile": "Select backup file",
     "loginFailed": "Login failed",
     "passkeyLoginFailed": "Passkey login failed",
-    "failedUpdateAvailability": "Failed to update availability"
+    "failedUpdateAvailability": "Failed to update availability",
+    "restoreHold": "Sign-in is paused while the server is being restored from a backup. Try again once a hub admin has lifted the hold."
   },
   "authTokenLabel": "Auth Token",
   "back": "Back",
@@ -4968,7 +4969,12 @@
       "sealingStopped": "Nothing new will be encrypted in this hub until an admin resolves this. The server may be showing you a different history than other members.",
       "staleSigner": "A recent change in this hub was signed by a device its owner has since removed ({{count}}).",
       "uncheckedTitle": "Couldn't check this hub's authority record",
-      "uncheckedBody": "Nothing new will be encrypted in this hub until the check succeeds. Retrying…"
+      "uncheckedBody": "Nothing new will be encrypted in this hub until the check succeeds. Retrying…",
+      "restoreHoldTitle": "This hub is on a restore hold",
+      "restoreHoldBody": "The server was restored from a backup. Until a hub admin lifts the hold, no change to roles or keys is accepted and only changes devices already hold can be restored. Messages and calls continue.",
+      "restoreHoldLiftHint": "Lift it only once a device that was in use since the backup shows no lost changes for this hub.",
+      "restoreHoldLift": "Lift the hold",
+      "restoreHoldLiftFailed": "The hold was not lifted: this device does not show the hub as current. Restore the lost changes first."
     },
     "pending": {
       "title": "Waiting for an admin to confirm your access",

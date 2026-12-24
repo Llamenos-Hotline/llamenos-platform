@@ -196,7 +196,8 @@
     "selectBackupFile": "የመጠባበቂያ ፋይል ምረጥ",
     "passkeyLoginFailed": "በመለያ ቁልፍ መግባት አልተሳካም",
     "loginFailed": "Login failed",
-    "failedUpdateAvailability": "Failed to update availability"
+    "failedUpdateAvailability": "Failed to update availability",
+    "restoreHold": "አገልጋዩ ከመጠባበቂያ እየተመለሰ ስለሆነ መግባት ቆሟል። የማዕከሉ አስተዳዳሪ እገዳውን ካነሳ በኋላ እንደገና ይሞክሩ።"
   },
   "banList": {
     "add": "እገዳ ጨምር",
@@ -4922,7 +4923,12 @@
       "sealingStopped": "አስተዳዳሪ ይህን እስኪፈታ ድረስ በዚህ ማዕከል ውስጥ አዲስ ነገር አይመሰጠርም። አገልጋዩ ከሌሎች አባላት የተለየ ታሪክ እያሳየዎት ሊሆን ይችላል።",
       "staleSigner": "በዚህ ማዕከል ውስጥ የቅርብ ጊዜ ለውጥ ባለቤቱ ያስወገደው መሣሪያ ፈርሞበታል ({{count}})።",
       "uncheckedTitle": "የዚህን ማዕከል የሥልጣን መዝገብ ማረጋገጥ አልተቻለም",
-      "uncheckedBody": "ማረጋገጫው እስኪሳካ ድረስ በዚህ ማዕከል ምንም አዲስ ነገር አይመሰጠርም። እንደገና በመሞከር ላይ…"
+      "uncheckedBody": "ማረጋገጫው እስኪሳካ ድረስ በዚህ ማዕከል ምንም አዲስ ነገር አይመሰጠርም። እንደገና በመሞከር ላይ…",
+      "restoreHoldTitle": "ይህ ማዕከል በመልሶ ማግኛ ምክንያት ታግዷል",
+      "restoreHoldBody": "አገልጋዩ ከመጠባበቂያ ቅጂ ተመልሷል። የማዕከሉ አስተዳዳሪ እገዳውን እስኪያነሳ ድረስ የሚና ወይም የቁልፍ ለውጥ አይቀበልም፣ መሣሪያዎች አስቀድመው የያዙት ለውጥ ብቻ ሊመለስ ይችላል። መልእክቶችና ጥሪዎች ይቀጥላሉ።",
+      "restoreHoldLiftHint": "ከመጠባበቂያው ጀምሮ ጥቅም ላይ የዋለ መሣሪያ ለዚህ ማዕከል የጠፋ ለውጥ ካላሳየ ብቻ ያንሱት።",
+      "restoreHoldLift": "እገዳውን አንሳ",
+      "restoreHoldLiftFailed": "እገዳው አልተነሳም፦ ይህ መሣሪያ ማዕከሉን ወቅታዊ አድርጎ አያሳይም። መጀመሪያ የጠፉትን ለውጦች ይመልሱ።"
     },
     "pending": {
       "title": "አስተዳዳሪ መዳረሻዎን እስኪያረጋግጥ በመጠበቅ ላይ",

@@ -526,7 +526,8 @@
     "selectBackupFile": "Select backup file",
     "loginFailed": "Login failed",
     "passkeyLoginFailed": "Passkey login failed",
-    "failedUpdateAvailability": "Failed to update availability"
+    "failedUpdateAvailability": "Failed to update availability",
+    "restoreHold": "El inicio de sesión está en pausa mientras el servidor se restaura desde una copia de seguridad. Inténtelo de nuevo cuando un administrador del centro haya levantado la pausa."
   },
   "authTokenLabel": "Auth Token",
   "back": "Back",
@@ -4924,7 +4925,12 @@
       "sealingStopped": "No se cifrará nada nuevo en este centro hasta que un administrador lo resuelva. Es posible que el servidor le muestre un historial distinto al de otros miembros.",
       "staleSigner": "Un cambio reciente en este centro fue firmado por un dispositivo que su propietario ya eliminó ({{count}}).",
       "uncheckedTitle": "No se pudo comprobar el registro de autoridad de este centro",
-      "uncheckedBody": "No se cifrará nada nuevo en este centro hasta que la comprobación funcione. Reintentando…"
+      "uncheckedBody": "No se cifrará nada nuevo en este centro hasta que la comprobación funcione. Reintentando…",
+      "restoreHoldTitle": "Este centro está en pausa de restauración",
+      "restoreHoldBody": "El servidor se restauró desde una copia de seguridad. Hasta que un administrador del centro levante la pausa, no se aceptan cambios de roles ni de claves y solo se pueden restaurar los cambios que los dispositivos ya tienen. Los mensajes y las llamadas continúan.",
+      "restoreHoldLiftHint": "Levántela solo cuando un dispositivo que estuvo en uso desde la copia de seguridad no muestre cambios perdidos en este centro.",
+      "restoreHoldLift": "Levantar la pausa",
+      "restoreHoldLiftFailed": "La pausa no se levantó: este dispositivo no muestra el centro como actualizado. Restaure primero los cambios perdidos."
     },
     "pending": {
       "title": "Esperando a que un administrador confirme tu acceso",

@@ -43,7 +43,7 @@ import type {
 } from '@protocol/schemas/hub-chain'
 import { hubChainHeadMovedResponseSchema } from '@protocol/schemas/hub-chain'
 import type { V2Rotation, V2RotationPending } from '@protocol/schemas/sealed'
-import { appendHubChainLink, createHub, createInvite, getActiveHub, getHubBundles, getHubChainPage, getHubFounding, getInviteDefaultRoles, getPendingHubChainPage, getSigchain, redeemInvite } from './api'
+import { appendHubChainLink, createHub, createInvite, getActiveHub, getHubBundles, getHubChainPage, getHubFounding, getInviteDefaultRoles, getPendingHubChainPage, getSigchain, liftHubRestoreHold, redeemInvite } from './api'
 import { getDevicePubkeys, getHubChainAnchor, getHubChainHeld, hubChainCall, hubChainSign, hubInviteSign, setHubChainAnchor, setHubChainHeld } from './platform'
 import { ApiError, getApiErrorCode } from './api/client'
 import { heldOwnUserChain, initializeUserIdentity, recordVerifiedHead, replayLostUserLinks, resubmitLostOwnLinks, servedOwnChain, toCryptoSigchainLink } from './user-identity'
@@ -127,16 +127,61 @@ async function forked(hubId: string, detail: string): Promise<HubChainStatus> {
   return status
 }
 
-type PageFetcher = (hubId: string, from: number) => Promise<{ links: HubChainLink[]; hasMore: boolean }>
+type PageFetcher = (hubId: string, from: number) => Promise<{ links: HubChainLink[]; hasMore: boolean; restoreHoldUntil?: string }>
+
+/**
+ * When each member hub's restore hold lapses, as its last chain read said
+ * (#3729 rule 7). While a hub is held the server takes its links only as
+ * replays, so this device signs no job in it ({@link hubRestoreHeld}); a role
+ * manager lifts it ({@link liftRestoreHold}).
+ */
+const restoreHolds = new Map<string, number>()
+
+/** Whether `hubId` is on a restore hold, as its last chain read said and its time has not passed. */
+export function hubRestoreHeld(hubId: string, now: number = Date.now()): boolean {
+  const until = restoreHolds.get(hubId)
+  return until !== undefined && until > now
+}
 
 async function fetchChain(hubId: string, fetchPage: PageFetcher = getHubChainPage): Promise<HubChainLink[]> {
   const links: HubChainLink[] = []
   for (let from = 1; ;) {
     const page = await fetchPage(hubId, from)
     links.push(...page.links)
+    // Only the member chain route says whether the hub is held; a pending
+    // hub's read says nothing about it.
+    if (fetchPage === getHubChainPage) {
+      const until = page.restoreHoldUntil === undefined ? NaN : Date.parse(page.restoreHoldUntil)
+      if (Number.isNaN(until)) restoreHolds.delete(hubId)
+      else restoreHolds.set(hubId, until)
+    }
     if (!page.hasMore || page.links.length === 0) return links
     from = page.links[page.links.length - 1].seq + 1
   }
+}
+
+/** The device's chain is not verified current, so it cannot vouch that the restore hold may be lifted. */
+export class HubNotCurrentError extends Error {
+  constructor(readonly hubId: string, readonly status: HubChainStatus['kind']) {
+    super(`Hub ${hubId}'s chain is ${status}, not verified current on this device: the restore hold stays`)
+    this.name = 'HubNotCurrentError'
+  }
+}
+
+/**
+ * Lift `hubId`'s restore hold (#3729 rule 7), as a role manager whose device
+ * reports the hub current: its chain verifies here, the server is not behind
+ * it, and the server holds the very head it verified — the server refuses the
+ * lift otherwise. Only a device that was in use since the backup can say that
+ * honestly; one offline since then never saw what the restore lost, which is
+ * why lifting is an admin's decision, never a job.
+ */
+export async function liftRestoreHold(hubId: string): Promise<void> {
+  const status = await loadHubChain(hubId)
+  if (status.kind !== 'verified') throw new HubNotCurrentError(hubId, status.kind)
+  await liftHubRestoreHold(hubId, status.verified.head)
+  restoreHolds.delete(hubId)
+  record(hubId, status)
 }
 
 /** The user chain of every user the crate says a verifier of `links` needs (each signer, each recovery holder). */

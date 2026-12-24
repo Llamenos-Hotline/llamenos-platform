@@ -74,6 +74,9 @@ const mocks = vi.hoisted(() => ({
   outbox: new Map<string, unknown[]>(),
   /** What the grant upload fails with, if anything. */
   grantsFail: null as Error | null,
+  /** The restore hold the chain read reports (#3729 rule 7), and each lift asked for, by head. */
+  restoreHoldUntil: undefined as string | undefined,
+  lifted: [] as { hub: string; head: { seq: number; hash: string } }[],
   /** The members the server reports erased. */
   erased: [] as string[],
   /** While set, a group epoch's append waits on it: a re-key held open. */
@@ -108,9 +111,14 @@ vi.mock('./key-manager', async importOriginal => ({
 vi.mock('./api', () => ({
   getHubChainPage: vi.fn(async (hub: string) => {
     if (mocks.fetchFails) throw new Error('network down')
+    const held = mocks.restoreHoldUntil === undefined ? {} : { restoreHoldUntil: mocks.restoreHoldUntil }
     const stored = mocks.server.get(hub)
-    if (stored) return { links: [...stored], head: null, hasMore: false }
-    return mocks.pages.shift() ?? { links: [], head: null, hasMore: false }
+    if (stored) return { links: [...stored], head: null, hasMore: false, ...held }
+    return { ...(mocks.pages.shift() ?? { links: [], head: null, hasMore: false }), ...held }
+  }),
+  liftHubRestoreHold: vi.fn(async (hub: string, head: { seq: number; hash: string }) => {
+    mocks.lifted.push({ hub, head })
+    return { wasHeld: true }
   }),
   getSigchain: vi.fn(async (user: string) => {
     if (mocks.sigchainFails) throw mocks.sigchainFails
@@ -284,7 +292,7 @@ vi.mock('./user-identity', () => ({
 // imports '@tauri-apps/api/core' as it loads, and an import made while a mock
 // factory runs resolves to the real package, which has no IPC to talk to.
 await import('@tauri-apps/api/core')
-const { appendIntents, appendKeyringLinks, assertHubSealable, completeFounding, foundHub, signGenesis, HubChainResubmitStalledError, HubChainUncheckedError, HubChainWriteIncompleteError, HubSealingStoppedError, hubChainsSettled, hubChainStatus, loadHubChain, resubmitHeldLinks, setMemberBundles, signMemberIn, ensureBundlesDefined, createAnchoredInvite, verifyInviteRecords } = await import('./hub-chain')
+const { appendIntents, appendKeyringLinks, assertHubSealable, completeFounding, foundHub, signGenesis, HubChainResubmitStalledError, HubChainUncheckedError, HubChainWriteIncompleteError, HubSealingStoppedError, hubChainsSettled, hubChainStatus, hubRestoreHeld, liftRestoreHold, loadHubChain, resubmitHeldLinks, setMemberBundles, signMemberIn, ensureBundlesDefined, createAnchoredInvite, verifyInviteRecords } = await import('./hub-chain')
 const { ApiError } = await import('./api/client')
 mocks.ApiError = ApiError
 const { clearStoredKey, getHubChainAnchor, getHubChainHeld, setHubChainAnchor, setHubChainHeld, v2Call, v2SealTier, wipeVaultFile } = await import('./platform')
@@ -343,6 +351,8 @@ beforeEach(() => {
   mocks.keyring = new Set()
   mocks.outbox = new Map()
   mocks.grantsFail = null
+  mocks.restoreHoldUntil = undefined
+  mocks.lifted = []
 })
 
 describe('loadHubChain', () => {
@@ -2176,3 +2186,40 @@ describe('a server restored from a backup is behind, not forked (#3717)', () => 
     expect(mocks.verifyBehind).not.toHaveBeenCalled()
   })
 })
+
+describe('the restore hold (#3729 rule 7)', () => {
+  it('is read from the chain, and lapses at its time or when a read no longer reports it', async () => {
+    const hub = newHub()
+    mocks.server.set(hub, [link(hub, 1), link(hub, 2)])
+    mocks.verify.mockReturnValue(verified(hub, 2))
+    mocks.restoreHoldUntil = new Date(Date.now() + 3_600_000).toISOString()
+    await loadHubChain(hub)
+    expect(hubRestoreHeld(hub)).toBe(true)
+    expect(hubRestoreHeld(hub, Date.now() + 7_200_000)).toBe(false)
+    mocks.restoreHoldUntil = undefined
+    await loadHubChain(hub)
+    expect(hubRestoreHeld(hub)).toBe(false)
+  })
+
+  it('is lifted naming the head this device verified, and only when it verifies the hub current', async () => {
+    const hub = newHub()
+    mocks.server.set(hub, [link(hub, 1), link(hub, 2)])
+    mocks.verify.mockReturnValue(verified(hub, 2))
+    mocks.restoreHoldUntil = new Date(Date.now() + 3_600_000).toISOString()
+    await liftRestoreHold(hub)
+    expect(mocks.lifted).toEqual([{ hub, head: { seq: 2, hash: H(2) } }])
+    expect(hubRestoreHeld(hub)).toBe(false)
+    // A chain this device cannot verify — forked, refused, behind — vouches for nothing.
+    const other = newHub()
+    await setHubChainAnchor(other, { seq: 3, hash: H(3) })
+    mocks.server.set(other, [link(other, 1), rewrittenLink(other, 2), link(other, 3)])
+    mocks.verify.mockImplementation(() => { throw new Error('chain_fork: the served chain does not contain the trusted head') })
+    await expect(liftRestoreHold(other)).rejects.toThrow(/not verified current/)
+    expect(mocks.lifted).toHaveLength(1)
+  })
+})
+
+/** A link at `seq` of a different history: same seq, another hash. */
+function rewrittenLink(hub: string, seq: number) {
+  return { ...link(hub, seq), entryHash: H(0x2000 + seq) }
+}

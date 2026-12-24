@@ -2,6 +2,9 @@ import { request } from './client'
 import type { AppendHubChainLinkBody, GroupGrant } from '@protocol/schemas/sealed'
 import type {
   AppendHubChainLinkResponse,
+  ChainHead,
+  LiftRestoreHoldBody,
+  LiftRestoreHoldResponse,
   HubChainLink,
   HubChainResponse,
   HubErasedMembersResponse,
@@ -15,6 +18,17 @@ import type { OkResponse } from '@protocol/schemas/common'
 /** One page of a hub's chain: links with `seq >= from`, in seq order. */
 export async function getHubChainPage(hubId: string, from: number) {
   return request<HubChainResponse>(`/hubs/${encodeURIComponent(hubId)}/chain?from=${from}`)
+}
+
+/**
+ * Lift the hub's restore hold (#3729 rule 7), naming the head this device
+ * verified; the server refuses (409) when it holds another.
+ */
+export async function liftHubRestoreHold(hubId: string, head: ChainHead) {
+  return request<LiftRestoreHoldResponse>(`/hubs/${encodeURIComponent(hubId)}/chain/hold/lift`, {
+    method: 'POST',
+    body: JSON.stringify({ head } satisfies LiftRestoreHoldBody),
+  })
 }
 
 /**

@@ -5,7 +5,7 @@ import { useConfig } from '@/lib/config'
 import { useAuth } from '@/lib/auth'
 import { isDeferredRequest } from '@/lib/api/client'
 import { Button } from '@/components/ui/button'
-import { HubChainResubmitStalledError, hubChainStatus, loadHubChain, onHubChainStatus, resubmitHeldLinks, type HubChainStatus } from '@/lib/hub-chain'
+import { HubChainResubmitStalledError, hubChainStatus, hubRestoreHeld, liftRestoreHold, loadHubChain, managesRoles, onHubChainStatus, resubmitHeldLinks, type HubChainStatus } from '@/lib/hub-chain'
 
 /** A failed check is retried after this many ms times the attempt number, up to the cap. */
 export const UNCHECKED_RETRY_BASE_MS = 3_000
@@ -21,6 +21,9 @@ const UNCHECKED_RETRY_MAX_MS = 30_000
  * - **behind** — the server serves a strict prefix of the chain this device
  *   verified, as after a restore from a backup (#3717): sealing waits, and
  *   the banner offers to re-submit the links this device holds;
+ * - **restore hold** — the server was restored from a backup and holds the
+ *   hub (#3729 rule 7): it takes only replays, and this device signs no job in
+ *   it. A role manager whose device verifies the hub current may lift it;
  * - **stale signer** (advisory, D13) — a link signed by a device its user has
  *   since removed;
  * - **unchecked** — the chain could not be checked (a fetch or an IPC call
@@ -34,7 +37,7 @@ const UNCHECKED_RETRY_MAX_MS = 30_000
 export function HubChainBanner() {
   const { t } = useTranslation()
   const { currentHubId } = useConfig()
-  const { isKeyUnlocked } = useAuth()
+  const { isKeyUnlocked, publicKey } = useAuth()
   const [status, setStatus] = useState<HubChainStatus | undefined>(currentHubId ? hubChainStatus(currentHubId) : undefined)
   // The last check of the active hub's chain could not be performed.
   const [unchecked, setUnchecked] = useState(false)
@@ -43,7 +46,22 @@ export function HubChainBanner() {
   // them — a server problem its operator has to look at, not a retry.
   const [resubmit, setResubmit] = useState<'idle' | 'running' | 'failed' | 'stalled'>('idle')
 
-  useEffect(() => { setResubmit('idle') }, [currentHubId])
+  // Lifting the restore hold: running, or the last attempt was refused.
+  const [lift, setLift] = useState<'idle' | 'running' | 'failed'>('idle')
+
+  useEffect(() => { setResubmit('idle'); setLift('idle') }, [currentHubId])
+
+  const onLift = () => {
+    if (!currentHubId) return
+    setLift('running')
+    liftRestoreHold(currentHubId).then(
+      () => setLift('idle'),
+      (err: unknown) => {
+        console.error(`[hub-chain] hub ${currentHubId}: lifting the restore hold failed`, err)
+        setLift('failed')
+      },
+    )
+  }
 
   const onResubmit = () => {
     if (!currentHubId) return
@@ -149,6 +167,30 @@ export function HubChainBanner() {
           <Button size="sm" variant="outline" data-testid="hub-chain-resubmit" disabled={resubmit === 'running'} onClick={onResubmit}>
             {resubmit === 'running' ? t('hubChain.alert.behindResubmitting') : t('hubChain.alert.behindResubmit')}
           </Button>
+        </div>
+      </div>
+    )
+  }
+  if (currentHubId && hubRestoreHeld(currentHubId)) {
+    const canLift = status.kind === 'verified' && publicKey !== null && managesRoles(status.verified.state, publicKey)
+    return (
+      <div
+        role="status"
+        data-testid="hub-chain-alert"
+        data-alert-kind="restore_hold"
+        className="flex items-start gap-2 border-b border-amber-500/40 bg-amber-500/10 px-4 py-2 text-sm"
+      >
+        <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" />
+        <div className="space-y-1">
+          <p className="font-medium">{t('hubChain.alert.restoreHoldTitle')}</p>
+          <p>{t('hubChain.alert.restoreHoldBody')}</p>
+          {canLift && <p>{t('hubChain.alert.restoreHoldLiftHint')}</p>}
+          {lift === 'failed' && <p className="text-destructive">{t('hubChain.alert.restoreHoldLiftFailed')}</p>}
+          {canLift && (
+            <Button size="sm" variant="outline" data-testid="hub-chain-lift-hold" disabled={lift === 'running'} onClick={onLift}>
+              {t('hubChain.alert.restoreHoldLift')}
+            </Button>
+          )}
         </div>
       </div>
     )

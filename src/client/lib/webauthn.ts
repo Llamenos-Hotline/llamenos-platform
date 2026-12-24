@@ -3,6 +3,7 @@
  * Uses @simplewebauthn/browser for browser API interaction.
  */
 
+import { ApiError } from './api/client'
 import { startRegistration, startAuthentication, type PublicKeyCredentialCreationOptionsJSON, type PublicKeyCredentialRequestOptionsJSON } from '@simplewebauthn/browser'
 import * as keyManager from './key-manager'
 import { createAuthToken } from './platform'
@@ -97,7 +98,8 @@ export async function loginWithPasskey(): Promise<{ token: string; pubkey: strin
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ assertion, challengeId }),
   })
-  if (!verifyRes.ok) throw new Error('Failed to verify authentication')
+  // The body names why (a restore hold's `restore_hold`, #3729): kept for the caller.
+  if (!verifyRes.ok) throw new ApiError(verifyRes.status, await verifyRes.text())
   return verifyRes.json() as Promise<{ token: string; pubkey: string }>
 }
 

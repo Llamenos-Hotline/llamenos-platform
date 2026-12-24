@@ -11,7 +11,8 @@ import {
 } from './platform'
 import * as keyManager from './key-manager'
 import { clearCallNoteDrafts } from './call-note-drafts'
-import { ApiError, getMe, login, logout as apiLogout, updateMyAvailability, setOnAuthExpired, setOnApiActivity } from './api'
+import { ApiError, getApiErrorCode, getMe, login, logout as apiLogout, updateMyAvailability, setOnAuthExpired, setOnApiActivity } from './api'
+import { RESTORE_HOLD_CODE } from '@protocol/schemas/common'
 import { instancePermissions, permissionGranted } from '@shared/permissions'
 import { loginWithPasskey as webauthnLogin } from './webauthn'
 import { useConfig, forgetHubPreference } from './config'
@@ -97,6 +98,17 @@ interface AuthContextValue extends AuthState {
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null)
+
+
+/**
+ * What a failed sign-in tells the user. A sign-in refused by a restore hold
+ * (#3729 rule 7) says so by its code: retrying will not help until a hub admin
+ * lifts the hold or it lapses.
+ */
+function signInFailure(err: unknown, t: (key: string) => string): string {
+  if (getApiErrorCode(err) === RESTORE_HOLD_CODE) return t('auth.restoreHold')
+  return err instanceof Error ? err.message : t('auth.loginFailed')
+}
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const { t } = useTranslation()
@@ -408,7 +420,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setState(s => ({
         ...s,
         isLoading: false,
-        error: err instanceof Error ? err.message : t('auth.loginFailed'),
+        error: signInFailure(err, t),
       }))
     }
   }, [])
@@ -458,7 +470,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setState(s => ({
         ...s,
         isLoading: false,
-        error: err instanceof Error ? err.message : t('auth.loginFailed'),
+        error: signInFailure(err, t),
       }))
     }
   }, [])
@@ -499,8 +511,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         sessionExpired: false,
       })
       return true
-    } catch {
+    } catch (err) {
       keyManager.lock()
+      // A sign-in a restore hold refuses is no wrong PIN: say why (#3729 rule 7).
+      if (getApiErrorCode(err) === RESTORE_HOLD_CODE) throw new Error(t('auth.restoreHold'))
       return false
     }
   }, [])
@@ -548,7 +562,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setState(s => ({
         ...s,
         isLoading: false,
-        error: err instanceof Error ? err.message : t('auth.passkeyLoginFailed'),
+        error: getApiErrorCode(err) === RESTORE_HOLD_CODE ? t('auth.restoreHold') : err instanceof Error ? err.message : t('auth.passkeyLoginFailed'),
       }))
     }
   }, [])

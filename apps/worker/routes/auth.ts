@@ -1,6 +1,7 @@
 import { Hono } from 'hono'
 import { RESTORE_HOLD_STATUS, restoreHoldError, restoreHoldRefusesSignIn } from '../lib/restore-hold'
 import { serviceErrorBody } from '../services/service-error'
+import { restoreHoldResponseSchema } from '@protocol/schemas/common'
 import { describeRoute, resolver } from 'hono-openapi'
 import { validator } from '../openapi/validator'
 import type { AppEnv } from '../types'
@@ -39,6 +40,10 @@ auth.post('/login',
         },
       },
       ...publicErrors,
+      423: {
+        description: 'Every hub of the user is on a restore hold and they manage roles in none (#3729 rule 7)',
+        content: { 'application/json': { schema: resolver(restoreHoldResponseSchema) } },
+      },
     },
   }),
   validator('json', loginBodySchema),
@@ -179,6 +184,10 @@ auth.get('/me',
         },
       },
       ...authErrors,
+      423: {
+        description: 'Every hub of the user is on a restore hold and they manage roles in none (#3729 rule 7)',
+        content: { 'application/json': { schema: resolver(restoreHoldResponseSchema) } },
+      },
     },
   }),
   async (c) => {
@@ -186,6 +195,14 @@ auth.get('/me',
     const pubkey = c.get('pubkey')
     const user = c.get('user')
     const allRoles = c.get('allRoles')
+
+    // The restore hold (#3729 rule 7): every app reads its profile here when
+    // it is unlocked, so this is the sign-in of a device that already holds
+    // its keys, as /auth/login is for one importing them. A member already
+    // signed in keeps working; their next sign-in waits for the hold.
+    if (await restoreHoldRefusesSignIn(services, user)) {
+      return c.json(serviceErrorBody(restoreHoldError('Sign-in is paused')), RESTORE_HOLD_STATUS)
+    }
 
     // Describes the account for client UI gating: everything the user holds,
     // globally or in any hub. A member whose roles are all hub-scoped (hub
