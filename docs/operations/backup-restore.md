@@ -182,9 +182,9 @@ Order:
 
 1. Stop every service Compose project under `{{ app_dir }}/services/*/`
 2. Decrypt and restore the config archive (the whole `services/` tree, plus the Caddyfile)
-3. Start PostgreSQL only; drop, recreate and `pg_restore` the database
-4. Validate — count tables in the `public` schema; **fail loudly if zero**
-5. Put every hub on a **restore hold** (see [The restore hold](#the-restore-hold)); the play fails if any hub is left unheld
+3. Start PostgreSQL only; `pg_restore` into a side database and check it holds every table the dump lists
+4. Put every hub in the side database on a **restore hold** (see [The restore hold](#the-restore-hold)); if that fails, the play stops and the live database is not replaced
+5. Swap the side database in, then validate: count tables in the `public` schema; **fail loudly if zero**
 6. Stop RustFS, write the restored objects back into its data volume, start it
 7. Start every service Compose project and wait for `/api/health`
 
@@ -318,8 +318,9 @@ the server refuse such a change until a hub admin lifts it.
 
 #### The restore hold
 
-The restore playbook puts every hub on a restore hold before the app takes
-traffic again. It lasts `restore_hold_hours` (72 by default; set it with
+The restore playbook puts every hub on a restore hold in the restored
+database before it replaces the live one, so the app never serves a restored
+database without the hold. It lasts `restore_hold_hours` (72 by default; set it with
 `-e restore_hold_hours=N`) unless a hub admin lifts it first. While a hub is
 held:
 

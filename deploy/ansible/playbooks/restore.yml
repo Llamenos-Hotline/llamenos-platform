@@ -382,6 +382,35 @@
               or (pg_toc_vs_side.stdout | default('0 0') | trim).split()[0] != (pg_toc_vs_side.stdout | default('0 0') | trim).split()[1]
           tags: [postgres]
 
+        # The restore hold (#3729 rule 7), set in the side database BEFORE the
+        # swap, so a database without it never becomes live: if this fails,
+        # the play fails here and the always: section restarts the app on the
+        # old, unreplaced database. Until members' devices replay the authority links the backup lacks,
+        # the server takes hub links only as replays, refuses the sign-in of a
+        # member who manages roles in no hub that is not held, and runs no
+        # re-wrap pass. A hub admin lifts it from the app once their device
+        # shows the hub current, or it lapses after restore_hold_hours. The
+        # column is added if the dump predates it; its migration adds it only
+        # if it is missing. The play fails if any hub is left unheld.
+        - name: Put every hub in the side database on a restore hold before it is swapped in
+          ansible.builtin.command:
+            cmd: >
+              docker compose -f {{ llamenos_compose_postgres }} exec -T postgres
+              psql -U llamenos -d llamenos_restore -v ON_ERROR_STOP=1 -qtAc
+              "ALTER TABLE hubs ADD COLUMN IF NOT EXISTS restore_hold_until timestamptz;
+              UPDATE hubs SET restore_hold_until = now() + make_interval(hours => {{ restore_hold_hours | int }});
+              SELECT count(*) FROM hubs WHERE restore_hold_until IS NULL OR restore_hold_until <= now();"
+          register: restore_hold_result
+          changed_when: true
+          failed_when: >-
+            restore_hold_result.rc != 0
+            or (restore_hold_result.stdout_lines | default(['']) | last | trim) != '0'
+          when:
+            - pg_backup_file is defined
+            - not restore_dry_run
+            - (restore_hold_hours | int) > 0
+          tags: [postgres]
+
         # Only now is the live database replaced. The app and every other
         # client are stopped; ALLOW_CONNECTIONS false plus a terminate keeps
         # a straggler (a metrics exporter) from holding the old database open
@@ -490,33 +519,6 @@
             - pg_backup_file is defined
             - not restore_dry_run
             - (pg_restored_tables | default(0) | int) == 0
-          tags: [postgres]
-
-        # The restore hold (#3729 rule 7), set before the app takes traffic:
-        # until members' devices replay the authority links the backup lacks,
-        # the server takes hub links only as replays, refuses the sign-in of a
-        # member who manages roles in no hub that is not held, and runs no
-        # re-wrap pass. A hub admin lifts it from the app once their device
-        # shows the hub current, or it lapses after restore_hold_hours. The
-        # column is added if the dump predates it; its migration adds it only
-        # if it is missing. The play fails if any hub is left unheld.
-        - name: Put every hub on a restore hold before the app takes traffic
-          ansible.builtin.command:
-            cmd: >
-              docker compose -f {{ llamenos_compose_postgres }} exec -T postgres
-              psql -U llamenos -d llamenos -v ON_ERROR_STOP=1 -qtAc
-              "ALTER TABLE hubs ADD COLUMN IF NOT EXISTS restore_hold_until timestamptz;
-              UPDATE hubs SET restore_hold_until = now() + make_interval(hours => {{ restore_hold_hours | int }});
-              SELECT count(*) FROM hubs WHERE restore_hold_until IS NULL OR restore_hold_until <= now();"
-          register: restore_hold_result
-          changed_when: true
-          failed_when: >-
-            restore_hold_result.rc != 0
-            or (restore_hold_result.stdout_lines | default(['']) | last | trim) != '0'
-          when:
-            - pg_backup_file is defined
-            - not restore_dry_run
-            - (restore_hold_hours | int) > 0
           tags: [postgres]
 
         # The replaced database has been kept until now. The restored one holds
