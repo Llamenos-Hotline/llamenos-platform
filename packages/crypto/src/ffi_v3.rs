@@ -2579,13 +2579,35 @@ mod v2_vector_tests {
     #[test]
     fn every_hpke_wrap_vector_opens_or_fails_with_its_code() {
         let f = load("hpke-wrap.json");
-        let dk = &f["recipientDeviceKeys"];
-        let blob: EncryptedDeviceKeys = serde_json::from_value(dk["blob"].clone()).unwrap();
-        let ds = mobile_unlock(blob, dk["pin"].as_str().unwrap().into()).unwrap();
-        assert_eq!(
-            ds.encryption_pubkey_hex,
-            f["recipientPubkeyHex"].as_str().unwrap()
-        );
+        // The blob is committed at production Argon2id parameters, so a `test-kdf`
+        // build derives another KEK and cannot open it (`WrongPin`; the same reason
+        // `every_fixture_reader_device_unlocks_to_its_reader` is skipped there).
+        // That build installs the recipient from its raw encryption seed instead:
+        // every open below reads only that seed. The `mobile_unlock` path itself
+        // is proved by the production-parameter runs.
+        let pubkey = if cfg!(feature = "test-kdf") {
+            let encryption_seed: [u8; 32] = hex::decode(f["recipientSecretHex"].as_str().unwrap())
+                .unwrap()
+                .try_into()
+                .unwrap();
+            let secrets = DeviceSecrets {
+                signing_seed: [0; 32],
+                encryption_seed,
+                kem_seed: [0; 32],
+            };
+            let state_of = DeviceKeyState::of("v2-vectors", &secrets);
+            let mut guard = state().lock().unwrap();
+            guard.device_state = Some(state_of.clone());
+            guard.secrets = Some(secrets);
+            state_of.encryption_pubkey_hex
+        } else {
+            let dk = &f["recipientDeviceKeys"];
+            let blob: EncryptedDeviceKeys = serde_json::from_value(dk["blob"].clone()).unwrap();
+            mobile_unlock(blob, dk["pin"].as_str().unwrap().into())
+                .unwrap()
+                .encryption_pubkey_hex
+        };
+        assert_eq!(pubkey, f["recipientPubkeyHex"].as_str().unwrap());
         let shape_of =
             |v: &serde_json::Value| -> Shape { serde_json::from_value(v.clone()).unwrap() };
         for p in f["positives"].as_array().unwrap() {
