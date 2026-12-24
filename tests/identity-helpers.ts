@@ -275,8 +275,9 @@ export async function readIdentityFromPage(page: Page): Promise<PageIdentity> {
       const body = await envRes.json()
       pukEnvelope = { generation: body.generation, envelope: body.envelope }
       try {
-        // The puk-seed shape binds this device's id; Rust (the mock here) supplies it.
-        await platform.pukUnwrapSeedFromState(body.envelope)
+        // The puk-seed shape binds the id the chain names for this device; Rust
+        // (the mock here) verifies the chain and reads it from there (#4036).
+        await platform.pukUnwrapSeedFromState(body.envelope, { links })
         pukEnvelopeOpens = true
       } catch {
         pukEnvelopeOpens = false

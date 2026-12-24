@@ -25,6 +25,7 @@ import type {
   SignedIntent,
   RecoveryApproval,
   SigchainVerifiedState,
+  SigchainVerifyRequest,
   UnsignedRecoveryApproval,
 } from '@protocol/schemas/hub-chain'
 import type { GroupGrant, SealedTier, V2ClientOps, V2OpenTierRequest, V2SealTierRequest } from '@protocol/schemas/sealed'
@@ -194,11 +195,14 @@ export interface PukState {
 /**
  * PUK creation result. Seed stays in Rust CryptoState — never exposed to JS.
  * `envelope` is the seed sealed to this device as the crate's `puk-seed` shape,
- * bound to this device's id (packages/crypto puk.rs).
+ * bound to `deviceId`: the ID the user's chain names for this device's keys
+ * (packages/crypto puk.rs `PukAddress`), which is where the envelope is stored.
+ * On a device restored from a backup it is not the local device ID (#4036).
  */
 export interface PukCreateResult {
   pukState: PukState
   envelope: KeyEnvelope
+  deviceId: string
 }
 
 /** PUK rotation result. */
@@ -450,27 +454,28 @@ export function shapeContentAadHex(shape: Shape): Promise<string> {
 
 // ── PUK (Per-User Key) ─────────────────────────────────────────────
 
-/** Create the initial PUK (generation 1), wrapped to the device's X25519 pubkey. */
-export async function pukCreateFromState(): Promise<PukCreateResult> {
+/**
+ * Create the initial PUK (generation 1), sealed to this device's X25519 key at
+ * the address its user's chain (`chain`, verified in Rust) names for its keys.
+ */
+export async function pukCreateFromState(chain: SigchainVerifyRequest): Promise<PukCreateResult> {
   if (useTauri) {
-    return tauriInvoke<PukCreateResult>('puk_create_from_state')
+    return tauriInvoke<PukCreateResult>('puk_create_from_state', { chain })
   }
   throw new Error('WASM puk create not yet implemented')
 }
 
 /**
- * Rotate the PUK to a new generation using the seed stored in CryptoState.
+ * Rotate the PUK to a new generation using the seed stored in CryptoState,
+ * sealed to every active device of the user chain `chain` (the
+ * `verifySigchain` request) at the address that chain names for it. Rust
+ * picks the recipients from the verified chain — the webview never names
+ * them — and refuses unless this device is an active device of that chain.
  * The PUK seed NEVER enters JavaScript — it stays in Rust throughout the rotation.
  */
-export async function pukRotateFromState(
-  oldGen: number,
-  remainingDevices: Array<[string, string]>,
-): Promise<PukRotateResult> {
+export async function pukRotateFromState(oldGen: number, chain: SigchainVerifyRequest): Promise<PukRotateResult> {
   if (useTauri) {
-    return tauriInvoke<PukRotateResult>('puk_rotate_from_state', {
-      oldGen,
-      remainingDevicesJson: JSON.stringify(remainingDevices),
-    })
+    return tauriInvoke<PukRotateResult>('puk_rotate_from_state', { oldGen, chain })
   }
   throw new Error('WASM puk rotate not yet implemented')
 }
@@ -479,10 +484,11 @@ export async function pukRotateFromState(
  * Unwrap a PUK seed from an HPKE envelope and store it in CryptoState.
  * The PUK seed NEVER enters JavaScript — it goes from HPKE decryption straight to state.
  */
-export async function pukUnwrapSeedFromState(envelope: KeyEnvelope): Promise<void> {
+export async function pukUnwrapSeedFromState(envelope: KeyEnvelope, chain: SigchainVerifyRequest): Promise<void> {
   if (useTauri) {
-    // The puk-seed shape binds this device's own id; Rust supplies it.
-    await tauriInvoke<void>('puk_unwrap_seed_from_state', { envelope: { enc: envelope.enc, ct: envelope.ct } })
+    // The puk-seed shape binds the ID the user's chain names for this device;
+    // Rust verifies `chain` and reads it from there, never the local id (#4036).
+    await tauriInvoke<void>('puk_unwrap_seed_from_state', { envelope: { enc: envelope.enc, ct: envelope.ct }, chain })
     return
   }
   throw new Error('WASM puk unwrap seed not yet implemented')

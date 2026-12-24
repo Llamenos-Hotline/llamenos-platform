@@ -26,8 +26,9 @@ import { MOCK_VAULT_RECORDS, mockVaultStorageKey } from './vault-storage'
 import {
   createInitialPukMock,
   createSigchainLinkMock,
+  ownPukAddressMock,
   userInitPayloadMock,
-  rotatePukMock,
+  rotatePukInMock,
   verifySigchainLinkMock,
   verifySigchainMock,
   verifyUserSigchainsMock,
@@ -1096,18 +1097,18 @@ const commands: Record<TauriIpcCommand | MockOnlyCommand, CommandHandler> = {
   // Mirrors apps/desktop/src/crypto.rs puk_* commands over packages/crypto
   // puk.rs, via the Rust-mirroring primitives in ./sigchain-mock.
 
-  puk_create_from_state: async () => {
-    const ds = requireDeviceState()
-    const { state, seed, envelope } = await createInitialPukMock(ds.encryptionPubkeyHex, ds.deviceId)
+  puk_create_from_state: async (a) => {
+    const own = ownPukAddressMock(a.chain, requireDeviceState())
+    const { state, seed, envelope } = await createInitialPukMock(own.x25519Pubkey, own.deviceId)
     // Store PUK seed in mock state — never return it to JS
     mockPukSeed = seed
-    return { pukState: state, envelope }
+    return { pukState: state, envelope, deviceId: own.deviceId }
   },
 
   puk_rotate_from_state: async (a) => {
     if (!mockPukSeed) throw new Error('No PUK seed loaded. Unwrap or create PUK first.')
-    const remainingDevices = JSON.parse(a.remainingDevicesJson as string) as Array<[string, string]>
-    const result = await rotatePukMock(mockPukSeed, a.oldGen as number, remainingDevices)
+    // The recipients are the chain's, as in crypto.rs (`hub_chain::rotate_puk_in`).
+    const result = await rotatePukInMock(mockPukSeed, a.oldGen as number, a.chain, requireDeviceState())
     // Rust clears the seed: the caller must unwrap its own new envelope.
     mockPukSeed = null
     return result
@@ -1116,11 +1117,12 @@ const commands: Record<TauriIpcCommand | MockOnlyCommand, CommandHandler> = {
   puk_unwrap_seed_from_state: async (a) => {
     const secrets = requireSecrets()
     const envelope = a.envelope as MockHpkeEnvelope
-    // The puk-seed shape binds this device's own id, as in crypto.rs.
+    // The puk-seed shape binds the id the chain names for this device, as in crypto.rs.
+    const own = ownPukAddressMock(a.chain, requireDeviceState())
     const seed = await shapeOpenMock(
       'puk-seed',
       bytesToHex(secrets.encryptionSeed),
-      [requireDeviceState().deviceId],
+      [own.deviceId],
       envelope,
     )
     if (seed.length !== 32) throw new Error('PUK seed must be 32 bytes')
