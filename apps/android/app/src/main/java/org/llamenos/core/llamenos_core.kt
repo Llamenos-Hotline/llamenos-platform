@@ -1290,7 +1290,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_llamenos_core_checksum_func_mobile_open_case() != 8292.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_llamenos_core_checksum_func_mobile_open_sealed_content() != 38913.toShort()) {
+    if (lib.uniffi_llamenos_core_checksum_func_mobile_open_sealed_content() != 53470.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_llamenos_core_checksum_func_mobile_open_server_event() != 8406.toShort()) {
@@ -1335,7 +1335,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_llamenos_core_checksum_func_mobile_set_server_event_keys() != 43749.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_llamenos_core_checksum_func_mobile_shape_open() != 9506.toShort()) {
+    if (lib.uniffi_llamenos_core_checksum_func_mobile_shape_open() != 32894.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_llamenos_core_checksum_func_mobile_shape_open_with_wake_key() != 39009.toShort()) {
@@ -4607,7 +4607,9 @@ public object FfiConverterSequenceTypeSigchainVerifiedState: FfiConverterRustBuf
         /**
          * Open the content of `shape` in one call: unwrap the content key from
          * `envelope` with the device key, then open `ciphertext_hex`. The content key
-         * never leaves Rust. Returns the plaintext as hex.
+         * never leaves Rust. Returns the plaintext as hex. A PUK seed shape
+         * ([`Shape::holds_puk_seed`]) has no content layer and is refused before its
+         * key is opened.
          */
     @Throws(CryptoException::class) fun `mobileOpenSealedContent`(`shape`: Shape, `ciphertextHex`: kotlin.String, `envelope`: HpkeEnvelope): kotlin.String {
             return FfiConverterString.lift(
@@ -4869,8 +4871,10 @@ public object FfiConverterSequenceTypeSigchainVerifiedState: FfiConverterRustBuf
 
         /**
          * Open an envelope of `shape` with the device's X25519 key from mobile state.
-         * Returns the plaintext as hex. A shape whose plaintext is a PUK seed is
-         * refused ([`PUK_SEED_SHAPES`]).
+         * Returns the plaintext as hex. A shape whose plaintext is a PUK seed
+         * ([`Shape::holds_puk_seed`]) is refused: the seed never crosses to Swift or
+         * Kotlin (#4041), and a device opens its own PUK envelope with
+         * [`mobile_puk_unwrap_seed`], which keeps the seed in the session.
          */
     @Throws(CryptoException::class) fun `mobileShapeOpen`(`shape`: Shape, `aadFields`: List<kotlin.String>, `envelope`: HpkeEnvelope): kotlin.String {
             return FfiConverterString.lift(
