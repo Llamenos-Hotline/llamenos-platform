@@ -33,7 +33,7 @@ import {
   staleHeadersResponseSchema,
 } from '@protocol/schemas/sealed'
 import { errorResponseSchema } from '@protocol/schemas/common'
-import { requirePermission } from '../middleware/permission-guard'
+import { checkPermission, requirePermission } from '../middleware/permission-guard'
 import { audit } from '../services/audit'
 import { hubKeysRelayEventSchema } from '@protocol/schemas/hub-chain'
 import { KIND_HUB_KEYS } from '@shared/event-kinds'
@@ -138,7 +138,9 @@ routes.post('/header-work',
     const hubId = c.get('hubId') as string
     const services = c.get('services')
     const { cursor } = c.req.valid('json')
-    const page = await services.groupKeys.headerWork(hubId, c.get('pubkey'), cursor)
+    // A generic document's work is a role manager's (see the re-wrap below).
+    const documents = checkPermission(c.get('permissions'), 'hubs:manage-members')
+    const page = await services.groupKeys.headerWork(hubId, c.get('pubkey'), cursor, { documents })
     if (page.deleted > 0) await audit(services.audit, 'sealedHeadersPruned', c.get('pubkey'), { count: page.deleted }, undefined, hubId)
     return c.json(page)
   },
@@ -157,6 +159,12 @@ routes.post('/headers/rewrap',
     const { source, doc, from, to } = c.req.valid('json')
     if (doc.hub !== hubId) {
       return c.json({ error: 'A re-wrap names a document of the hub it is posted to', code: 'invalid_rewrap' }, 400)
+    }
+    // A generic document's header stays a role manager's to re-wrap, as before
+    // #3716; thread content is re-wrapped by its readers (the pass's mirror
+    // case is a responder adding the admin header).
+    if (source === 'document' && !checkPermission(c.get('permissions'), 'hubs:manage-members')) {
+      return c.json({ error: 'Re-wrapping a document header needs hubs:manage-members', code: 'forbidden' }, 403)
     }
     // Who may write a tier's header is decided in `replaceHeader`, under the
     // hub's key-write lock (#3716): a member of the header's group; an admin
