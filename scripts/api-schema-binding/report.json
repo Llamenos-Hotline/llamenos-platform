@@ -3031,7 +3031,7 @@
     {
       "functionName": "getCurrentEpochs",
       "file": "src/client/lib/api/group-keys.ts",
-      "line": 16,
+      "line": 17,
       "method": "GET",
       "pathPattern": "/hubs/:param/keys/epochs",
       "serverPath": "/api/hubs/:hubId/keys/epochs",
@@ -3048,7 +3048,7 @@
     {
       "functionName": "getMyGrants",
       "file": "src/client/lib/api/group-keys.ts",
-      "line": 21,
+      "line": 22,
       "method": "GET",
       "pathPattern": "/hubs/:param/keys/grants",
       "serverPath": "/api/hubs/:hubId/keys/grants",
@@ -3065,7 +3065,7 @@
     {
       "functionName": "getGrantIndex",
       "file": "src/client/lib/api/group-keys.ts",
-      "line": 26,
+      "line": 27,
       "method": "GET",
       "pathPattern": "/hubs/:param/keys/grants/index",
       "serverPath": "/api/hubs/:hubId/keys/grants/index",
@@ -3082,7 +3082,7 @@
     {
       "functionName": "postGrants",
       "file": "src/client/lib/api/group-keys.ts",
-      "line": 31,
+      "line": 32,
       "method": "POST",
       "pathPattern": "/hubs/:param/keys/grants",
       "serverPath": "/api/hubs/:hubId/keys/grants",
@@ -3100,26 +3100,29 @@
       }
     },
     {
-      "functionName": "getStaleHeaders",
+      "functionName": "postHeaderWork",
       "file": "src/client/lib/api/group-keys.ts",
-      "line": 36,
-      "method": "GET",
-      "pathPattern": "/hubs/:param/keys/stale-headers",
-      "serverPath": "/api/hubs/:hubId/keys/stale-headers",
+      "line": 38,
+      "method": "POST",
+      "pathPattern": "/hubs/:param/keys/header-work",
+      "serverPath": "/api/hubs/:hubId/keys/header-work",
       "body": {
-        "verdict": "N/A"
+        "verdict": "BOUND",
+        "clientType": "HeaderWorkBody",
+        "schemaIdent": "headerWorkBodySchema",
+        "schemaTypeAlias": "HeaderWorkBody"
       },
       "response": {
         "verdict": "BOUND",
-        "clientType": "StaleHeadersResponse",
-        "schemaIdent": "staleHeadersResponseSchema",
-        "schemaTypeAlias": "StaleHeadersResponse"
+        "clientType": "HeaderWorkResponse",
+        "schemaIdent": "headerWorkResponseSchema",
+        "schemaTypeAlias": "HeaderWorkResponse"
       }
     },
     {
       "functionName": "postRewrap",
       "file": "src/client/lib/api/group-keys.ts",
-      "line": 41,
+      "line": 42,
       "method": "POST",
       "pathPattern": "/hubs/:param/keys/headers/rewrap",
       "serverPath": "/api/hubs/:hubId/keys/headers/rewrap",

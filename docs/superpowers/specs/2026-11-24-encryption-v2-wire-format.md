@@ -1035,12 +1035,21 @@ thread's fresh generation or to the named groups that have members, and refused 
 A first message from a new sender is still refused (`inbound_unreadable`, 503, so the carrier
 redelivers it): its thread's generation 1 would carry a reader set without `admin` for the thread's
 whole life, so `mintThreadGen1` stays refused.
-*A gap this exemption leaves, until #3716 lands.* A message sealed under the exemption carries no
-`admin` header, and nothing adds one later: once a member is granted admin and the `admin` group's
-`first_member` rotation lands, the new admin still cannot read the caller's messages that arrived
-while the group was memberless. #3716 (the mirror of its ruling item 4) closes this: after that
-rotation, a device that can read those tiers (a current responder) adds the `admin` group's header,
-as an admin adds a responders header there.
+*The gap this exemption leaves, and how the re-wrap pass closes it (#3716).* A message sealed under
+the exemption carries no `admin` header. Once a member is granted admin and the `admin` group's
+`first_member` rotation lands, the re-wrap pass adds one (the mirror of #3716 ruling item 4): a
+device that reads the tier through another of its headers adds the `admin` group's header at its
+current epoch (`addReader`). That is a current responder, or an assignee reading through their user
+group. The crate takes `admin` as the only target of an add, resolved from the device's verified
+chain. The server serves this add, and accepts it, from any device admitted to `/header-work`.
+Until a role manager who reads the tier replaces it, the header a non-manager adds is recorded as
+provisional. Two limits remain:
+
+- The pass runs on desktop only. Mobile runs none until #3654, so a hub whose readers are all on
+  mobile keeps the gap until then.
+- The counterpart, adding a responders group's header to a tier sealed while that group was
+  memberless, waits for the signed reader set (#4035). Nothing signed names a thread's channel, so a
+  device cannot prove which responders group is the thread's.
 
 *The way out.* A member who holds `hubs:manage-members` grants an existing member of the hub a
 bundle carrying the admin permissions (`role_grant`, or a `bundle` policy that adds them to a bundle
@@ -1069,8 +1078,8 @@ chain's `admin` group, and a link that takes the last effective one away is refu
 outside the chain (deactivated, erased, a revoked key): a later link may then empty the `admin`
 group, and its next epoch is memberless. Hence the rule in the crate and the guard, so a tier is
 never written that no admin can read, with one exception: a caller's inbound message sealed under
-the exemption above, which no admin can read until #3716 adds the `admin` header after the
-`first_member` rotation.
+the exemption above, which no admin can read until the re-wrap pass adds the `admin` header after
+the `first_member` rotation (#3716).
 
 *Amended by #2961.* **A `kind` and `subject` name one group.** A `group_epoch` that would create a
 second group with the `kind` and `subject` of an existing one is invalid (`chain_group_exists`).

@@ -105,7 +105,7 @@ final class ThreadKeysService: ConversationThreadKeys {
         _ generation: ThreadGeneration,
         readers: [(kind: String, subject: String)],
         groups: [HubChainGroup],
-        signerCurrent: (SharedRecord) throws -> Bool
+        signerCurrent: (ThreadGenerationRecord) throws -> Bool
     ) rethrows -> Bool {
         guard isFresh(generation, readers: readers, groups: groups) else { return false }
         return try signerCurrent(generation.record)
@@ -178,14 +178,14 @@ final class ThreadKeysService: ConversationThreadKeys {
     /// The crate's `threadSignerCurrent`: whether a generation's signing device is
     /// still active and its signer still holds a hub permission. The same rule the
     /// server's freshness check reads, so the two never disagree about a generation.
-    private func signerCurrent(hubId: String, record: SharedRecord) throws -> Bool {
+    private func signerCurrent(hubId: String, record: ThreadGenerationRecord) throws -> Bool {
         try JSONDecoder().decode(SignerCurrent.self, from: try cryptoService.v2Call([
             "op": "threadSignerCurrent", "hub": hubId, "record": try Self.jsonObject(record),
         ])).current
     }
 
     /// The thread's fresh generation, minting the next one first when the current one is stale.
-    private func freshGeneration(hubId: String, conversation: AppConversation, mine: Bool) async throws -> SharedRecord {
+    private func freshGeneration(hubId: String, conversation: AppConversation, mine: Bool) async throws -> ThreadGenerationRecord {
         let readers = Self.threadReaders(channelType: conversation.channelType, assignedTo: conversation.assignedVolunteerPubkey)
         for _ in 1...3 {
             _ = try await hubChain.load(hubId: hubId)

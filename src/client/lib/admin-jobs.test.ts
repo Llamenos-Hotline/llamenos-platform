@@ -54,7 +54,7 @@ vi.mock('./api', () => ({
 }))
 vi.mock('./group-keys', () => ({
   grantPendingEpochs: vi.fn(async (hub: string) => { mocks.ran.push(`grant:${hub}`); return 0 }),
-  rewrapStaleHeaders: vi.fn(async (hub: string) => { mocks.ran.push(`rewrap:${hub}`); return { replaced: 0, pending: 0 } }),
+  rewrapStaleHeaders: vi.fn(async (hub: string, opts?: { adminOnly?: string }) => { mocks.ran.push(opts?.adminOnly ? `rewrap-admin-add:${opts.adminOnly}:${hub}` : `rewrap:${hub}`); return { replaced: 0, pending: 0 } }),
   nextGroupEpochLink: vi.fn(async () => { mocks.ran.push('nextGroupEpochLink'); return null }),
   nextOwnUserGroupLink: vi.fn(async () => { mocks.ran.push('nextOwnUserGroupLink'); return null }),
   missingRotationPolicies: vi.fn(() => [{ type: 'rotationPolicy', group: 'c'.repeat(32), periodDays: 7 }]),
@@ -287,13 +287,13 @@ describe('approvePendingMember', () => {
 
 describe('the stage-2 jobs (#2961)', () => {
   const MEMBER = 'd'.repeat(64)
-  function stateFor(perms: string[], inHub = true): HubChainState {
+  function stateFor(perms: string[], inHub = true, groups: Array<{ group?: string; kind: string; subject: string; members: string[] }> = []): HubChainState {
     return {
       bootstrap: 0,
       founder: ADMIN,
       bundles: [],
       members: inHub ? [{ user: MEMBER, bundles: ['role-x'], permissions: perms }] : [],
-      groups: [],
+      groups,
       rotations: [],
     } as unknown as HubChainState
   }
@@ -316,6 +316,39 @@ describe('the stage-2 jobs (#2961)', () => {
     await runAll(['hub-1'], MEMBER, ADMIN_JOBS)
     expect(mocks.ran).toEqual(['nextOwnUserGroupLink', 'grant:hub-1'])
     expect(mocks.decided).toEqual([])
+  })
+
+  it("a responder runs the re-wrap pass for the mirror case's admin add only, never as a role manager (#3716)", async () => {
+    mocks.state = stateFor(['conversations:claim-sms', 'conversations:read-assigned'], true, [
+      { group: 'a'.repeat(32), kind: 'purpose', subject: 'admin', members: [ADMIN] },
+      { group: 'b'.repeat(32), kind: 'purpose', subject: 'perm:conversations:claim-sms', members: [MEMBER] },
+    ])
+    await runAll(['hub-1'], MEMBER, [rewrapStaleHeadersJob])
+    expect(mocks.ran).toEqual([`rewrap-admin-add:${'a'.repeat(32)}:hub-1`])
+  })
+
+  it('a member the route does not serve runs no re-wrap pass', async () => {
+    mocks.state = stateFor(['calls:answer'], true, [{ kind: 'purpose', subject: 'perm:conversations:claim-sms', members: ['f'.repeat(64)] }])
+    await runAll(['hub-1'], MEMBER, [rewrapStaleHeadersJob])
+    expect(mocks.ran).toEqual([])
+  })
+
+  it('an assignee who is no longer a responder still runs the admin add: the job runs for every device the route serves (#4034 review F4)', async () => {
+    mocks.state = stateFor(['conversations:read-assigned'], true, [
+      { group: 'a'.repeat(32), kind: 'purpose', subject: 'admin', members: [ADMIN] },
+      { group: 'b'.repeat(32), kind: 'purpose', subject: 'perm:conversations:claim-sms', members: [] },
+    ])
+    await runAll(['hub-1'], MEMBER, [rewrapStaleHeadersJob])
+    expect(mocks.ran).toEqual([`rewrap-admin-add:${'a'.repeat(32)}:hub-1`])
+  })
+
+  it('a responders-group member the route refuses (no conversation read permission) runs no re-wrap pass (#4034 review F4)', async () => {
+    mocks.state = stateFor(['conversations:claim-sms'], true, [
+      { group: 'a'.repeat(32), kind: 'purpose', subject: 'admin', members: [ADMIN] },
+      { group: 'b'.repeat(32), kind: 'purpose', subject: 'perm:conversations:claim-sms', members: [MEMBER] },
+    ])
+    await runAll(['hub-1'], MEMBER, [rewrapStaleHeadersJob])
+    expect(mocks.ran).toEqual([])
   })
 
   it('a device whose user is not a member of the hub runs none of them', async () => {

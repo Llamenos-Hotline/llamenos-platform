@@ -7,7 +7,8 @@ import type {
   PostGroupGrantsResponse,
   RewrapHeaderBody,
   RewrapHeaderResponse,
-  StaleHeadersResponse,
+  HeaderWorkBody,
+  HeaderWorkResponse,
 } from '@protocol/schemas/sealed'
 
 // --- Format-2 keys (#2961; wire spec §2.7–§2.8) ---
@@ -33,11 +34,11 @@ export async function postGrants(hubId: string, body: PostGroupGrantsBody) {
 }
 
 /** Headers below their group's current epoch: the re-wrap job's queue. */
-export async function getStaleHeaders(hubId: string) {
-  return request<StaleHeadersResponse>(`/hubs/${encodeURIComponent(hubId)}/keys/stale-headers`)
+/** A page of the re-wrap pass over every header source, after `cursor` (#3716). */
+export async function postHeaderWork(hubId: string, body: HeaderWorkBody) {
+  return request<HeaderWorkResponse>(`/hubs/${encodeURIComponent(hubId)}/keys/header-work`, { method: 'POST', body: JSON.stringify(body) })
 }
 
-/** Replace one header with its re-wrap to the current epoch (compare-and-set on the old epoch). */
 export async function postRewrap(hubId: string, body: RewrapHeaderBody) {
   return request<RewrapHeaderResponse>(`/hubs/${encodeURIComponent(hubId)}/keys/headers/rewrap`, { method: 'POST', body: JSON.stringify(body) })
 }

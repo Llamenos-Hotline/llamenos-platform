@@ -1372,7 +1372,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_llamenos_core_checksum_func_mobile_user_init_payload() != 55107.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_llamenos_core_checksum_func_mobile_v2() != 38450.toShort()) {
+    if (lib.uniffi_llamenos_core_checksum_func_mobile_v2() != 3879.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_llamenos_core_checksum_func_mobile_v2_open_tier() != 43843.toShort()) {
@@ -5027,7 +5027,7 @@ public object FfiConverterSequenceTypeSigchainVerifiedState: FfiConverterRustBuf
         /**
          * One format-2 operation on this device's keyring (`group_keys::call`), JSON
          * in and JSON out: `{"op": "loadHub" | "adoptGrants" | "heldEpochs" |
-         * "rotationPending" | "rewrap" | "rotateGroup" | "pendingGrants" |
+         * "rotationPending" | "rewrap" | "addReader" | "rotateGroup" | "pendingGrants" |
          * "mintThread" | "adoptThread" | "threadRid" | "openIndexKey", …}`. Sealing
          * and opening a tier carry record content, so they are their own calls
          * taking and returning bytes ([`mobile_v2_seal_tier`], [`mobile_v2_open_tier`]).

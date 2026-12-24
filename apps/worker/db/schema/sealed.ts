@@ -19,6 +19,7 @@ import { sql } from 'drizzle-orm'
 import { bigint, check, index, integer, pgTable, primaryKey, smallint, text, timestamp } from 'drizzle-orm/pg-core'
 import { jsonb } from '../bun-jsonb'
 import { CRYPTO_FORMAT_V2, cryptoFormatCheck, cryptoFormatColumn } from '../crypto-format'
+import { conversations, messages } from './conversations'
 import { hubs } from './settings'
 
 export const groupGrants = pgTable(
@@ -152,5 +153,42 @@ export const threadKeyGenerations = pgTable(
       sql`(${table.gen} = 1) OR (${table.signer} IS NOT NULL AND ${table.signerUser} IS NOT NULL AND ${table.sig} IS NOT NULL AND ${table.headSeq} IS NOT NULL AND ${table.headHash} IS NOT NULL AND ${table.signerUserHeadSeq} IS NOT NULL AND ${table.signerUserHeadHash} IS NOT NULL)`,
     ),
     index('thread_key_generations_hub_idx').on(table.hubId),
+  ],
+)
+
+/**
+ * A thread tier's `admin` header written by a device without
+ * `hubs:manage-members` (the mirror of ruling 4, #3716). The server cannot
+ * tell whether such a header wraps the tier's DEK, so it stays provisional
+ * until a role manager reading the tier writes its own in its place; while
+ * it stands, it never blocks that repair (#4034 review F4). One per tier:
+ * a tier has one `admin` header. Ids and an epoch only, no content.
+ */
+export const provisionalAdminHeaders = pgTable(
+  'provisional_admin_headers',
+  {
+    hubId: text('hub_id')
+      .notNull()
+      .references(() => hubs.id, { onDelete: 'cascade' }),
+    /** `message` or `generation` (the header source). */
+    source: text('source').notNull(),
+    /** The message id, or the thread id for a generation. */
+    docId: text('doc_id').notNull(),
+    /** A generation's number; 0 for a message. */
+    gen: integer('gen').notNull(),
+    rid: text('rid').notNull(),
+    epoch: integer('epoch').notNull(),
+    /** The thread the tier belongs to: the row goes with its conversation (retention, deletion). */
+    threadId: text('thread_id')
+      .notNull()
+      .references(() => conversations.id, { onDelete: 'cascade' }),
+    /** A message tier's message: the row goes with it. */
+    messageId: text('message_id').references(() => messages.id, { onDelete: 'cascade' }),
+  },
+  (table) => [
+    primaryKey({ columns: [table.hubId, table.source, table.docId, table.gen] }),
+    check('provisional_admin_headers_source_known', sql`${table.source} IN ('message', 'generation')`),
+    check('provisional_admin_headers_message_named', sql`(${table.source} = 'message') = (${table.messageId} IS NOT NULL)`),
+    index('provisional_admin_headers_thread_idx').on(table.threadId),
   ],
 )

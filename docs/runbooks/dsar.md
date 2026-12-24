@@ -171,6 +171,7 @@ missing from this section, so a new table cannot ship without being classified h
 | `files` | child | V, C | **R** sizes, status, uploader; **E** metadata and key envelopes; blobs in object storage are **E** |
 | `signal_message_queue` | ttl | C | **K** destination and body; **D** recipient digest; **R** status |
 | `thread_key_generations` | child | V | **E** a conversation's thread key, sealed to its readers; **R** public key and the signing member's public key |
+| `provisional_admin_headers` | child | n | **R** which thread tier's `admin` header was added without `hubs:manage-members`: message or thread id, generation, group id, epoch. No person, no content |
 
 ### Audit
 

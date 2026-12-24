@@ -131,6 +131,76 @@ fn stale_epochs(ctx: &HubContext) -> impl Iterator<Item = (&GroupState, Rotation
     })
 }
 
+/// The rule [`Keyring::add_reader`] applies to `to`, decided from this
+/// device's verified chain and nothing the server says (#3716 ruling 4's
+/// mirror). Only `admin` is ever added:
+///
+/// - `admin` reads every thread tier: every thread's reader rule names it
+///   (`threadReadersFor`), and no seal leaves it out while it has members —
+///   [`group_recipients`] refuses every seal while its epoch is memberless but
+///   a caller's inbound message. So a thread tier with no `admin` header is a
+///   gap whatever its history, never a choice, and restoring it needs no claim
+///   about the seal at all.
+/// - A responders group is refused (`reader_not_declared`): nothing signed
+///   names a thread's channel, so a server could serve another channel's
+///   memberless responders group as "missed", and on a thread no carrier
+///   transmits (`web`) that would widen replies the server cannot read to its
+///   pick. Ruling 4 adds the responders header once the generation signs its
+///   reader set (#4035).
+fn check_reader_missed(to: &GroupState) -> Result<(), CryptoError> {
+    if to.kind == KIND_PURPOSE && to.subject == PURPOSE_ADMIN {
+        return Ok(());
+    }
+    Err(rej(
+        "reader_not_declared",
+        format!(
+            "group {} is not provably this thread's reader: only the admin group is added until the reader set is signed (#4035)",
+            to.group
+        ),
+    ))
+}
+
+/// The one rule every wrap of EXISTING content obeys (the crypto review of
+/// #4034, F1): a device that has opened a tier's key through `opened` wraps it
+/// only to a reader it can prove from its verified chain was already a reader
+/// of that content — the group of the header it opened through (holding that
+/// group's epoch secret, and the header opening under it, is the proof), or
+/// the `admin` group, which reads every tier by rule (§5.6). Never to a group
+/// or thread generation the server names: nothing signed today says which
+/// groups read a thread (not its channel, not its assignee, and a generation
+/// record proves only who signed it), so a lying server could otherwise have a
+/// device wrap history to an accomplice. A wider target waits for the signed
+/// reader set (#4035).
+///
+/// [`Keyring::wrap_opened`] is the only caller of `sealed::rewrap_header` in a
+/// client keyring, and it applies this before writing anything.
+fn check_provable_target(
+    ctx: &HubContext,
+    opened: &Header,
+    to: &Recipient,
+) -> Result<(), CryptoError> {
+    let group = HeaderKind::Group as u8;
+    if to.hk != group {
+        return Err(rej(
+            "reader_not_declared",
+            "existing content is never wrapped to a thread generation until the reader set is signed (#4035)",
+        ));
+    }
+    if opened.hk == group && opened.rid == to.rid {
+        return Ok(());
+    }
+    match ctx.group_for(KIND_PURPOSE, PURPOSE_ADMIN) {
+        Ok(admin) if admin.group == to.rid => Ok(()),
+        _ => Err(rej(
+            "reader_not_declared",
+            format!(
+                "group {} is not provably a reader of content opened through {}: only that group or admin (#4035)",
+                to.rid, opened.rid
+            ),
+        )),
+    }
+}
+
 /// The `(group, epoch)` pairs whose current epoch the grant index `existing`
 /// leaves unheld (#3729 rule 2): no grant in it reaches an active device of
 /// any current member of the group. That is what a restore leaves behind
@@ -1137,9 +1207,83 @@ impl Keyring {
         ))
     }
 
-    /// Re-wrap one header to `to`'s current epoch, keeping the DEK. `to` is the
-    /// header's own group (`rewrap_new_reader`): a re-wrap moves a reader to a
-    /// newer epoch and never adds one.
+    /// The DEK opener for a re-wrap or an added reader: the first of `headers`
+    /// this device holds a secret for, its writer's head checked against the
+    /// verified chain (the fork check every read makes, §2.4).
+    fn opener<'h>(
+        &self,
+        ctx: &HubContext,
+        doc: &DocRef,
+        headers: impl IntoIterator<Item = &'h Header>,
+    ) -> Result<(&'h Header, ReaderSecret<'_>), CryptoError> {
+        for h in headers {
+            if let Some((format, sk)) = self.secret_for(&doc.hub, doc.thread.as_deref(), h) {
+                ctx.check_head(&h.head)?;
+                return Ok((h, ReaderSecret { format, sk }));
+            }
+        }
+        Err(rej(
+            "no_held_epoch",
+            "this device holds no secret for the header it would open the tier through",
+        ))
+    }
+
+    /// The current epoch of `to` as a recipient a re-wrap or an added reader
+    /// may seal to: refused while the group awaits a rotation
+    /// (`rotation_pending`) or its current epoch is memberless
+    /// (`epoch_memberless`) — the refusals the server's re-wrap route applies,
+    /// so no client authors a header the server refuses.
+    fn rewrap_recipient(ctx: &HubContext, to: &GroupRef) -> Result<Recipient, CryptoError> {
+        let st = to.resolve(ctx)?;
+        if stale_epochs(ctx).any(|(_, p)| p.group == st.group) {
+            return Err(rej(
+                "rotation_pending",
+                format!("group {} awaits rotation", st.group),
+            ));
+        }
+        ctx.current_recipient(&st.group)
+    }
+
+    /// Open a tier's key through the first of `headers` this device holds and
+    /// wrap it to `r`, after [`check_provable_target`] — the single place a
+    /// client keyring wraps existing content, so a re-wrap and an added reader
+    /// meet one rule.
+    fn wrap_opened<'h>(
+        &self,
+        ctx: &HubContext,
+        format: u32,
+        doc: &DocRef,
+        tier: Tier,
+        headers: impl IntoIterator<Item = &'h Header>,
+        r: &Recipient,
+    ) -> Result<Header, CryptoError> {
+        let (opener, secret) = self.opener(ctx, doc, headers)?;
+        check_provable_target(ctx, opener, r)?;
+        sealed::rewrap_header(format, doc, tier, opener, &secret, r, ctx.head())
+    }
+
+    /// Re-wrap one header to its own group's current epoch, keeping the DEK
+    /// (#2961 A4, #3716): `to` is the header's own group (`rewrap_new_reader`
+    /// for any other), so a re-wrap moves a reader to a newer epoch and never
+    /// adds one. A thread-key generation's tier is re-wrapped like any other,
+    /// so its secret reaches the group's current members and escrow.
+    ///
+    /// The DEK is opened through `header` itself: holding its secret is what
+    /// proves its group read the tier ([`check_provable_target`]). No other
+    /// header stands in for it. A header opened through another one (the
+    /// tier's `admin` header, #3716 ruling 2) would take its group from the
+    /// server, which serves the header, so that path waits for the signed
+    /// reader set (#4035); until then a header no member of its group can open
+    /// is left to ruling 1.
+    ///
+    /// Moving a message to a later thread generation (#3716 ruling 3) is not
+    /// here: the new generation's readers come from the server (the thread's
+    /// channel and assignee), and the readers of the generation a message was
+    /// sealed to are provable only for the group a device opened it through —
+    /// for the admin who would run it, `admin` alone. A move safe on today's
+    /// wire would strip the thread's responders from its history, so it waits
+    /// for the signed reader set (#4035): a `toThread` request is refused
+    /// `invalid_format`.
     pub fn rewrap(
         &self,
         format: u32,
@@ -1149,17 +1293,8 @@ impl Keyring {
         to: &GroupRef,
     ) -> Result<Header, CryptoError> {
         let ctx = self.ctx(&doc.hub)?;
-        if tier == Tier::ThreadKey {
-            return Err(rej(
-                "thread_key_rewrap",
-                "a revoked thread generation is replaced only by minting a fresh generation",
-            ));
-        }
-        let (f, sk) = self
-            .secret_for(&doc.hub, doc.thread.as_deref(), header)
-            .ok_or_else(|| rej("no_held_epoch", "no secret for the header being re-wrapped"))?;
-        let st = to.resolve(ctx)?;
-        let r = ctx.current_recipient(&st.group)?;
+        check_thread_headers(doc, std::slice::from_ref(header))?;
+        let r = Self::rewrap_recipient(ctx, to)?;
         if (r.hk, &r.rid) != (header.hk, &header.rid) {
             return Err(rej(
                 "rewrap_new_reader",
@@ -1169,15 +1304,81 @@ impl Keyring {
                 ),
             ));
         }
-        sealed::rewrap_header(
-            format,
-            doc,
-            tier,
-            header,
-            &ReaderSecret { format: f, sk },
-            &r,
-            ctx.head(),
-        )
+        self.wrap_opened(ctx, format, doc, tier, std::iter::once(header), &r)
+    }
+
+    /// Add a header for `to` at its current epoch to a tier that has none for
+    /// it, keeping the DEK (#3716, the mirror of ruling 4): content sealed
+    /// while `admin`'s epoch was memberless (a caller's inbound message) went
+    /// to the readers that had members, and a device that reads the tier
+    /// through one of `headers` gives `admin` its header once it has members.
+    /// Which groups may be added is decided here ([`check_reader_missed`]):
+    /// `admin` only. Refused for a group the tier already names
+    /// (`reader_present`: that header is re-wrapped, never doubled), for a
+    /// tier sealed to a thread key (its readers come through the generation),
+    /// and as every seal is while the `admin` group's epoch is memberless, or
+    /// `to` awaits a rotation.
+    pub fn add_reader(
+        &mut self,
+        format: u32,
+        doc: &DocRef,
+        tier: Tier,
+        headers: &[Header],
+        to: &GroupRef,
+    ) -> Result<Header, CryptoError> {
+        let ctx = self.ctx(&doc.hub)?;
+        check_thread_headers(doc, headers)?;
+        let st = to.resolve(ctx)?;
+        if !matches!(tier, Tier::Message | Tier::ThreadKey)
+            || headers.iter().any(|h| h.hk != HeaderKind::Group as u8)
+        {
+            return Err(rej(
+                "reader_not_declared",
+                format!(
+                    "a reader is added only to thread content sealed to groups: never group {}",
+                    st.group
+                ),
+            ));
+        }
+        check_reader_missed(st)?;
+        if headers
+            .iter()
+            .any(|h| h.hk == HeaderKind::Group as u8 && h.rid == st.group)
+        {
+            return Err(rej(
+                "reader_present",
+                format!(
+                    "the tier already has a header for group {}: re-wrap it instead",
+                    st.group
+                ),
+            ));
+        }
+        let sealed_groups = writable_recipients(ctx, std::slice::from_ref(to))?;
+        let r = sealed_groups.recipients.into_iter().next().ok_or_else(|| {
+            rej(
+                "epoch_memberless",
+                format!(
+                    "group {}'s current epoch is memberless: nothing is sealed to it",
+                    st.group
+                ),
+            )
+        })?;
+        let (group, epoch) = (st.group.clone(), r.epoch);
+        let header = self.wrap_opened(ctx, format, doc, tier, headers, &r)?;
+        // A generation this device minted keeps the reader set it seals by
+        // ([`Self::check_thread_writable`]) in step with its headers.
+        if tier == Tier::ThreadKey {
+            if let Some(held) = self
+                .hubs
+                .get_mut(&doc.hub)
+                .and_then(|k| k.threads.get_mut(&(doc.doc.clone(), doc.schema_version)))
+            {
+                if let Some(readers) = held.readers.as_mut() {
+                    readers.push((group, u64::from(epoch)));
+                }
+            }
+        }
+        Ok(header)
     }
 
     /// Build and sign a `group_epoch` link: a NEW group (`group = None`, epoch
@@ -1780,7 +1981,8 @@ struct OpenReq {
 /// function's [`Value`] form (the crate's own tests, the vectors and the desktop
 /// test build's mock, `mockClientCall`) a `sealTier` request carries `plaintextHex`
 /// and an `openTier` answer is `{plaintextHex}`, as the vectors record them.
-/// | `rewrap` | `{format, doc, tier, header, to}` | [`Header`] — `to` is the header's own group (`rewrap_new_reader`); `epoch_memberless` to a group whose current epoch is memberless |
+/// | `rewrap` | `{format, doc, tier, header, to}` | [`Header`] — `to` is the header's own group (`rewrap_new_reader`); a `toThread` (a message moved to a later generation, #3716 ruling 3) or `via` field is refused `invalid_format` until the reader set is signed (#4035); opened through `header` alone (`no_held_epoch` without its secret: no other header of the tier stands in for it until the reader set is signed, #4035); `epoch_memberless` / `rotation_pending` as the server's route |
+/// | `addReader` | `{format, doc, tier, headers, to}` | [`Header`] — a header for `to`, a group none of `headers` names (`reader_present`), opened through the first held of `headers`; `to` is the `admin` group only, added to any thread tier lacking it (`reader_not_declared` for any other group until the reader set is signed, #4035) |
 /// | `rotateGroup` | `{hub, signerUserHead, target, reason}` | [`Rotation`]: `{link, grants, unreachable}` — append `link` WITH `grants` |
 /// | `pendingGrants` | `{hub, existing}` | `{grants, unreachable}` |
 /// | `mintThread` | `{hub, thread, gen, readers}` | [`Generation`] |
@@ -1867,6 +2069,9 @@ pub fn call(
         }
         "openTier" => json!({"plaintextHex": hex::encode(&*open_tier(keyring, request)?)}),
         "rewrap" => {
+            // `toThread` (#3716 ruling 3's move) and `via` (ruling 2) are
+            // unknown fields, refused `invalid_format`: both wait for the
+            // signed reader set (#4035).
             #[derive(Deserialize)]
             #[serde(deny_unknown_fields)]
             struct R {
@@ -1878,6 +2083,19 @@ pub fn call(
             }
             let r: R = parse(request, op)?;
             serde_json::to_value(keyring.rewrap(r.format, &r.doc, r.tier, &r.header, &r.to)?)?
+        }
+        "addReader" => {
+            #[derive(Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct R {
+                format: u32,
+                doc: DocRef,
+                tier: Tier,
+                headers: Vec<Header>,
+                to: GroupRef,
+            }
+            let r: R = parse(request, op)?;
+            serde_json::to_value(keyring.add_reader(r.format, &r.doc, r.tier, &r.headers, &r.to)?)?
         }
         "rotateGroup" => {
             #[derive(Deserialize)]
@@ -2092,7 +2310,7 @@ impl ThreadAssignee {
 /// | `verifyGrant` | `{chain, grant}` | `{ok: true}` — checks 1–3 and the signature |
 /// | `verifyGrants` | `{chain, grants}` | `{ok: true}` — `verifyGrant` for each, against one verified chain |
 /// | `verifyRotationGrants` | `{chain, group, epoch, grants}` | `{ok: true}` — the grants a `group_epoch` link is appended with, against the chain that link heads: each is of that epoch and passes `verifyGrant`, and together they reach an active device of its signer and the escrow key it names (`epoch_unheld` otherwise, [`missing_epoch_holders`]) |
-/// | `currentEpochs` | `{chain, existing?}` | `{head, groups: [{group, kind, subject, epoch, format, members}], pendingRotation, memberless, unheld}` — `pendingRotation` is `pendingRotationGroups`' `groups`, from the same verification; `memberless` the groups whose current epoch is memberless, which a tier carries no header for; `unheld` the groups whose current epoch the grant index `existing` leaves unheld ([`unheld_epochs`], #3729), which no header may name |
+/// | `currentEpochs` | `{chain, existing?}` | `{head, groups: [{group, kind, subject, epoch, format, members}], pendingRotation, memberless, lapsed, unheld}` — `pendingRotation` is `pendingRotationGroups`' `groups`, from the same verification; `memberless` the groups whose current epoch is memberless, which a tier carries no header for; `lapsed` the groups whose subject has left (a user group of someone holding no role, a revoked connector's group), whose epoch nobody can rotate and nobody current reads; `unheld` the groups whose current epoch the grant index `existing` leaves unheld ([`unheld_epochs`], #3729), which no header may name |
 /// | `sealFor` | `{chain, doc, tier, plaintextHex, groups, threads, inbound?, existing?}` | [`SealedTier`] — no header for a group whose current epoch is memberless; `epoch_memberless` if that leaves no reader, and for every seal while `admin`'s current epoch is memberless except `inbound` (a caller's message on its thread, `message` tier only; `tier_mismatch` otherwise); `epoch_unheld` for a group whose current epoch the grant index `existing` leaves unheld (#3729), and while `admin`'s is, except `inbound`, which leaves such a group out like a memberless one |
 /// | `mintThreadGen1` | `{chain, thread, readers, existing?}` | [`thread_key::MintedGeneration1`] |
 /// | `verifyGeneration` | `{chain, generation}` | `{ok: true}` — the record verifies, its signer is entitled now, and its secret is sealed to `admins` ([`thread_key::verify_generation_for_write`]) |
@@ -2204,6 +2422,12 @@ pub fn server_call(op: &str, request: Value) -> Result<Value, CryptoError> {
                 // The groups whose current epoch is memberless: a tier carries
                 // no header for one (`epoch_memberless`).
                 "memberless": ctx.state().groups.iter().filter(|g| ctx.verified.memberless(g)).map(|g| g.group.clone()).collect::<Vec<_>>(),
+                // The groups whose subject has left the hub: the user group of
+                // someone who holds no role, a revoked connector's group. No
+                // one can sign their next epoch (`can_rotate`), so a header
+                // naming one never falls below its current epoch, and nobody
+                // current reads it (#4034 review F2a).
+                "lapsed": ctx.state().groups.iter().filter(|g| !ctx.verified.can_rotate(g)).map(|g| g.group.clone()).collect::<Vec<_>>(),
                 // The groups whose current epoch the grant index leaves unheld
                 // (#3729 rule 2): no header may name one (`epoch_unheld`).
                 "unheld": ctx.state().groups.iter().filter(|g| ctx.unheld(g)).map(|g| g.group.clone()).collect::<Vec<_>>(),
@@ -2348,10 +2572,12 @@ pub fn server_seal_for(request: Value, plaintext: &[u8]) -> Result<SealedTier, C
     // generation or the named groups that have members. A first message from a
     // new sender is still refused then — its thread's generation 1
     // (`mintThreadGen1`) is never minted without `admin` among its readers.
-    // Known gap until #3716 lands: a message sealed this way carries no `admin`
-    // header, and nothing adds one after a later `first_member` rotation, so
-    // an admin granted afterwards cannot read it. #3716 has a device that can
-    // read the tier (a current responder) add the `admin` header then.
+    // A message sealed this way carries no `admin` header. After the later
+    // `first_member` rotation, the re-wrap pass (#3716) has a device that
+    // reads the tier through another header (a current responder, or the
+    // assignee) add one (`addReader`, `admin` only). Adding a responders
+    // header to a tier sealed while that group was memberless waits for the
+    // signed reader set (#4035).
     let admin_memberless = if r.inbound {
         AdminMemberless::SealToMembers
     } else {
@@ -3047,18 +3273,24 @@ mod tests {
                 .code(),
             "head_ahead"
         );
-        assert_eq!(
-            kr.rewrap(
-                2,
-                &thread_key::generation_doc(HUB, &gen2.record),
-                Tier::ThreadKey,
-                &gen2.sealed.headers[0],
-                &purpose("admin"),
-            )
-            .unwrap_err()
-            .code(),
-            "thread_key_rewrap"
-        );
+        // A generation's secret is re-wrapped like any tier (#3716): to each of
+        // its groups' current epochs, the generation and its key unchanged.
+        let gdoc = thread_key::generation_doc(HUB, &gen2.record);
+        for h in &gen2.sealed.headers {
+            let own = GroupRef {
+                group: Some(h.rid.clone()),
+                kind: None,
+                subject: None,
+            };
+            let moved = kr.rewrap(2, &gdoc, Tier::ThreadKey, h, &own).unwrap();
+            assert_eq!((&moved.rid, moved.hk), (&h.rid, h.hk));
+            // In place: adoption checks the generation's whole reader set (#4033).
+            let mut regen = gen2.clone();
+            for x in regen.sealed.headers.iter_mut().filter(|x| x.rid == h.rid) {
+                *x = moved.clone();
+            }
+            assert_eq!(kr.adopt_thread(HUB, &regen).unwrap(), 2);
+        }
         // An unsigned generation after 1, and a tampered signature, are refused.
         let ctx = HubContext::verify(&w.input()).unwrap();
         let mut unsigned = gen2.record.clone();
@@ -3245,6 +3477,49 @@ mod tests {
             .code(),
             "thread_mint_not_reader"
         );
+    }
+
+    /// `currentEpochs`' `lapsed`: a member's own user group is not lapsed while
+    /// they hold a role, and is once it is revoked — nobody can sign its next
+    /// epoch, so a header naming it never goes stale, and the server's re-wrap
+    /// pass reports it as pending rather than leaving it silent (#4034 review
+    /// F2a). Purpose groups never lapse.
+    #[test]
+    fn current_epochs_names_the_lapsed_user_group_of_a_departed_member() {
+        let (admin, resp) = (device(1), device(3));
+        let r = pk(&resp);
+        let cr = user_chain(&resp);
+        let ca = user_chain(&admin);
+        let (mut w, _kr_a, _kr_r) = responder_world(&admin, &resp, &cr, &[&resp]);
+        let mut kr_r = Keyring::new();
+        kr_r.load_hub(&w.input()).unwrap();
+        let own = GroupRef {
+            group: None,
+            kind: Some("user".into()),
+            subject: Some(r.clone()),
+        };
+        let link = kr_r
+            .rotate_group(&resp, &r, &head_of(&cr), HUB, &own, "create", None)
+            .unwrap()
+            .link;
+        w.b.links.push(link);
+        let epochs = |w: &World| server_call("currentEpochs", json!({"chain": w.input()})).unwrap();
+        let before = epochs(&w);
+        let user_group = before["groups"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|g| g["kind"] == "user" && g["subject"] == r.as_str())
+            .unwrap()["group"]
+            .clone();
+        assert_eq!(before["lapsed"], json!([]));
+
+        w.b.push(
+            &admin,
+            head_of(&ca),
+            json!({"type": "role_revoke", "user": r, "bundle": "role-responder"}),
+        );
+        assert_eq!(epochs(&w)["lapsed"], json!([user_group]));
     }
 
     /// A post-removal user-group epoch pins the removal into the hub chain.
@@ -6081,6 +6356,337 @@ mod tests {
             .unwrap()
             .iter()
             .all(|p| p.group != group));
+    }
+
+    /// #3716 ruling 2 and ruling 4's mirror, bounded by what the device's
+    /// verified chain proves (the crypto review of #4034, F1). A server serves
+    /// every header a re-wrap or an add is judged by, so it can fabricate a
+    /// stale header naming any group, or offer any memberless group as
+    /// "missed". The crate takes neither on the server's word:
+    ///
+    /// - `addReader` adds `admin` only. A responders group, even one memberless
+    ///   at the seal, is refused: nothing signed names the thread's channel
+    ///   (#4035).
+    /// - A re-wrap opens the tier only through the header it replaces, so a
+    ///   fabricated header naming a responders group or an accomplice's user
+    ///   group is refused `no_held_epoch` even on an admin's device that reads
+    ///   the tier through its `admin` header: no generation record or other
+    ///   served fact proves who read the tier (#4035).
+    #[test]
+    fn add_and_admin_rewrap_reach_only_provable_readers() {
+        let (admin, resp, acc) = (device(1), device(3), device(5));
+        let (ca, cr, cacc) = (user_chain(&admin), user_chain(&resp), user_chain(&acc));
+        let (a, r, x) = (pk(&admin), pk(&resp), pk(&acc));
+        let mut w = World {
+            b: Builder::new(HUB),
+            users: vec![ca.clone(), cr.clone(), cacc.clone()],
+        };
+        // The admin holds no claim permission: the responders group starts memberless.
+        w.b.push(&admin, head_of(&ca), current_genesis_body(&a))
+            .push(
+                &admin,
+                head_of(&ca),
+                bundle_body("role-hub-admin", ADMIN_PERMS),
+            )
+            .push(
+                &admin,
+                head_of(&ca),
+                bundle_body("role-responder", &["conversations:claim-sms"]),
+            );
+        let mut kr_a = Keyring::new();
+        kr_a.load_hub(&w.input()).unwrap();
+        let mut ids = Vec::new();
+        for subject in ["admin", SMS] {
+            let link = kr_a
+                .rotate_group(
+                    &admin,
+                    &a,
+                    &head_of(&ca),
+                    HUB,
+                    &purpose(subject),
+                    "create",
+                    None,
+                )
+                .unwrap()
+                .link;
+            ids.push(link.body["group"].as_str().unwrap().to_string());
+            w.b.links.push(link);
+            kr_a.load_hub(&w.input()).unwrap();
+        }
+        let (admins, sms) = (ids[0].clone(), ids[1].clone());
+        let ctx = kr_a.ctx(HUB).unwrap();
+        assert!(ctx.verified.memberless(ctx.group(&sms).unwrap()));
+        let seal = |w: &World, id: &str, groups: &[GroupRef]| -> SealedTier {
+            serde_json::from_value(
+                server_step(
+                    "sealFor",
+                    json!({"chain": w.input(), "doc": message_doc(id), "tier": "message", "plaintextHex": "6869", "groups": groups, "inbound": true}),
+                )
+                .unwrap(),
+            )
+            .unwrap()
+        };
+        let queue = [by_id(&sms), by_id(&admins)];
+        // Sealed while the responders group was memberless: admins only.
+        let waiting = seal(&w, "m-waiting", &queue);
+        assert_eq!(waiting.headers.len(), 1);
+        let gen2 = kr_a
+            .mint_thread(&admin, &a, HUB, "conv-1", 2, &queue)
+            .unwrap();
+        assert_eq!(gen2.sealed.headers.len(), 1);
+
+        // The responder and the accomplice join; the first-member rotation grants them.
+        for u in [&r, &x] {
+            w.b.push(
+                &admin,
+                head_of(&ca),
+                json!({"type": "role_grant", "user": u, "bundle": "role-responder"}),
+            );
+        }
+        kr_a.load_hub(&w.input()).unwrap();
+        let rotation = kr_a
+            .rotate_group(
+                &admin,
+                &a,
+                &head_of(&ca),
+                HUB,
+                &by_id(&sms),
+                "first_member",
+                None,
+            )
+            .unwrap();
+        w.b.links.push(rotation.link.clone());
+        kr_a.load_hub(&w.input()).unwrap();
+        // Each joiner creates their own user group (§5.6).
+        let own = |dev: &DeviceSecrets, user: &str, chain: &[SigchainLink], w: &mut World| {
+            let mut kr = Keyring::new();
+            kr.load_hub(&w.input()).unwrap();
+            kr.adopt_grants(dev, HUB, &rotation.grants).unwrap();
+            let target = GroupRef {
+                group: None,
+                kind: Some("user".into()),
+                subject: Some(user.to_string()),
+            };
+            let rot = kr
+                .rotate_group(dev, user, &head_of(chain), HUB, &target, "create", None)
+                .unwrap();
+            let group = rot.link.body["group"].as_str().unwrap().to_string();
+            w.b.links.push(rot.link.clone());
+            kr.load_hub(&w.input()).unwrap();
+            kr.adopt_grants(dev, HUB, &rot.grants).unwrap();
+            (kr, group)
+        };
+        let (mut kr_r, user_r) = own(&resp, &r, &cr, &mut w);
+        let (kr_x, user_x) = own(&acc, &x, &cacc, &mut w);
+        kr_r.load_hub(&w.input()).unwrap();
+        kr_a.load_hub(&w.input()).unwrap();
+
+        // --- addReader: `admin` only ---
+        let add = |kr: &mut Keyring, tier: Tier, d: &DocRef, t: &SealedTier, to: &str| {
+            kr.add_reader(2, d, tier, &t.headers, &by_id(to))
+        };
+        let gdoc = |gen: u32| DocRef {
+            hub: HUB.into(),
+            type_ref: "thread-key".into(),
+            doc: "conv-1".into(),
+            schema_version: gen,
+            thread: None,
+        };
+        // The responders group was memberless at the seal and has members now,
+        // yet nothing proves it is this thread's channel's group: refused, on
+        // the message and on the generation alike.
+        for (tier, d, t) in [
+            (Tier::Message, message_doc("m-waiting"), &waiting),
+            (Tier::ThreadKey, gdoc(2), &gen2.sealed),
+        ] {
+            assert_eq!(
+                add(&mut kr_a, tier, &d, t, &sms).unwrap_err().code(),
+                "reader_not_declared",
+                "a responders group is never added before the reader set is signed (#4035)"
+            );
+        }
+        // The mirror: a tier with no admin header gets one from a responder.
+        let responders_only = seal(&w, "m-no-admin", &[by_id(&sms)]);
+        assert_eq!(responders_only.headers.len(), 1);
+        let ah = add(
+            &mut kr_r,
+            Tier::Message,
+            &message_doc("m-no-admin"),
+            &responders_only,
+            &admins,
+        )
+        .unwrap();
+        assert_eq!(ah.rid, admins);
+        assert_eq!(
+            kr_a.open_tier(
+                2,
+                &message_doc("m-no-admin"),
+                Tier::Message,
+                &responders_only.blob,
+                &[ah]
+            )
+            .unwrap()
+            .as_slice(),
+            b"hi"
+        );
+        assert_eq!(
+            add(
+                &mut kr_r,
+                Tier::Message,
+                &message_doc("m-waiting"),
+                &waiting,
+                &admins
+            )
+            .unwrap_err()
+            .code(),
+            "reader_present"
+        );
+        // A server rewriting the opener header's head (to another real link,
+        // so the fork check passes) gets nothing wrapped: the head is in the
+        // header's AAD, so the forged header opens to no DEK.
+        let mut forged = responders_only.clone();
+        forged.headers[0].head = waiting.headers[0].head.clone();
+        assert_ne!(forged.headers[0].head, responders_only.headers[0].head);
+        assert_eq!(
+            add(
+                &mut kr_r,
+                Tier::Message,
+                &message_doc("m-no-admin"),
+                &forged,
+                &admins
+            )
+            .unwrap_err()
+            .code(),
+            "decryption_failed"
+        );
+        // Neither another purpose group nor a user group is ever added.
+        for to in [&user_r, &user_x] {
+            assert_eq!(
+                add(
+                    &mut kr_r,
+                    Tier::Message,
+                    &message_doc("m-no-admin"),
+                    &responders_only,
+                    to
+                )
+                .unwrap_err()
+                .code(),
+                "reader_not_declared"
+            );
+        }
+
+        // --- a re-wrap opens only through the header it replaces ---
+        // A fabricated stale header: a copy of the admin header renamed to
+        // `rid`, at an epoch nobody holds. The admin holds the tier's admin
+        // header, but no other header stands in for the one being re-wrapped:
+        // nothing is wrapped to a foreign channel's responders group, this
+        // channel's, or an accomplice's user group, on a message or a
+        // generation alike.
+        let fabricate = |t: &SealedTier, rid: &str| -> Header {
+            let mut h = t.headers[0].clone();
+            assert_eq!(h.rid, admins);
+            h.rid = rid.to_string();
+            h.epoch = 99;
+            h
+        };
+        for (tier, d, t) in [
+            (Tier::Message, message_doc("m-waiting"), &waiting),
+            (Tier::ThreadKey, gdoc(2), &gen2.sealed),
+        ] {
+            for rid in [&sms, &user_x, &user_r] {
+                assert_eq!(
+                    kr_a.rewrap(2, &d, tier, &fabricate(t, rid), &by_id(rid))
+                        .unwrap_err()
+                        .code(),
+                    "no_held_epoch",
+                    "a re-wrap to {rid} needs that header's own secret"
+                );
+            }
+        }
+        // The member path is unchanged: the accomplice re-wraps a header of
+        // their own group, which they open themselves, and nothing else.
+        let to_x = kr_x
+            .seal_tier(&doc("own"), Tier::Hub, b"x", &[by_id(&user_x)], &[])
+            .unwrap();
+        let moved = kr_x
+            .rewrap(2, &doc("own"), Tier::Hub, &to_x.headers[0], &by_id(&user_x))
+            .unwrap();
+        assert_eq!(moved.rid, user_x);
+
+        // --- #3716 ruling 3's move waits for #4035 (round 4, F1) ---
+        // A message sealed to generation 2 (admins only). A lying server's
+        // move item names the accomplice as the thread's assignee, and the
+        // admin's device mints generation 3 for those readers: minting seals a
+        // FRESH secret and wraps no existing content, so it is not refused.
+        let mdoc = message_doc("m-thread");
+        let msg = kr_a
+            .seal_tier(
+                &mdoc,
+                Tier::Message,
+                b"history",
+                &[],
+                std::slice::from_ref(&gen2.record),
+            )
+            .unwrap();
+        assert_eq!(msg.headers.len(), 1);
+        assert_eq!(msg.headers[0].hk, HeaderKind::Thread as u8);
+        let gen3 = kr_a
+            .mint_thread(
+                &admin,
+                &a,
+                HUB,
+                "conv-1",
+                3,
+                &[by_id(&admins), by_id(&user_x)],
+            )
+            .unwrap();
+        // Moving the message to it would wrap its key to the accomplice: the
+        // op takes no `toThread`, with or without `to`, so nothing is wrapped.
+        for req in [
+            json!({"format": 2, "doc": mdoc, "tier": "message", "header": msg.headers[0], "toThread": gen3.record}),
+            json!({"format": 2, "doc": mdoc, "tier": "message", "header": msg.headers[0], "to": by_id(&admins), "toThread": gen3.record}),
+        ] {
+            assert_eq!(
+                call(&mut kr_a, &admin, &a, "rewrap", req)
+                    .unwrap_err()
+                    .code(),
+                "invalid_format"
+            );
+        }
+        // The accomplice reads generation 3 and still not the message.
+        let mut kr_x = kr_x;
+        kr_x.load_hub(&w.input()).unwrap();
+        assert_eq!(kr_x.adopt_thread(HUB, &gen3).unwrap(), 3);
+        assert_eq!(
+            kr_x.open_tier(2, &mdoc, Tier::Message, &msg.blob, &msg.headers)
+                .unwrap_err()
+                .code(),
+            "no_held_epoch"
+        );
+        // The one rule every wrap of existing content meets: opened through
+        // the admin header, the key goes to `admin` (or that header's own
+        // group) only — never to a thread generation, never to another group.
+        let ctx = kr_a.ctx(HUB).unwrap();
+        let opened = &waiting.headers[0];
+        assert_eq!(opened.rid, admins);
+        check_provable_target(ctx, opened, &ctx.current_recipient(&admins).unwrap()).unwrap();
+        for r in [
+            ctx.current_recipient(&user_x).unwrap(),
+            ctx.current_recipient(&sms).unwrap(),
+            thread_key::client_thread_recipient(ctx, &gen3.record, CRYPTO_FORMAT_CURRENT).unwrap(),
+        ] {
+            assert_eq!(
+                check_provable_target(ctx, opened, &r).unwrap_err().code(),
+                "reader_not_declared"
+            );
+        }
+        // A header's own group is provable through that header.
+        check_provable_target(
+            ctx,
+            &to_x.headers[0],
+            &ctx.current_recipient(&user_x).unwrap(),
+        )
+        .unwrap();
     }
 
     /// A restore (#3729): the server lost a `group_epoch` link and its grants,

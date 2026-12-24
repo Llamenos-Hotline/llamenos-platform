@@ -36,6 +36,8 @@ import {
   SEALED_TIER_NUMBER,
   type NotesExportFile,
   type DocRef,
+  type HeaderWorkItem,
+  type HeaderWorkResponse,
   type SealedHeader,
   type SealedTier,
   type HostOpenableTierName,
@@ -46,7 +48,8 @@ import {
   type V2SealTierRequest,
   type V2Unreachable,
 } from '@protocol/schemas/sealed'
-import { getGrantIndex, getMyGrants, getStaleHeaders, postGrants, postRewrap } from './api'
+import { getGrantIndex, getMyGrants, postGrants, postHeaderWork, postRewrap } from './api'
+import { ApiError } from './api/client'
 import { CRYPTO_FORMAT_V2 } from '@protocol/crypto-format'
 import { getErasureNotices, getGrantOutbox, updateErasureNotices, updateGrantOutbox, v2Call, v2OpenTier, v2SealTier, type ErasureNotices } from './platform'
 import { KeyLockedError, getPublicKeyHex, isUnlocked, onLock, onUnlock } from './key-manager'
@@ -658,31 +661,119 @@ const TIER_NAME = Object.fromEntries(
 ) as Record<number, SealedTierName>
 
 /**
- * The A4 header re-wrap (#2961): move each header below its group's current
- * epoch to that epoch, keeping the DEK and the blob. Each replacement is a
- * compare-and-set on the old epoch, so a lost race is skipped and the next run
- * picks up whatever is still stale. A header this device holds no secret for
- * stays pending for a device that does.
+ * The re-wrap pass (#2961 A4, #3716): walk every header source the server
+ * keeps — the generic table, thread-key generations and messages — page by
+ * page, and do the work this device can:
+ *
+ * - `rewrap`: move a header below its group's current epoch up to it, keeping
+ *   the DEK, opened through the header itself (no other header stands in for
+ *   it until the reader set is signed, #4035);
+ * - `add`: give a thread tier the `admin` header it lacks, or (`replaces`)
+ *   write this role manager's own in place of a provisional one a responder
+ *   added;
+ * - `mint`: mint the next generation of a thread whose current one needs work.
+ *
+ * Nothing here moves a message to a later thread generation (#3716 ruling 3):
+ * the new generation's readers would be the server's, so that waits for the
+ * signed reader set (#4035). A served item of any other kind is left alone.
+ *
+ * Each write is a compare-and-set, so a lost race is skipped and the next run
+ * picks up what is still there. Work this device cannot do is counted and
+ * walked past: the server's cursor advances the pass, so it never starves. A
+ * mint makes the old generation workable, so the pass then runs once more.
+ * Stale headers the server leaves standing that this device is not served
+ * (`waiting`) count as pending, so the admin view never reads "done" over them.
+ *
+ * A device whose user does not manage roles (a responder) passes `adminOnly`,
+ * the `admin` group's id from its verified chain, and does exactly one thing
+ * here: add that group's header to thread content it reads (the mirror of
+ * ruling 4), never a replacement. The server serves it nothing else, and the device does not rely
+ * on that: anything else in a page is left alone, and nothing is reported to
+ * the admin view.
  */
-export async function rewrapStaleHeaders(hubId: string): Promise<{ replaced: number; pending: number }> {
+export async function rewrapStaleHeaders(hubId: string, { adminOnly }: { adminOnly?: string } = {}): Promise<{ replaced: number; pending: number }> {
   const signer = user()
-  const { stale } = await getStaleHeaders(hubId)
   let replaced = 0
-  for (const { doc, header } of stale) {
-    const tier = TIER_NAME[header.tier]
-    if (!tier || header.hk !== 1) continue
-    let to: SealedHeader
-    try {
-      to = await v2Call(signer, 'rewrap', { format: CRYPTO_FORMAT_V2, doc, tier, header, to: { group: header.rid } })
-    } catch (err) {
-      console.warn(`[group-keys] hub ${hubId}: header ${doc.doc}/${tier} was not re-wrapped`, err)
-      continue
+  let pending = 0
+  const resumeKey = `${hubId}:${adminOnly ?? ''}`
+  for (let pass = 0; pass < 2; pass++) {
+    pending = 0
+    let minted = false
+    let cursor: string | undefined = pass === 0 ? resumeAt.get(resumeKey) : undefined
+    let finished = false
+    for (let page = 0; page < MAX_WORK_PAGES; page++) {
+      let work: HeaderWorkResponse
+      try {
+        work = await postHeaderWork(hubId, { cursor })
+      } catch (err) {
+        // Rate limited past the client's own retries: stop here and resume at
+        // this cursor next run, so the pass's tail is never starved by a
+        // restart from the front.
+        if (!(err instanceof ApiError && err.status === 429)) throw err
+        break
+      }
+      for (const item of work.items) {
+        if (adminOnly !== undefined && !(item.kind === 'add' && !item.replaces && 'group' in item.to && item.to.group === adminOnly)) continue
+        try {
+          if (await doHeaderWork(hubId, signer, item)) replaced++
+          else pending++
+          minted ||= item.kind === 'mint'
+        } catch (err) {
+          pending++
+          console.warn(`[group-keys] hub ${hubId}: ${item.kind} of ${item.source} ${item.doc.doc}/${item.tier} was not done`, err)
+        }
+      }
+      pending += work.waiting
+      if (work.cursor === null) {
+        finished = true
+        break
+      }
+      cursor = work.cursor
     }
-    const from = { tier: header.tier, hk: header.hk, rid: header.rid, epoch: header.epoch }
-    if ((await postRewrap(hubId, { doc, from, to })).replaced) replaced++
+    if (finished) resumeAt.delete(resumeKey)
+    else {
+      // Unfinished (rate limited, or the page budget spent): the rest is pending.
+      if (cursor !== undefined) resumeAt.set(resumeKey, cursor)
+      pending++
+      break
+    }
+    if (!minted) break
   }
-  const pending = stale.length - replaced
-  notePending(hubId, { rewrapPending: pending })
+  if (adminOnly === undefined) notePending(hubId, { rewrapPending: pending })
   return { replaced, pending }
 }
+
+/** A pass walks at most this many pages a run; the next run resumes where it stopped. */
+const MAX_WORK_PAGES = 1000
+
+/** Where an unfinished pass resumes, by hub (and job): the cursor of its next page. */
+const resumeAt = new Map<string, string>()
+
+/** One item of the pass; whether a header was written (or a generation minted). */
+async function doHeaderWork(hubId: string, signer: string, item: HeaderWorkItem): Promise<boolean> {
+  const tier = TIER_NAME[item.tier]
+  if (!tier) return false
+  const { source, doc, header } = item
+  if ('thread' in item.to) {
+    // A mint seals a fresh secret and wraps no existing content. Nothing is
+    // moved to it: that waits for the signed reader set (#3716 ruling 3, #4035).
+    if (item.kind !== 'mint') return false
+    const { freshGeneration } = await import('./thread-keys')
+    await freshGeneration(hubId, { id: item.to.thread, channelType: item.to.channelType, assignedTo: item.to.assignedTo }, true)
+    return true
+  }
+  const group = { group: item.to.group }
+  if (item.kind === 'add') {
+    // With `replaces`, the tier's provisional admin header is left out of
+    // `headers`: the crate adds the admin header from this device's own read
+    // of the tier, which is written in the provisional one's place.
+    const to = await v2Call(signer, 'addReader', { format: CRYPTO_FORMAT_V2, doc, tier, headers: item.headers, to: group })
+    return (await postRewrap(hubId, { source, doc, from: item.replaces ? headerRef(item.replaces) : null, to })).replaced
+  }
+  if (!header) return false
+  const to = await v2Call(signer, 'rewrap', { format: CRYPTO_FORMAT_V2, doc, tier, header, to: group })
+  return (await postRewrap(hubId, { source, doc, from: headerRef(header), to })).replaced
+}
+
+const headerRef = (h: SealedHeader) => ({ tier: h.tier, hk: h.hk, rid: h.rid, epoch: h.epoch })
 

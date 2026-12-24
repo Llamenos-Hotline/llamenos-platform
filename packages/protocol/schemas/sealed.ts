@@ -393,18 +393,114 @@ export const threadGenerationSchema = z.object({
 })
 export type ThreadGeneration = z.infer<typeof threadGenerationSchema>
 
-/** `GET /api/hubs/:hubId/keys/stale-headers`: headers below their group's current epoch, with their documents. */
+/**
+ * `GET /api/hubs/:hubId/keys/stale-headers`: the generic table's headers below their group's current epoch, with
+ * their documents — the iOS and Android jobs' queue until #3654 moves them to `header-work`, which reads every source.
+ */
 export const staleHeadersResponseSchema = z.object({ stale: z.array(z.object({ doc: docRefSchema, header: sealedHeaderSchema })) })
 export type StaleHeadersResponse = z.infer<typeof staleHeadersResponseSchema>
 
 /**
- * `POST /api/hubs/:hubId/keys/headers/rewrap`: one header moved to its group's
- * current epoch. The document is named whole — `(hub, typeRef, doc)` — because
- * a document id is unique only within its type in its hub.
+ * Where a header is stored (#3716): the generic `sealed_document_headers` table,
+ * a message row's `headers`, or a thread-key generation's sealed tier. The
+ * re-wrap queue reads all three, so no header escapes it.
+ */
+export const headerSourceSchema = z.enum(['document', 'message', 'generation'])
+export type HeaderSource = z.infer<typeof headerSourceSchema>
+
+/**
+ * One piece of the re-wrap pass's work (#3716), for the device that asked:
+ *
+ * - `rewrap`: `header` is below its group's current epoch; re-wrap it to that
+ *   epoch (`to.group` is its own group), opened through it: only a device
+ *   holding that epoch is served it. No other header of the tier stands in
+ *   for it until the reader set is signed (#4035).
+ * - `add`: the thread tier has no header for the `admin` group (the mirror of
+ *   ruling 4: admins read every thread); add one, opened through `headers`.
+ *   No other group is added until #4035 signs the reader set. With
+ *   `replaces`, the tier's `admin` header was written by a device that does
+ *   not manage roles, which nothing checks; a role manager reading the tier
+ *   writes its own in that header's place.
+ * - `mint`: the thread's CURRENT generation needs one of the above. Its tier is
+ *   never changed in place — a re-wrapped or widened current generation would
+ *   look fresh while a removed reader still holds its secret — so the device
+ *   mints the next generation, and the old one is worked on the next pass.
+ *
+ * There is no move of a message to a later generation (#3716 ruling 3): the
+ * new generation's readers would come from the server, so it waits for the
+ * signed reader set (#4035), and the crate refuses a `toThread` re-wrap.
+ *
+ * `doc` is the document the tier is sealed under: a message's carries its
+ * thread, a generation's is `generationDocRef`.
+ */
+/** What a work item writes to: a group (`rewrap`, `add`), or the thread whose next generation the device mints (`mint`). */
+export const headerWorkTargetSchema = z.union([
+  z.object({ group: hex16Schema }),
+  z.object({ thread: idSchema, channelType: z.string(), assignedTo: z.string().nullable() }),
+])
+export type HeaderWorkTarget = z.infer<typeof headerWorkTargetSchema>
+
+export const headerWorkItemSchema = z.object({
+  source: headerSourceSchema,
+  kind: z.enum(['rewrap', 'add', 'mint']),
+  doc: docRefSchema,
+  tier: z.number().int(),
+  header: sealedHeaderSchema.optional(),
+  headers: z.array(sealedHeaderSchema),
+  /** `add`: the provisional `admin` header this add replaces (written without `hubs:manage-members`). */
+  replaces: sealedHeaderSchema.optional(),
+  to: headerWorkTargetSchema,
+})
+export type HeaderWorkItem = z.infer<typeof headerWorkItemSchema>
+
+/** `POST /api/hubs/:hubId/keys/header-work`: the next page of the pass, after `cursor`. */
+/**
+ * Who may ask for `/header-work` (#3716): a role manager (the whole pass), or a
+ * reader of conversations (the `admin` add on thread content it reads — an
+ * assignee through their user group, a responder through their channel's
+ * group). The route and the desktop job that walks it share this one list, so
+ * every device the route serves runs the job (#4034 review F4).
+ */
+export const HEADER_WORK_PERMISSIONS = ['hubs:manage-members', 'conversations:read-assigned', 'conversations:read-all'] as const
+
+export const headerWorkBodySchema = z.object({ cursor: z.string().max(512).optional() })
+export type HeaderWorkBody = z.infer<typeof headerWorkBodySchema>
+
+/**
+ * A page of the pass: the work this device can do, the cursor of the next page
+ * (`null` once every source is walked), how many headers nobody can move
+ * the server deleted in it (ruling 1), and how many stale headers it leaves
+ * standing that this device is not served (`waiting`, #4034 review F3): held
+ * only by members who do not manage roles, waiting on a rotation, or on a mint
+ * this device cannot make. Always 0 for a device that does not manage roles.
+ * A device that cannot do an item skips it and walks on: the cursor, not the
+ * item, advances the pass.
+ */
+export const headerWorkResponseSchema = z.object({
+  items: z.array(headerWorkItemSchema),
+  cursor: z.string().nullable(),
+  deleted: z.number().int(),
+  waiting: z.number().int(),
+})
+export type HeaderWorkResponse = z.infer<typeof headerWorkResponseSchema>
+
+/** The thread-key tier's document: a generation's secret is sealed under the thread, at its generation. */
+export function generationDocRef(hub: string, thread: string, gen: number): DocRef {
+  return { hub, typeRef: THREAD_KEY_DOC_TYPE, doc: thread, schemaVersion: gen }
+}
+export const THREAD_KEY_DOC_TYPE = 'thread-key'
+
+/**
+ * `POST /api/hubs/:hubId/keys/headers/rewrap`: one header replaced by its
+ * re-wrap (`from` names it, compare-and-set on its epoch) or, with `from`
+ * `null`, a header added for a declared reader. The document is named whole —
+ * `(hub, typeRef, doc)` — because a document id is unique only within its type
+ * in its hub.
  */
 export const rewrapHeaderBodySchema = z.object({
+  source: headerSourceSchema.optional().default('document'),
   doc: docRefSchema,
-  from: z.object({ tier: z.number().int(), hk: z.number().int(), rid: hex16Schema, epoch: z.number().int() }),
+  from: z.object({ tier: z.number().int(), hk: z.number().int(), rid: hex16Schema, epoch: z.number().int() }).nullable(),
   to: sealedHeaderSchema,
 })
 export type RewrapHeaderBody = z.infer<typeof rewrapHeaderBodySchema>
@@ -469,10 +565,13 @@ export interface V2ServerOps {
    * `pendingRotation`: what `pendingRotationGroups` answers, from the same
    * verification of the chain. `memberless`: the groups whose current epoch
    * the chain gave no member at its link — a tier carries no header for one.
+   * `lapsed`: the groups whose subject has left the hub (a user group of
+   * someone who holds no role, a revoked connector's group) — nobody can
+   * rotate them, and nobody current reads them.
    * `unheld`: the groups whose current epoch the grant index `existing` leaves
    * unheld (#3729 rule 2) — no header may name one (`epoch_unheld`).
    */
-  currentEpochs: { request: { chain: HubChainInput; existing?: GroupGrantIndex[] }; answer: CurrentEpochsResponse & { pendingRotation: string[]; memberless: string[]; unheld: string[] } }
+  currentEpochs: { request: { chain: HubChainInput; existing?: GroupGrantIndex[] }; answer: CurrentEpochsResponse & { pendingRotation: string[]; memberless: string[]; lapsed: string[]; unheld: string[] } }
   mintThreadGen1: { request: { chain: HubChainInput; thread: string; readers: GroupRef[]; existing?: GroupGrantIndex[] }; answer: MintedGeneration1 }
   verifyGeneration: { request: { chain: HubChainInput; generation: ThreadGeneration }; answer: { ok: true } }
   /** `false` once the generation's signing device is removed or its signer holds no hub permission: it takes nothing new. */
@@ -589,7 +688,17 @@ export interface V2ClientOps {
    * names it (`epoch_unheld`). Every client's pending-rotation job passes it.
    */
   rotationPending: { request: { hub: string; existing?: GroupGrantIndex[] }; answer: { pending: V2RotationPending[] } }
+  /**
+   * Re-wrap `header` to its own group's current epoch (`to`), opened through `header` alone (#3716). No other
+   * header stands in for it, and no message moves to a later thread generation (`toThread`, #3716 ruling 3),
+   * until the reader set is signed (#4035).
+   */
   rewrap: { request: { format: number; doc: DocRef; tier: SealedTierName; header: SealedHeader; to: GroupRef }; answer: SealedHeader }
+  /**
+   * Add the `admin` group's header to a thread tier none of `headers` names it in, opened through the first held of
+   * them (#3716, the mirror of ruling 4). Any other group is refused `reader_not_declared` until #4035.
+   */
+  addReader: { request: { format: number; doc: DocRef; tier: SealedTierName; headers: SealedHeader[]; to: GroupRef }; answer: SealedHeader }
   rotateGroup: {
     request: { hub: string; signerUserHead: { seq: number; hash: string }; target: Partial<{ group: string; kind: string; subject: string }>; reason: GroupEpochReason }
     /** Append `link` WITH `grants` (`appendHubChainLinkBodySchema`): the epoch is then never held by this keyring alone. */
