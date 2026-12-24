@@ -6234,6 +6234,24 @@ mod tests {
             .code(),
             "reader_present"
         );
+        // A server rewriting the opener header's head (to another real link,
+        // so the fork check passes) gets nothing wrapped: the head is in the
+        // header's AAD, so the forged header opens to no DEK.
+        let mut forged = responders_only.clone();
+        forged.headers[0].head = waiting.headers[0].head.clone();
+        assert_ne!(forged.headers[0].head, responders_only.headers[0].head);
+        assert_eq!(
+            add(
+                &mut kr_r,
+                Tier::Message,
+                &message_doc("m-no-admin"),
+                &forged,
+                &admins
+            )
+            .unwrap_err()
+            .code(),
+            "decryption_failed"
+        );
         // Neither another purpose group nor a user group is ever added.
         for to in [&user_r, &user_x] {
             assert_eq!(

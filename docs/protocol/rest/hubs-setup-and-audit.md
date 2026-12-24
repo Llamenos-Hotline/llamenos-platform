@@ -199,24 +199,46 @@ Response: { "stale": [{ "doc": DocRef, "header": SealedHeader }] }  // at most 2
 // Group headers below their group's current epoch: the re-wrap job's queue.
 // DocRef = { "hub", "typeRef", "doc": string, "schemaVersion": int }; SealedHeader is in §4.9.
 
+POST /api/hubs/:hubId/keys/header-work
+Permission: hubs:manage-members | conversations:read-assigned | conversations:read-all
+Body: { "cursor"?: string }  // absent: the start of the pass; otherwise the previous page's `cursor`
+Response: { "items": HeaderWorkItem[], "cursor": string | null, "deleted": int }  // HeaderWorkResponse
+Error: 400 { "code": "invalid_cursor" } -- a cursor this pass did not issue
+       429 { "code": "rate_limited" } + Retry-After -- more pages this minute than a device user may ask for
+// One page of the re-wrap pass (#3716) over every header source: the generic table, each thread's
+// generations and its messages. A page is at most 100 documents or threads and at most 500 messages; a
+// long thread resumes at its next message. The cursor, not the work done, advances the pass. Items are
+// filtered to what the caller can do: `rewrap` (the caller holds the header's epoch), `add` (the
+// `admin` header a thread tier lacks; with `replaces`, in place of a provisional one), `move` and
+// `mint` (ruling 3). A caller without hubs:manage-members is served only the `admin` add, and the pass
+// deletes nothing for it. Ruling 1: a stale header no current member of its group holds is deleted while
+// the tier keeps another, non-provisional header; a generic document's `admin` header is never deleted.
+// No header is re-wrapped through another header of its tier, and no group but `admin` is added: which
+// groups read a thread is signed nowhere yet (#4035).
+
 POST /api/hubs/:hubId/keys/headers/rewrap
-Permission: hubs:manage-members
-Body: { "doc": DocRef, "from": { "tier": int, "hk": int, "rid": hex (16), "epoch": int }, "to": SealedHeader }
+Permission: hubs:manage-members, except adding the `admin` header to thread content
+Body: { "source"?: "document" | "message" | "generation", "doc": DocRef, "from": { "tier": int, "hk": int, "rid": hex (16), "epoch": int } | null, "to": SealedHeader }
 Response: { "replaced": bool }  // false: no header matched `from` (already moved)
 Error: 400 { "code": "invalid_rewrap" } -- `doc` names another hub; `to` changes tier, hk or rid, or does
-           not move to a later epoch; or the header is not a group header (hk 1)
+           not move to a later epoch (the same epoch only to replace a provisional admin header)
        400 { "code": "stale_epoch" } -- `to` is not at its group's current epoch
        400 { "code": "epoch_memberless" } -- the group's current epoch was made while it had no members
        400 { "code": "rotation_pending" } -- the group awaits a rotation after a removal
-       403 { "code": "rewrap_not_a_reader" } -- the caller is not a member of the header's group, as the
-           chain derives it (a platform wildcard `*` is not a membership)
+       400 { "code": "reader_not_declared" } -- an add (`from` null) of any group but `admin`, or to a tier
+           that already has an `admin` header or is not thread content sealed to groups
+       400 { "code": "thread_generation_current" } -- a thread's current generation is minted past, never changed
+       403 { "code": "rewrap_not_a_reader" } -- the caller does not hold the epoch of the header it replaces
+           (or, for an add, of any header of the tier), as the chain derives membership; a platform
+           wildcard `*` is not a membership
        409 { "code": "no_hub_chain" | "hub_shredded" }
-// Compare-and-set on `from`, judged under the hub's key-write lock. Thread-key headers never move by
-// re-wrap: a claim or transfer mints a new generation (§4.9). The server cannot open either header, so
-// it cannot check that `to` wraps the same DEK as the header it replaces: a wrap of another key forges
-// nothing (the blob's AEAD binds the DEK) but leaves the tier unreadable to that group, so only a reader
-// of the group may replace its header. Each replacement
-// is audited as `sealedHeaderRewrapped` (actor, document, tier, group, both epochs).
+// Compare-and-set on `from`, judged under the hub's key-write lock. The server cannot open either
+// header, so it cannot check that `to` wraps the same DEK as the header it replaces: a wrap of another
+// key forges nothing (the blob's AEAD binds the DEK) but leaves the tier unreadable to that group, so
+// only a reader of the tier may write its header. An `admin` header added by a caller without
+// hubs:manage-members is provisional: a role manager who reads the tier through another header is
+// served an add that replaces it. Each write is audited as `sealedHeaderRewrapped` (actor, document,
+// tier, group, both epochs).
 
 GET /api/hubs/:hubId/readers?purpose=admin|call-history|shift-overrides|members|shift-availability
 Auth: Required (hub member)

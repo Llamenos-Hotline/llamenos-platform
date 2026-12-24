@@ -31,15 +31,16 @@ const addAdmin = {
   to: { ...header, tier: 6 },
 }
 
-function app(permissions: string[], groupKeys: Record<string, unknown>) {
+function app(permissions: string[], groupKeys: Record<string, unknown>, { limited = false }: { limited?: boolean } = {}) {
   const audit = { log: vi.fn() }
+  const rateLimits = { checkRateLimit: vi.fn().mockResolvedValue({ limited }) }
   const a = new Hono<AppEnv>()
   a.onError(serviceErrorHandler)
   a.use('*', async (c, next) => {
     c.set('pubkey', 'a'.repeat(64))
     c.set('hubId', HUB)
     c.set('permissions', permissions)
-    c.set('services', { groupKeys, audit } as unknown as AppEnv['Variables']['services'])
+    c.set('services', { groupKeys, audit, rateLimits } as unknown as AppEnv['Variables']['services'])
     await next()
   })
   a.route('/', groupKeysRoutes)
@@ -78,11 +79,31 @@ describe('a device that does not manage roles (#3716)', () => {
 
   it('is served the pass as no manager; a role manager as one', async () => {
     const headerWork = vi.fn().mockResolvedValue({ items: [], cursor: null, deleted: 0 })
-    await post(app(['conversations:claim-sms'], { headerWork }), '/header-work', {})
+    await post(app(['conversations:read-assigned', 'conversations:claim-sms'], { headerWork }), '/header-work', {})
     await post(app(['hubs:manage-members'], { headerWork }), '/header-work', { cursor: 't:' })
     expect(headerWork.mock.calls).toEqual([
       [HUB, 'a'.repeat(64), undefined, { manager: false }],
       [HUB, 'a'.repeat(64), 't:', { manager: true }],
     ])
+  })
+})
+
+describe('POST /hubs/:hubId/keys/header-work is bounded (#4034 review F2)', () => {
+  it('is refused, before any page is read, to a caller who can do none of its work', async () => {
+    const headerWork = vi.fn()
+    for (const perms of [[], ['conversations:claim-sms'], ['calls:answer']]) {
+      const answer = await post(app(perms, { headerWork }), '/header-work', {})
+      expect(answer.status).toBe(403)
+    }
+    expect(headerWork).not.toHaveBeenCalled()
+  })
+
+  it('answers 429 with Retry-After once the caller has had its pages this minute, and reads nothing', async () => {
+    const headerWork = vi.fn()
+    const answer = await post(app(['hubs:manage-members'], { headerWork }, { limited: true }), '/header-work', {})
+    expect(answer.status).toBe(429)
+    expect(answer.headers.get('Retry-After')).toBe('60')
+    expect(await answer.json()).toMatchObject({ code: 'rate_limited' })
+    expect(headerWork).not.toHaveBeenCalled()
   })
 })
