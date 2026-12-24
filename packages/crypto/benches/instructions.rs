@@ -16,11 +16,11 @@
 //!
 //! Spec §3.1 rows with no crate code to measure yet (so no row here, and no
 //! snapshot line): file STREAM seal/open per segment (F2) and the ciphertext
-//! Merkle root (F6) — #3007 is a draft and nothing in `src/` implements them; and
-//! HPKE X-Wing seal/open, which waits for format-2 records (#2961). Until then
-//! the X-Wing rows are the KEM operations an X-Wing HPKE seal and open are made
-//! of (`xwing_encapsulate`, `xwing_decapsulate`), measured through the crate's
-//! own `device_keys::xwing_decapsulation_key`.
+//! Merkle root (F6) — #3007 is a draft and nothing in `src/` implements them.
+//! The bare X-Wing rows are the KEM operations under a format-2 seal and open
+//! (`xwing_encapsulate`, `xwing_decapsulate`), measured through the crate's own
+//! `device_keys::xwing_decapsulation_key`; group `v2` measures the format-2 seal,
+//! open, grant, re-wrap and thread-key operations themselves (#3386).
 
 mod common;
 
@@ -531,7 +531,7 @@ fn seal_grant(input: (HubContext, V2Hub)) -> Grant {
 #[bench::device(setup = grant_setup)]
 fn verify_grant(input: (HubContext, Grant, DeviceSecretsBox)) {
     let (ctx, grant, _) = input;
-    black_box(grants::verify_grant(&ctx, &grant).expect("verify grant"));
+    grants::verify_grant(&ctx, &grant).expect("verify grant");
 }
 
 // All four checks, the public-from-secret one included.
@@ -735,7 +735,7 @@ fn thread_check_setup() -> (HubContext, Generation) {
 #[bench::gen_2(setup = thread_check_setup)]
 fn thread_verify_record(input: (HubContext, Generation)) {
     let (ctx, generation) = input;
-    black_box(thread_key::verify_record(&ctx, &generation.record, FORMAT).expect("verify record"));
+    thread_key::verify_record(&ctx, &generation.record, FORMAT).expect("verify record");
 }
 
 // #4044: every header lies inside the record's signed reader set.
@@ -743,7 +743,7 @@ fn thread_verify_record(input: (HubContext, Generation)) {
 #[bench::gen_2(setup = thread_check_setup)]
 fn thread_check_reader_set(input: (HubContext, Generation)) {
     let (_, generation) = input;
-    black_box(thread_key::check_reader_set(&generation).expect("reader set"));
+    thread_key::check_reader_set(&generation).expect("reader set");
 }
 
 // #4044: the signer was a member of a group the signed set names.
@@ -751,7 +751,7 @@ fn thread_check_reader_set(input: (HubContext, Generation)) {
 #[bench::gen_2(setup = thread_check_setup)]
 fn thread_check_signer_reads(input: (HubContext, Generation)) {
     let (ctx, generation) = input;
-    black_box(thread_key::check_signer_reads(&ctx, &generation).expect("signer reads"));
+    thread_key::check_signer_reads(&ctx, &generation).expect("signer reads");
 }
 
 fn index_hub() -> V2Hub {
