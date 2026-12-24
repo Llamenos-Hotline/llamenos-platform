@@ -50,7 +50,6 @@ aes-gcm = "0.10"
 rand = "0.8"
 x25519-dalek = { version = "3", features = ["static_secrets"] }
 ed25519-dalek = "3"
-argon2 = "0.5"
 subtle = "2"
 # `std` for Zeroizing<CString>/Vec, `serde` so the /sip-token wire type
 # deserializes its secrets straight into Zeroizing<String> (#1770).
