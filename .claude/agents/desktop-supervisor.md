@@ -70,7 +70,10 @@ Each learned from a live fleet failure. Full list + failures:
   Monitor/wait loop; a backgrounded run outlives the session with no terminal status.
 - **Run `bun run prepush "<PR title>"` after committing and before every `git push`**, and fix
   what it names. It runs the PR-head checks reviewed PRs keep failing (untranslated locales,
-  the orchestrator audits, the release-notes title scope); each failure prints its fix.
+  the orchestrator audits, the release-notes title scope); each failure prints its fix. Run it
+  in the foreground, `timeout 900 bun run prepush "<title>"`. If it times out, or a test fails
+  only on a timeout under load, rerun just that test file once; if it still cannot finish, report
+  it as not run in the CI-tier accounting and push anyway. Never loop the whole run.
 - **Codegen renames are bulk renames** — never a typealias, never a hand-written duplicate.
 - **No non-waiting probe may guard a write** — `isVisible()`/`.first()` around a
   click/fill/toggle is a bug regardless of flakiness.

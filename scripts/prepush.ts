@@ -151,14 +151,34 @@ function gitOut(...args: string[]): string {
   return r.stdout
 }
 
-function resolveTitle(arg: string | undefined): { title: string; body: string; from: string } {
-  if (arg !== undefined && arg.trim() !== '') return { title: arg, body: '', from: 'the argument' }
-  const pr = sh(['gh', 'pr', 'view', '--json', 'title,body'])
-  if (pr.status === 0) {
-    const { title, body } = JSON.parse(pr.stdout) as { title: string; body: string }
-    return { title, body, from: 'the open PR' }
+/** `gh pr view --json title,body` output, or null when it is not that JSON (gh can exit 0 and still print a notice). */
+export function parsePrView(stdout: string): { title: string; body: string } | null {
+  try {
+    const parsed: unknown = JSON.parse(stdout)
+    if (typeof parsed !== 'object' || parsed === null) return null
+    const { title, body } = parsed as { title?: unknown; body?: unknown }
+    return typeof title === 'string' ? { title, body: typeof body === 'string' ? body : '' } : null
+  } catch {
+    return null
   }
-  return { title: gitOut('log', '-1', '--format=%s', 'HEAD').trim(), body: '', from: 'the HEAD commit subject (pass a title to override)' }
+}
+
+interface TitleSources {
+  prView: () => { status: number; stdout: string }
+  headSubject: () => string
+}
+
+const liveTitleSources: TitleSources = {
+  prView: () => sh(['gh', 'pr', 'view', '--json', 'title,body']),
+  headSubject: () => gitOut('log', '-1', '--format=%s', 'HEAD').trim(),
+}
+
+export function resolveTitle(arg: string | undefined, sources: TitleSources = liveTitleSources): { title: string; body: string; from: string } {
+  if (arg !== undefined && arg.trim() !== '') return { title: arg, body: '', from: 'the argument' }
+  const pr = sources.prView()
+  const parsed = pr.status === 0 ? parsePrView(pr.stdout) : null
+  if (parsed) return { ...parsed, from: 'the open PR' }
+  return { title: sources.headSubject(), body: '', from: 'the HEAD commit subject (pass a title to override)' }
 }
 
 function main(): number {

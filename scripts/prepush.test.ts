@@ -17,7 +17,7 @@ import { afterAll, describe, expect, test } from 'bun:test'
 import { copyFileSync, mkdirSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { cleanupTmpDirs, tmpDir } from '../tests/helpers/tmp'
-import { parseFlags, planChecks, runChecks, type Check } from './prepush'
+import { parseFlags, planChecks, resolveTitle, runChecks, type Check } from './prepush'
 
 afterAll(cleanupTmpDirs)
 
@@ -153,5 +153,26 @@ describe('the title check is the release-notes gate, run for real', () => {
 
   test('`fix(worker):` over a diff that ships passes', () => {
     expect(titleVerdict('fix(worker): refuse a phone the hotline cannot dial', ['apps/worker/lib/phone.ts'])).toBe(0)
+  })
+})
+
+describe('where the title comes from', () => {
+  const headSubject = () => 'ci(tooling): head subject'
+  const viaGh = (status: number, stdout: string) => resolveTitle(undefined, { prView: () => ({ status, stdout }), headSubject })
+
+  test('an argument wins', () => {
+    expect(resolveTitle('feat(x): arg', { prView: () => ({ status: 0, stdout: '{}' }), headSubject }).title).toBe('feat(x): arg')
+  })
+  test('the open PR supplies title and body', () => {
+    expect(viaGh(0, JSON.stringify({ title: 'fix(x): pr', body: 'b' }))).toMatchObject({ title: 'fix(x): pr', body: 'b', from: 'the open PR' })
+  })
+  test('gh exiting 0 with something other than JSON falls back to the HEAD subject', () => {
+    expect(viaGh(0, 'Warning: 1 uncommitted change\n')).toMatchObject({ title: 'ci(tooling): head subject', body: '' })
+    expect(viaGh(0, '')).toMatchObject({ title: 'ci(tooling): head subject' })
+    expect(viaGh(0, 'null')).toMatchObject({ title: 'ci(tooling): head subject' })
+    expect(viaGh(0, '{"body":"no title"}')).toMatchObject({ title: 'ci(tooling): head subject' })
+  })
+  test('gh failing falls back to the HEAD subject', () => {
+    expect(viaGh(1, '')).toMatchObject({ title: 'ci(tooling): head subject' })
   })
 })
