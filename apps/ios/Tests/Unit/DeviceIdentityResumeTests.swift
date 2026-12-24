@@ -380,10 +380,24 @@ final class DeviceIdentityResumeTests: XCTestCase {
         try assertCompleteChain(envelopeDevice: originalDevice)
     }
 
+    /// The crate's PUK chain request for `links` (the crate's link JSON), held at the
+    /// head this device recorded (`KeychainKey.sigchainHead`) — what
+    /// `DeviceIdentityService.pukChainRequestJson` builds (#4042).
+    private func pukChainRequest(links: String) throws -> String {
+        let head = try XCTUnwrap(try keychain.retrieveString(key: KeychainKey.sigchainHead)).split(separator: ":").map(String.init)
+        XCTAssertEqual(head.count, 3)
+        let held = try JSONSerialization.data(
+            withJSONObject: ["userPubkey": head[0], "seq": try XCTUnwrap(Int(head[1])), "hash": head[2]], options: [.sortedKeys]
+        )
+        return "{\"links\":\(links),\"heldHead\":\(String(decoding: held, as: UTF8.self))}"
+    }
+
     /// #4036: after a same-identity restore the user's chain already holds its
     /// `puk_epoch`, so no envelope is distributed and the one stored names the original
     /// device id. The restored device opens it — Rust reads the address from the chain —
     /// and opens the envelope a later rotation seals to every address the chain names.
+    /// The seed never reaches Swift (#4041): opening loads it into the Rust session,
+    /// and only a loaded seed can be rotated.
     func testARestoredDeviceOpensItsPukNowAndAfterARotation() async throws {
         _ = try crypto.generateDeviceKeys(deviceId: UUID().uuidString, pin: pin)
         try await identity().ensureIdentity()
@@ -391,24 +405,56 @@ final class DeviceIdentityResumeTests: XCTestCase {
         try await identity().ensureIdentity()
         XCTAssertEqual(SigchainServerURLProtocol.storedEnvelopes.count, 1)
 
-        let links = try serverChainJson()
-        let chain = "{\"links\":\(links)}"
+        let chain = try pukChainRequest(links: try serverChainJson())
         let stored = try XCTUnwrap(SigchainServerURLProtocol.storedEnvelopes.first)
         XCTAssertEqual(stored["deviceId"] as? String, originalDevice)
         let sealed = try XCTUnwrap(stored["envelope"] as? [String: Any])
         let envelope = HpkeEnvelope(enc: try XCTUnwrap(sealed["enc"] as? String), ct: try XCTUnwrap(sealed["ct"] as? String))
 
-        // Now: the stored envelope opens, and it is the PUK the chain's puk_epoch names.
-        let gen1 = try crypto.unwrapPukSeed(envelope: envelope, chainJson: chain)
-        let epoch = try XCTUnwrap(SigchainServerURLProtocol.storedLinks.last?["payload"] as? [String: Any])
-        XCTAssertEqual(try mobilePukDeriveState(seedHex: gen1, generation: 1).dhPubkeyHex, epoch["dhPubkey"] as? String)
+        // No seed is loaded after the restore, so nothing can be rotated yet.
+        XCTAssertThrowsError(try crypto.rotatePuk(oldGen: 1, chainJson: chain))
+
+        // Now: the stored envelope opens, loading the seed into the session.
+        try crypto.unwrapPukSeed(envelope: envelope, chainJson: chain)
 
         // After a rotation sealed to every address the verified chain names: Rust reads
         // the recipients from the chain, so the one envelope is at the original id.
-        let rotated = try mobilePukRotate(oldSeedHex: gen1, oldGen: 1, chainJson: chain)
+        let rotated = try crypto.rotatePuk(oldGen: 1, chainJson: chain)
         XCTAssertEqual(rotated.deviceEnvelopes.map(\.deviceId), [originalDevice])
-        let gen2 = try crypto.unwrapPukSeed(envelope: try XCTUnwrap(rotated.deviceEnvelopes.first).envelope, chainJson: chain)
-        XCTAssertEqual(try mobilePukDeriveState(seedHex: gen2, generation: 2), rotated.state)
+        XCTAssertEqual(rotated.state.generation, 2)
+        try crypto.unwrapPukSeed(envelope: try XCTUnwrap(rotated.deviceEnvelopes.first).envelope, chainJson: chain)
+        // The generic open never hands the seed to Swift.
+        XCTAssertThrowsError(try mobileShapeOpen(shape: .pukSeed, aadFields: [originalDevice], envelope: envelope))
+    }
+
+    /// #4042: a served chain cut short below the head this device holds still verifies
+    /// on its own. Against the held head the crate refuses it for rotate and for
+    /// `pukAddresses` — so a chain cut before a `device_remove` can never re-admit the
+    /// removed device (that exact chain runs over the same UniFFI entry points in
+    /// packages/crypto `ffi_v3.rs`, `a_chain_cut_short_before_a_device_remove_is_refused_on_mobile`).
+    func testAChainCutShortBelowTheHeldHeadIsRefusedForRotateAndPukAddresses() async throws {
+        _ = try crypto.generateDeviceKeys(deviceId: UUID().uuidString, pin: pin)
+        try await identity().ensureIdentity()
+        let full = try pukChainRequest(links: try serverChainJson())
+        let stored = try XCTUnwrap(SigchainServerURLProtocol.storedEnvelopes.first)
+        let sealed = try XCTUnwrap(stored["envelope"] as? [String: Any])
+        let envelope = HpkeEnvelope(enc: try XCTUnwrap(sealed["enc"] as? String), ct: try XCTUnwrap(sealed["ct"] as? String))
+        try crypto.unwrapPukSeed(envelope: envelope, chainJson: full)
+
+        let verified = SigchainServerURLProtocol.storedLinks
+        SigchainServerURLProtocol.storedLinks = Array(verified.prefix(1))
+        let cut = try pukChainRequest(links: try serverChainJson())
+        SigchainServerURLProtocol.storedLinks = verified
+
+        XCTAssertEqual(codeOfFailure { _ = try crypto.rotatePuk(oldGen: 1, chainJson: cut) }, "puk_head_not_extended")
+        var addresses = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(cut.utf8)) as? [String: Any])
+        addresses["op"] = "pukAddresses"
+        let request = String(decoding: try JSONSerialization.data(withJSONObject: addresses), as: UTF8.self)
+        XCTAssertEqual(codeOfFailure { _ = try mobileHubChain(requestJson: request) }, "puk_head_not_extended")
+
+        // The chain this device holds still rotates: the refusal kept the seed loaded.
+        let rotated = try crypto.rotatePuk(oldGen: 1, chainJson: full)
+        XCTAssertEqual(rotated.deviceEnvelopes.count, 1)
     }
 
     // MARK: - A re-submission the server does not keep

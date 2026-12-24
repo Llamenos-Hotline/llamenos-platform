@@ -44,6 +44,7 @@ final class DeviceIdentityService {
         case kemMismatch
         case chainRolledBack
         case unreadableHead
+        case noHeldHead
 
         var errorDescription: String? {
             switch self {
@@ -52,6 +53,7 @@ final class DeviceIdentityService {
             case .kemMismatch: return "The verified sigchain names a different X-Wing key for this device than the one it holds"
             case .chainRolledBack: return "The server's sigchain does not extend the head this device verified"
             case .unreadableHead: return "The sigchain head this device recorded cannot be read"
+            case .noHeldHead: return "No verified sigchain head is held for this user: a PUK operation needs one"
             }
         }
     }
@@ -146,10 +148,20 @@ final class DeviceIdentityService {
             try await appendSigned(user: user, type: .genesis, payloadJson: genesis, head: nil)
             chain = try await sigchain(of: user)
         }
-        try assertNamesHeldKemKey(try verifyAuthorises(user: user, chain), user: user, kem: kem)
+        let verified = try verifyAuthorises(user: user, chain)
+        try assertNamesHeldKemKey(verified, user: user, kem: kem)
+        // The PUK is bound to the head this device holds (#4042): the chain just
+        // verified — which extends any head held, checked before this runs — is
+        // recorded first, and Rust refuses to create over a served chain that does
+        // not extend it.
+        try recordHead(user: user, verified)
+        if verified.headSeq == chain.count {
+            try OwnUserChain(keychainService: keychainService, apiService: apiService, cryptoService: cryptoService)
+                .store(user: user, links: try rawLinks(chain))
+        }
 
         // The envelope is stored BEFORE the chain claims the PUK, so a chain never
-        // names a PUK whose seed was lost.
+        // names a PUK whose seed was lost. The seed stays in Rust (#4041).
         struct PukCreated: Decodable {
             struct State: Decodable { let generation: Int; let signPubkeyHex: String; let dhPubkeyHex: String }
             let pukState: State
@@ -158,7 +170,7 @@ final class DeviceIdentityService {
             let deviceId: String
         }
         let puk = try JSONDecoder().decode(
-            PukCreated.self, from: Data(try cryptoService.createInitialPuk(chainJson: try chainRequestJson(chain)).utf8)
+            PukCreated.self, from: Data(try cryptoService.createInitialPuk(chainJson: try pukChainRequestJson(user: user, links: chain)).utf8)
         )
         let body = DistributePukEnvelopesBody(envelopes: [
             DistributePukEnvelopesBodyEnvelope(
@@ -228,10 +240,18 @@ final class DeviceIdentityService {
         String(decoding: try JSONEncoder().encode(links), as: UTF8.self)
     }
 
-    /// The crate's user-chain request (`{links}`) for `links`, as the server served them.
-    private func chainRequestJson(_ links: [SigchainResponseLink]) throws -> String {
-        let json = try cryptoLinksJson(links)
-        return "{\"links\":\(json)}"
+    /// The crate's PUK chain request for `links`, `user`'s chain as the server serves
+    /// it: `{links, heldHead}`, where `heldHead` is the head this device recorded for
+    /// `user` (`KeychainKey.sigchainHead`). Every PUK operation (create, unwrap,
+    /// rotate, `pukAddresses`) takes it, and Rust refuses a served chain that is not
+    /// that head or a strict extension of it (`puk_head_not_extended`, #4042), so a
+    /// chain cut short before a `device_remove` never re-admits the removed device.
+    /// With no head held for `user` there is nothing to bind to: it throws
+    /// `IdentityError.noHeldHead`.
+    func pukChainRequestJson(user: String, links: [SigchainResponseLink]) throws -> String {
+        guard let held = try verifiedHead(of: user) else { throw IdentityError.noHeldHead }
+        let head = try json(["userPubkey": user, "seq": held.seq, "hash": held.hash])
+        return "{\"links\":\(try cryptoLinksJson(links)),\"heldHead\":\(head)}"
     }
 
     /// The server's links as the JSON objects it served — the shape `OwnUserChain` holds
