@@ -11,6 +11,8 @@
 //! `hubAnchors`.
 
 use rand_chacha::ChaCha20Rng;
+use std::collections::BTreeSet;
+
 use serde_json::{json, Value};
 
 use crate::device_keys::DeviceSecrets;
@@ -252,7 +254,7 @@ pub(crate) fn generate_hub_chain() -> Value {
             &bob,
             cb.head(),
             json!({"type": "group_epoch", "group": admins_group, "kind": "purpose", "subject": "admin",
-                   "epoch": 2, "format": 2, "pk": epoch2_pk, "escrow": escrow_hash, "reason": "removal"}),
+                   "epoch": 2, "format": 2, "pk": epoch2_pk, "escrow": escrow_hash, "reason": "schedule"}),
         );
     let valid = c.links.clone();
     let valid_for_cases = valid.clone();
@@ -785,6 +787,324 @@ pub(crate) fn generate_hub_chain() -> Value {
         "expect": {"head": v.head, "stateHash": v.state_hash, "state": v.state, "alerts": v.alerts},
     }));
 
+    // #3725: every rotation reason names the cause the chain derives at its
+    // link. Each reason has a positive, and each wrong reason a refusal.
+    let positive = |positives: &mut Vec<Value>,
+                    name: &str,
+                    links: &[HubChainLink],
+                    prefix: usize| {
+        let v = verify(links, &users, None).unwrap();
+        positives.push(json!({
+            "name": name,
+            "prefix": prefix,
+            "append": links[prefix..],
+            "expect": {"head": v.head, "stateHash": v.state_hash, "state": v.state, "alerts": v.alerts},
+        }));
+    };
+    let admin_epoch2 = |reason: &str| {
+        json!({"type": "group_epoch", "group": admins_group, "kind": "purpose", "subject": "admin",
+               "epoch": 2, "format": 2, "pk": epoch2_pk, "escrow": escrow_hash, "reason": reason})
+    };
+    // Nothing makes the admin group's epoch due: `schedule` (the valid chain's
+    // last link) and `restore` fit, and no reason naming a cause does.
+    let mut restore = Builder {
+        hub: HUB.into(),
+        links: prefix(12),
+    };
+    restore.push(&bob, cb.head(), admin_epoch2("restore"));
+    positive(
+        &mut positives,
+        "reason-restore-without-a-cause",
+        &restore.links,
+        12,
+    );
+    for reason in ["removal", "first_member", "device"] {
+        neg(
+            &format!("reason-{reason}-without-its-cause"),
+            with_last(12, resign(&valid[12], &bob, admin_epoch2(reason))),
+            None,
+            "chain_invalid_body",
+        );
+    }
+    // A departure: bob's admin role is revoked, so the epoch he holds is due
+    // a `removal`, never a first member or a schedule that hides it.
+    let mut removal = Builder {
+        hub: HUB.into(),
+        links: prefix(12),
+    };
+    removal.push(
+        &alice,
+        ca.head(),
+        json!({"type": "role_revoke", "user": pk(&bob), "bundle": "role-hub-admin"}),
+    );
+    let revoked_at = removal.links.len();
+    for reason in ["first_member", "schedule"] {
+        let mut wrong = Builder {
+            hub: HUB.into(),
+            links: removal.links.clone(),
+        };
+        wrong.push(&alice, ca.head(), admin_epoch2(reason));
+        neg(
+            &format!("reason-{reason}-for-a-departure"),
+            wrong.links,
+            None,
+            "chain_invalid_body",
+        );
+    }
+    removal.push(&alice, ca.head(), admin_epoch2("removal"));
+    positive(
+        &mut positives,
+        "reason-removal-after-a-departure",
+        &removal.links,
+        revoked_at - 1,
+    );
+    // A first member: a permission group made while nobody held the
+    // permission, then the volunteer role that holds it granted.
+    let answer_group = hex16(&mut r);
+    let answer_epoch1 = xwing_pk(&mut r);
+    let answer_epoch2 = xwing_pk(&mut r);
+    let answer_epoch = |epoch: u64, pk: &str, reason: &str| {
+        json!({"type": "group_epoch", "group": answer_group, "kind": "purpose", "subject": "perm:calls:answer",
+               "epoch": epoch, "format": 2, "pk": pk, "reason": reason})
+    };
+    let mut first = Builder {
+        hub: HUB.into(),
+        links: prefix(4),
+    };
+    first
+        .push(&alice, ca.head(), answer_epoch(1, &answer_epoch1, "create"))
+        .push(
+            &alice,
+            ca.head(),
+            json!({"type": "role_grant", "user": pk(&carol), "bundle": "role-volunteer"}),
+        );
+    for reason in ["removal", "schedule", "restore"] {
+        let mut wrong = Builder {
+            hub: HUB.into(),
+            links: first.links.clone(),
+        };
+        wrong.push(&alice, ca.head(), answer_epoch(2, &answer_epoch2, reason));
+        neg(
+            &format!("reason-{reason}-for-a-first-member"),
+            wrong.links,
+            None,
+            "chain_invalid_body",
+        );
+    }
+    first.push(
+        &alice,
+        ca.head(),
+        answer_epoch(2, &answer_epoch2, "first_member"),
+    );
+    positive(
+        &mut positives,
+        "reason-first-member-after-a-grant",
+        &first.links,
+        4,
+    );
+    // A device removal: carol's surviving device rotates her own user group
+    // under the head that carries the removal, which this link is the first
+    // to pin. `device` fits; `removal` names a departure the chain has not.
+    let carol_epoch2 = |reason: &str| {
+        let b = Builder {
+            hub: HUB.into(),
+            links: prefix(12),
+        };
+        let mut u = b.unsigned(
+            &carol2,
+            cc.head(),
+            json!({"type": "group_epoch", "group": carol_group, "kind": "user", "subject": pk(&carol),
+                   "epoch": 2, "format": 2, "pk": answer_epoch2, "escrow": escrow_hash, "reason": reason}),
+        );
+        u.signer_user = pk(&carol);
+        with_last(12, sign_hub_link(&carol2, &u).unwrap())
+    };
+    positive(
+        &mut positives,
+        "reason-device-acknowledging-a-removal",
+        &carol_epoch2("device"),
+        12,
+    );
+    neg(
+        "reason-removal-for-a-device-removal",
+        carol_epoch2("removal"),
+        None,
+        "chain_invalid_body",
+    );
+
+    // #3725 round 2: one rotation answers several causes, and the reason it
+    // signs is the first that applies (device, then removal, then
+    // first_member). Each combination on the calls:answer group, which no
+    // admin bundle holds: carol is its first member when granted after its
+    // memberless epoch 1; bob, granted then revoked the volunteer role, is a
+    // departure; carol's surviving device creating her user group pins her
+    // device removal after epoch 1 (a device cause). Each has a positive and a
+    // refusal of every lower-precedence reason.
+    let carol_user_group = hex16(&mut r);
+    let carol_user_pk = xwing_pk(&mut r);
+    let grant = |user: &DeviceSecrets, bundle: &str| json!({"type": "role_grant", "user": pk(user), "bundle": bundle});
+    let revoke = |user: &DeviceSecrets, bundle: &str| json!({"type": "role_revoke", "user": pk(user), "bundle": bundle});
+    // Carol's second device signs as carol, under the head that carries the
+    // removal of her first: the link is the first to pin it.
+    let push_carol2 = |b: &mut Builder, body: Value| {
+        let mut u = b.unsigned(&carol2, cc.head(), body);
+        u.signer_user = pk(&carol);
+        b.links.push(sign_hub_link(&carol2, &u).unwrap());
+    };
+    let carol_user_create = json!({"type": "group_epoch", "group": carol_user_group, "kind": "user",
+        "subject": pk(&carol), "epoch": 1, "format": 2, "pk": carol_user_pk, "reason": "create"});
+    /// One multi-cause rotation of the calls:answer group.
+    struct Combo {
+        name: &'static str,
+        /// Carol holds the volunteer role before epoch 1 (no first member).
+        granted_first: bool,
+        departure: bool,
+        device: bool,
+        reason: &'static str,
+        lower: &'static [&'static str],
+    }
+    let combos = [
+        Combo {
+            name: "removal-and-first-member",
+            granted_first: false,
+            departure: true,
+            device: false,
+            reason: "removal",
+            lower: &["first_member"],
+        },
+        Combo {
+            name: "device-and-removal",
+            granted_first: true,
+            departure: true,
+            device: true,
+            reason: "device",
+            lower: &["removal"],
+        },
+        Combo {
+            name: "device-and-first-member",
+            granted_first: false,
+            departure: false,
+            device: true,
+            reason: "device",
+            lower: &["first_member"],
+        },
+        Combo {
+            name: "device-removal-and-first-member",
+            granted_first: false,
+            departure: true,
+            device: true,
+            reason: "device",
+            lower: &["removal", "first_member"],
+        },
+    ];
+    for Combo {
+        name,
+        granted_first,
+        departure,
+        device,
+        reason,
+        lower,
+    } in combos
+    {
+        let mut b = Builder {
+            hub: HUB.into(),
+            links: prefix(4),
+        };
+        if granted_first {
+            b.push(&alice, ca.head(), grant(&carol, "role-volunteer"));
+        }
+        b.push(&alice, ca.head(), answer_epoch(1, &answer_epoch1, "create"));
+        if !granted_first {
+            b.push(&alice, ca.head(), grant(&carol, "role-volunteer"));
+        }
+        if departure {
+            b.push(&alice, ca.head(), grant(&bob, "role-volunteer"))
+                .push(&alice, ca.head(), revoke(&bob, "role-volunteer"));
+        }
+        if device {
+            push_carol2(&mut b, carol_user_create.clone());
+        }
+        for wrong_reason in lower {
+            let mut wrong = Builder {
+                hub: HUB.into(),
+                links: b.links.clone(),
+            };
+            wrong.push(
+                &alice,
+                ca.head(),
+                answer_epoch(2, &answer_epoch2, wrong_reason),
+            );
+            neg(
+                &format!("reason-{wrong_reason}-for-{name}"),
+                wrong.links,
+                None,
+                "chain_invalid_body",
+            );
+        }
+        b.push(&alice, ca.head(), answer_epoch(2, &answer_epoch2, reason));
+        positive(
+            &mut positives,
+            &format!("reason-{reason}-for-{name}"),
+            &b.links,
+            4,
+        );
+    }
+
+    // `device` is a cause at a link that first pins its signer's own device
+    // removal only when the signer could hold the epoch it replaces. Carol,
+    // made an admin, never held the memberless calls:answer epoch: her
+    // `device` is refused, and `restore` — the cause the chain derives
+    // (none, and no rotation policy names the group) — lands.
+    let mut not_held = Builder {
+        hub: HUB.into(),
+        links: prefix(4),
+    };
+    not_held
+        .push(&alice, ca.head(), answer_epoch(1, &answer_epoch1, "create"))
+        .push(&alice, ca.head(), grant(&carol, "role-hub-admin"));
+    for reason in ["device", "restore"] {
+        let mut b = Builder {
+            hub: HUB.into(),
+            links: not_held.links.clone(),
+        };
+        push_carol2(&mut b, answer_epoch(2, &answer_epoch2, reason));
+        if reason == "device" {
+            neg(
+                "reason-device-from-a-signer-who-never-held-the-epoch",
+                b.links,
+                None,
+                "chain_invalid_body",
+            );
+        } else {
+            positive(
+                &mut positives,
+                "reason-restore-from-a-signer-acknowledging-a-removal-it-never-held",
+                &b.links,
+                4,
+            );
+        }
+    }
+
+    // `schedule` needs a rotation policy naming the group: the valid chain's
+    // admin rotation has one; the calls:answer group has none.
+    let mut unscheduled = Builder {
+        hub: HUB.into(),
+        links: prefix(4),
+    };
+    unscheduled
+        .push(&alice, ca.head(), answer_epoch(1, &answer_epoch1, "create"))
+        .push(
+            &alice,
+            ca.head(),
+            answer_epoch(2, &answer_epoch2, "schedule"),
+        );
+    neg(
+        "reason-schedule-without-a-rotation-policy",
+        unscheduled.links,
+        None,
+        "chain_invalid_body",
+    );
+
     // #3949: from version 2 on, `escrow_set` needs `shifts:read-availability`
     // too (the `shift-availability` purpose). Carol is granted the version-1
     // admin set, which lacks it, so her escrow_set is refused at version 2 —
@@ -1298,7 +1618,7 @@ fn hub_case_input(f: &Value, case: &Value) -> HubChainInput {
 fn hub_chain_vectors_open_through_verify_hub_chain() {
     let f = load(HUB_CHAIN_PATH);
     let positives = f["positives"].as_array().unwrap();
-    assert_eq!(positives.len(), 22);
+    assert_eq!(positives.len(), 31);
     for p in positives {
         let v = hub_chain::verify_hub_chain(&hub_case_input(&f, p)).unwrap();
         assert_eq!(
@@ -1327,7 +1647,7 @@ fn hub_chain_vectors_open_through_verify_hub_chain() {
         );
     }
     let negatives = f["negatives"].as_array().unwrap();
-    assert_eq!(negatives.len(), 31);
+    assert_eq!(negatives.len(), 47);
     for n in negatives {
         let err = hub_chain::verify_hub_chain(&hub_case_input(&f, n))
             .expect_err(n["name"].as_str().unwrap());
@@ -1338,6 +1658,143 @@ fn hub_chain_vectors_open_through_verify_hub_chain() {
             n["name"]
         );
     }
+}
+
+/// #3725: the reason the crate's rotation-pending list tells a client to sign
+/// is the verifier's derived reason, and the verifier accepts it and nothing
+/// else — but `device` from a signer whose link first pins their own removal
+/// of an epoch they could hold, and, with no cause, `restore` (and `schedule`
+/// when a rotation policy names the group). Over every rotation among the
+/// `reason-*` cases: the chain before it is loaded into a keyring, its pending
+/// answer read, and the rotation re-signed under every reason.
+#[test]
+fn rotation_pending_reason_is_the_reason_the_verifier_accepts() {
+    let f = load(HUB_CHAIN_PATH);
+    // The generator's devices, drawn first and in this order.
+    let mut r = rng("llamenos v2 vectors: hub-chain");
+    let devices: Vec<DeviceSecrets> = (0..4).map(|_| dev(&mut r)).collect();
+    let mut checked = 0;
+    let cases = f["positives"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .chain(f["negatives"].as_array().unwrap());
+    for case in cases {
+        let name = case["name"].as_str().unwrap();
+        let input = hub_case_input(&f, case);
+        let last = input.links.last().unwrap();
+        if !name.starts_with("reason-")
+            || last.body["type"] != "group_epoch"
+            || last.body["epoch"] == 1
+        {
+            continue;
+        }
+        let before = HubChainInput {
+            links: input.links[..input.links.len() - 1].to_vec(),
+            ..input.clone()
+        };
+        let verified = hub_chain::verify_hub_chain(&before).unwrap();
+        let group = last.body["group"].as_str().unwrap();
+        let g = verified
+            .state
+            .groups
+            .iter()
+            .find(|g| g.group == group)
+            .unwrap_or_else(|| panic!("{name}: group {group} is not in the chain before"));
+        let derived = verified.rotation_reason(g);
+        let mut kr = crate::group_keys::Keyring::new();
+        kr.load_hub(&before).unwrap();
+        let pending = kr.rotation_pending(HUB).unwrap();
+        assert_eq!(
+            pending
+                .iter()
+                .find(|p| p.group == group)
+                .map(|p| p.reason.as_str()),
+            derived,
+            "{name}: the pending list and the verifier disagree"
+        );
+        let signer = devices
+            .iter()
+            .find(|d| pk(d) == last.signer_device)
+            .expect("signed by a generator device");
+        let accepted: BTreeSet<&str> = hub_chain::EPOCH_REASONS
+            .iter()
+            .copied()
+            .filter(|reason| *reason != "create")
+            .filter(|reason| {
+                let mut body = last.body.clone();
+                body["reason"] = json!(reason);
+                let mut links = before.links.clone();
+                links.push(resign(last, signer, body));
+                hub_chain::verify_hub_chain(&HubChainInput {
+                    links,
+                    ..before.clone()
+                })
+                .is_ok()
+            })
+            .collect();
+        let scheduled = verified.state.rotations.iter().any(|p| p.group == group);
+        let mut allowed: BTreeSet<&str> = match derived {
+            Some(reason) => [reason].into(),
+            None if scheduled => ["restore", "schedule"].into(),
+            None => ["restore"].into(),
+        };
+        assert!(
+            accepted.is_superset(&allowed),
+            "{name}: derived {derived:?}, accepted {accepted:?}"
+        );
+        allowed.insert("device");
+        assert!(
+            accepted.is_subset(&allowed),
+            "{name}: derived {derived:?}, accepted {accepted:?}"
+        );
+        checked += 1;
+    }
+    // Every reason-* rotation case above: if a case stops being found, this
+    // count says so.
+    assert_eq!(checked, 25, "rotations checked");
+}
+
+/// #3725: an epoch made at the very link that first pins its signer's device
+/// removal is fresh against that removal, whatever its reason — its signer's
+/// device made the secret under a head that already carries the removal — and
+/// an epoch from before that link is not.
+#[test]
+fn an_epoch_made_at_its_signers_removal_acknowledgement_is_fresh() {
+    let f = load(HUB_CHAIN_PATH);
+    let case = |name: &str| {
+        f["positives"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["name"] == name)
+            .unwrap_or_else(|| panic!("{name}"))
+            .clone()
+    };
+    for name in [
+        "reason-restore-from-a-signer-acknowledging-a-removal-it-never-held",
+        "reason-device-acknowledging-a-removal",
+    ] {
+        let input = hub_case_input(&f, &case(name));
+        let v = hub_chain::verify_hub_chain(&input).unwrap();
+        let group = input.links.last().unwrap().body["group"].as_str().unwrap();
+        let g = v.state.groups.iter().find(|g| g.group == group).unwrap();
+        assert!(v.device_departed(g).is_empty(), "{name}");
+        assert_eq!(v.rotation_reason(g), None, "{name}");
+    }
+    // Carol's device removal, pinned by her user group's creation after the
+    // calls:answer epoch she holds: that epoch is device pending.
+    let mut input = hub_case_input(&f, &case("reason-device-for-device-and-first-member"));
+    input.links.pop();
+    let v = hub_chain::verify_hub_chain(&input).unwrap();
+    let answer = v
+        .state
+        .groups
+        .iter()
+        .find(|g| g.subject == "perm:calls:answer")
+        .unwrap();
+    assert_eq!(v.device_departed(answer).len(), 1);
+    assert_eq!(v.rotation_reason(answer), Some("device"));
 }
 
 #[test]

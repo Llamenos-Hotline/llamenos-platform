@@ -92,7 +92,7 @@ final class ThreadKeysService: ConversationThreadKeys {
         guard wanted.allSatisfy({ $0 != nil }) else { return false }
         let headers = generation.sealed.headers
         return headers.count == wanted.count && wanted.allSatisfy { group in
-            headers.contains { $0.rk == 1 && $0.rid == group!.group && $0.epoch == group!.epoch }
+            headers.contains { $0.hk == 1 && $0.rid == group!.group && $0.epoch == group!.epoch }
         }
     }
 
@@ -122,8 +122,10 @@ final class ThreadKeysService: ConversationThreadKeys {
         SealedConstants.carrierTransmits(channelType) && rejectionCode(refusal) == "rotation_pending"
     }
 
-    /// The crate's closed rejection code of a v2 error (`no_held_epoch`, …).
-    static func rejectionCode(_ error: Error) -> String {
+    /// The crate's closed rejection code of a v2 error (`no_held_epoch`, …). A pure parse
+    /// of the error's text that touches no actor state, so callers on any isolation
+    /// (`GroupKeysService.isAdminMemberlessRefusal`) may use it.
+    nonisolated static func rejectionCode(_ error: Error) -> String {
         let message = String(describing: error)
         if let open = message.range(of: "v2 rejected ("),
            let close = message[open.upperBound...].firstIndex(of: ")") {
@@ -280,6 +282,9 @@ final class ThreadKeysService: ConversationThreadKeys {
             ], plaintext: Data(text.utf8)))
             return (id, sealed)
         } catch {
+            // A hub with no admin seals nothing (#3725): the banner says so, and the reply's
+            // failure names it (`GroupKeysService.refusalMessage`).
+            if GroupKeysService.isAdminMemberlessRefusal(error) { hubChain.groupKeys.noteAdminMemberless(hubId: hubId) }
             guard Self.serverSeals(channelType: conversation.channelType, refusal: error) else { throw error }
             return (id, nil)
         }

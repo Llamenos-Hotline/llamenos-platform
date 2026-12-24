@@ -101,8 +101,9 @@ fun ConversationDetailScreen(
     }
 
     // Show send error as snackbar
-    LaunchedEffect(uiState.sendError) {
-        val error = uiState.sendError
+    val sendErrorRes = uiState.sendErrorRes?.let { stringResource(it) }
+    LaunchedEffect(uiState.sendError, sendErrorRes) {
+        val error = uiState.sendError ?: sendErrorRes
         if (error != null) {
             scope.launch {
                 snackbarHostState.showSnackbar(error)

@@ -430,15 +430,15 @@
           "group": "04c58cdc0311c209764522b057327fcc",
           "kind": "purpose",
           "pk": "24c05047a969c4917f3dec6c45572e5e7a1147a97741b903e5721a0b0872efba3425026596e135b9f5ce9cda9ba6b58aefb2a547411043e6134810993c0578e29509e12208f5718f7c9bb27ff830211906ebd51ef8a473e8c179cdcba3917a160c165577a067d070246f1a6102907935b2c2bae96351611974592bfe0cb6cdc0240d1563db0504b8dcaf385c344fa8827994af986021d5b2cb71e2cede81395b71949cd135e67ca9041094dd24213047c049c1226b327e026a01990b9c02c768f08186e8813221d4af233783e3ba5ca5232d3e6a013f685d31841415d01e70f614afc94f651088b72910bc551203f68280e09e5872932f696ad5609deb07a672cc5312068a243b5ab83ac17b7a82eefb460d6248606aae7dc26f69217efc0b95203c5c1db2a0931b28a946582b7a75c642a80e150efe265f54d00d8ff80bf2205b904cc29f239de3613b35e7bc503c798d86310f1bb956b60845b8087849b5b48b8f2b36ab1266585509103dda50d16153f9b401856c99e03ac4deb456f43383eca21636601d030ba07926c7320ca33b43697eacb74a31b9caaa54af54245ba6555ff12085e2c0aca57696d77ebe5505989b8aa7d10f9dba08cb371d20940150a701c2b69f78a319e1636fea3040ecb29dffbb586b7c4785655a6ce4054771442746b8dc91062a11a51f892b5421cb88f677860208dee3689f39010f29cec3db80f12166c7822c9c9c9946f0bdddc4b704ba3dcde9614fb14d8e9b7160d967da476805c712a83ccda1f664471035819220de60a07ff232cda3a148fc6eebf620970c91244842ecf533ae5b22c426137c03ae08545a87d93d7963575963ca3f3582c5b80cf229aaa125ab630912aaeb008df73d1a3252d77767d8b41a6ab7963d565c8ee7a4ef89562ea187cf9783e73897209b0147aaab47f6a172680788009309d9abd1696fbc228e1bf63c70261996c95feb244af8d84d5235abed6590028bb7a4f40d14e0110b9c3be7aa6ce9168f5cf499877c44bd7a0ff9c21f0d4492a4c8601812c95652547e43a08954a0e4423ddd31b597a21f5c7b61a43c67ea31a6aab6a4ab4b54dda0758465cd7ed4b63cb6adfaa50327a89fe10088aadb4485ec8d8d2327c04381391964b93b2110522de0223a7a54b48b0041353229429952bd9338e5025e2e986a72dc46067617d994a4b7b1814fd758db883ad345c2d8b7067402b6594a06d8c86a47b52f8f378ad96228e18956fc0a97d4fa3f6b060a900c63ebc751bf3324f682950dc4291d38bce9336e289c6054831061421eebe71f07801467b677b5bbb2164c9a170a4e3798928bc44e18e11ed4b3b48f17c0b7a5652ea22fb1112bff8384d4156a2c89137081c465554fa60a0eab729a46a7c6dcf88d4b26200f460c7f1417ad859398e11158a94c30159dd30c48ac1cba9a50a2a31727c2ea1682175b0c49ad31ba2badf4cd396348a0e85e9dc3417822cfa8b0af38247b1f5cca0e753e7844ce8709b1fa06611098b4e871904ec974864a2067ac1ee76b03fbb81877f715c1a084a9d622807c6f0638b0d4e5c745642b28c98fd0b47da1605bb7baaca9853976256cb0b60d9e7875ab0612762b2e9fb1b9e3f119b03c1ea0c820bc2ae37b76c073f549f4b72343ddcdf857b1ebf627da4e4cec0b5271e15e7e7e4e9cbe83d67d7946c7eb5dc048d44f5e43e5c8824c07e05e5e58",
-          "reason": "schedule",
+          "reason": "restore",
           "subject": "admin",
           "type": "group_epoch"
         },
-        "entryHash": "58b95a687f29d404f44a088db410800e2ccde6c2bb2849521278560e63bb7e17",
+        "entryHash": "3415563a58df03918f53e073840e06237fac2ec277baa011b0fd2274cb30ee16",
         "hub": "7d3e9a10-4b2c-4f5e-8a1d-2c3b4a5d6e7f",
         "prevHash": "bea5540d6da16e25f83a33eeaddd330bd5d4c2e9d0e0691b567e67098e581285",
         "seq": 9,
-        "sig": "7e192dece3aeca0cc865c7c2f4c4f3cdf65df785aac6590c37f7f3a83c0fd1dc93afce3be6825d7a9f29e42ecc08fb62311b513754576992a886a4630a432807",
+        "sig": "3a14b75a2acb72ad9eb444301626236a7852dc6a1293d96844c8398819e3f59e9bb1d15f24a78ecb14623033bf892de0705eff058a631dd5c3053c6a6eab2c0b",
         "signerDevice": "fcaafad80e7ac21fad320e64cdaaf536e701f52d3dcb3876023225225b3ac574",
         "signerUser": "fcaafad80e7ac21fad320e64cdaaf536e701f52d3dcb3876023225225b3ac574",
         "signerUserHead": {
@@ -686,15 +686,15 @@
           "group": "04c58cdc0311c209764522b057327fcc",
           "kind": "purpose",
           "pk": "24c05047a969c4917f3dec6c45572e5e7a1147a97741b903e5721a0b0872efba3425026596e135b9f5ce9cda9ba6b58aefb2a547411043e6134810993c0578e29509e12208f5718f7c9bb27ff830211906ebd51ef8a473e8c179cdcba3917a160c165577a067d070246f1a6102907935b2c2bae96351611974592bfe0cb6cdc0240d1563db0504b8dcaf385c344fa8827994af986021d5b2cb71e2cede81395b71949cd135e67ca9041094dd24213047c049c1226b327e026a01990b9c02c768f08186e8813221d4af233783e3ba5ca5232d3e6a013f685d31841415d01e70f614afc94f651088b72910bc551203f68280e09e5872932f696ad5609deb07a672cc5312068a243b5ab83ac17b7a82eefb460d6248606aae7dc26f69217efc0b95203c5c1db2a0931b28a946582b7a75c642a80e150efe265f54d00d8ff80bf2205b904cc29f239de3613b35e7bc503c798d86310f1bb956b60845b8087849b5b48b8f2b36ab1266585509103dda50d16153f9b401856c99e03ac4deb456f43383eca21636601d030ba07926c7320ca33b43697eacb74a31b9caaa54af54245ba6555ff12085e2c0aca57696d77ebe5505989b8aa7d10f9dba08cb371d20940150a701c2b69f78a319e1636fea3040ecb29dffbb586b7c4785655a6ce4054771442746b8dc91062a11a51f892b5421cb88f677860208dee3689f39010f29cec3db80f12166c7822c9c9c9946f0bdddc4b704ba3dcde9614fb14d8e9b7160d967da476805c712a83ccda1f664471035819220de60a07ff232cda3a148fc6eebf620970c91244842ecf533ae5b22c426137c03ae08545a87d93d7963575963ca3f3582c5b80cf229aaa125ab630912aaeb008df73d1a3252d77767d8b41a6ab7963d565c8ee7a4ef89562ea187cf9783e73897209b0147aaab47f6a172680788009309d9abd1696fbc228e1bf63c70261996c95feb244af8d84d5235abed6590028bb7a4f40d14e0110b9c3be7aa6ce9168f5cf499877c44bd7a0ff9c21f0d4492a4c8601812c95652547e43a08954a0e4423ddd31b597a21f5c7b61a43c67ea31a6aab6a4ab4b54dda0758465cd7ed4b63cb6adfaa50327a89fe10088aadb4485ec8d8d2327c04381391964b93b2110522de0223a7a54b48b0041353229429952bd9338e5025e2e986a72dc46067617d994a4b7b1814fd758db883ad345c2d8b7067402b6594a06d8c86a47b52f8f378ad96228e18956fc0a97d4fa3f6b060a900c63ebc751bf3324f682950dc4291d38bce9336e289c6054831061421eebe71f07801467b677b5bbb2164c9a170a4e3798928bc44e18e11ed4b3b48f17c0b7a5652ea22fb1112bff8384d4156a2c89137081c465554fa60a0eab729a46a7c6dcf88d4b26200f460c7f1417ad859398e11158a94c30159dd30c48ac1cba9a50a2a31727c2ea1682175b0c49ad31ba2badf4cd396348a0e85e9dc3417822cfa8b0af38247b1f5cca0e753e7844ce8709b1fa06611098b4e871904ec974864a2067ac1ee76b03fbb81877f715c1a084a9d622807c6f0638b0d4e5c745642b28c98fd0b47da1605bb7baaca9853976256cb0b60d9e7875ab0612762b2e9fb1b9e3f119b03c1ea0c820bc2ae37b76c073f549f4b72343ddcdf857b1ebf627da4e4cec0b5271e15e7e7e4e9cbe83d67d7946c7eb5dc048d44f5e43e5c8824c07e05e5e58",
-          "reason": "schedule",
+          "reason": "restore",
           "subject": "admin",
           "type": "group_epoch"
         },
-        "entryHash": "58b95a687f29d404f44a088db410800e2ccde6c2bb2849521278560e63bb7e17",
+        "entryHash": "3415563a58df03918f53e073840e06237fac2ec277baa011b0fd2274cb30ee16",
         "hub": "7d3e9a10-4b2c-4f5e-8a1d-2c3b4a5d6e7f",
         "prevHash": "bea5540d6da16e25f83a33eeaddd330bd5d4c2e9d0e0691b567e67098e581285",
         "seq": 9,
-        "sig": "7e192dece3aeca0cc865c7c2f4c4f3cdf65df785aac6590c37f7f3a83c0fd1dc93afce3be6825d7a9f29e42ecc08fb62311b513754576992a886a4630a432807",
+        "sig": "3a14b75a2acb72ad9eb444301626236a7852dc6a1293d96844c8398819e3f59e9bb1d15f24a78ecb14623033bf892de0705eff058a631dd5c3053c6a6eab2c0b",
         "signerDevice": "fcaafad80e7ac21fad320e64cdaaf536e701f52d3dcb3876023225225b3ac574",
         "signerUser": "fcaafad80e7ac21fad320e64cdaaf536e701f52d3dcb3876023225225b3ac574",
         "signerUserHead": {
@@ -714,11 +714,11 @@
           "subject": "perm:conversations:claim-whatsapp",
           "type": "group_epoch"
         },
-        "entryHash": "d6f50029b2de30824496279140befa81c0a9e9a931301307a01b8c01d6fb4e0b",
+        "entryHash": "597114b6cc981d67e675e31daa99a45f646e80d5bb740eb1b4b5957e1a20a131",
         "hub": "7d3e9a10-4b2c-4f5e-8a1d-2c3b4a5d6e7f",
-        "prevHash": "58b95a687f29d404f44a088db410800e2ccde6c2bb2849521278560e63bb7e17",
+        "prevHash": "3415563a58df03918f53e073840e06237fac2ec277baa011b0fd2274cb30ee16",
         "seq": 10,
-        "sig": "8ec8654a0fa32041fffcd225649a3a0ab1126795a7db431dc3770bc9b23c361a5530697922d6a95cd49722863cb30f726486cdc0e3438aa18ae7df0def184e04",
+        "sig": "eb021a02973e809b85543e1a21b75d85b63c78012bb776bf3a5da367301ba043264dac7a2e13e3b19fa643d73b15105545003f3a9b3d917af3a5be1d8960ac0f",
         "signerDevice": "fcaafad80e7ac21fad320e64cdaaf536e701f52d3dcb3876023225225b3ac574",
         "signerUser": "fcaafad80e7ac21fad320e64cdaaf536e701f52d3dcb3876023225225b3ac574",
         "signerUserHead": {
@@ -767,7 +767,188 @@
       ]
     ]
   },
-  "description": "Format-2 sealed documents (wire spec §2.2-§2.7): tiers padded to their buckets under a fresh DEK, headers to two groups, every AAD field bound, format_mismatch / unknown_format / invalid_format refusals, a header re-wrap that keeps the DEK and names no new reader (rewrap_new_reader), and no header to a memberless epoch (epoch_memberless). Replay `steps` through the client v2 op surface with `device`, and `serverSteps` through the server surface (a `sealFor` step's `plaintextHex` is passed as server_seal_for's separate plaintext bytes, never inside the JSON); a request field \"$chain\" / \"$chain2\" / \"$chain3\" names the fixture's top-level chain of that name. The hub binding is covered where a second hub is loaded: a client asked for a document of a hub it has not loaded answers hub_not_loaded.",
+  "chain4": {
+    "anchor": null,
+    "hubAnchors": [],
+    "hubChains": [],
+    "links": [
+      {
+        "body": {
+          "catalog": 3,
+          "founder": "fcaafad80e7ac21fad320e64cdaaf536e701f52d3dcb3876023225225b3ac574",
+          "members": [
+            {
+              "bundles": [
+                "role-hub-admin"
+              ],
+              "user": "fcaafad80e7ac21fad320e64cdaaf536e701f52d3dcb3876023225225b3ac574"
+            }
+          ],
+          "migration": 0,
+          "type": "genesis"
+        },
+        "entryHash": "16410166b00beb822ab1dcb1828d6970b4c95581f86544ae6c774bdc95d77835",
+        "hub": "admin-memberless-hub",
+        "prevHash": null,
+        "seq": 1,
+        "sig": "09347a795016c099ea25ab672232d601ae3da3d0ad5d85a1c353bbdeb110c46c33dfcf44a97bbaef6cf3ea57720dfe560c19354a8f1e61a7e8e031f1fec5bf05",
+        "signerDevice": "fcaafad80e7ac21fad320e64cdaaf536e701f52d3dcb3876023225225b3ac574",
+        "signerUser": "fcaafad80e7ac21fad320e64cdaaf536e701f52d3dcb3876023225225b3ac574",
+        "signerUserHead": {
+          "hash": "d2f978a287d0086eb80130a205b1bce0baee8c99ac6bce4a08d78b95f1414c8d",
+          "seq": 2
+        }
+      },
+      {
+        "body": {
+          "bundle": "role-hub-admin",
+          "kind": "bundle",
+          "permissions": [
+            "hubs:manage-members"
+          ],
+          "permsHash": "7f014e6e05441bda523cc9d8e269e648faf44a74e564e8c7c1abbd107b245705",
+          "type": "policy"
+        },
+        "entryHash": "a31802821974e2b501deeed1331bd66f07be4e8fab7dec00ff6ddc567742d2e6",
+        "hub": "admin-memberless-hub",
+        "prevHash": "16410166b00beb822ab1dcb1828d6970b4c95581f86544ae6c774bdc95d77835",
+        "seq": 2,
+        "sig": "f7cf534676381256a7ad560d0817984ec2b733876ef245bbf8f254380377c2f76dffd9004ec2bfdc49ef1aa5eb56e8e0c3f63a33e583c054ca0a160fd5c34f04",
+        "signerDevice": "fcaafad80e7ac21fad320e64cdaaf536e701f52d3dcb3876023225225b3ac574",
+        "signerUser": "fcaafad80e7ac21fad320e64cdaaf536e701f52d3dcb3876023225225b3ac574",
+        "signerUserHead": {
+          "hash": "d2f978a287d0086eb80130a205b1bce0baee8c99ac6bce4a08d78b95f1414c8d",
+          "seq": 2
+        }
+      },
+      {
+        "body": {
+          "bundle": "role-volunteer",
+          "kind": "bundle",
+          "permissions": [
+            "calls:answer"
+          ],
+          "permsHash": "d6be896bc79d5702feeb6ddac8bd7457bfae5126c1f0197f5073c79ce61dd750",
+          "type": "policy"
+        },
+        "entryHash": "342e80a0cd83e7493095236db962121b39edcdfe81d38874ee2fa0d4d31967ae",
+        "hub": "admin-memberless-hub",
+        "prevHash": "a31802821974e2b501deeed1331bd66f07be4e8fab7dec00ff6ddc567742d2e6",
+        "seq": 3,
+        "sig": "20f25e30d5c95c100b9ef468c02ee86db2602d7092bc9fafd92ce1fadab9cc8245fedb287df65bdd456f2ebdba98c58635927601d445613d0179445d29352a0b",
+        "signerDevice": "fcaafad80e7ac21fad320e64cdaaf536e701f52d3dcb3876023225225b3ac574",
+        "signerUser": "fcaafad80e7ac21fad320e64cdaaf536e701f52d3dcb3876023225225b3ac574",
+        "signerUserHead": {
+          "hash": "d2f978a287d0086eb80130a205b1bce0baee8c99ac6bce4a08d78b95f1414c8d",
+          "seq": 2
+        }
+      },
+      {
+        "body": {
+          "bundle": "role-volunteer",
+          "type": "role_grant",
+          "user": "121d8cd6e423cf2d5f166d0f2421c7f088ae8fb4ab3aec9488df4fd8d66c02d6"
+        },
+        "entryHash": "0d54aa2a1f85c159ca83830317fff60ffdc5bc39319c3c35207df2d97f6a753d",
+        "hub": "admin-memberless-hub",
+        "prevHash": "342e80a0cd83e7493095236db962121b39edcdfe81d38874ee2fa0d4d31967ae",
+        "seq": 4,
+        "sig": "aec71c00bfc1d37e3810f8bc363976a774115667d46f35e4237989a11ab8a885a90f3765676994622c6820bf348577153d8499d35c5cb9a1ed29585e1f90f90c",
+        "signerDevice": "fcaafad80e7ac21fad320e64cdaaf536e701f52d3dcb3876023225225b3ac574",
+        "signerUser": "fcaafad80e7ac21fad320e64cdaaf536e701f52d3dcb3876023225225b3ac574",
+        "signerUserHead": {
+          "hash": "d2f978a287d0086eb80130a205b1bce0baee8c99ac6bce4a08d78b95f1414c8d",
+          "seq": 2
+        }
+      },
+      {
+        "body": {
+          "epoch": 1,
+          "format": 2,
+          "group": "d35188c91e9443d1f1090070d37c3002",
+          "kind": "purpose",
+          "pk": "6be8038b96b4054466823c09fb076d34d574d3aca011533d2ab73e04e54d061439fd8b4b6a1aad3d7ac3ea739041406474405c5ba93c47b09cb3151d8dc6142ad2aa0f7348ce645519a1cb5c7a735fbc8d324019524c0a57212658a186dbd662537c034ea8898de4b43fd9c4dd48868a1a3c16d05d4e5c948e59665696785163b3e99c3a5cd0aced424a04e087fb66a7dbe66b4cc8c3ae03b2b6e16371f60feb3319eb42a20e93b5e6093d51f02f2849241266ae376a0826cc4f06694b984b9deb1158fbe8ba31d5720b7327aa1c38eb262579b656afc851d1a1c38c31623dc2a1fbe774d8702407cac99d31612caccf3bd207c8b10724d98c64ec264ca4b807d94c1cb128a080cd9dbc8f714cbe965b07b8b22b4c6487d6b93b496797b6235a003b875d47cda3492327c34fc2a1b879992506f6bc70966963b6a55bc2a3f2c4ce20ca8ad502b54798c0dd4b58746398ced1595663b4e5485c91f51f95d53a84434fae76aacec598e37ca2ba10b2de25cf347a2a7b0c9c6d735a46283df3137130bb65bd1c2086a9427c834b66c9bfd12acd1cf2bbbe6c86dffc58d303b314767b24d7be1d79702dba66227cbb7f44a1179c4eefc983783a984557040914500e0c4903abcc6e79a2eee5b89bd78eec782f3e18c9874183593b44be64a64e2782685c3f02589c35a245c55b9d77d46163841caea78810db481596681e22685b7ca8e00cc16287cbff213b1e4ca699f183da9cc8d84b72db896a3ddccf361a672384a281c52c1fb9b2f5446ee1e657f75380fcf648a48952af76b3f1136060bacdaeba0327267614a1a8abe8981bd5c4addcc717493c9a14aa4c8042d4d176c0b0251773893cbca3a6934013ec652948a884139b0ee9545d14ce07b13820514e19341330f948a6825b9513202e010df7c47466ea936a190bbce63dc91a94a42c8a64f6590466bdcdfa29cc084e88e8a496a84996c726ec9c81d1b92c4a45277ebc0f8665326ef88fbbcca8b1e3211d835927898d643ac9432b7b03239c41540fa2b9000a370ac40c79843473a3920797e809e2531755079372f72e8a862ba7206ad8194c38f221d8f06aa099677130b77a466bdd00c0b0993d2e216a08f3a73b1b485327c53cd02899f170f197252465a890d20152cc559ef7577ff469e94812bc325a04ab1eb0673f40a92f46e484b2e1767feb2df74b2038cc0be1a1b08d7a129a7b7eda147eab91364e2641204297f0b66780756e40bb6830646a142bce35f302bcf50720a881e7225d78f7b8fbf915ac033b8aa28f5f65597ca51be14234196174b8d02543d7a6a3a9386229b67b10c74ff00fac5ca02f79b62a1092ba489643c8aaf49176277a5033dcc7573a8bac5a8d29a6b6fe15208e2790f647368784385fc439c82194156571f3ac2d40765edac4753be0b246d35ca7f81d58a61fc9b5aaa9a757d6cb6694a5aa72a089e41a5403c60a9fc7a327b2975ac15d64eb705bc7cf1bd2ac9491b35bc44ea05646617b761c720688f31640d51ba1e3b7d0c61598f4045c147ed136b045f840abd68e9ec418f739b25566ad2052cadacb41ee408bbd3b384d3161cdc1cc06b27d138c3961fa0ca810506ca4a6fba7cabbfac34211e52a307add6a28ebc0c05e162aab627bf752527dac031f60c073be0f682733b11e57a51f2b0d90d33b62d6018a7e92421a0f6918275d73b193584a0c4c03",
+          "reason": "create",
+          "subject": "members",
+          "type": "group_epoch"
+        },
+        "entryHash": "24d3650b333b8924d5d0b09f4aef933071777a9deddba4b8564f49f64e3733c1",
+        "hub": "admin-memberless-hub",
+        "prevHash": "0d54aa2a1f85c159ca83830317fff60ffdc5bc39319c3c35207df2d97f6a753d",
+        "seq": 5,
+        "sig": "1b388034dc02c93adc931e84515aa95b9a8e30e162c4a7eb063a7c544bb7bca55260509ab0db644aa6169f9cb1061039e8a03cbe2a74c22fabc0bda082922f09",
+        "signerDevice": "fcaafad80e7ac21fad320e64cdaaf536e701f52d3dcb3876023225225b3ac574",
+        "signerUser": "fcaafad80e7ac21fad320e64cdaaf536e701f52d3dcb3876023225225b3ac574",
+        "signerUserHead": {
+          "hash": "d2f978a287d0086eb80130a205b1bce0baee8c99ac6bce4a08d78b95f1414c8d",
+          "seq": 2
+        }
+      },
+      {
+        "body": {
+          "epoch": 1,
+          "format": 2,
+          "group": "c27c6d57b7eb9a60b9df2507291cd60b",
+          "kind": "purpose",
+          "pk": "6152a481c62023351ca7097de48a2a661861d7d48d15d579a915b74bf587ff4c47813804fa236b18f038d6a551f9fc5afd7719ab661ac1d0bebb8b94315c354460a02b40b57dfcbc1de60517e9858f2568f2a158f7935fc862839c757702a2a2bfa8110f9bb83e58ce09870e3fa0255d0021c2ec75b321b19539216b481bdf842b50e657583c37a3cb8eb21b6ca1f77be2e824b58036301295cc9236185a2ed714a8214b96167831766ab95a863ae5bca2403767b7c8b31db6219a4701170070de01c8e1eb2dfb06a186dbb17c623516017341120608620a43d3803cd28469e42f494776b2a061d005a078eb464a11c80184a16566b36620c4017168cb3a722df2cb64115c1e9439a750c17987c6744c0b1acc271a95ba2be70cc22cb60b92322f791aa3653449586fcac522fc4b7c262c2baa9a1621a924608a0bfb619ebf1b9aad0c000c637a7efb8a45f68714587afea306fe7350766bc8ac089e4674b921e887dd9a9edf2b0189b3a4ece1393b05cbbf480298d0c70b1336a4c5cd8c1346ed6164cbaa0ff3e886cf0c1365c78c0dab9425540b2f2a16b8987998246ce8a3a6f423c980b8a4434845b3622f7d429050b149af5635191977a3ac06046a76f8121819648a8ea18daeda373749931ac92921753b2aa2bd25d08cfbab01e013c4568a1cbfca244590b9003951dd0069ead0b37e3910bc79c74bba18f404cfe47510a94401c9cc90a4c9455431a019882681255f9a9958f667257fdc0372d44acbd444c5456f4e590b72383bf2a6b487994ec542639b12169b764a379c34badab929599ee9e0705df5b12f23a1fb331e2ea9015c12808b664709b714b1172fefd0a917a5274d5735e9168d63ab028bb666b4a29a0651434f6bc180603e8877072d2b5f6c1b764fc753f04a6b6955013e09ad6f7a9a0d754b22551eada70e3b24347f9c6309929ed8d3201713a47173b2502bb0bd8687f80a4fb477123f080f46682c5150a2428a6dc1052a79fba023b96b1e371b2672ba2ef068e4b93431d600421a5502d614b9622eaf416998ac59ae66bc5807b1addc786c16c02cc33796059090087a9d87296dd28e5e6ba53f775d5a33347e379021e84859b1c464478ed34a3eec6ba43168c0f796bac7379de40c5fa5d899c978c7c4399119ba15bcd17b1fc192d13b2e47f78357db8b51e69d467475ce9335f3453788644b0b016db1817b7734c941d3c2ea092871cac4de8852980cb9446c1a063a9eed364edb704f47a4b9d7e4a3286952e3b28a3e2b0db7d128911b66cff02674cc98d40227af084eff661e18a3678428a6ed72bc66b4715fd8193ea24e69895742699ea105b89a331b1e28030749b091377a05194141537bb37ca121b5a8d0313577d4592d0333ad91c601d88dc64c99e109a1b6d536cee204f0c093504156cc13ad18099e8f09c9f5db04d7c545a1574947e9202ba039a98a144cf7c25eebcab93a9f308729716c25bc39550440999b984960d2cbf0fc647c23c4ba2b132cd0b4ae2cb431c516f6f028a68cbe1c1957b36ab479d8181a2b52d3697789605b21a551bfe072ba4a33f59b34a0b72755ca8a9c2417dc3541ab3a6d9189b3ad21c0cad6be0da4933a71a68305834a245171fdb6cbf33b45336a4528d9c504c9ed7a4bfcce946c0eab5f15c838878b3ed1cb949595fb6b78c7a4fb29f6449b56d80f0fabc22eecae43b434",
+          "reason": "create",
+          "subject": "admin",
+          "type": "group_epoch"
+        },
+        "entryHash": "f58fa3656b08c8be72f82223f72936ac214b5774db2a8cd9c12cec9e0b426d31",
+        "hub": "admin-memberless-hub",
+        "prevHash": "24d3650b333b8924d5d0b09f4aef933071777a9deddba4b8564f49f64e3733c1",
+        "seq": 6,
+        "sig": "20c7e4c9d01eaa517645c1b0cc73eb04d5917c9079522deb2bfce05c576ed1963d016444f9a4093b3ec4c2174cc737efc68a37b74c6d19794c7bf5cd9034cf05",
+        "signerDevice": "fcaafad80e7ac21fad320e64cdaaf536e701f52d3dcb3876023225225b3ac574",
+        "signerUser": "fcaafad80e7ac21fad320e64cdaaf536e701f52d3dcb3876023225225b3ac574",
+        "signerUserHead": {
+          "hash": "d2f978a287d0086eb80130a205b1bce0baee8c99ac6bce4a08d78b95f1414c8d",
+          "seq": 2
+        }
+      }
+    ],
+    "userChains": [
+      [
+        {
+          "entryHash": "4a0998a5b96409d57e44bbac870e7d41fec338ac716666a7ebb17e56e81fa520",
+          "id": "admin-1",
+          "payloadJson": "{\"deviceEncryptionPubkey\":\"c7506633c1749eb199050b49aee4b4158a102ee530db931de36c5f000671c848\",\"deviceId\":\"admin\",\"devicePubkey\":\"fcaafad80e7ac21fad320e64cdaaf536e701f52d3dcb3876023225225b3ac574\",\"encryptionPubkey\":\"87f275c8eba821aaa7a3abc2f713351820a78d7937d9264d325860077a6c9acc77d5c012a46732713b26ac7a70f613addddcaf6a709e79a645a084b13fc8b224f98241e32c37725bf7756e6c27247bd4a1b45b1b592535c2a1b2feda2fa4a0074fa2b037b87628f5b3d1eb726bc06482e764e8046a31e32a2a651144e0a1b83239665435af771253eb517c7063b07928f7208383ca11c788637f667026f525c1e387ebd61c907b5b75632f8a29816ab025d3566621e26e27937e9d723772714b40935f4ba17b599acf96e60e1459ba3f5519d9ac943d97617e42bdd9658bcba0bec3f82088f37d0c416d572b1d18577ed45ac2ff18637f5bbb0702362644169bbb8e61f54344e11883691bef3557901973f03a6ea65073d94b55df708dae777083825a04b1c3384187c7b1355169833b3bc08a3b9c57d0a635eaadf3c50916a5744ceb30295764bac20dce9aac85769d4d1521860cb138b76da39b4a18281f79d5b24d9a302efb31908cbb51c5285529414a3b1679dcb99e7c246e5a35f187827bb6a886d749be2b85813c7e17b4a45d114aabf647a21aa7f14b437d518d0da9751f475dc498468cb5bd807c8490d7c4578003cac5129edc83f1707d3e00b339c04cc049818a7c685ac5a13aa941d823664adc02ab278c9a9a6763c79ef381a987d306b2dc8828bc2318e492056358a0014ffc3703294610c901cb0e1c34877508f36714100a39f8499ada817ad222a5c0b14551671c74351d367779583c6e988cbcd49a0fa2f10c0ba5c5ebd44a31e91b8b9996c06155ff05003f3c580a5338287709dd9845f3f3027619c557332914412a0c699106d09a96907cebe1bc2289b09793b389901834676ee0b42dc99835a575c5c896b7ad4b27b635b57d6658398c91b9cb5e132b0e46a97ea28bc31df5c38231266cf92f8585ae5e77565a887643eb40be86a9c66486321b1be0470d7d0475327a9e6b68ae6d7000dce69038bc3df12a90acb2c408635076402d13c1c8c4744cff6b0fe5dc668363a1a02a83ab810fd5675feba862b829737a530e26eb190f5a32b2f8c9dde84a5e342540710430cb18d32b270a71ace00a7ce4d88ae54449d32c9783c4a1e9567ef6868271a84137b0b368e0ce7e83bd0cb55ea636577b805920510046a2224d938544f971b4f749be9537091a26ab8c64eb2a39a16b1d00066865a22de5025d87d9b09d4b0248d9a11693763d66ce1090c6e83c603861b743e47bf5d0bb5c79175b2b32efbb71c03760d68811fdd857ca803326ea8599daa5c4a445aa18896da2bfc69091afd4c15af5cb2f24b8fc18056296b9d4694132329108fc71a464c61ad23e7e874eca3378024682d94a5433590ef7b73cf608aa0bc0b8134852aaf463066690dfbc6b9b950522c3835e00910fe1203fd2334e91c73f50b22e33615078c67b386190719ae49a1729d023a8358c32d8b5d20351c450ca80152fb3ea658c17ccacf95865850dee88a9789631ee37012c7a98865593c68a6980fc2ef7110b646461d328b437287970d92c5d274366b6bf20b8aae4590015d80580354387e29b3688689eb369d1fc2a71430fc5e628ea7a9af97b90bf0919eeba073bfb438caa0dc2e1144f49e34abade64cea6e00d92eefeb0fe0b6b4667458be995da56cb603a5069b3ce3eb06b6d23fe54997340b9e05c9893e4f7111ca5f0abd39b2cadd37e0f5e27\",\"format\":2,\"pop\":\"e67c96d807c69024aecd28bfd3a7dd497241db178c919461fd29dcdafa2d5ba03e6449189c3589a3d1317a8cb1725f19ffecaef68b8752944eb34feac6fafb05\",\"type\":\"user_init\"}",
+          "prevHash": null,
+          "seq": 1,
+          "signature": "8b95be9d53f38a48f1abc5713b4596e97e80a4dbb3235c22eff0fab2f74388182af30bf080d368ee00ea487dd1488c2e3d33b4280bd523ef11b9dd5825d0cb02",
+          "signerDeviceId": "admin",
+          "signerPubkey": "fcaafad80e7ac21fad320e64cdaaf536e701f52d3dcb3876023225225b3ac574",
+          "timestamp": "2026-12-01T00:00:00Z"
+        },
+        {
+          "entryHash": "d2f978a287d0086eb80130a205b1bce0baee8c99ac6bce4a08d78b95f1414c8d",
+          "id": "admin-2",
+          "payloadJson": "{\"deviceEncryptionPubkey\":\"2bbfbfd767414a18048834dfd3be636213fa5ee775114fe048294307102e062a\",\"deviceId\":\"admin-2\",\"devicePubkey\":\"b822df094e50b24a07dc64fab91c0206ee07aacfeb287f8c01310863921fbc6e\",\"encryptionPubkey\":\"86022ac0642994765632e616ad549a649064768c6224e529996a7c4cdacb79273197a37bcc6304e34060ce7993b9a28945b71337c7162a428e8f9c9bd8181168413651ac75cdbc7c08aa5c98794fea0184931a8739270a3da587d488aae34ba6e1572b1e6699ed714b66024b22c3acb36a235686c7114571a6295755e680fc0b3d89e68591019e0f31bd6aa89ffff541ca087a91e1ac933432b4b6b2389a923150c354671cceca537530a91dc996b2cc8cb572a61a91489bd74ce2938667e0017f7319a5e524ba9b746ea5093bb0a6ac700fa3248aa2d062aa926476834329f939a4c89fef2767394a35999b8da4409b77b463fbf59781a98b0d3c3f44a65d00238af5945b674963d054115270b2dab729d901828b501df284462028453fb3731cb28938e709651c2b5734485360bbcfd77d003a7e63fc094a40907558c565cc3ab4cc6f7fd0845bbb311c041c9d1b6e2b45cce6d6cb156924ca9331df3a1ecfbb403c59341c37c751f81ea1f05f38783998513e8ce8a95c9569e12ac958e38cf84401d6e2699604ab302240f3fabee1c110c305b05f5ca82a673e18ca42907c323ac5c1ee20ae91c17f64d31e16d0af53a1224b2276aff70e2d0057e8510fd0c142dad5b404241c6c311733e354c3d98a266552680a6975e699e1e15659f882ec2305e9134e56bbc18b9c24b7cab893ab72c3b9b9a81b0cc7bc7e78fc4b317b64bcc9369f910fcb4379814719642c8e159344a539508798c746027e840a2174fa4da6a828295b42b280b58aba7246f5ad16353a8f257f7f59c809258131739a7e12694b1a4144d319c12036593a34c3135367d9cfdf369e34341a67c377fc173f8ac32c7aaa0aa5d3840646a3b682447b13166ca59beb200fad62c21f458404804a731b19af240e6c35522091bc7ac012e58a2ee057843a9188a0fa9381ea1e9c603e901643c6966c743444241631aaf383168432270b18b671a1f3941a65502b0173bc47f184abe45cc6077cbc82c5b1e74336778f046ab765a6b26cd6c0e0aca2da9a2615190102f460347879c4a8c80f6ab9056101806a0bdb530e2f574491e05c20a7be02151ba41235b7476bb7f2472a396f3c354029903900bd2b2a789d579a8b9dc24e3c1186b6a42092460b0dd77868b3414913bb4b83125ce2110552a80ef110f7096a96e862894b5bdb82afb6916642aa070374145964232b377769a62d6a460c9ad79a8f418c4f1668605558a22400d420b79b71735c8640c7f3aa41f96a48e2c04599719769185a0a84e092215c62b13c845e2c86094a4abe534c5ff1955e804967c7ea50171746666989ed52070876257b1939faa2559eba483782b9994a53f0842982f37e30e032f3d6ccb7203cf53b2af0e8cc87b792f3822a6f94071671760523897bc493c34a7edbc823fd5a5c52b22ca5c7301e39951431bc7bdb64ac425bcf546360e0c7bd42b8b1e29fb6329e692bbaf647b004bcc49281b05610915d9a8b3959c6cbb893425c29985515f3076545916f142b9a14e309c4e4361be4644fe100e619bb396b13ee3b57738a95aab7cbd5910224a5441930c3c8437ebbeac6889902e48030f52a828da39a36a6a855a08194d825330345e144d876519745161214078fba5914929f6b684bfea097cb9674c9476d536ebdbf67752f16aedec548a1457935b2e11fe0f9617071909445fb7836da52700336\",\"format\":2,\"pop\":\"132f662b3a51c0caec26427fed08608eca324098d67a5bc858daed1b463d38658bb92bc7a97e5924090b4a29ed042ce3200034dfccdb907794defa499d9d7204\",\"type\":\"device_add\"}",
+          "prevHash": "4a0998a5b96409d57e44bbac870e7d41fec338ac716666a7ebb17e56e81fa520",
+          "seq": 2,
+          "signature": "c23efa5321902e76dca385b1fe0ba4c4cc7f11d50c2a76be15592c81c7a1a57a91ca5b6882ec488884802c306c931d72fd890186d554fd6250b0bcab33aa2301",
+          "signerDeviceId": "admin",
+          "signerPubkey": "fcaafad80e7ac21fad320e64cdaaf536e701f52d3dcb3876023225225b3ac574",
+          "timestamp": "2026-12-01T00:00:01Z"
+        }
+      ],
+      [
+        {
+          "entryHash": "e21263515d0c75b9a8c1ff4a0f14fce88c62de608023a1a65e726072fb237db9",
+          "id": "vol-1",
+          "payloadJson": "{\"deviceEncryptionPubkey\":\"e32f4361335431289ded63cc493c0f2a423600faffa8415389584aa5819f797a\",\"deviceId\":\"vol\",\"devicePubkey\":\"121d8cd6e423cf2d5f166d0f2421c7f088ae8fb4ab3aec9488df4fd8d66c02d6\",\"encryptionPubkey\":\"8538c3502c80cfd11382bc199b6c4f98378922b948e30473e4044f6a951e3f8ab5b6a4a313e07b49dcad69378a4a9597b65b4e2c792443ac717ff49791c08ecbb9050aea5cf2139723035c16e0459754929632052f3c6f60fbb0fa345f2fd4a834a160d56b2676d13479824420ca6da5cc0d6ff1c88f88104002c8ebb4b719c8b20f0c602394bf5abb5680280ba6a50442a33db5846625f1cdc1f01387d028eb3392daa7cb29301771b9afd6296446a41197a44ae967cd4466cf58f061006a9e50f8b6da9ab10abc76ce200c0866a3138b30da481169644b354156d0076353a0c64cc54680d85139b8cff791777f7234108272a07bbd3a8196bda5806e2493edec109f2837c8e84ad1e38aa43a8bc2067b22d112dfe7ce8a6c8017611e5c42760b97202e6637a8431ef649997b3c190af58403e26331c152f4d0723d81c2de856d9a47cbbb7ca8e12299c4f16290a1037de8a0fb8532854c637a62370359c926b8417c620f54ca38ea17764d70191b021857351712d8129bf3962597a95cbb3d740a10497bcf7e4745c945a656873cbb34777714262a395f421565f96970ff1abdcaf769d66191d0e266985ac6c5159ce9a19909e4be46c01f3b348f4c3ca9c23ba7d3aa53dbe13b827312ad4377744c1780479160db0b9d56cf2cbb5ba1441219ca62e03a2efd20710af082702610bb12413c75bbff888a633267f715bce969942ef3ccefdc11168753fcb340d2a70c56d23520771bd5756633f0b43fe76b0fa50a593c85cec81c4ea1c4ec42899d93ba4c5c04cdc583e86c874588959aa9870bc8b152472501f39c61a379291964bd3913b0c06807326cb661ca6382b529d09478b31f8ea943a69b18a95a91acf820dbfb3b96e46e8aa697e10065986ab121a5c7b6010835897c0e5038eb0c9ba8eb4a61f6252f40057906a9d3f52eff3b501b48c8d64aa1c3811dc9bc839ae66bf1506b1a230139b36ef3246c0bd936f452cefde44b558a9566d8780b88a0e58278551c49db082557c124e97ab40ec31554f742c5bb2b1a8ba280cc0a0905bb5a064687429289ac4bc418497dc8b13f0c454827721f40b3b9838acda62aa7b5a6e6283ed567bd0a48acc9eb4237f42b3ff3b4725ca3ea780440c687bad4ce49419751cc454d09050fdb22282b177db2166baa663b3131f9452c70e4b5162730dbfc1c42e59f019b5cd53bc8ba181fce2354a21c708b2854dab2b62d1999444a7ed36c969a3b67080922ffc93ed959ab5cbcaa5ac74768cc6ca7267dca1b30bf20b6ddfcbf619cc2e3e412e27bb82169c48424b4bca7aa2b973586989c34f99bf4705c70d95706911261d598b7c18edf44b6ccf691f73543a0d00646a28da943176ea082122a6230c01c3cd706d457327451bb585762e18642091b7af45cb9ce916b6f76a0a1646762f9bc1b3974b7dc57ff736517541713f8bda48259afc13ea6f57c2aea303b6b12251bc171b06e753333082733ed7941d7ec73729950f2b35f86e7773c641073a2540648ca54098b0d950584713fe0c4c1be722b3e932b80017d6bf214e16337c62c411c8926d8e02f9b5137d9806177161b3f2015f26712f485a8af3985b6959cb91595b5c510f6b3542e28f028de9985aa56f508da091a37713010bc30c2b2297967fdb254762a20a3ffc69032863ba9c64007f32e1abcd5ec9127b36b075e896492f25fa587fc2317\",\"format\":2,\"pop\":\"674123c6427ad206e4b2c7179860974e25a60ef52d21c7411a5b6303e18666ce2fc7d31dca2965887b91ff30de4f350fa14dedcf366dd9a678ac2d93a02bad06\",\"type\":\"user_init\"}",
+          "prevHash": null,
+          "seq": 1,
+          "signature": "ef9958206e10e642e9fc0c16a41dbb7183cc07abf8993c4d5047b15196460cb6f92436774b6cd1da59c8a8c4e941d627e9c1f08f5008905db46ec95da75d150d",
+          "signerDeviceId": "vol",
+          "signerPubkey": "121d8cd6e423cf2d5f166d0f2421c7f088ae8fb4ab3aec9488df4fd8d66c02d6",
+          "timestamp": "2026-12-01T00:00:00Z"
+        }
+      ]
+    ]
+  },
+  "description": "Format-2 sealed documents (wire spec §2.2-§2.7): tiers padded to their buckets under a fresh DEK, headers to two groups, every AAD field bound, format_mismatch / unknown_format / invalid_format refusals, a header re-wrap that keeps the DEK and names no new reader (rewrap_new_reader), no header to a memberless epoch (epoch_memberless), no seal at all while the admin group's current epoch is memberless ($chain4, a second hub), and a blob whose length is not 2 + 12 + 2^k + 16 with k >= 9 refused as padding_bucket. Replay `steps` through the client v2 op surface with `device`, and `serverSteps` through the server surface (a `sealFor` step's `plaintextHex` is passed as server_seal_for's separate plaintext bytes, never inside the JSON); a request field \"$chain\" / \"$chain2\" / \"$chain3\" / \"$chain4\" names the fixture's top-level chain of that name. The hub binding is covered where a second hub is loaded: a client asked for a document of a hub it has not loaded answers hub_not_loaded.",
   "device": {
     "encryptionSeed": "53b6d7efc3c29c3052b39f892d234d4f6978dd1d672097a52f7a5f72d0059846",
     "kemSeed": "6a26f8d33c400952166b029d1f064af0db2bf50c7398e6a3a46fcb31ecfcb7eb",
@@ -791,6 +972,28 @@
         "groups": [
           {
             "group": "68334c4a7d780cb183a99fa18b97cb6a"
+          }
+        ],
+        "plaintextHex": "00",
+        "tier": "summary"
+      }
+    },
+    {
+      "expectCode": "epoch_memberless",
+      "name": "a server seal to members while the admin group's epoch is memberless",
+      "op": "sealFor",
+      "request": {
+        "chain": "$chain4",
+        "doc": {
+          "doc": "case-1",
+          "hub": "admin-memberless-hub",
+          "schemaVersion": 1,
+          "typeRef": "case"
+        },
+        "groups": [
+          {
+            "kind": "purpose",
+            "subject": "members"
           }
         ],
         "plaintextHex": "00",
@@ -1113,8 +1316,8 @@
               "hash": "bea5540d6da16e25f83a33eeaddd330bd5d4c2e9d0e0691b567e67098e581285",
               "seq": 8
             },
+            "hk": 1,
             "rid": "04c58cdc0311c209764522b057327fcc",
-            "rk": 1,
             "tier": 1
           },
           {
@@ -1125,8 +1328,8 @@
               "hash": "bea5540d6da16e25f83a33eeaddd330bd5d4c2e9d0e0691b567e67098e581285",
               "seq": 8
             },
+            "hk": 1,
             "rid": "933c0eb21ba161303de08316a05f2f9e",
-            "rk": 1,
             "tier": 1
           }
         ],
@@ -1157,8 +1360,8 @@
               "hash": "bea5540d6da16e25f83a33eeaddd330bd5d4c2e9d0e0691b567e67098e581285",
               "seq": 8
             },
+            "hk": 1,
             "rid": "933c0eb21ba161303de08316a05f2f9e",
-            "rk": 1,
             "tier": 1
           }
         ],
@@ -1189,8 +1392,8 @@
               "hash": "bea5540d6da16e25f83a33eeaddd330bd5d4c2e9d0e0691b567e67098e581285",
               "seq": 8
             },
+            "hk": 1,
             "rid": "04c58cdc0311c209764522b057327fcc",
-            "rk": 1,
             "tier": 2
           },
           {
@@ -1201,8 +1404,8 @@
               "hash": "bea5540d6da16e25f83a33eeaddd330bd5d4c2e9d0e0691b567e67098e581285",
               "seq": 8
             },
+            "hk": 1,
             "rid": "933c0eb21ba161303de08316a05f2f9e",
-            "rk": 1,
             "tier": 2
           }
         ],
@@ -1233,8 +1436,8 @@
               "hash": "bea5540d6da16e25f83a33eeaddd330bd5d4c2e9d0e0691b567e67098e581285",
               "seq": 8
             },
+            "hk": 1,
             "rid": "933c0eb21ba161303de08316a05f2f9e",
-            "rk": 1,
             "tier": 2
           }
         ],
@@ -1265,8 +1468,8 @@
               "hash": "bea5540d6da16e25f83a33eeaddd330bd5d4c2e9d0e0691b567e67098e581285",
               "seq": 8
             },
+            "hk": 1,
             "rid": "04c58cdc0311c209764522b057327fcc",
-            "rk": 1,
             "tier": 3
           },
           {
@@ -1277,8 +1480,8 @@
               "hash": "bea5540d6da16e25f83a33eeaddd330bd5d4c2e9d0e0691b567e67098e581285",
               "seq": 8
             },
+            "hk": 1,
             "rid": "933c0eb21ba161303de08316a05f2f9e",
-            "rk": 1,
             "tier": 3
           }
         ],
@@ -1309,8 +1512,8 @@
               "hash": "bea5540d6da16e25f83a33eeaddd330bd5d4c2e9d0e0691b567e67098e581285",
               "seq": 8
             },
+            "hk": 1,
             "rid": "933c0eb21ba161303de08316a05f2f9e",
-            "rk": 1,
             "tier": 3
           }
         ],
@@ -1341,8 +1544,8 @@
               "hash": "bea5540d6da16e25f83a33eeaddd330bd5d4c2e9d0e0691b567e67098e581285",
               "seq": 8
             },
+            "hk": 1,
             "rid": "04c58cdc0311c209764522b057327fcc",
-            "rk": 1,
             "tier": 4
           },
           {
@@ -1353,8 +1556,8 @@
               "hash": "bea5540d6da16e25f83a33eeaddd330bd5d4c2e9d0e0691b567e67098e581285",
               "seq": 8
             },
+            "hk": 1,
             "rid": "933c0eb21ba161303de08316a05f2f9e",
-            "rk": 1,
             "tier": 4
           }
         ],
@@ -1385,8 +1588,8 @@
               "hash": "bea5540d6da16e25f83a33eeaddd330bd5d4c2e9d0e0691b567e67098e581285",
               "seq": 8
             },
+            "hk": 1,
             "rid": "933c0eb21ba161303de08316a05f2f9e",
-            "rk": 1,
             "tier": 4
           }
         ],
@@ -1415,8 +1618,8 @@
               "hash": "bea5540d6da16e25f83a33eeaddd330bd5d4c2e9d0e0691b567e67098e581285",
               "seq": 8
             },
+            "hk": 1,
             "rid": "04c58cdc0311c209764522b057327fcc",
-            "rk": 1,
             "tier": 1
           }
         ],
@@ -1445,8 +1648,8 @@
               "hash": "bea5540d6da16e25f83a33eeaddd330bd5d4c2e9d0e0691b567e67098e581285",
               "seq": 8
             },
+            "hk": 1,
             "rid": "04c58cdc0311c209764522b057327fcc",
-            "rk": 1,
             "tier": 1
           }
         ],
@@ -1475,8 +1678,8 @@
               "hash": "bea5540d6da16e25f83a33eeaddd330bd5d4c2e9d0e0691b567e67098e581285",
               "seq": 8
             },
+            "hk": 1,
             "rid": "04c58cdc0311c209764522b057327fcc",
-            "rk": 1,
             "tier": 1
           }
         ],
@@ -1505,8 +1708,8 @@
               "hash": "bea5540d6da16e25f83a33eeaddd330bd5d4c2e9d0e0691b567e67098e581285",
               "seq": 8
             },
+            "hk": 1,
             "rid": "04c58cdc0311c209764522b057327fcc",
-            "rk": 1,
             "tier": 2
           }
         ],
@@ -1535,8 +1738,8 @@
               "hash": "290ee5aa246c083b45e3addb25a4183a8650f43daff5336fc73cdecdab6731eb",
               "seq": 7
             },
+            "hk": 1,
             "rid": "04c58cdc0311c209764522b057327fcc",
-            "rk": 1,
             "tier": 1
           }
         ],
@@ -1565,8 +1768,8 @@
               "hash": "0000000000000000000000000000000000000000000000000000000000000000",
               "seq": 8
             },
+            "hk": 1,
             "rid": "04c58cdc0311c209764522b057327fcc",
-            "rk": 1,
             "tier": 1
           }
         ],
@@ -1595,8 +1798,8 @@
               "hash": "bea5540d6da16e25f83a33eeaddd330bd5d4c2e9d0e0691b567e67098e581285",
               "seq": 8
             },
+            "hk": 1,
             "rid": "04c58cdc0311c209764522b057327fcc",
-            "rk": 1,
             "tier": 1
           }
         ],
@@ -1625,8 +1828,8 @@
               "hash": "bea5540d6da16e25f83a33eeaddd330bd5d4c2e9d0e0691b567e67098e581285",
               "seq": 8
             },
+            "hk": 1,
             "rid": "04c58cdc0311c209764522b057327fcc",
-            "rk": 1,
             "tier": 1
           }
         ],
@@ -1655,8 +1858,8 @@
               "hash": "bea5540d6da16e25f83a33eeaddd330bd5d4c2e9d0e0691b567e67098e581285",
               "seq": 8
             },
+            "hk": 1,
             "rid": "04c58cdc0311c209764522b057327fcc",
-            "rk": 1,
             "tier": 1
           }
         ],
@@ -1685,8 +1888,8 @@
               "hash": "bea5540d6da16e25f83a33eeaddd330bd5d4c2e9d0e0691b567e67098e581285",
               "seq": 8
             },
+            "hk": 1,
             "rid": "04c58cdc0311c209764522b057327fcc",
-            "rk": 1,
             "tier": 1
           }
         ],
@@ -1715,6 +1918,98 @@
               "hash": "bea5540d6da16e25f83a33eeaddd330bd5d4c2e9d0e0691b567e67098e581285",
               "seq": 8
             },
+            "hk": 1,
+            "rid": "04c58cdc0311c209764522b057327fcc",
+            "tier": 1
+          }
+        ],
+        "tier": "summary"
+      }
+    },
+    {
+      "expect": {
+        "plaintextHex": "7374617475733a206f70656e"
+      },
+      "name": "a 542-byte blob: the 512-byte bucket exactly",
+      "op": "openTier",
+      "request": {
+        "blob": "00026c7210243237038dc8613cd0fb956c4a440df83718ece4ba06c3558069ec95147812fb41af478d00e886dd84f2f03edd43781dce499f7540c391c7710487023f53532eeaefd7b7b81e387b76b89bd3f9a48226cbfaf68fa79a3a39868a6953fe33893aa06e6ad87400d99ee890d517a6e1895ff34582770242135184a20235030a8066987d4bf78871b279aef77d1a56b43bd5e770f3989929179315e3d1c78bf281f818047ad64b85cb29dcd588b613f19d46427185b21f31687fb1fdae1a090ac3f314a999e1bdb4efcc82592552d30b979a16844541f4b8db9aac9806d05198dd62f76a77ea5659cd396b89c76fa94b8487871f5c45bcbf39686f78f86b87af643a5170b3b86e6273ced1f9b3c74a95c58191c51bbe77b4bdb6ba01a24da3a7b3aae6c5b25357154e2a93422e41b42c0ac5460e0c317b72a5f4c655d906b4b9a0e7b3a719f994f5eb92c773a8c29082cfe4323476bbca6e870e8eaf472a13f02699ce5d94a8139db5641c17a988a10783142d2602308c75f890911cb7c349d1f0ce9ee4da43e2326836e03fea71d662347ee6938fb160085ff55d0451336954a63690f1afedfe118038f03395cf6cda21e2beb47df1d076347863d921b877f2356e7a802fd9c5ce5ea6b31ddab3fd08dbab2da7a04f3b9f07ff2157b210cca1e81e5c806d08134cb72f13cf944c835436eb6e9a6a179c4d82b4a184e6cd7ec4eb9b622cd4f5eb88457770136c22a6cf597d06c26d5589ed7f489a",
+        "doc": {
+          "doc": "case-1",
+          "hub": "7d3e9a10-4b2c-4f5e-8a1d-2c3b4a5d6e7f",
+          "schemaVersion": 1,
+          "typeRef": "case"
+        },
+        "format": 2,
+        "headers": [
+          {
+            "ct": "b36fbd753f6273abf9a8a41401119f2a48114dbd30decb5d61f12595f3f8f122e14d871bb1dd8fa67dda51ba4d1a3f2e",
+            "enc": "f24875f3aabfba023c92f00cef1a20a1a29e6f7f8b1c393f9c517c33b00e9e3f3d0e8695d889df3c879307b6e3d4afb9ad7429b6b07726fa27c1b43c62ebf99022c0958784baaac2aa9d70bb660c80e56c489d208cc9d101675cf21f135c06f035ca1d9de579667c46d0b473f15ce155d8ea02b3660a121eec9dd599f1bec22851ec9e572fae0c87cb2217f8a042866b85f66160b641646218a0d5e5b2cf964e83f21d938345f2468e84075e20495c09560ae71cab218921749e90805e8513a4c05f166aa2492b9b153dfc2761c6af546c508443c17aeba4151d945347378f1b62ba7f56ba43e1f03ca92495cb912ce7c36ffc3706d912d478c340ed1f9ce2b79726f2e26b1f5b8d80c363d1238d5f95d42f59898621ed100e18138f9deb068e849e6805b8c6a3199ca278cc4622e5fdad9af2c3b37bd1cf38fe47492dd721e5c605f1b550d2041a9f7f83d57be5d90daa2fb7482baf793282b81a56496bcd1e19dcc93457ba28ecf833d9227c03e9558f9e836c25f3b704c725bd1f7bc7db636c7c6957ba4a5b9030e6a05363c829774f03f66ae5f86a00926ee2574717b5752352425758c55b82ea92bbd65b585bae142efdd357232290350b3d9e5d3afc7fe89c8cd8484a15a712abf5df364215dfb81f1e11c51998d8ea192594e2167126c4c9c8c2539575efe4e49973fda30117ebf357c60c2f1e4f46cedc2cf2ac5697644cba1b945d374d8389497c334a13ffa821d5a0b5034051aa579ba17e462af85998f2838faad5bb0d27c58f2663d9013aa1b02cface2c6c4633a1a8fc74b98919ff00e3a588751ea6419a0df2ddb9ab711e8b6f4b00d25a4d2e881f09301e5de053dbcd40ec444480b8cf5f9d5b112108b59acebcb26f5ae008cb38feab37c860a5fbb135c0139c72eee05f9caa59b03f5d2f682330e5f2366b04e702cef205b32d089b53b9c4b3ac9ea42188a61ad894f2f9eccdacccd294b2e8c31fecf0592043450422ea27e95323ffd179ae5d9e122072aeb46e50780aaacdb109e0718e830383fd8611d8e736ba00d372085ebda920a37d28ce2372fe80ef19d3af10b565420ba286e2ebc0b1677c2ff107b5271fd10bf2a96cb1b09d772a28fc3c51ef9552d15fc1dad4e28f59b065c77e086a30174520e8102040b6464fdf0e70ebad0ce7ddd378f659868b701539cb5b703ad439d0d26ebc205c54364e4e9f9644740855821a68e9c8273c7a489e0f7ccba30cea5955e92e45c092f8343409633d524647827c56ca42134ffc945ee0e25adf10e4a775290f5e98df18e18657152944e0c691b0f87eb8bb225eb688013a2f0bf27d1100d5be20a6f5185787995817f831963888e4fc18554b3fde9651c0646e6be0bf15a2654a0a082bd1177e438f73739c43ebafaab884efc0f99fa18e4cd8831c6bc0ea90afccebba99a828778006ed54d8fb62a8a3b1f640b7005815e1b17b34e7e71b7a15b69a510bd3e8ccdbfb25be4e5c80149175f9433cfb76fbe9f1f9f8b494af115dcb3739151d0e2fc8fca653562c9194e25b2399424554c933184ee99f4c144c82afd73affb5b3049b1b",
+            "epoch": 1,
+            "head": {
+              "hash": "bea5540d6da16e25f83a33eeaddd330bd5d4c2e9d0e0691b567e67098e581285",
+              "seq": 8
+            },
+            "hk": 1,
+            "rid": "04c58cdc0311c209764522b057327fcc",
+            "tier": 1
+          }
+        ],
+        "tier": "summary"
+      }
+    },
+    {
+      "expectCode": "padding_bucket",
+      "name": "a 541-byte blob: one byte short of the 512-byte bucket",
+      "op": "openTier",
+      "request": {
+        "blob": "00026c7210243237038dc8613cd0fb956c4a440df83718ece4ba06c3558069ec95147812fb41af478d00e886dd84f2f03edd43781dce499f7540c391c7710487023f53532eeaefd7b7b81e387b76b89bd3f9a48226cbfaf68fa79a3a39868a6953fe33893aa06e6ad87400d99ee890d517a6e1895ff34582770242135184a20235030a8066987d4bf78871b279aef77d1a56b43bd5e770f3989929179315e3d1c78bf281f818047ad64b85cb29dcd588b613f19d46427185b21f31687fb1fdae1a090ac3f314a999e1bdb4efcc82592552d30b979a16844541f4b8db9aac9806d05198dd62f76a77ea5659cd396b89c76fa94b8487871f5c45bcbf39686f78f86b87af643a5170b3b86e6273ced1f9b3c74a95c58191c51bbe77b4bdb6ba01a24da3a7b3aae6c5b25357154e2a93422e41b42c0ac5460e0c317b72a5f4c655d906b4b9a0e7b3a719f994f5eb92c773a8c29082cfe4323476bbca6e870e8eaf472a13f02699ce5d94a8139db5641c17a988a10783142d2602308c75f890911cb7c349d1f0ce9ee4da43e2326836e03fea71d662347ee6938fb160085ff55d0451336954a63690f1afedfe118038f03395cf6cda21e2beb47df1d076347863d921b877f2356e7a802fd9c5ce5ea6b31ddab3fd08dbab2da7a04f3b9f07ff2157b210cca1e81e5c806d08134cb72f13cf944c835436eb6e9a6a179c4d82b4a184e6cd7ec4eb9b622cd4f5eb88457770136c22a6cf597d06c26d5589ed7f48",
+        "doc": {
+          "doc": "case-1",
+          "hub": "7d3e9a10-4b2c-4f5e-8a1d-2c3b4a5d6e7f",
+          "schemaVersion": 1,
+          "typeRef": "case"
+        },
+        "format": 2,
+        "headers": [
+          {
+            "ct": "b36fbd753f6273abf9a8a41401119f2a48114dbd30decb5d61f12595f3f8f122e14d871bb1dd8fa67dda51ba4d1a3f2e",
+            "enc": "f24875f3aabfba023c92f00cef1a20a1a29e6f7f8b1c393f9c517c33b00e9e3f3d0e8695d889df3c879307b6e3d4afb9ad7429b6b07726fa27c1b43c62ebf99022c0958784baaac2aa9d70bb660c80e56c489d208cc9d101675cf21f135c06f035ca1d9de579667c46d0b473f15ce155d8ea02b3660a121eec9dd599f1bec22851ec9e572fae0c87cb2217f8a042866b85f66160b641646218a0d5e5b2cf964e83f21d938345f2468e84075e20495c09560ae71cab218921749e90805e8513a4c05f166aa2492b9b153dfc2761c6af546c508443c17aeba4151d945347378f1b62ba7f56ba43e1f03ca92495cb912ce7c36ffc3706d912d478c340ed1f9ce2b79726f2e26b1f5b8d80c363d1238d5f95d42f59898621ed100e18138f9deb068e849e6805b8c6a3199ca278cc4622e5fdad9af2c3b37bd1cf38fe47492dd721e5c605f1b550d2041a9f7f83d57be5d90daa2fb7482baf793282b81a56496bcd1e19dcc93457ba28ecf833d9227c03e9558f9e836c25f3b704c725bd1f7bc7db636c7c6957ba4a5b9030e6a05363c829774f03f66ae5f86a00926ee2574717b5752352425758c55b82ea92bbd65b585bae142efdd357232290350b3d9e5d3afc7fe89c8cd8484a15a712abf5df364215dfb81f1e11c51998d8ea192594e2167126c4c9c8c2539575efe4e49973fda30117ebf357c60c2f1e4f46cedc2cf2ac5697644cba1b945d374d8389497c334a13ffa821d5a0b5034051aa579ba17e462af85998f2838faad5bb0d27c58f2663d9013aa1b02cface2c6c4633a1a8fc74b98919ff00e3a588751ea6419a0df2ddb9ab711e8b6f4b00d25a4d2e881f09301e5de053dbcd40ec444480b8cf5f9d5b112108b59acebcb26f5ae008cb38feab37c860a5fbb135c0139c72eee05f9caa59b03f5d2f682330e5f2366b04e702cef205b32d089b53b9c4b3ac9ea42188a61ad894f2f9eccdacccd294b2e8c31fecf0592043450422ea27e95323ffd179ae5d9e122072aeb46e50780aaacdb109e0718e830383fd8611d8e736ba00d372085ebda920a37d28ce2372fe80ef19d3af10b565420ba286e2ebc0b1677c2ff107b5271fd10bf2a96cb1b09d772a28fc3c51ef9552d15fc1dad4e28f59b065c77e086a30174520e8102040b6464fdf0e70ebad0ce7ddd378f659868b701539cb5b703ad439d0d26ebc205c54364e4e9f9644740855821a68e9c8273c7a489e0f7ccba30cea5955e92e45c092f8343409633d524647827c56ca42134ffc945ee0e25adf10e4a775290f5e98df18e18657152944e0c691b0f87eb8bb225eb688013a2f0bf27d1100d5be20a6f5185787995817f831963888e4fc18554b3fde9651c0646e6be0bf15a2654a0a082bd1177e438f73739c43ebafaab884efc0f99fa18e4cd8831c6bc0ea90afccebba99a828778006ed54d8fb62a8a3b1f640b7005815e1b17b34e7e71b7a15b69a510bd3e8ccdbfb25be4e5c80149175f9433cfb76fbe9f1f9f8b494af115dcb3739151d0e2fc8fca653562c9194e25b2399424554c933184ee99f4c144c82afd73affb5b3049b1b",
+            "epoch": 1,
+            "head": {
+              "hash": "bea5540d6da16e25f83a33eeaddd330bd5d4c2e9d0e0691b567e67098e581285",
+              "seq": 8
+            },
+            "hk": 1,
+            "rid": "04c58cdc0311c209764522b057327fcc",
+            "tier": 1
+          }
+        ],
+        "tier": "summary"
+      }
+    },
+    {
+      "expectCode": "invalid_format",
+      "name": "a header carrying rk instead of hk",
+      "op": "openTier",
+      "request": {
+        "blob": "00026c7210243237038dc8613cd0fb956c4a440df83718ece4ba06c3558069ec95147812fb41af478d00e886dd84f2f03edd43781dce499f7540c391c7710487023f53532eeaefd7b7b81e387b76b89bd3f9a48226cbfaf68fa79a3a39868a6953fe33893aa06e6ad87400d99ee890d517a6e1895ff34582770242135184a20235030a8066987d4bf78871b279aef77d1a56b43bd5e770f3989929179315e3d1c78bf281f818047ad64b85cb29dcd588b613f19d46427185b21f31687fb1fdae1a090ac3f314a999e1bdb4efcc82592552d30b979a16844541f4b8db9aac9806d05198dd62f76a77ea5659cd396b89c76fa94b8487871f5c45bcbf39686f78f86b87af643a5170b3b86e6273ced1f9b3c74a95c58191c51bbe77b4bdb6ba01a24da3a7b3aae6c5b25357154e2a93422e41b42c0ac5460e0c317b72a5f4c655d906b4b9a0e7b3a719f994f5eb92c773a8c29082cfe4323476bbca6e870e8eaf472a13f02699ce5d94a8139db5641c17a988a10783142d2602308c75f890911cb7c349d1f0ce9ee4da43e2326836e03fea71d662347ee6938fb160085ff55d0451336954a63690f1afedfe118038f03395cf6cda21e2beb47df1d076347863d921b877f2356e7a802fd9c5ce5ea6b31ddab3fd08dbab2da7a04f3b9f07ff2157b210cca1e81e5c806d08134cb72f13cf944c835436eb6e9a6a179c4d82b4a184e6cd7ec4eb9b622cd4f5eb88457770136c22a6cf597d06c26d5589ed7f489a",
+        "doc": {
+          "doc": "case-1",
+          "hub": "7d3e9a10-4b2c-4f5e-8a1d-2c3b4a5d6e7f",
+          "schemaVersion": 1,
+          "typeRef": "case"
+        },
+        "format": 2,
+        "headers": [
+          {
+            "ct": "b36fbd753f6273abf9a8a41401119f2a48114dbd30decb5d61f12595f3f8f122e14d871bb1dd8fa67dda51ba4d1a3f2e",
+            "enc": "f24875f3aabfba023c92f00cef1a20a1a29e6f7f8b1c393f9c517c33b00e9e3f3d0e8695d889df3c879307b6e3d4afb9ad7429b6b07726fa27c1b43c62ebf99022c0958784baaac2aa9d70bb660c80e56c489d208cc9d101675cf21f135c06f035ca1d9de579667c46d0b473f15ce155d8ea02b3660a121eec9dd599f1bec22851ec9e572fae0c87cb2217f8a042866b85f66160b641646218a0d5e5b2cf964e83f21d938345f2468e84075e20495c09560ae71cab218921749e90805e8513a4c05f166aa2492b9b153dfc2761c6af546c508443c17aeba4151d945347378f1b62ba7f56ba43e1f03ca92495cb912ce7c36ffc3706d912d478c340ed1f9ce2b79726f2e26b1f5b8d80c363d1238d5f95d42f59898621ed100e18138f9deb068e849e6805b8c6a3199ca278cc4622e5fdad9af2c3b37bd1cf38fe47492dd721e5c605f1b550d2041a9f7f83d57be5d90daa2fb7482baf793282b81a56496bcd1e19dcc93457ba28ecf833d9227c03e9558f9e836c25f3b704c725bd1f7bc7db636c7c6957ba4a5b9030e6a05363c829774f03f66ae5f86a00926ee2574717b5752352425758c55b82ea92bbd65b585bae142efdd357232290350b3d9e5d3afc7fe89c8cd8484a15a712abf5df364215dfb81f1e11c51998d8ea192594e2167126c4c9c8c2539575efe4e49973fda30117ebf357c60c2f1e4f46cedc2cf2ac5697644cba1b945d374d8389497c334a13ffa821d5a0b5034051aa579ba17e462af85998f2838faad5bb0d27c58f2663d9013aa1b02cface2c6c4633a1a8fc74b98919ff00e3a588751ea6419a0df2ddb9ab711e8b6f4b00d25a4d2e881f09301e5de053dbcd40ec444480b8cf5f9d5b112108b59acebcb26f5ae008cb38feab37c860a5fbb135c0139c72eee05f9caa59b03f5d2f682330e5f2366b04e702cef205b32d089b53b9c4b3ac9ea42188a61ad894f2f9eccdacccd294b2e8c31fecf0592043450422ea27e95323ffd179ae5d9e122072aeb46e50780aaacdb109e0718e830383fd8611d8e736ba00d372085ebda920a37d28ce2372fe80ef19d3af10b565420ba286e2ebc0b1677c2ff107b5271fd10bf2a96cb1b09d772a28fc3c51ef9552d15fc1dad4e28f59b065c77e086a30174520e8102040b6464fdf0e70ebad0ce7ddd378f659868b701539cb5b703ad439d0d26ebc205c54364e4e9f9644740855821a68e9c8273c7a489e0f7ccba30cea5955e92e45c092f8343409633d524647827c56ca42134ffc945ee0e25adf10e4a775290f5e98df18e18657152944e0c691b0f87eb8bb225eb688013a2f0bf27d1100d5be20a6f5185787995817f831963888e4fc18554b3fde9651c0646e6be0bf15a2654a0a082bd1177e438f73739c43ebafaab884efc0f99fa18e4cd8831c6bc0ea90afccebba99a828778006ed54d8fb62a8a3b1f640b7005815e1b17b34e7e71b7a15b69a510bd3e8ccdbfb25be4e5c80149175f9433cfb76fbe9f1f9f8b494af115dcb3739151d0e2fc8fca653562c9194e25b2399424554c933184ee99f4c144c82afd73affb5b3049b1b",
+            "epoch": 1,
+            "head": {
+              "hash": "bea5540d6da16e25f83a33eeaddd330bd5d4c2e9d0e0691b567e67098e581285",
+              "seq": 8
+            },
             "rid": "04c58cdc0311c209764522b057327fcc",
             "rk": 1,
             "tier": 1
@@ -1724,9 +2019,39 @@
       }
     },
     {
+      "expectCode": "padding_bucket",
+      "name": "a 543-byte blob: one byte past the 512-byte bucket",
+      "op": "openTier",
+      "request": {
+        "blob": "00026c7210243237038dc8613cd0fb956c4a440df83718ece4ba06c3558069ec95147812fb41af478d00e886dd84f2f03edd43781dce499f7540c391c7710487023f53532eeaefd7b7b81e387b76b89bd3f9a48226cbfaf68fa79a3a39868a6953fe33893aa06e6ad87400d99ee890d517a6e1895ff34582770242135184a20235030a8066987d4bf78871b279aef77d1a56b43bd5e770f3989929179315e3d1c78bf281f818047ad64b85cb29dcd588b613f19d46427185b21f31687fb1fdae1a090ac3f314a999e1bdb4efcc82592552d30b979a16844541f4b8db9aac9806d05198dd62f76a77ea5659cd396b89c76fa94b8487871f5c45bcbf39686f78f86b87af643a5170b3b86e6273ced1f9b3c74a95c58191c51bbe77b4bdb6ba01a24da3a7b3aae6c5b25357154e2a93422e41b42c0ac5460e0c317b72a5f4c655d906b4b9a0e7b3a719f994f5eb92c773a8c29082cfe4323476bbca6e870e8eaf472a13f02699ce5d94a8139db5641c17a988a10783142d2602308c75f890911cb7c349d1f0ce9ee4da43e2326836e03fea71d662347ee6938fb160085ff55d0451336954a63690f1afedfe118038f03395cf6cda21e2beb47df1d076347863d921b877f2356e7a802fd9c5ce5ea6b31ddab3fd08dbab2da7a04f3b9f07ff2157b210cca1e81e5c806d08134cb72f13cf944c835436eb6e9a6a179c4d82b4a184e6cd7ec4eb9b622cd4f5eb88457770136c22a6cf597d06c26d5589ed7f489a00",
+        "doc": {
+          "doc": "case-1",
+          "hub": "7d3e9a10-4b2c-4f5e-8a1d-2c3b4a5d6e7f",
+          "schemaVersion": 1,
+          "typeRef": "case"
+        },
+        "format": 2,
+        "headers": [
+          {
+            "ct": "b36fbd753f6273abf9a8a41401119f2a48114dbd30decb5d61f12595f3f8f122e14d871bb1dd8fa67dda51ba4d1a3f2e",
+            "enc": "f24875f3aabfba023c92f00cef1a20a1a29e6f7f8b1c393f9c517c33b00e9e3f3d0e8695d889df3c879307b6e3d4afb9ad7429b6b07726fa27c1b43c62ebf99022c0958784baaac2aa9d70bb660c80e56c489d208cc9d101675cf21f135c06f035ca1d9de579667c46d0b473f15ce155d8ea02b3660a121eec9dd599f1bec22851ec9e572fae0c87cb2217f8a042866b85f66160b641646218a0d5e5b2cf964e83f21d938345f2468e84075e20495c09560ae71cab218921749e90805e8513a4c05f166aa2492b9b153dfc2761c6af546c508443c17aeba4151d945347378f1b62ba7f56ba43e1f03ca92495cb912ce7c36ffc3706d912d478c340ed1f9ce2b79726f2e26b1f5b8d80c363d1238d5f95d42f59898621ed100e18138f9deb068e849e6805b8c6a3199ca278cc4622e5fdad9af2c3b37bd1cf38fe47492dd721e5c605f1b550d2041a9f7f83d57be5d90daa2fb7482baf793282b81a56496bcd1e19dcc93457ba28ecf833d9227c03e9558f9e836c25f3b704c725bd1f7bc7db636c7c6957ba4a5b9030e6a05363c829774f03f66ae5f86a00926ee2574717b5752352425758c55b82ea92bbd65b585bae142efdd357232290350b3d9e5d3afc7fe89c8cd8484a15a712abf5df364215dfb81f1e11c51998d8ea192594e2167126c4c9c8c2539575efe4e49973fda30117ebf357c60c2f1e4f46cedc2cf2ac5697644cba1b945d374d8389497c334a13ffa821d5a0b5034051aa579ba17e462af85998f2838faad5bb0d27c58f2663d9013aa1b02cface2c6c4633a1a8fc74b98919ff00e3a588751ea6419a0df2ddb9ab711e8b6f4b00d25a4d2e881f09301e5de053dbcd40ec444480b8cf5f9d5b112108b59acebcb26f5ae008cb38feab37c860a5fbb135c0139c72eee05f9caa59b03f5d2f682330e5f2366b04e702cef205b32d089b53b9c4b3ac9ea42188a61ad894f2f9eccdacccd294b2e8c31fecf0592043450422ea27e95323ffd179ae5d9e122072aeb46e50780aaacdb109e0718e830383fd8611d8e736ba00d372085ebda920a37d28ce2372fe80ef19d3af10b565420ba286e2ebc0b1677c2ff107b5271fd10bf2a96cb1b09d772a28fc3c51ef9552d15fc1dad4e28f59b065c77e086a30174520e8102040b6464fdf0e70ebad0ce7ddd378f659868b701539cb5b703ad439d0d26ebc205c54364e4e9f9644740855821a68e9c8273c7a489e0f7ccba30cea5955e92e45c092f8343409633d524647827c56ca42134ffc945ee0e25adf10e4a775290f5e98df18e18657152944e0c691b0f87eb8bb225eb688013a2f0bf27d1100d5be20a6f5185787995817f831963888e4fc18554b3fde9651c0646e6be0bf15a2654a0a082bd1177e438f73739c43ebafaab884efc0f99fa18e4cd8831c6bc0ea90afccebba99a828778006ed54d8fb62a8a3b1f640b7005815e1b17b34e7e71b7a15b69a510bd3e8ccdbfb25be4e5c80149175f9433cfb76fbe9f1f9f8b494af115dcb3739151d0e2fc8fca653562c9194e25b2399424554c933184ee99f4c144c82afd73affb5b3049b1b",
+            "epoch": 1,
+            "head": {
+              "hash": "bea5540d6da16e25f83a33eeaddd330bd5d4c2e9d0e0691b567e67098e581285",
+              "seq": 8
+            },
+            "hk": 1,
+            "rid": "04c58cdc0311c209764522b057327fcc",
+            "tier": 1
+          }
+        ],
+        "tier": "summary"
+      }
+    },
+    {
       "expect": {
         "head": {
-          "hash": "58b95a687f29d404f44a088db410800e2ccde6c2bb2849521278560e63bb7e17",
+          "hash": "3415563a58df03918f53e073840e06237fac2ec277baa011b0fd2274cb30ee16",
           "seq": 9
         }
       },
@@ -1757,7 +2082,7 @@
             "format": 2,
             "granterDevice": "fcaafad80e7ac21fad320e64cdaaf536e701f52d3dcb3876023225225b3ac574",
             "granterHead": {
-              "hash": "58b95a687f29d404f44a088db410800e2ccde6c2bb2849521278560e63bb7e17",
+              "hash": "3415563a58df03918f53e073840e06237fac2ec277baa011b0fd2274cb30ee16",
               "seq": 9
             },
             "granterUser": "fcaafad80e7ac21fad320e64cdaaf536e701f52d3dcb3876023225225b3ac574",
@@ -1771,7 +2096,7 @@
             "pukGeneration": 0,
             "rkeyId": "b194e62dd114111a25a2cf69d3c0c894478f982d92300169f47f24f6f6e2dc11",
             "rkind": 1,
-            "sig": "b0dd64b2b4ef2262b112b35a930240abc2bedc3e6fcdfe18c0cbc0c0bfb887f342335c9d423344fa824926537be24c4773b9ea641691f2dcbb1f03608fd9280c"
+            "sig": "db59f54e31b8d50b845c07b40f1f5dae96599008805e29bf32f2d13620b91bd028794b6195da19a801e61b77d52975abb550487d1236017eb41617afd3351f02"
           },
           {
             "ct": "3e1cdce374278580b3b20b1d63f55fc3215f346ec641b2b539a7a1f2f211bbd0d39f23977143a409bae25027c652bef5",
@@ -1780,7 +2105,7 @@
             "format": 2,
             "granterDevice": "fcaafad80e7ac21fad320e64cdaaf536e701f52d3dcb3876023225225b3ac574",
             "granterHead": {
-              "hash": "58b95a687f29d404f44a088db410800e2ccde6c2bb2849521278560e63bb7e17",
+              "hash": "3415563a58df03918f53e073840e06237fac2ec277baa011b0fd2274cb30ee16",
               "seq": 9
             },
             "granterUser": "fcaafad80e7ac21fad320e64cdaaf536e701f52d3dcb3876023225225b3ac574",
@@ -1794,7 +2119,7 @@
             "pukGeneration": 0,
             "rkeyId": "3ce20a9fa34c7dbe55456624e379bf2f2f557089c5a93a7438dece82ca85c9f3",
             "rkind": 1,
-            "sig": "851422945bd45ac43f6f8d7cbf0e3c5454787cf30bdd0ce508de6d82816ad59d0470da64a075b2de6b192e5551a7e3a68bb99c66dc747af5c59dfbae70cd6301"
+            "sig": "1d617384cefb04a66d1c815b46b2adb0c321f45f1d3784f74a40b22694082c749adaf4de3b3eaaf0a36e7d26e3f854f2b8578ea5656d7637c8c17917afdf5f0f"
           },
           {
             "ct": "aa9de2953d44497aa30e1c7393dc13464e4ef932a578664a3587e163374eac253de5697e9bf3e2085f15e09e12659fa4",
@@ -1803,7 +2128,7 @@
             "format": 2,
             "granterDevice": "fcaafad80e7ac21fad320e64cdaaf536e701f52d3dcb3876023225225b3ac574",
             "granterHead": {
-              "hash": "58b95a687f29d404f44a088db410800e2ccde6c2bb2849521278560e63bb7e17",
+              "hash": "3415563a58df03918f53e073840e06237fac2ec277baa011b0fd2274cb30ee16",
               "seq": 9
             },
             "granterUser": "fcaafad80e7ac21fad320e64cdaaf536e701f52d3dcb3876023225225b3ac574",
@@ -1817,7 +2142,7 @@
             "pukGeneration": 0,
             "rkeyId": "700d32642937d94db974ef0417319b15d6e34bb0d8a19c89fe55035be1bcbb69",
             "rkind": 3,
-            "sig": "a3c27e98ecd3de4b34de94cf2978c7cc632ffb8fff809c643ed34b819206c41274eea5f75934b00ec4dff44164ed1d289c002156d79919c90ce0961d31be330e"
+            "sig": "91beacf70877fd078de32011eec93b9baad05fcab7c68ed8002aaa0dbaf988a4215e6af860548ea1bd9dd59dd132fdf04a9d18b00980cf6ab6bda02d9eea0e08"
           }
         ],
         "hub": "7d3e9a10-4b2c-4f5e-8a1d-2c3b4a5d6e7f"
@@ -1840,15 +2165,15 @@
         "format": 2,
         "headers": [
           {
-            "ct": "9f9149c2d0d0377c2a604169ca979688a45673696454c236278e8aaec148903f1ba8c28b4263fc67bea5cb5fe3a820f5",
+            "ct": "9f9149c2d0d0377c2a604169ca979688a45673696454c236278e8aaec148903ff57050d096cd737c9724d4e0ecb13e45",
             "enc": "d7858375963dffa78f58dc173a189ad633c8510cf59dcfd90aab6fcff318fe6092a331737e3864da0f18964efb16e1f0e72594b1d7380cd0b1786eec436009f6b02abc562f4899c36610650d9cb49e68d0a3472a372b8da9340188eda75cec312ea63f486ac43069eef724b8b6f2a8d9e91c5bb45d178a2841810170b0239754fefab8cb9f96f3e6242a313c483801f529a36caea113806c7dceb5be718164577f5dc8d28406c2505c5e855a3ef49dc632a3127e766c904818188a4dfe806418a65d836fd021abf5e15a1adc0c990b1a4365bc0a4442080ce466b20572d0c5d72be1eadc24b131fdfaf2935fd6a67afd2733d716b846218ba1eafb41256885865022009478fb4a217caced4140ee7d956bb01d6f49337f6cb065a26851f7f283e51393b60179e43be328c3cf60a90b4c434515133e32660cf21d221e6dd886037af75af41eeb4076f19a242cbf5bf972e61f9d4360c75ed11efe5db07f4d545532395c3ecacccc61cc6157b48de71d6c17383021109cb2762bce8522c3ca17eec38fe8c638eb9134d0c59c00ea355dd618e223c4721acc82474f6a08f7e8afb8f7aea6d7d782330e76ad1ef6f5ad300a3000de85e98e2978a01d51cb0bc47e8fbf3cbe9ed388961a6476ceff221d1bfd6108d6f13cf6bc2095469da89774890552a18869a48b1c76848c8e4b67c0b411222f3997a56870fa35000e72ec41031e0fb286d15c73ed11e14be088ab38535907525ba2c5b7e8e933b9ec74d8e1275f0d83f2294d2750ae7c5361cda299f1a782f444736fb21303200f36414a1d2bb974e446694fd0a0dfce6dd59e6df70a185087d16e5e959fd475e889519927779bae0f05266057d57e443c1eba470c44bca3bb242170ae20c45357678cc6045f402ed99516c48a36645e152084db26e7e8cea2b84dcfbcc50106ad73c13beddba5c4dd4fa8174e64b4b1598c3c52317f46d07d6c2aaaf886a02517b8ffc392e71eb5a6d20ebcedb70317a51c761c9787e15531782b61c27287ce99bc3dfe63f15c08319da3aa1a4fe4cbec29875de06c65d0bba9d6422fe44efec8c5cfc02f95dbe9bdbea6fb26a6498ea7c472f9af8c57d4870feed2aa84e2fee4cf73f4e889e0c25c8a22a63413c8f7d2f9b5227e8d784a320787a797503b883646057cd0eeac9bfdf6942d13d4ac2957e07cdacf755567f4bc32563362af4b6156cfddf04ca5189dac64d2ad6614ab207994f566fa44c169653932ed3825e5830819e3ce0f325290245065639dca72a8bc3f6644b009ce36302b161afec4ef0a234d3a7426c44d988ed03c0a1fae3de080e740f6d66c01dcac992201f5605c410fc2fe1fc8ef9a20da83675ebc5a04a46939702911fbfb03155a05047e0e4c0b8d696516b512d5ea22aa2515e22ce082069fb2228900ee4712a7e0a969d4809e94749ba8f255b44b5386d66fa284307a498cc6b8ffcf11f6af22913b5d6694ff8cc19e51b5ca0eb33be48ce172ce3ec01dcf1b521d38a59eb3c21aba61ac1ed357dddaeab3f7acfc6ceedbc4a0fe22ebac1441a56535c49829424fd8ced8f2d9f708a14bcd1b",
             "epoch": 2,
             "head": {
-              "hash": "58b95a687f29d404f44a088db410800e2ccde6c2bb2849521278560e63bb7e17",
+              "hash": "3415563a58df03918f53e073840e06237fac2ec277baa011b0fd2274cb30ee16",
               "seq": 9
             },
+            "hk": 1,
             "rid": "04c58cdc0311c209764522b057327fcc",
-            "rk": 1,
             "tier": 1
           }
         ],
@@ -1868,15 +2193,15 @@
         },
         "format": 2,
         "header": {
-          "ct": "9f9149c2d0d0377c2a604169ca979688a45673696454c236278e8aaec148903f1ba8c28b4263fc67bea5cb5fe3a820f5",
+          "ct": "9f9149c2d0d0377c2a604169ca979688a45673696454c236278e8aaec148903ff57050d096cd737c9724d4e0ecb13e45",
           "enc": "d7858375963dffa78f58dc173a189ad633c8510cf59dcfd90aab6fcff318fe6092a331737e3864da0f18964efb16e1f0e72594b1d7380cd0b1786eec436009f6b02abc562f4899c36610650d9cb49e68d0a3472a372b8da9340188eda75cec312ea63f486ac43069eef724b8b6f2a8d9e91c5bb45d178a2841810170b0239754fefab8cb9f96f3e6242a313c483801f529a36caea113806c7dceb5be718164577f5dc8d28406c2505c5e855a3ef49dc632a3127e766c904818188a4dfe806418a65d836fd021abf5e15a1adc0c990b1a4365bc0a4442080ce466b20572d0c5d72be1eadc24b131fdfaf2935fd6a67afd2733d716b846218ba1eafb41256885865022009478fb4a217caced4140ee7d956bb01d6f49337f6cb065a26851f7f283e51393b60179e43be328c3cf60a90b4c434515133e32660cf21d221e6dd886037af75af41eeb4076f19a242cbf5bf972e61f9d4360c75ed11efe5db07f4d545532395c3ecacccc61cc6157b48de71d6c17383021109cb2762bce8522c3ca17eec38fe8c638eb9134d0c59c00ea355dd618e223c4721acc82474f6a08f7e8afb8f7aea6d7d782330e76ad1ef6f5ad300a3000de85e98e2978a01d51cb0bc47e8fbf3cbe9ed388961a6476ceff221d1bfd6108d6f13cf6bc2095469da89774890552a18869a48b1c76848c8e4b67c0b411222f3997a56870fa35000e72ec41031e0fb286d15c73ed11e14be088ab38535907525ba2c5b7e8e933b9ec74d8e1275f0d83f2294d2750ae7c5361cda299f1a782f444736fb21303200f36414a1d2bb974e446694fd0a0dfce6dd59e6df70a185087d16e5e959fd475e889519927779bae0f05266057d57e443c1eba470c44bca3bb242170ae20c45357678cc6045f402ed99516c48a36645e152084db26e7e8cea2b84dcfbcc50106ad73c13beddba5c4dd4fa8174e64b4b1598c3c52317f46d07d6c2aaaf886a02517b8ffc392e71eb5a6d20ebcedb70317a51c761c9787e15531782b61c27287ce99bc3dfe63f15c08319da3aa1a4fe4cbec29875de06c65d0bba9d6422fe44efec8c5cfc02f95dbe9bdbea6fb26a6498ea7c472f9af8c57d4870feed2aa84e2fee4cf73f4e889e0c25c8a22a63413c8f7d2f9b5227e8d784a320787a797503b883646057cd0eeac9bfdf6942d13d4ac2957e07cdacf755567f4bc32563362af4b6156cfddf04ca5189dac64d2ad6614ab207994f566fa44c169653932ed3825e5830819e3ce0f325290245065639dca72a8bc3f6644b009ce36302b161afec4ef0a234d3a7426c44d988ed03c0a1fae3de080e740f6d66c01dcac992201f5605c410fc2fe1fc8ef9a20da83675ebc5a04a46939702911fbfb03155a05047e0e4c0b8d696516b512d5ea22aa2515e22ce082069fb2228900ee4712a7e0a969d4809e94749ba8f255b44b5386d66fa284307a498cc6b8ffcf11f6af22913b5d6694ff8cc19e51b5ca0eb33be48ce172ce3ec01dcf1b521d38a59eb3c21aba61ac1ed357dddaeab3f7acfc6ceedbc4a0fe22ebac1441a56535c49829424fd8ced8f2d9f708a14bcd1b",
           "epoch": 2,
           "head": {
-            "hash": "58b95a687f29d404f44a088db410800e2ccde6c2bb2849521278560e63bb7e17",
+            "hash": "3415563a58df03918f53e073840e06237fac2ec277baa011b0fd2274cb30ee16",
             "seq": 9
           },
+          "hk": 1,
           "rid": "04c58cdc0311c209764522b057327fcc",
-          "rk": 1,
           "tier": 1
         },
         "tier": "summary",
@@ -1889,7 +2214,7 @@
     {
       "expect": {
         "head": {
-          "hash": "d6f50029b2de30824496279140befa81c0a9e9a931301307a01b8c01d6fb4e0b",
+          "hash": "597114b6cc981d67e675e31daa99a45f646e80d5bb740eb1b4b5957e1a20a131",
           "seq": 10
         }
       },
@@ -1942,21 +2267,55 @@
         },
         "format": 2,
         "header": {
-          "ct": "9f9149c2d0d0377c2a604169ca979688a45673696454c236278e8aaec148903f1ba8c28b4263fc67bea5cb5fe3a820f5",
+          "ct": "9f9149c2d0d0377c2a604169ca979688a45673696454c236278e8aaec148903ff57050d096cd737c9724d4e0ecb13e45",
           "enc": "d7858375963dffa78f58dc173a189ad633c8510cf59dcfd90aab6fcff318fe6092a331737e3864da0f18964efb16e1f0e72594b1d7380cd0b1786eec436009f6b02abc562f4899c36610650d9cb49e68d0a3472a372b8da9340188eda75cec312ea63f486ac43069eef724b8b6f2a8d9e91c5bb45d178a2841810170b0239754fefab8cb9f96f3e6242a313c483801f529a36caea113806c7dceb5be718164577f5dc8d28406c2505c5e855a3ef49dc632a3127e766c904818188a4dfe806418a65d836fd021abf5e15a1adc0c990b1a4365bc0a4442080ce466b20572d0c5d72be1eadc24b131fdfaf2935fd6a67afd2733d716b846218ba1eafb41256885865022009478fb4a217caced4140ee7d956bb01d6f49337f6cb065a26851f7f283e51393b60179e43be328c3cf60a90b4c434515133e32660cf21d221e6dd886037af75af41eeb4076f19a242cbf5bf972e61f9d4360c75ed11efe5db07f4d545532395c3ecacccc61cc6157b48de71d6c17383021109cb2762bce8522c3ca17eec38fe8c638eb9134d0c59c00ea355dd618e223c4721acc82474f6a08f7e8afb8f7aea6d7d782330e76ad1ef6f5ad300a3000de85e98e2978a01d51cb0bc47e8fbf3cbe9ed388961a6476ceff221d1bfd6108d6f13cf6bc2095469da89774890552a18869a48b1c76848c8e4b67c0b411222f3997a56870fa35000e72ec41031e0fb286d15c73ed11e14be088ab38535907525ba2c5b7e8e933b9ec74d8e1275f0d83f2294d2750ae7c5361cda299f1a782f444736fb21303200f36414a1d2bb974e446694fd0a0dfce6dd59e6df70a185087d16e5e959fd475e889519927779bae0f05266057d57e443c1eba470c44bca3bb242170ae20c45357678cc6045f402ed99516c48a36645e152084db26e7e8cea2b84dcfbcc50106ad73c13beddba5c4dd4fa8174e64b4b1598c3c52317f46d07d6c2aaaf886a02517b8ffc392e71eb5a6d20ebcedb70317a51c761c9787e15531782b61c27287ce99bc3dfe63f15c08319da3aa1a4fe4cbec29875de06c65d0bba9d6422fe44efec8c5cfc02f95dbe9bdbea6fb26a6498ea7c472f9af8c57d4870feed2aa84e2fee4cf73f4e889e0c25c8a22a63413c8f7d2f9b5227e8d784a320787a797503b883646057cd0eeac9bfdf6942d13d4ac2957e07cdacf755567f4bc32563362af4b6156cfddf04ca5189dac64d2ad6614ab207994f566fa44c169653932ed3825e5830819e3ce0f325290245065639dca72a8bc3f6644b009ce36302b161afec4ef0a234d3a7426c44d988ed03c0a1fae3de080e740f6d66c01dcac992201f5605c410fc2fe1fc8ef9a20da83675ebc5a04a46939702911fbfb03155a05047e0e4c0b8d696516b512d5ea22aa2515e22ce082069fb2228900ee4712a7e0a969d4809e94749ba8f255b44b5386d66fa284307a498cc6b8ffcf11f6af22913b5d6694ff8cc19e51b5ca0eb33be48ce172ce3ec01dcf1b521d38a59eb3c21aba61ac1ed357dddaeab3f7acfc6ceedbc4a0fe22ebac1441a56535c49829424fd8ced8f2d9f708a14bcd1b",
           "epoch": 2,
           "head": {
-            "hash": "58b95a687f29d404f44a088db410800e2ccde6c2bb2849521278560e63bb7e17",
+            "hash": "3415563a58df03918f53e073840e06237fac2ec277baa011b0fd2274cb30ee16",
             "seq": 9
           },
+          "hk": 1,
           "rid": "04c58cdc0311c209764522b057327fcc",
-          "rk": 1,
           "tier": 1
         },
         "tier": "summary",
         "to": {
           "group": "68334c4a7d780cb183a99fa18b97cb6a"
         }
+      }
+    },
+    {
+      "expect": {
+        "head": {
+          "hash": "f58fa3656b08c8be72f82223f72936ac214b5774db2a8cd9c12cec9e0b426d31",
+          "seq": 6
+        }
+      },
+      "name": "a second hub whose admin group was made with no members",
+      "op": "loadHub",
+      "request": {
+        "chain": "$chain4"
+      }
+    },
+    {
+      "expectCode": "epoch_memberless",
+      "name": "a tier sealed to members while the admin group's epoch is memberless",
+      "op": "sealTier",
+      "request": {
+        "doc": {
+          "doc": "case-1",
+          "hub": "admin-memberless-hub",
+          "schemaVersion": 1,
+          "typeRef": "case"
+        },
+        "groups": [
+          {
+            "kind": "purpose",
+            "subject": "members"
+          }
+        ],
+        "plaintextHex": "00",
+        "tier": "summary"
       }
     }
   ],

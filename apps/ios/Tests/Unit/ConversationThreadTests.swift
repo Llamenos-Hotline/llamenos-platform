@@ -96,7 +96,7 @@ struct ConversationThreadTests {
             ],
             "sealed": [
                 "tier": 5, "blob": "00",
-                "headers": headers.map { ["tier": 5, "rk": 1, "rid": $0.rid, "epoch": $0.epoch, "head": ["seq": 1, "hash": "00"], "enc": "00", "ct": "00"] },
+                "headers": headers.map { ["tier": 5, "hk": 1, "rid": $0.rid, "epoch": $0.epoch, "head": ["seq": 1, "hash": "00"], "enc": "00", "ct": "00"] },
             ],
         ]
         return try JSONDecoder().decode(ThreadGeneration.self, from: JSONSerialization.data(withJSONObject: json))

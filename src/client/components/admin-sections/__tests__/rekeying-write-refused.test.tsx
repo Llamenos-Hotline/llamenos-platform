@@ -76,6 +76,18 @@ describe('a write refused while the hub re-keys (#3247)', () => {
     expect(await createTeam()).toEqual({ message: 'groupKeys.rekeyingRefusal', type: 'error' })
   })
 
+  // #3725: while the `admin` group's current epoch is memberless nothing is
+  // sealed; the user is told the hub has no admin and who can fix it.
+  it("says the hub has no admin when this device's crate refuses the seal (epoch_memberless)", async () => {
+    state.refusal = new Error('epoch_memberless: epoch 3 of the admin group 9a… was made while it had no members')
+    expect(await createTeam()).toEqual({ message: 'groupKeys.adminMemberlessRefusal', type: 'error' })
+  })
+
+  it('says the hub has no admin when the server refuses the write (epoch_memberless)', async () => {
+    state.refusal = new ApiError(400, '{"error":"The admin group has a memberless current epoch","code":"epoch_memberless"}')
+    expect(await createTeam()).toEqual({ message: 'groupKeys.adminMemberlessRefusal', type: 'error' })
+  })
+
   it('keeps the generic failure for anything else', async () => {
     state.refusal = new ApiError(500, '{"error":"unavailable"}')
     expect(await createTeam()).toEqual({ message: 'common.error', type: 'error' })

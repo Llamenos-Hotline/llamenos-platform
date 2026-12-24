@@ -5031,6 +5031,7 @@
       "rekeyFailedTitle": "Der Schlüsselwechsel nach einer Entfernung wurde nicht abgeschlossen ({{count}})",
       "rekeyFailedBody": "Entfernen von {{member}}: {{error}}. An die Gruppen, die diese Person lesen konnte, wird nichts Neues gesendet, bis die Schlüssel rotiert sind; dieses Gerät versucht es automatisch erneut."
     },
-    "rekeyingRefusal": "Dieser Hub wechselt nach dem Entfernen eines Mitglieds seine Schlüssel. Es wurde nichts gesendet: Versuche es gleich noch einmal."
+    "rekeyingRefusal": "Dieser Hub wechselt nach dem Entfernen eines Mitglieds seine Schlüssel. Es wurde nichts gesendet: Versuche es gleich noch einmal.",
+    "adminMemberlessRefusal": "Dieser Hub hat keinen Admin, daher kann nichts gespeichert werden, was du schreibst (Nachrichten von Anrufenden in bestehenden Unterhaltungen werden weiterhin gespeichert). Ein Mitglied, das Rollen verwalten darf, muss einem bestehenden Mitglied eine Admin-Rolle geben."
   }
 }

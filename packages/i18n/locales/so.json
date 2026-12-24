@@ -5029,6 +5029,7 @@
       "rekeyFailedTitle": "Beddelka furayaasha ka dib saarista ma dhammaan ({{count}})",
       "rekeyFailedBody": "Saarista {{member}}: {{error}}. Wax cusub looma diro kooxaha uu akhrin karay ilaa furayaasha la beddelo; qalabkani si toos ah ayuu isugu dayi doonaa mar kale."
     },
-    "rekeyingRefusal": "Xaruntan ayaa furayaasheeda beddelaysa ka dib markii xubin laga saaray. Waxba lama dirin: mar kale isku day wax yar ka dib."
+    "rekeyingRefusal": "Xaruntan ayaa furayaasheeda beddelaysa ka dib markii xubin laga saaray. Waxba lama dirin: mar kale isku day wax yar ka dib.",
+    "adminMemberlessRefusal": "Xaruntan ma laha maamule, sidaas darteed waxaad qorto lama kaydin karo (fariimaha wacayaasha ee wada-hadallada jira weli waa la kaydiyaa). Xubin maamuli karta doorarka waa inay xubin jirta siisaa door maamule."
   }
 }

@@ -1,7 +1,7 @@
 //! Thread keys (wire spec §2.7): one KEM keypair per conversation generation.
 //!
 //! - `rid = H(lp(L_V2_THREAD_ID) ‖ lp(hub) ‖ lp(doc))[..16]` names the thread
-//!   in every header sealed to it (`rk = 2`, `epoch` = the generation).
+//!   in every header sealed to it (`hk = 2`, `epoch` = the generation).
 //! - Each generation is published as a **record**
 //!   `{thread, gen, format, pk, signer, signerUser, head, signerUserHead, sig}`, signed
 //!   `Ed25519(device, L_V2_THREAD_KEY_SIG ‖ 0x00 ‖ u16be(format) ‖ lp(hub) ‖ lp(doc) ‖ u32be(gen) ‖ pk
@@ -44,7 +44,7 @@ use crate::hub_context::KIND_PURPOSE;
 use crate::kem;
 use crate::labels::{LABEL_V2_THREAD_ID, LABEL_V2_THREAD_KEY_SIG};
 use crate::sealed::{
-    self, format_u16, hash32, lp, rej, DocRef, Header, ReaderSecret, Recipient, RecipientKind,
+    self, format_u16, hash32, lp, rej, DocRef, Header, HeaderKind, ReaderSecret, Recipient,
     SealedTier, Tier,
 };
 
@@ -283,7 +283,7 @@ pub fn check_admin_reader(ctx: &HubContext, headers: &[Header]) -> Result<(), Cr
             omitted("the chain declares no admins group to seal the thread key to".into())
         })?;
     let sealed_to_admins = headers.iter().any(|h| {
-        h.rk == RecipientKind::Group as u8
+        h.hk == HeaderKind::Group as u8
             && h.tier == Tier::ThreadKey as u8
             && u64::from(h.epoch) == admins.epoch
             && crate::ct_hex_eq(&h.rid, &admins.group)
@@ -311,7 +311,7 @@ pub fn check_follows(rec: &GenerationRecord, prev_gen: u32) -> Result<(), Crypto
 
 fn recipient_of(hub: &str, rec: &GenerationRecord) -> Result<Recipient, CryptoError> {
     Ok(Recipient {
-        rk: RecipientKind::Thread as u8,
+        hk: HeaderKind::Thread as u8,
         rid: thread_rid(hub, &rec.thread)?,
         epoch: rec.gen,
         format: rec.format,
@@ -374,7 +374,7 @@ pub fn verify_generation_for_write(
     if let Some(sd) = signed_part(&generation.record)? {
         let mut is_reader = false;
         for header in &generation.sealed.headers {
-            if header.rk == RecipientKind::Group as u8 && ctx.is_member(&header.rid, sd.user)? {
+            if header.hk == HeaderKind::Group as u8 && ctx.is_member(&header.rid, sd.user)? {
                 is_reader = true;
                 break;
             }

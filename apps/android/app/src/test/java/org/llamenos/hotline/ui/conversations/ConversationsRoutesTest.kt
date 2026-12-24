@@ -77,7 +77,7 @@ class ConversationsRoutesTest {
                 json(
                     """{"messages":[{"id":"msg-1","conversationId":"conv-1","direction":"inbound",
                     |"cryptoFormat":2,"encryptedContent":"cafe","readerEnvelopes":[],
-                    |"headers":[{"rk":2,"rid":"${"bb".repeat(16)}","epoch":2,"head":{"seq":3,"hash":"${"aa".repeat(32)}"},
+                    |"headers":[{"hk":2,"rid":"${"bb".repeat(16)}","epoch":2,"head":{"seq":3,"hash":"${"aa".repeat(32)}"},
                     |"tier":4,"enc":"${"cd".repeat(32)}","ct":"ef01"}],
                     |"createdAt":"2026-10-20T10:05:00.000Z"}],"total":1,"page":1,"limit":50}""".trimMargin(),
                 )

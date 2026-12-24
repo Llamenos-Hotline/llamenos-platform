@@ -53,7 +53,7 @@ const mocks = vi.hoisted(() => ({
   /** The unlocked user, when it is not SIGNER. */
   user: null as string | null,
   /** Every group whose current epoch the crate would call stale, until a link rotates it. */
-  stale: [] as { group: string; kind: string; subject: string; epoch: number; departed: string[]; firstMembers: string[] }[],
+  stale: [] as { group: string; kind: string; subject: string; epoch: number; departed: string[]; firstMembers: string[]; reason: string }[],
   /**
    * The grants the server stores, in the order it stored them: a rotation's
    * with its link (#3247), the pending-grant job's by upload.
@@ -667,7 +667,7 @@ describe('role writes are signed links built from intent (#3133)', () => {
       return v
     })
     mocks.unlocked = true
-    mocks.stale = [{ group: 'admin', kind: 'purpose', subject: 'admin', epoch: 1, departed: [MEMBER], firstMembers: [] }]
+    mocks.stale = [{ group: 'admin', kind: 'purpose', subject: 'admin', epoch: 1, departed: [MEMBER], firstMembers: [], reason: 'removal' }]
     mocks.appendFails = [undefined, new ApiError(409, '{"code":"chain_head_moved"}')]
 
     await (await setMemberBundles(hub, SIGNER, MEMBER, [])).rekeyed
@@ -690,7 +690,7 @@ describe('role writes are signed links built from intent (#3133)', () => {
       return v
     })
     mocks.unlocked = true
-    mocks.stale = [{ group: 'fax', kind: 'purpose', subject: 'fax', epoch: 1, departed: [], firstMembers: [MEMBER] }]
+    mocks.stale = [{ group: 'fax', kind: 'purpose', subject: 'fax', epoch: 1, departed: [], firstMembers: [MEMBER], reason: 'first_member' }]
     mocks.appendFails = [undefined, new ApiError(409, '{"code":"chain_head_moved"}')]
 
     await (await setMemberBundles(hub, SIGNER, MEMBER, ['role-a', 'role-b'])).rekeyed
@@ -745,7 +745,7 @@ describe('role writes are signed links built from intent (#3133)', () => {
 
 describe('a removal rotates in the same action (#2961)', () => {
   const MEMBER = 'b'.repeat(64)
-  const group = (id: string, departed: string[], kind = 'purpose') => ({ group: id, kind, subject: id, epoch: 1, departed, firstMembers: [] as string[] })
+  const group = (id: string, departed: string[], kind = 'purpose') => ({ group: id, kind, subject: id, epoch: 1, departed, firstMembers: [] as string[], reason: 'removal' })
   /** A chain where the signer manages roles and MEMBER holds `memberBundles` until revoked. */
   const chainOf = (hub: string, memberBundles: string[], signerPerms = ['hubs:manage-members']) => {
     mocks.unlocked = true
@@ -875,7 +875,7 @@ describe('a removal rotates in the same action (#2961)', () => {
   // through a grant an admin client signs, so that admin is online at that
   // moment. It rotates the group in the same pass; no other admin is waited on.
   describe('a grant that gives a memberless group its first member rotates it in the same pass', () => {
-    const firstMemberOf = (id: string, members: string[]) => ({ group: id, kind: 'purpose', subject: id, epoch: 1, departed: [] as string[], firstMembers: members })
+    const firstMemberOf = (id: string, members: string[]) => ({ group: id, kind: 'purpose', subject: id, epoch: 1, departed: [] as string[], firstMembers: members, reason: 'first_member' })
 
     it('the same admin pass leaves the group NOT pending, and the rotation grants the new member', async () => {
       const hub = newHub()
@@ -885,7 +885,7 @@ describe('a removal rotates in the same action (#2961)', () => {
       mocks.stale = [firstMemberOf('fax', [MEMBER])]
       expect(await refreshRotationPending(hub)).toEqual([])
       await (await setMemberBundles(hub, SIGNER, MEMBER, ['role-volunteer'])).rekeyed
-      expect(appended()).toEqual(['roleGrant', 'removal:fax'])
+      expect(appended()).toEqual(['roleGrant', 'first_member:fax'])
       expect(granted()).toEqual(['fax'])
       expect(groupKeysPendingWork(hub)?.rotationPending ?? []).toEqual([])
       expect(await refreshRotationPending(hub)).toEqual([])
@@ -900,7 +900,7 @@ describe('a removal rotates in the same action (#2961)', () => {
       const OTHER = 'c'.repeat(64)
       mocks.stale = [firstMemberOf('fax', [MEMBER]), group('members', [OTHER]), firstMemberOf('sms', [OTHER])]
       await (await setMemberBundles(hub, SIGNER, MEMBER, ['role-volunteer'])).rekeyed
-      expect(appended()).toEqual(['roleGrant', 'removal:fax'])
+      expect(appended()).toEqual(['roleGrant', 'first_member:fax'])
       expect(groupKeysPendingWork(hub)?.rotationPending.map(p => p.group)).toEqual(['members'])
     })
 
@@ -909,7 +909,7 @@ describe('a removal rotates in the same action (#2961)', () => {
       chainOf(hub, ['role-reviewer'])
       mocks.stale = [group('admin', [MEMBER]), firstMemberOf('fax', [MEMBER])]
       await (await setMemberBundles(hub, SIGNER, MEMBER, ['role-volunteer'])).rekeyed
-      expect(appended()).toEqual(['roleGrant', 'roleRevoke', 'removal:admin', 'removal:fax'])
+      expect(appended()).toEqual(['roleGrant', 'roleRevoke', 'removal:admin', 'first_member:fax'])
       expect(groupKeysPendingWork(hub)?.rotationPending ?? []).toEqual([])
     })
 
@@ -925,7 +925,7 @@ describe('a removal rotates in the same action (#2961)', () => {
       // The admin job's step is the backstop: `maintain-groups` rotates every
       // pending group (nextGroupEpochLink's removal step) on its next run.
       await appendKeyringLinks(hub, SIGNER, (_v, head) => nextRemovalEpochLink(hub, head))
-      expect(appended()).toEqual(['roleGrant', 'removal:fax'])
+      expect(appended()).toEqual(['roleGrant', 'first_member:fax'])
       expect(await refreshRotationPending(hub)).toEqual([])
     })
 
@@ -936,7 +936,7 @@ describe('a removal rotates in the same action (#2961)', () => {
       await signMemberIn(hub, SIGNER, MEMBER, v => v.state.members.some(m => m.user === MEMBER)
         ? []
         : [{ type: 'roleGrant', user: MEMBER, bundle: 'role-volunteer' }])
-      expect(appended()).toEqual(['roleGrant', 'removal:fax'])
+      expect(appended()).toEqual(['roleGrant', 'first_member:fax'])
       expect(granted()).toEqual(['fax'])
       expect(await refreshRotationPending(hub)).toEqual([])
     })

@@ -250,7 +250,7 @@ class HubChainRemovalRotationTest {
                     // for its first members only once a grant to one of them has landed.
                     val pending = stale.filter { it.group !in landed() && (it.departed.isNotEmpty() || it.firstMembers.any { u -> u in grantedUsers }) }
                         .map {
-                            """{"group":"${it.group}","kind":"${it.kind}","subject":"${it.subject}","epoch":1,"departed":${strings(it.departed)},"firstMembers":${strings(it.firstMembers)}}"""
+                            """{"group":"${it.group}","kind":"${it.kind}","subject":"${it.subject}","epoch":1,"departed":${strings(it.departed)},"firstMembers":${strings(it.firstMembers)},"reason":"${if (it.departed.isNotEmpty()) "removal" else "first_member"}"}"""
                         }
                     """{"pending":${array(pending)}}"""
                 }
@@ -270,7 +270,7 @@ class HubChainRemovalRotationTest {
                     val header = request.getValue("header").jsonObject
                     check(request.getValue("to").jsonObject.string("group") == header.string("rid")) { "a re-wrap names another group" }
                     if (header.string("rid") == "unheld") throw org.llamenos.hotline.crypto.CryptoException("no secret for this header")
-                    """{"tier":${header.getValue("tier")},"rk":1,"rid":"${header.string("rid")}","epoch":2,"enc":"e","ct":"c","head":{"seq":1,"hash":"${hash(1)}"}}"""
+                    """{"tier":${header.getValue("tier")},"hk":1,"rid":"${header.string("rid")}","epoch":2,"enc":"e","ct":"c","head":{"seq":1,"hash":"${hash(1)}"}}"""
                 }
                 else -> error("unexpected keyring op $op")
             }
@@ -344,7 +344,7 @@ class HubChainRemovalRotationTest {
             Route("GET", "/api/hubs/:hubId/keys/stale-headers") {
                 json(
                     """{"stale":${array(staleHeaders.map { rid ->
-                        """{"doc":{"hub":"$hub","typeRef":"tag","doc":"d-$rid","schemaVersion":1},"header":{"tier":4,"rk":1,"rid":"$rid","epoch":1,"enc":"e","ct":"c","head":{"seq":1,"hash":"${hash(1)}"}}}"""
+                        """{"doc":{"hub":"$hub","typeRef":"tag","doc":"d-$rid","schemaVersion":1},"header":{"tier":4,"hk":1,"rid":"$rid","epoch":1,"enc":"e","ct":"c","head":{"seq":1,"hash":"${hash(1)}"}}}"""
                     })}}""",
                 )
             },
@@ -412,7 +412,7 @@ class HubChainRemovalRotationTest {
 
         val pending = setBundles(listOf("role-reviewer", "role-volunteer"))
 
-        assertEquals(listOf("roleGrant", "removal:fax"), appended)
+        assertEquals(listOf("roleGrant", "first_member:fax"), appended)
         assertEquals(0, pending)
     }
 
@@ -446,7 +446,7 @@ class HubChainRemovalRotationTest {
         stale = listOf(Stale("fax", emptyList(), firstMembers = listOf(member)))
         assertEquals(emptyList<GroupKeysService.RotationPending>(), runBlocking { service.groupKeys.rotationPending(hub) })
         val pending = setBundles(listOf("role-volunteer"))
-        assertEquals(listOf("roleGrant", "removal:fax"), appended)
+        assertEquals(listOf("roleGrant", "first_member:fax"), appended)
         // The rotation is what grants the new member, with its link.
         assertEquals(listOf("fax"), granted)
         assertEquals(0, pending)
@@ -462,7 +462,7 @@ class HubChainRemovalRotationTest {
             Stale("sms", emptyList(), firstMembers = listOf(other)),
         )
         setBundles(listOf("role-volunteer"))
-        assertEquals(listOf("roleGrant", "removal:fax"), appended)
+        assertEquals(listOf("roleGrant", "first_member:fax"), appended)
         assertEquals(listOf("members"), runBlocking { service.groupKeys.rotationPending(hub) }.map { it.group })
     }
 
@@ -471,7 +471,7 @@ class HubChainRemovalRotationTest {
         memberBundles = listOf("role-reviewer")
         stale = listOf(Stale("admin", listOf(member)), Stale("fax", emptyList(), firstMembers = listOf(member)))
         setBundles(listOf("role-volunteer"))
-        assertEquals(listOf("roleGrant", "roleRevoke", "removal:admin", "removal:fax"), appended)
+        assertEquals(listOf("roleGrant", "roleRevoke", "removal:admin", "first_member:fax"), appended)
     }
 
     @Test
@@ -483,7 +483,7 @@ class HubChainRemovalRotationTest {
         assertEquals(listOf("roleGrant"), appended)
         assertEquals(1, pending)
         runBlocking { AdminJobRunner.MAINTAIN_GROUPS.run(service, server.apiService, hub, signer, state()) }
-        assertEquals(listOf("roleGrant", "removal:fax"), appended)
+        assertEquals(listOf("roleGrant", "first_member:fax"), appended)
         assertEquals(emptyList<GroupKeysService.RotationPending>(), runBlocking { service.groupKeys.rotationPending(hub) })
     }
 
@@ -496,7 +496,7 @@ class HubChainRemovalRotationTest {
             put("bundle", JsonPrimitive("role-volunteer"))
         }
         runBlocking { service.signMemberIn(hub, member) { listOf(grant) } }
-        assertEquals(listOf("roleGrant", "removal:fax"), appended)
+        assertEquals(listOf("roleGrant", "first_member:fax"), appended)
         assertEquals(listOf("fax"), granted)
         assertEquals(emptyList<GroupKeysService.RotationPending>(), runBlocking { service.groupKeys.rotationPending(hub) })
         // Nothing granted, nothing rotated.

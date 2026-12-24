@@ -873,7 +873,7 @@ describe('settings route', () => {
       tier: 4,
       blob: 'ab'.repeat(542),
       headers: [{
-        tier: 4, rk: 1, rid: '00'.repeat(16), epoch: 1, head: { seq: 1, hash: '11'.repeat(32) },
+        tier: 4, hk: 1, rid: '00'.repeat(16), epoch: 1, head: { seq: 1, hash: '11'.repeat(32) },
         enc: '22'.repeat(1120), ct: '33'.repeat(48),
       }],
     }

@@ -223,7 +223,7 @@ export async function rotateDepartedGroupsViaApi(
     const pending = await adminDue()
     if (pending.length === 0) break
     const { link, grants } = await v2CallViaApi(request, seedHex, 'rotateGroup', {
-      hub: hubId, signerUserHead: await founderHead(request, seedHex), target: { group: pending[0].group }, reason: 'removal',
+      hub: hubId, signerUserHead: await founderHead(request, seedHex), target: { group: pending[0].group }, reason: pending[0].reason,
     })
     const appended = await apiPost(request, `/hubs/${hubId}/chain`, { link, grants }, seedHex)
     if (appended.status !== 201 && appended.status !== 409) throw new Error(`rotating ${pending[0].group} in ${hubId} failed: ${appended.status} ${JSON.stringify(appended.data)}`)
@@ -349,7 +349,7 @@ export async function sealThreadMessageViaApi(
     const ownFresh = own !== undefined && current !== undefined &&
       own.record.gen === current.record.gen && own.record.pk === current.record.pk &&
       want.every(g => g !== undefined) && own.sealed.headers.length === want.length &&
-      want.every(g => own.sealed.headers.some(h => h.rk === 1 && h.rid === g!.group && h.epoch === g!.epoch)) &&
+      want.every(g => own.sealed.headers.some(h => h.hk === 1 && h.rid === g!.group && h.epoch === g!.epoch)) &&
       (await v2CallViaApi(request, seedHex, 'threadSignerCurrent', { hub: hubId, record: own.record })).current
     let record = ownFresh ? own.record : undefined
     if (!record) {

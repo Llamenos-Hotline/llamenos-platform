@@ -68,7 +68,19 @@ sealed interface GroupKeysNotice {
         val rewrapPending: Int,
     ) : GroupKeysNotice
 
+    /**
+     * A write was refused with `epoch_memberless` and the chain has not moved since (#3725,
+     * wire spec §5.6): the hub has no admin, so no write of a user is sealed (a caller's
+     * messages on existing threads still are) until a member who can manage roles gives an
+     * existing member an admin role. Shown beside, never instead of, the notice from [of].
+     */
+    data object AdminMemberless : GroupKeysNotice
+
     companion object {
+        /** The no-admin notice for [hubId], or null when no write there was refused for it. */
+        fun adminMemberless(hubId: String, memberless: Set<String>): AdminMemberless? =
+            AdminMemberless.takeIf { hubId in memberless }
+
         /** `unreachable` reason: the member has no device that supports the current encryption. */
         const val NO_DEVICE_KEY = "no_device_key"
 
@@ -156,6 +168,7 @@ class GroupKeysViewModel @Inject constructor(
     val awaitingGrants: StateFlow<Map<String, Set<String>>> = groupKeys.awaitingGrants
     val erasureRevoked: StateFlow<Map<String, List<String>>> = groupKeys.erasureRevoked
     val pendingWork: StateFlow<Map<String, GroupKeysService.PendingWork>> = groupKeys.pendingWork
+    val adminMemberless: StateFlow<Set<String>> = groupKeys.adminMemberless
 
     /** The admin has read [hubId]'s erasure-revoke notice; until then it survives a lock and a restart. */
     fun dismissErasureRevoked(hubId: String) = groupKeys.dismissErasureRevoked(hubId)
@@ -206,7 +219,17 @@ fun GroupKeysBanner(viewModel: GroupKeysViewModel) {
     val awaiting by viewModel.awaitingGrants.collectAsState()
     val revoked by viewModel.erasureRevoked.collectAsState()
     val work by viewModel.pendingWork.collectAsState()
+    val memberless by viewModel.adminMemberless.collectAsState()
     val activeHub = hubId
+    if (activeHub != null && GroupKeysNotice.adminMemberless(activeHub, memberless) != null) {
+        Notice(
+            tag = "admin-memberless",
+            background = MaterialTheme.colorScheme.errorContainer,
+            foreground = MaterialTheme.colorScheme.onErrorContainer,
+            title = stringResource(R.string.group_keys_admin_memberless_refusal),
+            body = null,
+        )
+    }
     if (activeHub != null) GroupKeysNotice.erasure(activeHub, revoked)?.let { notice ->
         Notice(
             tag = "erasure-revoked",
@@ -254,7 +277,7 @@ fun GroupKeysBanner(viewModel: GroupKeysViewModel) {
             title = stringResource(R.string.group_keys_admin_grants_pending, notice.groups.toString()),
             body = null,
         )
-        is GroupKeysNotice.ErasureRevoked, is GroupKeysNotice.AdminWork, null -> Unit
+        is GroupKeysNotice.ErasureRevoked, is GroupKeysNotice.AdminWork, GroupKeysNotice.AdminMemberless, null -> Unit
     }
     if (activeHub != null) GroupKeysNotice.adminWork(activeHub, work)?.let { notice ->
         val lines = listOfNotNull(

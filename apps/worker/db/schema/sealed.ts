@@ -72,7 +72,7 @@ export const sealedDocumentHeaders = pgTable(
     /** The crate's closed tier enum (summary 1 … export 7). */
     tier: smallint('tier').notNull(),
     /** 1 group epoch, 2 thread key. */
-    rk: smallint('rk').notNull(),
+    hk: smallint('hk').notNull(),
     /** 16 bytes hex: a group id or a thread rid. */
     rid: text('rid').notNull(),
     epoch: integer('epoch').notNull(),
@@ -90,9 +90,9 @@ export const sealedDocumentHeaders = pgTable(
      * let one document's write replace — and its delete destroy — another
      * document's headers, leaving that document's blob unopenable for good.
      */
-    primaryKey({ columns: [table.hubId, table.typeRef, table.docId, table.tier, table.rk, table.rid] }),
+    primaryKey({ columns: [table.hubId, table.typeRef, table.docId, table.tier, table.hk, table.rid] }),
     cryptoFormatCheck('sealed_document_headers', table.cryptoFormat),
-    check('sealed_document_headers_rk_known', sql`${table.rk} IN (1, 2)`),
+    check('sealed_document_headers_hk_known', sql`${table.hk} IN (1, 2)`),
     check('sealed_document_headers_tier_known', sql`${table.tier} BETWEEN 1 AND 7`),
     /** The re-wrap job walks every header of a (group, epoch). */
     index('sealed_document_headers_recipient_idx').on(table.hubId, table.rid, table.epoch),

@@ -124,7 +124,7 @@ final class TagsUITests: BaseUITest {
         let labelHex = Data(label.utf8).map { String(format: "%02x", $0) }.joined()
         XCTAssertFalse(blob.lowercased().contains(labelHex), "The label was stored in the clear", file: file, line: line)
         XCTAssertEqual(headers.count, 1, "The value should be sealed to exactly one reader", file: file, line: line)
-        XCTAssertEqual(headers.first?["rk"] as? Int, 1, "The reader should be a group", file: file, line: line)
+        XCTAssertEqual(headers.first?["hk"] as? Int, 1, "The reader should be a group", file: file, line: line)
         XCTAssertEqual(headers.first?["rid"] as? String, members.group, "The reader should be the members group", file: file, line: line)
         XCTAssertEqual(headers.first?["epoch"] as? Int, members.epoch, "Sealed to a members epoch that is not current", file: file, line: line)
     }

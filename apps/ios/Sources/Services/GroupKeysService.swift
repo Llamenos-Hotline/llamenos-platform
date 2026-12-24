@@ -64,6 +64,12 @@ final class GroupKeysService: @unchecked Sendable {
     /// The hubs whose chain the keyring has loaded this session.
     private var loaded: Set<String> = []
     private var required: [String: [HeldEpoch]] = [:]
+    /// Per hub, the seq of the chain head the keyring last loaded.
+    private var heads: [String: Int] = [:]
+    /// Per hub, the chain head a write was refused at with `epoch_memberless`. The hub
+    /// still has no admin only while the head is that one: a link (the `first_member`
+    /// rotation) moves it, so this is never a flag that outlives the fault.
+    private var memberlessAt: [String: Int] = [:]
     /// Serialises every read-modify-write of the outbox record.
     private let outboxLock = NSLock()
     /// Per hub, the groups whose grants sit in the outbox (shown by the banner).
@@ -94,6 +100,42 @@ final class GroupKeysService: @unchecked Sendable {
         lock.withLock { alerts[hubId] ?? [] }
     }
 
+    /// The closed code of a write refused while the hub's `admin` group has a memberless
+    /// current epoch (wire spec §5.6, #3725).
+    static let epochMemberless = "epoch_memberless"
+
+    /// Whether `error` is a write refused with `epoch_memberless`: the crate's refusal on
+    /// this device (`v2 rejected (epoch_memberless)`), or the server's answer (its `code`).
+    /// Every tier names `admin`, so in a client's write the code means that group.
+    static func isAdminMemberlessRefusal(_ error: Error) -> Bool {
+        if ThreadKeysService.rejectionCode(error) == epochMemberless { return true }
+        if case APIError.requestFailed(_, let body) = error { return APIError.errorCode(body: body) == epochMemberless }
+        return false
+    }
+
+    /// What to tell the user about a write that failed: that the hub has no admin and who
+    /// can fix it, for an ``isAdminMemberlessRefusal``, else nil (the caller's own message).
+    /// Desktop's `writeFailureMessage`.
+    static func refusalMessage(for error: Error) -> String? {
+        isAdminMemberlessRefusal(error)
+            ? NSLocalizedString("group_keys_admin_memberless_refusal", comment: "The hub has no admin; who can fix it")
+            : nil
+    }
+
+    /// A write in `hubId` was refused with `epoch_memberless`: record it at the chain head
+    /// the keyring holds, for the banner (``isAdminMemberless(hubId:)``).
+    func noteAdminMemberless(hubId: String) {
+        lock.withLock { memberlessAt[hubId] = heads[hubId] ?? -1 }
+        // The banner refreshes on the chain's status notification: tell it the keyring moved.
+        NotificationCenter.default.post(name: HubChainService.statusDidChange, object: hubId)
+    }
+
+    /// Whether the hub still has no admin as far as this device knows: a write was refused
+    /// with `epoch_memberless` and the chain has not moved since.
+    func isAdminMemberless(hubId: String) -> Bool {
+        lock.withLock { memberlessAt[hubId].map { $0 == (heads[hubId] ?? -1) } ?? false }
+    }
+
     /// Whether the keyring has loaded `hubId`'s chain this session. A hub it has not
     /// loaded yet is not a hub without keys.
     func isLoaded(hubId: String) -> Bool {
@@ -109,6 +151,8 @@ final class GroupKeysService: @unchecked Sendable {
             alerts.removeAll()
             loaded.removeAll()
             required.removeAll()
+            heads.removeAll()
+            memberlessAt.removeAll()
             work.removeAll()
         }
     }
@@ -328,6 +372,7 @@ final class GroupKeysService: @unchecked Sendable {
         guard cryptoService.isUnlocked else { return nil }
         let me = cryptoService.signingPubkeyHex
         lock.withLock {
+            if let head = state?.head.seq { heads[hubId] = head }
             required[hubId] = state?.groups.filter { group in me.map { group.members.contains($0) } ?? false }
                 .map { HeldEpoch(group: $0.group, epoch: $0.epoch) } ?? []
         }
@@ -437,6 +482,10 @@ final class GroupKeysService: @unchecked Sendable {
         let departed: [String]
         let firstMembers: [String]
         let device: Bool?
+        /// The reason its rotation signs: the cause the crate derived (`device`,
+        /// `removal` or `first_member`, #3725). The verifier refuses any other, so this
+        /// app never chooses one itself.
+        let reason: String
 
         /// An admin's to rotate: any group but a user group, which only its subject signs.
         var awaitsAdmin: Bool { kind != SealedConstants.userKind }
@@ -481,9 +530,7 @@ final class GroupKeysService: @unchecked Sendable {
             return try rotate(hubId: hubId, signerUserHead: signerUserHead, target: ["kind": SealedConstants.userKind, "subject": me], reason: "create")
         }
         guard let own = try rotationPending(hubId: hubId).first(where: { $0.kind == SealedConstants.userKind && $0.subject == me }) else { return nil }
-        // TODO(#3725): this is signed `removal` whatever made it due, a replaced escrow key
-        // included. #3725's reason-matches-cause check in the crate must cover this site too.
-        return try rotate(hubId: hubId, signerUserHead: signerUserHead, target: ["group": own.group], reason: own.device == true ? "device" : "removal")
+        return try rotate(hubId: hubId, signerUserHead: signerUserHead, target: ["group": own.group], reason: own.reason)
     }
 
     /// ``rotationPending(hubId:)``, kept for the admin view (``pendingWork(hubId:)``): run on
@@ -496,22 +543,17 @@ final class GroupKeysService: @unchecked Sendable {
         return pending
     }
 
-    /// The next `removal` epoch this device signs among the pending groups `due` accepts,
-    /// or nil once none is left (#2961). A user group is left to its subject. A group
-    /// pending because a grant gave its memberless epoch a first member
-    /// (`RotationPending.firstMembers`) is rotated here too, under the same reason.
+    /// The next rotation this device signs among the pending groups `due` accepts, or nil
+    /// once none is left (#2961). A user group is left to its subject. It signs the reason
+    /// the crate derived (`RotationPending.reason`: `device`, `removal` or `first_member`,
+    /// #3725), so a join is recorded as a join. Desktop's `nextRemovalEpochLink`.
     func nextRemovalEpochLink(
         hubId: String,
         signerUserHead: HubChainService.Head,
         due: (RotationPending) -> Bool = { _ in true }
     ) throws -> Any? {
         guard let first = try refreshRotationPending(hubId: hubId).first(where: { $0.awaitsAdmin && due($0) }) else { return nil }
-        // TODO(#3725): a first-member rotation (`first.firstMembers` not empty) is
-        // signed with reason `removal`, so the audit trail records a join as a
-        // removal. #3725 adds a first-member reason and has the crate check that the
-        // reason matches the cause the chain derives. It must land before real data:
-        // signed chains cannot be re-signed afterwards.
-        return try rotate(hubId: hubId, signerUserHead: signerUserHead, target: ["group": first.group], reason: first.device == true ? "device" : "removal")
+        return try rotate(hubId: hubId, signerUserHead: signerUserHead, target: ["group": first.group], reason: first.reason)
     }
 
     /// Every purpose group an admin's app keeps in a hub: each reader purpose the crate's
@@ -636,7 +678,7 @@ final class GroupKeysService: @unchecked Sendable {
                   let header = entry["header"] as? [String: Any],
                   let tierNumber = header["tier"] as? Int,
                   let tier = SealedConstants.tierNames[tierNumber],
-                  header["rk"] as? Int == 1,
+                  header["hk"] as? Int == 1,
                   let rid = header["rid"] as? String
             else { continue }
             let to: Any
@@ -653,7 +695,7 @@ final class GroupKeysService: @unchecked Sendable {
                 #endif
                 continue
             }
-            var from: [String: Any] = ["tier": tierNumber, "rk": 1, "rid": rid]
+            var from: [String: Any] = ["tier": tierNumber, "hk": 1, "rid": rid]
             if let epoch = header["epoch"] { from["epoch"] = epoch }
             let (code, reply) = try await apiService.rawRequest(
                 method: "POST", path: APIService.hubPath(hubId, "/api/keys/headers/rewrap"),

@@ -4,6 +4,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.filter
@@ -26,6 +29,7 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.encodeToString
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import org.llamenos.hotline.api.ApiException
 import org.llamenos.hotline.api.ApiService
 import org.llamenos.hotline.crypto.CryptoException
 import org.llamenos.hotline.crypto.CryptoService
@@ -97,6 +101,12 @@ class GroupKeysService @Inject constructor(
         val departed: List<String>,
         val firstMembers: List<String> = emptyList(),
         val device: Boolean = false,
+        /**
+         * The reason its rotation signs: the cause the crate derived (`device`,
+         * `removal` or `first_member`, #3725). The verifier refuses any other, so this
+         * app never chooses one itself.
+         */
+        val reason: String,
     ) {
         /** An admin's to rotate: any group but a user group, which only its subject signs. */
         val awaitsAdmin: Boolean get() = kind != SealedConstants.USER_KIND
@@ -156,6 +166,30 @@ class GroupKeysService @Inject constructor(
     private val _erasureRevoked = MutableStateFlow(storedErasureNotices())
     private val erasureNoticeLock = Any()
     private val outboxLock = Mutex()
+
+    /** Per hub, the seq of the chain head the keyring last loaded. */
+    private val heads = MutableStateFlow<Map<String, Long>>(emptyMap())
+    private val memberlessAt = MutableStateFlow<Map<String, Long>>(emptyMap())
+
+    /**
+     * The hubs a write was refused in with `epoch_memberless` (wire spec §5.6, #3725) and
+     * whose chain has not moved since: still without an admin as far as this device knows.
+     * A link (the `first_member` rotation) moves the head, so this is never a flag that
+     * outlives the fault.
+     */
+    val adminMemberless: StateFlow<Set<String>> = combine(memberlessAt, heads) { at, head ->
+        at.filter { (hub, seq) -> (head[hub] ?: NO_HEAD) == seq }.keys
+    }.stateIn(CoroutineScope(SupervisorJob() + Dispatchers.Unconfined), SharingStarted.Eagerly, emptySet())
+
+    /** The keyring has loaded [hubId]'s chain up to [seq]. */
+    internal fun noteChainHead(hubId: String, seq: Long) {
+        heads.update { it + (hubId to seq) }
+    }
+
+    /** A write in [hubId] was refused with `epoch_memberless`: record it at the chain head held now. */
+    fun noteAdminMemberless(hubId: String) {
+        memberlessAt.update { it + (hubId to (heads.value[hubId] ?: NO_HEAD)) }
+    }
 
     /** The refused grants of each hub's last adoption. */
     val keyAlerts: StateFlow<Map<String, List<KeyAlert>>> = _alerts.asStateFlow()
@@ -282,6 +316,8 @@ class GroupKeysService @Inject constructor(
         _alerts.value = emptyMap()
         _held.value = emptyMap()
         _required.value = emptyMap()
+        heads.value = emptyMap()
+        memberlessAt.value = emptyMap()
         _pendingWork.value = emptyMap()
         synchronized(erasureNoticeLock) { _erasureRevoked.value = storedErasureNotices() }
     }
@@ -307,6 +343,7 @@ class GroupKeysService @Inject constructor(
     suspend fun sync(hubId: String, chain: JsonObject, state: HubChainState? = null, served: ServedGrants? = null): ServedGrants? {
         if (!cryptoService.isUnlocked) return null
         val me = cryptoService.signingPubkeyHex
+        state?.let { noteChainHead(hubId, it.head.seq.toLong()) }
         _required.value = _required.value + (hubId to state?.groups.orEmpty().filter { me in it.members }.map { HeldEpoch(it.group, it.epoch) })
         cryptoService.v2Call(buildJsonObject { put("op", "loadHub"); put("chain", chain) }.toString())
         // Another user's list says nothing about this one's grants: theirs are read afresh.
@@ -378,9 +415,7 @@ class GroupKeysService @Inject constructor(
             return rotate(hubId, signerUserHead, buildJsonObject { put("kind", SealedConstants.USER_KIND); put("subject", me) }, "create")
         }
         val own = rotationPending(hubId).firstOrNull { it.kind == SealedConstants.USER_KIND && it.subject == me } ?: return null
-        // TODO(#3725): this is signed `removal` whatever made it due, a replaced escrow key
-        // included. #3725's reason-matches-cause check in the crate must cover this site too.
-        return rotate(hubId, signerUserHead, buildJsonObject { put("group", own.group) }, if (own.device) "device" else "removal")
+        return rotate(hubId, signerUserHead, buildJsonObject { put("group", own.group) }, own.reason)
     }
 
     /**
@@ -416,10 +451,11 @@ class GroupKeysService @Inject constructor(
         rotationPending(hubId).also { pending -> notePending(hubId) { it.copy(rotationPending = pending) } }
 
     /**
-     * The next `removal` epoch this device signs among the pending groups [due]
-     * accepts, or null once none is left (#2961). A user group is left to its subject.
-     * A group pending because a grant gave its memberless epoch a first member
-     * ([RotationPending.firstMembers]) is rotated here too, under the same reason.
+     * The next rotation this device signs among the pending groups [due] accepts, or
+     * null once none is left (#2961). A user group is left to its subject. It signs the
+     * reason the crate derived ([RotationPending.reason]: `device`, `removal` or
+     * `first_member`, #3725), so a join is recorded as a join. Desktop's
+     * `nextRemovalEpochLink`.
      */
     suspend fun nextRemovalEpochLink(
         hubId: String,
@@ -427,12 +463,7 @@ class GroupKeysService @Inject constructor(
         due: (RotationPending) -> Boolean = { true },
     ): JsonElement? {
         val first = refreshRotationPending(hubId).firstOrNull { it.awaitsAdmin && due(it) } ?: return null
-        // TODO(#3725): a first-member rotation (`first.firstMembers` not empty) is
-        // signed with reason `removal`, so the audit trail records a join as a
-        // removal. #3725 adds a first-member reason and has the crate check that the
-        // reason matches the cause the chain derives. It must land before real data:
-        // signed chains cannot be re-signed afterwards.
-        return rotate(hubId, signerUserHead, buildJsonObject { put("group", first.group) }, if (first.device) "device" else "removal")
+        return rotate(hubId, signerUserHead, buildJsonObject { put("group", first.group) }, first.reason)
     }
 
     /**
@@ -556,7 +587,7 @@ class GroupKeysService @Inject constructor(
             val header = entry.jsonObject["header"]?.jsonObject ?: continue
             val tierNumber = header["tier"]?.jsonPrimitive?.intOrNull ?: continue
             val tier = SealedConstants.TIER_NAMES[tierNumber] ?: continue
-            if (header["rk"]?.jsonPrimitive?.intOrNull != 1) continue
+            if (header["hk"]?.jsonPrimitive?.intOrNull != 1) continue
             val rid = header["rid"]?.jsonPrimitive?.content ?: continue
             val to = try {
                 json.parseToJsonElement(
@@ -585,7 +616,7 @@ class GroupKeysService @Inject constructor(
                     "from",
                     buildJsonObject {
                         put("tier", tierNumber)
-                        put("rk", 1)
+                        put("hk", 1)
                         put("rid", rid)
                         header["epoch"]?.let { put("epoch", it) }
                     },
@@ -654,12 +685,29 @@ class GroupKeysService @Inject constructor(
         return count
     }
 
-    private companion object {
-        const val TAG = "GroupKeysService"
-        const val GRANT_BATCH = 500
-        const val KEY_OUTBOX = "group-key-grant-outbox"
-        const val KEY_ERASURE_REVOKED = "group-key-erasure-revoked"
-        const val KEY_EPOCH_FIRST_SEEN = "group-key-epoch-first-seen"
-        const val DAY_MS = 24L * 60 * 60 * 1000
+    companion object {
+        private const val TAG = "GroupKeysService"
+        private const val GRANT_BATCH = 500
+        private const val KEY_OUTBOX = "group-key-grant-outbox"
+        private const val KEY_ERASURE_REVOKED = "group-key-erasure-revoked"
+        private const val KEY_EPOCH_FIRST_SEEN = "group-key-epoch-first-seen"
+        private const val DAY_MS = 24L * 60 * 60 * 1000
+
+        /** The head recorded for a hub whose chain the keyring has not loaded. */
+        private const val NO_HEAD = -1L
+
+        /**
+         * The closed code of a write refused while the hub's `admin` group has a
+         * memberless current epoch (wire spec §5.6, #3725).
+         */
+        const val EPOCH_MEMBERLESS = "epoch_memberless"
+
+        /**
+         * Whether [e] is a write refused with [EPOCH_MEMBERLESS]: the crate's refusal on
+         * this device (`v2 rejected (epoch_memberless)`), or the server's answer (its
+         * `code`). Every tier names `admin`, so in a client's write the code means that group.
+         */
+        fun isAdminMemberlessRefusal(e: Throwable): Boolean =
+            ThreadKeysService.rejectionCode(e) == EPOCH_MEMBERLESS || (e as? ApiException)?.errorCode == EPOCH_MEMBERLESS
     }
 }

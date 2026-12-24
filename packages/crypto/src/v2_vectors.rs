@@ -448,6 +448,46 @@ pub(crate) fn generate_sealed_document() -> Value {
         open_step(2, &d, tier, &t.blob, std::slice::from_ref(&hx)),
         "invalid_format",
     ));
+    // §1.3, §2.6 (#3370 item 1): a blob is `2 + 12 + 2^k + 16` bytes with
+    // k >= 9, refused as `padding_bucket` before any key is tried.
+    assert_eq!(t.blob.len(), 2 * 542);
+    steps.push(named(
+        ok(
+            "openTier",
+            open_step(2, &d, tier, &t.blob, std::slice::from_ref(&h0)),
+            json!({"plaintextHex": hex::encode(&pt)}),
+        ),
+        "a 542-byte blob: the 512-byte bucket exactly",
+    ));
+    steps.push(bad(
+        "a 541-byte blob: one byte short of the 512-byte bucket",
+        "openTier",
+        open_step(2, &d, tier, &t.blob[..2 * 541], std::slice::from_ref(&h0)),
+        "padding_bucket",
+    ));
+    // §2.1 (#3370 item 2): the header kind is `hk`. A header naming it `rk`,
+    // the grant-style name it had before, is not a header.
+    let mut legacy = serde_json::to_value(&h0).unwrap();
+    let kind = legacy.as_object_mut().unwrap().remove("hk").unwrap();
+    legacy["rk"] = kind;
+    steps.push(bad(
+        "a header carrying rk instead of hk",
+        "openTier",
+        json!({"format": 2, "doc": d, "tier": tier, "blob": t.blob, "headers": [legacy]}),
+        "invalid_format",
+    ));
+    steps.push(bad(
+        "a 543-byte blob: one byte past the 512-byte bucket",
+        "openTier",
+        open_step(
+            2,
+            &d,
+            tier,
+            &format!("{}00", t.blob),
+            std::slice::from_ref(&h0),
+        ),
+        "padding_bucket",
+    ));
 
     // Re-wrap: the admin moves the summary header to the next `admin` epoch
     // (the A4 job), keeping the DEK and the blob.
@@ -466,7 +506,7 @@ pub(crate) fn generate_sealed_document() -> Value {
                 kind: None,
                 subject: None,
             },
-            "schedule",
+            "restore",
             None,
             &mut r,
         )
@@ -603,18 +643,106 @@ pub(crate) fn generate_sealed_document() -> Value {
         json!({"format": 2, "doc": d, "tier": tier, "header": rewrapped, "to": to_empty}),
         "epoch_memberless",
     ));
-    let server = vec![bad(
+    let mut server = vec![bad(
         "a server seal whose only reader is a memberless epoch",
         "sealFor",
         json!({"chain": "$chain3", "doc": d, "tier": "summary", "plaintextHex": "00", "groups": [to_empty]}),
         "epoch_memberless",
     )];
 
+    // #3725: admins read every tier, so while the `admin` group's current
+    // epoch is memberless nothing is sealed in the hub, whichever groups a
+    // seal names. A second hub whose admin bundle holds role management only:
+    // its founder may create the `admin` group without being in it.
+    let hub4 = "admin-memberless-hub";
+    let (fa, fv) = (pk(&f2.admin), pk(&f2.vol));
+    let mut b4 = Builder::new(hub4);
+    let mut genesis4 = genesis_body(&fa);
+    genesis4["catalog"] = json!(3);
+    b4.push(&f2.admin, head_of(&f2.users[0]), genesis4)
+        .push(
+            &f2.admin,
+            head_of(&f2.users[0]),
+            bundle_body("role-hub-admin", &["hubs:manage-members"]),
+        )
+        .push(
+            &f2.admin,
+            head_of(&f2.users[0]),
+            bundle_body("role-volunteer", &["calls:answer"]),
+        )
+        .push(
+            &f2.admin,
+            head_of(&f2.users[0]),
+            json!({"type": "role_grant", "user": fv, "bundle": "role-volunteer"}),
+        );
+    let mut kr4 = Keyring::new();
+    for subject in ["members", "admin"] {
+        let input = HubChainInput {
+            links: b4.links.clone(),
+            user_chains: f2.users.clone(),
+            hub_chains: vec![],
+            anchor: None,
+            hub_anchors: vec![],
+        };
+        kr4.load_hub(&input).unwrap();
+        let link = kr4
+            .rotate_group_with_rng(
+                &f2.admin,
+                &fa,
+                &head_of(&f2.users[0]),
+                hub4,
+                &purpose(subject),
+                "create",
+                None,
+                &mut r,
+            )
+            .unwrap()
+            .link;
+        b4.links.push(link);
+    }
+    let chain4 = HubChainInput {
+        links: b4.links.clone(),
+        user_chains: f2.users.clone(),
+        hub_chains: vec![],
+        anchor: None,
+        hub_anchors: vec![],
+    };
+    let ctx4 = HubContext::verify(&chain4).unwrap();
+    let admin4 = ctx4.group_for("purpose", "admin").unwrap();
+    assert!(ctx4.verified.memberless(admin4));
+    let members4 = ctx4.group_for("purpose", "members").unwrap();
+    assert!(!ctx4.verified.memberless(members4));
+    let d4 = DocRef {
+        hub: hub4.into(),
+        ..d.clone()
+    };
+    steps.push(named(
+        ok(
+            "loadHub",
+            json!({"chain": "$chain4"}),
+            json!({"head": ctx4.head()}),
+        ),
+        "a second hub whose admin group was made with no members",
+    ));
+    steps.push(bad(
+        "a tier sealed to members while the admin group's epoch is memberless",
+        "sealTier",
+        json!({"doc": d4, "tier": "summary", "plaintextHex": "00", "groups": [{"kind": "purpose", "subject": "members"}]}),
+        "epoch_memberless",
+    ));
+    server.push(bad(
+        "a server seal to members while the admin group's epoch is memberless",
+        "sealFor",
+        json!({"chain": "$chain4", "doc": d4, "tier": "summary", "plaintextHex": "00", "groups": [{"kind": "purpose", "subject": "members"}]}),
+        "epoch_memberless",
+    ));
+
     let mut out = f2.header();
     out["chain"] = serde_json::to_value(chain1).unwrap();
     out["chain2"] = serde_json::to_value(chain2).unwrap();
     out["chain3"] = serde_json::to_value(f2.input()).unwrap();
-    out["description"] = json!("Format-2 sealed documents (wire spec §2.2-§2.7): tiers padded to their buckets under a fresh DEK, headers to two groups, every AAD field bound, format_mismatch / unknown_format / invalid_format refusals, a header re-wrap that keeps the DEK and names no new reader (rewrap_new_reader), and no header to a memberless epoch (epoch_memberless). Replay `steps` through the client v2 op surface with `device`, and `serverSteps` through the server surface (a `sealFor` step's `plaintextHex` is passed as server_seal_for's separate plaintext bytes, never inside the JSON); a request field \"$chain\" / \"$chain2\" / \"$chain3\" names the fixture's top-level chain of that name. The hub binding is covered where a second hub is loaded: a client asked for a document of a hub it has not loaded answers hub_not_loaded.");
+    out["chain4"] = serde_json::to_value(chain4).unwrap();
+    out["description"] = json!("Format-2 sealed documents (wire spec §2.2-§2.7): tiers padded to their buckets under a fresh DEK, headers to two groups, every AAD field bound, format_mismatch / unknown_format / invalid_format refusals, a header re-wrap that keeps the DEK and names no new reader (rewrap_new_reader), no header to a memberless epoch (epoch_memberless), no seal at all while the admin group's current epoch is memberless ($chain4, a second hub), and a blob whose length is not 2 + 12 + 2^k + 16 with k >= 9 refused as padding_bucket. Replay `steps` through the client v2 op surface with `device`, and `serverSteps` through the server surface (a `sealFor` step's `plaintextHex` is passed as server_seal_for's separate plaintext bytes, never inside the JSON); a request field \"$chain\" / \"$chain2\" / \"$chain3\" / \"$chain4\" names the fixture's top-level chain of that name. The hub binding is covered where a second hub is loaded: a client asked for a document of a hub it has not loaded answers hub_not_loaded.");
     out["steps"] = Value::Array(steps);
     out["serverSteps"] = Value::Array(server);
     out
@@ -878,7 +1006,7 @@ pub(crate) fn generate_index_key() -> Value {
                 kind: None,
                 subject: None,
             },
-            "schedule",
+            "restore",
             Some(crate::hub_chain::IndexCommit {
                 version: 1,
                 commit: commit.clone(),
@@ -1341,4 +1469,87 @@ fn strip_detail(v: &mut Value) {
             a["detail"] = json!("");
         }
     }
+}
+
+/// #3725 / #3247: while the `admin` group's current epoch is memberless the
+/// crate seals nothing in the hub — except a caller's inbound message, which
+/// its carrier has already read: `sealFor` with `inbound` seals it to the
+/// named readers that have members. Only a `message` tier is inbound, and
+/// every other seal stays refused.
+#[test]
+fn inbound_message_is_sealed_to_members_while_admin_is_memberless() {
+    let f = generate_sealed_document();
+    let chain4 = f["chain4"].clone();
+    let ctx = HubContext::verify(&serde_json::from_value(chain4.clone()).unwrap()).unwrap();
+    let members = ctx.group_for("purpose", "members").unwrap().group.clone();
+    let admin = ctx.group_for("purpose", "admin").unwrap();
+    assert!(ctx.verified.memberless(admin));
+    let hub = ctx.hub().to_string();
+    let message = DocRef {
+        hub: hub.clone(),
+        type_ref: "messages".into(),
+        doc: "m1".into(),
+        schema_version: 1,
+        thread: Some("t1".into()),
+    };
+    let readers = json!([
+        {"kind": "purpose", "subject": "members"},
+        {"kind": "purpose", "subject": "admin"},
+    ]);
+    let seal = |doc: &DocRef, tier: &str, groups: &Value, inbound: Option<bool>| {
+        let mut req = json!({"chain": chain4, "doc": doc, "tier": tier, "groups": groups});
+        if let Some(i) = inbound {
+            req["inbound"] = json!(i);
+        }
+        crate::group_keys::server_seal_for(req, b"hola")
+    };
+
+    let sealed = seal(&message, "message", &readers, Some(true)).unwrap();
+    assert_eq!(
+        sealed
+            .headers
+            .iter()
+            .map(|h| h.rid.clone())
+            .collect::<Vec<_>>(),
+        std::slice::from_ref(&members),
+        "an inbound message is sealed to the readers that have members"
+    );
+    let admin_only = json!([{"kind": "purpose", "subject": "admin"}]);
+    assert_eq!(
+        seal(&message, "message", &admin_only, Some(true))
+            .unwrap_err()
+            .code(),
+        "epoch_memberless",
+        "an inbound message with no reader that has members is still refused"
+    );
+    for inbound in [None, Some(false)] {
+        assert_eq!(
+            seal(&message, "message", &readers, inbound)
+                .unwrap_err()
+                .code(),
+            "epoch_memberless",
+            "a server seal that is not a caller's message stays refused"
+        );
+    }
+    let summary = DocRef {
+        thread: None,
+        ..message.clone()
+    };
+    assert_eq!(
+        seal(&summary, "summary", &readers, Some(true))
+            .unwrap_err()
+            .code(),
+        "tier_mismatch",
+        "only a message tier is inbound"
+    );
+    assert_eq!(
+        server_call(
+            "mintThreadGen1",
+            json!({"chain": chain4, "thread": "t2", "readers": readers}),
+        )
+        .unwrap_err()
+        .code(),
+        "epoch_memberless",
+        "a new thread's generation 1 is never minted without an admin reader"
+    );
 }

@@ -284,13 +284,17 @@ const CATCH_UP_REPLAY_ERRORS: ReadonlyArray<{
     matches: (msg) => /column "[^"]+"( of relation "[^"]+")? does not exist/.test(msg),
   },
   {
-    // The same, for a CHECK constraint: 20261114213554 checks
-    // roles.encrypted_name, which the hub-key port dropped (#2961) — the
-    // constraint was re-made over sealed_blob. Only a missing COLUMN is
-    // tolerated, as for an index.
+    // The same, for a constraint over columns a later migration dropped or
+    // renamed. A CHECK: 20261114213554 checks roles.encrypted_name, which the
+    // hub-key port dropped (#2961) — the constraint was re-made over
+    // sealed_blob. A PRIMARY KEY or UNIQUE: 20261207180005 keys
+    // sealed_document_headers on `rk`, which 20261223194735 renamed `hk`
+    // (#3725), and the renamed key is the table's key already. Only a missing
+    // COLUMN is tolerated, as for an index.
     name: 'constraint-on-since-dropped-column',
-    shape: /\bADD\s+CONSTRAINT\b[^;]*\bCHECK\b/i,
-    // A CHECK names its columns qualified and unquoted: `column roles.encrypted_name does not exist`.
+    shape: /\bADD\s+CONSTRAINT\b[^;]*\b(?:CHECK|PRIMARY\s+KEY|UNIQUE)\b/i,
+    // A CHECK names its columns qualified and unquoted: `column roles.encrypted_name does not exist`;
+    // a key names them quoted with their table: `column "rk" of relation "sealed_document_headers" does not exist`.
     matches: (msg) => /column "?[\w.]+"?( of relation "[^"]+")? does not exist/.test(msg),
   },
 ]

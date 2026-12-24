@@ -121,13 +121,13 @@ ConversationMessage = {
 
 SealedTier = {
   "tier": 1..7,                   // 5 thread-key, 6 message
-  "blob": hex,                    // u16be(format) ‖ nonce ‖ ct ‖ tag; at least 542
+  "blob": hex,                    // u16be(format) ‖ nonce ‖ ct ‖ tag; exactly 2 + 12 + 2^k + 16 bytes (k ≥ 9), else 400 with a `padding_bucket` detail
   "headers": SealedHeader[]       // at least one
 }
 
 SealedHeader = {
   "tier": 1..7,
-  "rk": 1 | 2,                    // 1: a group epoch; 2: a thread key
+  "hk": 1 | 2,                    // header kind: 1 a group epoch; 2 a thread key (epoch = its generation)
   "rid": hex (16), "epoch": int,  // the group id and epoch, or the thread's rid and generation
   "head": { "seq": int, "hash": hex (32) },  // hub chain head it was sealed against
   "enc": hex (1120), "ct": hex (48)

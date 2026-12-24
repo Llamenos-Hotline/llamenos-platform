@@ -45,6 +45,9 @@ class FakeThreadKeys(
      */
     var serverSeals = false
 
+    /** When set, sealing a reply throws it: the keyring's refusal (`epoch_memberless`, …). */
+    var sealRefusal: Throwable? = null
+
     /** When set, a message of conversation `id` opens as `openedTextFor(id)` instead of [openedText]. */
     var openedTextFor: ((conversationId: String) -> String)? = null
 
@@ -61,6 +64,7 @@ class FakeThreadKeys(
 
     override suspend fun seal(hubId: String, conversation: SharedConversation, text: String): SealedReply {
         sealedFor += conversation
+        sealRefusal?.let { throw it }
         return SealedReply(id = REPLY_ID, sealed = if (serverSeals) null else SEALED)
     }
 
@@ -69,7 +73,7 @@ class FakeThreadKeys(
         val SEALED = SealedTier(
             blob = "a1b2c3d4",
             headers = listOf(
-                SealedHeader(ct = "ef01", enc = "cd".repeat(32), epoch = 2, head = ChainHead(hash = "aa".repeat(32), seq = 3), rid = "bb".repeat(16), rk = 2, tier = 4),
+                SealedHeader(ct = "ef01", enc = "cd".repeat(32), epoch = 2, head = ChainHead(hash = "aa".repeat(32), seq = 3), rid = "bb".repeat(16), hk = 2, tier = 4),
             ),
             tier = 4,
         )

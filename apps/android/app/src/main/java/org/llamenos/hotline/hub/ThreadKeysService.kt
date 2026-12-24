@@ -293,6 +293,9 @@ class ThreadKeysService @Inject constructor(
                 ),
             )
         } catch (e: CryptoException) {
+            // A hub with no admin seals nothing (#3725): the banner says so, and the reply's
+            // failure names it (GroupKeysService.isAdminMemberlessRefusal).
+            if (GroupKeysService.isAdminMemberlessRefusal(e)) hubChain.groupKeys.noteAdminMemberless(hubId)
             if (!serverSeals(conversation.channelType, e)) throw e
             null
         }
@@ -337,7 +340,7 @@ class ThreadKeysService @Inject constructor(
             val wanted = readers.map { r -> groups.firstOrNull { it.kind.value == r.kind && it.subject == r.subject } ?: return false }
             val headers = generation.sealed.headers
             return headers.size == wanted.size && wanted.all { group ->
-                headers.any { it.rk == 1 && it.rid == group.group && it.epoch == group.epoch.toLong() }
+                headers.any { it.hk == 1 && it.rid == group.group && it.epoch == group.epoch.toLong() }
             }
         }
 

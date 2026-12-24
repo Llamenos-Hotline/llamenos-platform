@@ -480,10 +480,10 @@ export async function nextPurposeGroupLink(hubId: string, state: HubChainState, 
 /**
  * The next `group_epoch` link this device should sign in a hub whose chain it
  * has just verified, or `null`: first a missing purpose group — a reader
- * purpose or a channel's responders (reason `create`), then a group a departed
- * member or a replaced escrow key can still read (reason `removal`, #2961
- * Models 3 and 7), then a group whose declared rotation period has passed
- * (reason `schedule`, decision 4). A user group is left to its subject's device
+ * purpose or a channel's responders (reason `create`), then a group the crate
+ * calls rotation pending, under the reason it derived (#2961 Models 3 and 7,
+ * #3725), then a group whose declared rotation period has passed (reason
+ * `schedule`, decision 4). A user group is left to its subject's device
  * ({@link nextOwnUserGroupLink}), which alone may sign it. The crate's keyring
  * builds and signs the link, keeps the fresh secret and answers the epoch's
  * grants with it; the caller appends both together (`appendKeyringLinks`).
@@ -515,10 +515,11 @@ export async function refreshRotationPending(hubId: string): Promise<V2RotationP
 }
 
 /**
- * The next `removal` epoch this device may sign among the pending groups `due`
- * accepts, or `null`. A user group is left to its subject's device. A group
- * pending because a grant gave its memberless epoch a first member
- * (`firstMembers`) is rotated here too, under the same reason.
+ * The next rotation this device may sign among the pending groups `due`
+ * accepts, or `null`. A user group is left to its subject's device. The
+ * rotation signs the reason the crate derived for it (`device`, `removal` or
+ * `first_member`, #3725): the verifier refuses any other, so the audit trail
+ * records a join as a join and a removal as a removal.
  */
 export async function nextRemovalEpochLink(
   hubId: string,
@@ -526,13 +527,8 @@ export async function nextRemovalEpochLink(
   due: (pending: V2RotationPending) => boolean = () => true,
 ): Promise<V2Rotation | null> {
   const first = (await refreshRotationPending(hubId)).find(p => p.kind !== 'user' && due(p))
-  // TODO(#3725): a first-member rotation (`first.firstMembers` not empty) is
-  // signed with reason `removal`, so the audit trail records a join as a
-  // removal. #3725 adds a first-member reason and has the crate check that the
-  // reason matches the cause the chain derives. It must land before real data:
-  // signed chains cannot be re-signed afterwards.
   return first
-    ? v2Call(user(), 'rotateGroup', { hub: hubId, signerUserHead, target: { group: first.group }, reason: first.device ? 'device' : 'removal' })
+    ? v2Call(user(), 'rotateGroup', { hub: hubId, signerUserHead, target: { group: first.group }, reason: first.reason })
     : null
 }
 
@@ -591,9 +587,7 @@ export async function nextOwnUserGroupLink(hubId: string, state: HubChainState, 
   const { pending } = await v2Call(signer, 'rotationPending', { hub: hubId })
   const own = pending.find(p => p.kind === 'user' && p.subject === signer)
   if (!own) return null
-  // TODO(#3725): this is signed `removal` whatever made it due, a replaced escrow key
-  // included. #3725's reason-matches-cause check in the crate must cover this site too.
-  return v2Call(signer, 'rotateGroup', { hub: hubId, signerUserHead, target: { group: own.group }, reason: own.device ? 'device' : 'removal' })
+  return v2Call(signer, 'rotateGroup', { hub: hubId, signerUserHead, target: { group: own.group }, reason: own.reason })
 }
 
 /** The rotation policies decision 4 declares, for the scheduled groups that have none yet. */
@@ -663,7 +657,7 @@ export async function rewrapStaleHeaders(hubId: string): Promise<{ replaced: num
   let replaced = 0
   for (const { doc, header } of stale) {
     const tier = TIER_NAME[header.tier]
-    if (!tier || header.rk !== 1) continue
+    if (!tier || header.hk !== 1) continue
     let to: SealedHeader
     try {
       to = await v2Call(signer, 'rewrap', { format: CRYPTO_FORMAT_V2, doc, tier, header, to: { group: header.rid } })
@@ -671,7 +665,7 @@ export async function rewrapStaleHeaders(hubId: string): Promise<{ replaced: num
       console.warn(`[group-keys] hub ${hubId}: header ${doc.doc}/${tier} was not re-wrapped`, err)
       continue
     }
-    const from = { tier: header.tier, rk: header.rk, rid: header.rid, epoch: header.epoch }
+    const from = { tier: header.tier, hk: header.hk, rid: header.rid, epoch: header.epoch }
     if ((await postRewrap(hubId, { doc, from, to })).replaced) replaced++
   }
   const pending = stale.length - replaced
