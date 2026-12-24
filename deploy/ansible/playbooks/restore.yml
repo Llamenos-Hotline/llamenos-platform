@@ -805,4 +805,13 @@
               Health check: {{ health_check.json | default('N/A') }}
 
               Verify data integrity before resuming operations.
+              {% if pg_restored_tables is defined %}
+              Every hub is on a restore hold for {{ restore_hold_hours }}h. Next, in order
+              (docs/operations/backup-restore.md, "The restore hold"):
+                1. A hub admin who saw it puts back the removal of any admin first.
+                2. Members' devices restore the other lost links.
+                3. A hub admin who saw the newer changes lifts the hold promptly: until
+                   then the restore rotation is refused and inbound messages to a group
+                   whose key was lost wait on epoch_unheld.
+              {% endif %}
           tags: always
