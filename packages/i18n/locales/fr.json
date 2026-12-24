@@ -5050,6 +5050,8 @@
     "notLocked": "Non verrouillé. Appuyez à nouveau sur Verrouiller.",
     "logoutNotStarted": "La déconnexion n'a pas démarré. Appuyez à nouveau sur Déconnexion.",
     "panicWipeNotStarted": "L'effacement d'urgence n'a pas démarré. Appuyez à nouveau.",
-    "callNotEnded": "Appel non terminé. Appuyez à nouveau sur Raccrocher."
+    "callNotEnded": "Appel non terminé. Appuyez à nouveau sur Raccrocher.",
+    "banNotStarted": "Bannir et raccrocher ne s'est pas ouvert. Appuyez à nouveau.",
+    "lockFailedClosed": "L'application n'a pas pu se verrouiller ; elle s'est donc fermée pour effacer vos clés de la mémoire."
   }
 }

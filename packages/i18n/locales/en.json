@@ -5044,6 +5044,8 @@
     "notLocked": "Not locked. Tap Lock again.",
     "logoutNotStarted": "Log out did not start. Tap Log Out again.",
     "panicWipeNotStarted": "Emergency wipe did not start. Tap it again.",
-    "callNotEnded": "Call not ended. Tap Hang Up again."
+    "callNotEnded": "Call not ended. Tap Hang Up again.",
+    "banNotStarted": "Ban and hang up did not open. Tap it again.",
+    "lockFailedClosed": "The app could not lock, so it closed itself to clear your keys from memory."
   }
 }

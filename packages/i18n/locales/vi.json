@@ -5050,6 +5050,8 @@
     "notLocked": "Chưa khóa. Hãy nhấn Khóa lần nữa.",
     "logoutNotStarted": "Chưa bắt đầu đăng xuất. Hãy nhấn Đăng xuất lần nữa.",
     "panicWipeNotStarted": "Chưa bắt đầu xóa khẩn cấp. Hãy nhấn lại lần nữa.",
-    "callNotEnded": "Cuộc gọi chưa kết thúc. Hãy nhấn Gác máy lần nữa."
+    "callNotEnded": "Cuộc gọi chưa kết thúc. Hãy nhấn Gác máy lần nữa.",
+    "banNotStarted": "Chưa mở Chặn và gác máy. Hãy nhấn lại lần nữa.",
+    "lockFailedClosed": "Ứng dụng không khóa được nên đã tự đóng để xóa khóa của bạn khỏi bộ nhớ."
   }
 }

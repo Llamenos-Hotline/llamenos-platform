@@ -5051,6 +5051,8 @@
     "notLocked": "Hindi na-lock. I-tap muli ang I-lock.",
     "logoutNotStarted": "Hindi nagsimula ang pag-log out. I-tap muli ang Mag-log out.",
     "panicWipeNotStarted": "Hindi nagsimula ang emergency wipe. I-tap ito muli.",
-    "callNotEnded": "Hindi natapos ang tawag. I-tap muli ang Ibaba."
+    "callNotEnded": "Hindi natapos ang tawag. I-tap muli ang Ibaba.",
+    "banNotStarted": "Hindi nagbukas ang I-ban at ibaba. I-tap ito muli.",
+    "lockFailedClosed": "Hindi ma-lock ang app, kaya isinara nito ang sarili para burahin ang iyong mga key sa memory."
   }
 }

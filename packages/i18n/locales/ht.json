@@ -5050,6 +5050,8 @@
     "notLocked": "Li pa fèmen ak kle. Tape Fèmen ankò.",
     "logoutNotStarted": "Dekoneksyon an pa t kòmanse. Tape Dekonekte ankò.",
     "panicWipeNotStarted": "Efasman ijans lan pa t kòmanse. Tape l ankò.",
-    "callNotEnded": "Apèl la pa fini. Tape Rakwoche ankò."
+    "callNotEnded": "Apèl la pa fini. Tape Rakwoche ankò.",
+    "banNotStarted": "Bloke epi rakwoche pa t louvri. Tape l ankò.",
+    "lockFailedClosed": "Aplikasyon an pa t ka fèmen ak kle, kidonk li fèmen tèt li pou l efase kle ou yo nan memwa a."
   }
 }

@@ -236,6 +236,16 @@ class OneTapControlsTest {
         verify(exactly = 1) { dashboardViewModel.hangupCall() }
     }
 
+    @Test
+    fun `Ban and hang up asks for a reason when a shell banner lands mid-tap`() {
+        dashboardState.value = DashboardUiState(currentCall = call)
+        setDashboard(hold = true)
+        tapWithLateShift("ban-hangup-button", scroll = true)
+        // The reason dialog is the confirmation: nothing is banned or hung up by the tap alone.
+        composeRule.onNodeWithTag("ban-dialog").assertIsDisplayed()
+        verify(exactly = 0) { dashboardViewModel.banAndHangup(any()) }
+    }
+
     // ---- A tap the shift did drop: the control says so ----
 
     @Test
@@ -302,6 +312,21 @@ class OneTapControlsTest {
         verify(exactly = 0) { dashboardViewModel.hangupCall() }
         composeRule.onNodeWithTag("hangup-missed").assertIsDisplayed()
             .assertTextEquals(string(R.string.one_tap_call_not_ended))
+    }
+
+    @Test
+    fun `a dropped Ban and hang up tap says it did not open, and the next tap asks for a reason`() {
+        dashboardState.value = DashboardUiState(currentCall = call)
+        setDashboard(hold = false)
+        tapWithLateShift("ban-hangup-button", scroll = true)
+        composeRule.onNodeWithTag("ban-dialog").assertDoesNotExist()
+        composeRule.onNodeWithTag("ban-hangup-missed").assertIsDisplayed()
+            .assertTextEquals(string(R.string.one_tap_ban_not_started))
+
+        composeRule.onNodeWithTag("ban-hangup-button").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("ban-dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("ban-hangup-missed").assertDoesNotExist()
     }
 
     // ---- The user's own drag is not a missed tap ----

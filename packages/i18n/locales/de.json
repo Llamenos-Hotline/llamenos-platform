@@ -5050,6 +5050,8 @@
     "notLocked": "Nicht gesperrt. Tippen Sie erneut auf Sperren.",
     "logoutNotStarted": "Die Abmeldung wurde nicht gestartet. Tippen Sie erneut auf Abmelden.",
     "panicWipeNotStarted": "Die Notfalllöschung wurde nicht gestartet. Tippen Sie erneut darauf.",
-    "callNotEnded": "Anruf nicht beendet. Tippen Sie erneut auf Auflegen."
+    "callNotEnded": "Anruf nicht beendet. Tippen Sie erneut auf Auflegen.",
+    "banNotStarted": "Sperren und Auflegen wurde nicht geöffnet. Tippen Sie erneut darauf.",
+    "lockFailedClosed": "Die App konnte nicht sperren und hat sich deshalb beendet, um Ihre Schlüssel aus dem Speicher zu löschen."
   }
 }

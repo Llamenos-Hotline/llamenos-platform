@@ -5048,6 +5048,8 @@
     "notLocked": "Lama xirin. Mar kale taabo Xir.",
     "logoutNotStarted": "Ka bixitaanku ma bilaabmin. Mar kale taabo Ka bax.",
     "panicWipeNotStarted": "Tirtiridda degdegga ah ma bilaabmin. Mar kale taabo.",
-    "callNotEnded": "Wicitaanka lama dhammayn. Mar kale taabo Dejiso."
+    "callNotEnded": "Wicitaanka lama dhammayn. Mar kale taabo Dejiso.",
+    "banNotStarted": "Mamnuuc oo dejiso lama furin. Mar kale taabo.",
+    "lockFailedClosed": "Abka ma xirmi karin, sidaa darteed wuu is xiray si furayaashaada looga tirtiro xusuusta."
   }
 }

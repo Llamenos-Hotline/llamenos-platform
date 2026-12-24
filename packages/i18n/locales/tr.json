@@ -5049,6 +5049,8 @@
     "notLocked": "Kilitlenmedi. Kilitle'ye yeniden dokunun.",
     "logoutNotStarted": "Çıkış başlamadı. Çıkış yap'a yeniden dokunun.",
     "panicWipeNotStarted": "Acil silme başlamadı. Yeniden dokunun.",
-    "callNotEnded": "Arama sonlandırılmadı. Kapat'a yeniden dokunun."
+    "callNotEnded": "Arama sonlandırılmadı. Kapat'a yeniden dokunun.",
+    "banNotStarted": "Engelle ve kapat açılmadı. Yeniden dokunun.",
+    "lockFailedClosed": "Uygulama kilitlenemedi, bu yüzden anahtarlarınızı bellekten silmek için kendini kapattı."
   }
 }

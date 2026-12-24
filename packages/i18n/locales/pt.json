@@ -5050,6 +5050,8 @@
     "notLocked": "Não bloqueado. Toque em Bloquear novamente.",
     "logoutNotStarted": "A saída não foi iniciada. Toque em Sair novamente.",
     "panicWipeNotStarted": "A limpeza de emergência não foi iniciada. Toque novamente.",
-    "callNotEnded": "Chamada não encerrada. Toque em Desligar novamente."
+    "callNotEnded": "Chamada não encerrada. Toque em Desligar novamente.",
+    "banNotStarted": "Banir e desligar não abriu. Toque novamente.",
+    "lockFailedClosed": "O app não conseguiu bloquear, então se fechou para apagar suas chaves da memória."
   }
 }

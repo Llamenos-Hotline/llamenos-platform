@@ -5054,6 +5054,8 @@
     "notLocked": "Ñá ni̱ kúu bloquear. Kida tuku Bloquear App.",
     "logoutNotStarted": "Ñá ni̱ kúu keta. Kida tuku Keta.",
     "panicWipeNotStarted": "Ñá ni̱ kúu Borrado de Emergencia. Kida tuku.",
-    "callNotEnded": "Ñá ni̱ ndíꞌi llamada. Kida tuku Sandíꞌi."
+    "callNotEnded": "Ñá ni̱ ndíꞌi llamada. Kida tuku Sandíꞌi.",
+    "banNotStarted": "Ñá ni̱ núna Ban ta sandíꞌi. Kida tuku.",
+    "lockFailedClosed": "Ñá ni̱ kúu bloquear app, saá ni̱ nakasi mií ña̱ kúnaa llave-ún nu̱ memoria."
   }
 }

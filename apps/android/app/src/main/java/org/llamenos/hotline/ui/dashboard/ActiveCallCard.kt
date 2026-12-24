@@ -89,8 +89,9 @@ fun ActiveCallCard(
     modifier: Modifier = Modifier,
 ) {
     var showBanDialog by remember { mutableStateOf(false) }
-    // Hang up says so when a tap on it did not take (#4065).
+    // Hang up and Ban & hang up say so when a tap on them did not take (#4065).
     val hangupTap = rememberOneTapGuard()
+    val banTap = rememberOneTapGuard()
     var banReason by remember { mutableStateOf("") }
 
     Card(
@@ -177,16 +178,17 @@ fun ActiveCallCard(
 
             Spacer(Modifier.height(8.dp))
 
-            // Ban & Hang Up button (full width)
+            // Ban & Hang Up button (full width). It opens the reason dialog, which confirms.
             OutlinedButton(
-                onClick = { showBanDialog = true },
+                onClick = { banTap.run { showBanDialog = true } },
                 border = BorderStroke(
                     1.5.dp,
                     MaterialTheme.colorScheme.error.copy(alpha = 0.5f),
                 ),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .testTag("ban-hangup-button"),
+                    .testTag("ban-hangup-button")
+                    .reportMissedTap(banTap),
             ) {
                 Icon(
                     imageVector = Icons.Filled.Block,
@@ -200,6 +202,11 @@ fun ActiveCallCard(
                     color = MaterialTheme.colorScheme.error,
                 )
             }
+            MissedTapNotice(
+                banTap,
+                R.string.one_tap_ban_not_started,
+                Modifier.padding(top = 8.dp).testTag("ban-hangup-missed"),
+            )
 
             Spacer(Modifier.height(8.dp))
 

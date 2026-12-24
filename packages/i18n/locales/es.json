@@ -5051,6 +5051,8 @@
     "notLocked": "No se bloqueó. Toca Bloquear de nuevo.",
     "logoutNotStarted": "No se inició el cierre de sesión. Toca Cerrar sesión de nuevo.",
     "panicWipeNotStarted": "El borrado de emergencia no se inició. Tócalo de nuevo.",
-    "callNotEnded": "La llamada no terminó. Toca Colgar de nuevo."
+    "callNotEnded": "La llamada no terminó. Toca Colgar de nuevo.",
+    "banNotStarted": "No se abrió Bloquear y colgar. Tócalo de nuevo.",
+    "lockFailedClosed": "La app no pudo bloquearse, así que se cerró para borrar tus claves de la memoria."
   }
 }

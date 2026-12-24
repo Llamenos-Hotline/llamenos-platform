@@ -5049,6 +5049,8 @@
     "notLocked": "未锁定。请再次点按“锁定”。",
     "logoutNotStarted": "未开始退出登录。请再次点按“退出登录”。",
     "panicWipeNotStarted": "紧急清除未开始。请再点按一次。",
-    "callNotEnded": "通话未结束。请再次点按“挂断”。"
+    "callNotEnded": "通话未结束。请再次点按“挂断”。",
+    "banNotStarted": "“封禁并挂断”未打开。请再点按一次。",
+    "lockFailedClosed": "应用无法锁定，因此已自行关闭，以从内存中清除你的密钥。"
   }
 }

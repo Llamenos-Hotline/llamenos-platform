@@ -15,6 +15,11 @@ import UIKit.UIGestureRecognizerSubclass
 //    below a banner area moves under a tap.
 //  - `CommitOnPressButtonStyle`: Lock takes effect when the finger goes down, so no later
 //    movement can drop it. Every press on Lock locks.
+//  - `GuardedTapButtonStyle` + `OneTapGuard` + `MissedTapNotice`: Hang up, Ban & hang up and
+//    Log out act on lift, as any button does. If the finger stays put but the control is no
+//    longer under it when it lifts, the control says so ("Call not ended. Tap Hang Up
+//    again.") instead of silently doing nothing. A press the finger drags away is the
+//    user's own scroll, and stays quiet.
 //
 // The Android client does the same (OneTapControls.kt).
 
@@ -176,6 +181,11 @@ extension View {
 
 /// A button that acts when the finger goes down, not when it lifts. For Lock: nothing that
 /// moves under the finger afterwards can drop it, and a press on Lock always locks.
+///
+/// Accepted cost: a scroll that starts with the finger on Lock also locks. That is the safe
+/// side to fail on: an unwanted lock costs a PIN, a lost one leaves the app open. Only Lock
+/// uses this. Hang up, Log out, Emergency wipe and anything else destructive or irreversible
+/// act on lift ([GuardedTapButtonStyle]), never on touch-down.
 struct CommitOnPressButtonStyle: PrimitiveButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         CommitOnPressBody(configuration: configuration)
@@ -184,7 +194,11 @@ struct CommitOnPressButtonStyle: PrimitiveButtonStyle {
 
 private struct CommitOnPressBody: View {
     let configuration: PrimitiveButtonStyleConfiguration
-    @State private var pressed = false
+    /// Whether a finger is down on the control. Gesture state, so SwiftUI puts it back to
+    /// `false` when the press ends AND when the system cancels it (a scroll taking over, an
+    /// alert, the view going away). A cancelled drag never calls `onEnded`, so plain `@State`
+    /// cleared there could stay `true`: Lock would stay dimmed and ignore every later press.
+    @GestureState private var pressed = false
 
     var body: some View {
         configuration.label
@@ -192,14 +206,127 @@ private struct CommitOnPressBody: View {
             .opacity(pressed ? 0.5 : 1)
             .simultaneousGesture(
                 DragGesture(minimumDistance: 0)
-                    .onChanged { _ in
-                        guard !pressed else { return }
-                        pressed = true
+                    .updating($pressed) { _, isPressed, _ in
+                        // Once per press: the first update of a press finds it still false.
+                        guard !isPressed else { return }
+                        isPressed = true
                         configuration.trigger()
                     }
-                    .onEnded { _ in pressed = false }
             )
             .accessibilityAddTraits(.isButton)
             .accessibilityAction { configuration.trigger() }
+    }
+}
+
+// MARK: - Missed taps
+
+/// The outcome of a one-tap security control's presses (the Android `OneTapGuard`). A
+/// steady tap on the control that ends without its action running sets ``missed``, and the
+/// screen shows a ``MissedTapNotice``; the next run of the action clears it.
+@MainActor
+@Observable
+final class OneTapGuard {
+    /// A steady tap on the control ended without its action running.
+    private(set) var missed = false
+
+    /// Runs the control's action, and records that the press reached it.
+    func run(_ action: () -> Void) {
+        missed = false
+        action()
+    }
+
+    /// A steady tap ended off the control: it moved out from under the finger.
+    func tapMissed() {
+        missed = true
+    }
+}
+
+/// What a press on a guarded control came to.
+enum GuardedPress: Equatable {
+    /// The finger stayed put and lifted on the control: run its action.
+    case tapped
+    /// The finger stayed put, but the control was no longer under it when it lifted:
+    /// something moved it. Tell the user the action did not happen.
+    case missed
+    /// The finger moved: a scroll or a change of mind. Nothing to run, nothing to say.
+    case draggedAway
+
+    /// How far a finger may drift and still be tapping, in points (UIKit's tap slop).
+    static let slop: CGFloat = 10
+
+    /// - Parameters:
+    ///   - translation: how far the finger moved, in window coordinates. Measured on the
+    ///     screen, not against the control: the control may have moved, the finger did not.
+    ///   - end: where the finger lifted, in window coordinates.
+    ///   - control: the control's frame when the finger lifted, in window coordinates.
+    static func judge(translation: CGSize, end: CGPoint, control: CGRect) -> GuardedPress {
+        guard (translation.width * translation.width + translation.height * translation.height)
+            <= slop * slop
+        else { return .draggedAway }
+        return control.insetBy(dx: -slop, dy: -slop).contains(end) ? .tapped : .missed
+    }
+}
+
+/// A button that acts on lift, like any button, and says so when a tap did not take: a
+/// steady tap that lifts after the control has moved out from under the finger sets its
+/// ``OneTapGuard``'s `missed`. For Hang up and Log out, where acting on touch-down would
+/// make a stray touch irreversible.
+struct GuardedTapButtonStyle: PrimitiveButtonStyle {
+    let tapGuard: OneTapGuard
+
+    func makeBody(configuration: Configuration) -> some View {
+        GuardedTapBody(configuration: configuration, tapGuard: tapGuard)
+    }
+}
+
+private struct GuardedTapBody: View {
+    let configuration: PrimitiveButtonStyleConfiguration
+    let tapGuard: OneTapGuard
+    @Environment(\.isEnabled) private var isEnabled
+    /// Reset by SwiftUI when the press ends or is cancelled, so it can never stick.
+    @GestureState private var pressed = false
+    /// The control's frame in window coordinates, kept current as it moves.
+    @State private var frame: CGRect = .zero
+
+    var body: some View {
+        configuration.label
+            .contentShape(Rectangle())
+            .opacity(pressed ? 0.6 : 1)
+            .background(
+                GeometryReader { proxy in
+                    Color.clear
+                        .onAppear { frame = proxy.frame(in: .global) }
+                        .onChange(of: proxy.frame(in: .global)) { _, newFrame in frame = newFrame }
+                }
+            )
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 0, coordinateSpace: .global)
+                    .updating($pressed) { _, isPressed, _ in isPressed = true }
+                    .onEnded { value in
+                        // A press on a disabled control runs nothing, and that is not a miss.
+                        guard isEnabled else { return }
+                        switch GuardedPress.judge(translation: value.translation, end: value.location, control: frame) {
+                        case .tapped: tapGuard.run { configuration.trigger() }
+                        case .missed: tapGuard.tapMissed()
+                        case .draggedAway: break
+                        }
+                    }
+            )
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction { tapGuard.run { configuration.trigger() } }
+    }
+}
+
+/// What a missed tap on a one-tap control says, until its action runs. Show it while the
+/// guard's `missed` is set; VoiceOver announces it as it appears.
+struct MissedTapNotice: View {
+    let message: String
+
+    var body: some View {
+        Text(message)
+            .font(.brand(.footnote))
+            .foregroundStyle(Color.brandDestructive)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .onAppear { UIAccessibility.post(notification: .announcement, argument: message) }
     }
 }

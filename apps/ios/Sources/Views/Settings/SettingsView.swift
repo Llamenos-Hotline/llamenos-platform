@@ -70,6 +70,8 @@ struct SettingsView: View {
     @Environment(AppState.self) private var appState
 
     @State private var showLogoutConfirmation: Bool = false
+    /// Log out says so when a tap on it did not take (#4065).
+    @State private var logoutTap = OneTapGuard()
 
     var body: some View {
         NavigationStack {
@@ -383,17 +385,26 @@ struct SettingsView: View {
             .buttonStyle(CommitOnPressButtonStyle())
             .accessibilityIdentifier("settings-lock-app")
 
+            // Says so when a tap on it did not take (#4065). It only opens the confirmation,
+            // but acts on lift like any button: logging out is irreversible.
             Button(role: .destructive) {
                 showLogoutConfirmation = true
             } label: {
                 Label {
                     Text(NSLocalizedString("settings_logout", comment: "Logout"))
+                        .foregroundStyle(.red)
                 } icon: {
                     Image(systemName: "rectangle.portrait.and.arrow.right")
                         .foregroundStyle(.red)
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
+            .buttonStyle(GuardedTapButtonStyle(tapGuard: logoutTap))
             .accessibilityIdentifier("settings-logout")
+            if logoutTap.missed {
+                MissedTapNotice(message: NSLocalizedString("one_tap_logout_not_started", comment: "Log out did not start. Tap Log Out again."))
+                    .accessibilityIdentifier("settings-logout-missed")
+            }
         } header: {
             Text(NSLocalizedString("settings_actions_header", comment: "Actions"))
         }

@@ -15,11 +15,13 @@ import org.llamenos.hotline.api.VersionChecker
 import org.llamenos.hotline.api.WebSocketService
 import org.llamenos.hotline.crypto.CryptoService
 import org.llamenos.hotline.crypto.KeystoreService
+import org.llamenos.hotline.crypto.LockFailureNotice
 import org.llamenos.hotline.service.OfflineQueue
 import org.llamenos.hotline.service.ShiftHeartbeat
 import org.llamenos.hotline.telephony.LinphoneService
 import org.llamenos.hotline.ui.DeepLinkDestination
 import org.llamenos.hotline.ui.LlamenosNavigation
+import org.llamenos.hotline.ui.LockFailureNoticeDialog
 import org.llamenos.hotline.ui.theme.LlamenosTheme
 import javax.inject.Inject
 
@@ -82,6 +84,7 @@ class MainActivity : ComponentActivity() {
                     pendingDeepLink = pendingDeepLink,
                     onDeepLinkConsumed = { pendingDeepLink = null },
                 )
+                LockFailureNoticeDialog(consume = { LockFailureNotice.consume(this) })
             }
         }
     }

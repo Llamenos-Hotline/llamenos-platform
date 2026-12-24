@@ -46,6 +46,9 @@ struct ActiveCallView: View {
     @State private var isHangingUp: Bool = false
     @State private var isReportingSpam: Bool = false
     @State private var isBanning: Bool = false
+    /// Hang up and Ban & hang up say so when a tap on them did not take (#4065).
+    @State private var hangupTap = OneTapGuard()
+    @State private var banTap = OneTapGuard()
 
     var body: some View {
         BrandCard {
@@ -136,6 +139,8 @@ struct ActiveCallView: View {
                 .padding(.vertical, 10)
                 .background(Color.red, in: RoundedRectangle(cornerRadius: 8))
             }
+            // Acts on lift, never on touch-down: hanging up is irreversible.
+            .buttonStyle(GuardedTapButtonStyle(tapGuard: hangupTap))
             .disabled(isHangingUp)
             .opacity(isHangingUp ? 0.6 : 1.0)
             .accessibilityIdentifier("hangup-button")
@@ -167,6 +172,11 @@ struct ActiveCallView: View {
             .accessibilityIdentifier("report-spam-button")
         }
 
+        if hangupTap.missed {
+            MissedTapNotice(message: NSLocalizedString("one_tap_call_not_ended", comment: "Call not ended. Tap Hang Up again."))
+                .accessibilityIdentifier("hangup-missed")
+        }
+
         // Ban & Hang Up (full width)
         Button {
             showBanSheet = true
@@ -185,7 +195,14 @@ struct ActiveCallView: View {
                     .stroke(Color.red.opacity(0.5), lineWidth: 1.5)
             )
         }
+        // Opens the ban confirmation; acts on lift like Hang up.
+        .buttonStyle(GuardedTapButtonStyle(tapGuard: banTap))
         .accessibilityIdentifier("ban-hangup-button")
+
+        if banTap.missed {
+            MissedTapNotice(message: NSLocalizedString("one_tap_ban_not_started", comment: "Ban and hang up did not open. Tap it again."))
+                .accessibilityIdentifier("ban-hangup-missed")
+        }
         } // VStack
     }
 
