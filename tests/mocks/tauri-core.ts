@@ -28,7 +28,7 @@ import {
   createSigchainLinkMock,
   ownPukAddressMock,
   userInitPayloadMock,
-  rotatePukMock,
+  rotatePukInMock,
   verifySigchainLinkMock,
   verifySigchainMock,
   verifyUserSigchainsMock,
@@ -1107,8 +1107,8 @@ const commands: Record<TauriIpcCommand | MockOnlyCommand, CommandHandler> = {
 
   puk_rotate_from_state: async (a) => {
     if (!mockPukSeed) throw new Error('No PUK seed loaded. Unwrap or create PUK first.')
-    const remainingDevices = JSON.parse(a.remainingDevicesJson as string) as Array<[string, string]>
-    const result = await rotatePukMock(mockPukSeed, a.oldGen as number, remainingDevices)
+    // The recipients are the chain's, as in crypto.rs (`hub_chain::rotate_puk_in`).
+    const result = await rotatePukInMock(mockPukSeed, a.oldGen as number, a.chain, requireDeviceState())
     // Rust clears the seed: the caller must unwrap its own new envelope.
     mockPukSeed = null
     return result

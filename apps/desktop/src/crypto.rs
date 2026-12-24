@@ -846,30 +846,36 @@ pub fn puk_create_from_state(
     }))
 }
 
-/// Rotate the PUK to a new generation using the seed stored in CryptoState.
-/// The old PUK seed NEVER enters JavaScript — it stays in Rust throughout the rotation.
-/// The new PUK seed replaces the old one in CryptoState.
+/// Rotate the PUK to a new generation using the seed stored in CryptoState,
+/// sealed to every active device of the user chain `chain` (the
+/// `verifySigchain` request) at the address that chain names for it. The
+/// crate picks the recipients from the verified chain, never the webview: a
+/// device the chain removed is not one. This device must be an active device
+/// of that chain (`hub_chain::rotate_puk_in`).
+/// The old PUK seed NEVER enters JavaScript — it stays in Rust throughout the
+/// rotation. The seed is cleared afterwards: the caller unwraps its own new
+/// envelope (`puk_unwrap_seed_from_state`) to load the new generation.
 #[tauri::command]
 pub fn puk_rotate_from_state(
     state: tauri::State<'_, CryptoState>,
     old_gen: u32,
-    remaining_devices_json: String,
+    chain: serde_json::Value,
 ) -> Result<serde_json::Value, String> {
-    let old_seed = lock_mutex(&state.puk_seed)?
-        .ok_or_else(|| "No PUK seed loaded. Unwrap or create PUK first.".to_string())?;
+    let ds = state.get_device_state()?;
+    let old_seed = zeroize::Zeroizing::new(
+        lock_mutex(&state.puk_seed)?
+            .ok_or_else(|| "No PUK seed loaded. Unwrap or create PUK first.".to_string())?,
+    );
 
-    let remaining_devices: Vec<(String, String)> =
-        serde_json::from_str(&remaining_devices_json).map_err(err_str)?;
+    let result = llamenos_core::hub_chain::rotate_puk_in(
+        &old_seed,
+        old_gen,
+        chain,
+        &ds.signing_pubkey_hex,
+        &ds.encryption_pubkey_hex,
+    )
+    .map_err(crypto_err)?;
 
-    let result = puk::rotate_puk(&old_seed, old_gen, &remaining_devices).map_err(err_str)?;
-
-    // Extract new seed from rotation result and store it
-    // The new seed is the first 32 bytes of the CLKR chain link plaintext
-    // For now, re-derive from the result's device envelopes by unwrapping our own
-    // Actually, rotate_puk generates a new seed internally. We need to access it.
-    // Since the Rust puk module returns the new seed in the rotation result,
-    // we'll store it. For now, clear the old seed — caller must unwrap the new
-    // PUK envelope to load the new seed.
     *lock_mutex(&state.puk_seed)? = None;
 
     serde_json::to_value(&result).map_err(err_str)

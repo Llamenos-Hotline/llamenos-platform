@@ -466,18 +466,16 @@ export async function pukCreateFromState(chain: SigchainVerifyRequest): Promise<
 }
 
 /**
- * Rotate the PUK to a new generation using the seed stored in CryptoState.
+ * Rotate the PUK to a new generation using the seed stored in CryptoState,
+ * sealed to every active device of the user chain `chain` (the
+ * `verifySigchain` request) at the address that chain names for it. Rust
+ * picks the recipients from the verified chain — the webview never names
+ * them — and refuses unless this device is an active device of that chain.
  * The PUK seed NEVER enters JavaScript — it stays in Rust throughout the rotation.
  */
-export async function pukRotateFromState(
-  oldGen: number,
-  remainingDevices: Array<[string, string]>,
-): Promise<PukRotateResult> {
+export async function pukRotateFromState(oldGen: number, chain: SigchainVerifyRequest): Promise<PukRotateResult> {
   if (useTauri) {
-    return tauriInvoke<PukRotateResult>('puk_rotate_from_state', {
-      oldGen,
-      remainingDevicesJson: JSON.stringify(remainingDevices),
-    })
+    return tauriInvoke<PukRotateResult>('puk_rotate_from_state', { oldGen, chain })
   }
   throw new Error('WASM puk rotate not yet implemented')
 }

@@ -2663,7 +2663,7 @@ fn puk_addresses_in(
 ///
 /// The rotating device (`device_pubkey`, holding `x25519_pubkey`) must be an
 /// active device of that chain with its own address, as create and open
-/// require ([`crate::puk::own_puk_address_of`]): a host cannot rotate this
+/// require ([`crate::puk::own_puk_address`]): a host cannot rotate this
 /// user's PUK to the devices of a chain that is not this device's user's.
 pub fn rotate_puk_in(
     old_seed: &[u8; 32],
@@ -3320,7 +3320,7 @@ fn parse<T: serde::de::DeserializeOwned>(v: Value, op: &str) -> Result<T, Crypto
 /// | `assemble` | `{unsigned, signerDevice, sig}` | [`HubChainLink`] |
 /// | `permsHash` | `{permissions}` | `{permsHash}` |
 /// | `verifySigchain` | `{links, userChains, hubChains, hubAnchors}` | [`SigchainVerifiedState`] |
-/// | `pukAddresses` | `{links, userChains, hubChains, hubAnchors}` | `{userPubkey, headSeq, headHash, addresses}`: the verified chain's user and head (for the same checks a `verifySigchain` caller applies), and the [`crate::puk::PukAddress`] (sigchain device ID, Ed25519 key, X25519 key) of every active device of the verified chain — the recipients of a PUK rotation, and where each device's envelope is addressed (#4036); an active device with no address (a recovered device: `recovery_device_add` names no `deviceId` or X25519 key, #4039) is refused as `puk_no_address`, never left out |
+/// | `pukAddresses` | `{links, userChains, hubChains, hubAnchors}` | `{userPubkey, headSeq, headHash, addresses}`: the verified chain's user and head (for the same checks a `verifySigchain` caller applies), and the [`crate::puk::PukAddress`] (sigchain device ID, Ed25519 key, X25519 key) of every active device of the verified chain — the recipients of a PUK rotation, and where each device's envelope is addressed (#4036); an active device with no address (a recovered device: `recovery_device_add` names no `deviceId` or X25519 key, #4039) is refused as `puk_no_address`, never left out, and two active devices under one device ID as `puk_duplicate_device_id`. A host rotates through [`rotate_puk_in`], which resolves these itself |
 /// | `sigchainAppendBody` | `{link}`: a held user-chain link, either shape | `{body}`: the `POST /users/:pubkey/sigchain` body re-submitting it with every signed field unchanged (`sigchain::append_body`); a link whose hash or signature is not its own is refused |
 /// | `approvalMessage` | `{approval, holderDevice}` | `{message}` (hex) |
 /// | `inviteCodeHash` | `{code}` | `{inviteCodeHash}` |

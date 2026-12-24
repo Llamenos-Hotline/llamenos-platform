@@ -500,8 +500,10 @@ export interface HubChainOps {
   verifySigchain: { request: SigchainVerifyRequest; answer: SigchainVerifiedState }
   /**
    * The PUK address of every active device of the verified chain: the
-   * recipients of a PUK rotation. An active device with no address (a
-   * recovered device) is refused as `puk_no_address`, never left out.
+   * recipients of a PUK rotation (the rotation itself resolves them in the
+   * crate, from the same chain). An active device with no address (a
+   * recovered device) is refused as `puk_no_address`, never left out; two
+   * active devices under one device ID as `puk_duplicate_device_id`.
    */
   pukAddresses: {
     request: SigchainVerifyRequest

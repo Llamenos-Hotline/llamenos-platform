@@ -403,19 +403,10 @@ final class DeviceIdentityResumeTests: XCTestCase {
         let epoch = try XCTUnwrap(SigchainServerURLProtocol.storedLinks.last?["payload"] as? [String: Any])
         XCTAssertEqual(try mobilePukDeriveState(seedHex: gen1, generation: 1).dhPubkeyHex, epoch["dhPubkey"] as? String)
 
-        // After a rotation sealed to every address the verified chain names.
-        let answer = try XCTUnwrap(
-            JSONSerialization.jsonObject(
-                with: Data(try crypto.hubChainCall(requestJson: "{\"op\":\"pukAddresses\",\"links\":\(links)}").utf8)
-            ) as? [String: Any]
-        )
-        let addresses = try XCTUnwrap(answer["addresses"] as? [[String: Any]])
-        XCTAssertEqual(addresses.compactMap { $0["deviceId"] as? String }, [originalDevice])
-        let recipients = addresses.map { [$0["deviceId"] as? String ?? "", $0["x25519Pubkey"] as? String ?? ""] }
-        let rotated = try mobilePukRotate(
-            oldSeedHex: gen1, oldGen: 1,
-            remainingDevicesJson: String(decoding: try JSONSerialization.data(withJSONObject: recipients), as: UTF8.self)
-        )
+        // After a rotation sealed to every address the verified chain names: Rust reads
+        // the recipients from the chain, so the one envelope is at the original id.
+        let rotated = try mobilePukRotate(oldSeedHex: gen1, oldGen: 1, chainJson: chain)
+        XCTAssertEqual(rotated.deviceEnvelopes.map(\.deviceId), [originalDevice])
         let gen2 = try crypto.unwrapPukSeed(envelope: try XCTUnwrap(rotated.deviceEnvelopes.first).envelope, chainJson: chain)
         XCTAssertEqual(try mobilePukDeriveState(seedHex: gen2, generation: 2), rotated.state)
     }

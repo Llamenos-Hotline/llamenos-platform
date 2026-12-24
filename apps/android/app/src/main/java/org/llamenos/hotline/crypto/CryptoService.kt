@@ -799,17 +799,21 @@ class CryptoService @Inject constructor() {
     }
 
     /**
-     * Rotate the Per-User Key to a new generation.
+     * Rotate the Per-User Key to a new generation (Cascading Lazy Key Rotation),
+     * sealed to every active device of the user's chain at the address that
+     * chain names for it. Rust picks the recipients from the verified chain —
+     * this app never names them — so a device the chain removed is not one, and
+     * it refuses unless this device is an active device of that chain (#4036).
      *
      * @param oldSeedHex Hex-encoded seed of the current PUK generation
      * @param oldGen Current generation number
-     * @param remainingDevicesJson JSON array of remaining authorized devices
+     * @param chainJson The user's chain as the crate's `verifySigchain` request (`{links}`)
      * @return New PUK state, HPKE envelopes for each device, and CLKR chain link
      */
     suspend fun rotatePuk(
         oldSeedHex: String,
         oldGen: UInt,
-        remainingDevicesJson: String,
+        chainJson: String,
     ): org.llamenos.core.RotatePukResult = withContext(computeDispatcher) {
         NativeCryptoLibrary.require()
         if (!isUnlocked) throw CryptoException("No key loaded")
@@ -817,7 +821,7 @@ class CryptoService @Inject constructor() {
             org.llamenos.core.mobilePukRotate(
                 oldSeedHex = oldSeedHex,
                 oldGen = oldGen,
-                remainingDevicesJson = remainingDevicesJson,
+                chainJson = chainJson,
             )
         } catch (e: org.llamenos.core.CryptoException) {
             throw CryptoException("PUK rotation failed: ${e.message}", e)
@@ -1052,34 +1056,6 @@ class CryptoService @Inject constructor() {
             org.llamenos.core.mobileSigchainVerify(linksJson)
         } catch (e: org.llamenos.core.CryptoException) {
             throw CryptoException("Sigchain verification failed: ${e.message}", e)
-        }
-    }
-
-    // ---- PUK Rotation (CLKR) ----
-
-    /**
-     * Rotate the PUK to a new generation (Cascading Lazy Key Rotation).
-     * Called when membership or role changes require key rotation to exclude departed members.
-     *
-     * @param oldSeedHex Current PUK seed (hex)
-     * @param oldGen Current generation number
-     * @param remainingDevicesJson JSON array of [deviceId, encryptionPubkeyHex] tuples for remaining members
-     */
-    suspend fun rotatePuk(
-        oldSeedHex: String,
-        oldGen: Int,
-        remainingDevicesJson: String,
-    ): org.llamenos.core.RotatePukResult = withContext(computeDispatcher) {
-        NativeCryptoLibrary.require()
-        if (!isUnlocked) throw CryptoException("No key loaded")
-        try {
-            org.llamenos.core.mobilePukRotate(
-                oldSeedHex = oldSeedHex,
-                oldGen = oldGen.toUInt(),
-                remainingDevicesJson = remainingDevicesJson,
-            )
-        } catch (e: org.llamenos.core.CryptoException) {
-            throw CryptoException("PUK rotation failed: ${e.message}", e)
         }
     }
 

@@ -558,36 +558,80 @@ export interface MockPukAddress {
   x25519Pubkey: string
 }
 
+function servedLinksMock(chain: unknown): MockSigchainLink[] {
+  const served = (chain as { links?: unknown[] } | null)?.links
+  if (!Array.isArray(served)) throw new Error('pukAddresses: links is required')
+  return served.map(crateShapeMock)
+}
+
+/**
+ * Mirror of `puk::active_addresses`: each ACTIVE device of the verified chain,
+ * in `activeDevicePubkeys` order, with the device ID and X25519 key its adding
+ * link names, or `null` when that link names neither (a recovered device).
+ */
+function activeAddressesMock(links: MockSigchainLink[]): Array<[string, MockPukAddress | null]> {
+  const verified = verifySigchainMock(links)
+  const named = new Map<string, [unknown, unknown]>()
+  for (const link of links) {
+    const p = JSON.parse(link.payloadJson) as Record<string, unknown>
+    if (!['user_init', 'device_add', 'recovery_device_add'].includes(p.type as string)) continue
+    if (typeof p.devicePubkey === 'string') named.set(p.devicePubkey.toLowerCase(), [p.deviceId, p.deviceEncryptionPubkey])
+  }
+  return verified.activeDevicePubkeys.map(pubkey => {
+    const device = pubkey.toLowerCase()
+    const [deviceId, x25519Pubkey] = named.get(device) ?? []
+    const address = typeof deviceId === 'string' && deviceId !== '' && typeof x25519Pubkey === 'string'
+      ? { deviceId, devicePubkey: device, x25519Pubkey: x25519Pubkey.toLowerCase() }
+      : null
+    return [device, address]
+  })
+}
+
+/** Mirror of `puk::duplicate_device_id`. */
+function duplicateDeviceIdError(deviceId: string): Error {
+  return new Error(`puk_duplicate_device_id: the sigchain names more than one active device ${deviceId}`)
+}
+
+/**
+ * Mirror of `puk::puk_addresses_of` over a verified chain (`hub_chain::call`
+ * `pukAddresses`): every active device's address, refusing a device with none
+ * (`puk_no_address`) and two under one device ID (`puk_duplicate_device_id`).
+ */
+export function pukAddressesMock(chain: unknown): MockPukAddress[] {
+  const addresses = activeAddressesMock(servedLinksMock(chain)).map(([device, address]) => {
+    if (!address) throw new Error(`puk_no_address: the sigchain names no device ID and X25519 key for active device ${device}`)
+    return address
+  })
+  const ids = new Set<string>()
+  for (const { deviceId } of addresses) {
+    if (ids.has(deviceId)) throw duplicateDeviceIdError(deviceId)
+    ids.add(deviceId)
+  }
+  return addresses
+}
+
 /**
  * Mirror of `puk::own_puk_address_of` over a verified chain (`hub_chain::
  * own_puk_address_in`): the device ID and X25519 key the link that added the
  * active device whose signing key is `devicePubkey` names, which must be the
- * X25519 key the device holds. Never the device's local ID (#4036).
+ * X25519 key the device holds, and which no other active device shares.
+ * Never the device's local ID (#4036).
  */
 export function ownPukAddressMock(
   chain: unknown,
   device: { signingPubkeyHex: string; encryptionPubkeyHex: string },
 ): MockPukAddress {
-  const served = (chain as { links?: unknown[] } | null)?.links
-  if (!Array.isArray(served)) throw new Error('pukAddresses: links is required')
-  const links = served.map(crateShapeMock)
-  const verified = verifySigchainMock(links)
+  const active = activeAddressesMock(servedLinksMock(chain))
   const want = device.signingPubkeyHex.toLowerCase()
-  if (!verified.activeDevicePubkeys.some(p => p.toLowerCase() === want)) {
-    throw new Error(`puk_no_address: the sigchain does not authorise device ${device.signingPubkeyHex}`)
-  }
-  let address: MockPukAddress | null = null
-  for (const link of links) {
-    const p = JSON.parse(link.payloadJson) as Record<string, unknown>
-    if (!['user_init', 'device_add', 'recovery_device_add'].includes(p.type as string)) continue
-    if (typeof p.devicePubkey !== 'string' || p.devicePubkey.toLowerCase() !== want) continue
-    address = typeof p.deviceId === 'string' && p.deviceId !== '' && typeof p.deviceEncryptionPubkey === 'string'
-      ? { deviceId: p.deviceId, devicePubkey: want, x25519Pubkey: p.deviceEncryptionPubkey.toLowerCase() }
-      : null
-  }
+  const entry = active.find(([pubkey]) => pubkey === want)
+  if (!entry) throw new Error(`puk_no_address: the sigchain does not authorise device ${device.signingPubkeyHex}`)
+  const address = entry[1]
   if (!address) throw new Error(`puk_no_address: the sigchain names no device ID and X25519 key for device ${device.signingPubkeyHex}`)
   if (address.x25519Pubkey !== device.encryptionPubkeyHex.toLowerCase()) {
     throw new Error(`puk_no_address: the sigchain names another X25519 key for device ${device.signingPubkeyHex} than the one it holds`)
+  }
+  if (active.some(([pubkey, other]) => pubkey !== want && other?.deviceId === address.deviceId)) {
+    throw duplicateDeviceIdError(address.deviceId)
   }
   return address
 }
@@ -629,11 +673,26 @@ export function deriveSecretboxKeyMock(seed: Uint8Array, generation: number): Ui
   return deriveSubkey(seed, LABEL_PUK_SECRETBOX, generation)
 }
 
-/** Mirror of `puk::rotate_puk`. */
+/**
+ * Mirror of `hub_chain::rotate_puk_in`: the rotating device must hold its own
+ * address in `chain`, and the recipients are every active device's address
+ * there — never a list the caller names.
+ */
+export async function rotatePukInMock(
+  oldSeed: Uint8Array,
+  oldGen: number,
+  chain: unknown,
+  device: { signingPubkeyHex: string; encryptionPubkeyHex: string },
+): ReturnType<typeof rotatePukMock> {
+  ownPukAddressMock(chain, device)
+  return rotatePukMock(oldSeed, oldGen, pukAddressesMock(chain))
+}
+
+/** Mirror of the crate-private `puk::rotate_puk`: seals to `recipients` as given. */
 export async function rotatePukMock(
   oldSeed: Uint8Array,
   oldGen: number,
-  remainingDevices: Array<[string, string]>,
+  recipients: MockPukAddress[],
 ): Promise<{
   state: MockPukState
   deviceEnvelopes: Array<{ deviceId: string; envelope: MockHpkeEnvelope }>
@@ -644,9 +703,9 @@ export async function rotatePukMock(
   const state = derivePukSubkeysMock(newSeed, newGen)
   const clkrChainLinkHex = encryptClkrLink(oldSeed, deriveSecretboxKeyMock(newSeed, newGen), newGen)
   const deviceEnvelopes = await Promise.all(
-    remainingDevices.map(async ([deviceId, pubkeyHex]) => ({
+    recipients.map(async ({ deviceId, x25519Pubkey }) => ({
       deviceId,
-      envelope: await hpkeSealMock(newSeed, pubkeyHex, LABEL_PUK_WRAP_TO_DEVICE, pukWrapAad(deviceId)),
+      envelope: await hpkeSealMock(newSeed, x25519Pubkey, LABEL_PUK_WRAP_TO_DEVICE, pukWrapAad(deviceId)),
     })),
   )
   return { state, deviceEnvelopes, clkrChainLinkHex }
