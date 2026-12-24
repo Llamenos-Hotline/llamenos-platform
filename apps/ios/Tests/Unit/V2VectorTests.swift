@@ -76,7 +76,14 @@ final class V2VectorTests: XCTestCase {
         XCTAssertEqual(state.encryptionPubkeyHex, f.recipientPubkeyHex)
         XCTAssertEqual(f.positives.count, 18, "a shape has no vector")
         for p in f.positives {
-            XCTAssertEqual(try mobileShapeOpen(shape: try shape(p.shape), aadFields: p.aadFields, envelope: p.envelope.ffi), p.plaintextHex, p.shape)
+            let s = try shape(p.shape)
+            if s == .pukSeed || s == .recoveryPukSeed {
+                // A PUK seed never reaches Swift (#4041): the generic open refuses it.
+                // The crate opens these vectors itself (ffi_v3.rs v2_vector_tests).
+                XCTAssertEqual(codeOfFailure { _ = try mobileShapeOpen(shape: s, aadFields: p.aadFields, envelope: p.envelope.ffi) }, "invalid_input", p.shape)
+                continue
+            }
+            XCTAssertEqual(try mobileShapeOpen(shape: s, aadFields: p.aadFields, envelope: p.envelope.ffi), p.plaintextHex, p.shape)
         }
         for n in f.negatives {
             let s = try shape(n.shape)

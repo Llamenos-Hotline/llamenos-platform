@@ -2587,12 +2587,28 @@ mod v2_vector_tests {
         let shape_of =
             |v: &serde_json::Value| -> Shape { serde_json::from_value(v.clone()).unwrap() };
         for p in f["positives"].as_array().unwrap() {
-            let pt = mobile_shape_open(
-                shape_of(&p["shape"]),
-                strings(&p["aadFields"]),
-                serde_json::from_value(p["envelope"].clone()).unwrap(),
-            )
-            .unwrap();
+            let shape = shape_of(&p["shape"]);
+            let envelope: HpkeEnvelope = serde_json::from_value(p["envelope"].clone()).unwrap();
+            if PUK_SEED_SHAPES.contains(&shape) {
+                // A PUK seed never reaches the host (#4041): the generic open
+                // refuses it, and the vector opens only inside the crate.
+                assert!(
+                    mobile_shape_open(shape, strings(&p["aadFields"]), envelope.clone()).is_err(),
+                    "{shape:?}"
+                );
+                let pt = with_secrets(|secrets, _| {
+                    shape::open_from(
+                        &secrets.encryption_seed,
+                        shape,
+                        &strings(&p["aadFields"]),
+                        &envelope,
+                    )
+                })
+                .unwrap();
+                assert_eq!(hex::encode(&*pt), p["plaintextHex"].as_str().unwrap());
+                continue;
+            }
+            let pt = mobile_shape_open(shape, strings(&p["aadFields"]), envelope).unwrap();
             assert_eq!(pt, p["plaintextHex"].as_str().unwrap());
         }
         for n in f["negatives"].as_array().unwrap() {
