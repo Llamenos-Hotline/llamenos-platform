@@ -583,6 +583,21 @@ pub(crate) fn generate_sealed_document() -> Value {
         json!({"format": 2, "doc": d, "tier": tier, "header": rewrapped, "to": {"kind": "purpose", "subject": "members"}}),
         "rewrap_new_reader",
     ));
+    // #3716 ruling 2, bounded (#4034 review F1): an admin re-wraps another
+    // group's header through a thread tier's admin header only to a group the
+    // chain proves already read the tier. A server-served header naming a
+    // purpose group (here `members`, at an epoch nobody holds) proves nothing,
+    // so nothing is wrapped to it.
+    let message = json!({"hub": HUB, "typeRef": "message", "doc": "m-1", "schemaVersion": 1, "thread": "conv-1"});
+    let mut fabricated = rewrapped.clone();
+    fabricated.rid = f2.group_id("members");
+    fabricated.epoch = 99;
+    steps.push(bad(
+        "an admin's re-wrap through the admin header to a group the chain does not prove read the thread",
+        "rewrap",
+        json!({"format": 2, "doc": message, "tier": "message", "header": fabricated, "via": [rewrapped], "to": {"kind": "purpose", "subject": "members"}}),
+        "reader_not_declared",
+    ));
 
     // A header sealed to a key of another format is refused at seal time.
     let mut wrong = ctx.current_recipient(&admin_group).unwrap();
