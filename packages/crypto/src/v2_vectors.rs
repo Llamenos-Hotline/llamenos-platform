@@ -1289,6 +1289,23 @@ pub(crate) fn generate_thread_key() -> Value {
         ),
         sealed: gen3.sealed.clone(),
     };
+    // The reader set's shape (§2.7): admins and at most one other group. The
+    // headers are not signed, so one added to generation 2 (the responders
+    // and admins) for the admin's user group is refused, not adopted.
+    let mut three_groups = gen2.clone();
+    three_groups.sealed.headers.extend(
+        gen3.sealed
+            .headers
+            .iter()
+            .filter(|h| h.rid != f.group_id("admin"))
+            .cloned(),
+    );
+    steps.push(bad(
+        "a generation sealed to admins and two other groups",
+        "adoptThread",
+        json!({"hub": HUB, "generation": three_groups}),
+        "thread_unauthorised_signer",
+    ));
     steps.push(bad(
         "a generation signed by a hub member who reads none of its groups",
         "adoptThread",
