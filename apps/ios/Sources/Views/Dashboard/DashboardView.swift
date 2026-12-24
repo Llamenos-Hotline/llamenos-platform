@@ -18,28 +18,34 @@ struct DashboardView: View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 16) {
-                    // Offline queue banner
-                    OfflineBanner()
+                    // What sits above Hang up and arrives on its own schedule (the offline queue,
+                    // a ring on any member hub) is held at its height while a finger is down, so
+                    // it cannot move Hang up out from under a tap (#4065).
+                    VStack(spacing: 16) {
+                        // Offline queue banner
+                        OfflineBanner()
 
-                    // Hidden identity for accessibility (BrandCard overlay blocks child identifiers)
-                    if let signingPubkey = appState.cryptoService.signingPubkeyHex {
-                        Text(signingPubkey)
-                            .font(.brandMono(.caption))
-                            .accessibilityIdentifier("dashboard-identity")
-                            .frame(height: 0)
-                            .clipped()
-                    }
+                        // Hidden identity for accessibility (BrandCard overlay blocks child identifiers)
+                        if let signingPubkey = appState.cryptoService.signingPubkeyHex {
+                            Text(signingPubkey)
+                                .font(.brandMono(.caption))
+                                .accessibilityIdentifier("dashboard-identity")
+                                .frame(height: 0)
+                                .clipped()
+                        }
 
-                    // 0. Calls that concern this volunteer (shown above everything): rings on
-                    //    any member hub, the call they answered, and their call just ended.
-                    ForEach(vm.ringingCalls) { call in
-                        IncomingCallView(
-                            call: call,
-                            answerOnPhone: vm.answerOnPhoneCallIds.contains(call.id),
-                            isAnswering: vm.answeringCallIds.contains(call.id),
-                            onAnswer: { await vm.answerCall(call) }
-                        )
+                        // 0. Calls that concern this volunteer (shown above everything): rings on
+                        //    any member hub, the call they answered, and their call just ended.
+                        ForEach(vm.ringingCalls) { call in
+                            IncomingCallView(
+                                call: call,
+                                answerOnPhone: vm.answerOnPhoneCallIds.contains(call.id),
+                                isAnswering: vm.answeringCallIds.contains(call.id),
+                                onAnswer: { await vm.answerCall(call) }
+                            )
+                        }
                     }
+                    .holdHeightWhilePressed()
 
                     if let call = vm.currentCall {
                         ActiveCallView(
@@ -101,12 +107,15 @@ struct DashboardView: View {
                         .font(.brand(.headline))
                         .fontWeight(.bold)
                     Spacer()
+                    // Locks when the finger goes down: nothing that moves afterwards can drop it,
+                    // and a press on Lock always locks (#4065).
                     Button {
                         appState.lockApp()
                     } label: {
                         Image(systemName: "lock.fill")
                             .foregroundStyle(Color.brandPrimary)
                     }
+                    .buttonStyle(CommitOnPressButtonStyle())
                     .accessibilityIdentifier("lock-app")
                 }
                 .padding(.horizontal, 16)

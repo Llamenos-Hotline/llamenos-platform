@@ -366,6 +366,8 @@ struct SettingsView: View {
 
     private var actionsSection: some View {
         Section {
+            // Locks when the finger goes down: a banner landing above the list mid-tap cannot
+            // drop it, and a press on Lock always locks (#4065).
             Button {
                 appState.lockApp()
             } label: {
@@ -376,7 +378,9 @@ struct SettingsView: View {
                     Image(systemName: "lock.fill")
                         .foregroundStyle(Color.brandAccent)
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
+            .buttonStyle(CommitOnPressButtonStyle())
             .accessibilityIdentifier("settings-lock-app")
 
             Button(role: .destructive) {
