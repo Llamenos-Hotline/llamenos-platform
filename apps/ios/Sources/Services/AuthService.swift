@@ -245,14 +245,14 @@ final class AuthService {
         // The hub chains this device verified name every member of each hub and
         // their roles: a signed-out device — and the PIN-lockout wipe, which ends
         // here — must not keep them.
-        keychainService.deleteHubChainRecords()
+        let chainsGone = keychainService.deleteHubChainRecords()
         hasStoredKeys = !keysGone
         isBiometricEnabled = false
         hubURL = nil
         // Last: a lock that cannot clear the keys from memory ends the process (#4065), and
         // nothing above may be left on the device when it does.
         cryptoService.lock()
-        return keysGone && restGone
+        return keysGone && restGone && chainsGone
     }
 
     // MARK: - Credential Validation

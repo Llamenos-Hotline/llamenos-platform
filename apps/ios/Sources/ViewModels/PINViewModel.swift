@@ -245,6 +245,10 @@ final class PINViewModel {
             errorMessage = NSLocalizedString("error_pin_locked_out", comment: "Too many attempts. Please wait.")
             return
         }
+        guard !refusedForOutstandingWipe() else {
+            pin = ""
+            return
+        }
 
         isLoading = true
         do {
@@ -260,6 +264,16 @@ final class PINViewModel {
             // Apply escalating lockout (H7)
             handleFailedAttempt()
         }
+    }
+
+    /// A lockout wipe that has not taken yet (its Keychain delete failed, #4065) refuses every
+    /// unlock, the right PIN included: the attempt limit was reached, and a wipe that failed
+    /// must never give the guesses back. It retries the wipe instead, and answers whether the
+    /// unlock was refused.
+    private func refusedForOutstandingWipe() -> Bool {
+        guard PINLockout.shouldWipeKeys(forAttempts: failedAttempts) else { return false }
+        handleFailedAttempt()
+        return true
     }
 
     /// Apply escalating lockout policy after a failed PIN attempt (H7).
@@ -302,7 +316,7 @@ final class PINViewModel {
     /// the PIN from the biometric-protected Keychain item using the authenticated
     /// context (kSecUseAuthenticationContext) — one biometric prompt, no double challenge.
     func attemptBiometricUnlock() {
-        guard isBiometricAvailable else { return }
+        guard isBiometricAvailable, !refusedForOutstandingWipe() else { return }
 
         Task { @MainActor in
             let context = LAContext()

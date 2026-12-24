@@ -220,3 +220,45 @@ struct AppStateSecurityFailureTests {
         #expect(state.authService.hasStoredKeys)
     }
 }
+
+/// A PIN-lockout wipe whose Keychain delete does not take must never give the guesses back
+/// (#4065): while it is outstanding, every unlock is refused, the right PIN included, and the
+/// wipe is retried instead.
+@MainActor
+@Suite("PIN lockout wipe that does not take")
+struct LockoutWipeFailureTests {
+
+    @Test func theRightPinIsRefusedWhileALockoutWipeIsOutstanding() throws {
+        let pin = "12345678"
+        let crypto = CryptoService()
+        crypto.lockFailureNotice = LockFailureNotice(
+            marker: FileManager.default.temporaryDirectory
+                .appendingPathComponent(UUID().uuidString, isDirectory: true)
+                .appendingPathComponent("lock-failure-notice")
+        )
+        let keychain = KeychainService()
+        let auth = AuthService(cryptoService: crypto, keychainService: keychain)
+        _ = try auth.createNewIdentity(pin: pin, enableBiometric: false)
+        crypto.lock()
+        defer {
+            keychain.secItemDelete = { SecItemDelete($0) }
+            auth.logout()
+            keychain.clearLockoutState()
+        }
+        // The attempt limit was reached, and from here on the Keychain refuses to delete.
+        keychain.setLockoutAttempts(PINLockout.maxAttempts)
+        keychain.secItemDelete = { _ in errSecInteractionNotAllowed }
+        var unlocked = false
+        let viewModel = PINViewModel(mode: .unlock, authService: auth, keychainService: keychain) {
+            unlocked = true
+        }
+
+        viewModel.onPINComplete(pin)
+
+        #expect(!unlocked, "the right PIN must not unlock keys a lockout wipe was meant to destroy")
+        #expect(!crypto.isUnlocked)
+        #expect(viewModel.errorMessage == NSLocalizedString("one_tap_wipe_incomplete", comment: ""))
+        #expect(keychain.getLockoutAttempts() >= PINLockout.maxAttempts, "the attempt counter is kept")
+        #expect(try keychain.retrieve(key: KeychainKey.encryptedKeys) != nil, "the keys are still stored, as it says")
+    }
+}

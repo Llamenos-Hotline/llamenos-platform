@@ -203,7 +203,9 @@ final class KeychainService: @unchecked Sendable {
     /// Delete every item whose account name starts with `prefix` — for records kept
     /// one per id (`hub-chain-held:<hubId>`), whose names no fixed list can hold.
     /// Reads account names only, never an item's data, so no biometric prompt.
-    func delete(accountPrefix prefix: String) {
+    /// Answers whether they are all gone (nothing found counts as gone).
+    @discardableResult
+    func delete(accountPrefix prefix: String) -> Bool {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
@@ -211,23 +213,31 @@ final class KeychainService: @unchecked Sendable {
             kSecMatchLimit as String: kSecMatchLimitAll,
         ]
         var result: AnyObject?
-        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess,
-              let items = result as? [[String: Any]] else { return }
+        let status = SecItemCopyMatching(query as CFDictionary, &result)
+        if status == errSecItemNotFound { return true }
+        guard status == errSecSuccess, let items = result as? [[String: Any]] else { return false }
+        var allGone = true
         for item in items {
             if let account = item[kSecAttrAccount as String] as? String, account.hasPrefix(prefix) {
-                delete(key: account)
+                allGone = delete(key: account) && allGone
             }
         }
+        return allGone
     }
 
     /// Delete the hub chains this device verified: the anchors (hub ids and heads)
     /// and every held chain. The held links name each hub's members and their roles,
     /// so a device that is signed out or wiped must not keep them (#3717).
-    func deleteHubChainRecords() {
-        delete(key: KeychainKey.hubChainAnchors)
-        delete(accountPrefix: KeychainKey.hubChainHeldPrefix)
-        // The user chains held beside them name devices too (#3729).
-        delete(key: KeychainKey.ownUserChain)
+    /// Answers whether they are all gone.
+    @discardableResult
+    func deleteHubChainRecords() -> Bool {
+        // Every delete runs, whatever an earlier one answered.
+        [
+            delete(key: KeychainKey.hubChainAnchors),
+            delete(accountPrefix: KeychainKey.hubChainHeldPrefix),
+            // The user chains held beside them name devices too (#3729).
+            delete(key: KeychainKey.ownUserChain),
+        ].allSatisfy { $0 }
     }
 
     /// Destroy all Keychain items for this app. Called during device wipe sequence.
