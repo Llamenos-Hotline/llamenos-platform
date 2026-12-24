@@ -52,6 +52,10 @@ final class AdminJobRunner: @unchecked Sendable {
         defer { lock.withLock { running = false } }
         for hubId in hubIds {
             guard case .verified? = try? await hubChain.load(hubId: hubId), let verified = hubChain.verified(hubId: hubId) else { continue }
+            // A hub on a restore hold (#3729 rule 7) may hold a short chain this device takes
+            // for current — one offline since the backup does — so no job signs anything in it
+            // until a role manager lifts the hold.
+            if hubChain.restoreHeld(hubId: hubId) { continue }
             for job in jobs where (try? job.applies(hubChain, verified.state, signer)) == true {
                 do { try await job.run(hubChain, apiService, hubId, signer, verified.state) } catch {
                     #if DEBUG

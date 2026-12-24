@@ -526,7 +526,8 @@
     "selectBackupFile": "Select backup file",
     "loginFailed": "Login failed",
     "passkeyLoginFailed": "Passkey login failed",
-    "failedUpdateAvailability": "Failed to update availability"
+    "failedUpdateAvailability": "Failed to update availability",
+    "restoreHold": "O login está pausado enquanto o servidor é restaurado a partir de um backup. Tente novamente quando um administrador do centro tiver levantado a pausa."
   },
   "authTokenLabel": "Auth Token",
   "back": "Back",
@@ -4924,7 +4925,12 @@
       "sealingStopped": "Nada novo será criptografado neste centro até que um administrador resolva isso. O servidor pode estar mostrando a você um histórico diferente do de outros membros.",
       "staleSigner": "Uma alteração recente neste centro foi assinada por um dispositivo que o proprietário já removeu ({{count}}).",
       "uncheckedTitle": "Não foi possível verificar o registro de autoridade deste centro",
-      "uncheckedBody": "Nada novo será criptografado neste centro até que a verificação seja concluída. Tentando novamente…"
+      "uncheckedBody": "Nada novo será criptografado neste centro até que a verificação seja concluída. Tentando novamente…",
+      "restoreHoldTitle": "Este centro está em pausa de restauração",
+      "restoreHoldBody": "O servidor foi restaurado a partir de um backup. Até que um administrador do centro levante a pausa, nenhuma alteração de funções ou chaves é aceita e só podem ser restauradas as alterações que os dispositivos já possuem. Mensagens e chamadas continuam.",
+      "restoreHoldLiftHint": "Levante-a somente quando um dispositivo usado desde o backup não mostrar alterações perdidas neste centro.",
+      "restoreHoldLift": "Levantar a pausa",
+      "restoreHoldLiftFailed": "A pausa não foi levantada: este dispositivo não mostra o centro como atualizado. Restaure primeiro as alterações perdidas."
     },
     "pending": {
       "title": "Aguardando um administrador confirmar seu acesso",

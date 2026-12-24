@@ -526,7 +526,8 @@
     "selectBackupFile": "Select backup file",
     "loginFailed": "Login failed",
     "passkeyLoginFailed": "Passkey login failed",
-    "failedUpdateAvailability": "Failed to update availability"
+    "failedUpdateAvailability": "Failed to update availability",
+    "restoreHold": "La connexion est suspendue pendant la restauration du serveur à partir d'une sauvegarde. Réessayez quand un administrateur du centre aura levé la pause."
   },
   "authTokenLabel": "Auth Token",
   "back": "Back",
@@ -4924,7 +4925,12 @@
       "sealingStopped": "Rien de nouveau ne sera chiffré dans ce centre tant qu'un administrateur n'aura pas résolu le problème. Le serveur vous montre peut-être un historique différent de celui des autres membres.",
       "staleSigner": "Une modification récente dans ce centre a été signée par un appareil que son propriétaire a depuis supprimé ({{count}}).",
       "uncheckedTitle": "Impossible de vérifier le registre d'autorité de ce centre",
-      "uncheckedBody": "Rien de nouveau ne sera chiffré dans ce centre tant que la vérification n'aura pas réussi. Nouvelle tentative…"
+      "uncheckedBody": "Rien de nouveau ne sera chiffré dans ce centre tant que la vérification n'aura pas réussi. Nouvelle tentative…",
+      "restoreHoldTitle": "Ce centre est en pause de restauration",
+      "restoreHoldBody": "Le serveur a été restauré à partir d'une sauvegarde. Tant qu'un administrateur du centre n'a pas levé la pause, aucun changement de rôles ou de clés n'est accepté et seuls les changements que les appareils détiennent déjà peuvent être restaurés. Les messages et les appels continuent.",
+      "restoreHoldLiftHint": "Ne la levez qu'une fois qu'un appareil utilisé depuis la sauvegarde n'indique aucun changement perdu pour ce centre.",
+      "restoreHoldLift": "Lever la pause",
+      "restoreHoldLiftFailed": "La pause n'a pas été levée : cet appareil n'indique pas que le centre est à jour. Restaurez d'abord les changements perdus."
     },
     "pending": {
       "title": "En attente de la confirmation de votre accès par un administrateur",

@@ -43,7 +43,7 @@ import { auditLog, conversations, devices, envelopeRevocationJobs, groupGrants, 
 import { AuditService } from '../../services/audit'
 import { ErasureService } from '../../services/erasure'
 import { createSettingsDomain } from '../../services/settings-domain'
-import { HubChainService } from '../../services/hub-chain'
+import { HubChainService, hubChainLockKey } from '../../services/hub-chain'
 import { GroupKeysService, V2RejectedError } from '../../services/group-keys'
 import { IdentityService, deleteRevokedDeviceGrantsInTx } from '../../services/identity'
 import { ConversationsService, InboundUnreadableError } from '../../services/conversations'
@@ -57,6 +57,7 @@ import { HUB_VALUE_SCHEMA_VERSION, HUB_VALUE_TYPE, generationDocRef, messageDocR
 import { CRYPTO_FORMAT_V2 } from '@protocol/crypto-format'
 import { CATALOG_VERSION, DEFAULT_ROLES, expandPermissions } from '@shared/permissions'
 import { requireDatabaseUrl } from '../helpers/database-url'
+import { heldHubIds, restoreHoldUntil } from '../../lib/restore-hold'
 
 const db = createDatabase(requireDatabaseUrl())
 const settings = createSettingsDomain(db)
@@ -1892,4 +1893,227 @@ describe('the re-wrap pass covers every header source (#3716)', () => {
     expect(pass.waiting).toBeGreaterThanOrEqual(1)
     expect(pass.lapsed).toBeGreaterThanOrEqual(1)
   }, SCENARIO_MS * 2)
+})
+
+describe('a restore: no irreversible deletion while a group waits on a rotation, and none under the hold (#3729)', () => {
+  /**
+   * A fax group (vol1 its one member) whose epoch-1 header sits on a document
+   * beside the `admin` header; then a rotation to epoch 2 and every grant of
+   * the group lost, as a restore from a backup older than both loses them, and
+   * the rotation replayed without grants. Epoch 2 is unheld, so the group
+   * waits on its `restore` rotation — and its epoch-1 header looks like one
+   * nobody can move, because the grant that held it went with the restore.
+   */
+  async function restoredFax() {
+    const { hubId, admin, vol1 } = await hub(true)
+    const FAX = 'conversations:claim-fax'
+    await appendSigned(hubId, admin, bundle('role-fax', [FAX]))
+    await appendSigned(hubId, admin, { type: 'role_grant', user: vol1.pubkey, bundle: 'role-fax' })
+    await rotate(hubId, admin, { kind: 'purpose', subject: `perm:${FAX}` }, 'create')
+    await grantPending(hubId, admin)
+    const fax = await groupId(hubId, { kind: 'purpose', subject: `perm:${FAX}` })
+    await admin.sync(hubId)
+    const doc = { hub: hubId, typeRef: 'fax-note', doc: crypto.randomUUID(), schemaVersion: 1 }
+    const sealed = admin.call<SealedTier>('sealTier', { doc, tier: 'summary', plaintextHex: Buffer.from('fax').toString('hex'), groups: [ADMINS, { group: fax.group }] })
+    await keys.putHeaders(db, doc, [sealed])
+    // The rotation to epoch 2, then the restore that loses it and the group's grants.
+    const before = (await chain.head(db, hubId))!
+    admin.call('loadHub', { chain: await keys.chainInput(db, hubId) })
+    const lost = admin.call<V2Rotation>('rotateGroup', { hub: hubId, signerUserHead: admin.head, target: { group: fax.group }, reason: 'restore' })
+    await chain.append(hubId, lost.link, { grants: lost.grants })
+    await db.execute(sql`DELETE FROM hub_chain_links WHERE hub_id = ${hubId} AND seq > ${before.seq}`)
+    await db.delete(groupGrants).where(and(eq(groupGrants.hubId, hubId), eq(groupGrants.groupId, fax.group)))
+    // vol1's device replays the lost rotation (any member may: #3729 rule 1).
+    await chain.append(hubId, lost.link, { caller: vol1.pubkey, replay: true })
+    return { hubId, admin, vol1, fax, doc }
+  }
+
+  it('the stale header of a group awaiting its restore rotation is blocked and counted, never deleted by ruling 1', async () => {
+    const { hubId, admin, fax, doc } = await restoredFax()
+    const view = await keys.chainView(hubId)
+    expect(view.unheld.has(fax.group)).toBe(true)
+    const page = await keys.headerWork(hubId, admin.pubkey)
+    const docs = page.cursor === 't:' ? page : null
+    expect(docs).not.toBeNull()
+    expect(page.deleted).toBe(0)
+    expect(page.waiting).toBe(1)
+    const left = (await keys.headersOf({ hub: hubId, typeRef: 'fax-note' }, [doc.doc])).get(doc.doc)!
+    expect(left.map(h => h.rid).sort()).toEqual([(await groupId(hubId, ADMINS)).group, fax.group].sort())
+  }, SCENARIO_MS)
+
+  it('under the restore hold the pass runs nowhere, and a new hub link is refused while a replay is taken', async () => {
+    const { hubId, admin, vol1 } = await hub(true)
+    await db.update(hubs).set({ restoreHoldUntil: new Date(Date.now() + 3_600_000) }).where(eq(hubs.id, hubId))
+    expect(await keys.headerWork(hubId, admin.pubkey).catch(e => e)).toMatchObject({ status: 423, code: 'restore_hold' })
+    // A new link, by its own signer, is refused: an offline admin device's job would fork the hub.
+    const head = (await chain.head(db, hubId))!
+    const link = signHubLinkMock({ hub: hubId, seq: head.seq + 1, prevHash: head.hash, signerUser: admin.pubkey, signerUserHead: admin.head, body: { type: 'role_revoke', user: vol1.pubkey, bundle: 'role-volunteer' } }, admin.seedHex)
+    expect(await chain.append(hubId, link, { caller: admin.pubkey }).catch(e => e)).toMatchObject({ status: 423, code: 'restore_hold' })
+    expect(await chain.head(db, hubId)).toEqual(head)
+    // The same link as a replay (one a restore lost) is taken, by any member.
+    await chain.append(hubId, link, { caller: vol1.pubkey, replay: true })
+    expect((await chain.head(db, hubId))!.seq).toBe(head.seq + 1)
+    // Rule 8 through the hold: a caller's message and the reply a responder's
+    // app sends as carrier plaintext (its own seal refused while the hub is
+    // behind) are both stored, sealed by the server, and read by the responder.
+    const contact = sender()
+    const { conversationId: conv, messageId: inbound } = await receive(hubId, contact, 'is anyone there?')
+    const reply = await service.addMessage({
+      conversationId: conv, direction: 'outbound', authorPubkey: vol1.pubkey, content: { format: CRYPTO_FORMAT_V2, plaintext: 'yes, we are here' },
+    })
+    await vol1.sync(hubId)
+    expect(await vol1.read(hubId, conv, inbound)).toBe('is anyone there?')
+    expect(await vol1.read(hubId, conv, reply.id)).toBe('yes, we are here')
+    // A lapsed hold holds nothing.
+    await db.update(hubs).set({ restoreHoldUntil: new Date(Date.now() - 1_000) }).where(eq(hubs.id, hubId))
+    expect((await keys.headerWork(hubId, admin.pubkey)).items).toBeDefined()
+  }, SCENARIO_MS)
+
+  /** Put `hubId` on a restore hold as the playbook does: until `until`, recording the restored head. */
+  async function restoreHold(hubId: string, until: Date): Promise<ChainHead> {
+    const restored = (await chain.head(db, hubId))!
+    await db.update(hubs).set({ restoreHoldUntil: until, restoreHeadSeq: restored.seq, restoreBehindSeq: null }).where(eq(hubs.id, hubId))
+    return restored
+  }
+
+  /** A role link `admin` signs onto `hubId`'s current head: a link a restore can lose. */
+  async function adminLink(hubId: string, admin: Client, target: Client): Promise<HubChainLink> {
+    const head = (await chain.head(db, hubId))!
+    return signHubLinkMock({ hub: hubId, seq: head.seq + 1, prevHash: head.hash, signerUser: admin.pubkey, signerUserHead: admin.head, body: { type: 'role_revoke', user: target.pubkey, bundle: 'role-volunteer' } }, admin.seedHex)
+  }
+
+  const HOUR = 3_600_000
+
+  it('no lift before a link past the restored head is back; once one is, any device that has read it lifts (the anchor is a weak, honest-device check)', async () => {
+    const { hubId, admin, vol1 } = await hub(false)
+    const restored = await restoreHold(hubId, new Date(Date.now() + HOUR))
+    // The offline device's first read moves its anchor only TO the restored
+    // head, and its head matches the server's: neither is past the restored head.
+    expect(await chain.liftRestoreHold(hubId, restored, restored)).toEqual({ kind: 'anchor_not_past', restoredSeq: restored.seq })
+    expect(await chain.liftRestoreHold(hubId, restored, { seq: 1, hash: (await chain.read(hubId, 1, 1)).links[0].entryHash })).toMatchObject({ kind: 'anchor_not_past' })
+    expect(await restoreHoldUntil(db, hubId)).not.toBeNull()
+    // A device that held the lost link replays it.
+    const lost = await adminLink(hubId, admin, vol1)
+    await chain.append(hubId, lost, { caller: vol1.pubkey, replay: true, heldSeq: lost.seq })
+    const current = { seq: lost.seq, hash: lost.entryHash }
+    // The head moved under a device that verified the restored head.
+    expect(await chain.liftRestoreHold(hubId, restored, current)).toMatchObject({ kind: 'head_moved', head: current })
+    // An anchor at the replayed seq but of another history is not on the chain.
+    expect(await chain.liftRestoreHold(hubId, current, { seq: lost.seq, hash: 'ee'.repeat(32) })).toMatchObject({ kind: 'anchor_not_past' })
+    // Still the restored head as its pre-read anchor: refused.
+    expect(await chain.liftRestoreHold(hubId, current, restored)).toMatchObject({ kind: 'anchor_not_past' })
+    // An anchor past the restored head that the server holds: the device
+    // that held it — or one offline since the backup, once it has read the
+    // replayed chain (every read moves the anchor to the server's head). What
+    // protects a device that holds lost links and has not replayed yet is the
+    // hold's time, not this check.
+    expect(await chain.liftRestoreHold(hubId, current, current)).toEqual({ kind: 'lifted', wasHeld: true, head: current })
+    expect(await restoreHoldUntil(db, hubId)).toBeNull()
+    const [row] = await db.select({ until: hubs.restoreHoldUntil, restoredSeq: hubs.restoreHeadSeq, behindSeq: hubs.restoreBehindSeq }).from(hubs).where(eq(hubs.id, hubId))
+    expect(row).toEqual({ until: null, restoredSeq: null, behindSeq: null })
+  }, SCENARIO_MS)
+
+  const behindSeq = async (hubId: string) =>
+    (await db.select({ behindSeq: hubs.restoreBehindSeq }).from(hubs).where(eq(hubs.id, hubId)))[0]?.behindSeq ?? null
+
+  it('an unverified replay records nothing, whatever head it claims, and the hold lapses at its time', async () => {
+    const { hubId, admin, vol1 } = await hub(false)
+    const restored = await restoreHold(hubId, new Date(Date.now() + HOUR))
+    // Any member can post a replay the crate refuses — here signed with the
+    // wrong key — claiming a head near the top of the seq range: it moves
+    // nothing, so it cannot keep the hub held until the operator ends it.
+    const first = await adminLink(hubId, admin, vol1)
+    const forged = signHubLinkMock({ hub: hubId, seq: first.seq, prevHash: first.prevHash, signerUser: admin.pubkey, signerUserHead: admin.head, body: first.body }, vol1.seedHex)
+    expect(await chain.append(hubId, forged, { caller: vol1.pubkey, replay: true, heldSeq: 2_147_483_647 }).catch(e => e)).toBeInstanceOf(Error)
+    // Nor does one at a position the chain does not have.
+    const farAhead = signHubLinkMock({ hub: hubId, seq: first.seq + 40, prevHash: first.entryHash, signerUser: admin.pubkey, signerUserHead: admin.head, body: first.body }, admin.seedHex)
+    expect(await chain.append(hubId, farAhead, { caller: vol1.pubkey, replay: true, heldSeq: 2_000_000_000 }).catch(e => e)).toBeInstanceOf(Error)
+    expect(await chain.head(db, hubId)).toEqual(restored)
+    expect(await behindSeq(hubId)).toBeNull()
+    await db.update(hubs).set({ restoreHoldUntil: new Date(Date.now() - 1_000) }).where(eq(hubs.id, hubId))
+    expect(await restoreHoldUntil(db, hubId)).toBeNull()
+    expect(await chain.liftRestoreHold(hubId, restored, restored)).toEqual({ kind: 'lifted', wasHeld: false, head: restored })
+  }, SCENARIO_MS)
+
+  it('the hold neither lapses nor lifts while a device has replayed a link the server lacks, a verified replay the server refused included', async () => {
+    const { hubId, admin, vol1, vol2 } = await hub(false)
+    const restored = await restoreHold(hubId, new Date(Date.now() + HOUR))
+    await db.update(hubs).set({ restoreHoldUntil: new Date(Date.now() - 1_000) }).where(eq(hubs.id, hubId))
+    // Its time has passed and nobody replayed anything: it has lapsed.
+    expect(await restoreHoldUntil(db, hubId)).toBeNull()
+    await db.update(hubs).set({ restoreHoldUntil: new Date(Date.now() + HOUR) }).where(eq(hubs.id, hubId))
+    // A replay the crate verifies but the server then refuses (a replay
+    // carries no grants) is recorded all the same: the server lacks it.
+    const first = await adminLink(hubId, admin, vol1)
+    const refused = await chain.append(hubId, first, { caller: vol1.pubkey, replay: true, heldSeq: first.seq, grants: [{} as never] }).catch(e => e)
+    expect(refused).toMatchObject({ code: 'grant_wrong_link' })
+    expect(await chain.head(db, hubId)).toEqual(restored)
+    expect(await behindSeq(hubId)).toBe(first.seq)
+    await db.update(hubs).set({ restoreHoldUntil: new Date(Date.now() - 1_000) }).where(eq(hubs.id, hubId))
+    // Its time has passed, but the server is behind: still held everywhere, and no lift.
+    expect(await restoreHoldUntil(db, hubId)).not.toBeNull()
+    expect((await heldHubIds(db, [hubId])).has(hubId)).toBe(true)
+    expect(await keys.headerWork(hubId, admin.pubkey).catch(e => e)).toMatchObject({ status: 423, code: 'restore_hold' })
+    expect(await chain.liftRestoreHold(hubId, restored, restored)).toEqual({ kind: 'chain_behind', behindSeq: first.seq, head: restored })
+    // A device holding two lost links replays the first and stops: still behind.
+    await chain.append(hubId, first, { caller: vol1.pubkey, replay: true, heldSeq: first.seq + 1 })
+    const head = { seq: first.seq, hash: first.entryHash }
+    expect(await restoreHoldUntil(db, hubId)).not.toBeNull()
+    expect(await chain.liftRestoreHold(hubId, head, head)).toEqual({ kind: 'chain_behind', behindSeq: first.seq + 1, head })
+    // Once the server holds every link a device said it holds, the lapsed hold holds nothing.
+    const second = await adminLink(hubId, admin, vol2)
+    await chain.append(hubId, second, { caller: vol1.pubkey, replay: true, heldSeq: second.seq })
+    expect(await restoreHoldUntil(db, hubId)).toBeNull()
+    expect((await heldHubIds(db, [hubId])).size).toBe(0)
+    // And a replay after the hold lapsed — a verified one, claiming more —
+    // puts no hub back on hold.
+    const third = signHubLinkMock({ hub: hubId, seq: second.seq + 1, prevHash: second.entryHash, signerUser: admin.pubkey, signerUserHead: admin.head, body: { type: 'role_grant', user: vol1.pubkey, bundle: 'role-volunteer' } }, admin.seedHex)
+    await chain.append(hubId, third, { caller: vol1.pubkey, replay: true, heldSeq: third.seq + 5 })
+    expect(await restoreHoldUntil(db, hubId)).toBeNull()
+    expect(await behindSeq(hubId)).toBe(second.seq)
+  }, SCENARIO_MS)
+
+  it('a lift waits for an append holding the chain lock, and then sees the head it moved', async () => {
+    const { hubId, admin, vol1, vol2 } = await hub(false)
+    const restored = await restoreHold(hubId, new Date(Date.now() + HOUR))
+    const pastRestored = await adminLink(hubId, admin, vol1)
+    // Make the anchor check pass on its own: the lift below names a link past the restored head.
+    await chain.append(hubId, pastRestored, { caller: vol1.pubkey, replay: true, heldSeq: pastRestored.seq })
+    const verified = { seq: pastRestored.seq, hash: pastRestored.entryHash }
+    const next = await adminLink(hubId, admin, vol2)
+    // An append holds the chain lock and has written its link, not yet committed.
+    let release!: () => void
+    let entered!: () => void
+    const gate = new Promise<void>(resolve => { release = resolve })
+    const inFlight = new Promise<void>(resolve => { entered = resolve })
+    const append = db.transaction(async (tx) => {
+      await chain.appendInTx(tx as never, hubId, next, { caller: vol1.pubkey, replay: true })
+      entered()
+      await gate
+    })
+    await inFlight
+    const lift = chain.liftRestoreHold(hubId, verified, verified)
+    // The lift must be waiting on the chain lock, never done: a lift that read
+    // the head outside it would see the uncommitted append's old head and clear.
+    const blocked = (async () => {
+      const deadline = Date.now() + 5000
+      while (Date.now() < deadline) {
+        const rows = await db.execute(sql`
+          SELECT 1 FROM pg_locks
+          WHERE locktype = 'advisory' AND NOT granted
+            AND objid::text::bigint = (hashtext(${hubChainLockKey(hubId)})::bigint & 4294967295)
+          LIMIT 1`)
+        if ([...rows].length > 0) return 'blocked' as const
+        await new Promise(resolve => setTimeout(resolve, 10))
+      }
+      return 'never waited' as const
+    })()
+    const first = await Promise.race([lift.then(() => 'settled' as const), blocked])
+    release()
+    await append
+    expect(first).toBe('blocked')
+    expect(await lift).toMatchObject({ kind: 'head_moved', head: { seq: next.seq, hash: next.entryHash } })
+    expect(await restoreHoldUntil(db, hubId)).not.toBeNull()
+    expect(restored.seq).toBeLessThan(verified.seq)
+  }, SCENARIO_MS)
 })

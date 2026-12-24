@@ -526,7 +526,8 @@
     "selectBackupFile": "Select backup file",
     "loginFailed": "Login failed",
     "passkeyLoginFailed": "Passkey login failed",
-    "failedUpdateAvailability": "Failed to update availability"
+    "failedUpdateAvailability": "Failed to update availability",
+    "restoreHold": "Koneksyon an an poz pandan y ap restore sèvè a apati yon kopi sekou. Eseye ankò lè yon administratè sant la fin leve poz la."
   },
   "authTokenLabel": "Auth Token",
   "back": "Back",
@@ -4924,7 +4925,12 @@
       "sealingStopped": "Pa gen anyen nouvo k ap chifre nan sant sa a jiskaske yon administratè rezoud sa. Sèvè a ka ap montre w yon istwa ki diferan de lòt manm yo.",
       "staleSigner": "Yon chanjman resan nan sant sa a te siyen pa yon aparèy pwopriyetè li te deja retire ({{count}}).",
       "uncheckedTitle": "Nou pa t kapab verifye dosye otorite sant sa a",
-      "uncheckedBody": "Anyen nouvo p ap chifre nan sant sa a jiskaske verifikasyon an reyisi. N ap eseye ankò…"
+      "uncheckedBody": "Anyen nouvo p ap chifre nan sant sa a jiskaske verifikasyon an reyisi. N ap eseye ankò…",
+      "restoreHoldTitle": "Sant sa a an poz pou restorasyon",
+      "restoreHoldBody": "Yo te restore sèvè a apati yon kopi sekou. Jiskaske yon administratè sant la leve poz la, okenn chanjman nan wòl oswa kle pa aksepte, epi se sèlman chanjman aparèy yo deja genyen ki ka restore. Mesaj ak apèl yo kontinye.",
+      "restoreHoldLiftHint": "Leve l sèlman lè yon aparèy ki te itilize depi kopi sekou a pa montre okenn chanjman ki pèdi pou sant sa a.",
+      "restoreHoldLift": "Leve poz la",
+      "restoreHoldLiftFailed": "Poz la pa t leve: aparèy sa a pa montre sant la ajou. Restore chanjman ki pèdi yo anvan."
     },
     "pending": {
       "title": "N ap tann yon administratè konfime aksè ou",

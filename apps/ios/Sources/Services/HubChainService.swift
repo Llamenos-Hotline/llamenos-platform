@@ -77,6 +77,11 @@ final class HubChainService: @unchecked Sendable {
     let groupKeys: GroupKeysService
     private let lock = NSLock()
     private var statuses: [String: Status] = [:]
+    /// The member hubs whose last chain read reported a restore hold (#3729 rule 7). While a
+    /// hub is held the server takes its links only as replays, so this device signs no job in
+    /// it (``restoreHeld(hubId:)``, ``AdminJobRunner``). The server leaves the field out once
+    /// the hold is lifted or lapses, so its presence is the verdict: no device clock decides it.
+    private var restoreHolds: Set<String> = []
 
     init(apiService: APIService, cryptoService: CryptoService, keychainService: KeychainService) {
         self.apiService = apiService
@@ -88,6 +93,18 @@ final class HubChainService: @unchecked Sendable {
     func status(hubId: String) -> Status? {
         lock.lock(); defer { lock.unlock() }
         return statuses[hubId]
+    }
+
+    /// Whether `hubId`'s last chain read reported a restore hold (#3729 rule 7).
+    func restoreHeld(hubId: String) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        return restoreHolds.contains(hubId)
+    }
+
+    private func recordRestoreHold(_ hubId: String, page: [String: Any]) {
+        let held = page["restoreHoldUntil"].map { !($0 is NSNull) } ?? false
+        lock.lock(); defer { lock.unlock() }
+        if held { restoreHolds.insert(hubId) } else { restoreHolds.remove(hubId) }
     }
 
     private func record(_ hubId: String, _ status: Status) -> Status {
@@ -271,6 +288,7 @@ final class HubChainService: @unchecked Sendable {
                   let pageLinks = page["links"] as? [Any] else {
                 throw APIError.requestFailed(statusCode: status, body: body)
             }
+            recordRestoreHold(hubId, page: page)
             links.append(contentsOf: pageLinks)
             guard page["hasMore"] as? Bool == true, !pageLinks.isEmpty else { return links }
         }
@@ -590,7 +608,11 @@ final class HubChainService: @unchecked Sendable {
         try await serialised(hubId) {
             for attempt in 1...Self.appendAttempts {
                 let status = try await self.loadNow(hubId: hubId)
-                guard case .behind = status else { return status }
+                guard case .behind(let servedSeq, let missing) = status else { return status }
+                // Every replay names the head this device holds (the held chain past the
+                // served head), so a restore hold neither lapses nor lifts until the
+                // server has all of it (#3729 rule 7).
+                let heldSeq = servedSeq + missing
                 // This user's own lost user-chain links go in first: the hub links
                 // re-submitted next may pin them (#3729).
                 try await self.resubmitLostOwnLinks()
@@ -606,7 +628,7 @@ final class HubChainService: @unchecked Sendable {
                         try await self.replayPinnedUserLinks(link, heldUsers: heldUsers)
                         let (code, body) = try await self.apiService.rawRequest(
                             method: "POST", path: APIService.hubPath(hubId, "/api/chain"),
-                            body: String(decoding: try JSONSerialization.data(withJSONObject: ["link": link, "replay": true]), as: UTF8.self)
+                            body: String(decoding: try JSONSerialization.data(withJSONObject: ["link": link, "replay": true, "heldSeq": heldSeq]), as: UTF8.self)
                         )
                         guard code == 201 else { throw APIError.requestFailed(statusCode: code, body: body) }
                     }

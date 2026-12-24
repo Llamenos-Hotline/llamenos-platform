@@ -50,6 +50,7 @@ import {
 } from '../lib/hub-admin'
 import { CATALOG_VERSION, catalogVersionOf } from '@shared/permissions'
 import { createLogger } from '../lib/logger'
+import { assertNotHeld, liftRestoreHoldInTx, noteRestoreReplay, type RestoreHoldLift } from '../lib/restore-hold'
 
 const log = createLogger('services.hub-chain')
 
@@ -211,6 +212,21 @@ export interface AppendOptions {
    * way by its own signer, and computing it at seal time makes the two the same.
    */
   replay?: boolean
+  /**
+   * With `replay`: the seq of the head the replaying device holds, at least
+   * the link's own seq (the body schema refuses less). During a restore hold
+   * it is recorded once the crate has verified the replayed link onto the
+   * stored chain, and only then (#3729 rule 7).
+   */
+  heldSeq?: number
+}
+
+/** {@link HubChainService.appendInTx}'s options: {@link AppendOptions}, plus what only the service's own callers pass. */
+interface AppendInTxOptions extends AppendOptions {
+  /** Store a hub's genesis: only hub creation does. */
+  genesis?: boolean
+  /** Called with the seq a verified replay recorded, before anything after the verification can refuse it. */
+  onReplayVerified?: (heldSeq: number) => void
 }
 
 export class HubChainService {
@@ -224,6 +240,11 @@ export class HubChainService {
       .orderBy(desc(hubChainLinks.seq))
       .limit(1)
     return row ? { seq: row.seq, hash: row.hash } : null
+  }
+
+  /** The head `hubId`'s stored chain is at now, or `null` for a hub with none. */
+  async currentHead(hubId: string): Promise<ChainHead | null> {
+    return this.head(this.db, hubId)
   }
 
   /** Links with `seq >= from`, at most `limit`, ascending — the client's fetch-forward read. */
@@ -278,7 +299,7 @@ export class HubChainService {
    * rotation's grants (#3247) — run after the link is stored, so it sees the
    * chain the link extends. A throw from it refuses the link with it.
    */
-  async appendInTx(tx: Tx, hubId: string, link: HubChainLink, opts: AppendOptions & { genesis?: boolean } = {}): Promise<AppendEffects> {
+  async appendInTx(tx: Tx, hubId: string, link: HubChainLink, opts: AppendInTxOptions = {}): Promise<AppendEffects> {
     if (link.hub !== hubId) {
       throw new HubChainRejectedError('chain_hub_mismatch', `The link names hub ${link.hub}, not ${hubId}`)
     }
@@ -301,6 +322,12 @@ export class HubChainService {
     // Taken before the chain lock — the order HubService.createHub takes them in.
     await lockHubAdminSets(tx, [hubId])
     await lockHubChainExclusive(tx, hubId)
+    // The restore hold (#3729 rule 7): while the restored chain may be short,
+    // only a link a device already verified goes on it. A new one — an
+    // offline admin device's job, a role change — would take a position other
+    // devices hold a different link for. A genesis founds a new hub, which no
+    // restore covered.
+    if (!opts.replay && !opts.genesis) await assertNotHeld(tx, hubId, 'A new hub link is refused')
     const head = await this.head(tx, hubId)
     const expectedSeq = (head?.seq ?? 0) + 1
     if (link.seq !== expectedSeq || (link.prevHash ?? null) !== (head?.hash ?? null)) {
@@ -309,6 +336,20 @@ export class HubChainService {
     const stored = head ? await this.allLinks(tx, hubId) : []
     const before = stored.length > 0 ? (await this.verify(tx, stored)).state : null
     const verified = await this.verify(tx, [...stored, link])
+    // A replay during a restore hold that the crate verified onto the stored
+    // chain tells the server it is behind, up to the head its device says it
+    // holds: the hold then neither lapses nor lifts until the server holds
+    // that much (#3729 rule 7). Only a verified one: an unverified replay —
+    // any member can post one — would otherwise keep a hub held until the
+    // operator ended it. Recorded here, in the transaction that stores the
+    // link, so a lift (which locks the hub row under the chain lock) never
+    // sees the link without the record; a refusal after this point records it
+    // again on its own (`append`).
+    if (opts.replay && link.hub === hubId) {
+      const heldSeq = Math.max(link.seq, opts.heldSeq ?? 0)
+      await noteRestoreReplay(tx, hubId, heldSeq)
+      opts.onReplayVerified?.(heldSeq)
+    }
     // The crate decides validity; the server refuses only a link that would
     // strand the hub — after it, no member who can act could sign a role link.
     await assertChainKeepsRoleManagers(tx, before, verified.state)
@@ -368,7 +409,32 @@ export class HubChainService {
   }
 
   async append(hubId: string, link: HubChainLink, opts: AppendOptions = {}): Promise<AppendEffects> {
-    return this.db.transaction(tx => this.appendInTx(tx, hubId, link, opts))
+    // A replay the crate verified but the server then refused — a server
+    // check the link fails on the restored state — is a link the server
+    // lacks all the same: its record, rolled back with the refusal, is
+    // written again on its own, so the hold neither lapses nor lifts while
+    // the server is behind it (#3729 rule 7).
+    let verifiedReplay: number | null = null
+    try {
+      return await this.db.transaction(tx => this.appendInTx(tx, hubId, link, { ...opts, onReplayVerified: (seq) => { verifiedReplay = seq } }))
+    } catch (err) {
+      if (verifiedReplay !== null) await noteRestoreReplay(this.db, hubId, verifiedReplay)
+      throw err
+    }
+  }
+
+  /**
+   * Lift `hubId`'s restore hold (#3729 rule 7) for a device that verified the
+   * chain at `verified` and held `anchor` before that read. The head read,
+   * the checks and the clear are one transaction under the chain lock taken
+   * exclusively — the lock every append takes — so no link lands between the
+   * check and the clear.
+   */
+  async liftRestoreHold(hubId: string, verified: ChainHead, anchor: ChainHead): Promise<RestoreHoldLift> {
+    return this.db.transaction(async (tx) => {
+      await lockHubChainExclusive(tx, hubId)
+      return liftRestoreHoldInTx(tx, hubId, await this.head(tx, hubId), verified, anchor)
+    })
   }
 
   // --- Members whose account left (#2961 Model 3) ---

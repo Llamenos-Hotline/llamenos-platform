@@ -338,6 +338,7 @@ class HubChainCancellationTest {
                 HubChainService.Status.Verified(1, "1".repeat(64), 0)
             }
             coEvery { managesRoles(any(), any()) } returns true
+            every { restoreHeld(any()) } returns false
         }
     }
 

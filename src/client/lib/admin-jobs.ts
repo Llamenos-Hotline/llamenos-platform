@@ -26,7 +26,7 @@ import type { HubChainState, HubChainVerified, HubInviteVerified, LinkIntent } f
 import type { HubPendingMember } from '@protocol/schemas/invites'
 import { getErasedMembers, getPendingMembers } from './api'
 import { isDeferredRequest } from './api/client'
-import { appendIntents, appendKeyringLinks, catalogPlanIntents, catalogUpgradePending, chainPermissionsFor, completeUnfinishedFounding, foundingIsShippedWork, loadHubChain, managesRoles, ROLE_MANAGEMENT_PERMISSION, shippedCatalogPlan, signMemberIn, verifyInviteRecords, type CatalogBundleStep } from './hub-chain'
+import { appendIntents, appendKeyringLinks, catalogPlanIntents, catalogUpgradePending, chainPermissionsFor, completeUnfinishedFounding, foundingIsShippedWork, hubRestoreHeld, loadHubChain, managesRoles, ROLE_MANAGEMENT_PERMISSION, shippedCatalogPlan, signMemberIn, verifyInviteRecords, type CatalogBundleStep } from './hub-chain'
 import { grantPendingEpochs, missingRotationPolicies, nextGroupEpochLink, nextOwnUserGroupLink, noteErasureRevoked, rewrapStaleHeaders } from './group-keys'
 import { ADMINS_GROUP, HEADER_WORK_PERMISSIONS } from '@protocol/schemas/sealed'
 import { permissionGranted } from '@shared/permissions'
@@ -454,6 +454,10 @@ async function runAdminJobsNow(hubIds: readonly string[], signer: string, jobs: 
     // unverified state. Each job decides again from the head it signs on.
     const status = statuses[i]
     if (status?.kind !== 'verified') continue
+    // A hub on a restore hold (#3729 rule 7) may hold a short chain this
+    // device takes for current — one offline since the backup does — so no
+    // job signs anything in it until a role manager lifts the hold.
+    if (hubRestoreHeld(hubId)) continue
     for (const job of jobs) {
       if (!job.applies(status.verified.state, signer)) continue
       await job.run(hubId, signer, status.verified.state).catch((err: unknown) => {

@@ -526,7 +526,8 @@
     "selectBackupFile": "Select backup file",
     "loginFailed": "Login failed",
     "passkeyLoginFailed": "Passkey login failed",
-    "failedUpdateAvailability": "Failed to update availability"
+    "failedUpdateAvailability": "Failed to update availability",
+    "restoreHold": "Die Anmeldung ist angehalten, während der Server aus einer Sicherung wiederhergestellt wird. Versuchen Sie es erneut, sobald ein Hub-Admin die Sperre aufgehoben hat."
   },
   "authTokenLabel": "Auth Token",
   "back": "Back",
@@ -4924,7 +4925,12 @@
       "sealingStopped": "In diesem Hub wird nichts Neues verschlüsselt, bis ein Admin das Problem behebt. Der Server zeigt Ihnen möglicherweise einen anderen Verlauf als anderen Mitgliedern.",
       "staleSigner": "Eine kürzliche Änderung in diesem Hub wurde von einem Gerät signiert, das sein Besitzer inzwischen entfernt hat ({{count}}).",
       "uncheckedTitle": "Das Berechtigungsprotokoll dieses Hubs konnte nicht geprüft werden",
-      "uncheckedBody": "Bis die Prüfung gelingt, wird in diesem Hub nichts Neues verschlüsselt. Neuer Versuch läuft…"
+      "uncheckedBody": "Bis die Prüfung gelingt, wird in diesem Hub nichts Neues verschlüsselt. Neuer Versuch läuft…",
+      "restoreHoldTitle": "Dieser Hub ist wegen einer Wiederherstellung angehalten",
+      "restoreHoldBody": "Der Server wurde aus einer Sicherung wiederhergestellt. Bis ein Hub-Admin die Sperre aufhebt, werden keine Änderungen an Rollen oder Schlüsseln angenommen, und nur Änderungen, die Geräte bereits besitzen, können wiederhergestellt werden. Nachrichten und Anrufe laufen weiter.",
+      "restoreHoldLiftHint": "Heben Sie sie erst auf, wenn ein seit der Sicherung genutztes Gerät für diesen Hub keine verlorenen Änderungen mehr zeigt.",
+      "restoreHoldLift": "Sperre aufheben",
+      "restoreHoldLiftFailed": "Die Sperre wurde nicht aufgehoben: Dieses Gerät zeigt den Hub nicht als aktuell an. Stellen Sie zuerst die verlorenen Änderungen wieder her."
     },
     "pending": {
       "title": "Warten auf die Bestätigung Ihres Zugangs durch einen Admin",

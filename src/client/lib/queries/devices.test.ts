@@ -14,7 +14,8 @@ vi.mock('@/lib/api', () => ({
 vi.mock('@/lib/user-identity', () => ({
   appendDeviceRemoval: vi.fn(async () => { mocks.steps.push('signed-remove') }),
 }))
-vi.mock('@/lib/key-manager', () => ({ isUnlocked: () => true, getPublicKeyHex: () => 'a'.repeat(64) }))
+// webauthn.ts reaches api/client, whose offline queue subscribes to unlocks at import.
+vi.mock('@/lib/key-manager', () => ({ isUnlocked: () => true, getPublicKeyHex: () => 'a'.repeat(64), onUnlock: () => () => {} }))
 const { VERIFIED, HEAD_AFTER_REMOVAL } = vi.hoisted(() => ({
   VERIFIED: { state: { groups: [] } },
   HEAD_AFTER_REMOVAL: { seq: 5, hash: 'e'.repeat(64) },

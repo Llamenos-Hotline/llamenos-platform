@@ -196,7 +196,8 @@
     "selectBackupFile": "Pelê hilanînê hilbijêre",
     "passkeyLoginFailed": "Têketina bi kilîda derbasbûnê bi ser neket",
     "loginFailed": "Login failed",
-    "failedUpdateAvailability": "Failed to update availability"
+    "failedUpdateAvailability": "Failed to update availability",
+    "restoreHold": "Têketin dema ku server ji paşkopiyê tê vegerandin hatiye rawestandin. Dema rêveberekî navendê rawestan rakir dîsa biceribîne."
   },
   "banList": {
     "add": "Qedexekirin Lê Zêde Bike",
@@ -4922,7 +4923,12 @@
       "sealingStopped": "Heta ku rêveberek vê çareser neke, tiştekî nû di vê navendê de nayê şîfrekirin. Dibe ku server dîrokeke cuda ji ya endamên din nîşanî te bide.",
       "staleSigner": "Guhertineke nû ya vê navendê bi amûreke ku xwediyê wê jê birî hatiye îmzekirin ({{count}}).",
       "uncheckedTitle": "Tomara desthilatê ya vê navendê nehat kontrolkirin",
-      "uncheckedBody": "Heta ku kontrol bi ser bikeve, tiştekî nû di vê navendê de nayê şîfrekirin. Dîsa tê ceribandin…"
+      "uncheckedBody": "Heta ku kontrol bi ser bikeve, tiştekî nû di vê navendê de nayê şîfrekirin. Dîsa tê ceribandin…",
+      "restoreHoldTitle": "Ev navend ji ber vegerandinê hatiye rawestandin",
+      "restoreHoldBody": "Server ji paşkopiyekê hat vegerandin. Heta rêveberekî navendê rawestanê ranake, tu guhertina rol an mifteyan nayê qebûlkirin û tenê guhertinên ku amûr berê hene dikarin bên vegerandin. Peyam û bang berdewam dikin.",
+      "restoreHoldLiftHint": "Tenê wê rake dema amûrek ku ji paşkopiyê ve tê bikaranîn ji bo vê navendê tu guhertinên winda nîşan nede.",
+      "restoreHoldLift": "Rawestanê rake",
+      "restoreHoldLiftFailed": "Rawestan nehat rakirin: ev amûr navendê nûkirî nîşan nade. Pêşî guhertinên winda vegerîne."
     },
     "pending": {
       "title": "Li benda pejirandina gihîştina te ji aliyê rêveberekî ve",

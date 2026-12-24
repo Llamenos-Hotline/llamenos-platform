@@ -11,6 +11,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -294,11 +295,28 @@ class HubChainService @Inject constructor(
 
     // ── Load ──
 
+    /**
+     * The member hubs whose last chain read reported a restore hold (#3729 rule 7). While a hub
+     * is held the server takes its links only as replays, so this device signs no job in it
+     * ([restoreHeld]; [AdminJobRunner]). The server leaves the field out once the hold is lifted
+     * or lapses, so its presence is the verdict: no device clock decides it.
+     */
+    private val restoreHolds = MutableStateFlow<Set<String>>(emptySet())
+
+    /** Whether [hubId]'s last chain read reported a restore hold. */
+    fun restoreHeld(hubId: String): Boolean = hubId in restoreHolds.value
+
+    private fun recordRestoreHold(hubId: String, page: JsonObject) {
+        val held = page["restoreHoldUntil"].let { it != null && it !is JsonNull }
+        restoreHolds.update { if (held) it + hubId else it - hubId }
+    }
+
     /** Every link, as the server's raw JSON. Pages are contiguous from seq 1. */
     private suspend fun fetchLinks(hubId: String): List<JsonElement> {
         val links = mutableListOf<JsonElement>()
         while (true) {
             val page = apiService.request<JsonObject>("GET", apiService.hubPath(hubId, "/api/chain?from=${links.size + 1}"))
+            recordRestoreHold(hubId, page)
             val pageLinks = page["links"]?.jsonArray ?: JsonArray(emptyList())
             links.addAll(pageLinks)
             val hasMore = page["hasMore"]?.jsonPrimitive?.content == "true"
@@ -605,6 +623,10 @@ class HubChainService @Inject constructor(
             // next may pin them (#3729).
             resubmitLostOwnLinks()
             val heldUsers = held(hubId)?.userChains ?: emptyList()
+            // Every replay names the head this device holds (the held chain past the served
+            // head), so a restore hold neither lapses nor lifts until the server has all of
+            // it (#3729 rule 7).
+            val heldSeq = behind.servedSeq + behind.resubmit.size
             try {
                 for (link in behind.resubmit) {
                     // Then, link by link, the signer's lost user-chain links up to the head
@@ -615,7 +637,7 @@ class HubChainService @Inject constructor(
                     apiService.request<JsonObject>(
                         "POST",
                         apiService.hubPath(hubId, "/api/chain"),
-                        buildJsonObject { put("link", link); put("replay", true) },
+                        buildJsonObject { put("link", link); put("replay", true); put("heldSeq", heldSeq) },
                     )
                 }
             } catch (e: ApiException) {

@@ -3142,7 +3142,7 @@
     {
       "functionName": "getHubChainPage",
       "file": "src/client/lib/api/hub-chain.ts",
-      "line": 16,
+      "line": 19,
       "method": "GET",
       "pathPattern": "/hubs/:param/chain",
       "serverPath": "/api/hubs/:hubId/chain",
@@ -3157,9 +3157,29 @@
       }
     },
     {
+      "functionName": "liftHubRestoreHold",
+      "file": "src/client/lib/api/hub-chain.ts",
+      "line": 29,
+      "method": "POST",
+      "pathPattern": "/hubs/:param/chain/hold/lift",
+      "serverPath": "/api/hubs/:hubId/chain/hold/lift",
+      "body": {
+        "verdict": "BOUND",
+        "clientType": "LiftRestoreHoldBody",
+        "schemaIdent": "liftRestoreHoldBodySchema",
+        "schemaTypeAlias": "LiftRestoreHoldBody"
+      },
+      "response": {
+        "verdict": "BOUND",
+        "clientType": "LiftRestoreHoldResponse",
+        "schemaIdent": "liftRestoreHoldResponseSchema",
+        "schemaTypeAlias": "LiftRestoreHoldResponse"
+      }
+    },
+    {
       "functionName": "appendHubChainLink",
       "file": "src/client/lib/api/hub-chain.ts",
-      "line": 30,
+      "line": 46,
       "method": "POST",
       "pathPattern": "/hubs/:param/chain",
       "serverPath": "/api/hubs/:hubId/chain",
@@ -3180,7 +3200,7 @@
     {
       "functionName": "getHubFounding",
       "file": "src/client/lib/api/hub-chain.ts",
-      "line": 39,
+      "line": 55,
       "method": "GET",
       "pathPattern": "/hubs/founding",
       "serverPath": "/api/hubs/founding",
@@ -3197,7 +3217,7 @@
     {
       "functionName": "getHubBundles",
       "file": "src/client/lib/api/hub-chain.ts",
-      "line": 48,
+      "line": 64,
       "method": "GET",
       "pathPattern": "/hubs/:param/bundles",
       "serverPath": "/api/hubs/:hubId/bundles",
@@ -3214,7 +3234,7 @@
     {
       "functionName": "getErasedMembers",
       "file": "src/client/lib/api/hub-chain.ts",
-      "line": 56,
+      "line": 72,
       "method": "GET",
       "pathPattern": "/hubs/:param/erased-members",
       "serverPath": "/api/hubs/:hubId/erased-members",
@@ -3231,7 +3251,7 @@
     {
       "functionName": "getPendingMembers",
       "file": "src/client/lib/api/hub-chain.ts",
-      "line": 63,
+      "line": 79,
       "method": "GET",
       "pathPattern": "/hubs/:param/pending-members",
       "serverPath": "/api/hubs/:hubId/pending-members",
@@ -3248,7 +3268,7 @@
     {
       "functionName": "rejectPendingMember",
       "file": "src/client/lib/api/hub-chain.ts",
-      "line": 68,
+      "line": 84,
       "method": "DELETE",
       "pathPattern": "/hubs/:param/pending-members/:param",
       "serverPath": "/api/hubs/:hubId/pending-members/:pubkey",
@@ -3265,7 +3285,7 @@
     {
       "functionName": "getMyPendingHubs",
       "file": "src/client/lib/api/hub-chain.ts",
-      "line": 73,
+      "line": 89,
       "method": "GET",
       "pathPattern": "/hubs/pending",
       "serverPath": "/api/hubs/pending",
@@ -3282,7 +3302,7 @@
     {
       "functionName": "getPendingHubChainPage",
       "file": "src/client/lib/api/hub-chain.ts",
-      "line": 78,
+      "line": 94,
       "method": "GET",
       "pathPattern": "/hubs/pending/:param/chain",
       "serverPath": "/api/hubs/pending/:hubId/chain",

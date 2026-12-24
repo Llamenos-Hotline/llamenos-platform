@@ -526,7 +526,8 @@
     "selectBackupFile": "Select backup file",
     "loginFailed": "Login failed",
     "passkeyLoginFailed": "Passkey login failed",
-    "failedUpdateAvailability": "Failed to update availability"
+    "failedUpdateAvailability": "Failed to update availability",
+    "restoreHold": "Đăng nhập đang tạm dừng trong khi máy chủ được khôi phục từ bản sao lưu. Hãy thử lại khi quản trị viên trung tâm đã gỡ tạm dừng."
   },
   "authTokenLabel": "Auth Token",
   "back": "Back",
@@ -4924,7 +4925,12 @@
       "sealingStopped": "Sẽ không có gì mới được mã hóa trong trung tâm này cho đến khi quản trị viên giải quyết. Máy chủ có thể đang hiển thị cho bạn lịch sử khác với các thành viên khác.",
       "staleSigner": "Một thay đổi gần đây trong trung tâm này được ký bởi một thiết bị mà chủ sở hữu đã gỡ bỏ ({{count}}).",
       "uncheckedTitle": "Không thể kiểm tra hồ sơ thẩm quyền của trung tâm này",
-      "uncheckedBody": "Sẽ không có gì mới được mã hóa trong trung tâm này cho đến khi kiểm tra thành công. Đang thử lại…"
+      "uncheckedBody": "Sẽ không có gì mới được mã hóa trong trung tâm này cho đến khi kiểm tra thành công. Đang thử lại…",
+      "restoreHoldTitle": "Trung tâm này đang tạm dừng để khôi phục",
+      "restoreHoldBody": "Máy chủ đã được khôi phục từ bản sao lưu. Cho đến khi quản trị viên trung tâm gỡ tạm dừng, không thay đổi vai trò hay khóa nào được chấp nhận và chỉ những thay đổi mà thiết bị đã có mới được khôi phục. Tin nhắn và cuộc gọi vẫn tiếp tục.",
+      "restoreHoldLiftHint": "Chỉ gỡ khi một thiết bị được dùng từ sau bản sao lưu không còn hiển thị thay đổi bị mất cho trung tâm này.",
+      "restoreHoldLift": "Gỡ tạm dừng",
+      "restoreHoldLiftFailed": "Chưa gỡ tạm dừng: thiết bị này không cho thấy trung tâm đã cập nhật. Hãy khôi phục các thay đổi bị mất trước."
     },
     "pending": {
       "title": "Đang chờ quản trị viên xác nhận quyền truy cập của bạn",

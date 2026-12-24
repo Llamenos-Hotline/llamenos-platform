@@ -196,7 +196,8 @@
     "selectBackupFile": "Kaji archivo de respaldo",
     "passkeyLoginFailed": "Ñá ni̱ kúu kivi ji passkey",
     "loginFailed": "Login failed",
-    "failedUpdateAvailability": "Failed to update availability"
+    "failedUpdateAvailability": "Failed to update availability",
+    "restoreHold": "Ndatu ña kivi̱ nuu ña ndiko ña nuu server nuu iin copia. Nduku tuku tá ni ndasaa administrador centro ña ndatu."
   },
   "banList": {
     "add": "Chikaa Bloqueo",
@@ -4922,7 +4923,12 @@
       "sealingStopped": "Ma tava ini ka iin ña xaa ve'e ya'a nda ná ndasa'a iin ña ndíku. Kúú ña server stá'á iin tutu ña'a ña inka nuu ña ndíto inka ñayiví.",
       "staleSigner": "Iin ña ndasama ña ni kuu vitin ve'e ya'a ni chíndee iin aparato ña ni xita ña xíin ña ({{count}}).",
       "uncheckedTitle": "Ña kuu nde'e tutu ña'a ndatu'un ve'e ya'a",
-      "uncheckedBody": "Ni iin ña jáá ña kuchi'i nuu ve'e ya'a nda ná kuu nde'e. Ndaka'an tuku…"
+      "uncheckedBody": "Ni iin ña jáá ña kuchi'i nuu ve'e ya'a nda ná kuu nde'e. Ndaka'an tuku…",
+      "restoreHoldTitle": "Centro yo̱ ndiko̱ chi̱ ndatu̱ ña nuu restauración",
+      "restoreHoldBody": "Ndiko ña nuu server nuu iin copia. Nda kivi̱ ña ndasaa administrador centro ña ndatu, ña natiin yo̱ cambio nuu roles a llaves, ta ndasaa tu̱ cambio ña ndiyo̱ nuu dispositivos. Mensajes xi̱n llamadas ndiku̱n tu̱.",
+      "restoreHoldLiftHint": "Ndasaa ña tá iin dispositivo ña ni xíniñúʼu nda copia ña natuu cambio ña ni naa nuu centro yo̱.",
+      "restoreHoldLift": "Ndasaa ña ndatu",
+      "restoreHoldLiftFailed": "Ña ni ndasaa ña ndatu: dispositivo yo̱ ña ndatuu centro ña ndiko̱ chi̱ xáá. Ndiko xi̱nañu cambio ña ni naa."
     },
     "pending": {
       "title": "Kúu ndátu̱ ña nakachí iin admin ña kivi miíún",

@@ -102,6 +102,10 @@ restore_health_retries: 1
 restore_health_delay: 1
 restore_rustfs_retries: 1
 restore_rustfs_delay: 1
+
+# Not the restore play's default, so the hold the verify play reads back
+# proves the play set it from this value.
+restore_hold_hours: 24
 VARS
 
 # The inventory lives inside deploy/ansible, not in the scratch tree. The canonical
