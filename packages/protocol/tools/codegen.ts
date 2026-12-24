@@ -242,6 +242,17 @@ const REFERENCED_BY_NAME = new Set([
   'SealedTier',
   'HubTier',
   'StoredSealedTier',
+  // #3716 — a thread generation's record sits inline in a generation (`record`)
+  // and in a re-wrap work item (`generation`). Deduplicated, it was named after
+  // its holder (`SharedGenerationRecord`), and the work item's copy renamed it
+  // (`SharedPostThreadGenerationBodyGenerationRecord`) out from under Android.
+  // It is `ThreadGenerationRecord` — its own schema's name — wherever it appears.
+  'ThreadGenerationRecord',
+  // #3716 — a page of the re-wrap pass holds its work items inline: without this
+  // they mint bare top-level `Item` and `To` types, one unrelated schema from a
+  // Swift-module collision. Each is named by its own schema.
+  'HeaderWorkItem',
+  'HeaderWorkTarget',
   // #2780 — `roleListResponseSchema.roles` holds exactly `roleResponseSchema`. It used to
   // differ (no `hubId`), so quicktype named the list item `RoleListResponseRole` and iOS
   // imported that. Once hub roles gained `hubId` the two became identical and the item was

@@ -420,6 +420,13 @@ export type HeaderSource = z.infer<typeof headerSourceSchema>
  * `doc` is the document the tier is sealed under: a message's carries its
  * thread, a generation's is `generationDocRef`.
  */
+/** What a work item writes to: a group (`rewrap`, `add`), or the thread whose fresh generation the device mints and moves to (`move`, `mint`). */
+export const headerWorkTargetSchema = z.union([
+  z.object({ group: hex16Schema }),
+  z.object({ thread: idSchema, channelType: z.string(), assignedTo: z.string().nullable() }),
+])
+export type HeaderWorkTarget = z.infer<typeof headerWorkTargetSchema>
+
 export const headerWorkItemSchema = z.object({
   source: headerSourceSchema,
   kind: z.enum(['rewrap', 'move', 'add', 'mint']),
@@ -429,11 +436,7 @@ export const headerWorkItemSchema = z.object({
   headers: z.array(sealedHeaderSchema),
   /** `add` on a thread-key tier: the generation's own record, whose signed head places the seal. */
   generation: threadGenerationRecordSchema.optional(),
-  /** A group (`rewrap`, `add`), or the thread whose fresh generation the device mints and moves to (`move`, `mint`). */
-  to: z.union([
-    z.object({ group: hex16Schema }),
-    z.object({ thread: idSchema, channelType: z.string(), assignedTo: z.string().nullable() }),
-  ]),
+  to: headerWorkTargetSchema,
 })
 export type HeaderWorkItem = z.infer<typeof headerWorkItemSchema>
 
