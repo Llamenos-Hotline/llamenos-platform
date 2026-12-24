@@ -2660,12 +2660,23 @@ fn puk_addresses_in(
 /// host's: a device the chain removed, or never authorised, is not a
 /// recipient whatever the host believes, and a device the chain names without
 /// an address, or two under one ID, refuses the rotation by name (#4036).
+///
+/// The rotating device (`device_pubkey`, holding `x25519_pubkey`) must be an
+/// active device of that chain with its own address, as create and open
+/// require ([`crate::puk::own_puk_address_of`]): a host cannot rotate this
+/// user's PUK to the devices of a chain that is not this device's user's.
 pub fn rotate_puk_in(
     old_seed: &[u8; 32],
     old_gen: u32,
     request: Value,
+    device_pubkey: &str,
+    x25519_pubkey: &str,
 ) -> Result<crate::puk::RotatePukResult, CryptoError> {
-    let (_, recipients) = puk_addresses_in(request)?;
+    let r: SigchainReq = parse(request, "pukAddresses")?;
+    let verified =
+        verify_sigchain_in_context(&r.links, &r.user_chains, &r.hub_chains, &r.hub_anchors)?;
+    crate::puk::own_puk_address_of(&r.links, &verified, device_pubkey, x25519_pubkey)?;
+    let recipients = crate::puk::puk_addresses_of(&r.links, &verified)?;
     crate::puk::rotate_puk(old_seed, old_gen, &recipients)
 }
 

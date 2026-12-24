@@ -1309,7 +1309,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_llamenos_core_checksum_func_mobile_puk_derive_state() != 1813.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_llamenos_core_checksum_func_mobile_puk_rotate() != 34969.toShort()) {
+    if (lib.uniffi_llamenos_core_checksum_func_mobile_puk_rotate() != 54206.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_llamenos_core_checksum_func_mobile_puk_unwrap_seed() != 35234.toShort()) {
@@ -4690,11 +4690,12 @@ public object FfiConverterSequenceTypeSigchainVerifiedState: FfiConverterRustBuf
     
 
         /**
-         * Rotate the PUK to a new generation (stateless — takes seed directly),
-         * sealed to every active device of the user chain `chain_json` (the
+         * Rotate the PUK to a new generation (takes the old seed directly), sealed
+         * to every active device of the user chain `chain_json` (the
          * `verifySigchain` request) at the address that chain names for it. The
          * crate picks the recipients from the verified chain, never the host: a
-         * removed device is not one (see [`crate::hub_chain::rotate_puk_in`]).
+         * removed device is not one. This device must be an active device of that
+         * chain (see [`crate::hub_chain::rotate_puk_in`]).
          */
     @Throws(CryptoException::class) fun `mobilePukRotate`(`oldSeedHex`: kotlin.String, `oldGen`: kotlin.UInt, `chainJson`: kotlin.String): RotatePukResult {
             return FfiConverterTypeRotatePukResult.lift(

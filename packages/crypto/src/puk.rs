@@ -738,9 +738,14 @@ mod tests {
     #[test]
     fn a_rotation_never_reaches_a_device_the_chain_removed() {
         let (a, b, c, chain) = chain_with_a_removed_device();
-        let rotated =
-            crate::hub_chain::rotate_puk_in(&[7u8; 32], 1, serde_json::json!({ "links": chain }))
-                .unwrap();
+        let rotated = crate::hub_chain::rotate_puk_in(
+            &[7u8; 32],
+            1,
+            serde_json::json!({ "links": chain }),
+            &pk(&a),
+            &x25519(&a),
+        )
+        .unwrap();
         let ids: Vec<&str> = rotated
             .device_envelopes
             .iter()
@@ -773,7 +778,7 @@ mod tests {
     /// rotation is refused and the outsider receives nothing.
     #[test]
     fn a_rotation_refuses_a_device_the_chain_does_not_authorise() {
-        let (_, _, _, mut chain) = chain_with_a_removed_device();
+        let (a, _, _, mut chain) = chain_with_a_removed_device();
         let outsider = DeviceSecrets::generate();
         link(
             &mut chain,
@@ -785,8 +790,41 @@ mod tests {
             &[7u8; 32],
             1,
             serde_json::json!({ "links": chain }),
+            &pk(&a),
+            &x25519(&a),
         )
         .is_err());
+    }
+
+    /// A rotation is to the rotating device's own user's chain: handed another
+    /// user's valid chain, or a chain that removed it, it refuses by name
+    /// rather than sealing this user's PUK to that chain's devices.
+    #[test]
+    fn a_rotation_refuses_a_chain_that_does_not_authorise_the_rotating_device() {
+        let (a, b, _, chain) = chain_with_a_removed_device();
+        let other = DeviceSecrets::generate();
+        let mut other_chain = Vec::new();
+        link(
+            &mut other_chain,
+            &other,
+            "dev-o",
+            user_init_payload(&other, "dev-o").unwrap(),
+        );
+        for (links, device) in [(&other_chain, &a), (&chain, &b)] {
+            match crate::hub_chain::rotate_puk_in(
+                &[7u8; 32],
+                1,
+                serde_json::json!({ "links": links }),
+                &pk(device),
+                &x25519(device),
+            ) {
+                Err(CryptoError::SigchainRejected { code, .. }) => {
+                    assert_eq!(code, "puk_no_address")
+                }
+                Err(other) => panic!("expected puk_no_address, got {other:?}"),
+                Ok(_) => panic!("expected puk_no_address, got a rotation"),
+            }
+        }
     }
 
     /// Two active devices under one device ID would share one server address
@@ -816,8 +854,14 @@ mod tests {
         refused(own_puk_address(&chain, &pk(&a), &x25519(&a)).map(|_| ()));
         refused(own_puk_address(&chain, &pk(&b), &x25519(&b)).map(|_| ()));
         refused(
-            crate::hub_chain::rotate_puk_in(&[7u8; 32], 1, serde_json::json!({ "links": chain }))
-                .map(|_| ()),
+            crate::hub_chain::rotate_puk_in(
+                &[7u8; 32],
+                1,
+                serde_json::json!({ "links": chain }),
+                &pk(&a),
+                &x25519(&a),
+            )
+            .map(|_| ()),
         );
     }
 

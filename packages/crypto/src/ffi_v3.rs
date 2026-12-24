@@ -736,11 +736,12 @@ pub fn mobile_puk_create(chain_json: String) -> Result<String, CryptoError> {
     })
 }
 
-/// Rotate the PUK to a new generation (stateless — takes seed directly),
-/// sealed to every active device of the user chain `chain_json` (the
+/// Rotate the PUK to a new generation (takes the old seed directly), sealed
+/// to every active device of the user chain `chain_json` (the
 /// `verifySigchain` request) at the address that chain names for it. The
 /// crate picks the recipients from the verified chain, never the host: a
-/// removed device is not one (see [`crate::hub_chain::rotate_puk_in`]).
+/// removed device is not one. This device must be an active device of that
+/// chain (see [`crate::hub_chain::rotate_puk_in`]).
 #[uniffi::export]
 pub fn mobile_puk_rotate(
     old_seed_hex: String,
@@ -751,7 +752,15 @@ pub fn mobile_puk_rotate(
     let old_seed = Zeroizing::new(crate::encryption::secret_from_hex(&old_seed_hex)?);
     let request: serde_json::Value = serde_json::from_str(&chain_json)
         .map_err(|e| CryptoError::InvalidFormat(format!("PUK chain request: {e}")))?;
-    crate::hub_chain::rotate_puk_in(&old_seed, old_gen, request)
+    with_secrets(|_, ds| {
+        crate::hub_chain::rotate_puk_in(
+            &old_seed,
+            old_gen,
+            request,
+            &ds.signing_pubkey_hex,
+            &ds.encryption_pubkey_hex,
+        )
+    })
 }
 
 /// Unwrap a PUK seed sealed to this device (`Shape::PukSeed`, bound to the

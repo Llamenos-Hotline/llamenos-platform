@@ -4165,11 +4165,12 @@ public func mobilePukDeriveState(seedHex: String, generation: UInt32)throws  -> 
 })
 }
 /**
- * Rotate the PUK to a new generation (stateless — takes seed directly),
- * sealed to every active device of the user chain `chain_json` (the
+ * Rotate the PUK to a new generation (takes the old seed directly), sealed
+ * to every active device of the user chain `chain_json` (the
  * `verifySigchain` request) at the address that chain names for it. The
  * crate picks the recipients from the verified chain, never the host: a
- * removed device is not one (see [`crate::hub_chain::rotate_puk_in`]).
+ * removed device is not one. This device must be an active device of that
+ * chain (see [`crate::hub_chain::rotate_puk_in`]).
  */
 public func mobilePukRotate(oldSeedHex: String, oldGen: UInt32, chainJson: String)throws  -> RotatePukResult  {
     return try  FfiConverterTypeRotatePukResult_lift(try rustCallWithError(FfiConverterTypeCryptoError_lift) {
@@ -4738,7 +4739,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_llamenos_core_checksum_func_mobile_puk_derive_state() != 1813) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_llamenos_core_checksum_func_mobile_puk_rotate() != 34969) {
+    if (uniffi_llamenos_core_checksum_func_mobile_puk_rotate() != 54206) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_llamenos_core_checksum_func_mobile_puk_unwrap_seed() != 35234) {
