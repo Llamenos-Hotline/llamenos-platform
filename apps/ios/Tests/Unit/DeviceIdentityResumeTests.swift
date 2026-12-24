@@ -351,6 +351,75 @@ final class DeviceIdentityResumeTests: XCTestCase {
         try assertCompleteChain(envelopeDevice: originalDevice)
     }
 
+    // MARK: - A restored device's PUK (#4036)
+
+    /// Back up this device's keys and restore them here: the same keys, under the new
+    /// local device id a restore assigns (a backup carries none). Answers the id before.
+    private func restoreUnderANewDeviceId() throws -> String {
+        let originalDevice = try XCTUnwrap(crypto.deviceId)
+        let recoveryKey = crypto.generateRecoveryKey()
+        let backup = try crypto.createBackup(pin: pin, recoveryKey: recoveryKey)
+        crypto.lock()
+        let auth = AuthService(cryptoService: crypto, keychainService: keychain)
+        _ = try auth.restoreIdentity(backupJson: backup, credential: recoveryKey, isRecoveryKey: true, pin: newPin)
+        XCTAssertNotEqual(crypto.deviceId, originalDevice)
+        return originalDevice
+    }
+
+    /// #4036: a chain that stopped after its genesis is still the restored device's to
+    /// resume — it is the device by its keys — and the generation-1 envelope is sealed
+    /// and addressed to the id the chain names for those keys (the one the server
+    /// authorises and the envelope's AAD binds), never the restored local id.
+    func testARestoredDeviceResumesItsGenesisOnlyChainAndAddressesItsPukToTheChainsId() async throws {
+        _ = try crypto.generateDeviceKeys(deviceId: UUID().uuidString, pin: pin)
+        try await strandAfterGenesis()
+        let originalDevice = try restoreUnderANewDeviceId()
+
+        try await identity().ensureIdentity()
+
+        try assertCompleteChain(envelopeDevice: originalDevice)
+    }
+
+    /// #4036: after a same-identity restore the user's chain already holds its
+    /// `puk_epoch`, so no envelope is distributed and the one stored names the original
+    /// device id. The restored device opens it — Rust reads the address from the chain —
+    /// and opens the envelope a later rotation seals to every address the chain names.
+    func testARestoredDeviceOpensItsPukNowAndAfterARotation() async throws {
+        _ = try crypto.generateDeviceKeys(deviceId: UUID().uuidString, pin: pin)
+        try await identity().ensureIdentity()
+        let originalDevice = try restoreUnderANewDeviceId()
+        try await identity().ensureIdentity()
+        XCTAssertEqual(SigchainServerURLProtocol.storedEnvelopes.count, 1)
+
+        let links = try serverChainJson()
+        let chain = "{\"links\":\(links)}"
+        let stored = try XCTUnwrap(SigchainServerURLProtocol.storedEnvelopes.first)
+        XCTAssertEqual(stored["deviceId"] as? String, originalDevice)
+        let sealed = try XCTUnwrap(stored["envelope"] as? [String: Any])
+        let envelope = HpkeEnvelope(enc: try XCTUnwrap(sealed["enc"] as? String), ct: try XCTUnwrap(sealed["ct"] as? String))
+
+        // Now: the stored envelope opens, and it is the PUK the chain's puk_epoch names.
+        let gen1 = try crypto.unwrapPukSeed(envelope: envelope, chainJson: chain)
+        let epoch = try XCTUnwrap(SigchainServerURLProtocol.storedLinks.last?["payload"] as? [String: Any])
+        XCTAssertEqual(try mobilePukDeriveState(seedHex: gen1, generation: 1).dhPubkeyHex, epoch["dhPubkey"] as? String)
+
+        // After a rotation sealed to every address the verified chain names.
+        let answer = try XCTUnwrap(
+            JSONSerialization.jsonObject(
+                with: Data(try crypto.hubChainCall(requestJson: "{\"op\":\"pukAddresses\",\"links\":\(links)}").utf8)
+            ) as? [String: Any]
+        )
+        let addresses = try XCTUnwrap(answer["addresses"] as? [[String: Any]])
+        XCTAssertEqual(addresses.compactMap { $0["deviceId"] as? String }, [originalDevice])
+        let recipients = addresses.map { [$0["deviceId"] as? String ?? "", $0["x25519Pubkey"] as? String ?? ""] }
+        let rotated = try mobilePukRotate(
+            oldSeedHex: gen1, oldGen: 1,
+            remainingDevicesJson: String(decoding: try JSONSerialization.data(withJSONObject: recipients), as: UTF8.self)
+        )
+        let gen2 = try crypto.unwrapPukSeed(envelope: try XCTUnwrap(rotated.deviceEnvelopes.first).envelope, chainJson: chain)
+        XCTAssertEqual(try mobilePukDeriveState(seedHex: gen2, generation: 2), rotated.state)
+    }
+
     // MARK: - A re-submission the server does not keep
 
     func testAServerThatAcceptsTheResubmissionButKeepsNothingIsRefused() async throws {
