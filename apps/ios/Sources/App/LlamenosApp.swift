@@ -156,6 +156,18 @@ struct LlamenosApp: App {
                 }
             }
             .animation(.easeInOut(duration: 0.15), value: showPrivacyOverlay)
+            // A lock that could not clear the keys ended the last run instead of showing the
+            // app locked (#4065): say why it closed.
+            .alert(
+                Text(NSLocalizedString(
+                    "one_tap_lock_failed_closed",
+                    comment: "The app could not lock, so it closed itself to clear your keys from memory."
+                )),
+                isPresented: $appState.showLockFailureNotice
+            ) {
+                Button(NSLocalizedString("common_ok", comment: "OK")) {}
+                    .accessibilityIdentifier("lock-failed-notice-ok")
+            }
             .environment(pressHold)
             .background(PressHoldInstaller(pressHold: pressHold))
         }

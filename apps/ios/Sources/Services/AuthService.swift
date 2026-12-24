@@ -214,7 +214,9 @@ final class AuthService {
 
     /// Lock the app by zeroizing device secrets in Rust memory.
     /// Public keys remain for display ("Locked as ...").
-    func lock() {
+    /// Answers whether the device keys were cleared (``CryptoService/lock()``).
+    @discardableResult
+    func lock() -> Bool {
         cryptoService.lock()
     }
 

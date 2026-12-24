@@ -311,11 +311,29 @@ final class CryptoService: @unchecked Sendable {
         return encrypted
     }
 
+    /// Clears the device secrets, server event keys and format-2 keyring from the native
+    /// session. Tests replace it, with ``nativeSessionIsUnlocked``, to make the clear fail.
+    var clearNativeSession: () -> Void = { ffiMobileLock() }
+    /// Whether the native session still holds device secrets.
+    var nativeSessionIsUnlocked: () -> Bool = { ffiMobileIsUnlocked() }
+    /// What ``lock()`` does when the native session will not clear (see ``HardLock``).
+    /// Tests replace it; the app's never returns.
+    var hardLock: () -> Void = { HardLock.endProcess() }
+
     /// Lock the crypto state — zeroize device secrets, hub keys, and server event keys in Rust.
     /// Public keys are retained for locked-state UI display ("Locked as ...").
-    func lock() {
-        ffiMobileLock()
-        // mobile_lock() clears server event keys and the format-2 keyring in Rust
+    ///
+    /// Answers whether the native session cleared. Only then may the app show itself locked
+    /// (#4065). A clear that did not take is tried once more; if the session still holds
+    /// keys, ``hardLock`` ends the process, and the next launch tells the user why it closed.
+    /// (A Rust panic inside the clear already ends the process: the binding traps on it.)
+    @discardableResult
+    func lock() -> Bool {
+        clearNativeSession()
+        if nativeSessionIsUnlocked() { clearNativeSession() }
+        guard nativeSessionIsUnlocked() else { return true }
+        hardLock()
+        return false
     }
 
     // MARK: - Auth Token (Ed25519)

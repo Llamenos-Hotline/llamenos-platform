@@ -77,4 +77,43 @@ struct OneTapControlsTests {
         hold.fingersLifted(1)
         #expect(!hold.isHeld)
     }
+
+    // MARK: - Guarded tap
+
+    private let control = CGRect(x: 0, y: 300, width: 200, height: 44)
+
+    @Test func aSteadyTapOnTheControlRunsIt() {
+        #expect(GuardedPress.judge(translation: .zero, end: CGPoint(x: 100, y: 322), control: control) == .tapped)
+    }
+
+    @Test func aSteadyTapAfterTheControlMovedAwayIsAMissTheUserIsToldAbout() {
+        // The finger is where Hang up was; a 200pt banner pushed Hang up down under it.
+        let moved = control.offsetBy(dx: 0, dy: 200)
+        #expect(GuardedPress.judge(translation: .zero, end: CGPoint(x: 100, y: 322), control: moved) == .missed)
+    }
+
+    @Test func aFingerThatMovesIsTheUsersOwnScrollAndStaysQuiet() {
+        let translation = CGSize(width: 0, height: -GuardedPress.slop * 3)
+        #expect(GuardedPress.judge(translation: translation, end: CGPoint(x: 100, y: 292), control: control) == .draggedAway)
+        // Even when it lifts off a control that moved.
+        #expect(GuardedPress.judge(translation: translation, end: CGPoint(x: 100, y: 292), control: control.offsetBy(dx: 0, dy: 200)) == .draggedAway)
+    }
+
+    @Test func aHeldFingersSmallDriftIsStillATap() {
+        let drift = CGSize(width: 3, height: 4)
+        #expect(GuardedPress.judge(translation: drift, end: CGPoint(x: 103, y: 326), control: control) == .tapped)
+    }
+
+    @Test func theGuardSaysSoUntilTheActionRuns() {
+        let tapGuard = OneTapGuard()
+        #expect(!tapGuard.missed)
+
+        tapGuard.tapMissed()
+        #expect(tapGuard.missed)
+
+        var ran = 0
+        tapGuard.run { ran += 1 }
+        #expect(ran == 1)
+        #expect(!tapGuard.missed, "the action ran: nothing left to say")
+    }
 }

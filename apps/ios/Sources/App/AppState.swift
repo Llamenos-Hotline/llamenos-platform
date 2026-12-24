@@ -82,6 +82,9 @@ final class AppState {
     /// Whether the app is currently locked (background timeout or manual lock).
     /// Distinct from authStatus == .locked because it tracks the explicit "needs re-auth" state.
     var isLocked: Bool = false
+    /// The last run closed itself because a lock could not clear the device keys (#4065,
+    /// ``HardLock``). Read once at launch; the app says so until the user dismisses it.
+    var showLockFailureNotice: Bool = LockFailureNotice.app.consume()
 
     /// The current user's role. Determines whether admin features are visible.
     /// Loaded from the server after authentication.
@@ -460,7 +463,9 @@ final class AppState {
         cancelRoleFetch()
         threadKeysService.reset()
         hubChainService.groupKeys.reset()
-        authService.lock()
+        // Shown locked only once the keys are gone from memory (#4065). A lock that could not
+        // clear them ends the process (HardLock) and never reaches this.
+        guard authService.lock() else { return }
         isLocked = true
         authStatus = .locked
     }

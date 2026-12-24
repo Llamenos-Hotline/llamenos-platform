@@ -46,10 +46,7 @@ final class WipeService {
         // 1. Keychain — delete ALL items (device keys, PIN data, biometric, wake keys)
         keychainService.deleteAll()
 
-        // 2. Rust crypto state — lock zeroizes device secrets and the format-2 keyring
-        cryptoService.lock()
-
-        // 3. Wake key service — remove registered wake keypair
+        // 2. Wake key service (the Rust lock is the last step) — remove registered wake keypair
         wakeKeyService.cleanup()
 
         // 4. Offline queue — stop monitoring and delete queued operations
@@ -111,14 +108,16 @@ final class WipeService {
         if let bundleId = Bundle.main.bundleIdentifier {
             UserDefaults.standard.removePersistentDomain(forName: bundleId)
         }
+
+        // Last: Rust crypto state — lock zeroizes device secrets and the format-2 keyring. A
+        // lock that cannot clear them ends the process (#4065), so every step above that
+        // removes something from disk must already have run.
+        cryptoService.lock()
     }
 
     /// Logout cleanup — less aggressive, preserves device keys for re-login.
     /// Does NOT clear: keychain (device keys), crash logs, URL cache, cookies, temp/caches dirs.
     func logout() {
-        // Lock: zeroizes device secrets and the format-2 keyring in Rust
-        cryptoService.lock()
-
         // Clean up wake key registration
         wakeKeyService.cleanup()
 
@@ -128,6 +127,10 @@ final class WipeService {
 
         // Disconnect WebSocket
         webSocketService.disconnect()
+
+        // Last: lock zeroizes device secrets and the format-2 keyring in Rust. A lock that
+        // cannot clear them ends the process (#4065), after the cleanup above.
+        cryptoService.lock()
     }
 
     // MARK: - Private
