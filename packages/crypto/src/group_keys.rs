@@ -3024,8 +3024,11 @@ mod tests {
                 .rewrap(2, &gdoc, Tier::ThreadKey, h, RewrapTarget::Group(&own))
                 .unwrap();
             assert_eq!((&moved.rid, moved.hk), (&h.rid, h.hk));
+            // In place: adoption checks the generation's whole reader set (#4033).
             let mut regen = gen2.clone();
-            regen.sealed.headers = vec![moved];
+            for x in regen.sealed.headers.iter_mut().filter(|x| x.rid == h.rid) {
+                *x = moved.clone();
+            }
             assert_eq!(kr.adopt_thread(HUB, &regen).unwrap(), 2);
         }
         // An unsigned generation after 1, and a tampered signature, are refused.
