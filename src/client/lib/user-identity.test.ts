@@ -26,8 +26,12 @@ import type {
 import {
   createInitialPukMock,
   createSigchainLinkMock,
+  DEVICE_KEM_FORMAT,
   ownPukAddressMock,
+  pukAddressesMock,
+  rotatePukInMock,
   sigchainAppendBodyMock,
+  signDevicePopMock,
   userInitPayloadMock,
   verifySigchainMock,
   type MockPukState,
@@ -139,7 +143,7 @@ vi.mock('./platform', async importOriginal => {
   }
 })
 
-const { ensureDeviceIdentity, heldOwnUserChain, initializeUserIdentity, lostOwnLinks, replayLostUserLinks, toCryptoSigchainLink } = await import('./user-identity')
+const { appendDeviceRemoval, ensureDeviceIdentity, heldOwnUserChain, initializeUserIdentity, lostOwnLinks, pukChainRequest, replayLostUserLinks, toCryptoSigchainLink } = await import('./user-identity')
 const { distributePukEnvelopes, appendSigchainLink, getSigchain } = await import('./api/identity')
 const { pukCreateFromState, sigchainCreateLinkFromState, userInitPayloadFromState } = await import('./platform')
 
@@ -342,7 +346,73 @@ describe('a device restored under a new local id (#4036)', () => {
     expect(server.envelopes.map(e => e.deviceId)).toEqual(['device-identity'])
     // The address a PUK open resolves from this chain for the restored device's
     // keys is the one that envelope is stored at.
-    expect(ownPukAddressMock({ links: chain.map(toCryptoSigchainLink) }, restored(original).keys).deviceId).toBe('device-identity')
+    expect(ownPukAddressMock(await pukChainRequest(original.keys.signingPubkeyHex, chain), restored(original).keys).deviceId).toBe('device-identity')
+  })
+})
+
+/**
+ * #4042: every PUK operation takes the head this device persisted, and the
+ * crate (here its pinned mirror, parity-checked against the crate in
+ * apps/worker/__tests__/integration-bun/puk-restore.test.ts) refuses a served
+ * chain that is not that head or a strict extension of it.
+ */
+describe('every PUK operation is bound to the head this device holds (#4042)', () => {
+  /** `owner` signs a `device_add` for `added` under `deviceId`, appended off the server's head. */
+  async function appendDeviceAdd(owner: Device, added: Device, deviceId: string): Promise<void> {
+    const head = server.links.at(-1)!
+    const payload = {
+      type: 'device_add', deviceId, devicePubkey: added.keys.signingPubkeyHex,
+      deviceEncryptionPubkey: added.keys.encryptionPubkeyHex, encryptionPubkey: added.keys.kemPubkeyHex,
+      format: DEVICE_KEM_FORMAT,
+      pop: signDevicePopMock(added.signingSeed, owner.keys.signingPubkeyHex, added.keys.kemPubkeyHex, DEVICE_KEM_FORMAT),
+    }
+    const timestamp = new Date().toISOString()
+    const link = createSigchainLinkMock(owner.signingSeed, crypto.randomUUID(), owner.keys.deviceId, head.seqNo + 1, head.hash, timestamp, JSON.stringify(payload))
+    await appendSigchainLink(owner.keys.signingPubkeyHex, {
+      seqNo: link.seq, linkType: 'device_add', payload, signature: link.signature, prevHash: head.hash,
+      hash: link.entryHash, signerDeviceId: link.signerDeviceId, signerPubkey: link.signerPubkey, timestamp,
+    } as AppendSigchainLinkBody)
+  }
+
+  it('the generation-1 PUK is created against the head this device just verified', async () => {
+    const device = newDevice('device-identity')
+    local.device = device
+    await initializeUserIdentity(device.keys.signingPubkeyHex)
+
+    const [chain] = vi.mocked(pukCreateFromState).mock.calls.at(-1)!
+    const genesis = server.links[0]
+    expect(chain.heldHead).toEqual({ userPubkey: device.keys.signingPubkeyHex, seq: 1, hash: genesis.hash })
+    expect(chain.links).toEqual([toCryptoSigchainLink(genesis)])
+  })
+
+  it('a chain cut short before a device_remove is refused for pukAddresses and rotate', async () => {
+    const device = newDevice('device-identity')
+    local.device = device
+    const user = device.keys.signingPubkeyHex
+    await initializeUserIdentity(user)
+    const removed = newDevice('device-removed')
+    await appendDeviceAdd(device, removed, 'device-removed')
+    await appendDeviceRemoval(user, { deviceId: 'device-removed', devicePubkey: removed.keys.signingPubkeyHex })
+    const full = [...server.links]
+    expect(local.head?.seq).toBe(full.length)
+    const cut = full.slice(0, -1)
+    // On its own the cut chain verifies, with the removed device active.
+    expect(verifySigchainMock(cut.map(toCryptoSigchainLink)).activeDevicePubkeys).toContain(removed.keys.signingPubkeyHex)
+
+    const served = await pukChainRequest(user, cut)
+    expect(() => pukAddressesMock(served)).toThrow('puk_head_not_extended')
+    await expect(rotatePukInMock(randomBytes(32), 1, served, device.keys)).rejects.toThrow('puk_head_not_extended')
+
+    // The chain this device holds rotates to its own devices, never the removed one.
+    const rotated = await rotatePukInMock(randomBytes(32), 1, await pukChainRequest(user, full), device.keys)
+    expect(rotated.deviceEnvelopes.map(e => e.deviceId)).toEqual(['device-identity'])
+  })
+
+  it('with no head held for the user, no PUK request is built', async () => {
+    const device = newDevice('device-identity')
+    local.device = device
+    local.head = null
+    await expect(pukChainRequest(device.keys.signingPubkeyHex, [])).rejects.toThrow('No verified sigchain head')
   })
 })
 

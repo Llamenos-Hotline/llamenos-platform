@@ -367,6 +367,8 @@ describe('placeCommit — test work under a product scope', () => {
     'eslint.config.js',
     'apps/ios/Gemfile.lock',
     'apps/android/Gemfile',
+    'scripts/prepush.ts',
+    'scripts/prepush.test.ts',
   ])('%s does not ship', (path) => {
     expect(touchesOnlyNonShippingPaths([path])).toBe(true)
   })
@@ -379,6 +381,9 @@ describe('placeCommit — test work under a product scope', () => {
     // A near-miss of the Fastlane Gemfile exemption: the pattern is anchored to the
     // exact four paths, so a file that merely starts like one still ships.
     'apps/ios/Gemfile.lock.swift',
+    // A near-miss of the pre-push command: anchored, so a neighbour or a nested file ships.
+    'scripts/prepushX.ts',
+    'scripts/sub/prepush.ts',
     'apps/android/app/src/main/java/org/llamenos/ApiService.kt',
     'apps/desktop/src/crypto.rs',
     'src/client/routes/notes.tsx',

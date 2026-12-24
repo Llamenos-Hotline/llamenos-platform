@@ -528,6 +528,28 @@ export interface SigchainVerifyRequest {
 }
 
 /**
+ * The head of its own user chain a device persisted after it last verified it
+ * (`hub_chain::HeldUserHead`; PROTOCOL "The verified head"). The device's own
+ * record, never the server's.
+ */
+export interface HeldUserHead {
+  userPubkey: string
+  seq: number
+  hash: string
+}
+
+/**
+ * A PUK operation's chain request (create, open, rotate, `pukAddresses`): the
+ * user chain as served, and `heldHead`, the head this device persisted for its
+ * own chain. The crate refuses a served chain that is not `heldHead` or a
+ * strict extension of it as `puk_head_not_extended` (#4042), so a chain cut
+ * short before a `device_remove` never re-admits the removed device.
+ */
+export interface PukChainRequest extends SigchainVerifyRequest {
+  heldHead: HeldUserHead
+}
+
+/**
  * Where a device's PUK seed is sealed (`puk::PukAddress`): the device ID its
  * user's chain names for it — the ID the envelope's AAD binds and the server
  * addresses it by — and the X25519 key the chain names. Read from the verified
@@ -557,10 +579,11 @@ export interface HubChainOps {
    * recipients of a PUK rotation (the rotation itself resolves them in the
    * crate, from the same chain). An active device with no address (a
    * recovered device) is refused as `puk_no_address`, never left out; two
-   * active devices under one device ID as `puk_duplicate_device_id`.
+   * active devices under one device ID as `puk_duplicate_device_id`; a served
+   * chain that does not extend `heldHead` as `puk_head_not_extended`.
    */
   pukAddresses: {
-    request: SigchainVerifyRequest
+    request: PukChainRequest
     answer: { userPubkey: string; headSeq: number; headHash: string; addresses: PukAddress[] }
   }
   /**

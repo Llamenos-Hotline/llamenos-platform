@@ -137,7 +137,7 @@ class CryptoServiceTest {
 
     @Test(expected = IllegalStateException::class)
     fun `rotatePuk throws without native lib`(): Unit = runBlocking {
-        cryptoService.rotatePuk("seed", 1u, "{\"links\":[]}")
+        cryptoService.rotatePuk(1u, "{\"links\":[]}")
     }
 
     // ---- State management (no native lib needed) ----

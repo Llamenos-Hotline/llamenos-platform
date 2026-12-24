@@ -263,14 +263,15 @@ BACKEND_TESTS_RE='^tests/(steps/(common/|fixtures\.ts$)|mocks/|helpers/|pages/in
 # it — with the old `^packages/crypto/` alone, a mobile-only diff that broke
 # the Android label-id table skipped the suite and reported green (#1941).
 # The server (apps/worker/) and the desktop shell (apps/desktop/) are readers too:
-# the test walks apps/worker and apps/desktop/src and names files in both, so a
-# diff confined to either must run it (#4054). packages/shared and packages/protocol
-# are read as well and set `crypto` through SHARED_DEPS_RE. Whole app prefixes
-# rather than the exact directories the test walks today, but only the apps it
-# reads: tests/orchestrator/ci-tooling-inputs.test.ts derives every path the
-# envelope target names from its source and fails when the `crypto` flag does not
-# cover one, so the next new read cannot reopen the gap; an extra prefix costs
-# ~3.5 min on a hosted runner, which is why this is not widened beyond the reads.
+# the envelope test walks apps/worker and apps/desktop/src, and its puk_seed_boundary
+# module reads apps/desktop/src/crypto.rs (#4041), so a diff confined to either must
+# run it (#4054). packages/shared and packages/protocol are read as well and set
+# `crypto` through SHARED_DEPS_RE. Whole app prefixes rather than the exact
+# directories the test walks today, but only the apps it reads:
+# tests/orchestrator/ci-tooling-inputs.test.ts derives every path the envelope
+# target names from its source and fails when the `crypto` flag does not cover one,
+# so the next new read cannot reopen the gap; an extra prefix costs ~3.5 min on a
+# hosted runner, which is why this is not widened beyond the reads.
 CRYPTO_RE='^(packages/crypto/|apps/android/|apps/ios/|apps/desktop/|apps/worker/|src/client/)'
 ANSIBLE_RE='^deploy/ansible/'
 # ── Path flags that narrow a STEP inside a job that runs for a wider reason (#3800) ──

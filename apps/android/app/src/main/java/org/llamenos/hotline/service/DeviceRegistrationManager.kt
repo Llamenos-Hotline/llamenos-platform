@@ -136,16 +136,10 @@ class DeviceRegistrationManager @Inject constructor(
             // exactly as this device verified them, before anything is judged (#3729).
             val own = OwnUserChain(keyValueStore, apiService, cryptoService)
             if (own.resubmitLost(user, rawLinks(links))) links = apiService.getSigchain(user).links
-            val known = verifiedHead(user)
-            if (known != null) {
-                // Never take a server's word that the chain shrank: a chain that
-                // does not extend the head this device verified is a rollback or a
-                // fork, and re-initialising it would sign a second genesis.
-                val at = links.getOrNull(known.first - 1)
-                if (at == null || at.hash != known.second) {
-                    throw IllegalStateException("The server's sigchain does not extend the head this device verified")
-                }
-            }
+            // Never take a server's word that the chain shrank: a chain that does
+            // not extend the head this device verified is a rollback or a fork, and
+            // re-initialising it would sign a second genesis.
+            assertExtendsVerifiedHead(user, links)
             // Initialised means a puk_epoch: an empty chain, or a genesis-only one
             // an earlier attempt left when the envelope POST or the epoch append
             // failed, is finished here rather than verified as if it were done.
@@ -153,7 +147,7 @@ class DeviceRegistrationManager @Inject constructor(
                 links = initialiseIdentity(user, kem, links)
             }
             val verified = verifyAuthorises(user, links)
-            recordHead(user, verified)
+            recordHead(user, verified, links)
             if (verified.headSeq.toInt() == links.size) own.store(user, rawLinks(links))
             assertNamesHeldKemKey(verified, user, kem)
             verifiedKemKey = kem
@@ -200,7 +194,34 @@ class DeviceRegistrationManager @Inject constructor(
         return if (parts.size == 3 && parts[1].toIntOrNull() != null) parts[0] else null
     }
 
-    private fun recordHead(user: String, verified: org.llamenos.core.SigchainVerifiedState) {
+    /**
+     * Refuse [links] unless they carry the head this device verified for [user] at
+     * its seq — the held head itself or a strict extension of it (#2496, #3729).
+     * With no head held there is nothing to extend. An unreadable or another
+     * user's head throws ([verifiedHead]).
+     */
+    private fun assertExtendsVerifiedHead(user: String, links: List<SigchainResponseLink>) {
+        val (seq, hash) = verifiedHead(user) ?: return
+        val at = links.getOrNull(seq - 1)
+        if (at == null || at.seqNo != seq || at.hash != hash) {
+            throw IllegalStateException("The server's sigchain does not extend the head this device verified")
+        }
+    }
+
+    /**
+     * Record [verified], the state of [links] just verified in Rust, as the head
+     * this device holds for [user]. Monotonic (#4047): [links] must extend the
+     * head already held ([assertExtendsVerifiedHead]), or nothing is recorded and
+     * it throws — every chain recorded here, including one re-fetched after this
+     * device's own append, is checked, so a server cannot move the held head to a
+     * fork or back below it between two fetches.
+     */
+    private fun recordHead(
+        user: String,
+        verified: org.llamenos.core.SigchainVerifiedState,
+        links: List<SigchainResponseLink>,
+    ) {
+        assertExtendsVerifiedHead(user, links)
         keyValueStore.store(KeystoreService.KEY_SIGCHAIN_HEAD, "$user:${verified.headSeq}:${verified.headHash}")
     }
 
@@ -249,10 +270,19 @@ class DeviceRegistrationManager @Inject constructor(
             appendSigned(user, SigchainLinkType.Genesis, genesis, null)
             chain = apiService.getSigchain(user).links
         }
-        assertNamesHeldKemKey(verifyAuthorises(user, chain), user, kem)
+        val verified = verifyAuthorises(user, chain)
+        assertNamesHeldKemKey(verified, user, kem)
+        // The PUK is bound to the head this device holds (#4042): the chain just
+        // verified is recorded first — only if it extends any head held, which
+        // recordHead checks again, since `chain` may be a re-fetch — and Rust
+        // refuses to create over a served chain that does not extend it.
+        recordHead(user, verified, chain)
+        if (verified.headSeq.toInt() == chain.size) {
+            OwnUserChain(keyValueStore, apiService, cryptoService).store(user, rawLinks(chain))
+        }
         // The envelope is stored BEFORE the chain claims the PUK, so a chain never
-        // names a PUK whose seed was lost.
-        val puk = Json.parseToJsonElement(cryptoService.createInitialPuk(chainRequestJson(chain))).jsonObject
+        // names a PUK whose seed was lost. The seed stays in Rust (#4041).
+        val puk = Json.parseToJsonElement(cryptoService.createInitialPuk(pukChainRequestJson(user, chain))).jsonObject
         val pukState = puk.getValue("pukState").jsonObject
         val envelope = puk.getValue("envelope").jsonObject
         val generation = pukState.getValue("generation").jsonPrimitive.int
@@ -320,9 +350,25 @@ class DeviceRegistrationManager @Inject constructor(
     private fun cryptoLinksJson(links: List<SigchainResponseLink>): String =
         Json.encodeToString(ListSerializer(SigchainResponseLink.serializer()), links)
 
-    /** The crate's user-chain request (`{links}`) for [links], as the server serves them. */
-    private fun chainRequestJson(links: List<SigchainResponseLink>): String =
-        "{\"links\":${cryptoLinksJson(links)}}"
+    /**
+     * The crate's PUK chain request for [links], [user]'s chain as the server serves
+     * it: `{links, heldHead}`, where `heldHead` is the head this device recorded for
+     * [user] ([KeystoreService.KEY_SIGCHAIN_HEAD]). Every PUK operation (create,
+     * unwrap, rotate, `pukAddresses`) takes it, and Rust refuses a served chain that
+     * is not that head or a strict extension of it (`puk_head_not_extended`, #4042),
+     * so a chain cut short before a `device_remove` never re-admits the removed
+     * device. With no head held for [user] there is nothing to bind to: it throws.
+     */
+    fun pukChainRequestJson(user: String, links: List<SigchainResponseLink>): String {
+        val (seq, hash) = verifiedHead(user)
+            ?: throw IllegalStateException("No verified sigchain head is held for this user: a PUK operation needs one")
+        val held = buildJsonObject {
+            put("userPubkey", user)
+            put("seq", seq)
+            put("hash", hash)
+        }
+        return "{\"links\":${cryptoLinksJson(links)},\"heldHead\":$held}"
+    }
 
     private companion object {
         const val TAG = "DeviceRegistration"
