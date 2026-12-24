@@ -7,7 +7,7 @@
  * - The lift route: only a role manager, with the verified head and the
  *   anchor the device held before that read; each refusal's code. What the
  *   anchor must be is judged in `liftRestoreHoldInTx`, exercised against
- *   PostgreSQL in integration-bun/restore-hold-lift.test.ts.
+ *   PostgreSQL in integration-bun/conversation-thread-keys.test.ts.
  */
 import { describe, it, expect, vi } from 'vitest'
 import { Hono } from 'hono'
