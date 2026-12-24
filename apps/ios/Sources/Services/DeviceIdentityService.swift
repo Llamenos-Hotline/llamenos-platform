@@ -44,7 +44,6 @@ final class DeviceIdentityService {
         case kemMismatch
         case chainRolledBack
         case unreadableHead
-        case createdByAnotherDevice
 
         var errorDescription: String? {
             switch self {
@@ -53,7 +52,6 @@ final class DeviceIdentityService {
             case .kemMismatch: return "The verified sigchain names a different X-Wing key for this device than the one it holds"
             case .chainRolledBack: return "The server's sigchain does not extend the head this device verified"
             case .unreadableHead: return "The sigchain head this device recorded cannot be read"
-            case .createdByAnotherDevice: return "This user's sigchain was created by another device"
             }
         }
     }
@@ -132,20 +130,21 @@ final class DeviceIdentityService {
     /// head, so that prefix is verified first — it must be this device's own
     /// genesis, authorising it under the X-Wing key it holds — or nothing is
     /// created and nothing signed.
+    ///
+    /// The genesis is this device's by its KEYS (`verifyAuthorises`: the user's key
+    /// is this device's signing key), never by its local device id: a device
+    /// restored from a backup holds the same keys under a new local id (#4036).
+    /// The envelope is sealed and addressed to the id the chain names for those
+    /// keys, which Rust reads from the verified chain.
     private func initialiseIdentity(
         user: String, kem: String, from links: [SigchainResponseLink]
     ) async throws -> [SigchainResponseLink] {
-        guard let deviceId = cryptoService.deviceId else { throw IdentityError.locked }
         var chain = links
         if chain.isEmpty {
             // Built in Rust: the device's keys, its X-Wing key and the pop over it.
             let genesis = try cryptoService.userInitPayload()
             try await appendSigned(user: user, type: .genesis, payloadJson: genesis, head: nil)
             chain = try await sigchain(of: user)
-        }
-        guard let genesis = chain.first?.payload.value as? [String: Any],
-              genesis["deviceId"] as? String == deviceId else {
-            throw IdentityError.createdByAnotherDevice
         }
         try assertNamesHeldKemKey(try verifyAuthorises(user: user, chain), user: user, kem: kem)
 
@@ -155,11 +154,15 @@ final class DeviceIdentityService {
             struct State: Decodable { let generation: Int; let signPubkeyHex: String; let dhPubkeyHex: String }
             let pukState: State
             let envelope: HpkeEnvelope
+            /// The address the chain names for this device: where the envelope is stored.
+            let deviceId: String
         }
-        let puk = try JSONDecoder().decode(PukCreated.self, from: Data(try cryptoService.createInitialPuk().utf8))
+        let puk = try JSONDecoder().decode(
+            PukCreated.self, from: Data(try cryptoService.createInitialPuk(chainJson: try chainRequestJson(chain)).utf8)
+        )
         let body = DistributePukEnvelopesBody(envelopes: [
             DistributePukEnvelopesBodyEnvelope(
-                deviceID: deviceId,
+                deviceID: puk.deviceId,
                 envelope: SharedAuthorEnvelope(ct: puk.envelope.ct, enc: puk.envelope.enc),
                 generation: puk.pukState.generation
             ),
@@ -223,6 +226,12 @@ final class DeviceIdentityService {
     /// shape itself — no signed field is renamed or re-encoded here (#3133).
     private func cryptoLinksJson(_ links: [SigchainResponseLink]) throws -> String {
         String(decoding: try JSONEncoder().encode(links), as: UTF8.self)
+    }
+
+    /// The crate's user-chain request (`{links}`) for `links`, as the server served them.
+    private func chainRequestJson(_ links: [SigchainResponseLink]) throws -> String {
+        let json = try cryptoLinksJson(links)
+        return "{\"links\":\(json)}"
     }
 
     /// The server's links as the JSON objects it served — the shape `OwnUserChain` holds

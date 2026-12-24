@@ -465,6 +465,27 @@ export interface HubInviteVerified {
   anchor: ChainHead
 }
 
+/** A user-chain verification request (`hub_chain` `verifySigchain` / `pukAddresses`). */
+export interface SigchainVerifyRequest {
+  links: CrateSigchainLink[]
+  userChains?: CrateSigchainLink[][]
+  hubChains?: HubChainLink[][]
+  hubAnchors?: HubAnchor[]
+}
+
+/**
+ * Where a device's PUK seed is sealed (`puk::PukAddress`): the device ID its
+ * user's chain names for it — the ID the envelope's AAD binds and the server
+ * addresses it by — and the X25519 key the chain names. Read from the verified
+ * chain, never a device's local ID, which differs on a device restored from a
+ * backup (#4036).
+ */
+export interface PukAddress {
+  deviceId: string
+  devicePubkey: string
+  x25519Pubkey: string
+}
+
 /**
  * The request and answer of each `hub_chain::call` op — the one JSON entry
  * point every host binding exposes (server `ffi_hub_chain`, desktop
@@ -476,9 +497,17 @@ export interface HubChainOps {
   signingMessage: { request: { unsigned: UnsignedHubLink; signerDevice: string }; answer: { entryHash: string; message: string } }
   assemble: { request: { unsigned: UnsignedHubLink; signerDevice: string; sig: string }; answer: HubChainLink }
   permsHash: { request: { permissions: string[] }; answer: { permsHash: string } }
-  verifySigchain: {
-    request: { links: CrateSigchainLink[]; userChains?: CrateSigchainLink[][]; hubChains?: HubChainLink[][]; hubAnchors?: HubAnchor[] }
-    answer: SigchainVerifiedState
+  verifySigchain: { request: SigchainVerifyRequest; answer: SigchainVerifiedState }
+  /**
+   * The PUK address of every active device of the verified chain: the
+   * recipients of a PUK rotation (the rotation itself resolves them in the
+   * crate, from the same chain). An active device with no address (a
+   * recovered device) is refused as `puk_no_address`, never left out; two
+   * active devices under one device ID as `puk_duplicate_device_id`.
+   */
+  pukAddresses: {
+    request: SigchainVerifyRequest
+    answer: { userPubkey: string; headSeq: number; headHash: string; addresses: PukAddress[] }
   }
   /**
    * The `POST /users/:pubkey/sigchain` body re-submitting a held user-chain
