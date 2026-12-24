@@ -505,7 +505,12 @@ export function resubmitHeldLinks(hubId: string): Promise<HubChainStatus> {
     // without keeping the links must not hold this hub's queue in a loop.
     for (let attempt = 1; attempt <= RESUBMIT_ATTEMPTS; attempt++) {
       const status = await loadHubChainNow(hubId)
-      if (status.kind !== 'behind') return status
+      if (status.kind !== 'behind') {
+        // Another device may have put the hub links back first: the user
+        // chains this device holds still go back.
+        if (status.kind === 'verified') await replayHeldUserChains(hubId)
+        return status
+      }
       // This user's own lost user-chain links go in first: the hub links
       // re-submitted next may pin them (#3729).
       await resubmitLostOwnLinks()
@@ -520,23 +525,34 @@ export function resubmitHeldLinks(hubId: string): Promise<HubChainStatus> {
           if (held) await replayLostUserLinks(link.signerUser, held, link.signerUserHead.seq)
           await appendHubChainLink(hubId, link, undefined, true)
         }
-        // Last, every held user chain in full: a lost link past every pinned
-        // head — a device removal above all — goes back too, or the server
-        // would treat a removed device as active again.
-        for (const held of heldUsers) {
-          if (held.length > 0) await replayLostUserLinks(held[0].signerPubkey, held, held.length)
-        }
       } catch (err) {
         if (isHeadMoved(err) && attempt < RESUBMIT_ATTEMPTS) continue
         throw err
       }
     }
     const after = await loadHubChainNow(hubId)
+    if (after.kind === 'verified') await replayHeldUserChains(hubId)
     if (after.kind !== 'behind') return after
     const stalled = new HubChainResubmitStalledError(hubId, after.behind)
     console.error(`[hub-chain] ${stalled.message}`)
     throw stalled
   })
+}
+
+/**
+ * Every user chain held beside `hubId`'s chain, replayed in full where the
+ * server's is a strict prefix of it (#3729): a lost link past every pinned
+ * head — a device removal above all — goes back too, or the server would
+ * treat a removed device as active again. One user's refusal does not stop
+ * the others; the first is rethrown once all were tried.
+ */
+async function replayHeldUserChains(hubId: string): Promise<void> {
+  let failure: unknown = null
+  for (const held of (await getHubChainHeld(hubId))?.userChains ?? []) {
+    if (held.length === 0) continue
+    await replayLostUserLinks(held[0].signerPubkey, held, held.length).catch((err: unknown) => { failure ??= err })
+  }
+  if (failure !== null) throw failure
 }
 
 /**
