@@ -15,8 +15,9 @@
  *      `device_add` can name the first device, so this is where its X-Wing key
  *      enters the chain; the key is fixed for the device's life.
  *   2. PUK generation 1: seed created in Rust CryptoState, HPKE-sealed to this
- *      device (LABEL_PUK_WRAP_TO_DEVICE, AAD `<label>:<deviceId>`), stored at
- *      POST /api/puk/envelopes. The envelope is stored BEFORE the chain claims
+ *      device (LABEL_PUK_WRAP_TO_DEVICE, AAD `<label>:<deviceId>`, where
+ *      `deviceId` is the id the chain names for this device's keys — not its
+ *      local id after a restore, #4036), stored at POST /api/puk/envelopes. The envelope is stored BEFORE the chain claims
  *      the PUK, so a chain never names a PUK whose seed was lost.
  *   3. seq 2 `puk_epoch` link binding the PUK's public keys into the chain.
  *   4. The chain as the server now stores it is re-verified with
@@ -162,19 +163,20 @@ async function initializeUserIdentityNow(userPubkey: string): Promise<SigchainVe
     links = [await appendSignedLink(userPubkey, 'genesis', genesis, null)]
   }
 
-  const genesisPayload = sigchainGenesisPayloadSchema.parse(links[0].payload)
-  if (genesisPayload.deviceId !== device.deviceId) {
-    throw new Error('This user\'s sigchain was created by another device')
-  }
-
   if (!holdsPukEpoch(links)) {
     // The PUK is claimed by a link signed over the served head, so the served
     // prefix is verified first: it must be a chain that authorises this device
     // under the X-Wing key it holds, or nothing is created and nothing signed.
+    // The genesis is this device's by its KEYS (the user's key is this device's
+    // signing key, checked above), never by its local device id: a device
+    // restored from a backup holds the same keys under a new local id (#4036).
     assertNamesHeldKemKey(await verifyAuthorisesDevice(userPubkey, links, device), device)
-    const { pukState, envelope } = await pukCreateFromState()
+    // Rust seals the seed to the address the chain names for this device's keys
+    // and says which it is: the envelope is stored there, the id the server
+    // authorises and the envelope's AAD binds.
+    const { pukState, envelope, deviceId } = await pukCreateFromState({ links: links.map(toCryptoSigchainLink) })
     await distributePukEnvelopes({
-      envelopes: [{ deviceId: device.deviceId, generation: pukState.generation, envelope }],
+      envelopes: [{ deviceId, generation: pukState.generation, envelope }],
     })
     const epoch: SigchainPukEpochPayload = {
       type: 'puk_epoch',

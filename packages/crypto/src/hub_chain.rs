@@ -2623,6 +2623,63 @@ pub fn verify_sigchain_in_context(
     verify_sigchain_with(links, &ctx)
 }
 
+/// This device's PUK address in its user's chain, verified from `request`
+/// (the `verifySigchain` / `pukAddresses` request: `{links, userChains,
+/// hubChains, hubAnchors}`): the active device whose Ed25519 key is
+/// `device_pubkey`, named with the X25519 key `x25519_pubkey` this device
+/// holds. Every host's stateful PUK create and open resolves its address here,
+/// so a device restored under a new local ID still seals and opens at the ID
+/// its chain names (#4036).
+pub fn own_puk_address_in(
+    request: Value,
+    device_pubkey: &str,
+    x25519_pubkey: &str,
+) -> Result<crate::puk::PukAddress, CryptoError> {
+    let r: SigchainReq = parse(request, "pukAddresses")?;
+    let verified =
+        verify_sigchain_in_context(&r.links, &r.user_chains, &r.hub_chains, &r.hub_anchors)?;
+    crate::puk::own_puk_address_of(&r.links, &verified, device_pubkey, x25519_pubkey)
+}
+
+/// The verified chain and the PUK address of every active device in it, from
+/// `request` (the `pukAddresses` request: `{links, userChains, hubChains,
+/// hubAnchors}`; see [`crate::puk::puk_addresses_of`] for what is refused).
+fn puk_addresses_in(
+    request: Value,
+) -> Result<(SigchainVerifiedState, Vec<crate::puk::PukAddress>), CryptoError> {
+    let r: SigchainReq = parse(request, "pukAddresses")?;
+    let verified =
+        verify_sigchain_in_context(&r.links, &r.user_chains, &r.hub_chains, &r.hub_anchors)?;
+    let addresses = crate::puk::puk_addresses_of(&r.links, &verified)?;
+    Ok((verified, addresses))
+}
+
+/// Rotate the PUK from `old_seed` (generation `old_gen`) to every active device
+/// of the user chain in `request` (the `pukAddresses` request), at the address
+/// that chain names for each. The recipients are the crate's, never the
+/// host's: a device the chain removed, or never authorised, is not a
+/// recipient whatever the host believes, and a device the chain names without
+/// an address, or two under one ID, refuses the rotation by name (#4036).
+///
+/// The rotating device (`device_pubkey`, holding `x25519_pubkey`) must be an
+/// active device of that chain with its own address, as create and open
+/// require ([`crate::puk::own_puk_address`]): a host cannot rotate this
+/// user's PUK to the devices of a chain that is not this device's user's.
+pub fn rotate_puk_in(
+    old_seed: &[u8; 32],
+    old_gen: u32,
+    request: Value,
+    device_pubkey: &str,
+    x25519_pubkey: &str,
+) -> Result<crate::puk::RotatePukResult, CryptoError> {
+    let r: SigchainReq = parse(request, "pukAddresses")?;
+    let verified =
+        verify_sigchain_in_context(&r.links, &r.user_chains, &r.hub_chains, &r.hub_anchors)?;
+    crate::puk::own_puk_address_of(&r.links, &verified, device_pubkey, x25519_pubkey)?;
+    let recipients = crate::puk::puk_addresses_of(&r.links, &verified)?;
+    crate::puk::rotate_puk(old_seed, old_gen, &recipients)
+}
+
 // ── Recovery approvals (D14, §5.8) ──
 
 /// The approval a share holder signs for one recovery: the new device's keys,
@@ -3263,6 +3320,7 @@ fn parse<T: serde::de::DeserializeOwned>(v: Value, op: &str) -> Result<T, Crypto
 /// | `assemble` | `{unsigned, signerDevice, sig}` | [`HubChainLink`] |
 /// | `permsHash` | `{permissions}` | `{permsHash}` |
 /// | `verifySigchain` | `{links, userChains, hubChains, hubAnchors}` | [`SigchainVerifiedState`] |
+/// | `pukAddresses` | `{links, userChains, hubChains, hubAnchors}` | `{userPubkey, headSeq, headHash, addresses}`: the verified chain's user and head (for the same checks a `verifySigchain` caller applies), and the [`crate::puk::PukAddress`] (sigchain device ID, Ed25519 key, X25519 key) of every active device of the verified chain — the recipients of a PUK rotation, and where each device's envelope is addressed (#4036); an active device with no address (a recovered device: `recovery_device_add` names no `deviceId` or X25519 key, #4039) is refused as `puk_no_address`, never left out, and two active devices under one device ID as `puk_duplicate_device_id`. A host rotates through [`rotate_puk_in`], which resolves these itself |
 /// | `sigchainAppendBody` | `{link}`: a held user-chain link, either shape | `{body}`: the `POST /users/:pubkey/sigchain` body re-submitting it with every signed field unchanged (`sigchain::append_body`); a link whose hash or signature is not its own is refused |
 /// | `approvalMessage` | `{approval, holderDevice}` | `{message}` (hex) |
 /// | `inviteCodeHash` | `{code}` | `{inviteCodeHash}` |
@@ -3301,6 +3359,15 @@ pub fn call(op: &str, request: Value) -> Result<Value, CryptoError> {
                 &r.hub_chains,
                 &r.hub_anchors,
             )?)?
+        }
+        "pukAddresses" => {
+            let (verified, addresses) = puk_addresses_in(request)?;
+            serde_json::json!({
+                "userPubkey": verified.user_pubkey,
+                "headSeq": verified.head_seq,
+                "headHash": verified.head_hash,
+                "addresses": addresses,
+            })
         }
         "build" => serde_json::to_value(build_intent(&parse(request, op)?)?)?,
         "vocabulary" => {

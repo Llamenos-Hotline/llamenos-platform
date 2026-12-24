@@ -703,50 +703,77 @@ pub fn mobile_resolve_admin_readers(
 
 // ── PUK operations ─────────────────────────────────────────────────
 
-/// Create the initial PUK (generation 1), wrapped to the device's X25519 pubkey.
-/// Returns JSON: { pukState, seedHex, envelope }
+/// This device's PUK address in its user's chain. `chain_json` is the
+/// `verifySigchain` request (`{links, userChains?, hubChains?, hubAnchors?}`)
+/// for the user's chain as served; the address is the ID that chain names for
+/// this device's keys, never the local device ID — a device restored from a
+/// backup has a new local ID but is the device the chain names (#4036).
+fn own_puk_address(chain_json: &str, ds: &DeviceKeyState) -> Result<puk::PukAddress, CryptoError> {
+    let request: serde_json::Value = serde_json::from_str(chain_json)
+        .map_err(|e| CryptoError::InvalidFormat(format!("PUK chain request: {e}")))?;
+    crate::hub_chain::own_puk_address_in(request, &ds.signing_pubkey_hex, &ds.encryption_pubkey_hex)
+}
+
+/// Create the initial PUK (generation 1), sealed to this device's X25519 key
+/// at the address its user's chain (`chain_json`, see [`own_puk_address`])
+/// names for it.
+/// Returns JSON: { pukState, seedHex, envelope, deviceId } — `deviceId` is the
+/// address to store the envelope under (`POST /api/puk/envelopes`).
 #[uniffi::export]
-pub fn mobile_puk_create() -> Result<String, CryptoError> {
+pub fn mobile_puk_create(chain_json: String) -> Result<String, CryptoError> {
     with_secrets(|_, ds| {
+        let own = own_puk_address(&chain_json, ds)?;
         let (puk_state, seed, envelope) =
-            puk::create_initial_puk(&ds.encryption_pubkey_hex, &ds.device_id)?;
+            puk::create_initial_puk(&own.x25519_pubkey, &own.device_id)?;
 
         let result = serde_json::json!({
             "pukState": serde_json::to_value(&puk_state).map_err(|e| CryptoError::InvalidInput(e.to_string()))?,
             "seedHex": hex::encode(seed),
             "envelope": serde_json::to_value(&envelope).map_err(|e| CryptoError::InvalidInput(e.to_string()))?,
+            "deviceId": own.device_id,
         });
         serde_json::to_string(&result).map_err(|e| CryptoError::InvalidInput(e.to_string()))
     })
 }
 
-/// Rotate the PUK to a new generation (stateless — takes seed directly).
+/// Rotate the PUK to a new generation (takes the old seed directly), sealed
+/// to every active device of the user chain `chain_json` (the
+/// `verifySigchain` request) at the address that chain names for it. The
+/// crate picks the recipients from the verified chain, never the host: a
+/// removed device is not one. This device must be an active device of that
+/// chain (see [`crate::hub_chain::rotate_puk_in`]).
 #[uniffi::export]
 pub fn mobile_puk_rotate(
     old_seed_hex: String,
     old_gen: u32,
-    remaining_devices_json: String,
+    chain_json: String,
 ) -> Result<RotatePukResult, CryptoError> {
     let old_seed_hex = Zeroizing::new(old_seed_hex);
-    let old_seed = crate::encryption::secret_from_hex(&old_seed_hex)?;
-
-    let remaining_devices: Vec<(String, String)> = serde_json::from_str(&remaining_devices_json)
-        .map_err(|e| CryptoError::InvalidInput(e.to_string()))?;
-
-    puk::rotate_puk(&old_seed, old_gen, &remaining_devices)
+    let old_seed = Zeroizing::new(crate::encryption::secret_from_hex(&old_seed_hex)?);
+    let request: serde_json::Value = serde_json::from_str(&chain_json)
+        .map_err(|e| CryptoError::InvalidFormat(format!("PUK chain request: {e}")))?;
+    with_secrets(|_, ds| {
+        crate::hub_chain::rotate_puk_in(
+            &old_seed,
+            old_gen,
+            request,
+            &ds.signing_pubkey_hex,
+            &ds.encryption_pubkey_hex,
+        )
+    })
 }
 
-/// Unwrap a PUK seed sealed to this device (`Shape::PukSeed`, bound to this
-/// device's id) using the device's X25519 key.
+/// Unwrap a PUK seed sealed to this device (`Shape::PukSeed`, bound to the
+/// sigchain device ID its user's chain `chain_json` names for it — see
+/// [`own_puk_address`]) using the device's X25519 key.
 #[uniffi::export]
-pub fn mobile_puk_unwrap_seed(envelope: HpkeEnvelope) -> Result<String, CryptoError> {
+pub fn mobile_puk_unwrap_seed(
+    envelope: HpkeEnvelope,
+    chain_json: String,
+) -> Result<String, CryptoError> {
     with_secrets(|secrets, ds| {
-        let seed = shape::open_key_from(
-            &secrets.encryption_seed,
-            Shape::PukSeed,
-            std::slice::from_ref(&ds.device_id),
-            &envelope,
-        )?;
+        let own = own_puk_address(&chain_json, ds)?;
+        let seed = puk::open_puk_seed(&secrets.encryption_seed, &own, &envelope)?;
         Ok(hex::encode(seed.as_ref()))
     })
 }
@@ -1712,16 +1739,120 @@ mod tests {
         mobile_lock();
     }
 
+    /// This device's genesis, signed in the mobile session: the user's chain as
+    /// the server serves it once the device that created the user has started.
+    fn mobile_genesis() -> SigchainLink {
+        mobile_sigchain_create_link(
+            "genesis".into(),
+            1,
+            None,
+            "2026-12-24T00:00:00Z".into(),
+            mobile_user_init_payload().unwrap(),
+        )
+        .unwrap()
+    }
+
+    fn chain_request(links: &[SigchainLink]) -> String {
+        serde_json::json!({ "links": links }).to_string()
+    }
+
     #[test]
     fn puk_create_and_rotate() {
         let _encrypted = mobile_generate_and_load("puk-dev".into(), "12345678".into()).unwrap();
+        let chain = chain_request(&[mobile_genesis()]);
 
-        let puk_json = mobile_puk_create().unwrap();
+        let puk_json = mobile_puk_create(chain.clone()).unwrap();
         let puk_value: serde_json::Value = serde_json::from_str(&puk_json).unwrap();
         assert_eq!(puk_value["pukState"]["generation"], 1);
+        assert_eq!(puk_value["deviceId"], "puk-dev");
 
         let seed_hex = puk_value["seedHex"].as_str().unwrap().to_string();
         assert_eq!(seed_hex.len(), 64);
+        let envelope: HpkeEnvelope = serde_json::from_value(puk_value["envelope"].clone()).unwrap();
+        assert_eq!(mobile_puk_unwrap_seed(envelope, chain).unwrap(), seed_hex);
+
+        mobile_lock();
+    }
+
+    /// #4036: a same-identity restore loads the backed-up keys under a NEW
+    /// local device ID (the backup carries none). The user's chain still names
+    /// the original ID, and the PUK envelope is sealed and addressed to it. The
+    /// restored device opens that envelope, and the one a later rotation seals
+    /// to every device its chain names, at the ID its chain names — and the
+    /// CLKR chain still reaches generation 1.
+    #[test]
+    fn a_restored_device_opens_the_puk_now_and_after_a_rotation() {
+        let _ = mobile_generate_and_load("original-dev".into(), "13572468".into()).unwrap();
+        let genesis = mobile_genesis();
+        let chain = chain_request(std::slice::from_ref(&genesis));
+        let created: serde_json::Value =
+            serde_json::from_str(&mobile_puk_create(chain.clone()).unwrap()).unwrap();
+        assert_eq!(created["deviceId"], "original-dev");
+        let gen1_seed = created["seedHex"].as_str().unwrap().to_string();
+        let gen1_envelope: HpkeEnvelope =
+            serde_json::from_value(created["envelope"].clone()).unwrap();
+        let recovery_key = crate::backup::generate_recovery_key();
+        let backup = mobile_create_backup("13572468".into(), recovery_key.clone()).unwrap();
+        mobile_lock();
+
+        let restored = mobile_restore_backup_and_load(
+            backup,
+            recovery_key,
+            true,
+            "24681357".into(),
+            "restored-dev".into(),
+        )
+        .unwrap();
+        assert_eq!(restored.state.device_id, "restored-dev");
+        assert_ne!(restored.state.device_id, "original-dev");
+
+        // The envelope binds the ID the chain names, so the restored device's
+        // local ID does not open it: the address has to come from the chain.
+        let secrets_open_at_local_id = with_secrets(|secrets, ds| {
+            Ok(shape::open_key_from(
+                &secrets.encryption_seed,
+                Shape::PukSeed,
+                std::slice::from_ref(&ds.device_id),
+                &gen1_envelope,
+            )
+            .is_ok())
+        })
+        .unwrap();
+        assert!(!secrets_open_at_local_id);
+
+        // Now: the stored generation-1 envelope opens on the restored device.
+        assert_eq!(
+            mobile_puk_unwrap_seed(gen1_envelope, chain.clone()).unwrap(),
+            gen1_seed
+        );
+
+        // After a rotation to every device the chain names, which the crate
+        // reads from the chain (the restored device is the one the chain names).
+        let rotated = mobile_puk_rotate(gen1_seed.clone(), 1, chain.clone()).unwrap();
+        assert_eq!(rotated.device_envelopes.len(), 1);
+        assert_eq!(rotated.device_envelopes[0].device_id, "original-dev");
+        let gen2_seed =
+            mobile_puk_unwrap_seed(rotated.device_envelopes[0].envelope.clone(), chain.clone())
+                .unwrap();
+        let gen2 = crate::encryption::secret_from_hex(&gen2_seed).unwrap();
+        assert_eq!(
+            puk::derive_puk_subkeys(&gen2, 2).dh_pubkey_hex,
+            rotated.state.dh_pubkey_hex,
+            "the restored device holds the rotated PUK"
+        );
+        assert_eq!(
+            hex::encode(
+                puk::generation_walk(
+                    &gen2,
+                    2,
+                    1,
+                    std::slice::from_ref(&rotated.clkr_chain_link_hex)
+                )
+                .unwrap()
+            ),
+            gen1_seed,
+            "and reaches generation 1 through the CLKR link"
+        );
 
         mobile_lock();
     }

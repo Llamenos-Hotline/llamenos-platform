@@ -170,7 +170,13 @@ class DeviceIdentityResumeTest {
                 put("pop", hex(64))
             }.toString()
         }
-        coEvery { cryptoService.createInitialPuk() } answers {
+        coEvery { cryptoService.createInitialPuk(any()) } answers {
+            // As the crate's `mobile_puk_create` does: the envelope's address is the
+            // device ID the verified chain names for this device's keys, never its
+            // local ID (#4036).
+            val chain = Json.parseToJsonElement(firstArg<String>()).jsonObject.getValue("links")
+            verify(chain.toString())
+            val address = pukAddress(chain as JsonArray, d)
             val state = buildJsonObject {
                 put("generation", 1)
                 put("signPubkeyHex", hex(32))
@@ -180,6 +186,7 @@ class DeviceIdentityResumeTest {
             buildJsonObject {
                 put("pukState", state)
                 put("envelope", buildJsonObject { put("ct", hex(48)); put("enc", hex(32)) })
+                put("deviceId", address)
             }.toString()
         }
         coEvery { cryptoService.createSigchainLink(any(), any(), any(), any(), any()) } answers {
@@ -198,6 +205,20 @@ class DeviceIdentityResumeTest {
             check(op == "sigchainAppendBody") { "unexpected crate op $op" }
             buildJsonObject { put("body", appendBody(req.getValue("link").jsonObject)) }.toString()
         }
+    }
+
+    /**
+     * As the crate's `own_puk_address_of`: the `deviceId` of the link that added the
+     * device whose signing key is [d]'s, which must name [d]'s X25519 key.
+     */
+    private fun pukAddress(chain: JsonArray, d: Device): String {
+        val adding = chain.map { Json.parseToJsonElement(crateShape(it.jsonObject).getValue("payloadJson").jsonPrimitive.content).jsonObject }
+            .firstOrNull { it["devicePubkey"]?.jsonPrimitive?.content == d.user }
+            ?: throw CryptoException("puk_no_address: the sigchain does not authorise device ${d.user}")
+        if (adding["deviceEncryptionPubkey"]?.jsonPrimitive?.content != d.x25519) {
+            throw CryptoException("puk_no_address: another X25519 key for device ${d.user}")
+        }
+        return adding.getValue("deviceId").jsonPrimitive.content
     }
 
     /**
@@ -392,6 +413,57 @@ class DeviceIdentityResumeTest {
     }
 
     /**
+     * #4036: a same-identity restore loads the backed-up keys under a NEW local device
+     * ID (the backup carries none). A chain that stopped after its genesis is still this
+     * device's to resume — it is the device by its keys — and the generation-1 envelope
+     * is addressed to the ID the chain names for those keys, the one the server
+     * authorises and the envelope's AAD binds, never the restored local ID.
+     */
+    @Test
+    fun `a device restored under a new local id resumes its genesis-only chain and its PUK is addressed to the chain's id`() = runTest(testDispatcher) {
+        strandAfterGenesis()
+        val original = device
+        unlock(original.copy(deviceId = "device-restored"))
+        store.storeDeviceKeys(encryptedKeysFor(device))
+
+        val result = manager().ensureIdentity()
+
+        assertTrue(result.exceptionOrNull()?.toString(), result.isSuccess)
+        assertEquals(listOf("genesis", "puk_epoch"), links.map { it.linkType })
+        assertEquals(listOf(original.deviceId to 1), envelopes.map { it.deviceID to it.generation })
+        assertEquals(puks.last().getValue("signPubkeyHex"), links[1].payload!!.jsonObject.getValue("signPubkey"))
+        // The puk_epoch is signed by the same keys; the server authorises signers by key.
+        assertEquals(original.user, links[1].signerPubkey)
+        assertEquals("${original.user}:2:${links[1].hash}", store.retrieve(KeystoreService.KEY_SIGCHAIN_HEAD))
+    }
+
+    /**
+     * #4036: the same restore over a chain that already holds its `puk_epoch` signs
+     * nothing and creates no PUK: the stored envelope, at the chain's ID for this
+     * device, is the one it opens (the crate's `mobile_puk_unwrap_seed` reads that ID
+     * from the chain — `a_restored_device_opens_the_puk_now_and_after_a_rotation`).
+     */
+    @Test
+    fun `a device restored under a new local id over an initialised chain creates no PUK and signs nothing`() = runTest(testDispatcher) {
+        assertTrue(manager().ensureIdentity().isSuccess)
+        val original = device
+        val verified = links.toList()
+        unlock(original.copy(deviceId = "device-restored"))
+        store.storeDeviceKeys(encryptedKeysFor(device))
+        posted.clear()
+        clearMocks(cryptoService, answers = false)
+
+        val result = manager().ensureIdentity()
+
+        assertTrue(result.exceptionOrNull()?.toString(), result.isSuccess)
+        assertEquals(verified, links)
+        assertEquals(emptyList<AppendSigchainLinkBody>(), posted)
+        coVerify(exactly = 0) { cryptoService.createInitialPuk(any()) }
+        coVerify(exactly = 0) { cryptoService.createSigchainLink(any(), any(), any(), any(), any()) }
+        assertEquals(listOf(original.deviceId to 1), envelopes.map { it.deviceID to it.generation })
+    }
+
+    /**
      * The rollback guard (#3051) protects that this device never adopts or acts on a chain
      * behind the head it verified — never signs a second genesis over an emptied chain. A
      * server serving an EMPTIED chain after the same identity is restored is a strict
@@ -476,7 +548,7 @@ class DeviceIdentityResumeTest {
         // Only this device's own verified links were sent, once each: nothing newly signed.
         assertEquals(verified.map { signedFields(it) }, posted.map { signedFields(it) })
         coVerify(exactly = 0) { cryptoService.createSigchainLink(any(), any(), any(), any(), any()) }
-        coVerify(exactly = 0) { cryptoService.createInitialPuk() }
+        coVerify(exactly = 0) { cryptoService.createInitialPuk(any()) }
         assertEquals(puksBefore, puks.size)
         assertEquals(head, store.retrieve(KeystoreService.KEY_SIGCHAIN_HEAD))
         assertEquals(verified.take(kept).map { signedFields(it) }, links.map { signedFields(it) })

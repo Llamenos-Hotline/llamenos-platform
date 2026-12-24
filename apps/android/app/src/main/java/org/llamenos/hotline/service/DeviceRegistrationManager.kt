@@ -230,13 +230,18 @@ class DeviceRegistrationManager @Inject constructor(
      * by a link signed over the served head, so that prefix is verified first — it
      * must be this device's own genesis, authorising it under the X-Wing key it
      * holds — or nothing is created and nothing signed.
+     *
+     * The genesis is this device's by its KEYS ([verifyAuthorises]: the user's key
+     * is this device's signing key), never by its local device ID: a device
+     * restored from a backup holds the same keys under a new local ID (#4036).
+     * The envelope is sealed and addressed to the ID the chain names for those
+     * keys, which Rust reads from the verified chain.
      */
     private suspend fun initialiseIdentity(
         user: String,
         kem: String,
         links: List<SigchainResponseLink>,
     ): List<SigchainResponseLink> {
-        val deviceId = cryptoService.deviceId ?: throw IllegalStateException("Device keys are locked")
         var chain = links
         if (chain.isEmpty()) {
             // Built in Rust: the device's keys, its X-Wing key and the pop over it.
@@ -244,17 +249,14 @@ class DeviceRegistrationManager @Inject constructor(
             appendSigned(user, SigchainLinkType.Genesis, genesis, null)
             chain = apiService.getSigchain(user).links
         }
-        val genesisDevice = (chain.first().payload as? JsonObject)?.get("deviceId")?.jsonPrimitive?.content
-        if (genesisDevice != deviceId) {
-            throw IllegalStateException("This user's sigchain was created by another device")
-        }
         assertNamesHeldKemKey(verifyAuthorises(user, chain), user, kem)
         // The envelope is stored BEFORE the chain claims the PUK, so a chain never
         // names a PUK whose seed was lost.
-        val puk = Json.parseToJsonElement(cryptoService.createInitialPuk()).jsonObject
+        val puk = Json.parseToJsonElement(cryptoService.createInitialPuk(chainRequestJson(chain))).jsonObject
         val pukState = puk.getValue("pukState").jsonObject
         val envelope = puk.getValue("envelope").jsonObject
         val generation = pukState.getValue("generation").jsonPrimitive.int
+        val deviceId = puk.getValue("deviceId").jsonPrimitive.content
         apiService.distributePukEnvelopes(
             DistributePukEnvelopesBody(
                 listOf(
@@ -317,6 +319,10 @@ class DeviceRegistrationManager @Inject constructor(
      */
     private fun cryptoLinksJson(links: List<SigchainResponseLink>): String =
         Json.encodeToString(ListSerializer(SigchainResponseLink.serializer()), links)
+
+    /** The crate's user-chain request (`{links}`) for [links], as the server serves them. */
+    private fun chainRequestJson(links: List<SigchainResponseLink>): String =
+        "{\"links\":${cryptoLinksJson(links)}}"
 
     private companion object {
         const val TAG = "DeviceRegistration"
