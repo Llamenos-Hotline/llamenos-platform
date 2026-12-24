@@ -62,7 +62,7 @@ Response: PukEnvelope
 Error: 404 if no envelope found
 ```
 
-`deviceId` is always the device's address in its verified chain (`hub_chain::call` `pukAddresses`; the `deviceId` a PUK create returns), never a client's local device ID. They differ on a device restored from a backup, which mints a new local ID (#4036; `docs/protocol/crypto/hmac-and-device-keys.md`, "The verified head").
+`deviceId` is always the device's address in its verified chain (`hub_chain::call` `pukAddresses`; the `deviceId` a PUK create returns), never a client's local device ID. They differ on a device restored from a backup, which mints a new local ID (#4036; `docs/protocol/crypto/hmac-and-device-keys.md`, "The verified head"). A client builds every envelope it posts in the crate, from a served chain that extends the head it holds (#4042), No binding hands the PUK seed itself to the host (#4041).
 
 ### 4.39 MLS (Message Layer Security)
 
