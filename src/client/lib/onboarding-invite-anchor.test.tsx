@@ -17,10 +17,19 @@ vi.mock('@tauri-apps/api/core', async () => await import('../../../tests/mocks/t
 const CODE = '3f6f1c2a-9b7d-4e1f-8a55-0c2d9e4b7a10'
 const HASH = 'c'.repeat(64)
 const PINNED = { seq: 7, hash: HASH }
-const page = vi.hoisted(() => ({ search: {} as { code?: string; anchor?: string }, redeem: (): Promise<Response> => Promise.reject(new Error('unset')) }))
+const page = vi.hoisted(() => ({
+  search: {} as Record<string, unknown>,
+  /** The hub the server's validation names (#3975); `undefined` names none. */
+  validatedHub: 'hub-1' as string | undefined,
+  validated: 0,
+  redeemed: 0,
+  redeem: (): Promise<Response> => Promise.reject(new Error('unset')),
+}))
 
 vi.mock('@tanstack/react-router', () => ({
-  createFileRoute: () => (options: { component: unknown }) => ({ ...options, useSearch: () => page.search }),
+  // The route's own validateSearch runs over the raw search, as the router does.
+  createFileRoute: () => (options: { component: unknown; validateSearch: (search: Record<string, unknown>) => unknown }) =>
+    ({ ...options, useSearch: () => options.validateSearch(page.search) }),
   useNavigate: () => vi.fn(),
 }))
 vi.mock('react-i18next', async importOriginal => ({
@@ -32,14 +41,20 @@ vi.mock('@/lib/auth', () => ({ useAuth: () => ({ isAuthenticated: false, loginAf
 vi.mock('@/lib/config', () => ({ useConfig: () => ({ hotlineName: 'Test' }) }))
 vi.mock('@/lib/toast', () => ({ useToast: () => ({ toast: vi.fn() }) }))
 vi.mock('@/lib/net', () => ({
-  netFetch: async (url: string) => (url.includes('/invites/validate/')
-    ? Response.json({ valid: true, name: 'Ana', roleIds: ['role-volunteer'] })
-    : page.redeem()),
+  netFetch: async (url: string) => {
+    if (url.includes('/invites/validate/')) {
+      page.validated++
+      return Response.json({ valid: true, name: 'Ana', roleIds: ['role-volunteer'], ...(page.validatedHub ? { hubId: page.validatedHub } : {}) })
+    }
+    page.redeemed++
+    return page.redeem()
+  },
 }))
 
 await import('@tauri-apps/api/core')
 const { Route } = await import('@/routes/onboarding')
 const { getHubChainAnchor, setHubChainAnchor, wipeVaultFile } = await import('./platform')
+const { getHubOrigin } = await import('./api-config')
 const Onboarding = (Route as unknown as { component: () => React.ReactNode }).component
 
 const admittedTo = (hubId: string) => async () => Response.json({ ok: true, hubId, pending: true })
@@ -63,6 +78,9 @@ async function createPinAndRedeem(outcome: 'onboarding-error' | 'onboarding-down
 beforeEach(async () => {
   await wipeVaultFile()
   page.search = { code: CODE, anchor: `hub-1.7.${HASH}` }
+  page.validatedHub = 'hub-1'
+  page.validated = 0
+  page.redeemed = 0
 })
 afterEach(() => cleanup())
 
@@ -113,9 +131,11 @@ describe('the invite link\'s anchor at onboarding', () => {
 
   it('is the one of the link being redeemed when a second link arrives while the first is on screen', async () => {
     page.search = { code: '11111111-9b7d-4e1f-8a55-0c2d9e4b7a10', anchor: `hub-0.3.${'a'.repeat(64)}` }
+    page.validatedHub = 'hub-0'
     const { rerender } = render(<Onboarding />)
     await screen.findByTestId('onboarding-get-started')
     page.search = { code: CODE, anchor: `hub-1.7.${HASH}` }
+    page.validatedHub = 'hub-1'
     page.redeem = admittedTo('hub-1')
     rerender(<Onboarding />)
     await createPinAndRedeem('onboarding-download-backup')
@@ -123,10 +143,126 @@ describe('the invite link\'s anchor at onboarding', () => {
     expect(await getHubChainAnchor('hub-0')).toBeNull()
   })
 
+  it('is the second link\'s when the same code arrives again, now with an anchor', async () => {
+    page.search = { code: CODE }
+    const { rerender } = render(<Onboarding />)
+    await screen.findByTestId('onboarding-get-started')
+    expect(page.validated).toBe(1)
+    page.search = { code: CODE, anchor: `hub-1.7.${HASH}` }
+    page.redeem = admittedTo('hub-1')
+    rerender(<Onboarding />)
+    await createPinAndRedeem('onboarding-download-backup')
+    // Re-validated, so the anchor was checked against the hub before pinning.
+    expect(page.validated).toBe(2)
+    expect(await getHubChainAnchor('hub-1')).toEqual(PINNED)
+  })
+
+  it('is re-checked when the same code arrives again with another hub\'s anchor', async () => {
+    const { rerender } = render(<Onboarding />)
+    await screen.findByTestId('onboarding-get-started')
+    page.search = { code: CODE, anchor: `hub-2.7.${HASH}` }
+    rerender(<Onboarding />)
+    await screen.findByTestId('onboarding-error')
+    expect(screen.getByTestId('onboarding-error-message').textContent).toBe('onboarding.inviteHubMismatch')
+    expect(await getHubChainAnchor('hub-1')).toBeNull()
+    expect(await getHubChainAnchor('hub-2')).toBeNull()
+    expect(page.redeemed).toBe(0)
+  })
+
+  // #3975: a link pairing a valid code with another hub's anchor would pin a
+  // wrong anchor for that other hub on a fresh device, which would then see
+  // that hub as forked until it is wiped.
+  it.each([
+    ['names another hub', 'hub-2'],
+    ['names no hub', undefined],
+  ])('is refused before anything is pinned or sent when the code\'s validation %s', async (_name, validatedHub) => {
+    page.validatedHub = validatedHub
+    page.redeem = admittedTo('hub-1')
+    render(<Onboarding />)
+    await screen.findByTestId('onboarding-error')
+    expect(screen.getByTestId('onboarding-error-message').textContent).toBe('onboarding.inviteHubMismatch')
+    expect(screen.queryByTestId('onboarding-get-started')).toBeNull()
+    expect(await getHubChainAnchor('hub-1')).toBeNull()
+    expect(await getHubChainAnchor('hub-2')).toBeNull()
+    expect(page.redeemed).toBe(0)
+  })
+
+  it.each([
+    ['a short hash', `hub-1.7.${'c'.repeat(63)}`],
+    ['an empty anchor', ''],
+    ['a numeric anchor', 17],
+    ['a repeated anchor', [`hub-1.7.${HASH}`, `hub-1.7.${HASH}`]],
+  ])('refuses a link whose anchor does not parse, rather than redeeming it as a bare code: %s', async (_name, anchor) => {
+    page.search = { code: CODE, anchor }
+    page.redeem = admittedTo('hub-1')
+    render(<Onboarding />)
+    await screen.findByTestId('onboarding-error')
+    expect(screen.getByTestId('onboarding-error-message').textContent).toBe('onboarding.malformedCode')
+    expect(await getHubChainAnchor('hub-1')).toBeNull()
+    expect(page.redeemed).toBe(0)
+  })
+
   it('a bare code pins nothing', async () => {
     page.search = { code: CODE }
     page.redeem = admittedTo('hub-1')
     await redeemThroughThePage('onboarding-download-backup')
     expect(await getHubChainAnchor('hub-1')).toBeNull()
+  })
+})
+
+/**
+ * The path a volunteer actually takes (#3975): the invite link is pasted into
+ * the code screen, not opened as a route, so it goes through handleCodeSubmit
+ * rather than the `?code=` validation above.
+ */
+describe('a pasted invite link\'s anchor', () => {
+  const link = (...anchors: string[]) =>
+    `${getHubOrigin()}/onboarding?code=${CODE}${anchors.map(a => `&anchor=${a}`).join('')}`
+
+  async function paste(text: string) {
+    page.search = {}
+    render(<Onboarding />)
+    fireEvent.change(await screen.findByTestId('invite-code-input'), { target: { value: text } })
+    fireEvent.click(screen.getByTestId('invite-code-submit'))
+  }
+
+  it('is pinned when the code\'s validation names the anchor\'s hub', async () => {
+    page.redeem = admittedTo('hub-1')
+    await paste(link(`hub-1.7.${HASH}`))
+    await createPinAndRedeem('onboarding-download-backup')
+    expect(await getHubChainAnchor('hub-1')).toEqual(PINNED)
+  })
+
+  it.each([
+    ['names another hub', 'hub-2'],
+    ['names no hub', undefined],
+  ])('is refused before anything is pinned or sent when the code\'s validation %s', async (_name, validatedHub) => {
+    page.validatedHub = validatedHub
+    page.redeem = admittedTo('hub-1')
+    await paste(link(`hub-1.7.${HASH}`))
+    const issue = await screen.findByTestId('invite-code-error')
+    expect(issue.dataset.reason).toBe('hubMismatch')
+    expect(page.validated).toBe(1)
+    expect(screen.queryByTestId('onboarding-get-started')).toBeNull()
+    expect(await getHubChainAnchor('hub-1')).toBeNull()
+    expect(await getHubChainAnchor('hub-2')).toBeNull()
+    expect(page.redeemed).toBe(0)
+  })
+
+  it.each([
+    ['a short hash', [`hub-1.7.${'c'.repeat(63)}`]],
+    ['an empty anchor', ['']],
+    ['a repeated anchor', [`hub-1.7.${HASH}`, `hub-1.7.${HASH}`]],
+    ['two different anchors', [`hub-1.7.${HASH}`, `hub-2.9.${'d'.repeat(64)}`]],
+  ])('is refused as malformed, never redeemed as a bare code: %s', async (_name, anchors) => {
+    page.redeem = admittedTo('hub-1')
+    await paste(link(...anchors))
+    const issue = await screen.findByTestId('invite-code-error')
+    expect(issue.dataset.reason).toBe('malformed')
+    expect(page.validated).toBe(0)
+    expect(screen.queryByTestId('onboarding-get-started')).toBeNull()
+    expect(await getHubChainAnchor('hub-1')).toBeNull()
+    expect(await getHubChainAnchor('hub-2')).toBeNull()
+    expect(page.redeemed).toBe(0)
   })
 })

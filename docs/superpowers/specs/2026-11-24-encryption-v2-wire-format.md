@@ -1063,6 +1063,47 @@ admin-client job, unattended; #3247 made it an explicit approval, below). Until 
 anchors are K-E's), trust on first use from the client's own genesis or verification stands.
 *Accepted on the condition that no `hub_roles` row is written except from `state_after`.*
 
+*Amended by #3975.* **Redeeming an anchored link.** Every client handles the invite link's anchor
+the same way, in this order:
+
+1. **A malformed anchor refuses the link.** A link whose `anchor` parameter is present but empty,
+   repeated, or not `<hub>.<seq>.<hash>` is not an invite. It is never redeemed as a bare code,
+   because that would quietly turn a link the inviter anchored into trust on first use.
+2. **The anchor must name the invite's hub.** `GET /invites/validate/:code` names the hub a valid
+   invite admits into (`hubId`). A client holding an anchor refuses the link, before it pins
+   anything or sends the redemption, when the anchor names another hub, or when the validation
+   names none. A link pairing a valid code with another hub's anchor would otherwise pin a wrong
+   anchor for that other hub on a fresh device, which would then see that hub as forked until it is
+   wiped. This check adds nothing against a malicious server, which chooses the `hubId` it
+   answers; it catches a mispaired link (the right anchor stapled to the wrong code, by mistake or
+   by a third party), on an honest server.
+3. **Pin before send.** The anchor is pinned for its hub before the redemption is sent, and a client
+   with no hub-chain store to pin it in refuses to send. The device's keys already exist by then,
+   and the user can carry on after any answer (a refusal, a 5xx, or no answer at all), so the answer
+   never decides whether the hub is left to first use. Pinning only seeds trust for a hub the device
+   holds no anchor for. It never moves an anchor the device already holds.
+4. **An admission to another hub is refused, and that hub is pinned too.** If the redemption's
+   `hubId` is not the anchor's hub, the client pins the same `{seq, hash}` for the admitted hub and
+   reports the refusal. That hub's chain cannot contain the link the inviter vouched for, so it
+   stays a fork after the refusal is off the screen. It is never taken on first use.
+
+**Where the anchor comes from.** The client takes the anchor from the link the inviter handed over,
+out of band. The server's browser invite page (`GET /onboarding?code=`, #2385) only passes the
+link's `anchor` parameters through, verbatim and unjudged, to its "Open in app" link, its QR code
+and the `llamenos://hub-invite` deep link `/onboarding/open` redirects to, and every client's deep
+link handler routes it into the same steps above. An anchor relayed through that page could be
+altered by the server that serves it, so the page is a convenience on the path from the inviter,
+never a source of trust: a client never asks the server for an anchor, and the server neither
+adds one nor repairs one. A link the inviter sent without an anchor verifies on first use; a link
+sent with one is never downgraded to first use on its way to the client.
+
+**Recovering from a wrong pin.** No client clears a pin in this release. Recovery is a device wipe
+and a fresh enrolment. Step 2 removes the case where an honest server's validation could let a
+valid code pin another hub's anchor. Any recovery path added later must keep two rules. First, a
+user may clear only a pin that came from an invite link and that no chain has ever verified against.
+Second, the pin is replaced only by a fresh out-of-band link. The server can never clear a pin, ask
+a client to clear one, or supply its replacement.
+
 *Amended by #3142.* **The invite record.** The anchor and the bundles above came from the server's
 say-so: a server could name anyone a pending member, with any bundle. The inviter's device now signs
 the invite, and an admin device signs a pending member in only against a record it has verified.

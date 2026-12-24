@@ -2897,6 +2897,7 @@
     "useDifferentServer": "Sèvi ak yon lòt sèvè",
     "malformedCode": "Sa pa sanble ak yon kòd envitasyon. Kopye tout kòd la nan mesaj Signal ou a epi kole l ankò.",
     "otherServer": "This invite is for {{server}}, not the server this app is connected to. Ask the person who invited you which server to use.",
+    "inviteHubMismatch": "Lyen envitasyon sa a pa koresponn ak hub kòd li a fèt pou li a, kidonk yo pa itilize l. Mande moun ki envite w la pou l voye yon nouvo lyen ba ou.",
     "inviteWhileSignedIn": "An invite link was opened, but someone is signed in on this device. Sign out first to redeem it."
   },
   "ownedNumbersTab": "Owned Numbers",

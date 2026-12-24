@@ -954,6 +954,7 @@
     "useDifferentServer": "ሌላ አገልጋይ ይጠቀሙ",
     "malformedCode": "ይህ የግብዣ ኮድ አይመስልም። ሙሉውን ኮድ ከSignal መልእክትዎ ቀድተው እንደገና ይለጥፉ።",
     "otherServer": "This invite is for {{server}}, not the server this app is connected to. Ask the person who invited you which server to use.",
+    "inviteHubMismatch": "ይህ የግብዣ አገናኝ ኮዱ ከተሰጠበት ሃብ ጋር አይዛመድም፤ ስለዚህ ጥቅም ላይ አልዋለም። የጋበዘዎትን ሰው አዲስ አገናኝ እንዲልክልዎ ይጠይቁ።",
     "inviteWhileSignedIn": "An invite link was opened, but someone is signed in on this device. Sign out first to redeem it."
   },
   "panicWipe": {

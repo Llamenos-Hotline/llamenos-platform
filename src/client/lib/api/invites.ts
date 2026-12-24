@@ -1,7 +1,7 @@
 import { request, getActiveHub, ApiError, NetworkError, REQUEST_TIMEOUT_MS } from './client'
 import { getApiUrl } from '../api-config'
 import { netFetch } from '../net'
-import type { CreateInviteBody, CreateInviteResponse, InviteCode, InviteDefaultRolesResponse, InviteListResponse, OkResponse, RedeemInviteResponse } from '@protocol/schemas'
+import type { CreateInviteBody, CreateInviteResponse, InviteCode, InviteDefaultRolesResponse, InviteListResponse, InviteValidationResponse, OkResponse, RedeemInviteResponse } from '@protocol/schemas'
 
 export type { InviteCode }
 
@@ -42,7 +42,13 @@ export async function revokeInvite(code: string) {
  * of a terminal "invalid invite" verdict that blames the invitee's credential.
  */
 export type InviteValidationResult =
-  | { outcome: 'valid'; name: string; roleIds?: string[] }
+  | {
+    outcome: 'valid'
+    name: string
+    roleIds?: string[]
+    /** The hub the invite admits its redeemer into (#3975); absent only on a hubless legacy invite. */
+    hubId?: string
+  }
   | { outcome: 'invalid'; error?: string }
   | { outcome: 'retryable'; retryAfterSeconds?: number }
 
@@ -73,11 +79,9 @@ export async function validateInvite(code: string): Promise<InviteValidationResu
     if (!res.ok) {
       return { outcome: 'retryable', retryAfterSeconds: await readRetryAfterSeconds(res) }
     }
-    const body = (await res.json()) as
-      | { valid: true; name: string; roleIds?: string[] }
-      | { valid: false; error?: string }
+    const body = (await res.json()) as InviteValidationResponse
     return body.valid
-      ? { outcome: 'valid', name: body.name, roleIds: body.roleIds }
+      ? { outcome: 'valid', name: body.name ?? '', roleIds: body.roleIds, ...(body.hubId ? { hubId: body.hubId } : {}) }
       : { outcome: 'invalid', error: body.error }
   } catch {
     // Network failure, aborted timeout, or an unparseable 200 body — transient,

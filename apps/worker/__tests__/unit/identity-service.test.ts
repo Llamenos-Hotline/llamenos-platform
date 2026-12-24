@@ -625,6 +625,27 @@ describe('IdentityService — Invites', () => {
       expect(result.valid).toBe(true)
       expect(result.name).toBe('Invited Person')
       expect(result.roleIds).toEqual(['role-volunteer'])
+      // The invite's hub, so an anchored link naming another hub is refused
+      // before the client pins anything (#3975).
+      expect(result.hubId).toBe('hub-1')
+    })
+
+    it('names no hub for an invite minted without one (#2194)', async () => {
+      const invite = makeInviteRow({ hubId: null })
+      const db = {
+        select: vi.fn().mockReturnValue({
+          from: vi.fn().mockReturnValue({
+            where: vi.fn().mockReturnValue({
+              limit: vi.fn().mockResolvedValue([invite]),
+            }),
+          }),
+        }),
+      }
+
+      const svc = new IdentityService(db as never, undefined, KEK)
+      const result = await svc.validateInvite('inv-1')
+      expect(result.valid).toBe(true)
+      expect('hubId' in result).toBe(false)
     })
 
     it('returns not_found for unknown code', async () => {
@@ -660,6 +681,8 @@ describe('IdentityService — Invites', () => {
       const result = await svc.validateInvite('inv-1')
       expect(result.valid).toBe(false)
       expect(result.error).toBe('already_used')
+      // An invite that cannot be redeemed names no hub.
+      expect(result.hubId).toBeUndefined()
     })
 
     it('returns expired for expired invite', async () => {

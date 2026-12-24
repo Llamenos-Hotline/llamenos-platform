@@ -225,8 +225,12 @@ Response: { "ok": true }
 
 ```
 GET /api/invites/validate/:code
-Response: { "valid": true, "name": "...", "expiresAt": "..." }
+Response: { "valid": true, "name": "...", "roleIds": [...], "hubId": "..." }
+          { "valid": false, "error": "not_found" | "already_used" | "expired" }
 Rate limited: 5 attempts per IP
+hubId: the hub the invite admits into, absent on a hubless legacy invite (#2194). A client
+holding an invite link's anchor refuses the link before pinning anything when the anchor
+names another hub (#3975, wire spec §5.7).
 
 POST /api/invites/redeem
 Body: { "code": "...", "pubkey": "hex64", "timestamp": ms, "token": "hex128", "nonce"?: "..." }

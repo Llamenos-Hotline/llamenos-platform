@@ -2897,6 +2897,7 @@
     "useDifferentServer": "Использовать другой сервер",
     "malformedCode": "Это не похоже на код приглашения. Скопируйте код целиком из сообщения в Signal и вставьте его снова.",
     "otherServer": "This invite is for {{server}}, not the server this app is connected to. Ask the person who invited you which server to use.",
+    "inviteHubMismatch": "Эта ссылка-приглашение не соответствует хабу, для которого предназначен её код, поэтому она не была использована. Попросите пригласившего вас человека прислать новую ссылку.",
     "inviteWhileSignedIn": "An invite link was opened, but someone is signed in on this device. Sign out first to redeem it."
   },
   "ownedNumbersTab": "Owned Numbers",
