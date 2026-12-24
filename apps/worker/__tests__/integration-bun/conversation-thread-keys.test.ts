@@ -1158,7 +1158,9 @@ describe('the re-wrap pass covers every header source (#3716)', () => {
   }, SCENARIO_MS * 2)
 
   it('mirror of ruling 4: a caller\'s message from while admin was memberless is read by the admin granted afterwards', async () => {
-    const { hubId, admin, vol1, vol2: bob, observer: manager } = await hub(true)
+    const { hubId, admin, vol1, observer: manager } = await hub(true)
+    // Bob holds no role here yet, so no group's epoch.
+    const bob = await makeClient('bob')
     await appendSigned(hubId, admin, bundle('role-manager', ['hubs:manage-members']))
     await appendSigned(hubId, admin, { type: 'role_grant', user: manager.pubkey, bundle: 'role-manager' })
     const contact = sender()
@@ -1213,17 +1215,29 @@ describe('the re-wrap pass covers every header source (#3716)', () => {
   }, SCENARIO_MS)
 
   it('ruling 1: a header nobody can move — its group lost its last member — is deleted while the tier keeps the admin header', async () => {
-    const { hubId, admin, vol1, vol2 } = await hub(true)
-    const { conversationId: conv, messageId } = await receive(hubId, sender(), 'waiting')
-    const sms = await groupId(hubId, SMS)
-    for (const v of [vol1, vol2]) await appendSigned(hubId, admin, { type: 'role_revoke', user: v.pubkey, bundle: 'role-volunteer' })
+    const { hubId, admin, vol1 } = await hub(true)
+    // A permission no default role confers, so vol1 is its group's only member.
+    const FAX = 'conversations:claim-fax'
+    await appendSigned(hubId, admin, bundle('role-fax', [FAX]))
+    await appendSigned(hubId, admin, { type: 'role_grant', user: vol1.pubkey, bundle: 'role-fax' })
+    await rotate(hubId, admin, { kind: 'purpose', subject: `perm:${FAX}` }, 'create')
+    await grantPending(hubId, admin)
+    const fax = await groupId(hubId, { kind: 'purpose', subject: `perm:${FAX}` })
+    await admin.sync(hubId)
+    const doc = { hub: hubId, typeRef: 'fax-note', doc: crypto.randomUUID(), schemaVersion: 1 }
+    const sealed = admin.call<SealedTier>('sealTier', { doc, tier: 'summary', plaintextHex: Buffer.from('fax').toString('hex'), groups: [ADMINS, { group: fax.group }] })
+    expect(sealed.headers.map(h => h.rid)).toContain(fax.group)
+    await keys.putHeaders(db, doc, [sealed])
+
+    await appendSigned(hubId, admin, { type: 'role_revoke', user: vol1.pubkey, bundle: 'role-fax' })
     await rotateAfterRemoval(hubId, admin)
-    expect((await keys.chainView(hubId)).memberless.has(sms.group)).toBe(true)
+    expect((await keys.chainView(hubId)).memberless.has(fax.group)).toBe(true)
 
     const { deleted } = await rewrapPass(hubId, admin)
-    expect(deleted).toBeGreaterThan(0)
-    expect((await everyHeader(hubId)).filter(h => h.rid === sms.group && h.epoch === sms.epoch)).toEqual([])
+    expect(deleted).toBe(1)
+    const left = (await keys.headersOf({ hub: hubId, typeRef: 'fax-note' }, [doc.doc])).get(doc.doc)!
+    expect(left.map(h => h.rid)).toEqual([(await groupId(hubId, ADMINS)).group])
     await admin.sync(hubId)
-    expect(await admin.read(hubId, conv, messageId)).toBe('waiting')
+    expect(Buffer.from(admin.call<{ plaintextHex: string }>('openTier', { format: 2, doc, tier: 'summary', blob: sealed.blob, headers: left }).plaintextHex, 'hex').toString()).toBe('fax')
   }, SCENARIO_MS)
 })
