@@ -1157,14 +1157,27 @@ follows.
   and nobody can make them again without the epoch secret.
 - **An epoch nobody holds is rotated, never sealed to.** The crate judges, from the server's grant
   index (`GET /hubs/:hubId/keys/grants/index`), an epoch none of whose group's current members'
-  active devices holds a grant to, or whose escrow grant is missing, as *unheld*. It computes this
-  at seal time and never stores a mark. Nothing is sealed to an unheld epoch (`epoch_unheld`), on
-  the server's seals as on every client's. Its group is pending a rotation, and that rotation
-  signs the reason the chain derives (`removal`, `device`, `first_member`). `restore` is signed
-  only when the chain derives none, and the crate refuses `restore` whenever it derives one. A
-  user group's unheld epoch is due to its subject, like every other epoch of that group. The
-  index only names what the server holds: a server hiding a grant can make a rotation due, never
-  stop one.
+  active devices holds a grant to, or whose escrow grant is missing, as *unheld*. The verdict is
+  never a mark on the chain or in the server's database, and never taken from a replay. The
+  server judges it from the index on each call that names one (`sealFor`, `currentEpochs`). A
+  client's keyring judges it on each `rotationPending` that carries the index, and keeps that
+  verdict for its seals, across chain reloads and in its saved state, until the next index
+  replaces it. The verdict names `(group, epoch)` pairs, so a rotation leaves it behind. Nothing
+  is sealed to an unheld epoch (`epoch_unheld`), on the server's seals as on every client's. Its
+  group is pending a rotation, and that rotation signs the reason the chain derives (`removal`,
+  `device`, `first_member`). `restore` is signed only when the chain derives none, and the crate
+  refuses `restore` whenever it derives one. A user group's unheld epoch is due to its subject,
+  like every other epoch of that group. That includes a subject device's own device removal that
+  no hub link has pinned yet. The rotation's link pins it, so that link is itself a `device`
+  cause, and the crate lists the group as `device`. The verifier refuses `restore` and `schedule`
+  at any `group_epoch` link that is the first to pin its signer's own device removal when the
+  signer could hold the epoch it replaces. Those are the links where it accepts `device` without
+  an earlier cause. A lying index costs availability, never secrecy. If it leaves a grant out, an
+  epoch looks unheld: that costs one rotation, and seals to the epoch are refused until then. If
+  it lists grants the server does not hold, an unheld epoch looks held. An `rkey_id` is computed
+  from public keys alone, so anyone can name one. Seals then go to the epoch, and members the
+  server never gave a grant cannot open them until one reaches them. Neither case puts a secret
+  anywhere the chain does not name.
 - **Lost user-chain links are replayed by any member.** A re-submitted hub link may pin a user-chain
   head the restore also lost, and that user's own device may be gone. Before each hub link, the
   client replays the signer's lost user-chain links, up to the pinned head, from the user chains

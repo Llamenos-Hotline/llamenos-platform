@@ -1901,10 +1901,6 @@ fn apply_group_epoch(
             // only the server's report that the epoch is unheld names it
             // (#3729), and a wrong one costs one extra rotation.
             let scheduled = st.rotations.contains_key(group);
-            let matches_cause = match derived {
-                Some(r) => reason == r,
-                None => reason == "restore" || (reason == "schedule" && scheduled),
-            };
             // A link that is the first to pin its signer's own device removal
             // makes `device` a cause at that link — but only when the signer
             // could hold the epoch it replaces (its window: placed in the
@@ -1915,9 +1911,24 @@ fn apply_group_epoch(
                 .get(group)
                 .is_some_and(|w| w.signer == signer || w.seen.contains(signer));
             let acknowledges = acks_device_removal && signer_held;
+            // `restore` and `schedule` say nothing on the chain made the
+            // rotation due. Such a link is itself a cause — `device` — so
+            // neither may stand for it (#3729 F1): a `restore` would launder
+            // the removal it pins into a report only the server makes.
+            let matches_cause = match derived {
+                Some(r) => reason == r,
+                None if acknowledges => false,
+                None => reason == "restore" || (reason == "schedule" && scheduled),
+            };
             if !matches_cause && !(reason == "device" && acknowledges) {
                 let expected = match derived {
+                    Some(r) if acknowledges => {
+                        format!("{r} or device (this link pins a device removal)")
+                    }
                     Some(r) => r.to_string(),
+                    None if acknowledges => {
+                        "device (this link pins its signer's device removal)".to_string()
+                    }
                     None if scheduled => "no cause (schedule or restore)".to_string(),
                     None => "no cause (restore; schedule needs a rotation policy naming the group)"
                         .to_string(),
@@ -1988,6 +1999,11 @@ fn apply_group_epoch(
 /// - `restore`: nothing on the chain makes it due, and the server reported
 ///   the epoch unheld after a restore (#3729). The one reason the chain cannot
 ///   check: a wrong `restore` costs one extra rotation.
+///
+/// `schedule` and `restore` both say no cause applies, so neither is accepted
+/// where one does — including at a link that is itself a `device` cause (it
+/// is the first to pin its signer's own device removal, and its signer could
+/// hold the epoch it replaces).
 pub const EPOCH_REASONS: [&str; 6] = [
     "create",
     "device",

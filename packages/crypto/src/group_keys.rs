@@ -150,8 +150,13 @@ fn stale_epochs(ctx: &HubContext) -> impl Iterator<Item = (&GroupState, Rotation
 /// replay time (#3729 item 10): the server cannot tell a faithful replay of a
 /// lost `group_epoch` from a new grantless one sent down the replay path by
 /// its own signer, and computing it here makes both the same, and harmless.
-/// A server that lies about the index can only make an epoch look unheld, and
-/// that costs one extra rotation (rule 4).
+/// A server that lies about the index costs availability, never secrecy: an
+/// index that leaves a grant out makes an epoch look unheld, which costs one
+/// extra rotation (rule 4) and refuses seals to it until then; one that lists
+/// grants it does not hold — an `rkey_id` is computed from public keys alone,
+/// so anyone can name one — makes an unheld epoch look held, and members it
+/// never granted cannot open what is sealed to it until a grant reaches them.
+/// Neither puts a secret anywhere the chain does not name.
 pub fn unheld_epochs(
     ctx: &HubContext,
     existing: &[GrantIndex],
@@ -900,7 +905,14 @@ impl Keyring {
     }
 
     /// The chain-derived pending groups plus this device's own user group when
-    /// its verified user chain has a removal still needing the hub acknowledgement.
+    /// its verified user chain has a removal still needing the hub
+    /// acknowledgement. That removal is a `device` cause, which beats every
+    /// other (#3729 F1): when the user group is already listed — `restore`
+    /// because its epoch is unheld, or a chain-derived cause — its entry
+    /// becomes `device`, since the rotation's own link pins the removal and
+    /// the verifier refuses `restore` (and `schedule`) at such a link. Only
+    /// the user's own user group is affected: the other groups it holds
+    /// become `device` pending only once a hub link has pinned the removal.
     pub fn rotation_pending_for(
         &self,
         hub: &str,
@@ -910,8 +922,16 @@ impl Keyring {
         let mut pending = self.rotation_pending(hub)?;
         if ctx.device_removal_unacknowledged(user)? {
             if let Some(g) = ctx.verified.group_for(KIND_USER, user) {
-                if !pending.iter().any(|p| p.group == g.group) {
-                    pending.push(RotationPending {
+                match pending.iter_mut().find(|p| p.group == g.group) {
+                    Some(p) => {
+                        p.device = true;
+                        if !p.departed.iter().any(|d| d == user) {
+                            p.departed.push(user.to_string());
+                            p.departed.sort();
+                        }
+                        p.reason = "device".to_string();
+                    }
+                    None => pending.push(RotationPending {
                         group: g.group.clone(),
                         kind: g.kind.clone(),
                         subject: g.subject.clone(),
@@ -922,7 +942,7 @@ impl Keyring {
                         // The rotation's own link pins the removal: the
                         // verifier takes `device` for that (#3725).
                         reason: "device".to_string(),
-                    });
+                    }),
                 }
             }
         }
@@ -6271,6 +6291,70 @@ mod tests {
             ("user", "restore")
         );
         j.own_user_group(&vol, "restore");
+    }
+
+    /// #3729 F1: a device removal its hub has not acknowledged is a `device`
+    /// cause for the subject's own user group, and a cause always beats
+    /// `restore`. With the user group's epoch also unheld — the server left
+    /// its grants out of the index — the pending list still says `device`,
+    /// and the verifier refuses the `restore` that would launder the removal
+    /// the rotation's own link pins.
+    #[test]
+    fn an_unheld_own_user_group_with_a_device_removal_signs_device_never_restore() {
+        let (admin, vol, vol2) = (device(1), device(3), device(4));
+        let mut j = Joinable::new(&admin, &vol);
+        j.cv = with_second_device(&vol, &vol2);
+        j.w.users[1] = j.cv.clone();
+        j.kr.load_hub(&j.w.input()).unwrap();
+        j.role(&admin, "role_grant");
+        let (mut kr_v, group) = j.own_user_group(&vol, "create");
+        // Vol's first device removes the second; no hub link pins it yet.
+        j.cv = without_device(&j.cv, &vol, &vol2);
+        j.w.users[1] = j.cv.clone();
+        kr_v.load_hub(&j.w.input()).unwrap();
+        // The members epoch is held by the admin's grants; the user group's
+        // grants are left out, so its epoch is unheld.
+        let existing = restored_index(&j, &admin);
+        let v = j.v.clone();
+        let answer = call(
+            &mut kr_v,
+            &vol,
+            &v,
+            "rotationPending",
+            json!({"hub": HUB, "existing": existing}),
+        )
+        .unwrap();
+        let listed: Vec<&Value> = answer["pending"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|p| p["group"] == group)
+            .collect();
+        assert_eq!(listed.len(), 1, "{answer}");
+        assert_eq!(listed[0]["reason"], "device", "{answer}");
+        assert_eq!(listed[0]["device"], true, "{answer}");
+        assert!(kr_v
+            .ctx(HUB)
+            .unwrap()
+            .unheld_pairs()
+            .iter()
+            .any(|(g, _)| *g == group));
+        let target = GroupRef {
+            group: None,
+            kind: Some("user".into()),
+            subject: Some(v.clone()),
+        };
+        for wrong in ["restore", "schedule"] {
+            assert_eq!(
+                kr_v.rotate_group(&vol, &v, &head_of(&j.cv), HUB, &target, wrong, None)
+                    .unwrap_err()
+                    .code(),
+                "chain_invalid_body",
+                "{wrong}"
+            );
+        }
+        kr_v.rotate_group(&vol, &v, &head_of(&j.cv), HUB, &target, "device", None)
+            .unwrap();
     }
 
     /// An epoch that names an escrow key is unheld without its escrow grant,
