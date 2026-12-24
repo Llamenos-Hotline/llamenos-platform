@@ -360,6 +360,8 @@ const TOOLING_PATHS: readonly RegExp[] = [
   //     configuration: they decide what is reviewed or published, and ship nothing.
   /^(knope\.toml|CHANGELOG\.md|CODEOWNERS|deny\.toml|\.gitignore|\.gitleaks\.toml|eslint\.config\.js)$/,
   /^scripts\/release\/notes-scope(\.cli)?(\.test)?\.ts$/,
+  // The author's pre-push command: it runs CI's own checks locally and is in no artifact.
+  /^scripts\/prepush(\.test)?\.ts$/,
   /(^|\/)\.cargo\/audit\.toml$/,
   //   - Fastlane's own gems: the operator-run store upload tool, in no app.
   /^apps\/(ios|android)\/Gemfile(\.lock)?$/,

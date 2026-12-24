@@ -780,13 +780,20 @@ class CryptoService @Inject constructor() {
         org.llamenos.core.RecipientKeyEnvelope(pubkey = pubkey, enc = enc, ct = ct)
 
     // ---- PUK Operations ----
+    //
+    // The PUK seed never reaches Kotlin (#4041): create and unwrap load it into the
+    // Rust session, rotate takes it from there. Every call takes the crate's PUK chain
+    // request — the user chain as served plus `heldHead`, the head this device
+    // persisted (`DeviceRegistrationManager.pukChainRequestJson`) — and Rust refuses
+    // a served chain that does not extend it (`puk_head_not_extended`, #4042).
 
     /**
      * Create the initial Per-User Key (generation 1), sealed to this device at the
-     * address its user's chain names for its keys. [chainJson] is the crate's
-     * user-chain request (`{links}`); the answer's `deviceId` is the address to
-     * store the envelope under — the chain's ID for this device, not its local
-     * one, which differs on a device restored from a backup (#4036).
+     * address its user's chain names for its keys, and load its seed into the Rust
+     * session. [chainJson] is the crate's PUK chain request (`{links, heldHead}`); the
+     * answer (`{pukState, envelope, deviceId}`) carries no seed, and its `deviceId` is
+     * the address to store the envelope under — the chain's ID for this device, not
+     * its local one, which differs on a device restored from a backup (#4036).
      */
     suspend fun createInitialPuk(chainJson: String): String = withContext(computeDispatcher) {
         NativeCryptoLibrary.require()
@@ -799,30 +806,26 @@ class CryptoService @Inject constructor() {
     }
 
     /**
-     * Rotate the Per-User Key to a new generation (Cascading Lazy Key Rotation),
-     * sealed to every active device of the user's chain at the address that
-     * chain names for it. Rust picks the recipients from the verified chain —
-     * this app never names them — so a device the chain removed is not one, and
-     * it refuses unless this device is an active device of that chain (#4036).
+     * Rotate the Per-User Key to a new generation (Cascading Lazy Key Rotation) from
+     * the seed loaded in the Rust session, sealed to every active device of the user's
+     * chain at the address that chain names for it. Rust picks the recipients from the
+     * verified chain — this app never names them — so a device the chain removed is
+     * not one, and it refuses unless this device is an active device of that chain
+     * (#4036). The session's seed is cleared afterwards: unwrap this device's own new
+     * envelope to load the new generation.
      *
-     * @param oldSeedHex Hex-encoded seed of the current PUK generation
-     * @param oldGen Current generation number
-     * @param chainJson The user's chain as the crate's `verifySigchain` request (`{links}`)
+     * @param oldGen Generation of the loaded seed
+     * @param chainJson The crate's PUK chain request (`{links, heldHead}`)
      * @return New PUK state, HPKE envelopes for each device, and CLKR chain link
      */
     suspend fun rotatePuk(
-        oldSeedHex: String,
         oldGen: UInt,
         chainJson: String,
     ): org.llamenos.core.RotatePukResult = withContext(computeDispatcher) {
         NativeCryptoLibrary.require()
         if (!isUnlocked) throw CryptoException("No key loaded")
         try {
-            org.llamenos.core.mobilePukRotate(
-                oldSeedHex = oldSeedHex,
-                oldGen = oldGen,
-                chainJson = chainJson,
-            )
+            org.llamenos.core.mobilePukRotate(oldGen = oldGen, chainJson = chainJson)
         } catch (e: org.llamenos.core.CryptoException) {
             throw CryptoException("PUK rotation failed: ${e.message}", e)
         }
@@ -1060,34 +1063,19 @@ class CryptoService @Inject constructor() {
     }
 
     /**
-     * Unwrap a PUK seed sealed to this device. The puk-seed shape binds the
-     * sigchain device ID the user's chain ([chainJson], the crate's `{links}`
-     * request) names for this device's keys, which Rust reads from the verified
-     * chain — never the local device ID (#4036).
+     * Unwrap a PUK seed sealed to this device into the Rust session; the seed is not
+     * returned. The puk-seed shape binds the sigchain device ID the user's chain
+     * ([chainJson], the crate's PUK chain request `{links, heldHead}`) names for this
+     * device's keys, which Rust reads from the verified chain — never the local
+     * device ID (#4036).
      */
-    suspend fun unwrapPukSeed(envelope: HpkeEnvelope, chainJson: String): String = withContext(computeDispatcher) {
+    suspend fun unwrapPukSeed(envelope: HpkeEnvelope, chainJson: String): Unit = withContext(computeDispatcher) {
         NativeCryptoLibrary.require()
         if (!isUnlocked) throw CryptoException("No key loaded")
         try {
             org.llamenos.core.mobilePukUnwrapSeed(envelope = envelope.toFfi(), chainJson = chainJson)
         } catch (e: org.llamenos.core.CryptoException) {
             throw CryptoException("PUK seed unwrap failed: ${e.message}", e)
-        }
-    }
-
-    /** Derive PUK subkeys for a given seed + generation (stateless). */
-    suspend fun derivePukState(
-        seedHex: String,
-        generation: Int,
-    ): org.llamenos.core.PukState = withContext(computeDispatcher) {
-        NativeCryptoLibrary.require()
-        try {
-            org.llamenos.core.mobilePukDeriveState(
-                seedHex = seedHex,
-                generation = generation.toUInt(),
-            )
-        } catch (e: org.llamenos.core.CryptoException) {
-            throw CryptoException("PUK state derivation failed: ${e.message}", e)
         }
     }
 

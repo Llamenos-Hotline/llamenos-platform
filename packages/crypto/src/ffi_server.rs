@@ -452,7 +452,10 @@ pub extern "C" fn ffi_shape_seal(
 }
 
 /// Open `envelope` = enc(32) || ct as `shape` with a 32-byte X25519 secret.
-/// Writes the plaintext (env_len − 48 bytes) into `out`.
+/// Writes the plaintext (env_len − 48 bytes) into `out`. A shape whose
+/// plaintext is a PUK seed ([`crate::shape::Shape::holds_puk_seed`]) is
+/// refused before HPKE runs: the server never holds a PUK seed, and no seed
+/// crosses the C ABI (#4041).
 #[no_mangle]
 pub extern "C" fn ffi_shape_open(
     shape: u8,
@@ -490,6 +493,11 @@ pub extern "C" fn ffi_shape_open(
             return set_crypto_error(&e);
         }
     };
+    if shape.holds_puk_seed() {
+        return set_crypto_error(&crate::errors::CryptoError::InvalidInput(format!(
+            "{shape:?} holds a PUK seed, which never crosses the C ABI"
+        )));
+    }
     let mut sk = zeroize::Zeroizing::new([0u8; 32]);
     sk.copy_from_slice(unsafe { std::slice::from_raw_parts(secret_key, 32) });
     let env_slice = unsafe { std::slice::from_raw_parts(envelope, env_len) };
@@ -1802,6 +1810,54 @@ mod tests {
         // Wrong key.
         let (wrong_sk, _) = x25519_pair();
         assert_eq!(shape_open(Shape::NoteKey as u8, &wrong_sk, b"", &env).0, -1);
+    }
+
+    /// A PUK seed never crosses the C ABI (#4041): the server's generic open
+    /// refuses both seed shapes before HPKE runs, even with the right key and
+    /// AAD, and writes nothing to `out`.
+    #[test]
+    fn test_shape_open_refuses_the_puk_seed_shapes() {
+        use crate::shape::Shape;
+        let (sk, pk) = x25519_pair();
+        let seed = [9u8; 32];
+        for (shape, fields) in [
+            (Shape::PukSeed, &br#"["dev-1"]"#[..]),
+            (Shape::RecoveryPukSeed, &b"[]"[..]),
+        ] {
+            assert!(shape.holds_puk_seed());
+            let (ret, env) = shape_seal(shape as u8, &pk, fields, &seed);
+            assert_eq!(ret, 0, "{shape:?}");
+            // The envelope is genuine: the crate itself opens it.
+            let parsed: Vec<String> = serde_json::from_slice(fields).unwrap();
+            let opened = crate::shape::open_from(
+                &sk,
+                shape,
+                &parsed,
+                &hpke_envelope::HpkeEnvelope {
+                    enc: hex::encode(&env[..32]),
+                    ct: hex::encode(&env[32..]),
+                },
+            )
+            .unwrap();
+            assert_eq!(*opened, seed);
+            let (ret, out) = shape_open(shape as u8, &sk, fields, &env);
+            assert_eq!(ret, -5, "{shape:?}");
+            let err = last_error();
+            assert!(
+                err.starts_with("invalid_input") && err.contains("holds a PUK seed"),
+                "{shape:?}: {err}"
+            );
+            assert!(out.iter().all(|&b| b == 0), "{shape:?} wrote a plaintext");
+        }
+        // Every other shape still reaches HPKE.
+        for shape in Shape::ALL.into_iter().filter(|s| !s.holds_puk_seed()) {
+            let (ret, _) = shape_open(shape as u8, &sk, b"[]", &[0u8; 80]);
+            assert!(
+                !last_error().contains("holds a PUK seed"),
+                "{shape:?} (ret {ret}): {}",
+                last_error()
+            );
+        }
     }
 
     #[test]
