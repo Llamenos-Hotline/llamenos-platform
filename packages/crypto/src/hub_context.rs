@@ -15,7 +15,7 @@ use crate::hub_chain::{
     state_after, verify_hub_chain, verify_user_at_in_context, verify_user_in_context, ChainHead,
     EpochRecord, GroupState, HubChainInput, HubChainLink, HubChainVerified, HubState,
 };
-use crate::sealed::{rej, Recipient, RecipientKind};
+use crate::sealed::{rej, HeaderKind, Recipient};
 use crate::sigchain::{SigchainLink, SigchainVerifiedState};
 use std::collections::BTreeMap;
 use std::sync::{Mutex, MutexGuard};
@@ -24,6 +24,8 @@ use std::sync::{Mutex, MutexGuard};
 pub const KIND_USER: &str = "user";
 /// The kind of a reader-purpose group (`admins`, `members`, `perm:…`).
 pub const KIND_PURPOSE: &str = "purpose";
+/// The purpose word of the admins' group: a reader of every tier (§5.6).
+pub const PURPOSE_ADMIN: &str = "admin";
 
 /// A hub chain verified by the crate, with the user chains it was verified
 /// against.
@@ -305,7 +307,7 @@ impl HubContext {
     pub fn recipient(&self, group: &str, epoch: u64) -> Result<Recipient, CryptoError> {
         let e = self.epoch(group, epoch)?;
         Ok(Recipient {
-            rk: RecipientKind::Group as u8,
+            hk: HeaderKind::Group as u8,
             rid: e.group.clone(),
             epoch: u32::try_from(e.epoch).map_err(|_| rej("invalid_epoch", "epoch > u32"))?,
             format: u32::try_from(e.format).map_err(|_| rej("unknown_format", "format > u32"))?,

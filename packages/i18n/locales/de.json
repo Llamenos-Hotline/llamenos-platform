@@ -4958,6 +4958,12 @@
       "title": "Erstellung dieses Hubs abschließen",
       "description": "Die Erstellung dieses Hubs wurde unterbrochen, und deine Gründerrolle ist eine benutzerdefinierte Rolle. Prüfe, welche Berechtigungen sie erhält; nichts wird signiert, bevor du zustimmst.",
       "permissions": "Berechtigungen: {{permissions}}"
+    },
+    "fingerprint": {
+      "label": "Schlüssel-Fingerabdruck",
+      "compare": "Bitte die Person, dir den Schlüssel-Fingerabdruck vorzulesen, den ihr Gerät anzeigt. Bestätige sie oder ändere ihre Rollen nur, wenn jede Ziffer übereinstimmt.",
+      "own": "Dein Schlüssel-Fingerabdruck. Eine Admin-Person, die dich bestätigt oder deine Rollen ändert, kann dich bitten, ihn vorzulesen, um zu prüfen, dass sie deinen Schlüssel hat.",
+      "invalid": "Das ist kein gültiger Geräteschlüssel. Nicht bestätigen."
     }
   },
   "_same_as_en": [
@@ -5031,6 +5037,7 @@
       "rekeyFailedTitle": "Der Schlüsselwechsel nach einer Entfernung wurde nicht abgeschlossen ({{count}})",
       "rekeyFailedBody": "Entfernen von {{member}}: {{error}}. An die Gruppen, die diese Person lesen konnte, wird nichts Neues gesendet, bis die Schlüssel rotiert sind; dieses Gerät versucht es automatisch erneut."
     },
-    "rekeyingRefusal": "Dieser Hub wechselt nach dem Entfernen eines Mitglieds seine Schlüssel. Es wurde nichts gesendet: Versuche es gleich noch einmal."
+    "rekeyingRefusal": "Dieser Hub wechselt nach dem Entfernen eines Mitglieds seine Schlüssel. Es wurde nichts gesendet: Versuche es gleich noch einmal.",
+    "adminMemberlessRefusal": "Dieser Hub hat keinen Admin, daher kann nichts gespeichert werden, was du schreibst (Nachrichten von Anrufenden in bestehenden Unterhaltungen werden weiterhin gespeichert). Ein Mitglied, das Rollen verwalten darf, muss einem bestehenden Mitglied eine Admin-Rolle geben."
   }
 }

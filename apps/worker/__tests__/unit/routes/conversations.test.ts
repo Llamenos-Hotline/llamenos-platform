@@ -40,7 +40,7 @@ const MSG_ID = '6f1f3c2e-8c1d-4b9e-9a51-0e8d3c3b2a10'
 const SEALED = {
   tier: 6,
   blob: '0002' + 'ab'.repeat(12 + 512 + 16),
-  headers: [{ tier: 6, rk: 2, rid: 'cd'.repeat(16), epoch: 2, head: { seq: 7, hash: 'ef'.repeat(32) }, enc: '11'.repeat(1120), ct: '22'.repeat(48) }],
+  headers: [{ tier: 6, hk: 2, rid: 'cd'.repeat(16), epoch: 2, head: { seq: 7, hash: 'ef'.repeat(32) }, enc: '11'.repeat(1120), ct: '22'.repeat(48) }],
 }
 
 /** A message row as the service returns it (see `convRow`). */
@@ -631,10 +631,31 @@ describe('conversations route', () => {
       expect(addSpy).not.toHaveBeenCalled()
     })
 
+    it('refuses a sealed blob whose length is not a padding bucket, naming padding_bucket, and stores nothing (#3370)', async () => {
+      const addSpy = vi.fn().mockResolvedValue(msgRow({ id: 'msg-new' }))
+      const checkSpy = vi.fn().mockResolvedValue(undefined)
+      const app = createTestApp({
+        permissions: ['conversations:read-assigned'],
+        services: { conversations: { addMessage: addSpy, checkMessageContent: checkSpy } },
+      })
+      // 541 bytes: one byte short of the 512-byte bucket (2 + 12 + 512 + 16 = 542).
+      const unpadded = { ...SEALED, blob: SEALED.blob.slice(0, 2 * 541) }
+      const res = await app.request('/conv-1/messages', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: MSG_ID, sealed: unpadded, plaintextForSending: 'Hello' }),
+      })
+      expect(res.status).toBe(400)
+      const body = await res.json() as { details: { field: string; message: string }[] }
+      expect(body.details).toContainEqual({ field: 'sealed.blob', message: 'padding_bucket' })
+      expect(checkSpy).not.toHaveBeenCalled()
+      expect(addSpy).not.toHaveBeenCalled()
+    })
+
     it('names the reader rule that refused a thread-key generation (#2961)', async () => {
       const generation = {
         record: { thread: 'conv-1', gen: 2, format: 2, pk: '33'.repeat(1216), signer: '44'.repeat(32), signerUser: '55'.repeat(32), head: { seq: 3, hash: '77'.repeat(32) }, signerUserHead: { seq: 1, hash: '88'.repeat(32) }, sig: '66'.repeat(64) },
-        sealed: { ...SEALED, tier: 5, headers: [{ ...SEALED.headers[0], tier: 5, rk: 1, epoch: 1 }] },
+        sealed: { ...SEALED, tier: 5, headers: [{ ...SEALED.headers[0], tier: 5, hk: 1, epoch: 1 }] },
       }
       const putSpy = vi.fn().mockRejectedValue(new V2RejectedError('reader_not_declared', 'A reader outside the declared set'))
       const app = createTestApp({ services: { conversations: { putThreadGeneration: putSpy } } })

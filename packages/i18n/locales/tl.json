@@ -4958,6 +4958,12 @@
       "title": "Tapusin ang paggawa ng hub na ito",
       "description": "Naputol ang paggawa ng hub na ito, at custom ang papel mo bilang tagapagtatag. Suriin ang mga pahintulot na makukuha nito; walang pipirmahan hangga't hindi mo inaaprubahan.",
       "permissions": "Mga pahintulot: {{permissions}}"
+    },
+    "fingerprint": {
+      "label": "Fingerprint ng key",
+      "compare": "Hilingin sa kanila na basahin sa iyo ang fingerprint ng key na ipinapakita ng kanilang device. Aprubahan sila o baguhin ang kanilang mga role lang kung tugma ang bawat digit.",
+      "own": "Ang fingerprint ng iyong key. Maaaring hilingin ng admin na nag-aapruba sa iyo o nagbabago ng iyong mga role na basahin mo ito sa kanila, para matiyak na nasa kanila ang iyong key.",
+      "invalid": "Hindi ito wastong device key. Huwag itong aprubahan."
     }
   },
   "_same_as_en": [
@@ -5032,6 +5038,7 @@
       "rekeyFailedTitle": "Hindi natapos ang pagpapalit ng mga susi matapos ang pag-alis ({{count}})",
       "rekeyFailedBody": "Pag-alis kay {{member}}: {{error}}. Walang bagong ipinapadala sa mga grupong nababasa niya hanggang mapalitan ang mga susi; awtomatikong susubukan muli ng device na ito."
     },
-    "rekeyingRefusal": "Nagpapalit ng mga susi ang hub na ito matapos alisin ang isang miyembro. Walang naipadala: subukan muli maya-maya."
+    "rekeyingRefusal": "Nagpapalit ng mga susi ang hub na ito matapos alisin ang isang miyembro. Walang naipadala: subukan muli maya-maya.",
+    "adminMemberlessRefusal": "Walang admin ang hub na ito, kaya hindi maiseseyb ang anumang isusulat mo (naiseseyb pa rin ang mga mensahe ng mga tumatawag sa mga kasalukuyang usapan). Ang isang miyembrong may kakayahang mamahala ng mga tungkulin ay dapat magbigay ng tungkuling admin sa isang kasalukuyang miyembro."
   }
 }

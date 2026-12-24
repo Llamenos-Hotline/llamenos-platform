@@ -4956,6 +4956,12 @@
       "title": "Dhammaystir abuurista xaruntan",
       "description": "Abuurista xaruntan waa la kala gooyay, doorkaaga aasaasaha na waa mid gaar ah. Hubi ogolaanshaha uu yeelan doono; waxba lama saxiixo ilaa aad ansixiso.",
       "permissions": "Ogolaanshaha: {{permissions}}"
+    },
+    "fingerprint": {
+      "label": "Faraha furaha",
+      "compare": "Ka codso inay kuu akhriyaan faraha furaha ee qalabkoodu muujinayo. Oggolow ama beddel doorarkooda oo keliya haddii lambar kastaa isku mid yahay.",
+      "own": "Faraha furahaaga. Maamule ku oggolaanaya ama beddelaya doorarkaaga ayaa kaa codsan kara inaad u akhriso, si uu u hubiyo inuu haysto furahaaga.",
+      "invalid": "Kani maaha fure qalab oo ansax ah. Ha oggolaan."
     }
   },
   "_same_as_en": [
@@ -5029,6 +5035,7 @@
       "rekeyFailedTitle": "Beddelka furayaasha ka dib saarista ma dhammaan ({{count}})",
       "rekeyFailedBody": "Saarista {{member}}: {{error}}. Wax cusub looma diro kooxaha uu akhrin karay ilaa furayaasha la beddelo; qalabkani si toos ah ayuu isugu dayi doonaa mar kale."
     },
-    "rekeyingRefusal": "Xaruntan ayaa furayaasheeda beddelaysa ka dib markii xubin laga saaray. Waxba lama dirin: mar kale isku day wax yar ka dib."
+    "rekeyingRefusal": "Xaruntan ayaa furayaasheeda beddelaysa ka dib markii xubin laga saaray. Waxba lama dirin: mar kale isku day wax yar ka dib.",
+    "adminMemberlessRefusal": "Xaruntan ma laha maamule, sidaas darteed waxaad qorto lama kaydin karo (fariimaha wacayaasha ee wada-hadallada jira weli waa la kaydiyaa). Xubin maamuli karta doorarka waa inay xubin jirta siisaa door maamule."
   }
 }

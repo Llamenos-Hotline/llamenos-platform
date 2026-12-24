@@ -16,7 +16,7 @@ use llamenos_core::device_keys::{
     generate_device_keys, DeviceSecrets, EncryptedDeviceKeys, DEVICE_SEEDS_LEN,
 };
 use llamenos_core::hub_chain::{
-    sign_hub_link, ChainHead, HubChainInput, HubChainLink, UnsignedHubLink,
+    sign_hub_link, verify_hub_chain, ChainHead, HubChainInput, HubChainLink, UnsignedHubLink,
 };
 use llamenos_core::kdf_params::{ARGON2_M_COST_KIB, ARGON2_P_COST, ARGON2_T_COST};
 use llamenos_core::sigchain::{create_sigchain_link, user_init_payload, SigchainLink};
@@ -179,7 +179,7 @@ pub fn hub_chain(n: usize) -> HubChainInput {
         }),
         json!({"type": "escrow_set", "format": 2, "pk": escrow_pk}),
     ];
-    for epoch in 1..=(n - 3) as u64 {
+    let epoch_body = |epoch: u64, reason: &str| {
         // Every epoch is a new key: the verifier refuses an epoch `pk` any
         // earlier epoch named (`chain_key_reused`). The seed carries the whole
         // `u64` epoch, so no two epochs share one however long the chain is, and
@@ -188,32 +188,51 @@ pub fn hub_chain(n: usize) -> HubChainInput {
         seed[..8].copy_from_slice(b"epoch-pk");
         seed[8..16].copy_from_slice(&epoch.to_be_bytes());
         let pk = llamenos_core::device_keys::xwing_public_key(&seed);
-        bodies.push(json!({
+        json!({
             "type": "group_epoch", "group": group, "kind": "purpose", "subject": "admin",
             "epoch": epoch, "format": 2, "pk": hex::encode(pk), "escrow": escrow_hash,
-            "reason": if epoch == 1 { "create" } else { "removal" },
-        }));
-    }
-
-    let mut links: Vec<HubChainLink> = Vec::with_capacity(n);
-    for body in bodies {
-        let unsigned = UnsignedHubLink {
-            hub: hub.clone(),
-            seq: links.len() as u64 + 1,
-            prev_hash: links.last().map(|l| l.entry_hash.clone()),
-            signer_user: founder_pk.clone(),
-            signer_user_head: head.clone(),
-            body,
-        };
-        links.push(sign_hub_link(&founder, &unsigned).expect("sign hub link"));
-    }
-    HubChainInput {
+            "reason": reason,
+        })
+    };
+    let sign_all = |bodies: &[Value]| -> Vec<HubChainLink> {
+        let mut links: Vec<HubChainLink> = Vec::with_capacity(bodies.len());
+        for body in bodies {
+            let unsigned = UnsignedHubLink {
+                hub: hub.clone(),
+                seq: links.len() as u64 + 1,
+                prev_hash: links.last().map(|l| l.entry_hash.clone()),
+                signer_user: founder_pk.clone(),
+                signer_user_head: head.clone(),
+                body: body.clone(),
+            };
+            links.push(sign_hub_link(&founder, &unsigned).expect("sign hub link"));
+        }
+        links
+    };
+    let input = |links: Vec<HubChainLink>| HubChainInput {
         links,
-        user_chains: vec![user_chain],
+        user_chains: vec![user_chain.clone()],
         hub_chains: vec![],
         anchor: None,
         hub_anchors: vec![],
+    };
+
+    bodies.push(epoch_body(1, "create"));
+    // Every later epoch signs the reason the verifier derives for it (#3725):
+    // asked of the crate, never chosen here. Nothing after epoch 1 changes the
+    // group's membership or policy, so the cause is the same at every later
+    // link. The crate derives none for this chain, and with no cause `restore`
+    // is the one reason that fits (`HubChainVerified::rotation_reason`).
+    let reason = {
+        let verified =
+            verify_hub_chain(&input(sign_all(&bodies))).expect("verify hub chain prefix");
+        let g = verified.group(&group).expect("admin group");
+        verified.rotation_reason(g).unwrap_or("restore")
+    };
+    for epoch in 2..=(n - 3) as u64 {
+        bodies.push(epoch_body(epoch, reason));
     }
+    input(sign_all(&bodies))
 }
 
 /// Two readers (author and one admin), the shape the spec's tables assume.

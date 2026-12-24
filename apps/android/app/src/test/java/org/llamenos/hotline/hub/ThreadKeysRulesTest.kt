@@ -38,7 +38,7 @@ class ThreadKeysRulesTest {
         sealed = Sealed(
             blob = "",
             headers = to.map { (rid, epoch) ->
-                Header(ct = "", enc = "", epoch = epoch, head = HeaderHead(hash = "", seq = 1), rid = rid, rk = 1, tier = 0)
+                Header(ct = "", enc = "", epoch = epoch, head = HeaderHead(hash = "", seq = 1), rid = rid, hk = 1, tier = 0)
             },
             tier = 0,
         ),

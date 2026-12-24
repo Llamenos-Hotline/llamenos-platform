@@ -51,6 +51,7 @@ import { EmergencyWipeSection } from '@/components/emergency-wipe-section'
 import { RecoveryStatusSection } from '@/components/recovery-status-section'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { SectionBanner } from '@/components/admin-shell/section-layout'
+import { OwnKeyFingerprint } from '@/components/member-fingerprint'
 
 export const Route = createFileRoute('/settings')({
   component: SettingsPage,
@@ -273,6 +274,9 @@ function SettingsPage() {
             })}
           </div>
         </div>
+
+        {/* Permanent, so a member can always read it to an admin who compares it (#3971). */}
+        <OwnKeyFingerprint hint={t('hubChain.fingerprint.own')} />
 
         <Button data-testid="settings-update-profile-btn" onClick={handleUpdateProfile}>
           {t('profileSettings.updateProfile')}

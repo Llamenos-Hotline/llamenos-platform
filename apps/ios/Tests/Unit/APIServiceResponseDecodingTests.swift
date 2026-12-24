@@ -75,7 +75,7 @@ final class APIServiceResponseDecodingTests: XCTestCase {
         XCTAssertEqual(message.cryptoFormat, 2)
         XCTAssertEqual(message.readerEnvelopes.count, 0)
         XCTAssertEqual(message.headers.count, 1)
-        XCTAssertEqual(message.headers.first?.rk, 2)
+        XCTAssertEqual(message.headers.first?.hk, 2)
         // `readAt` arrives as JSON null for an unread message; `String?` takes that as nil.
         XCTAssertNil(message.readAt)
         XCTAssertFalse(message.isRead)

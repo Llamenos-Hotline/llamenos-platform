@@ -4509,6 +4509,23 @@ public func mobileWakeKeyPubkey()throws  -> String  {
     )
 })
 }
+/**
+ * The fingerprint of the Ed25519 signing key `signing_pubkey_hex`: 64
+ * characters of lower-case hex, the crate's one spelling of a key
+ * (`sigchain::decode_key_hex`), so one key has one accepted input. Refuses,
+ * with the closed code `invalid_format`, anything else: the wrong length,
+ * upper-case or non-hex characters, 32 bytes that encode no point on the
+ * curve, and a small-order point (`is_weak`), which no honest device holds and
+ * under which any signature verifies. A fingerprint of a non-key would give an
+ * admin a number to compare for a member that cannot exist.
+ */
+public func memberKeyFingerprint(signingPubkeyHex: String)throws  -> String  {
+    return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeCryptoError_lift) {
+    uniffi_llamenos_core_fn_func_member_key_fingerprint(
+        FfiConverterString.lower(signingPubkeyHex),$0
+    )
+})
+}
 
 private enum InitializationResult {
     case ok
@@ -4787,6 +4804,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_llamenos_core_checksum_func_mobile_wake_key_pubkey() != 39092) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_llamenos_core_checksum_func_member_key_fingerprint() != 45134) {
         return InitializationResult.apiChecksumMismatch
     }
 

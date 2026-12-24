@@ -5002,6 +5002,12 @@
       "title": "Finish creating this hub",
       "description": "Creating this hub was interrupted, and your founder role is a custom one. Check the permissions it will have; nothing is signed until you approve.",
       "permissions": "Permissions: {{permissions}}"
+    },
+    "fingerprint": {
+      "label": "Key fingerprint",
+      "compare": "Ask them to read you the key fingerprint their device shows. Approve them or change their roles only if every digit matches.",
+      "own": "Your key fingerprint. An admin who approves you or changes your roles can ask you to read it to them, to check they have your key.",
+      "invalid": "This is not a valid device key. Don't approve it."
     }
   },
   "groupKeys": {
@@ -5025,6 +5031,7 @@
       "rekeyFailedTitle": "Re-keying after a removal did not finish ({{count}})",
       "rekeyFailedBody": "Removing {{member}}: {{error}}. Nothing new is sent to the groups they could read until the keys are rotated; this device retries automatically."
     },
-    "rekeyingRefusal": "This hub is re-keying after a member was removed. Nothing was sent: try again in a moment."
+    "rekeyingRefusal": "This hub is re-keying after a member was removed. Nothing was sent: try again in a moment.",
+    "adminMemberlessRefusal": "This hub has no admin, so nothing you write can be saved (a caller's messages on existing threads still are). A member who can manage roles must give an existing member an admin role."
   }
 }

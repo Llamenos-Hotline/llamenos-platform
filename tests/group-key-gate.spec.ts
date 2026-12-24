@@ -318,7 +318,7 @@ test.describe('Stage 2 gate on the desktop client (#2961)', () => {
     expect(m2.conversationId).toBe(m1.conversationId)
     after.push(m2.sealed)
     for (const sealed of after) {
-      expect(sealed.headers.every(h => h.rk !== 1 || rotated.every(r => h.rid !== r.group || h.epoch === r.epoch)),
+      expect(sealed.headers.every(h => h.hk !== 1 || rotated.every(r => h.rid !== r.group || h.epoch === r.epoch)),
         `${sealed.label} is sealed to the rotated groups' new epochs`).toBe(true)
     }
     generations = await threadGenerations(request, hubId, m1.conversationId)

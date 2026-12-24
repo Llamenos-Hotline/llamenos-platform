@@ -187,6 +187,19 @@ class DeviceRegistrationManager @Inject constructor(
 
     private val linkJson = Json { explicitNulls = false }
 
+    /**
+     * The identity key of the user sigchain this device last verified as authorising it
+     * (#3971): the key an admin's grants seal under, so the key whose fingerprint the member
+     * reads out. Read from the head this device recorded after its own verification, never
+     * from the server. Today it equals this device's signing key; once a linked device (K-E)
+     * holds a key of its own, it is still the user's identity key. Null before any
+     * verification, and for an unreadable record.
+     */
+    fun verifiedUserPubkey(): String? {
+        val parts = keyValueStore.retrieve(KeystoreService.KEY_SIGCHAIN_HEAD)?.split(':') ?: return null
+        return if (parts.size == 3 && parts[1].toIntOrNull() != null) parts[0] else null
+    }
+
     private fun recordHead(user: String, verified: org.llamenos.core.SigchainVerifiedState) {
         keyValueStore.store(KeystoreService.KEY_SIGCHAIN_HEAD, "$user:${verified.headSeq}:${verified.headHash}")
     }

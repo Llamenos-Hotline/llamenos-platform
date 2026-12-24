@@ -4958,6 +4958,12 @@
       "title": "Terminar de crear este hub",
       "description": "La creación de este hub se interrumpió y tu rol de fundador es personalizado. Comprueba los permisos que tendrá; no se firma nada hasta que lo apruebes.",
       "permissions": "Permisos: {{permissions}}"
+    },
+    "fingerprint": {
+      "label": "Huella de la clave",
+      "compare": "Pídele que te lea la huella de la clave que muestra su dispositivo. Apruébala o cambia sus roles solo si coinciden todos los dígitos.",
+      "own": "La huella de tu clave. Una persona administradora que te apruebe o cambie tus roles puede pedirte que se la leas, para comprobar que tiene tu clave.",
+      "invalid": "Esta no es una clave de dispositivo válida. No la apruebes."
     }
   },
   "_same_as_en": [
@@ -5032,6 +5038,7 @@
       "rekeyFailedTitle": "El cambio de claves tras una baja no terminó ({{count}})",
       "rekeyFailedBody": "Al quitar a {{member}}: {{error}}. No se envía nada nuevo a los grupos que podía leer hasta que se roten las claves; este dispositivo lo reintenta automáticamente."
     },
-    "rekeyingRefusal": "Este hub está cambiando sus claves tras quitar a un miembro. No se envió nada: inténtalo de nuevo en un momento."
+    "rekeyingRefusal": "Este hub está cambiando sus claves tras quitar a un miembro. No se envió nada: inténtalo de nuevo en un momento.",
+    "adminMemberlessRefusal": "Este hub no tiene administrador, así que no se puede guardar nada de lo que escribas (los mensajes de quienes llaman en conversaciones existentes sí se siguen guardando). Un miembro que pueda gestionar roles debe dar a un miembro existente un rol de administrador."
   }
 }

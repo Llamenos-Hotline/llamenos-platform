@@ -86,6 +86,18 @@ export const hubChainMemberSchema = z.object({
   permissions: z.array(z.string()),
 })
 
+/**
+ * A `group_epoch` link's reason (§5.6, #3725). `create` starts a group; the
+ * rest name the cause of a rotation, and the crate refuses one that is not the
+ * cause the chain derives at the link: `device` (a holder's device removal),
+ * `removal` (a departed member or a replaced escrow key), `first_member` (a
+ * memberless epoch gained members), or — when nothing on the chain makes it
+ * due — `schedule` (a rotation policy's period) or `restore` (an epoch the
+ * server reports unheld after a restore, #3729).
+ */
+export const groupEpochReasonSchema = z.enum(['create', 'device', 'removal', 'first_member', 'schedule', 'restore'])
+export type GroupEpochReason = z.infer<typeof groupEpochReasonSchema>
+
 export const hubChainGroupSchema = z.object({
   group: z.string().regex(/^[0-9a-f]{32}$/),
   kind: z.enum(['purpose', 'user', 'connector']),
@@ -95,7 +107,7 @@ export const hubChainGroupSchema = z.object({
   /** The epoch public key of the format's KEM suite, signed into the chain. */
   pk: lowerHexSchema,
   escrow: hex32Schema.optional(),
-  reason: z.enum(['create', 'removal', 'schedule', 'device']),
+  reason: groupEpochReasonSchema,
   index: z.object({ version: z.number().int(), commit: hex32Schema }).optional(),
   /** Derived: purpose → the users holding its permissions; user → the subject; connector → the connector. */
   members: z.array(z.string()),

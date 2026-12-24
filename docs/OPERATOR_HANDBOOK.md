@@ -290,6 +290,8 @@ Settings renamed so far (the old names are no longer read):
 
 If you upgrade with an old name still set, Signal notifications stop until it is renamed. `NOTIFIER_API_KEY_PREVIOUS` is the one to check mid-rotation: with only the old name set, the sidecar still starts, but it no longer accepts the previous token, so anything still presenting it is rejected.
 
+**Upgrading to the release that checks rotation reasons (#3725) requires resetting every hub founded before it.** That release refuses a group key rotation whose stated reason is not the cause the hub's authority chain records. Earlier clients signed rotations it refuses (a new member's first rotation labelled as a removal, a scheduled rotation with no rotation policy), and the server re-verifies a hub's whole chain on every change, so such a hub can never change again, and a backup taken before the upgrade cannot be restored into it. The project is pre-production, so these hubs are not migrated: reset the deployment's hubs and found them again after upgrading, and take a fresh backup.
+
 **Nothing in the stack will tell you.** Docker Compose gives each container an explicit list of variables that names only the new settings, so an old name in `.env` never reaches the app or the sidecar, and neither can log a warning about it. Check `.env` yourself, from `deploy/docker/`, before you pull:
 
 ```bash

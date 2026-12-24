@@ -1076,6 +1076,17 @@ pub fn sframe_derive_key(
     Ok(hex::encode(key))
 }
 
+// ── Member key fingerprint (#3971) ─────────────────────────────────
+
+/// The fingerprint of a member's Ed25519 signing key: six five-digit groups an
+/// admin and the member compare before the admin signs the member's role grants.
+/// The derivation is the crate's (`member_fingerprint`); this only carries it.
+#[tauri::command]
+pub fn member_key_fingerprint(signing_pubkey_hex: String) -> Result<String, String> {
+    llamenos_core::member_fingerprint::member_key_fingerprint(&signing_pubkey_hex)
+        .map_err(|e| e.code().to_string())
+}
+
 // ── SAS emoji verification ─────────────────────────────────────────
 
 /// Derive 10 SAS emoji indices from two Ed25519 public keys and a random nonce.
@@ -2007,7 +2018,7 @@ mod v2_vector_tests {
             assert_eq!(v["stateHash"], p["expect"]["stateHash"], "{}", p["name"]);
         }
         let negatives = f["negatives"].as_array().unwrap();
-        assert_eq!(negatives.len(), 31);
+        assert_eq!(negatives.len(), 47);
         for n in negatives {
             let err = hub_chain_call(input(n)).unwrap_err();
             assert_eq!(
@@ -3884,5 +3895,63 @@ mod panic_wipe_tests {
         );
         assert!(ended.get());
         assert_eq!(outcome, Err("store".to_string()));
+    }
+}
+
+// ── Member key fingerprint vectors (#3971) ──
+//
+// `packages/crypto/tests/fixtures/member-fingerprint.json` through the IPC
+// command itself: each positive yields the fingerprint iOS and Android assert
+// for the same key, each negative the same closed rejection code.
+#[cfg(test)]
+mod member_fingerprint_vector_tests {
+    use super::member_key_fingerprint;
+
+    const FIXTURE: &str =
+        include_str!("../../../packages/crypto/tests/fixtures/member-fingerprint.json");
+
+    #[derive(serde::Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Positive {
+        name: String,
+        signing_pubkey: String,
+        fingerprint: String,
+    }
+
+    #[derive(serde::Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Negative {
+        name: String,
+        signing_pubkey: String,
+        expect: String,
+    }
+
+    #[derive(serde::Deserialize)]
+    struct Fixture {
+        positives: Vec<Positive>,
+        negatives: Vec<Negative>,
+    }
+
+    #[test]
+    fn the_command_matches_every_vector() {
+        let f: Fixture = serde_json::from_str(FIXTURE).expect("member-fingerprint.json parses");
+        assert_eq!(f.positives.len(), 4);
+        assert_eq!(f.negatives.len(), 7);
+        for p in f.positives {
+            assert_eq!(
+                member_key_fingerprint(p.signing_pubkey).as_deref(),
+                Ok(p.fingerprint.as_str()),
+                "{}",
+                p.name
+            );
+        }
+        for n in f.negatives {
+            assert_eq!(
+                member_key_fingerprint(n.signing_pubkey),
+                Err(n.expect),
+                "{}",
+                n.name
+            );
+        }
     }
 }

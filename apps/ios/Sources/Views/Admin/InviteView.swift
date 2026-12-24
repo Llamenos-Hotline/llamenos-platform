@@ -123,6 +123,7 @@ struct InviteView: View {
                 ForEach(viewModel.pendingReviews, id: \.member.pubkey) { review in
                     PendingMemberRow(
                         review: review,
+                        fingerprint: viewModel.memberFingerprint(review.member.pubkey),
                         busy: viewModel.pendingBusy == review.member.pubkey,
                         onApprove: { Task { await viewModel.approvePending(review) } },
                         onReject: { Task { await viewModel.rejectPending(review) } }
@@ -405,9 +406,16 @@ struct InviteRowView: View {
 /// One pending member awaiting an admin's decision (#3142).
 private struct PendingMemberRow: View {
     let review: AdminJobRunner.Review
+    /// The listed key's fingerprint, to compare with the member before approving (#3971).
+    let fingerprint: String?
     let busy: Bool
     let onApprove: () -> Void
     let onReject: () -> Void
+
+    private var isApproval: Bool {
+        if case .approval = review.decision { return true }
+        return false
+    }
 
     private var shortKey: String {
         let key = review.member.pubkey
@@ -417,6 +425,12 @@ private struct PendingMemberRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(shortKey).font(.system(.subheadline, design: .monospaced))
+            MemberFingerprintView(
+                fingerprint: fingerprint,
+                hint: isApproval
+                    ? NSLocalizedString("hub_chain_fingerprint_compare", comment: "Compare the fingerprint before approving")
+                    : nil
+            )
             if case .approval(let bundles) = review.decision {
                 Text(L10n.format("hub_chain_pending_members_roles", comment: "Roles: %@", bundles.joined(separator: ", ")))
                     .font(.footnote)
@@ -435,6 +449,9 @@ private struct PendingMemberRow: View {
                 if case .approval = review.decision {
                     Button(NSLocalizedString("hub_chain_pending_members_approve", comment: "Approve"), action: onApprove)
                         .buttonStyle(.borderedProminent)
+                        // Approving signs grants for this key: only once its fingerprint
+                        // is on screen to compare, never for a key the crate refuses (#3971).
+                        .disabled(fingerprint == nil)
                         .accessibilityIdentifier("pending-member-approve")
                 }
                 Button(NSLocalizedString("hub_chain_pending_members_reject", comment: "Reject"), role: .destructive, action: onReject)

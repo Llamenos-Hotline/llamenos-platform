@@ -1,5 +1,7 @@
 package org.llamenos.hotline.ui.hubs
 
+import org.llamenos.hotline.service.DeviceRegistrationManager
+import org.llamenos.hotline.ui.components.MemberFingerprint
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -47,9 +49,20 @@ class PendingAccessViewModel @Inject constructor(
     private val apiService: ApiService,
     private val cryptoService: CryptoService,
     private val adminJobs: AdminJobRunner,
+    private val deviceIdentity: DeviceRegistrationManager,
 ) : ViewModel() {
     private val _pending = MutableStateFlow<List<PendingHub>>(emptyList())
     val pending: StateFlow<List<PendingHub>> = _pending.asStateFlow()
+
+    /**
+     * This user's own key fingerprint (#3971), for the member to read to an admin approving
+     * them or changing their roles — shown here while pending, and always in Settings. From the
+     * identity key of the user sigchain this device verified
+     * ([DeviceRegistrationManager.verifiedUserPubkey]), never the server's answer about who
+     * this user is. Null until this device has verified its user's chain.
+     */
+    private val _ownFingerprint = MutableStateFlow<String?>(null)
+    val ownFingerprint: StateFlow<String?> = _ownFingerprint.asStateFlow()
 
     /** Conflated: a screen shown during a pass asks for one more, never a queue of them. */
     private val shown = Channel<Unit>(Channel.CONFLATED)
@@ -73,6 +86,11 @@ class PendingAccessViewModel @Inject constructor(
     private suspend fun refresh() {
         runCatching { apiService.request<MyPendingHubsResponse>("GET", "/api/hubs/pending") }
             .onSuccess { _pending.value = it.pending }
+        if (_ownFingerprint.value == null) {
+            deviceIdentity.verifiedUserPubkey()?.let { own ->
+                _ownFingerprint.value = runCatching { cryptoService.memberKeyFingerprint(own) }.getOrNull()
+            }
+        }
         val signer = cryptoService.signingPubkeyHex ?: return
         val hubIds = runCatching { apiService.getHubs().hubs.map { it.id } }.getOrNull() ?: return
         adminJobs.run(hubIds, signer)
@@ -89,6 +107,7 @@ class PendingAccessViewModel @Inject constructor(
 @Composable
 fun PendingAccessBanner(viewModel: PendingAccessViewModel) {
     val pending by viewModel.pending.collectAsState()
+    val ownFingerprint by viewModel.ownFingerprint.collectAsState()
     for (hub in pending) {
         Column(
             modifier = Modifier
@@ -108,6 +127,7 @@ fun PendingAccessBanner(viewModel: PendingAccessViewModel) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 style = MaterialTheme.typography.bodySmall,
             )
+            ownFingerprint?.let { MemberFingerprint(it, hint = stringResource(R.string.hub_chain_fingerprint_own)) }
         }
     }
 }

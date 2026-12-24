@@ -98,18 +98,18 @@ struct RotationPendingTests {
     }
 
     @Test func anAdminRotatesAPurposeGroupTheRemovedMemberCouldRead() throws {
-        let admin = try Self.decode(#"{"group":"g","kind":"purpose","subject":"admin","epoch":1,"departed":["u"],"firstMembers":[]}"#)
+        let admin = try Self.decode(#"{"group":"g","kind":"purpose","subject":"admin","epoch":1,"departed":["u"],"firstMembers":[],"reason":"removal"}"#)
         #expect(admin.awaitsAdminAfterRemoval(of: "u"))
         #expect(!admin.awaitsAdminAfterRemoval(of: "someone-else"))
     }
 
     @Test func aReplacedEscrowKeyLeavesTheGroupAnAdminsToRotate() throws {
-        let escrowed = try Self.decode(#"{"group":"g","kind":"purpose","subject":"members","epoch":3,"departed":[""],"firstMembers":[]}"#)
+        let escrowed = try Self.decode(#"{"group":"g","kind":"purpose","subject":"members","epoch":3,"departed":[""],"firstMembers":[],"reason":"removal"}"#)
         #expect(escrowed.awaitsAdmin)
     }
 
     @Test func aUserGroupIsNeverAnAdminsToRotate() throws {
-        let theirs = try Self.decode(#"{"group":"g","kind":"user","subject":"u","epoch":1,"departed":["u"],"firstMembers":[]}"#)
+        let theirs = try Self.decode(#"{"group":"g","kind":"user","subject":"u","epoch":1,"departed":["u"],"firstMembers":[],"reason":"removal"}"#)
         #expect(!theirs.awaitsAdmin)
         #expect(!theirs.awaitsAdminAfterRemoval(of: "u"))
     }
@@ -117,7 +117,8 @@ struct RotationPendingTests {
     /// #2961 ruling on empty groups: a memberless group a grant gave its first member is
     /// the granting admin's to rotate in the same pass, and no removal's.
     @Test func aMemberlessGroupsFirstMemberIsAnAdminsToRotate() throws {
-        let fax = try Self.decode(#"{"group":"g","kind":"purpose","subject":"perm:conversations:claim-fax","epoch":1,"departed":[],"firstMembers":["u"]}"#)
+        let fax = try Self.decode(#"{"group":"g","kind":"purpose","subject":"perm:conversations:claim-fax","epoch":1,"departed":[],"firstMembers":["u"],"reason":"first_member"}"#)
+        #expect(fax.reason == "first_member")
         #expect(fax.awaitsAdminForFirstMember("u"))
         #expect(!fax.awaitsAdminForFirstMember("someone-else"))
         #expect(!fax.awaitsAdminAfterRemoval(of: "u"))
@@ -222,5 +223,56 @@ struct MobileGroupMaintenanceTests {
         #expect(keys.scheduledRotationDue(hubId: "h", state: epoch2, now: start + 8 * day) == nil)
         #expect(keys.scheduledRotationDue(hubId: "h", state: epoch2, now: start + 14 * day) == nil)
         #expect(keys.scheduledRotationDue(hubId: "h", state: epoch2, now: start + 15 * day) == "ga")
+    }
+}
+
+/// A write refused while the hub's `admin` group has a memberless current epoch (#3725,
+/// wire spec §5.6): the user is told the hub has no admin and who can fix it, whether the
+/// refusal is this device's crate's or the server's; any other failure keeps its own message.
+@Suite("Admin-memberless refusal")
+struct AdminMemberlessRefusalTests {
+    private struct CrateRefusal: Error, CustomStringConvertible {
+        let description: String
+    }
+
+    private static let key = "group_keys_admin_memberless_refusal"
+
+    @Test func theCratesRefusalIsToldAsTheHubHavingNoAdmin() {
+        let refusal = CrateRefusal(description: "v2 rejected (epoch_memberless): the admin group's epoch 3 was made while it had no members")
+        let message = GroupKeysService.refusalMessage(for: refusal)
+        #expect(message != nil)
+        #expect(message != Self.key)
+        #expect(message == NSLocalizedString(Self.key, comment: ""))
+    }
+
+    @Test func theServersRefusalIsToldTheSame() {
+        let refusal = APIError.requestFailed(
+            statusCode: 400, body: #"{"error":"The admin group has a memberless current epoch","code":"epoch_memberless"}"#
+        )
+        #expect(GroupKeysService.isAdminMemberlessRefusal(refusal))
+        #expect(GroupKeysService.refusalMessage(for: refusal) == NSLocalizedString(Self.key, comment: ""))
+    }
+
+    @Test func anyOtherFailureKeepsItsOwnMessage() {
+        #expect(GroupKeysService.refusalMessage(for: CrateRefusal(description: "v2 rejected (rotation_pending)")) == nil)
+        #expect(GroupKeysService.refusalMessage(for: APIError.requestFailed(statusCode: 500, body: #"{"error":"unavailable"}"#)) == nil)
+    }
+
+    @Test func theBannerShowsTheNoticeOnlyForARecordedRefusal() {
+        #expect(GroupKeysNotice.adminMemberless(true) == .adminMemberless)
+        #expect(GroupKeysNotice.adminMemberless(false) == nil)
+    }
+
+    @Test func aRefusalIsRecordedPerHubAndForgottenOnReset() {
+        let crypto = CryptoService()
+        let keys = GroupKeysService(
+            apiService: APIService(cryptoService: crypto, hubContext: HubContext()), cryptoService: crypto, keychainService: KeychainService()
+        )
+        #expect(keys.isAdminMemberless(hubId: "h") == false)
+        keys.noteAdminMemberless(hubId: "h")
+        #expect(keys.isAdminMemberless(hubId: "h"))
+        #expect(keys.isAdminMemberless(hubId: "other") == false)
+        keys.reset()
+        #expect(keys.isAdminMemberless(hubId: "h") == false)
     }
 }

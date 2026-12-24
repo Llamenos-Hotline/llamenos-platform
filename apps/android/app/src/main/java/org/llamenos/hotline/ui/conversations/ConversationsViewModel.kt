@@ -1,5 +1,6 @@
 package org.llamenos.hotline.ui.conversations
 
+import androidx.annotation.StringRes
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -13,11 +14,13 @@ import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import org.llamenos.hotline.R
 import org.llamenos.hotline.api.ApiService
 import org.llamenos.hotline.api.WebSocketService
 import org.llamenos.hotline.api.failureMessage
 import org.llamenos.hotline.hub.ActiveHubState
 import org.llamenos.hotline.hub.ConversationThreadKeys
+import org.llamenos.hotline.hub.GroupKeysService
 import org.llamenos.hotline.hub.ThreadOpenOutcome
 import org.llamenos.hotline.logging.AppLog
 import org.llamenos.hotline.model.DecryptedMessage
@@ -69,6 +72,8 @@ data class ConversationsUiState(
     // Sending
     val isSending: Boolean = false,
     val sendError: String? = null,
+    /** A send refused for a reason the screen words itself (the hub has no admin, #3725); [sendError] is then null. */
+    @StringRes val sendErrorRes: Int? = null,
 
     // Search
     val searchQuery: String = "",
@@ -375,7 +380,7 @@ class ConversationsViewModel @Inject constructor(
         if (text.isBlank()) return
 
         viewModelScope.launch {
-            _uiState.update { it.copy(isSending = true, sendError = null) }
+            _uiState.update { it.copy(isSending = true, sendError = null, sendErrorRes = null) }
 
             try {
                 // The `message` tier, sealed to the thread's fresh key generation: its
@@ -402,10 +407,14 @@ class ConversationsViewModel @Inject constructor(
                 // Reload messages to include the sent message
                 loadMessages(conversation.id)
             } catch (e: Exception) {
+                // The crate's refusal or the server's `epoch_memberless`: the hub has no admin,
+                // so nothing new is sealed until a role manager gives a member an admin role.
+                val noAdmin = GroupKeysService.isAdminMemberlessRefusal(e)
                 _uiState.update {
                     it.copy(
                         isSending = false,
-                        sendError = e.message ?: "Failed to send message",
+                        sendError = if (noAdmin) null else e.message ?: "Failed to send message",
+                        sendErrorRes = if (noAdmin) R.string.group_keys_admin_memberless_refusal else null,
                     )
                 }
             }
@@ -416,7 +425,7 @@ class ConversationsViewModel @Inject constructor(
      * Clear the send error.
      */
     fun clearSendError() {
-        _uiState.update { it.copy(sendError = null) }
+        _uiState.update { it.copy(sendError = null, sendErrorRes = null) }
     }
 
     fun dismissError() {

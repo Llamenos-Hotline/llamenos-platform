@@ -4956,6 +4956,12 @@
       "title": "Chakʼisa ubʼanik we hub riʼ",
       "description": "Xqʼat ri ubʼanik we hub riʼ, xuqujeʼ ri apatan rech tikil jun patan bʼanom chawe. Chawilaʼ ri taqanik ri kukʼamo; majun kajuchʼix kʼa ta kaya bʼe chke.",
       "permissions": "Taqanik: {{permissions}}"
+    },
+    "fingerprint": {
+      "label": "Retal ri lawe'",
+      "compare": "Ta chke chi kesik'ij chawe ri retal ri lawe' ri kuk'utu ri kich'ich'. Chajikib'a' o chajala' ri kichak xa we junam konojel ri ajilab'al.",
+      "own": "Ri retal ri alawe'. Ri b'anel kujikib'aj awe o kujal ri achak kuta chawe chi kask'ij che, rech kuch'ob' we k'o ri alawe' rik'in.",
+      "invalid": "Wa' man are ta jun utz lawe' rech ch'ich'. Mach'ajikib'a'."
     }
   },
   "_same_as_en": [
@@ -5035,6 +5041,7 @@
       "rekeyFailedTitle": "Ri ukejaxik ri llave are xel jun miembro man xk'is ta ({{count}})",
       "rekeyFailedBody": "Rel {{member}}: {{error}}. Majun k'ak' kataq chke ri grupo ri kusik'ij k'a kkejax ri llave; we aparato ri' kutij chi jumul pa ukowinem."
     },
-    "rekeyingRefusal": "We hub ri' kukej ri llave are xel jun miembro. Majun xtaq: chatija chi jumul pa jun ch'uti ramaj."
+    "rekeyingRefusal": "We hub ri' kukej ri llave are xel jun miembro. Majun xtaq: chatija chi jumul pa jun ch'uti ramaj.",
+    "adminMemberlessRefusal": "We hub ri' majun ajchak'anel, rumal ri' majun jasach ri katz'ibaj kyak (ri tzijonik ke ri e oyowinaq pa ri tzijonem ri k'o chi, kyak na). Jun miembro ri kakwin kuchajij ri roles rajawaxik kuya jun rol ajchak'anel che jun miembro ri k'o chi."
   }
 }

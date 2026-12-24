@@ -92,8 +92,8 @@ export const messages = pgTable(
       .default(sql`'[]'::jsonb`),
     /**
      * Format 2 only: the `message` tier's headers — one to a thread-key
-     * generation (`rk = 2`, the generation as `epoch`), or one per reader group
-     * (`rk = 1`) while the thread has no fresh generation. Kept on the row, like
+     * generation (`hk = 2`, the generation as `epoch`), or one per reader group
+     * (`hk = 1`) while the thread has no fresh generation. Kept on the row, like
      * a generation's sealed tier in `thread_key_generations`: they are never
      * re-wrapped. Deleted with their message, and cleared by a hub shred. Empty
      * at format 1.

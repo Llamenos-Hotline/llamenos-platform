@@ -4956,6 +4956,12 @@
       "title": "Çêkirina vê hubê temam bike",
       "description": "Çêkirina vê hubê hat birîn, û rola te ya damezrîner roleke taybet e. Destûrên ku dê hebin kontrol bike; heta ku tu erê nekî tiştek nayê îmzekirin.",
       "permissions": "Destûr: {{permissions}}"
+    },
+    "fingerprint": {
+      "label": "Şopa kilîtê",
+      "compare": "Ji wan bixwaze ku şopa kilîtê ya ku amûra wan nîşan dide ji te re bixwînin. Tenê heke her reqem li hev bên wan bipejirîne an rolên wan biguherîne.",
+      "own": "Şopa kilîta te. Rêvebirê ku te dipejirîne an rolên te diguherîne dikare ji te bixwaze ku tu wê jê re bixwînî, da ku kontrol bike ku kilîta te li cem wî ye.",
+      "invalid": "Ev ne kilîteke amûrê ya derbasdar e. Wê nepejirîne."
     }
   },
   "_same_as_en": [
@@ -5029,6 +5035,7 @@
       "rekeyFailedTitle": "Guhertina kilîtan piştî rakirinê bi dawî nebû ({{count}})",
       "rekeyFailedBody": "Rakirina {{member}}: {{error}}. Heta ku kilît neyên zivirandin, tiştekî nû ji komên ku wî/wê dikarî bixwîne re nayê şandin; ev amûr bixweber dîsa hewl dide."
     },
-    "rekeyingRefusal": "Ev hub piştî rakirina endamekî kilîtên xwe diguherîne. Tiştek nehat şandin: piştî demekê dîsa biceribîne."
+    "rekeyingRefusal": "Ev hub piştî rakirina endamekî kilîtên xwe diguherîne. Tiştek nehat şandin: piştî demekê dîsa biceribîne.",
+    "adminMemberlessRefusal": "Ev hub ti rêvebir tune ye, ji ber vê yekê tiştê ku tu dinivîsî nayê tomarkirin (peyamên bangkeran di axaftinên heyî de hê jî tên tomarkirin). Endamekî ku dikare rolan birêve bibe divê roleke rêvebir bide endamekî heyî."
   }
 }

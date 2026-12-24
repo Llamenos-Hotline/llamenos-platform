@@ -249,6 +249,19 @@ final class DeviceIdentityService {
         return (seq, parts[2])
     }
 
+    /// The identity key of the user sigchain this device last verified as authorising it
+    /// (#3971): the key an admin's grants seal under, so the key whose fingerprint the
+    /// member reads out. Read from the head this device recorded after its own
+    /// verification, never from the server. Today it equals this device's signing key;
+    /// once a linked device (K-E) holds a key of its own, it is still the user's identity
+    /// key. Nil before any verification, and for an unreadable record.
+    func verifiedUserPubkey() -> String? {
+        guard let stored = try? keychainService.retrieveString(key: KeychainKey.sigchainHead) else { return nil }
+        let parts = stored.split(separator: ":").map(String.init)
+        guard parts.count == 3, Int(parts[1]) != nil else { return nil }
+        return parts[0]
+    }
+
     private func recordHead(user: String, _ verified: SigchainVerifiedState) throws {
         try keychainService.storeString("\(user):\(verified.headSeq):\(verified.headHash)", key: KeychainKey.sigchainHead)
     }

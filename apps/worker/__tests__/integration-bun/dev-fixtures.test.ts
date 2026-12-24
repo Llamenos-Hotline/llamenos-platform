@@ -342,7 +342,7 @@ describe('POST /test-simulate/hub-value', () => {
     const members = (await services.groupKeys.currentEpochs(hubId)).groups.find(g => g.kind === 'purpose' && g.subject === 'members')!
     expect(members).toBeDefined()
     expect(sealed.tier).toBe(4)
-    expect(sealed.headers.map(h => [h.rk, h.rid, h.epoch])).toEqual([[1, members.group, members.epoch]])
+    expect(sealed.headers.map(h => [h.hk, h.rid, h.epoch])).toEqual([[1, members.group, members.epoch]])
 
     app.call('loadHub', { chain: await services.groupKeys.chainInput(db, hubId) })
     const { alerts } = app.call<{ alerts: unknown[] }>('adoptGrants', { hub: hubId, grants: await services.groupKeys.grantsFor(hubId, app.pubkey) })

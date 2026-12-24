@@ -4958,6 +4958,12 @@
       "title": "Concluir a criação deste hub",
       "description": "A criação deste hub foi interrompida e a sua função de fundador é personalizada. Confira as permissões que ela terá; nada é assinado até você aprovar.",
       "permissions": "Permissões: {{permissions}}"
+    },
+    "fingerprint": {
+      "label": "Impressão digital da chave",
+      "compare": "Peça que leiam para você a impressão digital da chave mostrada no dispositivo. Aprove ou altere as funções somente se todos os dígitos coincidirem.",
+      "own": "A impressão digital da sua chave. Quem administra e aprovar você ou alterar suas funções pode pedir que a leia em voz alta, para confirmar que tem a sua chave.",
+      "invalid": "Esta não é uma chave de dispositivo válida. Não aprove."
     }
   },
   "_same_as_en": [
@@ -5031,6 +5037,7 @@
       "rekeyFailedTitle": "A troca de chaves após uma remoção não terminou ({{count}})",
       "rekeyFailedBody": "Removendo {{member}}: {{error}}. Nada novo é enviado aos grupos que a pessoa podia ler até as chaves serem rotacionadas; este dispositivo tenta de novo automaticamente."
     },
-    "rekeyingRefusal": "Este hub está trocando as chaves após a remoção de um membro. Nada foi enviado: tente novamente em instantes."
+    "rekeyingRefusal": "Este hub está trocando as chaves após a remoção de um membro. Nada foi enviado: tente novamente em instantes.",
+    "adminMemberlessRefusal": "Este hub não tem administrador, então nada do que você escrever pode ser salvo (as mensagens de quem liga em conversas existentes continuam sendo salvas). Um membro que possa gerenciar funções deve dar a um membro existente uma função de administrador."
   }
 }

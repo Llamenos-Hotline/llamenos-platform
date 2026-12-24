@@ -331,6 +331,11 @@ pub const LABEL_BAN_KEY_DERIVE: &str = "llamenos:ban-key-derive:v1";
 /// is the key they were made under; it is not a digest of any number (#3965).
 pub const LABEL_BAN_KEY_FINGERPRINT: &str = "llamenos:ban-key-fingerprint:v1";
 
+/// The member key fingerprint (#3971): SHA-256 prefix over a member's Ed25519 signing key,
+/// shown as six five-digit groups that an admin and the member compare before the admin signs
+/// the member's role grants (`member_fingerprint`). Displayed only, never sent or stored.
+pub const LABEL_MEMBER_KEY_FINGERPRINT: &str = "llamenos:member-key-fingerprint:v1";
+
 /// Per-hub messaging-thread key derivation — HKDF info = `label:hubId` (or `label:global` for
 /// the hub-less webhook path). Derives the HMAC key behind a conversation's contact hash from
 /// the file-only MESSAGING_HASH_KEY, so one hub's thread hashes cannot be compared with another's.
@@ -796,6 +801,8 @@ pub const LABEL_REGISTRY: &[&str] = &[
     LABEL_V2_INDEX_WRAP, // 131
     // 132: Fixed input of the BAN_HASH_KEY fingerprint (#2829, #3965)
     LABEL_BAN_KEY_FINGERPRINT, // 132
+    // 133: Member key fingerprint an admin compares before approving (#3971)
+    LABEL_MEMBER_KEY_FINGERPRINT, // 133
 ];
 
 /// Look up a label string by its registry index.
@@ -992,6 +999,10 @@ mod tests {
         assert_eq!(HMAC_BAN_PREFIX, "llamenos:ban:");
         assert_eq!(LABEL_BAN_KEY_DERIVE, "llamenos:ban-key-derive:v1");
         assert_eq!(LABEL_BAN_KEY_FINGERPRINT, "llamenos:ban-key-fingerprint:v1");
+        assert_eq!(
+            LABEL_MEMBER_KEY_FINGERPRINT,
+            "llamenos:member-key-fingerprint:v1"
+        );
         assert_eq!(LABEL_CALLER_NUMBER_SEAL, "llamenos:caller-number-seal:v1");
         assert_eq!(LABEL_USER_PHONE_SEAL, "llamenos:user-phone-seal:v1");
         assert_eq!(
@@ -1095,6 +1106,7 @@ mod tests {
         assert_eq!(id_to_label(120), Some(LABEL_INVITE_CONTACT_SEAL));
         assert_eq!(id_to_label(121), Some(LABEL_DEVICE_NAME_SEAL));
         assert_eq!(id_to_label(132), Some(LABEL_BAN_KEY_FINGERPRINT));
+        assert_eq!(id_to_label(133), Some(LABEL_MEMBER_KEY_FINGERPRINT));
     }
 
     /// Verify bidirectional lookup (skipping tombstoned indices).

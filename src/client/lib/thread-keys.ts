@@ -129,7 +129,7 @@ export function generationIsFresh(generation: ThreadGeneration, conv: ThreadConv
     state.groups.find(g => g.kind === ref.kind && g.subject === ref.subject))
   if (want.some(g => g === undefined)) return false
   const headers = generation.sealed.headers
-  return headers.length === want.length && want.every(g => headers.some(h => h.rk === 1 && h.rid === g!.group && h.epoch === g!.epoch))
+  return headers.length === want.length && want.every(g => headers.some(h => h.hk === 1 && h.rid === g!.group && h.epoch === g!.epoch))
 }
 
 /**

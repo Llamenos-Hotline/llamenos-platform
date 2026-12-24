@@ -152,6 +152,6 @@ class ConversationsStaleLoadTest {
     private companion object {
         const val ASSIGNEE = "7e3a9c1f2b4d6e8a0c2e4f6a8b0d2f4a6c8e0a2c4e6f8a0b2d4f6a8c0e2a4c6e"
         val HEADERS =
-            """[{"ct":"ef01","enc":"${"cd".repeat(32)}","epoch":2,"head":{"hash":"${"aa".repeat(32)}","seq":3},"rid":"${"bb".repeat(16)}","rk":2,"tier":4}]"""
+            """[{"ct":"ef01","enc":"${"cd".repeat(32)}","epoch":2,"head":{"hash":"${"aa".repeat(32)}","seq":3},"hk":2,"rid":"${"bb".repeat(16)}","tier":4}]"""
     }
 }

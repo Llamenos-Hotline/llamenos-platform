@@ -22,10 +22,12 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.llamenos.hotline.MountedRoutes
+import org.llamenos.hotline.R
 import org.llamenos.hotline.MountedRoutes.Companion.json
 import org.llamenos.hotline.MountedRoutes.Route
 import org.llamenos.hotline.MountedServer
 import org.llamenos.hotline.api.WebSocketService
+import org.llamenos.hotline.crypto.CryptoException
 
 /**
  * A reply to an SMS / WhatsApp / Signal conversation must reach the carrier (#2500).
@@ -207,6 +209,66 @@ class ConversationsReplyDeliveryTest {
         }
 
     /**
+     * While the hub's `admin` group has a memberless current epoch nothing is sealed (wire
+     * spec §5.6, #3725): the reply fails with the message that the hub has no admin and who
+     * can fix it — the crate's refusal on this device, or the server's — never the raw error.
+     */
+    @Test
+    fun `a reply the keyring refuses for a memberless admin group says the hub has no admin`() =
+        runTest(UnconfinedTestDispatcher()) {
+            threadKeys.sealRefusal = CryptoException("v2 rejected (epoch_memberless): epoch 3 of the admin group was made while it had no members")
+            val vm = viewModel()
+            advanceUntilIdle()
+            vm.openConversation(vm.uiState.value.conversations.single())
+            advanceUntilIdle()
+
+            vm.sendReply("We hear you.")
+            advanceUntilIdle()
+
+            assertEquals(R.string.group_keys_admin_memberless_refusal, vm.uiState.value.sendErrorRes)
+            assertNull(vm.uiState.value.sendError)
+            assertFalse(vm.uiState.value.isSending)
+            assertTrue("nothing reached the carrier", handedToCarrier.isEmpty())
+
+            vm.clearSendError()
+            assertNull(vm.uiState.value.sendErrorRes)
+        }
+
+    @Test
+    fun `a reply the server refuses for a memberless admin group says the hub has no admin`() =
+        runTest(UnconfinedTestDispatcher()) {
+            val refusing = MountedRoutes(
+                Route("GET", "/api/hubs/:hubId/conversations") {
+                    json(
+                        """{"conversations":[{"id":"conv-1","channelType":"sms","contactIdentifierHash":"${"9f".repeat(32)}",
+                        |"createdAt":"2026-10-20T10:00:00.000Z","updatedAt":"2026-10-20T10:05:00.000Z","messageCount":0,
+                        |"status":"active"}],"total":1,"page":1,"limit":20}""".trimMargin(),
+                    )
+                },
+                Route("GET", "/api/hubs/:hubId/conversations/:id/messages") {
+                    json("""{"messages":[],"total":0,"page":1,"limit":50}""")
+                },
+                Route("POST", "/api/hubs/:hubId/conversations/:id/messages") {
+                    json("""{"error":"The admin group has a memberless current epoch","code":"epoch_memberless"}""", 400)
+                },
+            )
+            server.shutdown()
+            server = MountedServer(refusing)
+            routes = refusing
+
+            val vm = viewModel()
+            advanceUntilIdle()
+            vm.openConversation(vm.uiState.value.conversations.single())
+            advanceUntilIdle()
+
+            vm.sendReply("We hear you.")
+            advanceUntilIdle()
+
+            assertEquals(R.string.group_keys_admin_memberless_refusal, vm.uiState.value.sendErrorRes)
+            assertNull(vm.uiState.value.sendError)
+        }
+
+    /**
      * While a reader group awaits a removal rotation, the keyring refuses to seal for it.
      * A reply the carrier transmits in clear is not refused for that (#3247): it goes out
      * with only its plaintext, the server seals it, and the carrier is handed the text.
@@ -265,7 +327,7 @@ class ConversationsReplyDeliveryTest {
     private companion object {
         val ASSIGNEE_USER = "33".repeat(32)
         val SERVER_SEALED = Json.parseToJsonElement(
-            """{"blob":"5e5e","headers":[{"ct":"ef02","enc":"${"cd".repeat(32)}","epoch":1,"head":{"hash":"${"aa".repeat(32)}","seq":3},"rid":"${"bb".repeat(16)}","rk":2,"tier":6}],"tier":6}""",
+            """{"blob":"5e5e","headers":[{"ct":"ef02","enc":"${"cd".repeat(32)}","epoch":1,"head":{"hash":"${"aa".repeat(32)}","seq":3},"hk":2,"rid":"${"bb".repeat(16)}","tier":6}],"tier":6}""",
         ).jsonObject
     }
 }

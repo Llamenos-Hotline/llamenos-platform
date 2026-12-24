@@ -4956,6 +4956,12 @@
       "title": "Bu hub'ı oluşturmayı tamamlayın",
       "description": "Bu hub'ın oluşturulması yarıda kesildi ve kurucu rolünüz özel bir rol. Sahip olacağı izinleri kontrol edin; siz onaylayana kadar hiçbir şey imzalanmaz.",
       "permissions": "İzinler: {{permissions}}"
+    },
+    "fingerprint": {
+      "label": "Anahtar parmak izi",
+      "compare": "Kişiden cihazında görünen anahtar parmak izini size okumasını isteyin. Kişiyi yalnızca tüm rakamlar eşleşirse onaylayın veya rollerini değiştirin.",
+      "own": "Anahtar parmak iziniz. Sizi onaylayan veya rollerinizi değiştiren bir yönetici, anahtarınızın kendisinde olduğunu doğrulamak için bunu kendisine okumanızı isteyebilir.",
+      "invalid": "Bu geçerli bir cihaz anahtarı değil. Onaylamayın."
     }
   },
   "_same_as_en": [
@@ -5030,6 +5036,7 @@
       "rekeyFailedTitle": "Çıkarma sonrası anahtar değişimi tamamlanmadı ({{count}})",
       "rekeyFailedBody": "{{member}} çıkarılıyor: {{error}}. Anahtarlar yenilenene kadar okuyabildiği gruplara yeni bir şey gönderilmez; bu cihaz otomatik olarak yeniden dener."
     },
-    "rekeyingRefusal": "Bu hub bir üye çıkarıldıktan sonra anahtarlarını değiştiriyor. Hiçbir şey gönderilmedi: birazdan tekrar deneyin."
+    "rekeyingRefusal": "Bu hub bir üye çıkarıldıktan sonra anahtarlarını değiştiriyor. Hiçbir şey gönderilmedi: birazdan tekrar deneyin.",
+    "adminMemberlessRefusal": "Bu hub'ın yöneticisi yok, bu yüzden yazdığınız hiçbir şey kaydedilemez (arayanların mevcut konuşmalardaki mesajları ise kaydedilmeye devam eder). Rolleri yönetebilen bir üye, mevcut bir üyeye yönetici rolü vermelidir."
   }
 }
