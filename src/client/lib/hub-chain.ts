@@ -520,6 +520,12 @@ export function resubmitHeldLinks(hubId: string): Promise<HubChainStatus> {
           if (held) await replayLostUserLinks(link.signerUser, held, link.signerUserHead.seq)
           await appendHubChainLink(hubId, link, undefined, true)
         }
+        // Last, every held user chain in full: a lost link past every pinned
+        // head — a device removal above all — goes back too, or the server
+        // would treat a removed device as active again.
+        for (const held of heldUsers) {
+          if (held.length > 0) await replayLostUserLinks(held[0].signerPubkey, held, held.length)
+        }
       } catch (err) {
         if (isHeadMoved(err) && attempt < RESUBMIT_ATTEMPTS) continue
         throw err

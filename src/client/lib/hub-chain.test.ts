@@ -1971,7 +1971,8 @@ describe('a server restored from a backup is behind, not forked (#3717)', () => 
         vi.mocked(identity.replayLostUserLinks).mockImplementation(async () => 0)
       }
       // The member's device may be gone: this device puts their lost link back first.
-      expect(order).toEqual(['user chain of MEMBER to 3 (holding 3)', 'hub link 4 (replay)', 'hub link 5 (replay)'])
+      // Then every held user chain in full, so a lost removal past every pinned head goes back too.
+      expect(order).toEqual(['user chain of MEMBER to 3 (holding 3)', 'hub link 4 (replay)', 'hub link 5 (replay)', 'user chain of MEMBER to 3 (holding 3)'])
       expect(mocks.server.get(hub)).toEqual(chain)
     })
 
