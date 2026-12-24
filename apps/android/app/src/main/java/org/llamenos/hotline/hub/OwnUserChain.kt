@@ -97,6 +97,24 @@ class OwnUserChain(
     }
 
     /**
+     * Replay the links of ANY member's chain the server lost (#3729), up to [upTo]:
+     * [held] is the chain this device verified the hub with, [served] the server's
+     * copy. Only a strict prefix is replayed — a server that reaches [upTo] is not
+     * behind, and one that differs is rewriting, which the hub verification refuses.
+     * Each link goes up as a replay (`replay: true`), exactly as this device verified
+     * it: the server accepts it from a member whose hub names [user], and re-checks it
+     * as it checks any link. A member's device may be gone after a restore, and a hub
+     * link that pins its lost head would otherwise wait on it for good. Returns how
+     * many links were replayed.
+     */
+    suspend fun replayLost(user: String, held: List<JsonElement>, upTo: Int, served: List<JsonElement>): Int {
+        val want = minOf(upTo, held.size)
+        if (served.size >= want || !isPrefix(served, held)) return 0
+        for (link in held.subList(served.size, want)) apiService.appendSigchainLink(user, resubmission(link).copy(replay = true))
+        return want - served.size
+    }
+
+    /**
      * The append body that re-submits a held link, as the crate makes it
      * (`sigchainAppendBody`): every signed field exactly as this device verified it.
      * This device never reads or assembles a signed field (#3133). A link that does not
