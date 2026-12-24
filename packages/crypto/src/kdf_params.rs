@@ -49,6 +49,12 @@ pub const ARGON2_OUTPUT_LEN: usize = 32;
 /// each slice are computed on rayon's pool; Argon2 makes lanes within a slice
 /// independent by construction, so the scheduling can change how fast the key
 /// is produced and never which key (pinned by `tests/fixtures/argon2id-kdf-vectors.json`).
+///
+/// The memory matrix (`m_cost_kib` KiB) is allocated here and wiped before it
+/// is freed. argon2's `zeroize` feature wipes only the initial hash and the
+/// final block hash; `hash_password_into` leaves the matrix to the allocator
+/// (0.5 and 0.6 alike), and the XOR of its last column is the pre-image of the
+/// derived key, so a freed copy would hand the key to whoever reads that memory.
 pub fn derive_argon2id_key(
     credential: &[u8],
     salt: &[u8],
@@ -57,9 +63,18 @@ pub fn derive_argon2id_key(
     p_cost: u32,
 ) -> Result<zeroize::Zeroizing<[u8; ARGON2_OUTPUT_LEN]>, argon2::Error> {
     let params = argon2::Params::new(m_cost_kib, t_cost, p_cost, Some(ARGON2_OUTPUT_LEN))?;
+    let block_count = params.block_count();
     let argon2 = argon2::Argon2::new(argon2::Algorithm::Argon2id, argon2::Version::V0x13, params);
+    // `Zeroizing<Vec<Block>>` wipes every block, then the spare capacity, on
+    // drop — on the error path as well. A failed allocation is an error, not an
+    // abort, as it is inside `hash_password_into`.
+    let mut blocks: zeroize::Zeroizing<Vec<argon2::Block>> = zeroize::Zeroizing::new(Vec::new());
+    blocks
+        .try_reserve_exact(block_count)
+        .map_err(|_| argon2::Error::OutOfMemory)?;
+    blocks.resize(block_count, argon2::Block::default());
     let mut key = zeroize::Zeroizing::new([0u8; ARGON2_OUTPUT_LEN]);
-    argon2.hash_password_into(credential, salt, key.as_mut())?;
+    argon2.hash_password_into_with_memory(credential, salt, key.as_mut(), blocks.as_mut_slice())?;
     Ok(key)
 }
 
@@ -266,6 +281,30 @@ mod tests {
             }
         }
         assert!(opened >= 1, "no blob for the build's parameter set");
+    }
+
+    /// Parallel and sequential lanes agree (#3281): the production vector derived
+    /// on a one-thread pool (lanes strictly one after another), on pools of
+    /// exactly `p`, fewer and more threads than `p`, and on rayon's global pool,
+    /// is the pinned key every time. The thread count is scheduling, never a KDF
+    /// parameter.
+    #[test]
+    fn parallel_and_sequential_lanes_derive_the_same_pinned_key() {
+        let f = load();
+        for v in f["vectors"].as_array().unwrap() {
+            if v["paramSet"] == "test-kdf" {
+                continue; // one lane: nothing to schedule
+            }
+            let want = v["keyHex"].as_str().unwrap();
+            for threads in [1, 2, 3, 4, 16] {
+                let pool = rayon::ThreadPoolBuilder::new()
+                    .num_threads(threads)
+                    .build()
+                    .unwrap();
+                assert_eq!(pool.install(|| key_of(v)), want, "{threads} thread(s): {v}");
+            }
+            assert_eq!(key_of(v), want, "global pool: {v}");
+        }
     }
 
     /// The device-key and backup KDFs are this same function at the same
