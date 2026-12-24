@@ -11,6 +11,8 @@
 //! Not every bench target uses every helper.
 #![allow(dead_code)]
 
+pub mod v2;
+
 use llamenos_core::case_record::{self, CasePurpose, EncryptedCaseCiphertext};
 use llamenos_core::device_keys::{
     generate_device_keys, DeviceSecrets, EncryptedDeviceKeys, DEVICE_SEEDS_LEN,
