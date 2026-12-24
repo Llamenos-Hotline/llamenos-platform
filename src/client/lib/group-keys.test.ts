@@ -181,6 +181,17 @@ describe('nextGroupEpochLink', () => {
     expect(mocks.calls.at(-1)).toEqual({ op: 'rotateGroup', request: { hub: 'hub-1', signerUserHead: HEAD, target: { group: GROUP }, reason: 'first_member' } })
   })
 
+  it('judges the pending list against the server\'s grant index, and rotates an unheld epoch with reason restore (#3729)', async () => {
+    const unheld = { group: GROUP, kind: 'purpose', subject: 'admin', epoch: 2, departed: [], firstMembers: [], reason: 'restore' as const }
+    mocks.answers.rotationPending = { pending: [unheld] }
+    mocks.answers.rotateGroup = { seq: 9 }
+    const have = state({ groups: PURPOSE_GROUPS.map((g, i) => purpose(g.subject, i === 0 ? GROUP : String(i).repeat(32))) })
+    expect(await gk.nextGroupEpochLink('hub-1', have, HEAD)).toEqual({ seq: 9 })
+    // The crate is handed the index it judges "unheld" from; the client decides nothing.
+    expect(mocks.calls.find(c => c.op === 'rotationPending')?.request).toEqual({ hub: 'hub-1', existing: mocks.index })
+    expect(mocks.calls.at(-1)).toEqual({ op: 'rotateGroup', request: { hub: 'hub-1', signerUserHead: HEAD, target: { group: GROUP }, reason: 'restore' } })
+  })
+
   it('answers null once every group exists and none is pending rotation', async () => {
     mocks.answers.rotationPending = { pending: [] }
     const have = state({ groups: PURPOSE_GROUPS.map((g, i) => purpose(g.subject, String(i).repeat(32))) })
@@ -271,6 +282,15 @@ describe('nextOwnUserGroupLink', () => {
     mocks.answers.rotateGroup = { seq: 7 }
     expect(await gk.nextOwnUserGroupLink('hub-1', have, HEAD)).toEqual({ seq: 7 })
     expect(mocks.calls.at(-1)).toEqual({ op: 'rotateGroup', request: { hub: 'hub-1', signerUserHead: HEAD, target: { group: GROUP }, reason: 'removal' } })
+  })
+
+  it('rotates it with reason restore when the grant index leaves its epoch unheld (#3729 rule 9)', async () => {
+    const have = state({ groups: [{ ...purpose(USER), kind: 'user' }] })
+    mocks.answers.rotationPending = { pending: [{ group: GROUP, kind: 'user', subject: USER, epoch: 3, departed: [], firstMembers: [], reason: 'restore' as const }] }
+    mocks.answers.rotateGroup = { seq: 7 }
+    expect(await gk.nextOwnUserGroupLink('hub-1', have, HEAD)).toEqual({ seq: 7 })
+    expect(mocks.calls.find(c => c.op === 'rotationPending')?.request).toEqual({ hub: 'hub-1', existing: mocks.index })
+    expect(mocks.calls.at(-1)).toEqual({ op: 'rotateGroup', request: { hub: 'hub-1', signerUserHead: HEAD, target: { group: GROUP }, reason: 'restore' } })
   })
 
   it('rotates it with reason device once one of this user\'s devices is removed, pinning the post-removal head (#3605)', async () => {

@@ -11,6 +11,13 @@ private final class RestoredServerStubURLProtocol: URLProtocol {
     static var chain: [[String: Any]] = []
     static var userChains: [String: [Any]] = [:]
     static var appended: [Int] = []
+    /// Every append in order — `hub <seq>` or `user <seq>`, each marked ` (replay)` when sent as one.
+    static var posts: [String] = []
+    /// Each user's whole chain, as the vectors hold it: a user-chain append is stored only
+    /// when it is the next of these links, byte for byte by its hash.
+    static var wholeUserChains: [String: [Any]] = [:]
+    /// A server that refuses every user-chain append (403).
+    static var refusesUserAppends = false
     /// A server that answers an append 201 without keeping the link.
     static var dropsAppends = false
     private static let lock = NSLock()
@@ -20,8 +27,26 @@ private final class RestoredServerStubURLProtocol: URLProtocol {
         self.hubId = hubId
         self.chain = chain
         self.userChains = userChains
+        wholeUserChains = userChains
         appended = []
+        posts = []
+        refusesUserAppends = false
         dropsAppends = false
+    }
+
+    static func refuseUserAppends(_ refuse: Bool) {
+        lock.lock(); defer { lock.unlock() }
+        refusesUserAppends = refuse
+    }
+
+    static func postLog() -> [String] {
+        lock.lock(); defer { lock.unlock() }
+        return posts
+    }
+
+    static func userChainCount(_ user: String) -> Int {
+        lock.lock(); defer { lock.unlock() }
+        return userChains[user]?.count ?? 0
     }
 
     static func dropAppends() {
@@ -76,6 +101,7 @@ private final class RestoredServerStubURLProtocol: URLProtocol {
         if path == chainPath && request.httpMethod == "POST" {
             let sent = (try? JSONSerialization.jsonObject(with: body())) as? [String: Any]
             let link = sent?["link"] as? [String: Any]
+            Self.posts.append("hub \(link?["seq"] as? Int ?? 0)\(sent?["replay"] as? Bool == true ? " (replay)" : "")")
             if let link, let seq = link["seq"] as? Int, Self.dropsAppends {
                 // Accepted, and not kept.
                 Self.appended.append(seq)
@@ -93,6 +119,25 @@ private final class RestoredServerStubURLProtocol: URLProtocol {
         } else if path == chainPath {
             status = 200
             reply = ["hubId": Self.hubId, "links": Self.chain, "head": NSNull(), "hasMore": false] as [String: Any]
+        } else if path.hasPrefix("/api/users/"), path.hasSuffix("/sigchain"), request.httpMethod == "POST" {
+            let user = String(path.dropFirst("/api/users/".count).dropLast("/sigchain".count))
+            let sent = (try? JSONSerialization.jsonObject(with: body())) as? [String: Any] ?? [:]
+            let seq = sent["seqNo"] as? Int ?? 0
+            Self.posts.append("user \(seq)\(sent["replay"] as? Bool == true ? " (replay)" : "")")
+            let have = Self.userChains[user] ?? []
+            let whole = Self.wholeUserChains[user] ?? []
+            let next = seq == have.count + 1 && seq <= whole.count ? whole[seq - 1] as? [String: Any] : nil
+            if Self.refusesUserAppends {
+                status = 403
+                reply = ["error": "Forbidden"]
+            } else if let next, next["entryHash"] as? String == sent["hash"] as? String {
+                Self.userChains[user] = have + [next]
+                status = 201
+                reply = servedSigchainRecord(next)
+            } else {
+                status = 409
+                reply = ["error": "Sigchain head moved"]
+            }
         } else if path.hasPrefix("/api/users/"), path.hasSuffix("/sigchain") {
             let user = path.dropFirst("/api/users/".count).dropLast("/sigchain".count)
             status = 200
@@ -345,6 +390,37 @@ final class HubChainRestoreTests: XCTestCase {
         guard case .verified(let head, _, _) = after else { return XCTFail("expected verified, got \(after)") }
         XCTAssertEqual(head.seq, 13)
         XCTAssertEqual(RestoredServerStubURLProtocol.appendedSeqs(), [8, 9, 10, 11, 12, 13])
+        // The signer's device may be gone: this device put their lost device add back, as a
+        // replay, before the hub link that pins it — and every hub link went up as one. The
+        // device removal past every pinned head followed on the verification after.
+        XCTAssertEqual(
+            RestoredServerStubURLProtocol.postLog(),
+            ["user 2 (replay)"] + (8...13).map { "hub \($0) (replay)" } + ["user 3 (replay)"]
+        )
+        XCTAssertEqual(RestoredServerStubURLProtocol.userChainCount(user), userChain.count)
+    }
+
+    func testAUserChainServedShortOfTheHeldOneGoesBackOnEveryVerificationAndARefusalLeavesItVerified() async throws {
+        let (user, userChain) = try firstTimeSigner()
+        let service = try makeService()
+        try await deviceVerified(service, 13)
+        // The hub chain survived the restore; the signer's device removal (user seq 3),
+        // pinned by no hub link, did not.
+        RestoredServerStubURLProtocol.setUserChain(user, Array(userChain.prefix(2)))
+        RestoredServerStubURLProtocol.refuseUserAppends(true)
+
+        for _ in 0..<2 {
+            let status = try await service.load(hubId: hubId)
+            guard case .verified = status else { return XCTFail("a refused replay must not change the verdict, got \(status)") }
+        }
+        XCTAssertEqual(RestoredServerStubURLProtocol.postLog(), ["user 3 (replay)", "user 3 (replay)"], "tried on each verification")
+
+        RestoredServerStubURLProtocol.refuseUserAppends(false)
+        let status = try await service.load(hubId: hubId)
+        guard case .verified = status else { return XCTFail("expected verified, got \(status)") }
+        XCTAssertEqual(RestoredServerStubURLProtocol.userChainCount(user), 3)
+        _ = try await service.load(hubId: hubId)
+        XCTAssertEqual(RestoredServerStubURLProtocol.postLog().count, 3, "nothing left to replay")
     }
 
     func testARestoreWhereTheFirstTimeSignerRegisteredAfterTheBackupIsBehindNeverAFork() async throws {

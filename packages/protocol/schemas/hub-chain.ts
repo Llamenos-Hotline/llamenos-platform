@@ -11,6 +11,7 @@
  * the one place that decides whether a body is valid for its type (§5.6).
  */
 import { z } from 'zod'
+import type { AppendSigchainLinkBody } from './sigchain'
 
 const hex32Schema = z.string().regex(/^[0-9a-f]{64}$/, 'Must be 32 bytes of lowercase hex')
 const ed25519SignatureHexSchema = z.string().regex(/^[0-9a-f]{128}$/, 'Must be a 64-byte Ed25519 signature in lowercase hex')
@@ -479,6 +480,12 @@ export interface HubChainOps {
     request: { links: CrateSigchainLink[]; userChains?: CrateSigchainLink[][]; hubChains?: HubChainLink[][]; hubAnchors?: HubAnchor[] }
     answer: SigchainVerifiedState
   }
+  /**
+   * The `POST /users/:pubkey/sigchain` body re-submitting a held user-chain
+   * link with every signed field unchanged (`sigchain::append_body`). A link
+   * whose hash or signature is not its own is refused.
+   */
+  sigchainAppendBody: { request: { link: CrateSigchainLink }; answer: { body: AppendSigchainLinkBody } }
   approvalMessage: { request: { approval: UnsignedRecoveryApproval; holderDevice: string }; answer: { message: string } }
   inviteCodeHash: { request: { code: string }; answer: { inviteCodeHash: string } }
   inviteMessage: { request: { intent: HubInviteIntent; inviterDevice: string }; answer: { message: string } }

@@ -312,6 +312,17 @@ export type PostGroupGrantsBody = z.infer<typeof postGroupGrantsBodySchema>
 export const appendHubChainLinkBodySchema = z.object({
   link: hubChainLinkSchema,
   grants: z.array(groupGrantSchema).max(500).optional(),
+  /**
+   * A faithful replay of a link a server restored from a backup lost (#3729
+   * rule 1): byte-identical to one this device verified, extending the
+   * server's head at its own seq. Any hub member may submit one, whoever
+   * signed it; the crate still verifies its signature and authority. A
+   * replayed `group_epoch` carries no grants (they were lost with it) and is
+   * accepted without them: its epoch is then unheld, which the crate computes
+   * from the grant index when sealing — nothing is sealed to it, and it is
+   * rotated (rules 2 and 3). Every new link is appended by its signer.
+   */
+  replay: z.boolean().optional(),
 })
 export type AppendHubChainLinkBody = z.infer<typeof appendHubChainLinkBodySchema>
 
@@ -441,6 +452,8 @@ export interface V2ServerSealForRequest {
    * have members, because the carrier has already read it (#3247, #3725).
    */
   inbound?: boolean
+  /** The server's grant index: nothing is sealed to an epoch it leaves unheld (#3729 rule 2). */
+  existing?: GroupGrantIndex[]
 }
 
 /**
@@ -456,9 +469,11 @@ export interface V2ServerOps {
    * `pendingRotation`: what `pendingRotationGroups` answers, from the same
    * verification of the chain. `memberless`: the groups whose current epoch
    * the chain gave no member at its link — a tier carries no header for one.
+   * `unheld`: the groups whose current epoch the grant index `existing` leaves
+   * unheld (#3729 rule 2) — no header may name one (`epoch_unheld`).
    */
-  currentEpochs: { request: { chain: HubChainInput }; answer: CurrentEpochsResponse & { pendingRotation: string[]; memberless: string[] } }
-  mintThreadGen1: { request: { chain: HubChainInput; thread: string; readers: GroupRef[] }; answer: MintedGeneration1 }
+  currentEpochs: { request: { chain: HubChainInput; existing?: GroupGrantIndex[] }; answer: CurrentEpochsResponse & { pendingRotation: string[]; memberless: string[]; unheld: string[] } }
+  mintThreadGen1: { request: { chain: HubChainInput; thread: string; readers: GroupRef[]; existing?: GroupGrantIndex[] }; answer: MintedGeneration1 }
   verifyGeneration: { request: { chain: HubChainInput; generation: ThreadGeneration }; answer: { ok: true } }
   /** `false` once the generation's signing device is removed or its signer holds no hub permission: it takes nothing new. */
   threadSignerCurrent: { request: { chain: HubChainInput; record: ThreadGenerationRecord }; answer: { current: boolean } }
@@ -489,8 +504,10 @@ export interface V2KeyAlert {
  * A group whose current epoch must not be written to until it is rotated
  * ("rotation pending"): someone who could hold it is no longer entitled to it,
  * or it was made while the group had no members and the chain has since given
- * it one. A `user` group's next epoch is signed by its subject's own device;
- * the rest by anyone who may manage groups.
+ * it one, or the server's grant index leaves it unheld (#3729: a restore lost
+ * its grants; reason `restore` when the chain derives no other cause). A
+ * `user` group's next epoch is signed by its subject's own device; the rest by
+ * anyone who may manage groups.
  */
 export interface V2RotationPending {
   group: string
@@ -508,7 +525,7 @@ export interface V2RotationPending {
    * verifier refuses any other, so every platform's pending-rotation job sends
    * this and never chooses one itself.
    */
-  reason: Exclude<GroupEpochReason, 'create' | 'schedule' | 'restore'>
+  reason: Exclude<GroupEpochReason, 'create' | 'schedule'>
 }
 
 /**
@@ -565,7 +582,13 @@ export interface V2ClientOps {
   heldEpochs: { request: { hub: string }; answer: { held: { group: string; epoch: number }[]; forked: boolean } }
   /** The host's own fork verdict on a hub: the keyring seals nothing there until a `loadHub` that extends the trusted head. */
   markForked: { request: { hub: string }; answer: { forked: true } }
-  rotationPending: { request: { hub: string }; answer: { pending: V2RotationPending[] } }
+  /**
+   * With the server's grant index `existing`, the keyring first judges which
+   * current epochs it leaves unheld (#3729) and keeps that verdict: each is
+   * listed (reason `restore` unless the chain derives a cause) and no seal
+   * names it (`epoch_unheld`). Every client's pending-rotation job passes it.
+   */
+  rotationPending: { request: { hub: string; existing?: GroupGrantIndex[] }; answer: { pending: V2RotationPending[] } }
   rewrap: { request: { format: number; doc: DocRef; tier: SealedTierName; header: SealedHeader; to: GroupRef }; answer: SealedHeader }
   rotateGroup: {
     request: { hub: string; signerUserHead: { seq: number; hash: string }; target: Partial<{ group: string; kind: string; subject: string }>; reason: GroupEpochReason }

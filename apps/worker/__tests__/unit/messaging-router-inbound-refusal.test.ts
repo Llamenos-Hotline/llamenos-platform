@@ -158,6 +158,7 @@ describe('inbound messaging webhook — the thread seals it, the router refuses 
   it.each([
     ['epoch_memberless', 'admin group has no members', 'reader groups'],
     ['unknown_group', 'creates the hub\'s reader groups', 'admin group has no members'],
+    ['epoch_unheld', 'lost in a restore from backup', 'admin group has no members'],
   ])('tells the operator what fixes a refusal for %s', async (reason, says, never) => {
     const stderr = vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
     try {

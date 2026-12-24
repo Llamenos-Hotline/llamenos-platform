@@ -27,6 +27,7 @@ import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import org.llamenos.protocol.HubKeptChannels
@@ -483,7 +484,8 @@ class HubChainService @Inject constructor(
         if (links.isEmpty()) {
             return record(hubId, if (anchor != null) Status.Fork("the server serves no chain, but this device verified one") else Status.None)
         }
-        val known = knownUserChains(hubId, userChains(links))
+        val servedUserChains = userChains(links)
+        val known = knownUserChains(hubId, servedUserChains)
         val chain = buildJsonObject {
             put("links", JsonArray(links))
             put("userChains", JsonArray(known.chains))
@@ -511,6 +513,7 @@ class HubChainService @Inject constructor(
                 AppLog.w("HubChainService", "the keyring did not load this verification", detail = "hub=$hubId", cause = e)
                 null
             }
+            if (unjudged == null) replayTruncatedUserChains(hubId, servedUserChains, known.chains)
             if (unjudged == null) record(hubId, Status.Verified(verified.head.seq, verified.head.hash, verified.alerts.size)) else null
         } catch (e: AnchorForkException) {
             record(hubId, Status.Fork(e.message ?: "chain_fork"))
@@ -601,9 +604,19 @@ class HubChainService @Inject constructor(
             // This user's own lost user-chain links go in first: the hub links re-submitted
             // next may pin them (#3729).
             resubmitLostOwnLinks()
+            val heldUsers = held(hubId)?.userChains ?: emptyList()
             try {
                 for (link in behind.resubmit) {
-                    apiService.request<JsonObject>("POST", apiService.hubPath(hubId, "/api/chain"), buildJsonObject { put("link", link) })
+                    // Then, link by link, the signer's lost user-chain links up to the head
+                    // this link pins — another member's too, whose own device may be gone
+                    // (#3729) — so no hub link waits on a user chain for good. Every hub
+                    // link goes up as a replay: the server accepts one from any member.
+                    replayPinnedUserLinks(link, heldUsers)
+                    apiService.request<JsonObject>(
+                        "POST",
+                        apiService.hubPath(hubId, "/api/chain"),
+                        buildJsonObject { put("link", link); put("replay", true) },
+                    )
                 }
             } catch (e: ApiException) {
                 if (e.isChainHeadMoved && attempt < APPEND_ATTEMPTS) continue
@@ -616,6 +629,49 @@ class HubChainService @Inject constructor(
         val stalled = ResubmitStalledException(hubId, after.servedSeq, after.servedSeq + after.resubmit.size)
         AppLog.e("HubChainService", "the server is not keeping re-submitted chain links", detail = stalled.message)
         throw stalled
+    }
+
+    /** The lost links of [link]'s signer's user chain, up to the head it pins, replayed from [heldUsers]. */
+    private suspend fun replayPinnedUserLinks(link: JsonElement, heldUsers: List<JsonElement>) {
+        val obj = link.jsonObject
+        val signer = obj["signerUser"]?.jsonPrimitive?.content?.lowercase() ?: return
+        val upTo = obj["signerUserHead"]?.jsonObject?.get("seq")?.jsonPrimitive?.intOrNull ?: return
+        val held = heldUsers.firstOrNull { chainUser(it) == signer }?.jsonArray ?: return
+        val served = try {
+            servedUserChain(signer)
+        } catch (e: ApiException) {
+            // A server that will not show this user's chain to this member: nothing to replay from here.
+            if (e.code == 403) return
+            throw e
+        }
+        ownChain.replayLost(signer, held, upTo, served)
+    }
+
+    /**
+     * Every user chain this device verified [hubId] with that the server serves a strict
+     * prefix of, replayed in full (#3729): a lost link past every pinned head — a device
+     * removal above all — goes back too, or the server and every device that never held it
+     * would treat a removed device as active again. Run on every verification, so it never
+     * waits on the banner's re-submit, which is gone once the hub links are back. A refused
+     * or failed replay is logged and tried again on the next verification; it never turns a
+     * verified chain — which this device checked against the held user chain — into a
+     * refused one. Desktop's `replayTruncatedUserChains`.
+     */
+    private suspend fun replayTruncatedUserChains(hubId: String, served: List<JsonElement>, known: List<JsonElement>) {
+        val servedByUser = served.mapNotNull { c -> chainUser(c)?.let { it to c.jsonArray } }.toMap()
+        for (chain in known) {
+            val user = chainUser(chain) ?: continue
+            val have = servedByUser[user] ?: continue
+            val links = chain.jsonArray
+            if (have.size >= links.size) continue
+            try {
+                ownChain.replayLost(user, links, links.size, have)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                AppLog.w("HubChainService", "the lost links of a user chain could not be put back", detail = "hub=$hubId user=$user", cause = e)
+            }
+        }
     }
 
     /**

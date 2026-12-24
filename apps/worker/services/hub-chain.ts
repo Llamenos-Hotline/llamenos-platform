@@ -202,6 +202,15 @@ export interface AppendOptions {
   caller?: string
   /** A `group_epoch` link's grants — required to hold its epoch (#3247); refused on any other link. */
   grants?: GroupGrant[]
+  /**
+   * A faithful replay of a link a restore lost (#3729 rule 1): any member may
+   * upload it, and a replayed `group_epoch` is stored without grants (they
+   * were lost with it) — its epoch is unheld, which `GroupKeysService` and the
+   * crate compute from the grant index whenever they seal, never from a mark
+   * set here: a replay is indistinguishable from a new grantless link sent this
+   * way by its own signer, and computing it at seal time makes the two the same.
+   */
+  replay?: boolean
 }
 
 export class HubChainService {
@@ -279,6 +288,11 @@ export class HubChainService {
     if ((link.seq === 1 || link.body.type === 'genesis') && !opts.genesis) {
       throw new HubChainRejectedError('chain_genesis', "A hub's genesis is stored only when the hub is created")
     }
+    // A new link is appended by its signer; a link signed by someone else is
+    // only ever a replay of one a restore lost (#3729 rule 1).
+    if (!opts.replay && opts.caller !== undefined && opts.caller !== link.signerUser) {
+      throw new ServiceError(403, 'A new link is appended by its signer; another member may only replay a lost one', 'chain_not_signer')
+    }
     // The `hub_roles` cache is what the server's role-definition guards count
     // admins from (lib/hub-admin.ts), and every append may rewrite it — a role
     // link for the users it touches, any link for the pending members it
@@ -327,10 +341,15 @@ export class HubChainService {
     const isMember = new Set(verified.state.members.map(m => m.user))
     const departed = [...wasMember].filter(u => !isMember.has(u))
     for (const user of departed) await revokeHubDepartureInTx(tx, hubId, user)
-    // Every `group_epoch` is stored only with grants that hold its epoch, in
-    // this transaction (#3247): an epoch nobody holds cannot be on the chain,
-    // whichever path appended it. Grants on any other link are refused.
-    if (link.body.type === 'group_epoch' || (opts.grants?.length ?? 0) > 0) {
+    // Every new `group_epoch` is stored only with grants that hold its epoch,
+    // in this transaction (#3247). Grants on any other link are refused. A
+    // replay (#3729) brings back a link whose grants the restore lost: it
+    // carries none, and its epoch stays unheld until it is rotated.
+    if (opts.replay) {
+      if ((opts.grants?.length ?? 0) > 0) {
+        throw new HubChainRejectedError('grant_wrong_link', 'A replayed link carries no grants: upload grants through POST /keys/grants')
+      }
+    } else if (link.body.type === 'group_epoch' || (opts.grants?.length ?? 0) > 0) {
       await this.rotationGrants.putRotationGrantsInTx(tx, hubId, opts.caller ?? link.signerUser, link, opts.grants ?? [])
     }
     const departedAccounts = departed.length === 0 ? [] : await tx

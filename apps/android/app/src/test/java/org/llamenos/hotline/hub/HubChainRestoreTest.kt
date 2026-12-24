@@ -78,6 +78,9 @@ class HubChainRestoreTest {
     /** A server that answers an append 201 without keeping the link. */
     private var dropsAppends = false
 
+    /** A server that refuses to take a user-chain link from this device (403). */
+    private var refusesUserReplays = false
+
     private val backend = ScriptedBackend { sent ->
         when {
             sent.method == "POST" && sent.path == chainPath -> {
@@ -93,6 +96,25 @@ class HubChainRestoreTest {
                 }
             }
             sent.path == chainPath -> Answer(200, """{"links":${JsonArray(server)},"hasMore":false}""")
+            sent.method == "POST" && sent.path.startsWith("/api/users/") && sent.path.endsWith("/sigchain") -> {
+                val user = sent.path.removePrefix("/api/users/").removeSuffix("/sigchain")
+                val b = Json.parseToJsonElement(sent.body).jsonObject
+                val seq = b.getValue("seqNo").jsonPrimitive.int
+                val have = userChains[user] ?: emptyList()
+                val hash = b.getValue("hash").jsonPrimitive.content
+                when {
+                    refusesUserReplays -> Answer(403, """{"error":"Forbidden"}""")
+                    seq != have.size + 1 -> Answer(409, """{"error":"Sigchain head moved"}""")
+                    else -> {
+                        userChains[user] = have + userLink(user, seq, hash)
+                        Answer(
+                            201,
+                            """{"createdAt":"t","hash":"$hash","id":"$user-$seq","linkType":"device_remove","payload":{},"seqNo":$seq,""" +
+                                """"signature":"s","signerDeviceId":"d","signerPubkey":"$user","timestamp":"t","userPubkey":"$user"}""",
+                        )
+                    }
+                }
+            }
             sent.path.startsWith("/api/users/") && sent.path.endsWith("/sigchain") -> {
                 val user = sent.path.removePrefix("/api/users/").removeSuffix("/sigchain")
                 Answer(200, """{"links":${JsonArray(userChains[user] ?: emptyList())}}""")
@@ -136,6 +158,22 @@ class HubChainRestoreTest {
                 "usersNamed" -> {
                     val users = req.getValue("links").jsonArray.mapNotNull { pins[it.seq()]?.first }.distinct()
                     """{"users":${JsonArray(users.map { JsonPrimitive(it) })}}"""
+                }
+                // As the crate's `sigchainAppendBody`: the held link's own fields, unchanged.
+                "sigchainAppendBody" -> {
+                    val l = req.getValue("link").jsonObject
+                    buildJsonObject {
+                        put("body", buildJsonObject {
+                            put("seqNo", l.getValue("seqNo"))
+                            put("linkType", "device_remove")
+                            put("payload", buildJsonObject {})
+                            put("signature", "s")
+                            put("hash", l.getValue("hash"))
+                            put("signerDeviceId", "d")
+                            put("signerPubkey", l.getValue("signerPubkey"))
+                            put("timestamp", "t")
+                        })
+                    }.toString()
                 }
                 "verifySigchain" -> {
                     val chain = req.getValue("links").jsonArray
@@ -324,6 +362,38 @@ class HubChainRestoreTest {
         assertEquals(HubChainService.Status.Behind(3, chain.drop(3)), service.load(hub))
         assertTrue(service.resubmitHeldLinks(hub) is HubChainService.Status.Verified)
         assertEquals(listOf(4, 5), postedSeqs())
+        // The member's device may be gone: this device put their lost link back first,
+        // as a replay, before the hub link that pins it — and every hub link went up as one.
+        assertEquals(
+            listOf("user $member 3 (replay)", "hub 4 (replay)", "hub 5 (replay)"),
+            backend.sent.filter { it.method == "POST" }.map { p ->
+                val b = Json.parseToJsonElement(p.body).jsonObject
+                val replay = if (b["replay"]?.jsonPrimitive?.content == "true") " (replay)" else ""
+                if (p.path == chainPath) "hub ${b.getValue("link").seq()}$replay" else "user $member ${b.getValue("seqNo").jsonPrimitive.int}$replay"
+            },
+        )
+        assertEquals(userChain(member, 3), userChains[member])
+    }
+
+    @Test
+    fun `a user chain served short of the held one goes back on every verification, and a refused replay leaves the hub verified`() = runTest {
+        // The member's third link (a device removal) is pinned by no hub link; a restore
+        // lost it while every hub link survived.
+        userChains[member] = userChain(member, 3)
+        pins[2] = member to 2
+        deviceVerified(3)
+        userChains[member] = userChain(member, 2)
+        refusesUserReplays = true
+
+        assertTrue(service.load(hub) is HubChainService.Status.Verified)
+        assertTrue(service.reload(hub) is HubChainService.Status.Verified)
+        assertEquals("tried on each verification", 2, backend.posts("/api/users/$member/sigchain").size)
+
+        refusesUserReplays = false
+        assertTrue(service.reload(hub) is HubChainService.Status.Verified)
+        assertEquals(userChain(member, 3), userChains[member])
+        service.reload(hub)
+        assertEquals("nothing left to replay", 3, backend.posts("/api/users/$member/sigchain").size)
     }
 
     @Test

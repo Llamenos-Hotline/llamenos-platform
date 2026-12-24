@@ -1150,12 +1150,41 @@ follows.
   link the server holds. If another device
   lands the same link first, the head moves: the client re-reads and continues from there. If a
   *different* link landed, the client now sees a fork.
-- **`group_epoch` links are not repaired by re-submission (#3729).** A `group_epoch` link is
-  appended by its signer together with the grants that hold its epoch (§5.6, #3247). The server
-  refuses a re-submitted one from anyone but its signer (`403`), and from the signer without those
-  grants (`epoch_unheld`). A re-submission carries the link only, not its grants, so
-  a restore past any `group_epoch` link cannot be completed from members' devices until a fix
-  release; the instance should not take traffic meanwhile.
+- **A re-submission is a replay (#3729).** Every re-submitted link goes up with `replay: true`,
+  and the server accepts one from any member, not only its signer. The signer-only rule (`403
+  chain_not_signer`) applies to every new link. A replayed `group_epoch` carries no grants (one
+  that does is refused, `grant_wrong_link`): the grants that held its epoch were lost with it,
+  and nobody can make them again without the epoch secret.
+- **An epoch nobody holds is rotated, never sealed to.** The crate judges, from the server's grant
+  index (`GET /hubs/:hubId/keys/grants/index`), an epoch none of whose group's current members'
+  active devices holds a grant to, or whose escrow grant is missing, as *unheld*. The verdict is
+  never a mark on the chain or in the server's database, and never taken from a replay. The
+  server judges it from the index on each call that names one (`sealFor`, `currentEpochs`). A
+  client's keyring judges it on each `rotationPending` that carries the index, and keeps that
+  verdict for its seals, across chain reloads and in its saved state, until the next index
+  replaces it. The verdict names `(group, epoch)` pairs, so a rotation leaves it behind. Nothing
+  is sealed to an unheld epoch (`epoch_unheld`), on the server's seals as on every client's. Its
+  group is pending a rotation, and that rotation signs the reason the chain derives (`removal`,
+  `device`, `first_member`). `restore` is signed only when the chain derives none, and the crate
+  refuses `restore` whenever it derives one. A user group's unheld epoch is due to its subject,
+  like every other epoch of that group. That includes a subject device's own device removal that
+  no hub link has pinned yet. The rotation's link pins it, so that link is itself a `device`
+  cause, and the crate lists the group as `device`. The verifier refuses `restore` and `schedule`
+  at any `group_epoch` link that is the first to pin its signer's own device removal when the
+  signer could hold the epoch it replaces. Those are the links where it accepts `device` without
+  an earlier cause. A lying index costs availability, never secrecy. If it leaves a grant out, an
+  epoch looks unheld: that costs one rotation, and seals to the epoch are refused until then. If
+  it lists grants the server does not hold, an unheld epoch looks held. An `rkey_id` is computed
+  from public keys alone, so anyone can name one. Seals then go to the epoch, and members the
+  server never gave a grant cannot open them until one reaches them. Neither case puts a secret
+  anywhere the chain does not name.
+- **Lost user-chain links are replayed by any member.** A re-submitted hub link may pin a user-chain
+  head the restore also lost, and that user's own device may be gone. Before each hub link, the
+  client replays the signer's lost user-chain links, up to the pinned head, from the user chains
+  it holds beside the held chain (`POST /users/:pubkey/sigchain` with `replay: true`). The server
+  takes such a link from a member of a hub whose chain names that user, and checks it exactly as
+  it checks a new link. On every verification, a client also replays in full each user chain the
+  server serves a strict prefix of, so a lost device removal past every pinned head goes back too.
 - **Every client resumes.** Once the server holds the links again, each client's next verification
   passes against its unchanged anchor. A client whose anchor is at or below the restored head never
   sees any of this: it follows the restored chain.

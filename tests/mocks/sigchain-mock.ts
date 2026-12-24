@@ -303,6 +303,44 @@ export function verifySigchainLinkMock(link: MockSigchainLink, expectedSignerPub
   }
 }
 
+/** Mirror of `sigchain::link_type_for_payload`: the append route's link type for a payload type. */
+const LINK_TYPE_FOR_PAYLOAD: Record<string, string> = {
+  user_init: 'genesis',
+  device_add: 'device_add',
+  device_remove: 'device_remove',
+  key_rotate: 'key_rotate',
+  puk_epoch: 'puk_epoch',
+}
+
+/**
+ * Mirror of `sigchain::append_body` (the `sigchainAppendBody` hub-chain op):
+ * the `POST /users/:pubkey/sigchain` body re-submitting a held link with every
+ * signed field unchanged, refused when the link does not carry its own hash
+ * and signature, or its payload has no append-route link type.
+ */
+export function sigchainAppendBodyMock(link: MockSigchainLink): Record<string, unknown> {
+  if (!verifySigchainLinkMock(link, link.signerPubkey)) {
+    throw new Error(`held sigchain link at seq ${link.seq} does not carry its own hash and signature`)
+  }
+  const payload: unknown = JSON.parse(link.payloadJson)
+  const type = payloadType(payload)
+  const linkType = type === undefined ? undefined : LINK_TYPE_FOR_PAYLOAD[type]
+  if (linkType === undefined) {
+    throw new Error(`held sigchain link at seq ${link.seq} has no payload type the append route takes`)
+  }
+  return {
+    seqNo: link.seq,
+    linkType,
+    payload,
+    signature: link.signature,
+    prevHash: link.prevHash,
+    hash: link.entryHash,
+    signerDeviceId: link.signerDeviceId,
+    signerPubkey: link.signerPubkey,
+    timestamp: link.timestamp,
+  }
+}
+
 function payloadType(payload: unknown): string | undefined {
   if (payload === null || typeof payload !== 'object' || Array.isArray(payload)) return undefined
   const t = (payload as Record<string, unknown>).type

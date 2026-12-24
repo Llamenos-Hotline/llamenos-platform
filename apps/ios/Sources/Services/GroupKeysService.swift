@@ -483,8 +483,9 @@ final class GroupKeysService: @unchecked Sendable {
         let firstMembers: [String]
         let device: Bool?
         /// The reason its rotation signs: the cause the crate derived (`device`,
-        /// `removal` or `first_member`, #3725). The verifier refuses any other, so this
-        /// app never chooses one itself.
+        /// `removal` or `first_member`, #3725), or `restore` for an epoch no current
+        /// member's device holds and the chain derives no cause for (#3729). The
+        /// verifier refuses any other, so this app never chooses one itself.
         let reason: String
 
         /// An admin's to rotate: any group but a user group, which only its subject signs.
@@ -499,9 +500,29 @@ final class GroupKeysService: @unchecked Sendable {
 
     private struct Pending: Decodable { let pending: [RotationPending] }
 
-    /// The groups due a rotation in `hubId`, per the crate's one departed-holder rule.
-    func rotationPending(hubId: String) throws -> [RotationPending] {
-        try JSONDecoder().decode(Pending.self, from: try cryptoService.v2Call(["op": "rotationPending", "hub": hubId])).pending
+    /// The groups due a rotation in `hubId`: the reason the chain derives (#3725), or
+    /// `restore` for a group none of whose current members' devices holds its current
+    /// epoch any more — a restore from backup lost the grants (#3729). The crate judges
+    /// that from the grant index, which only names what the server holds: a server
+    /// hiding a grant can make a rotation due, never stop one.
+    func rotationPending(hubId: String) async throws -> [RotationPending] {
+        let existing = try await grantIndex(hubId: hubId)
+        return try JSONDecoder().decode(
+            Pending.self,
+            from: try cryptoService.v2Call(["op": "rotationPending", "hub": hubId, "existing": existing])
+        ).pending
+    }
+
+    /// The server's grant index for `hubId` (`GET /hubs/:hubId/keys/grants/index`).
+    private func grantIndex(hubId: String) async throws -> [Any] {
+        let (status, body) = try await apiService.rawRequest(
+            method: "GET", path: APIService.hubPath(hubId, "/api/keys/grants/index"), body: nil
+        )
+        guard status == 200,
+              let index = try JSONSerialization.jsonObject(with: Data(body.utf8)) as? [String: Any] else {
+            throw APIError.requestFailed(statusCode: status, body: body)
+        }
+        return index["existing"] as? [Any] ?? []
     }
 
     /// The crate's keyring builds, signs and keeps the secret of a `group_epoch` for
@@ -524,12 +545,12 @@ final class GroupKeysService: @unchecked Sendable {
     /// an admin's. A claim or a transfer seals a thread to the assignee's user group;
     /// until it exists, the server refuses one to this user (`assignee_has_no_user_group`).
     /// Desktop's `nextOwnUserGroupLink` and Android's are the same rule.
-    func nextOwnUserGroupLink(hubId: String, state: HubChainState, signerUserHead: HubChainService.Head) throws -> Any? {
+    func nextOwnUserGroupLink(hubId: String, state: HubChainState, signerUserHead: HubChainService.Head) async throws -> Any? {
         guard let me = cryptoService.signingPubkeyHex else { return nil }
         if !state.groups.contains(where: { $0.kind.rawValue == SealedConstants.userKind && $0.subject == me }) {
             return try rotate(hubId: hubId, signerUserHead: signerUserHead, target: ["kind": SealedConstants.userKind, "subject": me], reason: "create")
         }
-        guard let own = try rotationPending(hubId: hubId).first(where: { $0.kind == SealedConstants.userKind && $0.subject == me }) else { return nil }
+        guard let own = try await rotationPending(hubId: hubId).first(where: { $0.kind == SealedConstants.userKind && $0.subject == me }) else { return nil }
         return try rotate(hubId: hubId, signerUserHead: signerUserHead, target: ["group": own.group], reason: own.reason)
     }
 
@@ -537,8 +558,8 @@ final class GroupKeysService: @unchecked Sendable {
     /// the admin paths (the `maintain-groups` job and a removal's re-key), so a group
     /// awaiting an admin is shown to one. Desktop's `refreshRotationPending`.
     @discardableResult
-    func refreshRotationPending(hubId: String) throws -> [RotationPending] {
-        let pending = try rotationPending(hubId: hubId)
+    func refreshRotationPending(hubId: String) async throws -> [RotationPending] {
+        let pending = try await rotationPending(hubId: hubId)
         notePending(hubId: hubId) { $0.rotationPending = pending }
         return pending
     }
@@ -546,13 +567,14 @@ final class GroupKeysService: @unchecked Sendable {
     /// The next rotation this device signs among the pending groups `due` accepts, or nil
     /// once none is left (#2961). A user group is left to its subject. It signs the reason
     /// the crate derived (`RotationPending.reason`: `device`, `removal` or `first_member`,
-    /// #3725), so a join is recorded as a join. Desktop's `nextRemovalEpochLink`.
+    /// #3725, or `restore` for an epoch a restore left unheld, #3729), so a join is
+    /// recorded as a join. Desktop's `nextRemovalEpochLink`.
     func nextRemovalEpochLink(
         hubId: String,
         signerUserHead: HubChainService.Head,
         due: (RotationPending) -> Bool = { _ in true }
-    ) throws -> Any? {
-        guard let first = try refreshRotationPending(hubId: hubId).first(where: { $0.awaitsAdmin && due($0) }) else { return nil }
+    ) async throws -> Any? {
+        guard let first = try await refreshRotationPending(hubId: hubId).first(where: { $0.awaitsAdmin && due($0) }) else { return nil }
         return try rotate(hubId: hubId, signerUserHead: signerUserHead, target: ["group": first.group], reason: first.reason)
     }
 
@@ -602,13 +624,13 @@ final class GroupKeysService: @unchecked Sendable {
         signerUserHead: HubChainService.Head,
         readerPurposes: some Collection<String>,
         now: Date = Date()
-    ) throws -> Any? {
+    ) async throws -> Any? {
         if let created = try nextPurposeGroupLink(
             hubId: hubId, state: state, signerUserHead: signerUserHead, readerPurposes: readerPurposes
         ) {
             return created
         }
-        if let removal = try nextRemovalEpochLink(hubId: hubId, signerUserHead: signerUserHead) { return removal }
+        if let removal = try await nextRemovalEpochLink(hubId: hubId, signerUserHead: signerUserHead) { return removal }
         guard let scheduled = scheduledRotationDue(hubId: hubId, state: state, now: now) else { return nil }
         return try rotate(hubId: hubId, signerUserHead: signerUserHead, target: ["group": scheduled], reason: "schedule")
     }
@@ -715,14 +737,7 @@ final class GroupKeysService: @unchecked Sendable {
     /// first. An outbox grant the server's index lists is stored, and leaves it.
     private func prepareGrants(hubId: String) async throws -> [Any] {
         guard let me = cryptoService.signingPubkeyHex else { throw CryptoServiceError.noKeyLoaded }
-        let (status, body) = try await apiService.rawRequest(
-            method: "GET", path: APIService.hubPath(hubId, "/api/keys/grants/index"), body: nil
-        )
-        guard status == 200,
-              let index = try JSONSerialization.jsonObject(with: Data(body.utf8)) as? [String: Any] else {
-            throw APIError.requestFailed(statusCode: status, body: body)
-        }
-        let existing = index["existing"] as? [Any] ?? []
+        let existing = try await grantIndex(hubId: hubId)
         let answer = try JSONSerialization.jsonObject(with: try cryptoService.v2Call([
             "op": "pendingGrants", "hub": hubId, "existing": existing,
         ])) as? [String: Any]

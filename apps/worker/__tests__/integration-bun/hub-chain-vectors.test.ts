@@ -21,6 +21,7 @@ import { bytesToHex } from '@noble/hashes/utils.js'
 import { CryptoError, hubChainCall, type HubChainInput, type SigchainLink } from '@llamenos/crypto/ffi'
 import type { HubChainLink, HubChainVerified, HubInviteIntent, SignedHubInvite } from '@protocol/schemas/hub-chain'
 import { bundlePermsHashMock, hubInviteSigningMessageMock, hubLinkSigningMessageMock, inviteCodeHashMock, signHubInviteMock } from '../../../../tests/mocks/hub-chain-mock'
+import { sigchainAppendBodyMock } from '../../../../tests/mocks/sigchain-mock'
 
 const FIXTURES = join(import.meta.dir, '../../../../packages/crypto/tests/fixtures/v2')
 const load = (name: string) => JSON.parse(readFileSync(join(FIXTURES, name), 'utf8'))
@@ -67,7 +68,7 @@ describe('hub-chain.json through ffi_hub_chain', () => {
   })
 
   it('refuses every negative with its named code', () => {
-    expect(hub.negatives.length).toBe(47)
+    expect(hub.negatives.length).toBe(48)
     for (const n of hub.negatives) {
       expect({ name: n.name, code: codeOf(() => hubChainCall('verify', input(n))) }).toEqual({ name: n.name, code: n.expect })
     }
@@ -111,6 +112,18 @@ describe('tests/mocks/hub-chain-mock.ts parity with the crate', () => {
       expect(bytesToHex(mock.message)).toBe(crate.message)
       if (!stale.has(l)) expect(mock.entryHash).toBe(entryHash)
     }
+  })
+
+  it('builds the crate\'s re-submission body for every vector user-chain link, and refuses what it refuses (sigchainAppendBody)', () => {
+    const userLinks = hub.userChains.flat()
+    // Genesis links and a device_add and device_remove: every payload type a replay carries in practice.
+    expect(userLinks.length).toBeGreaterThanOrEqual(5)
+    for (const link of userLinks) {
+      expect(sigchainAppendBodyMock(link)).toEqual(hubChainCall('sigchainAppendBody', { link }).body)
+    }
+    const tampered = { ...userLinks[1]!, signature: userLinks[0]!.signature }
+    expect(() => hubChainCall('sigchainAppendBody', { link: tampered })).toThrow(/own hash and signature/)
+    expect(() => sigchainAppendBodyMock(tampered)).toThrow(/own hash and signature/)
   })
 
   it('computes the crate\'s bundle permission hash', () => {

@@ -34,9 +34,7 @@
  */
 import {
   SIGCHAIN_GENESIS_SEQ,
-  SIGCHAIN_PAYLOAD_TYPE_FOR_LINK,
   sigchainGenesisPayloadSchema,
-  sigchainLinkTypeSchema,
   type SigchainDeviceRemovePayload,
   type SigchainGenesisPayload,
   type SigchainLinkRecord,
@@ -307,29 +305,13 @@ export async function lostOwnLinks(userPubkey: string, served: SigchainLinkRecor
   return held.slice(served.length)
 }
 
-/** The append body that re-submits a link this device verified, byte for byte. */
-function resubmission(link: SigchainLink): AppendSigchainLinkBody {
-  const parsed: unknown = JSON.parse(link.payloadJson)
-  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
-    throw new Error(`The link at seq ${link.seq} this device holds has no payload object`)
-  }
-  const payload = parsed as Record<string, unknown>
-  const payloadType = payload.type
-  const linkType = sigchainLinkTypeSchema.options.find(t => SIGCHAIN_PAYLOAD_TYPE_FOR_LINK[t] === payloadType)
-  if (!linkType) {
-    throw new Error(`A ${String(payloadType)} link at seq ${link.seq} cannot be re-submitted through the sigchain append route`)
-  }
-  return {
-    seqNo: link.seq,
-    linkType,
-    payload,
-    signature: link.signature,
-    prevHash: link.prevHash,
-    hash: link.entryHash,
-    signerDeviceId: link.signerDeviceId,
-    signerPubkey: link.signerPubkey,
-    timestamp: link.timestamp,
-  }
+/**
+ * The append body that re-submits a link this device verified, byte for byte.
+ * The crate builds it (`sigchainAppendBody`), as on Android and iOS, and
+ * refuses a held link that does not carry its own hash and signature.
+ */
+async function resubmission(link: SigchainLink): Promise<AppendSigchainLinkBody> {
+  return (await hubChainCall('sigchainAppendBody', { link })).body
 }
 
 /**
@@ -341,7 +323,7 @@ function resubmission(link: SigchainLink): AppendSigchainLinkBody {
 async function resubmitOwnLinks(userPubkey: string, served: SigchainLinkRecord[]): Promise<SigchainLinkRecord[]> {
   const lost = await lostOwnLinks(userPubkey, served)
   if (lost.length === 0) return served
-  for (const link of lost) await appendSigchainLink(userPubkey, resubmission(link))
+  for (const link of lost) await appendSigchainLink(userPubkey, await resubmission(link))
   return (await getSigchain(userPubkey)).links
 }
 
@@ -371,6 +353,35 @@ export function resubmitLostOwnLinks(): Promise<number> {
     if (lost.length > 0) await resubmitOwnLinks(known.userPubkey, links)
     return lost.length
   })
+}
+
+/**
+ * Replay, for ANOTHER user, the links of their chain a server restored from a
+ * backup lost (#3729), up to `upTo` — the head a hub link about to be
+ * re-submitted pins. `held` is that user's chain as this device verified it
+ * (beside the held hub chain). Only a served chain that is a strict prefix of
+ * the held one is behind; anything else is left for the hub append to judge.
+ * The server takes another user's link only as a replay (`replay: true`) from
+ * a member of a hub whose chain names them, and verifies it exactly as a new
+ * link — so the hub does not stall for good when that user's own device is
+ * gone. Answers how many links were replayed.
+ */
+export async function replayLostUserLinks(user: string, held: SigchainLink[], upTo: number): Promise<number> {
+  const want = held.slice(0, upTo)
+  let served: SigchainLinkRecord[]
+  try {
+    served = (await getSigchain(user)).links
+  } catch (err) {
+    // Not named by the server's chain yet (the hub link naming them is still
+    // to be replayed): the hub append below decides.
+    if (err instanceof ApiError && err.status === 403) return 0
+    throw err
+  }
+  if (served.length >= want.length) return 0
+  if (served.some((link, i) => link.seqNo !== want[i].seq || link.hash.toLowerCase() !== want[i].entryHash.toLowerCase())) return 0
+  const lost = want.slice(served.length)
+  for (const link of lost) await appendSigchainLink(user, { ...(await resubmission(link)), replay: true })
+  return lost.length
 }
 
 /** Append an idempotent, signed device removal from an unlocked surviving device. */

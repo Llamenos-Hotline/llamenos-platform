@@ -228,34 +228,36 @@ everything written after that moment as **lost from the server**:
   server's copy** of each hub's authority chain. The chain is the signed,
   hash-chained record of who belongs to a hub and what roles they hold, and
   it is the only source of hub roles. Unlike content, most of these changes
-  can be put back from members' devices, as described below. **The exception
-  is a group-key change** (a `group_epoch` link), covered next.
+  can be put back from members' devices, as described below. A group-key
+  change (a `group_epoch` link) goes back too, but its keys do not: see next.
 
-#### A restore past a group-key change is not repairable yet
+#### A restore past a group-key change rotates the keys it lost
 
 The chain also carries each hub's group-key changes: a `group_epoch` link
-records every new key epoch of a group. The server stores such a link only
-together with the key grants that make the epoch readable, and only when its
-signer appends it. A link re-submitted from a device after a restore meets
-neither requirement:
-
-- the signer replaying their own link is refused with `epoch_unheld`, because
-  the grants for that epoch were lost with the rest of the backup's newer data;
-- any other member re-submitting it gets a `403`, because a `group_epoch`
-  link is appended by its signer.
+records every new key epoch of a group. The server normally stores such a
+link only together with the key grants that make the epoch readable. A
+restore loses both the link and its grants, and nobody can make those grants
+again: the epoch's key exists only on the devices that held it.
 
 Group-key links are written at hub founding, at each member's first launch,
-weekly, and at every member removal. **Almost every restore of a hub that was
-in use since the backup therefore crosses at least one.** On this version,
-such a restore **cannot yet be repaired from members' devices**. Devices that
-saw the lost links show the behind banner described below, but its
-*Restore them on the server* action cannot succeed for those links, and
-those devices stay stopped from encrypting new data in the hub.
+weekly, and at every member removal, so almost every restore of a hub that
+was in use since the backup crosses at least one. The repair works like
+this:
 
-**Do not put an instance in this state back into service.** Keep it off
-traffic until a fix release makes the repair possible. Role and membership
-links (everything but `group_epoch`) still re-submit as described below, but
-a chain whose lost links include a group-key change cannot be completed.
+- The link goes back like any other: a member device re-submits it as a
+  replay, without grants.
+- No member's device holds that epoch's key any more, so the epoch is
+  *unheld*. Nothing is encrypted to it: the server and every app refuse it
+  (`epoch_unheld`). Inbound messages to a group in this state wait, and the
+  refusal names the fix.
+- The next time a hub admin opens the app, it rotates each unheld group to
+  a new epoch (recorded with the reason `restore`) and grants it to the
+  members. A member's own user group is rotated by that member's app. From
+  then on the hub encrypts normally.
+
+What was encrypted to the lost epoch before the backup is still readable by
+the devices that hold it. What was encrypted to it after the backup is gone
+with the rest of the backup's newer data.
 
 **How to tell whether your backup predates a group-key change.** The server
 cannot list what it lost. The restored database does show what the backup
@@ -290,9 +292,11 @@ backup finds that the server's chain **stops short** of what it verified:
    on the server"*. The device sends the links it holds. The server accepts
    each one only if it extends the server's current chain and verifies, the
    same check every new link gets. Any member who saw the changes can do
-   this for role and membership links, whoever signed them. A `group_epoch`
-   link is the exception: see the section above. A re-submission never
-   overwrites a link the server already has.
+   this, whoever signed them. If a link pins a change to a member's own
+   device list that the restore also lost (a device added or removed), the
+   device first puts that change back to the member's chain too, so it does
+   not depend on that member's own device still existing. A re-submission
+   never overwrites a link the server already has.
 3. **Every device resumes.** Once the server has the links again, every
    device verifies the chain and seals again. That includes devices that
    showed the banner without re-submitting. A device that had seen nothing

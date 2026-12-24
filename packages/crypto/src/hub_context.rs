@@ -17,7 +17,7 @@ use crate::hub_chain::{
 };
 use crate::sealed::{rej, HeaderKind, Recipient};
 use crate::sigchain::{SigchainLink, SigchainVerifiedState};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Mutex, MutexGuard};
 
 /// The kind of a user's own group, as the chain names it.
@@ -35,6 +35,11 @@ pub struct HubContext {
     links: Vec<HubChainLink>,
     user_chains: Vec<Vec<SigchainLink>>,
     memo: Memo,
+    /// The `(group, epoch)` pairs the grant index this context was last given
+    /// leaves unheld (#3729 rule 2; [`crate::group_keys::unheld_epochs`]).
+    /// Computed from the index each time, never stored as a mark on a link:
+    /// nothing is sealed to one, and its group is rotation pending.
+    unheld: BTreeSet<(String, u64)>,
 }
 
 /// What this context has already verified, keyed by everything the answer
@@ -89,7 +94,40 @@ impl HubContext {
             links: input.links.clone(),
             user_chains: input.user_chains.clone(),
             memo: Memo::default(),
+            unheld: BTreeSet::new(),
         })
+    }
+
+    /// Record the `(group, epoch)` pairs a grant index leaves unheld
+    /// ([`crate::group_keys::unheld_epochs`]), replacing the last.
+    pub fn set_unheld(&mut self, unheld: BTreeSet<(String, u64)>) {
+        self.unheld = unheld;
+    }
+
+    /// The unheld `(group, epoch)` pairs this context was last given.
+    pub fn unheld_pairs(&self) -> &BTreeSet<(String, u64)> {
+        &self.unheld
+    }
+
+    /// Whether `g`'s current epoch is unheld (#3729 rule 2): no grant in the
+    /// index reaches an active device of its signer (of a member, for a signer
+    /// outside the group) or the escrow key it names — the rule the server
+    /// enforces at every append, so after a restore it marks an epoch whose
+    /// link came back through a replay and whose grants did not.
+    pub fn unheld(&self, g: &GroupState) -> bool {
+        self.unheld.contains(&(g.group.clone(), g.epoch))
+    }
+
+    /// Why a seal naming `g` writes it no header, by the closed code a seal
+    /// whose only reader it is meets: `epoch_memberless`, or `epoch_unheld`.
+    pub fn unsealable(&self, g: &GroupState) -> Option<&'static str> {
+        if self.verified.memberless(g) {
+            Some("epoch_memberless")
+        } else if self.unheld(g) {
+            Some("epoch_unheld")
+        } else {
+            None
+        }
     }
 
     pub fn hub(&self) -> &str {
@@ -318,28 +356,36 @@ impl HubContext {
     /// The header recipient for a group's CURRENT epoch per the chain.
     /// Refused for a memberless epoch (`epoch_memberless`,
     /// [`HubChainVerified::memberless`]): nothing is sealed to an epoch the
-    /// chain gave no member at its link (#2961 ruling on empty groups). A seal
-    /// naming such a group as one reader among others leaves it out
-    /// ([`Self::sealable`]); a re-wrap to it waits until the group has a
-    /// member and has been rotated.
+    /// chain gave no member at its link (#2961 ruling on empty groups), and
+    /// for an unheld one (`epoch_unheld`, [`Self::unheld`]; #3729 rule 2). A
+    /// seal naming such a group as one reader among others leaves it out
+    /// ([`Self::sealable`]); a re-wrap to it waits until the group has been
+    /// rotated.
     pub fn current_recipient(&self, group: &str) -> Result<Recipient, CryptoError> {
         let g = self.group(group)?;
-        if self.verified.memberless(g) {
-            return Err(rej(
-                "epoch_memberless",
+        match self.unsealable(g) {
+            Some(code @ "epoch_memberless") => Err(rej(
+                code,
                 format!(
                     "epoch {} of group {} was made while the group had no members: nothing is sealed to it",
                     g.epoch, g.group
                 ),
-            ));
+            )),
+            Some(code) => Err(rej(
+                code,
+                format!(
+                    "epoch {} of group {} is unheld: its grants were lost (a restore), so nothing is sealed to it until it is rotated",
+                    g.epoch, g.group
+                ),
+            )),
+            None => self.recipient(&g.group, g.epoch),
         }
-        self.recipient(&g.group, g.epoch)
     }
 
     /// Whether a seal naming `g` as a reader writes it a header: not while its
-    /// current epoch is memberless ([`Self::current_recipient`]).
+    /// current epoch is memberless or unheld ([`Self::current_recipient`]).
     pub fn sealable(&self, g: &GroupState) -> bool {
-        !self.verified.memberless(g)
+        self.unsealable(g).is_none()
     }
 
     /// Whether `user` is a member of `group` per the current state. A user
