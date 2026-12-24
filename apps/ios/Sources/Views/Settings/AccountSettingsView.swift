@@ -93,6 +93,13 @@ struct AccountSettingsView: View {
                 .accessibilityIdentifier("settings-signing-pubkey")
             }
 
+            // The number an admin compares before approving this user or changing
+            // their roles (#3971): always here, not only while access is pending.
+            OwnKeyFingerprintView(
+                cryptoService: appState.cryptoService,
+                deviceIdentityService: appState.deviceIdentityService
+            )
+
             // Encryption pubkey (X25519)
             if let encPubkey = appState.cryptoService.encryptionPubkeyHex {
                 LabeledContent {

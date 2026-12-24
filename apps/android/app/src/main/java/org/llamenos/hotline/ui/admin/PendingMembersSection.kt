@@ -33,6 +33,7 @@ import org.llamenos.hotline.api.ApiService
 import org.llamenos.hotline.crypto.CryptoService
 import org.llamenos.hotline.hub.AdminJobRunner
 import org.llamenos.hotline.hub.HubChainService
+import org.llamenos.hotline.ui.components.MemberFingerprint
 import javax.inject.Inject
 
 /**
@@ -50,6 +51,8 @@ class PendingMembersViewModel @Inject constructor(
 ) : ViewModel() {
     data class UiState(
         val reviews: List<AdminJobRunner.Companion.Review> = emptyList(),
+        /** Each listed key's fingerprint (#3971); `null` for a key the crate refuses. */
+        val fingerprints: Map<String, String?> = emptyMap(),
         val busy: String? = null,
         val failed: Boolean = false,
     )
@@ -68,12 +71,17 @@ class PendingMembersViewModel @Inject constructor(
         }
         // Could not ask or check: keep what was shown.
         val all = runCatching { AdminJobRunner.review(hubChain, apiService, hubId) }.getOrNull() ?: return
-        _state.value = _state.value.copy(reviews = all)
+        val fingerprints = all.associate { review ->
+            review.member.pubkey to runCatching { cryptoService.memberKeyFingerprint(review.member.pubkey) }.getOrNull()
+        }
+        _state.value = _state.value.copy(reviews = all, fingerprints = fingerprints)
     }
 
     /** Approve a pending member: sign exactly the bundles the admin looked at. */
     fun approve(review: AdminJobRunner.Companion.Review) {
         val decision = review.decision as? AdminJobRunner.Companion.Decision.Approval ?: return
+        // Approving signs grants for this key: never for one with no fingerprint to compare.
+        if (_state.value.fingerprints[review.member.pubkey] == null) return
         act(review.member.pubkey) { hubId, signer ->
             AdminJobRunner.approve(hubChain, apiService, hubId, signer, review.member.pubkey, decision.bundles)
         }
@@ -129,6 +137,10 @@ fun PendingMembersSection(
             Card(modifier = Modifier.fillMaxWidth().testTag("pending-member-row")) {
                 Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(short(review.member.pubkey), fontFamily = FontFamily.Monospace)
+                    MemberFingerprint(
+                        fingerprint = state.fingerprints[review.member.pubkey],
+                        hint = if (approval != null) stringResource(R.string.hub_chain_fingerprint_compare) else null,
+                    )
                     if (approval != null) {
                         Text(stringResource(R.string.hub_chain_pending_members_roles, approval.bundles.joinToString(", ")), style = MaterialTheme.typography.bodySmall)
                         Text(
@@ -151,7 +163,12 @@ fun PendingMembersSection(
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         val busy = state.busy == review.member.pubkey
                         if (approval != null) {
-                            Button(onClick = { viewModel.approve(review) }, enabled = !busy, modifier = Modifier.testTag("pending-member-approve")) {
+                            Button(
+                                onClick = { viewModel.approve(review) },
+                                // Only once the fingerprint is on screen to compare, never for a
+                                // key the crate refuses (#3971).
+                                enabled = !busy && state.fingerprints[review.member.pubkey] != null,
+                                modifier = Modifier.testTag("pending-member-approve")) {
                                 Text(stringResource(R.string.hub_chain_pending_members_approve))
                             }
                         }

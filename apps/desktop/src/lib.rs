@@ -277,6 +277,8 @@ pub fn run() {
             crypto::open_device_local_from_state,
             // SAS emoji verification
             crypto::derive_sas,
+            // Member key fingerprint an admin compares before approving (#3971)
+            crypto::member_key_fingerprint,
             // Shamir secret sharing (only stateless verification — split/combine are internal)
             crypto::shamir_commit,
             crypto::shamir_verify,

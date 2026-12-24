@@ -9,6 +9,7 @@ import { loadReadableRoles, type ReadableRole } from '@/lib/role-vocabulary'
 import { useToast } from '@/lib/toast'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { FingerprintDisplay, useMemberFingerprints } from '@/components/member-fingerprint'
 
 /** How often the list looks again: the same cadence as the waiting view's own check. */
 const RECHECK_MS = 30_000
@@ -35,6 +36,7 @@ export function PendingMembersReview({ onApproved }: { onApproved: () => void })
   const [roles, setRoles] = useState<ReadableRole[]>([])
   const [busy, setBusy] = useState<string | null>(null)
   const hubId = getActiveHub()
+  const fingerprintOf = useMemberFingerprints(reviews.map(r => r.member.pubkey))
 
   const refresh = useCallback(async () => {
     if (!hubId || !publicKey || !isKeyUnlocked) return
@@ -91,6 +93,10 @@ export function PendingMembersReview({ onApproved }: { onApproved: () => void })
             <div key={member.pubkey} data-testid="pending-member-row" data-pubkey={member.pubkey} data-decision={decision.kind} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
               <div className="min-w-0 space-y-0.5 text-sm">
                 <p className="font-mono">{short(member.pubkey)}</p>
+                <FingerprintDisplay
+                  state={fingerprintOf(member.pubkey)}
+                  hint={decision.kind === 'approval' ? t('hubChain.fingerprint.compare') : undefined}
+                />
                 {decision.kind === 'approval' && (
                   <>
                     <p>{t('hubChain.pendingMembers.roles', { roles: decision.bundles.map(roleName).join(', ') })}</p>
@@ -107,7 +113,9 @@ export function PendingMembersReview({ onApproved }: { onApproved: () => void })
                   <Button
                     size="sm"
                     data-testid="pending-member-approve"
-                    disabled={busy === member.pubkey}
+                    // Approving signs grants for this key: only once its fingerprint is on
+                    // screen to compare, never while it loads or for a key the crate refuses.
+                    disabled={busy === member.pubkey || fingerprintOf(member.pubkey).kind !== 'ok'}
                     onClick={() => void act(member.pubkey, async () => {
                       await approvePendingMember(hubId, publicKey, member.pubkey, decision.bundles)
                       onApproved()

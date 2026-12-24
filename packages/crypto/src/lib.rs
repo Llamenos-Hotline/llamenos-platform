@@ -114,6 +114,9 @@ pub mod provisioning;
 // === SAS emoji verification (HKDF-SHA256) ===
 pub mod sas;
 
+// === Member key fingerprint an admin compares before approving (#3971) ===
+pub mod member_fingerprint;
+
 #[cfg(feature = "mobile")]
 mod ffi;
 #[cfg(feature = "mobile")]

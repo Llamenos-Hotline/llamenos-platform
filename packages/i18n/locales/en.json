@@ -5002,6 +5002,12 @@
       "title": "Finish creating this hub",
       "description": "Creating this hub was interrupted, and your founder role is a custom one. Check the permissions it will have; nothing is signed until you approve.",
       "permissions": "Permissions: {{permissions}}"
+    },
+    "fingerprint": {
+      "label": "Key fingerprint",
+      "compare": "Ask them to read you the key fingerprint their device shows. Approve them or change their roles only if every digit matches.",
+      "own": "Your key fingerprint. An admin who approves you or changes your roles can ask you to read it to them, to check they have your key.",
+      "invalid": "This is not a valid device key. Don't approve it."
     }
   },
   "groupKeys": {

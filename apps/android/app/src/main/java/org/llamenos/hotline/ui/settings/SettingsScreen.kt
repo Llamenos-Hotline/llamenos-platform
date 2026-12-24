@@ -55,6 +55,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import org.llamenos.hotline.ui.components.MemberFingerprint
 import org.llamenos.hotline.ui.components.PrivateOutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
@@ -196,6 +197,8 @@ fun SettingsScreen(
     onBiometricEvent: (BiometricSectionEvent) -> Unit = {},
     callPreferenceState: CallPreferenceState = CallPreferenceState(),
     onCallPreferenceEvent: (CallPreferenceEvent) -> Unit = {},
+    /** This user's own key fingerprint (#3971); null until this device verified its chain. */
+    ownFingerprint: String? = null,
     modifier: Modifier = Modifier,
 ) {
     var showLogoutDialog by remember { mutableStateOf(false) }
@@ -524,6 +527,17 @@ fun SettingsScreen(
                             modifier = Modifier.size(20.dp),
                         )
                     }
+                }
+
+                // The number an admin compares before approving this user or changing their
+                // roles (#3971): always here, not only while access is pending.
+                ownFingerprint?.let {
+                    Spacer(Modifier.height(8.dp))
+                    MemberFingerprint(
+                        it,
+                        hint = stringResource(R.string.hub_chain_fingerprint_own),
+                        modifier = Modifier.testTag("own-key-fingerprint"),
+                    )
                 }
 
                 Spacer(Modifier.height(8.dp))

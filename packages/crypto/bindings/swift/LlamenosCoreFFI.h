@@ -701,6 +701,11 @@ RustBuffer uniffi_llamenos_core_fn_func_mobile_wake_key_pubkey(RustCallStatus *_
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LLAMENOS_CORE_FN_FUNC_MEMBER_KEY_FINGERPRINT
+#define UNIFFI_FFIDEF_UNIFFI_LLAMENOS_CORE_FN_FUNC_MEMBER_KEY_FINGERPRINT
+RustBuffer uniffi_llamenos_core_fn_func_member_key_fingerprint(RustBuffer signing_pubkey_hex, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_FFI_LLAMENOS_CORE_RUSTBUFFER_ALLOC
 #define UNIFFI_FFIDEF_FFI_LLAMENOS_CORE_RUSTBUFFER_ALLOC
 RustBuffer ffi_llamenos_core_rustbuffer_alloc(uint64_t size, RustCallStatus *_Nonnull out_status
@@ -1486,6 +1491,12 @@ uint16_t uniffi_llamenos_core_checksum_func_mobile_verify_auth_token(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_LLAMENOS_CORE_CHECKSUM_FUNC_MOBILE_WAKE_KEY_PUBKEY
 #define UNIFFI_FFIDEF_UNIFFI_LLAMENOS_CORE_CHECKSUM_FUNC_MOBILE_WAKE_KEY_PUBKEY
 uint16_t uniffi_llamenos_core_checksum_func_mobile_wake_key_pubkey(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LLAMENOS_CORE_CHECKSUM_FUNC_MEMBER_KEY_FINGERPRINT
+#define UNIFFI_FFIDEF_UNIFFI_LLAMENOS_CORE_CHECKSUM_FUNC_MEMBER_KEY_FINGERPRINT
+uint16_t uniffi_llamenos_core_checksum_func_member_key_fingerprint(void
     
 );
 #endif

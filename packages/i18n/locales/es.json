@@ -4958,6 +4958,12 @@
       "title": "Terminar de crear este hub",
       "description": "La creación de este hub se interrumpió y tu rol de fundador es personalizado. Comprueba los permisos que tendrá; no se firma nada hasta que lo apruebes.",
       "permissions": "Permisos: {{permissions}}"
+    },
+    "fingerprint": {
+      "label": "Huella de la clave",
+      "compare": "Pídele que te lea la huella de la clave que muestra su dispositivo. Apruébala o cambia sus roles solo si coinciden todos los dígitos.",
+      "own": "La huella de tu clave. Una persona administradora que te apruebe o cambie tus roles puede pedirte que se la leas, para comprobar que tiene tu clave.",
+      "invalid": "Esta no es una clave de dispositivo válida. No la apruebes."
     }
   },
   "_same_as_en": [

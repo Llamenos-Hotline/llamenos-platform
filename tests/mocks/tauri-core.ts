@@ -55,6 +55,7 @@ import {
 import { buildAuthMessage, randomAuthNonce } from '@shared/auth-message'
 import { shamirCommitment } from './shamir-mock'
 import { banDigestBlind, banDigestFinalize } from './ban-digest-mock'
+import { memberKeyFingerprintMock } from './member-fingerprint-mock'
 import { decryptProvisioningBundle, newDeviceProvisioningSas } from './provisioning-mock'
 import { openCaseMock, sealCaseMock, type CaseCiphertextMock, type CasePurposeMock } from './case-record-mock'
 import { openBanReasonMock, sealBanReasonMock, type BanReasonCiphertextMock } from './ban-reason-mock'
@@ -1591,6 +1592,10 @@ const commands: Record<TauriIpcCommand | MockOnlyCommand, CommandHandler> = {
     // the browser's full-page reload to /login stands in for.
     mockWiped = true
   },
+
+  // --- Member key fingerprint (#3971) ---
+
+  member_key_fingerprint: (a) => memberKeyFingerprintMock(a.signingPubkeyHex as string),
 
   // --- SAS emoji verification ---
 

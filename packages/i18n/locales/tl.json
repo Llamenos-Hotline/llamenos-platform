@@ -4958,6 +4958,12 @@
       "title": "Tapusin ang paggawa ng hub na ito",
       "description": "Naputol ang paggawa ng hub na ito, at custom ang papel mo bilang tagapagtatag. Suriin ang mga pahintulot na makukuha nito; walang pipirmahan hangga't hindi mo inaaprubahan.",
       "permissions": "Mga pahintulot: {{permissions}}"
+    },
+    "fingerprint": {
+      "label": "Fingerprint ng key",
+      "compare": "Hilingin sa kanila na basahin sa iyo ang fingerprint ng key na ipinapakita ng kanilang device. Aprubahan sila o baguhin ang kanilang mga role lang kung tugma ang bawat digit.",
+      "own": "Ang fingerprint ng iyong key. Maaaring hilingin ng admin na nag-aapruba sa iyo o nagbabago ng iyong mga role na basahin mo ito sa kanila, para matiyak na nasa kanila ang iyong key.",
+      "invalid": "Hindi ito wastong device key. Huwag itong aprubahan."
     }
   },
   "_same_as_en": [

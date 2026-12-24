@@ -4958,6 +4958,12 @@
       "title": "Erstellung dieses Hubs abschließen",
       "description": "Die Erstellung dieses Hubs wurde unterbrochen, und deine Gründerrolle ist eine benutzerdefinierte Rolle. Prüfe, welche Berechtigungen sie erhält; nichts wird signiert, bevor du zustimmst.",
       "permissions": "Berechtigungen: {{permissions}}"
+    },
+    "fingerprint": {
+      "label": "Schlüssel-Fingerabdruck",
+      "compare": "Bitte die Person, dir den Schlüssel-Fingerabdruck vorzulesen, den ihr Gerät anzeigt. Bestätige sie oder ändere ihre Rollen nur, wenn jede Ziffer übereinstimmt.",
+      "own": "Dein Schlüssel-Fingerabdruck. Eine Admin-Person, die dich bestätigt oder deine Rollen ändert, kann dich bitten, ihn vorzulesen, um zu prüfen, dass sie deinen Schlüssel hat.",
+      "invalid": "Das ist kein gültiger Geräteschlüssel. Nicht bestätigen."
     }
   },
   "_same_as_en": [
