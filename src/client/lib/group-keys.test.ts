@@ -272,6 +272,15 @@ describe('nextOwnUserGroupLink', () => {
     expect(await gk.nextOwnUserGroupLink('hub-1', have, HEAD)).toEqual({ seq: 7 })
     expect(mocks.calls.at(-1)).toEqual({ op: 'rotateGroup', request: { hub: 'hub-1', signerUserHead: HEAD, target: { group: GROUP }, reason: 'removal' } })
   })
+
+  it('rotates it with reason device once one of this user\'s devices is removed, pinning the post-removal head (#3605)', async () => {
+    const have = state({ groups: [{ ...purpose(USER), kind: 'user' }] })
+    const afterRemoval = { seq: HEAD.seq + 1, hash: 'e'.repeat(64) }
+    mocks.answers.rotationPending = { pending: [{ group: GROUP, kind: 'user', subject: USER, epoch: 1, departed: [USER], device: true, firstMembers: [], reason: 'device' as const }] }
+    mocks.answers.rotateGroup = { seq: 8 }
+    expect(await gk.nextOwnUserGroupLink('hub-1', have, afterRemoval)).toEqual({ seq: 8 })
+    expect(mocks.calls.at(-1)).toEqual({ op: 'rotateGroup', request: { hub: 'hub-1', signerUserHead: afterRemoval, target: { group: GROUP }, reason: 'device' } })
+  })
 })
 
 describe('missingRotationPolicies (decision 4)', () => {
