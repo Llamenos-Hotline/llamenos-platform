@@ -776,8 +776,10 @@ export class GroupKeysService {
    * Whether `threadId`'s current generation still serves its readers: its
    * thread-key tier is sealed to exactly `readers`, each at its current epoch
    * per the chain, and its signer may still have something new sealed to it —
-   * the signing device is active and the signer holds a hub permission now
-   * (`threadSignerCurrent`, the crate rule a client's freshness check shares).
+   * the signing device is active, the signer holds a hub permission, and it is
+   * a member of one of the generation's signed reader groups now
+   * (`threadSignerCurrent`, the crate rule a client's freshness check shares;
+   * #4035).
    * A claim changes the readers, a removal rotates a group, and a signer's
    * departure ends what their generation takes; each leaves it stale until a
    * client mints the next, and inbound content meanwhile is sealed to the
