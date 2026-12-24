@@ -174,9 +174,12 @@ class DeviceIdentityResumeTest {
             // As the crate's `mobile_puk_create` does: the envelope's address is the
             // device ID the verified chain names for this device's keys, never its
             // local ID (#4036).
-            val chain = Json.parseToJsonElement(firstArg<String>()).jsonObject.getValue("links")
-            verify(chain.toString())
-            val address = pukAddress(chain as JsonArray, d)
+            val request = Json.parseToJsonElement(firstArg<String>()).jsonObject
+            pukRequests.add(request)
+            val chain = request.getValue("links")
+            val verified = verify(chain.toString())
+            extendsHeldHead(request, chain as JsonArray, verified)
+            val address = pukAddress(chain, d)
             val state = buildJsonObject {
                 put("generation", 1)
                 put("signPubkeyHex", hex(32))
@@ -204,6 +207,26 @@ class DeviceIdentityResumeTest {
             val op = req.getValue("op").jsonPrimitive.content
             check(op == "sigchainAppendBody") { "unexpected crate op $op" }
             buildJsonObject { put("body", appendBody(req.getValue("link").jsonObject)) }.toString()
+        }
+    }
+
+    /** Every PUK chain request the stand-in for Rust was handed, in order. */
+    private val pukRequests = mutableListOf<JsonObject>()
+
+    /**
+     * As the crate's `extends_held_head` (#4042): the request must carry `heldHead`,
+     * and the served chain must be its user's and carry the held head at its seq.
+     * The crate's own check runs over UniFFI in packages/crypto `ffi_v3.rs`
+     * (`a_chain_cut_short_before_a_device_remove_is_refused_on_mobile`).
+     */
+    private fun extendsHeldHead(request: JsonObject, chain: JsonArray, verified: SigchainVerifiedState) {
+        val held = request["heldHead"]?.jsonObject ?: throw CryptoException("pukAddresses: missing field `heldHead`")
+        val seq = held.getValue("seq").jsonPrimitive.content.toInt()
+        val at = chain.getOrNull(seq - 1)?.jsonObject?.let(::crateShape)
+        if (held.getValue("userPubkey").jsonPrimitive.content != verified.userPubkey ||
+            at == null || at.getValue("entryHash").jsonPrimitive.content != held.getValue("hash").jsonPrimitive.content
+        ) {
+            throw CryptoException("puk_head_not_extended: the served chain does not extend the head this device holds")
         }
     }
 
@@ -367,6 +390,49 @@ class DeviceIdentityResumeTest {
 
         assertTrue(result.exceptionOrNull()?.toString(), result.isSuccess)
         assertCompleteChain()
+    }
+
+    /**
+     * #4042: the generation-1 PUK is created against the head this device holds — the
+     * chain it just verified, recorded before the create — never the served chain alone.
+     */
+    @Test
+    fun `the generation-1 PUK is created against the head this device just verified`() = runTest(testDispatcher) {
+        val result = manager().ensureIdentity()
+
+        assertTrue(result.exceptionOrNull()?.toString(), result.isSuccess)
+        val held = pukRequests.single().getValue("heldHead").jsonObject
+        assertEquals(device.user, held.getValue("userPubkey").jsonPrimitive.content)
+        assertEquals(1, held.getValue("seq").jsonPrimitive.int)
+        assertEquals(links[0].hash, held.getValue("hash").jsonPrimitive.content)
+    }
+
+    /**
+     * #4042: a PUK request (rotate, unwrap, `pukAddresses`) over a served chain cut short
+     * below the head this device recorded carries the RECORDED head, not the served one —
+     * which is what lets the crate refuse it (`puk_head_not_extended`; over UniFFI in
+     * packages/crypto `ffi_v3.rs` `a_chain_cut_short_before_a_device_remove_is_refused_on_mobile`).
+     */
+    @Test
+    fun `a PUK request over a chain cut short carries the head this device recorded`() = runTest(testDispatcher) {
+        assertTrue(manager().ensureIdentity().isSuccess)
+        val full = links.toList()
+        val cut = full.take(1)
+
+        val request = Json.parseToJsonElement(manager().pukChainRequestJson(device.user, cut)).jsonObject
+
+        assertEquals(1, request.getValue("links").jsonArray.size)
+        val held = request.getValue("heldHead").jsonObject
+        assertEquals(2, held.getValue("seq").jsonPrimitive.int)
+        assertEquals(full[1].hash, held.getValue("hash").jsonPrimitive.content)
+        val refused = runCatching { extendsHeldHead(request, request.getValue("links").jsonArray, verify(request.getValue("links").toString())) }
+        assertTrue(refused.exceptionOrNull()?.message.orEmpty().startsWith("puk_head_not_extended"))
+    }
+
+    @Test
+    fun `with no head recorded no PUK request is built`() = runTest(testDispatcher) {
+        val result = runCatching { manager().pukChainRequestJson(device.user, emptyList()) }
+        assertTrue(result.exceptionOrNull() is IllegalStateException)
     }
 
     @Test

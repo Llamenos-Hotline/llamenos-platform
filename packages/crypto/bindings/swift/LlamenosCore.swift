@@ -4142,8 +4142,9 @@ public func mobileOpenShiftField(purpose: ShiftFieldPurpose, encryptedContent: S
 /**
  * Create the initial PUK (generation 1), sealed to this device's X25519 key
  * at the address its user's chain (`chain_json`, see [`own_puk_address`])
- * names for it.
- * Returns JSON: { pukState, seedHex, envelope, deviceId } — `deviceId` is the
+ * names for it. The seed is loaded into the mobile state for a later
+ * [`mobile_puk_rotate`]; it is not returned.
+ * Returns JSON: `{ pukState, envelope, deviceId }` — `deviceId` is the
  * address to store the envelope under (`POST /api/puk/envelopes`).
  */
 public func mobilePukCreate(chainJson: String)throws  -> String  {
@@ -4154,45 +4155,38 @@ public func mobilePukCreate(chainJson: String)throws  -> String  {
 })
 }
 /**
- * Derive PUK subkeys for a given seed + generation (stateless).
+ * Rotate the PUK to a new generation from the seed loaded in the mobile state
+ * (by [`mobile_puk_create`] or [`mobile_puk_unwrap_seed`]; generation
+ * `old_gen`), sealed to every active device of the user chain in
+ * `chain_json` (the PUK chain request) at the address that chain names for
+ * it. The crate picks the recipients from the verified chain, never the host:
+ * a removed device is not one, and a served chain that does not extend the
+ * held head is refused. This device must be an active device of that chain
+ * (see [`crate::hub_chain::rotate_puk_in`]).
+ *
+ * The loaded seed is cleared afterwards: open this device's own new envelope
+ * ([`mobile_puk_unwrap_seed`]) to load the new generation.
  */
-public func mobilePukDeriveState(seedHex: String, generation: UInt32)throws  -> PukState  {
-    return try  FfiConverterTypePukState_lift(try rustCallWithError(FfiConverterTypeCryptoError_lift) {
-    uniffi_llamenos_core_fn_func_mobile_puk_derive_state(
-        FfiConverterString.lower(seedHex),
-        FfiConverterUInt32.lower(generation),$0
-    )
-})
-}
-/**
- * Rotate the PUK to a new generation (takes the old seed directly), sealed
- * to every active device of the user chain `chain_json` (the
- * `verifySigchain` request) at the address that chain names for it. The
- * crate picks the recipients from the verified chain, never the host: a
- * removed device is not one. This device must be an active device of that
- * chain (see [`crate::hub_chain::rotate_puk_in`]).
- */
-public func mobilePukRotate(oldSeedHex: String, oldGen: UInt32, chainJson: String)throws  -> RotatePukResult  {
+public func mobilePukRotate(oldGen: UInt32, chainJson: String)throws  -> RotatePukResult  {
     return try  FfiConverterTypeRotatePukResult_lift(try rustCallWithError(FfiConverterTypeCryptoError_lift) {
     uniffi_llamenos_core_fn_func_mobile_puk_rotate(
-        FfiConverterString.lower(oldSeedHex),
         FfiConverterUInt32.lower(oldGen),
         FfiConverterString.lower(chainJson),$0
     )
 })
 }
 /**
- * Unwrap a PUK seed sealed to this device (`Shape::PukSeed`, bound to the
+ * Open a PUK seed sealed to this device (`Shape::PukSeed`, bound to the
  * sigchain device ID its user's chain `chain_json` names for it — see
- * [`own_puk_address`]) using the device's X25519 key.
+ * [`own_puk_address`]) with the device's X25519 key, and load it into the
+ * mobile state. The seed is not returned.
  */
-public func mobilePukUnwrapSeed(envelope: HpkeEnvelope, chainJson: String)throws  -> String  {
-    return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeCryptoError_lift) {
+public func mobilePukUnwrapSeed(envelope: HpkeEnvelope, chainJson: String)throws   {try rustCallWithError(FfiConverterTypeCryptoError_lift) {
     uniffi_llamenos_core_fn_func_mobile_puk_unwrap_seed(
         FfiConverterTypeHpkeEnvelope_lower(envelope),
         FfiConverterString.lower(chainJson),$0
     )
-})
+}
 }
 /**
  * Generate 32 random bytes as hex (for nonces, IDs, etc.).
@@ -4329,7 +4323,8 @@ public func mobileSetServerEventKeys(keys: [ServerEventKey])throws   {try rustCa
 }
 /**
  * Open an envelope of `shape` with the device's X25519 key from mobile state.
- * Returns the plaintext as hex.
+ * Returns the plaintext as hex. A shape whose plaintext is a PUK seed is
+ * refused ([`PUK_SEED_SHAPES`]).
  */
 public func mobileShapeOpen(shape: Shape, aadFields: [String], envelope: HpkeEnvelope)throws  -> String  {
     return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeCryptoError_lift) {
@@ -4733,16 +4728,13 @@ private let initializationResult: InitializationResult = {
     if (uniffi_llamenos_core_checksum_func_mobile_open_shift_field() != 64391) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_llamenos_core_checksum_func_mobile_puk_create() != 48062) {
+    if (uniffi_llamenos_core_checksum_func_mobile_puk_create() != 54129) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_llamenos_core_checksum_func_mobile_puk_derive_state() != 1813) {
+    if (uniffi_llamenos_core_checksum_func_mobile_puk_rotate() != 48660) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_llamenos_core_checksum_func_mobile_puk_rotate() != 54206) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_llamenos_core_checksum_func_mobile_puk_unwrap_seed() != 35234) {
+    if (uniffi_llamenos_core_checksum_func_mobile_puk_unwrap_seed() != 57183) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_llamenos_core_checksum_func_mobile_random_bytes_hex() != 24092) {
@@ -4772,7 +4764,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_llamenos_core_checksum_func_mobile_set_server_event_keys() != 43749) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_llamenos_core_checksum_func_mobile_shape_open() != 14968) {
+    if (uniffi_llamenos_core_checksum_func_mobile_shape_open() != 9506) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_llamenos_core_checksum_func_mobile_shape_open_with_wake_key() != 39009) {

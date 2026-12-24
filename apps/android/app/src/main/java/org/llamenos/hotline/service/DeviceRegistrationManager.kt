@@ -249,10 +249,19 @@ class DeviceRegistrationManager @Inject constructor(
             appendSigned(user, SigchainLinkType.Genesis, genesis, null)
             chain = apiService.getSigchain(user).links
         }
-        assertNamesHeldKemKey(verifyAuthorises(user, chain), user, kem)
+        val verified = verifyAuthorises(user, chain)
+        assertNamesHeldKemKey(verified, user, kem)
+        // The PUK is bound to the head this device holds (#4042): the chain just
+        // verified — which extends any head held, checked before this runs — is
+        // recorded first, and Rust refuses to create over a served chain that does
+        // not extend it.
+        recordHead(user, verified)
+        if (verified.headSeq.toInt() == chain.size) {
+            OwnUserChain(keyValueStore, apiService, cryptoService).store(user, rawLinks(chain))
+        }
         // The envelope is stored BEFORE the chain claims the PUK, so a chain never
-        // names a PUK whose seed was lost.
-        val puk = Json.parseToJsonElement(cryptoService.createInitialPuk(chainRequestJson(chain))).jsonObject
+        // names a PUK whose seed was lost. The seed stays in Rust (#4041).
+        val puk = Json.parseToJsonElement(cryptoService.createInitialPuk(pukChainRequestJson(user, chain))).jsonObject
         val pukState = puk.getValue("pukState").jsonObject
         val envelope = puk.getValue("envelope").jsonObject
         val generation = pukState.getValue("generation").jsonPrimitive.int
@@ -320,9 +329,25 @@ class DeviceRegistrationManager @Inject constructor(
     private fun cryptoLinksJson(links: List<SigchainResponseLink>): String =
         Json.encodeToString(ListSerializer(SigchainResponseLink.serializer()), links)
 
-    /** The crate's user-chain request (`{links}`) for [links], as the server serves them. */
-    private fun chainRequestJson(links: List<SigchainResponseLink>): String =
-        "{\"links\":${cryptoLinksJson(links)}}"
+    /**
+     * The crate's PUK chain request for [links], [user]'s chain as the server serves
+     * it: `{links, heldHead}`, where `heldHead` is the head this device recorded for
+     * [user] ([KeystoreService.KEY_SIGCHAIN_HEAD]). Every PUK operation (create,
+     * unwrap, rotate, `pukAddresses`) takes it, and Rust refuses a served chain that
+     * is not that head or a strict extension of it (`puk_head_not_extended`, #4042),
+     * so a chain cut short before a `device_remove` never re-admits the removed
+     * device. With no head held for [user] there is nothing to bind to: it throws.
+     */
+    fun pukChainRequestJson(user: String, links: List<SigchainResponseLink>): String {
+        val (seq, hash) = verifiedHead(user)
+            ?: throw IllegalStateException("No verified sigchain head is held for this user: a PUK operation needs one")
+        val held = buildJsonObject {
+            put("userPubkey", user)
+            put("seq", seq)
+            put("hash", hash)
+        }
+        return "{\"links\":${cryptoLinksJson(links)},\"heldHead\":$held}"
+    }
 
     private companion object {
         const val TAG = "DeviceRegistration"
