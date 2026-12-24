@@ -2,12 +2,15 @@ package org.llamenos.hotline.ui.components
 
 import androidx.annotation.StringRes
 import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.State
@@ -44,8 +47,9 @@ import androidx.compose.ui.unit.constrainHeight
  *
  * In a merge-group run, a Settings → Lock tap never reached `onLock`. The hub notices above
  * the tab arrive asynchronously (chain reads, key events, pending access). When one of them
- * changes height between the finger going down and coming up, the button moves out from
- * under the finger. Compose then cancels the tap, because the UP lands outside the button.
+ * changes height while a finger is down, the button moves out from under the finger. A held
+ * finger keeps reporting small moves; the first one after the shift lands outside the button,
+ * and Compose cancels the tap.
  *
  * Two guards, used together:
  *
@@ -210,8 +214,9 @@ private class MissedTapNode(var guard: OneTapGuard) : DelegatingNode() {
 }
 
 /**
- * What a missed tap on a one-tap control says, until the control's action runs. It is
- * announced at once by screen readers too.
+ * What a missed tap on a one-tap control says, until the control's action runs. It scrolls
+ * itself into view (whatever moved the control may have moved it off screen), and screen
+ * readers announce it at once.
  */
 @Composable
 fun MissedTapNotice(
@@ -220,11 +225,15 @@ fun MissedTapNotice(
     modifier: Modifier = Modifier,
 ) {
     if (guard.missed) {
+        val inView = remember { BringIntoViewRequester() }
+        LaunchedEffect(inView) { inView.bringIntoView() }
         Text(
             text = stringResource(message),
             color = MaterialTheme.colorScheme.error,
             style = MaterialTheme.typography.bodyMedium,
-            modifier = modifier.semantics { liveRegion = LiveRegionMode.Assertive },
+            modifier = modifier
+                .bringIntoViewRequester(inView)
+                .semantics { liveRegion = LiveRegionMode.Assertive },
         )
     }
 }
