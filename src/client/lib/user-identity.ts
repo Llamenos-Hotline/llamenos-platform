@@ -373,6 +373,35 @@ export function resubmitLostOwnLinks(): Promise<number> {
   })
 }
 
+/**
+ * Replay, for ANOTHER user, the links of their chain a server restored from a
+ * backup lost (#3729), up to `upTo` — the head a hub link about to be
+ * re-submitted pins. `held` is that user's chain as this device verified it
+ * (beside the held hub chain). Only a served chain that is a strict prefix of
+ * the held one is behind; anything else is left for the hub append to judge.
+ * The server takes another user's link only as a replay (`replay: true`) from
+ * a member of a hub whose chain names them, and verifies it exactly as a new
+ * link — so the hub does not stall for good when that user's own device is
+ * gone. Answers how many links were replayed.
+ */
+export async function replayLostUserLinks(user: string, held: SigchainLink[], upTo: number): Promise<number> {
+  const want = held.slice(0, upTo)
+  let served: SigchainLinkRecord[]
+  try {
+    served = (await getSigchain(user)).links
+  } catch (err) {
+    // Not named by the server's chain yet (the hub link naming them is still
+    // to be replayed): the hub append below decides.
+    if (err instanceof ApiError && err.status === 403) return 0
+    throw err
+  }
+  if (served.length >= want.length) return 0
+  if (served.some((link, i) => link.seqNo !== want[i].seq || link.hash.toLowerCase() !== want[i].entryHash.toLowerCase())) return 0
+  const lost = want.slice(served.length)
+  for (const link of lost) await appendSigchainLink(user, { ...resubmission(link), replay: true })
+  return lost.length
+}
+
 /** Append an idempotent, signed device removal from an unlocked surviving device. */
 export function appendDeviceRemoval(userPubkey: string, target: { deviceId: string; devicePubkey: string }): Promise<SigchainVerifiedState> {
   return serialised(async () => {

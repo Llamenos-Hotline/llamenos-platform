@@ -129,7 +129,7 @@ vi.mock('./platform', async importOriginal => {
   }
 })
 
-const { ensureDeviceIdentity, heldOwnUserChain, initializeUserIdentity, lostOwnLinks, toCryptoSigchainLink } = await import('./user-identity')
+const { ensureDeviceIdentity, heldOwnUserChain, initializeUserIdentity, lostOwnLinks, replayLostUserLinks, toCryptoSigchainLink } = await import('./user-identity')
 const { distributePukEnvelopes, appendSigchainLink, getSigchain } = await import('./api/identity')
 const { pukCreateFromState, sigchainCreateLinkFromState, userInitPayloadFromState } = await import('./platform')
 
@@ -392,5 +392,46 @@ describe('initializeUserIdentity keeps the rollback guard (#3051)', () => {
     // No PUK was created, and no new link signed.
     expect(local.puks).toHaveLength(puksBefore)
     expectCompleteChain(device)
+  })
+})
+
+describe('another member\'s user-chain links a restore lost (#3729)', () => {
+  /** A user chain of two links on the server, as another member's device left it, and this device's verified copy. */
+  async function othersChain() {
+    const other = newDevice('other-member')
+    local.device = other
+    await initializeUserIdentity(other.keys.signingPubkeyHex)
+    local.device = null
+    local.head = null
+    return { user: other.keys.signingPubkeyHex, held: server.links.map(toCryptoSigchainLink), verified: [...server.links] }
+  }
+
+  it('replays exactly the lost links up to the pinned head, each marked a replay, byte for byte', async () => {
+    const { user, held, verified } = await othersChain()
+    server.links = verified.slice(0, 1)
+    vi.mocked(appendSigchainLink).mockClear()
+    expect(await replayLostUserLinks(user, held, 2)).toBe(1)
+    expect(vi.mocked(appendSigchainLink).mock.calls.map(([u, body]) => [u, body.seqNo, body.replay])).toEqual([[user, 2, true]])
+    expect(server.links.map(l => [l.seqNo, l.hash, l.signature])).toEqual(verified.map(l => [l.seqNo, l.hash, l.signature]))
+  })
+
+  it('replays nothing past the pinned head, nothing when the server is not behind, and nothing over a chain that differs', async () => {
+    const { user, held, verified } = await othersChain()
+    server.links = verified.slice(0, 1)
+    vi.mocked(appendSigchainLink).mockClear()
+    expect(await replayLostUserLinks(user, held, 1)).toBe(0)
+    server.links = [...verified]
+    expect(await replayLostUserLinks(user, held, 2)).toBe(0)
+    server.links = [{ ...verified[0]!, hash: 'f'.repeat(64) }]
+    expect(await replayLostUserLinks(user, held, 2)).toBe(0)
+    expect(vi.mocked(appendSigchainLink)).not.toHaveBeenCalled()
+  })
+
+  it('a user the restored server does not name yet (403) is left to the hub append', async () => {
+    const { user, held } = await othersChain()
+    vi.mocked(getSigchain).mockRejectedValueOnce(new ApiError(403, 'Forbidden'))
+    vi.mocked(appendSigchainLink).mockClear()
+    expect(await replayLostUserLinks(user, held, 2)).toBe(0)
+    expect(vi.mocked(appendSigchainLink)).not.toHaveBeenCalled()
   })
 })

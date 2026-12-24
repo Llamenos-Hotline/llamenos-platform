@@ -46,7 +46,7 @@ import type { V2Rotation, V2RotationPending } from '@protocol/schemas/sealed'
 import { appendHubChainLink, createHub, createInvite, getActiveHub, getHubBundles, getHubChainPage, getHubFounding, getInviteDefaultRoles, getPendingHubChainPage, getSigchain, redeemInvite } from './api'
 import { getDevicePubkeys, getHubChainAnchor, getHubChainHeld, hubChainCall, hubChainSign, hubInviteSign, setHubChainAnchor, setHubChainHeld } from './platform'
 import { ApiError, getApiErrorCode } from './api/client'
-import { heldOwnUserChain, initializeUserIdentity, recordVerifiedHead, resubmitLostOwnLinks, servedOwnChain, toCryptoSigchainLink } from './user-identity'
+import { heldOwnUserChain, initializeUserIdentity, recordVerifiedHead, replayLostUserLinks, resubmitLostOwnLinks, servedOwnChain, toCryptoSigchainLink } from './user-identity'
 import type { HubWriteResponse } from '@protocol/schemas/provider-setup'
 import type { InviteAnchor, InviteCode } from '@protocol/schemas/invites'
 import vocabulary from '../../../packages/protocol/hub-chain-permissions.json'
@@ -509,8 +509,17 @@ export function resubmitHeldLinks(hubId: string): Promise<HubChainStatus> {
       // This user's own lost user-chain links go in first: the hub links
       // re-submitted next may pin them (#3729).
       await resubmitLostOwnLinks()
+      const heldUsers = (await getHubChainHeld(hubId))?.userChains ?? []
       try {
-        for (const link of status.behind.resubmit) await appendHubChainLink(hubId, link)
+        for (const link of status.behind.resubmit) {
+          // Then, link by link, the signer's lost user-chain links up to the
+          // head this link pins — another member's too, whose own device may
+          // be gone (#3729) — so no hub link waits on a user chain for good.
+          const signer = link.signerUser.toLowerCase()
+          const held = heldUsers.find(c => c[0]?.signerPubkey.toLowerCase() === signer)
+          if (held) await replayLostUserLinks(link.signerUser, held, link.signerUserHead.seq)
+          await appendHubChainLink(hubId, link, undefined, true)
+        }
       } catch (err) {
         if (isHeadMoved(err) && attempt < RESUBMIT_ATTEMPTS) continue
         throw err

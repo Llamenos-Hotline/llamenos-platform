@@ -275,6 +275,7 @@ vi.mock('./user-identity', () => ({
   recordVerifiedHead: vi.fn(),
   heldOwnUserChain: vi.fn(async () => []),
   resubmitLostOwnLinks: vi.fn(async () => 0),
+  replayLostUserLinks: vi.fn(async () => 0),
   servedOwnChain: vi.fn(async (user: string) => (await (await import('./api')).getSigchain(user)).links),
   toCryptoSigchainLink: (l: unknown) => l,
 }))
@@ -1940,6 +1941,38 @@ describe('a server restored from a backup is behind, not forked (#3717)', () => 
       const req = mocks.verifyBehind.mock.calls.at(-1)![0] as { userChains: U[] }
       expect(req.userChains.find(c => c[0].signerPubkey === MEMBER)).toHaveLength(3)
       await expect(assertHubSealable(hub)).rejects.toBeInstanceOf(HubSealingStoppedError)
+    })
+
+    it('replays another member\'s lost user-chain links before the hub link that pins them, and every hub link goes up as a replay', async () => {
+      const hub = newHub()
+      crateAnswers(hub)
+      mocks.userChains.set(MEMBER, userChain(MEMBER, 3))
+      mocks.pins.set(H(4), { user: MEMBER, seq: 3 })
+      const chain = await deviceVerified(hub, 5)
+      mocks.server.set(hub, chain.slice(0, 3))
+      mocks.userChains.set(MEMBER, userChain(MEMBER, 2))
+      expect((await loadHubChain(hub)).kind).toBe('behind')
+      const order: string[] = []
+      const identity = await import('./user-identity')
+      const api = await import('./api')
+      vi.mocked(identity.replayLostUserLinks).mockImplementation(async (user, held, upTo) => {
+        if (user === MEMBER) order.push(`user chain of MEMBER to ${upTo} (holding ${held.length})`)
+        return 0
+      })
+      const append = vi.mocked(api.appendHubChainLink).getMockImplementation()!
+      vi.mocked(api.appendHubChainLink).mockImplementation(async (...args) => {
+        order.push(`hub link ${(args[1] as { seq: number }).seq}${args[3] === true ? ' (replay)' : ''}`)
+        return append(...args)
+      })
+      try {
+        expect((await resubmitHeldLinks(hub)).kind).toBe('verified')
+      } finally {
+        vi.mocked(api.appendHubChainLink).mockImplementation(append)
+        vi.mocked(identity.replayLostUserLinks).mockImplementation(async () => 0)
+      }
+      // The member's device may be gone: this device puts their lost link back first.
+      expect(order).toEqual(['user chain of MEMBER to 3 (holding 3)', 'hub link 4 (replay)', 'hub link 5 (replay)'])
+      expect(mocks.server.get(hub)).toEqual(chain)
     })
 
     it('a first-time signer the restored server will not serve is proved behind from the held user chain, never a fork', async () => {
