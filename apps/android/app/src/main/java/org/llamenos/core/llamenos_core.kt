@@ -757,8 +757,6 @@ internal object IntegrityCheckingUniffiLib {
     ): Short
     external fun uniffi_llamenos_core_checksum_func_mobile_puk_create(
     ): Short
-    external fun uniffi_llamenos_core_checksum_func_mobile_puk_derive_state(
-    ): Short
     external fun uniffi_llamenos_core_checksum_func_mobile_puk_rotate(
     ): Short
     external fun uniffi_llamenos_core_checksum_func_mobile_puk_unwrap_seed(
@@ -948,12 +946,10 @@ external fun uniffi_llamenos_core_fn_func_mobile_open_shift_field(`purpose`: Rus
 ): RustBuffer.ByValue
 external fun uniffi_llamenos_core_fn_func_mobile_puk_create(`chainJson`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
-external fun uniffi_llamenos_core_fn_func_mobile_puk_derive_state(`seedHex`: RustBuffer.ByValue,`generation`: Int,uniffi_out_err: UniffiRustCallStatus, 
-): RustBuffer.ByValue
-external fun uniffi_llamenos_core_fn_func_mobile_puk_rotate(`oldSeedHex`: RustBuffer.ByValue,`oldGen`: Int,`chainJson`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+external fun uniffi_llamenos_core_fn_func_mobile_puk_rotate(`oldGen`: Int,`chainJson`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
 external fun uniffi_llamenos_core_fn_func_mobile_puk_unwrap_seed(`envelope`: RustBuffer.ByValue,`chainJson`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
-): RustBuffer.ByValue
+): Unit
 external fun uniffi_llamenos_core_fn_func_mobile_random_bytes_hex(uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
 external fun uniffi_llamenos_core_fn_func_mobile_recovery_approval_sign(`approvalJson`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
@@ -1294,7 +1290,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_llamenos_core_checksum_func_mobile_open_case() != 8292.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_llamenos_core_checksum_func_mobile_open_sealed_content() != 38913.toShort()) {
+    if (lib.uniffi_llamenos_core_checksum_func_mobile_open_sealed_content() != 53470.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_llamenos_core_checksum_func_mobile_open_server_event() != 8406.toShort()) {
@@ -1303,16 +1299,13 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_llamenos_core_checksum_func_mobile_open_shift_field() != 64391.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_llamenos_core_checksum_func_mobile_puk_create() != 48062.toShort()) {
+    if (lib.uniffi_llamenos_core_checksum_func_mobile_puk_create() != 54129.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_llamenos_core_checksum_func_mobile_puk_derive_state() != 1813.toShort()) {
+    if (lib.uniffi_llamenos_core_checksum_func_mobile_puk_rotate() != 48660.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_llamenos_core_checksum_func_mobile_puk_rotate() != 54206.toShort()) {
-        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
-    }
-    if (lib.uniffi_llamenos_core_checksum_func_mobile_puk_unwrap_seed() != 35234.toShort()) {
+    if (lib.uniffi_llamenos_core_checksum_func_mobile_puk_unwrap_seed() != 57183.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_llamenos_core_checksum_func_mobile_random_bytes_hex() != 24092.toShort()) {
@@ -1342,7 +1335,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_llamenos_core_checksum_func_mobile_set_server_event_keys() != 43749.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_llamenos_core_checksum_func_mobile_shape_open() != 14968.toShort()) {
+    if (lib.uniffi_llamenos_core_checksum_func_mobile_shape_open() != 32894.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_llamenos_core_checksum_func_mobile_shape_open_with_wake_key() != 39009.toShort()) {
@@ -4614,7 +4607,9 @@ public object FfiConverterSequenceTypeSigchainVerifiedState: FfiConverterRustBuf
         /**
          * Open the content of `shape` in one call: unwrap the content key from
          * `envelope` with the device key, then open `ciphertext_hex`. The content key
-         * never leaves Rust. Returns the plaintext as hex.
+         * never leaves Rust. Returns the plaintext as hex. A PUK seed shape
+         * ([`Shape::holds_puk_seed`]) has no content layer and is refused before its
+         * key is opened.
          */
     @Throws(CryptoException::class) fun `mobileOpenSealedContent`(`shape`: Shape, `ciphertextHex`: kotlin.String, `envelope`: HpkeEnvelope): kotlin.String {
             return FfiConverterString.lift(
@@ -4660,8 +4655,9 @@ public object FfiConverterSequenceTypeSigchainVerifiedState: FfiConverterRustBuf
         /**
          * Create the initial PUK (generation 1), sealed to this device's X25519 key
          * at the address its user's chain (`chain_json`, see [`own_puk_address`])
-         * names for it.
-         * Returns JSON: { pukState, seedHex, envelope, deviceId } — `deviceId` is the
+         * names for it. The seed is loaded into the mobile state for a later
+         * [`mobile_puk_rotate`]; it is not returned.
+         * Returns JSON: `{ pukState, envelope, deviceId }` — `deviceId` is the
          * address to store the envelope under (`POST /api/puk/envelopes`).
          */
     @Throws(CryptoException::class) fun `mobilePukCreate`(`chainJson`: kotlin.String): kotlin.String {
@@ -4676,52 +4672,43 @@ public object FfiConverterSequenceTypeSigchainVerifiedState: FfiConverterRustBuf
     
 
         /**
-         * Derive PUK subkeys for a given seed + generation (stateless).
+         * Rotate the PUK to a new generation from the seed loaded in the mobile state
+         * (by [`mobile_puk_create`] or [`mobile_puk_unwrap_seed`]; generation
+         * `old_gen`), sealed to every active device of the user chain in
+         * `chain_json` (the PUK chain request) at the address that chain names for
+         * it. The crate picks the recipients from the verified chain, never the host:
+         * a removed device is not one, and a served chain that does not extend the
+         * held head is refused. This device must be an active device of that chain
+         * (see [`crate::hub_chain::rotate_puk_in`]).
+         *
+         * The loaded seed is cleared afterwards: open this device's own new envelope
+         * ([`mobile_puk_unwrap_seed`]) to load the new generation.
          */
-    @Throws(CryptoException::class) fun `mobilePukDeriveState`(`seedHex`: kotlin.String, `generation`: kotlin.UInt): PukState {
-            return FfiConverterTypePukState.lift(
-    uniffiRustCallWithError(CryptoException) { _status ->
-    UniffiLib.uniffi_llamenos_core_fn_func_mobile_puk_derive_state(
-    
-        FfiConverterString.lower(`seedHex`),FfiConverterUInt.lower(`generation`),_status)
-}
-    )
-    }
-    
-
-        /**
-         * Rotate the PUK to a new generation (takes the old seed directly), sealed
-         * to every active device of the user chain `chain_json` (the
-         * `verifySigchain` request) at the address that chain names for it. The
-         * crate picks the recipients from the verified chain, never the host: a
-         * removed device is not one. This device must be an active device of that
-         * chain (see [`crate::hub_chain::rotate_puk_in`]).
-         */
-    @Throws(CryptoException::class) fun `mobilePukRotate`(`oldSeedHex`: kotlin.String, `oldGen`: kotlin.UInt, `chainJson`: kotlin.String): RotatePukResult {
+    @Throws(CryptoException::class) fun `mobilePukRotate`(`oldGen`: kotlin.UInt, `chainJson`: kotlin.String): RotatePukResult {
             return FfiConverterTypeRotatePukResult.lift(
     uniffiRustCallWithError(CryptoException) { _status ->
     UniffiLib.uniffi_llamenos_core_fn_func_mobile_puk_rotate(
     
-        FfiConverterString.lower(`oldSeedHex`),FfiConverterUInt.lower(`oldGen`),FfiConverterString.lower(`chainJson`),_status)
+        FfiConverterUInt.lower(`oldGen`),FfiConverterString.lower(`chainJson`),_status)
 }
     )
     }
     
 
         /**
-         * Unwrap a PUK seed sealed to this device (`Shape::PukSeed`, bound to the
+         * Open a PUK seed sealed to this device (`Shape::PukSeed`, bound to the
          * sigchain device ID its user's chain `chain_json` names for it — see
-         * [`own_puk_address`]) using the device's X25519 key.
+         * [`own_puk_address`]) with the device's X25519 key, and load it into the
+         * mobile state. The seed is not returned.
          */
-    @Throws(CryptoException::class) fun `mobilePukUnwrapSeed`(`envelope`: HpkeEnvelope, `chainJson`: kotlin.String): kotlin.String {
-            return FfiConverterString.lift(
+    @Throws(CryptoException::class) fun `mobilePukUnwrapSeed`(`envelope`: HpkeEnvelope, `chainJson`: kotlin.String)
+        = 
     uniffiRustCallWithError(CryptoException) { _status ->
     UniffiLib.uniffi_llamenos_core_fn_func_mobile_puk_unwrap_seed(
     
         FfiConverterTypeHpkeEnvelope.lower(`envelope`),FfiConverterString.lower(`chainJson`),_status)
 }
-    )
-    }
+    
     
 
         /**
@@ -4884,7 +4871,10 @@ public object FfiConverterSequenceTypeSigchainVerifiedState: FfiConverterRustBuf
 
         /**
          * Open an envelope of `shape` with the device's X25519 key from mobile state.
-         * Returns the plaintext as hex.
+         * Returns the plaintext as hex. A shape whose plaintext is a PUK seed
+         * ([`Shape::holds_puk_seed`]) is refused: the seed never crosses to Swift or
+         * Kotlin (#4041), and a device opens its own PUK envelope with
+         * [`mobile_puk_unwrap_seed`], which keeps the seed in the session.
          */
     @Throws(CryptoException::class) fun `mobileShapeOpen`(`shape`: Shape, `aadFields`: List<kotlin.String>, `envelope`: HpkeEnvelope): kotlin.String {
             return FfiConverterString.lift(

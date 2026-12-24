@@ -19,16 +19,18 @@
  * the server refuses an envelope addressed to it.
  *
  * What runs on the real crate and what does not. The addresses
- * (`pukAddresses`) and every OPEN (`shapeOpen('puk-seed', …)`, through
- * `ffi_shape_open`) are the crate's. Creating and ROTATING the PUK are the
- * desktop IPC mock's mirrors (`createInitialPukMock`, `rotatePukInMock`): the
- * server cdylib exports no PUK create or rotate, by design — the server never
- * holds a PUK seed, so it has no reason to rotate one. The crate's own rotate
- * (`hub_chain::rotate_puk_in`: recipients from the verified chain, the
- * rotating device must be one of its active devices) is tested in
- * packages/crypto (`puk.rs`, `ffi_v3.rs`); here the rotation's envelopes are
- * opened by the crate, and its recipients are checked against the crate's
- * `pukAddresses`.
+ * (`pukAddresses`) are the crate's. Creating, ROTATING and OPENING the PUK are
+ * the desktop IPC mock's mirrors (`createInitialPukMock`, `rotatePukInMock`,
+ * `shapeOpenMock`): the server cdylib exports no PUK create or rotate, and its
+ * generic open REFUSES the seed shapes, by design — the server never holds a
+ * PUK seed, and no seed crosses the C ABI (#4041). Each open below first
+ * checks that refusal through the crate (`ffi_shape_open`), then opens with
+ * the mirror, which the crate's own vectors pin (unit/v2-vectors-mock.test.ts
+ * opens every `puk-seed` vector the crate generated). The crate's own open and
+ * rotate (`puk::open_puk_seed`, `hub_chain::rotate_puk_in`: recipients from
+ * the verified chain, the rotating device must be one of its active devices)
+ * are tested in packages/crypto (`puk.rs`, `ffi_v3.rs`); here the rotation's
+ * recipients are checked against the crate's `pukAddresses`.
  *
  * Requires postgres at DATABASE_URL with migrations applied. Everything created
  * here is removed on teardown.
@@ -40,12 +42,12 @@ import { createDatabase } from '../../db'
 import { deviceKeyClaims, pukEnvelopes, sigchainLinks, users } from '../../db/schema'
 import { CryptoKeyError, CryptoKeysService } from '../../services/crypto-keys'
 import type { AppendSigchainLinkBody, SigchainLinkType } from '@protocol/schemas/sigchain'
-import { hubChainCall, shapeOpen, type SigchainLink } from '@llamenos/crypto/ffi'
+import { CryptoError, hubChainCall, shapeOpen, type SigchainLink } from '@llamenos/crypto/ffi'
 import { requireDatabaseUrl } from '../helpers/database-url'
 import { ml_kem768_x25519 } from '@noble/post-quantum/hybrid.js'
 import { ed25519, x25519 } from '@noble/curves/ed25519.js'
 import { bytesToHex, randomBytes } from '@noble/hashes/utils.js'
-import type { MockHpkeEnvelope } from '../../../../tests/mocks/hpke-mock'
+import { shapeOpenMock, type MockHpkeEnvelope } from '../../../../tests/mocks/hpke-mock'
 import {
   createInitialPukMock,
   createSigchainLinkMock,
@@ -106,14 +108,38 @@ async function append(signerDeviceId: string, payload: Record<string, unknown> |
   await keys.appendSigchainLink(user, body(link))
 }
 
-/** The served chain as the crate's `pukAddresses` request (the server's record shape, which it accepts). */
-async function addresses() {
-  return hubChainCall('pukAddresses', { links: (await keys.getSigchain(user)) as never })
+type AnyShapeLink = { seq: number; entryHash: string } | { seqNo: number; hash: string }
+
+/**
+ * The PUK chain request for `links` (either link shape) from a device whose
+ * held head is the last of `heldAt` (#4042): every PUK operation takes one.
+ */
+function request<L extends AnyShapeLink>(links: L[], heldAt: AnyShapeLink[] = links) {
+  const head = heldAt.at(-1)!
+  const [seq, hash] = 'seqNo' in head ? [head.seqNo, head.hash] : [head.seq, head.entryHash]
+  return { links, heldHead: { userPubkey: user, seq, hash } }
 }
 
-/** Open a PUK seed envelope at `deviceId` with the identity's X25519 key, in the crate (`ffi_shape_open`). */
-function openAt(deviceId: string, envelope: MockHpkeEnvelope): Uint8Array {
-  return shapeOpen('puk-seed', x25519Secret, [deviceId], envelope)
+/** The served chain as the crate's `pukAddresses` request (the server's record shape, which it accepts). */
+async function addresses() {
+  return hubChainCall('pukAddresses', request(await keys.getSigchain(user)) as never)
+}
+
+/**
+ * Open a PUK seed envelope at `deviceId` with the identity's X25519 key. The
+ * crate's server binding refuses it first — the seed never crosses the C ABI
+ * (#4041) — and the crate-pinned mirror opens it.
+ */
+async function openAt(deviceId: string, envelope: MockHpkeEnvelope): Promise<Uint8Array> {
+  let refusal: unknown = null
+  try {
+    shapeOpen('puk-seed', x25519Secret, [deviceId], envelope)
+  } catch (err) {
+    refusal = err
+  }
+  expect(refusal).toBeInstanceOf(CryptoError)
+  expect((refusal as CryptoError).reason).toBe('invalid_input')
+  return shapeOpenMock('puk-seed', bytesToHex(x25519Secret), [deviceId], envelope)
 }
 
 async function reset(): Promise<void> {
@@ -158,14 +184,14 @@ describe('a device restored under a new local id gets its PUK (#4036)', () => {
     const [crate] = (await addresses()).addresses
     const restoredKeys = { signingPubkeyHex: user, encryptionPubkeyHex: x25519Pub }
     // The server's record shape (what tests/identity-helpers.ts hands it) and the crate's.
-    expect(ownPukAddressMock({ links: served }, restoredKeys)).toEqual(crate)
+    expect(ownPukAddressMock(request(served), restoredKeys)).toEqual(crate)
     const crateShape = served.map(l => ({
       id: l.id, seq: l.seqNo, prevHash: l.prevHash || null, entryHash: l.hash, signerDeviceId: l.signerDeviceId,
       signerPubkey: l.signerPubkey, signature: l.signature, timestamp: l.timestamp, payloadJson: JSON.stringify(l.payload),
     }))
-    expect(ownPukAddressMock({ links: crateShape }, restoredKeys)).toEqual(crate)
+    expect(ownPukAddressMock(request(crateShape), restoredKeys)).toEqual(crate)
     // Both refuse a device holding another X25519 key than the one the chain names.
-    expect(() => ownPukAddressMock({ links: served }, { ...restoredKeys, encryptionPubkeyHex: '00'.repeat(32) })).toThrow('puk_no_address')
+    expect(() => ownPukAddressMock(request(served), { ...restoredKeys, encryptionPubkeyHex: '00'.repeat(32) })).toThrow('puk_no_address')
   })
 
   it('opens the stored generation-1 envelope at that address; at its local id it does not', async () => {
@@ -173,13 +199,13 @@ describe('a device restored under a new local id gets its PUK (#4036)', () => {
     const stored = await keys.getPukEnvelopeForDevice(user, own.deviceId)
     expect(stored?.generation).toBe(1)
     const envelope = stored!.envelope as MockHpkeEnvelope
-    expect(bytesToHex(openAt(own.deviceId, envelope))).toBe(bytesToHex(gen1Seed))
-    expect(() => openAt(RESTORED_ID, envelope)).toThrow()
+    expect(bytesToHex(await openAt(own.deviceId, envelope))).toBe(bytesToHex(gen1Seed))
+    await expect(openAt(RESTORED_ID, envelope)).rejects.toThrow()
   })
 
   it('after a rotation sealed to the chain\'s addresses, opens the new seed and reaches generation 1', async () => {
     // The restored device signs under its new local id; the server authorises signers by key.
-    const chain = { links: await keys.getSigchain(user) }
+    const chain = request(await keys.getSigchain(user))
     // The mock resolves the recipients as the crate does; pin that to the crate's answer.
     expect(pukAddressesMock(chain)).toEqual((await addresses()).addresses)
     const restoredKeys = { signingPubkeyHex: user, encryptionPubkeyHex: x25519Pub }
@@ -194,7 +220,7 @@ describe('a device restored under a new local id gets its PUK (#4036)', () => {
     expect(own.deviceId).toBe(ORIGINAL_ID)
     const stored = await keys.getPukEnvelopeForDevice(user, own.deviceId)
     expect(stored?.generation).toBe(2)
-    const gen2 = openAt(own.deviceId, stored!.envelope as MockHpkeEnvelope)
+    const gen2 = await openAt(own.deviceId, stored!.envelope as MockHpkeEnvelope)
     expect(derivePukSubkeysMock(gen2, 2)).toEqual(rotated.state)
     expect(bytesToHex(decryptClkrLinkMock(rotated.clkrChainLinkHex, deriveSecretboxKeyMock(gen2, 2), 2))).toBe(bytesToHex(gen1Seed))
   })
@@ -233,7 +259,7 @@ describe('a rotation\'s recipients are the chain\'s, in the crate and the deskto
 
   it('two active devices under one device id are refused by both', async () => {
     const twin = secondDevice(ORIGINAL_ID)
-    const chain = { links: memoryChain([twin.add]) }
+    const chain = request(memoryChain([twin.add]))
     expect(() => hubChainCall('pukAddresses', chain as never)).toThrow('puk_duplicate_device_id')
     expect(() => pukAddressesMock(chain)).toThrow('puk_duplicate_device_id')
     expect(() => ownPukAddressMock(chain, identity)).toThrow('puk_duplicate_device_id')
@@ -243,17 +269,64 @@ describe('a rotation\'s recipients are the chain\'s, in the crate and the deskto
 
   it('a device the chain removed is no recipient, and cannot rotate', async () => {
     const removed = secondDevice('puk-restore-removed')
-    const chain = {
-      links: memoryChain([
-        removed.add,
-        { type: 'device_remove', deviceId: 'puk-restore-removed', devicePubkey: removed.keys.signingPubkeyHex },
-      ]),
-    }
+    const chain = request(memoryChain([
+      removed.add,
+      { type: 'device_remove', deviceId: 'puk-restore-removed', devicePubkey: removed.keys.signingPubkeyHex },
+    ]))
     const crate = hubChainCall('pukAddresses', chain as never).addresses
     expect(crate.map(a => a.deviceId)).toEqual([ORIGINAL_ID])
     expect(pukAddressesMock(chain)).toEqual(crate)
     const rotated = await rotatePukInMock(gen1Seed, 1, chain, identity)
     expect(rotated.deviceEnvelopes.map(e => e.deviceId)).toEqual([ORIGINAL_ID])
     await expect(rotatePukInMock(gen1Seed, 1, chain, removed.keys)).rejects.toThrow('puk_no_address')
+  })
+})
+
+describe('every PUK operation is bound to the head this device holds (#4042)', () => {
+  const identity = { signingPubkeyHex: user, encryptionPubkeyHex: x25519Pub }
+  const removed = secondDevice('puk-restore-cut')
+  const full = memoryChain([
+    removed.add,
+    { type: 'device_remove', deviceId: 'puk-restore-cut', devicePubkey: removed.keys.signingPubkeyHex },
+  ])
+  const cut = full.slice(0, 2)
+
+  it('a chain cut short before a device_remove verifies on its own, with the removed device active', () => {
+    const alone = hubChainCall('pukAddresses', request(cut) as never).addresses
+    expect(alone.map(a => a.deviceId)).toEqual([ORIGINAL_ID, 'puk-restore-cut'])
+  })
+
+  it('against the held head it is refused by the crate and the desktop IPC mock, for pukAddresses and rotate', async () => {
+    const served = request(cut, full)
+    expect(() => hubChainCall('pukAddresses', served as never)).toThrow('puk_head_not_extended')
+    expect(() => pukAddressesMock(served)).toThrow('puk_head_not_extended')
+    expect(() => ownPukAddressMock(served, identity)).toThrow('puk_head_not_extended')
+    await expect(rotatePukInMock(gen1Seed, 1, served, identity)).rejects.toThrow('puk_head_not_extended')
+  })
+
+  it('a rewrite at the held seq, and another user\'s head, are refused by both', () => {
+    // Another link at seq 3 than the held head's: a rewrite, though it verifies.
+    const rewritten = memoryChain([removed.add, secondDevice('puk-restore-other').add])
+    for (const req of [
+      request(rewritten, full),
+      { ...request(full), heldHead: { ...request(full).heldHead, userPubkey: '11'.repeat(32) } },
+    ]) {
+      expect(() => hubChainCall('pukAddresses', req as never)).toThrow('puk_head_not_extended')
+      expect(() => pukAddressesMock(req)).toThrow('puk_head_not_extended')
+    }
+  })
+
+  it('a request without the held head is refused by both', () => {
+    expect(() => hubChainCall('pukAddresses', { links: full } as never)).toThrow('heldHead')
+    expect(() => pukAddressesMock({ links: full })).toThrow('heldHead')
+  })
+
+  it('a strict extension of the held head is taken by both, without the removed device', async () => {
+    const served = request(full, cut)
+    const crate = hubChainCall('pukAddresses', served as never).addresses
+    expect(crate.map(a => a.deviceId)).toEqual([ORIGINAL_ID])
+    expect(pukAddressesMock(served)).toEqual(crate)
+    const rotated = await rotatePukInMock(gen1Seed, 1, served, identity)
+    expect(rotated.deviceEnvelopes.map(e => e.deviceId)).toEqual([ORIGINAL_ID])
   })
 })

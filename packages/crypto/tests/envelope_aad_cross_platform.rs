@@ -26,6 +26,10 @@ use std::path::{Path, PathBuf};
 
 use llamenos_core::Shape;
 
+// The PUK seed never crosses a host boundary (#4041): reads the same host sources.
+#[path = "envelope_aad_cross_platform/puk_seed_boundary.rs"]
+mod puk_seed_boundary;
+
 fn repo_root() -> PathBuf {
     // tests/ → packages/crypto → packages → <root>
     Path::new(env!("CARGO_MANIFEST_DIR"))

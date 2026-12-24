@@ -24,7 +24,7 @@ use crate::encryption::{self, RecipientKeyEnvelope};
 use crate::errors::CryptoError;
 use crate::events::{EventKeyring, ServerEventKey};
 use crate::hpke_envelope::{self, HpkeEnvelope};
-use crate::puk::{self, PukState, RotatePukResult};
+use crate::puk::{self, RotatePukResult};
 use crate::shape::{self, Shape};
 use crate::sigchain::{self, SigchainLink, SigchainVerifiedState};
 use zeroize::Zeroizing;
@@ -43,6 +43,10 @@ struct MobileState {
     /// Format-2 group epoch and thread-key secrets, per hub, with each hub's
     /// verified chain (#2961). Cleared on lock; never crosses to Swift/Kotlin.
     keyring: crate::group_keys::Keyring,
+    /// The PUK seed this device created or opened (#4041). It never crosses
+    /// to Swift/Kotlin: create and open load it here, rotate consumes it.
+    /// Cleared on lock and whenever another device's secrets are loaded.
+    puk_seed: Option<Zeroizing<[u8; 32]>>,
     /// Ephemeral X25519 secret for device-linking ECDH. Zeroized after use.
     ephemeral_secret: Option<Zeroizing<[u8; 32]>>,
     /// Wake key X25519 secret for push notification decryption.
@@ -57,6 +61,7 @@ impl MobileState {
             device_state: None,
             event_keys: EventKeyring::default(),
             keyring: crate::group_keys::Keyring::new(),
+            puk_seed: None,
             ephemeral_secret: None,
             wake_key_secret: None,
         }
@@ -136,6 +141,7 @@ pub fn mobile_generate_and_load(
     let mut guard = state().lock().unwrap();
     guard.device_state = Some(encrypted.state.clone());
     guard.secrets = Some(secrets);
+    guard.puk_seed = None;
 
     Ok(encrypted)
 }
@@ -153,6 +159,7 @@ pub fn mobile_unlock(
     let mut guard = state().lock().unwrap();
     guard.secrets = Some(secrets);
     guard.device_state = Some(ds.clone());
+    guard.puk_seed = None;
 
     Ok(ds)
 }
@@ -208,6 +215,7 @@ pub fn mobile_restore_backup_and_load(
     let mut guard = state().lock().unwrap();
     guard.secrets = Some(secrets);
     guard.device_state = Some(ds);
+    guard.puk_seed = None;
 
     Ok(encrypted)
 }
@@ -223,6 +231,7 @@ pub fn mobile_lock() {
     // `Zeroizing`: dropping them wipes them.
     guard.event_keys = EventKeyring::default();
     guard.keyring.clear();
+    guard.puk_seed = None;
     guard.ephemeral_secret = None;
     // NOTE: wake_key_secret intentionally NOT cleared on lock —
     // it must remain available for push notification decryption without PIN.
@@ -372,13 +381,21 @@ pub fn mobile_shape_seal(
 }
 
 /// Open an envelope of `shape` with the device's X25519 key from mobile state.
-/// Returns the plaintext as hex.
+/// Returns the plaintext as hex. A shape whose plaintext is a PUK seed
+/// ([`Shape::holds_puk_seed`]) is refused: the seed never crosses to Swift or
+/// Kotlin (#4041), and a device opens its own PUK envelope with
+/// [`mobile_puk_unwrap_seed`], which keeps the seed in the session.
 #[uniffi::export]
 pub fn mobile_shape_open(
     shape: Shape,
     aad_fields: Vec<String>,
     envelope: HpkeEnvelope,
 ) -> Result<String, CryptoError> {
+    if shape.holds_puk_seed() {
+        return Err(CryptoError::InvalidInput(format!(
+            "{shape:?} holds a PUK seed, which never leaves the crate: open it with mobile_puk_unwrap_seed"
+        )));
+    }
     with_secrets(|secrets, _| {
         let pt = shape::open_from(&secrets.encryption_seed, shape, &aad_fields, &envelope)?;
         Ok(hex::encode(&*pt))
@@ -424,13 +441,20 @@ pub fn mobile_content_open(
 
 /// Open the content of `shape` in one call: unwrap the content key from
 /// `envelope` with the device key, then open `ciphertext_hex`. The content key
-/// never leaves Rust. Returns the plaintext as hex.
+/// never leaves Rust. Returns the plaintext as hex. A PUK seed shape
+/// ([`Shape::holds_puk_seed`]) has no content layer and is refused before its
+/// key is opened.
 #[uniffi::export]
 pub fn mobile_open_sealed_content(
     shape: Shape,
     ciphertext_hex: String,
     envelope: HpkeEnvelope,
 ) -> Result<String, CryptoError> {
+    if shape.holds_puk_seed() {
+        return Err(CryptoError::InvalidInput(format!(
+            "{shape:?} holds a PUK seed, which never leaves the crate"
+        )));
+    }
     let packed = hpke_envelope::decode_hex_min("ciphertext", &ciphertext_hex, 28)?;
     with_secrets(|secrets, _| {
         let key = shape::open_key_from(&secrets.encryption_seed, shape, &[], &envelope)?;
@@ -702,88 +726,124 @@ pub fn mobile_resolve_admin_readers(
 }
 
 // ── PUK operations ─────────────────────────────────────────────────
+//
+// The PUK seed never crosses to Swift or Kotlin (#4041): create and open load
+// it into the mobile state, rotate takes it from there, and no export takes or
+// returns a seed. The host holds only what it stores or posts — the envelopes
+// and the public PUK state. `packages/crypto/tests/envelope_aad_cross_platform/puk_seed_boundary.rs`
+// guards it.
+//
+// Every operation takes `chain_json`, the PUK chain request: the user chain
+// as served (`{links, userChains?, hubChains?, hubAnchors?}`) and `heldHead`,
+// the `{userPubkey, seq, hash}` this device persisted when it last verified
+// its own chain. The crate refuses a served chain that is not that head or a
+// strict extension of it (`puk_head_not_extended`, #4042).
 
-/// This device's PUK address in its user's chain. `chain_json` is the
-/// `verifySigchain` request (`{links, userChains?, hubChains?, hubAnchors?}`)
-/// for the user's chain as served; the address is the ID that chain names for
-/// this device's keys, never the local device ID — a device restored from a
-/// backup has a new local ID but is the device the chain names (#4036).
+/// This device's PUK address in its user's chain, from `chain_json` (the PUK
+/// chain request above): the ID that chain names for this device's keys,
+/// never the local device ID — a device restored from a backup has a new local
+/// ID but is the device the chain names (#4036).
 fn own_puk_address(chain_json: &str, ds: &DeviceKeyState) -> Result<puk::PukAddress, CryptoError> {
-    let request: serde_json::Value = serde_json::from_str(chain_json)
-        .map_err(|e| CryptoError::InvalidFormat(format!("PUK chain request: {e}")))?;
-    crate::hub_chain::own_puk_address_in(request, &ds.signing_pubkey_hex, &ds.encryption_pubkey_hex)
+    crate::hub_chain::own_puk_address_in(
+        puk_chain_request(chain_json)?,
+        &ds.signing_pubkey_hex,
+        &ds.encryption_pubkey_hex,
+    )
+}
+
+fn puk_chain_request(chain_json: &str) -> Result<serde_json::Value, CryptoError> {
+    serde_json::from_str(chain_json)
+        .map_err(|e| CryptoError::InvalidFormat(format!("PUK chain request: {e}")))
 }
 
 /// Create the initial PUK (generation 1), sealed to this device's X25519 key
 /// at the address its user's chain (`chain_json`, see [`own_puk_address`])
-/// names for it.
-/// Returns JSON: { pukState, seedHex, envelope, deviceId } — `deviceId` is the
+/// names for it. The seed is loaded into the mobile state for a later
+/// [`mobile_puk_rotate`]; it is not returned.
+/// Returns JSON: `{ pukState, envelope, deviceId }` — `deviceId` is the
 /// address to store the envelope under (`POST /api/puk/envelopes`).
 #[uniffi::export]
 pub fn mobile_puk_create(chain_json: String) -> Result<String, CryptoError> {
-    with_secrets(|_, ds| {
-        let own = own_puk_address(&chain_json, ds)?;
-        let (puk_state, seed, envelope) =
-            puk::create_initial_puk(&own.x25519_pubkey, &own.device_id)?;
+    let mut guard = state().lock().unwrap();
+    let ds = guard
+        .device_state
+        .as_ref()
+        .filter(|_| guard.secrets.is_some())
+        .ok_or_else(|| {
+            CryptoError::InvalidInput("Device is locked. Enter PIN to unlock.".into())
+        })?;
+    let own = own_puk_address(&chain_json, ds)?;
+    let (puk_state, seed, envelope) = puk::create_initial_puk(&own.x25519_pubkey, &own.device_id)?;
 
-        let result = serde_json::json!({
-            "pukState": serde_json::to_value(&puk_state).map_err(|e| CryptoError::InvalidInput(e.to_string()))?,
-            "seedHex": hex::encode(seed),
-            "envelope": serde_json::to_value(&envelope).map_err(|e| CryptoError::InvalidInput(e.to_string()))?,
-            "deviceId": own.device_id,
-        });
-        serde_json::to_string(&result).map_err(|e| CryptoError::InvalidInput(e.to_string()))
-    })
+    let result = serde_json::json!({
+        "pukState": serde_json::to_value(&puk_state).map_err(|e| CryptoError::InvalidInput(e.to_string()))?,
+        "envelope": serde_json::to_value(&envelope).map_err(|e| CryptoError::InvalidInput(e.to_string()))?,
+        "deviceId": own.device_id,
+    });
+    let answer =
+        serde_json::to_string(&result).map_err(|e| CryptoError::InvalidInput(e.to_string()))?;
+    guard.puk_seed = Some(seed);
+    Ok(answer)
 }
 
-/// Rotate the PUK to a new generation (takes the old seed directly), sealed
-/// to every active device of the user chain `chain_json` (the
-/// `verifySigchain` request) at the address that chain names for it. The
-/// crate picks the recipients from the verified chain, never the host: a
-/// removed device is not one. This device must be an active device of that
-/// chain (see [`crate::hub_chain::rotate_puk_in`]).
+/// Rotate the PUK to a new generation from the seed loaded in the mobile state
+/// (by [`mobile_puk_create`] or [`mobile_puk_unwrap_seed`]; generation
+/// `old_gen`), sealed to every active device of the user chain in
+/// `chain_json` (the PUK chain request) at the address that chain names for
+/// it. The crate picks the recipients from the verified chain, never the host:
+/// a removed device is not one, and a served chain that does not extend the
+/// held head is refused. This device must be an active device of that chain
+/// (see [`crate::hub_chain::rotate_puk_in`]).
+///
+/// The loaded seed is cleared afterwards: open this device's own new envelope
+/// ([`mobile_puk_unwrap_seed`]) to load the new generation.
 #[uniffi::export]
-pub fn mobile_puk_rotate(
-    old_seed_hex: String,
-    old_gen: u32,
-    chain_json: String,
-) -> Result<RotatePukResult, CryptoError> {
-    let old_seed_hex = Zeroizing::new(old_seed_hex);
-    let old_seed = Zeroizing::new(crate::encryption::secret_from_hex(&old_seed_hex)?);
-    let request: serde_json::Value = serde_json::from_str(&chain_json)
-        .map_err(|e| CryptoError::InvalidFormat(format!("PUK chain request: {e}")))?;
-    with_secrets(|_, ds| {
-        crate::hub_chain::rotate_puk_in(
-            &old_seed,
-            old_gen,
-            request,
-            &ds.signing_pubkey_hex,
-            &ds.encryption_pubkey_hex,
-        )
-    })
+pub fn mobile_puk_rotate(old_gen: u32, chain_json: String) -> Result<RotatePukResult, CryptoError> {
+    let request = puk_chain_request(&chain_json)?;
+    let mut guard = state().lock().unwrap();
+    let ds = guard
+        .device_state
+        .as_ref()
+        .filter(|_| guard.secrets.is_some())
+        .ok_or_else(|| {
+            CryptoError::InvalidInput("Device is locked. Enter PIN to unlock.".into())
+        })?;
+    let old_seed = guard.puk_seed.as_ref().ok_or_else(|| {
+        CryptoError::InvalidInput("No PUK seed loaded. Unwrap or create the PUK first.".into())
+    })?;
+    let result = crate::hub_chain::rotate_puk_in(
+        old_seed,
+        old_gen,
+        request,
+        &ds.signing_pubkey_hex,
+        &ds.encryption_pubkey_hex,
+    )?;
+    guard.puk_seed = None;
+    Ok(result)
 }
 
-/// Unwrap a PUK seed sealed to this device (`Shape::PukSeed`, bound to the
+/// Open a PUK seed sealed to this device (`Shape::PukSeed`, bound to the
 /// sigchain device ID its user's chain `chain_json` names for it — see
-/// [`own_puk_address`]) using the device's X25519 key.
+/// [`own_puk_address`]) with the device's X25519 key, and load it into the
+/// mobile state. The seed is not returned.
 #[uniffi::export]
 pub fn mobile_puk_unwrap_seed(
     envelope: HpkeEnvelope,
     chain_json: String,
-) -> Result<String, CryptoError> {
-    with_secrets(|secrets, ds| {
-        let own = own_puk_address(&chain_json, ds)?;
-        let seed = puk::open_puk_seed(&secrets.encryption_seed, &own, &envelope)?;
-        Ok(hex::encode(seed.as_ref()))
-    })
-}
-
-/// Derive PUK subkeys for a given seed + generation (stateless).
-#[uniffi::export]
-pub fn mobile_puk_derive_state(seed_hex: String, generation: u32) -> Result<PukState, CryptoError> {
-    let seed_hex = Zeroizing::new(seed_hex);
-    let seed = crate::encryption::secret_from_hex(&seed_hex)?;
-    Ok(puk::derive_puk_subkeys(&seed, generation))
+) -> Result<(), CryptoError> {
+    let mut guard = state().lock().unwrap();
+    let (secrets, ds) = match (guard.secrets.as_ref(), guard.device_state.as_ref()) {
+        (Some(secrets), Some(ds)) => (secrets, ds),
+        _ => {
+            return Err(CryptoError::InvalidInput(
+                "Device is locked. Enter PIN to unlock.".into(),
+            ))
+        }
+    };
+    let own = own_puk_address(&chain_json, ds)?;
+    let seed = puk::open_puk_seed(&secrets.encryption_seed, &own, &envelope)?;
+    guard.puk_seed = Some(seed);
+    Ok(())
 }
 
 // ── Sigchain operations ────────────────────────────────────────────
@@ -1752,8 +1812,44 @@ mod tests {
         .unwrap()
     }
 
+    /// The PUK chain request for `links` from a device that verified exactly
+    /// them: its held head is their last link.
     fn chain_request(links: &[SigchainLink]) -> String {
-        serde_json::json!({ "links": links }).to_string()
+        chain_request_held_at(links, links)
+    }
+
+    /// The PUK chain request for `served` from a device whose held head is the
+    /// last link of `held` (#4042).
+    fn chain_request_held_at(served: &[SigchainLink], held: &[SigchainLink]) -> String {
+        let head = held.last().unwrap();
+        let genesis: serde_json::Value = serde_json::from_str(&held[0].payload_json).unwrap();
+        serde_json::json!({
+            "links": served,
+            "heldHead": {"userPubkey": genesis["devicePubkey"], "seq": head.seq, "hash": head.entry_hash},
+        })
+        .to_string()
+    }
+
+    /// The PUK seed loaded in this thread's mobile session, if any. Only a
+    /// test inside the crate can read it; no export returns it (#4041).
+    fn loaded_puk_seed() -> Option<[u8; 32]> {
+        state().lock().unwrap().puk_seed.as_deref().copied()
+    }
+
+    /// Sign `payload_json` in the mobile session as the link after `chain`.
+    fn mobile_append(chain: &mut Vec<SigchainLink>, payload_json: String) {
+        let prev = chain.last().map(|l| l.entry_hash.clone());
+        let seq = chain.len() as u64 + 1;
+        chain.push(
+            mobile_sigchain_create_link(
+                format!("l{seq}"),
+                seq,
+                prev,
+                "2026-12-24T00:00:00Z".into(),
+                payload_json,
+            )
+            .unwrap(),
+        );
     }
 
     #[test]
@@ -1766,11 +1862,152 @@ mod tests {
         assert_eq!(puk_value["pukState"]["generation"], 1);
         assert_eq!(puk_value["deviceId"], "puk-dev");
 
-        let seed_hex = puk_value["seedHex"].as_str().unwrap().to_string();
-        assert_eq!(seed_hex.len(), 64);
-        let envelope: HpkeEnvelope = serde_json::from_value(puk_value["envelope"].clone()).unwrap();
-        assert_eq!(mobile_puk_unwrap_seed(envelope, chain).unwrap(), seed_hex);
+        // The seed stays in the session: the answer carries the envelope and
+        // the public state, and nothing else (#4041).
+        let mut keys: Vec<&str> = puk_value
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        keys.sort_unstable();
+        assert_eq!(keys, ["deviceId", "envelope", "pukState"]);
+        let seed = loaded_puk_seed().expect("create loads the seed into the session");
+        assert_eq!(
+            puk::derive_puk_subkeys(&seed, 1).dh_pubkey_hex,
+            puk_value["pukState"]["dhPubkeyHex"]
+        );
 
+        // Opening the envelope loads the same seed, and returns nothing.
+        let envelope: HpkeEnvelope = serde_json::from_value(puk_value["envelope"].clone()).unwrap();
+        state().lock().unwrap().puk_seed = None;
+        mobile_puk_unwrap_seed(envelope, chain).unwrap();
+        assert_eq!(loaded_puk_seed(), Some(seed));
+
+        let _ = mobile_generate_and_load("puk-dev-2".into(), "12345678".into());
+        assert_eq!(loaded_puk_seed(), None, "loading a device clears the seed");
+        mobile_lock();
+        assert_eq!(loaded_puk_seed(), None, "locking clears the seed");
+    }
+
+    /// #4041: open loads the seed, rotate consumes it, lock clears it — and a
+    /// rotation with no seed loaded is refused rather than taking one from the
+    /// host, which no export accepts.
+    #[test]
+    fn the_puk_seed_moves_through_the_session_only() {
+        let _ = mobile_generate_and_load("seed-dev".into(), "12345678".into()).unwrap();
+        let chain = chain_request(&[mobile_genesis()]);
+        let created: serde_json::Value =
+            serde_json::from_str(&mobile_puk_create(chain.clone()).unwrap()).unwrap();
+        let gen1 = loaded_puk_seed().unwrap();
+        let envelope: HpkeEnvelope = serde_json::from_value(created["envelope"].clone()).unwrap();
+
+        let rotated = mobile_puk_rotate(1, chain.clone()).unwrap();
+        assert_eq!(loaded_puk_seed(), None, "a rotation consumes the seed");
+        assert!(
+            mobile_puk_rotate(1, chain.clone()).is_err(),
+            "no seed is loaded to rotate from"
+        );
+
+        mobile_puk_unwrap_seed(envelope, chain.clone()).unwrap();
+        assert_eq!(loaded_puk_seed(), Some(gen1));
+        mobile_puk_unwrap_seed(rotated.device_envelopes[0].envelope.clone(), chain).unwrap();
+        let gen2 = loaded_puk_seed().unwrap();
+        assert_eq!(
+            puk::derive_puk_subkeys(&gen2, 2).dh_pubkey_hex,
+            rotated.state.dh_pubkey_hex
+        );
+        mobile_lock();
+        assert_eq!(loaded_puk_seed(), None);
+    }
+
+    /// #4041: the generic open never hands a PUK seed to the host — not the
+    /// envelope create returns, nor one sealed to a recovery group — though
+    /// both are valid envelopes the device key opens.
+    #[test]
+    fn mobile_shape_open_refuses_a_puk_seed() {
+        let _ = mobile_generate_and_load("open-dev".into(), "12345678".into()).unwrap();
+        let chain = chain_request(&[mobile_genesis()]);
+        let created: serde_json::Value =
+            serde_json::from_str(&mobile_puk_create(chain).unwrap()).unwrap();
+        let envelope: HpkeEnvelope = serde_json::from_value(created["envelope"].clone()).unwrap();
+        let fields = vec!["open-dev".to_string()];
+        assert!(
+            with_secrets(|secrets, _| Ok(shape::open_from(
+                &secrets.encryption_seed,
+                Shape::PukSeed,
+                &fields,
+                &envelope
+            )
+            .is_ok()))
+            .unwrap(),
+            "the envelope must be valid, or the refusal proves nothing"
+        );
+        assert!(mobile_shape_open(Shape::PukSeed, fields, envelope).is_err());
+
+        let ds = mobile_get_device_state().unwrap();
+        let recovery = shape::seal_to(
+            &ds.encryption_pubkey_hex,
+            Shape::RecoveryPukSeed,
+            &[],
+            &[7u8; 32],
+        )
+        .unwrap();
+        assert!(mobile_shape_open(Shape::RecoveryPukSeed, vec![], recovery).is_err());
+        mobile_lock();
+    }
+
+    /// #4042: a served chain cut short before a `device_remove` still verifies,
+    /// with the removed device active. The mobile rotation and `pukAddresses`
+    /// both refuse it against the head this device holds, so the removed
+    /// device is never sealed to; the chain the device holds rotates as usual.
+    #[test]
+    fn a_chain_cut_short_before_a_device_remove_is_refused_on_mobile() {
+        let _ = mobile_generate_and_load("dev-a".into(), "12345678".into()).unwrap();
+        let ds = mobile_get_device_state().unwrap();
+        let removed = DeviceSecrets::generate();
+        let removed_pk = hex::encode(removed.signing_pubkey().to_bytes());
+        let removed_kem = hex::encode(removed.kem_pubkey());
+        let mut chain = vec![mobile_genesis()];
+        mobile_append(
+            &mut chain,
+            serde_json::json!({
+                "type": "device_add",
+                "deviceId": "dev-b",
+                "devicePubkey": removed_pk,
+                "deviceEncryptionPubkey": hex::encode(removed.encryption_pubkey().to_bytes()),
+                "encryptionPubkey": removed_kem,
+                "format": sigchain::DEVICE_KEM_FORMAT,
+                "pop": sigchain::sign_device_pop(&removed, &ds.signing_pubkey_hex, &removed_kem, sigchain::DEVICE_KEM_FORMAT).unwrap(),
+            })
+            .to_string(),
+        );
+        mobile_append(
+            &mut chain,
+            serde_json::json!({"type": "device_remove", "deviceId": "dev-b", "devicePubkey": removed_pk})
+                .to_string(),
+        );
+        mobile_puk_create(chain_request(&chain)).unwrap();
+
+        let cut = chain_request_held_at(&chain[..2], &chain);
+        let not_extended = |e: CryptoError| assert_eq!(e.code(), "puk_head_not_extended", "{e}");
+        not_extended(mobile_puk_rotate(1, cut.clone()).unwrap_err());
+        assert!(
+            loaded_puk_seed().is_some(),
+            "a refused rotation keeps the seed"
+        );
+        let mut addresses: serde_json::Value = serde_json::from_str(&cut).unwrap();
+        addresses["op"] = "pukAddresses".into();
+        not_extended(mobile_hub_chain(addresses.to_string()).unwrap_err());
+        not_extended(mobile_puk_create(cut.clone()).unwrap_err());
+
+        let rotated = mobile_puk_rotate(1, chain_request(&chain)).unwrap();
+        let ids: Vec<&str> = rotated
+            .device_envelopes
+            .iter()
+            .map(|e| e.device_id.as_str())
+            .collect();
+        assert_eq!(ids, ["dev-a"], "the removed device is not a recipient");
         mobile_lock();
     }
 
@@ -1788,7 +2025,7 @@ mod tests {
         let created: serde_json::Value =
             serde_json::from_str(&mobile_puk_create(chain.clone()).unwrap()).unwrap();
         assert_eq!(created["deviceId"], "original-dev");
-        let gen1_seed = created["seedHex"].as_str().unwrap().to_string();
+        let gen1_seed = loaded_puk_seed().unwrap();
         let gen1_envelope: HpkeEnvelope =
             serde_json::from_value(created["envelope"].clone()).unwrap();
         let recovery_key = crate::backup::generate_recovery_key();
@@ -1805,6 +2042,7 @@ mod tests {
         .unwrap();
         assert_eq!(restored.state.device_id, "restored-dev");
         assert_ne!(restored.state.device_id, "original-dev");
+        assert_eq!(loaded_puk_seed(), None);
 
         // The envelope binds the ID the chain names, so the restored device's
         // local ID does not open it: the address has to come from the chain.
@@ -1821,35 +2059,30 @@ mod tests {
         assert!(!secrets_open_at_local_id);
 
         // Now: the stored generation-1 envelope opens on the restored device.
-        assert_eq!(
-            mobile_puk_unwrap_seed(gen1_envelope, chain.clone()).unwrap(),
-            gen1_seed
-        );
+        mobile_puk_unwrap_seed(gen1_envelope, chain.clone()).unwrap();
+        assert_eq!(loaded_puk_seed(), Some(gen1_seed));
 
         // After a rotation to every device the chain names, which the crate
         // reads from the chain (the restored device is the one the chain names).
-        let rotated = mobile_puk_rotate(gen1_seed.clone(), 1, chain.clone()).unwrap();
+        let rotated = mobile_puk_rotate(1, chain.clone()).unwrap();
         assert_eq!(rotated.device_envelopes.len(), 1);
         assert_eq!(rotated.device_envelopes[0].device_id, "original-dev");
-        let gen2_seed =
-            mobile_puk_unwrap_seed(rotated.device_envelopes[0].envelope.clone(), chain.clone())
-                .unwrap();
-        let gen2 = crate::encryption::secret_from_hex(&gen2_seed).unwrap();
+        mobile_puk_unwrap_seed(rotated.device_envelopes[0].envelope.clone(), chain.clone())
+            .unwrap();
+        let gen2 = loaded_puk_seed().unwrap();
         assert_eq!(
             puk::derive_puk_subkeys(&gen2, 2).dh_pubkey_hex,
             rotated.state.dh_pubkey_hex,
             "the restored device holds the rotated PUK"
         );
         assert_eq!(
-            hex::encode(
-                puk::generation_walk(
-                    &gen2,
-                    2,
-                    1,
-                    std::slice::from_ref(&rotated.clkr_chain_link_hex)
-                )
-                .unwrap()
-            ),
+            puk::generation_walk(
+                &gen2,
+                2,
+                1,
+                std::slice::from_ref(&rotated.clkr_chain_link_hex)
+            )
+            .unwrap(),
             gen1_seed,
             "and reaches generation 1 through the CLKR link"
         );
@@ -1866,6 +2099,7 @@ mod tests {
         let st = MobileState::new();
         assert_option_zeroize_on_drop(&st.ephemeral_secret);
         assert_option_zeroize_on_drop(&st.wake_key_secret);
+        assert_option_zeroize_on_drop(&st.puk_seed);
     }
 
     /// The keyring opens only the hubs and epochs it was handed (#2999), and is
@@ -2355,12 +2589,28 @@ mod v2_vector_tests {
         let shape_of =
             |v: &serde_json::Value| -> Shape { serde_json::from_value(v.clone()).unwrap() };
         for p in f["positives"].as_array().unwrap() {
-            let pt = mobile_shape_open(
-                shape_of(&p["shape"]),
-                strings(&p["aadFields"]),
-                serde_json::from_value(p["envelope"].clone()).unwrap(),
-            )
-            .unwrap();
+            let shape = shape_of(&p["shape"]);
+            let envelope: HpkeEnvelope = serde_json::from_value(p["envelope"].clone()).unwrap();
+            if shape.holds_puk_seed() {
+                // A PUK seed never reaches the host (#4041): the generic open
+                // refuses it, and the vector opens only inside the crate.
+                assert!(
+                    mobile_shape_open(shape, strings(&p["aadFields"]), envelope.clone()).is_err(),
+                    "{shape:?}"
+                );
+                let pt = with_secrets(|secrets, _| {
+                    shape::open_from(
+                        &secrets.encryption_seed,
+                        shape,
+                        &strings(&p["aadFields"]),
+                        &envelope,
+                    )
+                })
+                .unwrap();
+                assert_eq!(hex::encode(&*pt), p["plaintextHex"].as_str().unwrap());
+                continue;
+            }
+            let pt = mobile_shape_open(shape, strings(&p["aadFields"]), envelope).unwrap();
             assert_eq!(pt, p["plaintextHex"].as_str().unwrap());
         }
         for n in f["negatives"].as_array().unwrap() {

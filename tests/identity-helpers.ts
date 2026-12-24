@@ -274,10 +274,15 @@ export async function readIdentityFromPage(page: Page): Promise<PageIdentity> {
     if (envRes.ok) {
       const body = await envRes.json()
       pukEnvelope = { generation: body.generation, envelope: body.envelope }
+      // Every PUK operation is bound to the head this device holds (#4042):
+      // the client recorded it when it verified its chain.
+      const held = await platform.getVerifiedSigchainHead()
+      if (!held) throw new Error('the client holds no verified sigchain head')
+      const heldHead = { userPubkey: held.userPubkey, seq: held.seq, hash: held.hash }
       try {
         // The puk-seed shape binds the id the chain names for this device; Rust
         // (the mock here) verifies the chain and reads it from there (#4036).
-        await platform.pukUnwrapSeedFromState(body.envelope, { links })
+        await platform.pukUnwrapSeedFromState(body.envelope, { links, heldHead })
         pukEnvelopeOpens = true
       } catch {
         pukEnvelopeOpens = false

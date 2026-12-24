@@ -562,19 +562,14 @@ RustBuffer uniffi_llamenos_core_fn_func_mobile_open_shift_field(RustBuffer purpo
 RustBuffer uniffi_llamenos_core_fn_func_mobile_puk_create(RustBuffer chain_json, RustCallStatus *_Nonnull out_status
 );
 #endif
-#ifndef UNIFFI_FFIDEF_UNIFFI_LLAMENOS_CORE_FN_FUNC_MOBILE_PUK_DERIVE_STATE
-#define UNIFFI_FFIDEF_UNIFFI_LLAMENOS_CORE_FN_FUNC_MOBILE_PUK_DERIVE_STATE
-RustBuffer uniffi_llamenos_core_fn_func_mobile_puk_derive_state(RustBuffer seed_hex, uint32_t generation, RustCallStatus *_Nonnull out_status
-);
-#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_LLAMENOS_CORE_FN_FUNC_MOBILE_PUK_ROTATE
 #define UNIFFI_FFIDEF_UNIFFI_LLAMENOS_CORE_FN_FUNC_MOBILE_PUK_ROTATE
-RustBuffer uniffi_llamenos_core_fn_func_mobile_puk_rotate(RustBuffer old_seed_hex, uint32_t old_gen, RustBuffer chain_json, RustCallStatus *_Nonnull out_status
+RustBuffer uniffi_llamenos_core_fn_func_mobile_puk_rotate(uint32_t old_gen, RustBuffer chain_json, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_LLAMENOS_CORE_FN_FUNC_MOBILE_PUK_UNWRAP_SEED
 #define UNIFFI_FFIDEF_UNIFFI_LLAMENOS_CORE_FN_FUNC_MOBILE_PUK_UNWRAP_SEED
-RustBuffer uniffi_llamenos_core_fn_func_mobile_puk_unwrap_seed(RustBuffer envelope, RustBuffer chain_json, RustCallStatus *_Nonnull out_status
+void uniffi_llamenos_core_fn_func_mobile_puk_unwrap_seed(RustBuffer envelope, RustBuffer chain_json, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_LLAMENOS_CORE_FN_FUNC_MOBILE_RANDOM_BYTES_HEX
@@ -1328,12 +1323,6 @@ uint16_t uniffi_llamenos_core_checksum_func_mobile_open_shift_field(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_LLAMENOS_CORE_CHECKSUM_FUNC_MOBILE_PUK_CREATE
 #define UNIFFI_FFIDEF_UNIFFI_LLAMENOS_CORE_CHECKSUM_FUNC_MOBILE_PUK_CREATE
 uint16_t uniffi_llamenos_core_checksum_func_mobile_puk_create(void
-    
-);
-#endif
-#ifndef UNIFFI_FFIDEF_UNIFFI_LLAMENOS_CORE_CHECKSUM_FUNC_MOBILE_PUK_DERIVE_STATE
-#define UNIFFI_FFIDEF_UNIFFI_LLAMENOS_CORE_CHECKSUM_FUNC_MOBILE_PUK_DERIVE_STATE
-uint16_t uniffi_llamenos_core_checksum_func_mobile_puk_derive_state(void
     
 );
 #endif

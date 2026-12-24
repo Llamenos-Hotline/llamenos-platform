@@ -140,6 +140,34 @@ impl Shape {
         }
     }
 
+    /// Whether the plaintext is a PUK seed. A PUK seed never crosses a host
+    /// boundary (#4041): every host-facing generic open — the mobile
+    /// `mobile_shape_open`, the server's `ffi_shape_open` and the desktop's
+    /// webview allow-list — refuses these shapes, and the seed is opened only
+    /// inside a Rust session (`puk::open_puk_seed`). The match is exhaustive so
+    /// that a new shape has to answer the question.
+    pub const fn holds_puk_seed(self) -> bool {
+        match self {
+            Self::PukSeed | Self::RecoveryPukSeed => true,
+            Self::NoteKey
+            | Self::FileKey
+            | Self::FileMetadataKey
+            | Self::ContactProfileKey
+            | Self::ContactIdKey
+            | Self::HubKey
+            | Self::FirehoseWindowKey
+            | Self::MessageKey
+            | Self::CallMetaKey
+            | Self::AuditUserKey
+            | Self::PushWake
+            | Self::PushFull
+            | Self::PlatformRoleName
+            | Self::PlatformRoleDescription
+            | Self::RecoveryGroupShare
+            | Self::RecoveryShareContribution => false,
+        }
+    }
+
     /// What the plaintext is.
     pub const fn payload(self) -> Payload {
         match self {

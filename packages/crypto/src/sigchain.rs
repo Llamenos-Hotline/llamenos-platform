@@ -557,9 +557,10 @@ pub fn imported_identity_init(
     )?;
 
     let encryption_pubkey_hex = hex::encode(secrets.encryption_pubkey().to_bytes());
-    let (state, mut seed, puk_envelope) =
+    // The seed is `Zeroizing`: dropping it here erases it.
+    let (state, seed, puk_envelope) =
         crate::puk::create_initial_puk(&encryption_pubkey_hex, device_id)?;
-    zeroize::Zeroize::zeroize(&mut seed);
+    drop(seed);
     let epoch_payload = serde_json::to_string(&serde_json::json!({
         "type": "puk_epoch",
         "generation": state.generation,

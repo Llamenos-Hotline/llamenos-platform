@@ -34,7 +34,9 @@ use crate::errors::CryptoError;
 use crate::hpke_envelope::HpkeEnvelope;
 use crate::labels::{LABEL_PUK_DH, LABEL_PUK_PREVIOUS_GEN, LABEL_PUK_SECRETBOX, LABEL_PUK_SIGN};
 use crate::shape::{open_key_from, seal_to, Shape};
-use crate::sigchain::{verify_sigchain, SigchainLink, SigchainVerifiedState};
+#[cfg(test)]
+use crate::sigchain::verify_sigchain;
+use crate::sigchain::{SigchainLink, SigchainVerifiedState};
 
 type HmacSha256 = Hmac<Sha256>;
 
@@ -242,13 +244,18 @@ pub(crate) fn own_puk_address_of(
 /// `recovery_device_add` is verified in its hubs' context through
 /// [`crate::hub_chain::call`]'s `pukAddresses`). These are the recipients of
 /// a PUK rotation ([`crate::hub_chain::rotate_puk_in`]).
-pub fn puk_addresses(links: &[SigchainLink]) -> Result<Vec<PukAddress>, CryptoError> {
+///
+/// Test-only: it judges the chain without the device's held head, which every
+/// host-facing PUK operation requires (#4042).
+#[cfg(test)]
+pub(crate) fn puk_addresses(links: &[SigchainLink]) -> Result<Vec<PukAddress>, CryptoError> {
     puk_addresses_of(links, &verify_sigchain(links)?)
 }
 
 /// This device's PUK address in the user chain `links`, after verifying it
-/// (see [`own_puk_address_of`]).
-pub fn own_puk_address(
+/// (see [`own_puk_address_of`]). Test-only, like [`puk_addresses`].
+#[cfg(test)]
+pub(crate) fn own_puk_address(
     links: &[SigchainLink],
     device_pubkey: &str,
     x25519_pubkey: &str,
@@ -327,9 +334,10 @@ pub fn derive_secretbox_key(seed: &[u8; 32], generation: u32) -> [u8; 32] {
 pub fn create_initial_puk(
     device_encryption_pubkey_hex: &str,
     device_id: &str,
-) -> Result<(PukState, [u8; 32], HpkeEnvelope), CryptoError> {
+) -> Result<(PukState, Zeroizing<[u8; 32]>, HpkeEnvelope), CryptoError> {
     // `Zeroizing`: the `?` on the seal below would otherwise skip any trailing
-    // wipe. The caller gets a copy by value; this local is erased on every exit.
+    // wipe. The caller gets the same `Zeroizing` seed, never a bare copy, so it
+    // is erased wherever the caller drops it.
     let mut seed = Zeroizing::new([0u8; 32]);
     getrandom::getrandom(&mut *seed).expect("getrandom failed");
 
@@ -343,7 +351,7 @@ pub fn create_initial_puk(
         seed.as_slice(),
     )?;
 
-    Ok((state, *seed, envelope))
+    Ok((state, seed, envelope))
 }
 
 /// Rotate the PUK: generate new seed, create CLKR chain link, seal to `recipients`.
@@ -573,6 +581,24 @@ mod tests {
         .to_string()
     }
 
+    /// The PUK request for `chain` as served, held at its own head: what a
+    /// device that verified exactly `chain` passes.
+    fn request(chain: &[SigchainLink]) -> serde_json::Value {
+        request_held_at(chain, chain)
+    }
+
+    /// The PUK request for `served`, from a device whose held head is the
+    /// last link of `held`.
+    fn request_held_at(served: &[SigchainLink], held: &[SigchainLink]) -> serde_json::Value {
+        let head = held.last().unwrap();
+        let user = &serde_json::from_str::<serde_json::Value>(&held[0].payload_json).unwrap()
+            ["devicePubkey"];
+        serde_json::json!({
+            "links": served,
+            "heldHead": {"userPubkey": user, "seq": head.seq, "hash": head.entry_hash},
+        })
+    }
+
     /// The addresses come from the chain's adding links, for the devices it
     /// still authorises, under the IDs those links name.
     #[test]
@@ -738,14 +764,9 @@ mod tests {
     #[test]
     fn a_rotation_never_reaches_a_device_the_chain_removed() {
         let (a, b, c, chain) = chain_with_a_removed_device();
-        let rotated = crate::hub_chain::rotate_puk_in(
-            &[7u8; 32],
-            1,
-            serde_json::json!({ "links": chain }),
-            &pk(&a),
-            &x25519(&a),
-        )
-        .unwrap();
+        let rotated =
+            crate::hub_chain::rotate_puk_in(&[7u8; 32], 1, request(&chain), &pk(&a), &x25519(&a))
+                .unwrap();
         let ids: Vec<&str> = rotated
             .device_envelopes
             .iter()
@@ -789,7 +810,7 @@ mod tests {
         assert!(crate::hub_chain::rotate_puk_in(
             &[7u8; 32],
             1,
-            serde_json::json!({ "links": chain }),
+            request(&chain),
             &pk(&a),
             &x25519(&a),
         )
@@ -814,7 +835,7 @@ mod tests {
             match crate::hub_chain::rotate_puk_in(
                 &[7u8; 32],
                 1,
-                serde_json::json!({ "links": links }),
+                request(links),
                 &pk(device),
                 &x25519(device),
             ) {
@@ -854,15 +875,135 @@ mod tests {
         refused(own_puk_address(&chain, &pk(&a), &x25519(&a)).map(|_| ()));
         refused(own_puk_address(&chain, &pk(&b), &x25519(&b)).map(|_| ()));
         refused(
-            crate::hub_chain::rotate_puk_in(
-                &[7u8; 32],
-                1,
-                serde_json::json!({ "links": chain }),
-                &pk(&a),
-                &x25519(&a),
-            )
-            .map(|_| ()),
+            crate::hub_chain::rotate_puk_in(&[7u8; 32], 1, request(&chain), &pk(&a), &x25519(&a))
+                .map(|_| ()),
         );
+    }
+
+    fn refused_not_extended<T: std::fmt::Debug>(r: Result<T, CryptoError>) {
+        match r {
+            Err(CryptoError::SigchainRejected { code, .. }) => {
+                assert_eq!(code, "puk_head_not_extended")
+            }
+            other => panic!("expected puk_head_not_extended, got {other:?}"),
+        }
+    }
+
+    /// #4042: a server that serves the chain cut short before a
+    /// `device_remove` serves a chain that still verifies, and in which the
+    /// removed device is active. Against the head the device holds — the
+    /// chain with the removal — the rotation, `pukAddresses` and the device's
+    /// own address are all refused, so the removed device is never sealed to.
+    #[test]
+    fn a_chain_cut_short_before_a_device_remove_is_refused() {
+        let (a, b, _, chain) = chain_with_a_removed_device();
+        let cut = &chain[..3];
+        assert!(
+            puk_addresses(cut)
+                .unwrap()
+                .iter()
+                .any(|addr| addr.device_pubkey == pk(&b)),
+            "on its own the cut chain verifies, with the removed device active"
+        );
+        let served = request_held_at(cut, &chain);
+        refused_not_extended(crate::hub_chain::rotate_puk_in(
+            &[7u8; 32],
+            1,
+            served.clone(),
+            &pk(&a),
+            &x25519(&a),
+        ));
+        refused_not_extended(crate::hub_chain::call("pukAddresses", served.clone()));
+        refused_not_extended(crate::hub_chain::own_puk_address_in(
+            served,
+            &pk(&a),
+            &x25519(&a),
+        ));
+    }
+
+    /// A served chain that extends the held head is the device's chain moved
+    /// on: it is taken, and its removal is honoured.
+    #[test]
+    fn a_strict_extension_of_the_held_head_is_taken() {
+        let (a, b, _, chain) = chain_with_a_removed_device();
+        let rotated = crate::hub_chain::rotate_puk_in(
+            &[7u8; 32],
+            1,
+            request_held_at(&chain, &chain[..3]),
+            &pk(&a),
+            &x25519(&a),
+        )
+        .unwrap();
+        let ids: Vec<&str> = rotated
+            .device_envelopes
+            .iter()
+            .map(|e| e.device_id.as_str())
+            .collect();
+        assert_eq!(ids, ["dev-a", "dev-c"]);
+        let answer =
+            crate::hub_chain::call("pukAddresses", request_held_at(&chain, &chain[..1])).unwrap();
+        assert_eq!(answer["headSeq"], 4);
+        assert!(!answer["addresses"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|addr| addr["devicePubkey"] == pk(&b)));
+    }
+
+    /// A served chain with another link at the held seq (a rewrite), a chain
+    /// shorter than the head, and another user's chain are all refused.
+    #[test]
+    fn a_rewritten_or_another_users_chain_is_refused_against_the_held_head() {
+        let (a, _, c, chain) = chain_with_a_removed_device();
+        let mut rewritten = chain[..3].to_vec();
+        link(
+            &mut rewritten,
+            &a,
+            "dev-a",
+            serde_json::json!({"type": "device_remove", "deviceId": "dev-c", "devicePubkey": pk(&c)})
+                .to_string(),
+        );
+        refused_not_extended(crate::hub_chain::call(
+            "pukAddresses",
+            request_held_at(&rewritten, &chain),
+        ));
+
+        let other = DeviceSecrets::generate();
+        let mut other_chain = Vec::new();
+        link(
+            &mut other_chain,
+            &other,
+            "dev-o",
+            user_init_payload(&other, "dev-o").unwrap(),
+        );
+        // Same seq and length as a held head of `chain[..1]`, another user.
+        refused_not_extended(crate::hub_chain::call(
+            "pukAddresses",
+            request_held_at(&other_chain, &chain[..1]),
+        ));
+        // A held head at seq 0 names no link.
+        let mut zero = request(&chain);
+        zero["heldHead"]["seq"] = 0.into();
+        refused_not_extended(crate::hub_chain::call("pukAddresses", zero));
+    }
+
+    /// No PUK operation runs on a served chain alone: a request without the
+    /// held head is refused before anything is verified.
+    #[test]
+    fn a_request_without_the_held_head_is_refused() {
+        let (a, _, _, chain) = chain_with_a_removed_device();
+        let bare = serde_json::json!({ "links": chain });
+        for r in [
+            crate::hub_chain::call("pukAddresses", bare.clone()).map(|_| ()),
+            crate::hub_chain::own_puk_address_in(bare.clone(), &pk(&a), &x25519(&a)).map(|_| ()),
+            crate::hub_chain::rotate_puk_in(&[7u8; 32], 1, bare.clone(), &pk(&a), &x25519(&a))
+                .map(|_| ()),
+        ] {
+            match r {
+                Err(CryptoError::InvalidFormat(msg)) => assert!(msg.contains("heldHead"), "{msg}"),
+                other => panic!("expected a refused request, got {other:?}"),
+            }
+        }
     }
 
     #[test]
@@ -906,7 +1047,7 @@ mod tests {
         let recovered =
             hpke_open(&envelope, &sk_hex, LABEL_PUK_WRAP_TO_DEVICE, aad.as_bytes()).unwrap();
         assert_eq!(recovered.len(), 32);
-        assert_eq!(&recovered, &seed);
+        assert_eq!(&recovered[..], &seed[..]);
 
         // Verify subkeys match
         let derived_state = derive_puk_subkeys(&seed, 1);
@@ -960,7 +1101,7 @@ mod tests {
         let secretbox_key = derive_secretbox_key(&new_seed, 2);
         let recovered_old_seed =
             decrypt_clkr_link(&result.clkr_chain_link_hex, &secretbox_key, 2).unwrap();
-        assert_eq!(recovered_old_seed, seed1);
+        assert_eq!(recovered_old_seed, *seed1);
     }
 
     #[test]
