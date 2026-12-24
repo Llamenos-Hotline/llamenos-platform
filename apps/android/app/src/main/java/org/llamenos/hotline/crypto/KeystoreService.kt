@@ -14,6 +14,7 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 import javax.inject.Inject
 import javax.inject.Singleton
+import org.llamenos.hotline.logging.AppLog
 
 /**
  * PIN lockout state for brute-force protection.
@@ -132,7 +133,9 @@ class KeystoreService @Inject constructor(
      * Clear all stored values. Used during account reset / logout.
      */
     override fun clear() {
-        prefs.edit().clear().apply()
+        // Synchronous: a lock that follows may end the process (#4065), and an async write
+        // still queued then never reaches the disk.
+        if (!prefs.edit().clear().commit()) AppLog.e(TAG, "Clearing the keystore did not reach the disk")
     }
 
     /**
@@ -231,8 +234,9 @@ class KeystoreService @Inject constructor(
      * Removes all EncryptedSharedPreferences entries and invalidates the MasterKey.
      */
     fun wipeAll() {
-        // Clear ALL EncryptedSharedPreferences — no hardcoded key list
-        prefs.edit().clear().apply()
+        // Clear ALL EncryptedSharedPreferences — no hardcoded key list. Synchronous: the lock
+        // that follows may end the process (#4065).
+        if (!prefs.edit().clear().commit()) AppLog.e(TAG, "Wiping the keystore did not reach the disk")
         // Also delete the MasterKey and wake key from AndroidKeyStore
         try {
             val keyStore = java.security.KeyStore.getInstance("AndroidKeyStore")
@@ -249,7 +253,7 @@ class KeystoreService @Inject constructor(
      * This is a destructive, irrecoverable operation.
      */
     private fun wipeAllKeys() {
-        prefs.edit().clear().apply()
+        if (!prefs.edit().clear().commit()) AppLog.e(TAG, "Wiping the keys did not reach the disk")
     }
 
     // ── Biometric-protected PIN storage ─────────────────────────────────────
@@ -427,5 +431,6 @@ class KeystoreService @Inject constructor(
         private const val BIOMETRIC_TRANSFORMATION = "AES/GCM/NoPadding"
         private const val BIOMETRIC_KEY_SIZE = 256
         private const val BIOMETRIC_GCM_TAG_LENGTH = 128
+        private const val TAG = "KeystoreService"
     }
 }

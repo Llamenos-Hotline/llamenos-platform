@@ -638,8 +638,9 @@ class AuthViewModel @Inject constructor(
 
     private fun clearLocalIdentity() {
         webSocketService.disconnect()
+        // The store is cleared (synchronously) before the lock: a lock whose native clear fails
+        // ends the process (#4065). lock() also clears the server event keys.
         keystoreService.clear()
-        cryptoService.clearServerEventKeys()
         cryptoService.lock()
         _uiState.value = AuthUiState()
     }

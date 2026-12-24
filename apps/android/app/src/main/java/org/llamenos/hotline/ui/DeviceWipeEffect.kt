@@ -54,9 +54,8 @@ private fun wipeLocalState(
         .edit().clear().commit()
     // Clear app cache directory
     context.cacheDir.listFiles()?.forEach { it.deleteRecursively() }
-    // Zeroize Rust crypto state (server event keys; lock() zeroes device keys and the keyring).
-    // Last: a lock whose native clear fails ends the process (#4065), and everything on disk
-    // must already be gone by then.
-    cryptoService.clearServerEventKeys()
+    // Zeroize Rust crypto state: lock() zeroes the device keys, the server event keys and the
+    // keyring. Last: a lock whose native clear fails ends the process (#4065), and everything
+    // on disk must already be gone by then.
     cryptoService.lock()
 }

@@ -3,6 +3,7 @@ package org.llamenos.hotline.ui
 import androidx.compose.ui.test.junit4.createComposeRule
 import io.mockk.mockk
 import io.mockk.verify
+import io.mockk.verifyOrder
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -66,8 +67,13 @@ class DeviceWipeEffectTest {
 
             assertEquals("user-erasure", wipedReason)
             verify(exactly = 1) { keystore.wipeAll() }
-            verify(exactly = 1) { relay.crypto.clearServerEventKeys() }
             verify(exactly = 1) { relay.crypto.lock() }
+            // The disk is wiped before the lock: a lock whose native clear fails ends the
+            // process (#4065), and nothing on disk may outlive the wipe.
+            verifyOrder {
+                keystore.wipeAll()
+                relay.crypto.lock()
+            }
         }
     }
 }

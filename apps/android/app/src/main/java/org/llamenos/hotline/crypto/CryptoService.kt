@@ -1222,11 +1222,6 @@ class CryptoService @Inject constructor(
 
     // ---- Key material cleared on wipe ----
 
-    /** Zeroize the relay-event keys held in Rust (a wipe or sign-out). */
-    fun clearServerEventKeys() {
-        if (nativeLibLoaded) org.llamenos.core.mobileClearServerEventKeys()
-    }
-
     // ---- Shamir Secret Sharing ----
 
     suspend fun shamirSplit(secretHex: String, total: Int, threshold: Int): List<ShamirShare> =
