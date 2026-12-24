@@ -5051,9 +5051,9 @@
     "adminMemberlessRefusal": "Hub yo'o koo administrador, ña kuu chuva'a ni iin tutu ña tee ní (tu'un ña sá'a ñayuu ña káná nu tu'un ña íyo xa, chuva'a va). Iin miembro ña kuu kunda'a roles kuni kuni ta'u iin rol administrador nda'a iin miembro ña íyo."
   },
   "oneTap": {
-    "notLocked": "Not locked. Tap Lock again.",
-    "logoutNotStarted": "Log out did not start. Tap Log Out again.",
-    "panicWipeNotStarted": "Emergency wipe did not start. Tap it again.",
-    "callNotEnded": "Call not ended. Tap Hang Up again."
+    "notLocked": "Ñá ni̱ kúu bloquear. Kida tuku Bloquear App.",
+    "logoutNotStarted": "Ñá ni̱ kúu keta. Kida tuku Keta.",
+    "panicWipeNotStarted": "Ñá ni̱ kúu Borrado de Emergencia. Kida tuku.",
+    "callNotEnded": "Ñá ni̱ ndíꞌi llamada. Kida tuku Sandíꞌi."
   }
 }
