@@ -64,6 +64,9 @@ Each learned from a live fleet failure. Full list + failures:
   mismatch is a recorded failure, never a silent skip.
 - **Run every command in the FOREGROUND** — no `&`, `run_in_background`, `nohup`, or a
   Monitor/wait loop; a backgrounded run outlives the session with no terminal status.
+- **Run `bun run prepush "<PR title>"` after committing and before every `git push`**, and fix
+  what it names. It runs the PR-head checks reviewed PRs keep failing (untranslated locales,
+  the orchestrator audits, the release-notes title scope); each failure prints its fix.
 - **Codegen renames are bulk renames** — never a typealias, never a hand-written duplicate.
 - **No non-waiting probe may guard a write** — `isVisible()`/`.first()` around a
   click/fill/toggle is a bug regardless of flakiness.
