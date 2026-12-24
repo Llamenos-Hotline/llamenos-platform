@@ -139,7 +139,9 @@ fn stale_epochs(ctx: &HubContext) -> impl Iterator<Item = (&GroupState, Rotation
 /// nothing new may be sealed to it. It is deliberately looser than the rule a
 /// new link must meet at append ([`missing_epoch_holders`]): an epoch whose
 /// signer has since removed the device it was granted to is still held by
-/// the other members, and sealing to it stays open. A memberless epoch, and a
+/// the other members, and sealing to it stays open. The escrow grant is the
+/// one part of that rule kept: an epoch that names an escrow key is unheld
+/// without a grant to it. A memberless epoch, and a
 /// group none of whose members has an active device of the epoch's format,
 /// is left out: there is nobody to hold it either way, and nothing is sealed
 /// to a memberless one anyway.
@@ -162,8 +164,9 @@ pub fn unheld_epochs(
         let Ok(e32) = u32::try_from(g.epoch) else {
             continue;
         };
-        let format = u32::try_from(ctx.epoch(&g.group, g.epoch)?.format)
-            .map_err(|_| rej("unknown_format", "format > u32"))?;
+        let record = ctx.epoch(&g.group, g.epoch)?;
+        let format =
+            u32::try_from(record.format).map_err(|_| rej("unknown_format", "format > u32"))?;
         let mut devices = Vec::new();
         for m in &g.members {
             if !ctx.is_member(&g.group, m)? {
@@ -179,11 +182,21 @@ pub fn unheld_epochs(
                     .filter_map(|k| grants::rkey_id(format, &k.encryption_pubkey).ok()),
             );
         }
-        let held = existing
+        let granted: Vec<&GrantIndex> = existing
             .iter()
             .filter(|i| i.group == g.group && i.epoch == e32)
+            .collect();
+        let held = granted
+            .iter()
             .any(|i| devices.iter().any(|d| crate::ct_hex_eq(d, &i.rkey_id)));
-        if !devices.is_empty() && !held {
+        // The escrow grant an epoch naming an escrow key must carry (#3247)
+        // is required here too: a replayed epoch topped up with member grants
+        // alone would otherwise be one recovery can never open.
+        let escrowed = record
+            .escrow
+            .as_ref()
+            .is_none_or(|named| granted.iter().any(|i| crate::ct_hex_eq(named, &i.rkey_id)));
+        if (!devices.is_empty() && !held) || !escrowed {
             out.insert((g.group.clone(), g.epoch));
         }
     }
@@ -6258,5 +6271,31 @@ mod tests {
             ("user", "restore")
         );
         j.own_user_group(&vol, "restore");
+    }
+
+    /// An epoch that names an escrow key is unheld without its escrow grant,
+    /// however many members hold it: a replayed epoch topped up with member
+    /// grants alone must not escape the escrow rule the append enforces.
+    #[test]
+    fn an_epoch_missing_its_escrow_grant_is_unheld() {
+        let (admin, escrow) = (device(1), device(9));
+        let mut e = escrowed(&admin, &escrow);
+        e.kr.judge_grant_index(HUB, &index(&e.granted)).unwrap();
+        assert!(e.kr.rotation_pending(HUB).unwrap().is_empty());
+        let escrow_id = rkid(&escrow);
+        let without_escrow: Vec<Grant> = e
+            .granted
+            .iter()
+            .filter(|g| !(g.group == e.members && g.rkey_id == escrow_id))
+            .cloned()
+            .collect();
+        e.kr.judge_grant_index(HUB, &index(&without_escrow))
+            .unwrap();
+        let pending = e.kr.rotation_pending(HUB).unwrap();
+        assert_eq!(pending.len(), 1, "{pending:?}");
+        assert_eq!(
+            (pending[0].group.as_str(), pending[0].reason.as_str()),
+            (e.members.as_str(), "restore")
+        );
     }
 }
