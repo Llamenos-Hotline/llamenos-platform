@@ -127,9 +127,14 @@ gungraun = "0.20"
 name = "wall_clock"
 harness = false
 
+# `required-features`: the thread-key rows mint with a seeded RNG (src/bench_seams.rs).
+# Without the feature this target does not exist, so `cargo bench --bench instructions`
+# says so instead of failing to compile, and `--all-targets` skips it. Lint it with
+# `--features bench-seams` (`bun run crypto:clippy` does).
 [[bench]]
 name = "instructions"
 harness = false
+required-features = ["bench-seams"]
 
 # Argon2id and the hash it is built on run at production cost in the tests
 # (`test-kdf` is off there on purpose: the production parameters are what the

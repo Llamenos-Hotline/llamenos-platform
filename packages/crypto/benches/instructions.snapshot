@@ -61,10 +61,10 @@ v2::seal_grant.device	156180636
 v2::seal_tier.summary_180b_recipients_1	1825846
 v2::seal_tier.summary_180b_recipients_4	7001106
 v2::seal_tier.summary_180b_recipients_8	13945790
-v2::thread_adopt.gen_2	5633714
+v2::thread_adopt.gen_2	5632338
 v2::thread_check_reader_set.gen_2	355439
-v2::thread_check_signer_reads.gen_2	148103037
-v2::thread_mint.gen_2	6746254
-v2::thread_mint_generation_1.server	4705569
-v2::thread_verify_record.gen_2	150603681
+v2::thread_check_signer_reads.gen_2	148103153
+v2::thread_mint.gen_2	6742833
+v2::thread_mint_generation_1.server	4707746
+v2::thread_verify_record.gen_2	150606912
 v2::verify_grant.device	152325135
