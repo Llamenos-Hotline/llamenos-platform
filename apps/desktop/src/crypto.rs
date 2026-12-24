@@ -2018,6 +2018,34 @@ mod v2_vector_tests {
         }
     }
 
+    /// thread-key.json's `plaintext` (#4035), computed here apart from the
+    /// crate: a signed generation's tier plaintext is
+    /// `sk ‖ SHA-256(signing message ‖ signer ‖ u16be(len(signerUser)) ‖ signerUser)`,
+    /// and the three refusals it names are `adoptThread` steps that
+    /// [`v2_vectors_through_the_v2_call_command`] replays to `decryption_failed`.
+    #[test]
+    fn thread_key_plaintext_vector_matches_its_formula() {
+        use sha2::Digest;
+        let f = load("thread-key.json");
+        let p = &f["plaintext"];
+        let hx = |k: &str| hex::decode(p[k].as_str().unwrap()).unwrap();
+        let user = p["signerUser"].as_str().unwrap().as_bytes();
+        let mut m = hx("signingMessageHex");
+        m.extend_from_slice(&hx("signer"));
+        m.extend_from_slice(&u16::try_from(user.len()).unwrap().to_be_bytes());
+        m.extend_from_slice(user);
+        let commitment = sha2::Sha256::digest(&m).to_vec();
+        assert_eq!(commitment, hx("commitmentHex"));
+        let pt = hx("plaintextHex");
+        assert_eq!((pt.len(), &pt[32..]), (64, &commitment[..]));
+        let refusals = strings(&p["refusals"]);
+        assert_eq!(refusals.len(), 3);
+        for name in &refusals {
+            let step = f["steps"].as_array().unwrap().iter().find(|s| s["name"] == name.as_str()).unwrap();
+            assert_eq!((step["op"].as_str(), step["expectCode"].as_str()), (Some("adoptThread"), Some("decryption_failed")), "{name}");
+        }
+    }
+
     /// hub-chain.json (#2963): every case through the `hub_chain_call` command,
     /// the production reader the webview uses — each positive's head and state
     /// hash, each negative's closed code.

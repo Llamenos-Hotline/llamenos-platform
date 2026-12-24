@@ -38,7 +38,11 @@ It never adds a different one:
   device's crate checks the record, checks that the served headers sit inside
   the set, and checks that the secret it opens commits to that record. Any
   hub member can sign a record over a generation's public key; only the
-  key's holders can make the secret commit to one.
+  key's holders can make the secret commit to one. A signed generation's
+  secret is the key and that commitment (64 bytes; generation 1's is the
+  32-byte key alone, wire spec §2.7), and every open checks it: adoption
+  refuses a record its secret does not commit to (`decryption_failed`), as
+  every proof does.
 - A device adds the `admin` group's header to a thread tier that lacks it
   (`addReader`). Every thread's reader rule names `admin`. On a signed
   generation's secret it also adds a group the signed reader set names, such

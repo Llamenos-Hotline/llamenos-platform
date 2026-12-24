@@ -192,6 +192,39 @@ class HubChainVectorTest {
         }
     }
 
+    /**
+     * thread-key.json's `plaintext` (#4035), computed here apart from the crate: a signed
+     * generation's tier plaintext is `sk ‖ SHA-256(signing message ‖ signer ‖
+     * u16be(len(signerUser)) ‖ signerUser)`, and the three refusals it names are
+     * `adoptThread` steps [keyringVectorsReplayThroughMobileV2] replays to `decryption_failed`.
+     */
+    @Test
+    fun threadKeyPlaintextVectorMatchesItsFormula() {
+        val f = load("thread-key.json")
+        val p = f.getValue("plaintext").jsonObject
+        fun hex(k: String) = fixtureHexToBytes(p.getValue(k).jsonPrimitive.content)
+        val user = p.getValue("signerUser").jsonPrimitive.content.toByteArray(Charsets.UTF_8)
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+        digest.update(hex("signingMessageHex"))
+        digest.update(hex("signer"))
+        digest.update(byteArrayOf((user.size shr 8).toByte(), (user.size and 0xff).toByte()))
+        digest.update(user)
+        val commitment = digest.digest()
+        assertTrue("the commitment", commitment.contentEquals(hex("commitmentHex")))
+        val plaintext = hex("plaintextHex")
+        assertEquals(64, plaintext.size)
+        assertTrue("the key, then the commitment", plaintext.copyOfRange(32, 64).contentEquals(commitment))
+        val refusals = p.getValue("refusals").jsonArray.map { it.jsonPrimitive.content }
+        assertEquals(3, refusals.size)
+        val steps = f.getValue("steps").jsonArray.map { it.jsonObject }
+        for (name in refusals) {
+            val step = steps.firstOrNull { it["name"]?.jsonPrimitive?.contentOrNull == name }
+                ?: throw AssertionError("$name is a step")
+            assertEquals(name, "adoptThread", step.getValue("op").jsonPrimitive.content)
+            assertEquals(name, "decryption_failed", step.getValue("expectCode").jsonPrimitive.content)
+        }
+    }
+
     /** A request value `$member` names the fixture's top-level `member`. */
     private fun resolved(f: JsonObject, v: JsonElement): JsonElement {
         val text = (v as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
