@@ -319,7 +319,7 @@ describe('the stage-2 jobs (#2961)', () => {
   })
 
   it("a responder runs the re-wrap pass for the mirror case's admin add only, never as a role manager (#3716)", async () => {
-    mocks.state = stateFor(['conversations:claim-sms'], true, [
+    mocks.state = stateFor(['conversations:claim-sms', 'conversations:read-assigned'], true, [
       { group: 'a'.repeat(32), kind: 'purpose', subject: 'admin', members: [ADMIN] },
       { group: 'b'.repeat(32), kind: 'purpose', subject: 'perm:conversations:claim-sms', members: [MEMBER] },
     ])
@@ -327,8 +327,26 @@ describe('the stage-2 jobs (#2961)', () => {
     expect(mocks.ran).toEqual([`rewrap-admin-add:${'a'.repeat(32)}:hub-1`])
   })
 
-  it('a member of no responders group runs no re-wrap pass', async () => {
+  it('a member the route does not serve runs no re-wrap pass', async () => {
     mocks.state = stateFor(['calls:answer'], true, [{ kind: 'purpose', subject: 'perm:conversations:claim-sms', members: ['f'.repeat(64)] }])
+    await runAll(['hub-1'], MEMBER, [rewrapStaleHeadersJob])
+    expect(mocks.ran).toEqual([])
+  })
+
+  it('an assignee who is no longer a responder still runs the admin add: the job runs for every device the route serves (#4034 review F4)', async () => {
+    mocks.state = stateFor(['conversations:read-assigned'], true, [
+      { group: 'a'.repeat(32), kind: 'purpose', subject: 'admin', members: [ADMIN] },
+      { group: 'b'.repeat(32), kind: 'purpose', subject: 'perm:conversations:claim-sms', members: [] },
+    ])
+    await runAll(['hub-1'], MEMBER, [rewrapStaleHeadersJob])
+    expect(mocks.ran).toEqual([`rewrap-admin-add:${'a'.repeat(32)}:hub-1`])
+  })
+
+  it('a responders-group member the route refuses (no conversation read permission) runs no re-wrap pass (#4034 review F4)', async () => {
+    mocks.state = stateFor(['conversations:claim-sms'], true, [
+      { group: 'a'.repeat(32), kind: 'purpose', subject: 'admin', members: [ADMIN] },
+      { group: 'b'.repeat(32), kind: 'purpose', subject: 'perm:conversations:claim-sms', members: [MEMBER] },
+    ])
     await runAll(['hub-1'], MEMBER, [rewrapStaleHeadersJob])
     expect(mocks.ran).toEqual([])
   })

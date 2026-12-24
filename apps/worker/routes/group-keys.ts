@@ -24,6 +24,7 @@ import {
   currentEpochsResponseSchema,
   groupGrantIndexResponseSchema,
   groupGrantsResponseSchema,
+  HEADER_WORK_PERMISSIONS,
   headerWorkBodySchema,
   headerWorkResponseSchema,
   postGroupGrantsBodySchema,
@@ -146,7 +147,7 @@ routes.post('/header-work',
   // page holds the hub's key-write lock while it reads up to
   // HEADER_WORK_PAGE tiers and HEADER_WORK_MESSAGES messages, which delays
   // chain appends queued behind it, so pages are rate limited per device user.
-  requireAnyPermission('hubs:manage-members', 'conversations:read-assigned', 'conversations:read-all'),
+  requireAnyPermission(...HEADER_WORK_PERMISSIONS),
   validator('json', headerWorkBodySchema),
   async (c) => {
     const hubId = c.get('hubId') as string

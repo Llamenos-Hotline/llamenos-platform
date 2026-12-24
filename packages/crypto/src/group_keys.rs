@@ -2106,7 +2106,7 @@ impl ThreadAssignee {
 /// | `verifyGrant` | `{chain, grant}` | `{ok: true}` — checks 1–3 and the signature |
 /// | `verifyGrants` | `{chain, grants}` | `{ok: true}` — `verifyGrant` for each, against one verified chain |
 /// | `verifyRotationGrants` | `{chain, group, epoch, grants}` | `{ok: true}` — the grants a `group_epoch` link is appended with, against the chain that link heads: each is of that epoch and passes `verifyGrant`, and together they reach an active device of its signer and the escrow key it names (`epoch_unheld` otherwise, [`missing_epoch_holders`]) |
-/// | `currentEpochs` | `{chain}` | `{head, groups: [{group, kind, subject, epoch, format, members}], pendingRotation, memberless}` — `pendingRotation` is `pendingRotationGroups`' `groups`, from the same verification; `memberless` the groups whose current epoch is memberless, which a tier carries no header for |
+/// | `currentEpochs` | `{chain}` | `{head, groups: [{group, kind, subject, epoch, format, members}], pendingRotation, memberless, lapsed}` — `pendingRotation` is `pendingRotationGroups`' `groups`, from the same verification; `memberless` the groups whose current epoch is memberless, which a tier carries no header for; `lapsed` the groups whose subject has left (a user group of someone holding no role, a revoked connector's group), whose epoch nobody can rotate and nobody current reads |
 /// | `sealFor` | `{chain, doc, tier, plaintextHex, groups, threads, inbound?}` | [`SealedTier`] — no header for a group whose current epoch is memberless; `epoch_memberless` if that leaves no reader, and for every seal while `admin`'s current epoch is memberless except `inbound` (a caller's message on its thread, `message` tier only; `tier_mismatch` otherwise) |
 /// | `mintThreadGen1` | `{chain, thread, readers}` | [`thread_key::MintedGeneration1`] |
 /// | `verifyGeneration` | `{chain, generation}` | `{ok: true}` — the record verifies, its signer is entitled now, and its secret is sealed to `admins` ([`thread_key::verify_generation_for_write`]) |
@@ -2204,6 +2204,12 @@ pub fn server_call(op: &str, request: Value) -> Result<Value, CryptoError> {
                 // The groups whose current epoch is memberless: a tier carries
                 // no header for one (`epoch_memberless`).
                 "memberless": ctx.state().groups.iter().filter(|g| !ctx.sealable(g)).map(|g| g.group.clone()).collect::<Vec<_>>(),
+                // The groups whose subject has left the hub: the user group of
+                // someone who holds no role, a revoked connector's group. No
+                // one can sign their next epoch (`can_rotate`), so a header
+                // naming one never falls below its current epoch, and nobody
+                // current reads it (#4034 review F2a).
+                "lapsed": ctx.state().groups.iter().filter(|g| !ctx.verified.can_rotate(g)).map(|g| g.group.clone()).collect::<Vec<_>>(),
             })
         }
         "mintThreadGen1" => {
@@ -3228,6 +3234,49 @@ mod tests {
             .code(),
             "thread_mint_not_reader"
         );
+    }
+
+    /// `currentEpochs`' `lapsed`: a member's own user group is not lapsed while
+    /// they hold a role, and is once it is revoked — nobody can sign its next
+    /// epoch, so a header naming it never goes stale, and the server's re-wrap
+    /// pass reports it as pending rather than leaving it silent (#4034 review
+    /// F2a). Purpose groups never lapse.
+    #[test]
+    fn current_epochs_names_the_lapsed_user_group_of_a_departed_member() {
+        let (admin, resp) = (device(1), device(3));
+        let r = pk(&resp);
+        let cr = user_chain(&resp);
+        let ca = user_chain(&admin);
+        let (mut w, _kr_a, _kr_r) = responder_world(&admin, &resp, &cr, &[&resp]);
+        let mut kr_r = Keyring::new();
+        kr_r.load_hub(&w.input()).unwrap();
+        let own = GroupRef {
+            group: None,
+            kind: Some("user".into()),
+            subject: Some(r.clone()),
+        };
+        let link = kr_r
+            .rotate_group(&resp, &r, &head_of(&cr), HUB, &own, "create", None)
+            .unwrap()
+            .link;
+        w.b.links.push(link);
+        let epochs = |w: &World| server_call("currentEpochs", json!({"chain": w.input()})).unwrap();
+        let before = epochs(&w);
+        let user_group = before["groups"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|g| g["kind"] == "user" && g["subject"] == r.as_str())
+            .unwrap()["group"]
+            .clone();
+        assert_eq!(before["lapsed"], json!([]));
+
+        w.b.push(
+            &admin,
+            head_of(&ca),
+            json!({"type": "role_revoke", "user": r, "bundle": "role-responder"}),
+        );
+        assert_eq!(epochs(&w)["lapsed"], json!([user_group]));
     }
 
     /// A post-removal user-group epoch pins the removal into the hub chain.

@@ -443,6 +443,15 @@ export const headerWorkItemSchema = z.object({
 export type HeaderWorkItem = z.infer<typeof headerWorkItemSchema>
 
 /** `POST /api/hubs/:hubId/keys/header-work`: the next page of the pass, after `cursor`. */
+/**
+ * Who may ask for `/header-work` (#3716): a role manager (the whole pass), or a
+ * reader of conversations (the `admin` add on thread content it reads — an
+ * assignee through their user group, a responder through their channel's
+ * group). The route and the desktop job that walks it share this one list, so
+ * every device the route serves runs the job (#4034 review F4).
+ */
+export const HEADER_WORK_PERMISSIONS = ['hubs:manage-members', 'conversations:read-assigned', 'conversations:read-all'] as const
+
 export const headerWorkBodySchema = z.object({ cursor: z.string().max(512).optional() })
 export type HeaderWorkBody = z.infer<typeof headerWorkBodySchema>
 
@@ -543,8 +552,11 @@ export interface V2ServerOps {
    * `pendingRotation`: what `pendingRotationGroups` answers, from the same
    * verification of the chain. `memberless`: the groups whose current epoch
    * the chain gave no member at its link — a tier carries no header for one.
+   * `lapsed`: the groups whose subject has left the hub (a user group of
+   * someone who holds no role, a revoked connector's group) — nobody can
+   * rotate them, and nobody current reads them.
    */
-  currentEpochs: { request: { chain: HubChainInput }; answer: CurrentEpochsResponse & { pendingRotation: string[]; memberless: string[] } }
+  currentEpochs: { request: { chain: HubChainInput }; answer: CurrentEpochsResponse & { pendingRotation: string[]; memberless: string[]; lapsed: string[] } }
   mintThreadGen1: { request: { chain: HubChainInput; thread: string; readers: GroupRef[] }; answer: MintedGeneration1 }
   verifyGeneration: { request: { chain: HubChainInput; generation: ThreadGeneration }; answer: { ok: true } }
   /** `false` once the generation's signing device is removed or its signer holds no hub permission: it takes nothing new. */

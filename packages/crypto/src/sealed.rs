@@ -460,7 +460,7 @@ pub fn open_tier(
 
 /// Re-wrap: open `header`'s DEK with `secret` and wrap the SAME DEK to
 /// `to`, binding `head`. The blob is untouched (#2961 A4, D5).
-pub fn rewrap_header(
+pub(crate) fn rewrap_header(
     format: u32,
     doc: &DocRef,
     tier: Tier,

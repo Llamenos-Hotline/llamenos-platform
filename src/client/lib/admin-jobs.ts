@@ -28,7 +28,8 @@ import { getErasedMembers, getPendingMembers } from './api'
 import { isDeferredRequest } from './api/client'
 import { appendIntents, appendKeyringLinks, catalogPlanIntents, catalogUpgradePending, chainPermissionsFor, completeUnfinishedFounding, foundingIsShippedWork, loadHubChain, managesRoles, ROLE_MANAGEMENT_PERMISSION, shippedCatalogPlan, signMemberIn, verifyInviteRecords, type CatalogBundleStep } from './hub-chain'
 import { grantPendingEpochs, missingRotationPolicies, nextGroupEpochLink, nextOwnUserGroupLink, noteErasureRevoked, rewrapStaleHeaders } from './group-keys'
-import { ADMINS_GROUP, RESPONDER_GROUPS } from '@protocol/schemas/sealed'
+import { ADMINS_GROUP, HEADER_WORK_PERMISSIONS } from '@protocol/schemas/sealed'
+import { permissionGranted } from '@shared/permissions'
 import vocabulary from '../../../packages/protocol/hub-chain-permissions.json'
 
 export interface AdminJob {
@@ -276,13 +277,17 @@ export const grantPendingEpochsJob: AdminJob = {
 
 /**
  * The re-wrap pass (#2961 A4, #3716): a role manager's device does all of it;
- * a responder's does only the mirror of ruling 4 — adding the `admin` group's
- * header to thread content sealed while `admin` was memberless — which the
- * server serves and accepts from it alone.
+ * any other reader of conversations — a responder, or an assignee who reads
+ * their claimed threads through their own user group — does only the mirror of
+ * ruling 4: adding the `admin` group's header to thread content sealed while
+ * `admin` was memberless, which the server serves and accepts from it alone.
+ * It runs for exactly the devices the route serves ({@link HEADER_WORK_PERMISSIONS},
+ * #4034 review F4): an assignee who is no longer a responder still repairs
+ * the threads they hold.
  */
 export const rewrapStaleHeadersJob: AdminJob = {
   id: 'rewrap-stale-headers',
-  applies: (state, signer) => managesRoles(state, signer) || isResponder(state, signer),
+  applies: (state, signer) => mayWalkHeaderWork(state, signer),
   async run(hubId, signer, state) {
     if (managesRoles(state, signer)) {
       await rewrapStaleHeaders(hubId)
@@ -293,9 +298,10 @@ export const rewrapStaleHeadersJob: AdminJob = {
   },
 }
 
-/** Whether `signer` is a member of a channel's responders group: a reader of the threads waiting on it. */
-function isResponder(state: HubChainState, signer: string): boolean {
-  return RESPONDER_GROUPS.some(r => state.groups.some(g => g.kind === r.kind && g.subject === r.subject && g.members.includes(signer)))
+/** Whether `signer`'s chain permissions admit it to `/header-work`: the route's own rule. */
+function mayWalkHeaderWork(state: HubChainState, signer: string): boolean {
+  const p = chainPermissionsFor(state, signer)
+  return p !== undefined && (p.all || HEADER_WORK_PERMISSIONS.some(perm => permissionGranted(p.permissions, perm)))
 }
 
 /**
