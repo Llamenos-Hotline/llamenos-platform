@@ -658,15 +658,18 @@ const TIER_NAME = Object.fromEntries(
  * - `add`: give a thread tier the `admin` header it lacks, or (`replaces`)
  *   write this role manager's own in place of a provisional one a responder
  *   added;
- * - `move`: move a message sealed during a pending window to the thread's
- *   fresh generation, minted by this device;
  * - `mint`: mint the next generation of a thread whose current one needs work.
+ *
+ * Nothing here moves a message to a later thread generation (#3716 ruling 3):
+ * the new generation's readers would be the server's, so that waits for the
+ * signed reader set (#4035). A served item of any other kind is left alone.
  *
  * Each write is a compare-and-set, so a lost race is skipped and the next run
  * picks up what is still there. Work this device cannot do is counted and
  * walked past: the server's cursor advances the pass, so it never starves. A
- * mint or a move makes the old generation workable, so the pass then runs once
- * more.
+ * mint makes the old generation workable, so the pass then runs once more.
+ * Stale headers the server leaves standing that this device is not served
+ * (`waiting`) count as pending, so the admin view never reads "done" over them.
  *
  * A device whose user does not manage roles (a responder) passes `adminOnly`,
  * the `admin` group's id from its verified chain, and does exactly one thing
@@ -701,12 +704,13 @@ export async function rewrapStaleHeaders(hubId: string, { adminOnly }: { adminOn
         try {
           if (await doHeaderWork(hubId, signer, item)) replaced++
           else pending++
-          minted ||= item.kind === 'mint' || item.kind === 'move'
+          minted ||= item.kind === 'mint'
         } catch (err) {
           pending++
           console.warn(`[group-keys] hub ${hubId}: ${item.kind} of ${item.source} ${item.doc.doc}/${item.tier} was not done`, err)
         }
       }
+      pending += work.waiting
       if (work.cursor === null) {
         finished = true
         break
@@ -738,13 +742,12 @@ async function doHeaderWork(hubId: string, signer: string, item: HeaderWorkItem)
   if (!tier) return false
   const { source, doc, header } = item
   if ('thread' in item.to) {
+    // A mint seals a fresh secret and wraps no existing content. Nothing is
+    // moved to it: that waits for the signed reader set (#3716 ruling 3, #4035).
+    if (item.kind !== 'mint') return false
     const { freshGeneration } = await import('./thread-keys')
-    const conv = { id: item.to.thread, channelType: item.to.channelType, assignedTo: item.to.assignedTo }
-    const record = await freshGeneration(hubId, conv, true)
-    if (item.kind === 'mint') return true
-    if (!header) return false
-    const to = await v2Call(signer, 'rewrap', { format: CRYPTO_FORMAT_V2, doc, tier, header, toThread: record })
-    return (await postRewrap(hubId, { source, doc, from: headerRef(header), to })).replaced
+    await freshGeneration(hubId, { id: item.to.thread, channelType: item.to.channelType, assignedTo: item.to.assignedTo }, true)
+    return true
   }
   const group = { group: item.to.group }
   if (item.kind === 'add') {

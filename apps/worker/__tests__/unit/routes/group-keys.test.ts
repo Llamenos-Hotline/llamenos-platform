@@ -78,7 +78,7 @@ describe('a device that does not manage roles (#3716)', () => {
   })
 
   it('is served the pass as no manager; a role manager as one', async () => {
-    const headerWork = vi.fn().mockResolvedValue({ items: [], cursor: null, deleted: 0 })
+    const headerWork = vi.fn().mockResolvedValue({ items: [], cursor: null, deleted: 0, waiting: 0 })
     await post(app(['conversations:read-assigned', 'conversations:claim-sms'], { headerWork }), '/header-work', {})
     await post(app(['hubs:manage-members'], { headerWork }), '/header-work', { cursor: 't:' })
     expect(headerWork.mock.calls).toEqual([

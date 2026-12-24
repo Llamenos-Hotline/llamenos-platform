@@ -85,7 +85,7 @@ vi.mock('./api', () => ({
     mocks.posted.push(body.grants)
     return { stored: body.grants.length }
   }),
-  postHeaderWork: vi.fn(async (_hub: string, body: { cursor?: string }) => (mocks.headerWork ? mocks.headerWork(body) : { items: mocks.stale, cursor: null, deleted: 0 })),
+  postHeaderWork: vi.fn(async (_hub: string, body: { cursor?: string }) => (mocks.headerWork ? mocks.headerWork(body) : { items: mocks.stale, cursor: null, deleted: 0, waiting: 0 })),
   postRewrap: vi.fn(async (_hub: string, body: unknown) => { mocks.rewraps.push(body); return { replaced: mocks.replaced } }),
 }))
 
@@ -406,9 +406,9 @@ describe('rewrapStaleHeaders (A4, #3716)', () => {
     let limited = true
     mocks.headerWork = ({ cursor }) => {
       asked.push(cursor)
-      if (cursor === undefined) return { items: [], cursor: 't:page-2', deleted: 0 }
+      if (cursor === undefined) return { items: [], cursor: 't:page-2', deleted: 0, waiting: 0 }
       if (limited) throw new ApiError(429, '{"code":"rate_limited"}')
-      return { items: [], cursor: null, deleted: 0 }
+      return { items: [], cursor: null, deleted: 0, waiting: 0 }
     }
     expect(await gk.rewrapStaleHeaders('hub-rl')).toEqual({ replaced: 0, pending: 1 })
     expect(gk.groupKeysPendingWork('hub-rl')?.rewrapPending).toBe(1)

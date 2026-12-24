@@ -340,8 +340,9 @@ export class GroupKeysService {
    * - a replacement (#4034 review F4): a role manager reading the tier through
    *   another of its headers writes its own `admin` header in a provisional
    *   one's place, at the current `admin` epoch, which clears the record;
-   * - ruling 3 (`to.hk = 2`): a message's header moves to the thread's fresh
-   *   generation, by a member of a group that generation is sealed to.
+   * - never a move to a thread generation (`to.hk = 2`, #3716 ruling 3):
+   *   the new generation's readers come from the served conversation, and
+   *   the crate refuses the move until the reader set is signed (#4035).
    *
    * A thread's CURRENT generation is never changed in place: re-wrapped or
    * widened, it would look fresh while a removed reader still holds its secret
@@ -411,25 +412,9 @@ export class GroupKeysService {
           else if (replacing) await setProvisional(tx, key, to)
         }
       } else {
-        // Ruling 3: a message moves to the thread's fresh generation.
-        if (source !== 'message' || !from || !tier.thread) {
-          throw new V2RejectedError('invalid_rewrap', 'Only a message header moves to a later thread generation')
-        }
-        const thread = tier.thread
-        const fresh = await this.freshGeneration(view, thread, tier.readers, tx)
-        if (!fresh || fresh.record.gen !== to.epoch) {
-          throw new V2RejectedError('thread_stale', "A message moves to its thread's fresh generation only")
-        }
-        const { rid } = crate(() => v2ServerCall('threadRid', { hub: doc.hub, thread }))
-        if (to.rid !== rid) throw new V2RejectedError('invalid_rewrap', 'A message moves within its own thread')
-        const holders = await grantHolders(tx, doc.hub, view)
-        const [old] = await tx.select({ sealed: threadKeyGenerations.sealed }).from(threadKeyGenerations)
-          .where(and(eq(threadKeyGenerations.threadId, thread), eq(threadKeyGenerations.gen, from.epoch)))
-        const holdsOld = ((old?.sealed as SealedTier | undefined)?.headers ?? [])
-          .some(h => h.hk === 1 && holders.get(epochKey(h.rid, h.epoch))?.has(caller) === true)
-        if (!holdsOld || !fresh.groups.some(g => view.groups.find(x => x.group === g)?.members.includes(caller))) {
-          throw new ServiceError(403, 'Only a reader of both generations may move a message between them', 'rewrap_not_a_reader')
-        }
+        // #3716 ruling 3 (a message moved to a later generation) waits for the
+        // signed reader set (#4035): the crate refuses it, and so does this.
+        throw new V2RejectedError('invalid_rewrap', 'A header moves only to its own group\'s current epoch: a message moves to a later thread generation once the reader set is signed (#4035)')
       }
       const next = from ? H.map(h => (sameHeader(h, from) ? to : h)) : [...H, to]
       await tier.write(next)
@@ -539,13 +524,13 @@ export class GroupKeysService {
    * A caller who does not manage roles (`manager` false: a responder) is
    * served exactly one kind of work — adding the `admin` group's header to a
    * thread tier that lacks it (the mirror of ruling 4) — and the pass deletes
-   * nothing for them: no generic document, no re-wrap, move or mint.
+   * nothing for them: no generic document, no re-wrap or mint.
    */
   async headerWork(hubId: string, caller: string, cursor?: string, { manager = true, limit = HEADER_WORK_PAGE, messageLimit = HEADER_WORK_MESSAGES }: { manager?: boolean; limit?: number; messageLimit?: number } = {}): Promise<HeaderWorkResponse> {
     return this.db.transaction(async (tx) => {
       await holdHubForKeyWrite(tx, hubId)
       const view = await this.chainView(hubId, tx)
-      const ctx: WorkContext = { hubId, caller, view, manager, holders: await grantHolders(tx, hubId, view), windows: new Map(), links: null }
+      const ctx: WorkContext = { hubId, caller, view, manager, holders: await grantHolders(tx, hubId, view) }
       if (cursor === undefined || cursor.startsWith('d:')) {
         if (!manager) return this.threadWork(tx, ctx, null, limit, messageLimit)
         return this.documentWork(tx, ctx, cursor ? cursor.slice(2) : null, limit)
@@ -573,7 +558,7 @@ export class GroupKeysService {
       ))
       .orderBy(key)
       .limit(limit)
-    const out: HeaderWorkResponse = { items: [], cursor: tiers.length < limit ? 't:' : `d:${tiers.at(-1)!.key}`, deleted: 0 }
+    const out: HeaderWorkResponse = { items: [], cursor: tiers.length < limit ? 't:' : `d:${tiers.at(-1)!.key}`, deleted: 0, waiting: 0 }
     for (const t of tiers) {
       const rows = await tx.select().from(sealedDocumentHeaders).where(and(
         eq(sealedDocumentHeaders.hubId, ctx.hubId), eq(sealedDocumentHeaders.typeRef, t.typeRef), eq(sealedDocumentHeaders.docId, t.docId), eq(sealedDocumentHeaders.tier, t.tier),
@@ -587,6 +572,7 @@ export class GroupKeysService {
         ))
       }
       out.deleted += judged.deleted.length
+      out.waiting += judged.waiting
       out.items.push(...judged.items.map(i => ({ ...i, source: 'document' as const, doc, tier: t.tier })))
     }
     return out
@@ -608,7 +594,7 @@ export class GroupKeysService {
       ))
       .orderBy(asc(threadKeyGenerations.threadId))
       .limit(limit)
-    const out: HeaderWorkResponse = { items: [], cursor: threads.length < limit ? null : `t:${threads.at(-1)!.id}`, deleted: 0 }
+    const out: HeaderWorkResponse = { items: [], cursor: threads.length < limit ? null : `t:${threads.at(-1)!.id}`, deleted: 0, waiting: 0 }
     let budget = messageLimit
     for (const t of threads) {
       const resumed = resume !== null && t.id === resume.thread
@@ -629,12 +615,14 @@ export class GroupKeysService {
       budget -= rows.length
       const provisional = await provisionalForThread(tx, ctx.hubId, t.id, rows.map(m => m.id))
       let mint = false
+      let currentWaiting = 0
       for (const g of resumed ? [] : gens) {
         const sealed = g.sealed as SealedTier
         const judged = judgeTier(ctx, sealed.headers, { source: 'generation', readers, provisional: provisional.get(`generation:${t.id}:${g.gen}`) })
         if (g.gen === current.gen) {
           // Never changed in place: any work on it is done by minting the next.
           mint ||= judged.items.length > 0 || judged.deleted.length > 0 || judged.blocked
+          currentWaiting = judged.waiting
           continue
         }
         if (judged.deleted.length > 0) {
@@ -643,35 +631,33 @@ export class GroupKeysService {
             .where(and(eq(threadKeyGenerations.threadId, t.id), eq(threadKeyGenerations.gen, g.gen)))
           out.deleted += judged.deleted.length
         }
+        out.waiting += judged.waiting
         const doc = generationDocRef(ctx.hubId, t.id, g.gen)
         out.items.push(...judged.items.map(i => ({ ...i, source: 'generation' as const, doc, tier: SEALED_TIER_NUMBER['thread-key'] })))
       }
-      const genGroups = new Map(gens.map(g => [g.gen, (g.sealed as SealedTier).headers.filter(h => h.hk === 1).map(h => h.rid)]))
       for (const m of rows) {
         const headers = m.headers as SealedHeader[]
         const doc = messageDocRef(ctx.hubId, t.id, m.id)
         const base = { source: 'message' as const, doc, tier: SEALED_TIER_NUMBER.message }
-        const moved = headers.find(h => h.hk === 2)
-        if (moved) {
-          // Ruling 3: sealed to a generation during a pending window of one of
-          // its groups, which a removed reader may hold.
-          const groups = genGroups.get(moved.epoch) ?? []
-          if (ctx.manager && await this.inPendingWindow(tx, ctx, groups, moved.head.seq) && holdsAny(ctx, genHeaders(gens, moved.epoch), ctx.caller)) {
-            out.items.push({ ...base, kind: 'move', header: moved, headers, to: thread })
-            mint ||= true
-          }
-          continue
-        }
+        // A message sealed to a thread generation is never moved to a later one
+        // until the reader set is signed (#3716 ruling 3, #4035).
+        if (headers.some(h => h.hk === 2)) continue
         const judged = judgeTier(ctx, headers, { source: 'message', readers, provisional: provisional.get(`message:${m.id}:0`) })
         if (judged.deleted.length > 0) {
           const gone = new Set(judged.deleted)
           await tx.update(messages).set({ headers: headers.filter(h => !gone.has(h)) }).where(eq(messages.id, m.id))
           out.deleted += judged.deleted.length
         }
+        out.waiting += judged.waiting
         out.items.push(...judged.items.map(i => ({ ...i, ...base })))
       }
       if (mint && ctx.manager && holdsAny(ctx, (current.sealed as SealedTier).headers, ctx.caller)) {
         out.items.push({ source: 'generation', kind: 'mint', doc: generationDocRef(ctx.hubId, t.id, current.gen), tier: SEALED_TIER_NUMBER['thread-key'], headers: [], to: thread })
+      } else {
+        // The current generation's stale headers no device asking can move,
+        // and a mint this device cannot make (it reads none of its headers):
+        // pending, not silent (#4034 review F3).
+        out.waiting += currentWaiting + (mint && ctx.manager ? 1 : 0)
       }
       if (more) {
         out.cursor = `m:${t.id}${CURSOR_SEP}${rows.at(-1)!.id}`
@@ -682,58 +668,6 @@ export class GroupKeysService {
         return out
       }
     }
-    return out
-  }
-
-  /**
-   * Whether a seal at `seq` fell in a pending window of any of `groups`: from
-   * the link that made the group rotation pending to the removal (or device)
-   * rotation that ended it (ruling 3). Each window's start is the first prefix
-   * of the chain at which the crate itself derives the group pending.
-   */
-  private async inPendingWindow(tx: Tx, ctx: WorkContext, groups: readonly string[], seq: number): Promise<boolean> {
-    for (const g of groups) {
-      let windows = ctx.windows.get(g)
-      if (!windows) {
-        windows = await this.pendingWindows(tx, ctx, g)
-        ctx.windows.set(g, windows)
-      }
-      if (windows.some(w => seq >= w.from && seq < w.to)) return true
-    }
-    return false
-  }
-
-  private async pendingWindows(tx: Tx, ctx: WorkContext, group: string): Promise<Array<{ from: number; to: number }>> {
-    ctx.links ??= ctx.view.chain.links as HubChainLink[]
-    const links = ctx.links
-    const epochs = new Map<number, HubChainLink>()
-    for (const l of links) {
-      const b = l.body as { type: string; group?: string; epoch?: number }
-      if (b.type === 'group_epoch' && b.group === group && typeof b.epoch === 'number') epochs.set(b.epoch, l)
-    }
-    const out: Array<{ from: number; to: number }> = []
-    for (const [epoch, link] of epochs) {
-      const reason = (link.body as { reason?: string }).reason
-      const prev = epochs.get(epoch - 1)
-      if (!prev || (reason !== 'removal' && reason !== 'device')) continue
-      // The first seq in (prev, link) whose prefix the crate derives pending.
-      let lo = prev.seq + 1
-      let hi = link.seq - 1
-      let from = prev.seq + 1
-      while (lo <= hi) {
-        const mid = Math.floor((lo + hi) / 2)
-        const prefix = { links: links.filter(l => l.seq <= mid), userChains: ctx.view.chain.userChains }
-        const { pendingRotation } = crate(() => v2ServerCall('currentEpochs', { chain: prefix }))
-        if ((pendingRotation as string[]).includes(group)) {
-          from = mid
-          hi = mid - 1
-        } else {
-          lo = mid + 1
-        }
-      }
-      out.push({ from, to: link.seq })
-    }
-    void tx
     return out
   }
 
@@ -1130,8 +1064,6 @@ interface WorkContext {
   manager: boolean
   /** `group:epoch` → the current members of the group holding a grant of that epoch. */
   holders: Map<string, Set<string>>
-  windows: Map<string, Array<{ from: number; to: number }>>
-  links: HubChainLink[] | null
 }
 
 const epochKey = (group: string, epoch: number) => `${group}:${epoch}`
@@ -1155,10 +1087,6 @@ function holdsAny(ctx: WorkContext, headers: readonly SealedHeader[], user: stri
   return headers.some(h => h.hk === 1 && ctx.holders.get(epochKey(h.rid, h.epoch))?.has(user) === true)
 }
 
-function genHeaders(gens: ReadonlyArray<typeof threadKeyGenerations.$inferSelect>, gen: number): SealedHeader[] {
-  return (gens.find(g => g.gen === gen)?.sealed as SealedTier | undefined)?.headers ?? []
-}
-
 /**
  * The pass's verdict on one tier's headers: the stale ones nobody can move,
  * deleted while another header stays (ruling 1); the re-wraps, the `admin`
@@ -1173,7 +1101,7 @@ function genHeaders(gens: ReadonlyArray<typeof threadKeyGenerations.$inferSelect
  * document has no add path, so it is the only way admins read the document
  * again (#4034 review F3).
  */
-function judgeTier(ctx: WorkContext, headers: SealedHeader[], { source, readers, provisional }: { source: HeaderSource; readers: GroupRef[]; provisional?: { rid: string; epoch: number } }): { deleted: SealedHeader[]; items: Array<Pick<HeaderWorkItem, 'kind' | 'header' | 'headers' | 'to' | 'replaces'>>; blocked: boolean } {
+function judgeTier(ctx: WorkContext, headers: SealedHeader[], { source, readers, provisional }: { source: HeaderSource; readers: GroupRef[]; provisional?: { rid: string; epoch: number } }): { deleted: SealedHeader[]; items: Array<Pick<HeaderWorkItem, 'kind' | 'header' | 'headers' | 'to' | 'replaces'>>; blocked: boolean; waiting: number } {
   const { view } = ctx
   const byId = new Map(view.groups.map(g => [g.group, g]))
   const admin = resolveGroup(view.groups, ADMINS_GROUP)
@@ -1181,11 +1109,13 @@ function judgeTier(ctx: WorkContext, headers: SealedHeader[], { source, readers,
   const threadContent = source !== 'document'
   const unmovable: SealedHeader[] = []
   const movable: SealedHeader[] = []
+  const stale: SealedHeader[] = []
   let blocked = false
   for (const h of headers) {
     if (h.hk !== 1) continue
     const g = byId.get(h.rid)
     if (!g || h.epoch >= g.epoch) continue
+    stale.push(h)
     if (view.memberless.has(g.group) || !anyHolder(h)) {
       if (!threadContent && g.group === admin?.group) continue
       unmovable.push(h)
@@ -1220,7 +1150,13 @@ function judgeTier(ctx: WorkContext, headers: SealedHeader[], { source, readers,
     if (view.pendingRotation.has(admin!.group)) blocked = true
     else if (kept.some(callerHolds)) items.push({ kind: 'add', headers: kept, to: { group: admin!.group } })
   }
-  return { deleted, items, blocked: ctx.manager && blocked }
+  // #4034 review F3: a stale header this pass neither deletes nor serves to
+  // this role manager — a user group's or a responders group's, held only by
+  // members who do not manage roles, or one waiting on a rotation — is still
+  // stale, so it is counted as pending work rather than left silent.
+  const served = new Set(items.flatMap(i => [i.header, i.replaces]).filter((h): h is SealedHeader => h !== undefined))
+  const waiting = ctx.manager ? stale.filter(h => !deleted.includes(h) && !served.has(h)).length : 0
+  return { deleted, items, blocked: ctx.manager && blocked, waiting }
 }
 
 /** Which tier a {@link provisionalAdminHeaders} row names: a message, or a generation of a thread. */
