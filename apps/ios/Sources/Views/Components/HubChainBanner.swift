@@ -14,6 +14,7 @@ struct HubChainBanner: View {
     /// Re-submitting the held links after a restore: running, or the last attempt failed.
     @State private var resubmitting = false
     @State private var resubmitFailed = false
+    @State private var resubmitStalled = false
 
     var body: some View {
         Group {
@@ -61,7 +62,11 @@ struct HubChainBanner: View {
                     .font(.subheadline.weight(.semibold))
                 Text(L10n.format("hub_chain_alert_behind_body", comment: "The server was restored from a backup", missing))
                     .font(.footnote)
-                if resubmitFailed {
+                if resubmitStalled {
+                    Text(NSLocalizedString("hub_chain_alert_behind_resubmit_stalled", comment: "The server accepted the re-submitted links but did not keep them"))
+                        .font(.footnote).foregroundStyle(.red)
+                        .accessibilityIdentifier("hub-chain-resubmit-stalled")
+                } else if resubmitFailed {
                     Text(NSLocalizedString("hub_chain_alert_behind_resubmit_failed", comment: "Re-submitting failed"))
                         .font(.footnote).foregroundStyle(.red)
                 }
@@ -69,9 +74,12 @@ struct HubChainBanner: View {
                     guard let hubId else { return }
                     resubmitting = true
                     resubmitFailed = false
+                    resubmitStalled = false
                     Task {
                         do {
                             try await hubChain.resubmitHeldLinks(hubId: hubId)
+                        } catch is HubChainService.ResubmitStalled {
+                            resubmitStalled = true
                         } catch {
                             resubmitFailed = true
                         }

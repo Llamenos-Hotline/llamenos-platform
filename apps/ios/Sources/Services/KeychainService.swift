@@ -54,6 +54,10 @@ enum KeychainKey {
     /// Prefix of `hub-chain-held:<hubId>`: the links of the hub's chain this device
     /// last verified, from genesis (#3717). Proves a restored server merely behind.
     static let hubChainHeldPrefix = "hub-chain-held:"
+    /// `{user, links}`: this device's own user chain as it last verified it (#3729). A
+    /// server restored from a backup serves a strict prefix of it; the lost links are
+    /// re-submitted from here (`OwnUserChain`).
+    static let ownUserChain = "own-user-chain"
     /// The signing key the server last accepted on `GET /api/auth/me` (#3945). A 401 to
     /// that key means its access was withdrawn (`DeviceAccessMonitor`).
     static let acceptedSigningPubkey = "accepted-signing-pubkey"
@@ -205,6 +209,8 @@ final class KeychainService: @unchecked Sendable {
     func deleteHubChainRecords() {
         delete(key: KeychainKey.hubChainAnchors)
         delete(accountPrefix: KeychainKey.hubChainHeldPrefix)
+        // The user chains held beside them name devices too (#3729).
+        delete(key: KeychainKey.ownUserChain)
     }
 
     /// Destroy all Keychain items for this app. Called during device wipe sequence.

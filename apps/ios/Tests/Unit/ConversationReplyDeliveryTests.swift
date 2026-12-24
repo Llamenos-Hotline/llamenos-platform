@@ -96,7 +96,7 @@ private final class ReplyServerStubURLProtocol: URLProtocol {
         }
         if path.hasPrefix("/api/users/"), path.hasSuffix("/sigchain") {
             let user = path.split(separator: "/")[2]
-            return respond(200, ["links": VerifiedHubFixture.userChain(String(user))])
+            return respond(200, ["links": VerifiedHubFixture.userChain(String(user)).map(servedSigchainRecord)])
         }
         if method == "GET", path == "/api/hubs/\(VerifiedHubFixture.hubId)/conversations/conv-1" {
             return respond(200, [
@@ -338,6 +338,12 @@ final class ConversationReplyDeliveryTests: XCTestCase {
         }
         XCTAssertFalse(ThreadKeysService.serverSeals(channelType: "web", refusal: pending))
         XCTAssertFalse(ThreadKeysService.serverSeals(channelType: "sms", refusal: Refusal(description: "v2 rejected (stale_epoch): no")))
+        // A server behind this device after a restore (#3729): the same, carrier channels only.
+        let behind = HubChainService.ChainError.serverBehind(hubId: "hub-1")
+        XCTAssertTrue(ThreadKeysService.serverSeals(channelType: "sms", refusal: behind))
+        XCTAssertFalse(ThreadKeysService.serverSeals(channelType: "web", refusal: behind))
+        // A fork or a refused chain is never handed to the server.
+        XCTAssertFalse(ThreadKeysService.serverSeals(channelType: "sms", refusal: HubChainService.ChainError.sealingStopped(hubId: "hub-1")))
         // A web thread's reply never carries its plaintext to the server.
         XCTAssertNil(SendMessageRequest.reply(id: "m", sealed: RecordingThreadKeys.tier, text: "hi", channelType: "web").plaintextForSending)
         XCTAssertEqual(SendMessageRequest.reply(id: "m", sealed: nil, text: "hi", channelType: "sms").plaintextForSending, "hi")

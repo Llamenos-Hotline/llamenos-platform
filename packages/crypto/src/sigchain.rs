@@ -101,6 +101,60 @@ pub fn links_from_json_any_shape(json: &str) -> Result<Vec<SigchainLink>, Crypto
         .collect()
 }
 
+/// The append-route link type (`POST /users/:pubkey/sigchain` `linkType`) for a
+/// signed payload `type`: the server stores both and refuses a disagreement, so
+/// the one the crate signed (`payload.type`) decides it.
+fn link_type_for_payload(payload_type: &str) -> Option<&'static str> {
+    match payload_type {
+        "user_init" => Some("genesis"),
+        "device_add" => Some("device_add"),
+        "device_remove" => Some("device_remove"),
+        "key_rotate" => Some("key_rotate"),
+        "puk_epoch" => Some("puk_epoch"),
+        _ => None,
+    }
+}
+
+/// The append-route body (`POST /users/:pubkey/sigchain`) that re-submits a
+/// held user-chain link, in either shape [`link_from_any_shape`] accepts — a
+/// link a server restored from a backup lost (#3729). Every signed field is
+/// the held one, unchanged: nothing is re-built or re-signed. The link must
+/// carry its own entry hash and its signer's signature over it, so a held
+/// record that was altered is refused rather than sent; whether the signer is
+/// authorised at that seq is the server's check, as for any new link. A payload
+/// type the append route has no link type for is refused.
+pub fn append_body(link: &SigchainLink) -> Result<serde_json::Value, CryptoError> {
+    if !verify_sigchain_link(link, &link.signer_pubkey)? {
+        return Err(CryptoError::InvalidFormat(format!(
+            "held sigchain link at seq {} does not carry its own hash and signature",
+            link.seq
+        )));
+    }
+    let payload: serde_json::Value = serde_json::from_str(&link.payload_json)
+        .map_err(|e| CryptoError::InvalidFormat(format!("held sigchain link payload: {e}")))?;
+    let link_type = payload
+        .get("type")
+        .and_then(serde_json::Value::as_str)
+        .and_then(link_type_for_payload)
+        .ok_or_else(|| {
+            CryptoError::InvalidFormat(format!(
+                "held sigchain link at seq {} has no payload type the append route takes",
+                link.seq
+            ))
+        })?;
+    Ok(serde_json::json!({
+        "seqNo": link.seq,
+        "linkType": link_type,
+        "payload": payload,
+        "signature": link.signature,
+        "prevHash": link.prev_hash,
+        "hash": link.entry_hash,
+        "signerDeviceId": link.signer_device_id,
+        "signerPubkey": link.signer_pubkey,
+        "timestamp": link.timestamp,
+    }))
+}
+
 /// Compute the canonical hash for a sigchain entry.
 ///
 /// ## Canonicalization Algorithm (cross-platform specification)
@@ -987,6 +1041,123 @@ mod tests {
             "pop": pop,
         })
         .to_string()
+    }
+
+    /// A link as the server serves it (`GET /users/:pubkey/sigchain`).
+    fn server_record(link: &SigchainLink, link_type: &str) -> serde_json::Value {
+        serde_json::json!({
+            "id": link.id,
+            "userPubkey": link.signer_pubkey,
+            "seqNo": link.seq,
+            "linkType": link_type,
+            "payload": serde_json::from_str::<serde_json::Value>(&link.payload_json).unwrap(),
+            "signature": link.signature,
+            "prevHash": link.prev_hash,
+            "hash": link.entry_hash,
+            "signerDeviceId": link.signer_device_id,
+            "signerPubkey": link.signer_pubkey,
+            "timestamp": link.timestamp,
+            "createdAt": "2026-04-27T00:00:05Z",
+        })
+    }
+
+    fn held_chain() -> (SigchainLink, SigchainLink) {
+        let (secrets, _) = test_device();
+        let genesis = create_sigchain_link(
+            &secrets,
+            "link-1",
+            "test-sig-dev",
+            1,
+            None,
+            "2026-04-27T00:00:00Z",
+            &user_init_payload(&secrets, "test-sig-dev").unwrap(),
+        )
+        .unwrap();
+        let epoch = create_sigchain_link(
+            &secrets,
+            "link-2",
+            "test-sig-dev",
+            2,
+            Some(genesis.entry_hash.clone()),
+            "2026-04-27T00:01:00Z",
+            &serde_json::json!({"type": "puk_epoch", "generation": 1, "signPubkey": "aa".repeat(32), "dhPubkey": "bb".repeat(32)}).to_string(),
+        )
+        .unwrap();
+        (genesis, epoch)
+    }
+
+    #[test]
+    fn append_body_re_submits_every_signed_field_unchanged() {
+        let (genesis, epoch) = held_chain();
+        for (link, link_type) in [(&genesis, "genesis"), (&epoch, "puk_epoch")] {
+            let record = server_record(link, link_type);
+            let body = append_body(&link_from_any_shape(record.clone()).unwrap()).unwrap();
+            // Exactly the append route's fields, each the held one.
+            let expected: serde_json::Value = serde_json::json!({
+                "seqNo": record["seqNo"],
+                "linkType": link_type,
+                "payload": record["payload"],
+                "signature": record["signature"],
+                "prevHash": record["prevHash"],
+                "hash": record["hash"],
+                "signerDeviceId": record["signerDeviceId"],
+                "signerPubkey": record["signerPubkey"],
+                "timestamp": record["timestamp"],
+            });
+            assert_eq!(body, expected);
+            // The crate's own shape gives the same body.
+            assert_eq!(append_body(link).unwrap(), expected);
+        }
+        assert_eq!(
+            append_body(&genesis).unwrap()["prevHash"],
+            serde_json::Value::Null
+        );
+    }
+
+    #[test]
+    fn the_hub_chain_op_answers_the_append_body() {
+        let (_, epoch) = held_chain();
+        let record = server_record(&epoch, "puk_epoch");
+        let request = serde_json::json!({"op": "sigchainAppendBody", "link": record}).to_string();
+        let answer: serde_json::Value =
+            serde_json::from_str(&crate::hub_chain::call_json(&request).unwrap()).unwrap();
+        assert_eq!(
+            answer,
+            serde_json::json!({"body": append_body(&epoch).unwrap()})
+        );
+        let mut altered = record;
+        altered["hash"] = serde_json::json!("cd".repeat(32));
+        let request = serde_json::json!({"op": "sigchainAppendBody", "link": altered}).to_string();
+        assert!(crate::hub_chain::call_json(&request).is_err());
+    }
+
+    #[test]
+    fn append_body_refuses_a_held_link_that_is_not_its_own() {
+        let (_, epoch) = held_chain();
+        // A payload altered after signing: the hash no longer covers it.
+        let mut altered = server_record(&epoch, "puk_epoch");
+        altered["payload"]["generation"] = serde_json::json!(2);
+        assert!(append_body(&link_from_any_shape(altered).unwrap()).is_err());
+        // A signature that is not the signer's over this hash.
+        let mut forged = epoch.clone();
+        forged.signature = "00".repeat(64);
+        assert!(append_body(&forged).is_err());
+    }
+
+    #[test]
+    fn append_body_refuses_a_payload_type_the_route_does_not_take() {
+        let (secrets, _) = test_device();
+        let link = create_sigchain_link(
+            &secrets,
+            "link-2",
+            "test-sig-dev",
+            2,
+            Some("ab".repeat(32)),
+            "2026-04-27T00:01:00Z",
+            r#"{"type":"puk_rotate","generation":2}"#,
+        )
+        .unwrap();
+        assert!(append_body(&link).is_err());
     }
 
     #[test]

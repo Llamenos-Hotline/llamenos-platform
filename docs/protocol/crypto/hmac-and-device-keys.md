@@ -167,6 +167,18 @@ Every user is created with the same sigchain and PUK state, produced by the devi
 
 The envelope is stored before the chain names the PUK, so a chain never binds a PUK whose seed was lost. Each step is keyed off the server's current chain, so a retry after a partial failure resumes where it stopped. Until step 4 succeeds the client does not proceed. The server accepts the identity-initialisation routes from a session that has not yet registered a passkey (they are self-only).
 
+#### The verified head: rollback, and a server behind (#2496, #3051, #3729)
+
+After each successful verification of its own user's chain, a client records the verified head `{userPubkey, seq, hash}` and, beside it, the links it verified from genesis to that head (the *held* chain). The held chain is the client's own record; it never comes from the server, never moves backwards (a later write must extend it), and is deleted together with the head whenever the client stores a different identity's keys.
+
+The rule the head enforces: **a client never adopts, verifies as current, signs over or initialises a chain that does not extend the head it verified.** An empty, shorter or forked served chain must never get a second genesis, a new `puk_epoch` or any other newly signed link. Before acting on its own chain (identity start, identity initialisation, a device removal, signing a hub link that pins its head), a client applies it as follows:
+
+1. **Behind, re-submitted.** If the served chain is a *strict prefix* of the held chain — every served link identical, by `seq` and entry hash, to the held link at its position, and fewer of them; an **empty** chain counts — the server is behind (a restore from a backup), not rolled back. The client re-submits the held links above the served head, in order, through the ordinary append (`POST /api/users/:self/sigchain`), each **byte for byte as it verified it**: the same `seqNo`, `linkType`, `payload`, `prevHash`, `hash`, `signature`, `signerDeviceId`, `signerPubkey` and `timestamp`. Nothing is newly signed and the head does not move. The server checks each one exactly as it checks a new link.
+2. **The guard runs on the re-fetched chain.** The client then reads its chain again and requires it to extend the recorded head. A server that answered the re-submission but kept none of it, or only part of it, still serves a chain behind the head: that is refused (at identity start, desktop and Android: `does not extend the head this device verified`, iOS: `IdentityError.chainRolledBack`; before signing a hub link, Android and iOS: `OwnUserChain` `NotExtended`), with the head unchanged and nothing signed, and identity setup does not complete. A re-submission is never taken as proof the server holds the links.
+3. **Anything else is refused, never re-submitted over.** A served chain that differs from the held one at any position — shorter *and* different, or the same length with another link — is a rollback or a rewrite: it is refused and no link is sent.
+
+A head recorded without its links (by a build before #3729) proves nothing lost: a server behind it is refused under rule 2's guard, and the next successful verification records the links.
+
 PUK envelopes are addressed by the **sigchain** `deviceId` (the ID the envelope's AAD binds), not by the push-registry device ID, and the server rejects any address the user's sigchain does not currently authorise.
 
 #### Relationship to WebSocket Identity

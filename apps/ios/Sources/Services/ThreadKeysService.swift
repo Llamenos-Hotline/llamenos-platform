@@ -116,10 +116,14 @@ final class ThreadKeysService: ConversationThreadKeys {
     /// (`rotation_pending`), but a reply on a channel a carrier transmits is read by that
     /// carrier in clear: refusing it would buy no confidentiality and cost the caller
     /// their reply. It goes out with only its plaintext, and the server seals it to the
-    /// current epoch as it seals the caller's inbound message. On a thread no carrier
+    /// current epoch as it seals the caller's inbound message. The same holds while the
+    /// hub's server is BEHIND this device after a restore from a backup and sealing waits
+    /// for the lost links (`ChainError.serverBehind`, #3729). On a thread no carrier
     /// transmits, the refusal stands.
     static func serverSeals(channelType: String, refusal: Error) -> Bool {
-        SealedConstants.carrierTransmits(channelType) && rejectionCode(refusal) == "rotation_pending"
+        guard SealedConstants.carrierTransmits(channelType) else { return false }
+        if case .serverBehind(_)? = refusal as? HubChainService.ChainError { return true }
+        return rejectionCode(refusal) == "rotation_pending"
     }
 
     /// The crate's closed rejection code of a v2 error (`no_held_epoch`, …). A pure parse

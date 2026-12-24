@@ -124,8 +124,26 @@ class HubChainService @Inject constructor(
         data class Behind(val servedSeq: Int, val resubmit: List<JsonElement>) : Status
     }
 
-    class SealingStoppedException(val hubId: String) :
+    open class SealingStoppedException(val hubId: String) :
         IllegalStateException("Sealing is stopped in hub $hubId: its authority chain is not verified")
+
+    /**
+     * Sealing waits because the hub's server is BEHIND this device — restored from a
+     * backup, missing links this device verified (#3729). A reply a carrier transmits
+     * falls back to the server's seal then ([ThreadKeysService.serverSeals]).
+     */
+    class ServerBehindException(hubId: String) : SealingStoppedException(hubId)
+
+    /**
+     * The server accepted this device's re-submitted links [APPEND_ATTEMPTS] times and
+     * still serves a chain behind it: it is not keeping the links it accepts. The message
+     * is the desktop's (`HubChainResubmitStalledError`) and names who can act.
+     */
+    class ResubmitStalledException(val hubId: String, val servedSeq: Int, val heldSeq: Int) : IllegalStateException(
+        "The server for hub $hubId accepted this device's re-submitted authority-chain links $APPEND_ATTEMPTS times " +
+            "but still serves a chain ending at seq $servedSeq, behind this device's seq $heldSeq. " +
+            "It is not keeping the links it accepts: ask the server operator to check the server and its database.",
+    )
 
     private val json = Json { ignoreUnknownKeys = true }
 
@@ -194,7 +212,17 @@ class HubChainService @Inject constructor(
      * decided without reading a link field.
      */
     @Serializable
-    private data class Held(val head: ChainHead, val links: List<JsonElement>)
+    private data class Held(
+        val head: ChainHead,
+        val links: List<JsonElement>,
+        /**
+         * The user chains [links] were verified with, each only as far as it was verified
+         * (#3729): a `behind` verdict is proved from these, never from a fresh fetch — a
+         * restored server serves only the users its own shorter chain names. A record
+         * written before they were held has none, and proves no restore with them.
+         */
+        val userChains: List<JsonElement> = emptyList(),
+    )
 
     /**
      * [hubId]'s held chain — this device's own record, kept beside the anchor,
@@ -210,10 +238,20 @@ class HubChainService @Inject constructor(
      * BEFORE the links are written (a refused head never replaces them), and
      * they are written before the anchor, so the held chain always reaches it.
      */
-    private fun rememberVerified(hubId: String, links: List<JsonElement>, head: ChainHead): Unit = synchronized(anchorLock) {
+    private suspend fun rememberVerified(hubId: String, links: List<JsonElement>, head: ChainHead, userChains: List<JsonElement>) {
+        val verified = verifiedPrefixes(links, userChains)
+        val own = heldOwnUserChain()
+        rememberVerifiedLocked(hubId, links, head, verified, own)
+    }
+
+    private fun rememberVerifiedLocked(hubId: String, links: List<JsonElement>, head: ChainHead, verified: List<JsonElement>, own: List<JsonElement>): Unit = synchronized(anchorLock) {
         val all = anchors()
         val forward = advances(all[hubId], head)
-        keyValueStore.store(KEY_HELD_PREFIX + hubId, json.encodeToString(Held(head, links)))
+        // Each user chain is kept as far as it was verified; where a served one diverges
+        // from a held one the HELD one is kept, and this device's own chain over both.
+        val before = held(hubId)?.userChains ?: emptyList()
+        val merged = mergeUserChains(mergeUserChains(verified, before).chains, own).chains
+        keyValueStore.store(KEY_HELD_PREFIX + hubId, json.encodeToString(Held(head, links, merged)))
         if (forward) keyValueStore.store(KEY_ANCHORS, json.encodeToString(all + (hubId to head)))
     }
 
@@ -227,7 +265,10 @@ class HubChainService @Inject constructor(
     private fun rememberAppended(hubId: String, link: JsonElement, prev: ChainHead, head: ChainHead) {
         val held = held(hubId)
         if (held != null && held.head == prev) {
-            keyValueStore.store(KEY_HELD_PREFIX + hubId, json.encodeToString(Held(head, held.links + link)))
+            // This device signed [link] on its own user chain's verified head: that chain is
+            // held with it, so a restore that loses both is proved behind (#3729).
+            val userChains = mergeUserChains(held.userChains, heldOwnUserChain()).chains
+            keyValueStore.store(KEY_HELD_PREFIX + hubId, json.encodeToString(Held(head, held.links + link, userChains)))
         }
         advanceAnchor(hubId, head)
     }
@@ -278,6 +319,115 @@ class HubChainService @Inject constructor(
                 if (served != null && served.isNotEmpty()) add(served)
             }
         }
+    }
+
+    // ── Held user chains (#3729) ──
+
+    private class Merged(val chains: List<JsonElement>, val diverged: List<String>)
+
+    private fun chainUser(chain: JsonElement): String? =
+        ((chain as? JsonArray)?.firstOrNull() as? JsonObject)?.get("signerPubkey")?.jsonPrimitive?.content?.lowercase()
+
+    /**
+     * One user chain per user from [held] and [served]. Where one is a prefix of the other
+     * the longer is kept: a restored server serves a prefix of a chain this device
+     * verified, a user who linked a device since serves a longer one. Where they DIFFER
+     * the served one is kept and the user is named in `diverged` — a rewritten user chain,
+     * never a restore.
+     */
+    private fun mergeUserChains(held: List<JsonElement>, served: List<JsonElement>): Merged {
+        val byUser = LinkedHashMap<String, JsonArray>()
+        val diverged = mutableListOf<String>()
+        for (chain in held) { val user = chainUser(chain) ?: continue; byUser[user] = chain.jsonArray }
+        for (chain in served) {
+            val user = chainUser(chain) ?: continue
+            val kept = byUser[user]
+            if (kept == null) { byUser[user] = chain.jsonArray; continue }
+            val served = chain.jsonArray
+            val (short, long) = if (kept.size <= served.size) kept to served else served to kept
+            when {
+                !OwnUserChain.isPrefix(short, long) -> { diverged += user; byUser[user] = served }
+                // The held links for the overlap, and only the served links past them.
+                served.size > kept.size -> byUser[user] = JsonArray(kept + served.subList(kept.size, served.size))
+                else -> byUser[user] = kept
+            }
+        }
+        return Merged(byUser.values.toList(), diverged)
+    }
+
+    @Serializable
+    private data class ChainState(val userPubkey: String, val headSeq: Int, val headHash: String)
+
+    /**
+     * Each of [userChains] cut to the part that is verified: the whole chain when the
+     * crate verifies it alone (`verifySigchain`), so a device removal past every pinned
+     * head is kept as evidence; otherwise up to the highest head any of [links] pins for
+     * that user, which the verification of [links] matched by hash. A tail neither check
+     * covers is never held — a server can append anything there.
+     */
+    private suspend fun verifiedPrefixes(links: List<JsonElement>, userChains: List<JsonElement>): List<JsonElement> {
+        val pinned = mutableMapOf<String, Int>()
+        for (link in links) {
+            val obj = link as? JsonObject ?: continue
+            val user = obj["signerUser"]?.jsonPrimitive?.content?.lowercase() ?: continue
+            val seq = (obj["signerUserHead"] as? JsonObject)?.get("seq")?.jsonPrimitive?.content?.toIntOrNull() ?: continue
+            pinned[user] = maxOf(pinned[user] ?: 0, seq)
+        }
+        return userChains.mapNotNull { element ->
+            val chain = element as? JsonArray ?: return@mapNotNull null
+            val user = chainUser(chain) ?: return@mapNotNull null
+            val whole = try {
+                json.decodeFromString<ChainState>(crate(buildJsonObject { put("op", "verifySigchain"); put("links", chain) }))
+            } catch (e: CryptoException) {
+                null
+            } catch (e: kotlinx.serialization.SerializationException) {
+                null
+            }
+            if (whole != null && whole.userPubkey.lowercase() == user && whole.headSeq == chain.size && whole.headHash == OwnUserChain.linkHash(chain.last())) {
+                chain
+            } else {
+                val upTo = pinned[user]
+                if (upTo != null && upTo > 0 && chain.size >= upTo) JsonArray(chain.subList(0, upTo)) else null
+            }
+        }
+    }
+
+    /**
+     * The user chains to verify [hubId]'s served chain with: the served ones, each
+     * extended by the one this device holds for that user (beside the held chain, or its
+     * own) where the served one is a prefix of it. A truncated user chain — one that
+     * leaves out a device removal this device has seen, or that a restore lost — is not
+     * believed over what this device verified. `diverged` names each user whose served
+     * chain rewrites a held one: user chains are append-only, so the hub is refused.
+     */
+    private fun knownUserChains(hubId: String, served: List<JsonElement>): Merged {
+        val held = mergeUserChains(held(hubId)?.userChains ?: emptyList(), heldOwnUserChain())
+        val merged = mergeUserChains(held.chains, served)
+        return Merged(merged.chains, (held.diverged + merged.diverged).distinct().sorted())
+    }
+
+    private fun divergedDetail(users: List<String>): String =
+        "the server's user chain for ${users.joinToString(", ")} differs from the one this device verified"
+
+    // ── This device's own user chain (#3729) ──
+
+    private val ownChain by lazy { OwnUserChain(keyValueStore, apiService, cryptoService) }
+
+    /** This device's own user chain as it last verified it — only while it is this identity's. */
+    private fun heldOwnUserChain(): List<JsonElement> {
+        val own = ownChain.held() ?: return emptyList()
+        if (!own.first.equals(cryptoService.signingPubkeyHex, ignoreCase = true) || own.second.isEmpty()) return emptyList()
+        return listOf(JsonArray(own.second))
+    }
+
+    private suspend fun servedUserChain(user: String): List<JsonElement> =
+        apiService.request<JsonObject>("GET", "/api/users/$user/sigchain")["links"]?.jsonArray ?: JsonArray(emptyList())
+
+    /** Re-submit this device's own lost user-chain links, if the server is behind on them. */
+    private suspend fun resubmitLostOwnLinks() {
+        val own = ownChain.held() ?: return
+        if (!own.first.equals(cryptoService.signingPubkeyHex, ignoreCase = true)) return
+        ownChain.resubmitLost(own.first, servedUserChain(own.first))
     }
 
     /**
@@ -333,9 +483,10 @@ class HubChainService @Inject constructor(
         if (links.isEmpty()) {
             return record(hubId, if (anchor != null) Status.Fork("the server serves no chain, but this device verified one") else Status.None)
         }
+        val known = knownUserChains(hubId, userChains(links))
         val chain = buildJsonObject {
             put("links", JsonArray(links))
-            put("userChains", userChains(links))
+            put("userChains", JsonArray(known.chains))
             if (anchor != null) put("anchor", json.encodeToJsonElement(ChainHead.serializer(), anchor))
         }
         val request = JsonObject(chain + ("op" to JsonPrimitive("verify")))
@@ -344,7 +495,10 @@ class HubChainService @Inject constructor(
             val verified = json.decodeFromString<HubChainVerified>(crate(request))
             // A valid chain of ANOTHER hub, served for this one, is refused.
             if (verified.hub != hubId) return record(hubId, Status.Refused("chain_hub_mismatch", "the served chain is hub ${verified.hub}'s"))
-            rememberVerified(hubId, links, verified.head)
+            // A valid chain served with a user chain that rewrites one this device verified
+            // is refused: nothing is stored, the anchor does not move (#3729).
+            if (known.diverged.isNotEmpty()) return record(hubId, Status.Refused("chain_user_diverged", divergedDetail(known.diverged)))
+            rememberVerified(hubId, links, verified.head, known.chains)
             _verified.value = _verified.value + (hubId to verified)
             // The keyring follows every verification: a new epoch is adopted on the chain
             // event, not at the next unlock (#2831). A key failure is logged and retried on
@@ -364,8 +518,13 @@ class HubChainService @Inject constructor(
             record(hubId, Status.Refused("invalid_input", "unreadable crate answer"))
         } catch (e: CryptoException) {
             val code = rejectionCode(e)
-            if (code == "chain_fork") forkOrBehind(hubId, links, anchor, e.message ?: code)
-            else record(hubId, Status.Refused(code, e.message ?: code))
+            when {
+                code == "chain_fork" -> forkOrBehind(hubId, links, anchor, e.message ?: code, known.chains, known.diverged)
+                known.diverged.isNotEmpty() -> record(hubId, Status.Refused("chain_user_diverged", "${e.message ?: code} (${divergedDetail(known.diverged)})"))
+                // A signer's user chain neither the server nor this device holds far enough
+                // (`chain_user_head`, `chain_user_unknown`) is refused, never a fork (#3729).
+                else -> record(hubId, Status.Refused(code, e.message ?: code))
+            }
         }
         // A grant this chain does not vouch for may be ahead of it: a rotation can commit
         // between the two reads. The chain is read and verified once more, now after the
@@ -377,22 +536,33 @@ class HubChainService @Inject constructor(
     private data class BehindAnswer(val servedHead: ChainHead, val resubmit: List<JsonElement>, val verified: HubChainVerified)
 
     /**
-     * A served chain without this device's anchor: a fork, unless the crate
-     * finds it a strict prefix of the held chain — a server restored from a
-     * backup (wire spec §5.7 "Server behind", #3717). The crate decides
-     * (`verifyBehind`) and verifies the held chain from genesis while it does;
-     * a different link at any seq, or a held chain that does not reach the
-     * anchor or verify, stays a fork. A user chain that cannot be fetched
-     * throws, as for the verification it follows: "could not check".
+     * A served chain without this device's anchor: a fork, unless the crate finds it a
+     * strict prefix of the held chain — a server restored from a backup (wire spec §5.7
+     * "Server behind", #3717). The crate decides (`verifyBehind`) and verifies the held
+     * chain from genesis while it does; a different link at any seq, a held chain that
+     * does not reach the anchor or verify, or a served user chain that rewrites a held one
+     * ([diverged]), stays a fork. [userChains] are the held ones extended by the served
+     * ones ([knownUserChains]) — never a fresh fetch of the held links' signers, which a
+     * restored server refuses for a signer its shorter chain does not name (#3729). A held
+     * link whose signer's user chain is still not far enough is refused, never a fork: no
+     * link is in dispute.
      */
-    private suspend fun forkOrBehind(hubId: String, links: List<JsonElement>, anchor: ChainHead?, forkDetail: String): Status {
+    private suspend fun forkOrBehind(
+        hubId: String,
+        links: List<JsonElement>,
+        anchor: ChainHead?,
+        forkDetail: String,
+        userChains: List<JsonElement>,
+        diverged: List<String>,
+    ): Status {
         val held = if (anchor != null) held(hubId)?.links else null
         if (anchor == null || held.isNullOrEmpty()) return record(hubId, Status.Fork(forkDetail))
+        if (diverged.isNotEmpty()) return record(hubId, Status.Fork("$forkDetail (not a restore: ${divergedDetail(diverged)})"))
         val request = buildJsonObject {
             put("op", "verifyBehind")
             put("links", JsonArray(links))
             put("held", JsonArray(held))
-            put("userChains", userChains(held))
+            put("userChains", JsonArray(userChains))
             put("anchor", json.encodeToJsonElement(ChainHead.serializer(), anchor))
         }
         return try {
@@ -402,8 +572,13 @@ class HubChainService @Inject constructor(
         } catch (e: kotlinx.serialization.SerializationException) {
             record(hubId, Status.Refused("invalid_input", "unreadable crate answer"))
         } catch (e: CryptoException) {
-            // Not a strict prefix of a chain this device verified: the fork stands.
-            record(hubId, Status.Fork("$forkDetail (not a restore: ${e.message ?: rejectionCode(e)})"))
+            val code = rejectionCode(e)
+            if (code in USER_CHAIN_CODES) {
+                record(hubId, Status.Refused(code, "$forkDetail (a restore could not be proved: ${e.message ?: code})"))
+            } else {
+                // Not a strict prefix of a chain this device verified: the fork stands.
+                record(hubId, Status.Fork("$forkDetail (not a restore: ${e.message ?: code})"))
+            }
         }
     }
 
@@ -415,12 +590,17 @@ class HubChainService @Inject constructor(
      * landing the links first moves the head — progress, so the chain is re-read.
      * Returns the verdict after: [Status.Verified] once the server holds this
      * device's chain again, [Status.Fork] if it took a different link meanwhile.
+     * Throws [ResubmitStalledException] when the server is still behind after
+     * [APPEND_ATTEMPTS] rounds: it answers the appends without keeping them.
      */
     suspend fun resubmitHeldLinks(hubId: String): Status = serialised(hubId) {
         var status: Status = Status.None
         for (attempt in 1..APPEND_ATTEMPTS) {
             status = loadNow(hubId)
             val behind = status as? Status.Behind ?: return@serialised status
+            // This user's own lost user-chain links go in first: the hub links re-submitted
+            // next may pin them (#3729).
+            resubmitLostOwnLinks()
             try {
                 for (link in behind.resubmit) {
                     apiService.request<JsonObject>("POST", apiService.hubPath(hubId, "/api/chain"), buildJsonObject { put("link", link) })
@@ -430,7 +610,12 @@ class HubChainService @Inject constructor(
                 throw e
             }
         }
-        loadNow(hubId)
+        val after = loadNow(hubId)
+        if (after !is Status.Behind) return@serialised after
+        // The crate's `resubmit` is the held chain past the served head.
+        val stalled = ResubmitStalledException(hubId, after.servedSeq, after.servedSeq + after.resubmit.size)
+        AppLog.e("HubChainService", "the server is not keeping re-submitted chain links", detail = stalled.message)
+        throw stalled
     }
 
     /**
@@ -446,6 +631,7 @@ class HubChainService @Inject constructor(
         // A hub that was behind is re-checked too: another member's device may
         // have re-submitted the lost links since, and then this one seals again.
         if (!fresh && status !is Status.Fork && status !is Status.Refused) status = load(hubId)
+        if (status is Status.Behind) throw ServerBehindException(hubId)
         if (status !is Status.Verified) throw SealingStoppedException(hubId)
     }
 
@@ -454,11 +640,23 @@ class HubChainService @Inject constructor(
     @Serializable
     private data class VerifiedHead(val activeDevicePubkeys: List<String>, val headSeq: Int, val headHash: String)
 
+    /**
+     * This device's user-chain head, verified in Rust, with this device active in it. A
+     * server restored from a backup — its copy of this user's chain a strict prefix of the
+     * one this device verified — is given the lost links back first (#3729), so this device
+     * signs on its real head; the verified chain is then held for the next restore.
+     */
     private suspend fun ownHead(user: String): ChainHead {
-        val served = apiService.request<JsonObject>("GET", "/api/users/$user/sigchain")["links"] ?: JsonArray(emptyList())
-        val state = json.decodeFromString<VerifiedHead>(crate(buildJsonObject { put("op", "verifySigchain"); put("links", served) }))
+        var served = servedUserChain(user)
+        if (ownChain.resubmitLost(user, served)) served = servedUserChain(user)
+        // Never sign on a chain that does not extend the one this device verified.
+        ownChain.assertExtends(user, served)
+        val state = json.decodeFromString<VerifiedHead>(crate(buildJsonObject { put("op", "verifySigchain"); put("links", JsonArray(served)) }))
         val device = cryptoService.signingPubkeyHex ?: error("Device is locked")
         check(device in state.activeDevicePubkeys) { "This device is not active in its user chain" }
+        if (served.isNotEmpty() && state.headSeq == served.size && state.headHash == OwnUserChain.linkHash(served.last())) {
+            ownChain.store(user, served)
+        }
         return ChainHead(hash = state.headHash, seq = state.headSeq)
     }
 
@@ -897,7 +1095,7 @@ class HubChainService @Inject constructor(
             ?.let { json.decodeFromJsonElement(HubKeptChannels.serializer(), it) }
         serialised(hubId) {
             // This device's own genesis is the first link it holds.
-            rememberVerified(hubId, listOf(genesis.link), genesis.head)
+            rememberVerified(hubId, listOf(genesis.link), genesis.head, emptyList())
             var prev = genesis.head
             for (b in founding.bundles) {
                 val link = sign(hubId, prev, founder, head, buildJsonObject {
@@ -980,6 +1178,9 @@ class HubChainService @Inject constructor(
 
         internal const val KEY_ANCHORS = "hub-chain-anchors"
         internal const val KEY_HELD_PREFIX = "hub-chain-held:"
+
+        /** The codes for a signer's user chain the verifier was not given far enough (#3729). */
+        private val USER_CHAIN_CODES = setOf("chain_user_head", "chain_user_unknown")
         private const val VERIFIED_TTL_MS = 5 * 60 * 1000L
         private const val APPEND_ATTEMPTS = 3
         private const val KEYRING_LINKS_PER_RUN = 32
