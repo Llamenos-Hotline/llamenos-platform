@@ -40,10 +40,11 @@
  *    the chain lock, so no append lands between them
  *    ({@link liftRestoreHoldInTx}).
  *  - **The lapse** at `restore_hold_until`, which waits while the server is
- *    known to be behind: every replay during the hold records its seq
- *    (`restore_behind_seq`), taken or not, and while the chain's head is below
- *    it a device holds a link the server lacks — a replay refused because the
- *    server can no longer take it (the rule-6 stall). Then the hold stays,
+ *    known to be behind: every replay during the hold records the head its
+ *    device says it holds (`heldSeq`, at least the link's own seq) as
+ *    `restore_behind_seq`, taken or not, and while the chain's head is below
+ *    it a device holds a link the server lacks — a replay that stopped
+ *    part-way, or one the server can no longer take (the rule-6 stall). Then the hold stays,
  *    and no lift is accepted either: releasing the short chain would let new
  *    links take positions that device already holds others for. Ending it is
  *    the operator's deliberate decision (docs/operations/backup-restore.md).
@@ -128,15 +129,17 @@ export async function heldHubIds(db: Reader, hubIds: readonly string[], now: Dat
 }
 
 /**
- * Record that a device replayed the link at `seq` while `hubId` is held. Run
+ * Record that a device replaying a link holds `hubId`'s chain up to
+ * `heldSeq` (the larger of the link's seq and the head it says it holds)
+ * while `hubId` is held. Run
  * BEFORE the replay is judged, outside its transaction, so a refused replay is
  * recorded too: that refusal is how the server learns it is behind.
  */
-export async function noteRestoreReplay(db: Pick<Database, 'update'>, hubId: string, seq: number, now: Date = new Date()): Promise<void> {
+export async function noteRestoreReplay(db: Pick<Database, 'update'>, hubId: string, heldSeq: number, now: Date = new Date()): Promise<void> {
   // Only a hold still in force: a replay after the hold lapsed puts no hub
   // back on hold.
   await db.update(hubs)
-    .set({ restoreBehindSeq: sql`greatest(coalesce(${hubs.restoreBehindSeq}, 0), ${seq})` })
+    .set({ restoreBehindSeq: sql`greatest(coalesce(${hubs.restoreBehindSeq}, 0), ${heldSeq})` })
     .where(and(eq(hubs.id, hubId), heldAt(now)))
 }
 
@@ -170,6 +173,10 @@ export async function liftRestoreHoldInTx(
     .select({ until: hubs.restoreHoldUntil, restoredSeq: hubs.restoreHeadSeq, behindSeq: hubs.restoreBehindSeq })
     .from(hubs)
     .where(eq(hubs.id, hubId))
+    // A replay's note (noteRestoreReplay) is written outside the chain lock;
+    // the row lock makes one in flight wait for this lift, and one committed
+    // first is read here.
+    .for('update')
   if (!row || row.until === null) return { kind: 'lifted', wasHeld: false, head }
   const behind = row.behindSeq !== null && head.seq < row.behindSeq
   if (behind) return { kind: 'chain_behind', behindSeq: row.behindSeq as number, head }

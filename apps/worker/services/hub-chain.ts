@@ -212,6 +212,12 @@ export interface AppendOptions {
    * way by its own signer, and computing it at seal time makes the two the same.
    */
   replay?: boolean
+  /**
+   * With `replay`: the seq of the head the replaying device holds. During a
+   * restore hold it is recorded, with the link's own seq, before the replay is
+   * judged (#3729 rule 7).
+   */
+  heldSeq?: number
 }
 
 export class HubChainService {
@@ -382,9 +388,9 @@ export class HubChainService {
   async append(hubId: string, link: HubChainLink, opts: AppendOptions = {}): Promise<AppendEffects> {
     // A replay during a restore hold is recorded before it is judged, in its
     // own statement, so a refused one is recorded too: the server then knows a
-    // device holds a link it lacks, and the hold neither lapses nor lifts
-    // while it does (#3729 rule 7).
-    if (opts.replay) await noteRestoreReplay(this.db, hubId, link.seq)
+    // device holds a link it lacks — up to the head it says it holds — and the
+    // hold neither lapses nor lifts while it does (#3729 rule 7).
+    if (opts.replay && link.hub === hubId) await noteRestoreReplay(this.db, hubId, Math.max(link.seq, opts.heldSeq ?? 0))
     return this.db.transaction(tx => this.appendInTx(tx, hubId, link, opts))
   }
 

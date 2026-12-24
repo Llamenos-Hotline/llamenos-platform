@@ -76,7 +76,7 @@ const mocks = vi.hoisted(() => ({
   grantsFail: null as Error | null,
   /** The restore hold the chain read reports (#3729 rule 7), and each lift asked for, by head. */
   restoreHoldUntil: undefined as string | undefined,
-  lifted: [] as { hub: string; head: { seq: number; hash: string } }[],
+  lifted: [] as { hub: string; head: { seq: number; hash: string }; anchor: { seq: number; hash: string } }[],
   /** The members the server reports erased. */
   erased: [] as string[],
   /** While set, a group epoch's append waits on it: a re-key held open. */
@@ -116,8 +116,8 @@ vi.mock('./api', () => ({
     if (stored) return { links: [...stored], head: null, hasMore: false, ...held }
     return { ...(mocks.pages.shift() ?? { links: [], head: null, hasMore: false }), ...held }
   }),
-  liftHubRestoreHold: vi.fn(async (hub: string, head: { seq: number; hash: string }) => {
-    mocks.lifted.push({ hub, head })
+  liftHubRestoreHold: vi.fn(async (hub: string, head: { seq: number; hash: string }, anchor: { seq: number; hash: string }) => {
+    mocks.lifted.push({ hub, head, anchor })
     return { wasHeld: true }
   }),
   getSigchain: vi.fn(async (user: string) => {
@@ -1971,7 +1971,7 @@ describe('a server restored from a backup is behind, not forked (#3717)', () => 
       })
       const append = vi.mocked(api.appendHubChainLink).getMockImplementation()!
       vi.mocked(api.appendHubChainLink).mockImplementation(async (...args) => {
-        order.push(`hub link ${(args[1] as { seq: number }).seq}${args[3] === true ? ' (replay)' : ''}`)
+        order.push(`hub link ${(args[1] as { seq: number }).seq}${args[3] ? ` (replay, holding to ${args[3].heldSeq})` : ''}`)
         return append(...args)
       })
       try {
@@ -1982,7 +1982,7 @@ describe('a server restored from a backup is behind, not forked (#3717)', () => 
       }
       // The member's device may be gone: this device puts their lost link back first.
       // Then every held user chain in full, so a lost removal past every pinned head goes back too.
-      expect(order).toEqual(['user chain of MEMBER to 3 (holding 3)', 'hub link 4 (replay)', 'hub link 5 (replay)', 'user chain of MEMBER to 3 (holding 3)'])
+      expect(order).toEqual(['user chain of MEMBER to 3 (holding 3)', 'hub link 4 (replay, holding to 5)', 'hub link 5 (replay, holding to 5)', 'user chain of MEMBER to 3 (holding 3)'])
       expect(mocks.server.get(hub)).toEqual(chain)
     })
 
@@ -2200,14 +2200,24 @@ describe('the restore hold (#3729 rule 7)', () => {
     expect(hubRestoreHeld(hub)).toBe(false)
   })
 
-  it('is lifted naming the head this device verified, and only when it verifies the hub current', async () => {
+  it('is lifted naming the head this device verified and the anchor it held BEFORE that read, and only when it verifies the hub current', async () => {
     const hub = newHub()
+    // The anchor this device held before the lift's read: seq 1. The read
+    // verifies seq 2 and moves the anchor there, but the server is told seq 1 —
+    // what this device knew before it saw the server's chain.
+    await setHubChainAnchor(hub, { seq: 1, hash: H(1) })
     mocks.server.set(hub, [link(hub, 1), link(hub, 2)])
     mocks.verify.mockReturnValue(verified(hub, 2))
     mocks.restoreHoldUntil = new Date(Date.now() + 3_600_000).toISOString()
     await liftRestoreHold(hub)
-    expect(mocks.lifted).toEqual([{ hub, head: { seq: 2, hash: H(2) } }])
+    expect(mocks.lifted).toEqual([{ hub, head: { seq: 2, hash: H(2) }, anchor: { seq: 1, hash: H(1) } }])
     expect(hubRestoreHeld(hub)).toBe(false)
+    // A device with no anchor before the read held nothing it could vouch for.
+    const fresh = newHub()
+    mocks.server.set(fresh, [link(fresh, 1), link(fresh, 2)])
+    mocks.verify.mockReturnValue(verified(fresh, 2))
+    await expect(liftRestoreHold(fresh)).rejects.toThrow(/unanchored/)
+    expect(mocks.lifted).toHaveLength(1)
     // A chain this device cannot verify — forked, refused, behind — vouches for nothing.
     const other = newHub()
     await setHubChainAnchor(other, { seq: 3, hash: H(3) })

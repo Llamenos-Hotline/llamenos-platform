@@ -43,8 +43,8 @@ export async function liftHubRestoreHold(hubId: string, head: ChainHead, anchor:
  * restored from a backup lost (#3729 rule 1), whoever signed it; it carries no
  * grants. Every new link is this device's own.
  */
-export async function appendHubChainLink(hubId: string, link: HubChainLink, grants?: GroupGrant[], replay = false) {
-  const body: AppendHubChainLinkBody = replay ? { link, replay } : grants && grants.length > 0 ? { link, grants } : { link }
+export async function appendHubChainLink(hubId: string, link: HubChainLink, grants?: GroupGrant[], replay?: { heldSeq: number }) {
+  const body: AppendHubChainLinkBody = replay ? { link, replay: true, heldSeq: replay.heldSeq } : grants && grants.length > 0 ? { link, grants } : { link }
   return request<AppendHubChainLinkResponse>(`/hubs/${encodeURIComponent(hubId)}/chain`, {
     method: 'POST',
     body: JSON.stringify(body),

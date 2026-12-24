@@ -323,6 +323,14 @@ export const appendHubChainLinkBodySchema = z.object({
    * rotated (rules 2 and 3). Every new link is appended by its signer.
    */
   replay: z.boolean().optional(),
+  /**
+   * With `replay`: the seq of the head of the chain the replaying device holds
+   * (#3729 rule 7). During a restore hold the server records it before it
+   * judges the replay, and the hold neither lapses nor is lifted while the
+   * server's head is below it — so a replay that stops part-way, or one the
+   * server can no longer take, keeps the hold. Ignored outside a hold.
+   */
+  heldSeq: z.number().int().min(1).optional(),
 })
 export type AppendHubChainLinkBody = z.infer<typeof appendHubChainLinkBodySchema>
 

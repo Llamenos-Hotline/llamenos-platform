@@ -111,7 +111,7 @@ routes.post('/',
   async (c) => {
     const hubId = c.get('hubId') as string
     const services = c.get('services')
-    const { link, grants, replay } = c.req.valid('json')
+    const { link, grants, replay, heldSeq } = c.req.valid('json')
     const actor = c.get('pubkey')
     try {
       // A rotation's grants commit with its link, and a `group_epoch` whose
@@ -119,7 +119,7 @@ routes.post('/',
       // never on the chain held only by the memory of the device that made it.
       // A replay (#3729 rule 1) is any member's: a link a restore lost, signed
       // by whoever signed it, whose grants the restore lost with it.
-      const effects = await services.hubChain.append(hubId, link, { caller: actor, grants, replay })
+      const effects = await services.hubChain.append(hubId, link, { caller: actor, grants, replay, heldSeq })
       await audit(services.audit, 'hubChainLinkAppended', actor, {
         seq: link.seq,
         type: link.body.type,

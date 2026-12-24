@@ -623,6 +623,10 @@ class HubChainService @Inject constructor(
             // next may pin them (#3729).
             resubmitLostOwnLinks()
             val heldUsers = held(hubId)?.userChains ?: emptyList()
+            // Every replay names the head this device holds (the held chain past the served
+            // head), so a restore hold neither lapses nor lifts until the server has all of
+            // it (#3729 rule 7).
+            val heldSeq = behind.servedSeq + behind.resubmit.size
             try {
                 for (link in behind.resubmit) {
                     // Then, link by link, the signer's lost user-chain links up to the head
@@ -633,7 +637,7 @@ class HubChainService @Inject constructor(
                     apiService.request<JsonObject>(
                         "POST",
                         apiService.hubPath(hubId, "/api/chain"),
-                        buildJsonObject { put("link", link); put("replay", true) },
+                        buildJsonObject { put("link", link); put("replay", true); put("heldSeq", heldSeq) },
                     )
                 }
             } catch (e: ApiException) {

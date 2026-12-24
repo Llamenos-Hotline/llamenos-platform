@@ -564,6 +564,9 @@ export function resubmitHeldLinks(hubId: string): Promise<HubChainStatus> {
       // re-submitted next may pin them (#3729).
       await resubmitLostOwnLinks()
       const heldUsers = (await getHubChainHeld(hubId))?.userChains ?? []
+      // Every replay names the head this device holds, so a restore hold
+      // neither lapses nor lifts until the server has all of it (#3729 rule 7).
+      const heldSeq = status.behind.resubmit.at(-1)?.seq
       try {
         for (const link of status.behind.resubmit) {
           // Then, link by link, the signer's lost user-chain links up to the
@@ -572,7 +575,7 @@ export function resubmitHeldLinks(hubId: string): Promise<HubChainStatus> {
           const signer = link.signerUser.toLowerCase()
           const held = heldUsers.find(c => c[0]?.signerPubkey.toLowerCase() === signer)
           if (held) await replayLostUserLinks(link.signerUser, held, link.signerUserHead.seq)
-          await appendHubChainLink(hubId, link, undefined, true)
+          await appendHubChainLink(hubId, link, undefined, { heldSeq: heldSeq ?? link.seq })
         }
       } catch (err) {
         if (isHeadMoved(err) && attempt < RESUBMIT_ATTEMPTS) continue

@@ -608,7 +608,11 @@ final class HubChainService: @unchecked Sendable {
         try await serialised(hubId) {
             for attempt in 1...Self.appendAttempts {
                 let status = try await self.loadNow(hubId: hubId)
-                guard case .behind = status else { return status }
+                guard case .behind(let servedSeq, let missing) = status else { return status }
+                // Every replay names the head this device holds (the held chain past the
+                // served head), so a restore hold neither lapses nor lifts until the
+                // server has all of it (#3729 rule 7).
+                let heldSeq = servedSeq + missing
                 // This user's own lost user-chain links go in first: the hub links
                 // re-submitted next may pin them (#3729).
                 try await self.resubmitLostOwnLinks()
@@ -624,7 +628,7 @@ final class HubChainService: @unchecked Sendable {
                         try await self.replayPinnedUserLinks(link, heldUsers: heldUsers)
                         let (code, body) = try await self.apiService.rawRequest(
                             method: "POST", path: APIService.hubPath(hubId, "/api/chain"),
-                            body: String(decoding: try JSONSerialization.data(withJSONObject: ["link": link, "replay": true]), as: UTF8.self)
+                            body: String(decoding: try JSONSerialization.data(withJSONObject: ["link": link, "replay": true, "heldSeq": heldSeq]), as: UTF8.self)
                         )
                         guard code == 201 else { throw APIError.requestFailed(statusCode: code, body: body) }
                     }
