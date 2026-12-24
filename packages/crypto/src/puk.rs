@@ -334,9 +334,10 @@ pub fn derive_secretbox_key(seed: &[u8; 32], generation: u32) -> [u8; 32] {
 pub fn create_initial_puk(
     device_encryption_pubkey_hex: &str,
     device_id: &str,
-) -> Result<(PukState, [u8; 32], HpkeEnvelope), CryptoError> {
+) -> Result<(PukState, Zeroizing<[u8; 32]>, HpkeEnvelope), CryptoError> {
     // `Zeroizing`: the `?` on the seal below would otherwise skip any trailing
-    // wipe. The caller gets a copy by value; this local is erased on every exit.
+    // wipe. The caller gets the same `Zeroizing` seed, never a bare copy, so it
+    // is erased wherever the caller drops it.
     let mut seed = Zeroizing::new([0u8; 32]);
     getrandom::getrandom(&mut *seed).expect("getrandom failed");
 
@@ -350,7 +351,7 @@ pub fn create_initial_puk(
         seed.as_slice(),
     )?;
 
-    Ok((state, *seed, envelope))
+    Ok((state, seed, envelope))
 }
 
 /// Rotate the PUK: generate new seed, create CLKR chain link, seal to `recipients`.
@@ -1046,7 +1047,7 @@ mod tests {
         let recovered =
             hpke_open(&envelope, &sk_hex, LABEL_PUK_WRAP_TO_DEVICE, aad.as_bytes()).unwrap();
         assert_eq!(recovered.len(), 32);
-        assert_eq!(&recovered, &seed);
+        assert_eq!(&recovered[..], &seed[..]);
 
         // Verify subkeys match
         let derived_state = derive_puk_subkeys(&seed, 1);

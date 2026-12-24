@@ -12,7 +12,10 @@
 //! server's C ABI, the desktop's Tauri commands and the tracked Kotlin and
 //! Swift bindings Gradle and Xcode compile — and fails if any of them takes a
 //! seed, names one in its answer, or answers with a bare string or bytes
-//! (which is how a seed went out). The one PUK export that answers with a
+//! (which is how a seed went out). It also reads every exported function in
+//! those files that opens an envelope by shape, whatever its name: a
+//! caller-chosen shape must be refused when it is a seed shape, and a
+//! function that opens a seed itself may not answer it. The one PUK export that answers with a
 //! string, `mobile_puk_create`, answers JSON, and `ffi_v3.rs`'s
 //! `puk_create_and_rotate` pins its keys to exactly `{deviceId, envelope,
 //! pukState}`. The public records the bindings return are checked field by
@@ -199,6 +202,210 @@ fn no_rust_puk_export_takes_or_returns_a_seed() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
+// ── Every host-facing open, whatever it is named ─────────────────────
+//
+// A seed does not need a PUK-named function to cross: before #4047's second
+// round the server's generic `ffi_shape_open` returned a `PukSeed` plaintext
+// to any caller holding the key, and the desktop's `recovery_group_decrypt`
+// returned the recovery group's PUK seed to the webview as hex. So every
+// exported function in a host-facing file that opens an HPKE envelope by
+// shape is checked here, not only the ones whose name says "puk".
+
+/// The calls that open an HPKE envelope by shape in a host-facing file.
+const SHAPE_OPENS: &[&str] = &[
+    "shape::open_from(",
+    "shape::open_from_hex(",
+    "shape::open_key_from(",
+    ".shape_open(",
+    ".shape_open_for_webview(",
+    "puk::open_puk_seed(",
+];
+
+/// The shapes whose plaintext is a PUK seed (`Shape::holds_puk_seed`).
+const SEED_SHAPES: &[&str] = &["PukSeed", "RecoveryPukSeed"];
+
+/// Whether `body` refuses a caller-chosen seed shape before it opens one:
+/// the crate's rule (`shape.holds_puk_seed()`), the desktop's webview
+/// allow-list (`shape_open_for_webview`, checked below to name no seed
+/// shape), or a guard admitting exactly one shape that is not a seed shape
+/// (`if shape != Shape::PushWake`).
+fn refuses_seed_shapes(body: &str) -> bool {
+    if body.contains("shape.holds_puk_seed()") || body.contains(".shape_open_for_webview(") {
+        return true;
+    }
+    body.match_indices("shape != Shape::").any(|(at, m)| {
+        let name: String = body[at + m.len()..]
+            .chars()
+            .take_while(|c| c.is_ascii_alphanumeric())
+            .collect();
+        !name.is_empty() && !SEED_SHAPES.contains(&name.as_str())
+    })
+}
+
+/// Check one exported function that may open an envelope by shape. Returns
+/// whether it opens one.
+fn check_shape_open(file: &str, f: &RustFn, failures: &mut Vec<String>) -> bool {
+    if !SHAPE_OPENS.iter().any(|t| f.body.contains(t)) {
+        return false;
+    }
+    // The shape is the caller's choice: a seed shape must be refused.
+    if signature_params(&f.signature).contains("shape") && !refuses_seed_shapes(&f.body) {
+        failures.push(format!(
+            "{file}: `{}` opens a caller-chosen shape without refusing the PUK seed shapes (Shape::holds_puk_seed)",
+            f.name
+        ));
+    }
+    // The function opens a seed itself: the seed may only go into a Rust
+    // session, so the answer can be neither a bare string or bytes nor, on the
+    // server's C ABI, anything at all.
+    let opens_a_seed = f.body.contains("puk::open_puk_seed(")
+        || SEED_SHAPES.iter().any(|s| {
+            f.body.contains(&format!("Shape::{s},")) || f.body.contains(&format!("Shape::{s})"))
+        });
+    if opens_a_seed {
+        let ret = return_type(&f.signature).replace(' ', "");
+        let bare = [
+            "String",
+            "Result<String,",
+            "Vec<u8>",
+            "Result<Vec<u8>,",
+            "[u8;32]",
+            "Result<serde_json::Value,",
+        ]
+        .iter()
+        .any(|t| ret.starts_with(t));
+        if file.ends_with("ffi_server.rs") {
+            failures.push(format!(
+                "{file}: `{}` opens a PUK seed — the server never holds one",
+                f.name
+            ));
+        } else if bare {
+            failures.push(format!(
+                "{file}: `{}` opens a PUK seed and answers {ret} — the seed goes into the Rust session, never the answer",
+                f.name
+            ));
+        }
+    }
+    true
+}
+
+/// The host-facing files and the marker that exports a function from each.
+const HOST_EXPORTS: &[(&str, &str)] = &[
+    ("packages/crypto/src/ffi_v3.rs", "#[uniffi::export]"),
+    ("packages/crypto/src/ffi.rs", "#[uniffi::export]"),
+    ("packages/crypto/src/ffi_server.rs", "extern \"C\""),
+    ("apps/desktop/src/crypto.rs", "#[tauri::command]"),
+];
+
+/// The body of the first `fn {name}(` in `src`, braces included.
+fn fn_body<'a>(src: &'a str, name: &str) -> Option<&'a str> {
+    let at = src.find(&format!("fn {name}("))?;
+    let open = at + src[at..].find('{')?;
+    let mut depth = 0usize;
+    for (i, c) in src[open..].char_indices() {
+        match c {
+            '{' => depth += 1,
+            '}' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(&src[open..=open + i]);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// `f` with the bodies of the `state.` / `self.` methods it calls appended,
+/// one level deep: a Tauri command that hands its work to a `CryptoState`
+/// method (`state.load_recovery_puk_seed(…)`) opens what that method opens.
+fn with_methods(src: &str, mut f: RustFn) -> RustFn {
+    let mut extra = String::new();
+    for recv in ["state.", "self."] {
+        for (at, _) in f.body.match_indices(recv) {
+            let name: String = f.body[at + recv.len()..]
+                .chars()
+                .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+                .collect();
+            if f.body[at + recv.len() + name.len()..].starts_with('(') {
+                if let Some(body) = fn_body(src, &name) {
+                    extra.push_str(body);
+                }
+            }
+        }
+    }
+    f.body.push_str(&extra);
+    f
+}
+
+#[test]
+fn no_host_facing_open_answers_a_seed_shape() {
+    let mut failures = Vec::new();
+    let mut openers = Vec::new();
+    for (file, marker) in HOST_EXPORTS {
+        let src = read(file);
+        for f in exported_fns(&src, marker) {
+            let f = with_methods(&src, f);
+            if check_shape_open(file, &f, &mut failures) {
+                openers.push(f.name);
+            }
+        }
+    }
+    // The scan must reach the opens it guards, or it passes vacuously.
+    for want in [
+        "ffi_shape_open",
+        "mobile_shape_open",
+        "mobile_open_sealed_content",
+        "mobile_shape_open_with_wake_key",
+        "mobile_puk_unwrap_seed",
+        "shape_open_from_state",
+        "puk_unwrap_seed_from_state",
+        "recovery_group_load_puk_seed",
+    ] {
+        assert!(
+            openers.iter().any(|s| s == want),
+            "the scan no longer sees `{want}` open an envelope — fix the scan, not the export ({openers:?})"
+        );
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// The desktop's webview open admits only its allow-list, and the allow-list
+/// names no seed shape — what makes `.shape_open_for_webview(` a refusal above.
+#[test]
+fn the_desktop_webview_allow_list_names_no_seed_shape() {
+    let desktop = read("apps/desktop/src/crypto.rs");
+    let list = declaration(&desktop, "const WEBVIEW_OPENABLE_SHAPES", "];")
+        .expect("apps/desktop/src/crypto.rs has no WEBVIEW_OPENABLE_SHAPES");
+    assert!(
+        list.contains("Shape::"),
+        "read no shapes from the allow-list: {list}"
+    );
+    for seed in SEED_SHAPES {
+        assert!(
+            !list.contains(&format!("Shape::{seed},"))
+                && !list.contains(&format!("Shape::{seed}\n")),
+            "WEBVIEW_OPENABLE_SHAPES names Shape::{seed}"
+        );
+    }
+    let helper = declaration(&desktop, "fn shape_open_for_webview(", "\n    }\n")
+        .expect("CryptoState has no shape_open_for_webview");
+    let check = helper
+        .find("require_webview_openable(shape)?")
+        .expect("shape_open_for_webview no longer checks the allow-list");
+    let open = helper
+        .find("self.shape_open(")
+        .expect("shape_open_for_webview no longer opens through shape_open");
+    assert!(
+        check < open,
+        "shape_open_for_webview opens before it checks the allow-list"
+    );
+    let require = declaration(&desktop, "fn require_webview_openable(", "\n}\n")
+        .expect("no require_webview_openable");
+    assert!(require.contains("WEBVIEW_OPENABLE_SHAPES.contains(&shape)"));
+}
+
 /// The records a PUK binding returns. None of them may carry a seed.
 const PUK_RECORDS: &[&str] = &["PukState", "RotatePukResult", "DevicePukEnvelope"];
 
@@ -313,8 +520,49 @@ pub fn mobile_puk_derive_state(seed_hex: String, generation: u32) -> Result<PukS
     for f in exported_fns(before, "#[uniffi::export]") {
         check_rust_fn("before", &f, &mut failures);
     }
+    let server_before = r#"
+/// Open.
+#[no_mangle]
+pub extern "C" fn ffi_shape_open(
+    shape: u8,
+    secret_key: *const u8,
+    out: *mut u8,
+) -> i32 {
+    let shape = match crate::shape::Shape::from_u8(shape) { Ok(s) => s, Err(e) => return -5 };
+    let plaintext = match crate::shape::open_from(&sk, shape, &fields, &env) { Ok(pt) => pt, Err(e) => return -1 };
+    0
+}
+"#;
+    for f in exported_fns(server_before, "extern \"C\"") {
+        assert!(check_shape_open("ffi_server.rs", &f, &mut failures));
+    }
+    let desktop_before = r#"
+#[tauri::command]
+pub fn recovery_group_decrypt(
+    state: tauri::State<'_, CryptoState>,
+    ciphertext_hex: String,
+) -> Result<String, String> {
+    let plaintext =
+        shape::open_from(&secret, Shape::RecoveryPukSeed, &[], &envelope).map_err(crypto_err)?;
+    Ok(hex::encode(&*plaintext))
+}
+
+#[tauri::command]
+pub fn shape_open_from_state(
+    state: tauri::State<'_, CryptoState>,
+    shape: Shape,
+) -> Result<String, String> {
+    Ok(hex::encode(&*state.shape_open(shape, &aad_fields, &envelope)?))
+}
+"#;
+    for f in exported_fns(desktop_before, "#[tauri::command]") {
+        assert!(check_shape_open("crypto.rs", &f, &mut failures));
+    }
     let text = failures.join("\n");
     for want in [
+        "`ffi_shape_open` opens a caller-chosen shape without refusing",
+        "`recovery_group_decrypt` opens a PUK seed and answers Result<String,String>",
+        "`shape_open_from_state` opens a caller-chosen shape without refusing",
         "`mobile_puk_create` puts a seed in its answer",
         "`mobile_puk_rotate` takes a seed",
         "`mobile_puk_unwrap_seed` answers a bare string",

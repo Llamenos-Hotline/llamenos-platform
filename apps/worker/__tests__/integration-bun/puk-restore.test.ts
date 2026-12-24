@@ -19,16 +19,18 @@
  * the server refuses an envelope addressed to it.
  *
  * What runs on the real crate and what does not. The addresses
- * (`pukAddresses`) and every OPEN (`shapeOpen('puk-seed', …)`, through
- * `ffi_shape_open`) are the crate's. Creating and ROTATING the PUK are the
- * desktop IPC mock's mirrors (`createInitialPukMock`, `rotatePukInMock`): the
- * server cdylib exports no PUK create or rotate, by design — the server never
- * holds a PUK seed, so it has no reason to rotate one. The crate's own rotate
- * (`hub_chain::rotate_puk_in`: recipients from the verified chain, the
- * rotating device must be one of its active devices) is tested in
- * packages/crypto (`puk.rs`, `ffi_v3.rs`); here the rotation's envelopes are
- * opened by the crate, and its recipients are checked against the crate's
- * `pukAddresses`.
+ * (`pukAddresses`) are the crate's. Creating, ROTATING and OPENING the PUK are
+ * the desktop IPC mock's mirrors (`createInitialPukMock`, `rotatePukInMock`,
+ * `shapeOpenMock`): the server cdylib exports no PUK create or rotate, and its
+ * generic open REFUSES the seed shapes, by design — the server never holds a
+ * PUK seed, and no seed crosses the C ABI (#4041). Each open below first
+ * checks that refusal through the crate (`ffi_shape_open`), then opens with
+ * the mirror, which the crate's own vectors pin (unit/v2-vectors-mock.test.ts
+ * opens every `puk-seed` vector the crate generated). The crate's own open and
+ * rotate (`puk::open_puk_seed`, `hub_chain::rotate_puk_in`: recipients from
+ * the verified chain, the rotating device must be one of its active devices)
+ * are tested in packages/crypto (`puk.rs`, `ffi_v3.rs`); here the rotation's
+ * recipients are checked against the crate's `pukAddresses`.
  *
  * Requires postgres at DATABASE_URL with migrations applied. Everything created
  * here is removed on teardown.
@@ -40,12 +42,12 @@ import { createDatabase } from '../../db'
 import { deviceKeyClaims, pukEnvelopes, sigchainLinks, users } from '../../db/schema'
 import { CryptoKeyError, CryptoKeysService } from '../../services/crypto-keys'
 import type { AppendSigchainLinkBody, SigchainLinkType } from '@protocol/schemas/sigchain'
-import { hubChainCall, shapeOpen, type SigchainLink } from '@llamenos/crypto/ffi'
+import { CryptoError, hubChainCall, shapeOpen, type SigchainLink } from '@llamenos/crypto/ffi'
 import { requireDatabaseUrl } from '../helpers/database-url'
 import { ml_kem768_x25519 } from '@noble/post-quantum/hybrid.js'
 import { ed25519, x25519 } from '@noble/curves/ed25519.js'
 import { bytesToHex, randomBytes } from '@noble/hashes/utils.js'
-import type { MockHpkeEnvelope } from '../../../../tests/mocks/hpke-mock'
+import { shapeOpenMock, type MockHpkeEnvelope } from '../../../../tests/mocks/hpke-mock'
 import {
   createInitialPukMock,
   createSigchainLinkMock,
@@ -123,9 +125,21 @@ async function addresses() {
   return hubChainCall('pukAddresses', request(await keys.getSigchain(user)) as never)
 }
 
-/** Open a PUK seed envelope at `deviceId` with the identity's X25519 key, in the crate (`ffi_shape_open`). */
-function openAt(deviceId: string, envelope: MockHpkeEnvelope): Uint8Array {
-  return shapeOpen('puk-seed', x25519Secret, [deviceId], envelope)
+/**
+ * Open a PUK seed envelope at `deviceId` with the identity's X25519 key. The
+ * crate's server binding refuses it first — the seed never crosses the C ABI
+ * (#4041) — and the crate-pinned mirror opens it.
+ */
+async function openAt(deviceId: string, envelope: MockHpkeEnvelope): Promise<Uint8Array> {
+  let refusal: unknown = null
+  try {
+    shapeOpen('puk-seed', x25519Secret, [deviceId], envelope)
+  } catch (err) {
+    refusal = err
+  }
+  expect(refusal).toBeInstanceOf(CryptoError)
+  expect((refusal as CryptoError).reason).toBe('invalid_input')
+  return shapeOpenMock('puk-seed', bytesToHex(x25519Secret), [deviceId], envelope)
 }
 
 async function reset(): Promise<void> {
@@ -185,8 +199,8 @@ describe('a device restored under a new local id gets its PUK (#4036)', () => {
     const stored = await keys.getPukEnvelopeForDevice(user, own.deviceId)
     expect(stored?.generation).toBe(1)
     const envelope = stored!.envelope as MockHpkeEnvelope
-    expect(bytesToHex(openAt(own.deviceId, envelope))).toBe(bytesToHex(gen1Seed))
-    expect(() => openAt(RESTORED_ID, envelope)).toThrow()
+    expect(bytesToHex(await openAt(own.deviceId, envelope))).toBe(bytesToHex(gen1Seed))
+    await expect(openAt(RESTORED_ID, envelope)).rejects.toThrow()
   })
 
   it('after a rotation sealed to the chain\'s addresses, opens the new seed and reaches generation 1', async () => {
@@ -206,7 +220,7 @@ describe('a device restored under a new local id gets its PUK (#4036)', () => {
     expect(own.deviceId).toBe(ORIGINAL_ID)
     const stored = await keys.getPukEnvelopeForDevice(user, own.deviceId)
     expect(stored?.generation).toBe(2)
-    const gen2 = openAt(own.deviceId, stored!.envelope as MockHpkeEnvelope)
+    const gen2 = await openAt(own.deviceId, stored!.envelope as MockHpkeEnvelope)
     expect(derivePukSubkeysMock(gen2, 2)).toEqual(rotated.state)
     expect(bytesToHex(decryptClkrLinkMock(rotated.clkrChainLinkHex, deriveSecretboxKeyMock(gen2, 2), 2))).toBe(bytesToHex(gen1Seed))
   })

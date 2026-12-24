@@ -2682,7 +2682,7 @@ fn extends_held_head(
         .and_then(|i| usize::try_from(i).ok())
         .and_then(|i| links.get(i));
     match at {
-        Some(link) if link.seq == held.seq && link.entry_hash.eq_ignore_ascii_case(&held.hash) => {
+        Some(link) if link.seq == held.seq && crate::ct_hex_eq(&link.entry_hash, &held.hash) => {
             Ok(())
         }
         Some(_) => Err(head_not_extended(format!(

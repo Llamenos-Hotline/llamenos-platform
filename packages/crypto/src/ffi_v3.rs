@@ -380,22 +380,18 @@ pub fn mobile_shape_seal(
     shape::seal_to(&recipient_pubkey_hex, shape, &aad_fields, &plaintext)
 }
 
-/// Shapes whose plaintext is a PUK seed. The seed never crosses to Swift or
-/// Kotlin (#4041), so [`mobile_shape_open`] refuses them: a device opens its
-/// own PUK envelope with [`mobile_puk_unwrap_seed`], which keeps the seed in
-/// the session.
-const PUK_SEED_SHAPES: [Shape; 2] = [Shape::PukSeed, Shape::RecoveryPukSeed];
-
 /// Open an envelope of `shape` with the device's X25519 key from mobile state.
-/// Returns the plaintext as hex. A shape whose plaintext is a PUK seed is
-/// refused ([`PUK_SEED_SHAPES`]).
+/// Returns the plaintext as hex. A shape whose plaintext is a PUK seed
+/// ([`Shape::holds_puk_seed`]) is refused: the seed never crosses to Swift or
+/// Kotlin (#4041), and a device opens its own PUK envelope with
+/// [`mobile_puk_unwrap_seed`], which keeps the seed in the session.
 #[uniffi::export]
 pub fn mobile_shape_open(
     shape: Shape,
     aad_fields: Vec<String>,
     envelope: HpkeEnvelope,
 ) -> Result<String, CryptoError> {
-    if PUK_SEED_SHAPES.contains(&shape) {
+    if shape.holds_puk_seed() {
         return Err(CryptoError::InvalidInput(format!(
             "{shape:?} holds a PUK seed, which never leaves the crate: open it with mobile_puk_unwrap_seed"
         )));
@@ -445,13 +441,20 @@ pub fn mobile_content_open(
 
 /// Open the content of `shape` in one call: unwrap the content key from
 /// `envelope` with the device key, then open `ciphertext_hex`. The content key
-/// never leaves Rust. Returns the plaintext as hex.
+/// never leaves Rust. Returns the plaintext as hex. A PUK seed shape
+/// ([`Shape::holds_puk_seed`]) has no content layer and is refused before its
+/// key is opened.
 #[uniffi::export]
 pub fn mobile_open_sealed_content(
     shape: Shape,
     ciphertext_hex: String,
     envelope: HpkeEnvelope,
 ) -> Result<String, CryptoError> {
+    if shape.holds_puk_seed() {
+        return Err(CryptoError::InvalidInput(format!(
+            "{shape:?} holds a PUK seed, which never leaves the crate"
+        )));
+    }
     let packed = hpke_envelope::decode_hex_min("ciphertext", &ciphertext_hex, 28)?;
     with_secrets(|secrets, _| {
         let key = shape::open_key_from(&secrets.encryption_seed, shape, &[], &envelope)?;
@@ -771,7 +774,6 @@ pub fn mobile_puk_create(chain_json: String) -> Result<String, CryptoError> {
         })?;
     let own = own_puk_address(&chain_json, ds)?;
     let (puk_state, seed, envelope) = puk::create_initial_puk(&own.x25519_pubkey, &own.device_id)?;
-    let seed = Zeroizing::new(seed);
 
     let result = serde_json::json!({
         "pukState": serde_json::to_value(&puk_state).map_err(|e| CryptoError::InvalidInput(e.to_string()))?,
@@ -2589,7 +2591,7 @@ mod v2_vector_tests {
         for p in f["positives"].as_array().unwrap() {
             let shape = shape_of(&p["shape"]);
             let envelope: HpkeEnvelope = serde_json::from_value(p["envelope"].clone()).unwrap();
-            if PUK_SEED_SHAPES.contains(&shape) {
+            if shape.holds_puk_seed() {
                 // A PUK seed never reaches the host (#4041): the generic open
                 // refuses it, and the vector opens only inside the crate.
                 assert!(

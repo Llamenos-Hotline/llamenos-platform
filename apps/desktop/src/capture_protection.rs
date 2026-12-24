@@ -97,7 +97,10 @@ mod tests {
         rust_sources(&crate_dir().join("src"), &mut files);
         assert!(!files.is_empty());
         for file in files {
-            if file.file_name().is_some_and(|n| n == "capture_protection.rs") {
+            if file
+                .file_name()
+                .is_some_and(|n| n == "capture_protection.rs")
+            {
                 continue;
             }
             let src = std::fs::read_to_string(&file).expect("read source");

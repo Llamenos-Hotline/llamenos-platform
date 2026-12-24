@@ -11,17 +11,17 @@ use std::collections::HashMap;
 use std::ffi::CString;
 use std::os::raw::c_char;
 use std::path::PathBuf;
+use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::sync::Arc;
-use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::time::Duration;
 
 use llamenos_voice_sys::ffi;
 
-use crate::VoiceError;
 use crate::account::{apply_registration, cstr_opt};
 use crate::events::*;
 use crate::offer::answerable_dtls_offer;
-use crate::register::{APP_CALL_ID_HEADER, SipRegistrationParams};
+use crate::register::{SipRegistrationParams, APP_CALL_ID_HEADER};
+use crate::VoiceError;
 
 const ITERATE_INTERVAL: Duration = Duration::from_millis(20);
 

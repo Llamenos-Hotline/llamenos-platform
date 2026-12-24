@@ -111,7 +111,7 @@ export type TauriIpcCommand =
   | 'recovery_share_contribute_from_state'
   | 'recovery_share_liveness_proof_from_state'
   | 'recovery_group_reconstruct_from_shares'
-  | 'recovery_group_decrypt'
+  | 'recovery_group_load_puk_seed'
   | 'device_import_and_load'
   | 'generate_backup_from_state'
   | 'generate_recovery_key'
@@ -1988,15 +1988,16 @@ export async function recoveryGroupReconstructFromShares(
 }
 
 /**
- * Decrypt a payload using the recovery group key stored in CryptoState.
- * The key is zeroized after use (one-shot).
- * Returns only the decrypted plaintext hex — key material never enters JS.
+ * Load the PUK seed sealed to the recovery group (an HPKE envelope as JSON)
+ * into CryptoState, opened with the recovery group key reconstructed from
+ * shares. The key is one-shot, and the seed never enters JS (#4041): Rust holds
+ * it for `pukRotateFromState`.
  */
-export async function recoveryGroupDecrypt(ciphertextJson: string): Promise<string> {
+export async function recoveryGroupLoadPukSeed(envelopeJson: string): Promise<void> {
   if (useTauri) {
-    return tauriInvoke<string>('recovery_group_decrypt', { ciphertextHex: ciphertextJson })
+    return tauriInvoke<void>('recovery_group_load_puk_seed', { envelopeJson })
   }
-  throw new Error('WASM recovery group decrypt not yet implemented')
+  throw new Error('WASM recovery group PUK seed load not yet implemented')
 }
 
 // ── Updater platform support ─────────────────────────────────────────
