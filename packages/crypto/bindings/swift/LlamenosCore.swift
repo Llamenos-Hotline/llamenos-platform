@@ -4140,12 +4140,16 @@ public func mobileOpenShiftField(purpose: ShiftFieldPurpose, encryptedContent: S
 })
 }
 /**
- * Create the initial PUK (generation 1), wrapped to the device's X25519 pubkey.
- * Returns JSON: { pukState, seedHex, envelope }
+ * Create the initial PUK (generation 1), sealed to this device's X25519 key
+ * at the address its user's chain (`chain_json`, see [`own_puk_address`])
+ * names for it.
+ * Returns JSON: { pukState, seedHex, envelope, deviceId } — `deviceId` is the
+ * address to store the envelope under (`POST /api/puk/envelopes`).
  */
-public func mobilePukCreate()throws  -> String  {
+public func mobilePukCreate(chainJson: String)throws  -> String  {
     return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeCryptoError_lift) {
-    uniffi_llamenos_core_fn_func_mobile_puk_create($0
+    uniffi_llamenos_core_fn_func_mobile_puk_create(
+        FfiConverterString.lower(chainJson),$0
     )
 })
 }
@@ -4173,13 +4177,15 @@ public func mobilePukRotate(oldSeedHex: String, oldGen: UInt32, remainingDevices
 })
 }
 /**
- * Unwrap a PUK seed sealed to this device (`Shape::PukSeed`, bound to this
- * device's id) using the device's X25519 key.
+ * Unwrap a PUK seed sealed to this device (`Shape::PukSeed`, bound to the
+ * sigchain device ID its user's chain `chain_json` names for it — see
+ * [`own_puk_address`]) using the device's X25519 key.
  */
-public func mobilePukUnwrapSeed(envelope: HpkeEnvelope)throws  -> String  {
+public func mobilePukUnwrapSeed(envelope: HpkeEnvelope, chainJson: String)throws  -> String  {
     return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeCryptoError_lift) {
     uniffi_llamenos_core_fn_func_mobile_puk_unwrap_seed(
-        FfiConverterTypeHpkeEnvelope_lower(envelope),$0
+        FfiConverterTypeHpkeEnvelope_lower(envelope),
+        FfiConverterString.lower(chainJson),$0
     )
 })
 }
@@ -4722,7 +4728,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_llamenos_core_checksum_func_mobile_open_shift_field() != 64391) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_llamenos_core_checksum_func_mobile_puk_create() != 309) {
+    if (uniffi_llamenos_core_checksum_func_mobile_puk_create() != 48062) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_llamenos_core_checksum_func_mobile_puk_derive_state() != 1813) {
@@ -4731,7 +4737,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_llamenos_core_checksum_func_mobile_puk_rotate() != 2119) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_llamenos_core_checksum_func_mobile_puk_unwrap_seed() != 11222) {
+    if (uniffi_llamenos_core_checksum_func_mobile_puk_unwrap_seed() != 35234) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_llamenos_core_checksum_func_mobile_random_bytes_hex() != 24092) {

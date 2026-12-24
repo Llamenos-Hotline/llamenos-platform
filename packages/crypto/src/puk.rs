@@ -83,7 +83,6 @@ pub struct DevicePukEnvelope {
 /// ID), so its local ID is not its PUK address (#4036).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-#[cfg_attr(feature = "mobile", derive(uniffi::Record))]
 pub struct PukAddress {
     /// The sigchain device ID (`deviceId` in the link that added the device)
     pub device_id: String,

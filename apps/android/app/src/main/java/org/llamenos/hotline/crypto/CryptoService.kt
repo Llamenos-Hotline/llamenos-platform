@@ -781,12 +781,18 @@ class CryptoService @Inject constructor() {
 
     // ---- PUK Operations ----
 
-    /** Create the initial Per-User Key (generation 1). */
-    suspend fun createInitialPuk(): String = withContext(computeDispatcher) {
+    /**
+     * Create the initial Per-User Key (generation 1), sealed to this device at the
+     * address its user's chain names for its keys. [chainJson] is the crate's
+     * user-chain request (`{links}`); the answer's `deviceId` is the address to
+     * store the envelope under — the chain's ID for this device, not its local
+     * one, which differs on a device restored from a backup (#4036).
+     */
+    suspend fun createInitialPuk(chainJson: String): String = withContext(computeDispatcher) {
         NativeCryptoLibrary.require()
         if (!isUnlocked) throw CryptoException("No key loaded")
         try {
-            org.llamenos.core.mobilePukCreate()
+            org.llamenos.core.mobilePukCreate(chainJson)
         } catch (e: org.llamenos.core.CryptoException) {
             throw CryptoException("PUK creation failed: ${e.message}", e)
         }
@@ -1078,14 +1084,16 @@ class CryptoService @Inject constructor() {
     }
 
     /**
-     * Unwrap a PUK seed sealed to this device. The puk-seed shape binds this
-     * device's id, which Rust takes from its own state.
+     * Unwrap a PUK seed sealed to this device. The puk-seed shape binds the
+     * sigchain device ID the user's chain ([chainJson], the crate's `{links}`
+     * request) names for this device's keys, which Rust reads from the verified
+     * chain — never the local device ID (#4036).
      */
-    suspend fun unwrapPukSeed(envelope: HpkeEnvelope): String = withContext(computeDispatcher) {
+    suspend fun unwrapPukSeed(envelope: HpkeEnvelope, chainJson: String): String = withContext(computeDispatcher) {
         NativeCryptoLibrary.require()
         if (!isUnlocked) throw CryptoException("No key loaded")
         try {
-            org.llamenos.core.mobilePukUnwrapSeed(envelope = envelope.toFfi())
+            org.llamenos.core.mobilePukUnwrapSeed(envelope = envelope.toFfi(), chainJson = chainJson)
         } catch (e: org.llamenos.core.CryptoException) {
             throw CryptoException("PUK seed unwrap failed: ${e.message}", e)
         }

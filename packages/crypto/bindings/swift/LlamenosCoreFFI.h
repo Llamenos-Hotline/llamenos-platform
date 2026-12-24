@@ -559,8 +559,7 @@ RustBuffer uniffi_llamenos_core_fn_func_mobile_open_shift_field(RustBuffer purpo
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_LLAMENOS_CORE_FN_FUNC_MOBILE_PUK_CREATE
 #define UNIFFI_FFIDEF_UNIFFI_LLAMENOS_CORE_FN_FUNC_MOBILE_PUK_CREATE
-RustBuffer uniffi_llamenos_core_fn_func_mobile_puk_create(RustCallStatus *_Nonnull out_status
-    
+RustBuffer uniffi_llamenos_core_fn_func_mobile_puk_create(RustBuffer chain_json, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_LLAMENOS_CORE_FN_FUNC_MOBILE_PUK_DERIVE_STATE
@@ -575,7 +574,7 @@ RustBuffer uniffi_llamenos_core_fn_func_mobile_puk_rotate(RustBuffer old_seed_he
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_LLAMENOS_CORE_FN_FUNC_MOBILE_PUK_UNWRAP_SEED
 #define UNIFFI_FFIDEF_UNIFFI_LLAMENOS_CORE_FN_FUNC_MOBILE_PUK_UNWRAP_SEED
-RustBuffer uniffi_llamenos_core_fn_func_mobile_puk_unwrap_seed(RustBuffer envelope, RustCallStatus *_Nonnull out_status
+RustBuffer uniffi_llamenos_core_fn_func_mobile_puk_unwrap_seed(RustBuffer envelope, RustBuffer chain_json, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_LLAMENOS_CORE_FN_FUNC_MOBILE_RANDOM_BYTES_HEX
