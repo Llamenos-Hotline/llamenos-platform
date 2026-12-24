@@ -374,6 +374,31 @@ describe('rewrapStaleHeaders (A4, #3716)', () => {
     expect(mocks.calls[0]).toEqual({ op: 'addReader', request: { format: 2, doc: mdoc, tier: 'message', headers: [held], to: { group: GROUP } } })
     expect(mocks.rewraps).toEqual([{ source: 'message', doc: mdoc, from: null, to: added }])
   })
+
+  it("hands the crate a generation's own record with an add to its secret, so its signed head places the seal", async () => {
+    const held = header({ tier: 5 })
+    const added = header({ rid: 'c'.repeat(32), tier: 5, epoch: 2 })
+    const gdoc = { hub: 'hub-1', typeRef: 'thread-key', doc: 'conv-1', schemaVersion: 2 }
+    const generation = { thread: 'conv-1', gen: 2, format: 2, pk: 'ab'.repeat(32), signer: 'cd'.repeat(32), signerUser: USER, head: { seq: 4, hash: 'e'.repeat(64) }, signerUserHead: { seq: 1, hash: 'f'.repeat(64) }, sig: '00'.repeat(64) }
+    mocks.stale = [{ source: 'generation', kind: 'add', doc: gdoc, tier: 5, headers: [held], generation, to: { group: 'c'.repeat(32) } }]
+    mocks.answers.addReader = added
+    expect(await gk.rewrapStaleHeaders('hub-1')).toEqual({ replaced: 1, pending: 0 })
+    expect(mocks.calls[0]).toEqual({ op: 'addReader', request: { format: 2, doc: gdoc, tier: 'thread-key', headers: [held], generation, to: { group: 'c'.repeat(32) } } })
+  })
+
+  it('on a device that does not manage roles, does the add and nothing else a page holds, and reports nothing to the admin view', async () => {
+    const held = header({ rid: 'c'.repeat(32), tier: 6 })
+    const added = header({ tier: 6, epoch: 2 })
+    const mdoc = { ...doc, typeRef: 'message', thread: 'conv-1' }
+    const stale = header({ epoch: 1 })
+    mocks.stale = [item(stale), { source: 'message', kind: 'add', doc: mdoc, tier: 6, headers: [held], to: { group: GROUP } }]
+    mocks.answers.addReader = added
+    mocks.answers.rewrap = () => { throw new Error('a responder must not re-wrap') }
+    expect(await gk.rewrapStaleHeaders('hub-r', { manager: false })).toEqual({ replaced: 1, pending: 0 })
+    expect(mocks.calls.map(c => c.op)).toEqual(['addReader'])
+    expect(mocks.rewraps).toEqual([{ source: 'message', doc: mdoc, from: null, to: added }])
+    expect(gk.groupKeysPendingWork('hub-r')?.rewrapPending).toBeUndefined()
+  })
 })
 
 describe('locking', () => {

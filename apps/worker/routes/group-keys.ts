@@ -138,9 +138,10 @@ routes.post('/header-work',
     const hubId = c.get('hubId') as string
     const services = c.get('services')
     const { cursor } = c.req.valid('json')
-    // A generic document's work is a role manager's (see the re-wrap below).
-    const documents = checkPermission(c.get('permissions'), 'hubs:manage-members')
-    const page = await services.groupKeys.headerWork(hubId, c.get('pubkey'), cursor, { documents })
+    // A role manager is served the whole pass; any other device only the
+    // `admin` add on thread content it reads (the mirror of ruling 4).
+    const manager = checkPermission(c.get('permissions'), 'hubs:manage-members')
+    const page = await services.groupKeys.headerWork(hubId, c.get('pubkey'), cursor, { manager })
     if (page.deleted > 0) await audit(services.audit, 'sealedHeadersPruned', c.get('pubkey'), { count: page.deleted }, undefined, hubId)
     return c.json(page)
   },
@@ -160,16 +161,18 @@ routes.post('/headers/rewrap',
     if (doc.hub !== hubId) {
       return c.json({ error: 'A re-wrap names a document of the hub it is posted to', code: 'invalid_rewrap' }, 400)
     }
-    // A generic document's header stays a role manager's to re-wrap, as before
-    // #3716; thread content is re-wrapped by its readers (the pass's mirror
-    // case is a responder adding the admin header).
-    if (source === 'document' && !checkPermission(c.get('permissions'), 'hubs:manage-members')) {
+    // Every re-wrap stays a role manager's, as before #3716, but one: a reader
+    // of thread content adds the `admin` group's header to a tier that lacks
+    // it (the mirror of ruling 4). `replaceHeader` holds anyone else to that.
+    const manager = checkPermission(c.get('permissions'), 'hubs:manage-members')
+    if (source === 'document' && !manager) {
       return c.json({ error: 'Re-wrapping a document header needs hubs:manage-members', code: 'forbidden' }, 403)
     }
     // Who may write a tier's header is decided in `replaceHeader`, under the
     // hub's key-write lock (#3716): a member of the header's group; an admin
     // through the tier's admin header, for a thread's responders or assignee;
-    // or, adding a declared reader, a member holding one of the tier's epochs.
+    // or, adding a declared reader the crate's rule says was missed, a member
+    // holding one of the tier's epochs.
     //
     // What no check here can establish: that `to` wraps the SAME DEK as the
     // tier. The server holds no secret that opens either. A wrap of another
@@ -178,7 +181,7 @@ routes.post('/headers/rewrap',
     // So only a reader of the tier writes one, and every write is audited with
     // who made it, so a destructive re-wrap is attributable
     // (docs/protocol/rest/hubs-setup-and-audit.md).
-    const replaced = await services.groupKeys.replaceHeader(c.get('pubkey'), { hub: hubId, typeRef: doc.typeRef, doc: doc.doc, schemaVersion: doc.schemaVersion, thread: doc.thread }, from, to, source)
+    const replaced = await services.groupKeys.replaceHeader(c.get('pubkey'), { hub: hubId, typeRef: doc.typeRef, doc: doc.doc, schemaVersion: doc.schemaVersion, thread: doc.thread }, from, to, source, { manager })
     if (replaced) {
       await audit(services.audit, 'sealedHeaderRewrapped', c.get('pubkey'), {
         source, typeRef: doc.typeRef, doc: doc.doc, tier: to.tier, hk: to.hk, rid: to.rid, fromEpoch: from?.epoch ?? null, toEpoch: to.epoch,

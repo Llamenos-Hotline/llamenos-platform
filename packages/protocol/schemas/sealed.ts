@@ -406,8 +406,12 @@ export type HeaderSource = z.infer<typeof headerSourceSchema>
  *   may hold, sealed after the link that made its group rotation pending
  *   (ruling 3); move it to the thread's fresh generation, minted by this device.
  * - `add`: the tier has no header for `to.group`, a declared reader of the
- *   thread whose epoch was memberless when it was sealed (ruling 4 and its
- *   mirror); add one, opened through `headers`.
+ *   thread (ruling 4 and its mirror); add one, opened through `headers`. The
+ *   device's crate decides from its verified chain whether the reader was
+ *   missed (`addReader`): `admin` always is; a responders group only where
+ *   its epoch was memberless at the seal, which a generation's signed record
+ *   (`generation`, on a thread-key tier) places. A device that does not
+ *   manage roles is served only the `admin` add.
  * - `mint`: the thread's CURRENT generation needs one of the above. Its tier is
  *   never changed in place — a re-wrapped or widened current generation would
  *   look fresh while a removed reader still holds its secret — so the device
@@ -423,6 +427,8 @@ export const headerWorkItemSchema = z.object({
   tier: z.number().int(),
   header: sealedHeaderSchema.optional(),
   headers: z.array(sealedHeaderSchema),
+  /** `add` on a thread-key tier: the generation's own record, whose signed head places the seal. */
+  generation: threadGenerationRecordSchema.optional(),
   /** A group (`rewrap`, `add`), or the thread whose fresh generation the device mints and moves to (`move`, `mint`). */
   to: z.union([
     z.object({ group: hex16Schema }),
@@ -642,8 +648,12 @@ export interface V2ClientOps {
    * thread minted here (`toThread`); opened through `header` or, failing that, the first held of `via` (#3716).
    */
   rewrap: { request: { format: number; doc: DocRef; tier: SealedTierName; header: SealedHeader; via?: SealedHeader[] } & ({ to: GroupRef } | { toThread: ThreadGenerationRecord }); answer: SealedHeader }
-  /** Add a header for `to`, a group none of `headers` names, opened through the first held of them (#3716 ruling 4). */
-  addReader: { request: { format: number; doc: DocRef; tier: SealedTierName; headers: SealedHeader[]; to: GroupRef }; answer: SealedHeader }
+  /**
+   * Add a header for `to`, a group none of `headers` names, opened through the earliest-written held of them (#3716
+   * ruling 4 and its mirror). The crate decides from the verified chain whether `to` was missed: `admin` always is; a
+   * responders group only where its epoch was memberless at the seal — `generation`'s signed head on a thread-key tier.
+   */
+  addReader: { request: { format: number; doc: DocRef; tier: SealedTierName; headers: SealedHeader[]; generation?: ThreadGenerationRecord; to: GroupRef }; answer: SealedHeader }
   rotateGroup: {
     request: { hub: string; signerUserHead: { seq: number; hash: string }; target: Partial<{ group: string; kind: string; subject: string }>; reason: GroupEpochReason }
     /** Append `link` WITH `grants` (`appendHubChainLinkBodySchema`): the epoch is then never held by this keyring alone. */

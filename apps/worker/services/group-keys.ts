@@ -343,12 +343,17 @@ export class GroupKeysService {
    * widened, it would look fresh while a removed reader still holds its secret
    * (`thread_generation_current`; the pass mints the next one instead).
    */
-  async replaceHeader(caller: string, doc: DocScope & { doc: string; schemaVersion?: number; thread?: string }, from: HeaderRef | null, to: SealedHeader, source: HeaderSource = 'document'): Promise<boolean> {
+  async replaceHeader(caller: string, doc: DocScope & { doc: string; schemaVersion?: number; thread?: string }, from: HeaderRef | null, to: SealedHeader, source: HeaderSource = 'document', { manager = true }: { manager?: boolean } = {}): Promise<boolean> {
     return this.db.transaction(async (tx) => {
       await holdHubForKeyWrite(tx, doc.hub)
       // Judged on the chain as it stands under the hub's key-write lock, so no
       // rotation lands between the check and the write.
       const view = await this.chainView(doc.hub, tx)
+      // A caller who does not manage roles has exactly one write here: adding
+      // the `admin` group's header to thread content (the mirror of ruling 4).
+      if (!manager && (from !== null || source === 'document' || to.hk !== 1 || to.rid !== resolveGroup(view.groups, ADMINS_GROUP)?.group)) {
+        throw new ServiceError(403, "Without hubs:manage-members a device only adds the admin group's header to thread content", 'rewrap_not_a_reader')
+      }
       const tier = await this.loadTier(tx, source, doc, to.tier)
       if (!tier) return false
       const H = tier.headers
@@ -387,8 +392,8 @@ export class GroupKeysService {
           if (!H.some(h => holds(caller, h))) {
             throw new ServiceError(403, 'Only a member holding the epoch of one of the tier\'s headers may add a reader', 'rewrap_not_a_reader')
           }
-          if (!memberlessAt(view, sealedAt(H), new Map()).has(to.rid)) {
-            throw new V2RejectedError('reader_not_declared', `Group ${to.rid} had members when this tier was sealed: it was left out, not missed`)
+          if (!readerMissed(view, current, H, h => holds(caller, h), tier.generation, new Map())) {
+            throw new V2RejectedError('reader_not_declared', `Group ${to.rid} had members when this tier was sealed, or the tier is an assignee's: it was left out, not missed`)
           }
         }
       } else {
@@ -476,6 +481,7 @@ export class GroupKeysService {
       headers: sealed.headers,
       readers: conv ? threadReadersFor(conv.channelType, conv.assignedTo) : [],
       thread: doc.doc,
+      generation: rowToRecord(row),
       write: async (headers) => {
         await tx.update(threadKeyGenerations).set({ sealed: { ...sealed, headers } })
           .where(and(eq(threadKeyGenerations.threadId, doc.doc), eq(threadKeyGenerations.gen, row.gen)))
@@ -516,14 +522,19 @@ export class GroupKeysService {
    * memberless, or no current member holds its epoch and no admin can re-wrap
    * it through the tier's `admin` header — is deleted here, while the tier
    * keeps another header. The rule reads only clear columns and the chain.
+   *
+   * A caller who does not manage roles (`manager` false: a responder) is
+   * served exactly one kind of work — adding the `admin` group's header to a
+   * thread tier that lacks it (the mirror of ruling 4) — and the pass deletes
+   * nothing for them: no generic document, no re-wrap, move or mint.
    */
-  async headerWork(hubId: string, caller: string, cursor?: string, { documents = true, limit = HEADER_WORK_PAGE }: { documents?: boolean; limit?: number } = {}): Promise<HeaderWorkResponse> {
+  async headerWork(hubId: string, caller: string, cursor?: string, { manager = true, limit = HEADER_WORK_PAGE }: { manager?: boolean; limit?: number } = {}): Promise<HeaderWorkResponse> {
     return this.db.transaction(async (tx) => {
       await holdHubForKeyWrite(tx, hubId)
       const view = await this.chainView(hubId, tx)
-      const ctx: WorkContext = { hubId, caller, view, holders: await grantHolders(tx, hubId, view), windows: new Map(), links: null, memberlessAt: new Map() }
+      const ctx: WorkContext = { hubId, caller, view, manager, holders: await grantHolders(tx, hubId, view), windows: new Map(), links: null, memberlessAt: new Map() }
       if (cursor === undefined || cursor.startsWith('d:')) {
-        if (!documents) return this.threadWork(tx, ctx, null, limit)
+        if (!manager) return this.threadWork(tx, ctx, null, limit)
         return this.documentWork(tx, ctx, cursor ? cursor.slice(2) : null, limit)
       }
       if (cursor.startsWith('t:')) return this.threadWork(tx, ctx, cursor.slice(2) || null, limit)
@@ -579,7 +590,7 @@ export class GroupKeysService {
       let mint = false
       for (const g of gens) {
         const sealed = g.sealed as SealedTier
-        const judged = judgeTier(ctx, sealed.headers, { source: 'generation', readers })
+        const judged = judgeTier(ctx, sealed.headers, { source: 'generation', readers, generation: rowToRecord(g) })
         if (g.gen === current.gen) {
           // Never changed in place: any work on it is done by minting the next.
           mint ||= judged.items.length > 0 || judged.deleted.length > 0 || judged.blocked
@@ -607,7 +618,7 @@ export class GroupKeysService {
           // Ruling 3: sealed to a generation during a pending window of one of
           // its groups, which a removed reader may hold.
           const groups = genGroups.get(moved.epoch) ?? []
-          if (await this.inPendingWindow(tx, ctx, groups, moved.head.seq) && groups.some(g => holdsAny(ctx, genHeaders(gens, moved.epoch), ctx.caller))) {
+          if (ctx.manager && await this.inPendingWindow(tx, ctx, groups, moved.head.seq) && holdsAny(ctx, genHeaders(gens, moved.epoch), ctx.caller)) {
             out.items.push({ ...base, kind: 'move', header: moved, headers, to: thread })
             mint ||= true
           }
@@ -621,7 +632,7 @@ export class GroupKeysService {
         }
         out.items.push(...judged.items.map(i => ({ ...i, ...base })))
       }
-      if (mint && holdsAny(ctx, (current.sealed as SealedTier).headers, ctx.caller)) {
+      if (mint && ctx.manager && holdsAny(ctx, (current.sealed as SealedTier).headers, ctx.caller)) {
         out.items.push({ source: 'generation', kind: 'mint', doc: generationDocRef(ctx.hubId, t.id, current.gen), tier: SEALED_TIER_NUMBER['thread-key'], headers: [], to: thread })
       }
     }
@@ -1054,6 +1065,8 @@ interface StoredTierRef {
   /** The thread's declared readers; none for a generic document. */
   readers: GroupRef[]
   thread: string | null
+  /** A generation's own record (the thread-key tier): its signed head places the seal. */
+  generation?: ThreadGenerationRecord
   write(headers: SealedHeader[]): Promise<void>
 }
 
@@ -1064,6 +1077,8 @@ interface WorkContext {
   hubId: string
   caller: string
   view: ChainView
+  /** Whether the caller manages roles: if not, only `admin` adds are its work, and nothing is deleted for it. */
+  manager: boolean
   /** `group:epoch` → the current members of the group holding a grant of that epoch. */
   holders: Map<string, Set<string>>
   windows: Map<string, Array<{ from: number; to: number }>>
@@ -1112,9 +1127,10 @@ function genHeaders(gens: ReadonlyArray<typeof threadKeyGenerations.$inferSelect
 /**
  * The pass's verdict on one tier's headers: the stale ones nobody can move,
  * deleted while another header stays (ruling 1); the re-wraps and added
- * readers `ctx.caller` can do; and whether some work waits on a rotation.
+ * readers `ctx.caller` can do; and whether some work waits on a rotation. For
+ * a caller who does not manage roles, only the `admin` add, and no deletion.
  */
-function judgeTier(ctx: WorkContext, headers: SealedHeader[], { source, readers }: { source: HeaderSource; readers: GroupRef[] }): { deleted: SealedHeader[]; items: Array<Pick<HeaderWorkItem, 'kind' | 'header' | 'headers' | 'to'>>; blocked: boolean } {
+function judgeTier(ctx: WorkContext, headers: SealedHeader[], { source, readers, generation }: { source: HeaderSource; readers: GroupRef[]; generation?: ThreadGenerationRecord }): { deleted: SealedHeader[]; items: Array<Pick<HeaderWorkItem, 'kind' | 'header' | 'headers' | 'to' | 'generation'>>; blocked: boolean } {
   const { view } = ctx
   const byId = new Map(view.groups.map(g => [g.group, g]))
   const admin = resolveGroup(view.groups, ADMINS_GROUP)
@@ -1133,42 +1149,59 @@ function judgeTier(ctx: WorkContext, headers: SealedHeader[], { source, readers 
     else if (view.pendingRotation.has(g.group)) blocked = true
     else movable.push(h)
   }
-  const kept = headers.filter(h => !unmovable.includes(h))
-  const deleted = kept.length > 0 ? unmovable : []
-  const items: Array<Pick<HeaderWorkItem, 'kind' | 'header' | 'headers' | 'to'>> = []
+  const kept = ctx.manager ? headers.filter(h => !unmovable.includes(h)) : headers
+  const deleted = ctx.manager && kept.length > 0 ? unmovable : []
+  const items: Array<Pick<HeaderWorkItem, 'kind' | 'header' | 'headers' | 'to' | 'generation'>> = []
   const callerHolds = (h: SealedHeader) => ctx.holders.get(epochKey(h.rid, h.epoch))?.has(ctx.caller) === true
-  for (const h of movable) {
+  for (const h of ctx.manager ? movable : []) {
     const g = byId.get(h.rid)!
     const viaAdmin = threadContent && isThreadTarget(g) && adminHeaders.some(callerHolds)
     if (callerHolds(h) || viaAdmin) items.push({ kind: 'rewrap', header: h, headers: kept, to: { group: g.group } })
   }
-  // Rulings 4 and its mirror: a thread's purpose reader with members now, and
-  // no header on a tier sealed while its epoch was memberless.
+  // Ruling 4 and its mirror: a thread's purpose reader with members now and
+  // no header, which the crate's rule says was missed, not left out.
   if (threadContent && kept.every(h => h.hk === 1)) {
     for (const ref of readers) {
       const g = resolveGroup(view.groups, ref)
       if (!g || !isThreadPurpose(g) || view.memberless.has(g.group) || kept.some(h => h.rid === g.group)) continue
+      if (!ctx.manager && g.group !== admin?.group) continue
       if (view.pendingRotation.has(g.group)) {
         blocked = true
         continue
       }
-      if (!memberlessAt(view, sealedAt(kept), ctx.memberlessAt).has(g.group)) continue
-      if (kept.some(callerHolds)) items.push({ kind: 'add', headers: kept, to: { group: g.group } })
+      if (!kept.some(callerHolds) || !readerMissed(view, g, kept, callerHolds, generation, ctx.memberlessAt)) continue
+      items.push({ kind: 'add', headers: kept, to: { group: g.group }, ...(generation ? { generation } : {}) })
     }
   }
-  return { deleted, items, blocked }
+  return { deleted, items, blocked: ctx.manager && blocked }
 }
 
-/** When a tier was sealed: its earliest header's head (a re-wrap binds a later one). */
-function sealedAt(headers: readonly SealedHeader[]): number {
-  return Math.min(...headers.map(h => h.head.seq))
+/**
+ * Whether thread reader `g`, which `headers` lack, was missed rather than left
+ * out — the crate's rule (`check_reader_missed` in `group_keys.rs`), which
+ * decides on the device from its verified chain; the server applies it only
+ * to serve and accept the work:
+ *
+ * - `admin` reads every thread tier, so a tier without its header is a gap,
+ *   whatever its history: no seal time is consulted;
+ * - a responders group is left out on purpose while a thread is assigned, so
+ *   never for a tier that names a user group, and otherwise only if its epoch
+ *   was memberless at the seal: a signed generation's record head, or else
+ *   the earliest head among the headers `opens` (the caller holds) — the
+ *   header the crate opens the DEK through.
+ */
+function readerMissed(view: ChainView, g: CurrentEpochGroup, headers: readonly SealedHeader[], opens: (h: SealedHeader) => boolean, generation: ThreadGenerationRecord | undefined, cache: Map<number, ReadonlySet<string>>): boolean {
+  if (g.kind === 'purpose' && g.subject === ADMINS_GROUP.subject) return true
+  const byId = new Map(view.groups.map(x => [x.group, x]))
+  if (headers.some(h => h.hk === 1 && byId.get(h.rid)?.kind === 'user')) return false
+  const held = headers.filter(opens)
+  const seq = generation?.head?.seq ?? (held.length > 0 ? Math.min(...held.map(h => h.head.seq)) : null)
+  return seq !== null && memberlessAt(view, seq, cache).has(g.group)
 }
 
 /**
  * The groups whose current epoch was memberless at chain seq `seq`, as the
- * crate derives them from that prefix of the chain: a reader a tier sealed then
- * lacks was missed for want of members (ruling 4), and one with members was
- * left out on purpose — never added back.
+ * crate derives them from that prefix of the chain.
  */
 function memberlessAt(view: ChainView, seq: number, cache: Map<number, ReadonlySet<string>>): ReadonlySet<string> {
   const known = cache.get(seq)

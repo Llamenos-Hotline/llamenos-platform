@@ -664,8 +664,14 @@ const TIER_NAME = Object.fromEntries(
  * walked past: the server's cursor advances the pass, so it never starves. A
  * mint or a move makes the old generation workable, so the pass then runs once
  * more.
+ *
+ * A device whose user does not manage roles (`manager` false: a responder)
+ * does exactly one thing here: the `add` of the `admin` group's header to
+ * thread content it reads, which the server serves it alone (the mirror of
+ * ruling 4). Anything else in a page is left alone, and nothing is reported
+ * to the admin view.
  */
-export async function rewrapStaleHeaders(hubId: string): Promise<{ replaced: number; pending: number }> {
+export async function rewrapStaleHeaders(hubId: string, { manager = true }: { manager?: boolean } = {}): Promise<{ replaced: number; pending: number }> {
   const signer = user()
   let replaced = 0
   let pending = 0
@@ -676,6 +682,7 @@ export async function rewrapStaleHeaders(hubId: string): Promise<{ replaced: num
     for (let page = 0; page < MAX_WORK_PAGES; page++) {
       const work = await postHeaderWork(hubId, { cursor })
       for (const item of work.items) {
+        if (!manager && item.kind !== 'add') continue
         try {
           if (await doHeaderWork(hubId, signer, item)) replaced++
           else pending++
@@ -690,7 +697,7 @@ export async function rewrapStaleHeaders(hubId: string): Promise<{ replaced: num
     }
     if (!minted) break
   }
-  notePending(hubId, { rewrapPending: pending })
+  if (manager) notePending(hubId, { rewrapPending: pending })
   return { replaced, pending }
 }
 
@@ -713,7 +720,7 @@ async function doHeaderWork(hubId: string, signer: string, item: HeaderWorkItem)
   }
   const group = { group: item.to.group }
   if (item.kind === 'add') {
-    const to = await v2Call(signer, 'addReader', { format: CRYPTO_FORMAT_V2, doc, tier, headers: item.headers, to: group })
+    const to = await v2Call(signer, 'addReader', { format: CRYPTO_FORMAT_V2, doc, tier, headers: item.headers, ...(item.generation ? { generation: item.generation } : {}), to: group })
     return (await postRewrap(hubId, { source, doc, from: null, to })).replaced
   }
   if (!header) return false

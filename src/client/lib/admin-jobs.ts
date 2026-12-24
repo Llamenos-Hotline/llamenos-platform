@@ -28,6 +28,7 @@ import { getErasedMembers, getPendingMembers } from './api'
 import { isDeferredRequest } from './api/client'
 import { appendIntents, appendKeyringLinks, catalogPlanIntents, catalogUpgradePending, chainPermissionsFor, completeUnfinishedFounding, foundingIsShippedWork, loadHubChain, managesRoles, ROLE_MANAGEMENT_PERMISSION, shippedCatalogPlan, signMemberIn, verifyInviteRecords, type CatalogBundleStep } from './hub-chain'
 import { grantPendingEpochs, missingRotationPolicies, nextGroupEpochLink, nextOwnUserGroupLink, noteErasureRevoked, rewrapStaleHeaders } from './group-keys'
+import { RESPONDER_GROUPS } from '@protocol/schemas/sealed'
 import vocabulary from '../../../packages/protocol/hub-chain-permissions.json'
 
 export interface AdminJob {
@@ -273,13 +274,23 @@ export const grantPendingEpochsJob: AdminJob = {
   },
 }
 
-/** Move headers below their group's current epoch up to it, keeping each DEK (#2961 A4). */
+/**
+ * The re-wrap pass (#2961 A4, #3716): a role manager's device does all of it;
+ * a responder's does only the mirror of ruling 4 — adding the `admin` group's
+ * header to thread content sealed while `admin` was memberless — which the
+ * server serves and accepts from it alone.
+ */
 export const rewrapStaleHeadersJob: AdminJob = {
   id: 'rewrap-stale-headers',
-  applies: (state, signer) => managesRoles(state, signer),
-  async run(hubId) {
-    await rewrapStaleHeaders(hubId)
+  applies: (state, signer) => managesRoles(state, signer) || isResponder(state, signer),
+  async run(hubId, signer, state) {
+    await rewrapStaleHeaders(hubId, { manager: managesRoles(state, signer) })
   },
+}
+
+/** Whether `signer` is a member of a channel's responders group: a reader of the threads waiting on it. */
+function isResponder(state: HubChainState, signer: string): boolean {
+  return RESPONDER_GROUPS.some(r => state.groups.some(g => g.kind === r.kind && g.subject === r.subject && g.members.includes(signer)))
 }
 
 /**
