@@ -2623,6 +2623,28 @@ pub fn verify_sigchain_in_context(
     verify_sigchain_with(links, &ctx)
 }
 
+fn puk_addresses_in_request(r: &SigchainReq) -> Result<Vec<crate::puk::PukAddress>, CryptoError> {
+    let verified =
+        verify_sigchain_in_context(&r.links, &r.user_chains, &r.hub_chains, &r.hub_anchors)?;
+    crate::puk::puk_addresses_of(&r.links, &verified)
+}
+
+/// This device's PUK address in its user's chain, verified from `request`
+/// (the `verifySigchain` / `pukAddresses` request: `{links, userChains,
+/// hubChains, hubAnchors}`): the active device whose Ed25519 key is
+/// `device_pubkey`, named with the X25519 key `x25519_pubkey` this device
+/// holds. Every host's stateful PUK create and open resolves its address here,
+/// so a device restored under a new local ID still seals and opens at the ID
+/// its chain names (#4036).
+pub fn own_puk_address_in(
+    request: Value,
+    device_pubkey: &str,
+    x25519_pubkey: &str,
+) -> Result<crate::puk::PukAddress, CryptoError> {
+    let r: SigchainReq = parse(request, "pukAddresses")?;
+    crate::puk::own_puk_address(&puk_addresses_in_request(&r)?, device_pubkey, x25519_pubkey)
+}
+
 // ── Recovery approvals (D14, §5.8) ──
 
 /// The approval a share holder signs for one recovery: the new device's keys,
@@ -3263,6 +3285,7 @@ fn parse<T: serde::de::DeserializeOwned>(v: Value, op: &str) -> Result<T, Crypto
 /// | `assemble` | `{unsigned, signerDevice, sig}` | [`HubChainLink`] |
 /// | `permsHash` | `{permissions}` | `{permsHash}` |
 /// | `verifySigchain` | `{links, userChains, hubChains, hubAnchors}` | [`SigchainVerifiedState`] |
+/// | `pukAddresses` | `{links, userChains, hubChains, hubAnchors}` | `{addresses}`: the [`crate::puk::PukAddress`] (sigchain device ID, Ed25519 key, X25519 key) of every active device of the verified chain — the recipients of a PUK rotation, and where each device's envelope is addressed (#4036) |
 /// | `sigchainAppendBody` | `{link}`: a held user-chain link, either shape | `{body}`: the `POST /users/:pubkey/sigchain` body re-submitting it with every signed field unchanged (`sigchain::append_body`); a link whose hash or signature is not its own is refused |
 /// | `approvalMessage` | `{approval, holderDevice}` | `{message}` (hex) |
 /// | `inviteCodeHash` | `{code}` | `{inviteCodeHash}` |
@@ -3301,6 +3324,10 @@ pub fn call(op: &str, request: Value) -> Result<Value, CryptoError> {
                 &r.hub_chains,
                 &r.hub_anchors,
             )?)?
+        }
+        "pukAddresses" => {
+            let r: SigchainReq = parse(request, op)?;
+            serde_json::json!({ "addresses": puk_addresses_in_request(&r)? })
         }
         "build" => serde_json::to_value(build_intent(&parse(request, op)?)?)?,
         "vocabulary" => {

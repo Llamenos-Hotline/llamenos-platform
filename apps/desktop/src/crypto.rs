@@ -804,15 +804,37 @@ pub fn open_ban_reason_from_state(
 
 // ── PUK (Per-User Key) ─────────────────────────────────────────────
 
-/// Create the initial PUK (generation 1), wrapped to the device's X25519 pubkey.
+/// This device's PUK address: the sigchain device ID and X25519 key its user's
+/// chain names for its keys, verified from `chain` (the `verifySigchain`
+/// request, `{links, userChains?, hubChains?, hubAnchors?}`). Never the local
+/// device ID — a device restored from a backup has a new one but is the device
+/// the chain names (#4036).
+fn own_puk_address(
+    ds: &device_keys::DeviceKeyState,
+    chain: serde_json::Value,
+) -> Result<puk::PukAddress, String> {
+    llamenos_core::hub_chain::own_puk_address_in(
+        chain,
+        &ds.signing_pubkey_hex,
+        &ds.encryption_pubkey_hex,
+    )
+    .map_err(crypto_err)
+}
+
+/// Create the initial PUK (generation 1), sealed to this device's X25519 key at
+/// the address its user's chain (`chain`, see [`own_puk_address`]) names for it.
 /// The PUK seed is stored in CryptoState — it NEVER enters JavaScript.
+/// Returns `{pukState, envelope, deviceId}`: `deviceId` is the address the
+/// envelope is stored under (`POST /api/puk/envelopes`).
 #[tauri::command]
 pub fn puk_create_from_state(
     state: tauri::State<'_, CryptoState>,
+    chain: serde_json::Value,
 ) -> Result<serde_json::Value, String> {
     let ds = state.get_device_state()?;
+    let own = own_puk_address(&ds, chain)?;
     let (puk_state, seed, envelope) =
-        puk::create_initial_puk(&ds.encryption_pubkey_hex, &ds.device_id).map_err(err_str)?;
+        puk::create_initial_puk(&own.x25519_pubkey, &own.device_id).map_err(err_str)?;
 
     // Store PUK seed in CryptoState — never return it to JS
     *lock_mutex(&state.puk_seed)? = Some(seed);
@@ -820,6 +842,7 @@ pub fn puk_create_from_state(
     Ok(serde_json::json!({
         "pukState": serde_json::to_value(&puk_state).map_err(err_str)?,
         "envelope": serde_json::to_value(&envelope).map_err(err_str)?,
+        "deviceId": own.device_id,
     }))
 }
 
@@ -858,19 +881,15 @@ pub fn puk_rotate_from_state(
 pub fn puk_unwrap_seed_from_state(
     state: tauri::State<'_, CryptoState>,
     envelope: hpke_envelope::HpkeEnvelope,
+    chain: serde_json::Value,
 ) -> Result<(), String> {
-    // The PUK seed shape binds this device's own id — the crate, not the
-    // webview, decides the AAD.
+    // The PUK seed shape binds the sigchain device ID the user's chain names
+    // for this device — the crate, not the webview, decides the AAD, and reads
+    // the ID from the verified chain, never the local one (#4036).
     let ds = state.get_device_state()?;
-    let seed = state.with_secrets(|s| {
-        shape::open_key_from(
-            &s.encryption_seed,
-            Shape::PukSeed,
-            std::slice::from_ref(&ds.device_id),
-            &envelope,
-        )
-        .map_err(err_str)
-    })?;
+    let own = own_puk_address(&ds, chain)?;
+    let seed = state
+        .with_secrets(|s| puk::open_puk_seed(&s.encryption_seed, &own, &envelope).map_err(err_str))?;
     *lock_mutex(&state.puk_seed)? = Some(*seed);
     Ok(())
 }

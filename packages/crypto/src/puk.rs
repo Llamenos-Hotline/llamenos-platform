@@ -33,7 +33,8 @@ use zeroize::{Zeroize, Zeroizing};
 use crate::errors::CryptoError;
 use crate::hpke_envelope::HpkeEnvelope;
 use crate::labels::{LABEL_PUK_DH, LABEL_PUK_PREVIOUS_GEN, LABEL_PUK_SECRETBOX, LABEL_PUK_SIGN};
-use crate::shape::{seal_to, Shape};
+use crate::shape::{open_key_from, seal_to, Shape};
+use crate::sigchain::{verify_sigchain, SigchainLink, SigchainVerifiedState};
 
 type HmacSha256 = Hmac<Sha256>;
 
@@ -70,6 +71,129 @@ pub struct RotatePukResult {
 pub struct DevicePukEnvelope {
     pub device_id: String,
     pub envelope: HpkeEnvelope,
+}
+
+/// Where a device's PUK seed is sealed: the device ID its user's sigchain names
+/// for it (the ID the envelope's AAD binds and the server addresses the
+/// envelope by) and the X25519 key the chain names for it.
+///
+/// It is read from the verified chain, never from the device's local state. A
+/// device restored from a backup holds the same keys as the device the chain
+/// names, but mints a new local ID (`backup.rs`: the backup carries no device
+/// ID), so its local ID is not its PUK address (#4036).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "mobile", derive(uniffi::Record))]
+pub struct PukAddress {
+    /// The sigchain device ID (`deviceId` in the link that added the device)
+    pub device_id: String,
+    /// The device's Ed25519 key, hex
+    pub device_pubkey: String,
+    /// The device's X25519 key (`deviceEncryptionPubkey`), hex
+    pub x25519_pubkey: String,
+}
+
+/// The PUK address of every ACTIVE device in `links`, in `verified`'s
+/// `active_device_pubkeys` order. `verified` must be the result of verifying
+/// exactly `links` (the callers below verify and walk the same slice), so each
+/// active device has exactly one adding link (`chain_key_reused` refuses a
+/// second) and a removed device has none counted.
+///
+/// A device the chain names without a device ID or an X25519 key cannot be
+/// sealed to, and is refused by name (`puk_no_address`) rather than left out
+/// of a rotation.
+pub(crate) fn puk_addresses_of(
+    links: &[SigchainLink],
+    verified: &SigchainVerifiedState,
+) -> Result<Vec<PukAddress>, CryptoError> {
+    let mut named: std::collections::BTreeMap<String, (Option<String>, Option<String>)> =
+        std::collections::BTreeMap::new();
+    for link in links {
+        let payload: serde_json::Value =
+            serde_json::from_str(&link.payload_json).map_err(CryptoError::JsonError)?;
+        let adds = matches!(
+            payload.get("type").and_then(|t| t.as_str()),
+            Some("user_init" | "device_add" | "recovery_device_add")
+        );
+        if !adds {
+            continue;
+        }
+        let field = |k: &str| payload.get(k).and_then(|v| v.as_str()).map(str::to_string);
+        if let Some(device) = field("devicePubkey") {
+            named.insert(
+                device.to_ascii_lowercase(),
+                (field("deviceId"), field("deviceEncryptionPubkey")),
+            );
+        }
+    }
+    verified
+        .active_device_pubkeys
+        .iter()
+        .map(|device| match named.get(&device.to_ascii_lowercase()) {
+            Some((Some(device_id), Some(x25519))) if !device_id.is_empty() => Ok(PukAddress {
+                device_id: device_id.clone(),
+                device_pubkey: device.to_ascii_lowercase(),
+                x25519_pubkey: x25519.to_ascii_lowercase(),
+            }),
+            _ => Err(CryptoError::SigchainRejected {
+                code: "puk_no_address",
+                detail: format!(
+                    "the sigchain names no device ID and X25519 key for active device {device}"
+                ),
+            }),
+        })
+        .collect()
+}
+
+/// The PUK address of every active device of the user whose chain is `links`,
+/// after verifying it (no recovery context: a chain with a
+/// `recovery_device_add` is verified in its hubs' context through
+/// [`crate::hub_chain::call`]'s `pukAddresses`). These are the recipients of
+/// a PUK rotation ([`rotate_puk`]).
+pub fn puk_addresses(links: &[SigchainLink]) -> Result<Vec<PukAddress>, CryptoError> {
+    puk_addresses_of(links, &verify_sigchain(links)?)
+}
+
+/// The PUK address `addresses` (from the user's verified chain) name for this
+/// device: the active device whose Ed25519 key is `device_pubkey`. The chain
+/// must name `x25519_pubkey` — the key this device holds — for it, or nothing
+/// sealed to that address opens here (`puk_no_address`).
+pub fn own_puk_address(
+    addresses: &[PukAddress],
+    device_pubkey: &str,
+    x25519_pubkey: &str,
+) -> Result<PukAddress, CryptoError> {
+    let own = addresses
+        .iter()
+        .find(|a| a.device_pubkey.eq_ignore_ascii_case(device_pubkey))
+        .ok_or_else(|| CryptoError::SigchainRejected {
+            code: "puk_no_address",
+            detail: format!("the sigchain does not authorise device {device_pubkey}"),
+        })?;
+    if !own.x25519_pubkey.eq_ignore_ascii_case(x25519_pubkey) {
+        return Err(CryptoError::SigchainRejected {
+            code: "puk_no_address",
+            detail: format!(
+                "the sigchain names another X25519 key for device {device_pubkey} than the one it holds"
+            ),
+        });
+    }
+    Ok(own.clone())
+}
+
+/// Open the PUK seed sealed to this device at `own` — its address in its
+/// user's chain ([`own_puk_address`]), not its local device ID.
+pub fn open_puk_seed(
+    encryption_seed: &[u8; 32],
+    own: &PukAddress,
+    envelope: &HpkeEnvelope,
+) -> Result<Zeroizing<[u8; 32]>, CryptoError> {
+    open_key_from(
+        encryption_seed,
+        Shape::PukSeed,
+        std::slice::from_ref(&own.device_id),
+        envelope,
+    )
 }
 
 /// Derive the PUK subkey for a given label and generation.
@@ -313,6 +437,183 @@ mod tests {
     use super::*;
     use crate::hpke_envelope::{generate_x25519_keypair, hpke_open};
     use crate::labels::LABEL_PUK_WRAP_TO_DEVICE;
+
+    use crate::device_keys::DeviceSecrets;
+    use crate::sigchain::{
+        create_sigchain_link, sign_device_pop, user_init_payload, DEVICE_KEM_FORMAT,
+    };
+
+    fn pk(d: &DeviceSecrets) -> String {
+        hex::encode(d.signing_pubkey().to_bytes())
+    }
+
+    fn x25519(d: &DeviceSecrets) -> String {
+        hex::encode(d.encryption_pubkey().to_bytes())
+    }
+
+    /// Append `payload`, signed by `signer` as `signer_id`, after `chain`.
+    fn link(
+        chain: &mut Vec<SigchainLink>,
+        signer: &DeviceSecrets,
+        signer_id: &str,
+        payload: String,
+    ) {
+        let prev = chain.last().map(|l| l.entry_hash.clone());
+        let seq = chain.len() as u64 + 1;
+        chain.push(
+            create_sigchain_link(
+                signer,
+                &format!("l{seq}"),
+                signer_id,
+                seq,
+                prev,
+                "2026-12-24T00:00:00Z",
+                &payload,
+            )
+            .unwrap(),
+        );
+    }
+
+    fn device_add(user: &DeviceSecrets, new: &DeviceSecrets, device_id: &str) -> String {
+        let kem = hex::encode(new.kem_pubkey());
+        serde_json::json!({
+            "type": "device_add",
+            "deviceId": device_id,
+            "devicePubkey": pk(new),
+            "deviceEncryptionPubkey": x25519(new),
+            "encryptionPubkey": kem,
+            "format": DEVICE_KEM_FORMAT,
+            "pop": sign_device_pop(new, &pk(user), &kem, DEVICE_KEM_FORMAT).unwrap(),
+        })
+        .to_string()
+    }
+
+    /// The addresses come from the chain's adding links, for the devices it
+    /// still authorises, under the IDs those links name.
+    #[test]
+    fn puk_addresses_are_the_ids_the_chain_names_for_its_active_devices() {
+        let a = DeviceSecrets::generate();
+        let b = DeviceSecrets::generate();
+        let c = DeviceSecrets::generate();
+        let mut chain = Vec::new();
+        link(
+            &mut chain,
+            &a,
+            "dev-a",
+            user_init_payload(&a, "dev-a").unwrap(),
+        );
+        link(&mut chain, &a, "dev-a", device_add(&a, &b, "dev-b"));
+        link(&mut chain, &a, "dev-a", device_add(&a, &c, "dev-c"));
+        link(
+            &mut chain,
+            &a,
+            "dev-a",
+            serde_json::json!({"type": "device_remove", "deviceId": "dev-c", "devicePubkey": pk(&c)})
+                .to_string(),
+        );
+
+        let addresses = puk_addresses(&chain).unwrap();
+        assert_eq!(
+            addresses,
+            vec![
+                PukAddress {
+                    device_id: "dev-a".into(),
+                    device_pubkey: pk(&a),
+                    x25519_pubkey: x25519(&a)
+                },
+                PukAddress {
+                    device_id: "dev-b".into(),
+                    device_pubkey: pk(&b),
+                    x25519_pubkey: x25519(&b)
+                },
+            ],
+            "a removed device has no address"
+        );
+        // A link signed by `a` under a different signer device ID (a restored
+        // device signing under its new local ID) leaves `a`'s address alone.
+        link(
+            &mut chain,
+            &a,
+            "dev-a-restored",
+            serde_json::json!({"type": "puk_epoch", "generation": 1, "signPubkey": "00", "dhPubkey": "00"})
+                .to_string(),
+        );
+        assert_eq!(
+            own_puk_address(&puk_addresses(&chain).unwrap(), &pk(&a), &x25519(&a))
+                .unwrap()
+                .device_id,
+            "dev-a"
+        );
+        assert!(
+            own_puk_address(&addresses, &pk(&c), &x25519(&c)).is_err(),
+            "removed"
+        );
+        assert!(
+            own_puk_address(&addresses, &pk(&b), &x25519(&a)).is_err(),
+            "the chain names another X25519 key for b"
+        );
+    }
+
+    /// A rotation sealed to the chain's addresses opens on every device the
+    /// chain names, at its address, and on no other ID.
+    #[test]
+    fn a_rotation_to_the_chain_addresses_opens_at_each_address() {
+        let a = DeviceSecrets::generate();
+        let b = DeviceSecrets::generate();
+        let mut chain = Vec::new();
+        link(
+            &mut chain,
+            &a,
+            "dev-a",
+            user_init_payload(&a, "dev-a").unwrap(),
+        );
+        link(&mut chain, &a, "dev-a", device_add(&a, &b, "dev-b"));
+        let addresses = puk_addresses(&chain).unwrap();
+        let recipients: Vec<(String, String)> = addresses
+            .iter()
+            .map(|a| (a.device_id.clone(), a.x25519_pubkey.clone()))
+            .collect();
+        let rotated = rotate_puk(&[7u8; 32], 1, &recipients).unwrap();
+        for (device, env) in [&a, &b].into_iter().zip(&rotated.device_envelopes) {
+            let own = own_puk_address(&addresses, &pk(device), &x25519(device)).unwrap();
+            assert_eq!(own.device_id, env.device_id);
+            let seed = open_puk_seed(&device.encryption_seed, &own, &env.envelope).unwrap();
+            assert_eq!(
+                derive_puk_subkeys(&seed, 2).dh_pubkey_hex,
+                rotated.state.dh_pubkey_hex
+            );
+            let elsewhere = PukAddress {
+                device_id: "another-id".into(),
+                ..own
+            };
+            assert!(open_puk_seed(&device.encryption_seed, &elsewhere, &env.envelope).is_err());
+        }
+    }
+
+    /// A device the chain names without an X25519 key cannot be sealed to: it
+    /// is refused by name, never dropped from a rotation.
+    #[test]
+    fn a_device_without_an_x25519_key_is_refused_not_dropped() {
+        let a = DeviceSecrets::generate();
+        let b = DeviceSecrets::generate();
+        let mut chain = Vec::new();
+        link(
+            &mut chain,
+            &a,
+            "dev-a",
+            user_init_payload(&a, "dev-a").unwrap(),
+        );
+        let mut add: serde_json::Value =
+            serde_json::from_str(&device_add(&a, &b, "dev-b")).unwrap();
+        add.as_object_mut()
+            .unwrap()
+            .remove("deviceEncryptionPubkey");
+        link(&mut chain, &a, "dev-a", add.to_string());
+        match puk_addresses(&chain) {
+            Err(CryptoError::SigchainRejected { code, .. }) => assert_eq!(code, "puk_no_address"),
+            other => panic!("expected puk_no_address, got {other:?}"),
+        }
+    }
 
     #[test]
     fn subkey_derivation_deterministic() {
