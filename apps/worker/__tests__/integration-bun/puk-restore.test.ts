@@ -40,6 +40,7 @@ import {
   decryptClkrLinkMock,
   derivePukSubkeysMock,
   deriveSecretboxKeyMock,
+  ownPukAddressMock,
   pukWrapAad,
   rotatePukMock,
   userInitPayloadMock,
@@ -136,6 +137,21 @@ describe('a device restored under a new local id gets its PUK (#4036)', () => {
     const refused = await keys.distributePukEnvelopes(user, [{ deviceId: RESTORED_ID, generation: 1, envelope: stray.envelope }]).catch(e => e)
     expect(refused).toBeInstanceOf(CryptoKeyError)
     expect((refused as CryptoKeyError).status).toBe(400)
+  })
+
+  it('the desktop IPC mock resolves the same address as the crate, from either link shape', async () => {
+    const served = await keys.getSigchain(user)
+    const [crate] = (await addresses()).addresses
+    const restoredKeys = { signingPubkeyHex: user, encryptionPubkeyHex: x25519Pub }
+    // The server's record shape (what tests/identity-helpers.ts hands it) and the crate's.
+    expect(ownPukAddressMock({ links: served }, restoredKeys)).toEqual(crate)
+    const crateShape = served.map(l => ({
+      id: l.id, seq: l.seqNo, prevHash: l.prevHash || null, entryHash: l.hash, signerDeviceId: l.signerDeviceId,
+      signerPubkey: l.signerPubkey, signature: l.signature, timestamp: l.timestamp, payloadJson: JSON.stringify(l.payload),
+    }))
+    expect(ownPukAddressMock({ links: crateShape }, restoredKeys)).toEqual(crate)
+    // Both refuse a device holding another X25519 key than the one the chain names.
+    expect(() => ownPukAddressMock({ links: served }, { ...restoredKeys, encryptionPubkeyHex: '00'.repeat(32) })).toThrow('puk_no_address')
   })
 
   it('opens the stored generation-1 envelope at that address; at its local id it does not', async () => {
