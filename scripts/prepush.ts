@@ -26,9 +26,9 @@
  * untracked files included. The title gate reads commits, so commit first.
  */
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
+import { cleanupTmpDirs, tmpDir } from '../tests/helpers/tmp'
 
 const ROOT = resolve(import.meta.dir, '..')
 const BASE = 'origin/main'
@@ -184,7 +184,7 @@ function main(): number {
 
   const { title, body, from } = resolveTitle(process.argv[2])
   console.error(`base ${BASE} @ ${mergeBase.slice(0, 9)}, ${changedFiles.length} changed file(s); title from ${from}: "${title.trim()}"`)
-  const dir = mkdtempSync(join(tmpdir(), 'prepush-'))
+  const dir = tmpDir('prepush-')
   try {
     const bodyFile = join(dir, 'pr-body.md')
     writeFileSync(bodyFile, body)
@@ -192,7 +192,7 @@ function main(): number {
     const { failed } = runChecks(checks, (check) => sh(check.cmd, { env: check.env, inherit: true }).status)
     return failed.length === 0 ? 0 : 1
   } finally {
-    rmSync(dir, { recursive: true, force: true })
+    cleanupTmpDirs()
   }
 }
 
