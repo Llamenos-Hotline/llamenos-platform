@@ -1045,18 +1045,13 @@ pub fn v2_seal_tier(
     v2_seal_tier_on(&state, &request_json, zeroize::Zeroizing::new(plaintext))
 }
 
-fn v2_seal_tier_on(
-    state: &CryptoState,
-    request_json: &str,
-    plaintext: zeroize::Zeroizing<Vec<u8>>,
-) -> Result<String, String> {
+fn v2_seal_tier_on(state: &CryptoState, request_json: &str, plaintext: zeroize::Zeroizing<Vec<u8>>) -> Result<String, String> {
     let secrets = lock_mutex(&state.secrets)?;
     if secrets.is_none() {
         return Err("Device key is locked. Enter PIN to unlock.".to_string());
     }
     let keyring = lock_mutex(&state.keyring)?;
-    llamenos_core::group_keys::seal_tier_json(&keyring, request_json, &plaintext)
-        .map_err(crypto_err)
+    llamenos_core::group_keys::seal_tier_json(&keyring, request_json, &plaintext).map_err(crypto_err)
 }
 
 /// Open one tier of a document with this device's keyring (`openTier`):
@@ -1064,10 +1059,7 @@ fn v2_seal_tier_on(
 /// record content as bytes (#3247). A thread-key tier is refused
 /// (`thread_key_not_host_readable`).
 #[tauri::command]
-pub fn v2_open_tier(
-    state: tauri::State<'_, CryptoState>,
-    request_json: String,
-) -> Result<Vec<u8>, String> {
+pub fn v2_open_tier(state: tauri::State<'_, CryptoState>, request_json: String) -> Result<Vec<u8>, String> {
     v2_open_tier_on(&state, &request_json)
 }
 
@@ -1077,8 +1069,7 @@ fn v2_open_tier_on(state: &CryptoState, request_json: &str) -> Result<Vec<u8>, S
         return Err("Device key is locked. Enter PIN to unlock.".to_string());
     }
     let keyring = lock_mutex(&state.keyring)?;
-    let plaintext =
-        llamenos_core::group_keys::open_tier_json(&keyring, request_json).map_err(crypto_err)?;
+    let plaintext = llamenos_core::group_keys::open_tier_json(&keyring, request_json).map_err(crypto_err)?;
     Ok(plaintext.to_vec())
 }
 
@@ -1983,10 +1974,7 @@ mod v2_vector_tests {
         for name in ["sealed-document", "group-grant", "index-key", "thread-key"] {
             let f = load(&format!("{name}.json"));
             let seed = |k: &str| -> [u8; 32] {
-                hex::decode(f["device"][k].as_str().unwrap())
-                    .unwrap()
-                    .try_into()
-                    .unwrap()
+                hex::decode(f["device"][k].as_str().unwrap()).unwrap().try_into().unwrap()
             };
             let state = CryptoState::new();
             *state.secrets.lock().unwrap() = Some(device_keys::DeviceSecrets {
@@ -2009,21 +1997,11 @@ mod v2_vector_tests {
                 // answer is compared as the `{plaintextHex}` the vector records.
                 let got = match s["op"].as_str().unwrap() {
                     "sealTier" => {
-                        let pt = req
-                            .remove("plaintextHex")
-                            .and_then(|v| v.as_str().map(str::to_string))
-                            .unwrap();
-                        v2_seal_tier_on(
-                            &state,
-                            &serde_json::Value::Object(req).to_string(),
-                            zeroize::Zeroizing::new(hex::decode(pt).unwrap()),
-                        )
+                        let pt = req.remove("plaintextHex").and_then(|v| v.as_str().map(str::to_string)).unwrap();
+                        v2_seal_tier_on(&state, &serde_json::Value::Object(req).to_string(), zeroize::Zeroizing::new(hex::decode(pt).unwrap()))
                     }
-                    "openTier" => {
-                        v2_open_tier_on(&state, &serde_json::Value::Object(req).to_string()).map(
-                            |pt| serde_json::json!({"plaintextHex": hex::encode(pt)}).to_string(),
-                        )
-                    }
+                    "openTier" => v2_open_tier_on(&state, &serde_json::Value::Object(req).to_string())
+                        .map(|pt| serde_json::json!({"plaintextHex": hex::encode(pt)}).to_string()),
                     op => {
                         req.insert("op".into(), op.into());
                         v2_call_on(&state, user, &serde_json::Value::Object(req).to_string())
@@ -2037,8 +2015,7 @@ mod v2_vector_tests {
                         .unwrap();
                         let mut want = want.clone();
                         for v in [&mut got, &mut want] {
-                            if let Some(alerts) = v.get_mut("alerts").and_then(|a| a.as_array_mut())
-                            {
+                            if let Some(alerts) = v.get_mut("alerts").and_then(|a| a.as_array_mut()) {
                                 for a in alerts {
                                     a["detail"] = serde_json::json!("");
                                 }
@@ -2048,12 +2025,7 @@ mod v2_vector_tests {
                     }
                     (None, Some(want)) => {
                         let err = got.expect_err(&format!("{name}: {} must fail", s["name"]));
-                        assert_eq!(
-                            code(&err),
-                            want.as_str().unwrap(),
-                            "{name}: {}: {err}",
-                            s["name"]
-                        );
+                        assert_eq!(code(&err), want.as_str().unwrap(), "{name}: {}: {err}", s["name"]);
                     }
                     _ => panic!("a step has expect or expectCode"),
                 }
@@ -3594,8 +3566,7 @@ mod backup_restore_tests {
         // Sealed to this device before the backup: a note key wrapped to its
         // X25519 key, and an X-Wing encapsulation to the key its genesis names.
         let note_key = random_key();
-        let wrap =
-            shape::seal_to(&ds.encryption_pubkey_hex, Shape::NoteKey, &[], &note_key).unwrap();
+        let wrap = shape::seal_to(&ds.encryption_pubkey_hex, Shape::NoteKey, &[], &note_key).unwrap();
         let chain_named = sigchain::verify_sigchain(std::slice::from_ref(&genesis))
             .unwrap()
             .active_device_keys[0]
@@ -3625,8 +3596,7 @@ mod backup_restore_tests {
         // The note key opens with the restored X25519 seed.
         let opened_key = restored
             .with_secrets(|s| {
-                shape::open_key_from(&s.encryption_seed, Shape::NoteKey, &[], &wrap)
-                    .map_err(err_str)
+                shape::open_key_from(&s.encryption_seed, Shape::NoteKey, &[], &wrap).map_err(err_str)
             })
             .unwrap();
         assert_eq!(*opened_key, note_key);
