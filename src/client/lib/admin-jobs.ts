@@ -538,7 +538,10 @@ let previousDrain: Promise<void> = Promise.resolve()
  * full run and the grants runs once, in full. Each run is
  * {@link runAdminJobsNow}: one hub, one step at a time, user work first.
  */
-export function startAdminJobScheduler(signer: string): AdminJobScheduler {
+export function startAdminJobScheduler(
+  signer: string,
+  jobsFor: Readonly<Record<AdminJobRequest, readonly AdminJob[]>> = { all: ADMIN_JOBS, grants: DOORBELL_JOBS },
+): AdminJobScheduler {
   let stopped = false
   let draining = false
   const queued: Record<AdminJobRequest, Set<string>> = { all: new Set(), grants: new Set() }
@@ -547,12 +550,12 @@ export function startAdminJobScheduler(signer: string): AdminJobScheduler {
       const hubIds = [...queued.all]
       queued.all.clear()
       for (const h of hubIds) queued.grants.delete(h)
-      return { hubIds, jobs: ADMIN_JOBS }
+      return { hubIds, jobs: jobsFor.all }
     }
     if (queued.grants.size > 0) {
       const hubIds = [...queued.grants]
       queued.grants.clear()
-      return { hubIds, jobs: DOORBELL_JOBS }
+      return { hubIds, jobs: jobsFor.grants }
     }
     return null
   }

@@ -99,7 +99,7 @@ async function decideAndSign(decide: (v: { state: HubChainState }) => LinkIntent
   return signed
 }
 
-const { ADMIN_JOBS, adoptCatalog, approvePendingMember, completeFounding, maintainOwnUserGroup, grantPendingEpochsJob, maintainGroups, reviewPendingMembers, rewrapStaleHeadersJob, revokeErasedMembers, runAdminJobs: runAll } = await import('./admin-jobs')
+const { ADMIN_JOBS, adoptCatalog, approvePendingMember, completeFounding, maintainOwnUserGroup, grantPendingEpochsJob, maintainGroups, reviewPendingMembers, rewrapStaleHeadersJob, revokeErasedMembers, runAdminJobs: runAll, adminJobsSettled, startAdminJobScheduler } = await import('./admin-jobs')
 const { ApiError, NetworkError, NoSessionError } = await import('./api/client')
 
 let codes = 0
@@ -528,5 +528,84 @@ describe('runAdminJobs under a restore hold', () => {
     mocks.held.clear()
     await runAll(['hub-1'], ADMIN, [job])
     expect(ran).toEqual(['hub-2', 'hub-1'])
+  })
+})
+
+// The runner's queue for an unlocked session (components/admin-job-runner.tsx,
+// #4069): one run at a time, process-wide. A request made during a run joins
+// the next one; a second run beside the first would double the background's
+// share of every hub queue and of the network.
+describe('the admin job scheduler', () => {
+  function probe(id: string) {
+    const ran: string[] = []
+    const holds = new Map<string, () => void>()
+    let live = 0
+    let maxLive = 0
+    const job = {
+      id,
+      applies: () => true,
+      async run(hubId: string) {
+        live++
+        maxLive = Math.max(maxLive, live)
+        ran.push(`${id}:${hubId}`)
+        if (holds.has(hubId)) await new Promise<void>(resolve => { holds.set(hubId, resolve) })
+        live--
+      },
+    }
+    return { job, ran, hold: (hub: string) => holds.set(hub, () => {}), release: (hub: string) => { holds.get(hub)!(); holds.delete(hub) }, maxLive: () => maxLive }
+  }
+  beforeEach(() => { mocks.state = stateWith({ adminPerms: ALL, defined: [] }) })
+
+  it('a request made while a run is in flight joins the next run, and a hub asked for in full and for grants runs once, in full', async () => {
+    const all = probe('all')
+    const grants = probe('grants')
+    const s = startAdminJobScheduler(ADMIN, { all: [all.job], grants: [grants.job] })
+    all.hold('hub-1')
+    s.request(['hub-1', 'hub-2'], 'all')
+    await vi.waitFor(() => expect(all.ran).toEqual(['all:hub-1']))
+    s.request(['hub-3'], 'all')
+    s.request(['hub-3', 'hub-4'], 'grants')
+    all.release('hub-1')
+    await adminJobsSettled()
+    expect(all.ran).toEqual(['all:hub-1', 'all:hub-2', 'all:hub-3'])
+    expect(grants.ran).toEqual(['grants:hub-4'])
+    expect(all.maxLive()).toBe(1)
+    s.stop()
+  })
+
+  it('stop drops what is queued and ends the run in flight at its next step', async () => {
+    const all = probe('all')
+    const s = startAdminJobScheduler(ADMIN, { all: [all.job], grants: [] })
+    all.hold('hub-1')
+    s.request(['hub-1', 'hub-2'], 'all')
+    await vi.waitFor(() => expect(all.ran).toEqual(['all:hub-1']))
+    s.request(['hub-3'], 'all')
+    s.stop()
+    all.release('hub-1')
+    await adminJobsSettled()
+    expect(all.ran).toEqual(['all:hub-1'])
+    s.request(['hub-4'], 'all')
+    await adminJobsSettled()
+    expect(all.ran).toEqual(['all:hub-1'])
+  })
+
+  it("a new session's first run starts only once the last session's run has ended: never two at once", async () => {
+    const first = probe('first')
+    const second = probe('second')
+    const a = startAdminJobScheduler(ADMIN, { all: [first.job], grants: [] })
+    first.hold('hub-1')
+    a.request(['hub-1'], 'all')
+    await vi.waitFor(() => expect(first.ran).toEqual(['first:hub-1']))
+    // The lock and the next unlock come while the first session's step is in flight.
+    a.stop()
+    const b = startAdminJobScheduler(ADMIN, { all: [second.job], grants: [] })
+    b.request(['hub-2'], 'all')
+    // One turn of the event loop: every microtask the second run could take runs.
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(second.ran).toEqual([])
+    first.release('hub-1')
+    await adminJobsSettled()
+    expect(second.ran).toEqual(['second:hub-2'])
+    b.stop()
   })
 })
