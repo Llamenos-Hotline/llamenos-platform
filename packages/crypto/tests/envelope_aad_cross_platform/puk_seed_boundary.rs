@@ -23,22 +23,15 @@
 //!
 //! The walk reads files, not `git ls-files`: `fleet/verify` runs the suites in
 //! a `.git`-less export.
+//!
+//! This is a module of `envelope_aad_cross_platform`, not a test target of its
+//! own: it reads host sources outside the crate (the desktop shell, the Kotlin
+//! and Swift bindings), and that target is the one that runs when the crate is
+//! unchanged (`CRYPTO_CRATE=false` in ci.yml), so a change to a host file still
+//! reaches this guard. Reading the repo through `super::read` keeps
+//! `repo_root()` in that one file, which `ci-tooling-inputs.test.ts` requires.
 
-use std::path::{Path, PathBuf};
-
-fn repo_root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .ancestors()
-        .nth(2)
-        .expect("crate is not two levels below the repo root")
-        .to_path_buf()
-}
-
-fn read(rel: &str) -> String {
-    let path = repo_root().join(rel);
-    std::fs::read_to_string(&path)
-        .unwrap_or_else(|e| panic!("cannot read {} — {e}", path.display()))
-}
+use super::read;
 
 /// A word that names a seed: `seed`, `seedHex`, `old_seed_hex`, `oldSeedHex`…
 fn names_a_seed(text: &str) -> bool {

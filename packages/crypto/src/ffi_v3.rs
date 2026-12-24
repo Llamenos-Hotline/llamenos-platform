@@ -730,7 +730,7 @@ pub fn mobile_resolve_admin_readers(
 // The PUK seed never crosses to Swift or Kotlin (#4041): create and open load
 // it into the mobile state, rotate takes it from there, and no export takes or
 // returns a seed. The host holds only what it stores or posts — the envelopes
-// and the public PUK state. `packages/crypto/tests/puk_seed_boundary.rs`
+// and the public PUK state. `packages/crypto/tests/envelope_aad_cross_platform/puk_seed_boundary.rs`
 // guards it.
 //
 // Every operation takes `chain_json`, the PUK chain request: the user chain
