@@ -374,23 +374,43 @@ The server lifts the hold only when all of these hold:
   now holds that very link;
 - no device has re-submitted a link the server still lacks (see below).
 
-An admin whose device was offline since the backup held nothing past the
-restored head, and reading the restored chain only brings it up to that
-head, so the server refuses its lift (`restore_anchor_not_past`). It can
-lift once a device that saw the newer changes has restored them and it has
-read the result. The check is made against what an honest app reports:
-the hold protects the hub's availability and the members whose apps follow
-the rules, not against an admin set on lifting it early.
+The second check is weaker than it reads. Every time an app reads the
+hub's chain, its record moves up to the server's head, and the desktop app
+reads every hub an admin belongs to in the background, held or not. So as soon as
+**any** device has put back one link past the restored head, an admin
+whose device was offline since the backup holds a record that passes once
+their app has read the result. What the check does guarantee is that no
+lift happens before at least one lost link is back, and that the lifting
+device has seen it. Before that, the server refuses the lift
+(`restore_anchor_not_past`).
+
+The real guard is the third check, and it covers only devices that have
+already re-submitted. A device that saw newer changes but has not been
+opened since the restore is protected by nothing but the hold's time. So
+before you lift, wait until the admins and members who were using the app
+since the backup have opened it and their banners no longer show the hub
+as behind. The checks are made against what an honest app reports: the
+hold protects the hub's availability and the members whose apps follow the
+rules, not against an admin set on lifting it early.
 
 If nobody's device saw a change after the backup, nobody can lift the hold,
 and it lapses at its time.
 
+**Admins who use only the mobile apps cannot lift the hold yet.** The
+Android and iOS apps put the lost links back, but they have no **Lift the
+hold** action (it is planned). An admin with only a phone can either let
+the hold lapse at its time, or ask you, the operator, to end it as below
+once the banners show the links are back.
+
 **When the hold does not lapse.** Each re-submission names the newest link
-the device holds, and the server records it before it judges the link.
-While the server's chain is short of a link a device said it holds, the
-hold stays past its time, and no lift is accepted
-(`restore_chain_behind`). That covers a re-submission that stopped part-way
-and one the server can no longer take (see the next section). The hub then
+the device holds. Once the server has checked the re-submitted link and
+found it valid, it records that name, even if it then refuses the link for
+another reason. A re-submitted link that does not check out records
+nothing. While the server's chain is short of a link a device said it
+holds, the hold stays past its time, and no lift is accepted
+(`restore_chain_behind`). That covers a re-submission that stopped part-way,
+including one that stopped at a link the server can no longer take (see
+the next section), as long as the device put back a valid link first. The hub then
 stays held until the links are back, or until you decide to end it. Ending
 it is a deliberate operator action on the host, for a hub you have decided
 to let go on from a short chain, knowing that the devices holding the
@@ -411,9 +431,10 @@ What the hold does not do:
   from a new one its own signer sends the same way. The hold stops honest
   devices from forking the hub. It does not stop a member set on doing it,
   who could sign changes anyway. The same goes for the newest link a
-  re-submission names: a member could name one that does not exist and keep
-  the hold from lapsing. That costs only availability, and you end it as
-  above.
+  re-submission names: a member who holds a real lost link could re-submit
+  it naming a newer one that does not exist, and keep the hold from
+  lapsing. A link that does not check out names nothing. That costs only
+  availability, and you end it as above.
 - The hold is the server's word too. A server that lied about it could only
   refuse things, which it can do anyway.
 
@@ -434,8 +455,9 @@ link back needs the account's user chain on the server. Other members can
 re-submit a user chain only for an account the server still has, and this
 one is gone. Until a release fixes this (tracked in #3729), the chain cannot
 be brought past that member's first link of their own. Devices that saw it
-stay *behind* and seal nothing in that hub. Once one of them has tried to
-re-submit that link, the server knows it is behind: the hold no longer
+stay *behind* and seal nothing in that hub. Once one of them has
+re-submitted the admin-signed links before it (each re-submission names the
+newest link the device holds), the server knows it is behind: the hold no longer
 lapses and no admin can lift it (`restore_chain_behind`), so the hub stays
 held until you end the hold as above. Do not re-invite that member or end
 the hold while devices still show the hub as behind: the new member's

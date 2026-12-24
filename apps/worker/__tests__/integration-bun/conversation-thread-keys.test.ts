@@ -1946,7 +1946,7 @@ describe('a restore: no irreversible deletion while a group waits on a rotation,
 
   const HOUR = 3_600_000
 
-  it('an admin device offline since the backup cannot lift the hold; a device that held more lifts it once its links are back', async () => {
+  it('no lift before a link past the restored head is back; once one is, any device that has read it lifts (the anchor is a weak, honest-device check)', async () => {
     const { hubId, admin, vol1 } = await hub(false)
     const restored = await restoreHold(hubId, new Date(Date.now() + HOUR))
     // The offline device's first read moves its anchor only TO the restored
@@ -1965,7 +1965,10 @@ describe('a restore: no irreversible deletion while a group waits on a rotation,
     // Still the restored head as its pre-read anchor: refused.
     expect(await chain.liftRestoreHold(hubId, current, restored)).toMatchObject({ kind: 'anchor_not_past' })
     // An anchor past the restored head that the server holds: the device
-    // that held it, or the offline one after it read the replayed chain.
+    // that held it — or one offline since the backup, once it has read the
+    // replayed chain (every read moves the anchor to the server's head). What
+    // protects a device that holds lost links and has not replayed yet is the
+    // hold's time, not this check.
     expect(await chain.liftRestoreHold(hubId, current, current)).toEqual({ kind: 'lifted', wasHeld: true, head: current })
     expect(await restoreHoldUntil(db, hubId)).toBeNull()
     const [row] = await db.select({ until: hubs.restoreHoldUntil, restoredSeq: hubs.restoreHeadSeq, behindSeq: hubs.restoreBehindSeq }).from(hubs).where(eq(hubs.id, hubId))

@@ -320,10 +320,10 @@ export const hubChainResponseSchema = z.object({
   /**
    * When the hub's restore hold lapses (ISO 8601), present only while it is
    * held (#3729 rule 7). While held the server takes hub links only as
-   * replays, so no device signs a job for the hub; a role manager whose device
-   * held links past the restored head lifts it once they are back
-   * (`POST /api/hubs/:hubId/chain/hold/lift`). A time in the past means the
-   * lapse is waiting: a device replayed a link the server still lacks. Its
+   * replays, so no device signs a job for the hub; a role manager lifts it
+   * once the lost links are back (`POST /api/hubs/:hubId/chain/hold/lift`).
+   * A time in the past means the lapse is waiting: a device replayed a link,
+   * verified, naming a head the server still lacks. Its
    * presence is the verdict; no device clock is compared with it.
    */
   restoreHoldUntil: z.string().optional(),
@@ -337,9 +337,12 @@ export type HubChainResponse = z.infer<typeof hubChainResponseSchema>
  *   must hold exactly it.
  * - `anchor`: the head the device held BEFORE that read (its persisted
  *   verified anchor). It must be a link past the head the restore left the
- *   chain at, and on the server's chain: a device offline since the backup
- *   holds nothing past it, so it cannot lift until a device that held more has
- *   replayed and it has read that.
+ *   chain at, and on the server's chain. A weak, honest-device check: every
+ *   read moves a device's anchor to the server's head, so it holds as soon as
+ *   any device has replayed one link past the restored head and this one has
+ *   read it. The server's real guard is the held head a verified replay
+ *   recorded (`restore_chain_behind`), which covers only devices that have
+ *   replayed.
  */
 export const liftRestoreHoldBodySchema = z.object({
   head: chainHeadSchema,

@@ -173,11 +173,14 @@ export class HubNotCurrentError extends Error {
  * very head it verified. With it goes the anchor this device held BEFORE this
  * read — its persisted verified head — and the server lifts only when that is
  * a link past the head the restore left the chain at, on the chain it holds.
- * A device offline since the backup held nothing past it (its first read
- * after the restore moves its anchor only to the restored head), so it cannot
- * lift until a device that held more has replayed and it has read that. That
- * is why the anchor is read before the verification, which moves it. Lifting
- * is an admin's decision, never a job.
+ * That is why the anchor is read before the verification, which moves it.
+ * It is a weak, honest-device check: every read moves the anchor to the
+ * server's head, admin jobs read every member hub (held or not), so a device
+ * offline since the backup passes it as soon as ANY device has replayed one
+ * link past the restored head and this one has read it. The server's real
+ * guard is `restore_behind_seq` (a replaying device's held head), which
+ * covers only devices that have replayed — so lifting is an admin's
+ * decision, made once their members' devices are back, never a job.
  */
 export async function liftRestoreHold(hubId: string): Promise<void> {
   const anchor = await getHubChainAnchor(hubId)
