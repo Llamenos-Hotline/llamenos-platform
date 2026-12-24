@@ -71,6 +71,7 @@ bun run crypto:fmt           # cargo fmt --check
 
 - `mobile` — Enable UniFFI scaffolding for iOS/Android. Required for library builds targeting mobile. Without it, the static archive has zero UniFFI symbols.
 - `test-kdf` — Use minimal Argon2id params (1MB/1iter/1lane) instead of production params (64MB/3iter/4lanes). For emulator/CI testing only — MUST NEVER be in `default` features or release builds.
+- `bench-seams` — Seeded thread-key mint entry points for the instruction benches (`src/bench_seams.rs`). Only `scripts/bench-gate.ts` and the clippy scripts enable it; never in a shipped build.
 - `uniffi-bindgen` — Extends `mobile` with the `uniffi-bindgen` CLI tool.
 - There is no `mls` feature. MLS was retired in favour of the reader-group model (#2961) and `src/mls.rs`, with its `openmls` dependencies, was removed (#3201): the only published `openmls_rust_crypto` (0.6) pins `ed25519-dalek` 2 / `x25519-dalek` 2 / `curve25519-dalek` 4.1.3, which RUSTSEC-2026-0620 flags, and the first release on dalek 3 is still a release candidate. A default-off feature still puts its optional dependencies in `Cargo.lock`.
   - **`Cargo.lock` is not the build graph.** `cargo audit` scans the lockfile, which is feature-agnostic and so lists every optional dependency in the resolved graph — including ones no feature ever enables. When an advisory lands on a lockfile-only crate, establish reachability from the **build artefacts**, not from the lockfile or the advisory count; the live allowlist entries and their reasoning are in `.cargo/audit.toml`.

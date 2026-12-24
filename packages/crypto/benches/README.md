@@ -15,6 +15,13 @@ bun packages/crypto/scripts/bench-gate.ts          # check: exit 0 pass, 1 gate 
 bun packages/crypto/scripts/bench-gate.ts update   # rewrite benches/instructions.snapshot
 ```
 
+The gate runs `cargo bench --bench instructions --features bench-seams`. That feature is the
+only one it enables: it exposes `llamenos_core::bench_seams`, the two thread-key mints taking
+the caller's RNG so the thread rows run on a seeded one (below). The target declares
+`required-features`, so a bare `cargo bench --bench instructions` says so instead of failing
+to compile, and `--all-targets` skips it; lint it with `--features bench-seams` (`bun run
+crypto:clippy` does). No cost parameter changes with it.
+
 Needs Linux with `valgrind` >= 3.22 and `gungraun-runner` of the exact version in
 `Cargo.lock` (`cargo install gungraun-runner --version <v> --locked`). It never
 runs on the iOS CI Mac. An operation more than 2% away from its snapshot, in either
@@ -29,8 +36,14 @@ touches `packages/crypto/` (not in the merge queue, not in `ci-status`). It pins
 refuses to compare (exit 2, "COULD NOT RUN (not a regression)") when valgrind or rustc is
 not what the snapshot header records. Moving any of those pins means re-recording the
 snapshot in the same PR. Measured on that runner: counts match the snapshot to within
-0.112% (13 of 24 operations are not byte-identical), so the 2% tolerance has ~18x headroom;
-the workflow header has the measurement.
+0.112% when it held 24 operations (13 were not byte-identical); the workflow header has that
+measurement. Re-measured on the 51 operations now in the snapshot, in the gate's own image
+(`ubuntu:24.04`, valgrind 3.22.0, rustc 1.99.1; four runs, see "Determinism" below): 24 of 51
+are not byte-identical between runs, the worst run-to-run spread is 0.106%
+(`v2::rotate_group.purpose`, a real rotation) and the worst distance from the committed snapshot
+is 0.068% (the same row), so the 2% tolerance has ~29x headroom. That is the local container,
+not the GitHub runner: the runner figure above has not been re-taken at 51 operations (the
+`measured-instructions-snapshot` artifact each run uploads is how).
 
 Payload sizes: `cargo test --test payload_sizes`; after an intended change,
 `UPDATE_PAYLOAD_SIZES=1 cargo test --test payload_sizes` and review the diff.
@@ -49,6 +62,12 @@ Payload sizes: `cargo test --test payload_sizes`; after an intended change,
   `group_keys`, `thread_key`, `index_key`, ...). The bare X-Wing KEM rows
   (`primitives::xwing_*`) call `x-wing` through `device_keys::xwing_decapsulation_key`;
   the format-2 rows (`v2::`) go through the crate's own seal and open.
+- **Seeded mints, no new production API.** A thread-key mint draws a fresh X-Wing keypair, so
+  under `OsRng` the three thread rows moved by ~0.3% from run to run. `src/bench_seams.rs`
+  (feature `bench-seams`, never in a shipped build) re-exports the `*_with_rng` mints that
+  production already calls with `OsRng`; the benches pass a fixed-seed ChaCha20 RNG and the
+  mint, and the adopt/check fixtures built from one, are the same every run.
+  `v2_vectors::seeded_bench_mints_are_reproducible` pins that a seed decides the mint.
 - **Not covered yet** (no crate code): file STREAM seal/open (F2) and the ciphertext
   Merkle root (F6), both #3007.
 - **Fixed seeds, no rotation per fixture.** The `v2::` fixtures (`benches/common/v2.rs`)
@@ -84,7 +103,7 @@ open: `v2::open_tier`, `v2::keyring_open_tier`) and C3 (#3282: opening a list:
 | `v2::rewrap_header` | `Keyring::rewrap`: one decapsulation, one encapsulation |
 | `v2::thread_mint_generation_1` | the server's mint, sealed in one call |
 | `v2::thread_mint` / `thread_adopt` | a client's generation 2; adopting it (record, signed reader set and signer standing of #4044, then the open) |
-| `v2::thread_verify_record` / `thread_check_reader_set` / `thread_check_signer_reads` | the three checks of an adopt, alone |
+| `v2::thread_verify_record` / `thread_check_reader_set` / `thread_check_signer_reads` | the three checks of an adopt, alone. **Cold**, like the grant rows: the context has answered nothing yet, so `thread_verify_record` (~150 M) and `thread_check_signer_reads` (~148 M) each include the chain-state verification the first question of a session pays. `thread_check_reader_set` (~0.36 M) asks the generation alone |
 | `v2::index_key_wrap` / `index_key_open` | wrap, and open with its commitment check |
 | `v2::load_hub.links_470_epochs_1/30` | a client reloading a year-old hub that already holds N epochs: full chain verify, head check, and the key check of every held epoch |
 | `chains::hub_chain_verify.links_1000` | beside 100 and 470 |
@@ -107,25 +126,58 @@ per-record and per-epoch cost.
 
 ### Determinism, 4 runs
 
-Four full runs of the gate's bench, on `ubuntu:24.04` (valgrind 3.22.0), rustc 1.99.1,
-gungraun-runner 0.20.1. 51 operations; 27 are not byte-identical between runs, worst
-spread (max - min) / min over the four:
+Four full runs of the gate's bench with the seeded thread rows, on `ubuntu:24.04` (valgrind
+3.22.0), rustc 1.99.1, gungraun-runner 0.20.1, run side by side. 51 operations; 24 are not
+byte-identical between runs, worst spread (max - min) / min over the four:
 
 | Operation | Spread |
 |---|---|
-| `v2::thread_adopt.gen_2` | 0.3415% |
-| `v2::thread_mint.gen_2` | 0.3112% |
-| `v2::thread_mint_generation_1.server` | 0.2895% |
-| `v2::rotate_group.purpose` | 0.0708% |
-| every other operation | <= 0.0058% |
+| `v2::rotate_group.purpose` | 0.1061% |
+| `records::seal_case_fields.fields_1400_two_readers` | 0.0088% |
+| `v2::seal_tier.summary_180b_recipients_1` | 0.0066% |
+| `v2::adopt_grants.grants_50` | 0.0059% |
+| `v2::thread_mint_generation_1.server` | 0.0025% |
+| every other operation | <= 0.0025% |
 
-The three thread-key rows are above the 0.2% that #3386 asks to be reported. Their spread
-comes from fresh randomness (a new X-Wing keypair per mint; the mint in `thread_adopt`'s
-setup), and it is 6x inside the 2% tolerance. No seeded entry point was added and the
-tolerance is unchanged; whether to seed them is a separate decision.
+`v2::thread_mint.gen_2` and `v2::thread_adopt.gen_2` are byte-identical across the four runs.
+Unseeded they were 0.3112% and 0.3415%, and `thread_mint_generation_1.server` 0.2895%: the
+three rows above #3386's 0.2% report line. Nothing is above it now. `rotate_group` is the
+one row that still mints for real (a fresh epoch key and its grants from `OsRng`), and it is
+half the 0.2% line. Re-recording moved five snapshot rows, all the seeded ones: `thread_mint`
+-0.05%, `thread_adopt` -0.02%, `thread_mint_generation_1.server` +0.05%,
+`thread_verify_record` +0.002%, `thread_check_signer_reads` +0.0001%; the figures were one
+random sample before and are one fixed sample now. Every other row of the snapshot was left
+as recorded: a re-record would only swap one set of sub-0.01% differences for another.
 
-One run of the whole target takes about 10 minutes, so the CI's three repeats take about
-half an hour of the job's 45-minute limit.
+One run of the whole target takes about 10 minutes alone; the gate's 3 repeats (the CI's
+`BENCH_GATE_REPEAT`) took about 27 minutes here (warm build cache), against the job's 45-minute limit (which
+also pays for checkout, toolchain and valgrind installs). The limit is unchanged.
+
+### `hub_chain_verify` against the #3247 snapshot (+1.06%)
+
+`chains::hub_chain_verify.links_470` read 1,762,001,583 against 1,743,518,160 in the snapshot
+#3247 recorded. Measured at each merge commit since, one fixture for all of them (the
+chain `common::hub_chain` builds, 1-link founder user chain), same image:
+
+| Commit | links_100 | links_470 |
+|---|---|---|
+| #3247 (73acd3c07) | 372,976,188 | 1,755,692,342 |
+| #4006 (0370da345) | +38,416 | +177,906 |
+| #4024 (d086aec67) | +1,795,365 | +6,818,068 |
+| #4037 (511499e92) | -2,098 | -7,918 |
+| #4040 (6c95c47d9) | +618 | +3,279 |
+| #4055 (main) | 374,808,489 | 1,762,683,677 |
+
+Every other commit that touched the crate between them moves it by 0. Of the +1.06%, +0.70%
+was already there at #3247's own merge commit (the snapshot it recorded did not reproduce at
+the merge, most likely recorded before its last rebase), and +0.4% to +0.5% is #4024: `latest_device_removal` parses
+the `payload_json` of every user-chain link up to the pinned head, once per hub link, to find
+the signer's last `device_remove` (about 13.6k instructions per link here, where the founder's
+user chain has one link; it grows with a real admin's chain). With that function returning 0
+the delta disappears; with the per-epoch cause derivation (`rotation_reason`) removed it
+stays. The rule (a reason that names the derived cause, #3725) is intended; the repeated
+parse is not inherent to it. **Not accepted as the final cost**: #4064 tracks it, and the
+snapshot moves back down in that fix. Until then the row sits at its #4055 figure.
 
 ### Wall clock
 
