@@ -3,8 +3,6 @@ import type { AppEnv } from '../types'
 import { permissionGranted, resolveHubPermissions } from '@shared/permissions'
 import { HubNotFoundError, serviceErrorBody } from '../services/service-error'
 import { createLogger } from '../lib/logger'
-import { RESTORE_HOLD_STATUS, restoreHoldError } from '../lib/restore-hold'
-import vocabulary from '../../../packages/protocol/hub-chain-permissions.json'
 
 const logger = createLogger('middleware.hub')
 
@@ -59,17 +57,6 @@ export async function hubContext(c: Context<AppEnv>, next: Next): Promise<Respon
     return c.json({ error: 'Access denied' }, 403)
   }
 
-  // The restore hold (#3729 rule 7): the restored chain still lists every
-  // member removed since the backup until their removal is replayed, so only a
-  // role manager — who replays, and lifts the hold — is let into the hub. The
-  // chain routes stay open to every member: reading the chain and replaying
-  // the links a restore lost is how any member repairs it, and a new link is
-  // refused there (`HubChainService.appendInTx`).
-  if (!permissionGranted(hubPermissions, vocabulary.roleManagement) && !isChainRoute(c.req.path, hubId)
-    && await services.hubs.restoreHoldUntil(hubId) !== null) {
-    return c.json(serviceErrorBody(restoreHoldError('Only a hub admin may use this hub')), RESTORE_HOLD_STATUS)
-  }
-
   c.set('hubId', hubId)
   c.set('hubPermissions', hubPermissions)
   // Inside a hub, the hub-resolved set IS the caller's authority. Replacing
@@ -80,15 +67,6 @@ export async function hubContext(c: Context<AppEnv>, next: Next): Promise<Respon
   c.set('permissions', hubPermissions)
 
   await next()
-}
-
-/** Whether `path` is one of `hubId`'s chain routes (`/api/hubs/:hubId/chain`…): open to every member through a restore hold. */
-function isChainRoute(path: string, hubId: string): boolean {
-  const prefix = `/hubs/${hubId}/chain`
-  const at = path.indexOf(prefix)
-  if (at < 0) return false
-  const rest = path.slice(at + prefix.length)
-  return rest === '' || rest.startsWith('/')
 }
 
 /**

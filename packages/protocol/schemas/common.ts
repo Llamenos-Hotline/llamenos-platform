@@ -164,9 +164,8 @@ export type ErrorResponse = z.infer<typeof errorResponseSchema>
 
 /**
  * The `code` of every refusal a hub's restore hold makes (#3729 rule 7), with
- * HTTP 423: a new hub link (only replays are taken), a sign-in or hub request
- * by a member who does not manage roles (the chain routes stay open), and the
- * re-wrap pass. A client shows the hold; it never retries the same request
+ * HTTP 423: a new hub link (only replays are taken), a sign-in by a user whose
+ * every hub is held and who manages roles in none, and the re-wrap pass. A client shows the hold; it never retries the same request
  * until the hold is lifted or lapses.
  */
 export const RESTORE_HOLD_CODE = 'restore_hold' as const

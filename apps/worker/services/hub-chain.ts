@@ -227,6 +227,11 @@ export class HubChainService {
     return row ? { seq: row.seq, hash: row.hash } : null
   }
 
+  /** The head `hubId`'s stored chain is at now, or `null` for a hub with none. */
+  async currentHead(hubId: string): Promise<ChainHead | null> {
+    return this.head(this.db, hubId)
+  }
+
   /** Links with `seq >= from`, at most `limit`, ascending — the client's fetch-forward read. */
   async read(hubId: string, from: number, limit: number): Promise<{ links: HubChainLink[]; head: ChainHead | null; hasMore: boolean }> {
     const rows = await this.db

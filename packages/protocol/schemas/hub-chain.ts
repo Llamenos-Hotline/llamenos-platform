@@ -321,13 +321,23 @@ export const hubChainResponseSchema = z.object({
    * When the hub's restore hold lapses (ISO 8601), present only while it is
    * held (#3729 rule 7). While held the server takes hub links only as
    * replays, so no device signs a job for the hub; a role manager whose device
-   * reports the hub current lifts it (`DELETE /api/hubs/:hubId/chain/hold`).
+   * reports the hub current lifts it (`POST /api/hubs/:hubId/chain/hold/lift`).
    */
   restoreHoldUntil: z.string().optional(),
 })
 export type HubChainResponse = z.infer<typeof hubChainResponseSchema>
 
-/** `DELETE /api/hubs/:hubId/chain/hold`: whether the restore hold was still in force when lifted (#3729 rule 7). */
+/**
+ * `POST /api/hubs/:hubId/chain/hold/lift` (#3729 rule 7): the head the role
+ * manager's device verified the hub at. The hold is lifted only while the
+ * server holds exactly that head.
+ */
+export const liftRestoreHoldBodySchema = z.object({
+  head: chainHeadSchema,
+})
+export type LiftRestoreHoldBody = z.infer<typeof liftRestoreHoldBodySchema>
+
+/** `POST /api/hubs/:hubId/chain/hold/lift`: whether the restore hold was still in force when lifted. */
 export const liftRestoreHoldResponseSchema = z.object({
   wasHeld: z.boolean(),
 })

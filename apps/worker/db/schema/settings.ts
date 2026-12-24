@@ -136,8 +136,9 @@ export const hubs = pgTable('hubs', {
    * The restore hold (#3729 rule 7): set by the restore procedure on every hub,
    * cleared by a role manager whose device reports the hub current, or lapsed
    * at this time. While it is in the future the server takes hub links only as
-   * replays, lets only role managers into the hub beyond its chain routes, and
-   * runs no re-wrap pass (`apps/worker/lib/restore-hold.ts`). `null`: not held.
+   * replays, refuses the sign-in of a member who manages roles in no hub that is
+   * not held, and runs no re-wrap pass (`apps/worker/lib/restore-hold.ts`).
+   * `null`: not held.
    */
   restoreHoldUntil: timestamp('restore_hold_until', { withTimezone: true }),
   createdBy: text('created_by').notNull(),

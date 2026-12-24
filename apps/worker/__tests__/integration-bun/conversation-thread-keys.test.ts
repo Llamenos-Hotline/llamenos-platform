@@ -1914,6 +1914,17 @@ describe('a restore: no irreversible deletion while a group waits on a rotation,
     // The same link as a replay (one a restore lost) is taken, by any member.
     await chain.append(hubId, link, { caller: vol1.pubkey, replay: true })
     expect((await chain.head(db, hubId))!.seq).toBe(head.seq + 1)
+    // Rule 8 through the hold: a caller's message and the reply a responder's
+    // app sends as carrier plaintext (its own seal refused while the hub is
+    // behind) are both stored, sealed by the server, and read by the responder.
+    const contact = sender()
+    const { conversationId: conv, messageId: inbound } = await receive(hubId, contact, 'is anyone there?')
+    const reply = await service.addMessage({
+      conversationId: conv, direction: 'outbound', authorPubkey: vol1.pubkey, content: { format: CRYPTO_FORMAT_V2, plaintext: 'yes, we are here' },
+    })
+    await vol1.sync(hubId)
+    expect(await vol1.read(hubId, conv, inbound)).toBe('is anyone there?')
+    expect(await vol1.read(hubId, conv, reply.id)).toBe('yes, we are here')
     // A lapsed hold holds nothing.
     await db.update(hubs).set({ restoreHoldUntil: new Date(Date.now() - 1_000) }).where(eq(hubs.id, hubId))
     expect((await keys.headerWork(hubId, admin.pubkey)).items).toBeDefined()
