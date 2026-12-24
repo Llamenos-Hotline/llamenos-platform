@@ -43,6 +43,7 @@ use ed25519_dalek::{Signer, SigningKey, VerifyingKey};
 use hpke::rand_core::CryptoRng;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use subtle::ConstantTimeEq;
 use zeroize::Zeroizing;
 
 use crate::errors::CryptoError;
@@ -687,16 +688,56 @@ fn mint_inner<R: CryptoRng>(
     rng: &mut R,
 ) -> Result<(Zeroizing<[u8; 32]>, String, SealedTier), CryptoError> {
     let (sk, pk) = kem::generate_with(format, rng)?;
-    let sealed = sealed::seal_tier_with_rng(
+    let sealed = seal_secret(hub, thread, gen, format, &sk, None, readers, head, rng)?;
+    Ok((sk, pk, sealed))
+}
+
+/// Seal a generation's secret as its `thread_key` tier: the 32-byte key, and
+/// for a signed generation the record's commitment after it
+/// ([`record_commitment`], #4035).
+#[allow(clippy::too_many_arguments)]
+fn seal_secret<R: CryptoRng>(
+    hub: &str,
+    thread: &str,
+    gen: u32,
+    format: u32,
+    sk: &[u8; 32],
+    commitment: Option<&[u8; 32]>,
+    readers: &[Recipient],
+    head: &ChainHead,
+    rng: &mut R,
+) -> Result<SealedTier, CryptoError> {
+    let mut pt = Zeroizing::new(Vec::with_capacity(64));
+    pt.extend_from_slice(sk);
+    if let Some(c) = commitment {
+        pt.extend_from_slice(c);
+    }
+    sealed::seal_tier_with_rng(
         format,
         &key_doc(hub, thread, gen),
         Tier::ThreadKey,
-        &sk[..],
+        &pt,
         readers,
         head,
         rng,
-    )?;
-    Ok((sk, pk, sealed))
+    )
+}
+
+/// What a signed generation's secret commits to (#4035): SHA-256 of the exact
+/// bytes its signer signed ([`signing_message`], which starts with
+/// `L_V2_THREAD_KEY_SIG`, so no new label is needed). The minter seals it after
+/// the key, so only someone holding the tier's key — the minter, or a reader
+/// who could leak the history anyway — can pair a record with the secret. A
+/// record any other hub member signs over the generation's PUBLIC `pk`, naming
+/// a reader set of its choosing, verifies on its own; it does not match this.
+/// A re-wrap or an added header that proves its target from the signed reader
+/// set requires it ([`open_generation_proven`]).
+fn record_commitment(hub: &str, rec: &GenerationRecord) -> Result<Option<[u8; 32]>, CryptoError> {
+    let Some(sd) = signed_part(rec)? else {
+        return Ok(None);
+    };
+    let msg = signing_message(hub, rec, sd.head, sd.user_head, sd.readers)?;
+    Ok(Some(Sha256::digest(&msg).into()))
 }
 
 /// The server's generation-1 mint (§2.7 rule 1): a fresh keypair, its secret
@@ -761,7 +802,7 @@ pub(crate) fn mint_generation<R: CryptoRng>(
             "a client mints generation 2 or later",
         ));
     }
-    let (sk, pk, sealed) = mint_inner(ctx.hub(), thread, gen, format, readers, ctx.head(), rng)?;
+    let (sk, pk) = kem::generate_with(format, rng)?;
     let head = ctx.head().clone();
     let user_head = ctx
         .own_user_head(signer_user)
@@ -784,6 +825,18 @@ pub(crate) fn mint_generation<R: CryptoRng>(
     record.head = Some(head);
     record.signer_user_head = Some(user_head);
     record.readers = Some(reader_set);
+    let commitment = record_commitment(ctx.hub(), &record)?;
+    let sealed = seal_secret(
+        ctx.hub(),
+        thread,
+        gen,
+        format,
+        &sk,
+        commitment.as_ref(),
+        readers,
+        ctx.head(),
+        rng,
+    )?;
     let generation = Generation { record, sealed };
     // The crate never writes a generation the server's write guard, or a
     // reader, would refuse.
@@ -793,13 +846,30 @@ pub(crate) fn mint_generation<R: CryptoRng>(
 
 /// Open a generation's secret with the epoch secret of one of its readers'
 /// groups, and check it is the record's key. Any post-decrypt inconsistency is
-/// the opaque `decryption_failed`.
+/// the opaque `decryption_failed`. The commitment a signed generation's
+/// plaintext carries after the key is not judged here: adoption takes who
+/// reads a generation from its signed set and the served headers (#4044);
+/// [`open_generation_proven`] is the stronger question a wrap asks.
 pub fn open_generation(
     hub: &str,
     generation: &Generation,
     header: &sealed::Header,
     reader: &ReaderSecret<'_>,
 ) -> Result<Zeroizing<[u8; 32]>, CryptoError> {
+    open_parts(hub, generation, header, reader).map(|(sk, _)| sk)
+}
+
+/// A generation's opened key and, when its plaintext carries one, the record
+/// commitment after it.
+type OpenedSecret = (Zeroizing<[u8; 32]>, Option<[u8; 32]>);
+
+/// The key and, when the plaintext carries one, the commitment after it.
+fn open_parts(
+    hub: &str,
+    generation: &Generation,
+    header: &sealed::Header,
+    reader: &ReaderSecret<'_>,
+) -> Result<OpenedSecret, CryptoError> {
     let rec = &generation.record;
     let pt = sealed::open_tier(
         rec.format,
@@ -809,13 +879,51 @@ pub fn open_generation(
         header,
         reader,
     )?;
-    // A plaintext that is not a 32-byte key is a post-AEAD fault: the opaque
-    // `decryption_failed`, like every other one.
-    let sk = crate::hpke_envelope::to_key(&pt).map_err(|_| CryptoError::DecryptionFailed)?;
+    // A plaintext that is not a 32-byte key, or a key and a 32-byte
+    // commitment, is a post-AEAD fault: the opaque `decryption_failed`, like
+    // every other one.
+    let (key, commitment) = match pt.len() {
+        32 => (&pt[..], None),
+        64 => {
+            let mut c = [0u8; 32];
+            c.copy_from_slice(&pt[32..]);
+            (&pt[..32], Some(c))
+        }
+        _ => return Err(CryptoError::DecryptionFailed),
+    };
+    let sk = crate::hpke_envelope::to_key(key).map_err(|_| CryptoError::DecryptionFailed)?;
     if !crate::ct_hex_eq(&kem::pk_hex_from_sk(rec.format, &sk)?, &rec.pk) {
         return Err(CryptoError::DecryptionFailed);
     }
-    Ok(sk)
+    Ok((sk, commitment))
+}
+
+/// Open a signed generation's tier through `header` and require its secret to
+/// commit to the record served with it ([`record_commitment`], #4035): the
+/// proof that the record's signed reader set is the one the key's minter
+/// chose, and not one another member signed over the public `pk`. Only then
+/// may a target be proven from the set. A generation whose plaintext carries
+/// no commitment, or the wrong one, proves nothing (`reader_not_declared`);
+/// the unsigned generation 1 never does.
+pub fn open_generation_proven(
+    hub: &str,
+    generation: &Generation,
+    header: &sealed::Header,
+    reader: &ReaderSecret<'_>,
+) -> Result<Vec<String>, CryptoError> {
+    let (_sk, commitment) = open_parts(hub, generation, header, reader)?;
+    let expected = record_commitment(hub, &generation.record)?;
+    let readers = generation.record.readers.clone();
+    match (commitment, expected, readers) {
+        (Some(c), Some(e), Some(readers)) if bool::from(c.ct_eq(&e)) => Ok(readers),
+        _ => Err(rej(
+            "reader_not_declared",
+            format!(
+                "generation {} of thread {}: its secret does not commit to the record served with it, so its reader set proves no reader",
+                generation.record.gen, generation.record.thread
+            ),
+        )),
+    }
 }
 
 /// The document a generation's secret is sealed under, for re-wrap jobs.

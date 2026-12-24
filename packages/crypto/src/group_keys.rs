@@ -168,27 +168,43 @@ fn check_reader_missed(to: &GroupState, signed: Option<&[String]>) -> Result<(),
 }
 
 /// The verified signed reader set that proves readers of `doc`'s `tier`, from
-/// the generation record a request carries (#4035), or `None` without one.
-/// The record proves the readers of its OWN `thread_key` tier only: any other
+/// the generation a request carries (#4035), or `None` without one. The
+/// generation proves the readers of its OWN `thread_key` tier only: any other
 /// tier or document is `reader_not_declared` (a message is not proven by a
 /// generation of its thread — the server could serve one the message was not
-/// sealed under). It must verify and pass every reader's adoption check over
-/// `headers`, the headers of the tier the request names
-/// ([`thread_key::signed_readers`]); a server-fabricated header naming a group
-/// outside the set is `thread_readers_mismatch`. The unsigned generation 1
-/// proves nothing (`None`).
+/// sealed under). Three things must hold, each judged here and never taken from
+/// the server:
+///
+/// 1. the record verifies where it was signed and passes every reader's
+///    adoption check over the request's headers and the generation's own
+///    ([`thread_key::signed_readers`]): a server-fabricated header naming a
+///    group outside the set is `thread_readers_mismatch`;
+/// 2. `opener` — the very header whose key the wrap re-wraps — opens the
+///    generation's blob to the record's key;
+/// 3. that secret commits to the record ([`thread_key::open_generation_proven`]).
+///    Any hub member can sign a record over the generation's public `pk`
+///    naming a reader set of their choosing; only someone holding the key
+///    could make its secret commit to one. The unsigned generation 1, and a
+///    secret without the commitment, prove nothing (`reader_not_declared`).
+#[allow(clippy::too_many_arguments)]
 fn generation_proof(
     ctx: &HubContext,
     format: u32,
     doc: &DocRef,
     tier: Tier,
-    headers: &[&Header],
-    generation: Option<&GenerationRecord>,
+    served: &[&Header],
+    generation: Option<&Generation>,
+    opener: &Header,
+    secret: &ReaderSecret<'_>,
 ) -> Result<Option<Vec<String>>, CryptoError> {
-    let Some(rec) = generation else {
+    let Some(g) = generation else {
         return Ok(None);
     };
-    if tier != Tier::ThreadKey || *doc != thread_key::generation_doc(&doc.hub, rec) {
+    let rec = &g.record;
+    if tier != Tier::ThreadKey
+        || g.sealed.tier != Tier::ThreadKey as u8
+        || *doc != thread_key::generation_doc(&doc.hub, rec)
+    {
         return Err(rej(
             "reader_not_declared",
             format!(
@@ -197,8 +213,15 @@ fn generation_proof(
             ),
         ));
     }
-    let served: Vec<Header> = headers.iter().map(|h| (*h).clone()).collect();
-    thread_key::signed_readers(ctx, rec, format, &served)
+    let mut headers: Vec<Header> = served.iter().map(|h| (*h).clone()).collect();
+    headers.extend(g.sealed.headers.iter().cloned());
+    if thread_key::signed_readers(ctx, rec, format, &headers)?.is_none() {
+        return Err(rej(
+            "reader_not_declared",
+            "the unsigned generation 1 has no signed reader set to prove a reader from",
+        ));
+    }
+    thread_key::open_generation_proven(&doc.hub, g, opener, secret).map(Some)
 }
 
 /// The one rule every wrap of EXISTING content obeys (the crypto review of
@@ -1296,25 +1319,24 @@ impl Keyring {
         ctx.current_recipient(&st.group)
     }
 
-    /// Open a tier's key through the first of `headers` this device holds and
-    /// wrap it to `r`, after [`check_provable_target`] — the single place a
-    /// client keyring wraps existing content, so a re-wrap and an added reader
-    /// meet one rule. `signed` is the tier's verified signed reader set
-    /// ([`generation_proof`]), when the request proved one.
+    /// Wrap the tier's key, opened through `opener`, to `r`, after
+    /// [`check_provable_target`] — the single place a client keyring wraps
+    /// existing content, so a re-wrap and an added reader meet one rule.
+    /// `signed` is the tier's signed reader set as [`generation_proof`]
+    /// proved it through this same `opener`, when the request carried one.
     #[allow(clippy::too_many_arguments)]
-    fn wrap_opened<'h>(
-        &self,
+    fn wrap_opened(
         ctx: &HubContext,
         format: u32,
         doc: &DocRef,
         tier: Tier,
-        headers: impl IntoIterator<Item = &'h Header>,
+        opener: &Header,
+        secret: &ReaderSecret<'_>,
         r: &Recipient,
         signed: Option<&[String]>,
     ) -> Result<Header, CryptoError> {
-        let (opener, secret) = self.opener(ctx, doc, headers)?;
         check_provable_target(ctx, opener, r, signed)?;
-        sealed::rewrap_header(format, doc, tier, opener, &secret, r, ctx.head())
+        sealed::rewrap_header(format, doc, tier, opener, secret, r, ctx.head())
     }
 
     /// Re-wrap one header to its own group's current epoch, keeping the DEK
@@ -1329,13 +1351,16 @@ impl Keyring {
     /// With `via` (#3716 ruling 2, #4035), the DEK is opened through that
     /// other header of the tier — an admin's device reading the tier through
     /// its `admin` header re-wraps a stale header no current member of its
-    /// group holds. The server serves `header`, so its group is the server's
-    /// word until something signed proves it: `to` must be `admin` (a reader
-    /// of every tier by rule), or `generation` must prove it — the verified
-    /// signed reader set of the generation whose `thread_key` tier this is
-    /// names it ([`generation_proof`]). A header on a message sealed straight
-    /// to groups, or on the unsigned generation 1, has no such proof: only its
-    /// `admin` header is re-wrapped through another.
+    /// group holds. Thread content only (a message or a generation's tier),
+    /// as for an added reader: `reader_not_declared` for any other tier. The
+    /// server serves `header`, so its group is the server's word until
+    /// something signed proves it: `to` must be `admin` (a reader of every
+    /// thread tier by rule), or `generation` must prove it — the signed reader
+    /// set of the generation whose `thread_key` tier this is names it, and the
+    /// secret `via` opens commits to that record ([`generation_proof`]). A
+    /// header on a message sealed straight to groups, or on the unsigned
+    /// generation 1, has no such proof: only its `admin` header is re-wrapped
+    /// through another.
     ///
     /// Moving a message to a later thread generation (#3716 ruling 3) is not
     /// here: a `toThread` request is refused `invalid_format`. It needs a
@@ -1350,14 +1375,21 @@ impl Keyring {
         header: &Header,
         to: &GroupRef,
         via: Option<&Header>,
-        generation: Option<&GenerationRecord>,
+        generation: Option<&Generation>,
     ) -> Result<Header, CryptoError> {
         let ctx = self.ctx(&doc.hub)?;
         let mut named = vec![header];
         named.extend(via);
         let named_owned: Vec<Header> = named.iter().map(|h| (*h).clone()).collect();
         check_thread_headers(doc, &named_owned)?;
-        let signed = generation_proof(ctx, format, doc, tier, &named, generation)?;
+        if (via.is_some() || generation.is_some())
+            && !matches!(tier, Tier::Message | Tier::ThreadKey)
+        {
+            return Err(rej(
+                "reader_not_declared",
+                "a header is re-wrapped through another, or proven from a generation, on thread content only",
+            ));
+        }
         let r = Self::rewrap_recipient(ctx, to)?;
         if (r.hk, &r.rid) != (header.hk, &header.rid) {
             return Err(rej(
@@ -1374,12 +1406,15 @@ impl Keyring {
                 "`via` is another header of the tier: a header of the re-wrapped group is opened as `header`",
             ));
         }
-        self.wrap_opened(
+        let (opener, secret) = self.opener(ctx, doc, std::iter::once(via.unwrap_or(header)))?;
+        let signed = generation_proof(ctx, format, doc, tier, &named, generation, opener, &secret)?;
+        Self::wrap_opened(
             ctx,
             format,
             doc,
             tier,
-            std::iter::once(via.unwrap_or(header)),
+            opener,
+            &secret,
             &r,
             signed.as_deref(),
         )
@@ -1406,7 +1441,7 @@ impl Keyring {
         tier: Tier,
         headers: &[Header],
         to: &GroupRef,
-        generation: Option<&GenerationRecord>,
+        generation: Option<&Generation>,
     ) -> Result<Header, CryptoError> {
         let ctx = self.ctx(&doc.hub)?;
         check_thread_headers(doc, headers)?;
@@ -1422,9 +1457,6 @@ impl Keyring {
                 ),
             ));
         }
-        let served: Vec<&Header> = headers.iter().collect();
-        let signed = generation_proof(ctx, format, doc, tier, &served, generation)?;
-        check_reader_missed(st, signed.as_deref())?;
         if headers
             .iter()
             .any(|h| h.hk == HeaderKind::Group as u8 && h.rid == st.group)
@@ -1437,6 +1469,15 @@ impl Keyring {
                 ),
             ));
         }
+        if generation.is_none() {
+            // Without a generation to prove from, refused before anything is opened.
+            check_reader_missed(st, None)?;
+        }
+        let served: Vec<&Header> = headers.iter().collect();
+        let (opener, secret) = self.opener(ctx, doc, headers)?;
+        let signed =
+            generation_proof(ctx, format, doc, tier, &served, generation, opener, &secret)?;
+        check_reader_missed(st, signed.as_deref())?;
         let sealed_groups = writable_recipients(ctx, std::slice::from_ref(to))?;
         let r = sealed_groups.recipients.into_iter().next().ok_or_else(|| {
             rej(
@@ -1448,7 +1489,16 @@ impl Keyring {
             )
         })?;
         let (group, epoch) = (st.group.clone(), r.epoch);
-        let header = self.wrap_opened(ctx, format, doc, tier, headers, &r, signed.as_deref())?;
+        let header = Self::wrap_opened(
+            ctx,
+            format,
+            doc,
+            tier,
+            opener,
+            &secret,
+            &r,
+            signed.as_deref(),
+        )?;
         // A generation this device minted keeps the reader set it seals by
         // ([`Self::check_thread_writable`]) in step with its headers.
         if tier == Tier::ThreadKey {
@@ -2077,8 +2127,8 @@ struct OpenReq {
 /// function's [`Value`] form (the crate's own tests, the vectors and the desktop
 /// test build's mock, `mockClientCall`) a `sealTier` request carries `plaintextHex`
 /// and an `openTier` answer is `{plaintextHex}`, as the vectors record them.
-/// | `rewrap` | `{format, doc, tier, header, to, via?, generation?}` | [`Header`] — `to` is the header's own group (`rewrap_new_reader`); opened through `header`, or with `via` through that other header of the tier (#3716 ruling 2), which reaches `to` only when it is `admin` or `generation` — the record of the generation whose `thread_key` tier this is — verifies and its signed reader set names it (`reader_not_declared` otherwise; `thread_readers_mismatch` for a served header outside the set, #4035); a `toThread` (a message moved to a later generation, #3716 ruling 3) is refused `invalid_format`; `epoch_memberless` / `rotation_pending` as the server's route |
-/// | `addReader` | `{format, doc, tier, headers, to, generation?}` | [`Header`] — a header for `to`, a group none of `headers` names (`reader_present`), opened through the first held of `headers`; `to` is the `admin` group, or a group the verified signed reader set of `generation` names when the tier is that generation's own (#3716 ruling 4, #4035); `reader_not_declared` for any other |
+/// | `rewrap` | `{format, doc, tier, header, to, via?, generation?}` | [`Header`] — `to` is the header's own group (`rewrap_new_reader`); opened through `header`, or with `via` through that other header of the tier (#3716 ruling 2), which reaches `to` only when it is `admin` or `generation` (`{record, sealed}`, the generation whose `thread_key` tier this is) verifies, `via` opens its blob, its secret commits to the record and its signed reader set names `to` (`reader_not_declared` otherwise, and for `via` on a tier that is not thread content; `thread_readers_mismatch` for a served header outside the set, #4035); a `toThread` (a message moved to a later generation, #3716 ruling 3) is refused `invalid_format`; `epoch_memberless` / `rotation_pending` as the server's route |
+/// | `addReader` | `{format, doc, tier, headers, to, generation?}` | [`Header`] — a header for `to`, a group none of `headers` names (`reader_present`), opened through the first held of `headers`; `to` is the `admin` group, or a group the signed reader set of `generation` (`{record, sealed}`) names when the tier is that generation's own and the secret the opener opens commits to the record (#3716 ruling 4, #4035); `reader_not_declared` for any other |
 /// | `rotateGroup` | `{hub, signerUserHead, target, reason}` | [`Rotation`]: `{link, grants, unreachable}` — append `link` WITH `grants` |
 /// | `pendingGrants` | `{hub, existing}` | `{grants, unreachable}` |
 /// | `mintThread` | `{hub, thread, gen, readers}` | [`Generation`] |
@@ -2178,7 +2228,7 @@ pub fn call(
                 #[serde(default)]
                 via: Option<Header>,
                 #[serde(default)]
-                generation: Option<GenerationRecord>,
+                generation: Option<Generation>,
             }
             let r: R = parse(request, op)?;
             serde_json::to_value(keyring.rewrap(
@@ -2201,7 +2251,7 @@ pub fn call(
                 headers: Vec<Header>,
                 to: GroupRef,
                 #[serde(default)]
-                generation: Option<GenerationRecord>,
+                generation: Option<Generation>,
             }
             let r: R = parse(request, op)?;
             serde_json::to_value(keyring.add_reader(
@@ -6933,17 +6983,17 @@ mod tests {
         // device proves it and adds its header; the responder then adopts the
         // generation through it.
         assert!(gen2.record.readers.as_ref().unwrap().contains(&sms));
-        let proven_add = |kr: &mut Keyring, to: &str, rec: &GenerationRecord| {
+        let proven_add = |kr: &mut Keyring, to: &str, g: &Generation| {
             kr.add_reader(
                 2,
                 &gdoc(2),
                 Tier::ThreadKey,
                 &gen2.sealed.headers,
                 &by_id(to),
-                Some(rec),
+                Some(g),
             )
         };
-        let sms_header = proven_add(&mut kr_a, &sms, &gen2.record).unwrap();
+        let sms_header = proven_add(&mut kr_a, &sms, &gen2).unwrap();
         assert_eq!(
             (sms_header.rid.as_str(), sms_header.hk),
             (sms.as_str(), HeaderKind::Group as u8)
@@ -6980,21 +7030,49 @@ mod tests {
         // or the responder's own, whatever the server serves.
         for to in [&user_x, &user_r] {
             assert_eq!(
-                proven_add(&mut kr_a, to, &gen2.record).unwrap_err().code(),
+                proven_add(&mut kr_a, to, &gen2).unwrap_err().code(),
                 "reader_not_declared"
             );
         }
         // A record whose reader set a server rewrote no longer verifies.
-        let mut forged_rec = gen2.record.clone();
-        forged_rec.readers = Some(thread_key::canonical_readers([
+        let mut rewritten = gen2.clone();
+        rewritten.record.readers = Some(thread_key::canonical_readers([
             admins.as_str(),
             user_x.as_str(),
         ]));
         assert_eq!(
-            proven_add(&mut kr_a, &user_x, &forged_rec)
+            proven_add(&mut kr_a, &user_x, &rewritten)
                 .unwrap_err()
                 .code(),
             "thread_bad_signature"
+        );
+        // The accomplice, a hub member, validly signs a record over generation
+        // 2's PUBLIC key naming their own user group, at a head where they are
+        // its member: it verifies, and the real tier's headers sit inside it.
+        // But the secret the admin opens commits to the record its minter
+        // signed, not this one, so it proves nothing.
+        let accomplice_rec = Generation {
+            record: thread_key::sign_record_with_readers(
+                HUB,
+                &gen2.record,
+                &acc.signing_key(),
+                &x,
+                kr_a.ctx(HUB).unwrap().head(),
+                &head_of(&cacc),
+                &thread_key::canonical_readers([admins.as_str(), user_x.as_str()]),
+            ),
+            sealed: gen2.sealed.clone(),
+        };
+        {
+            let ctx = kr_a.ctx(HUB).unwrap();
+            thread_key::verify_record(ctx, &accomplice_rec.record, 2).unwrap();
+            thread_key::check_signer_reads(ctx, &accomplice_rec).unwrap();
+        }
+        assert_eq!(
+            proven_add(&mut kr_a, &user_x, &accomplice_rec)
+                .unwrap_err()
+                .code(),
+            "reader_not_declared"
         );
         // A generation proves its own tier only: never a message of its thread.
         assert_eq!(
@@ -7004,7 +7082,7 @@ mod tests {
                 Tier::Message,
                 &waiting.headers,
                 &by_id(&sms),
-                Some(&gen2.record)
+                Some(&gen2)
             )
             .unwrap_err()
             .code(),
@@ -7116,8 +7194,8 @@ mod tests {
                    h: &Header,
                    to: &str,
                    v: &Header,
-                   rec: Option<&GenerationRecord>| {
-            kr.rewrap(2, d, tier, h, &by_id(to), Some(v), rec)
+                   g: Option<&Generation>| {
+            kr.rewrap(2, d, tier, h, &by_id(to), Some(v), g)
         };
         // The admin re-wraps generation 2's stale responders header through its
         // admin header: the generation's verified signed set names the group.
@@ -7129,7 +7207,7 @@ mod tests {
             &stale_sms,
             &sms,
             admin_h,
-            Some(&gen2.record),
+            Some(&gen2),
         )
         .unwrap();
         assert_eq!(moved_sms.rid, sms);
@@ -7146,13 +7224,28 @@ mod tests {
                     &fabricate(&gen2.sealed, rid),
                     rid,
                     admin_h,
-                    Some(&gen2.record)
+                    Some(&gen2)
                 )
                 .unwrap_err()
                 .code(),
                 "thread_readers_mismatch"
             );
         }
+        // …and the accomplice's record over the public key proves nothing.
+        assert_eq!(
+            via(
+                &kr_a,
+                &gdoc(2),
+                Tier::ThreadKey,
+                &fabricate(&gen2.sealed, &user_x),
+                &user_x,
+                admin_h,
+                Some(&accomplice_rec)
+            )
+            .unwrap_err()
+            .code(),
+            "reader_not_declared"
+        );
         // Without the record, or on a message (a generation proves its own
         // tier only), a responders target is not provable through `admin`.
         assert_eq!(
@@ -7170,7 +7263,7 @@ mod tests {
             "reader_not_declared"
         );
         let w_admin = &waiting.headers[0];
-        for rec in [None, Some(&gen2.record)] {
+        for rec in [None, Some(&gen2)] {
             assert_eq!(
                 via(
                     &kr_a,
@@ -7221,6 +7314,27 @@ mod tests {
             .unwrap()
             .as_slice(),
             b"hi"
+        );
+        // `via` reaches thread content only: a hub-tier document sealed to the
+        // accomplice's user group is never re-wrapped to admin through it.
+        let own_doc = kr_x
+            .seal_tier(&doc("own-hub"), Tier::Hub, b"x", &[by_id(&user_x)], &[])
+            .unwrap();
+        let mut fake_admin = own_doc.headers[0].clone();
+        fake_admin.rid = admins.clone();
+        assert_eq!(
+            via(
+                &kr_x,
+                &doc("own-hub"),
+                Tier::Hub,
+                &fake_admin,
+                &admins,
+                &own_doc.headers[0],
+                None
+            )
+            .unwrap_err()
+            .code(),
+            "reader_not_declared"
         );
         // `via` naming the re-wrapped header's own group is not another header.
         assert_eq!(
