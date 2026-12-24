@@ -32,7 +32,9 @@ import {
   rejectShiftRequest,
   getMyShiftStatus,
   getMyShiftStatusIn,
+  getActiveHub,
   type Shift,
+  type ShiftStatus,
 } from '@/lib/api'
 import { z } from 'zod'
 import { useHubQuery } from '@/lib/hub-owned'
@@ -309,6 +311,23 @@ export function useClockOut() {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: clockOut,
+    // The server deletes the clock-in before this client learns of it, and the
+    // heartbeat loop beats every hub the cache says is clocked in. Mark the
+    // active hub clocked out now so no beat can go out in the gap and be refused
+    // (a 404 the browser logs as a console error) for a clock-in that is ending.
+    onMutate: async () => {
+      const hubId = getActiveHub()
+      if (!hubId) return undefined
+      const key = [...shiftKeys.myStatus(), hubId]
+      await queryClient.cancelQueries({ queryKey: key })
+      const previous = queryClient.getQueryData<ShiftStatus>(key)
+      if (previous) queryClient.setQueryData<ShiftStatus>(key, { ...previous, clockedIn: false })
+      return { key, previous }
+    },
+    onError: (_err, _vars, ctx) => {
+      // A clock-out that failed leaves the user clocked in: put that back.
+      if (ctx?.previous) queryClient.setQueryData(ctx.key, ctx.previous)
+    },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: shiftKeys.myStatus() })
       queryClient.invalidateQueries({ queryKey: shiftKeys.active() })

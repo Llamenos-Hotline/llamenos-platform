@@ -1,4 +1,4 @@
-import { type Page, type APIRequestContext, expect } from '@playwright/test'
+import { type Page, type APIRequestContext, type ConsoleMessage, type Request, expect } from '@playwright/test'
 import { devSurfaceSecret } from './dev-surface-secret'
 import { TestIds } from './test-ids'
 import { apiGet, generateTestKeypair, redeemInviteViaApi, seedHexToPubkey } from './api-helpers'
@@ -510,6 +510,65 @@ export async function chooseFormRole(page: Page, roleId = 'role-volunteer'): Pro
   await page.locator(`[data-testid="${TestIds.USER_FORM_ROLE_OPTION}"][data-role-id="${roleId}"]`).click()
 }
 
+const isInviteCreate = (req: Request): boolean =>
+  req.method() === 'POST' && new URL(req.url()).pathname.endsWith('/invites')
+
+/**
+ * Submit the filled-in invite form and return the invite link it shows.
+ *
+ * Waits on what the app did, not on the link alone, so a failure names its cause
+ * instead of a 15s "element not visible": the server's answer to the create
+ * request when it refuses, or — when the request was never sent — the client-side
+ * error that stopped the app before it got that far (the form swallows it into a
+ * generic error toast, so the page's console is the only place it survives).
+ */
+async function submitInviteForm(page: Page, who: string): Promise<string> {
+  const consoleErrors: string[] = []
+  let requestSent = false
+  const onConsole = (msg: ConsoleMessage) => { if (msg.type() === 'error') consoleErrors.push(msg.text()) }
+  const onRequest = (req: Request) => { if (isInviteCreate(req)) requestSent = true }
+  page.on('console', onConsole)
+  page.on('request', onRequest)
+  try {
+    const created = page.waitForResponse(res => isInviteCreate(res.request()), { timeout: Timeouts.API })
+    // A rejection nobody awaits (the failure path below never does) is not a failure.
+    created.catch(() => undefined)
+    const errorToast = page.getByTestId('toast-error').first()
+    await page.getByTestId(TestIds.CREATE_INVITE_BTN).click()
+
+    const first = await Promise.race([
+      created.then(() => 'response' as const),
+      errorToast.waitFor({ state: 'visible', timeout: Timeouts.API }).then(() => 'toast' as const),
+    ]).catch((err: unknown) => {
+      // Neither the response nor an error toast arrived: say what the page did.
+      throw new Error(
+        `creating the invite for ${who}: no answer within ${Timeouts.API}ms; the create request ` +
+        `${requestSent ? 'was sent and got no response' : 'was never sent'}; console errors: ` +
+        (consoleErrors.length > 0 ? consoleErrors.join(' | ') : '(none)'),
+        { cause: err },
+      )
+    })
+    if (first === 'toast' && !requestSent) {
+      throw new Error(
+        `creating the invite for ${who} failed in the app before any request was sent; console errors: ` +
+        (consoleErrors.length > 0 ? consoleErrors.join(' | ') : '(none)'),
+      )
+    }
+    const res = await created
+    if (!res.ok()) {
+      throw new Error(`creating the invite for ${who}: POST ${new URL(res.url()).pathname} answered ${res.status()} ${await res.text()}`)
+    }
+
+    const linkCode = page.getByTestId(TestIds.INVITE_LINK_CODE)
+    await expect(linkCode, `the invite for ${who} was created (${res.status()}) but its link is not shown`)
+      .toBeVisible({ timeout: Timeouts.API })
+    return (await linkCode.textContent())?.trim() ?? ''
+  } finally {
+    page.off('console', onConsole)
+    page.off('request', onRequest)
+  }
+}
+
 /**
  * Add a volunteer the only way the app offers: the admin issues an invite on
  * the users page, and the volunteer's own device makes their keypair and
@@ -535,11 +594,7 @@ export async function inviteVolunteerAndJoin(
   await page.getByTestId(TestIds.INVITE_PHONE_INPUT).fill(phone)
   await page.getByTestId(TestIds.INVITE_PHONE_INPUT).blur()
   await chooseFormRole(page, roleId)
-  await page.getByTestId(TestIds.CREATE_INVITE_BTN).click()
-
-  const linkCode = page.getByTestId(TestIds.INVITE_LINK_CODE)
-  await expect(linkCode).toBeVisible({ timeout: Timeouts.API })
-  const link = (await linkCode.textContent())?.trim() ?? ''
+  const link = await submitInviteForm(page, name)
   const code = new URL(link).searchParams.get('code')
   if (!code) throw new Error(`invite link carries no code: ${link}`)
 
