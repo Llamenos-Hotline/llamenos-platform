@@ -711,16 +711,16 @@ fn minted_generation() -> (Keyring, HubContext, Generation) {
     let hub = small_hub();
     let mut minter = working_keyring(&hub);
     let generation = bench_seams::mint_thread(
-            &mut minter,
-            hub.admin.first(),
-            &hub.admin.user,
-            HUB,
-            "conv-1",
-            2,
-            &thread_readers(&hub),
-            &mut mint_rng(),
-        )
-        .expect("mint fixture");
+        &mut minter,
+        hub.admin.first(),
+        &hub.admin.user,
+        HUB,
+        "conv-1",
+        2,
+        &thread_readers(&hub),
+        &mut mint_rng(),
+    )
+    .expect("mint fixture");
     (working_keyring(&hub), hub.context(), generation)
 }
 

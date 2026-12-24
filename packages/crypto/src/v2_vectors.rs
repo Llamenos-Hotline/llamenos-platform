@@ -1912,8 +1912,10 @@ fn seeded_bench_mints_are_reproducible() {
             .collect();
         let mut m = rng(&format!("{seed} mint"));
         let g1 = crate::bench_seams::mint_generation_1(&ctx, "conv-1", 2, &recips, &mut m).unwrap();
-        let g2 = crate::bench_seams::mint_thread(&mut f.kr, &f.admin, &a, HUB, "conv-1", 2, &readers, &mut m)
-            .unwrap();
+        let g2 = crate::bench_seams::mint_thread(
+            &mut f.kr, &f.admin, &a, HUB, "conv-1", 2, &readers, &mut m,
+        )
+        .unwrap();
         (g1.pk, g1.sealed.blob, g2.record.pk, g2.sealed.blob)
     };
     assert_eq!(mint("bench seam a"), mint("bench seam a"));
