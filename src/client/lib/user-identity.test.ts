@@ -26,6 +26,7 @@ import type {
 import {
   createInitialPukMock,
   createSigchainLinkMock,
+  sigchainAppendBodyMock,
   userInitPayloadMock,
   verifySigchainMock,
   type MockPukState,
@@ -120,11 +121,15 @@ vi.mock('./platform', async importOriginal => {
       const d = unlocked()
       return createSigchainLinkMock(d.signingSeed, id, d.keys.deviceId, seq, prevHash, timestamp, payloadJson)
     }),
-    // The flow under test calls the crate through `hubChainCall('verifySigchain')`;
-    // these chains carry no recovery link, so the pinned mock verifier answers it.
-    hubChainCall: vi.fn(async (op: string, req: { links: Parameters<typeof verifySigchainMock>[0] }) => {
-      if (op !== 'verifySigchain') throw new Error(`unexpected hub-chain op ${op}`)
-      return verifySigchainMock(req.links)
+    // The flow under test calls the crate through `hubChainCall`: `verifySigchain`
+    // (these chains carry no recovery link, so the pinned mock verifier answers
+    // it) and `sigchainAppendBody` for each re-submitted link (the pinned mock
+    // of `sigchain::append_body`, parity-checked against the crate in
+    // apps/worker/__tests__/integration-bun/hub-chain-vectors.test.ts).
+    hubChainCall: vi.fn(async (op: string, req: { links?: Parameters<typeof verifySigchainMock>[0]; link?: Parameters<typeof sigchainAppendBodyMock>[0] }) => {
+      if (op === 'verifySigchain' && req.links) return verifySigchainMock(req.links)
+      if (op === 'sigchainAppendBody' && req.link) return { body: sigchainAppendBodyMock(req.link) }
+      throw new Error(`unexpected hub-chain op ${op}`)
     }),
   }
 })
@@ -424,6 +429,15 @@ describe('another member\'s user-chain links a restore lost (#3729)', () => {
     expect(await replayLostUserLinks(user, held, 2)).toBe(0)
     server.links = [{ ...verified[0]!, hash: 'f'.repeat(64) }]
     expect(await replayLostUserLinks(user, held, 2)).toBe(0)
+    expect(vi.mocked(appendSigchainLink)).not.toHaveBeenCalled()
+  })
+
+  it('a held link that does not carry its own signature is refused by the crate, and nothing is appended (F4)', async () => {
+    const { user, held, verified } = await othersChain()
+    server.links = verified.slice(0, 1)
+    vi.mocked(appendSigchainLink).mockClear()
+    const tampered = [held[0]!, { ...held[1]!, signature: held[0]!.signature }]
+    await expect(replayLostUserLinks(user, tampered, 2)).rejects.toThrow('does not carry its own hash and signature')
     expect(vi.mocked(appendSigchainLink)).not.toHaveBeenCalled()
   })
 

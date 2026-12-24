@@ -34,9 +34,7 @@
  */
 import {
   SIGCHAIN_GENESIS_SEQ,
-  SIGCHAIN_PAYLOAD_TYPE_FOR_LINK,
   sigchainGenesisPayloadSchema,
-  sigchainLinkTypeSchema,
   type SigchainDeviceRemovePayload,
   type SigchainGenesisPayload,
   type SigchainLinkRecord,
@@ -307,29 +305,13 @@ export async function lostOwnLinks(userPubkey: string, served: SigchainLinkRecor
   return held.slice(served.length)
 }
 
-/** The append body that re-submits a link this device verified, byte for byte. */
-function resubmission(link: SigchainLink): AppendSigchainLinkBody {
-  const parsed: unknown = JSON.parse(link.payloadJson)
-  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
-    throw new Error(`The link at seq ${link.seq} this device holds has no payload object`)
-  }
-  const payload = parsed as Record<string, unknown>
-  const payloadType = payload.type
-  const linkType = sigchainLinkTypeSchema.options.find(t => SIGCHAIN_PAYLOAD_TYPE_FOR_LINK[t] === payloadType)
-  if (!linkType) {
-    throw new Error(`A ${String(payloadType)} link at seq ${link.seq} cannot be re-submitted through the sigchain append route`)
-  }
-  return {
-    seqNo: link.seq,
-    linkType,
-    payload,
-    signature: link.signature,
-    prevHash: link.prevHash,
-    hash: link.entryHash,
-    signerDeviceId: link.signerDeviceId,
-    signerPubkey: link.signerPubkey,
-    timestamp: link.timestamp,
-  }
+/**
+ * The append body that re-submits a link this device verified, byte for byte.
+ * The crate builds it (`sigchainAppendBody`), as on Android and iOS, and
+ * refuses a held link that does not carry its own hash and signature.
+ */
+async function resubmission(link: SigchainLink): Promise<AppendSigchainLinkBody> {
+  return (await hubChainCall('sigchainAppendBody', { link })).body
 }
 
 /**
@@ -341,7 +323,7 @@ function resubmission(link: SigchainLink): AppendSigchainLinkBody {
 async function resubmitOwnLinks(userPubkey: string, served: SigchainLinkRecord[]): Promise<SigchainLinkRecord[]> {
   const lost = await lostOwnLinks(userPubkey, served)
   if (lost.length === 0) return served
-  for (const link of lost) await appendSigchainLink(userPubkey, resubmission(link))
+  for (const link of lost) await appendSigchainLink(userPubkey, await resubmission(link))
   return (await getSigchain(userPubkey)).links
 }
 
@@ -398,7 +380,7 @@ export async function replayLostUserLinks(user: string, held: SigchainLink[], up
   if (served.length >= want.length) return 0
   if (served.some((link, i) => link.seqNo !== want[i].seq || link.hash.toLowerCase() !== want[i].entryHash.toLowerCase())) return 0
   const lost = want.slice(served.length)
-  for (const link of lost) await appendSigchainLink(user, { ...resubmission(link), replay: true })
+  for (const link of lost) await appendSigchainLink(user, { ...(await resubmission(link)), replay: true })
   return lost.length
 }
 
