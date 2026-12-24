@@ -1101,7 +1101,7 @@ mod tests {
         let secretbox_key = derive_secretbox_key(&new_seed, 2);
         let recovered_old_seed =
             decrypt_clkr_link(&result.clkr_chain_link_hex, &secretbox_key, 2).unwrap();
-        assert_eq!(recovered_old_seed, seed1);
+        assert_eq!(recovered_old_seed, *seed1);
     }
 
     #[test]
