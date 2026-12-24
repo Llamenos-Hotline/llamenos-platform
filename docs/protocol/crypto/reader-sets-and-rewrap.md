@@ -4,7 +4,7 @@
 
 ### 2.4.1 Assignee Re-wrap (format-1 reports only)
 
-**Conversation threads are never re-wrapped.** Who reads a conversation is
+**A conversation thread is never re-wrapped to a new reader.** Who reads a conversation is
 decided by its **thread key** (§2.7, "Thread keys"). Each message is the
 `message` tier of its own document, sealed to the thread key's current
 generation. Each generation's secret is itself sealed to a fixed rule
@@ -22,7 +22,31 @@ a waiting generation are readable by anyone holding an epoch of that channel's
 responders group, which a member holding the channel's claim permission is
 granted. A generation sealed to a previous assignee's user group stays readable
 only by that user and `admins`. No client and no server re-wraps a thread key to
-someone else. The `/conversations/:id/assignee-envelopes` routes, the
+someone else.
+
+What the re-wrap pass does to a thread (#3716; `POST /keys/header-work` and
+`POST /keys/headers/rewrap`, in the REST hubs reference) is keep each existing
+reader group reading after that group rotates.
+It never adds a different one:
+
+- A device re-wraps a stale group header, on a message or on a non-current
+  generation's secret, to the **same group's** current epoch. It opens the
+  tier only through that header (`rewrap`).
+- A device adds the `admin` group's header to a thread tier that lacks it
+  (`addReader`). Every thread's reader rule names `admin`.
+- A thread's current generation is never changed in place. The next one is
+  minted instead.
+- A message is never moved from one generation to another. A responders or
+  user group is never added. Both wait for the signed reader set (#4035).
+- A signed generation (generation 2 onwards) never loses a header. Its header
+  set is what every reader's adoption checks: `admin`, at most one other group,
+  and the signer a member of one of them. Deleting a header could make the
+  generation unadoptable for the readers who kept theirs. Only the unsigned
+  generation 1, a group-sealed message and a generic document lose a stale
+  header nobody can move (ruling 1), and only while a header that a current
+  reader opens stays on the tier.
+
+The `/conversations/:id/assignee-envelopes` routes, the
 `conversation:envelopes-added` event and the conversation re-wrapper were
 removed with the format-1 conversation messages they repaired (#2961).
 

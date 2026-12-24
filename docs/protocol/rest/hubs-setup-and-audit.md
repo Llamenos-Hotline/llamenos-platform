@@ -212,11 +212,15 @@ Error: 400 { "code": "invalid_cursor" } -- a cursor this pass did not issue
 // `admin` header a thread tier lacks; with `replaces`, in place of a provisional one) and `mint` (the
 // next generation of a thread whose current one needs work). A caller without hubs:manage-members is
 // served only the `admin` add, and the pass deletes nothing for it. Ruling 1: a stale header no current
-// member of its group holds is deleted while the tier keeps another, non-provisional header; a generic
-// document's `admin` header is never deleted. `waiting` counts the stale headers the page leaves standing
-// that this caller is not served (held only by members without hubs:manage-members, waiting on a
-// rotation, or on a mint the caller cannot make), so a role manager's app shows them as pending; it is
-// always 0 for any other caller. No header is re-wrapped through another header of its tier, no group but
+// member of its group holds is deleted while the tier keeps a header a current reader opens (not
+// provisional, and its epoch held by a current member of its group); a generic document's `admin` header
+// is never deleted, and a signed thread generation (generation 2 onwards) never loses a header, because its
+// header set is what every reader's adoption checks. `waiting` counts the stale headers the page leaves
+// standing that this caller is not served (held only by members without hubs:manage-members, waiting on a
+// rotation or on a mint the caller cannot make, or kept by ruling 1), and every header naming a lapsed
+// group (the user group of someone who left, a revoked connector's group), so a role manager's app shows
+// them as pending; it is always 0 for any other caller. A message sealed to a generation a removed member
+// held is not counted: the server cannot tell it from the rest (#4035). No header is re-wrapped through another header of its tier, no group but
 // `admin` is added, and no message is moved to a later thread generation (#3716 ruling 3): which groups
 // read a thread is signed nowhere yet (#4035).
 

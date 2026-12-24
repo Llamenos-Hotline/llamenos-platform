@@ -2345,10 +2345,12 @@ pub fn server_seal_for(request: Value, plaintext: &[u8]) -> Result<SealedTier, C
     // generation or the named groups that have members. A first message from a
     // new sender is still refused then — its thread's generation 1
     // (`mintThreadGen1`) is never minted without `admin` among its readers.
-    // Known gap until #3716 lands: a message sealed this way carries no `admin`
-    // header, and nothing adds one after a later `first_member` rotation, so
-    // an admin granted afterwards cannot read it. #3716 has a device that can
-    // read the tier (a current responder) add the `admin` header then.
+    // A message sealed this way carries no `admin` header. After the later
+    // `first_member` rotation, the re-wrap pass (#3716) has a device that
+    // reads the tier through another header (a current responder, or the
+    // assignee) add one (`addReader`, `admin` only). Adding a responders
+    // header to a tier sealed while that group was memberless waits for the
+    // signed reader set (#4035).
     let admin_memberless = if r.inbound {
         AdminMemberless::SealToMembers
     } else {
