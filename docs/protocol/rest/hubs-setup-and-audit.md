@@ -221,8 +221,8 @@ Error: 400 { "code": "invalid_cursor" } -- a cursor this pass did not issue
 // group (the user group of someone who left, a revoked connector's group), so a role manager's app shows
 // them as pending; it is always 0 for any other caller. A message sealed to a generation a removed member
 // held is not counted: the server cannot tell it from the rest (#4035). No header is re-wrapped through another header of its tier, no group but
-// `admin` is added, and no message is moved to a later thread generation (#3716 ruling 3): which groups
-// read a thread is signed nowhere yet (#4035).
+// `admin` is added, and no message is moved to a later thread generation (#3716 ruling 3): a signed
+// generation's reader set is signed since #4044, but the pass does not yet prove targets from it (#4035).
 
 POST /api/hubs/:hubId/keys/headers/rewrap
 Permission: hubs:manage-members, except adding the `admin` header to thread content
