@@ -213,11 +213,20 @@ export interface AppendOptions {
    */
   replay?: boolean
   /**
-   * With `replay`: the seq of the head the replaying device holds. During a
-   * restore hold it is recorded, with the link's own seq, before the replay is
-   * judged (#3729 rule 7).
+   * With `replay`: the seq of the head the replaying device holds, at least
+   * the link's own seq (the body schema refuses less). During a restore hold
+   * it is recorded once the crate has verified the replayed link onto the
+   * stored chain, and only then (#3729 rule 7).
    */
   heldSeq?: number
+}
+
+/** {@link HubChainService.appendInTx}'s options: {@link AppendOptions}, plus what only the service's own callers pass. */
+interface AppendInTxOptions extends AppendOptions {
+  /** Store a hub's genesis: only hub creation does. */
+  genesis?: boolean
+  /** Called with the seq a verified replay recorded, before anything after the verification can refuse it. */
+  onReplayVerified?: (heldSeq: number) => void
 }
 
 export class HubChainService {
@@ -290,7 +299,7 @@ export class HubChainService {
    * rotation's grants (#3247) — run after the link is stored, so it sees the
    * chain the link extends. A throw from it refuses the link with it.
    */
-  async appendInTx(tx: Tx, hubId: string, link: HubChainLink, opts: AppendOptions & { genesis?: boolean } = {}): Promise<AppendEffects> {
+  async appendInTx(tx: Tx, hubId: string, link: HubChainLink, opts: AppendInTxOptions = {}): Promise<AppendEffects> {
     if (link.hub !== hubId) {
       throw new HubChainRejectedError('chain_hub_mismatch', `The link names hub ${link.hub}, not ${hubId}`)
     }
@@ -327,6 +336,20 @@ export class HubChainService {
     const stored = head ? await this.allLinks(tx, hubId) : []
     const before = stored.length > 0 ? (await this.verify(tx, stored)).state : null
     const verified = await this.verify(tx, [...stored, link])
+    // A replay during a restore hold that the crate verified onto the stored
+    // chain tells the server it is behind, up to the head its device says it
+    // holds: the hold then neither lapses nor lifts until the server holds
+    // that much (#3729 rule 7). Only a verified one: an unverified replay —
+    // any member can post one — would otherwise keep a hub held until the
+    // operator ended it. Recorded here, in the transaction that stores the
+    // link, so a lift (which locks the hub row under the chain lock) never
+    // sees the link without the record; a refusal after this point records it
+    // again on its own (`append`).
+    if (opts.replay && link.hub === hubId) {
+      const heldSeq = Math.max(link.seq, opts.heldSeq ?? 0)
+      await noteRestoreReplay(tx, hubId, heldSeq)
+      opts.onReplayVerified?.(heldSeq)
+    }
     // The crate decides validity; the server refuses only a link that would
     // strand the hub — after it, no member who can act could sign a role link.
     await assertChainKeepsRoleManagers(tx, before, verified.state)
@@ -386,12 +409,18 @@ export class HubChainService {
   }
 
   async append(hubId: string, link: HubChainLink, opts: AppendOptions = {}): Promise<AppendEffects> {
-    // A replay during a restore hold is recorded before it is judged, in its
-    // own statement, so a refused one is recorded too: the server then knows a
-    // device holds a link it lacks — up to the head it says it holds — and the
-    // hold neither lapses nor lifts while it does (#3729 rule 7).
-    if (opts.replay && link.hub === hubId) await noteRestoreReplay(this.db, hubId, Math.max(link.seq, opts.heldSeq ?? 0))
-    return this.db.transaction(tx => this.appendInTx(tx, hubId, link, opts))
+    // A replay the crate verified but the server then refused — a server
+    // check the link fails on the restored state — is a link the server
+    // lacks all the same: its record, rolled back with the refusal, is
+    // written again on its own, so the hold neither lapses nor lifts while
+    // the server is behind it (#3729 rule 7).
+    let verifiedReplay: number | null = null
+    try {
+      return await this.db.transaction(tx => this.appendInTx(tx, hubId, link, { ...opts, onReplayVerified: (seq) => { verifiedReplay = seq } }))
+    } catch (err) {
+      if (verifiedReplay !== null) await noteRestoreReplay(this.db, hubId, verifiedReplay)
+      throw err
+    }
   }
 
   /**

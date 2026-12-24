@@ -1972,18 +1972,42 @@ describe('a restore: no irreversible deletion while a group waits on a rotation,
     expect(row).toEqual({ until: null, restoredSeq: null, behindSeq: null })
   }, SCENARIO_MS)
 
-  it('the hold neither lapses nor lifts while a device has replayed a link the server lacks, a refused replay included', async () => {
+  const behindSeq = async (hubId: string) =>
+    (await db.select({ behindSeq: hubs.restoreBehindSeq }).from(hubs).where(eq(hubs.id, hubId)))[0]?.behindSeq ?? null
+
+  it('an unverified replay records nothing, whatever head it claims, and the hold lapses at its time', async () => {
+    const { hubId, admin, vol1 } = await hub(false)
+    const restored = await restoreHold(hubId, new Date(Date.now() + HOUR))
+    // Any member can post a replay the crate refuses — here signed with the
+    // wrong key — claiming a head near the top of the seq range: it moves
+    // nothing, so it cannot keep the hub held until the operator ends it.
+    const first = await adminLink(hubId, admin, vol1)
+    const forged = signHubLinkMock({ hub: hubId, seq: first.seq, prevHash: first.prevHash, signerUser: admin.pubkey, signerUserHead: admin.head, body: first.body }, vol1.seedHex)
+    expect(await chain.append(hubId, forged, { caller: vol1.pubkey, replay: true, heldSeq: 2_147_483_647 }).catch(e => e)).toBeInstanceOf(Error)
+    // Nor does one at a position the chain does not have.
+    const farAhead = signHubLinkMock({ hub: hubId, seq: first.seq + 40, prevHash: first.entryHash, signerUser: admin.pubkey, signerUserHead: admin.head, body: first.body }, admin.seedHex)
+    expect(await chain.append(hubId, farAhead, { caller: vol1.pubkey, replay: true, heldSeq: 2_000_000_000 }).catch(e => e)).toBeInstanceOf(Error)
+    expect(await chain.head(db, hubId)).toEqual(restored)
+    expect(await behindSeq(hubId)).toBeNull()
+    await db.update(hubs).set({ restoreHoldUntil: new Date(Date.now() - 1_000) }).where(eq(hubs.id, hubId))
+    expect(await restoreHoldUntil(db, hubId)).toBeNull()
+    expect(await chain.liftRestoreHold(hubId, restored, restored)).toEqual({ kind: 'lifted', wasHeld: false, head: restored })
+  }, SCENARIO_MS)
+
+  it('the hold neither lapses nor lifts while a device has replayed a link the server lacks, a verified replay the server refused included', async () => {
     const { hubId, admin, vol1, vol2 } = await hub(false)
     const restored = await restoreHold(hubId, new Date(Date.now() + HOUR))
     await db.update(hubs).set({ restoreHoldUntil: new Date(Date.now() - 1_000) }).where(eq(hubs.id, hubId))
     // Its time has passed and nobody replayed anything: it has lapsed.
     expect(await restoreHoldUntil(db, hubId)).toBeNull()
     await db.update(hubs).set({ restoreHoldUntil: new Date(Date.now() + HOUR) }).where(eq(hubs.id, hubId))
-    // A replay the crate refuses (signed with the wrong key) is recorded all the same.
+    // A replay the crate verifies but the server then refuses (a replay
+    // carries no grants) is recorded all the same: the server lacks it.
     const first = await adminLink(hubId, admin, vol1)
-    const forged = signHubLinkMock({ hub: hubId, seq: first.seq, prevHash: first.prevHash, signerUser: admin.pubkey, signerUserHead: admin.head, body: first.body }, vol1.seedHex)
-    expect(await chain.append(hubId, forged, { caller: vol1.pubkey, replay: true, heldSeq: first.seq }).catch(e => e)).toBeInstanceOf(Error)
+    const refused = await chain.append(hubId, first, { caller: vol1.pubkey, replay: true, heldSeq: first.seq, grants: [{} as never] }).catch(e => e)
+    expect(refused).toMatchObject({ code: 'grant_wrong_link' })
     expect(await chain.head(db, hubId)).toEqual(restored)
+    expect(await behindSeq(hubId)).toBe(first.seq)
     await db.update(hubs).set({ restoreHoldUntil: new Date(Date.now() - 1_000) }).where(eq(hubs.id, hubId))
     // Its time has passed, but the server is behind: still held everywhere, and no lift.
     expect(await restoreHoldUntil(db, hubId)).not.toBeNull()
@@ -2000,11 +2024,12 @@ describe('a restore: no irreversible deletion while a group waits on a rotation,
     await chain.append(hubId, second, { caller: vol1.pubkey, replay: true, heldSeq: second.seq })
     expect(await restoreHoldUntil(db, hubId)).toBeNull()
     expect((await heldHubIds(db, [hubId])).size).toBe(0)
-    // And a replay after the hold lapsed puts no hub back on hold.
-    const third = await adminLink(hubId, admin, vol1)
-    const bogus = signHubLinkMock({ hub: hubId, seq: third.seq, prevHash: third.prevHash, signerUser: admin.pubkey, signerUserHead: admin.head, body: third.body }, vol1.seedHex)
-    expect(await chain.append(hubId, bogus, { caller: vol1.pubkey, replay: true, heldSeq: third.seq + 5 }).catch(e => e)).toBeInstanceOf(Error)
+    // And a replay after the hold lapsed — a verified one, claiming more —
+    // puts no hub back on hold.
+    const third = signHubLinkMock({ hub: hubId, seq: second.seq + 1, prevHash: second.entryHash, signerUser: admin.pubkey, signerUserHead: admin.head, body: { type: 'role_grant', user: vol1.pubkey, bundle: 'role-volunteer' } }, admin.seedHex)
+    await chain.append(hubId, third, { caller: vol1.pubkey, replay: true, heldSeq: third.seq + 5 })
     expect(await restoreHoldUntil(db, hubId)).toBeNull()
+    expect(await behindSeq(hubId)).toBe(second.seq)
   }, SCENARIO_MS)
 
   it('a lift waits for an append holding the chain lock, and then sees the head it moved', async () => {

@@ -128,3 +128,57 @@ describe('POST /hubs/:hubId/chain/hold/lift', () => {
     expect(services.hubChain.liftRestoreHold).not.toHaveBeenCalled()
   })
 })
+
+describe('POST /hubs/:hubId/chain: a replay\'s heldSeq (#3729 rule 7)', () => {
+  const LINK = {
+    hub: 'hub-1',
+    seq: 5,
+    prevHash: 'aa'.repeat(32),
+    signerUser: 'bb'.repeat(32),
+    signerDevice: 'cc'.repeat(32),
+    signerUserHead: { seq: 1, hash: 'dd'.repeat(32) },
+    body: { type: 'role_revoke' },
+    entryHash: 'ee'.repeat(32),
+    sig: 'ff'.repeat(64),
+  }
+
+  function appendApp() {
+    const app = new Hono<AppEnv>()
+    const services = {
+      hubChain: { append: vi.fn().mockResolvedValue({ head: { seq: 5, hash: LINK.entryHash }, departed: [], departedErased: [], departedDeactivated: [], joined: [], admitted: [] }) },
+      audit: { log: vi.fn() },
+    }
+    app.use('*', async (c, next) => {
+      c.set('pubkey', 'bb'.repeat(32) as never)
+      c.set('hubId', 'hub-1' as never)
+      c.set('permissions', ['hubs:read'] as never)
+      c.set('services', services as never)
+      await next()
+    })
+    app.route('/hubs/:hubId/chain', hubChainRoutes)
+    const append = (body: unknown) => app.request('/hubs/hub-1/chain', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+    })
+    return { append, services }
+  }
+
+  it('answers 400 for a heldSeq past the stored seq range, and records nothing', async () => {
+    const { append, services } = appendApp()
+    expect((await append({ link: LINK, replay: true, heldSeq: 2_147_483_648 })).status).toBe(400)
+    expect((await append({ link: LINK, replay: true, heldSeq: Number.MAX_SAFE_INTEGER })).status).toBe(400)
+    expect(services.hubChain.append).not.toHaveBeenCalled()
+  })
+
+  it('answers 400 for a heldSeq below the replayed link\'s own seq', async () => {
+    const { append, services } = appendApp()
+    expect((await append({ link: LINK, replay: true, heldSeq: LINK.seq - 1 })).status).toBe(400)
+    expect(services.hubChain.append).not.toHaveBeenCalled()
+  })
+
+  it('passes a heldSeq at or past the link\'s seq, up to the largest stored seq', async () => {
+    const { append, services } = appendApp()
+    expect((await append({ link: LINK, replay: true, heldSeq: LINK.seq })).status).toBe(201)
+    expect((await append({ link: LINK, replay: true, heldSeq: 2_147_483_647 })).status).toBe(201)
+    expect(services.hubChain.append).toHaveBeenLastCalledWith('hub-1', LINK, expect.objectContaining({ replay: true, heldSeq: 2_147_483_647 }))
+  })
+})

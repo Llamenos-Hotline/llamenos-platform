@@ -20,6 +20,9 @@ const ed25519SignatureHexSchema = hexBytes(64)
  * Exactly format 2. A bounded integer, not `z.literal(2)`: a numeric literal
  * becomes a numeric enum that the Swift/Kotlin codegen cannot name.
  */
+/** The largest chain seq: seqs are stored in PostgreSQL `integer` columns (`hub_chain_links.seq`, `hubs.restore_behind_seq`). */
+const MAX_CHAIN_SEQ = 2_147_483_647
+
 const format2Schema = z.number().int().min(2).max(2)
 /** The §2.1 identifier profile: a slug or lowercase hex. */
 const idSchema = z.string().regex(/^(?:[0-9a-z][0-9a-z-]{0,63}|[0-9a-f]{1,128})$/, 'Outside the identifier profile')
@@ -325,12 +328,17 @@ export const appendHubChainLinkBodySchema = z.object({
   replay: z.boolean().optional(),
   /**
    * With `replay`: the seq of the head of the chain the replaying device holds
-   * (#3729 rule 7). During a restore hold the server records it before it
-   * judges the replay, and the hold neither lapses nor is lifted while the
-   * server's head is below it — so a replay that stops part-way, or one the
-   * server can no longer take, keeps the hold. Ignored outside a hold.
+   * (#3729 rule 7) — at least the replayed link's own seq, and within the
+   * stored seq's range. During a restore hold the server records it once the
+   * crate has verified the replayed link onto its chain, and the hold neither
+   * lapses nor is lifted while the server's head is below it — so a replay
+   * that stops part-way keeps the hold. An unverified replay records nothing.
+   * Ignored outside a hold.
    */
-  heldSeq: z.number().int().min(1).optional(),
+  heldSeq: z.number().int().min(1).max(MAX_CHAIN_SEQ).optional(),
+}).refine(b => b.heldSeq === undefined || b.heldSeq >= b.link.seq, {
+  message: 'heldSeq is the head the replaying device holds: at least the replayed link\'s seq',
+  path: ['heldSeq'],
 })
 export type AppendHubChainLinkBody = z.infer<typeof appendHubChainLinkBodySchema>
 
