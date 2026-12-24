@@ -136,6 +136,10 @@ private func ffiComputeSasCode(sharedXHex: String) throws -> String {
     try computeSasCode(sharedXHex: sharedXHex)
 }
 
+private func ffiMemberKeyFingerprint(signingPubkeyHex: String) throws -> String {
+    try memberKeyFingerprint(signingPubkeyHex: signingPubkeyHex)
+}
+
 private func ffiMobileRandomBytesHex() -> String {
     mobileRandomBytesHex()
 }
@@ -604,6 +608,15 @@ final class CryptoService: @unchecked Sendable {
 
     func deriveSASCode(sharedSecret: String) throws -> String {
         try ffiComputeSasCode(sharedXHex: sharedSecret)
+    }
+
+    // MARK: - Member key fingerprint (#3971)
+
+    /// The fingerprint of a member's Ed25519 signing key: six five-digit groups an admin
+    /// and the member read to each other before the admin signs the member's role grants.
+    /// Derived in the crate (`member_fingerprint.rs`), the same on desktop and Android.
+    func memberKeyFingerprint(signingPubkeyHex: String) throws -> String {
+        try ffiMemberKeyFingerprint(signingPubkeyHex: signingPubkeyHex)
     }
 
     // MARK: - Stateless Auth Token (test bootstrap)

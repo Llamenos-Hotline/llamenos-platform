@@ -101,6 +101,7 @@ export type TauriIpcCommand =
   | 'seal_device_local_from_state'
   | 'open_device_local_from_state'
   | 'derive_sas'
+  | 'member_key_fingerprint'
   | 'shamir_commit'
   | 'shamir_verify'
   | 'ban_digest_blind'
@@ -715,6 +716,15 @@ export async function deriveSas(
     })
   }
   throw new Error('WASM deriveSas not yet implemented')
+}
+
+/**
+ * The fingerprint of a member's Ed25519 signing key (#3971): six five-digit groups an
+ * admin and the member read to each other before the admin signs the member's role
+ * grants. Derived in the crate (`member_fingerprint.rs`), the same on iOS and Android.
+ */
+export async function memberKeyFingerprint(signingPubkeyHex: string): Promise<string> {
+  return tauriInvoke<string>('member_key_fingerprint', { signingPubkeyHex })
 }
 
 // ── Key persistence ─────────────────────────────────────────────────

@@ -24,6 +24,7 @@ import org.llamenos.hotline.MountedRoutes.Route
 import org.llamenos.hotline.MountedServer
 import org.llamenos.hotline.crypto.CryptoService
 import org.llamenos.hotline.hub.AdminJobRunner
+import org.llamenos.hotline.service.DeviceRegistrationManager
 
 /**
  * The member jobs are the app's duty, not a screen's (#2961). A member's own user group is
@@ -62,7 +63,8 @@ class PendingAccessRecheckTest {
     private fun newViewModel(): PendingAccessViewModel {
         val crypto = mockk<CryptoService> { every { signingPubkeyHex } returns "ab".repeat(32) }
         val jobs = mockk<AdminJobRunner> { coEvery { run(any(), any()) } answers { passes++ } }
-        return PendingAccessViewModel(server.apiService, crypto, jobs)
+        val identity = mockk<DeviceRegistrationManager> { every { verifiedUserPubkey() } returns null }
+        return PendingAccessViewModel(server.apiService, crypto, jobs, identity)
             .also { store.put("pending-access", it as ViewModel) }
     }
 

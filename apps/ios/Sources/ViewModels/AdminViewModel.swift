@@ -407,6 +407,12 @@ final class AdminViewModel {
         isLoadingUsers = false
     }
 
+    /// The key fingerprint an admin compares with a member before signing their grants
+    /// (#3971); `nil` for a listed key the crate refuses.
+    func memberFingerprint(_ pubkey: String) -> String? {
+        try? cryptoService.memberKeyFingerprint(signingPubkeyHex: pubkey)
+    }
+
     /// Update a user's role.
     func updateUserRole(pubkey: String, newRole: UserRole) async {
         errorMessage = nil

@@ -811,6 +811,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Short
     external fun uniffi_llamenos_core_checksum_func_mobile_wake_key_pubkey(
     ): Short
+    external fun uniffi_llamenos_core_checksum_func_member_key_fingerprint(
+    ): Short
     external fun ffi_llamenos_core_uniffi_contract_version(
     ): Int
 
@@ -999,6 +1001,8 @@ external fun uniffi_llamenos_core_fn_func_mobile_v2_seal_tier(`requestJson`: Rus
 external fun uniffi_llamenos_core_fn_func_mobile_verify_auth_token(`token`: RustBuffer.ByValue,`method`: RustBuffer.ByValue,`path`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): Byte
 external fun uniffi_llamenos_core_fn_func_mobile_wake_key_pubkey(uniffi_out_err: UniffiRustCallStatus, 
+): RustBuffer.ByValue
+external fun uniffi_llamenos_core_fn_func_member_key_fingerprint(`signingPubkeyHex`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
 external fun ffi_llamenos_core_rustbuffer_alloc(`size`: Long,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
@@ -1381,6 +1385,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_llamenos_core_checksum_func_mobile_wake_key_pubkey() != 39092.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_llamenos_core_checksum_func_member_key_fingerprint() != 45134.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
 }
@@ -5100,6 +5107,27 @@ public object FfiConverterSequenceTypeSigchainVerifiedState: FfiConverterRustBuf
     UniffiLib.uniffi_llamenos_core_fn_func_mobile_wake_key_pubkey(
     
         _status)
+}
+    )
+    }
+    
+
+        /**
+         * The fingerprint of the Ed25519 signing key `signing_pubkey_hex`: 64
+         * characters of lower-case hex, the crate's one spelling of a key
+         * (`sigchain::decode_key_hex`), so one key has one accepted input. Refuses,
+         * with the closed code `invalid_format`, anything else: the wrong length,
+         * upper-case or non-hex characters, 32 bytes that encode no point on the
+         * curve, and a small-order point (`is_weak`), which no honest device holds and
+         * under which any signature verifies. A fingerprint of a non-key would give an
+         * admin a number to compare for a member that cannot exist.
+         */
+    @Throws(CryptoException::class) fun `memberKeyFingerprint`(`signingPubkeyHex`: kotlin.String): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCallWithError(CryptoException) { _status ->
+    UniffiLib.uniffi_llamenos_core_fn_func_member_key_fingerprint(
+    
+        FfiConverterString.lower(`signingPubkeyHex`),_status)
 }
     )
     }

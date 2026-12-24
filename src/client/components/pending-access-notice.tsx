@@ -6,6 +6,7 @@ import { useConfig } from '@/lib/config'
 import { getMyPendingHubs } from '@/lib/api'
 import type { PendingHub } from '@protocol/schemas/invites'
 import { loadPendingHubChain, type HubChainStatus } from '@/lib/hub-chain'
+import { OwnKeyFingerprint } from '@/components/member-fingerprint'
 
 /** How often the waiting view checks whether an admin device has signed this user in. */
 export const PENDING_RECHECK_MS = 30_000
@@ -70,6 +71,8 @@ export function PendingAccessNotice() {
           </div>
         )
       })}
+      {/* The admin approving this user compares this number with theirs (#3971). */}
+      <OwnKeyFingerprint hint={t('hubChain.fingerprint.own')} />
     </div>
   )
 }

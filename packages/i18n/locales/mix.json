@@ -4956,6 +4956,12 @@
       "title": "Ndi̱ʼi kavaʼa hub yóʼo",
       "description": "Ní kunchaatu ña̱ kavaʼa hub yóʼo, ta rol fundador mi̱íún kúú rol síín. Kotoña permiso ña̱ kumi̱; ni iin ña̱ʼa ko̱ firma ndia̱ ná ndakindoo mi̱íún.",
       "permissions": "Ña̱ permiso: {{permissions}}"
+    },
+    "fingerprint": {
+      "label": "Seña ña llave",
+      "compare": "Ka̱ʼán xíʼín na ña ka̱ʼvi na seña ña llave ña ná'a̱ aparato na. Nakachí tu̱ʼun na á nasama rol na tá kúú iin ni̱ número.",
+      "own": "Seña ña llave ña miíún. Admin ña nakachí yóʼó á nasama rol ña miíún kuvi ka̱ʼán xíʼún ña ka̱ʼviún ña núu̱ na, ña kuni na ña ñúʼu llave ña miíún nu̱ú na.",
+      "invalid": "Ña yóʼo koo kúú iin llave aparato ña va̱ʼa. Ná nakachíún ña."
     }
   },
   "_same_as_en": [

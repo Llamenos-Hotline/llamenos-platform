@@ -4956,6 +4956,12 @@
       "title": "Dhammaystir abuurista xaruntan",
       "description": "Abuurista xaruntan waa la kala gooyay, doorkaaga aasaasaha na waa mid gaar ah. Hubi ogolaanshaha uu yeelan doono; waxba lama saxiixo ilaa aad ansixiso.",
       "permissions": "Ogolaanshaha: {{permissions}}"
+    },
+    "fingerprint": {
+      "label": "Faraha furaha",
+      "compare": "Ka codso inay kuu akhriyaan faraha furaha ee qalabkoodu muujinayo. Oggolow ama beddel doorarkooda oo keliya haddii lambar kastaa isku mid yahay.",
+      "own": "Faraha furahaaga. Maamule ku oggolaanaya ama beddelaya doorarkaaga ayaa kaa codsan kara inaad u akhriso, si uu u hubiyo inuu haysto furahaaga.",
+      "invalid": "Kani maaha fure qalab oo ansax ah. Ha oggolaan."
     }
   },
   "_same_as_en": [

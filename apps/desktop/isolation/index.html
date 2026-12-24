@@ -88,6 +88,8 @@ window.__TAURI_ISOLATION_HOOK__ = (payload) => {
     'sframe_derive_key',
     // SAS emoji verification
     'derive_sas',
+    // Member key fingerprint an admin compares before approving (#3971)
+    'member_key_fingerprint',
     // Device provisioning (signing seed never enters the webview)
     'provision_create_session',
     'provision_compute_sas',

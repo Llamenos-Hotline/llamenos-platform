@@ -4958,6 +4958,12 @@
       "title": "Terminer la création de ce hub",
       "description": "La création de ce hub a été interrompue et votre rôle de fondateur est personnalisé. Vérifiez les permissions qu'il aura ; rien n'est signé avant votre approbation.",
       "permissions": "Permissions accordées : {{permissions}}"
+    },
+    "fingerprint": {
+      "label": "Empreinte de la clé",
+      "compare": "Demandez-lui de vous lire l'empreinte de clé affichée sur son appareil. N'approuvez cette personne ou ne modifiez ses rôles que si tous les chiffres correspondent.",
+      "own": "L'empreinte de votre clé. Un admin qui vous approuve ou modifie vos rôles peut vous demander de la lui lire, pour vérifier qu'il a bien votre clé.",
+      "invalid": "Ce n'est pas une clé d'appareil valide. Ne l'approuvez pas."
     }
   },
   "_same_as_en": [
