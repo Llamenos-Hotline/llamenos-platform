@@ -788,3 +788,128 @@ describe('the fail-fast watcher cancels what a real failure has decided (#3869)'
   })
 })
 
+
+// ── Every simulator a workflow picks is on the pinned iOS runtime ────────────
+//
+// The two Mac runners carried different iOS runtimes (26.5 and 27.3) and each job
+// took "the newest available", so the shards of one gate silently tested different
+// OS versions depending on where they landed. The runtime is named once, in
+// scripts/ci/ios-runtime.pin; scripts/ci/ios-runtime.sh creates the device on it,
+// fails loudly (naming the runner) on a host without it, and asserts the device's
+// runtime equals the pin. These rules keep a workflow from going around that:
+//   * no workflow creates a simulator or lists runtimes itself;
+//   * every job that boots a simulator or addresses one in a `-destination`
+//     creates it through ios-runtime.sh and asserts the device against the pin;
+//   * every `platform=iOS Simulator` destination names OS=${IOS_RUNTIME_VERSION}
+//     from the pin file it sources in the same step (never a literal).
+// `generic/platform=iOS Simulator` destinations (the compile check, CodeQL) build
+// against the SDK and boot nothing, so they are out of scope.
+
+const RUNTIME_SCRIPT = 'scripts/ci/ios-runtime.sh'
+const RUNTIME_PIN = 'scripts/ci/ios-runtime.pin'
+const SIM_DESTINATION = /-destination\s+["']?platform=iOS Simulator[^\n]*/g
+
+export function simulatorRuntimePinViolations(workflows: Map<string, Workflow>): { checked: string[]; violations: Violation[] } {
+  const checked: string[] = []
+  const violations: Violation[] = []
+  for (const [file, wf] of workflows) {
+    for (const [id, job] of Object.entries(wf.jobs ?? {})) {
+      const steps = job.steps ?? []
+      let selects = false
+      for (const step of steps) {
+        const run = step.run ?? ''
+        const where = `${file}:${id}:${step.name ?? 'unnamed step'}`
+        const destinations = run.match(SIM_DESTINATION) ?? []
+        const creates = /simctl\s+create\b/.test(run)
+        const listsRuntimes = /simctl\s+list\s+runtimes\b/.test(run)
+        if (destinations.length || creates || listsRuntimes || bootsOrLaunchesSimulator(step)) {
+          selects = true
+          checked.push(where)
+        }
+        if (creates) violations.push({ job: where, problem: `create simulators with ${RUNTIME_SCRIPT} create, never \`simctl create\` (it picks whatever runtime it is given)` })
+        if (listsRuntimes) violations.push({ job: where, problem: `runtime selection belongs to ${RUNTIME_SCRIPT}; a workflow must not list runtimes and pick one` })
+        if (destinations.length) {
+          if (!run.includes(RUNTIME_PIN)) violations.push({ job: where, problem: `a simulator destination must source ${RUNTIME_PIN} in the same step` })
+          for (const d of destinations) {
+            if (!d.includes('OS=${IOS_RUNTIME_VERSION}')) violations.push({ job: where, problem: `destination does not pin OS=\${IOS_RUNTIME_VERSION}: ${d.trim()}` })
+          }
+        }
+      }
+      if (!selects) continue
+      const where = `${file}:${id}`
+      if (!steps.some((s) => (s.run ?? '').includes(`${RUNTIME_SCRIPT} create`))) {
+        violations.push({ job: where, problem: `boots or addresses a simulator but never creates it through ${RUNTIME_SCRIPT} create` })
+      }
+      if (!steps.some((s) => (s.run ?? '').includes(`${RUNTIME_SCRIPT} assert-device`))) {
+        violations.push({ job: where, problem: `boots or addresses a simulator but never runs ${RUNTIME_SCRIPT} assert-device (the runtime it used is neither printed nor compared to the pin)` })
+      }
+    }
+  }
+  return { checked, violations }
+}
+
+describe('every workflow simulator is on the pinned iOS runtime', () => {
+  const workflows = loadWorkflows()
+
+  test('finds the real simulator-selecting steps (an empty scan would pass vacuously)', () => {
+    const { checked } = simulatorRuntimePinViolations(workflows)
+    expect(checked).toEqual(
+      expect.arrayContaining([
+        'ci.yml:ios-build-test:Build and test',
+        'ios-e2e.yml:build:Build app + UI tests for testing',
+        'ios-e2e.yml:ui:Boot simulator',
+        'ios-e2e.yml:ui:Run XCUITests (shard ${{ matrix.shard }})',
+      ]),
+    )
+  })
+
+  test('no simulator-selecting step goes around the pin', () => {
+    expect(simulatorRuntimePinViolations(workflows).violations).toEqual([])
+  })
+
+  test('the pin file names a version and a runtime build, and no workflow hardcodes either', () => {
+    const pin = readFileSync(join(import.meta.dir, '..', RUNTIME_PIN), 'utf8')
+    const version = /^IOS_RUNTIME_VERSION=(\d+\.\d+)$/m.exec(pin)?.[1]
+    const build = /^IOS_RUNTIME_BUILD=([0-9A-Z]+)$/m.exec(pin)?.[1]
+    expect(version).toBeDefined()
+    expect(build).toBeDefined()
+    for (const file of readdirSync(WORKFLOWS).filter((f) => /\.ya?ml$/.test(f))) {
+      const text = readFileSync(join(WORKFLOWS, file), 'utf8')
+      expect(text.includes(`OS=${version}`)).toBe(false)
+      expect(text.includes(build!)).toBe(false)
+    }
+  })
+
+  const step = (run: string, name = 'step'): Step => ({ name, run })
+  const wf = (...steps: Step[]) => new Map<string, Workflow>([['w.yml', { jobs: { j: { 'runs-on': 'macos-15', steps } } }]])
+  const create = step(`UDID=$(bash ${RUNTIME_SCRIPT} create n)\nbash ${RUNTIME_SCRIPT} assert-device "$UDID"`, 'create')
+  const good = step(`. ${RUNTIME_PIN}\nxcodebuild test -destination "platform=iOS Simulator,id=$U,OS=\${IOS_RUNTIME_VERSION}"`, 'test')
+
+  test('a job that creates through the script, asserts, and pins OS in its destination is clean', () => {
+    expect(simulatorRuntimePinViolations(wf(create, good)).violations).toEqual([])
+  })
+
+  test('a raw `simctl create`, or a runtime listing, is rejected', () => {
+    expect(simulatorRuntimePinViolations(wf(create, good, step('xcrun simctl create n t r'))).violations).toHaveLength(1)
+    expect(simulatorRuntimePinViolations(wf(create, good, step('xcrun simctl list runtimes -j'))).violations).toHaveLength(1)
+  })
+
+  test('a destination without OS=, or without sourcing the pin, is rejected', () => {
+    const noOs = step(`. ${RUNTIME_PIN}\nxcodebuild test -destination "platform=iOS Simulator,id=$U"`)
+    const noSource = step('xcodebuild test -destination "platform=iOS Simulator,id=$U,OS=${IOS_RUNTIME_VERSION}"')
+    const literal = step(`. ${RUNTIME_PIN}\nxcodebuild test -destination "platform=iOS Simulator,id=$U,OS=27.3"`)
+    expect(simulatorRuntimePinViolations(wf(create, noOs)).violations).toHaveLength(1)
+    expect(simulatorRuntimePinViolations(wf(create, noSource)).violations).toHaveLength(1)
+    expect(simulatorRuntimePinViolations(wf(create, literal)).violations).toHaveLength(1)
+  })
+
+  test('a job that addresses a simulator without creating or asserting through the script is rejected', () => {
+    expect(simulatorRuntimePinViolations(wf(good)).violations).toHaveLength(2)
+    expect(simulatorRuntimePinViolations(wf(step(`bash ${RUNTIME_SCRIPT} create n`), good)).violations).toHaveLength(1)
+  })
+
+  test('generic destinations select nothing and are ignored', () => {
+    const generic = step('xcodebuild build-for-testing -destination "generic/platform=iOS Simulator"')
+    expect(simulatorRuntimePinViolations(wf(generic)).violations).toEqual([])
+  })
+})

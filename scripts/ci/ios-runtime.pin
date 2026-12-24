@@ -1,0 +1,11 @@
+# The ONE place the iOS simulator runtime CI tests against is named (shell-sourceable).
+#
+# Every CI job that creates, boots or addresses an iOS simulator goes through
+# scripts/ci/ios-runtime.sh, which reads this file and refuses any other runtime.
+# tests/guards.test.ts fails if a simulator-selecting step does not.
+#
+# Changing the pin is a gate-wide change: both Mac hosts must have the new runtime
+# installed first (Xcode > Settings > Components, or `xcodebuild -downloadPlatform iOS`),
+# or every iOS job on the host missing it fails fast by design.
+IOS_RUNTIME_VERSION=27.3
+IOS_RUNTIME_BUILD=24C64
