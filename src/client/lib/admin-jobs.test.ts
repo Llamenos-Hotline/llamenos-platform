@@ -54,7 +54,7 @@ vi.mock('./api', () => ({
 }))
 vi.mock('./group-keys', () => ({
   grantPendingEpochs: vi.fn(async (hub: string) => { mocks.ran.push(`grant:${hub}`); return 0 }),
-  rewrapStaleHeaders: vi.fn(async (hub: string, opts?: { manager?: boolean }) => { mocks.ran.push(opts?.manager === false ? `rewrap-admin-add:${hub}` : `rewrap:${hub}`); return { replaced: 0, pending: 0 } }),
+  rewrapStaleHeaders: vi.fn(async (hub: string, opts?: { adminOnly?: string }) => { mocks.ran.push(opts?.adminOnly ? `rewrap-admin-add:${opts.adminOnly}:${hub}` : `rewrap:${hub}`); return { replaced: 0, pending: 0 } }),
   nextGroupEpochLink: vi.fn(async () => { mocks.ran.push('nextGroupEpochLink'); return null }),
   nextOwnUserGroupLink: vi.fn(async () => { mocks.ran.push('nextOwnUserGroupLink'); return null }),
   missingRotationPolicies: vi.fn(() => [{ type: 'rotationPolicy', group: 'c'.repeat(32), periodDays: 7 }]),
@@ -287,7 +287,7 @@ describe('approvePendingMember', () => {
 
 describe('the stage-2 jobs (#2961)', () => {
   const MEMBER = 'd'.repeat(64)
-  function stateFor(perms: string[], inHub = true, groups: Array<{ kind: string; subject: string; members: string[] }> = []): HubChainState {
+  function stateFor(perms: string[], inHub = true, groups: Array<{ group?: string; kind: string; subject: string; members: string[] }> = []): HubChainState {
     return {
       bootstrap: 0,
       founder: ADMIN,
@@ -319,9 +319,12 @@ describe('the stage-2 jobs (#2961)', () => {
   })
 
   it("a responder runs the re-wrap pass for the mirror case's admin add only, never as a role manager (#3716)", async () => {
-    mocks.state = stateFor(['conversations:claim-sms'], true, [{ kind: 'purpose', subject: 'perm:conversations:claim-sms', members: [MEMBER] }])
+    mocks.state = stateFor(['conversations:claim-sms'], true, [
+      { group: 'a'.repeat(32), kind: 'purpose', subject: 'admin', members: [ADMIN] },
+      { group: 'b'.repeat(32), kind: 'purpose', subject: 'perm:conversations:claim-sms', members: [MEMBER] },
+    ])
     await runAll(['hub-1'], MEMBER, [rewrapStaleHeadersJob])
-    expect(mocks.ran).toEqual(['rewrap-admin-add:hub-1'])
+    expect(mocks.ran).toEqual([`rewrap-admin-add:${'a'.repeat(32)}:hub-1`])
   })
 
   it('a member of no responders group runs no re-wrap pass', async () => {

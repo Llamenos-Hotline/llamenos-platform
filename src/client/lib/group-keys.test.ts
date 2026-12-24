@@ -386,15 +386,19 @@ describe('rewrapStaleHeaders (A4, #3716)', () => {
     expect(mocks.calls[0]).toEqual({ op: 'addReader', request: { format: 2, doc: gdoc, tier: 'thread-key', headers: [held], generation, to: { group: 'c'.repeat(32) } } })
   })
 
-  it('on a device that does not manage roles, does the add and nothing else a page holds, and reports nothing to the admin view', async () => {
+  it("on a responder's device, adds the admin header and nothing else a page holds — not even another group's add — and reports nothing to the admin view", async () => {
     const held = header({ rid: 'c'.repeat(32), tier: 6 })
     const added = header({ tier: 6, epoch: 2 })
     const mdoc = { ...doc, typeRef: 'message', thread: 'conv-1' }
     const stale = header({ epoch: 1 })
-    mocks.stale = [item(stale), { source: 'message', kind: 'add', doc: mdoc, tier: 6, headers: [held], to: { group: GROUP } }]
+    mocks.stale = [
+      item(stale),
+      { source: 'message', kind: 'add', doc: { ...mdoc, doc: 'other' }, tier: 6, headers: [held], to: { group: 'd'.repeat(32) } },
+      { source: 'message', kind: 'add', doc: mdoc, tier: 6, headers: [held], to: { group: GROUP } },
+    ]
     mocks.answers.addReader = added
     mocks.answers.rewrap = () => { throw new Error('a responder must not re-wrap') }
-    expect(await gk.rewrapStaleHeaders('hub-r', { manager: false })).toEqual({ replaced: 1, pending: 0 })
+    expect(await gk.rewrapStaleHeaders('hub-r', { adminOnly: GROUP })).toEqual({ replaced: 1, pending: 0 })
     expect(mocks.calls.map(c => c.op)).toEqual(['addReader'])
     expect(mocks.rewraps).toEqual([{ source: 'message', doc: mdoc, from: null, to: added }])
     expect(gk.groupKeysPendingWork('hub-r')?.rewrapPending).toBeUndefined()

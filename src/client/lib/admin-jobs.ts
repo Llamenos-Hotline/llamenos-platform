@@ -28,7 +28,7 @@ import { getErasedMembers, getPendingMembers } from './api'
 import { isDeferredRequest } from './api/client'
 import { appendIntents, appendKeyringLinks, catalogPlanIntents, catalogUpgradePending, chainPermissionsFor, completeUnfinishedFounding, foundingIsShippedWork, loadHubChain, managesRoles, ROLE_MANAGEMENT_PERMISSION, shippedCatalogPlan, signMemberIn, verifyInviteRecords, type CatalogBundleStep } from './hub-chain'
 import { grantPendingEpochs, missingRotationPolicies, nextGroupEpochLink, nextOwnUserGroupLink, noteErasureRevoked, rewrapStaleHeaders } from './group-keys'
-import { RESPONDER_GROUPS } from '@protocol/schemas/sealed'
+import { ADMINS_GROUP, RESPONDER_GROUPS } from '@protocol/schemas/sealed'
 import vocabulary from '../../../packages/protocol/hub-chain-permissions.json'
 
 export interface AdminJob {
@@ -284,7 +284,12 @@ export const rewrapStaleHeadersJob: AdminJob = {
   id: 'rewrap-stale-headers',
   applies: (state, signer) => managesRoles(state, signer) || isResponder(state, signer),
   async run(hubId, signer, state) {
-    await rewrapStaleHeaders(hubId, { manager: managesRoles(state, signer) })
+    if (managesRoles(state, signer)) {
+      await rewrapStaleHeaders(hubId)
+      return
+    }
+    const admin = state.groups.find(g => g.kind === ADMINS_GROUP.kind && g.subject === ADMINS_GROUP.subject)
+    if (admin) await rewrapStaleHeaders(hubId, { adminOnly: admin.group })
   },
 }
 

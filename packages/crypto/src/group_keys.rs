@@ -239,9 +239,11 @@ fn check_reader_missed(
     if to.subject == PURPOSE_ADMIN {
         return Ok(());
     }
-    if let Some(h) = headers.iter().find(|h| {
-        h.hk == HeaderKind::Group as u8 && ctx.group(&h.rid).is_ok_and(|g| g.kind == KIND_USER)
-    }) {
+    let mut named = Vec::with_capacity(headers.len());
+    for h in headers {
+        named.push((h, ctx.group(&h.rid)?));
+    }
+    if let Some((h, _)) = named.iter().find(|(_, g)| g.kind == KIND_USER) {
         return Err(rej(
             "reader_not_declared",
             format!(

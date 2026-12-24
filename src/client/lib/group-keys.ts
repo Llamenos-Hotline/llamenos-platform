@@ -665,13 +665,14 @@ const TIER_NAME = Object.fromEntries(
  * mint or a move makes the old generation workable, so the pass then runs once
  * more.
  *
- * A device whose user does not manage roles (`manager` false: a responder)
- * does exactly one thing here: the `add` of the `admin` group's header to
- * thread content it reads, which the server serves it alone (the mirror of
- * ruling 4). Anything else in a page is left alone, and nothing is reported
- * to the admin view.
+ * A device whose user does not manage roles (a responder) passes `adminOnly`,
+ * the `admin` group's id from its verified chain, and does exactly one thing
+ * here: add that group's header to thread content it reads (the mirror of
+ * ruling 4). The server serves it nothing else, and the device does not rely
+ * on that: anything else in a page is left alone, and nothing is reported to
+ * the admin view.
  */
-export async function rewrapStaleHeaders(hubId: string, { manager = true }: { manager?: boolean } = {}): Promise<{ replaced: number; pending: number }> {
+export async function rewrapStaleHeaders(hubId: string, { adminOnly }: { adminOnly?: string } = {}): Promise<{ replaced: number; pending: number }> {
   const signer = user()
   let replaced = 0
   let pending = 0
@@ -682,7 +683,7 @@ export async function rewrapStaleHeaders(hubId: string, { manager = true }: { ma
     for (let page = 0; page < MAX_WORK_PAGES; page++) {
       const work = await postHeaderWork(hubId, { cursor })
       for (const item of work.items) {
-        if (!manager && item.kind !== 'add') continue
+        if (adminOnly !== undefined && !(item.kind === 'add' && 'group' in item.to && item.to.group === adminOnly)) continue
         try {
           if (await doHeaderWork(hubId, signer, item)) replaced++
           else pending++
@@ -697,7 +698,7 @@ export async function rewrapStaleHeaders(hubId: string, { manager = true }: { ma
     }
     if (!minted) break
   }
-  if (manager) notePending(hubId, { rewrapPending: pending })
+  if (adminOnly === undefined) notePending(hubId, { rewrapPending: pending })
   return { replaced, pending }
 }
 
