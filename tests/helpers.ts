@@ -24,9 +24,9 @@ import type {
   GroupGrantIndex,
   GroupGrantIndexResponse,
   GroupGrantsResponse,
+  HeaderWorkResponse,
   PostGroupGrantsBody,
   PostGroupGrantsResponse,
-  StaleHeadersResponse,
 } from '@protocol/schemas/sealed'
 import type { HubIncidentListResponse } from '@protocol/schemas/incidents'
 import type { HubPendingMembersResponse } from '@protocol/schemas/invites'
@@ -651,11 +651,6 @@ type BackgroundHubReads = {
    */
   readonly 'keys/grants': GroupGrantsResponse
   /**
-   * The A4 re-wrap job reads the headers below their group's current epoch. A
-   * synthetic hub has sealed nothing, so none is stale.
-   */
-  readonly 'keys/stale-headers': StaleHeadersResponse
-  /**
    * The admin sidebar asks whether this host allows call and message simulation
    * (`useSimulationAvailable`) on every admin page, to decide whether to offer
    * "Test tools". Left to the real backend, a synthetic hub gets
@@ -700,7 +695,6 @@ const BACKGROUND_HUB_READS: BackgroundHubReads = {
   incidents: { incidents: [] },
   conversations: { conversations: [], total: 0, page: 1, limit: 200 },
   'keys/grants': { grants: [] },
-  'keys/stale-headers': { stale: [] },
   'simulated-telephony/status': { available: false, enabled: false },
   'pending-members': { members: [] },
   'erased-members': { members: [] },
@@ -761,6 +755,8 @@ async function mockBackgroundHubReads(page: Page, hubId: string): Promise<void> 
  *  - `POST …/keys/grants` stores the grants (one per `{group, epoch, rkeyId}`)
  *    and `GET …/keys/grants/index` lists them, so the pending-grant job sees
  *    what it already granted, as it does against the server.
+ *  - `POST …/keys/header-work` serves the re-wrap pass (#3716): a synthetic
+ *    hub has sealed nothing, so it is one empty page.
  *
  * Left to the real backend, each write answers `HUB_NOT_FOUND`, and that code
  * makes the client drop the pinned hub from the membership snapshot (#2855).
@@ -826,6 +822,14 @@ async function mockSyntheticHubAuthority(page: Page, hubId: string): Promise<voi
       return
     }
     const body: GroupGrantIndexResponse = { existing: [...grants.values()] }
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) })
+  })
+  await page.route(new RegExp(`/api/hubs/${hubId}/keys/header-work(\\?.*)?$`), async (route) => {
+    if (route.request().method() !== 'POST') {
+      await route.fallback()
+      return
+    }
+    const body: HeaderWorkResponse = { items: [], cursor: null, deleted: 0, waiting: 0 }
     await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) })
   })
 }
