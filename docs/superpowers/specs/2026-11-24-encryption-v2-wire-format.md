@@ -1086,10 +1086,12 @@ provisional. Two limits remain:
 - The pass runs on desktop only. Mobile runs none until #3654, so a hub whose readers are all on
   mobile keeps the gap until then.
 - The counterpart, adding a responders group's header to a tier sealed while that group was
-  memberless, is not built yet (#4035). Since #4044 a signed generation's reader set names every
-  group its rule declared, a memberless one included, so a device can prove a responders group is
-  a reader of that generation's `thread_key` tier; a message sealed straight to groups, and the
-  unsigned generation 1, still have no signed statement of their thread's readers.
+  memberless, is built for a signed generation's `thread_key` tier only (#4035): its signed reader
+  set names every group its rule declared, a memberless one included, and the device's crate
+  proves the group from it — the record verifies, and the secret it opens commits to that record
+  (`SHA-256` of the record's signing message, sealed after the key at mint), because any hub
+  member can sign a record over the generation's public key. A message sealed straight to groups,
+  and the unsigned generation 1, still have no signed statement of their thread's readers.
 
 *The way out.* A member who holds `hubs:manage-members` grants an existing member of the hub a
 bundle carrying the admin permissions (`role_grant`, or a `bundle` policy that adds them to a bundle

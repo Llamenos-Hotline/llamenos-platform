@@ -31,24 +31,35 @@ It never adds a different one:
 
 - A device re-wraps a stale group header, on a message or on a non-current
   generation's secret, to the **same group's** current epoch. It opens the
-  tier only through that header (`rewrap`).
+  tier through that header (`rewrap`), or (#3716 ruling 2, #4035) through
+  another header of a thread tier (`via`) when no current member of the
+  group holds its epoch. The target must then be `admin`, or a group the
+  signed reader set of the generation whose secret this is names. The
+  device's crate checks the record, checks that the served headers sit inside
+  the set, and checks that the secret it opens commits to that record. Any
+  hub member can sign a record over a generation's public key; only the
+  key's holders can make the secret commit to one.
 - A device adds the `admin` group's header to a thread tier that lacks it
-  (`addReader`). Every thread's reader rule names `admin`.
+  (`addReader`). Every thread's reader rule names `admin`. On a signed
+  generation's secret it also adds a group the signed reader set names, such
+  as a responders group memberless at the mint (ruling 4), proven the same
+  way.
 - A thread's current generation is never changed in place. The next one is
   minted instead.
-- A message is never moved from one generation to another. A responders or
-  user group is never added. A signed generation now carries its signed reader
-  set (§2.7, #4044), which these operations would prove their targets from; they
-  are still to be built (#4035).
-- A signed generation (generation 2 onwards) never loses a header. Every
-  reader's adoption judges its signed reader set (`admin`, at most one other
-  group, the signer a member of one of them) and refuses a header outside that
-  set (`thread_readers_mismatch`); a missing header is not refused. So deleting
-  one no longer makes the generation unadoptable, but the pass still keeps it
-  until ruling 1 is extended to signed generations (#4035). Only the unsigned
-  generation 1, a group-sealed message and a generic document lose a stale
-  header nobody can move (ruling 1), and only while a header that a current
-  reader opens stays on the tier.
+- A message is never moved from one generation to another (#3716 ruling 3:
+  it needs a signed or chain-derived pending window, #4035). A message
+  sealed straight to groups, and the unsigned generation 1, have no signed
+  statement of their thread's readers, so on them only `admin` is reached
+  through another header.
+- A signed generation loses a stale header only when nobody can move it (its
+  group's current epoch is memberless), while a header that a current reader
+  opens stays, and only once the crate confirms the generation still adopts
+  without it (`generationReaders`). A generation's adoption judges its signed
+  reader set, not the served headers, so the deletion leaves it adoptable,
+  and the ruling 4 add restores the header once the group has members again.
+- Headers naming a lapsed group (the user group of someone who left, a
+  revoked connector's) are reported in `/header-work`'s `lapsed`, apart from
+  `waiting`: nobody can act on them.
 
 The `/conversations/:id/assignee-envelopes` routes, the
 `conversation:envelopes-added` event and the conversation re-wrapper were

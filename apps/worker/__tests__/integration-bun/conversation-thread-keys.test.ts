@@ -1887,7 +1887,9 @@ describe('the re-wrap pass covers every header source (#3716)', () => {
     const pass = await rewrapPass(hubId, admin)
     expect(pass.deleted).toBe(0)
     expect((await keys.headersOf({ hub: hubId, typeRef: 'fax-note' }, [doc.doc])).get(doc.doc)!).toHaveLength(2)
-    // Both are pending: the unmovable fax header, and the lapsed one (F2a).
-    expect(pass.waiting).toBeGreaterThanOrEqual(2)
+    // The unmovable fax header is pending; the lapsed one is reported apart,
+    // because nobody can act on it (F2a, #4035).
+    expect(pass.waiting).toBeGreaterThanOrEqual(1)
+    expect(pass.lapsed).toBeGreaterThanOrEqual(1)
   }, SCENARIO_MS * 2)
 })

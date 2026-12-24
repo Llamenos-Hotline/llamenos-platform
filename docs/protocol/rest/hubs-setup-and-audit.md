@@ -202,7 +202,7 @@ Response: { "stale": [{ "doc": DocRef, "header": SealedHeader }] }  // at most 2
 POST /api/hubs/:hubId/keys/header-work
 Permission: hubs:manage-members | conversations:read-assigned | conversations:read-all
 Body: { "cursor"?: string }  // absent: the start of the pass; otherwise the previous page's `cursor`
-Response: { "items": HeaderWorkItem[], "cursor": string | null, "deleted": int, "waiting": int }  // HeaderWorkResponse
+Response: { "items": HeaderWorkItem[], "cursor": string | null, "deleted": int, "waiting": int, "lapsed": int }  // HeaderWorkResponse
 Error: 400 { "code": "invalid_cursor" } -- a cursor this pass did not issue
        429 { "code": "rate_limited" } + Retry-After -- more pages this minute than a device user may ask for
 // One page of the re-wrap pass (#3716) over every header source: the generic table, each thread's
@@ -214,19 +214,24 @@ Error: 400 { "code": "invalid_cursor" } -- a cursor this pass did not issue
 // served only the `admin` add, and the pass deletes nothing for it. Ruling 1: a stale header no current
 // member of its group holds is deleted while the tier keeps a header a current reader opens (not
 // provisional, and its epoch held by a current member of its group); a generic document's `admin` header
-// is never deleted, and a signed thread generation (generation 2 onwards) never loses a header, because its
-// header set is what every reader's adoption checks. `waiting` counts the stale headers the page leaves
-// standing that this caller is not served (held only by members without hubs:manage-members, waiting on a
-// rotation or on a mint the caller cannot make, or kept by ruling 1), and every header naming a lapsed
-// group (the user group of someone who left, a revoked connector's group), so a role manager's app shows
-// them as pending; it is always 0 for any other caller. A message sealed to a generation a removed member
-// held is not counted: the server cannot tell it from the rest (#4035). No header is re-wrapped through another header of its tier, no group but
-// `admin` is added, and no message is moved to a later thread generation (#3716 ruling 3): a signed
-// generation's reader set is signed since #4044, but the pass does not yet prove targets from it (#4035).
+// is never deleted, and a signed thread generation loses a header only when its group's current epoch is
+// memberless and the crate confirms the generation still adopts without it (#4035). `waiting` counts the stale
+// headers the page leaves standing that this caller is not served (held only by members without
+// hubs:manage-members, waiting on a rotation or on a mint the caller cannot make, or kept by ruling 1), and
+// any signed reader a generation lacks that this caller cannot add; `lapsed` counts, apart, every header
+// naming a lapsed group (the user group of someone who left, a revoked connector's group), which nobody can
+// act on. Both are always 0 for any other caller. A message sealed to a generation a removed member held is
+// not counted: the server cannot tell it from the rest (#4035). On a non-current signed generation an item
+// may carry `generation` ({record, sealed}): a `rewrap` with `via` (#3716 ruling 2: a stale header no current
+// member of its group holds, opened through another header the caller holds) or an `add` of a group its
+// signed reader set names (ruling 4). The device's crate proves the target from that generation alone (its
+// signed set, and its secret's commitment to the record); the server serves and accepts only targets in the
+// set its crate verified (`generationReaders`). No message is moved to a later thread generation (#3716
+// ruling 3).
 
 POST /api/hubs/:hubId/keys/headers/rewrap
 Permission: hubs:manage-members, except adding the `admin` header to thread content
-Body: { "source"?: "document" | "message" | "generation", "doc": DocRef, "from": { "tier": int, "hk": int, "rid": hex (16), "epoch": int } | null, "to": SealedHeader }
+Body: { "source"?: "document" | "message" | "generation", "doc": DocRef, "from": { "tier": int, "hk": int, "rid": hex (16), "epoch": int } | null, "via"?: { "tier": int, "hk": int, "rid": hex (16), "epoch": int }, "to": SealedHeader }
 Response: { "replaced": bool }  // false: no header matched `from` (already moved)
 Error: 400 { "code": "invalid_rewrap" } -- `doc` names another hub; `to` changes tier, hk or rid, or does
            not move to a later epoch (the same epoch only to replace a provisional admin header); `to` is
@@ -234,8 +239,10 @@ Error: 400 { "code": "invalid_rewrap" } -- `doc` names another hub; `to` changes
        400 { "code": "stale_epoch" } -- `to` is not at its group's current epoch
        400 { "code": "epoch_memberless" } -- the group's current epoch was made while it had no members
        400 { "code": "rotation_pending" } -- the group awaits a rotation after a removal
-       400 { "code": "reader_not_declared" } -- an add (`from` null) of any group but `admin`, or to a tier
-           that already has an `admin` header or is not thread content sealed to groups
+       400 { "code": "reader_not_declared" } -- an add (`from` null) of any group but `admin` (or, by a role
+           manager, a group the generation's crate-verified signed reader set names), or to a tier that
+           already has a header for it or is not thread content sealed to groups; a re-wrap through `via`
+           to a group neither `admin` nor in that set
        400 { "code": "thread_generation_current" } -- a thread's current generation is minted past, never changed
        403 { "code": "rewrap_not_a_reader" } -- the caller does not hold the epoch of the header it replaces
            (or, for an add, of any header of the tier), as the chain derives membership; a platform
