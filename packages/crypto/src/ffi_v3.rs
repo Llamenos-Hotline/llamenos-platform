@@ -913,7 +913,7 @@ pub fn mobile_hub_invite_sign_with_signing_key(
 
 /// One format-2 operation on this device's keyring (`group_keys::call`), JSON
 /// in and JSON out: `{"op": "loadHub" | "adoptGrants" | "heldEpochs" |
-/// "rotationPending" | "rewrap" | "rotateGroup" | "pendingGrants" |
+/// "rotationPending" | "rewrap" | "addReader" | "rotateGroup" | "pendingGrants" |
 /// "mintThread" | "adoptThread" | "threadRid" | "openIndexKey", …}`. Sealing
 /// and opening a tier carry record content, so they are their own calls
 /// taking and returning bytes ([`mobile_v2_seal_tier`], [`mobile_v2_open_tier`]).

@@ -953,7 +953,7 @@ pub fn hub_chain_sign_from_state(
 
 /// One format-2 operation on this device's keyring (`group_keys::call`): the
 /// request is `{"op": "loadHub" | "adoptGrants" | "heldEpochs" |
-/// "rotationPending" | "rewrap" | "rotateGroup" | "pendingGrants" |
+/// "rotationPending" | "rewrap" | "addReader" | "rotateGroup" | "pendingGrants" |
 /// "mintThread" | "adoptThread" | "threadRid" | "openIndexKey", …}`; `user` is
 /// this device's user. Sealing and opening a tier carry record content and are
 /// their own commands, in bytes ([`v2_seal_tier`], [`v2_open_tier`]). Epoch and
