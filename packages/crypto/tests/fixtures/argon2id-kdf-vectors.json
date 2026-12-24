@@ -1,0 +1,80 @@
+{
+  "description": "Argon2id (v0x13) known answers for every parameter set the crate derives with (#3281). keyHex = Argon2id(credential UTF-8, salt, m KiB, t, p, 32 bytes). The keys were computed with argon2 0.5 (sequential lanes) and pin the output of every later implementation — parallel lanes included. `pinBlob` is an EncryptedKeyData sealed under keyHex: a build opens, with decrypt_with_pin / decryptWithPin and the vector's credential, exactly the blob whose paramSet it derives with (production: 64 MiB, 3 passes, 4 lanes; test-kdf: 1 MiB, 1 pass, 1 lane), to keyMaterial, and refuses the other as wrong_pin.",
+  "generator": "packages/crypto/src/kdf_params.rs (LLAMENOS_WRITE_ARGON2_KAT=1 cargo test --lib kdf_params; only for an intended KDF change, which locks out every existing blob)",
+  "vectors": [
+    {
+      "credential": "24681357",
+      "keyHex": "4b6796f91ca82f21c36c81a5acd14fa167e439382eb3906d37ffc66858fc7f09",
+      "keyMaterial": "65131db82b3c8f8d5cf5a3510ebe9d745fd1517580da5fe553adf1fc12a157c2",
+      "mCostKib": 65536,
+      "outputLen": 32,
+      "pCost": 4,
+      "paramSet": "production",
+      "pinBlob": {
+        "ciphertext": "b85506eec28d2a1cf54b5e7619e9013245a67090aa108d44c064b56001e52233c790deb218522aade66245de2f46058aac40ded4ca3393c6403a33edac7e292bee81054ccfdf7cd8fd8b944360176584",
+        "iterations": 0,
+        "nonce": "c3368a5fa1fe3ce16dabd8cf",
+        "pubkey": "921b980466cb3d93",
+        "salt": "fdcfb25aab0ffd4681008fd3c91add1a0d257adfa2a6ae6d67363b0a1504f9c1"
+      },
+      "saltHex": "fdcfb25aab0ffd4681008fd3c91add1a0d257adfa2a6ae6d67363b0a1504f9c1",
+      "tCost": 3
+    },
+    {
+      "credential": "contraseña segura ñ 🔐 passphrase",
+      "keyHex": "da0823d3ab307f68b2f0df287fc07bd421b6ed3637f928f9c6407184523417be",
+      "keyMaterial": "b90fe01c5e692943863d025df22c3b724236dd63c72cca459395df9b4d4e63f8",
+      "mCostKib": 65536,
+      "outputLen": 32,
+      "pCost": 4,
+      "paramSet": "production",
+      "pinBlob": {
+        "ciphertext": "886dd6fbe7c87a46a4d78c82c9fb45ac1a7f287249635a0d29fd929f04f0233b77f650c78d5bc77e1d1730b681f36bb394f0e2782b6e9f1ccef3728db5f51668d345583a2b6efde183ebdf0cf7195835",
+        "iterations": 0,
+        "nonce": "162250ad1f66b876edf63539",
+        "pubkey": "456827d93e283ea2",
+        "salt": "8b2485c7216eadccabea0f548c287a349a47c726fc433c5ae8cb91e926580b78"
+      },
+      "saltHex": "8b2485c7216eadccabea0f548c287a349a47c726fc433c5ae8cb91e926580b78",
+      "tCost": 3
+    },
+    {
+      "credential": "24681357",
+      "keyHex": "9377da58a7b84053e542d97263ce7fbd2239adcf49eeca873a1848743473f1f3",
+      "keyMaterial": "e03979893b535988fd14fa0f089ee6551d4a72d39e0acb90c7651c272934eadd",
+      "mCostKib": 1024,
+      "outputLen": 32,
+      "pCost": 1,
+      "paramSet": "test-kdf",
+      "pinBlob": {
+        "ciphertext": "dba9dda3a3c73fcbf3da1a3e128f706ebb9272a18521a5c394350b2aeb68a685d3b661e7ce92ac80662107c08efcece9576fdbf8d7371eb5aaf746d9ca7f1087f967719c26f0cd5126aaf2bcd2531403",
+        "iterations": 0,
+        "nonce": "9d61f33adf5bd78bd1aae8e1",
+        "pubkey": "a763c9b56f5f021d",
+        "salt": "9b86680ebc12b9bb65090ac82da581f4fdddc84f1f0aad97d1eab9d468a6a5a6"
+      },
+      "saltHex": "9b86680ebc12b9bb65090ac82da581f4fdddc84f1f0aad97d1eab9d468a6a5a6",
+      "tCost": 1
+    },
+    {
+      "credential": "backup passphrase 8",
+      "keyHex": "6269d8cd386960808ce4c79690eabb730cbd908ac4bc54e314fd0c5b37841ab3",
+      "mCostKib": 8192,
+      "outputLen": 32,
+      "pCost": 8,
+      "paramSet": "backup-envelope",
+      "saltHex": "2b68f1b280c5f51843048963791c200d1e3b8a0284bf1681e85e3f0da3fc937a",
+      "tCost": 2
+    },
+    {
+      "credential": "13572468",
+      "keyHex": "929e2045d70dcf5d3a32756c23999779d8f92a0cda79241f98d58fc7b3d7d5ef",
+      "mCostKib": 3072,
+      "outputLen": 32,
+      "pCost": 3,
+      "paramSet": "backup-envelope",
+      "saltHex": "991ffce09f0a5a96fd0fbd7883e3c0310f7f0745c1f4f43eb1404f9b54c080dd",
+      "tCost": 1
+    }
+  ]
+}
