@@ -70,6 +70,7 @@ import {
   findAssignedHub,
   findRoutableNumber,
   keepChannelsForSoleHub,
+  lockActiveHubSet,
   loadActiveHubIds,
   loadHubNumbers,
   replaceDeclaredNumbers,
@@ -467,6 +468,12 @@ export class HubService {
   async purgeHub(id: string, recordings: SealedRecordingEraser): Promise<{ ok: true }> {
     await recordings.eraseForHub(id)
     await this.db.transaction(async (tx) => {
+      // 0. Removing a hub changes the set of active hubs: wait for any creation,
+      // archive or reactivation deciding which hub keeps the unassigned channels
+      // from that set, so none of them writes for this hub after it is gone (#4030).
+      // First, before any row lock, as on every holder.
+      await lockActiveHubSet(tx)
+
       // 1. Delete users who belong exclusively to this hub (cascade deletes sessions, webauthn, etc.)
       // Exclude super-admins — they are system-level accounts that must survive hub deletion.
       // A user with a sigchain is not deleted but shredded to a pubkey-only row: the chain is

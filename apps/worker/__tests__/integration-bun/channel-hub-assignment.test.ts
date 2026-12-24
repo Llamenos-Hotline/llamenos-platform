@@ -405,3 +405,100 @@ describe('what the instance administrator is shown', () => {
     expect(JSON.stringify(listed)).not.toContain('never-listed')
   })
 })
+
+/**
+ * Whether a hub keeps the channels nobody assigned is decided from the set of active
+ * hubs, so two changes to that set must never decide from the same reading of it
+ * (#4030). Backend BDD creates and deletes hubs in parallel; before the decision was
+ * serialised, a creation read a sole hub another request was deleting and failed its
+ * insert on the foreign key (a 500), and hubs created together from none all read
+ * "no hub yet", so none kept anything and every channel was refused.
+ */
+describe('concurrent hub changes', () => {
+  const noSealedRecordings = { eraseForHub: async () => {} }
+
+  /** A founder is made first, so what runs concurrently is only the creation. */
+  async function hubToCreate() {
+    const founder = await insertHubFounder(db)
+    const id = `h-${crypto.randomUUID().slice(0, 12)}`
+    const now = new Date().toISOString()
+    return {
+      id,
+      create: () => service.createHubWithoutChain(
+        { id, name: id, slug: id, status: 'active', timezone: 'UTC', createdBy: founder.pubkey, createdAt: now, updatedAt: now },
+        { pubkey: founder.pubkey },
+      ),
+    }
+  }
+
+  /** A query error with the database's own reason (drizzle puts it in `cause`). */
+  const describeFailure = (e: unknown) =>
+    e instanceof Error ? `${e.message}${e.cause instanceof Error ? ` <- ${e.cause.message}` : ''}` : String(e)
+
+  const assignments = async () => (await db.select().from(channelAssignments)).sort((a, b) => a.channel.localeCompare(b.channel))
+
+  it('hubs created together from none: exactly one keeps every unassigned channel, and it is the one created first', async () => {
+    await configure(['telegram', 'rcs', 'signal'])
+    const pending = await Promise.all(Array.from({ length: 6 }, hubToCreate))
+    const created = await Promise.all(pending.map((p) => p.create()))
+
+    const rows = await assignments()
+    expect(rows.map((r) => r.channel)).toEqual(['rcs', 'signal', 'telegram'])
+    const keepers = new Set(rows.map((r) => r.hubId))
+    expect(keepers.size).toBe(1)
+    const [keeper] = keepers
+    // The keeper is the first hub committed: the creation that made the second one
+    // reported keeping for it, and no other creation reported anything.
+    const reports = created.flatMap((c) => c.assignments?.kept ? [c.assignments.kept] : [])
+    expect(reports.map((k) => ({ hubId: k.hubId, channels: [...k.channels].sort() })))
+      .toEqual([{ hubId: keeper, channels: ['rcs', 'signal', 'telegram'] }])
+    const [{ createdAt: firstCreated }] = await db.select({ createdAt: hubs.createdAt }).from(hubs).where(eq(hubs.id, keeper))
+    const others = await db.select({ id: hubs.id, createdAt: hubs.createdAt }).from(hubs).where(eq(hubs.status, 'active'))
+    expect(others).toHaveLength(6)
+    for (const o of others) expect(o.createdAt.getTime()).toBeGreaterThanOrEqual(firstCreated.getTime())
+    expect(await deliver('telegram')).toEqual({ status: 'bound', hubId: keeper })
+  })
+
+  it('creating hubs while the sole active hub is deleted never fails, and never leaves a channel to a hub that is gone', async () => {
+    await configure(['telegram', 'rcs'])
+    for (let round = 0; round < 20; round++) {
+      await db.delete(channelAssignments)
+      await db.update(hubs).set({ status: 'archived' }).where(eq(hubs.status, 'active'))
+      const { id: sole } = await makeHub()
+      const pending = await Promise.all(Array.from({ length: 4 }, hubToCreate))
+
+      const settled = await Promise.allSettled([
+        service.purgeHub(sole, noSealedRecordings),
+        // Staggered across the deletion's transaction, so some creations read the
+        // sole hub before the deletion commits and write after it.
+        ...pending.map((p, i) => Bun.sleep(i * 25 + round * 3).then(p.create)),
+      ])
+      expect(settled.flatMap((s) => s.status === 'rejected' ? [describeFailure(s.reason)] : [])).toEqual([])
+
+      // Either order is a correct outcome: deleted first, the first new hub keeps
+      // the channels; created first, the sole hub kept them and they went with it.
+      // Never half of each, and never a channel held by the deleted hub.
+      const rows = await assignments()
+      expect(rows.some((r) => r.hubId === sole)).toBe(false)
+      if (rows.length > 0) {
+        expect(rows.map((r) => r.channel)).toEqual(['rcs', 'telegram'])
+        expect(new Set(rows.map((r) => r.hubId)).size).toBe(1)
+        expect(pending.map((p) => p.id)).toContain(rows[0].hubId)
+      }
+    }
+  }, 60_000)
+
+  it('assigning a channel to a hub while it is deleted is refused as no such hub, never a database error', async () => {
+    await configure(['telegram'])
+    for (let round = 0; round < 20; round++) {
+      const { id: doomed } = await makeHub()
+      const settled = await Promise.allSettled([
+        service.purgeHub(doomed, noSealedRecordings),
+        Bun.sleep(round * 5).then(() => db.transaction((tx) => assignChannel(tx, 'telegram', doomed))),
+      ])
+      expect(settled[0].status).toBe('fulfilled')
+      if (settled[1].status === 'rejected') expect(describeFailure(settled[1].reason)).toBe('No such hub')
+      expect((await assignments()).some((r) => r.hubId === doomed)).toBe(false)
+    }
+  }, 60_000)
+})

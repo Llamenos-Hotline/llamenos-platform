@@ -51,7 +51,8 @@ describe('boundToCatalog expands every wildcard as permissionGranted matches it'
       // An id named on its own is bounded by the version alone.
       const nameable = covered.filter(id => boundToCatalog([id], version).length === 1)
       expect(boundToCatalog([wildcard], version), `version ${version}`)
-        .toEqual(nameable.length === covered.length ? [wildcard] : nameable)
+        // A wildcard covering nothing confers nothing (#3949).
+        .toEqual(covered.length > 0 && nameable.length === covered.length ? [wildcard] : nameable)
     }
   })
 })

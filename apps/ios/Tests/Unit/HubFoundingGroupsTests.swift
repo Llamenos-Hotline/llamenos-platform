@@ -9,24 +9,37 @@ private final class FoundingStubURLProtocol: URLProtocol {
     private static let lock = NSLock()
     private static var userChains: [String: [Any]] = [:]
     private static var bundles: [[String: Any]] = []
+    /// The catalogue version the founder bundles are said to be expanded at.
+    private static var catalogVersion = 1
     /// The created hub, its stored links and grants.
     private(set) static var hubId = ""
     private static var links: [[String: Any]] = []
     private static var grants: [Any] = []
     /// The number of `group_epoch` appends the server refuses before it stores one.
     private static var refuseKeyringAppends = 0
+    /// What `GET /api/hubs/:hubId/bundles` serves once the hub exists; nil answers 404.
+    private static var hubBundles: [String: Any]?
     /// Called as each `group_epoch` append arrives, before it is stored.
     static var onKeyringAppend: (@Sendable () -> Void)?
 
-    static func reset(userChains: [String: [Any]], bundles: [[String: Any]], refuseKeyringAppends: Int = 0) {
+    static func reset(userChains: [String: [Any]], bundles: [[String: Any]], catalogVersion: Int, refuseKeyringAppends: Int = 0) {
         lock.lock(); defer { lock.unlock() }
         self.userChains = userChains
         self.bundles = bundles
+        self.catalogVersion = catalogVersion
         self.refuseKeyringAppends = refuseKeyringAppends
         hubId = ""
         links = []
         grants = []
+        hubBundles = nil
         onKeyringAppend = nil
+    }
+
+    /// Serve `bundles`, said to be expanded at `catalogVersion`, from the created hub's
+    /// `GET /api/hubs/:hubId/bundles` — the sets a bundle policy is signed from.
+    static func serveHubBundles(_ bundles: [[String: Any]], catalogVersion: Int) {
+        lock.lock(); defer { lock.unlock() }
+        hubBundles = ["bundles": bundles, "catalogVersion": catalogVersion]
     }
 
     /// The `body.type` of every stored link, in seq order.
@@ -61,7 +74,7 @@ private final class FoundingStubURLProtocol: URLProtocol {
         var reply: [String: Any]
         Self.lock.lock()
         if path == "/api/hubs/founding" {
-            reply = ["bundles": Self.bundles, "catalogVersion": 1]
+            reply = ["bundles": Self.bundles, "catalogVersion": Self.catalogVersion]
         } else if path == "/api/hubs", method == "POST" {
             Self.hubId = sent["id"] as? String ?? ""
             Self.links = [sent["genesis"] as? [String: Any] ?? [:]]
@@ -86,6 +99,8 @@ private final class FoundingStubURLProtocol: URLProtocol {
             }
         } else if path == "/api/hubs/\(Self.hubId)/chain" {
             reply = ["hubId": Self.hubId, "links": Self.links, "head": NSNull(), "hasMore": false]
+        } else if path == "/api/hubs/\(Self.hubId)/bundles", let served = Self.hubBundles {
+            reply = served
         } else if path == "/api/hubs/\(Self.hubId)/keys/grants" {
             reply = ["grants": Self.grants]
         } else if path.hasPrefix("/api/users/"), path.hasSuffix("/sigchain") {
@@ -157,9 +172,13 @@ final class HubFoundingGroupsTests: XCTestCase {
         return (service, api, signer, [signer: [link]])
     }
 
-    /// The founder role: role management, the permission that authorises a purpose group.
-    private func founderBundles(_ service: HubChainService) throws -> [[String: Any]] {
-        [["bundle": "role-hub-admin", "permissions": [try service.vocabulary().roleManagement]]]
+    /// The founder role as this client ships it, at the catalogue the crate's genesis pins:
+    /// it confers role management, the permission that authorises a purpose group.
+    private func founderBundles(_ service: HubChainService, extra: [String] = []) throws -> [[String: Any]] {
+        let version = try service.vocabulary().catalogVersion
+        let shipped = try XCTUnwrap(ShippedRoles.permissions(of: "role-hub-admin", at: version))
+        XCTAssertTrue(shipped.contains(try service.vocabulary().roleManagement))
+        return [["bundle": "role-hub-admin", "permissions": shipped + extra]]
     }
 
     /// The founding progress observed at each `group_epoch` append, from the stub's thread.
@@ -181,7 +200,7 @@ final class HubFoundingGroupsTests: XCTestCase {
         )
     }
 
-    /// Every purpose group a hub at catalogue version 1 has (the crate's genesis pins the
+    /// Every purpose group the founded hub has, at its chain's catalogue version (the crate's genesis pins the
     /// newest catalogue; the stub chain's state says which).
     private func purposeGroupCount(_ service: HubChainService, _ hubId: String) throws -> Int {
         let state = try XCTUnwrap(service.verified(hubId: hubId)).state
@@ -191,7 +210,7 @@ final class HubFoundingGroupsTests: XCTestCase {
 
     func testTheFoundersDeviceHoldsEveryPurposeGroupsFirstEpochOnceTheHubExists() async throws {
         let (service, _, _, userChains) = try makeService()
-        FoundingStubURLProtocol.reset(userChains: userChains, bundles: try founderBundles(service))
+        FoundingStubURLProtocol.reset(userChains: userChains, bundles: try founderBundles(service), catalogVersion: try service.vocabulary().catalogVersion)
 
         let founded = try await service.foundHub(fields: ["name": "New hub", "timezone": "UTC"])
         let hubId = FoundingStubURLProtocol.hubId
@@ -225,7 +244,10 @@ final class HubFoundingGroupsTests: XCTestCase {
 
     func testAFoundingWhoseGroupsCouldNotBeMadeStillFoundsTheHubAndSaysTheSetupIsUnfinished() async throws {
         let (service, api, signer, userChains) = try makeService()
-        FoundingStubURLProtocol.reset(userChains: userChains, bundles: try founderBundles(service), refuseKeyringAppends: 1)
+        FoundingStubURLProtocol.reset(
+            userChains: userChains, bundles: try founderBundles(service),
+            catalogVersion: try service.vocabulary().catalogVersion, refuseKeyringAppends: 1
+        )
 
         // The founding does not fail: the hub exists, and its admin jobs retry the groups.
         let founded = try await service.foundHub(fields: ["name": "New hub", "timezone": "UTC"])
@@ -242,5 +264,117 @@ final class HubFoundingGroupsTests: XCTestCase {
         await runner.run(hubIds: [hubId], signer: signer)
         XCTAssertEqual(FoundingStubURLProtocol.linkTypes.filter { $0 == "group_epoch" }.count, try purposeGroupCount(service, hubId))
         XCTAssertNil(notice(service.groupKeys, hubId))
+    }
+
+    // MARK: - #3949: founding signs only the crate's catalogue and the shipped role's own set
+
+    func testFoundingRefusesBundlesExpandedAtACatalogueTheCratesGenesisDoesNotPin() async throws {
+        let (service, _, _, userChains) = try makeService()
+        let pinned = try service.vocabulary().catalogVersion
+        XCTAssertGreaterThan(pinned, 1)
+        let older = try XCTUnwrap(ShippedRoles.permissions(of: "role-hub-admin", at: 1))
+        FoundingStubURLProtocol.reset(userChains: userChains, bundles: [["bundle": "role-hub-admin", "permissions": older]], catalogVersion: 1)
+
+        do {
+            _ = try await service.foundHub(fields: ["name": "New hub", "timezone": "UTC"])
+            XCTFail("A founding at a catalogue the genesis does not pin must not be signed")
+        } catch HubChainService.RoleWriteError.catalogMismatch(let served, let expected) {
+            XCTAssertEqual(served, 1)
+            XCTAssertEqual(expected, pinned)
+        }
+        XCTAssertEqual(FoundingStubURLProtocol.hubId, "", "No hub is created")
+        XCTAssertEqual(FoundingStubURLProtocol.linkTypes, [])
+    }
+
+    func testFoundingRefusesAShippedFounderRoleWhoseSetIsNotItsOwn() async throws {
+        let (service, _, _, userChains) = try makeService()
+        FoundingStubURLProtocol.reset(
+            userChains: userChains, bundles: try founderBundles(service, extra: ["system:manage-instance"]),
+            catalogVersion: try service.vocabulary().catalogVersion
+        )
+
+        do {
+            _ = try await service.foundHub(fields: ["name": "New hub", "timezone": "UTC"])
+            XCTFail("A shipped role's set beyond its own must not be signed")
+        } catch HubChainService.RoleWriteError.notTheRolesOwn(let bundle) {
+            XCTAssertEqual(bundle, "role-hub-admin")
+        }
+        XCTAssertEqual(FoundingStubURLProtocol.hubId, "", "No hub is created")
+    }
+
+    /// The check every other bundle policy passes (`missingBundlePolicies`), at the catalogue
+    /// version of the chain this device verified.
+    func testABundlePolicyIsSignedOnlyAtTheVerifiedChainsCatalogueAndAsShipped() throws {
+        let v1 = try XCTUnwrap(ShippedRoles.permissions(of: "role-reporter", at: 1))
+        let own = HubFoundingBundle(bundle: "role-reporter", permissions: v1.reversed())
+        XCTAssertNoThrow(try HubChainService.assertSignable([own], servedAt: 1, catalogVersion: 1))
+
+        XCTAssertThrowsError(try HubChainService.assertSignable([own], servedAt: 2, catalogVersion: 1)) { error in
+            guard case HubChainService.RoleWriteError.catalogMismatch(served: 2, expected: 1) = error else { return XCTFail("\(error)") }
+        }
+        let widened = HubFoundingBundle(bundle: "role-reporter", permissions: v1 + ["notes:read-all"])
+        XCTAssertThrowsError(try HubChainService.assertSignable([widened], servedAt: 1, catalogVersion: 1)) { error in
+            guard case HubChainService.RoleWriteError.notTheRolesOwn("role-reporter") = error else { return XCTFail("\(error)") }
+        }
+        // A custom role's set is bounded by the signer's own permissions, not by a shipped one.
+        let custom = HubFoundingBundle(bundle: "role-custom", permissions: ["calls:answer"])
+        XCTAssertNoThrow(try HubChainService.assertSignable([custom], servedAt: 1, catalogVersion: 1))
+    }
+
+    // MARK: - #3949: setMemberBundles signs a server-named set only at the verified chain's catalogue
+
+    /// The founded hub's chain did not verify, so there is no verified state to drive.
+    private struct FoundedChainNotVerified: Error { let status: HubChainService.Status }
+
+    /// Found a hub through the real entry point, so the chain this device verifies is at the
+    /// catalogue the crate's genesis pins; return the service, the hub and its links so far.
+    /// Founding records the held chain and the anchor, not a verified state: that is the
+    /// crate's answer to a verification, so the hub is loaded, as the hub list does.
+    private func foundedHub() async throws -> (service: HubChainService, hubId: String, pinned: Int, links: [String]) {
+        let (service, _, _, userChains) = try makeService()
+        let pinned = try service.vocabulary().catalogVersion
+        FoundingStubURLProtocol.reset(userChains: userChains, bundles: try founderBundles(service), catalogVersion: pinned)
+        let founded = try await service.foundHub(fields: ["name": "New hub", "timezone": "UTC"])
+        let hubId = FoundingStubURLProtocol.hubId
+        XCTAssertEqual(founded.hubId, hubId)
+        let status = try await service.load(hubId: hubId)
+        guard case .verified = status else { throw FoundedChainNotVerified(status: status) }
+        let state = try XCTUnwrap(service.verified(hubId: hubId)).state
+        XCTAssertEqual(state.catalogVersion, pinned)
+        XCTAssertFalse(state.bundles.contains { $0.bundle == "role-reporter" })
+        return (service, hubId, pinned, FoundingStubURLProtocol.linkTypes)
+    }
+
+    func testSetMemberBundlesNeverSignsABundleExpandedAtACatalogueTheVerifiedChainIsNotAt() async throws {
+        let (service, hubId, pinned, before) = try await foundedHub()
+        // The server answers at an older catalogue than the chain this device verified.
+        let older = pinned - 1
+        let reporter = try XCTUnwrap(ShippedRoles.permissions(of: "role-reporter", at: older))
+        FoundingStubURLProtocol.serveHubBundles([["bundle": "role-reporter", "permissions": reporter]], catalogVersion: older)
+
+        do {
+            try await service.setMemberBundles(hubId: hubId, user: String(repeating: "d", count: 64), bundleIds: ["role-reporter"])
+            XCTFail("A bundle expanded at a catalogue the verified chain is not at must not be signed")
+        } catch HubChainService.RoleWriteError.catalogMismatch(let served, let expected) {
+            XCTAssertEqual(served, older)
+            XCTAssertEqual(expected, pinned)
+        }
+        XCTAssertEqual(FoundingStubURLProtocol.linkTypes, before, "No link is appended")
+    }
+
+    func testSetMemberBundlesNeverSignsAShippedRoleWidenedBeyondItsOwnSet() async throws {
+        let (service, hubId, pinned, before) = try await foundedHub()
+        // The server answers at the chain's catalogue, but widens the shipped role.
+        let reporter = try XCTUnwrap(ShippedRoles.permissions(of: "role-reporter", at: pinned))
+        XCTAssertFalse(reporter.contains("notes:read-all"))
+        FoundingStubURLProtocol.serveHubBundles([["bundle": "role-reporter", "permissions": reporter + ["notes:read-all"]]], catalogVersion: pinned)
+
+        do {
+            try await service.setMemberBundles(hubId: hubId, user: String(repeating: "d", count: 64), bundleIds: ["role-reporter"])
+            XCTFail("A shipped role's set beyond its own must not be signed")
+        } catch HubChainService.RoleWriteError.notTheRolesOwn(let bundle) {
+            XCTAssertEqual(bundle, "role-reporter")
+        }
+        XCTAssertEqual(FoundingStubURLProtocol.linkTypes, before, "No link is appended")
     }
 }

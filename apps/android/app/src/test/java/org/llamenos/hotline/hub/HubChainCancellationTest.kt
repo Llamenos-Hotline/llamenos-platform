@@ -231,7 +231,7 @@ class HubChainCancellationTest {
                     if (hub == "hub-b") hubBVerifying.countDown()
                     verified(hub)
                 }
-                "vocabulary" -> """{"roleManagement":"roles:manage","readerPurposes":{}}"""
+                "vocabulary" -> """{"roleManagement":"roles:manage","readerPurposes":{},"catalogVersion":1}"""
                 "verifyInvite" -> """{"hub":"hub-a","inviter":"$inviter","inviteCodeHash":"h","bundles":[]}"""
                 else -> error("unexpected crate op $op")
             }

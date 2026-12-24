@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, notInArray } from 'drizzle-orm'
+import { and, asc, eq, inArray, notInArray, sql } from 'drizzle-orm'
 import type {
   AssignedNumber,
   ChannelAssignmentStatus,
@@ -15,7 +15,7 @@ import { hubChannelSwitchedOn } from './messaging-config'
 import { ServiceError } from './service-error'
 
 /** What a query or write needs: a `Database` or an open transaction on it. */
-type Executor = Pick<Database, 'select' | 'insert' | 'update' | 'delete'>
+type Executor = Pick<Database, 'select' | 'insert' | 'update' | 'delete' | 'execute'>
 
 export interface HubNumber {
   id: string
@@ -369,8 +369,16 @@ export async function loadChannelAssignments(db: Executor): Promise<ChannelAssig
   }
 }
 
+/**
+ * Refuse a hub that does not exist or is not active, and hold it so until the
+ * caller's transaction ends: the row is read `FOR SHARE`, so a deletion or an
+ * archive of it waits for what the caller writes for it, and one already under way
+ * is waited for and then seen (404 or 409) — never a write for a hub that is gone,
+ * failing on the foreign key as a 500 (#4030). Call it inside the transaction that
+ * writes for the hub.
+ */
 async function requireActiveHub(db: Executor, hubId: string): Promise<void> {
-  const [row] = await db.select({ status: hubs.status }).from(hubs).where(eq(hubs.id, hubId)).limit(1)
+  const [row] = await db.select({ status: hubs.status }).from(hubs).where(eq(hubs.id, hubId)).for('share').limit(1)
   if (!row) throw new ServiceError(404, 'No such hub')
   if (row.status !== 'active') throw new ServiceError(409, 'An archived hub cannot be given a channel or a number')
 }
@@ -425,6 +433,21 @@ export async function assignNumber(db: Executor, rawNumber: string, hubId: strin
 }
 
 /**
+ * Serialise every change to the set of active hubs, until the caller's transaction
+ * ends (#4030). Whether a hub keeps the channels nobody assigned is decided from
+ * that set ({@link keepChannelsForSoleHub}), so the decision and the change it is
+ * made for must be one step: two creations that both read "no active hub" would
+ * both keep nothing, and a creation that read a sole hub another transaction was
+ * deleting would write for a hub that is gone. Taken first in the transaction,
+ * before any row lock, by every write that adds a hub to the set, removes one, or
+ * deletes a hub. Under READ COMMITTED each statement after it sees what the
+ * previous holder committed.
+ */
+export async function lockActiveHubSet(db: Executor): Promise<void> {
+  await db.execute(sql`SELECT pg_advisory_xact_lock(hashtext('hubs:active-set'))`)
+}
+
+/**
  * Make the one active hub's implicit channels its own, before the set of active
  * hubs changes. With one active hub and nothing assigned, every configured channel
  * reaches that hub (`only-hub`). Run it in the same transaction, before:
@@ -434,10 +457,13 @@ export async function assignNumber(db: Executor, rawNumber: string, hubId: strin
  *   choosing it, to whichever hub is next the only active one, and its contacts'
  *   messages would be sealed to that hub's readers. Kept, they stay with the
  *   archived hub (`archived-hub`) until reassigned or the hub is reactivated.
+ * It takes {@link lockActiveHubSet} itself, so the set it reads cannot change
+ * before the caller's change commits; call it first in the transaction.
  * Returns what was assigned, or null when nothing was (not exactly one hub is
  * active, or every configured channel already has a hub).
  */
 export async function keepChannelsForSoleHub(db: Executor): Promise<HubKeptChannels | null> {
+  await lockActiveHubSet(db)
   const active = await loadActiveHubIds(db)
   if (active.length !== 1) return null
   const [hubId] = active
