@@ -330,3 +330,32 @@ struct MissedTapNotice: View {
             .onAppear { UIAccessibility.post(notification: .announcement, argument: message) }
     }
 }
+
+// MARK: - UI-test hook
+
+#if UI_TESTING
+/// UI-test hook (#4065). With the `--test-banner-on-press` launch argument, a 200pt banner
+/// lands in the shell's banner area the moment a finger first goes down, and stays: what a
+/// hub notice arriving mid-tap does. XCUITests press a one-tap control through it and
+/// assert the control still acted. Compiled only into UI_TESTING builds.
+struct TestLateBanner: View {
+    @Environment(PressHold.self) private var pressHold: PressHold?
+    @State private var shown = false
+    private let enabled = ProcessInfo.processInfo.arguments.contains("--test-banner-on-press")
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if shown {
+                Color.orange
+                    .frame(height: 200)
+                    .frame(maxWidth: .infinity)
+                    .accessibilityElement()
+                    .accessibilityIdentifier("test-late-banner")
+            }
+        }
+        .onChange(of: pressHold?.isHeld ?? false) { _, held in
+            if enabled, held { shown = true }
+        }
+    }
+}
+#endif

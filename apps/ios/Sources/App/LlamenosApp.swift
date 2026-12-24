@@ -97,6 +97,10 @@ struct LlamenosApp: App {
                                     deviceIdentityService: appState.deviceIdentityService
                                 )
                             }
+
+                            #if UI_TESTING
+                            TestLateBanner()
+                            #endif
                         }
                         .holdHeightWhilePressed()
 
