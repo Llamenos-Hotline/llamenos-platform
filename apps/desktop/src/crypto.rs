@@ -551,6 +551,9 @@ impl CryptoState {
                 .map_err(|e| format!("The stored device key is unreadable: {e}"))?,
             None => return Err("No device key is stored".to_string()),
         };
+        // Before the attempt is counted: a KDF that cannot start its lane
+        // threads checked no PIN, so it must not move the count toward the wipe.
+        kdf_params::start_lane_pool().map_err(|e| e.to_string())?;
         let failed = vault.begin_attempt(now_ms)?;
 
         match device_keys::unlock_device_keys(&data, pin) {

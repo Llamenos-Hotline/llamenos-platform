@@ -108,6 +108,14 @@ fn lane_pool() -> Result<std::sync::Arc<rayon::ThreadPool>, KdfError> {
     Ok(pool)
 }
 
+/// Start the Argon2id lane pool now, if it is not running yet. A PIN unlock
+/// calls this BEFORE it counts the attempt: once the pool is up a derivation
+/// cannot fail to start its lanes, so a pool that cannot start is reported as
+/// that, and never costs an attempt toward the wipe.
+pub fn start_lane_pool() -> Result<(), KdfError> {
+    lane_pool().map(drop)
+}
+
 /// The crate's one Argon2id call: Argon2id v0x13 over `credential` and `salt`
 /// with the given cost, into a 32-byte key that is wiped on drop.
 ///
