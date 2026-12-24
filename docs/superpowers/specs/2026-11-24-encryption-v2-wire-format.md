@@ -1050,7 +1050,10 @@ anchors do not move. A link written to the restored server before the lost links
 holds a `seq` that some client anchored with a different link, so for that client the hub is a
 fork for good. That is the rewrite this section exists to refuse, and the self-hosting restore
 procedure says to let members' devices reconnect before anyone changes roles. Epoch links and grants
-(stage 2) and user sigchains have their own restore cases; this amendment does not cover them.
+(stage 2) have their own restore case; this amendment does not cover it. A user's own sigchain
+follows the same held-chain rule from the client side (#3729, docs/protocol/crypto/hmac-and-device-keys.md
+"The verified head"): an empty or shorter served chain that is a strict prefix of the held one gets the
+held links back byte for byte, and the rollback guard then runs on the re-fetched chain.
 
 *Amended by #3133.* **The invite anchor.** Creating an invite records the bundles the inviter chose
 and the anchor `{hub, seq, hash}` from the inviter's own verified chain. The anchor also travels in
