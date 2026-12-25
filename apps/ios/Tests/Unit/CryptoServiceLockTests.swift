@@ -331,24 +331,39 @@ struct PendingWipeTests {
         #expect(keychain.pendingWipe.recordedIdentity == nil)
     }
 
+    /// A Keychain that cannot be read cannot tell the identity a wipe was for from another:
+    /// the wipe stays owed, and the marker is kept.
+    @Test func anUnreadableKeychainNeverDropsAnOutstandingWipe() {
+        let (_, keychain, _) = services()
+        defer { keychain.pendingWipe.clear() }
+        keychain.pendingWipe.record(identity: "the identity a wipe was for")
+        keychain.secItemCopyMatching = { _, _ in errSecInteractionNotAllowed }
+
+        #expect(keychain.wipeIsOutstanding())
+        #expect(keychain.pendingWipe.recordedIdentity == "the identity a wipe was for")
+    }
+
     /// A wipe of identity A took, but its marker's removal did not reach the disk. Identity B,
     /// created since, must unlock, and the marker is dropped.
     @Test func aMarkerLeftByAWipeThatTookNeverTouchesAnIdentityCreatedSince() throws {
         let (crypto, keychain, auth) = services()
         _ = try auth.createNewIdentity(pin: pin, enableBiometric: false)
         let identityA = keychain.identityFingerprint()
+        #expect(identityA != nil && identityA != KeychainService.noIdentity)
         crypto.lock()
         defer {
             auth.logout()
             keychain.pendingWipe.clear()
         }
         #expect(keychain.deleteAllForWipe(), "A is wiped")
-        keychain.pendingWipe.record(identity: identityA)
+        keychain.pendingWipe.record(identity: identityA!)
         auth.loadPersistedState()
 
         _ = try auth.createNewIdentity(pin: pin, enableBiometric: false)
         crypto.lock()
         #expect(keychain.identityFingerprint() != identityA)
+        // Creating B drops the marker itself; put it back, as a launch would find it on disk.
+        keychain.pendingWipe.record(identity: identityA!)
 
         #expect(!keychain.wipeIsOutstanding())
         #expect(keychain.pendingWipe.recordedIdentity == nil, "the stale marker is dropped")

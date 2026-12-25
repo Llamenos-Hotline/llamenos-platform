@@ -75,6 +75,11 @@ final class KeychainService: @unchecked Sendable {
 
     /// Deletes the Keychain items a query matches. Tests replace it to make a delete fail.
     var secItemDelete: (CFDictionary) -> OSStatus = { SecItemDelete($0) }
+    /// Reads the Keychain item a query matches, for ``retrieve(key:)``. Tests replace it to make
+    /// a read fail.
+    var secItemCopyMatching: (CFDictionary, UnsafeMutablePointer<CFTypeRef?>?) -> OSStatus = {
+        SecItemCopyMatching($0, $1)
+    }
 
     /// Runs a delete, and once more if it fails. Answers whether the items are gone (a delete
     /// that finds nothing has left nothing behind). A wipe, logout or reset whose delete did
@@ -176,7 +181,7 @@ final class KeychainService: @unchecked Sendable {
         ]
 
         var result: AnyObject?
-        let status = SecItemCopyMatching(query as CFDictionary, &result)
+        let status = secItemCopyMatching(query as CFDictionary, &result)
 
         if status == errSecItemNotFound {
             return nil
@@ -267,22 +272,39 @@ final class KeychainService: @unchecked Sendable {
 
     /// What ``identityFingerprint()`` answers when no identity is stored.
     static let noIdentity = "none"
+    /// What a wipe records when the identity it is for could not be read: it is owed for
+    /// whatever identity is stored, until new keys replace it (``newIdentityStored()``).
+    static let unknownIdentity = "unknown"
+
+    /// A wipe owed in this run whose marker could not be written: no unlock goes ahead in this
+    /// run either way.
+    private var unrecordedWipe: String?
 
     /// Names the identity stored here, for ``PendingWipe``: a SHA-256 of its PIN-encrypted keys
     /// (already ciphertext, so the hash says nothing about the user), or ``noIdentity``. A new
-    /// identity has new keys, so it never matches the one a wipe was for.
-    func identityFingerprint() -> String {
-        guard let keys = try? retrieve(key: KeychainKey.encryptedKeys) else { return Self.noIdentity }
-        return SHA256.hash(data: keys).map { String(format: "%02x", $0) }.joined()
+    /// identity has new keys, so it never matches the one a wipe was for. Nil when the Keychain
+    /// cannot be read: that is never taken to mean "no identity".
+    func identityFingerprint() -> String? {
+        do {
+            guard let keys = try retrieve(key: KeychainKey.encryptedKeys) else { return Self.noIdentity }
+            return SHA256.hash(data: keys).map { String(format: "%02x", $0) }.joined()
+        } catch {
+            return nil
+        }
     }
 
     /// Whether a panic or remote wipe of the identity stored now is still owed: no unlock may
     /// go ahead while it is. A marker naming another identity is left from a wipe that took
-    /// (only the marker's removal did not), and is dropped here, never acted on.
+    /// (only the marker's removal did not), and is dropped here, never acted on. A Keychain
+    /// that cannot be read cannot tell the two apart, so the wipe stays owed.
     func wipeIsOutstanding() -> Bool {
-        guard let recorded = pendingWipe.recordedIdentity else { return false }
-        if recorded == identityFingerprint() { return true }
+        guard let recorded = pendingWipe.recordedIdentity ?? unrecordedWipe else { return false }
+        guard let current = identityFingerprint() else { return true }
+        if recorded == current || (recorded == Self.unknownIdentity && current != Self.noIdentity) {
+            return true
+        }
         pendingWipe.clear()
+        unrecordedWipe = nil
         return false
     }
 
@@ -290,10 +312,25 @@ final class KeychainService: @unchecked Sendable {
     /// ahead (so a delete that fails, or a process that ends part-way, is retried at the next
     /// launch and before every unlock) and removed once the delete has taken.
     func deleteAllForWipe() -> Bool {
-        pendingWipe.record(identity: identityFingerprint())
-        guard deleteAll() else { return false }
+        let doomed = identityFingerprint() ?? Self.unknownIdentity
+        pendingWipe.record(identity: doomed)
+        guard deleteAll() else {
+            // The keys are still here: name them, if they can be read now. A marker that cannot
+            // be written still refuses every unlock in this run.
+            let named = identityFingerprint() ?? doomed
+            if !pendingWipe.record(identity: named) { unrecordedWipe = named }
+            return false
+        }
+        unrecordedWipe = nil
         pendingWipe.clear()
         return true
+    }
+
+    /// New device keys were stored over whatever was there: no key material a wipe was owed
+    /// for is left in the Keychain, so nothing is owed any more.
+    func newIdentityStored() {
+        unrecordedWipe = nil
+        pendingWipe.clear()
     }
 
     /// Delete all items for this service. Used during account reset / logout. Answers whether

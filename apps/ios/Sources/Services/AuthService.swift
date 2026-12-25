@@ -182,6 +182,8 @@ final class AuthService {
             keychainService.delete(key: KeychainKey.ownUserChain)
         }
         try keychainService.store(key: KeychainKey.encryptedKeys, data: try JSONEncoder().encode(encrypted))
+        // These keys replaced any a wipe was still owed for (#4065).
+        keychainService.newIdentityStored()
         // Device ID for the sigchain.
         try keychainService.storeString(encrypted.state.deviceId, key: KeychainKey.deviceID)
     }

@@ -336,7 +336,7 @@ final class WipeServiceTests: XCTestCase {
             keychainService.deleteAll()
             marker.clear()
         }
-        marker.record(identity: keychainService.identityFingerprint())
+        marker.record(identity: try XCTUnwrap(keychainService.identityFingerprint()))
 
         let state = AppState(hubContext: HubContext(), pendingWipe: marker)
 
