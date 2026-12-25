@@ -18,6 +18,7 @@ import { mountedApi } from '../site/src/utils/worker-routes'
 import { cleanupTmpDirs, tmpDir } from './helpers/tmp'
 
 const ROOT = join(import.meta.dir, '..')
+afterAll(cleanupTmpDirs)
 const read = (path: string) => readFileSync(join(ROOT, path), 'utf8')
 
 /** The string literals of the array literal that follows `name`'s declaration in `source`. */
@@ -165,7 +166,6 @@ describe('NEVER_QUEUED_IDENTITY_PATHS (#4083)', () => {
  * key-material write the audit sees — a form it cannot read must throw, never pass.
  */
 describe('the key-material route audit reads every form a route can be declared in (#4087)', () => {
-  afterAll(cleanupTmpDirs)
 
   /** A worker whose `app.ts` mounts `routes/leaf.ts` (and what the test adds) under `/api`. */
   function workerWith(files: Record<string, string>, appMount = "import { leaf } from './routes/leaf'\napi.route('/leaf', leaf)"): string {
