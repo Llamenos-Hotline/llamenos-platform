@@ -928,16 +928,21 @@ export async function useScenarioHub(
  * axiom) — so an absence asserted about clock-in-driven behaviour (heartbeats,
  * voice registration) can only be asserted for a user no other spec can clock in.
  * A fresh volunteer in a fresh hub is that user. Returns the hub id.
+ *
+ * The hub is founded by a hub admin of the scenario's own, not the shared admin
+ * (#4069): nothing here needs the shared admin in it, and every hub it joins is
+ * one more its clients in every worker verify and maintain after unlock.
  */
 export async function useScenarioVolunteer(
   page: Page,
   request: APIRequestContext,
   namePrefix: string,
 ): Promise<string> {
-  const { createHubViaApi, createBrowserVolunteerViaApi } = await import('./api-helpers')
+  const { createHubViaApi, createBrowserVolunteerViaApi, createScenarioHubAdminViaApi } = await import('./api-helpers')
   const suffix = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
-  const hubId = await createHubViaApi(request, `${namePrefix}-${suffix}`)
-  const volunteer = await createBrowserVolunteerViaApi(request, { hubId })
+  const hubAdmin = await createScenarioHubAdminViaApi(request)
+  const hubId = await createHubViaApi(request, `${namePrefix}-${suffix}`, undefined, hubAdmin.seedHex)
+  const volunteer = await createBrowserVolunteerViaApi(request, { hubId, hubAdminSeed: hubAdmin.seedHex })
   await page.addInitScript((id) => {
     (window as unknown as Record<string, unknown>).__TEST_WORKER_HUB = id
   }, hubId)

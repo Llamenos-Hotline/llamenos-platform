@@ -272,11 +272,13 @@ export async function createHubViaApi(
   name: string,
   /** IANA zone the hub's shift schedules are written in; the server's default (UTC) when omitted. */
   timezone?: string,
+  /** The founder: the shared test admin unless a scenario has a hub admin of its own ({@link createScenarioHubAdminViaApi}). */
+  founderSeed: string = ADMIN_SEED,
 ): Promise<string> {
   const { status, data } = await foundHubViaApi<{ hub?: { id: string } }>(request, {
     name,
     ...(timezone ? { timezone } : {}),
-  })
+  }, founderSeed)
   if (status !== 201 && status !== 200) {
     throw new Error(`Failed to create hub "${name}": POST /api/hubs returned ${status} ${JSON.stringify(data)}`)
   }
@@ -325,6 +327,28 @@ export async function createOwnHubViaApi(
 ): Promise<string> {
   const suffix = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
   return createHubViaApi(request, `${namePrefix}-${suffix}`)
+}
+
+/**
+ * A hub admin of one scenario's own (#4069): a fresh identity, promoted to
+ * super-admin through the dev surface, that founds the scenario's hub through
+ * the API and never signs in to a browser.
+ *
+ * Every hub the shared test admin founds makes it a member, and every admin
+ * client of that user, in every worker, verifies and maintains each of its
+ * hubs after unlock: by mid-run of the desktop suite it was in 36 hubs, and
+ * that background work inflated every spec's (#4056). A scenario that only
+ * needs a hub for a user of its own — not the shared admin in it — founds it
+ * with this admin instead, so the shared admin's hub count does not grow.
+ */
+export async function createScenarioHubAdminViaApi(request: APIRequestContext): Promise<{ seedHex: string; pubkey: string }> {
+  const { seedHex, pubkey } = generateTestKeypair()
+  const { status, data } = await devPost(request, '/test-promote-admin', { pubkey })
+  if (status !== 200) throw new Error(`POST /api/test-promote-admin for a scenario hub admin returned ${status} ${JSON.stringify(data)}`)
+  // A hub's admins read what the server seals for them through a registered
+  // device key (#1034), as the shared admin's is registered by global-setup.
+  await registerDeviceKeyViaApi(request, seedHex)
+  return { seedHex, pubkey }
 }
 
 /**
@@ -629,7 +653,14 @@ export type CreateVolunteerResult = CreateUserResult
  */
 export async function createUserViaApi(
   request: APIRequestContext,
-  options?: { name?: string; phone?: string; roleIds?: string[]; hubId?: string },
+  options?: {
+    name?: string
+    phone?: string
+    roleIds?: string[]
+    hubId?: string
+    /** Who creates the account and signs the hub role: the shared test admin unless the hub has an admin of its own ({@link createScenarioHubAdminViaApi}). */
+    hubAdminSeed?: string
+  },
 ): Promise<CreateUserResult> {
   const name = options?.name ?? uniqueName('TestUser')
   const phone = options?.phone ?? uniquePhone()
@@ -640,14 +671,15 @@ export async function createUserViaApi(
   const path = options?.hubId ? `/hubs/${options.hubId}/users` : '/users'
   // Under a hub the route creates the account only; the hub role is a signed
   // role_grant on the hub's chain, which the admin's device appends (#3133).
+  const adminSeed = options?.hubAdminSeed ?? ADMIN_SEED
   const { status } = await apiPost(request, path, {
     name, phone, roleIds: options?.hubId ? [] : roleIds, pubkey,
-  })
+  }, adminSeed)
 
   if (status !== 200 && status !== 201) {
     throw new Error(`Failed to create user: ${status}`)
   }
-  if (options?.hubId && roleIds.length > 0) await setHubMemberBundlesViaChain(request, options.hubId, ADMIN_SEED, pubkey, roleIds)
+  if (options?.hubId && roleIds.length > 0) await setHubMemberBundlesViaChain(request, options.hubId, adminSeed, pubkey, roleIds)
 
   return { pubkey, seedHex, nsec: seedHex, deviceKey: seedHex, name, phone }
 }
@@ -744,7 +776,7 @@ export async function deleteUserViaApi(
  */
 export async function createBrowserVolunteerViaApi(
   request: APIRequestContext,
-  options?: { name?: string; phone?: string; roleIds?: string[]; hubId?: string },
+  options?: Parameters<typeof createUserViaApi>[1],
 ): Promise<CreateUserResult> {
   const user = await createUserViaApi(request, options)
   await registerDeviceKeyViaApi(request, user.seedHex, importedDeviceHpkeRecipient(user.seedHex).pubkeyHex)
