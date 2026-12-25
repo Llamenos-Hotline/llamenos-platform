@@ -4,8 +4,11 @@ import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.runTest
-import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.encodeToJsonElement
+import kotlinx.serialization.json.put
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.llamenos.hotline.InMemoryKeyValueStore
@@ -127,18 +130,25 @@ class OfflineQueueRefusalTest {
         val backend = ScriptedBackend { Answer(201, "{}") }
         assertEquals(null, queueAgainst(backend).enqueue(chainPath, "POST", link))
 
-        val stored = QueuedOperation(
-            id = "stored", type = QueuedOperationType.GENERIC_WRITE, path = chainPath, method = "POST",
-            body = link, queuedAt = "2026-12-01T00:00:00Z",
+        // As an earlier build stored it: typed ROLE_CHANGE, a type this build no longer has, and
+        // queued ahead of a note — which must survive the unknown type and still be sent.
+        val chainOp = buildJsonObject {
+            put("id", "stored-chain"); put("type", "ROLE_CHANGE"); put("path", chainPath); put("method", "POST")
+            put("body", link); put("queuedAt", "2026-12-01T00:00:00Z")
+        }
+        val note = QueuedOperation(
+            id = "stored-note", type = QueuedOperationType.NOTE_CREATE, path = notePath, method = "POST",
+            body = queuedNote, queuedAt = "2026-12-01T00:00:01Z",
         )
-        store.store("offline-queue", Json.encodeToString(listOf(stored)))
+        store.store("offline-queue", JsonArray(listOf(chainOp, Json.encodeToJsonElement(note))).toString())
         val queue = queueAgainst(backend)
-        assertEquals(1, queue.getQueue().size)
+        assertEquals(listOf("stored-chain", "stored-note"), queue.getQueue().map { it.id })
+        assertEquals(QueuedOperationType.GENERIC_WRITE, queue.getQueue().first().type)
 
         queue.replay()
 
         assertEquals(emptyList<QueuedOperation>(), queue.getQueue())
-        assertEquals("never sent", 0, backend.sent.size)
+        assertEquals("the chain append is never sent; the note is", listOf(notePath), backend.sent.map { it.path })
     }
 
     @Test

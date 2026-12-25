@@ -54,7 +54,12 @@ data class Refusal(
 @Serializable
 data class QueuedOperation(
     val id: String,
-    val type: QueuedOperationType,
+    /**
+     * What the write is, for the banner's label. A type this build does not know (one a build
+     * since retired, or a newer one) reads as [QueuedOperationType.GENERIC_WRITE]: the type
+     * only labels the write, and an unknown one must not make the whole stored queue unreadable.
+     */
+    val type: QueuedOperationType = QueuedOperationType.GENERIC_WRITE,
     /** API path (e.g., "/api/notes") */
     val path: String,
     /** HTTP method (POST, PUT, PATCH, DELETE) */
@@ -93,6 +98,8 @@ class OfflineQueue @Inject constructor(
     private val json = Json {
         ignoreUnknownKeys = true
         encodeDefaults = true
+        // An unknown operation type reads as the default (see QueuedOperation.type).
+        coerceInputValues = true
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
