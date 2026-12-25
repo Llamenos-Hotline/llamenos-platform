@@ -157,7 +157,7 @@ class AdminJobRunnerUserWorkFirstTest {
     private val store = InMemoryKeyValueStore()
     private val service = HubChainService(backend.apiService, crypto, store, GroupKeysService(backend.apiService, crypto, store))
 
-    private fun intent(who: String) = buildJsonObject { put("type", "roleGrant"); put("who", who) }
+    private fun intent(who: String) = buildJsonObject { put("type", "bundlePolicy"); put("who", who) }
 
     /** Background maintenance as a real job runs it: one append per hub, through the hub's queue. */
     private val topUp = AdminJobRunner.Job(

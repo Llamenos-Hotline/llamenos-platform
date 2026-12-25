@@ -56,6 +56,14 @@ class AdminJobRunner internal constructor(
      * Run every applicable job in every hub of [hubIds]; one failure never stops the
      * others, and cancellation stops them all. Off the caller's dispatcher, so
      * [running] is released even if that dispatcher never runs again (#3653).
+     *
+     * A user's chain work goes first (#4074, desktop #4069): one hub and one step (a
+     * chain check or a job) at a time, each entering its hub's queue only when it is
+     * about to run, so the background holds at most one hub's queue, for one item. A
+     * user write in another hub never waits for it, whatever the number of hubs; one in
+     * that hub waits for the one item, and the hub's FIFO queue keeps every append in
+     * order and lets the background through after it. Never queue the hubs' checks or
+     * jobs ahead of time (`AdminJobRunnerUserWorkFirstTest`).
      */
     suspend fun run(hubIds: List<String>, signer: String): Unit = withContext(Dispatchers.Default) {
         if (!running.tryLock()) return@withContext
