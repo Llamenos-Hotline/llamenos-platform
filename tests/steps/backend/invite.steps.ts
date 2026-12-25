@@ -17,6 +17,7 @@ import {
   redeemInviteViaApi,
   seedHexToPubkey,
   simulatedClientIp,
+  uniqueName,
   ADMIN_SEED,
 } from '../../api-helpers'
 import { founderHead, inviteAnchorViaChain, inviteFieldsViaChain, readChainViaApi, setHubMemberBundlesViaChain } from '../../hub-chain-helpers'
@@ -327,7 +328,7 @@ Given('a hub of its own admin, with a custodian role whose only holder invites a
   // Not the shared admin: a super-admin's bundle confers every permission, so
   // no group of a hub it founds is ever memberless.
   const admin = await createScenarioHubAdminViaApi(request)
-  const hubId = await createHubViaApi(request, `first-member-${Date.now()}`, undefined, admin.seedHex)
+  const hubId = await createHubViaApi(request, uniqueName('first-member'), undefined, admin.seedHex)
   const custodian = await createRoleViaApi(request, { hubId, permissions: [UNHELD_PERMISSION], seedHex: admin.seedHex })
   const inviterRole = await createRoleViaApi(request, { hubId, permissions: [UNHELD_PERMISSION, 'invites:create'], seedHex: admin.seedHex })
   const inviter = await createUserViaApi(request, { hubId, roleIds: [inviterRole.id], hubAdminSeed: admin.seedHex })
