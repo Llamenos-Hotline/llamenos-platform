@@ -565,7 +565,7 @@ describe('a delivery that arrives at another hub\'s webhook', () => {
   // Neither says whose the message is: the receiving number or the channel does.
   it.each(TRANSPORTS)('%s: is stored in the hub it was given to, once, and nothing in the other', async (transport) => {
     const { hubId, number } = await owningHub(readersOf(transport))
-    const otherHub = await makeHub()
+    const otherHub = await makeHub({ groups: readersOf(transport) })
     const message = delivery(transport, { hubId: otherHub, to: number })
 
     const answer = await send(message, otherHub)
@@ -584,7 +584,7 @@ describe('a delivery that arrives at another hub\'s webhook', () => {
     '%s: the receiving number decides, whatever the other hub has switched on',
     async (transport) => {
       const { hubId, number } = await owningHub(readersOf(transport))
-      const otherHub = await makeHub({ channels: { sms: true, whatsapp: true, signal: true } })
+      const otherHub = await makeHub({ channels: { sms: true, whatsapp: true, signal: true }, groups: readersOf(transport) })
       expect((await send(delivery(transport, { hubId: otherHub, to: number }), otherHub)).status).toBe(200)
       expect(await messagesOf(hubId)).toHaveLength(1)
       expect(await conversationsOf(otherHub)).toEqual([])
@@ -664,7 +664,7 @@ describe("what a hub's own administrator switches", () => {
     const number = uniqueNumber()
     // The assigned hub has recorded no switches at all.
     const hubId = await makeHub({ numbers: numberless(channel) ? [] : [number], groups: readersOf(transport) })
-    const otherHub = await makeHub()
+    const otherHub = await makeHub({ groups: readersOf(transport) })
     if (numberless(channel)) await replaceAssignedChannels(db, hubId, [channel])
 
     await throughEverySwitch(otherHub, channel, async () => {
@@ -678,8 +678,8 @@ describe("what a hub's own administrator switches", () => {
 
   it.each(transports)('%s: nor do they decide anything while nothing is assigned', async (transport) => {
     const channel = CHANNEL[transport]
-    const hubId = await makeHub({ channels: { [channel]: true } })
-    const otherHub = await makeHub()
+    const hubId = await makeHub({ channels: { [channel]: true }, groups: readersOf(transport) })
+    const otherHub = await makeHub({ groups: readersOf(transport) })
     const message = delivery(transport, { hubId, to: uniqueNumber() })
 
     await throughEverySwitch(otherHub, channel, async () => {
@@ -695,7 +695,7 @@ describe('a channel no instance administrator has assigned, with several hubs', 
   it.each(TRANSPORTS)('%s: is refused until it is, and then stored once', async (transport) => {
     const channel = CHANNEL[transport]
     const hubId = await makeHub({ groups: readersOf(transport) })
-    const otherHub = await makeHub()
+    const otherHub = await makeHub({ groups: readersOf(transport) })
     const message = delivery(transport, { hubId, to: uniqueNumber() })
 
     const refused = await send(message, hubId)
