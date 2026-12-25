@@ -42,15 +42,16 @@ import { createUserViaApi } from './api-helpers'
  * hub comes from the user's memberships (#1708) the client is always in a real
  * hub, so the simulation has to name the same one.
  *
- * `useScenarioHub` creates a hub, grants the admin membership, pins the client
- * to it and logs in; the returned id is what every simulate call below passes.
+ * `useScenarioHub` signs in a hub admin of the scenario's own, founds a hub as
+ * them, pins the client to it and logs in; the returned id is what every
+ * simulate call below passes.
  */
 async function simulationHub(
   page: import('@playwright/test').Page,
   request: import('@playwright/test').APIRequestContext,
   name: string,
 ): Promise<string> {
-  return useScenarioHub(page, request, name)
+  return (await useScenarioHub(page, request, name)).hubId
 }
 
 test.describe('Call Simulation', () => {

@@ -32,17 +32,19 @@
  */
 import { test, expect, type APIRequestContext, type Browser, type ConsoleMessage, type Page } from '@playwright/test'
 import {
-  loginAsAdmin,
+  foundScenarioHubAs,
   loginAsVolunteer,
   inviteVolunteerAndJoin,
+  signInScenarioHubAdmin,
   TestIds,
 } from './helpers'
 import {
   apiGet,
-  createOwnHubViaApi,
   enableMessagingViaApi,
+  seedHexToPubkey,
   uniquePhone,
 } from './api-helpers'
+import { firstMemberRotationsFor } from './v2-keyring-helpers'
 import { EXPECTED_CONSOLE_ERRORS } from './console-guard'
 import { simulateIncomingMessage, uniqueCallerNumber } from './simulation-helpers'
 import { conversationLabel } from './conversation-seeding'
@@ -121,16 +123,35 @@ async function openConversation(page: Page, label: string) {
 }
 
 /**
- * Log in as admin in a browser context of its own, pinned to `hubId`, and
- * leave it running: an admin client that stays online alongside the
- * volunteer's, the way a staffed hotline has one.
+ * A hub of this test's own, founded by an admin of its own, with that admin
+ * signed in in a browser context of its own, browsing it — and left running:
+ * an admin client that stays online alongside the volunteer's, the way a
+ * staffed hotline has one.
+ *
+ * Not the shared admin (#4069): a hub it founds is maintained by every client
+ * of that admin in every worker at once, and the invite this test makes in it
+ * lost three head races to them and failed (`signInScenarioHubAdmin`). The hub
+ * is never deleted (#2524).
  */
-async function openAdminClient(browser: Browser, hubId: string) {
+async function openScenarioAdminClient(browser: Browser, request: APIRequestContext) {
+  const context = await browser.newContext()
+  const page = await context.newPage()
+  const consoleErrors = watchConsole(page)
+  const admin = await signInScenarioHubAdmin(page, request)
+  const hubId = await foundScenarioHubAs(request, admin, 'decrypt')
+  await pinHubBeforeLoad(page, hubId)
+  await loginAsVolunteer(page, admin.seedHex)
+  await expectBrowsingHub(page, hubId)
+  return { context, page, consoleErrors, hubId, adminSeed: admin.seedHex }
+}
+
+/** The same admin's device, back online in a browser context of its own, browsing `hubId`. */
+async function reopenAdminClient(browser: Browser, adminSeed: string, hubId: string) {
   const context = await browser.newContext()
   const page = await context.newPage()
   const consoleErrors = watchConsole(page)
   await pinHubBeforeLoad(page, hubId)
-  await loginAsAdmin(page)
+  await loginAsVolunteer(page, adminSeed)
   await expectBrowsingHub(page, hubId)
   return { context, page, consoleErrors }
 }
@@ -146,13 +167,22 @@ async function volunteerWithUnclaimedMessage(
   adminPage: Page,
   request: APIRequestContext,
   hubId: string,
+  /** The hub's admin, who gives it the thread's reader groups. */
+  adminSeed: string,
 ) {
   await enableMessagingViaApi(request, ['sms'])
 
   // Created through the admin UI so the volunteer lands in this hub with the
   // Volunteer role, exactly as a real invite would.
   const volunteerName = `DecryptVol-${Date.now()}`
-  const volunteerSeed = await inviteVolunteerAndJoin(adminPage, volunteerName, uniquePhone())
+  const volunteerSeed = await inviteVolunteerAndJoin(adminPage, volunteerName, uniquePhone(), 'role-volunteer', adminSeed)
+
+  // #4077: the hub's own admin answers nothing, so the volunteer is the first
+  // member of a reader group, and admission rotates it as the client's
+  // `signMemberIn` does — not left to an admin client's `maintain-groups`
+  // backstop, which the seal and the claim below would otherwise race.
+  const rotations = firstMemberRotationsFor(hubId, seedHexToPubkey(volunteerSeed))
+  expect(rotations.length, `admission made no first-member rotation: ${JSON.stringify(rotations)}`).toBeGreaterThan(0)
 
   await pinHubBeforeLoad(page, hubId)
   await loginAsVolunteer(page, volunteerSeed)
@@ -177,6 +207,7 @@ async function volunteerWithUnclaimedMessage(
     body: preClaimBody,
     channel: 'sms',
     hubId,
+    adminSeed,
   })
   expect(inbound.conversationId, 'inbound message produced no conversation').toBeTruthy()
   return { senderNumber, label: await conversationLabel(request, hubId, inbound.conversationId), preClaimBody }
@@ -209,16 +240,13 @@ test.describe('server-written messages decrypt in the real client', () => {
 
   test('with an admin online, the claiming volunteer reads the messages from before the claim', async ({ browser, page, request }) => {
     const consoleErrors = watchConsole(page)
-    // A hub of this test's own, never deleted: the shared admin is a member of
-    // it, so every other worker's admin client polls it, and deleting it would
-    // put a `404 Hub not found` in whichever of them is running (#2524).
-    const hubId = await createOwnHubViaApi(request, 'decrypt')
 
     // --- An admin client is online for the whole exchange ----------------
-    const admin = await openAdminClient(browser, hubId)
+    const admin = await openScenarioAdminClient(browser, request)
+    const { hubId, adminSeed } = admin
     try {
       const { senderNumber, label, preClaimBody } =
-        await volunteerWithUnclaimedMessage(page, admin.page, request, hubId)
+        await volunteerWithUnclaimedMessage(page, admin.page, request, hubId, adminSeed)
 
       // --- The volunteer claims ------------------------------------------
       // The pre-claim message is sealed to the waiting thread-key generation
@@ -231,7 +259,7 @@ test.describe('server-written messages decrypt in the real client', () => {
 
       // A message after the claim is sealed to the volunteer at write time.
       const postClaimBody = `After claim ${Date.now()}`
-      await simulateIncomingMessage(request, { senderNumber, body: postClaimBody, channel: 'sms', hubId })
+      await simulateIncomingMessage(request, { senderNumber, body: postClaimBody, channel: 'sms', hubId, adminSeed })
 
       // --- Proof 1: the claimer reads BOTH, in the thread they claimed from
       // No navigation: the pre-claim message must open in place.
@@ -254,17 +282,14 @@ test.describe('server-written messages decrypt in the real client', () => {
 
   test('a claim made while no admin client was online is readable once one connects', async ({ browser, page, request }) => {
     const consoleErrors = watchConsole(page)
-    // A hub of this test's own, never deleted: the shared admin is a member of
-    // it, so every other worker's admin client polls it, and deleting it would
-    // put a `404 Hub not found` in whichever of them is running (#2524).
-    const hubId = await createOwnHubViaApi(request, 'decrypt')
 
     // The admin client exists only to create the volunteer, then goes away
     // before anything is claimed.
-    const setupAdmin = await openAdminClient(browser, hubId)
+    const setupAdmin = await openScenarioAdminClient(browser, request)
+    const { hubId, adminSeed } = setupAdmin
     let fixture: Awaited<ReturnType<typeof volunteerWithUnclaimedMessage>>
     try {
-      fixture = await volunteerWithUnclaimedMessage(page, setupAdmin.page, request, hubId)
+      fixture = await volunteerWithUnclaimedMessage(page, setupAdmin.page, request, hubId, adminSeed)
     } finally {
       await setupAdmin.context.close()
     }
@@ -278,7 +303,7 @@ test.describe('server-written messages decrypt in the real client', () => {
     // responders epoch, and only an admin device makes that grant. Any grant
     // the setup admin did not make before closing, this client's sync makes
     // (PROTOCOL.md §2.7, "Grants").
-    const lateAdmin = await openAdminClient(browser, hubId)
+    const lateAdmin = await reopenAdminClient(browser, adminSeed, hubId)
     try {
       // --- Proof: the claimer's open thread now reads the pre-claim message
       await expectVolunteerReads(page.getByTestId(TestIds.CONVERSATION_THREAD), preClaimBody)

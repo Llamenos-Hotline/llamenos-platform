@@ -103,6 +103,8 @@ export interface SimulateIncomingMessageOptions {
    * default the hub has them ({@link ensureThreadReaders}).
    */
   readerGroups?: boolean
+  /** Who creates the reader groups ({@link ensureThreadReaders}): the hub's admin, the shared test admin by default. */
+  adminSeed?: string
 }
 
 export interface SimulateOutboundMessageOptions {
@@ -323,7 +325,7 @@ export async function simulateIncomingMessage(
   // the hub has them once its admin's app has opened it. A scenario about a
   // hub with no reader group at all opts out and gets the webhook's refusal.
   if (options.readerGroups !== false) {
-    await ensureThreadReaders(request, { hubId: options.hubId, channels: [options.channel ?? 'sms'] })
+    await ensureThreadReaders(request, { hubId: options.hubId, channels: [options.channel ?? 'sms'], adminSeed: options.adminSeed })
   }
   return postSimulation<SimulateIncomingMessageResult>(
     request,

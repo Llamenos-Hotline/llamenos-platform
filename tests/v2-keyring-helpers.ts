@@ -271,9 +271,34 @@ export async function admitPendingMemberViaChain(
   hubId: string,
   signerSeedHex: string,
   user: string,
-): Promise<void> {
+): Promise<FirstMemberRotation[]> {
   await grantPendingMemberViaChain(request, hubId, signerSeedHex, user)
-  await rotateForFirstMemberViaApi(request, hubId, signerSeedHex, user)
+  return rotateForFirstMemberViaApi(request, hubId, signerSeedHex, user)
+}
+
+/**
+ * One first-member rotation {@link admitPendingMemberViaChain} made: the group,
+ * the reason the crate derived (`first_member`, unless the group was also due
+ * for something else), and whether this append landed or an admin client's own
+ * job had rotated first (`409`, re-read and re-decided).
+ */
+export interface FirstMemberRotation {
+  group: string
+  reason: string
+  outcome: 'appended' | 'raced'
+}
+
+/**
+ * Every first-member rotation the harness has made in this worker, by
+ * `${hubId}:${member}` — test-only evidence that admission took the
+ * rotation branch, for a spec whose admission runs inside a UI helper
+ * (`inviteVolunteerAndJoin`) that does not hand the result back.
+ */
+const firstMemberRotationLog = new Map<string, FirstMemberRotation[]>()
+
+/** The first-member rotations admission made for `member` in `hubId` (see {@link firstMemberRotationLog}). */
+export function firstMemberRotationsFor(hubId: string, member: string): readonly FirstMemberRotation[] {
+  return firstMemberRotationLog.get(`${hubId}:${member}`) ?? []
 }
 
 /**
@@ -290,8 +315,10 @@ async function rotateForFirstMemberViaApi(
   hubId: string,
   seedHex: string,
   member: string,
-): Promise<void> {
+): Promise<FirstMemberRotation[]> {
   const signerUserHead = await founderHead(request, seedHex)
+  const rotations: FirstMemberRotation[] = []
+  firstMemberRotationLog.set(`${hubId}:${member}`, rotations)
   const nextDue = async () => {
     await loadHubKeyringViaApi(request, hubId, seedHex)
     const index = await apiGet<GroupGrantIndexResponse>(request, `/hubs/${hubId}/keys/grants/index`, seedHex)
@@ -304,13 +331,14 @@ async function rotateForFirstMemberViaApi(
     const due = await nextDue()
     if (due === undefined) {
       await grantPendingEpochsViaApi(request, hubId, seedHex)
-      return
+      return rotations
     }
     const { link, grants } = await v2CallViaApi(request, seedHex, 'rotateGroup', {
       hub: hubId, signerUserHead, target: { group: due.group }, reason: due.reason,
     })
     const appended = await apiPost(request, `/hubs/${hubId}/chain`, { link, grants }, seedHex)
     if (appended.status !== 201 && appended.status !== 409) throw new Error(`rotating ${due.group} for its first member in ${hubId} failed: ${appended.status} ${JSON.stringify(appended.data)}`)
+    rotations.push({ group: due.group, reason: due.reason, outcome: appended.status === 201 ? 'appended' : 'raced' })
   }
   throw new Error(`hub ${hubId}: a first-member rotation for ${member.slice(0, 8)} is still pending`)
 }
