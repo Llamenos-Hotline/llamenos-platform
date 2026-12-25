@@ -42,8 +42,21 @@ measurement. Re-measured on the 51 operations now in the snapshot, in the gate's
 are not byte-identical between runs, the worst run-to-run spread is 0.106%
 (`v2::rotate_group.purpose`, a real rotation) and the worst distance from the committed snapshot
 is 0.068% (the same row), so the 2% tolerance has ~29x headroom. That is the local container,
-not the GitHub runner: the runner figure above has not been re-taken at 51 operations (the
-`measured-instructions-snapshot` artifact each run uploads is how).
+on an AMD Zen 3 host. On the GitHub runner (an Intel Xeon 6975P-C), run 51742919687 measured
+this target at 51 operations twice: the two runs are not byte-identical, and the worst distance
+from the committed snapshot is 0.094% (`v2::thread_mint_generation_1.server`).
+
+**Record the snapshot from the runner, never from another machine.** Counts depend on the CPU
+as well as on rustc and valgrind, and the snapshot header cannot show it: valgrind, gungraun,
+rustc and arch can all match while the counts do not. The same tree, recorded on the AMD host
+above and measured on the runner, differs by 27.07% on `v2::thread_check_reader_set.gen_2`
+(275,330 against 349,851), 2.03% on `v2::thread_adopt.gen_2` and 1.18% on
+`v2::thread_mint_generation_1.server`; no other row moves past 0.7%. The likely mechanism is
+that glibc picks `memcpy`/`memcmp`/`memset` variants per CPU at load time (IFUNC) and the
+allocator's work follows the cache sizes it detects, so a small row dominated by copies and
+frees moves most. `thread_check_reader_set` asks a handful of headers, then drops the cold
+context. To re-record, take `run-1.snapshot` from the `measured-instructions-snapshot`
+artifact of the PR's own gate run, and put its counts under the snapshot's header.
 
 Payload sizes: `cargo test --test payload_sizes`; after an intended change,
 `UPDATE_PAYLOAD_SIZES=1 cargo test --test payload_sizes` and review the diff.
@@ -103,7 +116,7 @@ open: `v2::open_tier`, `v2::keyring_open_tier`) and C3 (#3282: opening a list:
 | `v2::rewrap_header` | `Keyring::rewrap`: one decapsulation, one encapsulation |
 | `v2::thread_mint_generation_1` | the server's mint, sealed in one call |
 | `v2::thread_mint` / `thread_adopt` | a client's generation 2; adopting it (record, signed reader set and signer standing of #4044, then the open) |
-| `v2::thread_verify_record` / `thread_check_reader_set` / `thread_check_signer_reads` | the three checks of an adopt, alone. **Cold**, like the grant rows: the context has answered nothing yet, so `thread_verify_record` (~150 M) and `thread_check_signer_reads` (~148 M) each include the chain-state verification the first question of a session pays. `thread_check_reader_set` (~0.36 M) asks the generation alone |
+| `v2::thread_verify_record` / `thread_check_reader_set` / `thread_check_signer_reads` | the three checks of an adopt, alone. **Cold**, like the grant rows: the context has answered nothing yet, so `thread_verify_record` (~150 M) and `thread_check_signer_reads` (~148 M) each include the chain-state verification the first question of a session pays. `thread_check_reader_set` (~0.35 M) asks the generation alone |
 | `v2::index_key_wrap` / `index_key_open` | wrap, and open with its commitment check |
 | `v2::load_hub.links_470_epochs_1/30` | a client reloading a year-old hub that already holds N epochs: full chain verify, head check, and the key check of every held epoch |
 | `chains::hub_chain_verify.links_1000` | beside 100 and 470 |
@@ -115,14 +128,14 @@ per-record and per-epoch cost.
 
 | Scaled pair | Instructions per item |
 |---|---|
-| `v2::seal_tier` per recipient (1 to 8) | 1,731,421 |
-| `v2::keyring_open_list` per record (50 to 100) | 3,165,018 (an X-Wing decapsulation is 2,103,618 of it) |
-| `v2::adopt_grants` per grant (1 to 50) | 5,213,773 |
-| `v2::pending_grants` per member of 2 devices (10 to 50) | 19,808,255 |
-| `v2::load_hub` per held epoch (1 to 30) | 1,022,987 |
-| `chains::hub_chain_verify` per link (100 to 470) | 3,750,115 |
-| `chains::hub_chain_verify` per link (470 to 1000) | 3,751,159 |
-| `chains::sigchain_verify` per link (100 to 1000) | 440,760 |
+| `v2::seal_tier` per recipient (1 to 8) | 1,731,393 |
+| `v2::keyring_open_list` per record (50 to 100) | 3,167,193 (an X-Wing decapsulation is 2,103,614 of it) |
+| `v2::adopt_grants` per grant (1 to 50) | 5,210,526 |
+| `v2::pending_grants` per member of 2 devices (10 to 50) | 19,803,764 |
+| `v2::load_hub` per held epoch (1 to 30) | 1,021,352 |
+| `chains::hub_chain_verify` per link (100 to 470) | 3,750,090 |
+| `chains::hub_chain_verify` per link (470 to 1000) | 3,750,265 |
+| `chains::sigchain_verify` per link (100 to 1000) | 440,740 |
 
 ### Determinism, 4 runs
 
@@ -143,11 +156,11 @@ byte-identical between runs, worst spread (max - min) / min over the four:
 Unseeded they were 0.3112% and 0.3415%, and `thread_mint_generation_1.server` 0.2895%: the
 three rows above #3386's 0.2% report line. Nothing is above it now. `rotate_group` is the
 one row that still mints for real (a fresh epoch key and its grants from `OsRng`), and it is
-half the 0.2% line. Re-recording moved five snapshot rows, all the seeded ones: `thread_mint`
--0.05%, `thread_adopt` -0.02%, `thread_mint_generation_1.server` +0.05%,
-`thread_verify_record` +0.002%, `thread_check_signer_reads` +0.0001%; the figures were one
-random sample before and are one fixed sample now. Every other row of the snapshot was left
-as recorded: a re-record would only swap one set of sub-0.01% differences for another.
+half the 0.2% line. Seeding the thread rows leaves the snapshot as it was: on the runner the
+five seeded rows read `thread_mint` -0.002%, `thread_adopt` +0.045%,
+`thread_mint_generation_1.server` -0.094%, `thread_verify_record` +0.005% and
+`thread_check_signer_reads` +0.001% from it, and `thread_check_reader_set` is byte-identical.
+A re-record would only swap one set of sub-0.1% differences for another.
 
 One run of the whole target takes about 10 minutes alone; the gate's 3 repeats (the CI's
 `BENCH_GATE_REPEAT`) took about 27 minutes here (warm build cache), against the job's 45-minute limit (which
