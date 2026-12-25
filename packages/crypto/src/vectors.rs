@@ -48,7 +48,7 @@ pub(crate) fn bytes32(rng: &mut ChaCha20Rng) -> [u8; 32] {
 }
 
 /// A seeded AES-GCM nonce; see [`seeded`].
-fn nonce12(rng: &mut ChaCha20Rng) -> [u8; 12] {
+pub(crate) fn nonce12(rng: &mut ChaCha20Rng) -> [u8; 12] {
     seeded(rng)
 }
 

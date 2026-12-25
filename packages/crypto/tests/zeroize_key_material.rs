@@ -17,7 +17,7 @@ fn assert_zeroize_on_drop_ty<T: ZeroizeOnDrop>() {}
 /// decrypt path early, so the KEK must be wiped by its type, not by a trailing call.
 #[test]
 fn pin_kek_is_wiped_by_its_type() {
-    let kek = derive_kek_from_pin("12345678", &[7u8; 32]);
+    let kek = derive_kek_from_pin("12345678", &[7u8; 32]).unwrap();
     assert_zeroize_on_drop(&kek);
 }
 
@@ -35,7 +35,7 @@ fn aes_key_schedule_is_wiped_on_drop() {
 /// behaviour every wrapper above relies on.
 #[test]
 fn zeroizing_wipes_bytes() {
-    let mut kek = derive_kek_from_pin("12345678", &[7u8; 32]);
+    let mut kek = derive_kek_from_pin("12345678", &[7u8; 32]).unwrap();
     assert_ne!(
         *kek, [0u8; 32],
         "KEK must start non-zero for the test to mean anything"

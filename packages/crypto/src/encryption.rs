@@ -541,9 +541,21 @@ pub struct EncryptedKeyData {
     pub pubkey: String,
 }
 
-/// Derive a 32-byte KEK from a credential using Argon2id.
-pub fn derive_kek_from_pin(credential: &str, salt: &[u8]) -> Zeroizing<[u8; 32]> {
-    derive_argon2id_key_at_build_params(credential.as_bytes(), salt).expect("argon2id hash failed")
+/// Derive a 32-byte KEK from a credential using Argon2id at the build's
+/// parameters — the one PIN KEK of `encrypt_with_pin` / `decrypt_with_pin` and
+/// of the device-key blob (`device_keys`).
+///
+/// Never panics (#4052): an Argon2id failure — the lane pool could not start
+/// (`KdfError::LanePool`), the memory matrix could not be allocated, or argon2
+/// refused the inputs (a salt shorter than 8 bytes) — is returned as
+/// [`CryptoError::EncryptionFailed`], which UniFFI and the desktop IPC carry to
+/// the caller as an error. A panic across UniFFI would abort the app.
+pub fn derive_kek_from_pin(
+    credential: &str,
+    salt: &[u8],
+) -> Result<Zeroizing<[u8; 32]>, CryptoError> {
+    derive_argon2id_key_at_build_params(credential.as_bytes(), salt)
+        .map_err(|e| CryptoError::EncryptionFailed(format!("argon2id: {e}")))
 }
 
 /// Encrypt device key material with a credential (PIN or passphrase).
@@ -560,7 +572,7 @@ pub fn encrypt_with_pin(
     let mut salt = [0u8; 32];
     getrandom::getrandom(&mut salt).expect("getrandom failed");
 
-    let kek = derive_kek_from_pin(pin, &salt);
+    let kek = derive_kek_from_pin(pin, &salt)?;
 
     let mut nonce_bytes = [0u8; 12];
     getrandom::getrandom(&mut nonce_bytes).expect("getrandom failed");
@@ -605,7 +617,7 @@ pub fn decrypt_with_pin(data: &EncryptedKeyData, pin: &str) -> Result<String, Cr
 
     // `Zeroizing`: a wrong PIN exits through the `?` below, and must not leave
     // the KEK in memory.
-    let kek = derive_kek_from_pin(pin, &salt);
+    let kek = derive_kek_from_pin(pin, &salt)?;
     let nonce = Nonce::from_slice(&nonce_bytes);
 
     let cipher = Aes256Gcm::new_from_slice(kek.as_slice())
@@ -632,6 +644,38 @@ mod tests {
 
     fn gen_keypair() -> (zeroize::Zeroizing<String>, String) {
         generate_x25519_keypair()
+    }
+
+    /// #4052: an Argon2id failure on the PIN path is an error, never a panic —
+    /// a panic across UniFFI aborts the app. A salt shorter than argon2's
+    /// 8-byte minimum is the failure a caller can provoke from outside (a
+    /// crafted or truncated blob); the lane-pool and allocation failures take
+    /// the same `map_err`.
+    #[test]
+    fn an_argon2id_failure_on_the_pin_path_is_an_error_not_a_panic() {
+        let short_salt = [0x5au8; 4];
+        assert!(matches!(
+            derive_kek_from_pin("12345678", &short_salt),
+            Err(CryptoError::EncryptionFailed(e)) if e.starts_with("argon2id: ")
+        ));
+        let blob = EncryptedKeyData {
+            salt: hex::encode(short_salt),
+            iterations: 0,
+            nonce: hex::encode([0x11u8; 12]),
+            ciphertext: hex::encode([0x22u8; 48]),
+            pubkey: String::new(),
+        };
+        assert!(matches!(
+            decrypt_with_pin(&blob, "12345678"),
+            Err(CryptoError::EncryptionFailed(_))
+        ));
+        // The device-key unlock shares the KEK, and so the mapping.
+        let mut device = crate::device_keys::generate_device_keys("d", "12345678").unwrap();
+        device.salt = hex::encode(short_salt);
+        assert!(matches!(
+            crate::device_keys::unlock_device_keys(&device, "12345678"),
+            Err(CryptoError::EncryptionFailed(_))
+        ));
     }
 
     /// #2552: a client that hands an account's Ed25519 *signing* pubkey to the
