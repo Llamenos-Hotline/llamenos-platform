@@ -653,7 +653,8 @@ mod tests {
     /// the same `map_err`.
     #[test]
     fn an_argon2id_failure_on_the_pin_path_is_an_error_not_a_panic() {
-        let short_salt = [0x5au8; 4];
+        let mut stream = crate::vectors::rng("pin-kek-short-salt");
+        let short_salt = crate::vectors::seeded::<4>(&mut stream);
         assert!(matches!(
             derive_kek_from_pin("12345678", &short_salt),
             Err(CryptoError::EncryptionFailed(e)) if e.starts_with("argon2id: ")
@@ -661,8 +662,8 @@ mod tests {
         let blob = EncryptedKeyData {
             salt: hex::encode(short_salt),
             iterations: 0,
-            nonce: hex::encode([0x11u8; 12]),
-            ciphertext: hex::encode([0x22u8; 48]),
+            nonce: hex::encode(crate::vectors::nonce12(&mut stream)),
+            ciphertext: hex::encode(crate::vectors::seeded::<48>(&mut stream)),
             pubkey: String::new(),
         };
         assert!(matches!(
