@@ -11,11 +11,14 @@
  *
  * The lists are read as text: importing the desktop module would pull in Tauri.
  */
-import { describe, expect, it } from 'bun:test'
-import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { afterAll, describe, expect, it } from 'bun:test'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { mountedApi } from '../site/src/utils/worker-routes'
+import { cleanupTmpDirs, tmpDir } from './helpers/tmp'
 
 const ROOT = join(import.meta.dir, '..')
+afterAll(cleanupTmpDirs)
 const read = (path: string) => readFileSync(join(ROOT, path), 'utf8')
 
 /** The string literals of the array literal that follows `name`'s declaration in `source`. */
@@ -84,31 +87,19 @@ function coveredByList(route: string): boolean {
   })
 }
 
-/** Every write route the server mounts: `METHOD /full/path`, the hub scope written `/hubs/:hubId`. */
-function mountedWriteRoutes(): string[] {
-  const app = read('apps/worker/app.ts')
-  const files = new Map<string, string>()
-  for (const m of app.matchAll(/^import ([\w\s,{}]+?) from '\.\/((?:routes|messaging)\/[\w/-]+)'/gm)) {
-    const [, clause, file] = m
-    const named = clause.match(/\{([^}]*)\}/)?.[1] ?? ''
-    const fallback = clause.replace(/\{[^}]*\}/, '').replace(/,/g, '').trim()
-    if (fallback) files.set(fallback, file)
-    for (const n of named.split(',').map(x => x.trim()).filter(Boolean)) files.set(n.split(/\s+as\s+/).pop()!, file)
-  }
-  const routes: string[] = []
-  for (const m of app.matchAll(/(\w+)\.route\('([^']+)', (\w+)(?:\.\w+)?\)/g)) {
-    const [, receiver, mount, module] = m
-    if (['api', 'authenticated', 'hubScoped'].includes(module)) continue // the sub-app mounts themselves
-    const file = files.get(module)
-    if (!file) throw new Error(`apps/worker/app.ts mounts ${module}, imported from no route file this test can read`)
-    const source = read(`apps/worker/${file}.ts`)
-    for (const r of source.matchAll(/\b\w+\.(post|put|patch|delete)\(\s*'([^']*)'/g)) {
-      const path = (receiver === 'hubScoped' ? '/hubs/:hubId' : '') + (mount === '/' ? '' : mount) + (r[2] === '/' ? '' : r[2])
-      routes.push(`${r[1].toUpperCase()} ${path || '/'}`)
-    }
-  }
-  return routes
+/**
+ * Every write route a worker mounts: `METHOD /full/path`, the hub scope written
+ * `/hubs/:hubId`. Read by the one route enumerator the repo has
+ * (`site/src/utils/worker-routes.ts`), which follows routers mounted by routers and
+ * throws, naming the file, on a route or mount it cannot read (#4087).
+ */
+function mountedWriteRoutes(workerDir = join(ROOT, 'apps/worker')): string[] {
+  return mountedApi(workerDir).writeRoutes.map(r => r.replace(' /api', ' ').replace(/(?<=.)\/$/, ''))
 }
+
+/** The write routes with a key-material segment (`KEY_MATERIAL_SEGMENT`) among `routes`. */
+const keyMaterialWrites = (routes: string[]) =>
+  routes.filter(r => r.split(' ')[1].split('/').some(seg => !seg.startsWith(':') && KEY_MATERIAL_SEGMENT.test(seg)))
 
 describe('NEVER_QUEUED_IDENTITY_PATHS (#4083)', () => {
   it('is a non-empty list on desktop', () => {
@@ -143,7 +134,7 @@ describe('NEVER_QUEUED_IDENTITY_PATHS (#4083)', () => {
   it('covers every write route that names key material, a grant, an envelope or a chain link', () => {
     const routes = mountedWriteRoutes()
     expect(routes.length).toBeGreaterThan(100)
-    const keyWrites = routes.filter(r => r.split(' ')[1].split('/').some(seg => !seg.startsWith(':') && KEY_MATERIAL_SEGMENT.test(seg)))
+    const keyWrites = keyMaterialWrites(routes)
     // The ones #4083 named, so a parser that stops finding them fails here rather than passing on nothing.
     for (const named of [
       'POST /hubs/:hubId/chain',
@@ -168,3 +159,74 @@ describe('NEVER_QUEUED_IDENTITY_PATHS (#4083)', () => {
     expect(desktop).toContain('/invites/redeem')
   })
 })
+
+/**
+ * The audit above is only as good as the routes it reads (#4087). Each form of
+ * route declaration is injected into a throwaway worker and must come out as a
+ * key-material write the audit sees — a form it cannot read must throw, never pass.
+ */
+describe('the key-material route audit reads every form a route can be declared in (#4087)', () => {
+
+  /** A worker whose `app.ts` mounts `routes/leaf.ts` (and what the test adds) under `/api`. */
+  function workerWith(files: Record<string, string>, appMount = "import { leaf } from './routes/leaf'\napi.route('/leaf', leaf)"): string {
+    const dir = tmpDir('route-audit-')
+    const write = (name: string, text: string) => {
+      mkdirSync(dirname(join(dir, name)), { recursive: true })
+      writeFileSync(join(dir, name), text)
+    }
+    write('app.ts', `import { Hono } from 'hono'\n${appMount.split('\n')[0]}\nconst app = new Hono()\nconst api = new Hono()\n${appMount.split('\n').slice(1).join('\n')}\napp.route('/api', api)\n`)
+    for (const [name, text] of Object.entries(files)) write(name, text)
+    return dir
+  }
+  const leaf = (body: string) => `import { Hono } from 'hono'\nexport const leaf = new Hono()\n${body}\n`
+
+  it.each([
+    ['single quotes', "leaf.post('/grant-key', h)"],
+    ['double quotes', 'leaf.post("/grant-key", h)'],
+    ['a template literal without interpolation', 'leaf.post(`/grant-key`, h)'],
+    ['a path on the next line', "leaf.post(\n  \"/grant-key\",\n  h)"],
+  ])('catches a key-material write declared with %s', (_form, declaration) => {
+    const routes = mountedWriteRoutes(workerWith({ 'routes/leaf.ts': leaf(declaration) }))
+    expect(keyMaterialWrites(routes)).toEqual(['POST /leaf/grant-key'])
+    expect(routes.filter(r => !(r in KEY_SEGMENT_EXEMPT) && keyMaterialWrites([r]).length && !coveredByList(r.split(' ')[1]))).toEqual(['POST /leaf/grant-key'])
+  })
+
+  it('catches a key-material write in a router mounted by a router, at the nested path', () => {
+    const dir = workerWith({
+      'routes/leaf.ts': `import { Hono } from 'hono'\nimport { inner } from './inner'\nexport const leaf = new Hono()\nleaf.route("/nested", inner)\n`,
+      'routes/inner.ts': `import { Hono } from 'hono'\nexport const inner = new Hono()\ninner.put(\`/seal-envelope\`, h)\n`,
+    })
+    expect(keyMaterialWrites(mountedWriteRoutes(dir))).toEqual(['PUT /leaf/nested/seal-envelope'])
+  })
+
+  it('throws, naming the file, on an interpolated template path', () => {
+    const dir = workerWith({ 'routes/leaf.ts': leaf('const seg = "grant"\nleaf.post(`/${seg}-key`, h)') })
+    expect(() => mountedWriteRoutes(dir)).toThrow(/leaf\.ts registers a route at an interpolated path/)
+  })
+
+  it('throws, naming the file, on a path that is not a literal', () => {
+    const dir = workerWith({ 'routes/leaf.ts': leaf('const p = "/grant-key"\nleaf.post(p, h)') })
+    expect(() => mountedWriteRoutes(dir)).toThrow(/leaf\.ts: leaf\.post\(\) is called with a path that is not a string literal/)
+  })
+
+  it('throws, naming the file, on a router mounted from a file it cannot follow', () => {
+    const dir = workerWith({ 'routes/leaf.ts': `import { Hono } from 'hono'\nimport { inner } from '@worker/elsewhere'\nexport const leaf = new Hono()\nleaf.route('/nested', inner)\n` })
+    expect(() => mountedWriteRoutes(dir)).toThrow(/leaf\.ts mounts inner at \/api\/leaf\/nested/)
+  })
+
+  it('throws, naming the file, on a mount whose prefix is not a literal', () => {
+    const dir = workerWith({ 'routes/leaf.ts': `import { Hono } from 'hono'\nexport const leaf = new Hono()\nconst inner = new Hono()\nleaf.route(prefix, inner)\n` })
+    expect(() => mountedWriteRoutes(dir)).toThrow(/leaf\.ts: leaf\.route\(prefix/)
+  })
+
+  it('throws, naming the file, on a route chained onto another registration', () => {
+    const dir = workerWith({ 'routes/leaf.ts': leaf("leaf.get('/a', h)\n  .post('/grant-key', h)") })
+    expect(() => mountedWriteRoutes(dir)).toThrow(/leaf\.ts chains a route registration/)
+  })
+
+  it('throws, naming the file, on .on()', () => {
+    const dir = workerWith({ 'routes/leaf.ts': leaf("leaf.on('POST', '/grant-key', h)") })
+    expect(() => mountedWriteRoutes(dir)).toThrow(/leaf\.ts registers a route with \.on\(\)/)
+  })
+})
+
