@@ -1859,14 +1859,19 @@ impl Keyring {
     pub fn adopt_thread(&mut self, hub: &str, generation: &Generation) -> Result<u32, CryptoError> {
         let sk = {
             let ctx = self.ctx(hub)?;
-            thread_key::verify_record(ctx, &generation.record, CRYPTO_FORMAT_CURRENT)?;
+            let commitment = thread_key::verify_record_committed(
+                ctx,
+                &generation.record,
+                CRYPTO_FORMAT_CURRENT,
+            )?;
             thread_key::check_signer_reads(ctx, generation)?;
             let mut found = None;
             for h in &generation.sealed.headers {
                 if let Some((f, sk)) = self.secret_for(hub, None, h) {
-                    found = Some(thread_key::open_generation(
+                    found = Some(thread_key::open_generation_committed(
                         hub,
                         generation,
+                        commitment.as_ref(),
                         h,
                         &ReaderSecret { format: f, sk },
                     )?);
