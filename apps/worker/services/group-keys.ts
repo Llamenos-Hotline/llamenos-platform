@@ -24,7 +24,6 @@ import type {
   GroupGrantIndex,
   GroupRef,
   HeaderSource,
-  HeaderWorkItem,
   HeaderWorkResponse,
   HubTier,
   HubValueType,
