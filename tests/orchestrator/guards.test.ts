@@ -2543,9 +2543,11 @@ describe("rail: a PR's changes decide which ci.yml platform jobs run (#664)", ()
   // caller, or any copy of the map, fails here.
   it('only ci.yml and the main-canary gate execute the shared classification script — no second copy of the path map', () => {
     const dir = join(process.cwd(), '.github', 'workflows')
+    // readdirSync order is filesystem-defined (main-canary.yml can precede ci.yml), so sort before comparing.
     const callers = readdirSync(dir)
       .filter((f) => f.endsWith('.yml') || f.endsWith('.yaml'))
       .filter((f) => /bash \.github\/scripts\/detect-changed-platforms\.sh/.test(workflowText(f)))
+      .sort()
     expect(callers).toEqual(['ci.yml', 'main-canary.yml'])
   })
 
