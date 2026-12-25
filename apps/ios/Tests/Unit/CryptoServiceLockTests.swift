@@ -412,7 +412,9 @@ struct PendingWipeTests {
 
     /// The wake private key is kept under its own service, for the notification service
     /// extension. An owed wipe finished at unlock takes it too: left behind, it still opens the
-    /// wake payloads sent to keys ordered destroyed. The app's in-memory wake state is reset.
+    /// wake payloads sent to keys ordered destroyed. (The app finishes it through
+    /// `WipeService.wipeAll()`; its Keychain step, run here on its own, is the one that takes
+    /// the key.)
     @Test func anOwedWipeFinishedAtUnlockTakesTheWakeKey() throws {
         let (crypto, keychain, auth) = services()
         _ = try auth.createNewIdentity(pin: pin, enableBiometric: false)
@@ -431,15 +433,12 @@ struct PendingWipeTests {
         #expect((try? wakeKey.readKey()) != nil, "the wake key is still there")
 
         keychain.secItemDelete = { SecItemDelete($0) }
-        var wakeStateResets = 0
-        auth.afterOwedWipe = { wakeStateResets += 1 }
 
         #expect(throws: AuthError.noStoredKeys, "the unlock finishes the wipe") { try auth.unlockWithPIN(pin) }
 
         #expect(!crypto.isUnlocked)
         #expect(try keychain.retrieve(key: KeychainKey.encryptedKeys) == nil)
         #expect(throws: WakeKeyReadError.missing, "the wake key is gone") { _ = try wakeKey.readKey() }
-        #expect(wakeStateResets == 1)
         #expect(keychain.pendingWipeItem() == .absent)
     }
 

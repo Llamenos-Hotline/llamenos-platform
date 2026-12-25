@@ -160,9 +160,6 @@ final class AppState {
         let auth = AuthService(cryptoService: crypto, keychainService: keychain)
         let ws = WebSocketService(cryptoService: crypto)
         let wake = WakeKeyService(keychainService: keychain, cryptoService: crypto, apiService: api)
-        // An owed wipe finished at unlock or at identity creation resets the wake key's state,
-        // as `WipeService.wipeAll()` does; the Keychain step already took the key itself.
-        auth.afterOwedWipe = { [weak wake] in wake?.cleanup() }
         let transcription = TranscriptionService()
         let crashReporting = CrashReportingService()
         let offline = OfflineQueue(apiService: api)
@@ -198,7 +195,7 @@ final class AppState {
         self.authMeLoader = authMe
         self.shiftClockService = ShiftClockService(apiService: api)
         self.inviteEnrollment = InviteEnrollmentService(apiService: api, cryptoService: crypto)
-        self.wipeService = WipeService(
+        let wipe = WipeService(
             keychainService: keychain,
             cryptoService: crypto,
             wakeKeyService: wake,
@@ -208,6 +205,10 @@ final class AppState {
             authMeLoader: authMe,
             permissionService: permission
         )
+        self.wipeService = wipe
+        // A wipe still owed when an unlock or a new identity meets it runs the complete wipe a
+        // panic or remote wipe runs, the wake key and every on-disk step included (#4075).
+        auth.finishOwedWipe = { [weak wipe] in wipe?.wipeAll() ?? false }
 
         // Wire offline queue into API service for automatic enqueue on network errors
         api.offlineQueue = offline

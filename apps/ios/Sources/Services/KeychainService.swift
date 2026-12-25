@@ -389,9 +389,9 @@ final class KeychainService: @unchecked Sendable {
         return inKeychain == .unreadable ? .undetermined : .notOwed
     }
 
-    /// The Keychain step of a panic or remote wipe, on every path that runs or finishes one
-    /// (``WipeService/wipeAll()``, a launch, an unlock, creating an identity): every key
-    /// service, the app's own (``deleteAll()``) and the wake key's (``deleteWakeKey()``). The
+    /// The Keychain step of a panic or remote wipe (``WipeService/wipeAll()``, which also
+    /// finishes one still owed at a launch, an unlock or a new identity): every key service,
+    /// the app's own (``deleteAll()``) and the wake key's (``deleteWakeKey()``). The
     /// record is written ahead, to Library and to the Keychain (so a delete that fails, or a
     /// process that ends part-way, is retried at the next launch and before every unlock, a
     /// reinstall included), and removed once every delete has taken.

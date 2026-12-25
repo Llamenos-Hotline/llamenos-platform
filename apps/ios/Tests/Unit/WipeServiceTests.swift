@@ -426,6 +426,65 @@ final class WipeServiceTests: XCTestCase {
         XCTAssertEqual(keychainService.identityFingerprint(), identity, "the identity is left alone")
     }
 
+    /// A wipe owed for the identity stored here, met by a launch while the device is locked:
+    /// the record reads, the keys do not, so the launch deletes nothing. The unlock that
+    /// follows reads them and finishes the wipe through `wipeAll()`, the complete path (#4075):
+    /// the keys, the wake key the notification extension reads, the wake key's in-memory state
+    /// and the files a wipe clears are all gone.
+    func testAWipeALockedLaunchCouldNotJudgeIsFinishedCompletelyAtUnlock() throws {
+        let pin = "12345678"
+        let auth = AuthService(cryptoService: cryptoService, keychainService: keychainService)
+        _ = try auth.createNewIdentity(pin: pin, enableBiometric: false)
+        cryptoService.lock()
+        let identity = try XCTUnwrap(keychainService.identityFingerprint())
+        // The wake key's own service and account, in the default access group.
+        let wakeKey = WakeKeyStore(accessGroup: nil)
+        try wakeKey.writeKey(String(repeating: "cd", count: 32))
+        let documents = try XCTUnwrap(FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first)
+        let leftover = documents.appendingPathComponent("test-wipe-leftover-\(UUID().uuidString)")
+        try Data("left by the identity a wipe was for".utf8).write(to: leftover)
+        defer {
+            keychainService.secItemCopyMatching = { SecItemCopyMatching($0, $1) }
+            keychainService.deleteAll()
+            wakeKey.deleteKey()
+            try? FileManager.default.removeItem(at: leftover)
+            keychainService.pendingWipe.clear()
+            keychainService.clearPendingWipeItem()
+        }
+        XCTAssertTrue(keychainService.pendingWipe.record(identity: identity))
+        XCTAssertTrue(keychainService.recordPendingWipeItem(identity: identity))
+        // The device is locked: the app's own items, the keys among them, cannot be read.
+        keychainService.secItemCopyMatching = { query, result in
+            let service = (query as NSDictionary)[kSecAttrService as String] as? String
+            if service != KeychainService.pendingWipeService { return errSecInteractionNotAllowed }
+            return SecItemCopyMatching(query, result)
+        }
+
+        let state = AppState(hubContext: HubContext(), keychainService: keychainService)
+
+        // The device unlocks.
+        keychainService.secItemCopyMatching = { SecItemCopyMatching($0, $1) }
+        XCTAssertEqual(keychainService.identityFingerprint(), identity, "the locked launch deleted nothing")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: leftover.path))
+        XCTAssertNoThrow(try wakeKey.readKey())
+        XCTAssertEqual(keychainService.owedWipe(), .owed, "and the wipe is still owed")
+
+        XCTAssertThrowsError(try state.authService.unlockWithPIN(pin), "the unlock finishes the wipe") { error in
+            XCTAssertEqual(error as? AuthError, .noStoredKeys)
+        }
+
+        XCTAssertFalse(state.cryptoService.isUnlocked)
+        XCTAssertNil(try keychainService.retrieve(key: KeychainKey.encryptedKeys), "the keys are destroyed")
+        XCTAssertThrowsError(try wakeKey.readKey(), "the wake key is destroyed") { error in
+            XCTAssertEqual(error as? WakeKeyReadError, .missing)
+        }
+        XCTAssertNil(state.wakeKeyService.publicKeyHex, "the wake key's in-memory state is dropped")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: leftover.path), "the files a wipe clears are gone")
+        XCTAssertNil(keychainService.pendingWipe.recordedIdentity, "a wipe that took leaves nothing owed")
+        XCTAssertEqual(keychainService.pendingWipeItem(), .absent)
+        XCTAssertFalse(state.authService.hasStoredKeys)
+    }
+
     /// The lock-failure notice an earlier run left is not erased by the wipe this run finishes
     /// for it (#4075): the wipe clears Application Support, so the notice lives in Library.
     func testALockFailureNoticeAnEarlierRunLeftSurvivesTheWipe() {
