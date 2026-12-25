@@ -187,7 +187,8 @@ routes.post('/headers/rewrap',
     if (source === 'document' && !manager) {
       return c.json({ error: 'Re-wrapping a document header needs hubs:manage-members', code: 'forbidden' }, 403)
     }
-    // Who may write a tier's header is decided in `replaceHeader`, under the
+    // Who may write a tier's header is the crate's verdict (`judgeHeaderWrite`,
+    // #4035 item 9), asked by `replaceHeader` under the
     // hub's key-write lock (#3716): a member of the header's group holding the
     // epoch it replaces; a member holding one of the tier's epochs adding the
     // `admin` header to thread content; or a role manager reading the tier

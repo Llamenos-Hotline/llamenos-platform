@@ -614,6 +614,24 @@ export type JudgeTier =
   | { source: 'document' | 'message'; headers: SealedHeader[]; readers?: GroupRef[]; provisional?: { rid: string; epoch: number } }
   | { source: 'generation'; generation: ThreadGeneration; current: boolean; readers?: GroupRef[]; provisional?: { rid: string; epoch: number } }
 
+/** A header as a compare-and-set names it. */
+export type HeaderRef = Pick<SealedHeader, 'tier' | 'hk' | 'rid' | 'epoch'>
+
+/** One posted header write the crate judges (`judgeHeaderWrite`, #4035 item 9). */
+export interface HeaderWrite {
+  source: JudgeTier['source']
+  tier?: JudgeTier
+  from?: HeaderRef
+  to?: SealedHeader
+  via?: HeaderRef
+}
+
+/** The crate's verdict on a posted header write: the headers to store (`null`: the compare-and-set missed) and the provisional `admin` record's fate. */
+export interface HeaderWriteVerdict {
+  headers: SealedHeader[] | null
+  provisional: 'keep' | 'set' | 'clear'
+}
+
 /**
  * The crate's verdict on one tier: the indices of its headers to delete, the work
  * served to the caller (a `HeaderWorkItem` without its source, document and tier),
@@ -664,6 +682,14 @@ export interface V2ServerOps {
    * holds `hubs:manage-members`.
    */
   judgeTiers: { request: { chain: HubChainInput; existing?: GroupGrantIndex[]; holdings: { group: string; epoch: number; owner: string }[]; caller: string; manager: boolean; tiers: JudgeTier[] }; answer: { verdicts: TierVerdict[] } }
+  /**
+   * The write guard on one posted header (`POST /headers/rewrap`, #4035 item 9): the stored tier (`tier`, as
+   * `judgeTiers` takes it; absent when none is stored) and the write — a re-wrap (`from` → `to`), an add (no
+   * `from`), one through another header (`via`), or the discard of a provisional `admin` header (no `to`).
+   * Answers the headers to store (`null`: the compare-and-set missed) and what becomes of the tier's provisional
+   * `admin` record. Refuses `rewrap_not_a_reader` when the caller does not read the tier.
+   */
+  judgeHeaderWrite: { request: { chain: HubChainInput; existing?: GroupGrantIndex[]; holdings: { group: string; epoch: number; owner: string }[]; caller: string; manager: boolean; write: HeaderWrite }; answer: HeaderWriteVerdict }
   /** `false` once the generation's signing device is removed or its signer holds no hub permission: it takes nothing new. */
   threadSignerCurrent: { request: { chain: HubChainInput; record: ThreadGenerationRecord }; answer: { current: boolean } }
   threadRid: { request: { hub: string; thread: string }; answer: { rid: string } }

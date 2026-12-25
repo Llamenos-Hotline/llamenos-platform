@@ -119,6 +119,57 @@ pub struct TierVerdict {
     pub mint: bool,
 }
 
+/// A header as a compare-and-set names it.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HeaderRef {
+    pub tier: u8,
+    pub hk: u8,
+    pub rid: String,
+    pub epoch: u32,
+}
+
+impl HeaderRef {
+    fn names(&self, h: &Header) -> bool {
+        h.tier == self.tier && h.hk == self.hk && h.rid == self.rid && h.epoch == self.epoch
+    }
+}
+
+/// One posted header write (`POST /headers/rewrap`, #2961 A4, #3716): replace
+/// `from` with `to`, add `to` (`from` absent), or discard `from` (`to` absent).
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct HeaderWrite {
+    pub source: WorkSource,
+    /// The stored tier, or absent when the server holds none (nothing is written).
+    #[serde(default)]
+    pub tier: Option<WorkTier>,
+    #[serde(default)]
+    pub from: Option<HeaderRef>,
+    #[serde(default)]
+    pub to: Option<Header>,
+    #[serde(default)]
+    pub via: Option<HeaderRef>,
+}
+
+/// What a write does to a thread tier's provisional `admin` header record.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ProvisionalChange {
+    Keep,
+    /// Record `to` as provisional: unchecked.
+    Set,
+    Clear,
+}
+
+/// The verdict on a posted header write: the tier's headers to store, or
+/// `None` when the compare-and-set misses (the tier or `from` is gone).
+#[derive(Debug, Clone, Serialize)]
+pub struct WriteVerdict {
+    pub headers: Option<Vec<Header>>,
+    pub provisional: ProvisionalChange,
+}
+
 /// What the whole page is judged against, built once.
 pub struct WorkView<'a> {
     ctx: &'a HubContext,
@@ -132,6 +183,10 @@ pub struct WorkView<'a> {
     /// (`rotation_pending`), or whose current epoch the grant index leaves
     /// unheld (#3729, `epoch_unheld`).
     awaits: BTreeSet<&'a str>,
+    /// Awaiting a removal rotation (`rotation_pending`).
+    pending: BTreeSet<&'a str>,
+    /// Current epoch unheld (#3729, `epoch_unheld`).
+    unheld: BTreeSet<&'a str>,
     /// `(group, epoch)` → the current members of the group holding it. A
     /// lapsed group has no current member, whatever its subject.
     holders: BTreeMap<(String, u64), BTreeSet<String>>,
@@ -152,13 +207,13 @@ impl<'a> WorkView<'a> {
             .filter(|g| ctx.verified.memberless(g))
             .map(|g| g.group.as_str())
             .collect();
-        let mut awaits: BTreeSet<&str> = stale_epochs(ctx).map(|(g, _)| g.group.as_str()).collect();
-        awaits.extend(
-            groups
-                .iter()
-                .filter(|g| ctx.unheld(g))
-                .map(|g| g.group.as_str()),
-        );
+        let pending: BTreeSet<&str> = stale_epochs(ctx).map(|(g, _)| g.group.as_str()).collect();
+        let unheld: BTreeSet<&str> = groups
+            .iter()
+            .filter(|g| ctx.unheld(g))
+            .map(|g| g.group.as_str())
+            .collect();
+        let awaits = pending.union(&unheld).copied().collect();
         let mut holders: BTreeMap<(String, u64), BTreeSet<String>> = BTreeMap::new();
         for h in holdings {
             let current = !lapsed.contains(h.group.as_str())
@@ -181,6 +236,8 @@ impl<'a> WorkView<'a> {
             memberless,
             lapsed,
             awaits,
+            pending,
+            unheld,
             holders,
         }
     }
@@ -203,6 +260,313 @@ impl<'a> WorkView<'a> {
 
     fn is_admin(&self, group: &str) -> bool {
         self.admin.is_some_and(|a| a.group == group)
+    }
+
+    /// The tier's headers: a generation's come from the generation.
+    fn tier_headers<'t>(t: &'t WorkTier) -> Result<&'t [Header], CryptoError> {
+        match (t.source, &t.generation) {
+            (WorkSource::Generation, Some(g)) if t.headers.is_empty() => Ok(&g.sealed.headers),
+            (WorkSource::Generation, _) => Err(rej(
+                "invalid_format",
+                "a generation tier carries its generation, and no headers of its own",
+            )),
+            (_, Some(_)) => Err(rej(
+                "invalid_format",
+                "only a generation tier carries a generation",
+            )),
+            (_, None) => Ok(&t.headers),
+        }
+    }
+
+    /// The write guard on one posted header (op `judgeHeaderWrite`, #4035
+    /// item 9): nothing here can tell whether `to` wraps the same key as the
+    /// tier, so only someone who reads the tier may write its header.
+    ///
+    /// - a re-wrap: a member of the header's group, holding a grant of the
+    ///   epoch it replaces (never a role manager outside it), to that group's
+    ///   current epoch;
+    /// - a re-wrap through another header (`via`, #3716 ruling 2): a role
+    ///   manager holding the epoch of `via`, another header of a thread tier,
+    ///   re-wraps a header to its group's current epoch when that group is
+    ///   provable — `admin`, or a group a signed generation's verified reader
+    ///   set names. The unsigned generation 1 and a message sealed straight to
+    ///   groups prove nothing beyond `admin`;
+    /// - an add (ruling 4 and its mirror): the `admin` group, to thread content
+    ///   with no header for it, by a member holding the epoch of one of the
+    ///   tier's headers; or, by a role manager, a group the signed set names.
+    ///   Written by a caller without `hubs:manage-members`, an `admin` header is
+    ///   recorded as provisional;
+    /// - a replacement (#4034 review F4): a role manager reading the tier
+    ///   through another of its headers writes its own `admin` header in a
+    ///   provisional one's place, which clears the record;
+    /// - the check of a provisional `admin` header on a signed generation whose
+    ///   set verifies (item 8): a role manager holding its epoch re-wraps it
+    ///   through itself — its crate does so only if the secret commits to the
+    ///   record — which clears the record; or discards it (`to` absent) when
+    ///   its crate refused. Never on the unsigned generation 1;
+    /// - never a move to a thread generation (`to.hk = 2`, #3716 ruling 3), and
+    ///   never a change to a thread's current generation
+    ///   (`thread_generation_current`: the pass mints the next one instead).
+    ///
+    /// A refusal is a [`CryptoError::V2Rejected`]; `rewrap_not_a_reader` is
+    /// the caller not reading the tier (the server answers 403).
+    pub fn judge_write(&self, w: &HeaderWrite) -> Result<WriteVerdict, CryptoError> {
+        let group_hk = HeaderKind::Group as u8;
+        let not_a_reader = |detail: &str| rej("rewrap_not_a_reader", detail.to_owned());
+        let invalid = |detail: &str| rej("invalid_rewrap", detail.to_owned());
+        let miss = WriteVerdict {
+            headers: None,
+            provisional: ProvisionalChange::Keep,
+        };
+        let admin = self.admin.map(|a| a.group.as_str());
+        let source = w.source;
+        // A caller who does not manage roles has exactly one write: adding the
+        // `admin` group's header to thread content (the mirror of ruling 4).
+        if !self.manager
+            && (w.from.is_some()
+                || w.via.is_some()
+                || source == WorkSource::Document
+                || w.to
+                    .as_ref()
+                    .is_none_or(|to| to.hk != group_hk || Some(to.rid.as_str()) != admin))
+        {
+            return Err(not_a_reader(
+                "Without hubs:manage-members a device only adds the admin group's header to thread content",
+            ));
+        }
+        if w.via.is_some() && w.from.is_none() {
+            return Err(invalid(
+                "A re-wrap through another header names the header it replaces",
+            ));
+        }
+        if w.to.is_none()
+            && (w.from.is_none() || w.via.is_some() || source != WorkSource::Generation)
+        {
+            return Err(invalid(
+                "Only a generation's provisional admin header is discarded, named as `from` (#4035 item 8)",
+            ));
+        }
+        let Some(t) = &w.tier else {
+            return Ok(miss);
+        };
+        if t.source != source {
+            return Err(rej(
+                "invalid_format",
+                "the stored tier is of another source",
+            ));
+        }
+        if t.current {
+            return Err(rej(
+                "thread_generation_current",
+                "A thread's current generation is replaced by minting the next, never changed in place",
+            ));
+        }
+        let headers = Self::tier_headers(t)?;
+        let thread_content = source != WorkSource::Document;
+        let provisional = t.provisional.as_ref().filter(|_| thread_content);
+        let replacing = match (&w.from, provisional) {
+            (Some(f), Some(p)) => f.hk == group_hk && f.rid == p.rid && f.epoch == p.epoch,
+            _ => false,
+        };
+        // A signed generation's reader set, when it passes every adoption
+        // check that needs no secret over the stored headers; `None` for the
+        // unsigned generation 1, a message or a document, which prove nothing
+        // beyond `admin`.
+        let verified = t
+            .generation
+            .as_ref()
+            .filter(|g| source == WorkSource::Generation && g.record.signer.is_some())
+            .and_then(|g| self.signed_set(g, headers));
+        let stored = |r: &HeaderRef| headers.iter().any(|h| r.names(h));
+        let holds_ref = |r: &HeaderRef| {
+            r.hk == group_hk
+                && self
+                    .holders
+                    .get(&(r.rid.clone(), u64::from(r.epoch)))
+                    .is_some_and(|s| s.contains(self.caller))
+        };
+
+        let Some(to) = &w.to else {
+            // Item 8: the caller's crate refused to re-wrap the provisional
+            // header through itself under the generation.
+            let from = w.from.as_ref().expect("checked above");
+            if !replacing {
+                return Err(invalid("Only a provisional admin header is discarded"));
+            }
+            if !stored(from) {
+                return Ok(miss);
+            }
+            if !holds_ref(from) {
+                return Err(not_a_reader(
+                    "Only a role manager holding the epoch of a provisional admin header discards it",
+                ));
+            }
+            if verified.is_none() {
+                return Err(rej(
+                    "reader_not_declared",
+                    "A provisional admin header is checked, and discarded, only on a signed generation whose reader set verifies (#4035 item 8)",
+                ));
+            }
+            return Ok(WriteVerdict {
+                headers: Some(headers.iter().filter(|h| !from.names(h)).cloned().collect()),
+                provisional: ProvisionalChange::Clear,
+            });
+        };
+
+        if let Some(from) = &w.from {
+            if from.tier != to.tier
+                || from.hk != to.hk
+                || from.rid != to.rid
+                || to.epoch < from.epoch
+                || (to.epoch == from.epoch && !replacing)
+            {
+                return Err(invalid(
+                    "A re-wrap keeps the tier and recipient and moves to a later epoch",
+                ));
+            }
+            if !stored(from) {
+                return Ok(miss);
+            }
+        }
+        if to.hk != group_hk {
+            // #3716 ruling 3 waits for a signed pending window (#4035).
+            return Err(invalid(
+                "A header moves only to its own group's current epoch: a message is never moved to a later thread generation (#4035)",
+            ));
+        }
+        let rid = to.rid.as_str();
+        if self
+            .by_id
+            .get(rid)
+            .is_none_or(|g| g.epoch != u64::from(to.epoch))
+        {
+            return Err(rej(
+                "stale_epoch",
+                "A re-wrap moves a header to its group's current epoch",
+            ));
+        }
+        if self.memberless.contains(rid) {
+            return Err(rej(
+                "epoch_memberless",
+                format!("Group {rid}'s current epoch was made while it had no members: no header may name it"),
+            ));
+        }
+        if self.unheld.contains(rid) {
+            return Err(rej(
+                "epoch_unheld",
+                format!("Group {rid}'s current epoch is unheld (a restore lost its grants): no header may name it until it is rotated"),
+            ));
+        }
+        if self.pending.contains(rid) {
+            return Err(rej(
+                "rotation_pending",
+                format!("Group {rid} awaits rotation after a removal: nothing more is sealed to it until an admin rotates it"),
+            ));
+        }
+        let is_admin = self.is_admin(rid);
+        let in_set = |group: &str| {
+            verified
+                .as_ref()
+                .is_some_and(|set| set.iter().any(|s| s == group))
+        };
+        // A provisional admin header's replacement: opened through another of
+        // the tier's headers, so it is the manager's own read of the tier.
+        let replaces = replacing
+            && self.manager
+            && thread_content
+            && is_admin
+            && w.from
+                .as_ref()
+                .is_some_and(|f| headers.iter().any(|h| !f.names(h) && self.caller_holds(h)));
+        // Item 8: the provisional header re-wrapped through itself on a signed
+        // generation whose set verifies — the caller's crate checked it wraps
+        // the tier's key.
+        let verifies = replacing
+            && self.manager
+            && verified.is_some()
+            && w.from.as_ref().is_some_and(holds_ref);
+        match (&w.from, &w.via) {
+            (Some(from), Some(via)) => {
+                // #3716 ruling 2: opened through another header of a thread tier.
+                let opener = headers.iter().find(|h| via.names(h));
+                let Some(opener) = opener.filter(|_| {
+                    thread_content
+                        && !(via.hk == from.hk && via.rid == from.rid)
+                        && to.epoch != from.epoch
+                }) else {
+                    return Err(invalid(
+                        "A re-wrap through another header names another stored header of a thread tier and moves to a later epoch",
+                    ));
+                };
+                if !self.caller_holds(opener) {
+                    return Err(not_a_reader(
+                        "Only a role manager holding the epoch of the header it opens the tier through re-wraps another",
+                    ));
+                }
+                if !is_admin && !in_set(rid) {
+                    return Err(rej(
+                        "reader_not_declared",
+                        format!("Group {rid} is not provably a reader of this tier: only admin, or a group a signed generation's verified reader set names (#4035)"),
+                    ));
+                }
+            }
+            (Some(from), None) => {
+                if to.epoch == from.epoch && !replaces && !verifies {
+                    return Err(not_a_reader(
+                        "Only a role manager reading the tier through another of its headers, or checking it under a signed generation, replaces its provisional admin header",
+                    ));
+                }
+                if !replaces && !holds_ref(from) {
+                    return Err(rej(
+                        "rewrap_not_a_reader",
+                        format!("Only a member of group {rid} holding the epoch it replaces may re-wrap its header"),
+                    ));
+                }
+            }
+            (None, _) => {
+                let declared = is_admin || (self.manager && in_set(rid));
+                if !thread_content
+                    || !declared
+                    || headers.iter().any(|h| h.hk == group_hk && h.rid == rid)
+                    || headers.iter().any(|h| h.hk != group_hk)
+                {
+                    return Err(rej(
+                        "reader_not_declared",
+                        format!("Only the admin group's header, or a group a signed generation's reader set names, is added to thread content sealed to groups that has none for it (#4035), never group {rid}"),
+                    ));
+                }
+                if !headers.iter().any(|h| self.caller_holds(h)) {
+                    return Err(not_a_reader(
+                        "Only a member holding the epoch of one of the tier's headers may add a reader",
+                    ));
+                }
+            }
+        }
+        // The record follows the admin header: set by a non-manager's add,
+        // carried by a re-wrap of the provisional header (still unchecked),
+        // cleared when a manager writes its own in its place or checks it.
+        let provisional = if !thread_content || !is_admin {
+            ProvisionalChange::Keep
+        } else if w.from.is_none() && !self.manager {
+            ProvisionalChange::Set
+        } else if replaces || verifies {
+            ProvisionalChange::Clear
+        } else if replacing {
+            ProvisionalChange::Set
+        } else {
+            ProvisionalChange::Keep
+        };
+        let next = match &w.from {
+            Some(from) => headers
+                .iter()
+                .map(|h| if from.names(h) { to.clone() } else { h.clone() })
+                .collect(),
+            None => headers.iter().cloned().chain([to.clone()]).collect(),
+        };
+        Ok(WriteVerdict {
+            headers: Some(next),
+            provisional,
+        })
     }
 
     /// The verdict on one tier.
@@ -305,11 +669,25 @@ impl<'a> WorkView<'a> {
                 .map(|(_, h)| h.clone())
                 .collect();
             if self.signed_set(g, &trimmed).is_none() {
-                v.waiting += u32::try_from(v.deleted.len()).unwrap_or(u32::MAX);
+                let (waiting, lapsed) = self.reverted_counts(headers, &v.deleted);
+                v.waiting += waiting;
+                v.lapsed += lapsed;
                 v.deleted.clear();
             }
         }
         v
+    }
+
+    /// A reverted deletion's headers stay, each counted where it stands:
+    /// `(waiting, lapsed)` — a lapsed group's header in `lapsed` (nobody can
+    /// act on it, item 6), a stale one in `waiting`.
+    pub(super) fn reverted_counts(&self, headers: &[Header], deleted: &[usize]) -> (u32, u32) {
+        let lapsed = deleted
+            .iter()
+            .filter(|&&i| self.lapsed.contains(headers[i].rid.as_str()))
+            .count();
+        let count = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
+        (count(deleted.len() - lapsed), count(lapsed))
     }
 
     /// The generation's signed reader set when it passes every adoption check

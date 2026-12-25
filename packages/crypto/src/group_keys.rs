@@ -2493,6 +2493,7 @@ impl ThreadAssignee {
 /// | `verifyGeneration` | `{chain, generation, readers}` | `{ok: true}` — the record verifies, its signer is entitled now and a current member of one of its signed reader groups, its secret is sealed to `admins`, its headers stay inside its signed reader set ([`thread_key::verify_generation_for_write`]), and that set is exactly the groups `readers` (the thread's rule) names (`thread_readers_mismatch`, [`thread_key::check_rule_readers`]) |
 /// | `generationReaders` | `{chain, generations}` | `{results: [{verifiedWithoutSecret, readers, code?}]}` — per generation, in order: whether it passes every adoption check that needs NO secret over its stored headers ([`thread_key::signed_readers`]: the record verifies where it was signed, each header inside its signed reader set, the set's shape, the signer a member of one of its groups), and the signed reader set those checks verify (`null` for the unsigned generation 1, or with `code` when they fail). `verifiedWithoutSecret` is not "adoption will succeed": a record another member signed over the generation's public `pk` passes these checks, and only a reader opening the secret refuses it (the commitment, `decryption_failed`, #4045). The re-wrap route accepts a proven target from this set (#4035), and every device proves it again from the secret |
 /// | `judgeTiers` | `{chain, existing?, holdings, caller, manager, tiers}` | `{verdicts: [{deleted, items, waiting, lapsed, mint}]}` — the re-wrap pass's verdict over a page of stored tiers (#4035 item 9, [`header_work`]): per tier, in order, the indices of its headers to delete (ruling 1; a lapsed group's header beside a current reader, item 6), the work served to `caller` (`rewrap` / `add`, with `via`, `replaces` and `generation` as the device's crate needs them to prove the target; a provisional `admin` header on a signed generation is served as its own re-wrap, which checks it wraps the tier's key, item 8), what stays pending (`waiting`) or can never be acted on (`lapsed`), and for a thread's current generation whether `caller` mints the next. `holdings` is the server's grant rows (`{group, epoch, owner}`); a device without `hubs:manage-members` (`manager: false`) is served only the `admin` add and nothing is deleted for it |
+/// | `judgeHeaderWrite` | `{chain, existing?, holdings, caller, manager, write: {source, tier?, from?, to?, via?}}` | `{headers, provisional}` — the write guard on one posted header (`POST /headers/rewrap`, #4035 item 9, [`header_work::WorkView::judge_write`]): a re-wrap (`from`→`to`), an add (no `from`), one through another header (`via`), or the discard of a provisional `admin` header (no `to`). `tier` is the stored tier as `judgeTiers` takes it, absent when none is stored. Answers the tier's headers to store (`null` when the compare-and-set misses) and what becomes of the provisional `admin` record (`keep`, `set` to `to`, or `clear`); refuses with `rewrap_not_a_reader` when the caller does not read the tier, and otherwise with `invalid_rewrap`, `reader_not_declared`, `stale_epoch`, `epoch_memberless`, `epoch_unheld`, `rotation_pending` or `thread_generation_current`. A signed generation's verified reader set is the only proof beyond `admin`: the unsigned generation 1 proves nothing |
 /// | `threadSignerCurrent` | `{chain, record}` | `{current}` — `false` once the generation's signing device is removed, its signer holds no hub permission, or its signer is no longer a member of any group its signed reader set names: a generation that may have nothing new sealed to it |
 /// | `threadRid` | `{hub, thread}` | `{rid}` |
 /// | `rkeyId` | `{format, rkey}` | `{rkeyId}` |
@@ -2722,6 +2723,25 @@ pub fn server_call(op: &str, request: Value) -> Result<Value, CryptoError> {
                 .map(|t| view.judge(t))
                 .collect::<Result<Vec<_>, _>>()?;
             json!({"verdicts": verdicts})
+        }
+        "judgeHeaderWrite" => {
+            // The write guard on one posted header (#4035 item 9): the server
+            // writes the headers this returns, and decides no rule of its own.
+            #[derive(Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct R {
+                chain: HubChainInput,
+                #[serde(default)]
+                existing: Option<Vec<GrantIndex>>,
+                holdings: Vec<header_work::Holding>,
+                caller: String,
+                manager: bool,
+                write: header_work::HeaderWrite,
+            }
+            let r: R = parse(request, op)?;
+            let ctx = indexed_context(&r.chain, r.existing.as_deref())?;
+            let view = header_work::WorkView::new(&ctx, &r.caller, r.manager, &r.holdings);
+            json!(view.judge_write(&r.write)?)
         }
         "threadRid" => {
             #[derive(Deserialize)]
@@ -4025,6 +4045,39 @@ mod tests {
             json!({"type": "role_revoke", "user": r, "bundle": "role-responder"}),
         );
         assert_eq!(epochs(&w)["lapsed"], json!([user_group]));
+
+        // The re-wrap pass's reverted deletion (#4035 item 6, crypto review of
+        // #4089): each header stays and is counted where it stands — the lapsed
+        // user group's in `lapsed`, any other in `waiting`, never both in one.
+        let mut kr = Keyring::new();
+        kr.load_hub(&w.input()).unwrap();
+        let ctx = kr.ctx(HUB).unwrap();
+        let user_group = user_group.as_str().unwrap();
+        let other = ctx
+            .state()
+            .groups
+            .iter()
+            .find(|g| g.group != user_group)
+            .unwrap()
+            .group
+            .clone();
+        let header = |rid: &str| Header {
+            tier: Tier::ThreadKey as u8,
+            hk: HeaderKind::Group as u8,
+            rid: rid.to_string(),
+            epoch: 0,
+            head: crate::hub_chain::ChainHead {
+                seq: 0,
+                hash: String::new(),
+            },
+            enc: String::new(),
+            ct: String::new(),
+        };
+        let headers = [header(user_group), header(&other), header(&other)];
+        let view = header_work::WorkView::new(ctx, &r, true, &[]);
+        assert_eq!(view.reverted_counts(&headers, &[0, 1]), (1, 1));
+        assert_eq!(view.reverted_counts(&headers, &[0]), (0, 1));
+        assert_eq!(view.reverted_counts(&headers, &[1, 2]), (2, 0));
     }
 
     /// A post-removal user-group epoch pins the removal into the hub chain.
@@ -7164,6 +7217,95 @@ mod tests {
             .unwrap();
             assert_eq!(v["verdicts"][0]["items"], json!([]));
         }
+        // The write guard on a posted header is the crate's too
+        // (`judgeHeaderWrite`, #4035 item 9). Generation 1 is unsigned: it
+        // proves nothing beyond `admin`, so no item-8 check or discard and no
+        // ruling-4 add is accepted on it (crypto review of #4089).
+        let write = |caller: &str, manager: bool, w_: Value| {
+            server_step(
+                "judgeHeaderWrite",
+                json!({"chain": w.input(), "holdings": holdings, "caller": caller, "manager": manager, "write": w_}),
+            )
+        };
+        let href = |h: &Header| json!({"tier": h.tier, "hk": h.hk, "rid": h.rid, "epoch": h.epoch});
+        let mut checked_gen = gen2_widened.clone();
+        checked_gen.sealed.headers = vec![junk.clone(), sms_header.clone()];
+        let mut unsigned = checked_gen.clone();
+        unsigned.record.signer = None;
+        // Item 8's discard of the junk provisional header: on a signed
+        // generation the tier keeps only its other header and the record is
+        // cleared; on the unsigned generation it is refused.
+        let discard = |g: &Generation| json!({"source": "generation", "tier": gen_tier(g, Some(&junk)), "from": href(&junk)});
+        assert_eq!(
+            write(&a, true, discard(&checked_gen)).unwrap(),
+            json!({"headers": [sms_header], "provisional": "clear"})
+        );
+        assert_eq!(
+            write(&a, true, discard(&unsigned)).unwrap_err().code(),
+            "reader_not_declared",
+            "generation 1 is never checked, so nothing on it is discarded"
+        );
+        // Item 8's check: the provisional header re-wrapped through itself.
+        let mut honest_gen = checked_gen.clone();
+        honest_gen.sealed.headers = vec![admin_header.clone(), sms_header.clone()];
+        let mut honest_unsigned = honest_gen.clone();
+        honest_unsigned.record.signer = None;
+        let check = |g: &Generation| json!({"source": "generation", "tier": gen_tier(g, Some(&admin_header)), "from": href(&admin_header), "to": admin_header});
+        assert_eq!(
+            write(&a, true, check(&honest_gen)).unwrap()["provisional"],
+            json!("clear")
+        );
+        assert_eq!(
+            write(&a, true, check(&honest_unsigned)).unwrap_err().code(),
+            "rewrap_not_a_reader"
+        );
+        // Ruling 4's add of the responders group the signed set names: on the
+        // signed generation, not on the unsigned one.
+        let add_sms = |g: &Generation| json!({"source": "generation", "tier": gen_tier(g, None), "to": sms_header});
+        let mut unsigned2 = gen2.clone();
+        unsigned2.record.signer = None;
+        assert_eq!(
+            write(&a, true, add_sms(&gen2)).unwrap(),
+            json!({"headers": [admin_header, sms_header], "provisional": "keep"})
+        );
+        assert_eq!(
+            write(&a, true, add_sms(&unsigned2)).unwrap_err().code(),
+            "reader_not_declared"
+        );
+        // A device without `hubs:manage-members`: the `admin` add only, which
+        // is recorded provisional; any other write is refused.
+        let mut lacking = gen2_widened.clone();
+        lacking.sealed.headers = vec![sms_header.clone()];
+        assert_eq!(
+            write(&r, false, json!({"source": "generation", "tier": gen_tier(&lacking, None), "to": admin_header})).unwrap(),
+            json!({"headers": [sms_header, admin_header], "provisional": "set"})
+        );
+        assert_eq!(
+            write(&r, false, check(&honest_gen)).unwrap_err().code(),
+            "rewrap_not_a_reader"
+        );
+        // The current generation is never changed in place; a tier the server
+        // no longer holds, or a `from` it no longer stores, writes nothing.
+        let mut current = gen_tier(&gen2, None);
+        current["current"] = json!(true);
+        assert_eq!(
+            write(
+                &a,
+                true,
+                json!({"source": "generation", "tier": current, "to": sms_header})
+            )
+            .unwrap_err()
+            .code(),
+            "thread_generation_current"
+        );
+        assert_eq!(
+            write(&a, true, json!({"source": "generation", "to": sms_header})).unwrap(),
+            json!({"headers": null, "provisional": "keep"})
+        );
+        assert_eq!(
+            write(&a, true, discard(&lacking)).unwrap(),
+            json!({"headers": null, "provisional": "keep"})
+        );
         // Never a group the signed set leaves out: the accomplice's user group
         // or the responder's own, whatever the server serves.
         for to in [&user_x, &user_r] {

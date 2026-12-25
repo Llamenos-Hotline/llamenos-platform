@@ -34,7 +34,9 @@ import type {
   SealedTierName,
   ThreadGeneration,
   ThreadGenerationRecord,
-  GenerationReaders,
+  HeaderRef,
+  HeaderWrite,
+  HeaderWriteVerdict,
   JudgeTier,
   TierVerdict,
   V2ThreadAssignee,
@@ -326,176 +328,57 @@ export class GroupKeysService {
 
   /**
    * Re-wrap (#2961 A4, #3716): replace one header of one tier — or, with
-   * `from` null, add one for the `admin` group — compare-and-set on the old
-   * header (idempotent, resumable). The tier is in one of three places
-   * (`source`): the generic table, a message row, or a thread-key generation.
+   * `from` null, add one; or, with `to` null, discard a provisional `admin`
+   * header — compare-and-set on the old header (idempotent, resumable). The
+   * tier is in one of three places (`source`): the generic table, a message
+   * row, or a thread-key generation.
    *
-   * Nothing here can tell whether `to` wraps the same key as the tier, so only
-   * someone who reads the tier may write its header:
-   *
-   * - a re-wrap: a member of the header's group as the chain derives it,
-   *   holding a grant of the epoch it replaces (never a role manager outside
-   *   it, never a platform wildcard `*`, which the chain does not know) —
-   *   `rewrap_not_a_reader` for anyone else;
-   * - a re-wrap through another header (`via`, #3716 ruling 2, #4035): a role
-   *   manager holding the epoch of `via`, another header of a thread tier,
-   *   re-wraps a header to its own group's current epoch when that group is
-   *   provable — `admin`, or a group the generation's signed reader set names,
-   *   as the crate verifies it (`generationReaders`); never on a message
-   *   sealed straight to groups but to `admin`;
-   * - an add (ruling 4 and its mirror): the `admin` group, to thread content
-   *   with no header for it, by a member holding the epoch of one of the
-   *   tier's headers; or, by a role manager, a group the generation's signed
-   *   reader set names (#4035). Written by a caller without
-   *   `hubs:manage-members`, an `admin` header is recorded as provisional
-   *   ({@link provisionalAdminHeaders});
-   * - a replacement (#4034 review F4): a role manager reading the tier through
-   *   another of its headers writes its own `admin` header in a provisional
-   *   one's place, at the current `admin` epoch, which clears the record;
-   * - the check of a provisional `admin` header on a signed generation
-   *   (#4035 item 8): a role manager holding its epoch re-wraps it through
-   *   itself — its crate does that only if the secret it opens commits to the
-   *   generation's record, so the header wraps the tier's key — which clears
-   *   the record; or, when its crate refused (`decryption_failed`), discards
-   *   it (`to` null), so the tier lacks the `admin` header again and the honest
-   *   add is served. A discard loses no reader: the header was never checked,
-   *   and every reader that added it still holds another header of the tier;
-   * - never a move to a thread generation (`to.hk = 2`, #3716 ruling 3): it
-   *   needs a signed pending window (#4035), and the crate refuses it.
-   *
-   * A thread's CURRENT generation is never changed in place: re-wrapped or
-   * widened, it would look fresh while a removed reader still holds its secret
-   * (`thread_generation_current`; the pass mints the next one instead).
+   * Who may write which header is the crate's verdict (`judgeHeaderWrite`,
+   * #4035 item 9; the rules are documented on `WorkView::judge_write` in
+   * `packages/crypto/src/group_keys/header_work.rs`): nothing here can tell
+   * whether `to` wraps the same key as the tier, so only someone who reads the
+   * tier may write its header. This loads the tier and the grant rows under
+   * the hub's key-write lock, asks the crate, and writes the headers it
+   * returns and the provisional `admin` record it names. It decides no rule.
    */
   async replaceHeader(caller: string, doc: DocScope & { doc: string; schemaVersion?: number; thread?: string }, from: HeaderRef | null, to: SealedHeader | null, source: HeaderSource = 'document', { manager = true, via }: { manager?: boolean; via?: HeaderRef } = {}): Promise<boolean> {
     return this.db.transaction(async (tx) => {
       await holdHubForKeyWrite(tx, doc.hub)
-      // Judged on the chain as it stands under the hub's key-write lock, so no
-      // rotation lands between the check and the write.
+      // Judged on the chain and grants as they stand under the hub's key-write
+      // lock, so no rotation lands between the check and the write.
       const view = await this.chainView(doc.hub, tx)
-      const admin = resolveGroup(view.groups, ADMINS_GROUP)
-      // A caller who does not manage roles has exactly one write here: adding
-      // the `admin` group's header to thread content (the mirror of ruling 4).
-      if (!manager && (from !== null || via !== undefined || source === 'document' || to === null || to.hk !== 1 || to.rid !== admin?.group)) {
-        throw new ServiceError(403, "Without hubs:manage-members a device only adds the admin group's header to thread content", 'rewrap_not_a_reader')
-      }
-      if (to === null && (from === null || via !== undefined || source !== 'generation')) {
-        throw new V2RejectedError('invalid_rewrap', "Only a generation's provisional admin header is discarded, named as `from` (#4035 item 8)")
-      }
-      const tier = await this.loadTier(tx, source, doc, (to ?? from)!.tier)
-      if (!tier) return false
-      const H = tier.headers
+      const tierNumber = (to ?? from)?.tier
+      const stored = tierNumber === undefined ? null : await this.loadTier(tx, source, doc, tierNumber)
+      const holdings = await tx.select({ group: groupGrants.groupId, epoch: groupGrants.epoch, owner: groupGrants.ownerUser }).from(groupGrants).where(eq(groupGrants.hubId, doc.hub))
       const key = source === 'document' ? null : provisionalKey(doc.hub, source, doc)
       const provisional = key ? await provisionalOf(tx, key) : null
-      const replacing = from !== null && provisional !== null && from.hk === 1 && from.rid === provisional.rid && from.epoch === provisional.epoch
-      // A signed generation whose record and headers pass every check that
-      // needs no secret: the device re-proves it from the secret (#4035).
-      const verifiedSet = async (): Promise<readonly string[] | null> => {
-        if (!tier.generation) return null
-        const [judged] = await this.generationProofs(view, [tier.generation])
-        return judged?.verifiedWithoutSecret ? judged.readers ?? [] : null
+      const write: HeaderWrite = {
+        source,
+        ...(stored ? { tier: provisional ? { ...stored.tier, provisional } : stored.tier } : {}),
+        ...(from ? { from: headerRef(from) } : {}),
+        ...(to ? { to } : {}),
+        ...(via ? { via: headerRef(via) } : {}),
       }
-      if (to === null) {
-        // #4035 item 8: the caller's crate refused to re-wrap the provisional
-        // header through itself under the generation — it does not wrap the
-        // tier's key.
-        if (!replacing) throw new V2RejectedError('invalid_rewrap', 'Only a provisional admin header is discarded')
-        if (!H.some(h => sameHeader(h, from!))) return false
-        const holders = await grantHolders(tx, doc.hub, view)
-        if (holders.get(epochKey(from!.rid, from!.epoch))?.has(caller) !== true) {
-          throw new ServiceError(403, 'Only a role manager holding the epoch of a provisional admin header discards it', 'rewrap_not_a_reader')
-        }
-        if ((await verifiedSet()) === null) {
-          throw new V2RejectedError('reader_not_declared', "A provisional admin header is checked, and discarded, only on a signed generation whose reader set verifies (#4035 item 8)")
-        }
-        await tier.write(H.filter(h => !sameHeader(h, from!)))
-        await clearProvisional(tx, key!)
-        return true
+      let verdict: HeaderWriteVerdict
+      try {
+        verdict = crate(() => v2ServerCall('judgeHeaderWrite', { chain: view.chain, existing: view.existing, holdings, caller, manager, write }))
+      } catch (e) {
+        // The caller does not read the tier: forbidden, not malformed.
+        if (e instanceof V2RejectedError && e.reason === 'rewrap_not_a_reader') throw new ServiceError(403, e.message, e.reason)
+        throw e
       }
-      if (from) {
-        if (from.tier !== to.tier || from.hk !== to.hk || from.rid !== to.rid || to.epoch < from.epoch || (to.epoch === from.epoch && !replacing)) {
-          throw new V2RejectedError('invalid_rewrap', 'A re-wrap keeps the tier and recipient and moves to a later epoch')
-        }
-        if (!H.some(h => sameHeader(h, from))) return false
-      }
-      if (to.hk === 1) {
-        const current = view.groups.find(g => g.group === to.rid)
-        if (!current || current.epoch !== to.epoch) {
-          throw new V2RejectedError('stale_epoch', "A re-wrap moves a header to its group's current epoch")
-        }
-        if (view.memberless.has(to.rid)) {
-          throw new V2RejectedError('epoch_memberless', `Group ${to.rid}'s current epoch was made while it had no members: no header may name it`)
-        }
-        if (view.unheld.has(to.rid)) {
-          throw new V2RejectedError('epoch_unheld', `Group ${to.rid}'s current epoch is unheld (a restore lost its grants): no header may name it until it is rotated`)
-        }
-        this.refuseRotationPending(view, [to.rid])
-        const holders = await grantHolders(tx, doc.hub, view)
-        const holds = (user: string, h: Pick<SealedHeader, 'hk' | 'rid' | 'epoch'>) => h.hk === 1 && holders.get(epochKey(h.rid, h.epoch))?.has(user) === true
-        const threadContent = source !== 'document'
-        // A provisional admin header's replacement: opened through another of
-        // the tier's headers, so it is the manager's own read of the tier.
-        const replaces = replacing && manager && threadContent && to.rid === admin?.group
-          && H.some(h => !sameHeader(h, from!) && holds(caller, h))
-        // The groups the tier provably reads beyond `admin`: a stored signed
-        // generation's reader set, as the crate verifies it (#4035) — never
-        // the conversation's channel or assignee.
-        const signed = async (): Promise<readonly string[]> => (await verifiedSet()) ?? []
-        // #4035 item 8: the provisional header re-wrapped through itself on a
-        // signed generation — the caller's crate checked it wraps the tier's key.
-        const verifies = replacing && manager && source === 'generation' && holds(caller, from!) && (await verifiedSet()) !== null
-        const provable = async (group: string) => group === admin?.group || (await signed()).includes(group)
-        if (from && via) {
-          // #3716 ruling 2: opened through another header of a thread tier.
-          const opener = H.find(h => sameHeader(h, via))
-          if (!threadContent || !opener || (via.hk === from.hk && via.rid === from.rid) || to.epoch === from.epoch) {
-            throw new V2RejectedError('invalid_rewrap', 'A re-wrap through another header names another stored header of a thread tier and moves to a later epoch')
-          }
-          if (!holds(caller, opener)) {
-            throw new ServiceError(403, 'Only a role manager holding the epoch of the header it opens the tier through re-wraps another', 'rewrap_not_a_reader')
-          }
-          if (!(await provable(to.rid))) {
-            throw new V2RejectedError('reader_not_declared', `Group ${to.rid} is not provably a reader of this tier: only admin, or a group the generation's signed reader set names (#4035)`)
-          }
-        } else if (from) {
-          if (to.epoch === from.epoch && !replaces && !verifies) {
-            throw new ServiceError(403, 'Only a role manager reading the tier through another of its headers, or checking it under a signed generation, replaces its provisional admin header', 'rewrap_not_a_reader')
-          }
-          if (!replaces && !holds(caller, from)) {
-            throw new ServiceError(403, `Only a member of group ${to.rid} holding the epoch it replaces may re-wrap its header`, 'rewrap_not_a_reader')
-          }
-        } else {
-          const declared = to.rid === admin?.group || (manager && (await signed()).includes(to.rid))
-          if (!threadContent || !declared || H.some(h => h.hk === 1 && h.rid === to.rid) || H.some(h => h.hk !== 1)) {
-            throw new V2RejectedError('reader_not_declared', `Only the admin group's header, or a group the generation's signed reader set names, is added to thread content sealed to groups that has none for it (#4035), never group ${to.rid}`)
-          }
-          if (!H.some(h => holds(caller, h))) {
-            throw new ServiceError(403, 'Only a member holding the epoch of one of the tier\'s headers may add a reader', 'rewrap_not_a_reader')
-          }
-        }
-        if (key && to.rid === admin?.group) {
-          // The record follows the admin header: set by a non-manager's add,
-          // carried by a re-wrap of the provisional header (still unchecked),
-          // cleared when a manager writes its own in its place.
-          if (from === null && !manager) await setProvisional(tx, key, to)
-          else if (replaces || verifies) await clearProvisional(tx, key)
-          else if (replacing) await setProvisional(tx, key, to)
-        }
-      } else {
-        // #3716 ruling 3 (a message moved to a later generation) waits for a
-        // signed pending window (#4035): the crate refuses it, and so does this.
-        throw new V2RejectedError('invalid_rewrap', 'A header moves only to its own group\'s current epoch: a message is never moved to a later thread generation (#4035)')
-      }
-      const next = from ? H.map(h => (sameHeader(h, from) ? to : h)) : [...H, to]
-      await tier.write(next)
+      if (!stored || verdict.headers === null) return false
+      await stored.write(verdict.headers)
+      if (key && verdict.provisional === 'set' && to) await setProvisional(tx, key, to)
+      else if (key && verdict.provisional === 'clear') await clearProvisional(tx, key)
       return true
     })
   }
 
   /**
-   * One stored tier's headers, the thread readers it is judged against, and
-   * how to write them back, by source. A message or a generation is locked
-   * for the compare-and-set; a thread's current generation is refused.
+   * One stored tier as the crate judges it ({@link JudgeTier}), and how to
+   * write its headers back, by source. A message or a generation is locked
+   * for the compare-and-set.
    */
   private async loadTier(tx: Tx, source: HeaderSource, doc: DocScope & { doc: string; schemaVersion?: number; thread?: string }, tierNumber: number): Promise<StoredTierRef | null> {
     if (source === 'document') {
@@ -504,9 +387,7 @@ export class GroupKeysService {
       if (rows.length === 0) return null
       const schemaVersion = rows[0]!.schemaVersion
       return {
-        headers: rows.map(rowToHeader),
-        readers: [],
-        thread: null,
+        tier: { source: 'document', headers: rows.map(rowToHeader) },
         write: async (headers) => {
           await tx.delete(sealedDocumentHeaders).where(and(docScope(doc), eq(sealedDocumentHeaders.docId, doc.doc), eq(sealedDocumentHeaders.tier, tierNumber)))
           await tx.insert(sealedDocumentHeaders).values(headers.map(h => ({
@@ -525,11 +406,8 @@ export class GroupKeysService {
         .where(and(eq(messages.id, doc.doc), eq(messages.conversationId, doc.thread), eq(conversations.hubId, doc.hub), eq(messages.cryptoFormat, CRYPTO_FORMAT_V2)))
         .for('update', { of: messages })
       if (!row) return null
-      const thread = doc.thread
       return {
-        headers: row.headers as SealedHeader[],
-        readers: threadReadersFor(row.channelType, row.assignedTo),
-        thread,
+        tier: { source: 'message', headers: row.headers as SealedHeader[], readers: threadReadersFor(row.channelType, row.assignedTo) },
         write: async (headers) => { await tx.update(messages).set({ headers }).where(eq(messages.id, doc.doc)) },
       }
     }
@@ -541,16 +419,12 @@ export class GroupKeysService {
       .orderBy(desc(threadKeyGenerations.gen)).for('update')
     const row = gens.find(g => g.gen === doc.schemaVersion)
     if (!row) return null
-    if (row.gen === gens[0]!.gen) {
-      throw new V2RejectedError('thread_generation_current', "A thread's current generation is replaced by minting the next, never changed in place")
-    }
     const [conv] = await tx.select({ channelType: conversations.channelType, assignedTo: conversations.assignedTo }).from(conversations).where(eq(conversations.id, doc.doc))
     const sealed = row.sealed as SealedTier
     return {
-      headers: sealed.headers,
-      generation: row.signer === null ? undefined : rowToGeneration(row),
-      readers: conv ? threadReadersFor(conv.channelType, conv.assignedTo) : [],
-      thread: doc.doc,
+      // Whether it is the thread's current generation — never changed in
+      // place — is the crate's to refuse (`thread_generation_current`).
+      tier: { source: 'generation', generation: rowToGeneration(row), current: row.gen === gens[0]!.gen, readers: conv ? threadReadersFor(conv.channelType, conv.assignedTo) : [] },
       write: async (headers) => {
         await tx.update(threadKeyGenerations).set({ sealed: { ...sealed, headers } })
           .where(and(eq(threadKeyGenerations.threadId, doc.doc), eq(threadKeyGenerations.gen, row.gen)))
@@ -765,17 +639,6 @@ export class GroupKeysService {
       }
     }
     return out
-  }
-
-  /**
-   * The crate's verdict on stored generations (#4035): whether each passes every
-   * reader's adoption check over its stored headers, and the signed reader set
-   * it proves. The pass and the re-wrap route take a provable target from this
-   * alone, never from the conversation's channel or assignee.
-   */
-  async generationProofs(view: Pick<ChainView, 'chain'>, generations: ThreadGeneration[]): Promise<GenerationReaders[]> {
-    if (generations.length === 0) return []
-    return crate(() => v2ServerCall('generationReaders', { chain: view.chain, generations })).results
   }
 
   // --- Hub vocabulary (#2961 "The hub key today, and the move") ---
@@ -1173,21 +1036,17 @@ function resolveGroup(groups: CurrentEpochGroup[], ref: GroupRef): CurrentEpochG
   return groups.find(g => g.kind === ref.kind && g.subject === ref.subject)
 }
 
-/** A header as a compare-and-set names it. */
-export type HeaderRef = Pick<SealedHeader, 'tier' | 'hk' | 'rid' | 'epoch'>
+export type { HeaderRef }
 
-function sameHeader(h: HeaderRef, ref: HeaderRef): boolean {
-  return h.tier === ref.tier && h.hk === ref.hk && h.rid === ref.rid && h.epoch === ref.epoch
+/** Only the fields a compare-and-set names: the crate refuses any other. */
+function headerRef(h: HeaderRef): HeaderRef {
+  return { tier: h.tier, hk: h.hk, rid: h.rid, epoch: h.epoch }
 }
 
 /** One stored tier, loaded for a compare-and-set ({@link GroupKeysService.replaceHeader}). */
 interface StoredTierRef {
-  headers: SealedHeader[]
-  /** The thread's declared readers; none for a generic document. */
-  readers: GroupRef[]
-  thread: string | null
-  /** A signed generation's own tier: the generation, whose verified signed reader set proves its readers (#4035). */
-  generation?: ThreadGeneration
+  /** The tier as the crate judges it; the provisional `admin` record is added by the caller. */
+  tier: JudgeTier
   write(headers: SealedHeader[]): Promise<void>
 }
 
@@ -1207,27 +1066,6 @@ interface WorkContext {
   manager: boolean
   /** The hub's grant rows: who was granted which epoch. The crate judges who of them holds it now. */
   holdings: { group: string; epoch: number; owner: string }[]
-}
-
-const epochKey = (group: string, epoch: number) => `${group}:${epoch}`
-
-/**
- * Who holds each epoch: the current members of its group with a grant of it.
- * A lapsed group (its user left, its connector was revoked) has no current
- * member, whatever the chain lists as its subject (#4034 review F3).
- */
-async function grantHolders(db: Reader, hubId: string, view: ChainView): Promise<Map<string, Set<string>>> {
-  const rows = await db.select({ group: groupGrants.groupId, epoch: groupGrants.epoch, owner: groupGrants.ownerUser }).from(groupGrants).where(eq(groupGrants.hubId, hubId))
-  const members = new Map(view.groups.filter(g => !view.lapsed.has(g.group)).map(g => [g.group, new Set(g.members)]))
-  const out = new Map<string, Set<string>>()
-  for (const r of rows) {
-    if (!members.get(r.group)?.has(r.owner)) continue
-    const k = epochKey(r.group, r.epoch)
-    const set = out.get(k) ?? new Set<string>()
-    set.add(r.owner)
-    out.set(k, set)
-  }
-  return out
 }
 
 /**
