@@ -4507,8 +4507,6 @@
     "pendingSyncMessageOne": "{{count}} operation waiting to sync",
     "queueUnreadable": "Man xtikir ta xtzijoxik ri taq b'anoj ri xyakoj majun okem pa re samajib'al re', rumal ri' man xtikir ta kayakox k'ak'a' majun okem. Tiyuj taq ri' rech katisamajix na.",
     "refusedCode": "Retal ri sachoj: {{code}}",
-    "refusedHeadMoved": "Nab'e xk'ex ri taq ruk'amal pa ri hub. Tanik'oj, k'a te ri' tab'ana' chik we k'ex we k'a rajawaxik.",
-    "refusedLastAdmin": "Ri hub man kak'oji' ta chi jun k'amal b'e rech ketikir keunuk' ri taq ruk'amal xuqujeʼ kejaq ri taq tz'ib'.",
     "rejected": "Man xyak taj: ri servidor man xuk'ulu taj",
     "relayReconnected": "Reconnected — catching up on missed events",
     "relayReconnecting": "Reconnecting to real-time server...",
@@ -5051,6 +5049,11 @@
     "rekeyingRefusal": "We hub ri' kukej ri llave are xel jun miembro. Majun xtaq: chatija chi jumul pa jun ch'uti ramaj.",
     "adminMemberlessRefusal": "We hub ri' majun ajchak'anel, rumal ri' majun jasach ri katz'ibaj kyak (ri tzijonik ke ri e oyowinaq pa ri tzijonem ri k'o chi, kyak na). Jun miembro ri kakwin kuchajij ri roles rajawaxik kuya jun rol ajchak'anel che jun miembro ri k'o chi."
   },
+  "identitySetup": {
+    "unfinishedTitle": "Man xk'is ta ri ub'anik ri cuenta",
+    "unfinishedBody": "Ri aparato ri' man xkowin ta xuk'isij ri ub'anik ri llave cifrado re ri cuenta. Jujun chi ri samaj ri chajim man keb'ek ta k'a xk'isik.",
+    "unfinishableBody": "Ri ub'anik ri cuenta xtikitaj pa jun chik aparato xuquje' man xk'is ta. Katok pa ri aparato ri' rech kak'isij, on katz'onoj jun k'ak' invitación che jun administrador."
+  },
   "oneTap": {
     "notLocked": "Man xtz'apix ta. Tapitz'a' chi jumul Titz'apix.",
     "logoutNotStarted": "Man xtikir ta ri elik. Tapitz'a' chi jumul Tel.",
@@ -5058,6 +5061,6 @@
     "callNotEnded": "Man xk'is ta ri oyonik. Tapitz'a' chi jumul Tiq'at.",
     "banNotStarted": "Man xjaqataj ta ri Tq'atex xuquje' tiq'at. Tapitz'a' chi jumul.",
     "lockFailedClosed": "Ri app xtz'apix toq xutz'apij rib', rumal ri' rajawaxik man xtz'apix ta. Ri utz'apixik xusach ri awe laweem pa ri na'tab'al.",
-    "wipeIncomplete": "Man xkꞌis ta ri ruyujik. Ri awetal chajital rikꞌ ri PIN kꞌa kꞌo na pa re kꞌuxlabꞌal reꞌ. Chatikibꞌa chik ri app xuqujeʼ tarayij chik, on chawesaj ri app."
+    "wipeIncomplete": "Man xkꞌis ta ri ruyujik. Ri awetal chajital rikꞌ ri PIN kꞌa kꞌo na pa re kꞌuxlabꞌal reꞌ. Chajaqa ri akꞌuxlabꞌal xuqujeʼ tatojtobꞌej chik. We man kꞌis ta na, chachʼabꞌej ri awajchak ri administrador."
   }
 }

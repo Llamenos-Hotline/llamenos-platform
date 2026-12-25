@@ -42,6 +42,14 @@ final class AdminJobRunner: @unchecked Sendable {
 
     /// Run every applicable job in every hub of `hubIds`. One hub's or one job's
     /// failure never stops the others; the next run retries it.
+    ///
+    /// A user's chain work goes first (#4074, desktop #4069): one hub and one step (a
+    /// chain check or a job) at a time, each entering its hub's queue only when it is
+    /// about to run, so the background holds at most one hub's queue, for one item. A
+    /// user write in another hub never waits for it, whatever the number of hubs; one in
+    /// that hub waits for the one item, and the hub's first-come queue keeps every append
+    /// in order and lets the background through after it. Never queue the hubs' checks or
+    /// jobs ahead of time (`AdminJobRunnerUserWorkFirstTests`).
     func run(hubIds: [String], signer: String) async {
         let start: Bool = lock.withLock {
             if running { return false }

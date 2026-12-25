@@ -23,9 +23,11 @@ struct LockFailureNotice {
     /// Where the marker lives.
     let marker: URL
 
-    /// The app's notice, in Application Support.
+    /// The app's notice, in Library beside ``PendingWipe``: outside every directory
+    /// ``WipeService/wipeAll()`` clears, so the wipe a launch finishes for an earlier run
+    /// never erases the notice that run left (#4075).
     static let app = LockFailureNotice(
-        marker: FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        marker: FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("lock-failure-notice", isDirectory: false)
     )
 
@@ -50,12 +52,17 @@ struct LockFailureNotice {
 
 /// A panic or remote wipe whose Keychain delete has not taken yet (#4065): it failed, or the
 /// process ended part-way through it. Until it takes, no unlock is allowed, and every launch
-/// and every unlock attempt retries the delete (``KeychainService/wipeIsOutstanding()``).
+/// and every unlock attempt retries the delete (``KeychainService/owedWipe()``).
 ///
 /// A marker file in Library, outside every directory a wipe clears, naming the identity it is
 /// for (``KeychainService/identityFingerprint()``): a marker for another identity is left from
 /// a wipe that did take, and it never acts on an identity created since. It holds no key
 /// material and nothing about the user, only a SHA-256 of the already PIN-encrypted keys.
+///
+/// Deleting the app removes Library but not the Keychain, so this file alone would let a
+/// reinstall unlock keys that were ordered destroyed. The same record is also kept as a
+/// Keychain item (``KeychainService/recordPendingWipeItem(identity:)``, #4075), and a wipe is
+/// owed while either names the identity stored.
 struct PendingWipe {
     /// Where the marker lives.
     let marker: URL
@@ -84,4 +91,28 @@ struct PendingWipe {
     func clear() {
         try? FileManager.default.removeItem(at: marker)
     }
+}
+
+/// Whether a panic or remote wipe is still owed for the identity stored now
+/// (``KeychainService/owedWipe()``).
+enum OwedWipe: Equatable {
+    /// None is owed: an unlock may go ahead.
+    case notOwed
+    /// One is owed: no unlock goes ahead, and the delete is retried.
+    case owed
+    /// The Keychain copy of the record, or the stored keys it must be compared with, cannot be
+    /// read, so whether one is owed is unknown. No unlock goes ahead and no identity is
+    /// created, but nothing is deleted on a read that failed: the user is told to unlock the
+    /// device and try again.
+    case undetermined
+}
+
+/// What the Keychain copy of a ``PendingWipe`` record holds.
+enum PendingWipeItem: Equatable {
+    /// There is none.
+    case absent
+    /// A wipe is recorded for this identity.
+    case recorded(String)
+    /// The Keychain did not answer.
+    case unreadable
 }

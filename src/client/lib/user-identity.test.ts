@@ -37,7 +37,7 @@ import {
   type MockPukState,
 } from '../../../tests/mocks/sigchain-mock'
 import type { DeviceKeyState, PukCreateResult, StoredVerifiedSigchainHead, VerifiedSigchainHead } from './platform'
-import { ApiError } from './api/client'
+import { ApiError, NetworkError } from './api/client'
 
 interface Device {
   signingSeed: Uint8Array
@@ -100,6 +100,11 @@ vi.mock('./api/identity', () => ({
     }
     return { distributed: body.envelopes.length }
   }),
+  getPukEnvelope: vi.fn(async (deviceId: string) => {
+    const stored = server.envelopes.filter(e => e.deviceId === deviceId).at(-1)
+    if (!stored) throw new ApiError(404, 'no envelope')
+    return { id: 'env', userPubkey: server.links[0]?.userPubkey ?? '', ...stored, createdAt: new Date().toISOString() }
+  }),
 }))
 
 vi.mock('./platform', async importOriginal => {
@@ -143,8 +148,8 @@ vi.mock('./platform', async importOriginal => {
   }
 })
 
-const { appendDeviceRemoval, ensureDeviceIdentity, heldOwnUserChain, initializeUserIdentity, lostOwnLinks, pukChainRequest, replayLostUserLinks, toCryptoSigchainLink } = await import('./user-identity')
-const { distributePukEnvelopes, appendSigchainLink, getSigchain } = await import('./api/identity')
+const { appendDeviceRemoval, driveDeviceIdentity, ensureDeviceIdentity, heldOwnUserChain, identitySetupState, IDENTITY_RETRY_BASE_MS, initializeUserIdentity, NotIdentityDeviceError, PukEnvelopeMismatchError, lostOwnLinks, pukChainRequest, replayLostUserLinks, toCryptoSigchainLink } = await import('./user-identity')
+const { distributePukEnvelopes, appendSigchainLink, getPukEnvelope, getSigchain } = await import('./api/identity')
 const { pukCreateFromState, sigchainCreateLinkFromState, userInitPayloadFromState } = await import('./platform')
 
 /** Stop an initialisation after its genesis: the PUK envelope POST fails. */
@@ -570,5 +575,104 @@ describe('another member\'s user-chain links a restore lost (#3729)', () => {
     vi.mocked(appendSigchainLink).mockClear()
     expect(await replayLostUserLinks(user, held, 2)).toBe(0)
     expect(vi.mocked(appendSigchainLink)).not.toHaveBeenCalled()
+  })
+})
+
+describe('identity setup never stops at genesis (#4083)', () => {
+  it('finishes a setup whose envelope POST went unanswered, from the server\'s head: one genesis, one complete chain', async () => {
+    const device = newDevice('device-identity')
+    local.device = device
+    const user = device.keys.signingPubkeyHex
+    // The network drops under the PUK envelope POST, as in the 3-of-64 stall:
+    // the request is never answered (a NetworkError — no longer an offline queue entry).
+    vi.mocked(distributePukEnvelopes).mockRejectedValueOnce(new NetworkError('Failed to fetch'))
+    const errors: unknown[] = []
+    const initsBefore = vi.mocked(userInitPayloadFromState).mock.calls.length
+    const appendsBefore = vi.mocked(appendSigchainLink).mock.calls.length
+
+    const stop = driveDeviceIdentity(user, err => errors.push(err))
+    try {
+      await vi.waitFor(() => expect(identitySetupState(user)).toBe('unfinished'))
+      expect(server.links.map(l => l.linkType)).toEqual(['genesis'])
+      await vi.waitFor(() => expect(identitySetupState(user)).toBe('complete'), { timeout: IDENTITY_RETRY_BASE_MS * 3 })
+    } finally {
+      stop()
+    }
+
+    expectCompleteChain(device)
+    expect(errors).toHaveLength(1)
+    expect(errors[0]).toBeInstanceOf(NetworkError)
+    // The retry resumed the chain the server held: no second genesis was built or signed.
+    expect(vi.mocked(userInitPayloadFromState).mock.calls.length - initsBefore).toBe(1)
+    expect(vi.mocked(appendSigchainLink).mock.calls.slice(appendsBefore).filter(([, body]) => body.linkType === 'genesis')).toHaveLength(1)
+  })
+
+  it('names the sealed seed by the key its claim names, so the server can tell a stray envelope from it', async () => {
+    const device = newDevice('device-identity')
+    local.device = device
+    await initializeUserIdentity(device.keys.signingPubkeyHex)
+    const epoch = server.links[1].payload as SigchainPukEpochPayload
+    expect(server.envelopes.map(e => e.dhPubkey)).toEqual([epoch.dhPubkey])
+  })
+
+  it('reports a stored envelope that is not the one sealed with the claimed seed until the server stores the sealed one', async () => {
+    const device = newDevice('device-identity')
+    local.device = device
+    const user = device.keys.signingPubkeyHex
+    // A server that answers with another attempt's envelope under the claim.
+    const stray = await createInitialPukMock(device.keys.encryptionPubkeyHex, device.keys.deviceId)
+    const strayAnswer = async (deviceId: string) => ({
+      id: 'env', userPubkey: user, deviceId, generation: 1, envelope: stray.envelope, createdAt: new Date().toISOString(),
+    })
+    vi.mocked(getPukEnvelope).mockImplementationOnce(strayAnswer).mockImplementationOnce(strayAnswer)
+
+    await expect(ensureDeviceIdentity(user)).rejects.toBeInstanceOf(PukEnvelopeMismatchError)
+    expect(server.links.map(l => l.linkType)).toEqual(['genesis', 'puk_epoch'])
+    // The chain now holds a puk_epoch, so a retry only verifies it: the check is still pending, and still fails.
+    await expect(ensureDeviceIdentity(user)).rejects.toBeInstanceOf(PukEnvelopeMismatchError)
+    expect(identitySetupState(user)).not.toBe('complete')
+    // Once the sealed envelope is what the server answers, the check passes and the setup is complete.
+    await ensureDeviceIdentity(user)
+    expect(identitySetupState(user)).toBe('complete')
+    expectCompleteChain(device)
+  })
+
+  it('takes an answer naming another user as a mismatch', async () => {
+    const device = newDevice('device-identity')
+    local.device = device
+    const user = device.keys.signingPubkeyHex
+    vi.mocked(getPukEnvelope).mockImplementationOnce(async deviceId => {
+      const stored = server.envelopes.find(e => e.deviceId === deviceId)!
+      return { id: 'env', userPubkey: 'ff'.repeat(32), ...stored, createdAt: new Date().toISOString() }
+    })
+    await expect(initializeUserIdentity(user)).rejects.toBeInstanceOf(PukEnvelopeMismatchError)
+  })
+
+  it('records a finished chain as complete on every start', async () => {
+    const device = newDevice('device-identity')
+    local.device = device
+    await initializeUserIdentity(device.keys.signingPubkeyHex)
+    await ensureDeviceIdentity(device.keys.signingPubkeyHex)
+    expect(identitySetupState(device.keys.signingPubkeyHex)).toBe('complete')
+  })
+
+  it('tells a device that did not create the user how to recover, and does not retry what it cannot finish', async () => {
+    const creator = newDevice('device-creator')
+    local.device = creator
+    const user = creator.keys.signingPubkeyHex
+    await strandAfterGenesis(user)
+
+    local.device = newDevice('device-other')
+    const errors: unknown[] = []
+    const stop = driveDeviceIdentity(user, err => errors.push(err))
+    try {
+      await vi.waitFor(() => expect(identitySetupState(user)).toBe('unfinishable'))
+      await new Promise(resolve => setTimeout(resolve, IDENTITY_RETRY_BASE_MS + 500))
+    } finally {
+      stop()
+    }
+    expect(errors).toHaveLength(1)
+    expect(errors[0]).toBeInstanceOf(NotIdentityDeviceError)
+    expect(server.links.map(l => l.linkType)).toEqual(['genesis'])
   })
 })

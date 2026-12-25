@@ -2837,8 +2837,6 @@
     "pendingSyncMessageOne": "{{count}} operación esperando sincronización",
     "queueUnreadable": "No se pudieron leer las acciones guardadas sin conexión en este dispositivo, por lo que no se puede guardar nada nuevo sin conexión. Descártalas para continuar.",
     "refusedCode": "Código de error: {{code}}",
-    "refusedHeadMoved": "Los roles del hub cambiaron antes. Revísalos y vuelve a hacer este cambio si todavía lo necesitas.",
-    "refusedLastAdmin": "El hub se quedaría sin un administrador que pueda gestionar los roles y abrir sus registros.",
     "rejected": "No se guardó: el servidor lo rechazó",
     "relayReconnected": "Reconectado — recuperando eventos perdidos",
     "relayReconnecting": "Reconectando al servidor en tiempo real...",
@@ -5048,6 +5046,11 @@
     "rekeyingRefusal": "Este hub está cambiando sus claves tras quitar a un miembro. No se envió nada: inténtalo de nuevo en un momento.",
     "adminMemberlessRefusal": "Este hub no tiene administrador, así que no se puede guardar nada de lo que escribas (los mensajes de quienes llaman en conversaciones existentes sí se siguen guardando). Un miembro que pueda gestionar roles debe dar a un miembro existente un rol de administrador."
   },
+  "identitySetup": {
+    "unfinishedTitle": "La configuración de la cuenta no ha terminado",
+    "unfinishedBody": "Este dispositivo no pudo terminar de configurar las claves de cifrado de tu cuenta. Algunas funciones protegidas no funcionarán hasta que lo haga.",
+    "unfinishableBody": "La configuración de tu cuenta se inició en otro dispositivo y no terminó. Inicia sesión en ese dispositivo para terminarla o pide a un administrador una nueva invitación."
+  },
   "oneTap": {
     "notLocked": "No se bloqueó. Toca Bloquear de nuevo.",
     "logoutNotStarted": "No se inició el cierre de sesión. Toca Cerrar sesión de nuevo.",
@@ -5055,6 +5058,6 @@
     "callNotEnded": "La llamada no terminó. Toca Colgar de nuevo.",
     "banNotStarted": "No se abrió Bloquear y colgar. Tócalo de nuevo.",
     "lockFailedClosed": "La app se cerró mientras se bloqueaba, así que puede que no se haya bloqueado. Al cerrarse, tus claves se borraron de la memoria.",
-    "wipeIncomplete": "El borrado no terminó. Tus claves protegidas con PIN siguen guardadas en este dispositivo. Reinicia la app e inténtalo de nuevo, o desinstala la app."
+    "wipeIncomplete": "El borrado no terminó. Tus claves protegidas con PIN siguen guardadas en este dispositivo. Desbloquea tu dispositivo e inténtalo de nuevo. Si sigue sin terminar, contacta a tu administrador."
   }
 }

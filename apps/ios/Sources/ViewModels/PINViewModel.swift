@@ -272,7 +272,8 @@ final class PINViewModel {
 
     /// A wipe that has not taken yet (its Keychain delete failed, #4065) refuses every unlock,
     /// the right PIN included, retries the wipe instead, and answers whether the unlock was
-    /// refused. A panic or remote wipe is recorded on disk (``PendingWipe``): keys an admin or
+    /// refused. A panic or remote wipe is recorded in Library and in the Keychain
+    /// (``PendingWipe``, kept across a reinstall, #4075): keys an admin or
     /// the user ordered destroyed are never unlocked. A lockout wipe is recorded by the attempt
     /// counter: the limit was reached, and a wipe that failed must never give the guesses back.
     private func refusedForOutstandingWipe() -> Bool {
@@ -283,7 +284,7 @@ final class PINViewModel {
             } else {
                 errorMessage = NSLocalizedString(
                     "one_tap_wipe_incomplete",
-                    comment: "The wipe did not finish. Your PIN-protected keys are still stored on this device."
+                    comment: "The wipe did not finish; the PIN-protected keys remain. Says to unlock the device and try again, else contact an admin."
                 )
             }
             return true
@@ -303,7 +304,7 @@ final class PINViewModel {
             guard authService.logout() else {
                 errorMessage = NSLocalizedString(
                     "one_tap_wipe_incomplete",
-                    comment: "The wipe did not finish. Your PIN-protected keys are still stored on this device."
+                    comment: "The wipe did not finish; the PIN-protected keys remain. Says to unlock the device and try again, else contact an admin."
                 )
                 return
             }

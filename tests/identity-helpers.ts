@@ -32,6 +32,7 @@ import {
   DEVICE_KEM_FORMAT,
   createInitialPukMock,
   createSigchainLinkMock,
+  derivePukSubkeysMock,
   signDevicePopMock,
   userInitPayloadMock,
   verifySigchainMock,
@@ -176,6 +177,25 @@ export async function sealPukSeed(seed: Uint8Array, device: TestDevice): Promise
   return shapeSealMock('puk-seed', device.encryptionPubkeyHex, [device.deviceId], seed)
 }
 
+/** One `POST /puk/envelopes` item. */
+export interface PukEnvelopeItem {
+  deviceId: string
+  generation: number
+  /** The generation's PUK DH key `seed` derives: the seed the envelope seals, which the server holds it to (#4083). */
+  dhPubkey: string
+  envelope: KeyEnvelope
+}
+
+/** `seed` sealed to `device` as a `POST /puk/envelopes` item for `generation`, naming the PUK key the seed derives. */
+export async function pukEnvelopeItem(seed: Uint8Array, generation: number, device: TestDevice): Promise<PukEnvelopeItem> {
+  return {
+    deviceId: device.deviceId,
+    generation,
+    dhPubkey: derivePukSubkeysMock(seed, generation).dhPubkeyHex,
+    envelope: await sealPukSeed(seed, device),
+  }
+}
+
 export async function getSigchainViaApi(
   request: APIRequestContext,
   userPubkey: string,
@@ -216,7 +236,7 @@ export async function initializeIdentityViaApi(
 
   const { state, seed, envelope } = await createInitialPukMock(device.encryptionPubkeyHex, device.deviceId)
   const envRes = await apiPost(request, '/puk/envelopes', {
-    envelopes: [{ deviceId: device.deviceId, generation: state.generation, envelope }],
+    envelopes: [{ deviceId: device.deviceId, generation: state.generation, dhPubkey: state.dhPubkeyHex, envelope }],
   }, device.signingSeedHex)
   if (envRes.status !== 201) throw new Error(`PUK envelope failed: ${envRes.status} ${JSON.stringify(envRes.data)}`)
 

@@ -49,9 +49,10 @@ import {
   buildSigchainLink,
   deviceAddPayload,
   genesisPayload,
+  pukEnvelopeItem,
   randomTestDevice,
-  sealPukSeed,
   testDevice,
+  type PukEnvelopeItem,
   type TestDevice,
 } from '../../identity-helpers'
 import { validateExternalUrlWithDns } from '@worker/lib/ssrf-guard'
@@ -225,9 +226,9 @@ async function authorisePukDevice(
   return device.deviceId
 }
 
-/** A real HPKE envelope of a fresh PUK seed sealed to the labelled device. */
-async function sealForPukDevice(s: EpicEState, label: string): Promise<KeyEnvelope> {
-  return sealPukSeed(crypto.getRandomValues(new Uint8Array(32)), s.pukDevices![label])
+/** A real HPKE envelope of a fresh PUK seed sealed to the labelled device, as a `POST /puk/envelopes` item. */
+async function sealForPukDevice(s: EpicEState, label: string, generation: number): Promise<PukEnvelopeItem> {
+  return pukEnvelopeItem(crypto.getRandomValues(new Uint8Array(32)), generation, s.pukDevices![label])
 }
 
 function resolveApproverPubkey(world: Record<string, unknown>, label: string): string {
@@ -641,12 +642,11 @@ Given('I am authenticated as a volunteer with two active devices', async ({ requ
 
 When('two simultaneous POST \\/api\\/puk\\/envelopes requests are sent for generation {int} on device {string}', async ({ request, world }, generation: number, deviceLabel: string) => {
   const s = getS(world)
-  const deviceId = s.pukDevices![deviceLabel].deviceId
   const [first, second] = await Promise.all([
-    sealForPukDevice(s, deviceLabel).then((envelope) =>
-      apiPost(request, '/puk/envelopes', { envelopes: [{ deviceId, generation, envelope }] }, s.pukUserSeed!)),
-    sealForPukDevice(s, deviceLabel).then((envelope) =>
-      apiPost(request, '/puk/envelopes', { envelopes: [{ deviceId, generation, envelope }] }, s.pukUserSeed!)),
+    sealForPukDevice(s, deviceLabel, generation).then((item) =>
+      apiPost(request, '/puk/envelopes', { envelopes: [item] }, s.pukUserSeed!)),
+    sealForPukDevice(s, deviceLabel, generation).then((item) =>
+      apiPost(request, '/puk/envelopes', { envelopes: [item] }, s.pukUserSeed!)),
   ])
   s.concurrentPukResults = [first, second]
 })
@@ -671,22 +671,18 @@ Then('exactly one envelope record exists for \\(device {string}, generation {int
 
 Given('device {string} has a PUK envelope for generation {int}', async ({ request, world }, deviceLabel: string, generation: number) => {
   const s = getS(world)
-  const deviceId = await authorisePukDevice(request, s, deviceLabel)
-  const envelope = await sealForPukDevice(s, deviceLabel)
-  const res = await apiPost(request, '/puk/envelopes', {
-    envelopes: [{ deviceId, generation, envelope }],
-  }, s.pukUserSeed!)
+  await authorisePukDevice(request, s, deviceLabel)
+  const item = await sealForPukDevice(s, deviceLabel, generation)
+  const res = await apiPost(request, '/puk/envelopes', { envelopes: [item] }, s.pukUserSeed!)
   expect(res.status).toBe(201)
-  s.lastPukEnvelopeValue = envelope
+  s.lastPukEnvelopeValue = item.envelope
 })
 
 When('I call POST \\/api\\/puk\\/envelopes with a new envelope for generation {int} on device {string}', async ({ request, world }, generation: number, deviceLabel: string) => {
   const s = getS(world)
-  const newEnvelope = await sealForPukDevice(s, deviceLabel)
-  s.newPukEnvelopeValue = newEnvelope
-  setLastResponse(world, await apiPost(request, '/puk/envelopes', {
-    envelopes: [{ deviceId: s.pukDevices![deviceLabel].deviceId, generation, envelope: newEnvelope }],
-  }, s.pukUserSeed!))
+  const item = await sealForPukDevice(s, deviceLabel, generation)
+  s.newPukEnvelopeValue = item.envelope
+  setLastResponse(world, await apiPost(request, '/puk/envelopes', { envelopes: [item] }, s.pukUserSeed!))
 })
 
 Then('the stored envelope for \\(device {string}, generation {int}\\) is updated to the new value', async ({ request, world }, deviceLabel: string, generation: number) => {
@@ -701,10 +697,10 @@ Then('the stored envelope for \\(device {string}, generation {int}\\) is updated
 
 Given('device {string} has PUK envelopes for generations {int}, {int}, and {int}', async ({ request, world }, deviceLabel: string, g0: number, g1: number, g2: number) => {
   const s = getS(world)
-  const deviceId = await authorisePukDevice(request, s, deviceLabel)
+  await authorisePukDevice(request, s, deviceLabel)
   for (const generation of [g0, g1, g2]) {
     const res = await apiPost(request, '/puk/envelopes', {
-      envelopes: [{ deviceId, generation, envelope: await sealForPukDevice(s, deviceLabel) }],
+      envelopes: [await sealForPukDevice(s, deviceLabel, generation)],
     }, s.pukUserSeed!)
     expect(res.status).toBe(201)
   }

@@ -148,13 +148,12 @@ final class AppState {
 
     // MARK: - Initialization
 
-    /// `pendingWipe` is where an unfinished wipe is recorded; tests point it somewhere
-    /// temporary.
-    init(hubContext: HubContext, pendingWipe: PendingWipe = .app) {
+    /// `keychainService` is the app's Keychain; tests pass their own, pointing where an
+    /// unfinished wipe is recorded (the Library file and the Keychain item) somewhere of their
+    /// own, or making a read fail as it does on a launch while the device is locked.
+    init(hubContext: HubContext, keychainService keychain: KeychainService = KeychainService()) {
         self.hubContext = hubContext
         let crypto = CryptoService()
-        let keychain = KeychainService()
-        keychain.pendingWipe = pendingWipe
         let api = APIService(cryptoService: crypto, hubContext: hubContext)
         let accessMonitor = DeviceAccessMonitor(keychain: keychain)
         api.accessMonitor = accessMonitor
@@ -196,7 +195,7 @@ final class AppState {
         self.authMeLoader = authMe
         self.shiftClockService = ShiftClockService(apiService: api)
         self.inviteEnrollment = InviteEnrollmentService(apiService: api, cryptoService: crypto)
-        self.wipeService = WipeService(
+        let wipe = WipeService(
             keychainService: keychain,
             cryptoService: crypto,
             wakeKeyService: wake,
@@ -206,6 +205,10 @@ final class AppState {
             authMeLoader: authMe,
             permissionService: permission
         )
+        self.wipeService = wipe
+        // A wipe still owed when an unlock or a new identity meets it runs the complete wipe a
+        // panic or remote wipe runs, the wake key and every on-disk step included (#4075).
+        auth.finishOwedWipe = { [weak wipe] in wipe?.wipeAll() ?? false }
 
         // Wire offline queue into API service for automatic enqueue on network errors
         api.offlineQueue = offline
@@ -240,8 +243,14 @@ final class AppState {
         }
 
         // A panic or remote wipe an earlier run did not finish (its Keychain delete failed, or
-        // the process ended part-way) runs again before anything can unlock (#4065).
-        if keychain.wipeIsOutstanding() {
+        // the process ended part-way) runs again before anything can unlock (#4065). Its record
+        // is read from the Keychain as well as from Library, so the keys are not left to
+        // `resolveAuthStatus()` as a plain locked identity after a reinstall removed the
+        // Library file (#4075). One that cannot be judged (its record, or the stored keys, cannot
+        // be read: a launch while the device is locked reads the record but not the keys) is not
+        // run here, so a stale record never deletes an identity created since: the unlock path
+        // refuses it and reads both again.
+        if keychain.owedWipe() == .owed {
             let wiped = wipeService.wipeAll()
             auth.loadPersistedState()
             if !wiped {

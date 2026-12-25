@@ -37,7 +37,7 @@ enum AuthError: LocalizedError {
         case .wipeOutstanding:
             return NSLocalizedString(
                 "one_tap_wipe_incomplete",
-                comment: "The wipe did not finish. Your PIN-protected keys are still stored on this device."
+                comment: "The wipe did not finish; the PIN-protected keys remain. Says to unlock the device and try again, else contact an admin."
             )
         }
     }
@@ -73,9 +73,18 @@ final class AuthService {
     /// The hub URL, if configured.
     private(set) var hubURL: String?
 
+    /// Finishes a panic or remote wipe still owed when an unlock or a new identity meets it, and
+    /// answers whether its Keychain delete took. The app sets it to ``WipeService/wipeAll()``,
+    /// the complete path a panic or remote wipe runs (every key service, the wake key's
+    /// included, and every on-disk step): the run that owed it may have ended part-way, and a
+    /// launch while the device was locked could not judge it (#4075). A service built on its
+    /// own runs the Keychain step, ``KeychainService/deleteAllForWipe()``.
+    @ObservationIgnored var finishOwedWipe: @MainActor () -> Bool
+
     init(cryptoService: CryptoService, keychainService: KeychainService) {
         self.cryptoService = cryptoService
         self.keychainService = keychainService
+        finishOwedWipe = { [keychainService] in keychainService.deleteAllForWipe() }
         loadPersistedState()
     }
 
@@ -117,6 +126,7 @@ final class AuthService {
     /// Returns the DeviceKeyState (public keys) for display/registration.
     func createNewIdentity(pin: String, enableBiometric: Bool = false) throws -> DeviceKeyState {
         try validatePIN(pin)
+        try finishOwedWipeBeforeNewKeys()
 
         let deviceId = UUID().uuidString
         let encrypted = try cryptoService.generateDeviceKeys(deviceId: deviceId, pin: pin)
@@ -154,6 +164,7 @@ final class AuthService {
         backupJson: String, credential: String, isRecoveryKey: Bool, pin: String
     ) throws -> DeviceKeyState {
         try validatePIN(pin)
+        try finishOwedWipeBeforeNewKeys()
         let encrypted = try cryptoService.restoreBackup(
             backupJson: backupJson, credential: credential, isRecoveryKey: isRecoveryKey,
             newPin: pin, deviceId: UUID().uuidString
@@ -175,11 +186,6 @@ final class AuthService {
     /// kept, so its rollback guard survives the restore. A head that cannot be read
     /// is treated as another identity's.
     private func storeDeviceKeys(_ encrypted: EncryptedDeviceKeys) throws {
-        // A wipe still owed is finished first (#4065): new keys must never sit beside items it
-        // was meant to destroy (the biometric PIN among them), nor hide what it was for.
-        if keychainService.wipeIsOutstanding(), !keychainService.deleteAllForWipe() {
-            throw AuthError.wipeOutstanding
-        }
         let headUser = (try? keychainService.retrieveString(key: KeychainKey.sigchainHead))?
             .split(separator: ":").first.map(String.init)
         if headUser != encrypted.state.signingPubkeyHex {
@@ -189,6 +195,22 @@ final class AuthService {
         try keychainService.store(key: KeychainKey.encryptedKeys, data: try JSONEncoder().encode(encrypted))
         // Device ID for the sigchain.
         try keychainService.storeString(encrypted.state.deviceId, key: KeychainKey.deviceID)
+    }
+
+    /// A wipe still owed is finished before new keys are made (#4065): they must never sit
+    /// beside items it was meant to destroy (the biometric PIN among them), nor hide what it
+    /// was for. It runs before the keys are generated or restored, because the wipe's last
+    /// step locks the crypto session they would be loaded into. One that may be owed (its
+    /// record, or the stored keys, cannot be read) refuses too, and deletes nothing.
+    private func finishOwedWipeBeforeNewKeys() throws {
+        switch keychainService.owedWipe() {
+        case .notOwed:
+            return
+        case .owed:
+            guard finishOwedWipe() else { throw AuthError.wipeOutstanding }
+        case .undetermined:
+            throw AuthError.wipeOutstanding
+        }
     }
 
     // MARK: - PIN Unlock
@@ -208,14 +230,22 @@ final class AuthService {
         _ = try cryptoService.unlockWithPin(data: encrypted, pin: pin)
     }
 
-    /// Retries the Keychain delete of a panic or remote wipe that has not taken yet (#4065).
-    /// Answers nil when none is owed for the identity stored now; otherwise whether the keys
-    /// are gone now. While it answers false, nothing may unlock.
+    /// Finishes a panic or remote wipe that has not taken yet (#4065), through
+    /// ``finishOwedWipe``. Answers nil when none is owed for the identity stored now; otherwise
+    /// whether the keys are gone now. While it answers false, nothing may unlock. A wipe that
+    /// may be owed (its record, or the stored keys, cannot be read, #4075) answers false and
+    /// deletes nothing.
     func finishOutstandingWipe() -> Bool? {
-        guard keychainService.wipeIsOutstanding() else { return nil }
-        let done = keychainService.deleteAllForWipe()
-        loadPersistedState()
-        return done
+        switch keychainService.owedWipe() {
+        case .notOwed:
+            return nil
+        case .undetermined:
+            return false
+        case .owed:
+            let done = finishOwedWipe()
+            loadPersistedState()
+            return done
+        }
     }
 
     // MARK: - Biometric Unlock
