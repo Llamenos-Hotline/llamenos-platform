@@ -294,15 +294,17 @@ final class KeychainService: @unchecked Sendable {
     }
 
     /// Whether a panic or remote wipe of the identity stored now is still owed: no unlock may
-    /// go ahead while it is. A marker naming another identity is left from a wipe that took
-    /// (only the marker's removal did not), and is dropped here, never acted on. A Keychain
+    /// go ahead while it is. A marker naming another identity that IS stored is left from a
+    /// wipe that took (only the marker's removal did not), and is dropped here, never acted on. A Keychain
     /// that cannot be read cannot tell the two apart, so the wipe stays owed.
     func wipeIsOutstanding() -> Bool {
         let onDisk = pendingWipe.recordedIdentity
         guard onDisk != nil || unrecordedWipe != nil else { return false }
         guard let current = identityFingerprint() else { return true }
+        // With no identity stored, the delete is run again (harmless on an empty Keychain) and
+        // only its success clears the marker: items besides the keys may still be there.
         func owed(_ recorded: String) -> Bool {
-            recorded == current || (recorded == Self.unknownIdentity && current != Self.noIdentity)
+            recorded == current || recorded == Self.unknownIdentity || current == Self.noIdentity
         }
         // Each record is judged on its own, and only one shown stale is dropped.
         var outstanding = false
