@@ -104,7 +104,7 @@ class CaseFilterScanTimingTest {
         override fun store(key: String, value: String) { values[key] = value }
         override fun retrieve(key: String): String? = values[key]
         override fun delete(key: String) { values.remove(key) }
-        override fun clear() { values.clear() }
+        override fun clear(): Boolean { values.clear(); return true }
         override fun contains(key: String): Boolean = values.containsKey(key)
     }
 

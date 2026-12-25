@@ -22,6 +22,7 @@ import os
 /// Multi-hub axiom: the user sigchain is per user, not per hub; nothing here reads
 /// the active hub.
 @MainActor
+@Observable
 final class DeviceIdentityService {
     private let apiService: APIService
     private let cryptoService: CryptoService
@@ -29,8 +30,39 @@ final class DeviceIdentityService {
     private let logger = Logger(subsystem: "org.llamenos.hotline", category: "DeviceIdentity")
 
     /// The X-Wing key the verified chain was last seen to name for this device, this process.
-    private var verifiedKemKey: String?
-    private var inFlight: Task<Void, Error>?
+    @ObservationIgnored private var verifiedKemKey: String?
+    @ObservationIgnored private var inFlight: Task<Void, Error>?
+
+    /// The envelope a `puk_epoch` claim is waiting to see stored: this device's address, the
+    /// claimed generation, the sealed bytes.
+    private struct PendingEnvelopeCheck: Equatable {
+        let deviceId: String
+        let generation: Int
+        let enc: String
+        let ct: String
+    }
+
+    /// Claims whose stored envelope this process has not yet seen to be the one sealed with the
+    /// claimed seed, by user (#4083). Set before the `puk_epoch` is sent, cleared only by a passing
+    /// check, and re-checked by every verification until then — so a setup is never recorded
+    /// complete while the server stores another seed's envelope under the claim.
+    @ObservationIgnored private var pendingEnvelopeChecks: [String: PendingEnvelopeCheck] = [:]
+
+    /// Where this device's identity setup stands after the last attempt (#4083).
+    enum SetupState: Equatable {
+        /// The user's chain holds a `puk_epoch`.
+        case complete
+        /// The chain holds none, and the last attempt to finish it failed: it is retried,
+        /// and `IdentitySetupBanner` offers the user a retry.
+        case unfinished
+    }
+
+    /// Nil until an attempt has read the chain and either finished or failed to finish it.
+    /// A failure verifying a finished chain is not a setup state: it is logged where found.
+    private(set) var setupState: SetupState?
+
+    /// Attempts `ensureIdentityInBackground` makes while setup stays unfinished.
+    private static let backgroundAttempts = 5
 
     init(apiService: APIService, cryptoService: CryptoService, keychainService: KeychainService) {
         self.apiService = apiService
@@ -45,6 +77,7 @@ final class DeviceIdentityService {
         case chainRolledBack
         case unreadableHead
         case noHeldHead
+        case pukEnvelopeMismatch
 
         var errorDescription: String? {
             switch self {
@@ -54,17 +87,26 @@ final class DeviceIdentityService {
             case .chainRolledBack: return "The server's sigchain does not extend the head this device verified"
             case .unreadableHead: return "The sigchain head this device recorded cannot be read"
             case .noHeldHead: return "No verified sigchain head is held for this user: a PUK operation needs one"
+            case .pukEnvelopeMismatch: return "The PUK envelope the server stores for this device is not the one sealed with the seed the chain claims"
             }
         }
     }
 
-    /// Fire-and-forget form for the unlock and enrolment paths.
+    /// Fire-and-forget form for the unlock and enrolment paths. A setup that does not
+    /// finish (the network dropped under one of its requests) is tried again a few times,
+    /// each after a longer pause, resuming from the server's head; after that the banner's
+    /// retry and the next unlock are left (#4083).
     func ensureIdentityInBackground() {
         Task {
-            do {
-                try await ensureIdentity()
-            } catch {
-                logger.error("Device identity verification failed: \(error.localizedDescription, privacy: .public)")
+            for attempt in 1...Self.backgroundAttempts {
+                do {
+                    try await ensureIdentity()
+                    return
+                } catch {
+                    logger.error("Device identity verification failed: \(error.localizedDescription, privacy: .public)")
+                    guard setupState == .unfinished, attempt < Self.backgroundAttempts else { return }
+                    try? await Task.sleep(for: .seconds(Double(attempt) * 2))
+                }
             }
         }
     }
@@ -99,13 +141,21 @@ final class DeviceIdentityService {
         // earlier attempt left when the envelope POST or the epoch append failed,
         // is finished here rather than verified as if it were done.
         if !links.contains(where: { $0.linkType == SigchainLinkType.pukEpoch.rawValue }) {
-            links = try await initialiseIdentity(user: user, kem: kem, from: links)
+            do {
+                links = try await initialiseIdentity(user: user, kem: kem, from: links)
+            } catch {
+                setupState = .unfinished
+                throw error
+            }
         }
         let verified = try verifyAuthorises(user: user, links)
         try recordHead(user: user, verified, links: links)
         if verified.headSeq == links.count { try own.store(user: user, links: try rawLinks(links)) }
         try assertNamesHeldKemKey(verified, user: user, kem: kem)
+        let claimed = links.contains(where: { $0.linkType == SigchainLinkType.pukEpoch.rawValue })
+        if claimed, let pending = pendingEnvelopeChecks[user] { try await checkStoredEnvelope(user: user, pending) }
         verifiedKemKey = kem
+        if claimed { setupState = .complete }
     }
 
     /// `links` verified in Rust as `user`'s chain, with this device among its active devices.
@@ -171,8 +221,12 @@ final class DeviceIdentityService {
             PukCreated.self, from: Data(try cryptoService.createInitialPuk(chainJson: try pukChainRequestJson(user: user, links: chain)).utf8)
         )
         let body = DistributePukEnvelopesBody(envelopes: [
+            // It names the seed it seals by the key the claim below names (#4083): the server
+            // supersedes an abandoned attempt's envelope with it, and refuses the claim while a
+            // stray one is stored.
             DistributePukEnvelopesBodyEnvelope(
                 deviceID: puk.deviceId,
+                dhPubkey: puk.pukState.dhPubkeyHex,
                 envelope: SharedAuthorEnvelope(ct: puk.envelope.ct, enc: puk.envelope.enc),
                 generation: puk.pukState.generation
             ),
@@ -186,8 +240,33 @@ final class DeviceIdentityService {
             "signPubkey": puk.pukState.signPubkeyHex,
             "dhPubkey": puk.pukState.dhPubkeyHex,
         ])
+        let pending = PendingEnvelopeCheck(
+            deviceId: puk.deviceId, generation: puk.pukState.generation, enc: puk.envelope.enc, ct: puk.envelope.ct
+        )
+        pendingEnvelopeChecks[user] = pending
         try await appendSigned(user: user, type: .pukEpoch, payloadJson: epoch, head: chain.last)
+        try await checkStoredEnvelope(user: user, pending)
         return try await sigchain(of: user)
+    }
+
+    /// Check the server stores, for this device, the envelope sealed with the claimed seed — byte
+    /// for byte, since Rust produced it together with the keys the claim names (#4083). The server
+    /// refuses a claim while a stored envelope seals another seed, and any other seed's envelope
+    /// after it; this is the client's own check that it did. Passing clears the pending check.
+    private func checkStoredEnvelope(user: String, _ pending: PendingEnvelopeCheck) async throws {
+        let stored: PukEnvelopeResponse = try await apiService.request(
+            method: "GET", path: "/api/puk/envelopes/\(pending.deviceId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? pending.deviceId)"
+        )
+        guard stored.userPubkey == user,
+              stored.deviceID == pending.deviceId,
+              stored.generation == pending.generation,
+              stored.envelope.enc.lowercased() == pending.enc.lowercased(),
+              stored.envelope.ct.lowercased() == pending.ct.lowercased()
+        else {
+            logger.error("The PUK envelope stored for \(pending.deviceId, privacy: .public) is not the one sealed with the claimed seed")
+            throw IdentityError.pukEnvelopeMismatch
+        }
+        if pendingEnvelopeChecks[user] == pending { pendingEnvelopeChecks[user] = nil }
     }
 
     // MARK: - Links

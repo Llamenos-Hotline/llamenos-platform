@@ -31,7 +31,7 @@ object InviteLinkHarness {
     fun resetToFreshInstall(holder: ActivityScenarioHolder) {
         holder.close()
         val context = InstrumentationRegistry.getInstrumentation().targetContext
-        KeystoreService(context).clear()
+        check(KeystoreService(context).clear()) { "the keystore did not clear: the next scenario would not start fresh" }
         EntryPointAccessors.fromApplication(LlamenosApp.instance, CryptoEntryPoint::class.java)
             .cryptoService().lock()
     }

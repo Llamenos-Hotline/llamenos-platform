@@ -18,12 +18,12 @@ import {
   buildSigchainLink,
   deviceAddPayload,
   genesisPayload,
+  pukEnvelopeItem,
   randomTestDevice,
-  sealPukSeed,
   testDevice,
   type TestDevice,
 } from '../../identity-helpers'
-import { pukWrapAad } from '../../mocks/sigchain-mock'
+import { derivePukSubkeysMock, pukWrapAad } from '../../mocks/sigchain-mock'
 import { hpkeOpenMock } from '../../mocks/hpke-mock'
 import { LABEL_PUK_WRAP_TO_DEVICE } from '@shared/crypto-labels'
 import type { PukEnvelopeResponse, SigchainLinkRecord } from '@protocol/schemas/sigchain'
@@ -78,11 +78,7 @@ async function registerDevice(
 async function sealForAllDevices(s: PukTestState, generation: number) {
   const seed = crypto.getRandomValues(new Uint8Array(32))
   s.lastSeed = seed
-  return Promise.all(Object.values(s.sigchainDevices).map(async device => ({
-    deviceId: device.deviceId,
-    generation,
-    envelope: await sealPukSeed(seed, device),
-  })))
+  return Promise.all(Object.values(s.sigchainDevices).map((device) => pukEnvelopeItem(seed, generation, device)))
 }
 
 function deviceIdFor(s: PukTestState, label: string): string {
@@ -153,9 +149,8 @@ When('the user distributes a PUK envelope to unauthorised device {string}', asyn
   const s = getS(world)
   const user = requireUser(s)
   const rogue = randomTestDevice(deviceId)
-  const envelope = await sealPukSeed(crypto.getRandomValues(new Uint8Array(32)), rogue)
   setLastResponse(world, await apiPost(request, '/puk/envelopes', {
-    envelopes: [{ deviceId, generation: 1, envelope }],
+    envelopes: [await pukEnvelopeItem(crypto.getRandomValues(new Uint8Array(32)), 1, rogue)],
   }, user.deviceKey))
 })
 
@@ -165,7 +160,12 @@ When('the user distributes a PUK envelope that is not an HPKE envelope', async (
   const [label] = Object.keys(s.sigchainDevices)
   expect(label).toBeDefined()
   setLastResponse(world, await apiPost(request, '/puk/envelopes', {
-    envelopes: [{ deviceId: deviceIdFor(s, label), generation: 1, envelope: bytesToHex(crypto.getRandomValues(new Uint8Array(64))) }],
+    envelopes: [{
+      deviceId: deviceIdFor(s, label),
+      generation: 1,
+      dhPubkey: derivePukSubkeysMock(crypto.getRandomValues(new Uint8Array(32)), 1).dhPubkeyHex,
+      envelope: bytesToHex(crypto.getRandomValues(new Uint8Array(64))),
+    }],
   }, user.deviceKey))
 })
 

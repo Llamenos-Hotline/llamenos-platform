@@ -34,6 +34,7 @@ import { OfflineBanner } from '@/components/offline-banner'
 import { CapturePolicyNotice } from '@/components/capture-policy-notice'
 import { IncidentBanner } from '@/components/incident-banner'
 import { HubChainBanner } from '@/components/hub-chain-banner'
+import { IdentitySetupBanner } from '@/components/identity-setup-banner'
 import { GroupKeysBanner } from '@/components/group-keys-banner'
 import { HubKeysDoorbell } from '@/components/hub-keys-doorbell'
 import { PendingAccessNotice } from '@/components/pending-access-notice'
@@ -543,6 +544,7 @@ function AuthenticatedLayout() {
         <TextInputPrivacyNotice />
         <NotificationPromptBanner />
         <IncidentBanner />
+        <IdentitySetupBanner />
         <HubChainBanner />
         <GroupKeysBanner />
         <HubKeysDoorbell />

@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import LocalAuthentication
 import Security
@@ -61,6 +62,9 @@ enum KeychainKey {
     /// The signing key the server last accepted on `GET /api/auth/me` (#3945). A 401 to
     /// that key means its access was withdrawn (`DeviceAccessMonitor`).
     static let acceptedSigningPubkey = "accepted-signing-pubkey"
+    /// The Keychain copy of a ``PendingWipe`` record (#4075), kept under
+    /// ``KeychainService/pendingWipeService``, never under the app's own service.
+    static let pendingWipe = "pending-wipe"
 }
 
 // MARK: - KeychainService
@@ -71,6 +75,26 @@ enum KeychainKey {
 /// Keychain or migrate to new devices.
 final class KeychainService: @unchecked Sendable {
     private let service = "org.llamenos.hotline"
+
+    /// Deletes the Keychain items a query matches. Tests replace it to make a delete fail.
+    var secItemDelete: (CFDictionary) -> OSStatus = { SecItemDelete($0) }
+    /// Reads the Keychain item a query matches, for ``retrieve(key:)``. Tests replace it to make
+    /// a read fail.
+    var secItemCopyMatching: (CFDictionary, UnsafeMutablePointer<CFTypeRef?>?) -> OSStatus = {
+        SecItemCopyMatching($0, $1)
+    }
+
+    /// Runs a delete, and once more if it fails. Answers whether the items are gone (a delete
+    /// that finds nothing has left nothing behind). A wipe, logout or reset whose delete did
+    /// not take must never be reported as done: the PIN-encrypted keys may still be on the
+    /// device (#4065).
+    private func deleteItems(_ query: [String: Any]) -> Bool {
+        for _ in 0..<2 {
+            let status = secItemDelete(query as CFDictionary)
+            if status == errSecSuccess || status == errSecItemNotFound { return true }
+        }
+        return false
+    }
 
     /// Store data in the Keychain. If an item with the same key already exists, it is updated.
     ///
@@ -160,7 +184,7 @@ final class KeychainService: @unchecked Sendable {
         ]
 
         var result: AnyObject?
-        let status = SecItemCopyMatching(query as CFDictionary, &result)
+        let status = secItemCopyMatching(query as CFDictionary, &result)
 
         if status == errSecItemNotFound {
             return nil
@@ -173,20 +197,24 @@ final class KeychainService: @unchecked Sendable {
         return result as? Data
     }
 
-    /// Delete an item from the Keychain. No error if the item does not exist.
-    func delete(key: String) {
+    /// Delete an item from the Keychain. No error if the item does not exist. Answers whether
+    /// it is gone; a delete that fails is tried once more first.
+    @discardableResult
+    func delete(key: String) -> Bool {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
             kSecAttrAccount as String: key,
         ]
-        SecItemDelete(query as CFDictionary)
+        return deleteItems(query)
     }
 
     /// Delete every item whose account name starts with `prefix` — for records kept
     /// one per id (`hub-chain-held:<hubId>`), whose names no fixed list can hold.
     /// Reads account names only, never an item's data, so no biometric prompt.
-    func delete(accountPrefix prefix: String) {
+    /// Answers whether they are all gone (nothing found counts as gone).
+    @discardableResult
+    func delete(accountPrefix prefix: String) -> Bool {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
@@ -194,23 +222,31 @@ final class KeychainService: @unchecked Sendable {
             kSecMatchLimit as String: kSecMatchLimitAll,
         ]
         var result: AnyObject?
-        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess,
-              let items = result as? [[String: Any]] else { return }
+        let status = SecItemCopyMatching(query as CFDictionary, &result)
+        if status == errSecItemNotFound { return true }
+        guard status == errSecSuccess, let items = result as? [[String: Any]] else { return false }
+        var allGone = true
         for item in items {
             if let account = item[kSecAttrAccount as String] as? String, account.hasPrefix(prefix) {
-                delete(key: account)
+                allGone = delete(key: account) && allGone
             }
         }
+        return allGone
     }
 
     /// Delete the hub chains this device verified: the anchors (hub ids and heads)
     /// and every held chain. The held links name each hub's members and their roles,
     /// so a device that is signed out or wiped must not keep them (#3717).
-    func deleteHubChainRecords() {
-        delete(key: KeychainKey.hubChainAnchors)
-        delete(accountPrefix: KeychainKey.hubChainHeldPrefix)
-        // The user chains held beside them name devices too (#3729).
-        delete(key: KeychainKey.ownUserChain)
+    /// Answers whether they are all gone.
+    @discardableResult
+    func deleteHubChainRecords() -> Bool {
+        // Every delete runs, whatever an earlier one answered.
+        [
+            delete(key: KeychainKey.hubChainAnchors),
+            delete(accountPrefix: KeychainKey.hubChainHeldPrefix),
+            // The user chains held beside them name devices too (#3729).
+            delete(key: KeychainKey.ownUserChain),
+        ].allSatisfy { $0 }
     }
 
     /// Destroy all Keychain items for this app. Called during device wipe sequence.
@@ -232,13 +268,176 @@ final class KeychainService: @unchecked Sendable {
         deleteHubChainRecords()
     }
 
-    /// Delete all items for this service. Used during account reset / logout.
-    func deleteAll() {
+    // MARK: - Pending wipe (#4065, #4075)
+
+    /// The marker for a wipe whose delete has not taken. Tests point it at a temporary file.
+    var pendingWipe: PendingWipe = .app
+
+    /// The service the Keychain copy of the pending-wipe record is kept under. It is not the
+    /// app's own service, so the very delete that a wipe runs (``deleteAll()``) can never take
+    /// the record with it part-way, and the record is removed only once that delete has taken.
+    static let pendingWipeService = "org.llamenos.hotline.pending-wipe"
+
+    /// The account of the Keychain copy of the pending-wipe record. Tests point it at their own.
+    var pendingWipeAccount = KeychainKey.pendingWipe
+
+    /// What ``identityFingerprint()`` answers when no identity is stored.
+    static let noIdentity = "none"
+    /// What a wipe records when the identity it is for could not be read: it is owed for
+    /// whatever identity is stored, until a delete takes.
+    static let unknownIdentity = "unknown"
+
+    /// A wipe owed in this run whose record could not be written: no unlock goes ahead in this
+    /// run either way.
+    private var unrecordedWipe: String?
+
+    /// Names the identity stored here, for ``PendingWipe``: a SHA-256 of its PIN-encrypted keys
+    /// (already ciphertext, so the hash says nothing about the user), or ``noIdentity``. A new
+    /// identity has new keys, so it never matches the one a wipe was for. Nil when the Keychain
+    /// cannot be read: that is never taken to mean "no identity".
+    func identityFingerprint() -> String? {
+        do {
+            guard let keys = try retrieve(key: KeychainKey.encryptedKeys) else { return Self.noIdentity }
+            return SHA256.hash(data: keys).map { String(format: "%02x", $0) }.joined()
+        } catch {
+            return nil
+        }
+    }
+
+    private var pendingWipeItemQuery: [String: Any] {
+        [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: Self.pendingWipeService,
+            kSecAttrAccount as String: pendingWipeAccount,
+        ]
+    }
+
+    /// Records, as a Keychain item, a wipe of `identity` (#4075). Deleting the app removes the
+    /// Library file (``PendingWipe``) but not the Keychain, which keeps the keys; this copy
+    /// keeps the wipe owed across a reinstall. A write can succeed where a delete failed.
+    /// Readable after the first unlock since boot, so a launch in the background can see it.
+    /// Answers whether it was written.
+    @discardableResult
+    func recordPendingWipeItem(identity: String) -> Bool {
+        let data = Data(identity.utf8)
+        var add = pendingWipeItemQuery
+        add[kSecValueData as String] = data
+        add[kSecAttrSynchronizable as String] = kCFBooleanFalse!
+        add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        let status = SecItemAdd(add as CFDictionary, nil)
+        if status == errSecSuccess { return true }
+        guard status == errSecDuplicateItem else { return false }
+        let update: [String: Any] = [kSecValueData as String: data]
+        return SecItemUpdate(pendingWipeItemQuery as CFDictionary, update as CFDictionary) == errSecSuccess
+    }
+
+    /// The Keychain copy of the pending-wipe record.
+    func pendingWipeItem() -> PendingWipeItem {
+        var query = pendingWipeItemQuery
+        query[kSecReturnData as String] = true
+        query[kSecMatchLimit as String] = kSecMatchLimitOne
+        var result: AnyObject?
+        let status = secItemCopyMatching(query as CFDictionary, &result)
+        if status == errSecItemNotFound { return .absent }
+        guard status == errSecSuccess, let data = result as? Data else { return .unreadable }
+        return .recorded(String(decoding: data, as: UTF8.self))
+    }
+
+    /// Removes the Keychain copy of the pending-wipe record. Answers whether it is gone.
+    @discardableResult
+    func clearPendingWipeItem() -> Bool {
+        deleteItems(pendingWipeItemQuery)
+    }
+
+    /// Whether a panic or remote wipe of the identity stored now is still owed: no unlock may
+    /// go ahead while it is. Both copies of the record are read, the Library file and the
+    /// Keychain item, so a reinstall (which removes only the file) leaves the wipe owed. A
+    /// record naming another identity that IS stored is left from a wipe that took (only the
+    /// record's removal did not), and is dropped here, never acted on. Keys that cannot be read
+    /// cannot tell the two apart: the answer is ``OwedWipe/undetermined``, never ``OwedWipe/owed``.
+    /// A launch while the device is locked reads the record (readable after the first unlock)
+    /// but not the keys, and a stale record must never delete an identity created since; the
+    /// unlock path reads the keys and reaches the real answer.
+    func owedWipe() -> OwedWipe {
+        let onDisk = pendingWipe.recordedIdentity
+        let inKeychain = pendingWipeItem()
+        var keychainRecord: String?
+        if case .recorded(let recorded) = inKeychain { keychainRecord = recorded }
+        guard onDisk != nil || keychainRecord != nil || unrecordedWipe != nil else {
+            // No record could be read. A Keychain item that cannot be read may still name the
+            // keys stored here: nothing unlocks, but a failed read deletes nothing.
+            return inKeychain == .unreadable ? .undetermined : .notOwed
+        }
+        guard let current = identityFingerprint() else { return .undetermined }
+        // With no identity stored, the delete is run again (harmless on an empty Keychain) and
+        // only its success clears the record: items besides the keys may still be there.
+        func owed(_ recorded: String) -> Bool {
+            recorded == current || recorded == Self.unknownIdentity || current == Self.noIdentity
+        }
+        // Each record is judged on its own, and only one shown stale is dropped.
+        var outstanding = false
+        if let recorded = unrecordedWipe {
+            if owed(recorded) { outstanding = true } else { unrecordedWipe = nil }
+        }
+        if let recorded = onDisk {
+            if owed(recorded) { outstanding = true } else { pendingWipe.clear() }
+        }
+        if let recorded = keychainRecord {
+            if owed(recorded) { outstanding = true } else { clearPendingWipeItem() }
+        }
+        if outstanding { return .owed }
+        return inKeychain == .unreadable ? .undetermined : .notOwed
+    }
+
+    /// The Keychain step of a panic or remote wipe (``WipeService/wipeAll()``, which also
+    /// finishes one still owed at a launch, an unlock or a new identity): every key service,
+    /// the app's own (``deleteAll()``) and the wake key's (``deleteWakeKey()``). The
+    /// record is written ahead, to Library and to the Keychain (so a delete that fails, or a
+    /// process that ends part-way, is retried at the next launch and before every unlock, a
+    /// reinstall included), and removed once every delete has taken.
+    func deleteAllForWipe() -> Bool {
+        let doomed = identityFingerprint() ?? Self.unknownIdentity
+        pendingWipe.record(identity: doomed)
+        recordPendingWipeItem(identity: doomed)
+        // Both deletes run, whatever the first answered.
+        guard [deleteAll(), deleteWakeKey()].allSatisfy({ $0 }) else {
+            // The keys are still here: name them, if they can be read now. A record that cannot
+            // be written in either place still refuses every unlock in this run.
+            let named = identityFingerprint() ?? doomed
+            let onDisk = pendingWipe.record(identity: named)
+            let inKeychain = recordPendingWipeItem(identity: named)
+            if !onDisk || !inKeychain { unrecordedWipe = named }
+            return false
+        }
+        unrecordedWipe = nil
+        pendingWipe.clear()
+        // A record whose removal fails names keys that are gone: with no identity stored it
+        // re-runs the (harmless) delete, and beside a new identity it is dropped as stale.
+        clearPendingWipeItem()
+        return true
+    }
+
+    /// Deletes the wake private key (``WakeKeychain``), kept under its own service so the
+    /// notification service extension can read it: in every access group the app holds (the
+    /// shared one and the legacy one), synced or not. Left behind, it still opens the wake
+    /// payloads sent to this device. Answers whether it is gone.
+    private func deleteWakeKey() -> Bool {
+        deleteItems([
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: WakeKeychain.service,
+            kSecAttrSynchronizable as String: kSecAttrSynchronizableAny,
+        ])
+    }
+
+    /// Delete all items for this service. Used during account reset / logout. Answers whether
+    /// they are gone; a delete that fails is tried once more first.
+    @discardableResult
+    func deleteAll() -> Bool {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
         ]
-        SecItemDelete(query as CFDictionary)
+        return deleteItems(query)
     }
 
     // MARK: - Typed Convenience Methods

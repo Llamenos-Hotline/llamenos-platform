@@ -169,7 +169,7 @@ vi.mock('./api', () => ({
   getActiveHub: vi.fn(),
   getErasedMembers: vi.fn(async () => ({ members: mocks.erased })),
   getPendingMembers: vi.fn(async () => ({ members: [] })),
-  postHeaderWork: vi.fn(async () => ({ items: [], cursor: null, deleted: 0, waiting: 0 })),
+  postHeaderWork: vi.fn(async () => ({ items: [], cursor: null, deleted: 0, waiting: 0, lapsed: 0 })),
   getMyGrants: vi.fn(async () => ({ grants: (mocks.granted as { ownerUser: string }[]).filter(g => g.ownerUser === SIGNER) })),
   getGrantIndex: vi.fn(async () => ({ existing: (mocks.granted as { group: string; epoch: number; rkeyId: string }[]).map(({ group, epoch, rkeyId }) => ({ group, epoch, rkeyId })) })),
   postGrants: vi.fn(async (_hub: string, body: { grants: unknown[] }) => {
@@ -1599,6 +1599,35 @@ describe('keyring links (#2961)', () => {
     mocks.appendFails = [movedPast(4), movedPast(4), last, undefined]
     await expect(appendKeyringLinks(hub, SIGNER, next())).rejects.toBe(last)
     expect(mocks.appended).toEqual([])
+  })
+
+  // The keyring checks the signer head a rotation names against the user chains
+  // the round's load handed it. This device's own chain can gain a link at any
+  // moment — its identity setup finishing in the background (#4083) — so the
+  // head is read before the load: the load's copy then always holds it.
+  it('names a signer head the user chains the round verified with already hold, when the own chain grows mid-round', async () => {
+    const hub = newHub()
+    loadsOf(hub)
+    mocks.signers = [SIGNER]
+    const own = (n: number) => Array.from({ length: n }, (_, i) => ({ seqNo: i + 1, signerPubkey: SIGNER, entryHash: `own-${i + 1}` }))
+    mocks.userChains.set(SIGNER, own(1))
+    const { getSigchain } = await import('./api')
+    // The first read of the own chain is the last one that sees the genesis alone.
+    vi.mocked(getSigchain).mockImplementationOnce(async () => {
+      const links = own(1)
+      mocks.userChains.set(SIGNER, own(2))
+      return { links } as never
+    })
+    const heads: { seq: number }[] = []
+    const build = vi.fn(async (_v: unknown, head: { seq: number }) => {
+      heads.push(head)
+      return null
+    })
+    await appendKeyringLinks(hub, SIGNER, build)
+    const handed = (mocks.verify.mock.calls.at(-1)?.[0] as { userChains: { signerPubkey: string }[][] }).userChains
+    const ownHanded = handed.find(c => c[0]?.signerPubkey === SIGNER) ?? []
+    expect(heads).toHaveLength(1)
+    expect(ownHanded.length).toBeGreaterThanOrEqual(heads[0].seq)
   })
 
   it('loads the chain again after any other refusal of the append', async () => {

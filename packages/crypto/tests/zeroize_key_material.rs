@@ -8,16 +8,26 @@
 //! to a bare array fails to compile here rather than passing quietly.
 
 use llamenos_core::encryption::derive_kek_from_pin;
+use rand_chacha::rand_core::{Rng, SeedableRng};
+use rand_chacha::ChaCha20Rng;
 use zeroize::{Zeroize, ZeroizeOnDrop};
 
 fn assert_zeroize_on_drop<T: ZeroizeOnDrop>(_: &T) {}
+/// A salt drawn from a seeded stream, so no literal stands in for key material.
+fn seeded_salt(label: &str) -> [u8; 32] {
+    let mut rng =
+        ChaCha20Rng::from_seed(<sha2::Sha256 as sha2::Digest>::digest(label.as_bytes()).into());
+    let mut stream = std::iter::repeat_with(|| rng.next_u32().to_le_bytes()).flatten();
+    std::array::from_fn(|_| stream.next().expect("the stream is endless"))
+}
+
 fn assert_zeroize_on_drop_ty<T: ZeroizeOnDrop>() {}
 
 /// The PIN-derived KEK decrypts the device key blob. A wrong PIN exits the
 /// decrypt path early, so the KEK must be wiped by its type, not by a trailing call.
 #[test]
 fn pin_kek_is_wiped_by_its_type() {
-    let kek = derive_kek_from_pin("12345678", &[7u8; 32]);
+    let kek = derive_kek_from_pin("12345678", &seeded_salt("zeroize-kek")).unwrap();
     assert_zeroize_on_drop(&kek);
 }
 
@@ -35,7 +45,7 @@ fn aes_key_schedule_is_wiped_on_drop() {
 /// behaviour every wrapper above relies on.
 #[test]
 fn zeroizing_wipes_bytes() {
-    let mut kek = derive_kek_from_pin("12345678", &[7u8; 32]);
+    let mut kek = derive_kek_from_pin("12345678", &seeded_salt("zeroize-kek")).unwrap();
     assert_ne!(
         *kek, [0u8; 32],
         "KEK must start non-zero for the test to mean anything"

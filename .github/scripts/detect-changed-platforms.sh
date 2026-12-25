@@ -120,7 +120,7 @@ SCRIPTS_BACKEND_RE='^scripts/((check-db-identity|db-generate(\.test)?|worktree-d
 SCRIPTS_ANDROID_RE='^scripts/ci/((gradle-retry|assert-connected-test-offline)\.sh$|gradle-(cached-miss|resolution|test-failure)\.patterns$|gradle-resolve-connected-test\.init\.gradle\.kts$)'
 # The Mac guards and toolchain. IOS_COMPILE_RE names the same files and is what
 # sets `ios` for them; this entry only takes them out of the shared set.
-SCRIPTS_IOS_RE='^scripts/ci/((mac-runner-disk-guard(-wait)?|mac-rust-toolchain)\.sh|mac-rustup-init\.pins)$'
+SCRIPTS_IOS_RE='^scripts/ci/((mac-runner-disk-guard(-wait)?|mac-rust-toolchain|ios-runtime)\.sh|mac-rustup-init\.pins|ios-runtime\.pin)$'
 # What the desktop build itself fetches (`tauri:build`, the voice crate), and the
 # three backend scripts tests/db-helpers-identity-rail.spec.ts reads: that spec
 # runs only in the full desktop tier, which `backend` alone does not earn.
@@ -174,7 +174,7 @@ IOS_FULL_RE='^(apps/ios/|packages/crypto/|packages/protocol/|packages/i18n/|\.gi
 # can change the generated Swift. So are the composite action the job installs
 # through and the script behind it (#3312): an edit to either changes what the
 # install does.
-IOS_COMPILE_RE='^(apps/ios/|packages/crypto/|packages/protocol/|packages/i18n/|packages/shared/permissions\.ts$|package\.json$|bun\.lock|scripts/ci/patches/|tsconfig[^/]*\.json$|scripts/ci/mac-runner-disk-guard(-wait)?\.sh$|scripts/ci/mac-rust-toolchain\.sh$|scripts/ci/mac-rustup-init\.pins$|scripts/ci/bun-install-bounded\.sh$|\.github/actions/bun-install/action\.yml$|\.github/actions/mac-rust-toolchain/action\.yml$|\.github/workflows/ci\.yml$|\.github/scripts/detect-changed-platforms\.sh$)'
+IOS_COMPILE_RE='^(apps/ios/|packages/crypto/|packages/protocol/|packages/i18n/|packages/shared/permissions\.ts$|package\.json$|bun\.lock|scripts/ci/patches/|tsconfig[^/]*\.json$|scripts/ci/mac-runner-disk-guard(-wait)?\.sh$|scripts/ci/mac-rust-toolchain\.sh$|scripts/ci/mac-rustup-init\.pins$|scripts/ci/ios-runtime\.(sh|pin)$|scripts/ci/bun-install-bounded\.sh$|\.github/actions/bun-install/action\.yml$|\.github/actions/mac-rust-toolchain/action\.yml$|\.github/workflows/ci\.yml$|\.github/scripts/detect-changed-platforms\.sh$)'
 ANDROID_RE='^apps/android/'
 # No `.github/workflows/desktop-e2e\.yml$` term: that workflow no longer
 # exists. Its chromium tier is ci.yml's `desktop-e2e` job, and ci.yml is in

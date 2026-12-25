@@ -1115,7 +1115,7 @@
     {
       "functionName": "isRetryable",
       "file": "src/client/lib/api/client.ts",
-      "line": 131,
+      "line": 104,
       "method": "GET",
       "pathPattern": "",
       "body": {
@@ -1129,7 +1129,7 @@
     {
       "functionName": "retryAfterMs",
       "file": "src/client/lib/api/client.ts",
-      "line": 140,
+      "line": 113,
       "method": "GET",
       "pathPattern": "",
       "body": {
@@ -1143,7 +1143,7 @@
     {
       "functionName": "retryDelayMs",
       "file": "src/client/lib/api/client.ts",
-      "line": 154,
+      "line": 127,
       "method": "GET",
       "pathPattern": "",
       "body": {
@@ -1157,7 +1157,7 @@
     {
       "functionName": "isAuthUnavailableAnswer",
       "file": "src/client/lib/api/client.ts",
-      "line": 168,
+      "line": 141,
       "method": "GET",
       "pathPattern": "",
       "body": {
@@ -1171,7 +1171,7 @@
     {
       "functionName": "request",
       "file": "src/client/lib/api/client.ts",
-      "line": 200,
+      "line": 173,
       "method": "GET",
       "pathPattern": "",
       "body": {
@@ -1185,7 +1185,7 @@
     {
       "functionName": "isHubNotFound",
       "file": "src/client/lib/api/client.ts",
-      "line": 346,
+      "line": 319,
       "method": "GET",
       "pathPattern": "",
       "body": {
@@ -1199,7 +1199,7 @@
     {
       "functionName": "getApiErrorCode",
       "file": "src/client/lib/api/client.ts",
-      "line": 357,
+      "line": 330,
       "method": "GET",
       "pathPattern": "",
       "body": {
@@ -1213,7 +1213,7 @@
     {
       "functionName": "isNetworkError",
       "file": "src/client/lib/api/client.ts",
-      "line": 398,
+      "line": 371,
       "method": "GET",
       "pathPattern": "",
       "body": {
@@ -1227,7 +1227,7 @@
     {
       "functionName": "isDeferredRequest",
       "file": "src/client/lib/api/client.ts",
-      "line": 410,
+      "line": 383,
       "method": "GET",
       "pathPattern": "",
       "body": {
@@ -1241,7 +1241,7 @@
     {
       "functionName": "setActiveHub",
       "file": "src/client/lib/api/client.ts",
-      "line": 429,
+      "line": 402,
       "method": "GET",
       "pathPattern": "",
       "body": {
@@ -1255,7 +1255,7 @@
     {
       "functionName": "getActiveHub",
       "file": "src/client/lib/api/client.ts",
-      "line": 434,
+      "line": 407,
       "method": "GET",
       "pathPattern": "",
       "body": {
@@ -1269,7 +1269,7 @@
     {
       "functionName": "subscribeActiveHub",
       "file": "src/client/lib/api/client.ts",
-      "line": 441,
+      "line": 414,
       "method": "GET",
       "pathPattern": "",
       "body": {
@@ -1283,7 +1283,7 @@
     {
       "functionName": "hp",
       "file": "src/client/lib/api/client.ts",
-      "line": 447,
+      "line": 420,
       "method": "GET",
       "pathPattern": "",
       "body": {
@@ -1297,7 +1297,7 @@
     {
       "functionName": "activeHubPath",
       "file": "src/client/lib/api/client.ts",
-      "line": 465,
+      "line": 438,
       "method": "GET",
       "pathPattern": "",
       "body": {
@@ -1311,7 +1311,7 @@
     {
       "functionName": "hubPath",
       "file": "src/client/lib/api/client.ts",
-      "line": 475,
+      "line": 448,
       "method": "GET",
       "pathPattern": "",
       "body": {
@@ -1325,7 +1325,7 @@
     {
       "functionName": "getConfig",
       "file": "src/client/lib/api/client.ts",
-      "line": 486,
+      "line": 459,
       "method": "GET",
       "pathPattern": "",
       "body": {
@@ -3599,7 +3599,7 @@
     {
       "functionName": "getSigchain",
       "file": "src/client/lib/api/identity.ts",
-      "line": 13,
+      "line": 20,
       "method": "GET",
       "pathPattern": "/users/:param/sigchain",
       "serverPath": "/api/users/:targetPubkey/sigchain",
@@ -3616,7 +3616,7 @@
     {
       "functionName": "appendSigchainLink",
       "file": "src/client/lib/api/identity.ts",
-      "line": 17,
+      "line": 24,
       "method": "POST",
       "pathPattern": "/users/:param/sigchain",
       "serverPath": "/api/users/:targetPubkey/sigchain",
@@ -3636,7 +3636,7 @@
     {
       "functionName": "distributePukEnvelopes",
       "file": "src/client/lib/api/identity.ts",
-      "line": 26,
+      "line": 35,
       "method": "POST",
       "pathPattern": "/puk/envelopes",
       "serverPath": "/api/puk/envelopes",
@@ -3656,7 +3656,7 @@
     {
       "functionName": "getPukEnvelope",
       "file": "src/client/lib/api/identity.ts",
-      "line": 33,
+      "line": 44,
       "method": "GET",
       "pathPattern": "/puk/envelopes/:param",
       "serverPath": "/api/puk/envelopes/:deviceId",

@@ -3189,28 +3189,24 @@ jobs:
         id: sim
         run: |
           set -euo pipefail
-          RUNTIME=$(xcrun simctl list runtimes -j | python3 -c "
-          import json, sys
-          rs = [r for r in json.load(sys.stdin)['runtimes']
-                if r.get('isAvailable') and r.get('platform') == 'iOS']
-          if not rs: sys.exit('no available iOS runtime')
-          print(sorted(rs, key=lambda r: r['version'], reverse=True)[0]['identifier'])
-          ")
-          UDID=$(xcrun simctl create "ios-build-test-${{ github.run_id }}-${{ github.run_attempt }}" "iPhone 17 Pro" "$RUNTIME")
+          # The PINNED runtime (scripts/ci/ios-runtime.pin) or a loud failure naming this runner.
+          UDID=$(bash scripts/ci/ios-runtime.sh create "ios-build-test-${{ github.run_id }}-${{ github.run_attempt }}" "iPhone 17 Pro")
           echo "udid=$UDID" >> "$GITHUB_OUTPUT"
-          echo "Created simulator $UDID on $RUNTIME"
+          echo "Created simulator $UDID"
+          bash scripts/ci/ios-runtime.sh assert-device "$UDID"
 
       - name: Build and test
         working-directory: apps/ios
         run: |
           set -o pipefail
+          . ../../scripts/ci/ios-runtime.pin
           mkdir -p test-results
           xcodebuild test \
             -project Llamenos.xcodeproj \
             -scheme Llamenos \
             -only-testing:LlamenosTests \
             -skip-testing:LlamenosUITests \
-            -destination "platform=iOS Simulator,id=${{ steps.sim.outputs.udid }}" \
+            -destination "platform=iOS Simulator,id=${{ steps.sim.outputs.udid }},OS=${IOS_RUNTIME_VERSION}" \
             -derivedDataPath "$RUNNER_TEMP/llamenos-build" \
             -parallelizeTargets \
             EAGER_LINKING=YES \

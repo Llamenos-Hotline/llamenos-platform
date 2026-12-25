@@ -19,8 +19,9 @@ class InMemoryKeyValueStore : KeyValueStore {
         storage.remove(key)
     }
 
-    override fun clear() {
+    override fun clear(): Boolean {
         storage.clear()
+        return true
     }
 
     override fun contains(key: String): Boolean = storage.containsKey(key)

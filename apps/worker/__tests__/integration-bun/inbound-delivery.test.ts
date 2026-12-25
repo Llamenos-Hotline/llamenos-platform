@@ -15,6 +15,7 @@ import { createHmac, randomBytes } from 'node:crypto'
 import { eq, inArray, sql } from 'drizzle-orm'
 import { Hono } from 'hono'
 import '../../db/pg-array-patch'
+import { threadReadersFor, type GroupRef } from '@protocol/schemas/sealed'
 import type { MessagingChannelType, MessagingConfig, TelephonyProviderConfig } from '@shared/types'
 import type { AppEnv } from '../../types'
 import { createDatabase } from '../../db'
@@ -37,6 +38,9 @@ const SECRET = 'inbound-delivery-secret'
 const BASE = 'https://hotline.example'
 const suite = randomBytes(5).toString('hex')
 const FAIL_TRIGGER = `fail_store_${suite}`
+const HOLD_TRIGGER = `hold_store_${suite}`
+/** The advisory lock a held store waits on; the suite id is 40 bits, and a lock key is 64. */
+const HOLD_LOCK = Number.parseInt(suite, 16)
 
 /** The deployment's channel settings, held here instead of in the shared settings row. */
 let provider: TelephonyProviderConfig
@@ -71,7 +75,7 @@ let counter = 0
  * A hub with the reader groups a thread is sealed to, or without them (`readers: false`),
  * given `numbers` on the deployment's provider account as the instance administrator gives them.
  */
-async function makeHub(options: { numbers?: string[]; channels?: Record<string, boolean>; readers?: boolean } = {}): Promise<string> {
+async function makeHub(options: { numbers?: string[]; channels?: Record<string, boolean>; readers?: boolean; groups?: readonly GroupRef[] } = {}): Promise<string> {
   const id = `hub-3938-${suite}-${counter++}`
   const at = new Date().toISOString()
   const hub = { id, name: id, slug: id, status: 'active' as const, timezone: 'UTC', createdBy: 'a'.repeat(64), createdAt: at, updatedAt: at }
@@ -80,7 +84,7 @@ async function makeHub(options: { numbers?: string[]; channels?: Record<string, 
     createdUsers.push(founder.pubkey)
     await services.hubs.createHubWithoutChain(hub, founder)
   } else {
-    createdUsers.push((await foundThreadHub(db, services.devFixtures, hub)).pubkey)
+    createdUsers.push((await foundThreadHub(db, services.devFixtures, hub, options.groups)).pubkey)
   }
   createdHubs.push(id)
   if (options.numbers) await replaceDeclaredNumbers(db, id, options.numbers, 'platform')
@@ -200,6 +204,11 @@ const conversationsOf = (hubId: string) => db.select().from(conversations).where
 const messagesOf = (hubId: string) =>
   db.select({ id: messages.id }).from(messages).innerJoin(conversations, eq(messages.conversationId, conversations.id)).where(eq(conversations.hubId, hubId))
 
+async function dropHold(): Promise<void> {
+  await db.execute(sql.raw(`DROP TRIGGER IF EXISTS ${HOLD_TRIGGER} ON messages`))
+  await db.execute(sql.raw(`DROP FUNCTION IF EXISTS ${HOLD_TRIGGER}()`))
+}
+
 /** Make PostgreSQL refuse the next messages of `hubId`, or stop refusing them. */
 async function failStore(hubId: string | null): Promise<void> {
   await db.execute(sql.raw(`DROP TRIGGER IF EXISTS ${FAIL_TRIGGER} ON messages`))
@@ -214,26 +223,74 @@ async function failStore(hubId: string | null): Promise<void> {
   await db.execute(sql.raw(`CREATE TRIGGER ${FAIL_TRIGGER} BEFORE INSERT ON messages FOR EACH ROW EXECUTE FUNCTION ${FAIL_TRIGGER}()`))
 }
 
+/**
+ * Make a message of `hubId` wait, as it is stored, for an advisory lock the test holds — and hold it
+ * until `release()`. The delivery being stored has claimed its replay slot by then and has not committed.
+ */
+async function holdStore(hubId: string): Promise<{ release: () => Promise<void> }> {
+  await db.execute(sql.raw(`CREATE FUNCTION ${HOLD_TRIGGER}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+    IF EXISTS (SELECT 1 FROM conversations WHERE id = NEW.conversation_id AND hub_id = '${hubId}') THEN
+      PERFORM pg_advisory_xact_lock(${HOLD_LOCK});
+    END IF;
+    RETURN NEW;
+  END $$`))
+  await db.execute(sql.raw(`CREATE TRIGGER ${HOLD_TRIGGER} BEFORE INSERT ON messages FOR EACH ROW EXECUTE FUNCTION ${HOLD_TRIGGER}()`))
+  let held!: () => void
+  let letGo!: () => void
+  const holding = new Promise<void>((resolve) => { held = resolve })
+  const release = new Promise<void>((resolve) => { letGo = resolve })
+  const holder = db.transaction(async (tx) => {
+    await tx.execute(sql`SELECT pg_advisory_xact_lock(${HOLD_LOCK})`)
+    held()
+    await release
+  })
+  await holding
+  return { release: async () => { letGo(); await holder } }
+}
+
+/**
+ * Return once a backend of this database waits on a lock of `kind`: an `advisory` lock, or a
+ * `transactionid` (another transaction's commit, which is what a duplicate claim waits for). A round trip
+ * to PostgreSQL per look and no pause between them; the bound only stops a test whose wait never comes
+ * from spinning on after it has failed.
+ */
+async function untilWaitingOn(kind: 'advisory' | 'transactionid'): Promise<void> {
+  for (let looks = 0; looks < 50_000; looks++) {
+    const [row] = await db.execute<{ n: number }>(sql`
+      SELECT count(*)::int AS n FROM pg_stat_activity
+      WHERE datname = current_database() AND wait_event_type = 'Lock' AND wait_event = ${kind}`)
+    if (row!.n > 0) return
+  }
+  throw new Error(`nothing came to wait on a ${kind} lock`)
+}
+
 const TRANSPORTS = Object.keys(CHANNEL) as Transport[]
+/** The groups a message on this transport's channel is sealed to: all a hub that stores it needs founded. */
+const readersOf = (transport: Transport) => threadReadersFor(CHANNEL[transport], null)
 const uniqueNumber = () => `+1555${randomDigits(7)}`
 
 /** A Telegram bot and an RCS agent have no number, so the channel itself is assigned to a hub. */
 const numberless = (channel: MessagingChannelType) => channel === 'telegram' || channel === 'rcs'
 
-/** A hub an instance administrator gave everything: the receiving number, and the channels that have none. */
-async function owningHub(): Promise<{ hubId: string; number: string }> {
+/**
+ * A hub an instance administrator gave everything: the receiving number, and the channels that have none.
+ * It keeps every reader group, or only `groups` for a test whose messages are all on one channel.
+ */
+async function owningHub(groups?: readonly GroupRef[]): Promise<{ hubId: string; number: string }> {
   const number = uniqueNumber()
-  const hubId = await makeHub({ numbers: [number], channels: { sms: true, whatsapp: true, signal: true, telegram: true, rcs: true } })
+  const hubId = await makeHub({ numbers: [number], channels: { sms: true, whatsapp: true, signal: true, telegram: true, rcs: true }, groups })
   await replaceAssignedChannels(db, hubId, ['telegram', 'rcs'])
   return { hubId, number }
 }
 
 beforeEach(async () => {
   await failStore(null)
+  await dropHold()
   await db.delete(channelAssignments)
 })
 afterAll(async () => {
   await failStore(null)
+  await dropHold()
   await removeHubs()
   // The founders' signed user chains go before their accounts, which they reference.
   await db.delete(sigchainLinks).where(inArray(sigchainLinks.userPubkey, createdUsers))
@@ -298,8 +355,11 @@ describe('a START', () => {
 })
 
 describe('identical deliveries', () => {
+  // Founding the hub is the dearest step of these tests, and it is the part that grows with a busy
+  // machine; a delivery itself takes tens of milliseconds. A hub with the groups this channel's
+  // messages are sealed to is all they need.
   it.each(TRANSPORTS)('%s: at the same moment store one message', async (transport) => {
-    const { hubId, number } = await owningHub()
+    const { hubId, number } = await owningHub(readersOf(transport))
     const message = delivery(transport, { hubId, to: number })
 
     const answers = await Promise.all(Array.from({ length: 4 }, () => send(message, hubId)))
@@ -309,6 +369,34 @@ describe('identical deliveries', () => {
     expect(bodies).toEqual(['OK', 'OK', 'OK', '{"ok":true}'])
     expect(await conversationsOf(hubId)).toHaveLength(1)
     expect(await messagesOf(hubId)).toHaveLength(1)
+    await removeHubs()
+  })
+
+  // The first of two identical deliveries is held while it stores, and the second reaches its claim
+  // meanwhile. The second has nothing to do but wait for the first's commit: it must answer once the first
+  // has committed, not before (it would store a copy) and not after some timeout of its own. Nothing
+  // here waits on the clock — PostgreSQL says when the second is waiting, and the test says when the
+  // first may go on.
+  it.each(TRANSPORTS)('%s: a copy that arrives while the first is being stored answers when the first commits', async (transport) => {
+    const { hubId, number } = await owningHub(readersOf(transport))
+    const message = delivery(transport, { hubId, to: number })
+    const hold = await holdStore(hubId)
+
+    const first = send(message, hubId)
+    // The first is in its store: it is the one waiting on the lock the test holds, so it has claimed the slot.
+    await untilWaitingOn('advisory')
+    const second = send(message, hubId)
+    await untilWaitingOn('transactionid')
+    expect(await messagesOf(hubId)).toEqual([])
+
+    await hold.release()
+    const answers = await Promise.all([first, second])
+
+    expect(answers.map((a) => a.status)).toEqual([200, 200])
+    expect((await Promise.all(answers.map((a) => a.text()))).sort()).toEqual(['OK', '{"ok":true}'])
+    expect(await conversationsOf(hubId)).toHaveLength(1)
+    expect(await messagesOf(hubId)).toHaveLength(1)
+    await dropHold()
     await removeHubs()
   })
 
@@ -399,7 +487,7 @@ describe('a delivery that batches several messages', () => {
   }
 
   it('at the same moment as identical copies: stores each message once', async () => {
-    const { hubId, number } = await owningHub()
+    const { hubId, number } = await owningHub(threadReadersFor('whatsapp', null))
     const message = batch(hubId, number, [{ from: sender(), text: 'one' }, { from: sender(), text: 'two' }, { from: sender(), text: 'three' }])
 
     const answers = await Promise.all(Array.from({ length: 4 }, () => send(message, hubId)))
@@ -476,8 +564,8 @@ describe('a delivery that arrives at another hub\'s webhook', () => {
   // The provider was told the other hub's URL, and Twilio and Plivo sign that URL.
   // Neither says whose the message is: the receiving number or the channel does.
   it.each(TRANSPORTS)('%s: is stored in the hub it was given to, once, and nothing in the other', async (transport) => {
-    const { hubId, number } = await owningHub()
-    const otherHub = await makeHub()
+    const { hubId, number } = await owningHub(readersOf(transport))
+    const otherHub = await makeHub({ groups: readersOf(transport) })
     const message = delivery(transport, { hubId: otherHub, to: number })
 
     const answer = await send(message, otherHub)
@@ -495,8 +583,8 @@ describe('a delivery that arrives at another hub\'s webhook', () => {
   it.each(['plivo', 'vonage', 'whatsapp', 'signal'] as const)(
     '%s: the receiving number decides, whatever the other hub has switched on',
     async (transport) => {
-      const { hubId, number } = await owningHub()
-      const otherHub = await makeHub({ channels: { sms: true, whatsapp: true, signal: true } })
+      const { hubId, number } = await owningHub(readersOf(transport))
+      const otherHub = await makeHub({ channels: { sms: true, whatsapp: true, signal: true }, groups: readersOf(transport) })
       expect((await send(delivery(transport, { hubId: otherHub, to: number }), otherHub)).status).toBe(200)
       expect(await messagesOf(hubId)).toHaveLength(1)
       expect(await conversationsOf(otherHub)).toEqual([])
@@ -528,8 +616,8 @@ describe('a channel or number the instance administrator moves (#3954)', () => {
 
   // The provider still has the first hub's URL, signed (Twilio, Plivo) or not.
   it.each(TRANSPORTS)('%s: its deliveries reach the hub it was moved to, at the old URL', async (transport) => {
-    const { hubId, number } = await owningHub()
-    const otherHub = await makeHub({ channels: { [CHANNEL[transport]]: true } })
+    const { hubId, number } = await owningHub(readersOf(transport))
+    const otherHub = await makeHub({ channels: { [CHANNEL[transport]]: true }, groups: readersOf(transport) })
     await move(transport, number, otherHub)
 
     expect((await send(delivery(transport, { hubId, to: number }), hubId)).status).toBe(200)
@@ -539,8 +627,8 @@ describe('a channel or number the instance administrator moves (#3954)', () => {
   })
 
   it.each(TRANSPORTS)('%s: held by an archived hub, is refused visibly and stored nowhere until it is moved', async (transport) => {
-    const { hubId, number } = await owningHub()
-    const otherHub = await makeHub({ channels: { [CHANNEL[transport]]: true } })
+    const { hubId, number } = await owningHub(readersOf(transport))
+    const otherHub = await makeHub({ channels: { [CHANNEL[transport]]: true }, groups: readersOf(transport) })
     await services.hubs.archiveHub(hubId)
     const message = delivery(transport, { hubId, to: number })
 
@@ -575,8 +663,8 @@ describe("what a hub's own administrator switches", () => {
     const channel = CHANNEL[transport]
     const number = uniqueNumber()
     // The assigned hub has recorded no switches at all.
-    const hubId = await makeHub({ numbers: numberless(channel) ? [] : [number] })
-    const otherHub = await makeHub()
+    const hubId = await makeHub({ numbers: numberless(channel) ? [] : [number], groups: readersOf(transport) })
+    const otherHub = await makeHub({ groups: readersOf(transport) })
     if (numberless(channel)) await replaceAssignedChannels(db, hubId, [channel])
 
     await throughEverySwitch(otherHub, channel, async () => {
@@ -590,8 +678,8 @@ describe("what a hub's own administrator switches", () => {
 
   it.each(transports)('%s: nor do they decide anything while nothing is assigned', async (transport) => {
     const channel = CHANNEL[transport]
-    const hubId = await makeHub({ channels: { [channel]: true } })
-    const otherHub = await makeHub()
+    const hubId = await makeHub({ channels: { [channel]: true }, groups: readersOf(transport) })
+    const otherHub = await makeHub({ groups: readersOf(transport) })
     const message = delivery(transport, { hubId, to: uniqueNumber() })
 
     await throughEverySwitch(otherHub, channel, async () => {
@@ -606,8 +694,8 @@ describe('a channel no instance administrator has assigned, with several hubs', 
   // to send, not whose the message is.
   it.each(TRANSPORTS)('%s: is refused until it is, and then stored once', async (transport) => {
     const channel = CHANNEL[transport]
-    const hubId = await makeHub()
-    const otherHub = await makeHub()
+    const hubId = await makeHub({ groups: readersOf(transport) })
+    const otherHub = await makeHub({ groups: readersOf(transport) })
     const message = delivery(transport, { hubId, to: uniqueNumber() })
 
     const refused = await send(message, hubId)

@@ -85,7 +85,7 @@ vi.mock('./api', () => ({
     mocks.posted.push(body.grants)
     return { stored: body.grants.length }
   }),
-  postHeaderWork: vi.fn(async (_hub: string, body: { cursor?: string }) => (mocks.headerWork ? mocks.headerWork(body) : { items: mocks.stale, cursor: null, deleted: 0, waiting: 0 })),
+  postHeaderWork: vi.fn(async (_hub: string, body: { cursor?: string }) => (mocks.headerWork ? mocks.headerWork(body) : { items: mocks.stale, cursor: null, deleted: 0, waiting: 0, lapsed: 0 })),
   postRewrap: vi.fn(async (_hub: string, body: unknown) => { mocks.rewraps.push(body); return { replaced: mocks.replaced } }),
 }))
 
@@ -377,7 +377,7 @@ describe('rewrapStaleHeaders (A4, #3716)', () => {
     const moved = header({ epoch: 2 })
     mocks.stale = [item(old, doc, [old, other])]
     mocks.answers.rewrap = moved
-    expect(await gk.rewrapStaleHeaders('hub-1')).toEqual({ replaced: 1, pending: 0 })
+    expect(await gk.rewrapStaleHeaders('hub-1')).toEqual({ replaced: 1, pending: 0, lapsed: 0 })
     // No other header of the tier is offered to open through (#4034 review F1).
     expect(mocks.calls[0]).toEqual({ op: 'rewrap', request: { format: 2, doc, tier: 'hub', header: old, to: { group: GROUP } } })
     expect(mocks.rewraps).toEqual([{ source: 'document', doc, from: { tier: 4, hk: 1, rid: GROUP, epoch: 1 }, to: moved }])
@@ -392,7 +392,7 @@ describe('rewrapStaleHeaders (A4, #3716)', () => {
     }
     mocks.replaced = false
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-    expect(await gk.rewrapStaleHeaders('hub-1')).toEqual({ replaced: 0, pending: 2 })
+    expect(await gk.rewrapStaleHeaders('hub-1')).toEqual({ replaced: 0, pending: 2, lapsed: 0 })
     expect(warn).toHaveBeenCalledOnce()
     expect(gk.groupKeysPendingWork('hub-1')?.rewrapPending).toBe(2)
     warn.mockRestore()
@@ -404,9 +404,41 @@ describe('rewrapStaleHeaders (A4, #3716)', () => {
     const mdoc = { ...doc, typeRef: 'message', thread: 'conv-1' }
     mocks.stale = [{ source: 'message', kind: 'add', doc: mdoc, tier: 6, headers: [held], to: { group: GROUP } }]
     mocks.answers.addReader = added
-    expect(await gk.rewrapStaleHeaders('hub-1')).toEqual({ replaced: 1, pending: 0 })
+    expect(await gk.rewrapStaleHeaders('hub-1')).toEqual({ replaced: 1, pending: 0, lapsed: 0 })
     expect(mocks.calls[0]).toEqual({ op: 'addReader', request: { format: 2, doc: mdoc, tier: 'message', headers: [held], to: { group: GROUP } } })
     expect(mocks.rewraps).toEqual([{ source: 'message', doc: mdoc, from: null, to: added }])
+  })
+
+  it('re-wraps a stale header through another one, handing the crate the generation to prove the target from, and posts `via` (#3716 ruling 2, #4035)', async () => {
+    const opener = header({ rid: 'c'.repeat(32), tier: 5, epoch: 3 })
+    const stale = header({ tier: 5, epoch: 1 })
+    const moved = header({ tier: 5, epoch: 2 })
+    const gdoc = { hub: 'hub-1', typeRef: 'thread-key', doc: 'conv-1', schemaVersion: 2 }
+    const generation = { record: { thread: 'conv-1', gen: 2, format: 2, pk: 'ab'.repeat(32), signer: 'cd'.repeat(32), signerUser: 'ef'.repeat(32), head: { seq: 3, hash: '01'.repeat(32) }, signerUserHead: { seq: 1, hash: '02'.repeat(32) }, readers: [GROUP, 'c'.repeat(32)], sig: '03'.repeat(64) }, sealed: { tier: 5, blob: 'aa', headers: [opener, stale] } }
+    mocks.stale = [{ source: 'generation', kind: 'rewrap', doc: gdoc, tier: 5, header: stale, via: opener, headers: [opener, stale], to: { group: GROUP }, generation }]
+    mocks.answers.rewrap = moved
+    expect(await gk.rewrapStaleHeaders('hub-1')).toEqual({ replaced: 1, pending: 0, lapsed: 0 })
+    expect(mocks.calls[0]).toEqual({ op: 'rewrap', request: { format: 2, doc: gdoc, tier: 'thread-key', header: stale, to: { group: GROUP }, via: opener, generation } })
+    expect(mocks.rewraps).toEqual([{ source: 'generation', doc: gdoc, from: { tier: 5, hk: 1, rid: GROUP, epoch: 1 }, via: { tier: 5, hk: 1, rid: 'c'.repeat(32), epoch: 3 }, to: moved }])
+  })
+
+  it('adds a group the generation proves a reader, handing the crate the generation (#3716 ruling 4, #4035)', async () => {
+    const held = header({ rid: 'c'.repeat(32), tier: 5 })
+    const added = header({ tier: 5, epoch: 2 })
+    const gdoc = { hub: 'hub-1', typeRef: 'thread-key', doc: 'conv-1', schemaVersion: 2 }
+    const generation = { record: { thread: 'conv-1', gen: 2, format: 2, pk: 'ab'.repeat(32), signer: null, signerUser: null, head: null, signerUserHead: null, readers: null, sig: null }, sealed: { tier: 5, blob: 'aa', headers: [held] } }
+    mocks.stale = [{ source: 'generation', kind: 'add', doc: gdoc, tier: 5, headers: [held], to: { group: GROUP }, generation }]
+    mocks.answers.addReader = added
+    expect(await gk.rewrapStaleHeaders('hub-1')).toEqual({ replaced: 1, pending: 0, lapsed: 0 })
+    expect(mocks.calls[0]).toEqual({ op: 'addReader', request: { format: 2, doc: gdoc, tier: 'thread-key', headers: [held], to: { group: GROUP }, generation } })
+    expect(mocks.rewraps).toEqual([{ source: 'generation', doc: gdoc, from: null, to: added }])
+  })
+
+  it('reports lapsed headers apart from re-wrap pending, which clears (#4035)', async () => {
+    mocks.headerWork = () => ({ items: [], cursor: null, deleted: 0, waiting: 0, lapsed: 4 })
+    expect(await gk.rewrapStaleHeaders('hub-lp')).toEqual({ replaced: 0, pending: 0, lapsed: 4 })
+    expect(gk.groupKeysPendingWork('hub-lp')?.rewrapPending).toBe(0)
+    expect(gk.groupKeysPendingWork('hub-lp')?.rewrapLapsed).toBe(4)
   })
 
   it("writes a role manager's admin header in place of a provisional one, posting that one as `from`", async () => {
@@ -416,7 +448,7 @@ describe('rewrapStaleHeaders (A4, #3716)', () => {
     const mdoc = { ...doc, typeRef: 'message', thread: 'conv-1' }
     mocks.stale = [{ source: 'message', kind: 'add', doc: mdoc, tier: 6, headers: [held], replaces: provisional, to: { group: GROUP } }]
     mocks.answers.addReader = added
-    expect(await gk.rewrapStaleHeaders('hub-1')).toEqual({ replaced: 1, pending: 0 })
+    expect(await gk.rewrapStaleHeaders('hub-1')).toEqual({ replaced: 1, pending: 0, lapsed: 0 })
     expect(mocks.calls[0]).toEqual({ op: 'addReader', request: { format: 2, doc: mdoc, tier: 'message', headers: [held], to: { group: GROUP } } })
     expect(mocks.rewraps).toEqual([{ source: 'message', doc: mdoc, from: { tier: 6, hk: 1, rid: GROUP, epoch: 2 }, to: added }])
   })
@@ -426,14 +458,14 @@ describe('rewrapStaleHeaders (A4, #3716)', () => {
     let limited = true
     mocks.headerWork = ({ cursor }) => {
       asked.push(cursor)
-      if (cursor === undefined) return { items: [], cursor: 't:page-2', deleted: 0, waiting: 0 }
+      if (cursor === undefined) return { items: [], cursor: 't:page-2', deleted: 0, waiting: 0, lapsed: 0 }
       if (limited) throw new ApiError(429, '{"code":"rate_limited"}')
-      return { items: [], cursor: null, deleted: 0, waiting: 0 }
+      return { items: [], cursor: null, deleted: 0, waiting: 0, lapsed: 0 }
     }
-    expect(await gk.rewrapStaleHeaders('hub-rl')).toEqual({ replaced: 0, pending: 1 })
+    expect(await gk.rewrapStaleHeaders('hub-rl')).toEqual({ replaced: 0, pending: 1, lapsed: 0 })
     expect(gk.groupKeysPendingWork('hub-rl')?.rewrapPending).toBe(1)
     limited = false
-    expect(await gk.rewrapStaleHeaders('hub-rl')).toEqual({ replaced: 0, pending: 0 })
+    expect(await gk.rewrapStaleHeaders('hub-rl')).toEqual({ replaced: 0, pending: 0, lapsed: 0 })
     expect(asked).toEqual([undefined, 't:page-2', 't:page-2'])
     // A finished pass starts the next run from the front.
     const before = asked.length
@@ -448,16 +480,16 @@ describe('rewrapStaleHeaders (A4, #3716)', () => {
     mocks.stale = [{ source: 'message', kind: 'move', doc: mdoc, tier: 6, header: moved, headers: [moved], to: { thread: 'conv-1', channelType: 'sms', assignedTo: 'a'.repeat(64) } }]
     mocks.answers.rewrap = () => { throw new Error('nothing may be re-wrapped') }
     mocks.answers.mintThread = () => { throw new Error('nothing may be minted') }
-    expect(await gk.rewrapStaleHeaders('hub-mv')).toEqual({ replaced: 0, pending: 1 })
+    expect(await gk.rewrapStaleHeaders('hub-mv')).toEqual({ replaced: 0, pending: 1, lapsed: 0 })
     expect(mocks.calls).toEqual([])
     expect(mocks.rewraps).toEqual([])
   })
 
   it("reports the server's `waiting` headers as re-wrap pending, so the admin view never reads done over them (#4034 review F3)", async () => {
     mocks.headerWork = ({ cursor }) => (cursor === undefined
-      ? { items: [], cursor: 't:', deleted: 0, waiting: 2 }
-      : { items: [], cursor: null, deleted: 0, waiting: 1 })
-    expect(await gk.rewrapStaleHeaders('hub-w')).toEqual({ replaced: 0, pending: 3 })
+      ? { items: [], cursor: 't:', deleted: 0, waiting: 2, lapsed: 0 }
+      : { items: [], cursor: null, deleted: 0, waiting: 1, lapsed: 0 })
+    expect(await gk.rewrapStaleHeaders('hub-w')).toEqual({ replaced: 0, pending: 3, lapsed: 0 })
     expect(gk.groupKeysPendingWork('hub-w')?.rewrapPending).toBe(3)
   })
 
@@ -474,7 +506,7 @@ describe('rewrapStaleHeaders (A4, #3716)', () => {
     ]
     mocks.answers.addReader = added
     mocks.answers.rewrap = () => { throw new Error('a responder must not re-wrap') }
-    expect(await gk.rewrapStaleHeaders('hub-r', { adminOnly: GROUP })).toEqual({ replaced: 1, pending: 0 })
+    expect(await gk.rewrapStaleHeaders('hub-r', { adminOnly: GROUP })).toEqual({ replaced: 1, pending: 0, lapsed: 0 })
     expect(mocks.calls.map(c => c.op)).toEqual(['addReader'])
     expect(mocks.rewraps).toEqual([{ source: 'message', doc: mdoc, from: null, to: added }])
     expect(gk.groupKeysPendingWork('hub-r')?.rewrapPending).toBeUndefined()

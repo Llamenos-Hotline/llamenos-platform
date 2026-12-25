@@ -87,6 +87,12 @@ export interface GroupKeysPendingWork {
   rotationPending: V2RotationPending[]
   /** Headers still below their group's current epoch: "re-wrap pending". */
   rewrapPending: number
+  /**
+   * Headers naming a lapsed group (the user group of someone who left, a
+   * revoked connector's group): nobody can rotate it or act on them, so they
+   * are reported apart from re-wrap pending, which can then clear (#4035).
+   */
+  rewrapLapsed: number
   /** Groups an epoch of which this device made whose grants the server has not stored: the outbox. */
   grantsPending: string[]
   /**
@@ -256,7 +262,7 @@ export async function dismissErasureRevocations(hubId: string): Promise<void> {
 }
 
 function notePending(hubId: string, patch: Partial<GroupKeysPendingWork>): void {
-  const prev = pendingWork.get(hubId) ?? { unreachable: [], rotationPending: [], rewrapPending: 0, grantsPending: [], rekeying: [], rekeyFailures: [], foundingGroups: null }
+  const prev = pendingWork.get(hubId) ?? { unreachable: [], rotationPending: [], rewrapPending: 0, rewrapLapsed: 0, grantsPending: [], rekeying: [], rekeyFailures: [], foundingGroups: null }
   pendingWork.set(hubId, { ...prev, ...patch })
   changed(hubId)
 }
@@ -666,11 +672,14 @@ const TIER_NAME = Object.fromEntries(
  * page, and do the work this device can:
  *
  * - `rewrap`: move a header below its group's current epoch up to it, keeping
- *   the DEK, opened through the header itself (no other header stands in for
- *   it until the reader set is signed, #4035);
+ *   the DEK, opened through the header itself or (`via`, ruling 2) another
+ *   header, the target proven from the generation's signed reader set (#4035);
  * - `add`: give a thread tier the `admin` header it lacks, or (`replaces`)
  *   write this role manager's own in place of a provisional one a responder
  *   added;
+ * - `rewrap` with `replaces`: check a provisional `admin` header of a signed
+ *   generation by re-wrapping it through itself under the generation (#4035
+ *   item 8); one the crate refuses (`decryption_failed`) is discarded;
  * - `mint`: mint the next generation of a thread whose current one needs work.
  *
  * Nothing here moves a message to a later thread generation (#3716 ruling 3):
@@ -691,13 +700,15 @@ const TIER_NAME = Object.fromEntries(
  * on that: anything else in a page is left alone, and nothing is reported to
  * the admin view.
  */
-export async function rewrapStaleHeaders(hubId: string, { adminOnly }: { adminOnly?: string } = {}): Promise<{ replaced: number; pending: number }> {
+export async function rewrapStaleHeaders(hubId: string, { adminOnly }: { adminOnly?: string } = {}): Promise<{ replaced: number; pending: number; lapsed: number }> {
   const signer = user()
   let replaced = 0
   let pending = 0
+  let lapsed = 0
   const resumeKey = `${hubId}:${adminOnly ?? ''}`
   for (let pass = 0; pass < 2; pass++) {
     pending = 0
+    lapsed = 0
     let minted = false
     let cursor: string | undefined = pass === 0 ? resumeAt.get(resumeKey) : undefined
     let finished = false
@@ -724,6 +735,7 @@ export async function rewrapStaleHeaders(hubId: string, { adminOnly }: { adminOn
         }
       }
       pending += work.waiting
+      lapsed += work.lapsed
       if (work.cursor === null) {
         finished = true
         break
@@ -739,8 +751,8 @@ export async function rewrapStaleHeaders(hubId: string, { adminOnly }: { adminOn
     }
     if (!minted) break
   }
-  if (adminOnly === undefined) notePending(hubId, { rewrapPending: pending })
-  return { replaced, pending }
+  if (adminOnly === undefined) notePending(hubId, { rewrapPending: pending, rewrapLapsed: lapsed })
+  return { replaced, pending, lapsed }
 }
 
 /** A pass walks at most this many pages a run; the next run resumes where it stopped. */
@@ -756,23 +768,39 @@ async function doHeaderWork(hubId: string, signer: string, item: HeaderWorkItem)
   const { source, doc, header } = item
   if ('thread' in item.to) {
     // A mint seals a fresh secret and wraps no existing content. Nothing is
-    // moved to it: that waits for the signed reader set (#3716 ruling 3, #4035).
+    // moved to it: that waits for a signed pending window (#3716 ruling 3, #4035).
     if (item.kind !== 'mint') return false
     const { freshGeneration } = await import('./thread-keys')
     await freshGeneration(hubId, { id: item.to.thread, channelType: item.to.channelType, assignedTo: item.to.assignedTo }, true)
     return true
   }
   const group = { group: item.to.group }
+  // A target the server says is a reader is proven by this device's crate
+  // from `generation` alone — its signed reader set, and its secret's
+  // commitment to that record — or refused (#4035).
+  const proof = item.generation ? { generation: item.generation } : {}
   if (item.kind === 'add') {
     // With `replaces`, the tier's provisional admin header is left out of
     // `headers`: the crate adds the admin header from this device's own read
     // of the tier, which is written in the provisional one's place.
-    const to = await v2Call(signer, 'addReader', { format: CRYPTO_FORMAT_V2, doc, tier, headers: item.headers, to: group })
+    const to = await v2Call(signer, 'addReader', { format: CRYPTO_FORMAT_V2, doc, tier, headers: item.headers, to: group, ...proof })
     return (await postRewrap(hubId, { source, doc, from: item.replaces ? headerRef(item.replaces) : null, to })).replaced
   }
   if (!header) return false
-  const to = await v2Call(signer, 'rewrap', { format: CRYPTO_FORMAT_V2, doc, tier, header, to: group })
-  return (await postRewrap(hubId, { source, doc, from: headerRef(header), to })).replaced
+  // With `via`, opened through that other header of the tier (#3716 ruling 2).
+  // With `replaces` (the provisional `admin` header itself) and `generation`,
+  // this re-wrap is its check (#4035 item 8): the crate re-wraps it only if
+  // the secret it opens commits to the generation's record. Refused
+  // `decryption_failed`, it does not wrap the tier's key, and is discarded.
+  let to: SealedHeader
+  try {
+    to = await v2Call(signer, 'rewrap', { format: CRYPTO_FORMAT_V2, doc, tier, header, to: group, ...(item.via ? { via: item.via } : {}), ...proof })
+  } catch (err) {
+    const { rejectionCode } = await import('./hub-chain')
+    if (!item.replaces || !item.generation || rejectionCode(err) !== 'decryption_failed') throw err
+    return (await postRewrap(hubId, { source, doc, from: headerRef(header), to: null })).replaced
+  }
+  return (await postRewrap(hubId, { source, doc, from: headerRef(header), ...(item.via ? { via: headerRef(item.via) } : {}), to })).replaced
 }
 
 const headerRef = (h: SealedHeader) => ({ tier: h.tier, hk: h.hk, rid: h.rid, epoch: h.epoch })

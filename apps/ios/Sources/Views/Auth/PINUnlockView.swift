@@ -163,6 +163,10 @@ struct PINUnlockView: View {
         let vm = PINViewModel(
             mode: .unlock,
             authService: appState.authService,
+            onWiped: {
+                // An outstanding panic or remote wipe took (#4065): no identity is left.
+                appState.resolveAuthStatus()
+            },
             onSuccess: {
                 appState.didUnlock()
                 // Router will auto-navigate via authStatus change

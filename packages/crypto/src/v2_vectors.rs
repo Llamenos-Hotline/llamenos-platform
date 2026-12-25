@@ -17,6 +17,7 @@
 
 use rand_chacha::ChaCha20Rng;
 use serde_json::{json, Value};
+use sha2::Digest;
 
 use crate::device_keys::DeviceSecrets;
 use crate::grants::{self, Grant, GrantRecipient};
@@ -583,11 +584,12 @@ pub(crate) fn generate_sealed_document() -> Value {
         json!({"format": 2, "doc": d, "tier": tier, "header": rewrapped, "to": {"kind": "purpose", "subject": "members"}}),
         "rewrap_new_reader",
     ));
-    // #3716 ruling 2, deferred (#4034 review F1): a re-wrap opens the tier
-    // only through the header it replaces. A server-served header naming a
-    // group (here `members`, at an epoch nobody holds) on a thread tier whose
-    // admin header this device holds is refused: nothing signed proves that
-    // group read the thread, so no other header stands in for it (#4035).
+    // #3716 ruling 2 (#4035): without `via`, a re-wrap opens the tier only
+    // through the header it replaces. A server-served header naming a group
+    // (here `members`, at an epoch nobody holds) on a thread tier whose admin
+    // header this device holds is refused. With `via`, through the admin
+    // header, it is refused too: a message sealed straight to groups has no
+    // signed reader set, so only `admin` is a target another header reaches.
     let message = json!({"hub": HUB, "typeRef": "message", "doc": "m-1", "schemaVersion": 1, "thread": "conv-1"});
     let mut fabricated = rewrapped.clone();
     fabricated.rid = f2.group_id("members");
@@ -599,10 +601,10 @@ pub(crate) fn generate_sealed_document() -> Value {
         "no_held_epoch",
     ));
     steps.push(bad(
-        "a re-wrap naming other headers to open through (`via`), which the op no longer takes",
+        "a re-wrap through another header (`via`) to a group no signed reader set proves",
         "rewrap",
-        json!({"format": 2, "doc": message, "tier": "message", "header": fabricated, "via": [rewrapped], "to": {"kind": "purpose", "subject": "members"}}),
-        "invalid_format",
+        json!({"format": 2, "doc": message, "tier": "message", "header": fabricated, "via": rewrapped, "to": {"kind": "purpose", "subject": "members"}}),
+        "reader_not_declared",
     ));
     // #3716 ruling 3, deferred (#4034 review round 4, F1): moving a message to
     // a later thread generation would wrap its key to readers the server
@@ -1371,6 +1373,154 @@ pub(crate) fn generate_thread_key() -> Value {
         json!({"hub": HUB, "generation": wf}),
         "format_mismatch",
     ));
+    // A generation's plaintext (#4035): a signed generation seals its key and
+    // its record commitment, `sk ‖ SHA-256(signing message ‖ signer ‖
+    // lp(signerUser))`, 64 bytes, and every open checks both. A thread of its
+    // own and a seeded stream of its own, so no other step or value moves.
+    let mut r_pt = rng("llamenos v2 vectors: thread-key plaintext");
+    let pt_thread = "5e4d3c2b-1a09-4f8e-9d7c-6b5a4f3e2d1c";
+    let pt_ctx = f.ctx();
+    let pt_recips: Vec<_> = readers
+        .iter()
+        .map(|g| {
+            pt_ctx
+                .current_recipient(
+                    &pt_ctx
+                        .group_for("purpose", g.subject.as_deref().unwrap())
+                        .unwrap()
+                        .group,
+                )
+                .unwrap()
+        })
+        .collect();
+    let pt_set: Vec<String> = pt_recips.iter().map(|rc| rc.rid.clone()).collect();
+    let (pt_sk, pt_gen) = thread_key::mint_generation(
+        &pt_ctx,
+        &a,
+        &f.admin.signing_key(),
+        pt_thread,
+        2,
+        2,
+        &pt_recips,
+        &pt_set,
+        &mut r_pt,
+    )
+    .unwrap();
+    let (pt_msg, pt_commitment) = thread_key::commitment_parts(HUB, &pt_gen.record);
+    // The formula, computed here apart from the crate's own code.
+    let pt_user = pt_gen.record.signer_user.clone().unwrap();
+    let mut commit_input = pt_msg.clone();
+    commit_input.extend_from_slice(&hex::decode(pt_gen.record.signer.as_ref().unwrap()).unwrap());
+    commit_input.extend_from_slice(&u16::try_from(pt_user.len()).unwrap().to_be_bytes());
+    commit_input.extend_from_slice(pt_user.as_bytes());
+    let digest: [u8; 32] = sha2::Sha256::digest(&commit_input).into();
+    assert_eq!(digest, pt_commitment);
+    let pt_plaintext = [&pt_sk[..], &pt_commitment[..]].concat();
+    let reseal = |pt: &[u8], r: &mut ChaCha20Rng| thread_key::Generation {
+        record: pt_gen.record.clone(),
+        sealed: sealed::seal_tier_with_rng(
+            2,
+            &thread_key::generation_doc(HUB, &pt_gen.record),
+            Tier::ThreadKey,
+            pt,
+            &pt_recips,
+            pt_ctx.head(),
+            r,
+        )
+        .unwrap(),
+    };
+    let key_alone = reseal(&pt_sk[..], &mut r_pt);
+    let mut other_commitment = pt_plaintext.clone();
+    other_commitment[63] ^= 1;
+    let mismatched = reseal(&other_commitment, &mut r_pt);
+    // The volunteer, a responder and so a reader, signs a record over the
+    // generation's PUBLIC key at the same head: it verifies and its headers
+    // sit inside its set, but the secret commits to the minter's record.
+    let over_public_pk = thread_key::Generation {
+        record: thread_key::sign_record(
+            HUB,
+            &pt_gen.record,
+            &f.vol.signing_key(),
+            &pk(&f.vol),
+            pt_gen.record.head.as_ref().unwrap(),
+            &head_of(&f.users[1]),
+        ),
+        sealed: pt_gen.sealed.clone(),
+    };
+    let pt_refusals = [
+        (
+            "a signed generation whose secret is its 32-byte key alone",
+            key_alone,
+        ),
+        (
+            "a signed generation whose secret commits to another record",
+            mismatched,
+        ),
+        (
+            "a generation's secret under a record another member signed over its public key",
+            over_public_pk,
+        ),
+    ];
+    for (name, g) in &pt_refusals {
+        steps.push(bad(
+            name,
+            "adoptThread",
+            json!({"hub": HUB, "generation": g}),
+            "decryption_failed",
+        ));
+    }
+    // #4035 item 8: a provisional `admin` header — added by a device without
+    // `hubs:manage-members`, on the claimant's generation 3 — is checked by an
+    // admin re-wrapping it through itself under the generation. A junk one (a
+    // ciphertext to another group, under the admin group's name) is refused:
+    // the secret it opens does not commit to the record.
+    let admin_group = ctx
+        .group_for(crate::hub_context::KIND_PURPOSE, "admin")
+        .unwrap()
+        .group
+        .clone();
+    let genuine_admin = gen3
+        .sealed
+        .headers
+        .iter()
+        .find(|h| h.rid == admin_group)
+        .unwrap()
+        .clone();
+    let other = gen3
+        .sealed
+        .headers
+        .iter()
+        .find(|h| h.rid != admin_group)
+        .unwrap()
+        .clone();
+    let mut junk_admin = genuine_admin.clone();
+    junk_admin.ct = other.ct.clone();
+    let mut with_junk = gen3.clone();
+    with_junk.sealed.headers = vec![other, junk_admin.clone()];
+    steps.push(bad(
+        "a provisional admin header that does not wrap the generation's secret, re-wrapped through itself under the generation",
+        "rewrap",
+        json!({"format": 2, "doc": thread_key::generation_doc(HUB, &gen3.record), "tier": "thread-key", "header": junk_admin, "to": {"kind": "purpose", "subject": "admin"}, "generation": with_junk}),
+        "decryption_failed",
+    ));
+    steps.push(named(
+        ok(
+            "adoptThread",
+            json!({"hub": HUB, "generation": pt_gen}),
+            json!({"gen": 2}),
+        ),
+        "a signed generation whose secret is its key and its record commitment",
+    ));
+    let plaintext_vector = json!({
+        "thread": pt_thread,
+        "gen": 2,
+        "signingMessageHex": hex::encode(&pt_msg),
+        "signer": pt_gen.record.signer,
+        "signerUser": pt_user,
+        "commitmentHex": hex::encode(pt_commitment),
+        "plaintextHex": hex::encode(&pt_plaintext),
+        "refusals": pt_refusals.iter().map(|(n, _)| *n).collect::<Vec<_>>(),
+    });
     // Rule 5 for a reader (#3345): the volunteer holds a hub permission but
     // reads neither of the claim generation's groups (the admin's user group
     // and admins), so a generation they sign over it is refused on adoption.
@@ -1513,16 +1663,32 @@ pub(crate) fn generate_thread_key() -> Value {
         links: left.links.clone(),
         ..f.input()
     };
+    // Its own keypair and its own secret, sealed with ITS record's commitment
+    // (#4035): generation 2's secret under a re-signed record would not open.
+    // A seeded stream of its own, so no other value moves.
+    let mut r_dep = rng("llamenos v2 vectors: thread-key departed responder");
+    let (dep_sk, dep_pk) = crate::kem::generate_with(2, &mut r_dep).unwrap();
+    let dep_record = thread_key::sign_record(
+        HUB,
+        &thread_key::GenerationRecord {
+            pk: dep_pk,
+            ..gen2.record.clone()
+        },
+        &f.vol.signing_key(),
+        &pk(&f.vol),
+        &gen2_head,
+        &head_of(&f.users[1]),
+    );
     let by_departed = thread_key::Generation {
-        record: thread_key::sign_record(
+        sealed: thread_key::seal_for_record(
             HUB,
-            &gen2.record,
-            &f.vol.signing_key(),
-            &pk(&f.vol),
+            &dep_record,
+            &dep_sk,
+            &recips,
             &gen2_head,
-            &head_of(&f.users[1]),
+            &mut r_dep,
         ),
-        sealed: gen2.sealed.clone(),
+        record: dep_record,
     };
     let mut left_kr = Keyring::new();
     let left_head = call(
@@ -1740,11 +1906,12 @@ pub(crate) fn generate_thread_key() -> Value {
         ),
     ]);
     let mut out = f.header();
-    out["description"] = json!("Thread keys (wire spec §2.7): a server-minted generation 1 (no signer, no secret returned), the client-minted generation 2 on first open, generation 3 on claim to the claimant's user group and admins, messages under each, and the unsigned-seal, unsigned-generation, bad-signature and format refusals. A signed generation is judged at the heads it pins: its signer's device active at `signerUserHead`, its user holding a hub permission at `head` — the founder's in the bootstrap (`chainBootstrap`, the genesis and the admins group). The server's write guard (`verifyGeneration`) also refuses a signer no longer entitled now (`thread_signer_revoked`: the founder once a second admin revokes their role, `chainFounderRevoked`), a generation signed after the revocation (`thread_unauthorised_signer`), a generation whose signer reads none of its groups (`thread_mint_not_reader`), and one whose readers omit admins (`thread_admins_omitted`). A reader refuses, on adoption, a generation whose signer read none of its groups at the head it pins (`thread_unauthorised_signer`, rule 5). Each signed generation signs its reader set (`readers`, #4035): a reader refuses a header to a group outside it and the server a set other than the thread rule's (`thread_readers_mismatch`), the shape is judged on the signed set, and a generation whose signer is no longer a member of any of its groups at the current state (`chainResponderLeft`) stays adoptable for its history but is sealed to by no client or server (`thread_signer_revoked`) and stored by no server (`thread_mint_not_reader`).");
+    out["description"] = json!("Thread keys (wire spec §2.7): a server-minted generation 1 (no signer, no secret returned), the client-minted generation 2 on first open, generation 3 on claim to the claimant's user group and admins, messages under each, and the unsigned-seal, unsigned-generation, bad-signature and format refusals. A signed generation is judged at the heads it pins: its signer's device active at `signerUserHead`, its user holding a hub permission at `head` — the founder's in the bootstrap (`chainBootstrap`, the genesis and the admins group). The server's write guard (`verifyGeneration`) also refuses a signer no longer entitled now (`thread_signer_revoked`: the founder once a second admin revokes their role, `chainFounderRevoked`), a generation signed after the revocation (`thread_unauthorised_signer`), a generation whose signer reads none of its groups (`thread_mint_not_reader`), and one whose readers omit admins (`thread_admins_omitted`). A reader refuses, on adoption, a generation whose signer read none of its groups at the head it pins (`thread_unauthorised_signer`, rule 5). Each signed generation signs its reader set (`readers`, #4035): a reader refuses a header to a group outside it and the server a set other than the thread rule's (`thread_readers_mismatch`), the shape is judged on the signed set, and a generation whose signer is no longer a member of any of its groups at the current state (`chainResponderLeft`) stays adoptable for its history but is sealed to by no client or server (`thread_signer_revoked`) and stored by no server (`thread_mint_not_reader`). A generation's plaintext (`plaintext`, #4035): generation 1 seals its 32-byte KEM secret alone; a signed generation seals `sk ‖ commitment`, 64 bytes, `commitment = SHA-256(signing message ‖ signer ‖ u16be(len(signerUser)) ‖ signerUser)`; `plaintext` records one such generation's signing message, commitment and plaintext, and names its refusals — its key alone, a commitment to another record, and its secret under a record another member signed over its public key — each `decryption_failed` on adoption.");
     out["chainBootstrap"] = serde_json::to_value(boot_input).unwrap();
     out["chainFounderRevoked"] = serde_json::to_value(revoked_input).unwrap();
     out["chainResponderLeft"] = serde_json::to_value(left_input).unwrap();
     out["thread"] = json!(thread);
+    out["plaintext"] = plaintext_vector;
     out["steps"] = Value::Array(steps);
     out["serverSteps"] = Value::Array(server);
     let _ = server_call;

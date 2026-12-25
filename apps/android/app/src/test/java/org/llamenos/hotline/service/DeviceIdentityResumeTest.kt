@@ -41,6 +41,8 @@ import org.llamenos.protocol.AppendSigchainLinkBody
 import org.llamenos.protocol.DistributePukEnvelopesBody
 import org.llamenos.protocol.DistributePukEnvelopesBodyEnvelope
 import org.llamenos.protocol.DistributePukEnvelopesResponse
+import org.llamenos.protocol.PukEnvelopeResponse
+import org.llamenos.protocol.SharedAuthorEnvelope
 import org.llamenos.protocol.SigchainLinkRecord
 import org.llamenos.protocol.SigchainLinkType
 import org.llamenos.protocol.SigchainResponse
@@ -103,7 +105,26 @@ class DeviceIdentityResumeTest {
             }
             DistributePukEnvelopesResponse(distributed = body.envelopes.size, envelopes = emptyList())
         }
+        coEvery { apiService.getPukEnvelope(any()) } answers { storedEnvelope(firstArg()) }
         unlock(newDevice("device-identity"))
+    }
+
+    /** How many more envelope reads answer another seed's envelope (#4083). */
+    private var strayEnvelopeReads = 0
+
+    /** The server's `GET /api/puk/envelopes/:deviceId`: the newest envelope stored for [deviceId]. */
+    private fun storedEnvelope(deviceId: String): PukEnvelopeResponse {
+        val stored = envelopes.lastOrNull { it.deviceID == deviceId } ?: throw ApiException(404, "no envelope")
+        val envelope = if (strayEnvelopeReads > 0) {
+            strayEnvelopeReads--
+            SharedAuthorEnvelope(ct = "f".repeat(stored.envelope.ct.length), enc = stored.envelope.enc)
+        } else {
+            stored.envelope
+        }
+        return PukEnvelopeResponse(
+            createdAt = "2026-11-27T00:00:00Z", deviceID = deviceId, envelope = envelope,
+            generation = stored.generation, id = "env", userPubkey = links.firstOrNull()?.userPubkey ?: "",
+        )
     }
 
     /** Every append body the server was sent, in order. */
@@ -382,6 +403,67 @@ class DeviceIdentityResumeTest {
             }
         },
     ).toString()
+
+    /**
+     * #4083: the network drops under the PUK envelope POST. Setup is reported unfinished
+     * (the banner's state), and the retry finishes it from the server's head with no
+     * second genesis.
+     */
+    @Test
+    fun `an envelope POST the network drops is reported unfinished and the retry finishes from the server head`() =
+        runTest(testDispatcher) {
+            val registration = manager()
+            coEvery { apiService.distributePukEnvelopes(any()) } throws java.io.IOException("offline") andThenAnswer {
+                val body = firstArg<DistributePukEnvelopesBody>()
+                envelopes.addAll(body.envelopes)
+                DistributePukEnvelopesResponse(distributed = body.envelopes.size, envelopes = emptyList())
+            }
+
+            assertTrue(registration.ensureIdentity().isFailure)
+            assertEquals(listOf("genesis"), links.map { it.linkType })
+            assertEquals(DeviceRegistrationManager.SetupState.UNFINISHED, registration.setupState.value)
+
+            val result = registration.ensureIdentity()
+
+            assertTrue(result.exceptionOrNull()?.toString(), result.isSuccess)
+            assertCompleteChain()
+            assertEquals(DeviceRegistrationManager.SetupState.COMPLETE, registration.setupState.value)
+            assertEquals(1, posted.count { it.linkType == SigchainLinkType.Genesis })
+        }
+
+    /** #4083: the envelope names the seed it seals by the key its claim names. */
+    @Test
+    fun `the envelope names the seed its claim names`() = runTest(testDispatcher) {
+        val result = manager().ensureIdentity()
+        assertTrue(result.exceptionOrNull()?.toString(), result.isSuccess)
+        assertCompleteChain()
+        val epoch = links[1].payload!!.jsonObject
+        assertEquals(listOf(epoch.getValue("dhPubkey").jsonPrimitive.content), envelopes.map { it.dhPubkey })
+    }
+
+    /**
+     * #4083: after the claim, a stored envelope that is not the one sealed with the claimed seed
+     * is reported — and still reported by a retry that only verifies the claimed chain — until
+     * the server answers the sealed one.
+     */
+    @Test
+    fun `a stored envelope not sealed with the claimed seed is reported until the server stores the sealed one`() =
+        runTest(testDispatcher) {
+            val registration = manager()
+            strayEnvelopeReads = 2
+
+            repeat(2) {
+                val result = registration.ensureIdentity()
+                assertTrue(result.exceptionOrNull() is PukEnvelopeMismatchException)
+                assertEquals(listOf("genesis", "puk_epoch"), links.map { it.linkType })
+                assertTrue(registration.setupState.value != DeviceRegistrationManager.SetupState.COMPLETE)
+            }
+
+            val result = registration.ensureIdentity()
+            assertTrue(result.exceptionOrNull()?.toString(), result.isSuccess)
+            assertEquals(DeviceRegistrationManager.SetupState.COMPLETE, registration.setupState.value)
+            assertCompleteChain()
+        }
 
     @Test
     fun `a genesis-only chain is resumed to its puk_epoch`() = runTest(testDispatcher) {

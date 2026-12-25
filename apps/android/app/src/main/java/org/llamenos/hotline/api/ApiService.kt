@@ -40,6 +40,7 @@ import org.llamenos.hotline.telephony.SipConnectionParams
 import org.llamenos.protocol.AppendSigchainLinkBody
 import org.llamenos.protocol.DistributePukEnvelopesBody
 import org.llamenos.protocol.DistributePukEnvelopesResponse
+import org.llamenos.protocol.PukEnvelopeResponse
 import org.llamenos.protocol.HubChainConflictResponseCode
 import org.llamenos.protocol.HubIncidentListResponse
 import org.llamenos.protocol.SigchainLinkRecord
@@ -230,8 +231,9 @@ class ApiService @Inject constructor(
         val response = try {
             client.newCall(request).execute()
         } catch (e: IOException) {
-            // On network error for write operations, enqueue for offline replay
-            if (signed && OfflineQueue.isQueueableMethod(httpMethod)) {
+            // On network error for write operations, enqueue for offline replay — never an
+            // identity-class write, which fails and is retried from the server's state (#4083).
+            if (signed && OfflineQueue.isQueueable(path, httpMethod)) {
                 val bodyString = body?.let { bodyValue ->
                     val serializer = serializer(bodyValue::class.java)
                     @Suppress("UNCHECKED_CAST")
@@ -287,8 +289,9 @@ class ApiService @Inject constructor(
         val response = try {
             client.newCall(request).execute()
         } catch (e: IOException) {
-            // On network error for write operations, enqueue for offline replay
-            if (signed && OfflineQueue.isQueueableMethod(httpMethod)) {
+            // On network error for write operations, enqueue for offline replay — never an
+            // identity-class write, which fails and is retried from the server's state (#4083).
+            if (signed && OfflineQueue.isQueueable(path, httpMethod)) {
                 val bodyString = body?.let { bodyValue ->
                     val serializer = serializer(bodyValue::class.java)
                     @Suppress("UNCHECKED_CAST")
@@ -454,6 +457,10 @@ class ApiService @Inject constructor(
     /** Store PUK seed envelopes for devices the caller's sigchain authorises. */
     suspend fun distributePukEnvelopes(body: DistributePukEnvelopesBody): DistributePukEnvelopesResponse =
         request("POST", "/api/puk/envelopes", body)
+
+    /** The newest PUK envelope the server stores for [deviceId], a sigchain device ID of the caller's. */
+    suspend fun getPukEnvelope(deviceId: String): PukEnvelopeResponse =
+        request("GET", "/api/puk/envelopes/${java.net.URLEncoder.encode(deviceId, "UTF-8").replace("+", "%20")}")
 
     /**
      * Remove this device's push endpoint from the backend.

@@ -1,6 +1,6 @@
 import { ed25519 } from '@noble/curves/ed25519.js'
 import { bytesToHex } from '@noble/hashes/utils.js'
-import { ADMINS_GROUP, RESPONDER_GROUPS } from '@protocol/schemas/sealed'
+import { ADMINS_GROUP, RESPONDER_GROUPS, type GroupRef } from '@protocol/schemas/sealed'
 import type { Hub } from '@shared/types'
 import { devices, users } from '../../db/schema'
 import type { Database } from '../../db'
@@ -36,17 +36,24 @@ export async function insertHubFounder(db: Database): Promise<{ pubkey: string; 
  * an inbound message, because nobody could open it (#1034). A test about that
  * refusal builds that hub itself. Returns the founder, whose seed signs any
  * later chain change.
+ *
+ * Every group is one signed chain append, and the cost of the founding is the cost
+ * of those appends. `groups` is every group a hub keeps unless the test names
+ * the few its messages are sealed to (`threadReadersFor`), which is a fraction of
+ * the founding: a test that spends its timeout on a fixture it does not use is
+ * the one that fails first when the machine is slow.
  */
 export async function foundThreadHub(
   db: Database,
   devFixtures: Pick<DevFixtureService, 'foundHub' | 'ensureReaderGroups'>,
   hub: Hub,
+  groups: readonly GroupRef[] = [ADMINS_GROUP, ...RESPONDER_GROUPS],
 ): Promise<{ seedHex: string; pubkey: string }> {
   const seed = crypto.getRandomValues(new Uint8Array(32))
   const seedHex = Array.from(seed, b => b.toString(16).padStart(2, '0')).join('')
   const pubkey = bytesToHex(ed25519.getPublicKey(seed))
   await db.insert(users).values({ pubkey })
   await devFixtures.foundHub(hub, seedHex)
-  await devFixtures.ensureReaderGroups(hub.id, seedHex, [], [ADMINS_GROUP, ...RESPONDER_GROUPS])
+  await devFixtures.ensureReaderGroups(hub.id, seedHex, [], groups)
   return { seedHex, pubkey }
 }

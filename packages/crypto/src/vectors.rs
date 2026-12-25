@@ -38,7 +38,7 @@ pub(crate) fn rng(label: &str) -> ChaCha20Rng {
 /// nonce (the shape `backup::random_nonce` explains). Byte-for-byte what
 /// `fill_bytes` draws: ChaCha20Rng hands out little-endian `u32` words and
 /// `fill_bytes` takes whole words too, so every committed vector is unchanged.
-fn seeded<const N: usize>(rng: &mut ChaCha20Rng) -> [u8; N] {
+pub(crate) fn seeded<const N: usize>(rng: &mut ChaCha20Rng) -> [u8; N] {
     let mut stream = std::iter::repeat_with(|| rng.next_u32().to_le_bytes()).flatten();
     std::array::from_fn(|_| stream.next().expect("the stream is endless"))
 }
@@ -48,7 +48,7 @@ pub(crate) fn bytes32(rng: &mut ChaCha20Rng) -> [u8; 32] {
 }
 
 /// A seeded AES-GCM nonce; see [`seeded`].
-fn nonce12(rng: &mut ChaCha20Rng) -> [u8; 12] {
+pub(crate) fn nonce12(rng: &mut ChaCha20Rng) -> [u8; 12] {
     seeded(rng)
 }
 
@@ -781,6 +781,36 @@ pub(crate) fn check_or_write(path: &str, v: &Value) {
     );
 }
 
+/// `check_or_write` for a fixture that has members only production Argon2id can
+/// produce. Under `test-kdf` the generator leaves `production_only` out, so the
+/// committed file is compared with those members removed — every other byte of
+/// it is still pinned. The committed file is never rewritten from here: a
+/// `test-kdf` write would drop the members from it. Without `test-kdf` this is
+/// exactly `check_or_write`, members included.
+pub(crate) fn check_or_write_production_only(path: &str, v: &Value, production_only: &[&str]) {
+    if !cfg!(feature = "test-kdf") {
+        return check_or_write(path, v);
+    }
+    assert!(
+        std::env::var_os("LLAMENOS_WRITE_VECTORS").is_none(),
+        "{path} carries members only production Argon2id can generate; regenerate it without \
+         `--features test-kdf`"
+    );
+    let mut committed = load(path);
+    let object = committed.as_object_mut().unwrap();
+    for member in production_only {
+        assert!(
+            object.remove(*member).is_some(),
+            "{path} has no `{member}` member — the production-only list is stale"
+        );
+    }
+    assert!(
+        render(&committed) == render(v),
+        "{path} differs from what this crate generates under test-kdf, even with {production_only:?} \
+         removed. A wire change must regenerate it without test-kdf and show the diff."
+    );
+}
+
 pub(crate) fn load(path: &str) -> Value {
     let full = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(path);
     serde_json::from_str(&std::fs::read_to_string(full).unwrap()).unwrap()
@@ -815,9 +845,54 @@ fn v2_fixtures_replay_through_the_op_surfaces() {
     }
 }
 
+/// `thread-key.json`'s `plaintext` (#4035): a signed generation's tier
+/// plaintext is `sk ‖ SHA-256(signing message ‖ signer ‖ lp(signerUser))`,
+/// recomputed here from the fixture's own fields, and the refusals it names
+/// are adoption steps that fail `decryption_failed`. Every platform's vector
+/// test checks the same.
+#[test]
+fn thread_key_plaintext_vector_matches_its_formula() {
+    use sha2::Digest;
+    let f = load(crate::v2_vectors::THREAD_KEY_PATH);
+    let p = &f["plaintext"];
+    let hx = |k: &str| hex::decode(p[k].as_str().unwrap()).unwrap();
+    let user = p["signerUser"].as_str().unwrap().as_bytes();
+    let mut m = hx("signingMessageHex");
+    m.extend_from_slice(&hx("signer"));
+    m.extend_from_slice(&u16::try_from(user.len()).unwrap().to_be_bytes());
+    m.extend_from_slice(user);
+    let commitment = sha2::Sha256::digest(&m).to_vec();
+    assert_eq!(commitment, hx("commitmentHex"));
+    let pt = hx("plaintextHex");
+    assert_eq!(pt.len(), 64);
+    assert_eq!(&pt[32..], &commitment[..]);
+    let refusals: Vec<&str> = p["refusals"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|n| n.as_str().unwrap())
+        .collect();
+    assert_eq!(refusals.len(), 3);
+    for name in refusals {
+        let step = f["steps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["name"] == name)
+            .unwrap_or_else(|| panic!("{name} is a step"));
+        assert_eq!(step["op"], "adoptThread", "{name}");
+        assert_eq!(step["expectCode"], "decryption_failed", "{name}");
+    }
+}
+
 #[test]
 fn vectors_are_generated_by_this_crate() {
-    check_or_write(HPKE_WRAP_PATH, &generate_hpke_wrap());
+    // `recipientDeviceKeys` is a PIN blob at production Argon2id parameters.
+    check_or_write_production_only(
+        HPKE_WRAP_PATH,
+        &generate_hpke_wrap(),
+        &["recipientDeviceKeys"],
+    );
     check_or_write(SERVER_EVENT_PATH, &generate_server_event());
     check_or_write(DEVICE_BINDING_PATH, &generate_device_binding());
     check_or_write(

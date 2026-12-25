@@ -1,3 +1,4 @@
+import CryptoKit
 import XCTest
 @testable import Llamenos
 
@@ -180,6 +181,37 @@ final class HubChainVectorTests: XCTestCase {
                     )
                 }
             }
+        }
+    }
+
+    /// thread-key.json's `plaintext` (#4035), computed here apart from the crate: a signed
+    /// generation's tier plaintext is `sk ‖ SHA-256(signing message ‖ signer ‖
+    /// u16be(len(signerUser)) ‖ signerUser)`, and the three refusals it names are
+    /// `adoptThread` steps ``testKeyringVectorsReplayThroughMobileV2()`` replays to
+    /// `decryption_failed`.
+    func testThreadKeyPlaintextVectorMatchesItsFormula() throws {
+        let f = try load("thread-key.json")
+        let p = try XCTUnwrap(f["plaintext"] as? [String: Any])
+        func hex(_ k: String) throws -> Data {
+            try XCTUnwrap(Data(hexString: try XCTUnwrap(p[k] as? String)), k)
+        }
+        let user = Data(try XCTUnwrap(p["signerUser"] as? String).utf8)
+        var input = try hex("signingMessageHex")
+        input.append(try hex("signer"))
+        input.append(contentsOf: [UInt8(user.count >> 8), UInt8(user.count & 0xff)])
+        input.append(user)
+        let commitment = Data(SHA256.hash(data: input))
+        XCTAssertEqual(commitment, try hex("commitmentHex"))
+        let plaintext = try hex("plaintextHex")
+        XCTAssertEqual(plaintext.count, 64)
+        XCTAssertEqual(plaintext.suffix(32), commitment)
+        let refusals = try XCTUnwrap(p["refusals"] as? [String])
+        XCTAssertEqual(refusals.count, 3)
+        let steps = try XCTUnwrap(f["steps"] as? [[String: Any]])
+        for name in refusals {
+            let step = try XCTUnwrap(steps.first { ($0["name"] as? String) == name }, name)
+            XCTAssertEqual(step["op"] as? String, "adoptThread", name)
+            XCTAssertEqual(step["expectCode"] as? String, "decryption_failed", name)
         }
     }
 
