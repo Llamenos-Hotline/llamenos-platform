@@ -216,6 +216,14 @@ export const pukEnvelopeItemSchema = z.object({
   generation: z.number().int().min(1),
   /** The PUK seed sealed to `deviceId` — the crate's `puk-seed` shape, bound to the device id. */
   envelope: keyEnvelopeSchema,
+  /**
+   * The X25519 public key (LABEL_PUK_DH) of the seed `envelope` seals: the
+   * `dhPubkey` the generation's `puk_epoch` link claims, or will (#4083). The
+   * server cannot open the envelope; this is what lets it refuse an envelope
+   * of a seed the chain does not claim, and a claim while a stored envelope
+   * of its generation seals another seed.
+   */
+  dhPubkey: x25519HexSchema,
 })
 export type PukEnvelopeItem = z.infer<typeof pukEnvelopeItemSchema>
 

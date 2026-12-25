@@ -617,8 +617,9 @@ final class APIService: @unchecked Sendable {
         do {
             (data, response) = try await self.data(for: urlRequest, on: session)
         } catch {
-            // On network error for write operations, enqueue for offline replay
-            if OfflineQueue.isQueueableMethod(method) {
+            // On network error for write operations, enqueue for offline replay — never an
+            // identity-class write, which fails and is retried from the server's state (#4083).
+            if OfflineQueue.isQueueable(path: path, method: method) {
                 let bodyString: String?
                 if let httpBody = urlRequest.httpBody {
                     bodyString = String(data: httpBody, encoding: .utf8)
@@ -700,8 +701,9 @@ final class APIService: @unchecked Sendable {
         do {
             (data, response) = try await self.data(for: urlRequest, on: session)
         } catch {
-            // On network error for write operations, enqueue for offline replay
-            if OfflineQueue.isQueueableMethod(method) {
+            // On network error for write operations, enqueue for offline replay — never an
+            // identity-class write, which fails and is retried from the server's state (#4083).
+            if OfflineQueue.isQueueable(path: path, method: method) {
                 let bodyString = String(data: rawBody, encoding: .utf8)
                 await offlineQueue?.enqueue(path: path, method: method.uppercased(), body: bodyString)
             }

@@ -1469,6 +1469,40 @@ pub(crate) fn generate_thread_key() -> Value {
             "decryption_failed",
         ));
     }
+    // #4035 item 8: a provisional `admin` header — added by a device without
+    // `hubs:manage-members`, on the claimant's generation 3 — is checked by an
+    // admin re-wrapping it through itself under the generation. A junk one (a
+    // ciphertext to another group, under the admin group's name) is refused:
+    // the secret it opens does not commit to the record.
+    let admin_group = ctx
+        .group_for(crate::hub_context::KIND_PURPOSE, "admin")
+        .unwrap()
+        .group
+        .clone();
+    let genuine_admin = gen3
+        .sealed
+        .headers
+        .iter()
+        .find(|h| h.rid == admin_group)
+        .unwrap()
+        .clone();
+    let other = gen3
+        .sealed
+        .headers
+        .iter()
+        .find(|h| h.rid != admin_group)
+        .unwrap()
+        .clone();
+    let mut junk_admin = genuine_admin.clone();
+    junk_admin.ct = other.ct.clone();
+    let mut with_junk = gen3.clone();
+    with_junk.sealed.headers = vec![other, junk_admin.clone()];
+    steps.push(bad(
+        "a provisional admin header that does not wrap the generation's secret, re-wrapped through itself under the generation",
+        "rewrap",
+        json!({"format": 2, "doc": thread_key::generation_doc(HUB, &gen3.record), "tier": "thread-key", "header": junk_admin, "to": {"kind": "purpose", "subject": "admin"}, "generation": with_junk}),
+        "decryption_failed",
+    ));
     steps.push(named(
         ok(
             "adoptThread",

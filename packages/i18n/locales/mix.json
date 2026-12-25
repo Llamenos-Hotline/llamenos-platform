@@ -3229,8 +3229,6 @@
     "pendingSyncMessageOne": "{{count}} operation waiting to sync",
     "queueUnreadable": "Ñá ni̱ kúu ndaskíꞌin acciones ni̱ chikaa ñá íyo conexión nuu aparato yóꞌo, ña̱ ñá ku̱u chikaa ña̱ yáꞌa ñá íyo conexión. Xíta ná kuaꞌan noꞌó.",
     "refusedCode": "Código ña̱ falla: {{code}}",
-    "refusedHeadMoved": "Rol ña̱ hub ni̱ nasama xíꞌna. Koto va ña, ta nasama tuku ña yóꞌo tú kúni̱ ka ña.",
-    "refusedLastAdmin": "Hub ña ku koo iin administrador ña̱ kúu kaka rol ta nuná registro ña̱.",
     "rejected": "Ñá ni̱ chikaa: servidor ñá ni̱ kíꞌin ña",
     "relayReconnected": "Reconnected — catching up on missed events",
     "relayReconnecting": "Reconnecting to real-time server...",
@@ -5050,5 +5048,19 @@
     },
     "rekeyingRefusal": "Hub yo'o nchiñu llave tándi'i nxiko iin miembro. Ña ki'in nda'a: ndukú tuku iin xiin.",
     "adminMemberlessRefusal": "Hub yo'o koo administrador, ña kuu chuva'a ni iin tutu ña tee ní (tu'un ña sá'a ñayuu ña káná nu tu'un ña íyo xa, chuva'a va). Iin miembro ña kuu kunda'a roles kuni kuni ta'u iin rol administrador nda'a iin miembro ña íyo."
+  },
+  "identitySetup": {
+    "unfinishedTitle": "Kǒo ndíʼi tutu ndatíñu cuenta",
+    "unfinishedBody": "Aparato yóʼo kǒo kuchiño ndíʼi taniʼi ña llave cifrado ña cuenta noʼo. Sava ña tíñu ña kúndaa kǒo kachíñu nda ná ndíʼi.",
+    "unfinishableBody": "Tutu ndatíñu cuenta noʼo kixáʼa inka aparato ta kǒo ndíʼi. Kívi noʼo nuu aparato saá ña ná ndíʼi, á ndúkú noʼo inka invitación nuu iin administrador."
+  },
+  "oneTap": {
+    "notLocked": "Ñá ni̱ kúu bloquear. Kida tuku Bloquear App.",
+    "logoutNotStarted": "Ñá ni̱ kúu keta. Kida tuku Keta.",
+    "panicWipeNotStarted": "Ñá ni̱ kúu Borrado de Emergencia. Kida tuku.",
+    "callNotEnded": "Ñá ni̱ ndíꞌi llamada. Kida tuku Sandíꞌi.",
+    "banNotStarted": "Ñá ni̱ núna Ban ta sandíꞌi. Kida tuku.",
+    "lockFailedClosed": "Nakasi app tá bloquear-ña, saá va̱sa ña̱ ni̱ bloquear-ña. Ña̱ ni̱ nakasi-ña ni̱ kúnaa llave-ún nu̱ memoria.",
+    "wipeIncomplete": "Ñá ni̱ kúu xíta ndiꞌi. Llave miíún ña proteger PIN táká íyo nu̱ú dispositivo yóꞌo. Nune dispositivo miíún ta náku̱ún inka vuelta. Tú ñá kúu ndiꞌi, ka̱ꞌa̱n xíꞌín administrador miíún."
   }
 }

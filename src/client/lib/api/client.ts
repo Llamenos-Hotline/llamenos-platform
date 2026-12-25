@@ -1,7 +1,7 @@
 import * as keyManager from '../key-manager'
 import { createAuthToken } from '../platform'
 import { APP_API_VERSION, emitUpdateRequired } from '../version'
-import { offlineQueue, isQueueableMethod, isNetworkError as isOfflineNetworkError } from '../offline-queue'
+import { offlineQueue, isQueueableMethod, isQueueablePath, isNetworkError as isOfflineNetworkError } from '../offline-queue'
 import { getApiUrl, getApiPath, needsServerAddress } from '../api-config'
 import { netFetch } from '../net'
 import { AUTH_UNAVAILABLE_CODE, HUB_NOT_FOUND_CODE } from '@protocol/schemas/common'
@@ -86,33 +86,6 @@ export function setOnApiActivity(cb: (() => void) | null) { onApiActivity = cb }
 
 /** Invoke the registered activity callback — see `notifyAuthExpired` for why this is exported. */
 export function notifyApiActivity(): void { onApiActivity?.() }
-
-/**
- * Paths that should NEVER be queued for offline replay.
- * Auth endpoints, reads, and real-time operations are excluded.
- */
-const NON_QUEUEABLE_PATHS = [
-  '/auth/',
-  '/config',
-  '/setup/',
-  '/calls/active',
-  '/calls/today-count',
-  '/calls/presence',
-  '/calls/', // Call answer/hangup must be real-time — stale actions are harmful
-  '/telephony/',
-  '/uploads/', // Chunked uploads have their own retry logic
-  '/files/',
-  // Hub-key writes are compare-and-set on a generation read moments earlier; a
-  // replay after reconnect can only be refused, so it is never queued.
-  '/key',
-]
-
-function isQueueablePath(path: string): boolean {
-  // Hub-scoped paths (`/hubs/<id>/calls/…`) are judged by the path under the hub prefix,
-  // otherwise `/calls/` would never match and an offline answer/hangup would be queued.
-  const unscoped = path.replace(/^\/hubs\/[^/]+/, '')
-  return !NON_QUEUEABLE_PATHS.some(prefix => unscoped.startsWith(prefix))
-}
 
 export const REQUEST_TIMEOUT_MS = 15_000
 export const MAX_RETRIES = 3

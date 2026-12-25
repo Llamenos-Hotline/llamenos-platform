@@ -1,5 +1,6 @@
 package org.llamenos.hotline.crypto
 
+import androidx.annotation.VisibleForTesting
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -7,6 +8,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
+import org.llamenos.hotline.logging.AppLog
 import org.llamenos.hotline.model.NotePayload
 import org.llamenos.protocol.CryptoLabels
 import org.llamenos.protocol.RecipientEnvelope
@@ -248,6 +250,13 @@ class BackupMissingXwingSeedException(cause: Throwable) : Exception(cause.messag
 @Singleton
 class CryptoService @Inject constructor() {
 
+    /**
+     * What [lock] does when the native session will not clear (see [HardLock]). Injected by
+     * Hilt; a test that makes the clear fail sets its own.
+     */
+    @Inject
+    lateinit var hardLock: HardLock
+
     private val json = Json { ignoreUnknownKeys = true }
 
     /**
@@ -350,7 +359,8 @@ class CryptoService @Inject constructor() {
             }
         }
 
-    private fun adopt(state: DeviceKeyState) {
+    @VisibleForTesting
+    internal fun adopt(state: DeviceKeyState) {
         signingPubkeyHex = state.signingPubkeyHex
         encryptionPubkeyHex = state.encryptionPubkeyHex
         kemPubkeyHex = state.kemPubkeyHex
@@ -359,13 +369,32 @@ class CryptoService @Inject constructor() {
     }
 
     /**
+     * Clears the device secrets, server event keys and keyring from the native session.
+     * Replaced in tests, where the native library is not loaded.
+     */
+    internal var clearNativeSession: () -> Unit = {
+        if (nativeLibLoaded) org.llamenos.core.mobileLock()
+    }
+
+    /**
      * Lock by zeroizing device secrets in Rust memory.
      * Server event keys and the format-2 keyring are also zeroized in Rust.
      * Public keys are retained for locked-state display ("Locked as ...").
+     *
+     * The app shows itself as locked ([unlockedState] goes `false`) only once the native
+     * session has cleared (#4065). A clear that fails is tried once more. If it fails again,
+     * the keys may still be in memory, so this never reports the app as locked: [hardLock]
+     * ends the process, and the next launch tells the user why it closed.
      */
     fun lock() {
-        if (nativeLibLoaded) {
-            try { org.llamenos.core.mobileLock() } catch (_: Exception) {}
+        val failure = runCatching { clearNativeSession() }.exceptionOrNull()
+            ?.let { first ->
+                runCatching { clearNativeSession() }.exceptionOrNull()?.also { if (it !== first) it.addSuppressed(first) }
+            }
+        if (failure != null) {
+            AppLog.e("CryptoService", "The native session did not clear on lock; ending the process", cause = failure)
+            hardLock.endProcess()
+            return
         }
         _unlockedState.value = false
     }
@@ -1196,11 +1225,6 @@ class CryptoService @Inject constructor() {
     }
 
     // ---- Key material cleared on wipe ----
-
-    /** Zeroize the relay-event keys held in Rust (a wipe or sign-out). */
-    fun clearServerEventKeys() {
-        if (nativeLibLoaded) org.llamenos.core.mobileClearServerEventKeys()
-    }
 
     // ---- Shamir Secret Sharing ----
 

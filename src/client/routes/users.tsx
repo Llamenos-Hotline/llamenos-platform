@@ -267,7 +267,10 @@ function InviteForm({ roles, onCreated, onCancel }: {
       if (!publicKey) throw new Error('device key locked')
       onCreated(await createAnchoredInvite(publicKey, { name, phone, roleIds: roleId ? [roleId] : undefined }))
       toast(t('users.inviteCreated'), 'success')
-    } catch {
+    } catch (err) {
+      // The toast cannot say what went wrong (a locked key, a chain the hub moved
+      // under us, the server's refusal); the console can.
+      console.error('[users] creating the invite failed', err)
       toast(t('common.error'), 'error')
     } finally {
       setSaving(false)

@@ -4358,8 +4358,6 @@
     "pendingSyncMessageOne": "{{count}} operation waiting to sync",
     "queueUnreadable": "Ficillada la keydiyay ee khadka-ka-baxsan ee qalabkan lama akhriyi karo, sidaa darteed wax cusub lagama keydin karo marka aan khadka lagu jirin. Tuur si aad u sii wadato.",
     "refusedCode": "Koodhka khaladka: {{code}}",
-    "refusedHeadMoved": "Doorarka xarunta ayaa marka hore is beddelay. Hubi, ka dibna mar kale samee isbeddelkan haddii weli loo baahdo.",
-    "refusedLastAdmin": "Xaruntu waxay ku hadhi lahayd maamule la'aan maareyn kara doorarka oo furi kara diiwaankeeda.",
     "rejected": "Lama kaydin: serverku wuu diiday",
     "relayReconnected": "Reconnected — catching up on missed events",
     "relayReconnecting": "Reconnecting to real-time server...",
@@ -5044,5 +5042,19 @@
     },
     "rekeyingRefusal": "Xaruntan ayaa furayaasheeda beddelaysa ka dib markii xubin laga saaray. Waxba lama dirin: mar kale isku day wax yar ka dib.",
     "adminMemberlessRefusal": "Xaruntan ma laha maamule, sidaas darteed waxaad qorto lama kaydin karo (fariimaha wacayaasha ee wada-hadallada jira weli waa la kaydiyaa). Xubin maamuli karta doorarka waa inay xubin jirta siisaa door maamule."
+  },
+  "identitySetup": {
+    "unfinishedTitle": "Dejinta akoonka lama dhammaystirin",
+    "unfinishedBody": "Qalabkan wuu awoodi waayay inuu dhammaystiro dejinta furayaasha sirta ee akoonkaaga. Astaamaha qaar ee la ilaaliyo ma shaqeyn doonaan ilaa uu dhammeeyo.",
+    "unfinishableBody": "Dejinta akoonkaaga waxaa lagu bilaabay qalab kale lamana dhammaystirin. Ku gal qalabkaas si aad u dhammaystirto, ama maamule ka codso martiqaad cusub."
+  },
+  "oneTap": {
+    "notLocked": "Lama xirin. Mar kale taabo Xir.",
+    "logoutNotStarted": "Ka bixitaanku ma bilaabmin. Mar kale taabo Ka bax.",
+    "panicWipeNotStarted": "Tirtiridda degdegga ah ma bilaabmin. Mar kale taabo.",
+    "callNotEnded": "Wicitaanka lama dhammayn. Mar kale taabo Dejiso.",
+    "banNotStarted": "Mamnuuc oo dejiso lama furin. Mar kale taabo.",
+    "lockFailedClosed": "Abku wuu xirmay intii uu is-xirayay, sidaa darteed waxaa laga yaabaa inuusan xirmin. Xiridda ayaa furayaashaada ka tirtirtay xusuusta.",
+    "wipeIncomplete": "Tirtiriddu ma dhammaystirmin. Furayaashaada PIN-ka lagu ilaaliyo weli waxay ku kaydsan yihiin qalabkan. Fur qalabkaaga oo isku day mar kale. Haddii uusan weli dhammaystirmin, la xiriir maamulahaaga."
   }
 }

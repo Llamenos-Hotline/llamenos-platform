@@ -180,6 +180,11 @@ routes.post('/headers/rewrap',
     if (doc.hub !== hubId) {
       return c.json({ error: 'A re-wrap names a document of the hub it is posted to', code: 'invalid_rewrap' }, 400)
     }
+    // A discard (`to` null, #4035 item 8) is audited as a re-wrap to no epoch.
+    const written = to ?? from
+    if (!written) {
+      return c.json({ error: 'A re-wrap names the header it replaces or the one it adds', code: 'invalid_rewrap' }, 400)
+    }
     // Every re-wrap stays a role manager's, as before #3716, but one: a reader
     // of thread content adds the `admin` group's header to a tier that lacks
     // it (the mirror of ruling 4). `replaceHeader` holds anyone else to that.
@@ -187,7 +192,8 @@ routes.post('/headers/rewrap',
     if (source === 'document' && !manager) {
       return c.json({ error: 'Re-wrapping a document header needs hubs:manage-members', code: 'forbidden' }, 403)
     }
-    // Who may write a tier's header is decided in `replaceHeader`, under the
+    // Who may write a tier's header is the crate's verdict (`judgeHeaderWrite`,
+    // #4035 item 9), asked by `replaceHeader` under the
     // hub's key-write lock (#3716): a member of the header's group holding the
     // epoch it replaces; a member holding one of the tier's epochs adding the
     // `admin` header to thread content; or a role manager reading the tier
@@ -204,7 +210,7 @@ routes.post('/headers/rewrap',
     const replaced = await services.groupKeys.replaceHeader(c.get('pubkey'), { hub: hubId, typeRef: doc.typeRef, doc: doc.doc, schemaVersion: doc.schemaVersion, thread: doc.thread }, from, to, source, { manager, via })
     if (replaced) {
       await audit(services.audit, 'sealedHeaderRewrapped', c.get('pubkey'), {
-        source, typeRef: doc.typeRef, doc: doc.doc, tier: to.tier, hk: to.hk, rid: to.rid, fromEpoch: from?.epoch ?? null, toEpoch: to.epoch,
+        source, typeRef: doc.typeRef, doc: doc.doc, tier: written.tier, hk: written.hk, rid: written.rid, fromEpoch: from?.epoch ?? null, toEpoch: to?.epoch ?? null,
       }, undefined, hubId)
     }
     return c.json({ replaced })

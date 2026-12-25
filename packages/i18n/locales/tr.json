@@ -4560,8 +4560,6 @@
     "pendingSyncMessageOne": "{{count}} operation waiting to sync",
     "queueUnreadable": "Bu cihazda kayıtlı çevrimdışı işlemler okunamadı, bu nedenle çevrimdışıyken yeni bir şey kaydedilemiyor. Devam etmek için bunları silin.",
     "refusedCode": "Hata kodu: {{code}}",
-    "refusedHeadMoved": "Merkezdeki roller önce değişti. Rolleri kontrol edin, hâlâ gerekiyorsa bu değişikliği yeniden yapın.",
-    "refusedLastAdmin": "Merkez, rolleri yönetebilen ve kayıtlarını açabilen bir yöneticisiz kalırdı.",
     "rejected": "Kaydedilmedi: sunucu reddetti",
     "relayReconnected": "Reconnected — catching up on missed events",
     "relayReconnecting": "Reconnecting to real-time server...",
@@ -5045,5 +5043,19 @@
     },
     "rekeyingRefusal": "Bu hub bir üye çıkarıldıktan sonra anahtarlarını değiştiriyor. Hiçbir şey gönderilmedi: birazdan tekrar deneyin.",
     "adminMemberlessRefusal": "Bu hub'ın yöneticisi yok, bu yüzden yazdığınız hiçbir şey kaydedilemez (arayanların mevcut konuşmalardaki mesajları ise kaydedilmeye devam eder). Rolleri yönetebilen bir üye, mevcut bir üyeye yönetici rolü vermelidir."
+  },
+  "identitySetup": {
+    "unfinishedTitle": "Hesap kurulumu tamamlanmadı",
+    "unfinishedBody": "Bu cihaz hesabınızın şifreleme anahtarlarının kurulumunu tamamlayamadı. Tamamlanana kadar bazı korumalı özellikler çalışmayacak.",
+    "unfinishableBody": "Hesabınızın kurulumu başka bir cihazda başlatıldı ve tamamlanmadı. Tamamlamak için o cihazda oturum açın veya bir yöneticiden yeni bir davet isteyin."
+  },
+  "oneTap": {
+    "notLocked": "Kilitlenmedi. Kilitle'ye yeniden dokunun.",
+    "logoutNotStarted": "Çıkış başlamadı. Çıkış yap'a yeniden dokunun.",
+    "panicWipeNotStarted": "Acil silme başlamadı. Yeniden dokunun.",
+    "callNotEnded": "Arama sonlandırılmadı. Kapat'a yeniden dokunun.",
+    "banNotStarted": "Engelle ve kapat açılmadı. Yeniden dokunun.",
+    "lockFailedClosed": "Uygulama kilitlenirken kapandı, bu yüzden kilitlenmemiş olabilir. Kapanma, anahtarlarınızı bellekten sildi.",
+    "wipeIncomplete": "Silme işlemi tamamlanmadı. PIN ile korunan anahtarlarınız hâlâ bu cihazda kayıtlı. Cihazınızın kilidini açıp tekrar deneyin. Yine de tamamlanmazsa yöneticinizle iletişime geçin."
   }
 }

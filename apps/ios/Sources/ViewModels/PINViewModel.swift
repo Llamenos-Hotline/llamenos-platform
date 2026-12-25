@@ -65,6 +65,8 @@ final class PINViewModel {
     private let authService: AuthService
     private let keychainService: KeychainService
     private let onSuccess: () -> Void
+    /// A wipe that was outstanding took during an unlock attempt: the keys are gone.
+    private let onWiped: () -> Void
 
     /// Current mode (set or unlock).
     let mode: PINMode
@@ -158,11 +160,13 @@ final class PINViewModel {
         mode: PINMode,
         authService: AuthService,
         keychainService: KeychainService? = nil,
+        onWiped: @escaping () -> Void = {},
         onSuccess: @escaping () -> Void
     ) {
         self.mode = mode
         self.authService = authService
         self.keychainService = keychainService ?? authService.keychainService
+        self.onWiped = onWiped
         self.onSuccess = onSuccess
     }
 
@@ -245,6 +249,10 @@ final class PINViewModel {
             errorMessage = NSLocalizedString("error_pin_locked_out", comment: "Too many attempts. Please wait.")
             return
         }
+        guard !refusedForOutstandingWipe() else {
+            pin = ""
+            return
+        }
 
         isLoading = true
         do {
@@ -262,16 +270,49 @@ final class PINViewModel {
         }
     }
 
+    /// A wipe that has not taken yet (its Keychain delete failed, #4065) refuses every unlock,
+    /// the right PIN included, retries the wipe instead, and answers whether the unlock was
+    /// refused. A panic or remote wipe is recorded in Library and in the Keychain
+    /// (``PendingWipe``, kept across a reinstall, #4075): keys an admin or
+    /// the user ordered destroyed are never unlocked. A lockout wipe is recorded by the attempt
+    /// counter: the limit was reached, and a wipe that failed must never give the guesses back.
+    private func refusedForOutstandingWipe() -> Bool {
+        if let done = authService.finishOutstandingWipe() {
+            if done {
+                errorMessage = NSLocalizedString("panic_wipe_message", comment: "All data has been wiped")
+                onWiped()
+            } else {
+                errorMessage = NSLocalizedString(
+                    "one_tap_wipe_incomplete",
+                    comment: "The wipe did not finish; the PIN-protected keys remain. Says to unlock the device and try again, else contact an admin."
+                )
+            }
+            return true
+        }
+        guard PINLockout.shouldWipeKeys(forAttempts: failedAttempts) else { return false }
+        handleFailedAttempt()
+        return true
+    }
+
     /// Apply escalating lockout policy after a failed PIN attempt (H7).
     private func handleFailedAttempt() {
         if PINLockout.shouldWipeKeys(forAttempts: failedAttempts) {
-            // Terminal: wipe all keys
+            // Terminal: wipe all keys. The keys go first (logout also clears the lockout
+            // state): the attempt counter must never reset while the keys it protects are
+            // still on the device — so a wipe whose Keychain delete did not take keeps it,
+            // and says the keys remain instead of "wiped" (#4065).
+            guard authService.logout() else {
+                errorMessage = NSLocalizedString(
+                    "one_tap_wipe_incomplete",
+                    comment: "The wipe did not finish; the PIN-protected keys remain. Says to unlock the device and try again, else contact an admin."
+                )
+                return
+            }
             errorMessage = NSLocalizedString(
                 "error_pin_wiped",
                 comment: "Too many failed attempts. All keys have been wiped for security."
             )
             clearLockoutState()
-            authService.logout()
             return
         }
 
@@ -293,7 +334,7 @@ final class PINViewModel {
     /// the PIN from the biometric-protected Keychain item using the authenticated
     /// context (kSecUseAuthenticationContext) — one biometric prompt, no double challenge.
     func attemptBiometricUnlock() {
-        guard isBiometricAvailable else { return }
+        guard isBiometricAvailable, !refusedForOutstandingWipe() else { return }
 
         Task { @MainActor in
             let context = LAContext()

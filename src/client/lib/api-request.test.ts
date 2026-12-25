@@ -540,15 +540,20 @@ describe('request retry logic', () => {
 
     Object.defineProperty(navigator, 'onLine', { value: false, writable: true, configurable: true })
 
-    // The same hub-scoped write, left at the default, is queued: the only
-    // difference is the opt-out.
+    // A re-wrap is key material: the queue itself refuses it, whoever asks and
+    // whatever they ask for (#4083) — not only the caller that opts out.
     await expect(request('/hubs/hub-1/reports/report-1/assignee-envelopes', { method: 'POST', body: '{}' }))
-      .rejects.toBeInstanceOf(OfflineQueuedError)
-    expect(offlineQueue.pendingCount).toBe(1)
-    await offlineQueue.clear()
+      .rejects.toBeInstanceOf(NetworkError)
+    expect(offlineQueue.pendingCount).toBe(0)
 
     await expect(addReportAssigneeEnvelopes('hub-1', 'report-1', { envelopes: [] })).rejects.toBeInstanceOf(NetworkError)
     expect(offlineQueue.pendingCount).toBe(0)
+
+    // An ordinary write beside it is still queued, so the state above is one in which writes queue.
+    await expect(request('/hubs/hub-1/reports/report-1/messages', { method: 'POST', body: '{}' }))
+      .rejects.toBeInstanceOf(OfflineQueuedError)
+    expect(offlineQueue.pendingCount).toBe(1)
+    await offlineQueue.clear()
 
     Object.defineProperty(navigator, 'onLine', { value: true, writable: true, configurable: true })
   })

@@ -13,6 +13,8 @@ private final class SigchainServerURLProtocol: URLProtocol {
     private static var links: [[String: Any]] = []
     private static var envelopes: [[String: Any]] = []
     private static var failNextEnvelopePost = false
+    private static var dropNextEnvelopePost = false
+    private static var strayEnvelopeGets = 0
     private static var posted: [[String: Any]] = []
     private static var keep: Int?
     private static var fork: [[String: Any]]?
@@ -22,6 +24,8 @@ private final class SigchainServerURLProtocol: URLProtocol {
         links = []
         envelopes = []
         failNextEnvelopePost = false
+        dropNextEnvelopePost = false
+        strayEnvelopeGets = 0
         posted = []
         keep = nil
         fork = nil
@@ -48,6 +52,25 @@ private final class SigchainServerURLProtocol: URLProtocol {
         keep = count
     }
 
+    /// The next envelope POST never reaches the server: the connection drops (#4083).
+    static func dropTheNextEnvelopePost() {
+        lock.lock(); defer { lock.unlock() }
+        dropNextEnvelopePost = true
+    }
+
+    private static func takeDroppedEnvelopePost(method: String, path: String) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        guard dropNextEnvelopePost, method == "POST", path.hasSuffix("/api/puk/envelopes") else { return false }
+        dropNextEnvelopePost = false
+        return true
+    }
+
+    /// The next `count` reads of a stored envelope answer another seed's envelope (#4083).
+    static func answerEnvelopeReadsWithAStray(_ count: Int) {
+        lock.lock(); defer { lock.unlock() }
+        strayEnvelopeGets = count
+    }
+
     static func failTheNextEnvelopePost() {
         lock.lock(); defer { lock.unlock() }
         failNextEnvelopePost = true
@@ -70,6 +93,10 @@ private final class SigchainServerURLProtocol: URLProtocol {
         let data = request.httpBody ?? request.httpBodyStream.map(Self.readStream) ?? Data()
         let body = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
         let path = request.url?.path ?? ""
+        if Self.takeDroppedEnvelopePost(method: request.httpMethod ?? "GET", path: path) {
+            client?.urlProtocol(self, didFailWithError: URLError(.networkConnectionLost))
+            return
+        }
         let (status, json) = Self.answer(method: request.httpMethod ?? "GET", path: path, body: body)
         let response = HTTPURLResponse(
             url: request.url!, statusCode: status, httpVersion: "HTTP/1.1",
@@ -127,6 +154,21 @@ private final class SigchainServerURLProtocol: URLProtocol {
                 envelopes.append(e)
             }
             return (200, ["distributed": sent.count, "envelopes": [Any]()])
+        }
+        if path.contains("/api/puk/envelopes/"), method == "GET" {
+            let deviceId = path.split(separator: "/").last.map(String.init)?.removingPercentEncoding ?? ""
+            guard let stored = envelopes.last(where: { $0["deviceId"] as? String == deviceId }) else {
+                return (404, ["error": "no envelope"])
+            }
+            var envelope = stored["envelope"] as? [String: Any] ?? [:]
+            if strayEnvelopeGets > 0 {
+                strayEnvelopeGets -= 1
+                envelope["ct"] = String(repeating: "f", count: (envelope["ct"] as? String)?.count ?? 64)
+            }
+            return (200, [
+                "id": "env", "userPubkey": links.first?["userPubkey"] as? String ?? "", "deviceId": deviceId,
+                "generation": stored["generation"] as? Int ?? 0, "envelope": envelope, "createdAt": "2026-11-27T00:00:00Z",
+            ])
         }
         return (404, ["error": "not found"])
     }
@@ -255,6 +297,75 @@ final class DeviceIdentityResumeTests: XCTestCase {
     }
 
     // MARK: - Resume
+
+    /// #4083: the network drops under the PUK envelope POST. The write is never held in the
+    /// offline queue (a replay would land out of order with the retry, which draws a new
+    /// seed); setup is reported unfinished, and the retry finishes it from the server's head
+    /// with no second genesis.
+    func testAnEnvelopePostTheNetworkDropsIsNeverQueuedAndTheRetryFinishesFromTheServersHead() async throws {
+        _ = try crypto.generateDeviceKeys(deviceId: UUID().uuidString, pin: pin)
+        let queue = OfflineQueue(apiService: api)
+        queue.clear()
+        api.offlineQueue = queue
+        defer {
+            queue.stopMonitoring()
+            queue.clear()
+            api.offlineQueue = nil
+        }
+        SigchainServerURLProtocol.dropTheNextEnvelopePost()
+        let service = identity()
+
+        do {
+            try await service.ensureIdentity()
+            XCTFail("the envelope POST never reached the server, so setup cannot have finished")
+        } catch {}
+        XCTAssertEqual(SigchainServerURLProtocol.storedLinks.map { $0["linkType"] as? String }, ["genesis"])
+        XCTAssertEqual(queue.pendingCount, 0, "an identity write must never be queued for a later replay")
+        XCTAssertEqual(service.setupState, .unfinished)
+
+        try await service.ensureIdentity()
+
+        try assertCompleteChain()
+        XCTAssertEqual(service.setupState, .complete)
+        XCTAssertEqual(SigchainServerURLProtocol.postedLinks.filter { $0["linkType"] as? String == "genesis" }.count, 1)
+        XCTAssertEqual(queue.pendingCount, 0)
+    }
+
+    /// #4083: the envelope names the seed it seals by the key its claim names, so the server can
+    /// tell a stray envelope of an abandoned attempt from it.
+    func testTheEnvelopeNamesTheSeedItsClaimNames() async throws {
+        _ = try crypto.generateDeviceKeys(deviceId: UUID().uuidString, pin: pin)
+        try await identity().ensureIdentity()
+        try assertCompleteChain()
+        let epoch = try XCTUnwrap(SigchainServerURLProtocol.storedLinks.last?["payload"] as? [String: Any])
+        XCTAssertEqual(
+            SigchainServerURLProtocol.storedEnvelopes.map { $0["dhPubkey"] as? String }, [epoch["dhPubkey"] as? String]
+        )
+    }
+
+    /// #4083: after the claim, a stored envelope that is not the one sealed with the claimed seed is
+    /// reported — and still reported by a retry that only verifies the claimed chain — until the
+    /// server answers the sealed one.
+    func testAStoredEnvelopeNotSealedWithTheClaimedSeedIsReportedUntilTheServerStoresTheSealedOne() async throws {
+        _ = try crypto.generateDeviceKeys(deviceId: UUID().uuidString, pin: pin)
+        SigchainServerURLProtocol.answerEnvelopeReadsWithAStray(2)
+        let service = identity()
+
+        for _ in 0..<2 {
+            do {
+                try await service.ensureIdentity()
+                XCTFail("the stored envelope is not the sealed one")
+            } catch {
+                XCTAssertEqual(error as? DeviceIdentityService.IdentityError, .pukEnvelopeMismatch)
+            }
+            XCTAssertEqual(SigchainServerURLProtocol.storedLinks.map { $0["linkType"] as? String }, ["genesis", "puk_epoch"])
+            XCTAssertNotEqual(service.setupState, .complete)
+        }
+
+        try await service.ensureIdentity()
+        XCTAssertEqual(service.setupState, .complete)
+        try assertCompleteChain()
+    }
 
     func testAGenesisOnlyChainIsResumedToItsPukEpoch() async throws {
         _ = try crypto.generateDeviceKeys(deviceId: UUID().uuidString, pin: pin)

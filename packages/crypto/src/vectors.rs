@@ -38,7 +38,7 @@ pub(crate) fn rng(label: &str) -> ChaCha20Rng {
 /// nonce (the shape `backup::random_nonce` explains). Byte-for-byte what
 /// `fill_bytes` draws: ChaCha20Rng hands out little-endian `u32` words and
 /// `fill_bytes` takes whole words too, so every committed vector is unchanged.
-fn seeded<const N: usize>(rng: &mut ChaCha20Rng) -> [u8; N] {
+pub(crate) fn seeded<const N: usize>(rng: &mut ChaCha20Rng) -> [u8; N] {
     let mut stream = std::iter::repeat_with(|| rng.next_u32().to_le_bytes()).flatten();
     std::array::from_fn(|_| stream.next().expect("the stream is endless"))
 }
@@ -48,7 +48,7 @@ pub(crate) fn bytes32(rng: &mut ChaCha20Rng) -> [u8; 32] {
 }
 
 /// A seeded AES-GCM nonce; see [`seeded`].
-fn nonce12(rng: &mut ChaCha20Rng) -> [u8; 12] {
+pub(crate) fn nonce12(rng: &mut ChaCha20Rng) -> [u8; 12] {
     seeded(rng)
 }
 
