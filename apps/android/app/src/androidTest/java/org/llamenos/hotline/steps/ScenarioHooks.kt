@@ -188,7 +188,7 @@ class ScenarioHooks {
     fun clearIdentityState() {
         Log.d(TAG, "clearIdentityState: clearing keystore, crypto lock, and app data")
         try {
-            keystoreService.clear()
+            check(keystoreService.clear()) { "the keystore did not clear" }
             cryptoService.lock()
         } catch (t: Throwable) {
             Log.w(TAG, "clearIdentityState keystore/crypto failed (best-effort): ${t.message}")

@@ -5040,5 +5040,14 @@
     },
     "rekeyingRefusal": "This hub is re-keying after a member was removed. Nothing was sent: try again in a moment.",
     "adminMemberlessRefusal": "This hub has no admin, so nothing you write can be saved (a caller's messages on existing threads still are). A member who can manage roles must give an existing member an admin role."
+  },
+  "oneTap": {
+    "notLocked": "Not locked. Tap Lock again.",
+    "logoutNotStarted": "Log out did not start. Tap Log Out again.",
+    "panicWipeNotStarted": "Emergency wipe did not start. Tap it again.",
+    "callNotEnded": "Call not ended. Tap Hang Up again.",
+    "banNotStarted": "Ban and hang up did not open. Tap it again.",
+    "lockFailedClosed": "The app closed while it was locking, so it may not have locked. Closing cleared your keys from memory.",
+    "wipeIncomplete": "The wipe did not finish. Your PIN-protected keys are still stored on this device. Restart the app and try again, or uninstall the app."
   }
 }

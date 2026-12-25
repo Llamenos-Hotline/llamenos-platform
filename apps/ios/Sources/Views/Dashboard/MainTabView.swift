@@ -57,15 +57,20 @@ struct MainTabView: View {
         // button) was drawn underneath the banners, so an open incident or the first-unlock
         // dictation notice left the Lock button unreachable (#3168).
         VStack(spacing: 0) {
-            // Open incidents in any member hub — above every tab, never dismissable (rule V).
-            IncidentBanner()
-            RejectedWritesBanner()
-            if showDictationNotice {
-                DictationPrivacyNoticeBanner {
-                    DictationNoticeStore().acknowledge()
-                    showDictationNotice = false
+            // Held at their height while a finger is down: a banner landing mid-tap cannot
+            // move a tab's Lock, Hang up or Log out out from under the finger (#4065).
+            VStack(spacing: 0) {
+                // Open incidents in any member hub — above every tab, never dismissable (rule V).
+                IncidentBanner()
+                RejectedWritesBanner()
+                if showDictationNotice {
+                    DictationPrivacyNoticeBanner {
+                        DictationNoticeStore().acknowledge()
+                        showDictationNotice = false
+                    }
                 }
             }
+            .holdHeightWhilePressed()
             tabs
                 .accessibilityIdentifier("main-tab-view")
         }

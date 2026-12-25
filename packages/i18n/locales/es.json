@@ -5047,5 +5047,14 @@
     },
     "rekeyingRefusal": "Este hub está cambiando sus claves tras quitar a un miembro. No se envió nada: inténtalo de nuevo en un momento.",
     "adminMemberlessRefusal": "Este hub no tiene administrador, así que no se puede guardar nada de lo que escribas (los mensajes de quienes llaman en conversaciones existentes sí se siguen guardando). Un miembro que pueda gestionar roles debe dar a un miembro existente un rol de administrador."
+  },
+  "oneTap": {
+    "notLocked": "No se bloqueó. Toca Bloquear de nuevo.",
+    "logoutNotStarted": "No se inició el cierre de sesión. Toca Cerrar sesión de nuevo.",
+    "panicWipeNotStarted": "El borrado de emergencia no se inició. Tócalo de nuevo.",
+    "callNotEnded": "La llamada no terminó. Toca Colgar de nuevo.",
+    "banNotStarted": "No se abrió Bloquear y colgar. Tócalo de nuevo.",
+    "lockFailedClosed": "La app se cerró mientras se bloqueaba, así que puede que no se haya bloqueado. Al cerrarse, tus claves se borraron de la memoria.",
+    "wipeIncomplete": "El borrado no terminó. Tus claves protegidas con PIN siguen guardadas en este dispositivo. Reinicia la app e inténtalo de nuevo, o desinstala la app."
   }
 }

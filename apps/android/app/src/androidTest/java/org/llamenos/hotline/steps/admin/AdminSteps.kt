@@ -207,7 +207,7 @@ class AdminSteps : BaseSteps() {
     fun cleanupAdminState() {
         // A teardown hook, not a step: a failure here must not mask the scenario's own verdict.
         runCatching {
-            keystoreService.clear()
+            check(keystoreService.clear()) { "the keystore did not clear" }
             cryptoService.lock()
         }.onFailure { Log.w("AdminSteps", "cleanupAdminState failed", it) }
     }

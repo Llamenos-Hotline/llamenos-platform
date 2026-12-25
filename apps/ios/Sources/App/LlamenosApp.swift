@@ -15,6 +15,9 @@ struct LlamenosApp: App {
     @State private var hubContext: HubContext
     @State private var appState: AppState
     @State private var router = Router()
+    /// Whether a finger is down anywhere in the window: banner areas hold their height while
+    /// it is, so a banner landing mid-tap cannot move Lock or another control (#4065).
+    @State private var pressHold = PressHold()
     /// App-wide capture protection (#3167): created once at the root so no screen has to opt in.
     @State private var captureMonitor = ScreenCaptureMonitor()
 
@@ -65,32 +68,41 @@ struct LlamenosApp: App {
                         .environment(appState)
                 } else {
                     VStack(spacing: 0) {
-                        // Soft-update banner (dismissible)
-                        if appState.showUpdateBanner {
-                            UpdateBanner(onDismiss: {
-                                appState.showUpdateBanner = false
-                            })
+                        // Every banner here arrives on its own schedule. Held at its height while
+                        // a finger is down, so none can move a control under a tap (#4065).
+                        VStack(spacing: 0) {
+                            // Soft-update banner (dismissible)
+                            if appState.showUpdateBanner {
+                                UpdateBanner(onDismiss: {
+                                    appState.showUpdateBanner = false
+                                })
+                            }
+
+                            if let failure = appState.wakeKeyService.registrationError {
+                                DeviceRegistrationBanner(message: failure)
+                            }
+
+                            if let failure = appState.permissionService.refreshFailure {
+                                PermissionsRefreshBanner(failure: failure)
+                            }
+
+                            HubChainBanner(hubChain: appState.hubChainService, hubId: hubContext.activeHubId)
+
+                            GroupKeysBanner(hubChain: appState.hubChainService, hubId: hubContext.activeHubId)
+
+                            if appState.authStatus == .unlocked {
+                                PendingAccessBanner(
+                                    apiService: appState.apiService,
+                                    cryptoService: appState.cryptoService,
+                                    deviceIdentityService: appState.deviceIdentityService
+                                )
+                            }
+
+                            #if UI_TESTING
+                            TestLateBanner()
+                            #endif
                         }
-
-                        if let failure = appState.wakeKeyService.registrationError {
-                            DeviceRegistrationBanner(message: failure)
-                        }
-
-                        if let failure = appState.permissionService.refreshFailure {
-                            PermissionsRefreshBanner(failure: failure)
-                        }
-
-                        HubChainBanner(hubChain: appState.hubChainService, hubId: hubContext.activeHubId)
-
-                        GroupKeysBanner(hubChain: appState.hubChainService, hubId: hubContext.activeHubId)
-
-                        if appState.authStatus == .unlocked {
-                            PendingAccessBanner(
-                                apiService: appState.apiService,
-                                cryptoService: appState.cryptoService,
-                                deviceIdentityService: appState.deviceIdentityService
-                            )
-                        }
+                        .holdHeightWhilePressed()
 
                         ContentView()
                             .environment(appState)
@@ -148,6 +160,35 @@ struct LlamenosApp: App {
                 }
             }
             .animation(.easeInOut(duration: 0.15), value: showPrivacyOverlay)
+            // A lock that could not clear the keys ended the last run instead of showing the
+            // app locked (#4065): say why it closed.
+            .alert(
+                Text(NSLocalizedString(
+                    "one_tap_lock_failed_closed",
+                    comment: "The app could not lock, so it closed itself to clear your keys from memory."
+                )),
+                isPresented: $appState.showLockFailureNotice
+            ) {
+                // Only the user's dismissal forgets the notice: a launch that ends before they
+                // have seen it shows it again.
+                Button(NSLocalizedString("common_ok", comment: "OK")) {
+                    appState.dismissLockFailureNotice()
+                }
+                .accessibilityIdentifier("lock-failed-notice-ok")
+            }
+            // A wipe, logout or reset whose Keychain delete did not take: the keys remain.
+            .alert(
+                Text(NSLocalizedString(
+                    "one_tap_wipe_incomplete",
+                    comment: "The wipe did not finish. Your PIN-protected keys are still stored on this device."
+                )),
+                isPresented: $appState.showWipeIncompleteNotice
+            ) {
+                Button(NSLocalizedString("common_ok", comment: "OK")) {}
+                    .accessibilityIdentifier("wipe-incomplete-notice-ok")
+            }
+            .environment(pressHold)
+            .background(PressHoldInstaller(pressHold: pressHold))
         }
     }
 

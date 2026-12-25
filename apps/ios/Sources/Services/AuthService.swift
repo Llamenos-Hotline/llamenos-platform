@@ -12,6 +12,7 @@ enum AuthError: LocalizedError {
     case biometricNotAvailable
     case hubURLRequired
     case identityAlreadyExists
+    case wipeOutstanding
 
     var errorDescription: String? {
         switch self {
@@ -33,6 +34,11 @@ enum AuthError: LocalizedError {
             return NSLocalizedString("error_hub_url_required", comment: "Hub URL is required")
         case .identityAlreadyExists:
             return NSLocalizedString("error_identity_exists", comment: "An identity already exists")
+        case .wipeOutstanding:
+            return NSLocalizedString(
+                "one_tap_wipe_incomplete",
+                comment: "The wipe did not finish. Your PIN-protected keys are still stored on this device."
+            )
         }
     }
 }
@@ -75,8 +81,8 @@ final class AuthService {
 
     // MARK: - State Loading
 
-    /// Load persisted auth state from Keychain on startup.
-    private func loadPersistedState() {
+    /// Load persisted auth state from Keychain on startup, and again after a wipe has run.
+    func loadPersistedState() {
         do {
             hasStoredKeys = try keychainService.retrieve(key: KeychainKey.encryptedKeys) != nil
             hubURL = try keychainService.retrieveString(key: KeychainKey.hubURL)
@@ -169,6 +175,11 @@ final class AuthService {
     /// kept, so its rollback guard survives the restore. A head that cannot be read
     /// is treated as another identity's.
     private func storeDeviceKeys(_ encrypted: EncryptedDeviceKeys) throws {
+        // A wipe still owed is finished first (#4065): new keys must never sit beside items it
+        // was meant to destroy (the biometric PIN among them), nor hide what it was for.
+        if keychainService.wipeIsOutstanding(), !keychainService.deleteAllForWipe() {
+            throw AuthError.wipeOutstanding
+        }
         let headUser = (try? keychainService.retrieveString(key: KeychainKey.sigchainHead))?
             .split(separator: ":").first.map(String.init)
         if headUser != encrypted.state.signingPubkeyHex {
@@ -185,12 +196,26 @@ final class AuthService {
     /// Unlock the stored device identity using the user's PIN.
     /// Decrypts device keys from Keychain and loads them into Rust crypto state.
     func unlockWithPIN(_ pin: String) throws {
+        // Keys a panic or remote wipe was meant to destroy are never unlocked (#4065).
+        if let done = finishOutstandingWipe() {
+            throw done ? AuthError.noStoredKeys : AuthError.wipeOutstanding
+        }
         guard let jsonData = try keychainService.retrieve(key: KeychainKey.encryptedKeys) else {
             throw AuthError.noStoredKeys
         }
 
         let encrypted = try JSONDecoder().decode(EncryptedDeviceKeys.self, from: jsonData)
         _ = try cryptoService.unlockWithPin(data: encrypted, pin: pin)
+    }
+
+    /// Retries the Keychain delete of a panic or remote wipe that has not taken yet (#4065).
+    /// Answers nil when none is owed for the identity stored now; otherwise whether the keys
+    /// are gone now. While it answers false, nothing may unlock.
+    func finishOutstandingWipe() -> Bool? {
+        guard keychainService.wipeIsOutstanding() else { return nil }
+        let done = keychainService.deleteAllForWipe()
+        loadPersistedState()
+        return done
     }
 
     // MARK: - Biometric Unlock
@@ -214,7 +239,9 @@ final class AuthService {
 
     /// Lock the app by zeroizing device secrets in Rust memory.
     /// Public keys remain for display ("Locked as ...").
-    func lock() {
+    /// Answers whether the device keys were cleared (``CryptoService/lock()``).
+    @discardableResult
+    func lock() -> Bool {
         cryptoService.lock()
     }
 
@@ -222,22 +249,35 @@ final class AuthService {
 
     /// Completely remove all stored identity data. This is destructive — the user
     /// must create a new identity afterwards (device linking is not offered, #1028).
-    func logout() {
-        cryptoService.lock()
-        keychainService.delete(key: KeychainKey.encryptedKeys)
-        keychainService.delete(key: KeychainKey.hubURL)
-        keychainService.delete(key: KeychainKey.biometricEnabled)
-        keychainService.delete(key: KeychainKey.deviceID)
-        keychainService.delete(key: KeychainKey.acceptedSigningPubkey)
-        keychainService.deleteBiometricPIN()
-        keychainService.clearLockoutState()
+    ///
+    /// Answers whether the identity's items are gone from the Keychain. When a delete did not
+    /// take, even on its retry, the PIN-encrypted keys may still be on the device: the caller
+    /// must tell the user so and never report the logout or wipe as done (#4065).
+    @discardableResult
+    func logout() -> Bool {
+        let keysGone = keychainService.delete(key: KeychainKey.encryptedKeys)
+        // Every delete runs, whatever an earlier one answered.
+        let restGone = [
+            keychainService.delete(key: KeychainKey.hubURL),
+            keychainService.delete(key: KeychainKey.biometricEnabled),
+            keychainService.delete(key: KeychainKey.deviceID),
+            keychainService.delete(key: KeychainKey.acceptedSigningPubkey),
+            keychainService.delete(key: KeychainKey.biometricPIN),
+        ].allSatisfy { $0 }
+        // The attempt counter must never reset while the keys it protects are still on the
+        // device: the PIN-lockout wipe ends here.
+        if keysGone { keychainService.clearLockoutState() }
         // The hub chains this device verified name every member of each hub and
         // their roles: a signed-out device — and the PIN-lockout wipe, which ends
         // here — must not keep them.
-        keychainService.deleteHubChainRecords()
-        hasStoredKeys = false
+        let chainsGone = keychainService.deleteHubChainRecords()
+        hasStoredKeys = !keysGone
         isBiometricEnabled = false
         hubURL = nil
+        // Last: a lock that cannot clear the keys from memory ends the process (#4065), and
+        // nothing above may be left on the device when it does.
+        cryptoService.lock()
+        return keysGone && restGone && chainsGone
     }
 
     // MARK: - Credential Validation

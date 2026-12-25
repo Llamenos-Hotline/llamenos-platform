@@ -5050,5 +5050,14 @@
     },
     "rekeyingRefusal": "We hub ri' kukej ri llave are xel jun miembro. Majun xtaq: chatija chi jumul pa jun ch'uti ramaj.",
     "adminMemberlessRefusal": "We hub ri' majun ajchak'anel, rumal ri' majun jasach ri katz'ibaj kyak (ri tzijonik ke ri e oyowinaq pa ri tzijonem ri k'o chi, kyak na). Jun miembro ri kakwin kuchajij ri roles rajawaxik kuya jun rol ajchak'anel che jun miembro ri k'o chi."
+  },
+  "oneTap": {
+    "notLocked": "Man xtz'apix ta. Tapitz'a' chi jumul Titz'apix.",
+    "logoutNotStarted": "Man xtikir ta ri elik. Tapitz'a' chi jumul Tel.",
+    "panicWipeNotStarted": "Man xtikir ta ri Ruyujik Etamab'al rech K'ayewal. Tapitz'a' chi jumul.",
+    "callNotEnded": "Man xk'is ta ri oyonik. Tapitz'a' chi jumul Tiq'at.",
+    "banNotStarted": "Man xjaqataj ta ri Tq'atex xuquje' tiq'at. Tapitz'a' chi jumul.",
+    "lockFailedClosed": "Ri app xtz'apix toq xutz'apij rib', rumal ri' rajawaxik man xtz'apix ta. Ri utz'apixik xusach ri awe laweem pa ri na'tab'al.",
+    "wipeIncomplete": "Man xkꞌis ta ri ruyujik. Ri awetal chajital rikꞌ ri PIN kꞌa kꞌo na pa re kꞌuxlabꞌal reꞌ. Chatikibꞌa chik ri app xuqujeʼ tarayij chik, on chawesaj ri app."
   }
 }
