@@ -845,6 +845,46 @@ fn v2_fixtures_replay_through_the_op_surfaces() {
     }
 }
 
+/// `thread-key.json`'s `plaintext` (#4035): a signed generation's tier
+/// plaintext is `sk ‖ SHA-256(signing message ‖ signer ‖ lp(signerUser))`,
+/// recomputed here from the fixture's own fields, and the refusals it names
+/// are adoption steps that fail `decryption_failed`. Every platform's vector
+/// test checks the same.
+#[test]
+fn thread_key_plaintext_vector_matches_its_formula() {
+    use sha2::Digest;
+    let f = load(crate::v2_vectors::THREAD_KEY_PATH);
+    let p = &f["plaintext"];
+    let hx = |k: &str| hex::decode(p[k].as_str().unwrap()).unwrap();
+    let user = p["signerUser"].as_str().unwrap().as_bytes();
+    let mut m = hx("signingMessageHex");
+    m.extend_from_slice(&hx("signer"));
+    m.extend_from_slice(&u16::try_from(user.len()).unwrap().to_be_bytes());
+    m.extend_from_slice(user);
+    let commitment = sha2::Sha256::digest(&m).to_vec();
+    assert_eq!(commitment, hx("commitmentHex"));
+    let pt = hx("plaintextHex");
+    assert_eq!(pt.len(), 64);
+    assert_eq!(&pt[32..], &commitment[..]);
+    let refusals: Vec<&str> = p["refusals"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|n| n.as_str().unwrap())
+        .collect();
+    assert_eq!(refusals.len(), 3);
+    for name in refusals {
+        let step = f["steps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["name"] == name)
+            .unwrap_or_else(|| panic!("{name} is a step"));
+        assert_eq!(step["op"], "adoptThread", "{name}");
+        assert_eq!(step["expectCode"], "decryption_failed", "{name}");
+    }
+}
+
 #[test]
 fn vectors_are_generated_by_this_crate() {
     // `recipientDeviceKeys` is a PIN blob at production Argon2id parameters.

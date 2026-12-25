@@ -5039,6 +5039,7 @@
       "grantsPending": "Les nouvelles clés de {{count}} groupe(s) ne sont pas encore partagées : cet appareil les conserve en sécurité et réessaie de les distribuer.",
       "erasureRevoked": "Cet appareil a retiré {{count}} membre(s) parce que le serveur les a signalés comme effacés ou désactivés : {{members}}. Si l'un d'eux ne l'a pas été, rendez-lui son accès.",
       "rewrapPending": "Réenveloppement en attente pour {{count}} élément(s) : ils passeront aux clés actuelles lors de la prochaine exécution sur l'appareil d'un administrateur.",
+      "rewrapLapsed": "Il reste des en-têtes qui nomment {{count}} lecteur(s) parti(s) : personne ne peut renouveler ces clés ni agir dessus, ils ne sont donc pas du travail en attente.",
       "rekeying": "Changement des clés après le retrait de {{count}} membre(s) : l'envoi vers les groupes qu'ils pouvaient lire est suspendu jusqu'à la fin.",
       "rekeyFailedTitle": "Le changement des clés après un retrait n'a pas abouti ({{count}})",
       "rekeyFailedBody": "Retrait de {{member}} : {{error}}. Rien de nouveau n'est envoyé aux groupes qu'il pouvait lire tant que les clés ne sont pas renouvelées ; cet appareil réessaie automatiquement."

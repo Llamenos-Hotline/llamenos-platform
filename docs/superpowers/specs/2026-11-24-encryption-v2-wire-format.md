@@ -467,9 +467,33 @@ no header outlives its document (shredding deletes the headers, per #2961).
   for the conversation or call document.
 - `epoch` = the thread-key generation: 1 at open, 2 when the first client opens the thread (below),
   and +1 on each claim or transfer after that.
-- The thread key is a KEM keypair of the row's suite (D16). Its secret (32 bytes under either
+- The thread key is a KEM keypair of the row's suite (D16). Its secret `sk` (32 bytes under either
   suite) is itself a `thread_key` tier of the conversation document, with headers to `responders`
   and `admins` (or to the claimant's user group and `admins` after a claim).
+- *amends §2.7 (thread-key generations), #4035.* **The `thread_key` tier's plaintext has exactly
+  one shape per generation:**
+  ```
+  generation 1 (unsigned):  sk                                        32 bytes
+  generation ≥ 2 (signed):  sk ‖ commitment                           64 bytes
+  commitment = SHA-256(signing message ‖ signer ‖ lp(utf8(signerUser)))
+  ```
+  The signing message is the exact byte string `sig` signs (below, starting
+  `utf8(L_V2_THREAD_KEY_SIG) ‖ 0x00`, so no new label is needed); `signer` is the record's 32-byte
+  Ed25519 device key, and `signerUser` its user, as the record carries them. The commitment is
+  **sealed with the secret, not part of the signed record**: the minter computes it from the record
+  it has just signed and seals it after `sk`. It is what ties the record a server serves to the
+  secret its minter sealed. Any hub member can sign a valid record over a generation's PUBLIC `pk`,
+  naming a reader set of their choosing and pinning a head where they read the thread; it verifies
+  on its own, but only someone holding `sk` can seal a commitment to it. The signing message pins
+  the signer's user only through `signerUserHead.hash`, and the signer's device not at all (the
+  Ed25519 signature binds the key; the message does not), so the commitment names both directly: a
+  record re-signed over the same message by another device, or naming another user, does not match.
+  **Every open checks the shape and the commitment**, in constant time: adoption (`adoptThread`) and
+  every proof a re-wrap or an added header takes from the signed reader set. Another length — a
+  32-byte plaintext under a signed record, a 64-byte one under generation 1 — a key that is not the
+  record's `pk`, or a commitment to another record is the opaque `decryption_failed`, like any
+  other post-AEAD fault. There is no other reading: a deployment holding generations sealed before
+  this is reset (#3068).
 - Each generation is published as a signed record:
   ```
   { "thread": "<doc_id>", "gen": n, "format": 2, "pk": "<hex KEM pk>", "signer": "<device ed25519 hex>",
@@ -493,8 +517,11 @@ no header outlives its document (shredding deletes the headers, per #2961).
   reader rule (`threadReadersFor`) names when it is minted, a memberless one included, as 16-byte
   group ids in their one canonical form (lowercase hex, sorted ascending, each once, 1 to 255 of
   them; any other form is `invalid_format`). It is inside the signature, after the tier byte that
-  fixes it to the `thread_key` tier, so the server cannot change who reads a generation, and the
-  label is unchanged: the commitment is part of the signed record, so no new label is needed.
+  fixes it to the `thread_key` tier, so the server cannot change who reads a generation. The label
+  is unchanged: the reader set is part of the signed message, and the record commitment (above) is
+  sealed with the secret rather than signed, so neither needs a new label. Because any hub member
+  can sign a record over the public `pk`, a reader trusts the signed set only once the secret it
+  opens commits to the record (above).
   Generation 1 carries `readers: null`, like its other signed fields; a signed record without it is
   `thread_bad_signature`.
   - **A reader takes who reads a generation from the signed set, never from the headers.** Adoption
@@ -1086,10 +1113,12 @@ provisional. Two limits remain:
 - The pass runs on desktop only. Mobile runs none until #3654, so a hub whose readers are all on
   mobile keeps the gap until then.
 - The counterpart, adding a responders group's header to a tier sealed while that group was
-  memberless, is not built yet (#4035). Since #4044 a signed generation's reader set names every
-  group its rule declared, a memberless one included, so a device can prove a responders group is
-  a reader of that generation's `thread_key` tier; a message sealed straight to groups, and the
-  unsigned generation 1, still have no signed statement of their thread's readers.
+  memberless, is built for a signed generation's `thread_key` tier only (#4035): its signed reader
+  set names every group its rule declared, a memberless one included, and the device's crate
+  proves the group from it — the record verifies, and the secret it opens commits to that record
+  (the §2.7 record commitment, sealed after the key at mint; a secret that commits to another
+  record does not open), because any hub member can sign a record over the generation's public key. A message sealed straight to groups,
+  and the unsigned generation 1, still have no signed statement of their thread's readers.
 
 *The way out.* A member who holds `hubs:manage-members` grants an existing member of the hub a
 bundle carrying the admin permissions (`role_grant`, or a `bundle` policy that adds them to a bundle
@@ -1490,7 +1519,7 @@ header-kind, memberless-admin and rotation-reason cases below.
 | `hpke-wrap.json` | For each `Shape`: the KEM id of the suite, recipient keys, `enc`, `ct`, AAD bytes and plaintext (D1, D2, D16) | wrong shape (label); base64url `enc` or `ct`; uppercase hex; a `ct` length other than 96 for a key wrap; an `enc` of the other suite's length (`invalid_format`); a wrap sealed under the other suite and presented as this format (`decryption_failed`) |
 | `aad.json` | content and header AAD bytes for a set of field tuples (D3, D4), including ids at the length limit | an id outside the profile (§2.1); length overflow; every v2 AAD differs from every v1 AAD |
 | `sealed-document.json` | a two-tier document: definition version, plaintexts, padded bytes, DEKs, blobs, headers to two groups plus one thread-key header (§2.2–§2.7) | each AAD field swapped in turn (hub, type, doc, tier, schema version, group, epoch, head); a tier blob moved to another document; format relabelled `2` → `1` and `1` → `2`; a blob prefix that differs from the column (`format_mismatch`); a header sealed to an epoch of another `format` (`format_mismatch`); a re-wrap to another group (`rewrap_new_reader`); a 541-byte and a 543-byte blob beside the 542-byte positive (`padding_bucket`); a header carrying `rk` instead of `hk` (`invalid_format`); a seal while the `admin` group's current epoch is memberless, on the client and server surfaces (`epoch_memberless`) |
-| `thread-key.json` | a server-minted generation 1 (`signer: null`), the client-minted generation 2 on first open, a claim to generation 3, and messages sealed to each (§2.7); a departed responder's generation adopted for its history (`chainResponderLeft`) | `signer: null` at generation 2 or later (`thread_unsigned_generation`); a client seal to the generation-1 record (`thread_unsigned_seal`); a wrong or missing signature at generation ≥ 2 (`thread_bad_signature`), a signed reader set swapped after signing among them; a generation gap; a record whose `format` differs from the row's (`format_mismatch`); a header to a group outside the signed reader set, on adoption and on store, and a signed set other than the thread rule's on store (`thread_readers_mismatch`); a signed set naming admins and two other groups, or a purpose group other than a responders group (`thread_unauthorised_signer`); a generation pinned to a head where its signer read the thread, whose signer is no longer a reader at the current state: a client and a server seal (`thread_signer_revoked`), `threadSignerCurrent` `false`, and an upload (`thread_mint_not_reader`) |
+| `thread-key.json` | a server-minted generation 1 (`signer: null`), the client-minted generation 2 on first open, a claim to generation 3, and messages sealed to each (§2.7); a departed responder's generation adopted for its history (`chainResponderLeft`); `plaintext`: a signed generation's signing message, record commitment and 64-byte plaintext `sk ‖ commitment` (#4035), which every platform recomputes | `signer: null` at generation 2 or later (`thread_unsigned_generation`); a client seal to the generation-1 record (`thread_unsigned_seal`); a wrong or missing signature at generation ≥ 2 (`thread_bad_signature`), a signed reader set swapped after signing among them; a generation gap; a signed generation whose tier plaintext is its 32-byte key alone, commits to another record, or sits under a record another member signed over its public key (`decryption_failed`, #4035); a record whose `format` differs from the row's (`format_mismatch`); a header to a group outside the signed reader set, on adoption and on store, and a signed set other than the thread rule's on store (`thread_readers_mismatch`); a signed set naming admins and two other groups, or a purpose group other than a responders group (`thread_unauthorised_signer`); a generation pinned to a head where its signer read the thread, whose signer is no longer a reader at the current state: a client and a server seal (`thread_signer_revoked`), `threadSignerCurrent` `false`, and an upload (`thread_mint_not_reader`) |
 | `group-grant.json` | the three grant kinds, with signatures (§2.8); a user chain of `user_init`, `puk_epoch` generation 1, `device_add` D, `puk_epoch` generation 2, `device_remove` D, `puk_epoch` generation 3, and rkind-2 grants over it: an epoch at head 6 naming generation 3, and an epoch at head 4 naming generation 2 (both accepted) | `epoch_sk` that does not match the chain `pk`; a grant `crypto_format` other than the epoch's `format`; a granter lacking permission; a recipient device not in the owner's chain; an epoch at head 6 naming generation 2, and an epoch at head 5 naming generation 2 (both `grant_stale_puk`) |
 | `index-key.json` | an index key, its commitment and its wrap to the epoch `pk` (D7) | a key that does not match its commitment |
 | `hub-chain.json` | a valid chain: genesis (new-hub only; see §5.6), a bundle policy, role grants, `group_epoch` for purpose and user groups, `escrow_set`, `connector_enroll`, `recovery_group`, `checkpoint`, with derived state after each link (§5) | an unsigned or wrongly signed link; a signer without permission; a user-group epoch signed by someone else; a `prevHash` or seq gap; the revoked-admin race; an unsorted set; out-of-profile strings; a **forked pair** served to two clients; a server-substituted epoch `pk`; a genesis with `migration: 1`; an epoch `pk` re-used from the previous epoch or from another group (`chain_key_reused`); a second group for a purpose that has one (`chain_group_exists`); a purpose or permission used before the catalogue version that introduces it; a rotation signed by an epoch holder whose role was revoked; a positive for each rotation reason (`device` acknowledging a removal, `removal` after a departure, `first_member` after a grant, `restore` with no cause) and a `chain_invalid_body` for each wrong reason (`removal`, `first_member` or `device` with no cause; `first_member` or `schedule` for a departure; `removal`, `schedule` or `restore` for a first member; `removal` for a device removal) |

@@ -5039,6 +5039,7 @@
       "grantsPending": "Nouvo kle pou {{count}} gwoup poko pataje: aparèy sa a kenbe yo an sekirite epi l ap eseye distribye yo ankò.",
       "erasureRevoked": "Aparèy sa a retire {{count}} manm paske sèvè a di yo te efase oswa dezaktive: {{members}}. Si youn nan yo pa t konsa, ba li aksè ankò.",
       "rewrapPending": "Re-anvlòp an atant pou {{count}} eleman: y ap pase sou kle aktyèl yo pwochen fwa aparèy yon administratè mache.",
+      "rewrapLapsed": "Gen header ki rele {{count}} lektè ki pati toujou rete: pèsonn pa ka wotasyone kle sa yo ni aji sou yo, kidonk yo pa travay k ap tann.",
       "rekeying": "N ap chanje kle yo apre yo retire {{count}} manm: voye bay gwoup yo te ka li yo kanpe jiskaske sa fini.",
       "rekeyFailedTitle": "Chanjman kle apre yon retrè pa fini ({{count}})",
       "rekeyFailedBody": "Retire {{member}}: {{error}}. Pa gen anyen nouvo ki voye bay gwoup li te ka li yo jiskaske kle yo chanje; aparèy sa a ap eseye ankò otomatikman."

@@ -833,7 +833,7 @@ async function mockSyntheticHubAuthority(page: Page, hubId: string): Promise<voi
       await route.fallback()
       return
     }
-    const body: HeaderWorkResponse = { items: [], cursor: null, deleted: 0, waiting: 0 }
+    const body: HeaderWorkResponse = { items: [], cursor: null, deleted: 0, waiting: 0, lapsed: 0 }
     await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) })
   })
 }
