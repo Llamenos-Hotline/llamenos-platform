@@ -671,41 +671,14 @@ jobs:
         id: sim
         run: |
           set -euo pipefail
-          RUNTIME=$(xcrun simctl list runtimes -j | python3 -c "
-          import json, sys
-          rs = [r for r in json.load(sys.stdin)['runtimes']
-                if r.get('isAvailable') and r.get('platform') == 'iOS']
-          if not rs: sys.exit('no available iOS runtime')
-          print(sorted(rs, key=lambda r: r['version'], reverse=True)[0]['identifier'])
-          ")
-          TYPES=$(xcrun simctl list devicetypes -j | python3 -c "
-          import json, sys
-          ts = [t['identifier'] for t in json.load(sys.stdin)['devicetypes']
-                if t.get('name', '').startswith('iPhone')]
-          if not ts: sys.exit('simctl lists no iPhone device types')
-          for t in ts:
-              print(t)
-          ")
+          # scripts/ci/ios-runtime.sh creates it on the PINNED runtime
+          # (scripts/ci/ios-runtime.pin) and fails, naming this runner, when the
+          # host lacks that runtime. It iterates iPhone types as described above.
           NAME="ios-e2e-build-${{ github.run_id }}-${{ matrix.host }}"
-          ERR="$RUNNER_TEMP/simctl-create.err"
-          UDID=""
-          REASON=""
-          for TYPE in $TYPES; do
-            if UDID=$(xcrun simctl create "$NAME" "$TYPE" "$RUNTIME" 2>"$ERR"); then
-              echo "Created simulator: $NAME ($UDID) from $TYPE on $RUNTIME"
-              break
-            fi
-            UDID=""
-            REASON=$(tr '\n' ' ' < "$ERR")
-            echo "simctl refused $TYPE on $RUNTIME: $REASON"
-          done
-          if [ -z "$UDID" ]; then
-            echo "::error::could not create an iPhone simulator on $RUNTIME; simctl refused every iPhone device type (last refusal: $REASON)"
-            exit 1
-          fi
-
+          UDID=$(bash scripts/ci/ios-runtime.sh create "$NAME")
           echo "udid=$UDID" >> "$GITHUB_OUTPUT"
           echo "Using simulator: $NAME ($UDID)"
+          bash scripts/ci/ios-runtime.sh assert-device "$UDID"
 
       # UITesting configuration: the UI_TESTING launch hooks the suite relies
       # on (--test-authenticated, --test-hub-url, ...) are compiled out of
@@ -713,11 +686,12 @@ jobs:
       - name: Build app + UI tests for testing
         working-directory: apps/ios
         run: |
+          . ../../scripts/ci/ios-runtime.pin
           if ! xcodebuild build-for-testing \
               -project Llamenos.xcodeproj \
               -scheme Llamenos \
               -configuration UITesting \
-              -destination "platform=iOS Simulator,id=${{ steps.sim.outputs.udid }}" \
+              -destination "platform=iOS Simulator,id=${{ steps.sim.outputs.udid }},OS=${IOS_RUNTIME_VERSION}" \
               -derivedDataPath ${{ runner.temp }}/llamenos-build \
               -parallelizeTargets \
               EAGER_LINKING=YES \
@@ -1081,17 +1055,14 @@ jobs:
         id: sim
         run: |
           set -euo pipefail
-          RUNTIME=$(xcrun simctl list runtimes -j | python3 -c "
-          import json, sys
-          rs = [r for r in json.load(sys.stdin)['runtimes']
-                if r.get('isAvailable') and r.get('platform') == 'iOS']
-          if not rs: sys.exit('no available iOS runtime')
-          print(sorted(rs, key=lambda r: r['version'], reverse=True)[0]['identifier'])
-          ")
+          # The PINNED runtime (scripts/ci/ios-runtime.pin) or a loud failure
+          # naming this runner: never "the newest available".
           NAME="ios-e2e-${{ github.run_id }}-${{ github.run_attempt }}-shard${{ matrix.shard }}"
-          UDID=$(xcrun simctl create "$NAME" "iPhone 17 Pro" "$RUNTIME")
+          UDID=$(bash scripts/ci/ios-runtime.sh create "$NAME" "iPhone 17 Pro")
           echo "udid=$UDID" >> "$GITHUB_OUTPUT"
-          echo "Created simulator: $NAME ($UDID) on $RUNTIME"
+          echo "Created simulator: $NAME ($UDID)"
+          # Print the runtime this shard uses and compare it to the pin.
+          bash scripts/ci/ios-runtime.sh assert-device "$UDID"
 
       # Boot before the first test: booting on a 3-core runner starved the backend
       # badly enough that the first class's hub creation took 30-49s (runs
@@ -1335,6 +1306,9 @@ jobs:
           CROSS_SHARD_MAX_TESTS: "3"
         run: |
           set -o pipefail
+          # The destination OS comes from the pin; ui's "Create simulator" step already
+          # asserted this shard's device is on it.
+          . scripts/ci/ios-runtime.pin
           # xcodebuild strips the TEST_RUNNER_ prefix and forwards the rest
           # into the test runner's environment, where BaseUITest reads
           # TEST_HUB_URL. This shard's backend is not on 3000, so without it
@@ -1495,7 +1469,7 @@ jobs:
             xcodebuild test-without-building \
               -xctestrun "$XCTESTRUN" \
               -derivedDataPath "$RUNNER_TEMP/llamenos-test-derived-data" \
-              -destination "platform=iOS Simulator,id=${{ steps.sim.outputs.udid }}" \
+              -destination "platform=iOS Simulator,id=${{ steps.sim.outputs.udid }},OS=${IOS_RUNTIME_VERSION}" \
               -parallel-testing-enabled NO \
               -test-timeouts-enabled YES \
               -maximum-test-execution-time-allowance 300 \
