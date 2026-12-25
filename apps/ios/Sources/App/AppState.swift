@@ -148,24 +148,21 @@ final class AppState {
 
     // MARK: - Initialization
 
-    /// `pendingWipe` and `pendingWipeAccount` are where an unfinished wipe is recorded (the
-    /// Library file and the Keychain item); tests point them somewhere of their own.
-    init(
-        hubContext: HubContext,
-        pendingWipe: PendingWipe = .app,
-        pendingWipeAccount: String = KeychainKey.pendingWipe
-    ) {
+    /// `keychainService` is the app's Keychain; tests pass their own, pointing where an
+    /// unfinished wipe is recorded (the Library file and the Keychain item) somewhere of their
+    /// own, or making a read fail as it does on a launch while the device is locked.
+    init(hubContext: HubContext, keychainService keychain: KeychainService = KeychainService()) {
         self.hubContext = hubContext
         let crypto = CryptoService()
-        let keychain = KeychainService()
-        keychain.pendingWipe = pendingWipe
-        keychain.pendingWipeAccount = pendingWipeAccount
         let api = APIService(cryptoService: crypto, hubContext: hubContext)
         let accessMonitor = DeviceAccessMonitor(keychain: keychain)
         api.accessMonitor = accessMonitor
         let auth = AuthService(cryptoService: crypto, keychainService: keychain)
         let ws = WebSocketService(cryptoService: crypto)
         let wake = WakeKeyService(keychainService: keychain, cryptoService: crypto, apiService: api)
+        // An owed wipe finished at unlock or at identity creation resets the wake key's state,
+        // as `WipeService.wipeAll()` does; the Keychain step already took the key itself.
+        auth.afterOwedWipe = { [weak wake] in wake?.cleanup() }
         let transcription = TranscriptionService()
         let crashReporting = CrashReportingService()
         let offline = OfflineQueue(apiService: api)
@@ -248,8 +245,10 @@ final class AppState {
         // the process ended part-way) runs again before anything can unlock (#4065). Its record
         // is read from the Keychain as well as from Library, so the keys are not left to
         // `resolveAuthStatus()` as a plain locked identity after a reinstall removed the
-        // Library file (#4075). One whose record cannot be read is not run here: the unlock
-        // path refuses it and reads the record again.
+        // Library file (#4075). One that cannot be judged (its record, or the stored keys, cannot
+        // be read: a launch while the device is locked reads the record but not the keys) is not
+        // run here, so a stale record never deletes an identity created since: the unlock path
+        // refuses it and reads both again.
         if keychain.owedWipe() == .owed {
             let wiped = wipeService.wipeAll()
             auth.loadPersistedState()

@@ -359,15 +359,88 @@ struct PendingWipeTests {
     }
 
     /// A Keychain that cannot be read cannot tell the identity a wipe was for from another:
-    /// the wipe stays owed, and the marker is kept.
+    /// whether it is owed is unknown (nothing unlocks, nothing is deleted), and the marker is
+    /// kept.
     @Test func anUnreadableKeychainNeverDropsAnOutstandingWipe() {
         let (_, keychain, _) = services()
         defer { clearRecords(keychain) }
         keychain.pendingWipe.record(identity: "the identity a wipe was for")
         keychain.secItemCopyMatching = { _, _ in errSecInteractionNotAllowed }
 
-        #expect(keychain.owedWipe() == .owed)
+        #expect(keychain.owedWipe() == .undetermined)
         #expect(keychain.pendingWipe.recordedIdentity == "the identity a wipe was for")
+    }
+
+    /// A wipe of identity A took, but both removals of its record failed, and identity B has
+    /// been created since. With the device locked the record reads (after first unlock) and the
+    /// keys do not: nothing may unlock and nothing may be deleted. Once B's keys read, the
+    /// record names another identity and is dropped; B unlocks.
+    @Test func aStaleRecordBesideKeysThatCannotBeReadDeletesNothing() throws {
+        let (crypto, keychain, auth) = services()
+        _ = try auth.createNewIdentity(pin: pin, enableBiometric: false)
+        let identityB = try #require(keychain.identityFingerprint())
+        crypto.lock()
+        defer {
+            keychain.secItemCopyMatching = { SecItemCopyMatching($0, $1) }
+            auth.logout()
+            clearRecords(keychain)
+        }
+        let identityA = "identity A, whose wipe took"
+        #expect(keychain.pendingWipe.record(identity: identityA))
+        #expect(keychain.recordPendingWipeItem(identity: identityA))
+        // The device is locked: the app's own items, the keys among them, cannot be read.
+        keychain.secItemCopyMatching = { query, result in
+            let service = (query as NSDictionary)[kSecAttrService as String] as? String
+            if service != KeychainService.pendingWipeService { return errSecInteractionNotAllowed }
+            return SecItemCopyMatching(query, result)
+        }
+
+        #expect(keychain.owedWipe() == .undetermined, "never owed on keys that cannot be read")
+        #expect(throws: AuthError.wipeOutstanding) { try auth.unlockWithPIN(pin) }
+        #expect(!crypto.isUnlocked)
+
+        // The device unlocks: the keys read, and they are B's.
+        keychain.secItemCopyMatching = { SecItemCopyMatching($0, $1) }
+        #expect(keychain.identityFingerprint() == identityB, "B's keys were not deleted")
+        #expect(keychain.owedWipe() == .notOwed)
+        #expect(keychain.pendingWipe.recordedIdentity == nil, "the stale record is dropped")
+        #expect(keychain.pendingWipeItem() == .absent)
+        try auth.unlockWithPIN(pin)
+        #expect(crypto.isUnlocked, "identity B unlocks")
+        crypto.lock()
+    }
+
+    /// The wake private key is kept under its own service, for the notification service
+    /// extension. An owed wipe finished at unlock takes it too: left behind, it still opens the
+    /// wake payloads sent to keys ordered destroyed. The app's in-memory wake state is reset.
+    @Test func anOwedWipeFinishedAtUnlockTakesTheWakeKey() throws {
+        let (crypto, keychain, auth) = services()
+        _ = try auth.createNewIdentity(pin: pin, enableBiometric: false)
+        crypto.lock()
+        // The wake key's own service and account, in the default access group.
+        let wakeKey = WakeKeyStore(accessGroup: nil)
+        try wakeKey.writeKey(String(repeating: "ab", count: 32))
+        defer {
+            keychain.secItemDelete = { SecItemDelete($0) }
+            wakeKey.deleteKey()
+            auth.logout()
+            clearRecords(keychain)
+        }
+        keychain.secItemDelete = { _ in errSecInteractionNotAllowed }
+        #expect(!keychain.deleteAllForWipe(), "the wipe's Keychain delete fails")
+        #expect((try? wakeKey.readKey()) != nil, "the wake key is still there")
+
+        keychain.secItemDelete = { SecItemDelete($0) }
+        var wakeStateResets = 0
+        auth.afterOwedWipe = { wakeStateResets += 1 }
+
+        #expect(throws: AuthError.noStoredKeys, "the unlock finishes the wipe") { try auth.unlockWithPIN(pin) }
+
+        #expect(!crypto.isUnlocked)
+        #expect(try keychain.retrieve(key: KeychainKey.encryptedKeys) == nil)
+        #expect(throws: WakeKeyReadError.missing, "the wake key is gone") { _ = try wakeKey.readKey() }
+        #expect(wakeStateResets == 1)
+        #expect(keychain.pendingWipeItem() == .absent)
     }
 
     /// A wipe of identity A took, but its marker's removal did not reach the disk. Creating

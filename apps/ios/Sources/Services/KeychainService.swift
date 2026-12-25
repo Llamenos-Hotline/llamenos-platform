@@ -353,8 +353,11 @@ final class KeychainService: @unchecked Sendable {
     /// go ahead while it is. Both copies of the record are read, the Library file and the
     /// Keychain item, so a reinstall (which removes only the file) leaves the wipe owed. A
     /// record naming another identity that IS stored is left from a wipe that took (only the
-    /// record's removal did not), and is dropped here, never acted on. A Keychain whose keys
-    /// cannot be read cannot tell the two apart, so the wipe stays owed.
+    /// record's removal did not), and is dropped here, never acted on. Keys that cannot be read
+    /// cannot tell the two apart: the answer is ``OwedWipe/undetermined``, never ``OwedWipe/owed``.
+    /// A launch while the device is locked reads the record (readable after the first unlock)
+    /// but not the keys, and a stale record must never delete an identity created since; the
+    /// unlock path reads the keys and reaches the real answer.
     func owedWipe() -> OwedWipe {
         let onDisk = pendingWipe.recordedIdentity
         let inKeychain = pendingWipeItem()
@@ -365,7 +368,7 @@ final class KeychainService: @unchecked Sendable {
             // keys stored here: nothing unlocks, but a failed read deletes nothing.
             return inKeychain == .unreadable ? .undetermined : .notOwed
         }
-        guard let current = identityFingerprint() else { return .owed }
+        guard let current = identityFingerprint() else { return .undetermined }
         // With no identity stored, the delete is run again (harmless on an empty Keychain) and
         // only its success clears the record: items besides the keys may still be there.
         func owed(_ recorded: String) -> Bool {
@@ -386,15 +389,18 @@ final class KeychainService: @unchecked Sendable {
         return inKeychain == .unreadable ? .undetermined : .notOwed
     }
 
-    /// The Keychain step of a panic or remote wipe: ``deleteAll()``, with the record written
-    /// ahead, to Library and to the Keychain (so a delete that fails, or a process that ends
-    /// part-way, is retried at the next launch and before every unlock, a reinstall included),
-    /// and removed once the delete has taken.
+    /// The Keychain step of a panic or remote wipe, on every path that runs or finishes one
+    /// (``WipeService/wipeAll()``, a launch, an unlock, creating an identity): every key
+    /// service, the app's own (``deleteAll()``) and the wake key's (``deleteWakeKey()``). The
+    /// record is written ahead, to Library and to the Keychain (so a delete that fails, or a
+    /// process that ends part-way, is retried at the next launch and before every unlock, a
+    /// reinstall included), and removed once every delete has taken.
     func deleteAllForWipe() -> Bool {
         let doomed = identityFingerprint() ?? Self.unknownIdentity
         pendingWipe.record(identity: doomed)
         recordPendingWipeItem(identity: doomed)
-        guard deleteAll() else {
+        // Both deletes run, whatever the first answered.
+        guard [deleteAll(), deleteWakeKey()].allSatisfy({ $0 }) else {
             // The keys are still here: name them, if they can be read now. A record that cannot
             // be written in either place still refuses every unlock in this run.
             let named = identityFingerprint() ?? doomed
@@ -409,6 +415,18 @@ final class KeychainService: @unchecked Sendable {
         // re-runs the (harmless) delete, and beside a new identity it is dropped as stale.
         clearPendingWipeItem()
         return true
+    }
+
+    /// Deletes the wake private key (``WakeKeychain``), kept under its own service so the
+    /// notification service extension can read it: in every access group the app holds (the
+    /// shared one and the legacy one), synced or not. Left behind, it still opens the wake
+    /// payloads sent to this device. Answers whether it is gone.
+    private func deleteWakeKey() -> Bool {
+        deleteItems([
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: WakeKeychain.service,
+            kSecAttrSynchronizable as String: kSecAttrSynchronizableAny,
+        ])
     }
 
     /// Delete all items for this service. Used during account reset / logout. Answers whether

@@ -73,6 +73,13 @@ final class AuthService {
     /// The hub URL, if configured.
     private(set) var hubURL: String?
 
+    /// Runs after each attempt to finish an owed wipe here (an unlock, creating an identity),
+    /// as ``WipeService/wipeAll()`` runs its own steps after the Keychain one: the app wires it
+    /// to drop what it holds in memory for the keys the wipe removes (the wake key's public
+    /// half and its registration). The Keychain step itself, the wake key included, is
+    /// ``KeychainService/deleteAllForWipe()`` on every path.
+    @ObservationIgnored var afterOwedWipe: (@MainActor () -> Void)?
+
     init(cryptoService: CryptoService, keychainService: KeychainService) {
         self.cryptoService = cryptoService
         self.keychainService = keychainService
@@ -182,7 +189,7 @@ final class AuthService {
         case .notOwed:
             break
         case .owed:
-            guard keychainService.deleteAllForWipe() else { throw AuthError.wipeOutstanding }
+            guard runOwedWipe() else { throw AuthError.wipeOutstanding }
         case .undetermined:
             throw AuthError.wipeOutstanding
         }
@@ -225,10 +232,19 @@ final class AuthService {
         case .undetermined:
             return false
         case .owed:
-            let done = keychainService.deleteAllForWipe()
+            let done = runOwedWipe()
             loadPersistedState()
             return done
         }
+    }
+
+    /// Runs an owed wipe: the same Keychain step as ``WipeService/wipeAll()`` (every key
+    /// service, the wake key's included), then ``afterOwedWipe``, whatever the delete answered.
+    /// Answers whether the delete took.
+    private func runOwedWipe() -> Bool {
+        let done = keychainService.deleteAllForWipe()
+        afterOwedWipe?()
+        return done
     }
 
     // MARK: - Biometric Unlock

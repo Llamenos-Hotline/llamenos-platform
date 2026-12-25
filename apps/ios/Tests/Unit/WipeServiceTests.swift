@@ -351,10 +351,7 @@ final class WipeServiceTests: XCTestCase {
         }
         marker.record(identity: try XCTUnwrap(keychainService.identityFingerprint()))
 
-        let state = AppState(
-            hubContext: HubContext(), pendingWipe: marker,
-            pendingWipeAccount: keychainService.pendingWipeAccount
-        )
+        let state = AppState(hubContext: HubContext(), keychainService: keychainService)
 
         XCTAssertNil(try keychainService.retrieve(key: KeychainKey.encryptedKeys), "the keys are destroyed at launch")
         XCTAssertNil(marker.recordedIdentity)
@@ -371,6 +368,7 @@ final class WipeServiceTests: XCTestCase {
         _ = try auth.createNewIdentity(pin: "12345678", enableBiometric: false)
         cryptoService.lock()
         let emptyLibrary = Self.libraryPendingWipe()
+        keychainService.pendingWipe = emptyLibrary
         defer {
             keychainService.deleteAll()
             emptyLibrary.clear()
@@ -379,16 +377,53 @@ final class WipeServiceTests: XCTestCase {
         XCTAssertTrue(keychainService.recordPendingWipeItem(identity: try XCTUnwrap(keychainService.identityFingerprint())))
         XCTAssertNil(emptyLibrary.recordedIdentity, "the reinstall left no marker file")
 
-        let state = AppState(
-            hubContext: HubContext(), pendingWipe: emptyLibrary,
-            pendingWipeAccount: keychainService.pendingWipeAccount
-        )
+        let state = AppState(hubContext: HubContext(), keychainService: keychainService)
 
         XCTAssertNil(try keychainService.retrieve(key: KeychainKey.encryptedKeys), "the keys are destroyed at launch")
         XCTAssertEqual(keychainService.pendingWipeItem(), .absent)
         XCTAssertEqual(state.authStatus, .unauthenticated, "not a locked identity the PIN would unlock")
         XCTAssertFalse(state.authService.hasStoredKeys)
         XCTAssertFalse(state.showWipeIncompleteNotice)
+    }
+
+    /// A wipe of an earlier identity took, but both removals of its record failed; a new
+    /// identity has been created since. A launch while the device is locked reads the record
+    /// (readable after the first unlock) but not the keys: it must delete nothing. Once the
+    /// keys read, the record names another identity than the one stored and is dropped.
+    func testAStaleRecordBesideKeysThatCannotBeReadIsNotActedOnAtLaunch() throws {
+        let auth = AuthService(cryptoService: cryptoService, keychainService: keychainService)
+        _ = try auth.createNewIdentity(pin: "12345678", enableBiometric: false)
+        cryptoService.lock()
+        let identity = try XCTUnwrap(keychainService.identityFingerprint())
+        let marker = Self.libraryPendingWipe()
+        keychainService.pendingWipe = marker
+        defer {
+            keychainService.secItemCopyMatching = { SecItemCopyMatching($0, $1) }
+            keychainService.deleteAll()
+            marker.clear()
+            keychainService.clearPendingWipeItem()
+        }
+        let wiped = "the identity a wipe took"
+        XCTAssertTrue(marker.record(identity: wiped))
+        XCTAssertTrue(keychainService.recordPendingWipeItem(identity: wiped))
+        // The device is locked: the app's own items, the keys among them, cannot be read.
+        keychainService.secItemCopyMatching = { query, result in
+            let service = (query as NSDictionary)[kSecAttrService as String] as? String
+            if service != KeychainService.pendingWipeService { return errSecInteractionNotAllowed }
+            return SecItemCopyMatching(query, result)
+        }
+        XCTAssertEqual(keychainService.owedWipe(), .undetermined)
+
+        let state = AppState(hubContext: HubContext(), keychainService: keychainService)
+
+        keychainService.secItemCopyMatching = { SecItemCopyMatching($0, $1) }
+        XCTAssertEqual(keychainService.identityFingerprint(), identity, "the launch deleted nothing")
+        XCTAssertFalse(state.showWipeIncompleteNotice)
+        // The device unlocks: the keys are another identity's, so the record is stale.
+        XCTAssertEqual(keychainService.owedWipe(), .notOwed)
+        XCTAssertNil(marker.recordedIdentity, "the stale record is dropped")
+        XCTAssertEqual(keychainService.pendingWipeItem(), .absent)
+        XCTAssertEqual(keychainService.identityFingerprint(), identity, "the identity is left alone")
     }
 
     /// The lock-failure notice an earlier run left is not erased by the wipe this run finishes

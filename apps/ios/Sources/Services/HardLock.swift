@@ -100,9 +100,10 @@ enum OwedWipe: Equatable {
     case notOwed
     /// One is owed: no unlock goes ahead, and the delete is retried.
     case owed
-    /// The Keychain copy of the record cannot be read, so whether one is owed is unknown.
-    /// No unlock goes ahead and no identity is created, but nothing is deleted on a read
-    /// that failed: the user is told to unlock the device and try again.
+    /// The Keychain copy of the record, or the stored keys it must be compared with, cannot be
+    /// read, so whether one is owed is unknown. No unlock goes ahead and no identity is
+    /// created, but nothing is deleted on a read that failed: the user is told to unlock the
+    /// device and try again.
     case undetermined
 }
 
