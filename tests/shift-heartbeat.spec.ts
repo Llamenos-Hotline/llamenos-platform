@@ -11,10 +11,14 @@
  * one, and the shared admin is left clocked in by other specs. Each spec therefore
  * signs in as a fresh volunteer in a hub of its own: the only clock-in it can hold
  * is the one the spec makes, so "no heartbeat at all" is an assertion about it alone.
+ *
+ * Nothing here may clock the shared admin in or out. Every other spec's page is the
+ * admin, beats whatever clock-in the server reports for it, and would be refused (a
+ * 404, which the console guard fails) for one this spec removed under it (#4057).
  */
 import { test, expect } from './console-guard'
 import { useScenarioVolunteer, TestIds, Timeouts } from './helpers'
-import { ADMIN_SEED, apiPost, clockInViaApi, createHubViaApi, hubOwnedPath, verifyHubMembership } from './api-helpers'
+import { apiPost, clockInViaApi, createBrowserVolunteerViaApi, createHubViaApi, hubOwnedPath } from './api-helpers'
 
 const isHeartbeat = (url: string, hubId: string) => url.endsWith(`/api/hubs/${hubId}/shifts/heartbeat`)
 const isMyStatus = (url: string, hubId: string) => url.endsWith(`/api/hubs/${hubId}/shifts/my-status`)
@@ -30,11 +34,12 @@ test.describe('Shift heartbeat sender', () => {
       if (res.request().method() === 'GET' && res.url().includes('/shifts/my-status')) statusReads.push(res.url())
     })
 
-    // The state other specs leave behind: the shared admin clocked in to a hub of its
-    // own. It is not this user, so nothing may be beaten on its account.
-    const otherHubId = await createHubViaApi(request, `heartbeat-admin-hub-${Date.now()}`)
-    await verifyHubMembership(request, otherHubId)
-    await clockInViaApi(request, otherHubId, ADMIN_SEED)
+    // Somebody else clocked in elsewhere, in a hub of their own: not this user, so
+    // nothing may be beaten on their account. A volunteer of their own, never the
+    // shared admin, whose clock-ins other specs' pages are beating at this moment.
+    const otherHubId = await createHubViaApi(request, `heartbeat-other-hub-${Date.now()}`)
+    const other = await createBrowserVolunteerViaApi(request, { hubId: otherHubId })
+    await clockInViaApi(request, otherHubId, other.seedHex)
 
     try {
       const hubId = await useScenarioVolunteer(page, request, 'heartbeat-off-shift')
@@ -44,7 +49,7 @@ test.describe('Shift heartbeat sender', () => {
       await expect.poll(() => statusReads.some(u => isMyStatus(u, hubId)), { timeout: Timeouts.AUTH }).toBe(true)
       expect(heartbeats).toEqual([])
     } finally {
-      await apiPost(request, hubOwnedPath('/shifts/clock-out', otherHubId), {}, ADMIN_SEED)
+      await apiPost(request, hubOwnedPath('/shifts/clock-out', otherHubId), {}, other.seedHex)
     }
   })
 
