@@ -265,6 +265,8 @@ async function untilWaitingOn(kind: 'advisory' | 'transactionid'): Promise<void>
 }
 
 const TRANSPORTS = Object.keys(CHANNEL) as Transport[]
+/** The groups a message on this transport's channel is sealed to: all a hub that stores it needs founded. */
+const readersOf = (transport: Transport) => threadReadersFor(CHANNEL[transport], null)
 const uniqueNumber = () => `+1555${randomDigits(7)}`
 
 /** A Telegram bot and an RCS agent have no number, so the channel itself is assigned to a hub. */
@@ -357,7 +359,7 @@ describe('identical deliveries', () => {
   // machine; a delivery itself takes tens of milliseconds. A hub with the groups this channel's
   // messages are sealed to is all they need.
   it.each(TRANSPORTS)('%s: at the same moment store one message', async (transport) => {
-    const { hubId, number } = await owningHub(threadReadersFor(CHANNEL[transport], null))
+    const { hubId, number } = await owningHub(readersOf(transport))
     const message = delivery(transport, { hubId, to: number })
 
     const answers = await Promise.all(Array.from({ length: 4 }, () => send(message, hubId)))
@@ -376,7 +378,7 @@ describe('identical deliveries', () => {
   // here waits on the clock — PostgreSQL says when the second is waiting, and the test says when the
   // first may go on.
   it.each(TRANSPORTS)('%s: a copy that arrives while the first is being stored answers when the first commits', async (transport) => {
-    const { hubId, number } = await owningHub(threadReadersFor(CHANNEL[transport], null))
+    const { hubId, number } = await owningHub(readersOf(transport))
     const message = delivery(transport, { hubId, to: number })
     const hold = await holdStore(hubId)
 
@@ -562,7 +564,7 @@ describe('a delivery that arrives at another hub\'s webhook', () => {
   // The provider was told the other hub's URL, and Twilio and Plivo sign that URL.
   // Neither says whose the message is: the receiving number or the channel does.
   it.each(TRANSPORTS)('%s: is stored in the hub it was given to, once, and nothing in the other', async (transport) => {
-    const { hubId, number } = await owningHub()
+    const { hubId, number } = await owningHub(readersOf(transport))
     const otherHub = await makeHub()
     const message = delivery(transport, { hubId: otherHub, to: number })
 
@@ -581,7 +583,7 @@ describe('a delivery that arrives at another hub\'s webhook', () => {
   it.each(['plivo', 'vonage', 'whatsapp', 'signal'] as const)(
     '%s: the receiving number decides, whatever the other hub has switched on',
     async (transport) => {
-      const { hubId, number } = await owningHub()
+      const { hubId, number } = await owningHub(readersOf(transport))
       const otherHub = await makeHub({ channels: { sms: true, whatsapp: true, signal: true } })
       expect((await send(delivery(transport, { hubId: otherHub, to: number }), otherHub)).status).toBe(200)
       expect(await messagesOf(hubId)).toHaveLength(1)
@@ -614,8 +616,8 @@ describe('a channel or number the instance administrator moves (#3954)', () => {
 
   // The provider still has the first hub's URL, signed (Twilio, Plivo) or not.
   it.each(TRANSPORTS)('%s: its deliveries reach the hub it was moved to, at the old URL', async (transport) => {
-    const { hubId, number } = await owningHub()
-    const otherHub = await makeHub({ channels: { [CHANNEL[transport]]: true } })
+    const { hubId, number } = await owningHub(readersOf(transport))
+    const otherHub = await makeHub({ channels: { [CHANNEL[transport]]: true }, groups: readersOf(transport) })
     await move(transport, number, otherHub)
 
     expect((await send(delivery(transport, { hubId, to: number }), hubId)).status).toBe(200)
@@ -625,8 +627,8 @@ describe('a channel or number the instance administrator moves (#3954)', () => {
   })
 
   it.each(TRANSPORTS)('%s: held by an archived hub, is refused visibly and stored nowhere until it is moved', async (transport) => {
-    const { hubId, number } = await owningHub()
-    const otherHub = await makeHub({ channels: { [CHANNEL[transport]]: true } })
+    const { hubId, number } = await owningHub(readersOf(transport))
+    const otherHub = await makeHub({ channels: { [CHANNEL[transport]]: true }, groups: readersOf(transport) })
     await services.hubs.archiveHub(hubId)
     const message = delivery(transport, { hubId, to: number })
 
@@ -661,7 +663,7 @@ describe("what a hub's own administrator switches", () => {
     const channel = CHANNEL[transport]
     const number = uniqueNumber()
     // The assigned hub has recorded no switches at all.
-    const hubId = await makeHub({ numbers: numberless(channel) ? [] : [number] })
+    const hubId = await makeHub({ numbers: numberless(channel) ? [] : [number], groups: readersOf(transport) })
     const otherHub = await makeHub()
     if (numberless(channel)) await replaceAssignedChannels(db, hubId, [channel])
 
@@ -692,7 +694,7 @@ describe('a channel no instance administrator has assigned, with several hubs', 
   // to send, not whose the message is.
   it.each(TRANSPORTS)('%s: is refused until it is, and then stored once', async (transport) => {
     const channel = CHANNEL[transport]
-    const hubId = await makeHub()
+    const hubId = await makeHub({ groups: readersOf(transport) })
     const otherHub = await makeHub()
     const message = delivery(transport, { hubId, to: uniqueNumber() })
 
