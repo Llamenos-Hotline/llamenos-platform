@@ -1120,7 +1120,7 @@ export async function listRolesViaApi(
  */
 export async function createRoleViaApi(
   request: APIRequestContext,
-  opts: { hubId: string; permissions: string[]; name?: string; description?: string },
+  opts: { hubId: string; permissions: string[]; name?: string; description?: string; seedHex?: string },
 ): Promise<RoleDefinition> {
   const { status, role } = await createHubRoleViaApi(request, opts.hubId, opts)
   if (status !== 201) {
@@ -1151,14 +1151,19 @@ export async function seededRoleGranting(request: APIRequestContext, permission:
 export async function createHubRoleViaApi(
   request: APIRequestContext,
   hubId: string,
-  opts: { permissions: string[]; id?: string; name?: string; description?: string },
+  opts: {
+    permissions: string[]; id?: string; name?: string; description?: string
+    /** Who defines the role: the shared test admin unless the hub has an admin of its own ({@link createScenarioHubAdminViaApi}). */
+    seedHex?: string
+  },
 ): Promise<{ status: number; role: RoleDefinition }> {
   const id = opts.id ?? `role-${crypto.randomUUID()}`
+  const seedHex = opts.seedHex ?? ADMIN_SEED
   const sealed = await sealHubValueViaApi(request, hubId, HUB_VALUE_TYPE.role, id, {
     name: opts.name ?? `Custom ${id.slice(5, 13)}`,
     description: opts.description ?? '',
-  })
-  const { status, data } = await apiPost<RoleDefinition>(request, `/hubs/${hubId}/settings/roles`, { id, permissions: opts.permissions, sealed })
+  }, seedHex)
+  const { status, data } = await apiPost<RoleDefinition>(request, `/hubs/${hubId}/settings/roles`, { id, permissions: opts.permissions, sealed }, seedHex)
   return { status, role: data }
 }
 

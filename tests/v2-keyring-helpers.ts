@@ -289,19 +289,6 @@ export interface FirstMemberRotation {
 }
 
 /**
- * Every first-member rotation the harness has made in this worker, by
- * `${hubId}:${member}` — test-only evidence that admission took the
- * rotation branch, for a spec whose admission runs inside a UI helper
- * (`inviteVolunteerAndJoin`) that does not hand the result back.
- */
-const firstMemberRotationLog = new Map<string, FirstMemberRotation[]>()
-
-/** The first-member rotations admission made for `member` in `hubId` (see {@link firstMemberRotationLog}). */
-export function firstMemberRotationsFor(hubId: string, member: string): readonly FirstMemberRotation[] {
-  return firstMemberRotationLog.get(`${hubId}:${member}`) ?? []
-}
-
-/**
  * The second half of a grant, as the client's `rotateForFirstMember` →
  * `rotatePendingNow` plays it (src/client/lib/hub-chain.ts): rotate every
  * non-user group the crate calls rotation pending with `member` among its
@@ -318,7 +305,6 @@ async function rotateForFirstMemberViaApi(
 ): Promise<FirstMemberRotation[]> {
   const signerUserHead = await founderHead(request, seedHex)
   const rotations: FirstMemberRotation[] = []
-  firstMemberRotationLog.set(`${hubId}:${member}`, rotations)
   const nextDue = async () => {
     await loadHubKeyringViaApi(request, hubId, seedHex)
     const index = await apiGet<GroupGrantIndexResponse>(request, `/hubs/${hubId}/keys/grants/index`, seedHex)

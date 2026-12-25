@@ -9,6 +9,9 @@ import {
   apiGet,
   apiPost,
   apiDelete,
+  createHubViaApi,
+  createRoleViaApi,
+  createScenarioHubAdminViaApi,
   createUserViaApi,
   generateTestKeypair,
   redeemInviteViaApi,
@@ -17,7 +20,7 @@ import {
   ADMIN_SEED,
 } from '../../api-helpers'
 import { founderHead, inviteFieldsViaChain, readChainViaApi } from '../../hub-chain-helpers'
-import { admitPendingMemberViaChain } from '../../v2-keyring-helpers'
+import { admitPendingMemberViaChain, ensureHubGroupsViaApi, loadHubKeyringViaApi, v2CallViaApi, type FirstMemberRotation } from '../../v2-keyring-helpers'
 import { signHubInviteMock } from '../../mocks/hub-chain-mock'
 import { harnessClientHeaders } from '../../dev-surface-secret'
 
@@ -41,7 +44,18 @@ interface InviteTestState {
    * deployed target (#1625).
    */
   scenarioIp: string
+  /** A hub of the scenario's own admin, with a role whose reader group had no member. */
+  ownHub?: { hubId: string; adminSeed: string; roleId: string; group: string }
+  /** The first-member rotations the hub admin's sign-in made. */
+  rotations?: FirstMemberRotation[]
 }
+
+/**
+ * A hub permission that role-hub-admin does not confer, and no default role
+ * does: a group of its holders (`perm:<permission>`) has no member until a
+ * user holding it joins.
+ */
+const UNHELD_PERMISSION = 'recovery:hold-share'
 
 const STATE_KEY = 'invite_test'
 
@@ -305,6 +319,56 @@ When('the admin creates an invite signed by another key', async ({ request, worl
 
 Then('the refusal names the code {string}', async ({ world }, code: string) => {
   expect((getSharedState(world).lastResponse?.data as { code?: string } | undefined)?.code).toBe(code)
+})
+
+Given('a hub of its own admin, with a role whose reader group has no member', async ({ request, world }) => {
+  const s = getS(world)
+  // Not the shared admin: a super-admin's bundle confers every permission, so
+  // no group of a hub it founds is ever memberless.
+  const admin = await createScenarioHubAdminViaApi(request)
+  const hubId = await createHubViaApi(request, `first-member-${Date.now()}`, undefined, admin.seedHex)
+  const role = await createRoleViaApi(request, { hubId, permissions: [UNHELD_PERMISSION], seedHex: admin.seedHex })
+  const subject = `perm:${UNHELD_PERMISSION}`
+  await ensureHubGroupsViaApi(request, hubId, admin.seedHex, [{ kind: 'purpose', subject }])
+  const epochs = await apiGet<{ groups: Array<{ kind: string; subject: string; group: string }> }>(request, `/hubs/${hubId}/keys/epochs`, admin.seedHex)
+  expect(epochs.status).toBe(200)
+  const group = epochs.data.groups.find(g => g.kind === 'purpose' && g.subject === subject)?.group
+  if (!group) throw new Error(`hub ${hubId} has no ${subject} group`)
+  s.ownHub = { hubId, adminSeed: admin.seedHex, roleId: role.id, group }
+})
+
+Given('an invite into that hub for the role has been redeemed by a user', async ({ request, world }) => {
+  const s = getS(world)
+  const { hubId, adminSeed, roleId } = s.ownHub!
+  const res = await apiPost<{ invite: { code: string } }>(request, '/invites', {
+    hubId, name: 'First Member', phone: '+15551234593', roleIds: [roleId],
+    ...(await inviteFieldsViaChain(request, hubId, adminSeed, [roleId])),
+  }, adminSeed)
+  expect(res.status, JSON.stringify(res.data)).toBe(201)
+  const kp = generateTestKeypair()
+  const redeemed = await redeemInviteViaApi(request, res.data.invite.code, kp.seedHex, s.scenarioIp)
+  expect(redeemed.status, JSON.stringify(redeemed.data)).toBe(200)
+  s.redeemerSeedHex = kp.seedHex
+})
+
+When('the hub admin\'s device signs the pending member in', async ({ request, world }) => {
+  const s = getS(world)
+  const { hubId, adminSeed } = s.ownHub!
+  s.rotations = await admitPendingMemberViaChain(request, hubId, adminSeed, seedHexToPubkey(s.redeemerSeedHex!))
+})
+
+Then('the sign-in rotated the role\'s reader group for its first member', async ({ world }) => {
+  const s = getS(world)
+  // `appended`: nobody else is an admin of this hub, so no client's backstop
+  // could have rotated it first.
+  expect(s.rotations).toEqual([{ group: s.ownHub!.group, reason: 'first_member', outcome: 'appended' }])
+})
+
+Then('no reader group of the hub is due a rotation', async ({ request, world }) => {
+  const { hubId, adminSeed } = getS(world).ownHub!
+  await loadHubKeyringViaApi(request, hubId, adminSeed)
+  const { pending } = await v2CallViaApi(request, adminSeed, 'rotationPending', { hub: hubId })
+  expect(pending.filter(p => p.kind !== 'user')).toEqual([])
 })
 
 When('the admin\'s device signs the pending member in', async ({ request, world, workerHub }) => {

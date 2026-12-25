@@ -41,10 +41,8 @@ import {
 import {
   apiGet,
   enableMessagingViaApi,
-  seedHexToPubkey,
   uniquePhone,
 } from './api-helpers'
-import { firstMemberRotationsFor } from './v2-keyring-helpers'
 import { EXPECTED_CONSOLE_ERRORS } from './console-guard'
 import { simulateIncomingMessage, uniqueCallerNumber } from './simulation-helpers'
 import { conversationLabel } from './conversation-seeding'
@@ -176,13 +174,6 @@ async function volunteerWithUnclaimedMessage(
   // Volunteer role, exactly as a real invite would.
   const volunteerName = `DecryptVol-${Date.now()}`
   const volunteerSeed = await inviteVolunteerAndJoin(adminPage, volunteerName, uniquePhone(), 'role-volunteer', adminSeed)
-
-  // #4077: the hub's own admin answers nothing, so the volunteer is the first
-  // member of a reader group, and admission rotates it as the client's
-  // `signMemberIn` does — not left to an admin client's `maintain-groups`
-  // backstop, which the seal and the claim below would otherwise race.
-  const rotations = firstMemberRotationsFor(hubId, seedHexToPubkey(volunteerSeed))
-  expect(rotations.length, `admission made no first-member rotation: ${JSON.stringify(rotations)}`).toBeGreaterThan(0)
 
   await pinHubBeforeLoad(page, hubId)
   await loginAsVolunteer(page, volunteerSeed)
