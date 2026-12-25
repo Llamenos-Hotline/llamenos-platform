@@ -1754,9 +1754,11 @@ mod tests {
     fn x25519_pair() -> ([u8; 32], [u8; 32]) {
         use hpke::kem::X25519HkdfSha256;
         use hpke::{Kem as KemTrait, Serializable};
-        let mut rng = crate::rng::OsRng::default();
-        let (sk, pk) = X25519HkdfSha256::gen_keypair_with_rng(&mut rng);
-        (sk.to_bytes().into(), pk.to_bytes().into())
+        crate::rng::with_os_rng(|rng| {
+            let (sk, pk) = X25519HkdfSha256::gen_keypair_with_rng(rng);
+            Ok((sk.to_bytes().into(), pk.to_bytes().into()))
+        })
+        .unwrap()
     }
 
     fn shape_seal(shape: u8, pk: &[u8; 32], fields: &[u8], pt: &[u8]) -> (i32, Vec<u8>) {

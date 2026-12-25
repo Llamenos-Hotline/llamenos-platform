@@ -3420,13 +3420,16 @@ mod tests {
             .code(),
             "grant_pk_mismatch"
         );
-        let forged = crate::grants::tests_support::forge(
-            &ctx,
-            &honest,
-            &admin,
-            &substituted,
-            &mut crate::rng::OsRng::default(),
-        );
+        let forged = crate::rng::with_os_rng(|rng| {
+            Ok(crate::grants::tests_support::forge(
+                &ctx,
+                &honest,
+                &admin,
+                &substituted,
+                rng,
+            ))
+        })
+        .unwrap();
         assert_eq!(
             grants::open_grant(&ctx, &forged, &admin.kem_seed)
                 .unwrap_err()

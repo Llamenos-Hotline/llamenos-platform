@@ -115,7 +115,7 @@ pub(crate) fn hpke_seal(
 }
 
 /// [`hpke_seal`] with an explicit RNG, so the cross-platform vectors can be
-/// generated from a fixed seed (D15). Production callers use [`crate::rng::OsRng`].
+/// generated from a fixed seed (D15). Production callers go through [`crate::rng::with_os_rng`].
 pub(crate) fn hpke_seal_with_rng<R>(
     plaintext: &[u8],
     recipient_pubkey_hex: &str,
