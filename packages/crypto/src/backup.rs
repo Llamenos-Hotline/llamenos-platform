@@ -266,7 +266,7 @@ fn random_salt() -> Result<[u8; 32], CryptoError> {
 }
 
 /// Base32-encode (RFC 4648, no padding) and group into dash-separated quads.
-fn encode_recovery_key(bytes: &[u8]) -> String {
+pub(crate) fn encode_recovery_key(bytes: &[u8]) -> String {
     let mut chars = String::with_capacity(bytes.len() * 8 / 5 + 1);
     let mut buffer: u32 = 0;
     let mut bits: u32 = 0;
@@ -396,14 +396,18 @@ fn derive_pin_kek(
         .map_err(|e| CryptoError::KeyDerivationFailed(format!("Argon2id: {e}")))
 }
 
-/// AES-256-GCM seal with the block role bound as AAD.
-fn seal(kek: &[u8; 32], plaintext: &[u8], aad: &str) -> Result<(String, String), CryptoError> {
-    let nonce_bytes = random_nonce()?;
+/// AES-256-GCM seal under `nonce_bytes`, with the block role bound as AAD.
+fn seal(
+    kek: &[u8; 32],
+    nonce_bytes: &[u8; BACKUP_NONCE_LEN],
+    plaintext: &[u8],
+    aad: &str,
+) -> Result<(String, String), CryptoError> {
     let cipher = Aes256Gcm::new_from_slice(kek)
         .map_err(|e| CryptoError::EncryptionFailed(format!("Invalid KEK: {e}")))?;
     let ciphertext = cipher
         .encrypt(
-            Nonce::from_slice(&nonce_bytes),
+            Nonce::from_slice(nonce_bytes),
             Payload {
                 msg: plaintext,
                 aad: aad.as_bytes(),
@@ -477,46 +481,88 @@ pub fn create_backup(
     recovery_key: &str,
     created_at_unix: u64,
 ) -> Result<BackupFile, CryptoError> {
+    // Independent per-backup salts, both random, and fresh nonces. Nothing in
+    // this file derives a KEK under a fixed salt.
+    let sealing = BackupSealing {
+        pin_salt: random_salt()?,
+        pin_nonce: random_nonce()?,
+        recovery_salt: random_salt()?,
+        recovery_nonce: random_nonce()?,
+    };
+    let pin_params = [ARGON2_M_COST_KIB, ARGON2_T_COST, ARGON2_P_COST];
+    let [m, t, p] = pin_params;
+    let pin_kek = derive_pin_kek(pin, &sealing.pin_salt, m, t, p)?;
+    create_backup_with(
+        secrets,
+        &pin_kek,
+        pin_params,
+        recovery_key,
+        created_at_unix,
+        &sealing,
+    )
+}
+
+/// The salts and nonces a backup is sealed with (all public in the file).
+/// [`create_backup`] draws them fresh; the Argon2id known answers
+/// (`crate::kdf_params`) fix them so their backup file is reproducible.
+pub(crate) struct BackupSealing {
+    pub pin_salt: [u8; BACKUP_SALT_LEN],
+    pub pin_nonce: [u8; BACKUP_NONCE_LEN],
+    pub recovery_salt: [u8; BACKUP_SALT_LEN],
+    pub recovery_nonce: [u8; BACKUP_NONCE_LEN],
+}
+
+/// [`create_backup`] under an already derived PIN KEK, recording `pin_params`
+/// (`[m KiB, t, p]`) as the Argon2id parameters it was derived with — the ones
+/// [`open_backup`] derives with, out of the file. The known answers seal under
+/// their pinned key at each pinned parameter set, so a restore on any build runs
+/// Argon2id at exactly those parameters.
+pub(crate) fn create_backup_with(
+    secrets: &DeviceSecrets,
+    pin_kek: &[u8; 32],
+    pin_params: [u32; 3],
+    recovery_key: &str,
+    created_at_unix: u64,
+    sealing: &BackupSealing,
+) -> Result<BackupFile, CryptoError> {
     let signing_pubkey_hex = hex::encode(secrets.signing_pubkey().to_bytes());
     let mut plaintext = Zeroizing::new([0u8; BACKUP_PLAINTEXT_LEN]);
     plaintext[..32].copy_from_slice(&secrets.signing_seed);
     plaintext[32..64].copy_from_slice(&secrets.encryption_seed);
     plaintext[64..].copy_from_slice(&secrets.kem_seed);
 
-    // Independent per-backup salts, both random. Nothing in this file derives a
-    // KEK under a fixed salt.
-    let pin_salt = random_salt()?;
-    let recovery_salt = random_salt()?;
-
-    let pin_kek = derive_pin_kek(
-        pin,
-        &pin_salt,
-        ARGON2_M_COST_KIB,
-        ARGON2_T_COST,
-        ARGON2_P_COST,
+    let (pin_nonce, pin_ciphertext) = seal(
+        pin_kek,
+        &sealing.pin_nonce,
+        plaintext.as_ref(),
+        LABEL_BACKUP,
     )?;
-    let (pin_nonce, pin_ciphertext) = seal(&pin_kek, plaintext.as_ref(), LABEL_BACKUP)?;
 
-    let recovery_kek = derive_recovery_kek(recovery_key, &recovery_salt)?;
-    let (recovery_nonce, recovery_ciphertext) =
-        seal(&recovery_kek, plaintext.as_ref(), LABEL_BACKUP_HKDF_INFO)?;
+    let recovery_kek = derive_recovery_kek(recovery_key, &sealing.recovery_salt)?;
+    let (recovery_nonce, recovery_ciphertext) = seal(
+        &recovery_kek,
+        &sealing.recovery_nonce,
+        plaintext.as_ref(),
+        LABEL_BACKUP_HKDF_INFO,
+    )?;
 
+    let [m, i, p] = pin_params;
     Ok(BackupFile {
         v: BACKUP_FORMAT_VERSION,
         id: truncated_pubkey_id(&signing_pubkey_hex),
         t: round_to_hour(created_at_unix),
         d: PinBlock {
             kv: KDF_VERSION,
-            s: hex::encode(pin_salt),
-            m: ARGON2_M_COST_KIB,
-            i: ARGON2_T_COST,
-            p: ARGON2_P_COST,
+            s: hex::encode(sealing.pin_salt),
+            m,
+            i,
+            p,
             n: pin_nonce,
             c: pin_ciphertext,
         },
         r: RecoveryBlock {
             kv: RECOVERY_KDF_VERSION,
-            s: hex::encode(recovery_salt),
+            s: hex::encode(sealing.recovery_salt),
             n: recovery_nonce,
             c: recovery_ciphertext,
         },
@@ -775,7 +821,8 @@ mod tests {
         // a hard-coded cryptographic value whether or not it is a test.
         let kek: [u8; 32] = crate::rng::array().unwrap();
         let plaintext = [0x5au8; BACKUP_PLAINTEXT_LEN];
-        let (nonce, ciphertext) = seal(&kek, &plaintext, LABEL_BACKUP).unwrap();
+        let (nonce, ciphertext) =
+            seal(&kek, &random_nonce().unwrap(), &plaintext, LABEL_BACKUP).unwrap();
         assert!(open_secrets(&kek, &nonce, &ciphertext, LABEL_BACKUP).is_ok());
         let err = open_secrets(&kek, &nonce, &ciphertext, LABEL_BACKUP_HKDF_INFO)
             .expect_err("role mismatch must fail the AEAD check");
@@ -830,7 +877,8 @@ mod tests {
         let mut two = [0u8; TWO_SEED_PLAINTEXT_LEN];
         two[..32].copy_from_slice(&secrets().signing_seed);
         two[32..].copy_from_slice(&secrets().encryption_seed);
-        let (nonce, ciphertext) = seal(&kek, &two, LABEL_BACKUP_HKDF_INFO).unwrap();
+        let (nonce, ciphertext) =
+            seal(&kek, &random_nonce().unwrap(), &two, LABEL_BACKUP_HKDF_INFO).unwrap();
         backup.r.n = nonce;
         backup.r.c = ciphertext;
         let err = open_backup(&backup, BackupCredential::RecoveryKey(&key))
@@ -850,8 +898,13 @@ mod tests {
         let mut backup = write(&key);
         let salt = decode_salt(&backup.r.s).unwrap();
         let kek = derive_recovery_kek(&key, &salt).unwrap();
-        let (nonce, ciphertext) =
-            seal(&kek, &secrets().signing_seed, LABEL_BACKUP_HKDF_INFO).unwrap();
+        let (nonce, ciphertext) = seal(
+            &kek,
+            &random_nonce().unwrap(),
+            &secrets().signing_seed,
+            LABEL_BACKUP_HKDF_INFO,
+        )
+        .unwrap();
         backup.r.n = nonce;
         backup.r.c = ciphertext;
         let err = open_backup(&backup, BackupCredential::RecoveryKey(&key))

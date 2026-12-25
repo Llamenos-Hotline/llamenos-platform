@@ -193,9 +193,19 @@ pub fn derive_argon2id_key_at_build_params(
 /// key would lock every existing PIN-encrypted blob out, so if one moves the
 /// change is wrong, not the vector.
 ///
-/// Every platform runs the same file through its production PIN reader
-/// (`decrypt_with_pin` — `decryptWithPin` over UniFFI): the blob for the build's
-/// own parameter set must open, and only that one.
+/// Each vector also carries blobs sealed under its key, so every platform checks
+/// the KDF through the entry points the app really calls (#4052):
+/// - `deviceKeys`, an `EncryptedDeviceKeys` for the two sets a build can derive
+///   with, through the production unlock (`unlock_device_keys` —
+///   `mobileUnlock` over UniFFI). Unlock derives at the BUILD's parameters, so
+///   the blob for the build's own set opens, and only that one.
+/// - `backupJson`, a backup file whose PIN block records the vector's own
+///   parameters, through the production restore (`open_backup` —
+///   `mobileRestoreBackupAndLoad`). Restore derives at the FILE's parameters,
+///   so every backup opens on every build. This is how a `test-kdf` build — the
+///   Android emulator library — still runs production 4-lane Argon2id.
+/// - `pinBlob`, an `EncryptedKeyData` for `decrypt_with_pin` (`decryptWithPin`),
+///   which is exported but no app calls to unlock: the same rule as `deviceKeys`.
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -205,6 +215,9 @@ mod tests {
     use sha2::Digest;
 
     pub(crate) const KAT_PATH: &str = "tests/fixtures/argon2id-kdf-vectors.json";
+
+    /// Creation time written into each vector's backup file (already on the hour).
+    const BACKUP_CREATED_AT: u64 = 1_766_534_400;
 
     /// Name of the parameter set this build derives with.
     fn build_param_set() -> &'static str {
@@ -249,9 +262,9 @@ mod tests {
                 "outputLen": ARGON2_OUTPUT_LEN,
                 "keyHex": hex::encode(*key),
             });
-            // A PIN blob (`EncryptedKeyData`) sealed under that key, for the two
-            // sets a build can derive with, so a platform checks the KDF through
-            // its production reader rather than a test-only entry point.
+            // A `decrypt_with_pin` blob (`EncryptedKeyData`) sealed under that
+            // key, for the two sets a build can derive with. No app unlocks with
+            // it; the production unlock reads `deviceKeys` below.
             if *set != "backup-envelope" {
                 let nonce: [u8; 12] = crate::vectors::bytes32(&mut r)[..12].try_into().unwrap();
                 let key_material = hex::encode(crate::vectors::bytes32(&mut r));
@@ -273,17 +286,67 @@ mod tests {
                 .unwrap();
                 v["keyMaterial"] = json!(key_material);
             }
+            // The device the remaining blobs hold, and the blobs: all drawn after
+            // every value above, so appending them left the pinned values where
+            // they were.
+            let secrets = crate::device_keys::DeviceSecrets {
+                signing_seed: crate::vectors::bytes32(&mut r),
+                encryption_seed: crate::vectors::bytes32(&mut r),
+                kem_seed: crate::vectors::bytes32(&mut r),
+            };
+            let state =
+                crate::device_keys::DeviceKeyState::of(&format!("argon2id-kat-{i}"), &secrets);
+            if *set != "backup-envelope" {
+                let device_keys = crate::device_keys::seal_device_secrets(
+                    &secrets,
+                    &key,
+                    &salt,
+                    &crate::vectors::nonce12(&mut r),
+                    [*m, *t, *p],
+                    &state,
+                )
+                .unwrap();
+                v["deviceKeys"] = serde_json::to_value(device_keys).unwrap();
+            }
+            let sealing = crate::backup::BackupSealing {
+                pin_salt: salt,
+                pin_nonce: crate::vectors::nonce12(&mut r),
+                recovery_salt: crate::vectors::bytes32(&mut r),
+                recovery_nonce: crate::vectors::nonce12(&mut r),
+            };
+            // The recovery block is required by the format; its key is not in the
+            // file. Only the PIN block is a known answer.
+            let recovery_key =
+                crate::backup::encode_recovery_key(&crate::vectors::bytes32(&mut r)[..16]);
+            let backup = crate::backup::create_backup_with(
+                &secrets,
+                &key,
+                [*m, *t, *p],
+                &recovery_key,
+                BACKUP_CREATED_AT,
+                &sealing,
+            )
+            .unwrap();
+            v["backupJson"] = json!(serde_json::to_string(&backup).unwrap());
+            v["deviceState"] = serde_json::to_value(state).unwrap();
             vectors.push(v);
         }
         json!({
             "description": "Argon2id (v0x13) known answers for every parameter set the crate derives with (#3281). \
                             keyHex = Argon2id(credential UTF-8, salt, m KiB, t, p, 32 bytes). The keys were \
                             computed with argon2 0.5 (sequential lanes) and pin the output of every later \
-                            implementation — parallel lanes included. `pinBlob` is an EncryptedKeyData sealed \
-                            under keyHex: a build opens, with decrypt_with_pin / decryptWithPin and the \
-                            vector's credential, exactly the blob whose paramSet it derives with (production: \
-                            64 MiB, 3 passes, 4 lanes; test-kdf: 1 MiB, 1 pass, 1 lane), to keyMaterial, and \
-                            refuses the other as wrong_pin.",
+                            implementation — parallel lanes included. Every blob below is sealed under keyHex, \
+                            for the vector's credential (#4052). `deviceKeys` (production and test-kdf only) is \
+                            an EncryptedDeviceKeys: the production unlock (unlock_device_keys / mobileUnlock) \
+                            derives at the build's parameters (production: 64 MiB, 3 passes, 4 lanes; test-kdf: \
+                            1 MiB, 1 pass, 1 lane), so it opens exactly the blob whose paramSet the build derives \
+                            with, to deviceState, and refuses the other as wrong_pin. `backupJson` is a backup \
+                            file whose PIN block records the vector's parameters: the production restore \
+                            (open_backup / mobileRestoreBackupAndLoad with the credential as a PIN) derives at \
+                            the file's parameters, so every build restores every vector, to deviceState; its \
+                            recovery block is sealed under a key the file does not carry. `pinBlob` is an \
+                            EncryptedKeyData for decrypt_with_pin / decryptWithPin, which no app calls to \
+                            unlock; it follows the deviceKeys rule, opening to keyMaterial.",
             "generator": "packages/crypto/src/kdf_params.rs (LLAMENOS_WRITE_ARGON2_KAT=1 cargo test --lib kdf_params; \
                           only for an intended KDF change, which locks out every existing blob)",
             "vectors": vectors,
@@ -368,8 +431,143 @@ mod tests {
         }
     }
 
-    /// The build parameters are one of the pinned sets, and the production reader
-    /// opens that set's blob and refuses the other.
+    /// The public keys of a vector's `deviceState`.
+    fn pubkeys_of(state: &Value) -> (String, String, String) {
+        let k = |name: &str| state[name].as_str().unwrap().to_string();
+        (
+            k("signingPubkeyHex"),
+            k("encryptionPubkeyHex"),
+            k("kemPubkeyHex"),
+        )
+    }
+
+    fn pubkeys(state: &crate::device_keys::DeviceKeyState) -> (String, String, String) {
+        (
+            state.signing_pubkey_hex.clone(),
+            state.encryption_pubkey_hex.clone(),
+            state.kem_pubkey_hex.clone(),
+        )
+    }
+
+    fn secrets_pubkeys(s: &crate::device_keys::DeviceSecrets) -> (String, String, String) {
+        pubkeys(&crate::device_keys::DeviceKeyState::of("", s))
+    }
+
+    fn device_keys_of(v: &Value) -> Option<crate::device_keys::EncryptedDeviceKeys> {
+        v.get("deviceKeys")
+            .map(|b| serde_json::from_value(b.clone()).unwrap())
+    }
+
+    /// The production unlock (#4052): `unlock_device_keys` opens the device-key
+    /// blob of the build's own parameter set, to the vector's device, and refuses
+    /// the other set's as a wrong PIN — it derives at the build's parameters,
+    /// whatever the blob records.
+    #[test]
+    fn unlock_device_keys_opens_only_the_build_param_set_blob() {
+        let f = load();
+        let (mut opened, mut refused) = (0, 0);
+        for v in f["vectors"].as_array().unwrap() {
+            let Some(blob) = device_keys_of(v) else {
+                assert_eq!(v["paramSet"], "backup-envelope", "{v}");
+                continue;
+            };
+            let got =
+                crate::device_keys::unlock_device_keys(&blob, v["credential"].as_str().unwrap());
+            if v["paramSet"] == build_param_set() {
+                assert_eq!(
+                    secrets_pubkeys(&got.unwrap()),
+                    pubkeys_of(&v["deviceState"])
+                );
+                opened += 1;
+            } else {
+                assert!(matches!(got, Err(crate::errors::CryptoError::WrongPin)));
+                refused += 1;
+            }
+        }
+        assert!(
+            opened >= 1,
+            "no device-key blob for the build's parameter set"
+        );
+        assert!(
+            refused >= 1,
+            "no device-key blob for the other parameter set"
+        );
+    }
+
+    /// The production restore: `open_backup` with the credential as a PIN derives
+    /// at the parameters the file records, so every vector's backup restores on
+    /// every build, to the vector's device — the 4-lane production set on a
+    /// `test-kdf` build included, and the 8- and 3-lane backup-envelope sets.
+    #[test]
+    fn every_backup_restores_at_its_own_parameters() {
+        let f = load();
+        let vectors = f["vectors"].as_array().unwrap();
+        for v in vectors {
+            let file: crate::backup::BackupFile =
+                serde_json::from_str(v["backupJson"].as_str().unwrap()).unwrap();
+            let n = |k: &str| u32::try_from(v[k].as_u64().unwrap()).unwrap();
+            assert_eq!(
+                (file.d.m, file.d.i, file.d.p),
+                (n("mCostKib"), n("tCost"), n("pCost"))
+            );
+            assert_eq!(file.d.s, v["saltHex"].as_str().unwrap());
+            let secrets = crate::backup::open_backup(
+                &file,
+                crate::backup::BackupCredential::Pin(v["credential"].as_str().unwrap()),
+            )
+            .unwrap();
+            assert_eq!(secrets_pubkeys(&secrets), pubkeys_of(&v["deviceState"]));
+            let wrong = crate::backup::open_backup(
+                &file,
+                crate::backup::BackupCredential::Pin("not the credential 1"),
+            );
+            assert!(matches!(
+                wrong,
+                Err(crate::errors::CryptoError::DecryptionFailed)
+            ));
+        }
+        assert!(
+            vectors.iter().any(|v| v["paramSet"] == "production"),
+            "no production backup"
+        );
+    }
+
+    /// The same two rules through the exact UniFFI functions the iOS and Android
+    /// apps call: `mobile_unlock` and `mobile_restore_backup_and_load`.
+    #[cfg(feature = "mobile")]
+    #[test]
+    fn the_mobile_unlock_and_restore_entry_points_follow_the_same_rules() {
+        let f = load();
+        for v in f["vectors"].as_array().unwrap() {
+            let credential = v["credential"].as_str().unwrap().to_string();
+            let want = pubkeys_of(&v["deviceState"]);
+            if let Some(blob) = device_keys_of(v) {
+                let got = crate::ffi_v3::mobile_unlock(blob, credential.clone());
+                if v["paramSet"] == build_param_set() {
+                    assert_eq!(pubkeys(&got.unwrap()), want);
+                } else {
+                    assert!(matches!(got, Err(crate::errors::CryptoError::WrongPin)));
+                }
+            }
+            let restored = crate::ffi_v3::mobile_restore_backup_and_load(
+                v["backupJson"].as_str().unwrap().to_string(),
+                credential,
+                false,
+                "13572468".into(),
+                "argon2id-kat-restored".into(),
+            )
+            .unwrap();
+            assert_eq!(pubkeys(&restored.state), want);
+            assert_eq!(
+                pubkeys(&crate::ffi_v3::mobile_get_device_state().unwrap()),
+                want
+            );
+            crate::ffi_v3::mobile_lock();
+        }
+    }
+
+    /// `decrypt_with_pin` (exported, but no app unlocks with it) follows the
+    /// device-key rule: it opens the build's own set's blob and refuses the other.
     #[test]
     fn decrypt_with_pin_opens_only_the_build_param_set_blob() {
         let f = load();

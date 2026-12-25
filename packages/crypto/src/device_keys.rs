@@ -31,10 +31,7 @@ use zeroize::{Zeroize, Zeroizing};
 
 use crate::ct_hex_eq;
 use crate::errors::CryptoError;
-use crate::kdf_params::{
-    derive_argon2id_key_at_build_params, ARGON2_M_COST_KIB, ARGON2_P_COST, ARGON2_T_COST,
-    KDF_VERSION,
-};
+use crate::kdf_params::{ARGON2_M_COST_KIB, ARGON2_P_COST, ARGON2_T_COST, KDF_VERSION};
 
 /// Device key state exposed to callers (no secret material).
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -404,6 +401,30 @@ pub(crate) fn encrypt_device_secrets_with(
     nonce_bytes: &[u8; 12],
 ) -> Result<EncryptedDeviceKeys, CryptoError> {
     let kek = derive_kek(credential, salt)?;
+    seal_device_secrets(
+        secrets,
+        &kek,
+        salt,
+        nonce_bytes,
+        [ARGON2_M_COST_KIB, ARGON2_T_COST, ARGON2_P_COST],
+        state,
+    )
+}
+
+/// Seal `secrets` into a device-key blob under an already derived `kek`, recording
+/// `argon2_params` (`[m KiB, t, p]`) as the parameters it was derived with.
+/// [`encrypt_device_secrets_with`] derives the KEK at the build's parameters; the
+/// Argon2id known answers (`crate::kdf_params`) seal under their pinned key, so the
+/// blob a platform unlocks is exactly the one [`unlock_device_keys`] reads.
+pub(crate) fn seal_device_secrets(
+    secrets: &DeviceSecrets,
+    kek: &[u8; 32],
+    salt: &[u8; 32],
+    nonce_bytes: &[u8; 12],
+    argon2_params: [u32; 3],
+    state: &DeviceKeyState,
+) -> Result<EncryptedDeviceKeys, CryptoError> {
+    let [argon2_m_cost, argon2_t_cost, argon2_p_cost] = argon2_params;
     let nonce = Nonce::from_slice(nonce_bytes);
 
     let cipher = Aes256Gcm::new_from_slice(kek.as_slice())
@@ -422,19 +443,20 @@ pub(crate) fn encrypt_device_secrets_with(
     Ok(EncryptedDeviceKeys {
         kdf_version: KDF_VERSION,
         salt: hex::encode(salt),
-        argon2_m_cost: ARGON2_M_COST_KIB,
-        argon2_t_cost: ARGON2_T_COST,
-        argon2_p_cost: ARGON2_P_COST,
+        argon2_m_cost,
+        argon2_t_cost,
+        argon2_p_cost,
         nonce: hex::encode(nonce_bytes),
         ciphertext: hex::encode(ciphertext),
         state: state.clone(),
     })
 }
 
-/// Derive a 32-byte KEK from a credential using Argon2id.
+/// Derive a 32-byte KEK from a credential using Argon2id at the build's
+/// parameters: the crate's one PIN KEK, [`crate::encryption::derive_kek_from_pin`],
+/// so the device-key blob and `encrypt_with_pin` cannot map a KDF failure differently.
 fn derive_kek(credential: &str, salt: &[u8]) -> Result<Zeroizing<[u8; 32]>, CryptoError> {
-    derive_argon2id_key_at_build_params(credential.as_bytes(), salt)
-        .map_err(|e| CryptoError::EncryptionFailed(format!("argon2id: {e}")))
+    crate::encryption::derive_kek_from_pin(credential, salt)
 }
 
 /// Validate a credential: numeric PIN (8+ digits) or alphanumeric passphrase (8+ chars with at least one letter).
