@@ -5050,5 +5050,14 @@
     "unfinishedTitle": "Hindi pa tapos ang pag-set up ng account",
     "unfinishedBody": "Hindi natapos ng device na ito ang pag-set up ng mga encryption key ng iyong account. Hindi gagana ang ilang protektadong feature hangga't hindi ito natatapos.",
     "unfinishableBody": "Sinimulan ang pag-set up ng iyong account sa ibang device at hindi ito natapos. Mag-sign in sa device na iyon para tapusin ito, o humingi ng bagong imbitasyon sa isang admin."
+  },
+  "oneTap": {
+    "notLocked": "Hindi na-lock. I-tap muli ang I-lock.",
+    "logoutNotStarted": "Hindi nagsimula ang pag-log out. I-tap muli ang Mag-log out.",
+    "panicWipeNotStarted": "Hindi nagsimula ang emergency wipe. I-tap ito muli.",
+    "callNotEnded": "Hindi natapos ang tawag. I-tap muli ang Ibaba.",
+    "banNotStarted": "Hindi nagbukas ang I-ban at ibaba. I-tap ito muli.",
+    "lockFailedClosed": "Nagsara ang app habang nagla-lock, kaya maaaring hindi ito na-lock. Nabura ng pagsasara ang iyong mga key sa memory.",
+    "wipeIncomplete": "Hindi natapos ang pagbura. Naka-store pa rin sa device na ito ang iyong mga key na protektado ng PIN. I-restart ang app at subukang muli, o i-uninstall ang app."
   }
 }

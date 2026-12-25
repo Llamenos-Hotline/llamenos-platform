@@ -311,11 +311,41 @@ final class CryptoService: @unchecked Sendable {
         return encrypted
     }
 
+    /// Clears the device secrets, server event keys and format-2 keyring from the native
+    /// session. Tests replace it, with ``nativeSessionIsUnlocked``, to make the clear fail.
+    var clearNativeSession: () -> Void = { ffiMobileLock() }
+    /// Whether the native session still holds device secrets.
+    var nativeSessionIsUnlocked: () -> Bool = { ffiMobileIsUnlocked() }
+    /// The notice the next launch shows when a lock ended the process. Tests point it at a
+    /// temporary file.
+    var lockFailureNotice: LockFailureNotice = .app
+    /// Ends the process when the native session will not clear (see ``HardLock``). Tests
+    /// replace only this; the app's never returns.
+    var endProcess: () -> Void = { HardLock.endProcess() }
+
     /// Lock the crypto state — zeroize device secrets, hub keys, and server event keys in Rust.
     /// Public keys are retained for locked-state UI display ("Locked as ...").
-    func lock() {
-        ffiMobileLock()
-        // mobile_lock() clears server event keys and the format-2 keyring in Rust
+    ///
+    /// Answers whether the native session cleared. Only then may the app show itself locked
+    /// (#4065). A clear that did not take is tried once more; if the session still holds
+    /// keys, ``endProcess`` ends the process, and the next launch tells the user why it closed.
+    ///
+    /// The notice is recorded BEFORE the native call: a Rust panic inside it (a poisoned
+    /// mutex) traps in the binding and ends the process before any line below runs, and the
+    /// next launch must still say why. It is cleared again once the clear has taken, unless
+    /// it was already there from an earlier run the user has not yet been told about.
+    @discardableResult
+    func lock() -> Bool {
+        let earlierNotice = lockFailureNotice.isRecorded
+        if !earlierNotice { lockFailureNotice.record() }
+        clearNativeSession()
+        if nativeSessionIsUnlocked() { clearNativeSession() }
+        guard nativeSessionIsUnlocked() else {
+            if !earlierNotice { lockFailureNotice.clear() }
+            return true
+        }
+        endProcess()
+        return false
     }
 
     // MARK: - Auth Token (Ed25519)

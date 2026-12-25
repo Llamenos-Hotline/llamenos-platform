@@ -5049,5 +5049,14 @@
     "unfinishedTitle": "La configuration du compte n'est pas terminée",
     "unfinishedBody": "Cet appareil n'a pas pu terminer la configuration des clés de chiffrement de votre compte. Certaines fonctions protégées ne marcheront pas tant que ce ne sera pas fait.",
     "unfinishableBody": "La configuration de votre compte a commencé sur un autre appareil et ne s'est pas terminée. Connectez-vous sur cet appareil pour la terminer, ou demandez une nouvelle invitation à un administrateur."
+  },
+  "oneTap": {
+    "notLocked": "Non verrouillé. Appuyez à nouveau sur Verrouiller.",
+    "logoutNotStarted": "La déconnexion n'a pas démarré. Appuyez à nouveau sur Déconnexion.",
+    "panicWipeNotStarted": "L'effacement d'urgence n'a pas démarré. Appuyez à nouveau.",
+    "callNotEnded": "Appel non terminé. Appuyez à nouveau sur Raccrocher.",
+    "banNotStarted": "Bannir et raccrocher ne s'est pas ouvert. Appuyez à nouveau.",
+    "lockFailedClosed": "L'application s'est fermée pendant le verrouillage ; elle ne s'est peut-être pas verrouillée. La fermeture a effacé vos clés de la mémoire.",
+    "wipeIncomplete": "L'effacement ne s'est pas terminé. Vos clés protégées par PIN sont toujours enregistrées sur cet appareil. Redémarrez l'application et réessayez, ou désinstallez-la."
   }
 }

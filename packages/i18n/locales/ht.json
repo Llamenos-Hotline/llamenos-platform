@@ -5049,5 +5049,14 @@
     "unfinishedTitle": "Konfigirasyon kont lan pa fini",
     "unfinishedBody": "Aparèy sa a pa t ka fini konfigire kle chifreman kont ou. Gen kèk fonksyon pwoteje ki p ap mache jiskaske li fini.",
     "unfinishableBody": "Konfigirasyon kont ou a te kòmanse sou yon lòt aparèy epi li pa t fini. Konekte sou aparèy sa a pou fini l, oswa mande yon administratè yon nouvo envitasyon."
+  },
+  "oneTap": {
+    "notLocked": "Li pa fèmen ak kle. Tape Fèmen ankò.",
+    "logoutNotStarted": "Dekoneksyon an pa t kòmanse. Tape Dekonekte ankò.",
+    "panicWipeNotStarted": "Efasman ijans lan pa t kòmanse. Tape l ankò.",
+    "callNotEnded": "Apèl la pa fini. Tape Rakwoche ankò.",
+    "banNotStarted": "Bloke epi rakwoche pa t louvri. Tape l ankò.",
+    "lockFailedClosed": "Aplikasyon an fèmen pandan l t ap fèmen ak kle, kidonk li ka pa t fèmen ak kle. Lè l fèmen an, kle ou yo efase nan memwa a.",
+    "wipeIncomplete": "Efasman an pa t fini. Kle ou yo ki pwoteje ak PIN toujou anrejistre sou aparèy sa a. Relanse aplikasyon an epi eseye ankò, oswa dezenstale aplikasyon an."
   }
 }

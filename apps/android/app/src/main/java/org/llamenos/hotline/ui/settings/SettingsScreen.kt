@@ -55,6 +55,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import org.llamenos.hotline.ui.components.MissedTapNotice
+import org.llamenos.hotline.ui.components.holdHeightWhilePressed
+import org.llamenos.hotline.ui.components.rememberOneTapGuard
+import org.llamenos.hotline.ui.components.reportMissedTap
 import org.llamenos.hotline.ui.components.MemberFingerprint
 import org.llamenos.hotline.ui.components.PrivateOutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -203,6 +207,9 @@ fun SettingsScreen(
 ) {
     var showLogoutDialog by remember { mutableStateOf(false) }
     var showPanicWipeDialog by remember { mutableStateOf(false) }
+    val lockTap = rememberOneTapGuard()
+    val logoutTap = rememberOneTapGuard()
+    val panicWipeTap = rememberOneTapGuard()
     val sensitiveCopy = rememberSensitiveCopy()
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
@@ -531,13 +538,17 @@ fun SettingsScreen(
 
                 // The number an admin compares before approving this user or changing their
                 // roles (#3971): always here, not only while access is pending.
-                ownFingerprint?.let {
-                    Spacer(Modifier.height(8.dp))
-                    MemberFingerprint(
-                        it,
-                        hint = stringResource(R.string.hub_chain_fingerprint_own),
-                        modifier = Modifier.testTag("own-key-fingerprint"),
-                    )
+                // It arrives once this device has verified its chain, often after the screen is
+                // drawn: held while a finger is down, so it cannot move Lock under a tap (#4065).
+                Column(Modifier.holdHeightWhilePressed()) {
+                    ownFingerprint?.let {
+                        Spacer(Modifier.height(8.dp))
+                        MemberFingerprint(
+                            it,
+                            hint = stringResource(R.string.hub_chain_fingerprint_own),
+                            modifier = Modifier.testTag("own-key-fingerprint"),
+                        )
+                    }
                 }
 
                 Spacer(Modifier.height(8.dp))
@@ -1366,12 +1377,14 @@ fun SettingsScreen(
 
             HorizontalDivider()
 
-            // Lock app button
+            // Lock app button. Lock, Log out and Emergency wipe each say so when a tap on them
+            // did not take (#4065): a Lock that silently does not lock leaves the app open.
             Button(
-                onClick = onLock,
+                onClick = { lockTap.run(onLock) },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .testTag("settings-lock-button"),
+                    .testTag("settings-lock-button")
+                    .reportMissedTap(lockTap),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = MaterialTheme.colorScheme.secondaryContainer,
                     contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
@@ -1381,13 +1394,15 @@ fun SettingsScreen(
                 Spacer(Modifier.width(8.dp))
                 Text(stringResource(R.string.lock_app))
             }
+            MissedTapNotice(lockTap, R.string.one_tap_not_locked, Modifier.testTag("settings-lock-missed"))
 
             // Logout button
             Button(
-                onClick = { showLogoutDialog = true },
+                onClick = { logoutTap.run { showLogoutDialog = true } },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .testTag("settings-logout-button"),
+                    .testTag("settings-logout-button")
+                    .reportMissedTap(logoutTap),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = MaterialTheme.colorScheme.errorContainer,
                     contentColor = MaterialTheme.colorScheme.onErrorContainer,
@@ -1397,13 +1412,15 @@ fun SettingsScreen(
                 Spacer(Modifier.width(8.dp))
                 Text(stringResource(R.string.common_logout))
             }
+            MissedTapNotice(logoutTap, R.string.one_tap_logout_not_started, Modifier.testTag("settings-logout-missed"))
 
             // Emergency wipe
             Button(
-                onClick = { showPanicWipeDialog = true },
+                onClick = { panicWipeTap.run { showPanicWipeDialog = true } },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .testTag("settings-panic-wipe-button"),
+                    .testTag("settings-panic-wipe-button")
+                    .reportMissedTap(panicWipeTap),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = MaterialTheme.colorScheme.error,
                     contentColor = MaterialTheme.colorScheme.onError,
@@ -1413,6 +1430,7 @@ fun SettingsScreen(
                 Spacer(Modifier.width(8.dp))
                 Text(stringResource(R.string.panic_wipe_title))
             }
+            MissedTapNotice(panicWipeTap, R.string.one_tap_panic_wipe_not_started, Modifier.testTag("settings-panic-wipe-missed"))
 
             // App version
             Spacer(Modifier.height(16.dp))

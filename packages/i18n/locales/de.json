@@ -5049,5 +5049,14 @@
     "unfinishedTitle": "Kontoeinrichtung nicht abgeschlossen",
     "unfinishedBody": "Dieses Gerät konnte die Verschlüsselungsschlüssel deines Kontos nicht fertig einrichten. Einige geschützte Funktionen sind erst danach verfügbar.",
     "unfinishableBody": "Die Einrichtung deines Kontos wurde auf einem anderen Gerät begonnen und nicht abgeschlossen. Melde dich auf diesem Gerät an, um sie abzuschließen, oder bitte eine Administratorin oder einen Administrator um eine neue Einladung."
+  },
+  "oneTap": {
+    "notLocked": "Nicht gesperrt. Tippen Sie erneut auf Sperren.",
+    "logoutNotStarted": "Die Abmeldung wurde nicht gestartet. Tippen Sie erneut auf Abmelden.",
+    "panicWipeNotStarted": "Die Notfalllöschung wurde nicht gestartet. Tippen Sie erneut darauf.",
+    "callNotEnded": "Anruf nicht beendet. Tippen Sie erneut auf Auflegen.",
+    "banNotStarted": "Sperren und Auflegen wurde nicht geöffnet. Tippen Sie erneut darauf.",
+    "lockFailedClosed": "Die App wurde beim Sperren beendet und ist daher möglicherweise nicht gesperrt worden. Das Beenden hat Ihre Schlüssel aus dem Speicher gelöscht.",
+    "wipeIncomplete": "Das Löschen wurde nicht abgeschlossen. Ihre mit PIN geschützten Schlüssel sind noch auf diesem Gerät gespeichert. Starten Sie die App neu und versuchen Sie es erneut, oder deinstallieren Sie die App."
   }
 }

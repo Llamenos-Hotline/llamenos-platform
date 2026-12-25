@@ -5,8 +5,10 @@ import dagger.Module
 import dagger.hilt.InstallIn
 import dagger.hilt.components.SingletonComponent
 import org.llamenos.hotline.crypto.BiometricKeyStore
+import org.llamenos.hotline.crypto.HardLock
 import org.llamenos.hotline.crypto.KeyValueStore
 import org.llamenos.hotline.crypto.KeystoreService
+import org.llamenos.hotline.crypto.ProcessHardLock
 import org.llamenos.hotline.hub.ConversationThreadKeys
 import org.llamenos.hotline.hub.HubChainService
 import org.llamenos.hotline.hub.InviteSigner
@@ -27,7 +29,7 @@ import javax.inject.Singleton
  *
  * Automatically-bound singletons (via @Inject constructor + @Singleton):
  *
- *   CryptoService       (no deps)
+ *   CryptoService       (no constructor deps; HardLock -> ProcessHardLock field-injected)
  *   KeystoreService     (@ApplicationContext Context) -> KeyValueStore
  *   WakeKeyService      (KeystoreService)
  *   AuthInterceptor     (CryptoService)
@@ -37,6 +39,10 @@ import javax.inject.Singleton
 @Module
 @InstallIn(SingletonComponent::class)
 abstract class AppModule {
+
+    @Binds
+    @Singleton
+    abstract fun bindHardLock(hardLock: ProcessHardLock): HardLock
 
     @Binds
     @Singleton

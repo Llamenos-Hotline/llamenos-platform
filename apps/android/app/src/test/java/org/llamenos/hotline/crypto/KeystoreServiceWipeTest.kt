@@ -34,7 +34,7 @@ class KeystoreServiceWipeTest {
         store.store("some-future-key", "future-data")
 
         // clear() should remove everything
-        store.clear()
+        assertTrue(store.clear())
 
         assertNull(store.retrieve(KeystoreService.KEY_ENCRYPTED_KEYS))
         assertNull(store.retrieve(KeystoreService.KEY_HUB_URL))
@@ -52,12 +52,12 @@ class KeystoreServiceWipeTest {
     @Test
     fun `clear handles empty store gracefully`() {
         val store = InMemoryKeyValueStore()
-        store.clear()
+        assertTrue(store.clear())
         assertFalse(store.contains("anything"))
     }
 
     @Test
-    fun `destroyIdentity clears server event keys and locks crypto`() {
+    fun `destroyIdentity locks crypto and clears the store`() {
         val cryptoService = CryptoService()
         val store = InMemoryKeyValueStore()
 
@@ -65,10 +65,9 @@ class KeystoreServiceWipeTest {
         store.store(KeystoreService.KEY_ENCRYPTED_KEYS, "data")
         store.store(KeystoreService.KEY_HUB_URL, "url")
 
-        // Simulate what AuthViewModel.destroyIdentity does
-        cryptoService.clearServerEventKeys()
+        // Simulate what AuthViewModel.destroyIdentity does (lock() also clears the server event keys)
         cryptoService.lock()
-        store.clear()
+        assertTrue(store.clear())
 
         assertNull(store.retrieve(KeystoreService.KEY_ENCRYPTED_KEYS))
         assertNull(store.retrieve(KeystoreService.KEY_HUB_URL))

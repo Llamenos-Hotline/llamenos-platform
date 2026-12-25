@@ -5043,5 +5043,14 @@
     "unfinishedTitle": "Account setup is not finished",
     "unfinishedBody": "This device could not finish setting up your account's encryption keys. Some protected features will not work until it does.",
     "unfinishableBody": "Your account's setup was started on another device and did not finish. Sign in on that device to finish it, or ask an admin for a new invite."
+  },
+  "oneTap": {
+    "notLocked": "Not locked. Tap Lock again.",
+    "logoutNotStarted": "Log out did not start. Tap Log Out again.",
+    "panicWipeNotStarted": "Emergency wipe did not start. Tap it again.",
+    "callNotEnded": "Call not ended. Tap Hang Up again.",
+    "banNotStarted": "Ban and hang up did not open. Tap it again.",
+    "lockFailedClosed": "The app closed while it was locking, so it may not have locked. Closing cleared your keys from memory.",
+    "wipeIncomplete": "The wipe did not finish. Your PIN-protected keys are still stored on this device. Restart the app and try again, or uninstall the app."
   }
 }

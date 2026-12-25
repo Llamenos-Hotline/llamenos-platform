@@ -33,7 +33,9 @@ import org.llamenos.hotline.service.OfflineQueue
 import org.llamenos.hotline.ui.auth.DestructionConfirmed
 import org.llamenos.hotline.ui.components.OfflineBanner
 import org.llamenos.hotline.ui.components.FirstUnlockTextInputNotice
+import org.llamenos.hotline.ui.components.HoldBannersWhilePressed
 import org.llamenos.hotline.ui.components.ImeWarning
+import org.llamenos.hotline.ui.components.holdHeightWhilePressed
 import org.llamenos.hotline.ui.incidents.IncidentBanner
 import org.llamenos.hotline.ui.incidents.IncidentsViewModel
 import org.llamenos.hotline.crypto.CacheKeys
@@ -162,166 +164,172 @@ fun MainScreen(
     // incidents, nor lets a late read answer into the next one.
     DisposableEffect(incidentsViewModel) { onDispose { incidentsViewModel.endSession() } }
 
-    Scaffold(
-        bottomBar = {
-            NavigationBar(
-                modifier = Modifier.testTag("bottom-nav"),
-            ) {
-                MainTab.entries.forEachIndexed { index, tab ->
-                    NavigationBarItem(
-                        selected = selectedTab == index,
-                        onClick = { selectedTab = index },
-                        icon = {
-                            Icon(
-                                imageVector = tab.icon,
-                                contentDescription = stringResource(tab.labelRes),
+    // Every banner area in the shell keeps its height while a finger is down, so a banner
+    // landing mid-tap cannot move Lock, Log out, Emergency wipe or Hang up out from under the
+    // finger (#4065). See OneTapControls.kt.
+    HoldBannersWhilePressed(modifier = modifier) {
+        Scaffold(
+            bottomBar = {
+                NavigationBar(
+                    modifier = Modifier.testTag("bottom-nav"),
+                ) {
+                    MainTab.entries.forEachIndexed { index, tab ->
+                        NavigationBarItem(
+                            selected = selectedTab == index,
+                            onClick = { selectedTab = index },
+                            icon = {
+                                Icon(
+                                    imageVector = tab.icon,
+                                    contentDescription = stringResource(tab.labelRes),
+                                )
+                            },
+                            label = { Text(stringResource(tab.labelRes)) },
+                            modifier = Modifier.testTag(tab.testTagValue),
+                        )
+                    }
+                }
+            },
+        ) { paddingValues ->
+            Column(modifier = Modifier.padding(paddingValues)) {
+                Column(modifier = Modifier.holdHeightWhilePressed()) {
+                    OfflineBanner(networkMonitor, offlineQueue)
+                    org.llamenos.hotline.ui.components.IdentitySetupBanner()
+                    ImeWarning()
+                    HubMembershipBanner(visible = membershipUnavailable, onRetry = hubSelectionViewModel::refresh)
+                    IncidentBanner(rows = incidentRows, onOpen = onNavigateToIncidents)
+                }
+                // On the dashboard the hub notices scroll with the page instead (see its
+                // `banners`). Above it, they would take height from its pull-to-refresh area,
+                // which a pending member pulls to learn they were admitted. On a small screen that
+                // left the area too short for a pull to cross its threshold. A notice arriving
+                // late would also move the dashboard's top bar, with Lock on it, under a tap.
+                // Elsewhere they sit above the tab, in at most a share of its height (#3971).
+                val tab = MainTab.entries[selectedTab]
+                val tabContent: @Composable () -> Unit = {
+                    when (tab) {
+                        MainTab.DASHBOARD -> {
+                            DashboardScreen(
+                                viewModel = dashboardViewModel,
+                                notesViewModel = notesViewModel,
+                                onLock = onLock,
+                                onLogout = onLogout,
+                                onNavigateToNotes = { selectedTab = MainTab.NOTES.ordinal },
+                                onNavigateToNoteCreate = onNavigateToNoteCreate,
+                                onNavigateToNoteDetail = onNavigateToNoteDetail,
+                                onNavigateToCallHistory = onNavigateToCallHistory,
+                                onNavigateToReports = onNavigateToReports,
+                                onNavigateToContacts = onNavigateToContacts,
+                                onNavigateToCases = onNavigateToCases,
+                                onNavigateToBlasts = onNavigateToBlasts,
+                                onNavigateToHelp = onNavigateToHelp,
+                                onNavigateToHubs = onNavigateToHubs,
+                                onNavigateToEvents = onNavigateToEvents,
+                                onNavigateToTriage = onNavigateToTriage,
+                                onRefresh = hubSelectionViewModel::refresh,
+                                banners = {
+                                    hubNotices()
+                                    FirstUnlockTextInputNotice(store = keystoreService)
+                                },
                             )
-                        },
-                        label = { Text(stringResource(tab.labelRes)) },
-                        modifier = Modifier.testTag(tab.testTagValue),
-                    )
-                }
-            }
-        },
-        modifier = modifier,
-    ) { paddingValues ->
-        Column(modifier = Modifier.padding(paddingValues)) {
-            OfflineBanner(networkMonitor, offlineQueue)
-            org.llamenos.hotline.ui.components.IdentitySetupBanner()
-            ImeWarning()
-            HubMembershipBanner(visible = membershipUnavailable, onRetry = hubSelectionViewModel::refresh)
-            IncidentBanner(rows = incidentRows, onOpen = onNavigateToIncidents)
-            // On the dashboard the hub notices scroll with the page instead (see its
-            // `banners`). Above it, they would take height from its pull-to-refresh area,
-            // which a pending member pulls to learn they were admitted. On a small screen that
-            // left the area too short for a pull to cross its threshold. A notice arriving
-            // late would also move the dashboard's top bar, with Lock on it, under a tap.
-            // Elsewhere they sit above the tab, in at most a share of its height (#3971).
-            val tab = MainTab.entries[selectedTab]
-            val tabContent: @Composable () -> Unit = {
-                when (tab) {
-                    MainTab.DASHBOARD -> {
-                        DashboardScreen(
-                            viewModel = dashboardViewModel,
-                            notesViewModel = notesViewModel,
-                            onLock = onLock,
-                            onLogout = onLogout,
-                            onNavigateToNotes = { selectedTab = MainTab.NOTES.ordinal },
-                            onNavigateToNoteCreate = onNavigateToNoteCreate,
-                            onNavigateToNoteDetail = onNavigateToNoteDetail,
-                            onNavigateToCallHistory = onNavigateToCallHistory,
-                            onNavigateToReports = onNavigateToReports,
-                            onNavigateToContacts = onNavigateToContacts,
-                            onNavigateToCases = onNavigateToCases,
-                            onNavigateToBlasts = onNavigateToBlasts,
-                            onNavigateToHelp = onNavigateToHelp,
-                            onNavigateToHubs = onNavigateToHubs,
-                            onNavigateToEvents = onNavigateToEvents,
-                            onNavigateToTriage = onNavigateToTriage,
-                            onRefresh = hubSelectionViewModel::refresh,
-                            banners = {
-                                hubNotices()
-                                FirstUnlockTextInputNotice(store = keystoreService)
-                            },
-                        )
-                    }
+                        }
 
-                    MainTab.NOTES -> {
-                        NotesScreen(
-                            viewModel = notesViewModel,
-                            // The editor opens on the volunteer's own call when there is one
-                            // (the one in progress, else the one that just ended), else on none.
-                            onNavigateToCreate = {
-                                val call = dashboardViewModel.noteTargetCall()
-                                onNavigateToNoteCreate(call?.id, call?.hubId)
-                            },
-                            onNavigateToDetail = onNavigateToNoteDetail,
-                        )
-                    }
+                        MainTab.NOTES -> {
+                            NotesScreen(
+                                viewModel = notesViewModel,
+                                // The editor opens on the volunteer's own call when there is one
+                                // (the one in progress, else the one that just ended), else on none.
+                                onNavigateToCreate = {
+                                    val call = dashboardViewModel.noteTargetCall()
+                                    onNavigateToNoteCreate(call?.id, call?.hubId)
+                                },
+                                onNavigateToDetail = onNavigateToNoteDetail,
+                            )
+                        }
 
-                    MainTab.CONVERSATIONS -> {
-                        ConversationsScreen(
-                            viewModel = conversationsViewModel,
-                            onNavigateToDetail = onNavigateToConversationDetail,
-                        )
-                    }
+                        MainTab.CONVERSATIONS -> {
+                            ConversationsScreen(
+                                viewModel = conversationsViewModel,
+                                onNavigateToDetail = onNavigateToConversationDetail,
+                            )
+                        }
 
-                    MainTab.SHIFTS -> {
-                        ShiftsScreen(
-                            viewModel = shiftsViewModel,
-                        )
-                    }
+                        MainTab.SHIFTS -> {
+                            ShiftsScreen(
+                                viewModel = shiftsViewModel,
+                            )
+                        }
 
-                    MainTab.SETTINGS -> {
-                        SettingsScreen(
-                            signingPubkey = cryptoService.signingPubkeyHex ?: "",
-                            ownFingerprint = ownFingerprint,
-                            encryptionPubkey = cryptoService.encryptionPubkeyHex ?: "",
-                            hubUrl = keystoreService.retrieve(KeystoreService.KEY_HUB_URL) ?: "",
-                            connectionState = connectionState,
-                            selectedTheme = keystoreService.retrieve(CacheKeys.THEME) ?: "system",
-                            onThemeChange = { theme ->
-                                keystoreService.store(CacheKeys.THEME, theme)
-                            },
-                            selectedLanguage = keystoreService.retrieve(CacheKeys.LANGUAGE) ?: "en",
-                            onLanguageChange = { lang ->
-                                keystoreService.store(CacheKeys.LANGUAGE, lang)
-                            },
-                            spokenLanguages = (keystoreService.retrieve(CacheKeys.SPOKEN_LANGUAGES) ?: "")
-                                .split(",").filter { it.isNotBlank() }.toSet(),
-                            onSpokenLanguagesChange = { langs ->
-                                keystoreService.store(CacheKeys.SPOKEN_LANGUAGES, langs.joinToString(","))
-                            },
-                            notifyCalls = (keystoreService.retrieve(CacheKeys.NOTIFY_CALLS) ?: "true") == "true",
-                            notifyShifts = (keystoreService.retrieve(CacheKeys.NOTIFY_SHIFTS) ?: "true") == "true",
-                            notifyGeneral = (keystoreService.retrieve(CacheKeys.NOTIFY_GENERAL) ?: "true") == "true",
-                            onNotifyCallsChange = { keystoreService.store(CacheKeys.NOTIFY_CALLS, it.toString()) },
-                            onNotifyShiftsChange = { keystoreService.store(CacheKeys.NOTIFY_SHIFTS, it.toString()) },
-                            onNotifyGeneralChange = { keystoreService.store(CacheKeys.NOTIFY_GENERAL, it.toString()) },
-                            transcriptionEnabled = (keystoreService.retrieve(CacheKeys.TRANSCRIPTION_ENABLED) ?: "true") == "true",
-                            transcriptionCanOptOut = (keystoreService.retrieve("transcription_can_optout") ?: "true") == "true",
-                            onTranscriptionChange = { keystoreService.store(CacheKeys.TRANSCRIPTION_ENABLED, it.toString()) },
-                            autoLockMinutes = (keystoreService.retrieve(CacheKeys.AUTO_LOCK_MINUTES) ?: "5").toIntOrNull() ?: 5,
-                            onAutoLockChange = { keystoreService.store(CacheKeys.AUTO_LOCK_MINUTES, it.toString()) },
-                            debugLogging = (keystoreService.retrieve(CacheKeys.DEBUG_LOGGING) ?: "false") == "true",
-                            onDebugLoggingChange = { keystoreService.store(CacheKeys.DEBUG_LOGGING, it.toString()) },
-                            onClearCache = {
-                                keystoreService.clearCache()
-                            },
-                            onLock = onLock,
-                            onLogout = onLogout,
-                            onPanicWipe = onPanicWipe,
-                            onNavigateToCommunications = onNavigateToCommunications,
-                            onNavigateToAdmin = onNavigateToAdmin,
-                            onNavigateToErasure = onNavigateToErasure,
-                            callPreferenceState = callPreferenceState,
-                            onCallPreferenceEvent = callPreferenceViewModel::onEvent,
-                            biometricState = BiometricSectionState(
-                                enrolled = biometricSettingsUiState.isEnrolled,
-                                verifyingPin = biometricSettingsUiState.isVerifyingPin,
-                                pinError = biometricSettingsUiState.pinError,
-                                statusMessage = biometricSettingsUiState.statusMessage,
-                                enrollCipher = biometricSettingsUiState.enrollCipher,
-                            ),
-                            onBiometricEvent = { event ->
-                                when (event) {
-                                    is BiometricSectionEvent.SubmitPin ->
-                                        biometricSettingsViewModel.beginEnrollment(event.pin)
-                                    is BiometricSectionEvent.DismissPinDialog ->
-                                        biometricSettingsViewModel.cancelEnrollment()
-                                    is BiometricSectionEvent.EnrollSucceeded ->
-                                        biometricSettingsViewModel.completeEnrollment(event.cipher)
-                                    is BiometricSectionEvent.EnrollCancelled ->
-                                        biometricSettingsViewModel.cancelEnrollment()
-                                    is BiometricSectionEvent.Disable ->
-                                        biometricSettingsViewModel.unenroll()
-                                }
-                            },
-                        )
+                        MainTab.SETTINGS -> {
+                            SettingsScreen(
+                                signingPubkey = cryptoService.signingPubkeyHex ?: "",
+                                ownFingerprint = ownFingerprint,
+                                encryptionPubkey = cryptoService.encryptionPubkeyHex ?: "",
+                                hubUrl = keystoreService.retrieve(KeystoreService.KEY_HUB_URL) ?: "",
+                                connectionState = connectionState,
+                                selectedTheme = keystoreService.retrieve(CacheKeys.THEME) ?: "system",
+                                onThemeChange = { theme ->
+                                    keystoreService.store(CacheKeys.THEME, theme)
+                                },
+                                selectedLanguage = keystoreService.retrieve(CacheKeys.LANGUAGE) ?: "en",
+                                onLanguageChange = { lang ->
+                                    keystoreService.store(CacheKeys.LANGUAGE, lang)
+                                },
+                                spokenLanguages = (keystoreService.retrieve(CacheKeys.SPOKEN_LANGUAGES) ?: "")
+                                    .split(",").filter { it.isNotBlank() }.toSet(),
+                                onSpokenLanguagesChange = { langs ->
+                                    keystoreService.store(CacheKeys.SPOKEN_LANGUAGES, langs.joinToString(","))
+                                },
+                                notifyCalls = (keystoreService.retrieve(CacheKeys.NOTIFY_CALLS) ?: "true") == "true",
+                                notifyShifts = (keystoreService.retrieve(CacheKeys.NOTIFY_SHIFTS) ?: "true") == "true",
+                                notifyGeneral = (keystoreService.retrieve(CacheKeys.NOTIFY_GENERAL) ?: "true") == "true",
+                                onNotifyCallsChange = { keystoreService.store(CacheKeys.NOTIFY_CALLS, it.toString()) },
+                                onNotifyShiftsChange = { keystoreService.store(CacheKeys.NOTIFY_SHIFTS, it.toString()) },
+                                onNotifyGeneralChange = { keystoreService.store(CacheKeys.NOTIFY_GENERAL, it.toString()) },
+                                transcriptionEnabled = (keystoreService.retrieve(CacheKeys.TRANSCRIPTION_ENABLED) ?: "true") == "true",
+                                transcriptionCanOptOut = (keystoreService.retrieve("transcription_can_optout") ?: "true") == "true",
+                                onTranscriptionChange = { keystoreService.store(CacheKeys.TRANSCRIPTION_ENABLED, it.toString()) },
+                                autoLockMinutes = (keystoreService.retrieve(CacheKeys.AUTO_LOCK_MINUTES) ?: "5").toIntOrNull() ?: 5,
+                                onAutoLockChange = { keystoreService.store(CacheKeys.AUTO_LOCK_MINUTES, it.toString()) },
+                                debugLogging = (keystoreService.retrieve(CacheKeys.DEBUG_LOGGING) ?: "false") == "true",
+                                onDebugLoggingChange = { keystoreService.store(CacheKeys.DEBUG_LOGGING, it.toString()) },
+                                onClearCache = {
+                                    keystoreService.clearCache()
+                                },
+                                onLock = onLock,
+                                onLogout = onLogout,
+                                onPanicWipe = onPanicWipe,
+                                onNavigateToCommunications = onNavigateToCommunications,
+                                onNavigateToAdmin = onNavigateToAdmin,
+                                onNavigateToErasure = onNavigateToErasure,
+                                callPreferenceState = callPreferenceState,
+                                onCallPreferenceEvent = callPreferenceViewModel::onEvent,
+                                biometricState = BiometricSectionState(
+                                    enrolled = biometricSettingsUiState.isEnrolled,
+                                    verifyingPin = biometricSettingsUiState.isVerifyingPin,
+                                    pinError = biometricSettingsUiState.pinError,
+                                    statusMessage = biometricSettingsUiState.statusMessage,
+                                    enrollCipher = biometricSettingsUiState.enrollCipher,
+                                ),
+                                onBiometricEvent = { event ->
+                                    when (event) {
+                                        is BiometricSectionEvent.SubmitPin ->
+                                            biometricSettingsViewModel.beginEnrollment(event.pin)
+                                        is BiometricSectionEvent.DismissPinDialog ->
+                                            biometricSettingsViewModel.cancelEnrollment()
+                                        is BiometricSectionEvent.EnrollSucceeded ->
+                                            biometricSettingsViewModel.completeEnrollment(event.cipher)
+                                        is BiometricSectionEvent.EnrollCancelled ->
+                                            biometricSettingsViewModel.cancelEnrollment()
+                                        is BiometricSectionEvent.Disable ->
+                                            biometricSettingsViewModel.unenroll()
+                                    }
+                                },
+                            )
+                        }
                     }
                 }
+                if (tab == MainTab.DASHBOARD) tabContent() else NoticesAboveTab(notices = hubNotices, tab = tabContent)
             }
-            if (tab == MainTab.DASHBOARD) tabContent() else NoticesAboveTab(notices = hubNotices, tab = tabContent)
         }
     }
 }

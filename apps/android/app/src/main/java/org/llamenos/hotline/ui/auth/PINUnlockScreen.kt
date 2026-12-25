@@ -150,7 +150,10 @@ fun PINUnlockScreen(
                 Spacer(Modifier.height(24.dp))
 
                 Text(
-                    text = stringResource(R.string.lock_key_wiped),
+                    // Never "wiped" when the wipe did not reach the disk (#4065).
+                    text = stringResource(
+                        if (uiState.wipeIncomplete) R.string.one_tap_wipe_incomplete else R.string.lock_key_wiped,
+                    ),
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.error,
                     textAlign = TextAlign.Center,

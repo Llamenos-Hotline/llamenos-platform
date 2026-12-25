@@ -5049,5 +5049,14 @@
     "unfinishedTitle": "A configuração da conta não foi concluída",
     "unfinishedBody": "Este dispositivo não conseguiu concluir a configuração das chaves de criptografia da sua conta. Alguns recursos protegidos não funcionarão até que isso aconteça.",
     "unfinishableBody": "A configuração da sua conta foi iniciada em outro dispositivo e não foi concluída. Entre nesse dispositivo para concluí-la ou peça um novo convite a um administrador."
+  },
+  "oneTap": {
+    "notLocked": "Não bloqueado. Toque em Bloquear novamente.",
+    "logoutNotStarted": "A saída não foi iniciada. Toque em Sair novamente.",
+    "panicWipeNotStarted": "A limpeza de emergência não foi iniciada. Toque novamente.",
+    "callNotEnded": "Chamada não encerrada. Toque em Desligar novamente.",
+    "banNotStarted": "Banir e desligar não abriu. Toque novamente.",
+    "lockFailedClosed": "O app fechou enquanto bloqueava, então talvez não tenha bloqueado. Ao fechar, suas chaves foram apagadas da memória.",
+    "wipeIncomplete": "A limpeza não terminou. Suas chaves protegidas por PIN ainda estão armazenadas neste dispositivo. Reinicie o app e tente de novo, ou desinstale o app."
   }
 }

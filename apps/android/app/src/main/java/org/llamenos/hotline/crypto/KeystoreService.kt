@@ -14,6 +14,10 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import org.llamenos.hotline.logging.AppLog
 
 /**
  * PIN lockout state for brute-force protection.
@@ -32,6 +36,11 @@ sealed class PinLockoutState {
     data class LockedOut(val until: Long) : PinLockoutState()
     /** Too many failed attempts — all keys have been wiped. */
     data object Wiped : PinLockoutState()
+    /**
+     * Too many failed attempts, and the wipe did not reach the disk: the PIN-encrypted keys
+     * are still stored on this device (#4065). Never shown as wiped.
+     */
+    data object WipeIncomplete : PinLockoutState()
 }
 
 /**
@@ -104,14 +113,130 @@ class KeystoreService @Inject constructor(
             masterKey,
             EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
             EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM,
-        )
+        ).also(::finishPendingWipe)
+    }
+
+    private val _wipeIncomplete = MutableStateFlow(false)
+
+    /**
+     * Whether a clear or wipe of this store did not reach the disk, and the user has not yet
+     * dismissed the notice that says so (#4065). The PIN-encrypted keys are then still on the
+     * device, though this process no longer reads them: a failed commit has already emptied
+     * the in-memory copy.
+     */
+    val wipeIncomplete: StateFlow<Boolean> = _wipeIncomplete.asStateFlow()
+
+    /** The user has read the notice behind [wipeIncomplete]. */
+    fun acknowledgeWipeIncomplete() {
+        _wipeIncomplete.value = false
+    }
+
+    /**
+     * The identities ([identityOf]) a clear that failed in THIS run was meant to destroy, or
+     * null. Kept in memory because a failed commit has already emptied the store's in-memory
+     * copy: from here on this process cannot read what is still on the disk, so the identities
+     * are remembered from before the clear. A set, because an identity written after the
+     * failure and wiped in turn may be on the disk as well.
+     */
+    private var unfinishedWipe: Set<String>? = null
+
+    /** Serialises clears and writes against [unfinishedWipe]. Never held while opening the store. */
+    private val wipeLock = Any()
+
+    /**
+     * Deletes every entry, synchronously, and answers whether that reached the disk. A clear
+     * that did not is tried once more; if that fails too, [wipeIncomplete] tells the user the
+     * keys are still on the device. Synchronous because a lock that follows may end the
+     * process (#4065), and a write still queued then never reaches the disk.
+     */
+    private fun clearToDisk(what: String, target: SharedPreferences = prefs): Boolean = synchronized(wipeLock) {
+        clearToDiskLocked(what, target)
+    }
+
+    private fun clearToDiskLocked(what: String, target: SharedPreferences): Boolean {
+        val current = identityOf(target)
+        val doomed = (unfinishedWipe.orEmpty() + current - NO_IDENTITY).ifEmpty { setOf(NO_IDENTITY) }
+        // Written ahead of the clear, apart from the store, so a clear that fails, or a process
+        // that dies part-way through it, is finished the next time the store opens. It names
+        // the identities it is for, so it can never destroy one created after it.
+        if (!pendingWipe.edit().putStringSet(KEY_WIPE_PENDING, doomed).commit()) {
+            AppLog.e(TAG, "The pending-wipe flag did not reach the disk", detail = what)
+        }
+        if (target.edit().clear().commit() || target.edit().clear().commit()) {
+            unfinishedWipe = null
+            forgetPendingWipe(what)
+            return true
+        }
+        unfinishedWipe = doomed
+        AppLog.e(TAG, "A keystore clear did not reach the disk; the stored keys remain", detail = what)
+        _wipeIncomplete.value = true
+        return false
+    }
+
+    /**
+     * Removes the pending-wipe flag once its clear is done. A removal that does not reach the
+     * disk leaves a flag naming identities that are gone; [finishPendingWipe] drops it at the
+     * next launch rather than act on it.
+     */
+    private fun forgetPendingWipe(what: String) {
+        if (!pendingWipe.edit().remove(KEY_WIPE_PENDING).commit() &&
+            !pendingWipe.edit().remove(KEY_WIPE_PENDING).commit()
+        ) {
+            AppLog.w(TAG, "The pending-wipe flag could not be removed; the next launch drops it", detail = what)
+        }
+    }
+
+    /**
+     * Whether a clear has not yet reached the disk ([clearToDisk]). Plain preferences, apart
+     * from the store, holding nothing but the doomed identities' [identityOf]: a wipe the user
+     * or an admin asked for stays asked for until it is done.
+     */
+    private val pendingWipe: SharedPreferences by lazy {
+        context.getSharedPreferences(PENDING_WIPE_PREFS, Context.MODE_PRIVATE)
+    }
+
+    /**
+     * Finishes a clear an earlier run did not get to the disk, as the store opens (once per
+     * process, before anything reads it): the keys left behind are ones someone asked to
+     * destroy, so the app must never offer to unlock them. It acts only on an identity the
+     * clear was for. A flag naming none of the identity stored now is left over from a clear
+     * that did reach the disk (only the flag's removal did not), and that identity was created
+     * since: the flag is dropped, never acted on. A clear that fails again tells the user
+     * ([wipeIncomplete]).
+     */
+    private fun finishPendingWipe(store: SharedPreferences) {
+        val doomed = pendingWipe.getStringSet(KEY_WIPE_PENDING, null)?.toSet() ?: return
+        synchronized(wipeLock) {
+            if (identityOf(store) in doomed) {
+                unfinishedWipe = doomed
+                clearToDiskLocked("Finishing an interrupted wipe", store)
+            } else {
+                AppLog.w(TAG, "Dropping a pending-wipe flag for an identity that is no longer stored")
+                forgetPendingWipe("Dropping a stale pending-wipe flag")
+            }
+        }
     }
 
     /**
      * Store a string value under the given key. The value is encrypted at rest.
      */
     override fun store(key: String, value: String) {
-        prefs.edit().putString(key, value).apply()
+        val store = prefs
+        synchronized(wipeLock) {
+            if (unfinishedWipe == null) {
+                store.edit().putString(key, value).apply()
+                return
+            }
+            // A clear failed earlier in this run, and emptied the in-memory copy: everything it
+            // holds now was written since. The clear is never run again over it (that would
+            // destroy what was written since, a new identity included). This write is committed
+            // instead: a commit writes the whole in-memory copy over the file, so once one
+            // reaches the disk, nothing the clear was meant to destroy is left there.
+            if (store.edit().putString(key, value).commit()) {
+                unfinishedWipe = null
+                forgetPendingWipe("A write after a failed clear reached the disk")
+            }
+        }
     }
 
     /**
@@ -129,11 +254,10 @@ class KeystoreService @Inject constructor(
     }
 
     /**
-     * Clear all stored values. Used during account reset / logout.
+     * Clear all stored values. Used during account reset / logout. Answers whether the clear
+     * reached the disk (see [clearToDisk]).
      */
-    override fun clear() {
-        prefs.edit().clear().apply()
-    }
+    override fun clear(): Boolean = clearToDisk("Clearing the keystore")
 
     /**
      * Check whether a key exists in the store.
@@ -160,11 +284,15 @@ class KeystoreService @Inject constructor(
      *   - [PinLockoutState.Unlocked] if PIN entry is allowed
      *   - [PinLockoutState.LockedOut] if the user must wait
      *   - [PinLockoutState.Wiped] if keys were wiped due to too many attempts
+     *   - [PinLockoutState.WipeIncomplete] if that wipe still does not reach the disk
      */
     fun checkLockoutState(): PinLockoutState {
         val attempts = prefs.getInt(KEY_FAILED_ATTEMPTS, 0)
         if (attempts >= MAX_ATTEMPTS) {
-            return PinLockoutState.Wiped
+            // A completed wipe clears this counter too, so it is only still here when the
+            // lockout's wipe did not reach the disk: the keys are still stored. Try it again,
+            // and say "wiped" only if it takes (#4065).
+            return if (wipeAllKeys()) PinLockoutState.Wiped else PinLockoutState.WipeIncomplete
         }
 
         val lockoutUntil = prefs.getLong(KEY_LOCKOUT_UNTIL, 0L)
@@ -194,10 +322,7 @@ class KeystoreService @Inject constructor(
             in 5..6 -> 30_000L
             in 7..8 -> 120_000L
             9 -> 600_000L
-            else -> {
-                wipeAllKeys()
-                return PinLockoutState.Wiped
-            }
+            else -> return if (wipeAllKeys()) PinLockoutState.Wiped else PinLockoutState.WipeIncomplete
         }
 
         if (lockoutMs > 0) {
@@ -229,10 +354,12 @@ class KeystoreService @Inject constructor(
     /**
      * Destroy all encrypted storage. Called during remote device wipe.
      * Removes all EncryptedSharedPreferences entries and invalidates the MasterKey.
+     * Answers whether the entries' removal reached the disk (see [clearToDisk]); the
+     * Keystore keys are deleted either way.
      */
-    fun wipeAll() {
-        // Clear ALL EncryptedSharedPreferences — no hardcoded key list
-        prefs.edit().clear().apply()
+    fun wipeAll(): Boolean {
+        // Clear ALL EncryptedSharedPreferences — no hardcoded key list.
+        val cleared = clearToDisk("Wiping the keystore")
         // Also delete the MasterKey and wake key from AndroidKeyStore
         try {
             val keyStore = java.security.KeyStore.getInstance("AndroidKeyStore")
@@ -242,15 +369,14 @@ class KeystoreService @Inject constructor(
         } catch (_: Exception) {
             // KeyStore may not be available on all devices
         }
+        return cleared
     }
 
     /**
      * Wipe all stored keys. Called when max PIN attempts are exceeded.
-     * This is a destructive, irrecoverable operation.
+     * This is a destructive, irrecoverable operation. Answers whether it reached the disk.
      */
-    private fun wipeAllKeys() {
-        prefs.edit().clear().apply()
-    }
+    private fun wipeAllKeys(): Boolean = clearToDisk("Wiping the keys")
 
     // ── Biometric-protected PIN storage ─────────────────────────────────────
 
@@ -395,6 +521,21 @@ class KeystoreService @Inject constructor(
 
     companion object {
         private const val PREFS_FILE_NAME = "llamenos_secure_prefs"
+        private const val PENDING_WIPE_PREFS = "key_wipe_pending"
+        private const val KEY_WIPE_PENDING = "wipe_pending_for"
+        private const val NO_IDENTITY = "none"
+
+        /**
+         * Names the identity [store] holds, for the pending-wipe flag: a SHA-256 of its
+         * PIN-encrypted keys (already ciphertext, so the hash says nothing about the user), or
+         * [NO_IDENTITY]. A new identity has new keys, so it never matches a doomed one.
+         */
+        internal fun identityOf(store: SharedPreferences): String {
+            val keys = store.getString(KEY_ENCRYPTED_KEYS, null) ?: return NO_IDENTITY
+            return java.security.MessageDigest.getInstance("SHA-256")
+                .digest(keys.toByteArray(Charsets.UTF_8))
+                .joinToString("") { "%02x".format(it) }
+        }
 
         /** Maximum PIN attempts before key wipe. */
         const val MAX_ATTEMPTS = 10
@@ -427,5 +568,6 @@ class KeystoreService @Inject constructor(
         private const val BIOMETRIC_TRANSFORMATION = "AES/GCM/NoPadding"
         private const val BIOMETRIC_KEY_SIZE = 256
         private const val BIOMETRIC_GCM_TAG_LENGTH = 128
+        private const val TAG = "KeystoreService"
     }
 }

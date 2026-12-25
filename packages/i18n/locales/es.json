@@ -5050,5 +5050,14 @@
     "unfinishedTitle": "La configuración de la cuenta no ha terminado",
     "unfinishedBody": "Este dispositivo no pudo terminar de configurar las claves de cifrado de tu cuenta. Algunas funciones protegidas no funcionarán hasta que lo haga.",
     "unfinishableBody": "La configuración de tu cuenta se inició en otro dispositivo y no terminó. Inicia sesión en ese dispositivo para terminarla o pide a un administrador una nueva invitación."
+  },
+  "oneTap": {
+    "notLocked": "No se bloqueó. Toca Bloquear de nuevo.",
+    "logoutNotStarted": "No se inició el cierre de sesión. Toca Cerrar sesión de nuevo.",
+    "panicWipeNotStarted": "El borrado de emergencia no se inició. Tócalo de nuevo.",
+    "callNotEnded": "La llamada no terminó. Toca Colgar de nuevo.",
+    "banNotStarted": "No se abrió Bloquear y colgar. Tócalo de nuevo.",
+    "lockFailedClosed": "La app se cerró mientras se bloqueaba, así que puede que no se haya bloqueado. Al cerrarse, tus claves se borraron de la memoria.",
+    "wipeIncomplete": "El borrado no terminó. Tus claves protegidas con PIN siguen guardadas en este dispositivo. Reinicia la app e inténtalo de nuevo, o desinstala la app."
   }
 }

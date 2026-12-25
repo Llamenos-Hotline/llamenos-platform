@@ -5049,5 +5049,14 @@
     "unfinishedTitle": "Chưa hoàn tất thiết lập tài khoản",
     "unfinishedBody": "Thiết bị này không thể hoàn tất việc thiết lập khóa mã hóa cho tài khoản của bạn. Một số tính năng được bảo vệ sẽ không hoạt động cho đến khi hoàn tất.",
     "unfinishableBody": "Việc thiết lập tài khoản của bạn đã bắt đầu trên một thiết bị khác và chưa hoàn tất. Hãy đăng nhập trên thiết bị đó để hoàn tất, hoặc yêu cầu quản trị viên gửi lời mời mới."
+  },
+  "oneTap": {
+    "notLocked": "Chưa khóa. Hãy nhấn Khóa lần nữa.",
+    "logoutNotStarted": "Chưa bắt đầu đăng xuất. Hãy nhấn Đăng xuất lần nữa.",
+    "panicWipeNotStarted": "Chưa bắt đầu xóa khẩn cấp. Hãy nhấn lại lần nữa.",
+    "callNotEnded": "Cuộc gọi chưa kết thúc. Hãy nhấn Gác máy lần nữa.",
+    "banNotStarted": "Chưa mở Chặn và gác máy. Hãy nhấn lại lần nữa.",
+    "lockFailedClosed": "Ứng dụng đã đóng trong khi đang khóa nên có thể chưa khóa được. Việc đóng đã xóa khóa của bạn khỏi bộ nhớ.",
+    "wipeIncomplete": "Việc xóa chưa hoàn tất. Các khóa được bảo vệ bằng PIN của bạn vẫn đang được lưu trên thiết bị này. Hãy khởi động lại ứng dụng và thử lại, hoặc gỡ cài đặt ứng dụng."
   }
 }

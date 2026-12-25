@@ -5053,5 +5053,14 @@
     "unfinishedTitle": "Man xk'is ta ri ub'anik ri cuenta",
     "unfinishedBody": "Ri aparato ri' man xkowin ta xuk'isij ri ub'anik ri llave cifrado re ri cuenta. Jujun chi ri samaj ri chajim man keb'ek ta k'a xk'isik.",
     "unfinishableBody": "Ri ub'anik ri cuenta xtikitaj pa jun chik aparato xuquje' man xk'is ta. Katok pa ri aparato ri' rech kak'isij, on katz'onoj jun k'ak' invitación che jun administrador."
+  },
+  "oneTap": {
+    "notLocked": "Man xtz'apix ta. Tapitz'a' chi jumul Titz'apix.",
+    "logoutNotStarted": "Man xtikir ta ri elik. Tapitz'a' chi jumul Tel.",
+    "panicWipeNotStarted": "Man xtikir ta ri Ruyujik Etamab'al rech K'ayewal. Tapitz'a' chi jumul.",
+    "callNotEnded": "Man xk'is ta ri oyonik. Tapitz'a' chi jumul Tiq'at.",
+    "banNotStarted": "Man xjaqataj ta ri Tq'atex xuquje' tiq'at. Tapitz'a' chi jumul.",
+    "lockFailedClosed": "Ri app xtz'apix toq xutz'apij rib', rumal ri' rajawaxik man xtz'apix ta. Ri utz'apixik xusach ri awe laweem pa ri na'tab'al.",
+    "wipeIncomplete": "Man xkꞌis ta ri ruyujik. Ri awetal chajital rikꞌ ri PIN kꞌa kꞌo na pa re kꞌuxlabꞌal reꞌ. Chatikibꞌa chik ri app xuqujeʼ tarayij chik, on chawesaj ri app."
   }
 }

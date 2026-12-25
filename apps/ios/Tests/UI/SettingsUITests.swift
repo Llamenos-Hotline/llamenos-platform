@@ -293,4 +293,47 @@ final class SettingsUITests: BaseUITest {
             XCTAssertTrue(found, "Should return to login screen after logout")
         }
     }
+
+    // MARK: - One-tap controls under a late banner (#4065)
+
+    /// Relaunch so a banner lands above Settings the moment a finger goes down.
+    private func relaunchWithBannerOnPress() {
+        app.terminate()
+        app.launchArguments.append(Self.bannerOnPressArgument)
+        launchAuthenticated()
+        navigateToSettings()
+    }
+
+    func testLockLocksWhenABannerLandsMidPress() {
+        given("a banner will land above Settings while my finger is on Lock") {
+            relaunchWithBannerOnPress()
+        }
+        when("I press Lock and the banner lands before I lift") {
+            pressThroughLateBanner(scrollToFind("settings-lock-app", maxSwipes: 10))
+        }
+        then("the app is locked") {
+            XCTAssertTrue(
+                find("pin-input").waitForExistence(timeout: Self.eventBackstop),
+                "A press on Lock must lock, whatever lands above it"
+            )
+        }
+    }
+
+    func testLogoutAsksToConfirmWhenABannerLandsMidPress() {
+        given("a banner will land above Settings while my finger is on Log Out") {
+            relaunchWithBannerOnPress()
+        }
+        when("I press Log Out and the banner lands before I lift") {
+            pressThroughLateBanner(scrollToFind("settings-logout", maxSwipes: 10))
+        }
+        then("Log Out asks me to confirm, and never silently does nothing") {
+            let alert = app.alerts.firstMatch
+            XCTAssertTrue(
+                alert.waitForExistence(timeout: Self.eventBackstop),
+                "The tap on Log Out must reach it"
+                    + (find("settings-logout-missed").exists ? " (the missed-tap notice showed instead)" : "")
+            )
+            XCTAssertTrue(alert.buttons["Logout"].exists, "It is the logout confirmation")
+        }
+    }
 }

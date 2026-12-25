@@ -5048,5 +5048,14 @@
     "unfinishedTitle": "账户设置尚未完成",
     "unfinishedBody": "此设备未能完成你账户加密密钥的设置。在完成之前，部分受保护的功能将无法使用。",
     "unfinishableBody": "你的账户设置是在另一台设备上开始的，但尚未完成。请在该设备上登录以完成设置，或请管理员发送新的邀请。"
+  },
+  "oneTap": {
+    "notLocked": "未锁定。请再次点按“锁定”。",
+    "logoutNotStarted": "未开始退出登录。请再次点按“退出登录”。",
+    "panicWipeNotStarted": "紧急清除未开始。请再点按一次。",
+    "callNotEnded": "通话未结束。请再次点按“挂断”。",
+    "banNotStarted": "“封禁并挂断”未打开。请再点按一次。",
+    "lockFailedClosed": "应用在锁定过程中关闭，因此可能没有锁定。关闭已从内存中清除你的密钥。",
+    "wipeIncomplete": "清除未完成。受 PIN 保护的密钥仍存储在此设备上。请重启应用后重试，或卸载应用。"
   }
 }

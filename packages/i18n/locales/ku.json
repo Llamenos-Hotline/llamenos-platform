@@ -5047,5 +5047,14 @@
     "unfinishedTitle": "Sazkirina hesabê neqediyaye",
     "unfinishedBody": "Vê amûrê nikarîbû sazkirina mifteyên şîfrekirinê yên hesabê te biqedîne. Hin taybetmendiyên parastî heta ku biqede naxebitin.",
     "unfinishableBody": "Sazkirina hesabê te li ser amûreke din dest pê kir û neqediya. Ji bo qedandina wê li ser wê amûrê têkeve, an ji rêveberekî vexwendineke nû bixwaze."
+  },
+  "oneTap": {
+    "notLocked": "Nehat kilîtkirin. Dîsa li Kilît Bike bitikîne.",
+    "logoutNotStarted": "Derketin dest pê nekir. Dîsa li Derkeve bitikîne.",
+    "panicWipeNotStarted": "Paqijkirina acîl dest pê nekir. Dîsa lê bitikîne.",
+    "callNotEnded": "Bang neqediya. Dîsa li Biqede bitikîne.",
+    "banNotStarted": "Asteng bike û biqede venebû. Dîsa lê bitikîne.",
+    "lockFailedClosed": "Sepan dema kilît dibû hat girtin, ji ber vê yekê dibe ku kilît nebûbe. Girtinê mifteyên te ji bîrê paqij kirin.",
+    "wipeIncomplete": "Paqijkirin temam nebû. Mifteyên te yên bi PIN parastî hîn li ser vê cîhazê tomarkirî ne. Sepanê ji nû ve dest pê bike û dîsa biceribîne, an jî sepanê rake."
   }
 }

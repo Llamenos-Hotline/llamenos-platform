@@ -53,6 +53,9 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import org.llamenos.hotline.R
 import org.llamenos.hotline.model.ActiveCall
+import org.llamenos.hotline.ui.components.MissedTapNotice
+import org.llamenos.hotline.ui.components.rememberOneTapGuard
+import org.llamenos.hotline.ui.components.reportMissedTap
 
 /**
  * In-call action card shown on the dashboard when the volunteer has an active call.
@@ -86,6 +89,9 @@ fun ActiveCallCard(
     modifier: Modifier = Modifier,
 ) {
     var showBanDialog by remember { mutableStateOf(false) }
+    // Hang up and Ban & hang up say so when a tap on them did not take (#4065).
+    val hangupTap = rememberOneTapGuard()
+    val banTap = rememberOneTapGuard()
     var banReason by remember { mutableStateOf("") }
 
     Card(
@@ -117,14 +123,15 @@ fun ActiveCallCard(
             ) {
                 // Hang up button
                 Button(
-                    onClick = onHangup,
+                    onClick = { hangupTap.run(onHangup) },
                     enabled = !isHangingUp,
                     colors = ButtonDefaults.buttonColors(
                         containerColor = MaterialTheme.colorScheme.error,
                     ),
                     modifier = Modifier
                         .weight(1f)
-                        .testTag("hangup-button"),
+                        .testTag("hangup-button")
+                        .reportMissedTap(hangupTap, enabled = !isHangingUp),
                 ) {
                     Icon(
                         imageVector = Icons.Filled.PhoneDisabled,
@@ -163,19 +170,25 @@ fun ActiveCallCard(
                     )
                 }
             }
+            MissedTapNotice(
+                hangupTap,
+                R.string.one_tap_call_not_ended,
+                Modifier.padding(top = 8.dp).testTag("hangup-missed"),
+            )
 
             Spacer(Modifier.height(8.dp))
 
-            // Ban & Hang Up button (full width)
+            // Ban & Hang Up button (full width). It opens the reason dialog, which confirms.
             OutlinedButton(
-                onClick = { showBanDialog = true },
+                onClick = { banTap.run { showBanDialog = true } },
                 border = BorderStroke(
                     1.5.dp,
                     MaterialTheme.colorScheme.error.copy(alpha = 0.5f),
                 ),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .testTag("ban-hangup-button"),
+                    .testTag("ban-hangup-button")
+                    .reportMissedTap(banTap),
             ) {
                 Icon(
                     imageVector = Icons.Filled.Block,
@@ -189,6 +202,11 @@ fun ActiveCallCard(
                     color = MaterialTheme.colorScheme.error,
                 )
             }
+            MissedTapNotice(
+                banTap,
+                R.string.one_tap_ban_not_started,
+                Modifier.padding(top = 8.dp).testTag("ban-hangup-missed"),
+            )
 
             Spacer(Modifier.height(8.dp))
 

@@ -149,7 +149,9 @@ class M1CapabilityProbe {
         compose.onNodeWithTag("lock-button").performClick()
         val lockedFromDashboard = pollFor(10_000) { has("pin-pad") && !has("dashboard-title") }
         probe("auth", "dashboard lock-button → PIN pad shown=$lockedFromDashboard; keys unlocked=${crypto().isUnlocked}")
-        check(lockedFromDashboard) { fail("auth", "the lock button left the dashboard on screen; tags=${visibleTags()}") }
+        check(lockedFromDashboard) {
+            fail("auth", "the lock button left the dashboard on screen: ${lockOutcome("lock-missed")}; tags=${visibleTags()}")
+        }
 
         enterPin("87654321")
         val wrongRejected = pollFor(5_000) { has("pin-error") } && !has("dashboard-title")
@@ -161,7 +163,9 @@ class M1CapabilityProbe {
         scrollClick("auth", "settings-lock-button")
         val lockedFromSettings = pollFor(10_000) { has("pin-pad") && !has("dashboard-title") }
         probe("auth", "Settings → Lock → PIN pad shown=$lockedFromSettings; keys unlocked=${crypto().isUnlocked}")
-        check(lockedFromSettings) { fail("auth", "Settings → Lock left the app unlocked on screen; tags=${visibleTags()}") }
+        check(lockedFromSettings) {
+            fail("auth", "Settings → Lock left the app unlocked on screen: ${lockOutcome("settings-lock-missed")}; tags=${visibleTags()}")
+        }
         unlockWithPin("auth", "after Settings lock")
 
         scenario?.close()
@@ -769,6 +773,23 @@ class M1CapabilityProbe {
     private fun enterPin(pin: String) {
         for (d in pin) compose.onNodeWithTag("pin-$d").performScrollTo().performClick()
         compose.waitForIdle()
+    }
+
+    /**
+     * Why a Lock tap did not bring up the PIN pad (#4065). Each cause needs a different fix:
+     *  - the lock ran, and the screen did not follow it (the crypto service's state says locked);
+     *  - the press reached the Lock button but not the lock: the button's missed-tap notice
+     *    ([missedTag]) is on screen, saying "Not locked";
+     *  - the press never reached the Lock button: no notice, and the lock did not run.
+     * The wait before this is unchanged: this only names what the failure was.
+     */
+    private fun lockOutcome(missedTag: String): String = when {
+        !crypto().unlockedState.value ->
+            "the lock ran (unlockedState=false, keys unlocked=${crypto().isUnlocked}) but the PIN pad did not appear"
+        has(missedTag) ->
+            "the tap reached the Lock button but not the lock; the app said '${textOf(missedTag)}'"
+        else ->
+            "the tap never reached the Lock button (no missed-tap notice) and the lock did not run"
     }
 
     private fun tapTab(tag: String) {

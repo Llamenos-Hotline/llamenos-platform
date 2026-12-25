@@ -5048,5 +5048,14 @@
     "unfinishedTitle": "Hesap kurulumu tamamlanmadı",
     "unfinishedBody": "Bu cihaz hesabınızın şifreleme anahtarlarının kurulumunu tamamlayamadı. Tamamlanana kadar bazı korumalı özellikler çalışmayacak.",
     "unfinishableBody": "Hesabınızın kurulumu başka bir cihazda başlatıldı ve tamamlanmadı. Tamamlamak için o cihazda oturum açın veya bir yöneticiden yeni bir davet isteyin."
+  },
+  "oneTap": {
+    "notLocked": "Kilitlenmedi. Kilitle'ye yeniden dokunun.",
+    "logoutNotStarted": "Çıkış başlamadı. Çıkış yap'a yeniden dokunun.",
+    "panicWipeNotStarted": "Acil silme başlamadı. Yeniden dokunun.",
+    "callNotEnded": "Arama sonlandırılmadı. Kapat'a yeniden dokunun.",
+    "banNotStarted": "Engelle ve kapat açılmadı. Yeniden dokunun.",
+    "lockFailedClosed": "Uygulama kilitlenirken kapandı, bu yüzden kilitlenmemiş olabilir. Kapanma, anahtarlarınızı bellekten sildi.",
+    "wipeIncomplete": "Silme işlemi tamamlanmadı. PIN ile korunan anahtarlarınız hâlâ bu cihazda kayıtlı. Uygulamayı yeniden başlatıp tekrar deneyin veya uygulamayı kaldırın."
   }
 }
