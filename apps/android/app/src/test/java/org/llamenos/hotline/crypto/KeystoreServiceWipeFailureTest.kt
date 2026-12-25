@@ -197,7 +197,7 @@ class KeystoreServiceWipeFailureTest {
     }
 
     @Test
-    fun `a wipe still pending in this run is retried before anything new is stored, and then forgotten`() {
+    fun `a wipe still pending in this run is finished by the next write that reaches the disk, and then forgotten`() {
         commitsSucceedOn(null)
         assertFalse("a logout whose clear failed", service.clear())
 
@@ -206,11 +206,42 @@ class KeystoreServiceWipeFailureTest {
         commitsSucceedOn(1)
         service.store(KeystoreService.KEY_ENCRYPTED_KEYS, "the new identity")
 
-        assertEquals("the pending wipe went first", 1, commits)
-        verify { editor.putString(KeystoreService.KEY_ENCRYPTED_KEYS, "the new identity") }
+        assertEquals("the write is committed, not queued", 1, commits)
+        verify(exactly = 2) { editor.clear() }
+        assertEquals("the new identity", storedKeys)
 
         // The next launch must not wipe the new identity.
         open(KeystoreService(context))
+        assertEquals(1, commits)
+        assertEquals("the new identity", storedKeys)
+    }
+
+    @Test
+    fun `an identity written after a failed clear is never cleared by that clear`() {
+        commitsSucceedOn(null)
+        assertFalse(service.wipeAll())
+
+        // Identity B goes in while the disk still refuses, then the disk recovers.
+        service.store(KeystoreService.KEY_ENCRYPTED_KEYS, "identity B")
+        commitsSucceedOn(commits + 1)
+        service.store(KeystoreService.KEY_DEVICE_ID, "device B")
+
+        verify(exactly = 2) { editor.clear() }
+        assertEquals("identity B", storedKeys)
+    }
+
+    @Test
+    fun `a wipe of an identity written after a failed clear destroys it at the next launch`() {
+        commitsSucceedOn(null)
+        assertFalse("A's wipe fails", service.wipeAll())
+        service.store(KeystoreService.KEY_ENCRYPTED_KEYS, "identity B")
+        assertFalse("and so does B's", service.wipeAll())
+
+        commits = 0
+        commitsSucceedOn(1)
+        open(KeystoreService(context))
+
+        assertEquals("B is destroyed at the next launch", null, storedKeys)
         assertEquals(1, commits)
     }
 
@@ -232,14 +263,14 @@ class KeystoreServiceWipeFailureTest {
      * the flag is written, but its removal after a clear that did take is lost.
      */
     private fun contextWhoseFlagRemovalFails(): Context {
-        val values = mutableMapOf<String, String>()
+        val values = mutableMapOf<String, Set<String>>()
         val pending = mockk<SharedPreferences>()
-        every { pending.getString(any(), any()) } answers { values[firstArg()] ?: secondArg() }
+        every { pending.getStringSet(any(), any()) } answers { values[firstArg()] ?: secondArg() }
         every { pending.edit() } answers {
-            val staged = mutableMapOf<String, String>()
+            val staged = mutableMapOf<String, Set<String>>()
             var removing = false
             val edit = mockk<SharedPreferences.Editor>()
-            every { edit.putString(any(), any()) } answers {
+            every { edit.putStringSet(any(), any()) } answers {
                 staged[firstArg()] = secondArg()
                 edit
             }

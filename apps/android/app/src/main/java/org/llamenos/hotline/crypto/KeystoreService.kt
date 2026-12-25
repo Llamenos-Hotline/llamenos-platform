@@ -132,13 +132,16 @@ class KeystoreService @Inject constructor(
     }
 
     /**
-     * The identity a clear that failed in THIS run was meant to destroy ([identityOf]), or
+     * The identities ([identityOf]) a clear that failed in THIS run was meant to destroy, or
      * null. Kept in memory because a failed commit has already emptied the store's in-memory
-     * copy: from here on this process cannot read what is still on the disk, so the identity
-     * is remembered from before the clear.
+     * copy: from here on this process cannot read what is still on the disk, so the identities
+     * are remembered from before the clear. A set, because an identity written after the
+     * failure and wiped in turn may be on the disk as well.
      */
-    @Volatile
-    private var unfinishedWipe: String? = null
+    private var unfinishedWipe: Set<String>? = null
+
+    /** Serialises clears and writes against [unfinishedWipe]. Never held while opening the store. */
+    private val wipeLock = Any()
 
     /**
      * Deletes every entry, synchronously, and answers whether that reached the disk. A clear
@@ -146,12 +149,17 @@ class KeystoreService @Inject constructor(
      * keys are still on the device. Synchronous because a lock that follows may end the
      * process (#4065), and a write still queued then never reaches the disk.
      */
-    private fun clearToDisk(what: String, target: SharedPreferences = prefs): Boolean {
-        val doomed = unfinishedWipe ?: identityOf(target)
+    private fun clearToDisk(what: String, target: SharedPreferences = prefs): Boolean = synchronized(wipeLock) {
+        clearToDiskLocked(what, target)
+    }
+
+    private fun clearToDiskLocked(what: String, target: SharedPreferences): Boolean {
+        val current = identityOf(target)
+        val doomed = (unfinishedWipe.orEmpty() + current - NO_IDENTITY).ifEmpty { setOf(NO_IDENTITY) }
         // Written ahead of the clear, apart from the store, so a clear that fails, or a process
         // that dies part-way through it, is finished the next time the store opens. It names
-        // the identity it is for, so it can never destroy one created after it.
-        if (!pendingWipe.edit().putString(KEY_WIPE_PENDING, doomed).commit()) {
+        // the identities it is for, so it can never destroy one created after it.
+        if (!pendingWipe.edit().putStringSet(KEY_WIPE_PENDING, doomed).commit()) {
             AppLog.e(TAG, "The pending-wipe flag did not reach the disk", detail = what)
         }
         if (target.edit().clear().commit() || target.edit().clear().commit()) {
@@ -167,7 +175,7 @@ class KeystoreService @Inject constructor(
 
     /**
      * Removes the pending-wipe flag once its clear is done. A removal that does not reach the
-     * disk leaves a flag naming an identity that is gone; [finishPendingWipe] drops it at the
+     * disk leaves a flag naming identities that are gone; [finishPendingWipe] drops it at the
      * next launch rather than act on it.
      */
     private fun forgetPendingWipe(what: String) {
@@ -180,7 +188,7 @@ class KeystoreService @Inject constructor(
 
     /**
      * Whether a clear has not yet reached the disk ([clearToDisk]). Plain preferences, apart
-     * from the store, holding nothing but the doomed identity's [identityOf]: a wipe the user
+     * from the store, holding nothing but the doomed identities' [identityOf]: a wipe the user
      * or an admin asked for stays asked for until it is done.
      */
     private val pendingWipe: SharedPreferences by lazy {
@@ -190,19 +198,22 @@ class KeystoreService @Inject constructor(
     /**
      * Finishes a clear an earlier run did not get to the disk, as the store opens (once per
      * process, before anything reads it): the keys left behind are ones someone asked to
-     * destroy, so the app must never offer to unlock them. It acts only on the identity the
-     * clear was for. A flag naming another one is left over from a clear that did reach the
-     * disk (only the flag's removal did not), and the identity stored now was created since:
-     * it is dropped, never acted on. A clear that fails again tells the user ([wipeIncomplete]).
+     * destroy, so the app must never offer to unlock them. It acts only on an identity the
+     * clear was for. A flag naming none of the identity stored now is left over from a clear
+     * that did reach the disk (only the flag's removal did not), and that identity was created
+     * since: the flag is dropped, never acted on. A clear that fails again tells the user
+     * ([wipeIncomplete]).
      */
     private fun finishPendingWipe(store: SharedPreferences) {
-        val doomed = pendingWipe.getString(KEY_WIPE_PENDING, null) ?: return
-        if (doomed == identityOf(store)) {
-            unfinishedWipe = doomed
-            clearToDisk("Finishing an interrupted wipe", store)
-        } else {
-            AppLog.w(TAG, "Dropping a pending-wipe flag for an identity that is no longer stored")
-            forgetPendingWipe("Dropping a stale pending-wipe flag")
+        val doomed = pendingWipe.getStringSet(KEY_WIPE_PENDING, null)?.toSet() ?: return
+        synchronized(wipeLock) {
+            if (identityOf(store) in doomed) {
+                unfinishedWipe = doomed
+                clearToDiskLocked("Finishing an interrupted wipe", store)
+            } else {
+                AppLog.w(TAG, "Dropping a pending-wipe flag for an identity that is no longer stored")
+                forgetPendingWipe("Dropping a stale pending-wipe flag")
+            }
         }
     }
 
@@ -211,11 +222,21 @@ class KeystoreService @Inject constructor(
      */
     override fun store(key: String, value: String) {
         val store = prefs
-        // A wipe still pending in this run (its clear failed) is retried before anything new
-        // goes in. Done, it no longer threatens what is stored next; failed again, the user
-        // has been told, and the next launch wipes again.
-        if (unfinishedWipe != null) clearToDisk("Finishing a wipe before storing", store)
-        store.edit().putString(key, value).apply()
+        synchronized(wipeLock) {
+            if (unfinishedWipe == null) {
+                store.edit().putString(key, value).apply()
+                return
+            }
+            // A clear failed earlier in this run, and emptied the in-memory copy: everything it
+            // holds now was written since. The clear is never run again over it (that would
+            // destroy what was written since, a new identity included). This write is committed
+            // instead: a commit writes the whole in-memory copy over the file, so once one
+            // reaches the disk, nothing the clear was meant to destroy is left there.
+            if (store.edit().putString(key, value).commit()) {
+                unfinishedWipe = null
+                forgetPendingWipe("A write after a failed clear reached the disk")
+            }
+        }
     }
 
     /**
