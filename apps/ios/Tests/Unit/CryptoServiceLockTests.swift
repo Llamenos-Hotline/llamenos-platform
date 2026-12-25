@@ -363,28 +363,40 @@ struct PendingWipeTests {
         #expect(keychain.pendingWipe.recordedIdentity == "the identity a wipe was for")
     }
 
-    /// A wipe of identity A took, but its marker's removal did not reach the disk. Identity B,
-    /// created since, must unlock, and the marker is dropped.
+    /// A wipe of identity A took, but its marker's removal did not reach the disk. Creating
+    /// identity B first re-runs the owed delete (nothing is stored yet, so it destroys nothing
+    /// of B's) and clears the marker. If that removal does not reach the disk either, A's
+    /// marker sits beside B: B must still unlock, and the marker is dropped.
     @Test func aMarkerLeftByAWipeThatTookNeverTouchesAnIdentityCreatedSince() throws {
         let (crypto, keychain, auth) = services()
         _ = try auth.createNewIdentity(pin: pin, enableBiometric: false)
-        let identityA = keychain.identityFingerprint()
-        #expect(identityA != nil && identityA != KeychainService.noIdentity)
+        let identityA = try #require(keychain.identityFingerprint())
+        #expect(identityA != KeychainService.noIdentity)
         crypto.lock()
         defer {
             auth.logout()
             keychain.pendingWipe.clear()
         }
         #expect(keychain.deleteAllForWipe(), "A is wiped")
-        keychain.pendingWipe.record(identity: identityA!)
+        keychain.pendingWipe.record(identity: identityA)
         auth.loadPersistedState()
 
         _ = try auth.createNewIdentity(pin: pin, enableBiometric: false)
         crypto.lock()
-        #expect(keychain.identityFingerprint() != identityA)
-        #expect(keychain.pendingWipe.recordedIdentity == identityA, "creating B left A's marker alone")
+        let identityB = try #require(keychain.identityFingerprint())
+        #expect(identityB != identityA)
+        #expect(identityB != KeychainService.noIdentity, "B's keys are stored")
+        #expect(
+            keychain.pendingWipe.recordedIdentity == nil,
+            "creating B finished the owed delete before storing B's keys, and cleared A's marker"
+        )
+
+        // That removal did not reach the disk either: A's marker is beside B.
+        keychain.pendingWipe.record(identity: identityA)
+        #expect(keychain.pendingWipe.recordedIdentity == identityA)
 
         #expect(!keychain.wipeIsOutstanding())
+        #expect(keychain.identityFingerprint() == identityB, "B is left alone")
         #expect(keychain.pendingWipe.recordedIdentity == nil, "the stale marker is dropped")
         try auth.unlockWithPIN(pin)
         #expect(crypto.isUnlocked, "identity B survives and unlocks")
