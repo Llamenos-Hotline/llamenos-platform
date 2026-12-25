@@ -748,6 +748,40 @@ describe('the PUK envelope check is stateless (#4086)', () => {
     await expect(ensureDeviceIdentity(user)).rejects.toThrow(/no PUK envelope is served/)
   })
 
+  it('a device removal is not held up by a swapped envelope: the revocation goes on, and the next verification reports it', async () => {
+    const owner = newDevice('device-identity')
+    local.device = owner
+    const user = owner.keys.signingPubkeyHex
+    await initializeUserIdentity(user)
+    const lost = newDevice('device-lost')
+    await appendDeviceAdd(owner, lost, 'device-lost')
+    await swapStoredEnvelope(owner)
+
+    await appendDeviceRemoval(user, { deviceId: 'device-lost', devicePubkey: lost.keys.signingPubkeyHex })
+    expect(server.links.map(l => l.linkType)).toEqual(['genesis', 'puk_epoch', 'device_add', 'device_remove'])
+    await expect(ensureDeviceIdentity(user)).rejects.toBeInstanceOf(PukEnvelopeMismatchError)
+  })
+
+  it('a server that loses the claim after answering it gets it back from the head this device recorded, and the envelope is checked against it', async () => {
+    const device = newDevice('device-identity')
+    local.device = device
+    const user = device.keys.signingPubkeyHex
+    // The server takes the claim, answers it, and serves the chain without it.
+    const append = vi.mocked(appendSigchainLink).getMockImplementation()!
+    vi.mocked(appendSigchainLink).mockImplementationOnce(append).mockImplementationOnce(async (...args) => {
+      const record = await append(...args)
+      server.links = server.links.filter(l => l.linkType !== 'puk_epoch')
+      return record
+    })
+    vi.mocked(getPukEnvelope).mockClear()
+    await initializeUserIdentity(user)
+    // Recorded as the held head, the claim is a lost link (#3729), re-submitted
+    // byte for byte — not a genesis-only chain verified as if nothing were owed.
+    expectCompleteChain(device)
+    expect(vi.mocked(getPukEnvelope)).toHaveBeenCalledTimes(1)
+    expect(identitySetupState(user)).toBe('complete')
+  })
+
   it('a device linked after the claim is owed no envelope: it verifies without fetching one', async () => {
     const owner = newDevice('device-identity')
     local.device = owner

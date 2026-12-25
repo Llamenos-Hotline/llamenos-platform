@@ -243,7 +243,10 @@ async function initializeUserIdentityNow(userPubkey: string): Promise<SigchainVe
       signPubkey: pukState.signPubkeyHex,
       dhPubkey: pukState.dhPubkeyHex,
     }
-    await appendSignedLink(userPubkey, 'puk_epoch', epoch, links[links.length - 1])
+    links = [...links, await appendSignedLink(userPubkey, 'puk_epoch', epoch, links[links.length - 1])]
+    // The claim is recorded as the held head, so a server that later serves the
+    // chain without it is refused as a rollback, never verified as unfinished.
+    await recordVerifiedHead(await verifyAuthorisesDevice(userPubkey, links, device), links.map(toCryptoSigchainLink))
   }
 
   // Verification checks the envelope the server now serves against the claim.
@@ -307,7 +310,8 @@ async function checkServedPukEnvelope(userPubkey: string, links: SigchainLinkRec
  * finished.
  */
 function holdsPukEpoch(links: SigchainLinkRecord[]): boolean {
-  return links.some(link => link.linkType === 'puk_epoch')
+  // The signed payload's type, never the record's unsigned `linkType`.
+  return links.some(link => (link.payload as { type?: unknown }).type === 'puk_epoch')
 }
 
 /**
@@ -320,7 +324,10 @@ function holdsPukEpoch(links: SigchainLinkRecord[]): boolean {
  *
  * @returns the verified chain state.
  */
-async function verifyDeviceIdentityNow(userPubkey: string): Promise<SigchainVerifiedState> {
+async function verifyDeviceIdentityNow(
+  userPubkey: string,
+  { checkEnvelope = true }: { checkEnvelope?: boolean } = {},
+): Promise<SigchainVerifiedState> {
   const device = await getDevicePubkeys()
   if (!device) throw new Error('Device keys are not unlocked')
 
@@ -328,10 +335,11 @@ async function verifyDeviceIdentityNow(userPubkey: string): Promise<SigchainVeri
   const verified = await verifyAuthorisesDevice(userPubkey, links, device)
   await recordVerifiedHead(verified, links.map(toCryptoSigchainLink))
   assertNamesHeldKemKey(verified, device)
-  if (holdsPukEpoch(links)) {
-    await checkServedPukEnvelope(userPubkey, links)
-    recordSetupState(userPubkey, 'complete')
-  }
+  if (!checkEnvelope) return verified
+  // Rust reads the claim from the signed payloads and owes nothing before one,
+  // so the check runs on every verification, whatever the records say.
+  await checkServedPukEnvelope(userPubkey, links)
+  if (holdsPukEpoch(links)) recordSetupState(userPubkey, 'complete')
   return verified
 }
 
@@ -534,7 +542,10 @@ export function appendDeviceRemoval(userPubkey: string, target: { deviceId: stri
       const payload: SigchainDeviceRemovePayload = { type: 'device_remove', ...target }
       await appendSignedLink(userPubkey, 'device_remove', payload, links.at(-1) ?? null)
     }
-    return verifyDeviceIdentityNow(userPubkey)
+    // A removal is never held up by the PUK envelope check: the server's answer
+    // to it must not stop the revocation that follows. The next verification
+    // checks the envelope.
+    return verifyDeviceIdentityNow(userPubkey, { checkEnvelope: false })
   })
 }
 
