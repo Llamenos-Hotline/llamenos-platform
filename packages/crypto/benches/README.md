@@ -51,12 +51,15 @@ as well as on rustc and valgrind, and the snapshot header cannot show it: valgri
 rustc and arch can all match while the counts do not. The same tree, recorded on the AMD host
 above and measured on the runner, differs by 27.07% on `v2::thread_check_reader_set.gen_2`
 (275,330 against 349,851), 2.03% on `v2::thread_adopt.gen_2` and 1.18% on
-`v2::thread_mint_generation_1.server`; no other row moves past 0.7%. The likely mechanism is
-that glibc picks `memcpy`/`memcmp`/`memset` variants per CPU at load time (IFUNC) and the
-allocator's work follows the cache sizes it detects, so a small row dominated by copies and
-frees moves most. `thread_check_reader_set` asks a handful of headers, then drops the cold
-context. To re-record, take `run-1.snapshot` from the `measured-instructions-snapshot`
-artifact of the PR's own gate run, and put its counts under the snapshot's header.
+`v2::thread_mint_generation_1.server`; no other row moves past 0.7%. Callgrind profiles on the
+AMD host put the difference in glibc's `malloc_consolidate` and `unlink_chunk`, while `free` and
+`_int_free` match to the instruction: the heap's layout when the measured call drops its
+fixture. `thread_check_reader_set` asks a handful of headers and then drops the cold context,
+so the drop is most of that row. Which host property moves the layout is not established. It
+is not the CPU count (the same 275,330 on 16, 4 and 2 CPUs under `taskset`), and it is not
+the size of the environment (the same with 20 KB added, and under `env -i`). To re-record,
+take `run-1.snapshot` from the `measured-instructions-snapshot` artifact of the PR's own gate
+run, and put its counts under the snapshot's header.
 
 Payload sizes: `cargo test --test payload_sizes`; after an intended change,
 `UPDATE_PAYLOAD_SIZES=1 cargo test --test payload_sizes` and review the diff.
