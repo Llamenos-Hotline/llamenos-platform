@@ -1751,6 +1751,78 @@ public func FfiConverterTypeImportedIdentityInit_lower(_ value: ImportedIdentity
 
 
 /**
+ * The PUK envelope a device is owed: the generation its user's chain claims
+ * now, at the address the chain names for the device. A host fetches it
+ * (`GET /api/puk/envelopes/:deviceId`) and hands it back to
+ * [`check_puk_envelope_of`] (through [`crate::hub_chain::check_puk_envelope_in`]).
+ */
+public struct OwedPukEnvelope: Equatable, Hashable {
+    /**
+     * The sigchain device ID the envelope is stored under and its AAD binds
+     */
+    public let deviceId: String
+    /**
+     * The generation the chain's current `puk_epoch` claims
+     */
+    public let generation: UInt32
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * The sigchain device ID the envelope is stored under and its AAD binds
+         */deviceId: String, 
+        /**
+         * The generation the chain's current `puk_epoch` claims
+         */generation: UInt32) {
+        self.deviceId = deviceId
+        self.generation = generation
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension OwedPukEnvelope: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeOwedPukEnvelope: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> OwedPukEnvelope {
+        return
+            try OwedPukEnvelope(
+                deviceId: FfiConverterString.read(from: &buf), 
+                generation: FfiConverterUInt32.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: OwedPukEnvelope, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.deviceId, into: &buf)
+        FfiConverterUInt32.write(value.generation, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeOwedPukEnvelope_lift(_ buf: RustBuffer) throws -> OwedPukEnvelope {
+    return try FfiConverterTypeOwedPukEnvelope.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeOwedPukEnvelope_lower(_ value: OwedPukEnvelope) -> RustBuffer {
+    return FfiConverterTypeOwedPukEnvelope.lower(value)
+}
+
+
+/**
  * PUK state (public info) — no secret material.
  */
 public struct PukState: Equatable, Hashable {
@@ -2054,6 +2126,73 @@ public func FfiConverterTypeRotatePukResult_lift(_ buf: RustBuffer) throws -> Ro
 #endif
 public func FfiConverterTypeRotatePukResult_lower(_ value: RotatePukResult) -> RustBuffer {
     return FfiConverterTypeRotatePukResult.lower(value)
+}
+
+
+/**
+ * A PUK envelope as the server serves it (`GET /api/puk/envelopes/:deviceId`,
+ * `pukEnvelopeResponseSchema`). The fields the check does not read (`id`,
+ * `createdAt`) are ignored, so a host passes the response as it came.
+ */
+public struct ServedPukEnvelope: Equatable, Hashable {
+    public let userPubkey: String
+    public let deviceId: String
+    public let generation: UInt32
+    public let envelope: HpkeEnvelope
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(userPubkey: String, deviceId: String, generation: UInt32, envelope: HpkeEnvelope) {
+        self.userPubkey = userPubkey
+        self.deviceId = deviceId
+        self.generation = generation
+        self.envelope = envelope
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension ServedPukEnvelope: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeServedPukEnvelope: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ServedPukEnvelope {
+        return
+            try ServedPukEnvelope(
+                userPubkey: FfiConverterString.read(from: &buf), 
+                deviceId: FfiConverterString.read(from: &buf), 
+                generation: FfiConverterUInt32.read(from: &buf), 
+                envelope: FfiConverterTypeHpkeEnvelope.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: ServedPukEnvelope, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.userPubkey, into: &buf)
+        FfiConverterString.write(value.deviceId, into: &buf)
+        FfiConverterUInt32.write(value.generation, into: &buf)
+        FfiConverterTypeHpkeEnvelope.write(value.envelope, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeServedPukEnvelope_lift(_ buf: RustBuffer) throws -> ServedPukEnvelope {
+    return try FfiConverterTypeServedPukEnvelope.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeServedPukEnvelope_lower(_ value: ServedPukEnvelope) -> RustBuffer {
+    return FfiConverterTypeServedPukEnvelope.lower(value)
 }
 
 
@@ -3218,6 +3357,54 @@ fileprivate struct FfiConverterOptionString: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionTypeOwedPukEnvelope: FfiConverterRustBuffer {
+    typealias SwiftType = OwedPukEnvelope?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeOwedPukEnvelope.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeOwedPukEnvelope.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypeServedPukEnvelope: FfiConverterRustBuffer {
+    typealias SwiftType = ServedPukEnvelope?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeServedPukEnvelope.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeServedPukEnvelope.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterSequenceString: FfiConverterRustBuffer {
     typealias SwiftType = [String]
 
@@ -4142,6 +4329,24 @@ public func mobileOpenShiftField(purpose: ShiftFieldPurpose, encryptedContent: S
 })
 }
 /**
+ * The device's own check of the PUK envelope it is served (#4086): `served`
+ * (`None` when the server has none for it) must open with this device's key
+ * to the keys the current `puk_epoch` claim of `chain_json` names, or it is
+ * refused with `SigchainRejected` code `puk_envelope_mismatch`. Stateless: run
+ * on every identity verification, by a restored device as by the one that
+ * sealed it. Answers the envelope it checked, or `None` when the device is
+ * owed none. The seed is opened inside the crate and dropped there; it is
+ * neither loaded into the mobile state nor returned (#4041).
+ */
+public func mobilePukCheckEnvelope(served: ServedPukEnvelope?, chainJson: String)throws  -> OwedPukEnvelope?  {
+    return try  FfiConverterOptionTypeOwedPukEnvelope.lift(try rustCallWithError(FfiConverterTypeCryptoError_lift) {
+    uniffi_llamenos_core_fn_func_mobile_puk_check_envelope(
+        FfiConverterOptionTypeServedPukEnvelope.lower(served),
+        FfiConverterString.lower(chainJson),$0
+    )
+})
+}
+/**
  * Create the initial PUK (generation 1), sealed to this device's X25519 key
  * at the address its user's chain (`chain_json`, see [`own_puk_address`])
  * names for it. The seed is loaded into the mobile state for a later
@@ -4152,6 +4357,20 @@ public func mobileOpenShiftField(purpose: ShiftFieldPurpose, encryptedContent: S
 public func mobilePukCreate(chainJson: String)throws  -> String  {
     return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeCryptoError_lift) {
     uniffi_llamenos_core_fn_func_mobile_puk_create(
+        FfiConverterString.lower(chainJson),$0
+    )
+})
+}
+/**
+ * The PUK envelope this device is owed under the current `puk_epoch` claim of
+ * its user's chain `chain_json` (the PUK chain request), or `None` when it is
+ * owed none (no claim yet, or a claim sealed before the chain added this
+ * device): its `deviceId` is where to fetch it
+ * (`GET /api/puk/envelopes/:deviceId`) for [`mobile_puk_check_envelope`].
+ */
+public func mobilePukOwedEnvelope(chainJson: String)throws  -> OwedPukEnvelope?  {
+    return try  FfiConverterOptionTypeOwedPukEnvelope.lift(try rustCallWithError(FfiConverterTypeCryptoError_lift) {
+    uniffi_llamenos_core_fn_func_mobile_puk_owed_envelope(
         FfiConverterString.lower(chainJson),$0
     )
 })
@@ -4732,7 +4951,13 @@ private let initializationResult: InitializationResult = {
     if (uniffi_llamenos_core_checksum_func_mobile_open_shift_field() != 64391) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_llamenos_core_checksum_func_mobile_puk_check_envelope() != 36287) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_llamenos_core_checksum_func_mobile_puk_create() != 54129) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_llamenos_core_checksum_func_mobile_puk_owed_envelope() != 50367) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_llamenos_core_checksum_func_mobile_puk_rotate() != 48660) {
