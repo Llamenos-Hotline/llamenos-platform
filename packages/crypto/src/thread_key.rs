@@ -270,7 +270,7 @@ pub fn verify_record(
     rec: &GenerationRecord,
     row_format: u32,
 ) -> Result<(), CryptoError> {
-    verify_record_committed(ctx, rec, row_format).map(|_| ())
+    verify_record_message(ctx, rec, row_format).map(|_| ())
 }
 
 /// [`verify_record`], returning the record's commitment ([`record_commitment`])
@@ -282,6 +282,26 @@ pub(crate) fn verify_record_committed(
     rec: &GenerationRecord,
     row_format: u32,
 ) -> Result<Option<RecordCommitment>, CryptoError> {
+    verify_record_message(ctx, rec, row_format)?
+        .map(|v| commitment_over(v.msg, &v.signer, v.user))
+        .transpose()
+}
+
+/// What a verified signed record's commitment is built from: the signing
+/// message its signature verified over, the signer's key and its user.
+struct VerifiedMessage<'r> {
+    msg: Vec<u8>,
+    signer: [u8; 32],
+    user: &'r str,
+}
+
+/// [`verify_record`]'s checks, returning the [`VerifiedMessage`] of a signed
+/// record. `None` for the unsigned generation 1.
+fn verify_record_message<'r>(
+    ctx: &HubContext,
+    rec: &'r GenerationRecord,
+    row_format: u32,
+) -> Result<Option<VerifiedMessage<'r>>, CryptoError> {
     if rec.format != row_format {
         return Err(rej(
             "format_mismatch",
@@ -312,7 +332,6 @@ pub(crate) fn verify_record_committed(
     let msg = signing_message(ctx.hub(), rec, sd.head, sd.user_head, sd.readers)?;
     vk.verify_strict(&msg, &ed25519_dalek::Signature::from_bytes(&sig_arr))
         .map_err(|_| bad("the generation signature does not verify"))?;
-    let commitment = commitment_over(msg, &vk_arr, sd.user)?;
     let unauth = |d: String| rej("thread_unauthorised_signer", d);
     let at = ctx.signer_state_at(sd.user, sd.signer, sd.user_head, sd.head, unauth)?;
     if !at.holds_permissions(sd.user) {
@@ -321,7 +340,11 @@ pub(crate) fn verify_record_committed(
             sd.user, sd.head.seq, rec.gen
         )));
     }
-    Ok(Some(commitment))
+    Ok(Some(VerifiedMessage {
+        msg,
+        signer: vk_arr,
+        user: sd.user,
+    }))
 }
 
 /// The generation's headers against its signed reader set (#4035): every
