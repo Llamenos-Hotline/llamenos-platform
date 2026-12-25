@@ -273,10 +273,19 @@ async function assertStoredEnvelopeIsSealed(deviceId: string, generation: number
     && stored.envelope.ct.toLowerCase() === sealed.ct.toLowerCase()
   if (!same) {
     const err = new PukEnvelopeMismatchError(deviceId, generation)
+    mismatchedEnvelopes.set(stored.userPubkey, err)
     console.error(`[user-identity] ${err.message}`)
     throw err
   }
 }
+
+/**
+ * Users whose stored PUK envelope this session found is not the one sealed with
+ * the claimed seed. The chain then holds a `puk_epoch`, so a later attempt
+ * would only verify it: the mismatch is kept, and every later verification
+ * reports it again, rather than letting a retry record the setup complete.
+ */
+const mismatchedEnvelopes = new Map<string, PukEnvelopeMismatchError>()
 
 /**
  * A chain is initialised once it holds a `puk_epoch`: that link binds the PUK's
@@ -307,6 +316,8 @@ async function verifyDeviceIdentityNow(userPubkey: string): Promise<SigchainVeri
   const verified = await verifyAuthorisesDevice(userPubkey, links, device)
   await recordVerifiedHead(verified, links.map(toCryptoSigchainLink))
   assertNamesHeldKemKey(verified, device)
+  const mismatch = mismatchedEnvelopes.get(userPubkey)
+  if (mismatch) throw mismatch
   if (holdsPukEpoch(links)) recordSetupState(userPubkey, 'complete')
   return verified
 }

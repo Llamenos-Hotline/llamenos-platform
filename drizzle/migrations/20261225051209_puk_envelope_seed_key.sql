@@ -8,5 +8,5 @@ SET "puk_dh_pubkey" = l."payload"->>'dhPubkey'
 FROM "sigchain_links" AS l
 WHERE l."user_pubkey" = e."user_pubkey"
   AND l."link_type" = 'puk_epoch'
-  AND (l."payload"->>'generation')::integer = e."generation"
+  AND l."payload"->>'generation' = e."generation"::text
   AND e."puk_dh_pubkey" IS NULL;
