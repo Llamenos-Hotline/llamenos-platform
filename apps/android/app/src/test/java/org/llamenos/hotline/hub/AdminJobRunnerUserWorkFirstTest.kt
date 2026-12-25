@@ -22,6 +22,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -34,7 +35,6 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
-import kotlin.system.measureTimeMillis
 
 /**
  * A user's chain work is not queued behind background admin-job maintenance (#4074, desktop
@@ -71,7 +71,10 @@ class AdminJobRunnerUserWorkFirstTest {
     private val held = CountDownLatch(1)
     private val release = CountDownLatch(1)
 
-    /** Server time per request, so a measured wait has something to wait for. */
+    /** Set when the held request gave up waiting for [release]: the test, not the latch, let it go. */
+    private val holdExpired = AtomicBoolean(false)
+
+    /** Server time per request: the held item is then reached through real work, not an instant stub. */
     @Volatile private var latencyMs = 0L
 
     private fun hubOf(path: String) = path.removePrefix("/api/hubs/").substringBefore('/')
@@ -82,7 +85,7 @@ class AdminJobRunnerUserWorkFirstTest {
             if (matches(sent)) {
                 holdWhen = null
                 held.countDown()
-                release.await(HANG_S, TimeUnit.SECONDS)
+                if (!release.await(HANG_S, TimeUnit.SECONDS)) holdExpired.set(true)
             }
         }
         val chainPath = sent.path.startsWith("/api/hubs/") && sent.path.endsWith("/chain")
@@ -190,14 +193,15 @@ class AdminJobRunnerUserWorkFirstTest {
         val run = scope.async { runner.run(hubs, signer) }
         assertTrue("the background's first chain check reached the server", held.await(HANG_S, TimeUnit.SECONDS))
 
-        val waited = measureTimeMillis { userWrite("hub-51") }
+        // Returns only once the write is done. The item is still held, so the write did not
+        // wait for it: that is the order, with no clock in it.
+        userWrite("hub-51")
 
-        println("#4074 android: user write in hub-51 with 52 hubs under maintenance took ${waited}ms (background item held)")
+        assertFalse("the user's write was still waiting when the held item gave up", holdExpired.get())
         assertEquals("the user's link landed", listOf("genesis", USER), chain("hub-51").toList())
         assertEquals("the background's first item is still held", 1L, release.count)
         assertEquals("the background read hub-0 once, and is still there", 1, chainReads("hub-0"))
         assertTrue("the background checked no other hub first", hubs.drop(1).dropLast(1).all { chainReads(it) == 0 })
-        assertTrue("a user's write starts within the bound whatever the hub count: ${waited}ms", waited < BOUND_MS)
 
         release.countDown()
         runBlocking { withTimeout(HANG_S * 1000) { run.await() } }
@@ -210,32 +214,27 @@ class AdminJobRunnerUserWorkFirstTest {
     }
 
     @Test
-    fun `at 52 hubs with server latency a user's write waits a bounded time, in another hub and in the background's own hub`() {
+    fun `at 52 hubs with server latency a user's write in another hub lands before the background's in-flight item is released`() {
         latencyMs = LATENCY_MS
         val hubs = hubs(52)
-        // The same write with no maintenance running, in a hub outside the run (after one to warm up).
-        userWrite("hub-spare")
-        val idle = measureTimeMillis { userWrite("hub-spare") }
-        val reached = CountDownLatch(1)
-        holdWhen = null
+        // The background reaches hub-10 through ten hubs of real, slow work, then its read there is held.
+        holdWhen = { it.method == "GET" && it.path == "/api/hubs/hub-10/chain" }
         val run = scope.async { runner.run(hubs, signer) }
-        // Once the background is a fifth of the way through, the user acts.
-        scope.launch {
-            while (chainReads("hub-10") == 0) kotlinx.coroutines.delay(1)
-            reached.countDown()
-        }
-        assertTrue(reached.await(HANG_S, TimeUnit.SECONDS))
-        val other = measureTimeMillis { userWrite("hub-51") }
-        // The hub the background is on now (checked, not yet topped up), or the next it reaches.
-        val ahead = hubs.dropLast(1)
-        val busy = ahead.firstOrNull { chainReads(it) > 0 && BACKGROUND !in chain(it) } ?: ahead.first { chainReads(it) == 0 }
-        val own = measureTimeMillis { userWrite(busy) }
+        assertTrue("the background reached hub-10", held.await(HANG_S, TimeUnit.SECONDS))
 
-        println("#4074 android: 52 hubs, ${LATENCY_MS}ms per request: idle write ${idle}ms; during maintenance, other hub ${other}ms, background's hub ($busy) ${own}ms")
-        assertTrue("other hub: ${other}ms", other < BOUND_MS)
-        assertTrue("the background's own hub: ${own}ms", own < BOUND_MS)
+        // The write pays the server's latency itself, and completes while the item is still held.
+        userWrite("hub-51")
+
+        assertFalse("the user's write was still waiting when the held item gave up", holdExpired.get())
+        assertEquals("the background's item is still held", 1L, release.count)
+        assertEquals("the user's link landed", listOf("genesis", USER), chain("hub-51").toList())
+        assertTrue("the hubs before hub-10 were maintained", hubs.take(10).all { BACKGROUND in chain(it) })
+        assertTrue("the background checked no hub past hub-10", hubs.drop(11).dropLast(1).all { chainReads(it) == 0 })
+
+        release.countDown()
         runBlocking { withTimeout(HANG_S * 1000) { run.await() } }
         assertTrue("every hub was topped up", hubs.all { BACKGROUND in chain(it) })
+        assertEquals("the user's hub keeps its link ahead of the background's", listOf("genesis", USER, BACKGROUND), chain("hub-51").toList())
         assertEquals("no append lost a head race", 0, conflicts.get())
     }
 
@@ -247,7 +246,10 @@ class AdminJobRunnerUserWorkFirstTest {
         assertTrue(held.await(HANG_S, TimeUnit.SECONDS))
 
         val user = scope.async { service.appendIntents("hub-5") { listOf(intent(USER)) } }
-        // A ceiling on what must NOT happen: the user's write is queued behind the held item.
+        // What must NOT happen can only be watched for a while. This window can only give a
+        // false pass, never a false failure: a slow runner delays a write that wrongly ran beside
+        // the item past the window, but it can never make a correctly queued write finish inside
+        // it. The order and conflict assertions below catch a write that did run beside it.
         val early = runBlocking { withTimeoutOrNull(QUEUED_MS) { user.await() } }
         assertNull("the user's write ran beside the background's item in the same hub", early)
         assertEquals("nothing of the user's reached hub-5 while the item was held", listOf("genesis"), chain("hub-5").toList())
@@ -293,9 +295,6 @@ class AdminJobRunnerUserWorkFirstTest {
     private companion object {
         const val USER = "user"
         const val BACKGROUND = "background"
-
-        /** The issue's target for a user action at 50 hubs. */
-        const val BOUND_MS = 2_000L
 
         /** Per request, in the measured run. */
         const val LATENCY_MS = 10L

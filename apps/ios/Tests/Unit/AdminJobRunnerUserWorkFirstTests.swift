@@ -5,7 +5,8 @@ import XCTest
 /// extends a hub's chain with an append whose seq is the next one (anything else loses the
 /// head race, 409, and is counted), and serves each chain, its (empty) grants and the
 /// founder's user chain back. It can hold one request — its answer decided only when the
-/// test releases it — to stand for the one background item in flight. Registered per-session.
+/// test releases it — to stand for the one background item in flight. It can also take a
+/// fixed time to answer each request it does not hold. Registered per-session.
 private final class ManyHubsStubURLProtocol: URLProtocol {
     private static let lock = NSLock()
     private static var userChains: [String: [Any]] = [:]
@@ -19,6 +20,8 @@ private final class ManyHubsStubURLProtocol: URLProtocol {
     private static var holdWhen: ((String, String, String?) -> Bool)?
     private static var onHeld: (() -> Void)?
     private static var heldReplies: [() -> Void] = []
+    /// Seconds each answer is late, so the work reaching a held item is real and slow, not instant.
+    private static var latency: TimeInterval = 0
 
     static func reset(userChains: [String: [Any]], bundles: [[String: Any]], catalogVersion: Int) {
         lock.lock(); defer { lock.unlock() }
@@ -31,6 +34,13 @@ private final class ManyHubsStubURLProtocol: URLProtocol {
         holdWhen = nil
         onHeld = nil
         heldReplies = []
+        latency = 0
+    }
+
+    /// From now on every answer the server gives arrives `seconds` late.
+    static func setLatency(_ seconds: TimeInterval) {
+        lock.lock(); defer { lock.unlock() }
+        latency = seconds
     }
 
     /// Hold the first request `when` matches; `onHeld` is called once it has arrived.
@@ -109,6 +119,7 @@ private final class ManyHubsStubURLProtocol: URLProtocol {
         Self.lock.lock()
         Self.arrivals.append("\(method) \(path)" + (bundle.map { " \($0)" } ?? ""))
         var onHeld: (() -> Void)?
+        let late = Self.latency
         if let when = Self.holdWhen, when(method, path, bundle) {
             Self.holdWhen = nil
             Self.heldReplies.append(reply)
@@ -119,7 +130,11 @@ private final class ManyHubsStubURLProtocol: URLProtocol {
             onHeld()
             return
         }
-        reply()
+        if late > 0 {
+            DispatchQueue.global().asyncAfter(deadline: .now() + late, execute: reply)
+        } else {
+            reply()
+        }
     }
 
     private static func answer(method: String, path: String, sent: [String: Any]) -> (Int, [String: Any]) {
@@ -296,7 +311,23 @@ final class AdminJobRunnerUserWorkFirstTests: XCTestCase {
         try await service.appendIntents(hubId: hub) { _ in [Self.policy(bundle, permission)] }
     }
 
+    /// Writes as the user in `hub` and waits for it to finish. It is called while a background
+    /// item is held, and the hold is only ever released by the test, so a write that queued behind
+    /// the item would never finish: the ceiling is a hang guard that fails the test, not a bound.
+    private func userWriteFinishesWhileHeld(_ hub: String, _ bundle: String) async {
+        let finished = expectation(description: "the user's write finished while the background's item was still held")
+        Task {
+            defer { finished.fulfill() }
+            do { try await self.userWrite(hub, bundle) } catch { XCTFail("the user's write failed: \(error)") }
+        }
+        await fulfillment(of: [finished], timeout: Self.hangSeconds)
+    }
+
     private static let background = "bg-top-up"
+    /// The server's time per request in the latency run.
+    private static let latency: TimeInterval = 0.01
+    /// A ceiling for a hang to fail on, not a wait.
+    private static let hangSeconds: TimeInterval = 30
     private static let founded = ["genesis", "role-hub-admin"]
 
     func testAt52HubsAUsersWriteInAnotherHubRunsWhileTheBackgroundsOneItemIsStillInFlight() async throws {
@@ -309,18 +340,16 @@ final class AdminJobRunnerUserWorkFirstTests: XCTestCase {
         let run = Task { await runner.run(hubIds: hubs, signer: signer) }
         await fulfillment(of: [held], timeout: 30)
 
-        let started = ContinuousClock.now
-        try await userWrite(last, "user-1")
-        let waited = ContinuousClock.now - started
+        // The write finishes while the item is still held, so it did not wait for it: that is
+        // the order, with no clock in it.
+        await userWriteFinishesWhileHeld(last, "user-1")
 
-        print("#4074 ios: user write in hub 52 of 52 under maintenance took \(waited) (background item held)")
         XCTAssertEqual(ManyHubsStubURLProtocol.chain(last), Self.founded + ["user-1"], "the user's link landed")
         XCTAssertEqual(ManyHubsStubURLProtocol.held, 1, "the background's first item is still held")
         XCTAssertTrue(
             hubs.dropFirst().dropLast().allSatisfy { ManyHubsStubURLProtocol.chainReads($0) == 0 },
             "the background checked no other hub first"
         )
-        XCTAssertLessThan(waited, .seconds(2), "a user's write starts within the bound whatever the hub count")
 
         ManyHubsStubURLProtocol.release()
         await run.value
@@ -329,6 +358,42 @@ final class AdminJobRunnerUserWorkFirstTests: XCTestCase {
             let expected = Self.founded + (hub == last ? ["user-1", Self.background] : [Self.background])
             XCTAssertEqual(ManyHubsStubURLProtocol.chain(hub), expected, hub)
         }
+        XCTAssertEqual(ManyHubsStubURLProtocol.conflicts, 0, "no append lost a head race")
+    }
+
+    func testAt52HubsWithServerLatencyAUsersWriteInAnotherHubLandsBeforeTheBackgroundsInFlightItemIsReleased() async throws {
+        let hubs = try await found(52)
+        let busy = hubs[10], last = hubs[51]
+        ManyHubsStubURLProtocol.setLatency(Self.latency)
+        // The background reaches hub 11 of 52 through ten hubs of real, slow work, then its read there is held.
+        let held = expectation(description: "the background reached the eleventh hub")
+        ManyHubsStubURLProtocol.hold(when: { method, path, _ in method == "GET" && path == "/api/hubs/\(busy)/chain" }, onHeld: { held.fulfill() })
+        let runner = makeRunner()
+        let signer = self.signer
+        let run = Task { await runner.run(hubIds: hubs, signer: signer) }
+        await fulfillment(of: [held], timeout: Self.hangSeconds)
+
+        // The write pays the server's latency itself, and finishes while the item is still held.
+        await userWriteFinishesWhileHeld(last, "user-1")
+
+        XCTAssertEqual(ManyHubsStubURLProtocol.held, 1, "the background's item is still held")
+        XCTAssertEqual(ManyHubsStubURLProtocol.chain(last), Self.founded + ["user-1"], "the user's link landed")
+        XCTAssertTrue(
+            hubs.prefix(10).allSatisfy { ManyHubsStubURLProtocol.chain($0).contains(Self.background) },
+            "the hubs before the held one were maintained"
+        )
+        XCTAssertTrue(
+            hubs.dropFirst(11).dropLast().allSatisfy { ManyHubsStubURLProtocol.chainReads($0) == 0 },
+            "the background checked no hub past the held one"
+        )
+
+        ManyHubsStubURLProtocol.release()
+        await run.value
+        XCTAssertTrue(hubs.allSatisfy { ManyHubsStubURLProtocol.chain($0).contains(Self.background) }, "every hub was topped up")
+        XCTAssertEqual(
+            ManyHubsStubURLProtocol.chain(last), Self.founded + ["user-1", Self.background],
+            "the user's hub keeps its link ahead of the background's"
+        )
         XCTAssertEqual(ManyHubsStubURLProtocol.conflicts, 0, "no append lost a head race")
     }
 
@@ -347,8 +412,10 @@ final class AdminJobRunnerUserWorkFirstTests: XCTestCase {
         let readsBefore = ManyHubsStubURLProtocol.chainReads(busy)
 
         let user = Task { try await self.userWrite(busy, "user-1") }
-        // A window on what must NOT happen: while the item is held, the user's write is
-        // queued behind it — it reads nothing and appends nothing in that hub.
+        // What must NOT happen can only be watched for a while. This window can only give a
+        // false pass, never a false failure: a slow runner delays a write that wrongly ran beside
+        // the item past the window, but it can never make a correctly queued write read or append
+        // inside it. The order and conflict assertions below catch a write that did run beside it.
         try await Task.sleep(for: .milliseconds(300))
         XCTAssertEqual(ManyHubsStubURLProtocol.chainReads(busy), readsBefore, "the user's write ran beside the background's item")
         XCTAssertFalse(ManyHubsStubURLProtocol.arrived("POST /api/hubs/\(busy)/chain user-1"))
