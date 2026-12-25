@@ -585,6 +585,22 @@ function authorizedDevices(links: SigchainRow[]): Map<string, string> {
   return devices
 }
 
+/** The PUK generations a `puk_epoch` link of `links` claims. */
+function claimedPukGenerations(links: SigchainRow[]): Set<number> {
+  const generations = new Set<number>()
+  for (const link of links) {
+    if (link.linkType !== 'puk_epoch') continue
+    const generation = (link.payload as { generation?: unknown } | null)?.generation
+    if (typeof generation === 'number') generations.add(generation)
+  }
+  return generations
+}
+
+/** Whether two HPKE envelopes are the same bytes (hex compared case-insensitively). */
+function sameEnvelope(a: { enc: string; ct: string }, b: { enc: string; ct: string }): boolean {
+  return a.enc.toLowerCase() === b.enc.toLowerCase() && a.ct.toLowerCase() === b.ct.toLowerCase()
+}
+
 async function loadSigchainRows(db: Pick<Database, 'select'>, userPubkey: string): Promise<SigchainRow[]> {
   return db
     .select()
@@ -689,6 +705,19 @@ export class CryptoKeysService {
    * Envelopes are addressed by sigchain device ID — the ID the envelope's HPKE
    * AAD binds — and every address must be a device the caller's own sigchain
    * currently authorises; anything else is rejected before any write.
+   *
+   * Runs under the per-user sigchain lock, so the chain it judges by is the one
+   * every append is serialised against: a `device_remove` cannot land between
+   * the authorisation check and the write.
+   *
+   * A generation a `puk_epoch` link already claims is fixed (#4083): its stored
+   * envelopes may be re-sent byte for byte (a retry) and a device with none may be
+   * given one, but one is never replaced by different bytes. A client seals the
+   * envelope BEFORE the chain claims the PUK, and a retry of an interrupted setup
+   * draws a new seed, so a copy of an earlier attempt's envelope arriving late (a
+   * replayed request) would otherwise overwrite the seed the chain names with one
+   * it does not — a PUK no device of the user could open again. Before the claim
+   * a generation is still the client's to redo, so it is replaced as before.
    */
   async distributePukEnvelopes(
     userPubkey: string,
@@ -696,36 +725,64 @@ export class CryptoKeysService {
   ): Promise<PukEnvelopeResponse[]> {
     if (envelopes.length === 0) return []
 
-    const authorized = authorizedDevices(await loadSigchainRows(this.db, userPubkey))
-    const unknown = envelopes.filter(e => !authorized.has(e.deviceId))
-    if (unknown.length > 0) {
-      throw new CryptoKeyError(
-        `PUK envelope addressed to a device the user's sigchain does not authorise: ${unknown.map(e => e.deviceId).join(', ')}`,
-        400,
-      )
-    }
+    return this.db.transaction(async (tx) => {
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${sigchainLockKey(userPubkey)}))`)
+      const links = await loadSigchainRows(tx, userPubkey)
 
-    // H09: upsert so two clients retrying the same (device, generation) are
-    // idempotent. The conflict target includes userPubkey, so one user can
-    // never overwrite another user's envelope.
-    const inserted = await this.db
-      .insert(pukEnvelopes)
-      .values(envelopes.map(e => ({
-        userPubkey,
-        deviceId: e.deviceId,
-        generation: e.generation,
-        envelope: e.envelope,
-      })))
-      .onConflictDoUpdate({
-        target: [pukEnvelopes.userPubkey, pukEnvelopes.deviceId, pukEnvelopes.generation],
-        set: {
-          envelope: sql`excluded.envelope`,
-          createdAt: sql`excluded.created_at`,
-        },
-      })
-      .returning()
+      const authorized = authorizedDevices(links)
+      const unknown = envelopes.filter(e => !authorized.has(e.deviceId))
+      if (unknown.length > 0) {
+        throw new CryptoKeyError(
+          `PUK envelope addressed to a device the user's sigchain does not authorise: ${unknown.map(e => e.deviceId).join(', ')}`,
+          400,
+        )
+      }
 
-    return inserted.map(toPukEnvelopeRecord)
+      const claimed = claimedPukGenerations(links)
+      const atClaimed = envelopes.filter(e => claimed.has(e.generation))
+      if (atClaimed.length > 0) {
+        const stored = await tx
+          .select()
+          .from(pukEnvelopes)
+          .where(and(
+            eq(pukEnvelopes.userPubkey, userPubkey),
+            inArray(pukEnvelopes.generation, [...new Set(atClaimed.map(e => e.generation))]),
+            inArray(pukEnvelopes.deviceId, [...new Set(atClaimed.map(e => e.deviceId))]),
+          ))
+        const replaced = atClaimed.filter(e => {
+          const row = stored.find(r => r.deviceId === e.deviceId && r.generation === e.generation)
+          return row !== undefined && !sameEnvelope(row.envelope, e.envelope)
+        })
+        if (replaced.length > 0) {
+          throw new CryptoKeyError(
+            `PUK generation already claimed by the user's sigchain; its stored envelope is not replaced: ${replaced.map(e => `${e.deviceId}@${e.generation}`).join(', ')}`,
+            409,
+          )
+        }
+      }
+
+      // H09: upsert so two clients retrying the same (device, generation) are
+      // idempotent. The conflict target includes userPubkey, so one user can
+      // never overwrite another user's envelope.
+      const inserted = await tx
+        .insert(pukEnvelopes)
+        .values(envelopes.map(e => ({
+          userPubkey,
+          deviceId: e.deviceId,
+          generation: e.generation,
+          envelope: e.envelope,
+        })))
+        .onConflictDoUpdate({
+          target: [pukEnvelopes.userPubkey, pukEnvelopes.deviceId, pukEnvelopes.generation],
+          set: {
+            envelope: sql`excluded.envelope`,
+            createdAt: sql`excluded.created_at`,
+          },
+        })
+        .returning()
+
+      return inserted.map(toPukEnvelopeRecord)
+    })
   }
 
   /**

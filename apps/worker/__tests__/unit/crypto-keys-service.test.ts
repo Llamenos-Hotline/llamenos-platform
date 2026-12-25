@@ -1144,20 +1144,30 @@ describe('CryptoKeysService — PUK Envelopes', () => {
     ]
     const hpkeEnvelope = (ct: string) => ({ enc: 'ab'.repeat(32), ct })
 
-    function makePukDb(chain: MockLink[], insertedRows: unknown[] = []) {
+    /**
+     * A db whose sigchain read answers `chain` and whose stored-envelope read
+     * (the claimed-generation check, a `where` awaited without `orderBy`)
+     * answers `stored`. The write runs in `transaction`, under `execute`'s lock.
+     */
+    function makePukDb(chain: MockLink[], insertedRows: unknown[] = [], stored: unknown[] = []) {
       const returning = vi.fn().mockResolvedValue(insertedRows)
       const onConflictDoUpdate = vi.fn().mockReturnValue({ returning })
-      return {
+      const db = {
         select: vi.fn().mockReturnValue({
           from: vi.fn().mockReturnValue({
-            where: vi.fn().mockReturnValue({ orderBy: vi.fn().mockResolvedValue(chain) }),
+            where: vi.fn().mockReturnValue(Object.assign(Promise.resolve(stored), {
+              orderBy: vi.fn().mockResolvedValue(chain),
+            })),
           }),
         }),
         insert: vi.fn().mockReturnValue({
           values: vi.fn().mockReturnValue({ onConflictDoUpdate }),
         }),
+        execute: vi.fn().mockResolvedValue(undefined),
+        transaction: vi.fn(async (fn: (tx: unknown) => Promise<unknown>) => fn(db)),
         onConflictDoUpdate,
       }
+      return db
     }
 
     it('inserts and returns envelope records for devices the sigchain authorises', async () => {
@@ -1234,6 +1244,62 @@ describe('CryptoKeysService — PUK Envelopes', () => {
       await svc.distributePukEnvelopes(USER_PUBKEY, [{ deviceId: 'dev-1', generation: 1, envelope: hpkeEnvelope('Y3Q') }])
       const target = db.onConflictDoUpdate.mock.calls[0][0].target as Array<{ name: string }>
       expect(target.map(c => c.name)).toEqual(['user_pubkey', 'device_id', 'generation'])
+    })
+
+    it('writes under the per-user sigchain lock, the one every append takes', async () => {
+      const db = makePukDb(authorisingChain, [])
+      const svc = new CryptoKeysService(db as never)
+      await svc.distributePukEnvelopes(USER_PUBKEY, [{ deviceId: 'dev-1', generation: 1, envelope: hpkeEnvelope('Y3Q') }])
+      expect(db.transaction).toHaveBeenCalledTimes(1)
+      expect(db.execute).toHaveBeenCalledTimes(1)
+    })
+
+    // #4083: a generation the chain has claimed is fixed.
+    const claimingChain = [
+      ...authorisingChain,
+      makeLink({
+        seqNo: 3, hash: 'h3', prevHash: 'h2', linkType: 'puk_epoch',
+        payload: { type: 'puk_epoch', generation: 1, signPubkey: 'aa'.repeat(32), dhPubkey: 'bb'.repeat(32) },
+        userPubkey: USER_PUBKEY,
+      }),
+    ]
+    const storedRow = (deviceId: string, ct: string) => ({
+      id: `env-${deviceId}`, userPubkey: USER_PUBKEY, deviceId, generation: 1, envelope: hpkeEnvelope(ct), createdAt: new Date(),
+    })
+
+    it('refuses (409) to replace a stored envelope of a claimed generation with different bytes, before any write', async () => {
+      const db = makePukDb(claimingChain, [], [storedRow('dev-1', 'Y2xhaW1lZA')])
+      const svc = new CryptoKeysService(db as never)
+      await expect(
+        svc.distributePukEnvelopes(USER_PUBKEY, [{ deviceId: 'dev-1', generation: 1, envelope: hpkeEnvelope('c3RhbGU') }]),
+      ).rejects.toMatchObject({ status: 409 })
+      expect(db.insert).not.toHaveBeenCalled()
+    })
+
+    it('accepts a claimed generation\'s envelope re-sent unchanged (a retry), whatever the hex case', async () => {
+      const db = makePukDb(claimingChain, [storedRow('dev-1', 'abcdef')], [storedRow('dev-1', 'abcdef')])
+      const svc = new CryptoKeysService(db as never)
+      await expect(
+        svc.distributePukEnvelopes(USER_PUBKEY, [{ deviceId: 'dev-1', generation: 1, envelope: hpkeEnvelope('ABCDEF') }]),
+      ).resolves.toHaveLength(1)
+    })
+
+    it('gives a device with no envelope one at a claimed generation (a device added after the epoch)', async () => {
+      const db = makePukDb(claimingChain, [storedRow('dev-2', 'bmV3')], [storedRow('dev-1', 'Y2xhaW1lZA')])
+      const svc = new CryptoKeysService(db as never)
+      await expect(
+        svc.distributePukEnvelopes(USER_PUBKEY, [{ deviceId: 'dev-2', generation: 1, envelope: hpkeEnvelope('bmV3') }]),
+      ).resolves.toHaveLength(1)
+      expect(db.insert).toHaveBeenCalledTimes(1)
+    })
+
+    it('still replaces an envelope of a generation no puk_epoch claims yet (a setup redoing its PUK)', async () => {
+      const db = makePukDb(authorisingChain, [storedRow('dev-1', 'cmVkbw')], [storedRow('dev-1', 'Zmlyc3Q')])
+      const svc = new CryptoKeysService(db as never)
+      await expect(
+        svc.distributePukEnvelopes(USER_PUBKEY, [{ deviceId: 'dev-1', generation: 1, envelope: hpkeEnvelope('cmVkbw') }]),
+      ).resolves.toHaveLength(1)
+      expect(db.onConflictDoUpdate).toHaveBeenCalledTimes(1)
     })
   })
 
