@@ -34,7 +34,7 @@ Given('I have downloaded an encrypted backup of my device key', async ({ page, b
   await page.reload({ waitUntil: 'domcontentloaded' })
   await page.waitForFunction(
     () => !!(window as unknown as Record<string, unknown>).__TEST_PLATFORM,
-    { timeout: Timeouts.AUTH },
+    undefined, { timeout: Timeouts.AUTH },
   )
 
   // Mint a device key, then write a backup of it exactly as onboarding does.

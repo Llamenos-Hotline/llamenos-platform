@@ -180,8 +180,10 @@ export async function navigateAfterLogin(page: Page, url: string, expectAccessDe
   await page.waitForFunction(() => {
     const getHub = window.__TEST_GET_ACTIVE_HUB
     return getHub ? !!getHub() : false
-  }, { timeout: Timeouts.AUTH }).catch(() => {
-    // If __TEST_GET_ACTIVE_HUB isn't available, continue — will work locally
+  }, undefined, { timeout: Timeouts.API }).catch(() => {
+    // If __TEST_GET_ACTIVE_HUB isn't available, continue — will work locally.
+    // Timeouts.API, the wait this has had in CI: a swallowed wait for a user
+    // with no hub would cost the whole timeout on every call.
   })
 
   // SPA navigation via TanStack Router (no page reload, keeps auth state)
@@ -189,7 +191,7 @@ export async function navigateAfterLogin(page: Page, url: string, expectAccessDe
   const searchParams = Object.fromEntries(parsed.searchParams.entries())
 
   // Wait for the router to be available (may take a moment after login in CI)
-  await page.waitForFunction(() => !!window.__TEST_ROUTER, { timeout: 10000 })
+  await page.waitForFunction(() => !!window.__TEST_ROUTER, undefined, { timeout: Timeouts.API })
 
   await page.evaluate(({ pathname, search }) => {
     const router = window.__TEST_ROUTER
@@ -245,8 +247,10 @@ export async function navigateViaSpa(page: Page, url: string): Promise<void> {
   await page.waitForFunction(() => {
     const getHub = window.__TEST_GET_ACTIVE_HUB
     return getHub ? !!getHub() : false
-  }, { timeout: Timeouts.AUTH }).catch(() => {
-    // If __TEST_GET_ACTIVE_HUB isn't available, continue — will work locally
+  }, undefined, { timeout: Timeouts.API }).catch(() => {
+    // If __TEST_GET_ACTIVE_HUB isn't available, continue — will work locally.
+    // Timeouts.API, the wait this has had in CI: a swallowed wait for a user
+    // with no hub would cost the whole timeout on every call.
   })
 
   // SPA navigation via TanStack Router
@@ -254,7 +258,7 @@ export async function navigateViaSpa(page: Page, url: string): Promise<void> {
   const searchParams = Object.fromEntries(parsed.searchParams.entries())
 
   // Wait for the router to be available (may take a moment after login in CI)
-  await page.waitForFunction(() => !!window.__TEST_ROUTER, { timeout: 10000 })
+  await page.waitForFunction(() => !!window.__TEST_ROUTER, undefined, { timeout: Timeouts.API })
 
   await page.evaluate(({ pathname, search }) => {
     const router = window.__TEST_ROUTER
@@ -396,7 +400,7 @@ export async function loginAsAdmin(page: Page) {
   await page.waitForFunction(() => {
     const getHub = window.__TEST_GET_ACTIVE_HUB
     return getHub ? !!getHub() : false
-  }, { timeout: 15000 }).catch(() => {})
+  }, undefined, { timeout: 15000 }).catch(() => {})
   // Wait for the authenticated layout — use longer timeout for CI (PBKDF2 + Docker overhead)
   await expect(page.getByTestId(TestIds.PAGE_TITLE)).toBeVisible({ timeout: Timeouts.AUTH })
   // Wait for admin section in sidebar or hamburger button (mobile) — confirms getMe() completed.
@@ -453,7 +457,7 @@ export async function loginAsVolunteer(page: Page, seedHex: string, opts: { newD
   await page.waitForLoadState('domcontentloaded')
 
   // Wait for __TEST_PLATFORM to be loaded
-  await page.waitForFunction(() => !!window.__TEST_PLATFORM, { timeout: Timeouts.AUTH })
+  await page.waitForFunction(() => !!window.__TEST_PLATFORM, undefined, { timeout: Timeouts.AUTH })
 
   // Install the device on first use; afterwards put the same device back in the
   // secure store (persistAndUnlockDeviceKeys, the app's own path, so a head
@@ -478,7 +482,7 @@ export async function loginAsVolunteer(page: Page, seedHex: string, opts: { newD
   await page.waitForFunction(() => {
     const getHub = window.__TEST_GET_ACTIVE_HUB
     return getHub ? !!getHub() : false
-  }, { timeout: 15000 }).catch(() => {})
+  }, undefined, { timeout: 15000 }).catch(() => {})
 
   // New users land on /profile-setup — detect and handle
   const profileSetupBtn = page.getByRole('button', { name: /complete setup/i })
@@ -928,16 +932,22 @@ export async function useScenarioHub(
  * axiom) — so an absence asserted about clock-in-driven behaviour (heartbeats,
  * voice registration) can only be asserted for a user no other spec can clock in.
  * A fresh volunteer in a fresh hub is that user. Returns the hub id.
+ *
+ * The hub is founded by a hub admin of the scenario's own, not the shared admin
+ * (#4069): nothing here needs the shared admin in it, and a hub whose chain it
+ * is a member of is one more whose admin jobs its clients in every worker run
+ * after unlock ({@link createScenarioHubAdminViaApi} — it still lists the hub).
  */
 export async function useScenarioVolunteer(
   page: Page,
   request: APIRequestContext,
   namePrefix: string,
 ): Promise<string> {
-  const { createHubViaApi, createBrowserVolunteerViaApi } = await import('./api-helpers')
+  const { createHubViaApi, createBrowserVolunteerViaApi, createScenarioHubAdminViaApi } = await import('./api-helpers')
   const suffix = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
-  const hubId = await createHubViaApi(request, `${namePrefix}-${suffix}`)
-  const volunteer = await createBrowserVolunteerViaApi(request, { hubId })
+  const hubAdmin = await createScenarioHubAdminViaApi(request)
+  const hubId = await createHubViaApi(request, `${namePrefix}-${suffix}`, undefined, hubAdmin.seedHex)
+  const volunteer = await createBrowserVolunteerViaApi(request, { hubId, hubAdminSeed: hubAdmin.seedHex })
   await page.addInitScript((id) => {
     (window as unknown as Record<string, unknown>).__TEST_WORKER_HUB = id
   }, hubId)

@@ -9,7 +9,7 @@ import {
   type Hub,
 } from '@/lib/api'
 import { useToast } from '@/lib/toast'
-import { runAdminJobs } from '@/lib/admin-jobs'
+import { requestAdminJobs } from '@/lib/admin-jobs'
 import { foundHub } from '@/lib/hub-chain'
 import { CHANNEL_LABEL } from '@/components/admin-sections/channel-assignments-section'
 import { groupKeysPendingWork, onGroupKeysChange } from '@/lib/group-keys'
@@ -278,9 +278,10 @@ function CreateHubDialog({
       // The rest of the creator's work in the hub (rotation policies, their
       // own user group, grants to their other devices) runs once the groups
       // step has ended, and creates any group it left missing
-      // (`maintain-groups`). If it does not complete (offline, a crash), the
-      // admin job runner finishes it on its next run.
-      void groups.then(() => runAdminJobs([hub.id], publicKey))
+      // (`maintain-groups`), asked of the session's scheduler so it never runs
+      // beside the background run. If it does not complete (offline, a
+      // crash), the admin job runner finishes it on its next run.
+      void groups.then(() => requestAdminJobs([hub.id]))
     } catch {
       toast(t('common.error'), 'error')
     } finally {
