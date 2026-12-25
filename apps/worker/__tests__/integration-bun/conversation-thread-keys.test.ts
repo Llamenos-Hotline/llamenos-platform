@@ -329,6 +329,16 @@ async function untilBlockedOr(settled: () => boolean): Promise<void> {
   }
 }
 
+/** A value a scenario has just arranged to exist: its absence is the scenario's failure, named, not a `!`. */
+function defined<T>(value: T | undefined, what: string): T {
+  if (value === undefined) throw new Error(`${what} is missing`)
+  return value
+}
+
+async function generationOf(conv: string, gen: number) {
+  return defined((await keys.generations(conv)).find(g => g.record.gen === gen), `generation ${gen} of ${conv}`)
+}
+
 async function groupId(hubId: string, ref: GroupRef): Promise<{ group: string; epoch: number }> {
   const g = (await keys.currentEpochs(hubId)).groups.find(x => 'kind' in ref && x.kind === ref.kind && x.subject === ref.subject)!
   return { group: g.group, epoch: g.epoch }
@@ -1282,7 +1292,7 @@ describe('the re-wrap pass covers every header source (#3716)', () => {
     const named = (await everyHeader(hubId)).filter(h => h.hk === 1 && held.has(`${h.rid}:${h.epoch}`))
     expect(named).toEqual([])
     expect((await keys.chainView(hubId)).lapsed.has(u2.group)).toBe(true)
-    const note = (await keys.headersOf({ hub: hubId, typeRef: 'case-note' }, [noteDoc.doc])).get(noteDoc.doc)!
+    const note = defined((await keys.headersOf({ hub: hubId, typeRef: 'case-note' }, [noteDoc.doc])).get(noteDoc.doc), 'the note headers')
     expect(note.map(h => h.rid)).toEqual([(await groupId(hubId, ADMINS)).group])
     expect(pass.lapsed).toBe(0)
     expect(pass.waiting).toBe(0)
@@ -1691,15 +1701,15 @@ describe('the re-wrap pass covers every header source (#3716)', () => {
     await vol1.adoptThread(hubId, conv)
     await service.putThreadGeneration(conv, vol1.pubkey, vol1.call<ThreadGeneration>('mintThread', { hub: hubId, thread: conv, gen: 3, readers: threadReadersFor('sms', vol1.pubkey) }))
     const admins = await groupId(hubId, ADMINS)
-    const [gen2] = (await keys.generations(conv)).filter(g => g.record.gen === 2)
-    const genuine = gen2!.sealed.headers.find(h => h.rid === admins.group)!
+    const gen2 = await generationOf(conv, 2)
+    const genuine = defined(gen2.sealed.headers.find(h => h.rid === admins.group), 'the admin header of generation 2')
     // Its admin header is gone (as one sealed while admin was memberless is).
-    const withoutAdmin = gen2!.sealed.headers.filter(h => h !== genuine)
-    await db.update(threadKeyGenerations).set({ sealed: { ...gen2!.sealed, headers: withoutAdmin } })
+    const withoutAdmin = gen2.sealed.headers.filter(h => h !== genuine)
+    await db.update(threadKeyGenerations).set({ sealed: { ...gen2.sealed, headers: withoutAdmin } })
       .where(and(eq(threadKeyGenerations.threadId, conv), eq(threadKeyGenerations.gen, 2)))
     const genScope = { hub: hubId, typeRef: 'thread-key', doc: conv, schemaVersion: 2 }
     const provisionalRows = () => db.select().from(provisionalAdminHeaders).where(and(eq(provisionalAdminHeaders.docId, conv), eq(provisionalAdminHeaders.gen, 2)))
-    const adminHeaderOf2 = async () => (await keys.generations(conv)).find(g => g.record.gen === 2)!.sealed.headers.filter(h => h.rid === admins.group)
+    const adminHeaderOf2 = async () => (await generationOf(conv, 2)).sealed.headers.filter(h => h.rid === admins.group)
 
     // The assignee — no role manager, and the tier's only other reader — writes
     // an admin header that wraps nothing. The server cannot tell.
@@ -1737,14 +1747,14 @@ describe('the re-wrap pass covers every header source (#3716)', () => {
     const { conversationId: conv } = await receive(hubId, contact, 'first')
     await claimAndMint(hubId, conv, vol1)
     const admins = await groupId(hubId, ADMINS)
-    const [gen1] = (await keys.generations(conv)).filter(g => g.record.gen === 1)
-    expect(gen1!.record.signer ?? null).toBeNull()
-    const genuine = gen1!.sealed.headers.find(h => h.rid === admins.group)!
-    await db.update(threadKeyGenerations).set({ sealed: { ...gen1!.sealed, headers: gen1!.sealed.headers.filter(h => h !== genuine) } })
+    const gen1 = await generationOf(conv, 1)
+    expect(gen1.record.signer ?? null).toBeNull()
+    const genuine = defined(gen1.sealed.headers.find(h => h.rid === admins.group), 'the admin header of generation 1')
+    await db.update(threadKeyGenerations).set({ sealed: { ...gen1.sealed, headers: gen1.sealed.headers.filter(h => h !== genuine) } })
       .where(and(eq(threadKeyGenerations.threadId, conv), eq(threadKeyGenerations.gen, 1)))
     const genScope = { hub: hubId, typeRef: 'thread-key', doc: conv, schemaVersion: 1 }
     const provisionalRows = () => db.select().from(provisionalAdminHeaders).where(and(eq(provisionalAdminHeaders.docId, conv), eq(provisionalAdminHeaders.gen, 1)))
-    const headersOf1 = async () => (await keys.generations(conv)).find(g => g.record.gen === 1)!.sealed.headers
+    const headersOf1 = async () => (await generationOf(conv, 1)).sealed.headers
 
     // A responder holding the generation's responders epoch adds an admin
     // header that wraps nothing: the mirror of ruling 4, recorded provisional.

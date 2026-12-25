@@ -519,12 +519,13 @@ export class GroupKeysService {
       const rows = await tx.select().from(sealedDocumentHeaders).where(and(
         eq(sealedDocumentHeaders.hubId, ctx.hubId), eq(sealedDocumentHeaders.typeRef, t.typeRef), eq(sealedDocumentHeaders.docId, t.docId), eq(sealedDocumentHeaders.tier, t.tier),
       ))
-      loaded.push({ t, doc: { hub: ctx.hubId, typeRef: t.typeRef, doc: t.docId, schemaVersion: rows[0]!.schemaVersion }, headers: rows.map(rowToHeader) })
+      const [first] = rows
+      if (!first) continue
+      loaded.push({ t, doc: { hub: ctx.hubId, typeRef: t.typeRef, doc: t.docId, schemaVersion: first.schemaVersion }, headers: rows.map(rowToHeader) })
     }
     const verdicts = judgeTiers(ctx, loaded.map(l => ({ source: 'document' as const, headers: l.headers })))
-    for (const [i, { t, doc, headers }] of loaded.entries()) {
-      const v = verdicts[i]!
-      for (const h of v.deleted.map(d => headers[d]!)) {
+    for (const [{ t, doc, headers }, v] of withVerdicts(loaded, verdicts)) {
+      for (const h of headers.filter((_, d) => v.deleted.includes(d))) {
         await tx.delete(sealedDocumentHeaders).where(and(
           eq(sealedDocumentHeaders.hubId, ctx.hubId), eq(sealedDocumentHeaders.typeRef, t.typeRef), eq(sealedDocumentHeaders.docId, t.docId),
           eq(sealedDocumentHeaders.tier, h.tier), eq(sealedDocumentHeaders.hk, h.hk), eq(sealedDocumentHeaders.rid, h.rid),
@@ -606,8 +607,8 @@ export class GroupKeysService {
     }
     const verdicts = judgeTiers(ctx, tiers)
     const mints = new Map<string, number>()
-    for (const [i, l] of loaded.entries()) {
-      const v = verdicts[i]!
+    const paired = withVerdicts(loaded, verdicts)
+    for (const [i, [l, v]] of paired.entries()) {
       out.waiting += v.waiting
       out.lapsed += v.lapsed
       if (l.kind === 'generation') {
@@ -633,7 +634,8 @@ export class GroupKeysService {
       const next = loaded[i + 1]
       const gen = mints.get(l.thread)
       if (gen !== undefined && next?.thread !== l.thread) {
-        const r = routing.get(l.thread)!
+        const r = routing.get(l.thread)
+        if (!r) throw new Error(`thread ${l.thread} has no routing`)
         out.items.push({ source: 'generation', kind: 'mint', doc: generationDocRef(ctx.hubId, l.thread, gen), tier: SEALED_TIER_NUMBER['thread-key'], headers: [], to: { thread: r.thread, channelType: r.channelType, assignedTo: r.assignedTo } })
       }
     }
@@ -1080,6 +1082,12 @@ interface WorkContext {
 function judgeTiers(ctx: WorkContext, tiers: JudgeTier[]): TierVerdict[] {
   if (tiers.length === 0) return []
   return crate(() => v2ServerCall('judgeTiers', { chain: ctx.view.chain, existing: ctx.view.existing, holdings: ctx.holdings, caller: ctx.caller, manager: ctx.manager, tiers })).verdicts
+}
+
+/** Pair each entry of a page with the crate's verdict on its tier; a verdict count that differs from the page's is the crate's bug, never a short loop. */
+function withVerdicts<E>(entries: E[], verdicts: TierVerdict[]): [E, TierVerdict][] {
+  if (verdicts.length !== entries.length) throw new Error(`judgeTiers returned ${verdicts.length} verdicts for ${entries.length} tiers`)
+  return entries.map((e, i) => [e, verdicts[i] as TierVerdict])
 }
 
 /** Which tier a {@link provisionalAdminHeaders} row names: a message, or a generation of a thread. */
