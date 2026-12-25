@@ -2,6 +2,7 @@ package org.llamenos.hotline.crypto
 
 import android.app.Application
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.SharedPreferences
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -55,21 +56,38 @@ class KeystoreServiceWipeFailureTest {
     /** Disk commits attempted, in order. */
     private var commits = 0
 
-    /** Commits fail until the [succeedOn]-th (never, if null). */
+    /** The PIN-encrypted keys on the disk: the identity the store holds. */
+    private var storedKeys: String? = "identity A"
+
+    /** Whether the edit being committed is a clear. */
+    private var clearStaged = false
+
+    /** Commits fail until the [succeedOn]-th (never, if null). A clear that commits empties the disk. */
     private fun commitsSucceedOn(succeedOn: Int?) {
         every { editor.commit() } answers {
             commits++
-            succeedOn != null && commits >= succeedOn
+            val ok = succeedOn != null && commits >= succeedOn
+            if (ok && clearStaged) storedKeys = null
+            clearStaged = false
+            ok
         }
     }
 
     @Before
     fun setUp() {
         every { prefs.edit() } returns editor
-        every { editor.clear() } returns editor
+        every { editor.clear() } answers {
+            clearStaged = true
+            editor
+        }
         every { editor.putInt(any(), any()) } returns editor
         every { editor.putLong(any(), any()) } returns editor
-        every { editor.putString(any(), any()) } returns editor
+        every { editor.putString(any(), any()) } answers {
+            if (firstArg<String>() == KeystoreService.KEY_ENCRYPTED_KEYS) storedKeys = secondArg()
+            editor
+        }
+        every { prefs.getString(KeystoreService.KEY_ENCRYPTED_KEYS, null) } answers { storedKeys }
+        context.getSharedPreferences("key_wipe_pending", Context.MODE_PRIVATE).edit().clear().commit()
         every { prefs.contains(any()) } returns false
         every { editor.apply() } just runs
         mockkConstructor(MasterKey.Builder::class)
@@ -207,6 +225,72 @@ class KeystoreServiceWipeFailureTest {
         commits = 0
         commitsSucceedOn(1)
         assertEquals("the wipe is retried, and only a wipe that takes reads as wiped", PinLockoutState.Wiped, service.checkLockoutState())
+    }
+
+    /**
+     * The pending-wipe preferences, apart from the store, whose removals never reach the disk:
+     * the flag is written, but its removal after a clear that did take is lost.
+     */
+    private fun contextWhoseFlagRemovalFails(): Context {
+        val values = mutableMapOf<String, String>()
+        val pending = mockk<SharedPreferences>()
+        every { pending.getString(any(), any()) } answers { values[firstArg()] ?: secondArg() }
+        every { pending.edit() } answers {
+            val staged = mutableMapOf<String, String>()
+            var removing = false
+            val edit = mockk<SharedPreferences.Editor>()
+            every { edit.putString(any(), any()) } answers {
+                staged[firstArg()] = secondArg()
+                edit
+            }
+            every { edit.remove(any()) } answers {
+                removing = true
+                edit
+            }
+            every { edit.commit() } answers {
+                if (removing) false else true.also { values.putAll(staged) }
+            }
+            edit
+        }
+        return object : ContextWrapper(context) {
+            override fun getSharedPreferences(name: String, mode: Int): SharedPreferences = pending
+        }
+    }
+
+    @Test
+    fun `a pending-wipe flag left by a wipe that took never destroys an identity created since`() {
+        val disk = contextWhoseFlagRemovalFails()
+        commitsSucceedOn(1)
+        val run = KeystoreService(disk)
+
+        assertTrue("identity A is wiped, though its flag stays on the disk", run.wipeAll())
+        assertEquals(null, storedKeys)
+
+        // The user creates identity B in the same run; nothing wipes it on the way in.
+        run.store(KeystoreService.KEY_ENCRYPTED_KEYS, "identity B")
+        assertEquals("identity B", storedKeys)
+        assertEquals("only A's clear was committed", 1, commits)
+
+        // The next launch finds A's flag, and B stored: the flag is not for B.
+        val nextLaunch = KeystoreService(disk).also(::open)
+
+        assertEquals("identity B survives", "identity B", storedKeys)
+        assertEquals("nothing was cleared at launch", 1, commits)
+        assertFalse(nextLaunch.wipeIncomplete.value)
+    }
+
+    @Test
+    fun `a wipe that failed is still finished at launch for the identity it was for`() {
+        commitsSucceedOn(null)
+        assertFalse(service.wipeAll())
+        assertEquals("identity A is still on the disk", "identity A", storedKeys)
+
+        commits = 0
+        commitsSucceedOn(1)
+        open(KeystoreService(context))
+
+        assertEquals("A is destroyed at the next launch", null, storedKeys)
+        assertEquals(1, commits)
     }
 
     @Test

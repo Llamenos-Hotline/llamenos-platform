@@ -132,54 +132,90 @@ class KeystoreService @Inject constructor(
     }
 
     /**
+     * The identity a clear that failed in THIS run was meant to destroy ([identityOf]), or
+     * null. Kept in memory because a failed commit has already emptied the store's in-memory
+     * copy: from here on this process cannot read what is still on the disk, so the identity
+     * is remembered from before the clear.
+     */
+    @Volatile
+    private var unfinishedWipe: String? = null
+
+    /**
      * Deletes every entry, synchronously, and answers whether that reached the disk. A clear
      * that did not is tried once more; if that fails too, [wipeIncomplete] tells the user the
      * keys are still on the device. Synchronous because a lock that follows may end the
      * process (#4065), and a write still queued then never reaches the disk.
      */
     private fun clearToDisk(what: String, target: SharedPreferences = prefs): Boolean {
+        val doomed = unfinishedWipe ?: identityOf(target)
         // Written ahead of the clear, apart from the store, so a clear that fails, or a process
-        // that dies part-way through it, is finished the next time the store opens.
-        pendingWipe.edit().putBoolean(KEY_WIPE_PENDING, true).commit()
+        // that dies part-way through it, is finished the next time the store opens. It names
+        // the identity it is for, so it can never destroy one created after it.
+        if (!pendingWipe.edit().putString(KEY_WIPE_PENDING, doomed).commit()) {
+            AppLog.e(TAG, "The pending-wipe flag did not reach the disk", detail = what)
+        }
         if (target.edit().clear().commit() || target.edit().clear().commit()) {
-            pendingWipe.edit().remove(KEY_WIPE_PENDING).commit()
+            unfinishedWipe = null
+            forgetPendingWipe(what)
             return true
         }
+        unfinishedWipe = doomed
         AppLog.e(TAG, "A keystore clear did not reach the disk; the stored keys remain", detail = what)
         _wipeIncomplete.value = true
         return false
     }
 
     /**
+     * Removes the pending-wipe flag once its clear is done. A removal that does not reach the
+     * disk leaves a flag naming an identity that is gone; [finishPendingWipe] drops it at the
+     * next launch rather than act on it.
+     */
+    private fun forgetPendingWipe(what: String) {
+        if (!pendingWipe.edit().remove(KEY_WIPE_PENDING).commit() &&
+            !pendingWipe.edit().remove(KEY_WIPE_PENDING).commit()
+        ) {
+            AppLog.w(TAG, "The pending-wipe flag could not be removed; the next launch drops it", detail = what)
+        }
+    }
+
+    /**
      * Whether a clear has not yet reached the disk ([clearToDisk]). Plain preferences, apart
-     * from the store, holding nothing but the flag: a wipe the user or an admin asked for
-     * stays asked for until it is done.
+     * from the store, holding nothing but the doomed identity's [identityOf]: a wipe the user
+     * or an admin asked for stays asked for until it is done.
      */
     private val pendingWipe: SharedPreferences by lazy {
         context.getSharedPreferences(PENDING_WIPE_PREFS, Context.MODE_PRIVATE)
     }
 
-    private fun wipePending(): Boolean = pendingWipe.getBoolean(KEY_WIPE_PENDING, false)
-
     /**
      * Finishes a clear an earlier run did not get to the disk, as the store opens (once per
      * process, before anything reads it): the keys left behind are ones someone asked to
-     * destroy, so the app must never offer to unlock them. A clear that fails again tells the
-     * user ([wipeIncomplete]).
+     * destroy, so the app must never offer to unlock them. It acts only on the identity the
+     * clear was for. A flag naming another one is left over from a clear that did reach the
+     * disk (only the flag's removal did not), and the identity stored now was created since:
+     * it is dropped, never acted on. A clear that fails again tells the user ([wipeIncomplete]).
      */
     private fun finishPendingWipe(store: SharedPreferences) {
-        if (wipePending()) clearToDisk("Finishing an interrupted wipe", store)
+        val doomed = pendingWipe.getString(KEY_WIPE_PENDING, null) ?: return
+        if (doomed == identityOf(store)) {
+            unfinishedWipe = doomed
+            clearToDisk("Finishing an interrupted wipe", store)
+        } else {
+            AppLog.w(TAG, "Dropping a pending-wipe flag for an identity that is no longer stored")
+            forgetPendingWipe("Dropping a stale pending-wipe flag")
+        }
     }
 
     /**
      * Store a string value under the given key. The value is encrypted at rest.
      */
     override fun store(key: String, value: String) {
+        val store = prefs
         // A wipe still pending in this run (its clear failed) is retried before anything new
         // goes in. Done, it no longer threatens what is stored next; failed again, the user
         // has been told, and the next launch wipes again.
-        if (wipePending()) clearToDisk("Finishing a wipe before storing")
-        prefs.edit().putString(key, value).apply()
+        if (unfinishedWipe != null) clearToDisk("Finishing a wipe before storing", store)
+        store.edit().putString(key, value).apply()
     }
 
     /**
@@ -465,7 +501,20 @@ class KeystoreService @Inject constructor(
     companion object {
         private const val PREFS_FILE_NAME = "llamenos_secure_prefs"
         private const val PENDING_WIPE_PREFS = "key_wipe_pending"
-        private const val KEY_WIPE_PENDING = "wipe_pending"
+        private const val KEY_WIPE_PENDING = "wipe_pending_for"
+        private const val NO_IDENTITY = "none"
+
+        /**
+         * Names the identity [store] holds, for the pending-wipe flag: a SHA-256 of its
+         * PIN-encrypted keys (already ciphertext, so the hash says nothing about the user), or
+         * [NO_IDENTITY]. A new identity has new keys, so it never matches a doomed one.
+         */
+        internal fun identityOf(store: SharedPreferences): String {
+            val keys = store.getString(KEY_ENCRYPTED_KEYS, null) ?: return NO_IDENTITY
+            return java.security.MessageDigest.getInstance("SHA-256")
+                .digest(keys.toByteArray(Charsets.UTF_8))
+                .joinToString("") { "%02x".format(it) }
+        }
 
         /** Maximum PIN attempts before key wipe. */
         const val MAX_ATTEMPTS = 10
