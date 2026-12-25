@@ -283,6 +283,263 @@ pub fn open_puk_seed(
     )
 }
 
+// ── The device's own check of the PUK envelope it is served (#4086) ──
+
+/// The PUK envelope a device is owed: the generation its user's chain claims
+/// now, at the address the chain names for the device. A host fetches it
+/// (`GET /api/puk/envelopes/:deviceId`) and hands it back to
+/// [`check_puk_envelope_of`] (through [`crate::hub_chain::check_puk_envelope_in`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "mobile", derive(uniffi::Record))]
+pub struct OwedPukEnvelope {
+    /// The sigchain device ID the envelope is stored under and its AAD binds
+    pub device_id: String,
+    /// The generation the chain's current `puk_epoch` claims
+    pub generation: u32,
+}
+
+/// A PUK envelope as the server serves it (`GET /api/puk/envelopes/:deviceId`,
+/// `pukEnvelopeResponseSchema`). The fields the check does not read (`id`,
+/// `createdAt`) are ignored, so a host passes the response as it came.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "mobile", derive(uniffi::Record))]
+pub struct ServedPukEnvelope {
+    pub user_pubkey: String,
+    pub device_id: String,
+    pub generation: u32,
+    pub envelope: HpkeEnvelope,
+}
+
+/// The PUK a user's chain claims now: the highest generation any `puk_epoch`
+/// link names, the keys it names for it, and the first link that claims it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct PukClaim {
+    generation: u32,
+    sign_pubkey: String,
+    dh_pubkey: String,
+    seq: u64,
+    signer_pubkey: String,
+}
+
+fn envelope_mismatch(detail: String) -> CryptoError {
+    CryptoError::SigchainRejected {
+        code: "puk_envelope_mismatch",
+        detail,
+    }
+}
+
+/// The chain's current PUK claim ([`PukClaim`]), or `None` before any
+/// `puk_epoch`. Two links claiming one generation with different keys are
+/// refused by name (`puk_claim_conflict`): there is no one PUK to check
+/// against, and the server refuses the second claim (#4083).
+fn current_puk_claim(links: &[SigchainLink]) -> Result<Option<PukClaim>, CryptoError> {
+    let mut current: Option<PukClaim> = None;
+    for link in links {
+        let payload: serde_json::Value =
+            serde_json::from_str(&link.payload_json).map_err(CryptoError::JsonError)?;
+        if payload.get("type").and_then(|t| t.as_str()) != Some("puk_epoch") {
+            continue;
+        }
+        let field = |k: &str| {
+            payload.get(k).and_then(|v| v.as_str()).ok_or_else(|| {
+                CryptoError::InvalidFormat(format!(
+                    "puk_epoch at seq {} is missing `{k}`",
+                    link.seq
+                ))
+            })
+        };
+        let generation = payload
+            .get("generation")
+            .and_then(|g| g.as_u64())
+            .and_then(|g| u32::try_from(g).ok())
+            .ok_or_else(|| {
+                CryptoError::InvalidFormat(format!(
+                    "puk_epoch at seq {} is missing `generation`",
+                    link.seq
+                ))
+            })?;
+        let claim = PukClaim {
+            generation,
+            sign_pubkey: field("signPubkey")?.to_string(),
+            dh_pubkey: field("dhPubkey")?.to_string(),
+            seq: link.seq,
+            signer_pubkey: link.signer_pubkey.clone(),
+        };
+        match &current {
+            Some(held) if held.generation > generation => {}
+            Some(held) if held.generation == generation => {
+                let same = crate::ct_hex_eq(&held.sign_pubkey, &claim.sign_pubkey)
+                    && crate::ct_hex_eq(&held.dh_pubkey, &claim.dh_pubkey);
+                if !same {
+                    return Err(CryptoError::SigchainRejected {
+                        code: "puk_claim_conflict",
+                        detail: format!(
+                            "the sigchain claims two PUKs for generation {generation} (seq {} and seq {})",
+                            held.seq, claim.seq
+                        ),
+                    });
+                }
+            }
+            _ => current = Some(claim),
+        }
+    }
+    Ok(current)
+}
+
+/// The envelope this device is owed under the chain's current claim, with the
+/// device's address and the claim, or `None` when it is owed none:
+///
+/// - the chain claims no PUK yet;
+/// - the claim is generation 1 and another device signed it: the first PUK is
+///   sealed to the device that creates it alone ([`create_initial_puk`]);
+/// - the claim is a later generation and the chain added this device after
+///   it: a rotation seals to the devices active when it is claimed
+///   ([`crate::hub_chain::rotate_puk_in`]), so a device linked since waits for
+///   the next one.
+///
+/// The device must be one the chain authorises (`puk_no_address` otherwise). A
+/// device owed an envelope must have its own address
+/// ([`own_puk_address_of`]); one owed none needs none, so a recovered device
+/// (no address, wire spec §5.8) linked after the claim is not refused.
+fn owed_of(
+    links: &[SigchainLink],
+    verified: &SigchainVerifiedState,
+    device_pubkey: &str,
+    x25519_pubkey: &str,
+) -> Result<Option<(PukAddress, PukClaim)>, CryptoError> {
+    if !verified
+        .active_device_pubkeys
+        .iter()
+        .any(|d| d.eq_ignore_ascii_case(device_pubkey))
+    {
+        return Err(no_address(format!(
+            "the sigchain does not authorise device {device_pubkey}"
+        )));
+    }
+    let Some(claim) = current_puk_claim(links)? else {
+        return Ok(None);
+    };
+    let owed = if claim.generation == 1 {
+        claim.signer_pubkey.eq_ignore_ascii_case(device_pubkey)
+    } else {
+        // The link that added this device; an active device has exactly one
+        // (`chain_key_reused` refuses a second).
+        let added_at = links.iter().find_map(|link| {
+            let payload: serde_json::Value = serde_json::from_str(&link.payload_json).ok()?;
+            let adds = matches!(
+                payload.get("type").and_then(|t| t.as_str()),
+                Some("user_init" | "device_add" | "recovery_device_add")
+            );
+            let names = payload
+                .get("devicePubkey")
+                .and_then(|v| v.as_str())
+                .is_some_and(|d| d.eq_ignore_ascii_case(device_pubkey));
+            (adds && names).then_some(link.seq)
+        });
+        added_at.is_some_and(|seq| seq < claim.seq)
+    };
+    if !owed {
+        return Ok(None);
+    }
+    let own = own_puk_address_of(links, verified, device_pubkey, x25519_pubkey)?;
+    Ok(Some((own, claim)))
+}
+
+/// The PUK envelope this device (`device_pubkey`, holding `x25519_pubkey`) is
+/// owed under the current claim of its user's chain `links` (already verified
+/// as `verified`), or `None` when it is owed none (see [`owed_of`]).
+pub(crate) fn owed_puk_envelope_of(
+    links: &[SigchainLink],
+    verified: &SigchainVerifiedState,
+    device_pubkey: &str,
+    x25519_pubkey: &str,
+) -> Result<Option<OwedPukEnvelope>, CryptoError> {
+    Ok(
+        owed_of(links, verified, device_pubkey, x25519_pubkey)?.map(|(own, claim)| {
+            OwedPukEnvelope {
+                device_id: own.device_id,
+                generation: claim.generation,
+            }
+        }),
+    )
+}
+
+/// Check the PUK envelope this device is served (`served`, `None` when the
+/// server has none for it) against its user's chain `links` (already verified
+/// as `verified`), statelessly (#4086): it must be the envelope the device is
+/// owed ([`owed_puk_envelope_of`]) — this user's, at the address the chain
+/// names for the device, at the generation the chain claims — and it must open
+/// with the device's key (`Shape::PukSeed`, AAD bound to that address) to a
+/// seed whose subkeys for that generation are the `signPubkey` and `dhPubkey`
+/// the claim names. Any difference is refused by name
+/// (`puk_envelope_mismatch`), a missing envelope included.
+///
+/// Answers the envelope it checked, or `None` when the device is owed none
+/// (nothing is checked then, and `served` is not read). The seed is opened
+/// into a `Zeroizing` buffer and dropped here: it never reaches a host (#4041).
+pub(crate) fn check_puk_envelope_of(
+    encryption_seed: &[u8; 32],
+    links: &[SigchainLink],
+    verified: &SigchainVerifiedState,
+    device_pubkey: &str,
+    x25519_pubkey: &str,
+    served: Option<&ServedPukEnvelope>,
+) -> Result<Option<OwedPukEnvelope>, CryptoError> {
+    let Some((own, claim)) = owed_of(links, verified, device_pubkey, x25519_pubkey)? else {
+        return Ok(None);
+    };
+    let at = format!(
+        "device {} at generation {}",
+        own.device_id, claim.generation
+    );
+    let served = served.ok_or_else(|| {
+        envelope_mismatch(format!(
+            "no PUK envelope is served for {at}, which the chain claims"
+        ))
+    })?;
+    if !served
+        .user_pubkey
+        .eq_ignore_ascii_case(&verified.user_pubkey)
+    {
+        return Err(envelope_mismatch(format!(
+            "the PUK envelope served for {at} is user {}'s",
+            served.user_pubkey
+        )));
+    }
+    if served.device_id != own.device_id {
+        return Err(envelope_mismatch(format!(
+            "the PUK envelope served for {at} is stored for device {}",
+            served.device_id
+        )));
+    }
+    if served.generation != claim.generation {
+        return Err(envelope_mismatch(format!(
+            "the PUK envelope served for {at} is generation {}",
+            served.generation
+        )));
+    }
+    let seed = open_puk_seed(encryption_seed, &own, &served.envelope).map_err(|_| {
+        envelope_mismatch(format!(
+            "the PUK envelope served for {at} does not open with this device's key"
+        ))
+    })?;
+    let opened = derive_puk_subkeys(&seed, claim.generation);
+    drop(seed);
+    let claimed = crate::ct_hex_eq(&opened.sign_pubkey_hex, &claim.sign_pubkey)
+        && crate::ct_hex_eq(&opened.dh_pubkey_hex, &claim.dh_pubkey);
+    if !claimed {
+        return Err(envelope_mismatch(format!(
+            "the PUK envelope served for {at} opens to a seed whose keys are not the ones the chain claims"
+        )));
+    }
+    Ok(Some(OwedPukEnvelope {
+        device_id: own.device_id,
+        generation: claim.generation,
+    }))
+}
+
 /// Derive the PUK subkey for a given label and generation.
 ///
 /// `subkey = HMAC-SHA256(seed, label || BE32(generation))`
@@ -1158,5 +1415,295 @@ mod tests {
         // Try to decrypt with correct key but wrong generation (wrong AAD)
         let result = decrypt_clkr_link(&link, &key, 3);
         assert!(result.is_err());
+    }
+
+    // ── The device's own check of its served PUK envelope (#4086) ──
+
+    use crate::device_keys::DEVICE_SEEDS_LEN;
+    use crate::vectors::{bytes32, rng, seeded};
+
+    /// A device's secrets from seeded bytes; the same `label` gives the same
+    /// keys, as a backup restored onto a new install does.
+    fn device(label: &str) -> DeviceSecrets {
+        DeviceSecrets::from_seeds(&seeded::<DEVICE_SEEDS_LEN>(&mut rng(label)))
+    }
+
+    fn puk_epoch(state: &PukState) -> String {
+        serde_json::json!({
+            "type": "puk_epoch",
+            "generation": state.generation,
+            "signPubkey": state.sign_pubkey_hex,
+            "dhPubkey": state.dh_pubkey_hex,
+        })
+        .to_string()
+    }
+
+    fn served(
+        chain: &[SigchainLink],
+        device_id: &str,
+        generation: u32,
+        envelope: HpkeEnvelope,
+    ) -> ServedPukEnvelope {
+        let user = serde_json::from_str::<serde_json::Value>(&chain[0].payload_json).unwrap()
+            ["devicePubkey"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        ServedPukEnvelope {
+            user_pubkey: user,
+            device_id: device_id.into(),
+            generation,
+            envelope,
+        }
+    }
+
+    /// `a`'s identity as its setup leaves it: genesis, the generation-1 PUK
+    /// sealed to `a` at `dev-a`, and the `puk_epoch` claiming it.
+    fn initialised(a: &DeviceSecrets) -> (Vec<SigchainLink>, ServedPukEnvelope) {
+        let mut chain = Vec::new();
+        link(
+            &mut chain,
+            a,
+            "dev-a",
+            user_init_payload(a, "dev-a").unwrap(),
+        );
+        let own = own_puk_address(&chain, &pk(a), &x25519(a)).unwrap();
+        let (state, _seed, envelope) =
+            create_initial_puk(&own.x25519_pubkey, &own.device_id).unwrap();
+        link(&mut chain, a, "dev-a", puk_epoch(&state));
+        let stored = served(&chain, "dev-a", 1, envelope);
+        (chain, stored)
+    }
+
+    fn check(
+        d: &DeviceSecrets,
+        chain: &[SigchainLink],
+        stored: Option<&ServedPukEnvelope>,
+    ) -> Result<Option<OwedPukEnvelope>, CryptoError> {
+        crate::hub_chain::check_puk_envelope_in(
+            &d.encryption_seed,
+            request(chain),
+            &pk(d),
+            &x25519(d),
+            stored,
+        )
+    }
+
+    fn owed(d: &DeviceSecrets, chain: &[SigchainLink]) -> Option<OwedPukEnvelope> {
+        crate::hub_chain::owed_puk_envelope_in(request(chain), &pk(d), &x25519(d)).unwrap()
+    }
+
+    fn refused_mismatch<T: std::fmt::Debug>(r: Result<T, CryptoError>, says: &str) {
+        match r {
+            Err(CryptoError::SigchainRejected { code, detail }) => {
+                assert_eq!(code, "puk_envelope_mismatch", "{detail}");
+                assert!(detail.contains(says), "expected `{says}` in: {detail}");
+            }
+            other => panic!("expected puk_envelope_mismatch, got {other:?}"),
+        }
+    }
+
+    /// The envelope the creating device sealed opens to the keys the chain
+    /// claims; the check needs nothing but the chain, the served envelope and
+    /// the device key.
+    #[test]
+    fn the_sealed_envelope_opens_to_the_claimed_keys() {
+        let a = device("puk-check a");
+        let (chain, stored) = initialised(&a);
+        let want = OwedPukEnvelope {
+            device_id: "dev-a".into(),
+            generation: 1,
+        };
+        assert_eq!(owed(&a, &chain), Some(want.clone()));
+        assert_eq!(check(&a, &chain, Some(&stored)).unwrap(), Some(want));
+    }
+
+    /// A device restored from a backup holds the same keys under a new local
+    /// ID and none of the state of the attempt that sealed the envelope. It
+    /// finds its envelope at the ID the chain names and checks it all the same
+    /// — and a swapped envelope is reported to it, not only to the sealer.
+    #[test]
+    fn a_restored_device_checks_the_envelope_it_did_not_seal() {
+        let a = device("puk-check restored");
+        let (chain, stored) = initialised(&a);
+        drop(a);
+        let restored = device("puk-check restored");
+        assert_eq!(owed(&restored, &chain).unwrap().device_id, "dev-a");
+        assert!(check(&restored, &chain, Some(&stored)).unwrap().is_some());
+
+        // Another seed, sealed to the restored device at its own address: it
+        // opens, but not to the keys the chain claims.
+        let other = bytes32(&mut rng("puk-check restored: another seed"));
+        let swapped = seal_to(
+            &x25519(&restored),
+            Shape::PukSeed,
+            &["dev-a".to_string()],
+            &other,
+        )
+        .unwrap();
+        refused_mismatch(
+            check(
+                &restored,
+                &chain,
+                Some(&served(&chain, "dev-a", 1, swapped)),
+            ),
+            "not the ones the chain claims",
+        );
+    }
+
+    /// Every way the served envelope can differ from the one the chain claims
+    /// is refused by name: none served, another user's, another device's,
+    /// another generation's, sealed to another address, or another seed.
+    #[test]
+    fn every_envelope_the_chain_does_not_claim_is_refused_by_name() {
+        let a = device("puk-check mismatch");
+        let (chain, stored) = initialised(&a);
+
+        refused_mismatch(check(&a, &chain, None), "no PUK envelope is served");
+
+        let mut other_user = stored.clone();
+        other_user.user_pubkey = pk(&device("puk-check mismatch: another user"));
+        refused_mismatch(check(&a, &chain, Some(&other_user)), "is user");
+
+        let mut other_device = stored.clone();
+        other_device.device_id = "dev-b".into();
+        refused_mismatch(
+            check(&a, &chain, Some(&other_device)),
+            "stored for device dev-b",
+        );
+
+        let mut other_generation = stored.clone();
+        other_generation.generation = 2;
+        refused_mismatch(
+            check(&a, &chain, Some(&other_generation)),
+            "is generation 2",
+        );
+
+        // The claimed seed itself is unknown here; any seed sealed under
+        // another ID's AAD fails to open at `dev-a`.
+        let seed = bytes32(&mut rng("puk-check mismatch: seed"));
+        let elsewhere = seal_to(
+            &x25519(&a),
+            Shape::PukSeed,
+            &["dev-elsewhere".to_string()],
+            &seed,
+        )
+        .unwrap();
+        refused_mismatch(
+            check(&a, &chain, Some(&served(&chain, "dev-a", 1, elsewhere))),
+            "does not open with this device's key",
+        );
+
+        let to_another_key = seal_to(
+            &x25519(&device("puk-check mismatch: another key")),
+            Shape::PukSeed,
+            &["dev-a".to_string()],
+            &seed,
+        )
+        .unwrap();
+        refused_mismatch(
+            check(
+                &a,
+                &chain,
+                Some(&served(&chain, "dev-a", 1, to_another_key)),
+            ),
+            "does not open with this device's key",
+        );
+    }
+
+    /// The first PUK is sealed to the device that creates it alone, and a
+    /// rotation to the devices active when it is claimed: a device the chain
+    /// adds after the current claim is owed nothing, and its check checks
+    /// nothing. After a rotation it is owed the new generation.
+    #[test]
+    fn a_device_is_owed_an_envelope_only_from_a_claim_that_was_sealed_to_it() {
+        let a = device("puk-check owed a");
+        let b = device("puk-check owed b");
+        let (mut chain, _) = initialised(&a);
+        link(&mut chain, &a, "dev-a", device_add(&a, &b, "dev-b"));
+        assert_eq!(owed(&b, &chain), None);
+        assert_eq!(check(&b, &chain, None).unwrap(), None);
+
+        let old_seed = bytes32(&mut rng("puk-check owed: generation 1 seed"));
+        let rotated = rotate_puk(&old_seed, 1, &puk_addresses(&chain).unwrap()).unwrap();
+        link(&mut chain, &a, "dev-a", puk_epoch(&rotated.state));
+        for (d, env) in [&a, &b].into_iter().zip(&rotated.device_envelopes) {
+            let want = OwedPukEnvelope {
+                device_id: env.device_id.clone(),
+                generation: 2,
+            };
+            assert_eq!(owed(d, &chain), Some(want.clone()));
+            let stored = served(&chain, &env.device_id, 2, env.envelope.clone());
+            assert_eq!(check(d, &chain, Some(&stored)).unwrap(), Some(want));
+        }
+        // The generation-1 envelope `a` still has is not the claimed one now.
+        let (_, gen1) = initialised(&a);
+        refused_mismatch(check(&a, &chain, Some(&gen1)), "is generation 1");
+
+        // A device added after the rotation's claim waits for the next.
+        let c = device("puk-check owed c");
+        link(&mut chain, &a, "dev-a", device_add(&a, &c, "dev-c"));
+        assert_eq!(owed(&c, &chain), None);
+    }
+
+    /// Two claims of one generation with different keys leave no PUK to check
+    /// against: refused by name. A chain with no claim owes nothing.
+    #[test]
+    fn two_claims_of_one_generation_are_refused_and_no_claim_owes_nothing() {
+        let a = device("puk-check conflict");
+        let mut chain = Vec::new();
+        link(
+            &mut chain,
+            &a,
+            "dev-a",
+            user_init_payload(&a, "dev-a").unwrap(),
+        );
+        assert_eq!(owed(&a, &chain), None);
+        assert_eq!(check(&a, &chain, None).unwrap(), None);
+
+        let (mut chain, stored) = initialised(&a);
+        let other = derive_puk_subkeys(&bytes32(&mut rng("puk-check conflict: other seed")), 1);
+        link(&mut chain, &a, "dev-a", puk_epoch(&other));
+        match check(&a, &chain, Some(&stored)) {
+            Err(CryptoError::SigchainRejected { code, .. }) => {
+                assert_eq!(code, "puk_claim_conflict")
+            }
+            other => panic!("expected puk_claim_conflict, got {other:?}"),
+        }
+    }
+
+    /// The check is bound to the device's held head like every PUK operation,
+    /// and to a device the chain authorises.
+    #[test]
+    fn the_check_refuses_a_rolled_back_chain_and_an_unauthorised_device() {
+        let a = device("puk-check bound");
+        let (chain, stored) = initialised(&a);
+        let rolled_back = crate::hub_chain::check_puk_envelope_in(
+            &a.encryption_seed,
+            request_held_at(&chain[..1], &chain),
+            &pk(&a),
+            &x25519(&a),
+            Some(&stored),
+        );
+        refused_not_extended(rolled_back);
+        let outsider = device("puk-check bound: outsider");
+        match check(&outsider, &chain, Some(&stored)) {
+            Err(CryptoError::SigchainRejected { code, .. }) => assert_eq!(code, "puk_no_address"),
+            other => panic!("expected puk_no_address, got {other:?}"),
+        }
+    }
+
+    /// The served envelope is taken as the server answers it: the fields the
+    /// check does not read (`id`, `createdAt`) are ignored.
+    #[test]
+    fn a_served_envelope_parses_from_the_server_response() {
+        let a = device("puk-check parse");
+        let (chain, stored) = initialised(&a);
+        let mut response = serde_json::to_value(&stored).unwrap();
+        response["id"] = "row-1".into();
+        response["createdAt"] = "2026-12-25T00:00:00Z".into();
+        let parsed: ServedPukEnvelope = serde_json::from_value(response).unwrap();
+        assert_eq!(parsed, stored);
+        assert!(check(&a, &chain, Some(&parsed)).unwrap().is_some());
     }
 }
