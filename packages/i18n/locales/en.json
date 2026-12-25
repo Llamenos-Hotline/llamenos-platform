@@ -5048,6 +5048,6 @@
     "callNotEnded": "Call not ended. Tap Hang Up again.",
     "banNotStarted": "Ban and hang up did not open. Tap it again.",
     "lockFailedClosed": "The app closed while it was locking, so it may not have locked. Closing cleared your keys from memory.",
-    "wipeIncomplete": "The wipe did not finish. Your PIN-protected keys are still stored on this device. Restart the app and try again, or uninstall the app."
+    "wipeIncomplete": "The wipe did not finish. Your PIN-protected keys are still stored on this device. Unlock your device and try again. If it still does not finish, contact your admin."
   }
 }

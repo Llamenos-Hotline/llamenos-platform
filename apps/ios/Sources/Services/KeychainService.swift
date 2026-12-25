@@ -62,6 +62,9 @@ enum KeychainKey {
     /// The signing key the server last accepted on `GET /api/auth/me` (#3945). A 401 to
     /// that key means its access was withdrawn (`DeviceAccessMonitor`).
     static let acceptedSigningPubkey = "accepted-signing-pubkey"
+    /// The Keychain copy of a ``PendingWipe`` record (#4075), kept under
+    /// ``KeychainService/pendingWipeService``, never under the app's own service.
+    static let pendingWipe = "pending-wipe"
 }
 
 // MARK: - KeychainService
@@ -265,10 +268,18 @@ final class KeychainService: @unchecked Sendable {
         deleteHubChainRecords()
     }
 
-    // MARK: - Pending wipe (#4065)
+    // MARK: - Pending wipe (#4065, #4075)
 
     /// The marker for a wipe whose delete has not taken. Tests point it at a temporary file.
     var pendingWipe: PendingWipe = .app
+
+    /// The service the Keychain copy of the pending-wipe record is kept under. It is not the
+    /// app's own service, so the very delete that a wipe runs (``deleteAll()``) can never take
+    /// the record with it part-way, and the record is removed only once that delete has taken.
+    static let pendingWipeService = "org.llamenos.hotline.pending-wipe"
+
+    /// The account of the Keychain copy of the pending-wipe record. Tests point it at their own.
+    var pendingWipeAccount = KeychainKey.pendingWipe
 
     /// What ``identityFingerprint()`` answers when no identity is stored.
     static let noIdentity = "none"
@@ -276,7 +287,7 @@ final class KeychainService: @unchecked Sendable {
     /// whatever identity is stored, until a delete takes.
     static let unknownIdentity = "unknown"
 
-    /// A wipe owed in this run whose marker could not be written: no unlock goes ahead in this
+    /// A wipe owed in this run whose record could not be written: no unlock goes ahead in this
     /// run either way.
     private var unrecordedWipe: String?
 
@@ -293,16 +304,73 @@ final class KeychainService: @unchecked Sendable {
         }
     }
 
+    private var pendingWipeItemQuery: [String: Any] {
+        [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: Self.pendingWipeService,
+            kSecAttrAccount as String: pendingWipeAccount,
+        ]
+    }
+
+    /// Records, as a Keychain item, a wipe of `identity` (#4075). Deleting the app removes the
+    /// Library file (``PendingWipe``) but not the Keychain, which keeps the keys; this copy
+    /// keeps the wipe owed across a reinstall. A write can succeed where a delete failed.
+    /// Readable after the first unlock since boot, so a launch in the background can see it.
+    /// Answers whether it was written.
+    @discardableResult
+    func recordPendingWipeItem(identity: String) -> Bool {
+        let data = Data(identity.utf8)
+        var add = pendingWipeItemQuery
+        add[kSecValueData as String] = data
+        add[kSecAttrSynchronizable as String] = kCFBooleanFalse!
+        add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        let status = SecItemAdd(add as CFDictionary, nil)
+        if status == errSecSuccess { return true }
+        guard status == errSecDuplicateItem else { return false }
+        let update: [String: Any] = [kSecValueData as String: data]
+        return SecItemUpdate(pendingWipeItemQuery as CFDictionary, update as CFDictionary) == errSecSuccess
+    }
+
+    /// The Keychain copy of the pending-wipe record.
+    func pendingWipeItem() -> PendingWipeItem {
+        var query = pendingWipeItemQuery
+        query[kSecReturnData as String] = true
+        query[kSecMatchLimit as String] = kSecMatchLimitOne
+        var result: AnyObject?
+        let status = secItemCopyMatching(query as CFDictionary, &result)
+        if status == errSecItemNotFound { return .absent }
+        guard status == errSecSuccess, let data = result as? Data else { return .unreadable }
+        return .recorded(String(decoding: data, as: UTF8.self))
+    }
+
+    /// Removes the Keychain copy of the pending-wipe record. Answers whether it is gone.
+    @discardableResult
+    func clearPendingWipeItem() -> Bool {
+        deleteItems(pendingWipeItemQuery)
+    }
+
     /// Whether a panic or remote wipe of the identity stored now is still owed: no unlock may
-    /// go ahead while it is. A marker naming another identity that IS stored is left from a
-    /// wipe that took (only the marker's removal did not), and is dropped here, never acted on. A Keychain
-    /// that cannot be read cannot tell the two apart, so the wipe stays owed.
-    func wipeIsOutstanding() -> Bool {
+    /// go ahead while it is. Both copies of the record are read, the Library file and the
+    /// Keychain item, so a reinstall (which removes only the file) leaves the wipe owed. A
+    /// record naming another identity that IS stored is left from a wipe that took (only the
+    /// record's removal did not), and is dropped here, never acted on. Keys that cannot be read
+    /// cannot tell the two apart: the answer is ``OwedWipe/undetermined``, never ``OwedWipe/owed``.
+    /// A launch while the device is locked reads the record (readable after the first unlock)
+    /// but not the keys, and a stale record must never delete an identity created since; the
+    /// unlock path reads the keys and reaches the real answer.
+    func owedWipe() -> OwedWipe {
         let onDisk = pendingWipe.recordedIdentity
-        guard onDisk != nil || unrecordedWipe != nil else { return false }
-        guard let current = identityFingerprint() else { return true }
+        let inKeychain = pendingWipeItem()
+        var keychainRecord: String?
+        if case .recorded(let recorded) = inKeychain { keychainRecord = recorded }
+        guard onDisk != nil || keychainRecord != nil || unrecordedWipe != nil else {
+            // No record could be read. A Keychain item that cannot be read may still name the
+            // keys stored here: nothing unlocks, but a failed read deletes nothing.
+            return inKeychain == .unreadable ? .undetermined : .notOwed
+        }
+        guard let current = identityFingerprint() else { return .undetermined }
         // With no identity stored, the delete is run again (harmless on an empty Keychain) and
-        // only its success clears the marker: items besides the keys may still be there.
+        // only its success clears the record: items besides the keys may still be there.
         func owed(_ recorded: String) -> Bool {
             recorded == current || recorded == Self.unknownIdentity || current == Self.noIdentity
         }
@@ -314,25 +382,51 @@ final class KeychainService: @unchecked Sendable {
         if let recorded = onDisk {
             if owed(recorded) { outstanding = true } else { pendingWipe.clear() }
         }
-        return outstanding
+        if let recorded = keychainRecord {
+            if owed(recorded) { outstanding = true } else { clearPendingWipeItem() }
+        }
+        if outstanding { return .owed }
+        return inKeychain == .unreadable ? .undetermined : .notOwed
     }
 
-    /// The Keychain step of a panic or remote wipe: ``deleteAll()``, with the marker written
-    /// ahead (so a delete that fails, or a process that ends part-way, is retried at the next
-    /// launch and before every unlock) and removed once the delete has taken.
+    /// The Keychain step of a panic or remote wipe (``WipeService/wipeAll()``, which also
+    /// finishes one still owed at a launch, an unlock or a new identity): every key service,
+    /// the app's own (``deleteAll()``) and the wake key's (``deleteWakeKey()``). The
+    /// record is written ahead, to Library and to the Keychain (so a delete that fails, or a
+    /// process that ends part-way, is retried at the next launch and before every unlock, a
+    /// reinstall included), and removed once every delete has taken.
     func deleteAllForWipe() -> Bool {
         let doomed = identityFingerprint() ?? Self.unknownIdentity
         pendingWipe.record(identity: doomed)
-        guard deleteAll() else {
-            // The keys are still here: name them, if they can be read now. A marker that cannot
-            // be written still refuses every unlock in this run.
+        recordPendingWipeItem(identity: doomed)
+        // Both deletes run, whatever the first answered.
+        guard [deleteAll(), deleteWakeKey()].allSatisfy({ $0 }) else {
+            // The keys are still here: name them, if they can be read now. A record that cannot
+            // be written in either place still refuses every unlock in this run.
             let named = identityFingerprint() ?? doomed
-            if !pendingWipe.record(identity: named) { unrecordedWipe = named }
+            let onDisk = pendingWipe.record(identity: named)
+            let inKeychain = recordPendingWipeItem(identity: named)
+            if !onDisk || !inKeychain { unrecordedWipe = named }
             return false
         }
         unrecordedWipe = nil
         pendingWipe.clear()
+        // A record whose removal fails names keys that are gone: with no identity stored it
+        // re-runs the (harmless) delete, and beside a new identity it is dropped as stale.
+        clearPendingWipeItem()
         return true
+    }
+
+    /// Deletes the wake private key (``WakeKeychain``), kept under its own service so the
+    /// notification service extension can read it: in every access group the app holds (the
+    /// shared one and the legacy one), synced or not. Left behind, it still opens the wake
+    /// payloads sent to this device. Answers whether it is gone.
+    private func deleteWakeKey() -> Bool {
+        deleteItems([
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: WakeKeychain.service,
+            kSecAttrSynchronizable as String: kSecAttrSynchronizableAny,
+        ])
     }
 
     /// Delete all items for this service. Used during account reset / logout. Answers whether

@@ -5053,6 +5053,6 @@
     "callNotEnded": "Arama sonlandırılmadı. Kapat'a yeniden dokunun.",
     "banNotStarted": "Engelle ve kapat açılmadı. Yeniden dokunun.",
     "lockFailedClosed": "Uygulama kilitlenirken kapandı, bu yüzden kilitlenmemiş olabilir. Kapanma, anahtarlarınızı bellekten sildi.",
-    "wipeIncomplete": "Silme işlemi tamamlanmadı. PIN ile korunan anahtarlarınız hâlâ bu cihazda kayıtlı. Uygulamayı yeniden başlatıp tekrar deneyin veya uygulamayı kaldırın."
+    "wipeIncomplete": "Silme işlemi tamamlanmadı. PIN ile korunan anahtarlarınız hâlâ bu cihazda kayıtlı. Cihazınızın kilidini açıp tekrar deneyin. Yine de tamamlanmazsa yöneticinizle iletişime geçin."
   }
 }

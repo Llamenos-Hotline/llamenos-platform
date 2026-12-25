@@ -5054,6 +5054,6 @@
     "callNotEnded": "Chamada não encerrada. Toque em Desligar novamente.",
     "banNotStarted": "Banir e desligar não abriu. Toque novamente.",
     "lockFailedClosed": "O app fechou enquanto bloqueava, então talvez não tenha bloqueado. Ao fechar, suas chaves foram apagadas da memória.",
-    "wipeIncomplete": "A limpeza não terminou. Suas chaves protegidas por PIN ainda estão armazenadas neste dispositivo. Reinicie o app e tente de novo, ou desinstale o app."
+    "wipeIncomplete": "A limpeza não terminou. Suas chaves protegidas por PIN ainda estão armazenadas neste dispositivo. Desbloqueie o dispositivo e tente de novo. Se ainda não terminar, entre em contato com seu administrador."
   }
 }
