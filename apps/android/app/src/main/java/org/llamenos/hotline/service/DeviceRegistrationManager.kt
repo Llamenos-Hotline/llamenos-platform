@@ -362,6 +362,7 @@ class DeviceRegistrationManager @Inject constructor(
         // The claim this device just appended must be in the chain the server serves
         // back: one served without it is never verified as if nothing were owed.
         val claimed = apiService.getSigchain(user).links
+        assertExtendsVerifiedHead(user, claimed)
         if (!holdsPukEpoch(claimed)) {
             throw IllegalStateException("The server's sigchain does not hold the puk_epoch this device appended")
         }

@@ -1140,6 +1140,12 @@ class CryptoService @Inject constructor() {
         NativeCryptoLibrary.require()
         if (!isUnlocked) throw CryptoException("No key loaded")
         val ffiServed = served?.let {
+            // A generation no u32 holds is no generation the chain can claim.
+            if (it.generation < 0) {
+                throw CryptoException(
+                    "PUK envelope check failed: sigchain rejected (puk_envelope_mismatch): the PUK envelope served is generation ${it.generation}",
+                )
+            }
             org.llamenos.core.ServedPukEnvelope(
                 userPubkey = it.userPubkey,
                 deviceId = it.deviceID,
