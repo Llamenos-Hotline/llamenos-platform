@@ -145,7 +145,7 @@ class KeystoreService @Inject constructor(
             pendingWipe.edit().remove(KEY_WIPE_PENDING).commit()
             return true
         }
-        AppLog.e(TAG, "$what did not reach the disk; the stored keys remain")
+        AppLog.e(TAG, "A keystore clear did not reach the disk; the stored keys remain", detail = what)
         _wipeIncomplete.value = true
         return false
     }
