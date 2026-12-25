@@ -728,7 +728,8 @@ final class AppState {
             guard !Task.isCancelled else { return }
             // Incidents from every member hub, as soon as membership is known (rule V).
             await incidentService.refreshAll(hubs: hubMembershipService.memberHubs)
-            // The admin-client jobs, on every member hub (#3133).
+            // The admin-client jobs, on every member hub (#3133). A run still going from the
+            // request this one replaces is cancelled above; this one waits its turn (#4093).
             if let signer = cryptoService.signingPubkeyHex {
                 await adminJobRunner.run(hubIds: hubMembershipService.memberHubs.map(\.id), signer: signer)
             }
