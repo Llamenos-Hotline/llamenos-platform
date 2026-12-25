@@ -106,11 +106,8 @@ pub fn seal_server_event(
     epoch: u64,
     json: &str,
 ) -> Result<String, CryptoError> {
-    let mut nonce = [0u8; 12];
-    getrandom::getrandom(&mut nonce).expect("getrandom failed");
-    seal_server_event_with(key, hub_id, kind, epoch, json, &nonce, |tail| {
-        getrandom::getrandom(tail).expect("getrandom failed")
-    })
+    let nonce: [u8; 12] = crate::rng::array()?;
+    seal_server_event_with(key, hub_id, kind, epoch, json, &nonce, crate::rng::fill)
 }
 
 /// [`seal_server_event`] with a chosen nonce and padding — seeded vectors only.
@@ -121,10 +118,10 @@ pub(crate) fn seal_server_event_with(
     epoch: u64,
     json: &str,
     nonce: &[u8; 12],
-    fill: impl FnMut(&mut [u8]),
+    fill: impl FnMut(&mut [u8]) -> Result<(), CryptoError>,
 ) -> Result<String, CryptoError> {
     let aad = event_aad(hub_id, kind, epoch)?;
-    let padded = Zeroizing::new(crate::padding::pad_to_bucket_with(json.as_bytes(), fill));
+    let padded = Zeroizing::new(crate::padding::pad_to_bucket_with(json.as_bytes(), fill)?);
     let packed = aes256gcm_encrypt_with_nonce(key, nonce, &padded, &aad)?;
     Ok(hex::encode(packed))
 }

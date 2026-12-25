@@ -279,13 +279,9 @@ pub fn seal_to(
     aad_fields: &[String],
     plaintext: &[u8],
 ) -> Result<HpkeEnvelope, CryptoError> {
-    seal_to_with_rng(
-        recipient_pubkey_hex,
-        shape,
-        aad_fields,
-        plaintext,
-        &mut hpke_envelope::OsRng,
-    )
+    crate::rng::with_os_rng(|rng| {
+        seal_to_with_rng(recipient_pubkey_hex, shape, aad_fields, plaintext, rng)
+    })
 }
 
 /// [`seal_to`] with an explicit RNG (vectors only use a seeded one).
@@ -374,7 +370,7 @@ fn require_content(shape: Shape) -> Result<Vec<u8>, CryptoError> {
 /// Seal `plaintext` under a fresh key with `shape`'s content AAD.
 pub fn content_seal(shape: Shape, plaintext: &[u8]) -> Result<SealedContent, CryptoError> {
     let aad = require_content(shape)?;
-    let key = Zeroizing::new(random_bytes_32());
+    let key = Zeroizing::new(random_bytes_32()?);
     let packed = aes256gcm_encrypt(&key, plaintext, &aad)?;
     Ok(SealedContent { packed, key })
 }
@@ -420,7 +416,7 @@ mod tests {
     use crate::hpke_envelope::generate_x25519_keypair;
 
     fn kp() -> ([u8; 32], String) {
-        let (sk, pk) = generate_x25519_keypair();
+        let (sk, pk) = generate_x25519_keypair().unwrap();
         let mut s = [0u8; 32];
         s.copy_from_slice(&hex::decode(sk.as_str()).unwrap());
         (s, pk)

@@ -543,12 +543,12 @@ pub fn imported_identity_init(
     timestamp: &str,
 ) -> Result<ImportedIdentityInit, CryptoError> {
     let key = crate::auth::signing_key_from_hex(signing_key_hex)?;
-    let secrets = DeviceSecrets::imported_from_signing_seed(key.as_bytes());
+    let secrets = DeviceSecrets::imported_from_signing_seed(key.as_bytes())?;
 
     let genesis_payload = user_init_payload(&secrets, device_id)?;
     let genesis = create_sigchain_link(
         &secrets,
-        &random_link_id(),
+        &random_link_id()?,
         device_id,
         1,
         None,
@@ -569,7 +569,7 @@ pub fn imported_identity_init(
     }))?;
     let puk_epoch = create_sigchain_link(
         &secrets,
-        &random_link_id(),
+        &random_link_id()?,
         device_id,
         2,
         Some(genesis.entry_hash.clone()),
@@ -586,20 +586,19 @@ pub fn imported_identity_init(
 }
 
 /// A random v4 UUID for a link's `id` (not part of the signed entry).
-fn random_link_id() -> String {
-    let mut b = [0u8; 16];
-    getrandom::getrandom(&mut b).expect("getrandom failed");
+fn random_link_id() -> Result<String, CryptoError> {
+    let mut b: [u8; 16] = crate::rng::array()?;
     b[6] = (b[6] & 0x0f) | 0x40;
     b[8] = (b[8] & 0x3f) | 0x80;
     let h = hex::encode(b);
-    format!(
+    Ok(format!(
         "{}-{}-{}-{}-{}",
         &h[0..8],
         &h[8..12],
         &h[12..16],
         &h[16..20],
         &h[20..32]
-    )
+    ))
 }
 
 /// An active device's format-2 encryption key, as the `user_init` or
@@ -1982,7 +1981,7 @@ mod tests {
         assert_eq!(init.puk_generation, 1);
 
         let key = crate::auth::signing_key_from_hex(seed_hex).unwrap();
-        let device = DeviceSecrets::imported_from_signing_seed(key.as_bytes());
+        let device = DeviceSecrets::imported_from_signing_seed(key.as_bytes()).unwrap();
         let puk_seed = crate::shape::open_key_from(
             &device.encryption_seed,
             crate::shape::Shape::PukSeed,

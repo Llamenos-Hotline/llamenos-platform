@@ -24,6 +24,16 @@
 //! - HPKE provides authenticated encryption with label binding
 //! - Label enforcement at decrypt (Albrecht defense) rejects mismatched envelopes
 
+// No production path of this crate may panic: a panic unwinding across a UniFFI,
+// C-ABI or Tauri IPC boundary aborts the host app, and the inputs here are an
+// RNG, a KDF and bytes a server or a peer sent (#4082). Return a `CryptoError`.
+// Test code keeps its `unwrap`s. `rng::tests::no_panicking_rng_calls` pins the
+// RNG half of this independently of any `#[allow]`.
+#![cfg_attr(
+    not(test),
+    deny(clippy::expect_used, clippy::unwrap_used, clippy::panic)
+)]
+
 #[cfg(feature = "mobile")]
 uniffi::setup_scaffolding!();
 
@@ -35,6 +45,7 @@ pub mod labels;
 pub mod puk;
 pub mod readers;
 pub mod recovery_liveness;
+pub mod rng;
 pub mod shamir;
 pub mod sigchain;
 

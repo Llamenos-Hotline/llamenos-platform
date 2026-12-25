@@ -36,8 +36,8 @@ static NEXT_HANDLE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64:
 
 /// Generate 32 random bytes, returned as a hex string.
 #[uniffi::export]
-pub fn random_bytes_hex() -> String {
-    hex::encode(random_bytes_32())
+pub fn random_bytes_hex() -> Result<String, CryptoError> {
+    Ok(hex::encode(random_bytes_32()?))
 }
 
 /// Encrypt a note with a random per-note key, wrapped for the author and all admins.
@@ -152,8 +152,8 @@ mod tests {
 
     #[test]
     fn encrypt_note_via_ffi() {
-        let (author_sk, author_pk) = generate_x25519_keypair();
-        let (_admin_sk, admin_pk) = generate_x25519_keypair();
+        let (author_sk, author_pk) = generate_x25519_keypair().unwrap();
+        let (_admin_sk, admin_pk) = generate_x25519_keypair().unwrap();
         let payload = r#"{"text":"FFI test note"}"#;
 
         let encrypted =
@@ -170,16 +170,16 @@ mod tests {
 
     #[test]
     fn random_bytes_unique() {
-        let a = random_bytes_hex();
-        let b = random_bytes_hex();
+        let a = random_bytes_hex().unwrap();
+        let b = random_bytes_hex().unwrap();
         assert_ne!(a, b);
         assert_eq!(a.len(), 64);
     }
 
     #[test]
     fn compute_shared_x_roundtrip() {
-        let (alice_sk, alice_pk) = generate_x25519_keypair();
-        let (bob_sk, bob_pk) = generate_x25519_keypair();
+        let (alice_sk, alice_pk) = generate_x25519_keypair().unwrap();
+        let (bob_sk, bob_pk) = generate_x25519_keypair().unwrap();
 
         let shared_ab = compute_shared_x_hex(&alice_sk, &bob_pk).unwrap();
         let shared_ba = compute_shared_x_hex(&bob_sk, &alice_pk).unwrap();
@@ -194,8 +194,8 @@ mod tests {
             Aes256Gcm, Nonce,
         };
 
-        let (alice_sk, alice_pk) = generate_x25519_keypair();
-        let (bob_sk, bob_pk) = generate_x25519_keypair();
+        let (alice_sk, alice_pk) = generate_x25519_keypair().unwrap();
+        let (bob_sk, bob_pk) = generate_x25519_keypair().unwrap();
 
         let shared_x_hex = compute_shared_x_hex(&alice_sk, &bob_pk).unwrap();
         let shared_x = hex::decode(&shared_x_hex).unwrap();
@@ -229,8 +229,8 @@ mod tests {
 
     #[test]
     fn sas_code_format() {
-        let (alice_sk, alice_pk) = generate_x25519_keypair();
-        let (bob_sk, bob_pk) = generate_x25519_keypair();
+        let (alice_sk, alice_pk) = generate_x25519_keypair().unwrap();
+        let (bob_sk, bob_pk) = generate_x25519_keypair().unwrap();
 
         let shared_x = compute_shared_x_hex(&alice_sk, &bob_pk).unwrap();
         let sas = compute_sas_code(&shared_x).unwrap();
@@ -272,7 +272,7 @@ mod tests {
 
     #[test]
     fn recovery_group_generate_and_split() {
-        let kp = mobile_recovery_group_generate_keypair();
+        let kp = mobile_recovery_group_generate_keypair().unwrap();
         assert!(!kp.public_key_hex.is_empty());
         let shares = mobile_recovery_group_split_private_key(kp.handle, 3, 2).unwrap();
         assert_eq!(shares.len(), 3);
@@ -286,7 +286,7 @@ mod tests {
         // Generate MAX_STORE_ENTRIES + 1 keypairs — oldest should be evicted
         let mut handles = Vec::new();
         for _ in 0..=MAX_STORE_ENTRIES {
-            let kp = mobile_recovery_group_generate_keypair();
+            let kp = mobile_recovery_group_generate_keypair().unwrap();
             handles.push(kp.handle);
         }
         // The first handle should have been evicted
@@ -393,12 +393,12 @@ pub fn mobile_recovery_liveness_public_key(
 /// Use `mobile_recovery_group_split_private_key` with the returned handle
 /// to Shamir-split the private key, after which it is zeroized from memory.
 #[uniffi::export]
-pub fn mobile_recovery_group_generate_keypair() -> RecoveryGroupKeypair {
-    let (sk, pk) = crate::shamir::generate_recovery_group_keypair();
+pub fn mobile_recovery_group_generate_keypair() -> Result<RecoveryGroupKeypair, CryptoError> {
+    let (sk, pk) = crate::shamir::generate_recovery_group_keypair()?;
     let handle = NEXT_HANDLE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let mut store = RECOVERY_KEY_STORE
         .lock()
-        .expect("recovery key store lock poisoned");
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
 
     // RACE-12: Evict expired entries
     let now = Instant::now();
@@ -423,10 +423,10 @@ pub fn mobile_recovery_group_generate_keypair() -> RecoveryGroupKeypair {
     );
     drop(store);
 
-    RecoveryGroupKeypair {
+    Ok(RecoveryGroupKeypair {
         handle,
         public_key_hex: pk,
-    }
+    })
 }
 
 /// Shamir-split the recovery group private key referenced by `handle`.
@@ -441,7 +441,7 @@ pub fn mobile_recovery_group_split_private_key(
 ) -> Result<Vec<crate::shamir::ShamirShare>, CryptoError> {
     let entry = RECOVERY_KEY_STORE
         .lock()
-        .expect("recovery key store lock poisoned")
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
         .remove(&handle)
         .ok_or_else(|| {
             CryptoError::InvalidInput(

@@ -286,6 +286,10 @@ pub fn open_puk_seed(
 /// Derive the PUK subkey for a given label and generation.
 ///
 /// `subkey = HMAC-SHA256(seed, label || BE32(generation))`
+#[allow(
+    clippy::expect_used,
+    reason = "HMAC-SHA256 accepts a key of any length, so new_from_slice cannot fail"
+)]
 fn derive_subkey(seed: &[u8; 32], label: &str, generation: u32) -> [u8; 32] {
     let mut mac =
         <HmacSha256 as Mac>::new_from_slice(seed).expect("HMAC key length is always valid");
@@ -338,8 +342,7 @@ pub fn create_initial_puk(
     // `Zeroizing`: the `?` on the seal below would otherwise skip any trailing
     // wipe. The caller gets the same `Zeroizing` seed, never a bare copy, so it
     // is erased wherever the caller drops it.
-    let mut seed = Zeroizing::new([0u8; 32]);
-    getrandom::getrandom(&mut *seed).expect("getrandom failed");
+    let seed = Zeroizing::new(crate::rng::array::<32>()?);
 
     let state = derive_puk_subkeys(&seed, 1);
 
@@ -372,8 +375,7 @@ pub(crate) fn rotate_puk(
     let new_gen = old_gen + 1;
 
     // Generate new seed
-    let mut new_seed = Zeroizing::new([0u8; 32]);
-    getrandom::getrandom(&mut *new_seed).expect("getrandom failed");
+    let new_seed = Zeroizing::new(crate::rng::array::<32>()?);
 
     let state = derive_puk_subkeys(&new_seed, new_gen);
 
@@ -411,8 +413,7 @@ fn encrypt_clkr_link(
     secretbox_key: &[u8; 32],
     generation: u32,
 ) -> Result<String, CryptoError> {
-    let mut nonce_bytes = [0u8; 12];
-    getrandom::getrandom(&mut nonce_bytes).expect("getrandom failed");
+    let nonce_bytes: [u8; 12] = crate::rng::array()?;
     let nonce = Nonce::from_slice(&nonce_bytes);
 
     // Include generation in AAD to prevent replay
@@ -603,9 +604,9 @@ mod tests {
     /// still authorises, under the IDs those links name.
     #[test]
     fn puk_addresses_are_the_ids_the_chain_names_for_its_active_devices() {
-        let a = DeviceSecrets::generate();
-        let b = DeviceSecrets::generate();
-        let c = DeviceSecrets::generate();
+        let a = DeviceSecrets::generate().unwrap();
+        let b = DeviceSecrets::generate().unwrap();
+        let c = DeviceSecrets::generate().unwrap();
         let mut chain = Vec::new();
         link(
             &mut chain,
@@ -669,8 +670,8 @@ mod tests {
     /// chain names, at its address, and on no other ID.
     #[test]
     fn a_rotation_to_the_chain_addresses_opens_at_each_address() {
-        let a = DeviceSecrets::generate();
-        let b = DeviceSecrets::generate();
+        let a = DeviceSecrets::generate().unwrap();
+        let b = DeviceSecrets::generate().unwrap();
         let mut chain = Vec::new();
         link(
             &mut chain,
@@ -700,8 +701,8 @@ mod tests {
     /// is refused by name, never dropped from a rotation.
     #[test]
     fn a_device_without_an_x25519_key_is_refused_not_dropped() {
-        let a = DeviceSecrets::generate();
-        let b = DeviceSecrets::generate();
+        let a = DeviceSecrets::generate().unwrap();
+        let b = DeviceSecrets::generate().unwrap();
         let mut chain = Vec::new();
         link(
             &mut chain,
@@ -735,9 +736,9 @@ mod tests {
         DeviceSecrets,
         Vec<SigchainLink>,
     ) {
-        let a = DeviceSecrets::generate();
-        let b = DeviceSecrets::generate();
-        let c = DeviceSecrets::generate();
+        let a = DeviceSecrets::generate().unwrap();
+        let b = DeviceSecrets::generate().unwrap();
+        let c = DeviceSecrets::generate().unwrap();
         let mut chain = Vec::new();
         link(
             &mut chain,
@@ -800,7 +801,7 @@ mod tests {
     #[test]
     fn a_rotation_refuses_a_device_the_chain_does_not_authorise() {
         let (a, _, _, mut chain) = chain_with_a_removed_device();
-        let outsider = DeviceSecrets::generate();
+        let outsider = DeviceSecrets::generate().unwrap();
         link(
             &mut chain,
             &outsider,
@@ -823,7 +824,7 @@ mod tests {
     #[test]
     fn a_rotation_refuses_a_chain_that_does_not_authorise_the_rotating_device() {
         let (a, b, _, chain) = chain_with_a_removed_device();
-        let other = DeviceSecrets::generate();
+        let other = DeviceSecrets::generate().unwrap();
         let mut other_chain = Vec::new();
         link(
             &mut other_chain,
@@ -854,8 +855,8 @@ mod tests {
     /// rotation and for either device resolving its own address (#4036, F2).
     #[test]
     fn two_active_devices_under_one_device_id_are_refused() {
-        let a = DeviceSecrets::generate();
-        let b = DeviceSecrets::generate();
+        let a = DeviceSecrets::generate().unwrap();
+        let b = DeviceSecrets::generate().unwrap();
         let mut chain = Vec::new();
         link(
             &mut chain,
@@ -968,7 +969,7 @@ mod tests {
             request_held_at(&rewritten, &chain),
         ));
 
-        let other = DeviceSecrets::generate();
+        let other = DeviceSecrets::generate().unwrap();
         let mut other_chain = Vec::new();
         link(
             &mut other_chain,
@@ -1035,7 +1036,7 @@ mod tests {
 
     #[test]
     fn create_initial_puk_roundtrip() {
-        let (sk_hex, pk_hex) = generate_x25519_keypair();
+        let (sk_hex, pk_hex) = generate_x25519_keypair().unwrap();
 
         let (state, seed, envelope) = create_initial_puk(&pk_hex, "device-1").unwrap();
         assert_eq!(state.generation, 1);
@@ -1057,8 +1058,8 @@ mod tests {
 
     #[test]
     fn rotate_puk_creates_chain_link() {
-        let (sk1_hex, pk1_hex) = generate_x25519_keypair();
-        let (sk2_hex, pk2_hex) = generate_x25519_keypair();
+        let (sk1_hex, pk1_hex) = generate_x25519_keypair().unwrap();
+        let (sk2_hex, pk2_hex) = generate_x25519_keypair().unwrap();
 
         let (state1, seed1, _) = create_initial_puk(&pk1_hex, "dev-1").unwrap();
         assert_eq!(state1.generation, 1);

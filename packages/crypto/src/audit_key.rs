@@ -32,10 +32,8 @@ pub struct AuditKeyAdminEnvelope {
 /// Generate a new random 32-byte audit user key.
 ///
 /// Returns the raw key bytes (caller must store securely or wrap immediately).
-pub fn generate_audit_user_key() -> Zeroizing<[u8; 32]> {
-    let mut key = [0u8; 32];
-    getrandom::getrandom(&mut key).expect("getrandom failed");
-    Zeroizing::new(key)
+pub fn generate_audit_user_key() -> Result<Zeroizing<[u8; 32]>, CryptoError> {
+    Ok(Zeroizing::new(crate::rng::array()?))
 }
 
 /// HPKE-wrap an audit user key to multiple admin X25519 public keys.
@@ -107,8 +105,7 @@ pub fn encrypt_audit_details(
     let cipher = Aes256Gcm::new_from_slice(audit_key)
         .map_err(|e| CryptoError::EncryptionFailed(e.to_string()))?;
 
-    let mut nonce_bytes = [0u8; 12];
-    getrandom::getrandom(&mut nonce_bytes).expect("getrandom failed");
+    let nonce_bytes: [u8; 12] = crate::rng::array()?;
     let nonce = Nonce::from_slice(&nonce_bytes);
 
     // AAD binds ciphertext to the specific user and audit entry
@@ -188,17 +185,17 @@ mod tests {
 
     #[test]
     fn generate_audit_key_is_32_bytes() {
-        let key = generate_audit_user_key();
+        let key = generate_audit_user_key().unwrap();
         assert_eq!(key.len(), 32);
         // Two generated keys should differ (probabilistic but effectively guaranteed)
-        let key2 = generate_audit_user_key();
+        let key2 = generate_audit_user_key().unwrap();
         assert_ne!(*key, *key2);
     }
 
     #[test]
     fn wrap_unwrap_roundtrip_single_admin() {
-        let audit_key = generate_audit_user_key();
-        let (admin_sk, admin_pk) = generate_x25519_keypair();
+        let audit_key = generate_audit_user_key().unwrap();
+        let (admin_sk, admin_pk) = generate_x25519_keypair().unwrap();
         let user_pubkey = "aa".repeat(32); // 64 hex chars, mock user pubkey
 
         let envelopes = wrap_audit_key_to_admins(&audit_key, &[&admin_pk], &user_pubkey).unwrap();
@@ -211,10 +208,10 @@ mod tests {
 
     #[test]
     fn wrap_unwrap_roundtrip_multiple_admins() {
-        let audit_key = generate_audit_user_key();
-        let (admin_sk1, admin_pk1) = generate_x25519_keypair();
-        let (admin_sk2, admin_pk2) = generate_x25519_keypair();
-        let (admin_sk3, admin_pk3) = generate_x25519_keypair();
+        let audit_key = generate_audit_user_key().unwrap();
+        let (admin_sk1, admin_pk1) = generate_x25519_keypair().unwrap();
+        let (admin_sk2, admin_pk2) = generate_x25519_keypair().unwrap();
+        let (admin_sk3, admin_pk3) = generate_x25519_keypair().unwrap();
         let user_pubkey = "bb".repeat(32);
 
         let envelopes = wrap_audit_key_to_admins(
@@ -236,9 +233,9 @@ mod tests {
 
     #[test]
     fn unwrap_with_wrong_admin_key_fails() {
-        let audit_key = generate_audit_user_key();
-        let (_admin_sk, admin_pk) = generate_x25519_keypair();
-        let (wrong_sk, _) = generate_x25519_keypair();
+        let audit_key = generate_audit_user_key().unwrap();
+        let (_admin_sk, admin_pk) = generate_x25519_keypair().unwrap();
+        let (wrong_sk, _) = generate_x25519_keypair().unwrap();
         let user_pubkey = "cc".repeat(32);
 
         let envelopes = wrap_audit_key_to_admins(&audit_key, &[&admin_pk], &user_pubkey).unwrap();
@@ -249,8 +246,8 @@ mod tests {
 
     #[test]
     fn unwrap_with_wrong_user_pubkey_fails() {
-        let audit_key = generate_audit_user_key();
-        let (admin_sk, admin_pk) = generate_x25519_keypair();
+        let audit_key = generate_audit_user_key().unwrap();
+        let (admin_sk, admin_pk) = generate_x25519_keypair().unwrap();
         let user_pubkey = "dd".repeat(32);
 
         let envelopes = wrap_audit_key_to_admins(&audit_key, &[&admin_pk], &user_pubkey).unwrap();
@@ -262,7 +259,7 @@ mod tests {
 
     #[test]
     fn wrap_with_empty_admin_list_fails() {
-        let audit_key = generate_audit_user_key();
+        let audit_key = generate_audit_user_key().unwrap();
         let user_pubkey = "ff".repeat(32);
 
         let result = wrap_audit_key_to_admins(&audit_key, &[], &user_pubkey);
@@ -271,7 +268,7 @@ mod tests {
 
     #[test]
     fn encrypt_decrypt_audit_details_roundtrip() {
-        let audit_key = generate_audit_user_key();
+        let audit_key = generate_audit_user_key().unwrap();
         let details = br#"{"action":"note:create","noteId":"n-123"}"#;
         let user_pubkey = "aa".repeat(32);
         let entry_id = "audit-entry-456";
@@ -291,8 +288,8 @@ mod tests {
 
     #[test]
     fn decrypt_with_wrong_key_fails() {
-        let audit_key = generate_audit_user_key();
-        let wrong_key = generate_audit_user_key();
+        let audit_key = generate_audit_user_key().unwrap();
+        let wrong_key = generate_audit_user_key().unwrap();
         let details = b"secret details";
         let user_pubkey = "aa".repeat(32);
         let entry_id = "entry-789";
@@ -304,7 +301,7 @@ mod tests {
 
     #[test]
     fn decrypt_with_wrong_entry_id_fails() {
-        let audit_key = generate_audit_user_key();
+        let audit_key = generate_audit_user_key().unwrap();
         let details = b"secret details";
         let user_pubkey = "aa".repeat(32);
         let entry_id = "entry-aaa";
@@ -316,7 +313,7 @@ mod tests {
 
     #[test]
     fn decrypt_with_wrong_user_pubkey_fails_aad() {
-        let audit_key = generate_audit_user_key();
+        let audit_key = generate_audit_user_key().unwrap();
         let details = b"secret details";
         let user_pubkey = "aa".repeat(32);
         let entry_id = "entry-bind";
@@ -329,8 +326,8 @@ mod tests {
     #[test]
     fn crypto_shredding_simulation() {
         // Simulate the full lifecycle: generate key, encrypt, wrap, destroy, fail to decrypt
-        let audit_key = generate_audit_user_key();
-        let (admin_sk, admin_pk) = generate_x25519_keypair();
+        let audit_key = generate_audit_user_key().unwrap();
+        let (admin_sk, admin_pk) = generate_x25519_keypair().unwrap();
         let user_pubkey = "ab".repeat(32);
 
         // Encrypt some audit details
@@ -349,7 +346,7 @@ mod tests {
 
         // After erasure: key row is deleted. Without the key, decryption is impossible.
         // We simulate this by using a random wrong key.
-        let destroyed_key = generate_audit_user_key();
+        let destroyed_key = generate_audit_user_key().unwrap();
         let result = decrypt_audit_details(&destroyed_key, &encrypted, &user_pubkey, "entry-1");
         assert!(
             result.is_err(),
@@ -359,7 +356,7 @@ mod tests {
 
     #[test]
     fn encrypt_audit_details_empty_payload() {
-        let audit_key = generate_audit_user_key();
+        let audit_key = generate_audit_user_key().unwrap();
         let user_pubkey = "aa".repeat(32);
         let encrypted =
             encrypt_audit_details(&audit_key, b"", &user_pubkey, "entry-empty").unwrap();
@@ -370,7 +367,7 @@ mod tests {
 
     #[test]
     fn decrypt_invalid_format_rejected() {
-        let audit_key = generate_audit_user_key();
+        let audit_key = generate_audit_user_key().unwrap();
         let user_pubkey = "aa".repeat(32);
 
         // Missing colon separator

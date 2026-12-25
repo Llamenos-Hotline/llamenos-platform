@@ -31,7 +31,6 @@ use crate::crypto_format::CRYPTO_FORMAT_CURRENT;
 use crate::device_keys::DeviceSecrets;
 use crate::errors::CryptoError;
 use crate::grants::{self, Grant, GrantRecipient, RecipientKeyKind};
-use crate::hpke_envelope::OsRng;
 use crate::hub_chain::{
     sign_hub_link_with_key, ChainHead, GroupState, HubChainInput, HubChainLink, IndexCommit,
     UnsignedHubLink,
@@ -833,6 +832,11 @@ struct HubKeys {
     threads: BTreeMap<(String, u32), HeldThread>,
 }
 
+/// An epoch secret to keep: `((group, epoch), secret)`.
+type HeldEpoch = ((String, u64), Zeroizing<[u8; 32]>);
+/// A thread-key generation to keep: `((thread, gen), held)`.
+type HeldThreadEntry = ((String, u32), HeldThread);
+
 /// A thread-key generation this device holds: its secret, and — for one this
 /// device minted — the groups and epochs it sealed the secret to, which a seal
 /// to it must not reach while any of them awaits a removal rotation or after
@@ -963,7 +967,7 @@ impl Keyring {
         self.hubs
             .get_mut(hub)
             .and_then(|h| h.ctx.as_mut())
-            .expect("loaded above")
+            .ok_or_else(|| rej("hub_not_loaded", format!("hub {hub} has not been loaded")))?
             .set_unheld(unheld);
         Ok(())
     }
@@ -1025,7 +1029,10 @@ impl Keyring {
                 }
             }
         }
-        let h = self.hubs.get_mut(hub).expect("loaded above");
+        let h = self
+            .hubs
+            .get_mut(hub)
+            .ok_or_else(|| rej("hub_not_loaded", format!("hub {hub} has not been loaded")))?;
         for (g, e, sk) in opened {
             adopted.push((g.clone(), e));
             h.epochs.insert((g, e), sk);
@@ -1140,7 +1147,9 @@ impl Keyring {
         groups: &[GroupRef],
         threads: &[GenerationRecord],
     ) -> Result<SealedTier, CryptoError> {
-        self.seal_tier_with_rng(doc, tier, plaintext, groups, threads, &mut OsRng)
+        crate::rng::with_os_rng(|rng| {
+            self.seal_tier_with_rng(doc, tier, plaintext, groups, threads, rng)
+        })
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1543,19 +1552,27 @@ impl Keyring {
         reason: &str,
         index: Option<IndexCommit>,
     ) -> Result<Rotation, CryptoError> {
-        self.rotate_group_with_rng(
-            device,
-            signer_user,
-            signer_user_head,
-            hub,
-            target,
-            reason,
-            index,
-            &mut OsRng,
-        )
+        // The epoch secret is minted from the OS RNG, so it is kept only once the
+        // RNG has been checked: a failed one would otherwise leave an epoch key
+        // derived from zeros in this keyring.
+        let (rotation, held) = crate::rng::with_os_rng(|rng| {
+            self.plan_rotate_group(
+                device,
+                signer_user,
+                signer_user_head,
+                hub,
+                target,
+                reason,
+                index,
+                rng,
+            )
+        })?;
+        self.keep_epoch(hub, held);
+        Ok(rotation)
     }
 
     #[allow(clippy::too_many_arguments)]
+    #[cfg(test)]
     pub(crate) fn rotate_group_with_rng<R: CryptoRng>(
         &mut self,
         device: &DeviceSecrets,
@@ -1567,6 +1584,41 @@ impl Keyring {
         index: Option<IndexCommit>,
         rng: &mut R,
     ) -> Result<Rotation, CryptoError> {
+        let (rotation, held) = self.plan_rotate_group(
+            device,
+            signer_user,
+            signer_user_head,
+            hub,
+            target,
+            reason,
+            index,
+            rng,
+        )?;
+        self.keep_epoch(hub, held);
+        Ok(rotation)
+    }
+
+    fn keep_epoch(&mut self, hub: &str, ((group, epoch), sk): HeldEpoch) {
+        if let Some(h) = self.hubs.get_mut(hub) {
+            h.epochs.insert((group, epoch), sk);
+        }
+    }
+
+    /// Everything [`Self::rotate_group`] does except keeping the new epoch
+    /// secret: it reads this keyring and writes nothing, so a caller discards
+    /// the plan whole if the RNG behind it failed.
+    #[allow(clippy::too_many_arguments)]
+    fn plan_rotate_group<R: CryptoRng>(
+        &self,
+        device: &DeviceSecrets,
+        signer_user: &str,
+        signer_user_head: &ChainHead,
+        hub: &str,
+        target: &GroupRef,
+        reason: &str,
+        index: Option<IndexCommit>,
+        rng: &mut R,
+    ) -> Result<(Rotation, HeldEpoch), CryptoError> {
         let ctx = self.ctx(hub)?;
         let (group, kind, subject, epoch) = match (&target.group, &target.kind, &target.subject) {
             (None, Some(k), Some(s)) if ctx.verified.group_for(k, s).is_none() => {
@@ -1627,22 +1679,24 @@ impl Keyring {
         let e32 = u32::try_from(epoch).map_err(|_| rej("invalid_epoch", "epoch > u32"))?;
         let mut grants = Vec::new();
         let mut unreachable = Vec::new();
-        epoch_grants(
-            &ext,
-            &device.signing_key(),
-            signer_user,
-            &group,
-            e32,
-            &sk,
-            &BTreeSet::new(),
-            &mut BTreeMap::new(),
-            // `rng` decides the link alone, so a fixture's link (the
-            // cross-platform vectors) is reproducible; the grants are sealed
-            // with fresh OS randomness either way.
-            &mut OsRng,
-            &mut grants,
-            &mut unreachable,
-        )?;
+        // `rng` decides the link alone, so a fixture's link (the cross-platform
+        // vectors) is reproducible; the grants are sealed with fresh OS
+        // randomness either way, and a failure of it ends the rotation.
+        crate::rng::with_os_rng(|os| {
+            epoch_grants(
+                &ext,
+                &device.signing_key(),
+                signer_user,
+                &group,
+                e32,
+                &sk,
+                &BTreeSet::new(),
+                &mut BTreeMap::new(),
+                os,
+                &mut grants,
+                &mut unreachable,
+            )
+        })?;
         // The server refuses the link unless these grants reach an active
         // device of this signer and the escrow key it names; refuse it here
         // first, before the secret is kept, so a device never holds an epoch
@@ -1660,16 +1714,14 @@ impl Keyring {
                 2
             }
         });
-        self.hubs
-            .get_mut(hub)
-            .expect("loaded above")
-            .epochs
-            .insert((group, epoch), sk);
-        Ok(Rotation {
-            link,
-            grants,
-            unreachable,
-        })
+        Ok((
+            Rotation {
+                link,
+                grants,
+                unreachable,
+            },
+            ((group, epoch), sk),
+        ))
     }
 
     /// The pending-grant job (#2961 Model 5): for every epoch this device
@@ -1690,7 +1742,9 @@ impl Keyring {
         hub: &str,
         existing: &[GrantIndex],
     ) -> Result<(Vec<Grant>, Vec<Unreachable>), CryptoError> {
-        self.pending_grants_with_rng(device, signer_user, hub, existing, &mut OsRng)
+        crate::rng::with_os_rng(|rng| {
+            self.pending_grants_with_rng(device, signer_user, hub, existing, rng)
+        })
     }
 
     pub(crate) fn pending_grants_with_rng<R: CryptoRng>(
@@ -1784,10 +1838,15 @@ impl Keyring {
         gen: u32,
         readers: &[GroupRef],
     ) -> Result<Generation, CryptoError> {
-        self.mint_thread_with_rng(device, signer_user, hub, thread, gen, readers, &mut OsRng)
+        let (generation, held) = crate::rng::with_os_rng(|rng| {
+            self.plan_mint_thread(device, signer_user, hub, thread, gen, readers, rng)
+        })?;
+        self.keep_thread(hub, held);
+        Ok(generation)
     }
 
     #[allow(clippy::too_many_arguments)]
+    #[cfg(test)]
     pub(crate) fn mint_thread_with_rng<R: CryptoRng>(
         &mut self,
         device: &DeviceSecrets,
@@ -1798,6 +1857,30 @@ impl Keyring {
         readers: &[GroupRef],
         rng: &mut R,
     ) -> Result<Generation, CryptoError> {
+        let (generation, held) =
+            self.plan_mint_thread(device, signer_user, hub, thread, gen, readers, rng)?;
+        self.keep_thread(hub, held);
+        Ok(generation)
+    }
+
+    fn keep_thread(&mut self, hub: &str, (key, held): HeldThreadEntry) {
+        if let Some(h) = self.hubs.get_mut(hub) {
+            h.threads.insert(key, held);
+        }
+    }
+
+    /// [`Self::mint_thread`] without keeping the secret (see [`Self::plan_rotate_group`]).
+    #[allow(clippy::too_many_arguments)]
+    fn plan_mint_thread<R: CryptoRng>(
+        &self,
+        device: &DeviceSecrets,
+        signer_user: &str,
+        hub: &str,
+        thread: &str,
+        gen: u32,
+        readers: &[GroupRef],
+        rng: &mut R,
+    ) -> Result<(Generation, HeldThreadEntry), CryptoError> {
         let ctx = self.ctx(hub)?;
         let mut signer_reads = false;
         for reader in readers {
@@ -1833,18 +1916,16 @@ impl Keyring {
             &reader_set,
             rng,
         )?;
-        self.hubs
-            .get_mut(hub)
-            .expect("loaded above")
-            .threads
-            .insert(
+        Ok((
+            generation,
+            (
                 (thread.to_string(), gen),
                 HeldThread {
                     sk,
                     readers: Some(readers_of),
                 },
-            );
-        Ok(generation)
+            ),
+        ))
     }
 
     /// Adopt a thread-key generation: verify its record, refuse one whose
@@ -1883,7 +1964,11 @@ impl Keyring {
             found.ok_or_else(|| rej("no_held_epoch", "no reader secret for this generation"))?
         };
         let gen = generation.record.gen;
-        let threads = &mut self.hubs.get_mut(hub).expect("loaded above").threads;
+        let threads = &mut self
+            .hubs
+            .get_mut(hub)
+            .ok_or_else(|| rej("hub_not_loaded", format!("hub {hub} has not been loaded")))?
+            .threads;
         // Re-adopting a generation this device minted keeps the readers it
         // chose; any other is held with no reader set of its own.
         let key = (generation.record.thread.clone(), gen);
@@ -3383,8 +3468,16 @@ mod tests {
             .code(),
             "grant_pk_mismatch"
         );
-        let forged =
-            crate::grants::tests_support::forge(&ctx, &honest, &admin, &substituted, &mut OsRng);
+        let forged = crate::rng::with_os_rng(|rng| {
+            Ok(crate::grants::tests_support::forge(
+                &ctx,
+                &honest,
+                &admin,
+                &substituted,
+                rng,
+            ))
+        })
+        .unwrap();
         assert_eq!(
             grants::open_grant(&ctx, &forged, &admin.kem_seed)
                 .unwrap_err()

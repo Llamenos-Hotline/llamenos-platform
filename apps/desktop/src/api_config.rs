@@ -54,7 +54,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-use rand::RngCore;
 use tauri::{AppHandle, Manager};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 use tauri_plugin_store::StoreExt;
@@ -80,21 +79,22 @@ struct PendingClear {
 #[derive(Default)]
 pub struct ClearConfirmState(Mutex<Option<PendingClear>>);
 
-fn generate_token() -> String {
-    let mut bytes = [0u8; 32];
-    rand::thread_rng().fill_bytes(&mut bytes);
-    hex::encode(bytes)
+/// 32 bytes from the crate's RNG door: an RNG refusal is the command's error,
+/// never a panic (`thread_rng` panics on one) (#4082, #4091).
+fn generate_token() -> Result<String, String> {
+    let bytes = llamenos_core::rng::array::<32>().map_err(|e| e.to_string())?;
+    Ok(hex::encode(bytes))
 }
 
 /// Issues a fresh token, discarding whatever was previously pending — only
 /// the most recently confirmed dialog answer is ever honored.
-fn issue_clear_token(state: &ClearConfirmState) -> String {
-    let token = generate_token();
+fn issue_clear_token(state: &ClearConfirmState) -> Result<String, String> {
+    let token = generate_token()?;
     *state.0.lock().expect("clear-confirm mutex poisoned") = Some(PendingClear {
         token: token.clone(),
         issued_at: Instant::now(),
     });
-    token
+    Ok(token)
 }
 
 /// Consumes the pending token if `candidate` matches it and it has not
@@ -462,7 +462,7 @@ pub fn api_config_request_clear(
     if !confirmed {
         return Err("cancelled: server address was not cleared".to_string());
     }
-    Ok(issue_clear_token(&state))
+    issue_clear_token(&state)
 }
 
 /// Forgets the backend address (and its pins), returning the app to
@@ -506,7 +506,7 @@ mod tests {
         assert!(err.contains("wiped"), "{err}");
         // A token nobody issued, and a wrong one beside a real one, are no better.
         assert!(authorize_set(&wiped, &confirm, Some("guess")).is_err());
-        let real = issue_clear_token(&confirm);
+        let real = issue_clear_token(&confirm).unwrap();
         assert!(authorize_set(&wiped, &confirm, Some("guess")).is_err());
         // The real token still works once (it is the dialog's answer) and only once.
         assert_eq!(authorize_set(&wiped, &confirm, Some(&real)), Ok(true));
@@ -519,7 +519,7 @@ mod tests {
         drop(wiped.mark());
         // Spending a confirmed token neither clears the flag nor lets the next
         // call through: every set needs its own dialog until the app restarts.
-        let token = issue_clear_token(&confirm);
+        let token = issue_clear_token(&confirm).unwrap();
         assert_eq!(authorize_set(&wiped, &confirm, Some(&token)), Ok(true));
         assert!(authorize_set(&wiped, &confirm, None).is_err());
         assert!(wiped.is_set());
@@ -647,7 +647,7 @@ mod tests {
     #[test]
     fn clear_is_refused_with_a_mismatched_token() {
         let state = ClearConfirmState::default();
-        let real = issue_clear_token(&state);
+        let real = issue_clear_token(&state).unwrap();
         let err = consume_clear_token(&state, &format!("{real}-wrong")).unwrap_err();
         assert!(err.contains("confirm"), "{err}");
     }
@@ -657,7 +657,7 @@ mod tests {
         // A wrong guess must not be able to DoS a confirmation the user is
         // about to submit — see consume_clear_token's doc comment.
         let state = ClearConfirmState::default();
-        let real = issue_clear_token(&state);
+        let real = issue_clear_token(&state).unwrap();
         assert!(consume_clear_token(&state, "not-it").is_err());
         assert!(consume_clear_token(&state, &real).is_ok());
     }
@@ -665,7 +665,7 @@ mod tests {
     #[test]
     fn a_valid_token_is_single_use() {
         let state = ClearConfirmState::default();
-        let token = issue_clear_token(&state);
+        let token = issue_clear_token(&state).unwrap();
         assert!(consume_clear_token(&state, &token).is_ok());
         let err = consume_clear_token(&state, &token).unwrap_err();
         assert!(err.contains("confirm"), "{err}");
@@ -674,8 +674,8 @@ mod tests {
     #[test]
     fn issuing_a_new_token_invalidates_the_previous_one() {
         let state = ClearConfirmState::default();
-        let first = issue_clear_token(&state);
-        let second = issue_clear_token(&state);
+        let first = issue_clear_token(&state).unwrap();
+        let second = issue_clear_token(&state).unwrap();
         assert_ne!(first, second);
         let err = consume_clear_token(&state, &first).unwrap_err();
         assert!(err.contains("confirm"), "{err}");
@@ -685,7 +685,7 @@ mod tests {
     #[test]
     fn a_token_expires() {
         let state = ClearConfirmState::default();
-        let token = issue_clear_token(&state);
+        let token = issue_clear_token(&state).unwrap();
         std::thread::sleep(CLEAR_TOKEN_TTL + Duration::from_millis(20));
         let err = consume_clear_token(&state, &token).unwrap_err();
         assert!(err.contains("expired"), "{err}");

@@ -218,7 +218,7 @@ fn padding_setup() -> Vec<u8> {
 #[library_benchmark]
 #[bench::bytes_1400(setup = padding_setup)]
 fn pad_to_bucket(plaintext: Vec<u8>) {
-    black_box(padding::pad_to_bucket(&plaintext));
+    black_box(padding::pad_to_bucket(&plaintext).unwrap());
 }
 
 // ── Chains ───────────────────────────────────────────────────────────

@@ -42,6 +42,16 @@ There is no WASM build: the Playwright test build aliases the Tauri IPC layer to
 | `ffi`, `ffi_v3` | UniFFI bindings for iOS/Android (`ffi`: stateless hex-boundary wrappers; `ffi_v3`: the stateful mobile session) |
 | `ffi_server` | C-ABI exports for the Bun server (`--features server`) |
 
+## No panics on a reachable path (#4082)
+
+A panic unwinding across UniFFI, the C-ABI `server` cdylib or desktop IPC aborts the host app, so no non-test code may panic on an RNG or KDF failure or on bytes a peer sent.
+
+- Randomness comes from `rng.rs` only: `rng::fill` / `rng::array` return `CryptoError::EncryptionFailed`. Never `getrandom(..).expect(..)` and never `rand::rngs::OsRng.gen()` (rand 0.8 panics on failure).
+- `hpke` demands an infallible RNG, so `rng::OsRng` latches a failure and `rng::with_os_rng` turns it into the error. State that must not hold a key derived from a failed draw (`Keyring::rotate_group`, `mint_thread`) is changed only after `with_os_rng` returns `Ok`.
+- `lib.rs` denies `clippy::expect_used`, `unwrap_used` and `panic` outside tests; an infallible derivation carries an `#[allow(.., reason = "..")]`. `rng::tests::no_panicking_rng_calls` independently fails on any `getrandom`/`OsRng` call followed by `.expect`/`.unwrap`, whatever the `#[allow]`s say.
+- A new fallible export changes the UniFFI bindings: run `scripts/generate-bindings.sh sync` and `scripts/kotlin-bindings.sh sync`.
+- Not covered: slice indexing (`clippy::indexing_slicing`, ~100 sites, mostly length-checked) is not denied.
+
 ## Protocol Compatibility
 
 The authoritative reference is `../../docs/protocol/PROTOCOL.md`. Domain separation constants are defined in `../../packages/protocol/crypto-labels.json` and must match generated constants in all clients. NEVER use raw string literals for crypto contexts.

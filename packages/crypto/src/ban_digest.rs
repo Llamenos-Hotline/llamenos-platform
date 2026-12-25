@@ -220,9 +220,7 @@ fn finalize_input(
 pub fn blind(phone: &str) -> Result<Blinded, CryptoError> {
     let input = typed_ban_input(phone)?;
     loop {
-        let mut wide = [0u8; 64];
-        getrandom::getrandom(&mut wide)
-            .map_err(|e| CryptoError::EncryptionFailed(format!("getrandom failed: {e}")))?;
+        let mut wide = crate::rng::array::<64>()?;
         let r = Scalar::from_bytes_mod_order_wide(&wide);
         wide.zeroize();
         if r != Scalar::ZERO {

@@ -1158,7 +1158,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_llamenos_core_checksum_func_encrypt_note_for_recipients() != 17380.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_llamenos_core_checksum_func_mobile_recovery_group_generate_keypair() != 55070.toShort()) {
+    if (lib.uniffi_llamenos_core_checksum_func_mobile_recovery_group_generate_keypair() != 44918.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_llamenos_core_checksum_func_mobile_recovery_group_split_private_key() != 15169.toShort()) {
@@ -1179,10 +1179,10 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_llamenos_core_checksum_func_mobile_shamir_verify() != 19779.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_llamenos_core_checksum_func_random_bytes_hex() != 29596.toShort()) {
+    if (lib.uniffi_llamenos_core_checksum_func_random_bytes_hex() != 7803.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_llamenos_core_checksum_func_generate_ephemeral_keypair_mobile() != 60891.toShort()) {
+    if (lib.uniffi_llamenos_core_checksum_func_generate_ephemeral_keypair_mobile() != 34718.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_llamenos_core_checksum_func_get_public_key() != 4118.toShort()) {
@@ -1242,7 +1242,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_llamenos_core_checksum_func_mobile_generate_ephemeral_key() != 28329.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_llamenos_core_checksum_func_mobile_generate_recovery_key() != 4653.toShort()) {
+    if (lib.uniffi_llamenos_core_checksum_func_mobile_generate_recovery_key() != 60894.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_llamenos_core_checksum_func_mobile_generate_wake_key() != 33299.toShort()) {
@@ -1308,7 +1308,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_llamenos_core_checksum_func_mobile_puk_unwrap_seed() != 57183.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_llamenos_core_checksum_func_mobile_random_bytes_hex() != 24092.toShort()) {
+    if (lib.uniffi_llamenos_core_checksum_func_mobile_random_bytes_hex() != 29984.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_llamenos_core_checksum_func_mobile_recovery_approval_sign() != 52329.toShort()) {
@@ -3918,9 +3918,10 @@ public object FfiConverterSequenceTypeSigchainVerifiedState: FfiConverterRustBuf
          * The private key is stored internally and never crosses the FFI boundary.
          * Use `mobile_recovery_group_split_private_key` with the returned handle
          * to Shamir-split the private key, after which it is zeroized from memory.
-         */ fun `mobileRecoveryGroupGenerateKeypair`(): RecoveryGroupKeypair {
+         */
+    @Throws(CryptoException::class) fun `mobileRecoveryGroupGenerateKeypair`(): RecoveryGroupKeypair {
             return FfiConverterTypeRecoveryGroupKeypair.lift(
-    uniffiRustCall() { _status ->
+    uniffiRustCallWithError(CryptoException) { _status ->
     UniffiLib.uniffi_llamenos_core_fn_func_mobile_recovery_group_generate_keypair(
     
         _status)
@@ -4027,9 +4028,10 @@ public object FfiConverterSequenceTypeSigchainVerifiedState: FfiConverterRustBuf
 
         /**
          * Generate 32 random bytes, returned as a hex string.
-         */ fun `randomBytesHex`(): kotlin.String {
+         */
+    @Throws(CryptoException::class) fun `randomBytesHex`(): kotlin.String {
             return FfiConverterString.lift(
-    uniffiRustCall() { _status ->
+    uniffiRustCallWithError(CryptoException) { _status ->
     UniffiLib.uniffi_llamenos_core_fn_func_random_bytes_hex(
     
         _status)
@@ -4040,9 +4042,10 @@ public object FfiConverterSequenceTypeSigchainVerifiedState: FfiConverterRustBuf
 
         /**
          * Generate an ephemeral X25519 keypair for device-linking ECDH provisioning.
-         */ fun `generateEphemeralKeypairMobile`(): EphemeralKeyPair {
+         */
+    @Throws(CryptoException::class) fun `generateEphemeralKeypairMobile`(): EphemeralKeyPair {
             return FfiConverterTypeEphemeralKeyPair.lift(
-    uniffiRustCall() { _status ->
+    uniffiRustCallWithError(CryptoException) { _status ->
     UniffiLib.uniffi_llamenos_core_fn_func_generate_ephemeral_keypair_mobile(
     
         _status)
@@ -4357,9 +4360,10 @@ public object FfiConverterSequenceTypeSigchainVerifiedState: FfiConverterRustBuf
         /**
          * A fresh 128-bit recovery key for display: base32, dash-grouped — the exact
          * string [`mobile_create_backup`] expects back.
-         */ fun `mobileGenerateRecoveryKey`(): kotlin.String {
+         */
+    @Throws(CryptoException::class) fun `mobileGenerateRecoveryKey`(): kotlin.String {
             return FfiConverterString.lift(
-    uniffiRustCall() { _status ->
+    uniffiRustCallWithError(CryptoException) { _status ->
     UniffiLib.uniffi_llamenos_core_fn_func_mobile_generate_recovery_key(
     
         _status)
@@ -4713,9 +4717,10 @@ public object FfiConverterSequenceTypeSigchainVerifiedState: FfiConverterRustBuf
 
         /**
          * Generate 32 random bytes as hex (for nonces, IDs, etc.).
-         */ fun `mobileRandomBytesHex`(): kotlin.String {
+         */
+    @Throws(CryptoException::class) fun `mobileRandomBytesHex`(): kotlin.String {
             return FfiConverterString.lift(
-    uniffiRustCall() { _status ->
+    uniffiRustCallWithError(CryptoException) { _status ->
     UniffiLib.uniffi_llamenos_core_fn_func_mobile_random_bytes_hex(
     
         _status)

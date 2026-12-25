@@ -349,7 +349,7 @@ mod tests {
 
     #[test]
     fn the_device_is_always_a_reader_and_its_account_key_is_not_sealed_to() {
-        let secrets = DeviceSecrets::generate();
+        let secrets = DeviceSecrets::generate().unwrap();
         let device = DeviceKeyState::of("d", &secrets);
         let (other_sk, other_pk) = keypair(0x77);
         let sealed = seal_as_device(

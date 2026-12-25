@@ -100,7 +100,7 @@ fn restored_backup_opens_a_note_sealed_before_the_backup() {
     assert_eq!(kem_pubkey_hex(&original), blob.state.kem_pubkey_hex);
     let (xwing_ct, xwing_shared) = xwing_seal_to(&blob.state.kem_pubkey_hex, rand_bytes());
 
-    let recovery_key = generate_recovery_key();
+    let recovery_key = generate_recovery_key().unwrap();
     let backup =
         create_backup(&original, BACKUP_PIN, &recovery_key, 1_760_000_000).expect("create backup");
     let json = serde_json::to_string(&backup).expect("serialize");
@@ -212,7 +212,7 @@ fn print_vector() {
     let note = encrypt_note(NOTE, &pubkey, std::slice::from_ref(&pubkey)).expect("seal note");
     let (xwing_ciphertext_hex, xwing_shared_key_hex) =
         xwing_seal_to(&blob.state.kem_pubkey_hex, rand_bytes());
-    let recovery_key = generate_recovery_key();
+    let recovery_key = generate_recovery_key().unwrap();
     let backup = create_backup(&secrets, BACKUP_PIN, &recovery_key, 1_764_000_000).expect("backup");
     let vector = Vector {
         description: "v6 backup of an app-generated device (independent seeds), a note sealed to \

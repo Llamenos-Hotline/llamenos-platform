@@ -390,7 +390,13 @@ impl<'a> WorkView<'a> {
         let Some(to) = &w.to else {
             // Item 8: the caller's crate refused to re-wrap the provisional
             // header through itself under the generation.
-            let from = w.from.as_ref().expect("checked above");
+            // `from` is present: a write with neither side was refused above.
+            // Refused again here rather than asserted (no panic, #4082).
+            let Some(from) = w.from.as_ref() else {
+                return Err(invalid(
+                    "Only a generation's provisional admin header is discarded, named as `from` (#4035 item 8)",
+                ));
+            };
             if !replacing {
                 return Err(invalid("Only a provisional admin header is discarded"));
             }

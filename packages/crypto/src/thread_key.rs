@@ -56,7 +56,7 @@ use subtle::ConstantTimeEq;
 use zeroize::Zeroizing;
 
 use crate::errors::CryptoError;
-use crate::hpke_envelope::{decode_hex_exact, OsRng};
+use crate::hpke_envelope::decode_hex_exact;
 use crate::hub_chain::ChainHead;
 use crate::hub_context::HubContext;
 use crate::hub_context::{KIND_PURPOSE, KIND_USER};
@@ -825,7 +825,7 @@ pub fn mint_generation_1(
     format: u32,
     readers: &[Recipient],
 ) -> Result<MintedGeneration1, CryptoError> {
-    mint_generation_1_with_rng(ctx, thread, format, readers, &mut OsRng)
+    crate::rng::with_os_rng(|rng| mint_generation_1_with_rng(ctx, thread, format, readers, rng))
 }
 
 pub(crate) fn mint_generation_1_with_rng<R: CryptoRng>(

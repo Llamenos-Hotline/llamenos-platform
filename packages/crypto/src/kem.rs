@@ -60,7 +60,7 @@ pub fn pk_hex_from_sk(format: u32, sk: &[u8; SECRET_LEN]) -> Result<String, Cryp
 /// A fresh keypair of the suite: `sk` is 32 random bytes, never derived from
 /// anything (an epoch is never derived from a previous one, #2961 A3).
 pub fn generate(format: u32) -> Result<(Zeroizing<[u8; SECRET_LEN]>, String), CryptoError> {
-    let sk = Zeroizing::new(crate::encryption::random_bytes_32());
+    let sk = Zeroizing::new(crate::encryption::random_bytes_32()?);
     let pk = pk_hex_from_sk(format, &sk)?;
     Ok((sk, pk))
 }
@@ -83,7 +83,7 @@ pub fn decode_pk(format: u32, pk_hex: &str) -> Result<Vec<u8>, CryptoError> {
 }
 
 /// Seal `plaintext` to `pk_hex` under `format`'s suite, drawing the KEM
-/// randomness from `rng` (production: [`OsRng`]; vectors: a seeded one).
+/// randomness from `rng` (production: [`crate::rng::with_os_rng`]; vectors: a seeded one).
 pub(crate) fn seal_with_rng<R: hpke::rand_core::CryptoRng>(
     format: u32,
     pk_hex: &str,
@@ -171,22 +171,24 @@ pub(crate) fn open_key(
 mod tests {
     use super::*;
     use crate::crypto_format::{CRYPTO_FORMAT_V1, CRYPTO_FORMAT_V2};
-    use crate::hpke_envelope::OsRng;
     use crate::labels::LABEL_V2_DEK_WRAP;
+    use crate::rng::with_os_rng;
 
     #[test]
     fn xwing_roundtrip_and_sizes() {
         let (sk, pk) = generate(CRYPTO_FORMAT_V2).unwrap();
         assert_eq!(pk.len(), 2 * 1216);
         assert_eq!(kem_id(CRYPTO_FORMAT_V2).unwrap(), 0x647a);
-        let env = seal_with_rng(
-            CRYPTO_FORMAT_V2,
-            &pk,
-            LABEL_V2_DEK_WRAP,
-            b"aad",
-            &[7u8; 32],
-            &mut OsRng,
-        )
+        let env = with_os_rng(|rng| {
+            seal_with_rng(
+                CRYPTO_FORMAT_V2,
+                &pk,
+                LABEL_V2_DEK_WRAP,
+                b"aad",
+                &[7u8; 32],
+                rng,
+            )
+        })
         .unwrap();
         assert_eq!(env.enc.len(), 2 * 1120);
         assert_eq!(env.ct.len(), 2 * 48);
@@ -208,7 +210,14 @@ mod tests {
         for info in [near_miss.as_str(), ""] {
             assert!(
                 matches!(
-                    seal_with_rng(CRYPTO_FORMAT_V2, &pk, info, b"aad", &[7u8; 32], &mut OsRng),
+                    with_os_rng(|rng| seal_with_rng(
+                        CRYPTO_FORMAT_V2,
+                        &pk,
+                        info,
+                        b"aad",
+                        &[7u8; 32],
+                        rng
+                    )),
                     Err(CryptoError::InvalidInput(_))
                 ),
                 "sealed under {info:?}"

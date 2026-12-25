@@ -19,7 +19,6 @@
 //!   `None` when the user dismissed the dialog (nothing was written). Callers
 //!   must treat only `Some(path)` as "backup saved".
 
-use rand::RngCore;
 use serde_json::Value;
 use tauri::AppHandle;
 use tauri_plugin_dialog::DialogExt;
@@ -57,10 +56,9 @@ fn validate_backup_contents(contents: &str) -> Result<(), String> {
 }
 
 /// Compact, random filename — nothing in the name identifies the app or user.
-fn suggested_file_name() -> String {
-    let mut suffix = [0u8; 4];
-    rand::thread_rng().fill_bytes(&mut suffix);
-    format!("backup-{}.json", hex::encode(suffix))
+fn suggested_file_name() -> Result<String, String> {
+    let suffix = llamenos_core::rng::array::<4>().map_err(|e| e.to_string())?;
+    Ok(format!("backup-{}.json", hex::encode(suffix)))
 }
 
 /// Ask the user where to save the encrypted backup and write it there.
@@ -76,10 +74,11 @@ pub async fn save_backup_file(app: AppHandle, contents: String) -> Result<Option
     // Both calls block (a modal dialog; a disk write), so keep them off the
     // async executor threads.
     tauri::async_runtime::spawn_blocking(move || {
+        let file_name = suggested_file_name()?;
         let Some(chosen) = app
             .dialog()
             .file()
-            .set_file_name(suggested_file_name())
+            .set_file_name(file_name)
             .add_filter("Encrypted backup", &["json"])
             .blocking_save_file()
         else {
@@ -138,9 +137,9 @@ mod tests {
 
     #[test]
     fn suggested_name_is_random_and_anonymous() {
-        let a = suggested_file_name();
+        let a = suggested_file_name().unwrap();
         assert!(a.starts_with("backup-") && a.ends_with(".json"), "{a}");
         assert_eq!(a.len(), "backup-".len() + 8 + ".json".len());
-        assert_ne!(a, suggested_file_name());
+        assert_ne!(a, suggested_file_name().unwrap());
     }
 }

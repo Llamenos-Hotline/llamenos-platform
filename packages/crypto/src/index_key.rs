@@ -27,7 +27,7 @@ use sha2::Sha256;
 use zeroize::Zeroizing;
 
 use crate::errors::CryptoError;
-use crate::hpke_envelope::{HpkeEnvelope, OsRng};
+use crate::hpke_envelope::HpkeEnvelope;
 use crate::hub_context::HubContext;
 use crate::kem;
 use crate::labels::{LABEL_V2_INDEX_COMMIT, LABEL_V2_INDEX_WRAP};
@@ -91,7 +91,9 @@ pub fn wrap_index_key(
     version: u32,
     index_key: &[u8; 32],
 ) -> Result<IndexKeyWrap, CryptoError> {
-    wrap_index_key_with_rng(ctx, group, epoch, version, index_key, &mut OsRng)
+    crate::rng::with_os_rng(|rng| {
+        wrap_index_key_with_rng(ctx, group, epoch, version, index_key, rng)
+    })
 }
 
 pub(crate) fn wrap_index_key_with_rng<R: CryptoRng>(
