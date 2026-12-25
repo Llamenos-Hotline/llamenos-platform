@@ -86,6 +86,40 @@ final class OfflineQueueTests: XCTestCase {
         XCTAssertFalse(OfflineQueue.isQueueableMethod("get"))
     }
 
+    // MARK: - identity-class routes (#4083)
+
+    func testTheQueueRefusesEveryIdentityRouteWhoeverEnqueuesIt() {
+        for pattern in OfflineQueue.neverQueuedIdentityPaths {
+            let route = pattern.replacingOccurrences(of: "*", with: "x") + "/more"
+            for path in [route, "/api" + route, "/api/hubs/hub-1" + route] {
+                XCTAssertNil(queue.enqueue(path: path, method: "POST", body: "{}"), path)
+                XCTAssertFalse(OfflineQueue.isQueueable(path: path, method: "POST"), path)
+            }
+        }
+        XCTAssertEqual(queue.pendingCount, 0)
+    }
+
+    func testIdentityRoutesMatchWholeSegments() {
+        XCTAssertTrue(OfflineQueue.isIdentityPath("/api/users/abc/sigchain"))
+        XCTAssertTrue(OfflineQueue.isIdentityPath("/api/puk/envelopes"))
+        XCTAssertTrue(OfflineQueue.isIdentityPath("/api/hubs/h1/keys/headers/rewrap"))
+        XCTAssertFalse(OfflineQueue.isIdentityPath("/api/users/abc"))
+        XCTAssertFalse(OfflineQueue.isIdentityPath("/api/devicesx"))
+        XCTAssertFalse(OfflineQueue.isIdentityPath("/api/hubs/h1/notes"))
+        XCTAssertTrue(OfflineQueue.isQueueable(path: "/api/hubs/h1/notes", method: "POST"))
+    }
+
+    func testEveryKeyMaterialWriteOf4083IsHeldBackAndNotItsSiblings() {
+        let held = [
+            "/api/hubs", "/api/hubs/h1/chain", "/api/hubs/h1/conversations/c1/thread-keys",
+            "/api/hubs/h1/conversations/c1/claim", "/api/hubs/h1/reports/r1/assignee-envelopes",
+            "/api/hubs/h1/files/f1/share", "/api/hubs/h1/mls/commit", "/api/account/lockdown/complete",
+        ]
+        for path in held { XCTAssertTrue(OfflineQueue.isIdentityPath(path), path) }
+        let queued = ["/api/hubs/h1/conversations/c1/messages", "/api/hubs/h1/reports/r1/messages", "/api/hubs/h1/reports", "/api/account"]
+        for path in queued { XCTAssertFalse(OfflineQueue.isIdentityPath(path), path) }
+    }
+
     // MARK: - enqueue / pendingCount
 
     func testEnqueueIncreasesPendingCount() {
@@ -97,8 +131,8 @@ final class OfflineQueueTests: XCTestCase {
     }
 
     func testEnqueueReturnsUniqueIDs() {
-        let id1 = queue.enqueue(path: "/api/notes", method: "POST", body: nil)
-        let id2 = queue.enqueue(path: "/api/notes", method: "POST", body: nil)
+        let id1 = queue.enqueue(path: "/api/notes", method: "POST", body: nil)!
+        let id2 = queue.enqueue(path: "/api/notes", method: "POST", body: nil)!
         XCTAssertNotEqual(id1, id2)
     }
 
@@ -124,7 +158,7 @@ final class OfflineQueueTests: XCTestCase {
     // MARK: - remove
 
     func testRemoveByID() {
-        let id = queue.enqueue(path: "/api/notes", method: "POST", body: nil)
+        let id = queue.enqueue(path: "/api/notes", method: "POST", body: nil)!
         queue.enqueue(path: "/api/messages", method: "POST", body: nil)
         XCTAssertEqual(queue.pendingCount, 2)
 
@@ -157,9 +191,9 @@ final class OfflineQueueTests: XCTestCase {
     // MARK: - getQueue (snapshot)
 
     func testGetQueueReturnsFIFOOrder() {
-        let id1 = queue.enqueue(path: "/api/notes", method: "POST", body: nil)
-        let id2 = queue.enqueue(path: "/api/messages", method: "POST", body: nil)
-        let id3 = queue.enqueue(path: "/api/reports", method: "POST", body: nil)
+        let id1 = queue.enqueue(path: "/api/notes", method: "POST", body: nil)!
+        let id2 = queue.enqueue(path: "/api/messages", method: "POST", body: nil)!
+        let id3 = queue.enqueue(path: "/api/reports", method: "POST", body: nil)!
 
         let ops = queue.getQueue()
         XCTAssertEqual(ops.map(\.id), [id1, id2, id3])
@@ -249,7 +283,7 @@ final class OfflineQueueTests: XCTestCase {
     func testRefusedWriteLeavesTheQueueAfterTheFirstRefusalAndKeepsItsBody() async throws {
         let (refusingQueue, _) = try makeQueue(answering: 404)
         let body = #"{"encryptedContent":"abc"}"#
-        let id = refusingQueue.enqueue(path: "/api/notes", method: "POST", body: body)
+        let id = refusingQueue.enqueue(path: "/api/notes", method: "POST", body: body)!
 
         await refusingQueue.replay()
 
@@ -281,8 +315,8 @@ final class OfflineQueueTests: XCTestCase {
 
     func testDismissRejectedDiscardsOnlyThatWrite() async throws {
         let (refusingQueue, _) = try makeQueue(answering: 400)
-        let first = refusingQueue.enqueue(path: "/api/notes", method: "POST", body: #"{"n":1}"#)
-        let second = refusingQueue.enqueue(path: "/api/notes", method: "POST", body: #"{"n":2}"#)
+        let first = refusingQueue.enqueue(path: "/api/notes", method: "POST", body: #"{"n":1}"#)!
+        let second = refusingQueue.enqueue(path: "/api/notes", method: "POST", body: #"{"n":2}"#)!
         await refusingQueue.replay()
         XCTAssertEqual(refusingQueue.rejected.map(\.id), [first, second])
 
@@ -295,7 +329,7 @@ final class OfflineQueueTests: XCTestCase {
     func testRetryRejectedSendsTheSameContentAgain() async throws {
         let (refusingQueue, _) = try makeQueue(answering: 403)
         let body = #"{"encryptedContent":"keep-me"}"#
-        let id = refusingQueue.enqueue(path: "/api/notes", method: "POST", body: body)
+        let id = refusingQueue.enqueue(path: "/api/notes", method: "POST", body: body)!
         await refusingQueue.replay()
         XCTAssertEqual(StatusURLProtocol.requestCount(), 1)
 

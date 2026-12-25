@@ -473,7 +473,12 @@ export const headerWorkItemSchema = z.object({
   tier: z.number().int(),
   header: sealedHeaderSchema.optional(),
   headers: z.array(sealedHeaderSchema),
-  /** `add`: the provisional `admin` header this add replaces (written without `hubs:manage-members`). */
+  /**
+   * The provisional `admin` header (written without `hubs:manage-members`) this item resolves. `add`: replaced by
+   * the role manager's own, opened through another header. `rewrap` (with `generation`, #4035 item 8): re-wrapped
+   * through itself, which the crate does only if the secret it opens commits to the generation's record — the
+   * tier's key; refused `decryption_failed`, the device discards it (`to: null`).
+   */
   replaces: sealedHeaderSchema.optional(),
   /** `rewrap`: the other header of the tier the device opens it through (#3716 ruling 2). */
   via: sealedHeaderSchema.optional(),
@@ -537,7 +542,11 @@ export const rewrapHeaderBodySchema = z.object({
   from: z.object({ tier: z.number().int(), hk: z.number().int(), rid: hex16Schema, epoch: z.number().int() }).nullable(),
   /** A re-wrap opened through this other header of the tier (#3716 ruling 2, #4035); the caller holds its epoch. */
   via: z.object({ tier: z.number().int(), hk: z.number().int(), rid: hex16Schema, epoch: z.number().int() }).optional(),
-  to: sealedHeaderSchema,
+  /**
+   * `null`: discard `from`, a provisional `admin` header of a signed generation that the caller's crate refused
+   * to re-wrap through itself (`decryption_failed`: it does not wrap the tier's key, #4035 item 8).
+   */
+  to: sealedHeaderSchema.nullable(),
 })
 export type RewrapHeaderBody = z.infer<typeof rewrapHeaderBodySchema>
 
@@ -588,11 +597,53 @@ export interface V2ServerSealForRequest {
   existing?: GroupGrantIndex[]
 }
 
-/** What `generationReaders` says of one generation (#4035). */
+/**
+ * What `generationReaders` says of one generation (#4035). `verifiedWithoutSecret`
+ * is every adoption check that needs no secret — NOT "adoption will succeed": a
+ * record another member signed over the generation's public key passes them, and
+ * only a reader opening the secret refuses it (its commitment, `decryption_failed`).
+ */
 export interface GenerationReaders {
-  adoptable: boolean
+  verifiedWithoutSecret: boolean
   readers: string[] | null
   code?: string
+}
+
+/** One stored tier the re-wrap pass asks the crate to judge (`judgeTiers`, #4035 item 9). */
+export type JudgeTier =
+  | { source: 'document' | 'message'; headers: SealedHeader[]; readers?: GroupRef[]; provisional?: { rid: string; epoch: number } }
+  | { source: 'generation'; generation: ThreadGeneration; current: boolean; readers?: GroupRef[]; provisional?: { rid: string; epoch: number } }
+
+/** A header as a compare-and-set names it. */
+export type HeaderRef = Pick<SealedHeader, 'tier' | 'hk' | 'rid' | 'epoch'>
+
+/** One posted header write the crate judges (`judgeHeaderWrite`, #4035 item 9). */
+export interface HeaderWrite {
+  source: JudgeTier['source']
+  tier?: JudgeTier
+  from?: HeaderRef
+  to?: SealedHeader
+  via?: HeaderRef
+}
+
+/** The crate's verdict on a posted header write: the headers to store (`null`: the compare-and-set missed) and the provisional `admin` record's fate. */
+export interface HeaderWriteVerdict {
+  headers: SealedHeader[] | null
+  provisional: 'keep' | 'set' | 'clear'
+}
+
+/**
+ * The crate's verdict on one tier: the indices of its headers to delete, the work
+ * served to the caller (a `HeaderWorkItem` without its source, document and tier),
+ * what stays pending or can never be acted on, and — for a thread's current
+ * generation — whether the caller mints the next.
+ */
+export interface TierVerdict {
+  deleted: number[]
+  items: (Pick<HeaderWorkItem, 'kind' | 'header' | 'headers' | 'replaces' | 'via' | 'generation'> & { to: { group: string } })[]
+  waiting: number
+  lapsed: number
+  mint: boolean
 }
 
 /**
@@ -625,6 +676,20 @@ export interface V2ServerOps {
    * while the generation without it still adopts (#4035).
    */
   generationReaders: { request: { chain: HubChainInput; generations: ThreadGeneration[] }; answer: { results: GenerationReaders[] } }
+  /**
+   * The re-wrap pass's whole verdict over a page of stored tiers (#4035 item 9): the server writes what it
+   * returns and decides no rule of its own. `holdings` is the server's grant rows; `manager` whether the caller
+   * holds `hubs:manage-members`.
+   */
+  judgeTiers: { request: { chain: HubChainInput; existing?: GroupGrantIndex[]; holdings: { group: string; epoch: number; owner: string }[]; caller: string; manager: boolean; tiers: JudgeTier[] }; answer: { verdicts: TierVerdict[] } }
+  /**
+   * The write guard on one posted header (`POST /headers/rewrap`, #4035 item 9): the stored tier (`tier`, as
+   * `judgeTiers` takes it; absent when none is stored) and the write — a re-wrap (`from` → `to`), an add (no
+   * `from`), one through another header (`via`), or the discard of a provisional `admin` header (no `to`).
+   * Answers the headers to store (`null`: the compare-and-set missed) and what becomes of the tier's provisional
+   * `admin` record. Refuses `rewrap_not_a_reader` when the caller does not read the tier.
+   */
+  judgeHeaderWrite: { request: { chain: HubChainInput; existing?: GroupGrantIndex[]; holdings: { group: string; epoch: number; owner: string }[]; caller: string; manager: boolean; write: HeaderWrite }; answer: HeaderWriteVerdict }
   /** `false` once the generation's signing device is removed or its signer holds no hub permission: it takes nothing new. */
   threadSignerCurrent: { request: { chain: HubChainInput; record: ThreadGenerationRecord }; answer: { current: boolean } }
   threadRid: { request: { hub: string; thread: string }; answer: { rid: string } }

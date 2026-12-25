@@ -41,6 +41,108 @@ import { netFetch } from './net'
 import { onUnlock, isUnlocked, getPublicKeyHex } from './key-manager'
 import * as platform from './platform'
 
+/**
+ * Routes no platform's offline queue may ever hold (#4083): identity, sigchain,
+ * PUK, device, session, provisioning, recovery and lockdown writes, and every
+ * write of key material — hub keys (grants and re-wraps), the hub chain (its
+ * signed links, role grants and group epochs; a hub's creation carries its
+ * genesis), conversation thread keys (minted, rekeyed, or re-wrapped by a
+ * claim), report assignee envelopes, file shares and MLS messages. Each is a step of a protocol whose next step reads the server's state
+ * right after it — a sigchain link is signed over the head it extends, a PUK
+ * envelope is stored before the chain claims its seed, a key write is
+ * compare-and-set on a generation read moments earlier. A copy replayed later
+ * runs out of order with the steps after it: at best it is refused, at worst it
+ * overwrites what a retry has since written (a second seed under the generation
+ * the chain names). Such a request fails instead, and the step that sent it is
+ * retried from the server's current state.
+ *
+ * Each entry is matched segment by segment against the start of the route, with
+ * `/api` and a `/hubs/<id>` scope in front of a route below it removed; `*`
+ * matches any one segment. So `/hubs` holds back the hub writes themselves
+ * (`POST /hubs` carries the hub chain's genesis) while everything under a hub
+ * is judged by its route below the scope, and `/chain` is a hub's chain.
+ *
+ * The list is mirrored, entry for entry, in iOS `OfflineQueue.neverQueuedIdentityPaths`
+ * and Android `OfflineQueue.NEVER_QUEUED_IDENTITY_PATHS`;
+ * `tests/offline-queue-identity-paths.test.ts` fails when the three drift.
+ */
+export const NEVER_QUEUED_IDENTITY_PATHS: readonly string[] = [
+  '/auth',
+  '/webauthn',
+  '/invites/redeem',
+  '/provision',
+  '/users/*/sigchain',
+  '/puk',
+  '/devices',
+  '/admin/devices',
+  '/sessions',
+  '/recovery-group',
+  '/keys',
+  '/hubs',
+  '/chain',
+  '/conversations/*/thread-keys',
+  '/conversations/*/claim',
+  '/reports/*/assignee-envelopes',
+  '/files/*/share',
+  '/mls',
+  '/account/lockdown',
+]
+
+/**
+ * The segments of `path`'s route: no query, no `/api` prefix, and no
+ * `/hubs/<id>` scope in front of a route below it (`/hubs/<id>` alone is the
+ * hub itself, and stays).
+ */
+function routeSegments(path: string): string[] {
+  let route = path.split('?')[0]
+  if (route === '/api' || route.startsWith('/api/')) route = route.slice('/api'.length)
+  const segments = route.split('/').filter(Boolean)
+  return segments.length >= 3 && segments[0] === 'hubs' ? segments.slice(2) : segments
+}
+
+/** Whether `path` is an identity-class route ({@link NEVER_QUEUED_IDENTITY_PATHS}). */
+export function isIdentityPath(path: string): boolean {
+  const segments = routeSegments(path)
+  return NEVER_QUEUED_IDENTITY_PATHS.some(pattern => {
+    const want = pattern.split('/').filter(Boolean)
+    return want.length <= segments.length && want.every((part, i) => part === '*' || part === segments[i])
+  })
+}
+
+/**
+ * Other routes whose writes are never queued: real-time actions a late replay
+ * would make harmful (answering a call), reads, and uploads with retry logic of
+ * their own. Matched as a prefix of the route under any `/hubs/<id>` scope.
+ */
+const NEVER_QUEUED_REALTIME_PATHS = [
+  '/config',
+  '/setup/',
+  '/calls/active',
+  '/calls/today-count',
+  '/calls/presence',
+  '/calls/', // Call answer/hangup must be real-time — stale actions are harmful
+  '/telephony/',
+  '/uploads/', // Chunked uploads have their own retry logic
+  '/files/',
+]
+
+/** Whether a write to `path` may be queued for replay. */
+export function isQueueablePath(path: string): boolean {
+  if (isIdentityPath(path)) return false
+  // Hub-scoped paths (`/hubs/<id>/calls/…`) are judged by the path under the hub prefix,
+  // otherwise `/calls/` would never match and an offline answer/hangup would be queued.
+  const unscoped = path.replace(/^\/hubs\/[^/]+/, '')
+  return !NEVER_QUEUED_REALTIME_PATHS.some(prefix => unscoped.startsWith(prefix))
+}
+
+/** {@link OfflineQueue.enqueue} was handed a write that must never be queued ({@link isQueueablePath}). */
+export class NotQueueableError extends Error {
+  constructor(public path: string, public method: string) {
+    super(`Never queued for offline replay: ${method} ${path}`)
+    this.name = 'NotQueueableError'
+  }
+}
+
 /** Types of operations that can be queued */
 export type QueuedOperationType =
   | 'note:create'
@@ -245,6 +347,9 @@ export class OfflineQueue {
    * operation out of the queue — if it could not be persisted.
    */
   async enqueue(path: string, method: string, body: string | null): Promise<string> {
+    // The queue itself refuses, whoever the caller: no route of the identity
+    // class is ever held for a later replay (#4083).
+    if (!isQueueablePath(path)) throw new NotQueueableError(path, method)
     if (this.bind() === null) {
       // No device identity has unlocked, so there is no key to seal this under.
       throw new OfflineQueueStorageError('Could not seal the offline queue', new Error('the device key is locked'))
@@ -353,6 +458,14 @@ export class OfflineQueue {
 
     for (const op of [...this.queue]) {
       if (!navigator.onLine) break
+      // An identity-class write stored by an earlier build is dropped, never
+      // sent: replayed now it would run out of order with the protocol steps
+      // that have run since (#4083).
+      if (!isQueueablePath(op.path)) {
+        console.warn(`[offline-queue] dropped a stored ${op.method} ${op.path}: it is never replayed`)
+        toRemove.push(op.id)
+        continue
+      }
 
       try {
         const headers: Record<string, string> = {

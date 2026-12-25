@@ -53,6 +53,14 @@ final class AdminJobRunner: @unchecked Sendable {
     /// maintained at once, not at the next unlock, and two runs never go at once. The
     /// caller's cancellation (lock, sign-out, or a newer request replacing it) stops this
     /// call's work: a cancelled run ends at its next step and a cancelled turn never starts.
+    ///
+    /// A user's chain work goes first (#4074, desktop #4069): one hub and one step (a
+    /// chain check or a job) at a time, each entering its hub's queue only when it is
+    /// about to run, so the background holds at most one hub's queue, for one item. A
+    /// user write in another hub never waits for it, whatever the number of hubs; one in
+    /// that hub waits for the one item, and the hub's first-come queue keeps every append
+    /// in order and lets the background through after it. Never queue the hubs' checks or
+    /// jobs ahead of time (`AdminJobRunnerUserWorkFirstTests`).
     func run(hubIds: [String], signer: String) async {
         let turn: Task<Void, Never> = lock.withLock {
             let previous = tail

@@ -746,6 +746,11 @@ object SimulationClient {
                     add(buildJsonObject {
                         put("deviceId", adminDeviceId)
                         put("generation", init.pukGeneration.toInt())
+                        // The seed it seals, by the key the puk_epoch below claims (#4083).
+                        put(
+                            "dhPubkey",
+                            json.parseToJsonElement(init.pukEpoch.payloadJson).jsonObject.getValue("dhPubkey").jsonPrimitive.content,
+                        )
                         put("envelope", buildJsonObject {
                             put("enc", init.pukEnvelope.enc)
                             put("ct", init.pukEnvelope.ct)

@@ -4488,8 +4488,6 @@
     "pendingSyncMessageOne": "{{count}} operation waiting to sync",
     "queueUnreadable": "Çalakiyên bê înternetê yên tomarkirî li ser vê amûrê nehatin xwendin, ji ber vê yekê nikare tiştekî nû bê înternetê were tomarkirin. Ji bo berdewamiyê wan jê bibe.",
     "refusedCode": "Koda çewtiyê: {{code}}",
-    "refusedHeadMoved": "Rolên navendê berê hatin guhertin. Wan kontrol bikin, heke hîn pêwîst be vê guhertinê dîsa bikin.",
-    "refusedLastAdmin": "Navend dê bê rêveberekî bima ku bikaribe rolan birêve bibe û qeydên wê veke.",
     "rejected": "Nehat tomarkirin: server red kir",
     "relayReconnected": "Reconnected — catching up on missed events",
     "relayReconnecting": "Reconnecting to real-time server...",
@@ -5044,6 +5042,11 @@
     },
     "rekeyingRefusal": "Ev hub piştî rakirina endamekî kilîtên xwe diguherîne. Tiştek nehat şandin: piştî demekê dîsa biceribîne.",
     "adminMemberlessRefusal": "Ev hub ti rêvebir tune ye, ji ber vê yekê tiştê ku tu dinivîsî nayê tomarkirin (peyamên bangkeran di axaftinên heyî de hê jî tên tomarkirin). Endamekî ku dikare rolan birêve bibe divê roleke rêvebir bide endamekî heyî."
+  },
+  "identitySetup": {
+    "unfinishedTitle": "Sazkirina hesabê neqediyaye",
+    "unfinishedBody": "Vê amûrê nikarîbû sazkirina mifteyên şîfrekirinê yên hesabê te biqedîne. Hin taybetmendiyên parastî heta ku biqede naxebitin.",
+    "unfinishableBody": "Sazkirina hesabê te li ser amûreke din dest pê kir û neqediya. Ji bo qedandina wê li ser wê amûrê têkeve, an ji rêveberekî vexwendineke nû bixwaze."
   },
   "oneTap": {
     "notLocked": "Nehat kilîtkirin. Dîsa li Kilît Bike bitikîne.",

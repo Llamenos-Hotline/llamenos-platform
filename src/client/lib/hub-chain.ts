@@ -1077,10 +1077,17 @@ async function appendKeyringLink(
   next: (verified: HubChainVerified, signerUserHead: ChainHead) => Promise<V2Rotation | null>,
   run: KeyringRun,
 ): Promise<{ done: true; verified: HubChainVerified } | { done: false }> {
+  // The signer's own head is read BEFORE the hub chain is loaded: the keyring
+  // checks the head a rotation names against the user chains that load hands
+  // it, and a user chain only grows, so loading second always holds it. Read
+  // second, a link this device's own chain gained in between — its identity
+  // setup finishing in the background (#4083) — is named in the rotation but
+  // missing from the keyring's copy (`chain_user_head`).
+  const signerHead = await ownHead(signer)
   const status = await loadHubChainNow(hubId)
   if (status.kind !== 'verified') throw new HubChainWriteRefusedError(hubId, status)
   const builtOn = status.verified.head
-  const rotation = await next(status.verified, await ownHead(signer))
+  const rotation = await next(status.verified, signerHead)
   if (!rotation) return { done: true, verified: status.verified }
   // A decision that never converges must not grow the chain without bound.
   if (run.appended >= KEYRING_LINKS_PER_RUN) throw new Error(`hub ${hubId}: more than ${KEYRING_LINKS_PER_RUN} keyring links in one run`)

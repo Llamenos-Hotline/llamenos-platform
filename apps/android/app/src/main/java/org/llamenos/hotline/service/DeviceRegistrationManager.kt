@@ -3,6 +3,10 @@ package org.llamenos.hotline.service
 
 import android.os.Build
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -77,8 +81,40 @@ class DeviceRegistrationManager @Inject constructor(
     fun ensureRegistered() {
         scope.launch {
             register()
-            ensureIdentity()
+            // A setup that does not finish (the network dropped under one of its requests) is
+            // tried again a few times, each after a longer pause, resuming from the server's
+            // head; after that the banner's retry and the next unlock are left (#4083).
+            for (attempt in 1..IDENTITY_BACKGROUND_ATTEMPTS) {
+                if (ensureIdentity().isSuccess) break
+                if (_setupState.value != SetupState.UNFINISHED || attempt == IDENTITY_BACKGROUND_ATTEMPTS) break
+                delay(IDENTITY_RETRY_BASE_MS * attempt)
+            }
         }
+    }
+
+    /** Where this device's identity setup stands after the last attempt (#4083). */
+    enum class SetupState {
+        /** The user's chain holds a `puk_epoch`. */
+        COMPLETE,
+
+        /**
+         * The chain holds none, and the last attempt to finish it failed: it is retried, and
+         * the identity setup banner offers the user a retry.
+         */
+        UNFINISHED,
+    }
+
+    private val _setupState = MutableStateFlow<SetupState?>(null)
+
+    /**
+     * Null until an attempt has read the chain and either finished or failed to finish it. A
+     * failure verifying a finished chain is not a setup state: it is logged where it is found.
+     */
+    val setupState: StateFlow<SetupState?> = _setupState.asStateFlow()
+
+    /** Retry identity setup now — the banner's action. */
+    fun retryIdentity() {
+        scope.launch { ensureIdentity() }
     }
 
     /**
@@ -115,6 +151,17 @@ class DeviceRegistrationManager @Inject constructor(
     /** The X-Wing key the server's chain was last verified to name for this device, this process. */
     private var verifiedKemKey: String? = null
 
+    /** The envelope a puk_epoch claim waits to see stored: this device's address, the claimed generation, the sealed bytes. */
+    private data class PendingEnvelopeCheck(val deviceId: String, val generation: Int, val enc: String, val ct: String)
+
+    /**
+     * Claims whose stored envelope this process has not yet seen to be the one sealed with the
+     * claimed seed, by user (#4083). Set before the puk_epoch is sent, cleared only by a passing
+     * check, and re-checked by every verification until then — so a setup is never recorded
+     * complete while the server stores another seed's envelope under the claim.
+     */
+    private val pendingEnvelopeChecks = mutableMapOf<String, PendingEnvelopeCheck>()
+
     /**
      * Bring this device's sigchain identity up to date: genesis + PUK generation 1
      * + puk_epoch, resumed from wherever the user's chain stopped, until it holds a
@@ -144,13 +191,21 @@ class DeviceRegistrationManager @Inject constructor(
             // an earlier attempt left when the envelope POST or the epoch append
             // failed, is finished here rather than verified as if it were done.
             if (links.none { it.linkType == SigchainLinkType.PukEpoch.value }) {
-                links = initialiseIdentity(user, kem, links)
+                links = try {
+                    initialiseIdentity(user, kem, links)
+                } catch (e: Exception) {
+                    _setupState.value = SetupState.UNFINISHED
+                    throw e
+                }
             }
             val verified = verifyAuthorises(user, links)
             recordHead(user, verified, links)
             if (verified.headSeq.toInt() == links.size) own.store(user, rawLinks(links))
             assertNamesHeldKemKey(verified, user, kem)
+            val claimed = links.any { it.linkType == SigchainLinkType.PukEpoch.value }
+            if (claimed) pendingEnvelopeChecks[user]?.let { checkStoredEnvelope(user, it) }
             verifiedKemKey = kem
+            if (claimed) _setupState.value = SetupState.COMPLETE
             Result.success(Unit)
         } catch (e: Exception) {
             AppLog.e(TAG, "Device identity verification failed", cause = e)
@@ -287,15 +342,18 @@ class DeviceRegistrationManager @Inject constructor(
         val envelope = puk.getValue("envelope").jsonObject
         val generation = pukState.getValue("generation").jsonPrimitive.int
         val deviceId = puk.getValue("deviceId").jsonPrimitive.content
+        val sealedCt = envelope.getValue("ct").jsonPrimitive.content
+        val sealedEnc = envelope.getValue("enc").jsonPrimitive.content
         apiService.distributePukEnvelopes(
             DistributePukEnvelopesBody(
                 listOf(
+                    // It names the seed it seals by the key the claim below names (#4083): the
+                    // server supersedes an abandoned attempt's envelope with it, and refuses the
+                    // claim while a stray one is stored.
                     DistributePukEnvelopesBodyEnvelope(
                         deviceID = deviceId,
-                        envelope = SharedAuthorEnvelope(
-                            ct = envelope.getValue("ct").jsonPrimitive.content,
-                            enc = envelope.getValue("enc").jsonPrimitive.content,
-                        ),
+                        dhPubkey = pukState.getValue("dhPubkeyHex").jsonPrimitive.content,
+                        envelope = SharedAuthorEnvelope(ct = sealedCt, enc = sealedEnc),
                         generation = generation,
                     ),
                 ),
@@ -307,8 +365,30 @@ class DeviceRegistrationManager @Inject constructor(
             put("signPubkey", pukState.getValue("signPubkeyHex").jsonPrimitive.content)
             put("dhPubkey", pukState.getValue("dhPubkeyHex").jsonPrimitive.content)
         }
+        val pending = PendingEnvelopeCheck(deviceId, generation, sealedEnc, sealedCt)
+        pendingEnvelopeChecks[user] = pending
         appendSigned(user, SigchainLinkType.PukEpoch, epoch, chain.last())
+        checkStoredEnvelope(user, pending)
         return apiService.getSigchain(user).links
+    }
+
+    /**
+     * Check the server stores, for this device, the envelope sealed with the claimed seed — byte
+     * for byte, since Rust produced it together with the keys the claim names (#4083). The server
+     * refuses a claim while a stored envelope seals another seed, and any other seed's envelope
+     * after it; this is the client's own check that it did. Passing clears the pending check.
+     */
+    private suspend fun checkStoredEnvelope(user: String, pending: PendingEnvelopeCheck) {
+        val stored = apiService.getPukEnvelope(pending.deviceId)
+        val same = stored.userPubkey == user &&
+            stored.deviceID == pending.deviceId &&
+            stored.generation == pending.generation &&
+            stored.envelope.enc.equals(pending.enc, ignoreCase = true) &&
+            stored.envelope.ct.equals(pending.ct, ignoreCase = true)
+        if (!same) {
+            throw PukEnvelopeMismatchException(pending.deviceId, pending.generation)
+        }
+        if (pendingEnvelopeChecks[user] == pending) pendingEnvelopeChecks.remove(user)
     }
 
     /** Sign [payload] in Rust as the link after [head] and append it to the user's chain. */
@@ -372,5 +452,21 @@ class DeviceRegistrationManager @Inject constructor(
 
     private companion object {
         const val TAG = "DeviceRegistration"
+
+        /** Attempts [ensureRegistered] makes while identity setup stays unfinished. */
+        const val IDENTITY_BACKGROUND_ATTEMPTS = 5
+
+        /** The pause before the first retry of an unfinished setup; each later one is this much longer. */
+        const val IDENTITY_RETRY_BASE_MS = 2_000L
     }
 }
+
+/**
+ * The envelope the server stores for this device at the generation just claimed is not the one
+ * the claiming attempt sealed (#4083): only those exact bytes, made by Rust together with the
+ * claimed keys, are known to open to the seed the chain names.
+ */
+class PukEnvelopeMismatchException(val deviceId: String, val generation: Int) :
+    IllegalStateException(
+        "The PUK envelope stored for device $deviceId at generation $generation is not the one sealed with the seed the chain claims",
+    )

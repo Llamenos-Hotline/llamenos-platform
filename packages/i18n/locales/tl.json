@@ -2837,8 +2837,6 @@
     "pendingSyncMessageOne": "{{count}} operasyon naghihintay ng sync",
     "queueUnreadable": "Hindi mabasa ang mga offline na aksyong naka-save sa device na ito, kaya walang bagong maisi-save offline. Itapon ang mga ito para magpatuloy.",
     "refusedCode": "Code ng error: {{code}}",
-    "refusedHeadMoved": "Nauna nang nagbago ang mga tungkulin sa hub. Suriin ang mga ito, saka gawing muli ang pagbabagong ito kung kailangan pa.",
-    "refusedLastAdmin": "Mawawalan ang hub ng admin na makakapamahala ng mga tungkulin at makakabukas ng mga tala nito.",
     "rejected": "Hindi na-save: tinanggihan ito ng server",
     "relayReconnected": "Nakakonekta muli — kinukuha ang mga nalalagpasang event",
     "relayReconnecting": "Kumokonekta muli sa real-time server...",
@@ -5047,6 +5045,11 @@
     },
     "rekeyingRefusal": "Nagpapalit ng mga susi ang hub na ito matapos alisin ang isang miyembro. Walang naipadala: subukan muli maya-maya.",
     "adminMemberlessRefusal": "Walang admin ang hub na ito, kaya hindi maiseseyb ang anumang isusulat mo (naiseseyb pa rin ang mga mensahe ng mga tumatawag sa mga kasalukuyang usapan). Ang isang miyembrong may kakayahang mamahala ng mga tungkulin ay dapat magbigay ng tungkuling admin sa isang kasalukuyang miyembro."
+  },
+  "identitySetup": {
+    "unfinishedTitle": "Hindi pa tapos ang pag-set up ng account",
+    "unfinishedBody": "Hindi natapos ng device na ito ang pag-set up ng mga encryption key ng iyong account. Hindi gagana ang ilang protektadong feature hangga't hindi ito natatapos.",
+    "unfinishableBody": "Sinimulan ang pag-set up ng iyong account sa ibang device at hindi ito natapos. Mag-sign in sa device na iyon para tapusin ito, o humingi ng bagong imbitasyon sa isang admin."
   },
   "oneTap": {
     "notLocked": "Hindi na-lock. I-tap muli ang I-lock.",
