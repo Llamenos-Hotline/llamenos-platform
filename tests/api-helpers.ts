@@ -334,12 +334,17 @@ export async function createOwnHubViaApi(
  * super-admin through the dev surface, that founds the scenario's hub through
  * the API and never signs in to a browser.
  *
- * Every hub the shared test admin founds makes it a member, and every admin
- * client of that user, in every worker, verifies and maintains each of its
- * hubs after unlock: by mid-run of the desktop suite it was in 36 hubs, and
- * that background work inflated every spec's (#4056). A scenario that only
- * needs a hub for a user of its own — not the shared admin in it — founds it
- * with this admin instead, so the shared admin's hub count does not grow.
+ * Every hub the shared test admin founds makes it a chain member, and every
+ * admin client of that user, in every worker, runs the admin jobs of each such
+ * hub after unlock (#4056). A scenario that only needs a hub for a user of its
+ * own — not the shared admin in it — founds it with this admin instead, so the
+ * shared admin's clients only check that hub's chain: no job applies to a
+ * non-member.
+ *
+ * It does NOT keep the hub off the shared admin's list. `GET /api/hubs` lists
+ * every active hub to a super-admin (`resolveHubPermissions` grants a
+ * super-admin every hub), and the shared admin is one, as is this admin: each
+ * lists, polls and checks every hub the suite founds, whoever founded it.
  */
 export async function createScenarioHubAdminViaApi(request: APIRequestContext): Promise<{ seedHex: string; pubkey: string }> {
   const { seedHex, pubkey } = generateTestKeypair()

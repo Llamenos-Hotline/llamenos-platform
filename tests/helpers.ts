@@ -934,8 +934,9 @@ export async function useScenarioHub(
  * A fresh volunteer in a fresh hub is that user. Returns the hub id.
  *
  * The hub is founded by a hub admin of the scenario's own, not the shared admin
- * (#4069): nothing here needs the shared admin in it, and every hub it joins is
- * one more its clients in every worker verify and maintain after unlock.
+ * (#4069): nothing here needs the shared admin in it, and a hub whose chain it
+ * is a member of is one more whose admin jobs its clients in every worker run
+ * after unlock ({@link createScenarioHubAdminViaApi} — it still lists the hub).
  */
 export async function useScenarioVolunteer(
   page: Page,
