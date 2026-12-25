@@ -330,8 +330,10 @@ final class OfflineQueue {
     }
 
     /// Routes no offline queue may ever hold (#4083): identity, sigchain, PUK, device, session,
-    /// provisioning, recovery and hub-key (grant and re-wrap) writes. Each is a step of a
-    /// protocol whose next step reads the server's state right after it — a sigchain link is
+    /// provisioning, recovery and lockdown writes, and every write of key material: hub keys
+    /// (grants, re-wraps), the hub chain (and a hub's creation, which carries its genesis), conversation
+    /// thread keys (minted, rekeyed, re-wrapped by a claim), report assignee envelopes, file shares
+    /// and MLS messages. Each is a step of a protocol whose next step reads the server's state right after it — a sigchain link is
     /// signed over the head it extends, a PUK envelope is stored before the chain claims its
     /// seed — so a copy replayed later runs out of order with the steps after it. Such a request
     /// fails instead, and the step that sent it is retried from the server's current state.
@@ -351,16 +353,25 @@ final class OfflineQueue {
         "/sessions",
         "/recovery-group",
         "/keys",
+        "/hubs",
+        "/chain",
+        "/conversations/*/thread-keys",
+        "/conversations/*/claim",
+        "/reports/*/assignee-envelopes",
+        "/files/*/share",
+        "/mls",
+        "/account/lockdown",
     ]
 
     /// Whether `path` is an identity-class route (`neverQueuedIdentityPaths`). Each entry is
     /// matched segment by segment against the start of the route, with the query, `/api` and a
-    /// `/hubs/<id>` scope removed; `*` matches any one segment.
+    /// `/hubs/<id>` scope in front of a route below it removed; `*` matches any one segment. So
+    /// `/hubs` holds back the hub writes themselves, and `/chain` is a hub's chain.
     nonisolated static func isIdentityPath(_ path: String) -> Bool {
         var route = path.components(separatedBy: "?").first ?? path
         if route == "/api" || route.hasPrefix("/api/") { route = String(route.dropFirst("/api".count)) }
         var segments = route.split(separator: "/").map(String.init)
-        if segments.count >= 2, segments[0] == "hubs" { segments.removeFirst(2) }
+        if segments.count >= 3, segments[0] == "hubs" { segments.removeFirst(2) }
         return neverQueuedIdentityPaths.contains { pattern in
             let want = pattern.split(separator: "/").map(String.init)
             guard want.count <= segments.count else { return false }

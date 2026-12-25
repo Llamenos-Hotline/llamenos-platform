@@ -132,4 +132,14 @@ describe('the offline queue refuses an identity route whoever enqueues it', () =
     expect(isQueueablePath('/hubs/h1/notes')).toBe(true)
     expect(isQueueablePath('/hubs/h1/calls/c1/answer')).toBe(false)
   })
+
+  it('holds back every key-material write #4083 named, and not its siblings', () => {
+    for (const path of [
+      '/hubs', '/api/hubs/h1/chain', '/hubs/h1/conversations/c1/thread-keys', '/hubs/h1/conversations/c1/claim',
+      '/hubs/h1/reports/r1/assignee-envelopes', '/hubs/h1/files/f1/share', '/hubs/h1/mls/commit', '/account/lockdown/complete',
+    ]) expect(isIdentityPath(path), path).toBe(true)
+    for (const path of ['/hubs/h1/conversations/c1/messages', '/hubs/h1/reports/r1/messages', '/hubs/h1/reports', '/account']) {
+      expect(isIdentityPath(path), path).toBe(false)
+    }
+  })
 })

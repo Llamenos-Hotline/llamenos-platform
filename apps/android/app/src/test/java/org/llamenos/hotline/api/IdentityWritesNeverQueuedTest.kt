@@ -145,4 +145,16 @@ class IdentityWritesNeverQueuedTest {
         assertFalse(OfflineQueue.isIdentityPath("/api/hubs/h1/notes"))
         assertTrue(OfflineQueue.isQueueable("/api/hubs/h1/notes", "POST"))
     }
+
+    @Test
+    fun `every key-material write 4083 named is held back, and not its siblings`() {
+        for (path in listOf(
+            "/api/hubs", "/api/hubs/h1/chain", "/api/hubs/h1/conversations/c1/thread-keys",
+            "/api/hubs/h1/conversations/c1/claim", "/api/hubs/h1/reports/r1/assignee-envelopes",
+            "/api/hubs/h1/files/f1/share", "/api/hubs/h1/mls/commit", "/api/account/lockdown/complete",
+        )) assertTrue(path, OfflineQueue.isIdentityPath(path))
+        for (path in listOf(
+            "/api/hubs/h1/conversations/c1/messages", "/api/hubs/h1/reports/r1/messages", "/api/hubs/h1/reports", "/api/account",
+        )) assertFalse(path, OfflineQueue.isIdentityPath(path))
+    }
 }

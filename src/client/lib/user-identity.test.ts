@@ -615,21 +615,37 @@ describe('identity setup never stops at genesis (#4083)', () => {
     expect(server.envelopes.map(e => e.dhPubkey)).toEqual([epoch.dhPubkey])
   })
 
-  it('reports, and keeps reporting, a stored envelope that is not the one sealed with the claimed seed', async () => {
+  it('reports a stored envelope that is not the one sealed with the claimed seed until the server stores the sealed one', async () => {
     const device = newDevice('device-identity')
     local.device = device
     const user = device.keys.signingPubkeyHex
-    // A server that stored another attempt's envelope under the claim.
+    // A server that answers with another attempt's envelope under the claim.
     const stray = await createInitialPukMock(device.keys.encryptionPubkeyHex, device.keys.deviceId)
-    vi.mocked(getPukEnvelope).mockImplementationOnce(async deviceId => ({
+    const strayAnswer = async (deviceId: string) => ({
       id: 'env', userPubkey: user, deviceId, generation: 1, envelope: stray.envelope, createdAt: new Date().toISOString(),
-    }))
+    })
+    vi.mocked(getPukEnvelope).mockImplementationOnce(strayAnswer).mockImplementationOnce(strayAnswer)
 
     await expect(ensureDeviceIdentity(user)).rejects.toBeInstanceOf(PukEnvelopeMismatchError)
     expect(server.links.map(l => l.linkType)).toEqual(['genesis', 'puk_epoch'])
-    // The chain now holds a puk_epoch, so a retry only verifies it: the mismatch is still reported.
+    // The chain now holds a puk_epoch, so a retry only verifies it: the check is still pending, and still fails.
     await expect(ensureDeviceIdentity(user)).rejects.toBeInstanceOf(PukEnvelopeMismatchError)
     expect(identitySetupState(user)).not.toBe('complete')
+    // Once the sealed envelope is what the server answers, the check passes and the setup is complete.
+    await ensureDeviceIdentity(user)
+    expect(identitySetupState(user)).toBe('complete')
+    expectCompleteChain(device)
+  })
+
+  it('takes an answer naming another user as a mismatch', async () => {
+    const device = newDevice('device-identity')
+    local.device = device
+    const user = device.keys.signingPubkeyHex
+    vi.mocked(getPukEnvelope).mockImplementationOnce(async deviceId => {
+      const stored = server.envelopes.find(e => e.deviceId === deviceId)!
+      return { id: 'env', userPubkey: 'ff'.repeat(32), ...stored, createdAt: new Date().toISOString() }
+    })
+    await expect(initializeUserIdentity(user)).rejects.toBeInstanceOf(PukEnvelopeMismatchError)
   })
 
   it('records a finished chain as complete on every start', async () => {

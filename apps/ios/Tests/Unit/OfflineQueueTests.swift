@@ -109,6 +109,17 @@ final class OfflineQueueTests: XCTestCase {
         XCTAssertTrue(OfflineQueue.isQueueable(path: "/api/hubs/h1/notes", method: "POST"))
     }
 
+    func testEveryKeyMaterialWriteOf4083IsHeldBackAndNotItsSiblings() {
+        let held = [
+            "/api/hubs", "/api/hubs/h1/chain", "/api/hubs/h1/conversations/c1/thread-keys",
+            "/api/hubs/h1/conversations/c1/claim", "/api/hubs/h1/reports/r1/assignee-envelopes",
+            "/api/hubs/h1/files/f1/share", "/api/hubs/h1/mls/commit", "/api/account/lockdown/complete",
+        ]
+        for path in held { XCTAssertTrue(OfflineQueue.isIdentityPath(path), path) }
+        let queued = ["/api/hubs/h1/conversations/c1/messages", "/api/hubs/h1/reports/r1/messages", "/api/hubs/h1/reports", "/api/account"]
+        for path in queued { XCTAssertFalse(OfflineQueue.isIdentityPath(path), path) }
+    }
+
     // MARK: - enqueue / pendingCount
 
     func testEnqueueIncreasesPendingCount() {

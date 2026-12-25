@@ -43,8 +43,11 @@ import * as platform from './platform'
 
 /**
  * Routes no platform's offline queue may ever hold (#4083): identity, sigchain,
- * PUK, device, session, provisioning, recovery and hub-key (grant and re-wrap)
- * writes. Each is a step of a protocol whose next step reads the server's state
+ * PUK, device, session, provisioning, recovery and lockdown writes, and every
+ * write of key material — hub keys (grants and re-wraps), the hub chain (its
+ * signed links, role grants and group epochs; a hub's creation carries its
+ * genesis), conversation thread keys (minted, rekeyed, or re-wrapped by a
+ * claim), report assignee envelopes, file shares and MLS messages. Each is a step of a protocol whose next step reads the server's state
  * right after it — a sigchain link is signed over the head it extends, a PUK
  * envelope is stored before the chain claims its seed, a key write is
  * compare-and-set on a generation read moments earlier. A copy replayed later
@@ -54,7 +57,10 @@ import * as platform from './platform'
  * retried from the server's current state.
  *
  * Each entry is matched segment by segment against the start of the route, with
- * `/api` and a `/hubs/<id>` scope removed; `*` matches any one segment.
+ * `/api` and a `/hubs/<id>` scope in front of a route below it removed; `*`
+ * matches any one segment. So `/hubs` holds back the hub writes themselves
+ * (`POST /hubs` carries the hub chain's genesis) while everything under a hub
+ * is judged by its route below the scope, and `/chain` is a hub's chain.
  *
  * The list is mirrored, entry for entry, in iOS `OfflineQueue.neverQueuedIdentityPaths`
  * and Android `OfflineQueue.NEVER_QUEUED_IDENTITY_PATHS`;
@@ -72,14 +78,26 @@ export const NEVER_QUEUED_IDENTITY_PATHS: readonly string[] = [
   '/sessions',
   '/recovery-group',
   '/keys',
+  '/hubs',
+  '/chain',
+  '/conversations/*/thread-keys',
+  '/conversations/*/claim',
+  '/reports/*/assignee-envelopes',
+  '/files/*/share',
+  '/mls',
+  '/account/lockdown',
 ]
 
-/** The segments of `path`'s route: no query, no `/api` prefix, no `/hubs/<id>` scope. */
+/**
+ * The segments of `path`'s route: no query, no `/api` prefix, and no
+ * `/hubs/<id>` scope in front of a route below it (`/hubs/<id>` alone is the
+ * hub itself, and stays).
+ */
 function routeSegments(path: string): string[] {
   let route = path.split('?')[0]
   if (route === '/api' || route.startsWith('/api/')) route = route.slice('/api'.length)
-  route = route.replace(/^\/hubs\/[^/]+(?=\/|$)/, '')
-  return route.split('/').filter(Boolean)
+  const segments = route.split('/').filter(Boolean)
+  return segments.length >= 3 && segments[0] === 'hubs' ? segments.slice(2) : segments
 }
 
 /** Whether `path` is an identity-class route ({@link NEVER_QUEUED_IDENTITY_PATHS}). */

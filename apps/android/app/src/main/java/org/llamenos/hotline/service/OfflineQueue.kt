@@ -358,7 +358,10 @@ class OfflineQueue @Inject constructor(
 
         /**
          * Routes no offline queue may ever hold (#4083): identity, sigchain, PUK, device,
-         * session, provisioning, recovery and hub-key (grant and re-wrap) writes. Each is a step
+         * session, provisioning, recovery and lockdown writes, and every write of key material —
+         * hub keys (grants, re-wraps), the hub chain (and a hub's creation, which carries its
+         * genesis), conversation thread keys (minted, rekeyed, re-wrapped by a claim), report
+         * assignee envelopes, file shares and MLS messages. Each is a step
          * of a protocol whose next step reads the server's state right after it — a sigchain link
          * is signed over the head it extends, a PUK envelope is stored before the chain claims
          * its seed — so a copy replayed later runs out of order with the steps after it. Such a
@@ -380,18 +383,27 @@ class OfflineQueue @Inject constructor(
             "/sessions",
             "/recovery-group",
             "/keys",
+            "/hubs",
+            "/chain",
+            "/conversations/*/thread-keys",
+            "/conversations/*/claim",
+            "/reports/*/assignee-envelopes",
+            "/files/*/share",
+            "/mls",
+            "/account/lockdown",
         )
 
         /**
          * Whether [path] is an identity-class route ([NEVER_QUEUED_IDENTITY_PATHS]). Each entry
          * is matched segment by segment against the start of the route, with the query, `/api`
-         * and a `/hubs/<id>` scope removed; `*` matches any one segment.
+         * and a `/hubs/<id>` scope in front of a route below it removed; `*` matches any one
+         * segment. So `/hubs` holds back the hub writes themselves, and `/chain` is a hub's chain.
          */
         fun isIdentityPath(path: String): Boolean {
             var route = path.substringBefore('?')
             if (route == "/api" || route.startsWith("/api/")) route = route.removePrefix("/api")
             var segments = route.split('/').filter { it.isNotEmpty() }
-            if (segments.size >= 2 && segments[0] == "hubs") segments = segments.drop(2)
+            if (segments.size >= 3 && segments[0] == "hubs") segments = segments.drop(2)
             return NEVER_QUEUED_IDENTITY_PATHS.any { pattern ->
                 val want = pattern.split('/').filter { it.isNotEmpty() }
                 want.size <= segments.size && want.indices.all { i -> want[i] == "*" || want[i] == segments[i] }
