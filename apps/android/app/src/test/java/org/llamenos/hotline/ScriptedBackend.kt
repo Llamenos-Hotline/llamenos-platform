@@ -27,10 +27,13 @@ class ScriptedBackend(private val answer: (Sent) -> Answer) {
 
     data class Answer(val status: Int, val body: String)
 
-    /** Every request that reached the backend, in order. */
-    val sent = mutableListOf<Sent>()
+    /**
+     * Every request that reached the backend, in order. Synchronized: a test may drive requests
+     * from several threads at once (a background run beside a user's write).
+     */
+    val sent: MutableList<Sent> = java.util.Collections.synchronizedList(mutableListOf())
 
-    fun posts(path: String): List<Sent> = sent.filter { it.method == "POST" && it.path == path }
+    fun posts(path: String): List<Sent> = synchronized(sent) { sent.filter { it.method == "POST" && it.path == path } }
 
     val apiService: ApiService
 
