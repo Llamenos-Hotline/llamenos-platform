@@ -87,6 +87,35 @@ final class ActiveCallUITests: BaseUITest {
         }
     }
 
+    // MARK: - Scenario: Hang up holds under a banner landing mid-tap (#4065)
+
+    /// A banner landing above the call card while the finger is on Hang up cannot move Hang
+    /// up out from under it: the call ends, or the card says it did not. It never silently
+    /// stays connected.
+    func testHangupEndsTheCallWhenABannerLandsMidPress() {
+        var callId = ""
+        given("I am on a call, and a banner will land above it while my finger is on Hang up") {
+            app.launchArguments.append(Self.bannerOnPressArgument)
+            launchOnFreshHub()
+            callId = answerCall(from: "+15551110004")
+            XCTAssertTrue(find("active-call-card").waitForExistence(timeout: Self.eventBackstop))
+        }
+        when("I press Hang up and the banner lands before I lift") {
+            pressThroughLateBanner(find("hangup-button"))
+        }
+        then("the card clears and the server no longer holds the call") {
+            XCTAssertTrue(
+                waitForCallCardToClear(),
+                "The tap on Hang up must reach it"
+                    + (find("hangup-missed").exists ? " (the missed-tap notice showed instead)" : "")
+            )
+            XCTAssertFalse(
+                serverActiveCalls(hubId: callHubId).contains { $0.id == callId },
+                "The server should have ended call \(callId)"
+            )
+        }
+    }
+
     // MARK: - Scenario: Ban + hangup button shows reason field
 
     /// Ban + hang up takes a reason, bans the caller on the server, and ends the call.

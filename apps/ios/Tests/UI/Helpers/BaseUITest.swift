@@ -940,7 +940,7 @@ extension XCTestCase {
     ///   spent on a healthy run, where the wait returns the instant the element is still.
     ///
     /// A sample takes ONE snapshot (existence, enabled, frame together) plus one `isHittable`.
-    private func awaitSettled(
+    fileprivate func awaitSettled(
         _ element: XCUIElement, timeout: TimeInterval, settle: TimeInterval = 0.5
     ) -> (settled: Bool, lastSeen: String) {
         let watch = SettleWatch()
@@ -1030,6 +1030,47 @@ extension XCTestCase {
                 || field.descendants(matching: .any).matching(hasFocus).firstMatch.exists
         }
         field.typeText(text)
+    }
+}
+
+// MARK: - One-tap controls (#4065)
+
+// On BaseUITest rather than XCTestCase: it needs `find` and `eventBackstop`, which BaseUITest owns.
+extension BaseUITest {
+
+    /// The launch argument that makes a 200pt banner land in the shell's banner area the
+    /// moment a finger goes down on a one-tap control (`TestLateBanner`, UI_TESTING builds
+    /// only). Taps and scrolls elsewhere do not raise it, so reaching the control first is
+    /// safe.
+    static let bannerOnPressArgument = "--test-banner-on-press"
+
+    /// Put a finger down on `element` once it is settled, hold it while the late banner
+    /// lands above it (`bannerOnPressArgument`), and lift it where it went down.
+    ///
+    /// The hold is the gesture under test, not a wait: the banner lands on the control's
+    /// touch-down and is laid out within a frame, so a one-second press spans it with room
+    /// to spare. Without the app's press hold, that banner would push the control 200pt down
+    /// under the finger.
+    /// Afterwards the banner must be on screen, proving the shift really was injected.
+    func pressThroughLateBanner(
+        _ element: XCUIElement, file: StaticString = #filePath, line: UInt = #line
+    ) {
+        let outcome = awaitSettled(element, timeout: Self.eventBackstop)
+        guard outcome.settled else {
+            XCTFail(
+                "\(element) should be on screen, enabled and still before it is pressed"
+                    + " (last seen: \(outcome.lastSeen))",
+                file: file, line: line
+            )
+            return
+        }
+        XCTAssertFalse(find("test-late-banner").exists, "No banner may be up before the press", file: file, line: line)
+        element.press(forDuration: 1.0)
+        XCTAssertTrue(
+            find("test-late-banner").waitForExistence(timeout: Self.eventBackstop),
+            "The late banner should have landed during the press; without it the test proves nothing",
+            file: file, line: line
+        )
     }
 }
 

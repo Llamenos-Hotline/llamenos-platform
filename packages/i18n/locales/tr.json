@@ -5045,5 +5045,14 @@
     },
     "rekeyingRefusal": "Bu hub bir üye çıkarıldıktan sonra anahtarlarını değiştiriyor. Hiçbir şey gönderilmedi: birazdan tekrar deneyin.",
     "adminMemberlessRefusal": "Bu hub'ın yöneticisi yok, bu yüzden yazdığınız hiçbir şey kaydedilemez (arayanların mevcut konuşmalardaki mesajları ise kaydedilmeye devam eder). Rolleri yönetebilen bir üye, mevcut bir üyeye yönetici rolü vermelidir."
+  },
+  "oneTap": {
+    "notLocked": "Kilitlenmedi. Kilitle'ye yeniden dokunun.",
+    "logoutNotStarted": "Çıkış başlamadı. Çıkış yap'a yeniden dokunun.",
+    "panicWipeNotStarted": "Acil silme başlamadı. Yeniden dokunun.",
+    "callNotEnded": "Arama sonlandırılmadı. Kapat'a yeniden dokunun.",
+    "banNotStarted": "Engelle ve kapat açılmadı. Yeniden dokunun.",
+    "lockFailedClosed": "Uygulama kilitlenirken kapandı, bu yüzden kilitlenmemiş olabilir. Kapanma, anahtarlarınızı bellekten sildi.",
+    "wipeIncomplete": "Silme işlemi tamamlanmadı. PIN ile korunan anahtarlarınız hâlâ bu cihazda kayıtlı. Uygulamayı yeniden başlatıp tekrar deneyin veya uygulamayı kaldırın."
   }
 }

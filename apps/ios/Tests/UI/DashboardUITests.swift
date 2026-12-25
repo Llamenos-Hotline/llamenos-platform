@@ -240,4 +240,23 @@ final class DashboardUITests: BaseUITest {
             XCTAssertTrue(found, "Settings view should show content")
         }
     }
+
+    // MARK: - One-tap controls under a late banner (#4065)
+
+    func testLockLocksWhenABannerLandsMidPress() {
+        given("a banner will land above the dashboard while my finger is on Lock") {
+            app.terminate()
+            app.launchArguments.append(Self.bannerOnPressArgument)
+            launchAuthenticated()
+        }
+        when("I press Lock and the banner lands before I lift") {
+            pressThroughLateBanner(find("lock-app"))
+        }
+        then("the app is locked") {
+            XCTAssertTrue(
+                find("pin-input").waitForExistence(timeout: Self.eventBackstop),
+                "A press on Lock must lock, whatever lands above it"
+            )
+        }
+    }
 }

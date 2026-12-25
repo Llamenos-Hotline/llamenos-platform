@@ -5044,5 +5044,14 @@
     },
     "rekeyingRefusal": "Xaruntan ayaa furayaasheeda beddelaysa ka dib markii xubin laga saaray. Waxba lama dirin: mar kale isku day wax yar ka dib.",
     "adminMemberlessRefusal": "Xaruntan ma laha maamule, sidaas darteed waxaad qorto lama kaydin karo (fariimaha wacayaasha ee wada-hadallada jira weli waa la kaydiyaa). Xubin maamuli karta doorarka waa inay xubin jirta siisaa door maamule."
+  },
+  "oneTap": {
+    "notLocked": "Lama xirin. Mar kale taabo Xir.",
+    "logoutNotStarted": "Ka bixitaanku ma bilaabmin. Mar kale taabo Ka bax.",
+    "panicWipeNotStarted": "Tirtiridda degdegga ah ma bilaabmin. Mar kale taabo.",
+    "callNotEnded": "Wicitaanka lama dhammayn. Mar kale taabo Dejiso.",
+    "banNotStarted": "Mamnuuc oo dejiso lama furin. Mar kale taabo.",
+    "lockFailedClosed": "Abku wuu xirmay intii uu is-xirayay, sidaa darteed waxaa laga yaabaa inuusan xirmin. Xiridda ayaa furayaashaada ka tirtirtay xusuusta.",
+    "wipeIncomplete": "Tirtiriddu ma dhammaystirmin. Furayaashaada PIN-ka lagu ilaaliyo weli waxay ku kaydsan yihiin qalabkan. Dib u bilow abka oo isku day mar kale, ama ka saar abka."
   }
 }

@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import LocalAuthentication
 import Security
@@ -71,6 +72,26 @@ enum KeychainKey {
 /// Keychain or migrate to new devices.
 final class KeychainService: @unchecked Sendable {
     private let service = "org.llamenos.hotline"
+
+    /// Deletes the Keychain items a query matches. Tests replace it to make a delete fail.
+    var secItemDelete: (CFDictionary) -> OSStatus = { SecItemDelete($0) }
+    /// Reads the Keychain item a query matches, for ``retrieve(key:)``. Tests replace it to make
+    /// a read fail.
+    var secItemCopyMatching: (CFDictionary, UnsafeMutablePointer<CFTypeRef?>?) -> OSStatus = {
+        SecItemCopyMatching($0, $1)
+    }
+
+    /// Runs a delete, and once more if it fails. Answers whether the items are gone (a delete
+    /// that finds nothing has left nothing behind). A wipe, logout or reset whose delete did
+    /// not take must never be reported as done: the PIN-encrypted keys may still be on the
+    /// device (#4065).
+    private func deleteItems(_ query: [String: Any]) -> Bool {
+        for _ in 0..<2 {
+            let status = secItemDelete(query as CFDictionary)
+            if status == errSecSuccess || status == errSecItemNotFound { return true }
+        }
+        return false
+    }
 
     /// Store data in the Keychain. If an item with the same key already exists, it is updated.
     ///
@@ -160,7 +181,7 @@ final class KeychainService: @unchecked Sendable {
         ]
 
         var result: AnyObject?
-        let status = SecItemCopyMatching(query as CFDictionary, &result)
+        let status = secItemCopyMatching(query as CFDictionary, &result)
 
         if status == errSecItemNotFound {
             return nil
@@ -173,20 +194,24 @@ final class KeychainService: @unchecked Sendable {
         return result as? Data
     }
 
-    /// Delete an item from the Keychain. No error if the item does not exist.
-    func delete(key: String) {
+    /// Delete an item from the Keychain. No error if the item does not exist. Answers whether
+    /// it is gone; a delete that fails is tried once more first.
+    @discardableResult
+    func delete(key: String) -> Bool {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
             kSecAttrAccount as String: key,
         ]
-        SecItemDelete(query as CFDictionary)
+        return deleteItems(query)
     }
 
     /// Delete every item whose account name starts with `prefix` — for records kept
     /// one per id (`hub-chain-held:<hubId>`), whose names no fixed list can hold.
     /// Reads account names only, never an item's data, so no biometric prompt.
-    func delete(accountPrefix prefix: String) {
+    /// Answers whether they are all gone (nothing found counts as gone).
+    @discardableResult
+    func delete(accountPrefix prefix: String) -> Bool {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
@@ -194,23 +219,31 @@ final class KeychainService: @unchecked Sendable {
             kSecMatchLimit as String: kSecMatchLimitAll,
         ]
         var result: AnyObject?
-        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess,
-              let items = result as? [[String: Any]] else { return }
+        let status = SecItemCopyMatching(query as CFDictionary, &result)
+        if status == errSecItemNotFound { return true }
+        guard status == errSecSuccess, let items = result as? [[String: Any]] else { return false }
+        var allGone = true
         for item in items {
             if let account = item[kSecAttrAccount as String] as? String, account.hasPrefix(prefix) {
-                delete(key: account)
+                allGone = delete(key: account) && allGone
             }
         }
+        return allGone
     }
 
     /// Delete the hub chains this device verified: the anchors (hub ids and heads)
     /// and every held chain. The held links name each hub's members and their roles,
     /// so a device that is signed out or wiped must not keep them (#3717).
-    func deleteHubChainRecords() {
-        delete(key: KeychainKey.hubChainAnchors)
-        delete(accountPrefix: KeychainKey.hubChainHeldPrefix)
-        // The user chains held beside them name devices too (#3729).
-        delete(key: KeychainKey.ownUserChain)
+    /// Answers whether they are all gone.
+    @discardableResult
+    func deleteHubChainRecords() -> Bool {
+        // Every delete runs, whatever an earlier one answered.
+        [
+            delete(key: KeychainKey.hubChainAnchors),
+            delete(accountPrefix: KeychainKey.hubChainHeldPrefix),
+            // The user chains held beside them name devices too (#3729).
+            delete(key: KeychainKey.ownUserChain),
+        ].allSatisfy { $0 }
     }
 
     /// Destroy all Keychain items for this app. Called during device wipe sequence.
@@ -232,13 +265,85 @@ final class KeychainService: @unchecked Sendable {
         deleteHubChainRecords()
     }
 
-    /// Delete all items for this service. Used during account reset / logout.
-    func deleteAll() {
+    // MARK: - Pending wipe (#4065)
+
+    /// The marker for a wipe whose delete has not taken. Tests point it at a temporary file.
+    var pendingWipe: PendingWipe = .app
+
+    /// What ``identityFingerprint()`` answers when no identity is stored.
+    static let noIdentity = "none"
+    /// What a wipe records when the identity it is for could not be read: it is owed for
+    /// whatever identity is stored, until a delete takes.
+    static let unknownIdentity = "unknown"
+
+    /// A wipe owed in this run whose marker could not be written: no unlock goes ahead in this
+    /// run either way.
+    private var unrecordedWipe: String?
+
+    /// Names the identity stored here, for ``PendingWipe``: a SHA-256 of its PIN-encrypted keys
+    /// (already ciphertext, so the hash says nothing about the user), or ``noIdentity``. A new
+    /// identity has new keys, so it never matches the one a wipe was for. Nil when the Keychain
+    /// cannot be read: that is never taken to mean "no identity".
+    func identityFingerprint() -> String? {
+        do {
+            guard let keys = try retrieve(key: KeychainKey.encryptedKeys) else { return Self.noIdentity }
+            return SHA256.hash(data: keys).map { String(format: "%02x", $0) }.joined()
+        } catch {
+            return nil
+        }
+    }
+
+    /// Whether a panic or remote wipe of the identity stored now is still owed: no unlock may
+    /// go ahead while it is. A marker naming another identity that IS stored is left from a
+    /// wipe that took (only the marker's removal did not), and is dropped here, never acted on. A Keychain
+    /// that cannot be read cannot tell the two apart, so the wipe stays owed.
+    func wipeIsOutstanding() -> Bool {
+        let onDisk = pendingWipe.recordedIdentity
+        guard onDisk != nil || unrecordedWipe != nil else { return false }
+        guard let current = identityFingerprint() else { return true }
+        // With no identity stored, the delete is run again (harmless on an empty Keychain) and
+        // only its success clears the marker: items besides the keys may still be there.
+        func owed(_ recorded: String) -> Bool {
+            recorded == current || recorded == Self.unknownIdentity || current == Self.noIdentity
+        }
+        // Each record is judged on its own, and only one shown stale is dropped.
+        var outstanding = false
+        if let recorded = unrecordedWipe {
+            if owed(recorded) { outstanding = true } else { unrecordedWipe = nil }
+        }
+        if let recorded = onDisk {
+            if owed(recorded) { outstanding = true } else { pendingWipe.clear() }
+        }
+        return outstanding
+    }
+
+    /// The Keychain step of a panic or remote wipe: ``deleteAll()``, with the marker written
+    /// ahead (so a delete that fails, or a process that ends part-way, is retried at the next
+    /// launch and before every unlock) and removed once the delete has taken.
+    func deleteAllForWipe() -> Bool {
+        let doomed = identityFingerprint() ?? Self.unknownIdentity
+        pendingWipe.record(identity: doomed)
+        guard deleteAll() else {
+            // The keys are still here: name them, if they can be read now. A marker that cannot
+            // be written still refuses every unlock in this run.
+            let named = identityFingerprint() ?? doomed
+            if !pendingWipe.record(identity: named) { unrecordedWipe = named }
+            return false
+        }
+        unrecordedWipe = nil
+        pendingWipe.clear()
+        return true
+    }
+
+    /// Delete all items for this service. Used during account reset / logout. Answers whether
+    /// they are gone; a delete that fails is tried once more first.
+    @discardableResult
+    func deleteAll() -> Bool {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
         ]
-        SecItemDelete(query as CFDictionary)
+        return deleteItems(query)
     }
 
     // MARK: - Typed Convenience Methods

@@ -8,6 +8,7 @@ import org.llamenos.hotline.ui.theme.LlamenosTheme
 /** [SettingsScreen] with inert callbacks, for Robolectric tests that exercise one control. */
 @Composable
 fun TestSettingsScreen(
+    onLock: () -> Unit = {},
     onLogout: (DestructionConfirmed) -> Unit = {},
     onPanicWipe: (DestructionConfirmed) -> Unit = {},
     onBiometricEvent: (BiometricSectionEvent) -> Unit = {},
@@ -30,7 +31,7 @@ fun TestSettingsScreen(
             onNotifyCallsChange = {},
             onNotifyShiftsChange = {},
             onNotifyGeneralChange = {},
-            onLock = {},
+            onLock = onLock,
             onLogout = onLogout,
             onPanicWipe = onPanicWipe,
             transcriptionEnabled = true,

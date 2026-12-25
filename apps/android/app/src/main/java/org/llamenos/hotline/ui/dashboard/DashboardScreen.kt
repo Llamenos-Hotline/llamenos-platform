@@ -63,6 +63,10 @@ import org.llamenos.hotline.api.WebSocketService
 import org.llamenos.hotline.util.DateFormatUtils
 import org.llamenos.hotline.ui.auth.DestructionConfirmed
 import org.llamenos.hotline.ui.auth.IdentityDestruction
+import org.llamenos.hotline.ui.components.MissedTapNotice
+import org.llamenos.hotline.ui.components.holdHeightWhilePressed
+import org.llamenos.hotline.ui.components.rememberOneTapGuard
+import org.llamenos.hotline.ui.components.reportMissedTap
 import org.llamenos.hotline.ui.notes.DecryptedNote
 import org.llamenos.hotline.ui.notes.NotesViewModel
 
@@ -120,6 +124,8 @@ fun DashboardScreen(
     val requestMicrophone = rememberMicrophoneRequest()
     val loadingDescription = stringResource(R.string.loading)
     var showLogoutDialog by remember { mutableStateOf(false) }
+    val lockTap = rememberOneTapGuard()
+    val logoutTap = rememberOneTapGuard()
 
     if (showLogoutDialog) {
         DestructionConfirmed.Dialog(
@@ -134,67 +140,76 @@ fun DashboardScreen(
 
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = {
-                    Text(
-                        text = stringResource(R.string.app_name),
-                        modifier = Modifier.testTag("dashboard-title"),
-                    )
-                },
-                actions = {
-                    // Connection status indicator in the top bar
-                    val statusColor = when (uiState.connectionState) {
-                        WebSocketService.ConnectionState.CONNECTED ->
-                            MaterialTheme.colorScheme.primary
-
-                        WebSocketService.ConnectionState.CONNECTING,
-                        WebSocketService.ConnectionState.RECONNECTING ->
-                            MaterialTheme.colorScheme.tertiary
-
-                        WebSocketService.ConnectionState.DISCONNECTED ->
-                            MaterialTheme.colorScheme.error
-                    }
-                    Icon(
-                        imageVector = Icons.Filled.Circle,
-                        contentDescription = null,
-                        tint = statusColor,
-                        modifier = Modifier
-                            .size(10.dp)
-                            .testTag("topbar-connection-dot"),
-                    )
-                    Spacer(Modifier.width(8.dp))
-
-                    // Lock button
-                    IconButton(
-                        onClick = onLock,
-                        modifier = Modifier.testTag("lock-button"),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Lock,
-                            contentDescription = stringResource(R.string.lock_app),
-                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+            Column {
+                TopAppBar(
+                    title = {
+                        Text(
+                            text = stringResource(R.string.app_name),
+                            modifier = Modifier.testTag("dashboard-title"),
                         )
-                    }
-                    // Keep the destructive control well clear of Lock App, which a volunteer
-                    // taps many times a shift: adjacent 48dp targets invite the wrong tap.
-                    Spacer(Modifier.width(24.dp))
-                    // Logout button — asks first; it destroys the device key
-                    IconButton(
-                        onClick = { showLogoutDialog = true },
-                        modifier = Modifier.testTag("logout-button"),
-                    ) {
+                    },
+                    actions = {
+                        // Connection status indicator in the top bar
+                        val statusColor = when (uiState.connectionState) {
+                            WebSocketService.ConnectionState.CONNECTED ->
+                                MaterialTheme.colorScheme.primary
+
+                            WebSocketService.ConnectionState.CONNECTING,
+                            WebSocketService.ConnectionState.RECONNECTING ->
+                                MaterialTheme.colorScheme.tertiary
+
+                            WebSocketService.ConnectionState.DISCONNECTED ->
+                                MaterialTheme.colorScheme.error
+                        }
                         Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ExitToApp,
-                            contentDescription = stringResource(R.string.common_logout),
-                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                            imageVector = Icons.Filled.Circle,
+                            contentDescription = null,
+                            tint = statusColor,
+                            modifier = Modifier
+                                .size(10.dp)
+                                .testTag("topbar-connection-dot"),
                         )
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.primaryContainer,
-                    titleContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                ),
-            )
+                        Spacer(Modifier.width(8.dp))
+
+                        // Lock button. Lock and Log out say so when a tap on them did not take (#4065).
+                        IconButton(
+                            onClick = { lockTap.run(onLock) },
+                            modifier = Modifier
+                                .testTag("lock-button")
+                                .reportMissedTap(lockTap),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Lock,
+                                contentDescription = stringResource(R.string.lock_app),
+                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                            )
+                        }
+                        // Keep the destructive control well clear of Lock App, which a volunteer
+                        // taps many times a shift: adjacent 48dp targets invite the wrong tap.
+                        Spacer(Modifier.width(24.dp))
+                        // Logout button — asks first; it destroys the device key
+                        IconButton(
+                            onClick = { logoutTap.run { showLogoutDialog = true } },
+                            modifier = Modifier
+                                .testTag("logout-button")
+                                .reportMissedTap(logoutTap),
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.ExitToApp,
+                                contentDescription = stringResource(R.string.common_logout),
+                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                            )
+                        }
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = MaterialTheme.colorScheme.primaryContainer,
+                        titleContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    ),
+                )
+                val noticePadding = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                MissedTapNotice(lockTap, R.string.one_tap_not_locked, noticePadding.testTag("lock-missed"))
+                MissedTapNotice(logoutTap, R.string.one_tap_logout_not_started, noticePadding.testTag("logout-missed"))
+            }
         },
         modifier = modifier,
     ) { paddingValues ->
@@ -215,57 +230,64 @@ fun DashboardScreen(
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(16.dp)
+                    .padding(start = 16.dp, end = 16.dp, bottom = 16.dp)
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
                 // Error card (dismissible). First, so a failed action is seen even when the active
-                // call card above it would otherwise push it off-screen.
+                // call card above it would otherwise push it off-screen. An error can arrive at any
+                // time (a refresh failing), so its area is always there and held while a finger is
+                // down: it cannot move Hang up under a tap (#4065). The area is the column's first
+                // child, so it carries the column's top padding: with no error it is empty, and the
+                // column's spacing below it is that top gap.
                 val errorRes = uiState.errorRes
-                if (errorRes != null) {
-                    Card(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("dashboard-error-card"),
-                        colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.errorContainer,
-                        ),
-                    ) {
-                        Row(
+                Column(Modifier.holdHeightWhilePressed()) {
+                    if (errorRes != null) {
+                        Card(
                             modifier = Modifier
+                                .padding(top = 16.dp)
                                 .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
+                                .testTag("dashboard-error-card"),
+                            colors = CardDefaults.cardColors(
+                                containerColor = MaterialTheme.colorScheme.errorContainer,
+                            ),
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = stringResource(errorRes),
-                                    modifier = Modifier.testTag("dashboard-error-text"),
-                                    color = MaterialTheme.colorScheme.onErrorContainer,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                )
-                                val errorDetail = uiState.errorDetail
-                                if (errorDetail != null) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = errorDetail,
-                                        modifier = Modifier.testTag("dashboard-error-detail"),
+                                        text = stringResource(errorRes),
+                                        modifier = Modifier.testTag("dashboard-error-text"),
                                         color = MaterialTheme.colorScheme.onErrorContainer,
-                                        style = MaterialTheme.typography.bodySmall,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                    )
+                                    val errorDetail = uiState.errorDetail
+                                    if (errorDetail != null) {
+                                        Text(
+                                            text = errorDetail,
+                                            modifier = Modifier.testTag("dashboard-error-detail"),
+                                            color = MaterialTheme.colorScheme.onErrorContainer,
+                                            style = MaterialTheme.typography.bodySmall,
+                                        )
+                                    }
+                                }
+                                IconButton(
+                                    onClick = { viewModel.dismissError() },
+                                    modifier = Modifier
+                                        .size(32.dp)
+                                        .testTag("dashboard-error-dismiss"),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Close,
+                                        contentDescription = stringResource(R.string.dismiss),
+                                        tint = MaterialTheme.colorScheme.onErrorContainer,
+                                        modifier = Modifier.size(18.dp),
                                     )
                                 }
-                            }
-                            IconButton(
-                                onClick = { viewModel.dismissError() },
-                                modifier = Modifier
-                                    .size(32.dp)
-                                    .testTag("dashboard-error-dismiss"),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Close,
-                                    contentDescription = stringResource(R.string.dismiss),
-                                    tint = MaterialTheme.colorScheme.onErrorContainer,
-                                    modifier = Modifier.size(18.dp),
-                                )
                             }
                         }
                     }

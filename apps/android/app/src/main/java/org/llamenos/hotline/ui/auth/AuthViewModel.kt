@@ -24,6 +24,7 @@ import org.llamenos.hotline.crypto.KeyValueStore
 import org.llamenos.hotline.crypto.KeystoreService
 import org.llamenos.hotline.crypto.NativeCryptoLibraryMissingException
 import org.llamenos.hotline.crypto.PinLockoutState
+import org.llamenos.hotline.logging.AppLog
 import org.llamenos.hotline.model.InviteCodeParser
 import org.llamenos.hotline.service.DeviceRegistrationManager
 import org.llamenos.hotline.service.PushRegistrationManager
@@ -125,6 +126,8 @@ data class AuthUiState(
     val isLockedOut: Boolean = false,
     val lockoutUntil: Long = 0L,
     val isWiped: Boolean = false,
+    /** With [isWiped]: the lockout's wipe did not reach the disk, so the keys are still stored (#4065). */
+    val wipeIncomplete: Boolean = false,
     val failedAttempts: Int = 0,
 
     // Auth state
@@ -498,13 +501,19 @@ class AuthViewModel @Inject constructor(
                         }
                         return@launch
                     }
-                    is PinLockoutState.Wiped -> {
+                    is PinLockoutState.Wiped, is PinLockoutState.WipeIncomplete -> {
+                        val incomplete = lockout is PinLockoutState.WipeIncomplete
                         _uiState.update {
                             it.copy(
                                 isLoading = false,
                                 isWiped = true,
-                                hasStoredKeys = false,
-                                error = "Keys wiped due to too many failed PIN attempts.",
+                                wipeIncomplete = incomplete,
+                                hasStoredKeys = incomplete,
+                                error = if (incomplete) {
+                                    "Too many failed PIN attempts. The keys could not be wiped."
+                                } else {
+                                    "Keys wiped due to too many failed PIN attempts."
+                                },
                                 pin = "",
                             )
                         }
@@ -556,6 +565,7 @@ class AuthViewModel @Inject constructor(
                 val errorMsg = when (lockoutState) {
                     is PinLockoutState.LockedOut -> "Incorrect PIN. Locked out."
                     is PinLockoutState.Wiped -> "Keys wiped due to too many failed PIN attempts."
+                    is PinLockoutState.WipeIncomplete -> "Too many failed PIN attempts. The keys could not be wiped."
                     else -> "Incorrect PIN"
                 }
 
@@ -566,7 +576,10 @@ class AuthViewModel @Inject constructor(
                         pin = "",
                         isLockedOut = lockoutState is PinLockoutState.LockedOut,
                         lockoutUntil = (lockoutState as? PinLockoutState.LockedOut)?.until ?: 0L,
-                        isWiped = lockoutState is PinLockoutState.Wiped,
+                        // An incomplete wipe still ends PIN entry: the wipe screen says the keys
+                        // remain, and its reset retries the wipe.
+                        isWiped = lockoutState is PinLockoutState.Wiped || lockoutState is PinLockoutState.WipeIncomplete,
+                        wipeIncomplete = lockoutState is PinLockoutState.WipeIncomplete,
                         hasStoredKeys = lockoutState !is PinLockoutState.Wiped,
                         failedAttempts = failedCount,
                     )
@@ -638,8 +651,12 @@ class AuthViewModel @Inject constructor(
 
     private fun clearLocalIdentity() {
         webSocketService.disconnect()
-        keystoreService.clear()
-        cryptoService.clearServerEventKeys()
+        // The store is cleared (synchronously) before the lock: a lock whose native clear fails
+        // ends the process (#4065). lock() also clears the server event keys. A clear that did
+        // not reach the disk is not reported here as done: the store's own notice
+        // (KeystoreService.wipeIncomplete) tells the user the keys remain, over whatever
+        // screen comes next.
+        if (!keystoreService.clear()) AppLog.e("AuthViewModel", "The identity's keys were not cleared from the disk")
         cryptoService.lock()
         _uiState.value = AuthUiState()
     }
