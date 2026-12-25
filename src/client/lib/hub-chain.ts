@@ -295,10 +295,11 @@ async function knownUserChains(hubId: string, served: CrateSigchainLink[][]): Pr
  * another of the same hub, whoever queued it. Two appends to one hub never
  * interleave. User work goes first by not queueing background work early,
  * never by jumping a queue: the admin job runner queues a step only when it is
- * about to run it, after every queued item has run (`runAdminJobsNow` in
- * admin-jobs.ts). So a user action in hub H waits at most for H's one item in
- * flight, and a background step that runs after a user append verifies again
- * and decides on the head that append left.
+ * about to run it, after letting the chain work already queued run first — a
+ * bounded wait, so background work is never starved (`userWorkFirst` in
+ * admin-jobs.ts). So a user action in hub H waits at most for H's one
+ * background item in flight, and a background step that runs after a user
+ * append verifies again and decides on the head that append left.
  */
 const hubQueues = new Map<string, Promise<unknown>>()
 function serialisedForHub<T>(hubId: string, step: () => Promise<T>): Promise<T> {
@@ -419,7 +420,17 @@ export async function reloadHubChain(hubId: string): Promise<HubChainStatus> {
  * runs on after {@link setMemberBundles} has resolved.
  */
 export async function hubChainsSettled(): Promise<void> {
-  while (inFlight.size > 0 || hubQueues.size > 0) await Promise.allSettled([...inFlight.values(), ...hubQueues.values()])
+  for (let queued = queuedHubChainWork(); queued.length > 0; queued = queuedHubChainWork()) await Promise.allSettled(queued)
+}
+
+/**
+ * The chain work queued or in flight right now, in every hub: one round of
+ * what {@link hubChainsSettled} waits for. Work queued after this call is not
+ * in it. The admin job runner yields to it, a bounded number of rounds
+ * (`userWorkFirst` in admin-jobs.ts).
+ */
+export function queuedHubChainWork(): Promise<unknown>[] {
+  return [...inFlight.values(), ...hubQueues.values()]
 }
 
 /**

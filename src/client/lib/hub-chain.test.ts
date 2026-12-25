@@ -302,7 +302,7 @@ const { mockVaultStorageKey } = await import('../../../tests/mocks/vault-storage
 const { createHub, getHubChainPage, getHubFounding, getMyGrants } = await import('./api')
 const { erasureRevocations, grantPendingEpochs, groupKeyAlerts, groupKeysPendingWork, heldEpochs, nextRemovalEpochLink, refreshRotationPending, sealHubValue, sealNotesExport, sealTier } = await import('./group-keys')
 const { isRekeyingRefusal, writeFailureMessage } = await import('./rekeying')
-const { ADMIN_JOBS, revokeErasedMembers, runAdminJobs } = await import('./admin-jobs')
+const { ADMIN_JOBS, revokeErasedMembers, runAdminJobs, USER_WORK_YIELD } = await import('./admin-jobs')
 const { GroupKeysBanner } = await import('@/components/group-keys-banner')
 /** The groups of a hub whose chain is at catalogue 1, as this file's chains are. */
 const HUB_PURPOSE_SUBJECTS = (await import('@shared/permissions')).hubPurposeGroups(1).map(g => g.subject)
@@ -2390,5 +2390,73 @@ describe("the user's chain work goes first; background maintenance yields (#4069
     // The other hub's top-up was decided after the user's append there: after it, not instead of it.
     expect(servedIntents(other)).toEqual(['genesis', 'roleGrant', 'rotationPolicy'])
     expect(servedIntents(h)).toEqual(['genesis', 'rotationPolicy', 'roleGrant'])
+  })
+
+  // The yield is BOUNDED (F1 of the #4073 review): `maintain-groups` is the
+  // backstop that rotates a group a departed member can still read, so no
+  // amount of user work, and no slow hub, may put background maintenance off
+  // indefinitely.
+
+  /**
+   * A user who never stops acting in `hub`: two appends always outstanding —
+   * one running, one queued behind it — each re-queued the moment it ends, so
+   * the hub's queue is never empty until `stop`.
+   */
+  function relentlessUser(hub: string) {
+    let stopped = false
+    let landed = 0
+    const loop = (): Promise<void> => (stopped ? Promise.resolve() : userAppend(hub).then(() => { landed++ }).then(loop))
+    const ended = Promise.all([loop(), loop()])
+    return { stop: async () => { stopped = true; await ended }, landed: () => landed, stopped: () => stopped }
+  }
+
+  it(`a user who never stops acting, in other hubs and in the background's own, delays each background step by at most ${USER_WORK_YIELD.rounds} rounds: every hub is still checked and topped up`, async () => {
+    const hubs = joinHubs(6)
+    // Hub 1 is another hub while the background works hubs 0 and 2–5, and its
+    // own hub while it works hub 1; likewise hub 4.
+    const users = [relentlessUser(hubs[1]), relentlessUser(hubs[4])]
+    await runAdminJobs(hubs, SIGNER, [topUp])
+    // The run ended while the user was still acting: it did not wait for them to stop.
+    expect(users.every(u => !u.stopped())).toBe(true)
+    const landed = users.reduce((n, u) => n + u.landed(), 0)
+    await Promise.all(users.map(u => u.stop()))
+    for (const hub of hubs) expect(servedIntents(hub), hub).toContain('rotationPolicy')
+    // The bound: each of the run's steps (a check and a top-up per hub) spans
+    // at most `rounds` rounds of waiting for what is queued, one wait behind
+    // what is left in its own hub, and its own run, during which the other
+    // busy hub goes on — each at most a hub's two outstanding user items, per
+    // busy hub. So the user's items landing during the run are at most
+    // steps × (rounds + 2) × 2 × busy hubs. Unbounded, the run never ends.
+    const steps = hubs.length * 2
+    expect(landed).toBeGreaterThan(0)
+    expect(landed).toBeLessThanOrEqual(steps * (USER_WORK_YIELD.rounds + 2) * 2 * users.length)
+  })
+
+  it(`one hub with a long item delays the background's steps in other hubs by at most ${USER_WORK_YIELD.ms}ms each, not until it ends`, async () => {
+    const hubs = joinHubs(5)
+    const [slow, ...rest] = hubs
+    // A long item in one hub — a removal's re-key, an append the server sits on.
+    holdAppendOf = { hub: slow, type: 'roleGrant' }
+    const long = userAppend(slow)
+    await vi.waitFor(() => expect(events).toContain(`append-held:${slow}:roleGrant`))
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+    try {
+      let done = false
+      const run = runAdminJobs(rest, SIGNER, [topUp]).then(() => { done = true })
+      // Each of the run's steps (a check and a top-up per hub) yields to the
+      // long item for at most USER_WORK_YIELD.ms, so the run ends within
+      // steps × USER_WORK_YIELD.ms of clock time while the item is still held.
+      const steps = rest.length * 2
+      for (let advanced = 0; !done && advanced < steps; advanced++) await vi.advanceTimersByTimeAsync(USER_WORK_YIELD.ms)
+      expect(done).toBe(true)
+      await run
+    } finally {
+      vi.useRealTimers()
+    }
+    for (const hub of rest) expect(servedIntents(hub), hub).toEqual(['genesis', 'rotationPolicy'])
+    expect(servedIntents(slow)).toEqual(['genesis'])
+    releaseAppend()
+    await long
+    expect(servedIntents(slow)).toEqual(['genesis', 'roleGrant'])
   })
 })

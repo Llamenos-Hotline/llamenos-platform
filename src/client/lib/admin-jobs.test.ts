@@ -99,7 +99,7 @@ async function decideAndSign(decide: (v: { state: HubChainState }) => LinkIntent
   return signed
 }
 
-const { ADMIN_JOBS, adoptCatalog, approvePendingMember, completeFounding, maintainOwnUserGroup, grantPendingEpochsJob, maintainGroups, reviewPendingMembers, rewrapStaleHeadersJob, revokeErasedMembers, runAdminJobs: runAll, adminJobsSettled, startAdminJobScheduler } = await import('./admin-jobs')
+const { ADMIN_JOBS, adoptCatalog, approvePendingMember, completeFounding, maintainOwnUserGroup, grantPendingEpochsJob, maintainGroups, reviewPendingMembers, rewrapStaleHeadersJob, revokeErasedMembers, runAdminJobs: runAll, adminJobsSettled, requestAdminJobs, startAdminJobScheduler } = await import('./admin-jobs')
 const { ApiError, NetworkError, NoSessionError } = await import('./api/client')
 
 let codes = 0
@@ -607,5 +607,40 @@ describe('the admin job scheduler', () => {
     await adminJobsSettled()
     expect(second.ran).toEqual(['second:hub-2'])
     b.stop()
+  })
+
+  // F2 of the #4073 review: the pages' requests (a role change, a deactivation,
+  // a deletion, a founding) join the session's scheduler, never a run beside it.
+  it("a page's request joins the unlocked session's scheduler, and is dropped once the session ends", async () => {
+    const all = probe('all')
+    const s = startAdminJobScheduler(ADMIN, { all: [all.job], grants: [] })
+    all.hold('hub-1')
+    s.request(['hub-1'], 'all')
+    await vi.waitFor(() => expect(all.ran).toEqual(['all:hub-1']))
+    requestAdminJobs(['hub-2'])
+    all.release('hub-1')
+    await adminJobsSettled()
+    expect(all.ran).toEqual(['all:hub-1', 'all:hub-2'])
+    expect(all.maxLive()).toBe(1)
+    s.stop()
+    requestAdminJobs(['hub-3'])
+    await adminJobsSettled()
+    expect(all.ran).toEqual(['all:hub-1', 'all:hub-2'])
+  })
+
+  it('an awaited run starts only once the scheduled run in flight has ended: one run at a time, process-wide', async () => {
+    const all = probe('all')
+    const direct = probe('direct')
+    const s = startAdminJobScheduler(ADMIN, { all: [all.job], grants: [] })
+    all.hold('hub-1')
+    s.request(['hub-1'], 'all')
+    await vi.waitFor(() => expect(all.ran).toEqual(['all:hub-1']))
+    const run = runAll(['hub-2'], ADMIN, [direct.job])
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(direct.ran).toEqual([])
+    all.release('hub-1')
+    await run
+    expect(direct.ran).toEqual(['direct:hub-2'])
+    s.stop()
   })
 })
