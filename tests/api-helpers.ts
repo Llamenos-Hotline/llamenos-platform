@@ -336,9 +336,12 @@ export async function createOwnHubViaApi(
  *
  * Every hub the shared test admin founds makes it a chain member, and every
  * admin client of that user, in every worker, runs the admin jobs of each such
- * hub after unlock (#4056). A scenario that only needs a hub for a user of its
- * own — not the shared admin in it — founds it with this admin instead, so the
- * shared admin's clients only check that hub's chain: no job applies to a
+ * hub after unlock (#4056): a new hub's dozen reader groups are created by all
+ * of them at once, racing for its head. A user's append in that hub (an
+ * invite's bundle policy) then loses those races too, and gives up after three
+ * (`APPEND_ATTEMPTS`, hub-chain.ts). A scenario that only needs a hub for a user of
+ * its own — not the shared admin in it — founds it with this admin instead, so
+ * the shared admin's clients only check that hub's chain: no job applies to a
  * non-member.
  *
  * It does NOT keep the hub off the shared admin's list. `GET /api/hubs` lists
