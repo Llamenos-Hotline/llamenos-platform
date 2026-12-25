@@ -164,7 +164,7 @@ impl<'a> WorkView<'a> {
             let current = !lapsed.contains(h.group.as_str())
                 && by_id
                     .get(h.group.as_str())
-                    .is_some_and(|g| g.members.iter().any(|m| *m == h.owner));
+                    .is_some_and(|g| g.members.contains(&h.owner));
             if current {
                 holders
                     .entry((h.group.clone(), h.epoch))
