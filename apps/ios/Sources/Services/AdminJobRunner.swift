@@ -24,7 +24,12 @@ final class AdminJobRunner: @unchecked Sendable {
     private let apiService: APIService
     private let jobs: [Job]
     private let lock = NSLock()
-    private var running = false
+    /// The latest requested run; the next one waits for it.
+    private var tail: Task<Void, Never>?
+    private var waiting = 0
+
+    /// Runs requested and not yet started: each waits for the one going now.
+    var queuedRuns: Int { lock.withLock { waiting } }
 
     /// In order, as desktop's `ADMIN_JOBS` and Android's `DEFAULT_JOBS`, job for job:
     /// removals first (a group rotates only once its departed member is off the chain),
@@ -42,21 +47,38 @@ final class AdminJobRunner: @unchecked Sendable {
 
     /// Run every applicable job in every hub of `hubIds`. One hub's or one job's
     /// failure never stops the others; the next run retries it.
+    ///
+    /// Runs are serialised, never dropped (#4093): a call made while another run is going
+    /// takes its turn after it, with its own hub list — so a hub joined mid-run is
+    /// maintained at once, not at the next unlock, and two runs never go at once. The
+    /// caller's cancellation (lock, sign-out, or a newer request replacing it) stops this
+    /// call's work: a cancelled run ends at its next step and a cancelled turn never starts.
     func run(hubIds: [String], signer: String) async {
-        let start: Bool = lock.withLock {
-            if running { return false }
-            running = true
-            return true
+        let turn: Task<Void, Never> = lock.withLock {
+            let previous = tail
+            waiting += 1
+            let mine = Task { [self] in
+                await previous?.value
+                lock.withLock { waiting -= 1 }
+                guard !Task.isCancelled else { return }
+                await runNow(hubIds: hubIds, signer: signer)
+            }
+            tail = mine
+            return mine
         }
-        guard start else { return }
-        defer { lock.withLock { running = false } }
+        await withTaskCancellationHandler { await turn.value } onCancel: { turn.cancel() }
+    }
+
+    private func runNow(hubIds: [String], signer: String) async {
         for hubId in hubIds {
+            if Task.isCancelled { return }
             guard case .verified? = try? await hubChain.load(hubId: hubId), let verified = hubChain.verified(hubId: hubId) else { continue }
             // A hub on a restore hold (#3729 rule 7) may hold a short chain this device takes
             // for current — one offline since the backup does — so no job signs anything in it
             // until a role manager lifts the hold.
             if hubChain.restoreHeld(hubId: hubId) { continue }
             for job in jobs where (try? job.applies(hubChain, verified.state, signer)) == true {
+                if Task.isCancelled { return }
                 do { try await job.run(hubChain, apiService, hubId, signer, verified.state) } catch {
                     #if DEBUG
                     print("[admin-jobs] \(job.id) in hub \(hubId) failed: \(error)")

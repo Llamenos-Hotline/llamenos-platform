@@ -515,6 +515,90 @@ final class HubChainRestoreTests: XCTestCase {
         await runner.run(hubIds: [hubId], signer: "c")
         XCTAssertEqual(ran.all, [hubId])
     }
+
+    // MARK: - A run requested during a run (#4093)
+
+    private func probeRunner(_ service: HubChainService, _ api: APIService, _ probe: JobProbe, ids: [String] = ["probe"]) -> AdminJobRunner {
+        let jobs = ids.map { id in
+            AdminJobRunner.Job(id: id, applies: { _, _, _ in true }, run: { _, _, hub, signer, _ in await probe.enter(id, hub: hub, signer: signer) })
+        }
+        return AdminJobRunner(hubChain: service, apiService: api, jobs: jobs)
+    }
+
+    func testARunRequestedWhileOneIsGoingRunsAfterItWithoutAnUnlockAndNeverAlongsideIt() async throws {
+        let (service, api) = try makeServiceAndAPI()
+        try await deviceVerified(service, 6)
+        let probe = JobProbe()
+        let runner = probeRunner(service, api, probe)
+
+        let first = Task { await runner.run(hubIds: [hubId], signer: "first") }
+        await probe.waitUntil { $0.entered == 1 }
+        // The request a hub joined mid-run makes: the run before it is cancelled, as
+        // `AppState.loadMemberHubs` does, and it is still going when this one arrives.
+        first.cancel()
+        let second = Task { await runner.run(hubIds: [hubId], signer: "second") }
+        await probe.waitUntil { _ in runner.queuedRuns == 1 }
+        probe.open()
+        await first.value
+        await second.value
+
+        XCTAssertEqual(probe.log, ["probe:\(hubId)/first", "probe:\(hubId)/second"], "the second request ran, with its own arguments, after the first")
+        XCTAssertEqual(probe.maxActive, 1, "two runs never go at once")
+        XCTAssertEqual(runner.queuedRuns, 0)
+    }
+
+    func testEveryRequestMadeDuringARunRunsInTheOrderItWasMade() async throws {
+        let (service, api) = try makeServiceAndAPI()
+        try await deviceVerified(service, 6)
+        let probe = JobProbe()
+        let runner = probeRunner(service, api, probe)
+
+        let first = Task { await runner.run(hubIds: [hubId], signer: "a") }
+        await probe.waitUntil { $0.entered == 1 }
+        let second = Task { await runner.run(hubIds: [hubId], signer: "b") }
+        await probe.waitUntil { _ in runner.queuedRuns == 1 }
+        let third = Task { await runner.run(hubIds: [hubId], signer: "c") }
+        await probe.waitUntil { _ in runner.queuedRuns == 2 }
+        probe.open()
+        for task in [first, second, third] { await task.value }
+
+        XCTAssertEqual(probe.log.map { String($0.split(separator: "/").last ?? "") }, ["a", "b", "c"])
+        XCTAssertEqual(probe.maxActive, 1)
+    }
+
+    func testCancellingARunStopsItsWorkAtTheNextStep() async throws {
+        let (service, api) = try makeServiceAndAPI()
+        try await deviceVerified(service, 6)
+        let probe = JobProbe()
+        let runner = probeRunner(service, api, probe, ids: ["one", "two"])
+
+        let run = Task { await runner.run(hubIds: [hubId], signer: "me") }
+        await probe.waitUntil { $0.entered == 1 }
+        run.cancel()   // lock or sign-out
+        probe.open()
+        await run.value
+
+        XCTAssertEqual(probe.log, ["one:\(hubId)/me"], "the job after the cancelled one never ran")
+    }
+
+    func testACancelledRequestWaitingForARunNeverStarts() async throws {
+        let (service, api) = try makeServiceAndAPI()
+        try await deviceVerified(service, 6)
+        let probe = JobProbe()
+        let runner = probeRunner(service, api, probe)
+
+        let first = Task { await runner.run(hubIds: [hubId], signer: "first") }
+        await probe.waitUntil { $0.entered == 1 }
+        let waiting = Task { await runner.run(hubIds: [hubId], signer: "waiting") }
+        await probe.waitUntil { _ in runner.queuedRuns == 1 }
+        waiting.cancel()   // sign-out while it waits
+        probe.open()
+        await first.value
+        await waiting.value
+
+        XCTAssertEqual(probe.log, ["probe:\(hubId)/first"])
+        XCTAssertEqual(runner.queuedRuns, 0)
+    }
 }
 
 /// The hubs a probe job ran in, across the runner's concurrency domain.
@@ -530,5 +614,39 @@ private final class RanHubs: @unchecked Sendable {
     var all: [String] {
         lock.lock(); defer { lock.unlock() }
         return hubs
+    }
+}
+
+/// A job that records each entry and holds every entry until opened, so a test decides
+/// when a run in progress ends.
+private final class JobProbe: @unchecked Sendable {
+    private let lock = NSLock()
+    private var entries: [String] = []
+    private var isOpen = false
+    private var active = 0
+    private var peak = 0
+
+    var log: [String] { lock.withLock { entries } }
+    var entered: Int { lock.withLock { entries.count } }
+    var maxActive: Int { lock.withLock { peak } }
+
+    func open() { lock.withLock { isOpen = true } }
+
+    func enter(_ job: String, hub: String, signer: String) async {
+        lock.withLock {
+            entries.append("\(job):\(hub)/\(signer)")
+            active += 1
+            peak = max(peak, active)
+        }
+        defer { lock.withLock { active -= 1 } }
+        let deadline = Date().addingTimeInterval(30)
+        while !lock.withLock({ isOpen }), Date() < deadline { await Task.yield() }
+    }
+
+    /// Yield until `condition` holds; a fault is reported after a bound, never waited on.
+    func waitUntil(_ condition: (JobProbe) -> Bool, line: UInt = #line) async {
+        let deadline = Date().addingTimeInterval(30)
+        while !condition(self), Date() < deadline { await Task.yield() }
+        if !condition(self) { XCTFail("the awaited state never arrived", line: line) }
     }
 }
