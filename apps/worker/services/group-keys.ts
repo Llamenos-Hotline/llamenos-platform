@@ -35,6 +35,8 @@ import type {
   ThreadGeneration,
   ThreadGenerationRecord,
   GenerationReaders,
+  JudgeTier,
+  TierVerdict,
   V2ThreadAssignee,
 } from '@protocol/schemas/sealed'
 import type { HubChainLink } from '@protocol/schemas/hub-chain'
@@ -350,6 +352,14 @@ export class GroupKeysService {
    * - a replacement (#4034 review F4): a role manager reading the tier through
    *   another of its headers writes its own `admin` header in a provisional
    *   one's place, at the current `admin` epoch, which clears the record;
+   * - the check of a provisional `admin` header on a signed generation
+   *   (#4035 item 8): a role manager holding its epoch re-wraps it through
+   *   itself — its crate does that only if the secret it opens commits to the
+   *   generation's record, so the header wraps the tier's key — which clears
+   *   the record; or, when its crate refused (`decryption_failed`), discards
+   *   it (`to` null), so the tier lacks the `admin` header again and the honest
+   *   add is served. A discard loses no reader: the header was never checked,
+   *   and every reader that added it still holds another header of the tier;
    * - never a move to a thread generation (`to.hk = 2`, #3716 ruling 3): it
    *   needs a signed pending window (#4035), and the crate refuses it.
    *
@@ -357,7 +367,7 @@ export class GroupKeysService {
    * widened, it would look fresh while a removed reader still holds its secret
    * (`thread_generation_current`; the pass mints the next one instead).
    */
-  async replaceHeader(caller: string, doc: DocScope & { doc: string; schemaVersion?: number; thread?: string }, from: HeaderRef | null, to: SealedHeader, source: HeaderSource = 'document', { manager = true, via }: { manager?: boolean; via?: HeaderRef } = {}): Promise<boolean> {
+  async replaceHeader(caller: string, doc: DocScope & { doc: string; schemaVersion?: number; thread?: string }, from: HeaderRef | null, to: SealedHeader | null, source: HeaderSource = 'document', { manager = true, via }: { manager?: boolean; via?: HeaderRef } = {}): Promise<boolean> {
     return this.db.transaction(async (tx) => {
       await holdHubForKeyWrite(tx, doc.hub)
       // Judged on the chain as it stands under the hub's key-write lock, so no
@@ -366,15 +376,42 @@ export class GroupKeysService {
       const admin = resolveGroup(view.groups, ADMINS_GROUP)
       // A caller who does not manage roles has exactly one write here: adding
       // the `admin` group's header to thread content (the mirror of ruling 4).
-      if (!manager && (from !== null || via !== undefined || source === 'document' || to.hk !== 1 || to.rid !== admin?.group)) {
+      if (!manager && (from !== null || via !== undefined || source === 'document' || to === null || to.hk !== 1 || to.rid !== admin?.group)) {
         throw new ServiceError(403, "Without hubs:manage-members a device only adds the admin group's header to thread content", 'rewrap_not_a_reader')
       }
-      const tier = await this.loadTier(tx, source, doc, to.tier)
+      if (to === null && (from === null || via !== undefined || source !== 'generation')) {
+        throw new V2RejectedError('invalid_rewrap', "Only a generation's provisional admin header is discarded, named as `from` (#4035 item 8)")
+      }
+      const tier = await this.loadTier(tx, source, doc, (to ?? from)!.tier)
       if (!tier) return false
       const H = tier.headers
       const key = source === 'document' ? null : provisionalKey(doc.hub, source, doc)
       const provisional = key ? await provisionalOf(tx, key) : null
       const replacing = from !== null && provisional !== null && from.hk === 1 && from.rid === provisional.rid && from.epoch === provisional.epoch
+      // A signed generation whose record and headers pass every check that
+      // needs no secret: the device re-proves it from the secret (#4035).
+      const verifiedSet = async (): Promise<readonly string[] | null> => {
+        if (!tier.generation) return null
+        const [judged] = await this.generationProofs(view, [tier.generation])
+        return judged?.verifiedWithoutSecret ? judged.readers ?? [] : null
+      }
+      if (to === null) {
+        // #4035 item 8: the caller's crate refused to re-wrap the provisional
+        // header through itself under the generation — it does not wrap the
+        // tier's key.
+        if (!replacing) throw new V2RejectedError('invalid_rewrap', 'Only a provisional admin header is discarded')
+        if (!H.some(h => sameHeader(h, from!))) return false
+        const holders = await grantHolders(tx, doc.hub, view)
+        if (holders.get(epochKey(from!.rid, from!.epoch))?.has(caller) !== true) {
+          throw new ServiceError(403, 'Only a role manager holding the epoch of a provisional admin header discards it', 'rewrap_not_a_reader')
+        }
+        if ((await verifiedSet()) === null) {
+          throw new V2RejectedError('reader_not_declared', "A provisional admin header is checked, and discarded, only on a signed generation whose reader set verifies (#4035 item 8)")
+        }
+        await tier.write(H.filter(h => !sameHeader(h, from!)))
+        await clearProvisional(tx, key!)
+        return true
+      }
       if (from) {
         if (from.tier !== to.tier || from.hk !== to.hk || from.rid !== to.rid || to.epoch < from.epoch || (to.epoch === from.epoch && !replacing)) {
           throw new V2RejectedError('invalid_rewrap', 'A re-wrap keeps the tier and recipient and moves to a later epoch')
@@ -403,11 +440,10 @@ export class GroupKeysService {
         // The groups the tier provably reads beyond `admin`: a stored signed
         // generation's reader set, as the crate verifies it (#4035) — never
         // the conversation's channel or assignee.
-        const signed = async (): Promise<readonly string[]> => {
-          if (!tier.generation) return []
-          const [judged] = await this.generationProofs(view, [tier.generation])
-          return judged?.adoptable ? judged.readers ?? [] : []
-        }
+        const signed = async (): Promise<readonly string[]> => (await verifiedSet()) ?? []
+        // #4035 item 8: the provisional header re-wrapped through itself on a
+        // signed generation — the caller's crate checked it wraps the tier's key.
+        const verifies = replacing && manager && source === 'generation' && holds(caller, from!) && (await verifiedSet()) !== null
         const provable = async (group: string) => group === admin?.group || (await signed()).includes(group)
         if (from && via) {
           // #3716 ruling 2: opened through another header of a thread tier.
@@ -422,8 +458,8 @@ export class GroupKeysService {
             throw new V2RejectedError('reader_not_declared', `Group ${to.rid} is not provably a reader of this tier: only admin, or a group the generation's signed reader set names (#4035)`)
           }
         } else if (from) {
-          if (to.epoch === from.epoch && !replaces) {
-            throw new ServiceError(403, 'Only a role manager reading the tier through another of its headers replaces its provisional admin header', 'rewrap_not_a_reader')
+          if (to.epoch === from.epoch && !replaces && !verifies) {
+            throw new ServiceError(403, 'Only a role manager reading the tier through another of its headers, or checking it under a signed generation, replaces its provisional admin header', 'rewrap_not_a_reader')
           }
           if (!replaces && !holds(caller, from)) {
             throw new ServiceError(403, `Only a member of group ${to.rid} holding the epoch it replaces may re-wrap its header`, 'rewrap_not_a_reader')
@@ -442,7 +478,7 @@ export class GroupKeysService {
           // carried by a re-wrap of the provisional header (still unchecked),
           // cleared when a manager writes its own in its place.
           if (from === null && !manager) await setProvisional(tx, key, to)
-          else if (replaces) await clearProvisional(tx, key)
+          else if (replaces || verifies) await clearProvisional(tx, key)
           else if (replacing) await setProvisional(tx, key, to)
         }
       } else {
@@ -571,7 +607,8 @@ export class GroupKeysService {
       // undone, so the pass waits for the hold to be lifted.
       await assertNotHeld(tx, hubId, 'The re-wrap pass waits')
       const view = await this.chainView(hubId, tx)
-      const ctx: WorkContext = { hubId, caller, view, manager, holders: await grantHolders(tx, hubId, view) }
+      const holdings = await tx.select({ group: groupGrants.groupId, epoch: groupGrants.epoch, owner: groupGrants.ownerUser }).from(groupGrants).where(eq(groupGrants.hubId, hubId))
+      const ctx: WorkContext = { hubId, caller, view, manager, holdings }
       if (cursor === undefined || cursor.startsWith('d:')) {
         if (!manager) return this.threadWork(tx, ctx, null, limit, messageLimit)
         return this.documentWork(tx, ctx, cursor ? cursor.slice(2) : null, limit)
@@ -604,22 +641,26 @@ export class GroupKeysService {
       .orderBy(key)
       .limit(limit)
     const out: HeaderWorkResponse = { items: [], cursor: tiers.length < limit ? 't:' : `d:${tiers.at(-1)!.key}`, deleted: 0, waiting: 0, lapsed: 0 }
+    const loaded: { t: (typeof tiers)[number]; doc: DocRef; headers: SealedHeader[] }[] = []
     for (const t of tiers) {
       const rows = await tx.select().from(sealedDocumentHeaders).where(and(
         eq(sealedDocumentHeaders.hubId, ctx.hubId), eq(sealedDocumentHeaders.typeRef, t.typeRef), eq(sealedDocumentHeaders.docId, t.docId), eq(sealedDocumentHeaders.tier, t.tier),
       ))
-      const doc: DocRef = { hub: ctx.hubId, typeRef: t.typeRef, doc: t.docId, schemaVersion: rows[0]!.schemaVersion }
-      const judged = judgeTier(ctx, rows.map(rowToHeader), { source: 'document', readers: [] })
-      for (const h of judged.deleted) {
+      loaded.push({ t, doc: { hub: ctx.hubId, typeRef: t.typeRef, doc: t.docId, schemaVersion: rows[0]!.schemaVersion }, headers: rows.map(rowToHeader) })
+    }
+    const verdicts = judgeTiers(ctx, loaded.map(l => ({ source: 'document' as const, headers: l.headers })))
+    for (const [i, { t, doc, headers }] of loaded.entries()) {
+      const v = verdicts[i]!
+      for (const h of v.deleted.map(d => headers[d]!)) {
         await tx.delete(sealedDocumentHeaders).where(and(
           eq(sealedDocumentHeaders.hubId, ctx.hubId), eq(sealedDocumentHeaders.typeRef, t.typeRef), eq(sealedDocumentHeaders.docId, t.docId),
           eq(sealedDocumentHeaders.tier, h.tier), eq(sealedDocumentHeaders.hk, h.hk), eq(sealedDocumentHeaders.rid, h.rid),
         ))
       }
-      out.deleted += judged.deleted.length
-      out.waiting += judged.waiting
-      out.lapsed += judged.lapsed
-      out.items.push(...judged.items.map(i => ({ ...i, source: 'document' as const, doc, tier: t.tier })))
+      out.deleted += v.deleted.length
+      out.waiting += v.waiting
+      out.lapsed += v.lapsed
+      out.items.push(...v.items.map(item => ({ ...item, source: 'document' as const, doc, tier: t.tier })))
     }
     return out
   }
@@ -641,24 +682,24 @@ export class GroupKeysService {
       .orderBy(asc(threadKeyGenerations.threadId))
       .limit(limit)
     const out: HeaderWorkResponse = { items: [], cursor: threads.length < limit ? null : `t:${threads.at(-1)!.id}`, deleted: 0, waiting: 0, lapsed: 0 }
-    // The page's non-current signed generations, judged by the crate in one
-    // call (#4035): whether each adopts, and the signed reader set it proves.
-    // The pass takes a target from that set alone.
     const pageGens = threads.length === 0 ? [] : await tx.select().from(threadKeyGenerations)
       .where(inArray(threadKeyGenerations.threadId, threads.map(t => t.id)))
       .orderBy(asc(threadKeyGenerations.threadId), asc(threadKeyGenerations.gen))
-    const latest = new Map<string, number>()
-    for (const g of pageGens) latest.set(g.threadId, Math.max(latest.get(g.threadId) ?? 0, g.gen))
-    const toJudge = pageGens.filter(g => g.signer !== null && g.gen !== latest.get(g.threadId))
-    const proofs = await this.generationProofs(ctx.view, toJudge.map(rowToGeneration))
-    const proofOf = new Map(toJudge.map((g, i) => [`${g.threadId}:${g.gen}`, proofs[i]!]))
+    // Every tier of the page, judged by the crate in one call (#4035 item 9):
+    // the server walks and writes, and decides no rule of its own.
+    type Loaded =
+      | { kind: 'generation'; thread: string; gen: typeof threadKeyGenerations.$inferSelect }
+      | { kind: 'message'; thread: string; id: string; headers: SealedHeader[] }
+    const loaded: Loaded[] = []
+    const tiers: JudgeTier[] = []
+    const routing = new Map<string, { thread: string; channelType: string; assignedTo: string | null }>()
     let budget = messageLimit
     for (const t of threads) {
       const resumed = resume !== null && t.id === resume.thread
       const readers = threadReadersFor(t.channelType, t.assignedTo)
-      const thread = { thread: t.id, channelType: t.channelType, assignedTo: t.assignedTo }
       const gens = pageGens.filter(g => g.threadId === t.id)
       const current = gens.at(-1)!
+      routing.set(t.id, { thread: t.id, channelType: t.channelType, assignedTo: t.assignedTo })
       const fetched = await tx.select({ id: messages.id, headers: messages.headers }).from(messages)
         .where(and(
           eq(messages.conversationId, t.id),
@@ -671,82 +712,56 @@ export class GroupKeysService {
       const rows = fetched.slice(0, budget)
       budget -= rows.length
       const provisional = await provisionalForThread(tx, ctx.hubId, t.id, rows.map(m => m.id))
-      let mint = false
-      let currentWaiting = 0
+      // A resumed thread's generations were judged on the page before.
       for (const g of resumed ? [] : gens) {
-        const sealed = g.sealed as SealedTier
-        // A signed generation adopts on its signed reader set, not its served
-        // headers (#4044), so ruling 1 may delete from one the crate finds
-        // adoptable — and it proves the targets of rulings 2 and 4 (#4035).
-        // One the crate does not find adoptable is left alone.
-        const judgedProof = g.signer === null || g.gen === current.gen ? undefined : proofOf.get(`${t.id}:${g.gen}`)
-        const proof = judgedProof?.adoptable && judgedProof.readers ? { generation: rowToGeneration(g), signed: judgedProof.readers } : undefined
-        const deletable = g.gen === current.gen || g.signer === null || proof !== undefined
-        const judged = judgeTier(ctx, sealed.headers, { source: 'generation', readers, provisional: provisional.get(`generation:${t.id}:${g.gen}`), deletable, proof })
-        if (g.gen === current.gen) {
-          // Never changed in place: any work on it is done by minting the next.
-          mint ||= judged.items.length > 0 || judged.unmovable.length > 0 || judged.blocked
-          currentWaiting = judged.waiting
-          out.lapsed += judged.lapsed
-          continue
-        }
-        if (judged.deleted.length > 0) {
-          const gone = new Set(judged.deleted)
-          const trimmed = { ...sealed, headers: sealed.headers.filter(h => !gone.has(h)) }
-          // A deletion never leaves a signed generation the crate's adoption
-          // check refuses: asked again of the generation without them.
-          const [after] = proof ? await this.generationProofs(ctx.view, [{ record: rowToRecord(g), sealed: trimmed }]) : [undefined]
-          if (after === undefined || after.adoptable) {
-            await tx.update(threadKeyGenerations).set({ sealed: trimmed })
-              .where(and(eq(threadKeyGenerations.threadId, t.id), eq(threadKeyGenerations.gen, g.gen)))
-            out.deleted += judged.deleted.length
-          } else {
-            out.waiting += judged.deleted.length
-          }
-        }
-        out.waiting += judged.waiting
-        out.lapsed += judged.lapsed
-        const doc = generationDocRef(ctx.hubId, t.id, g.gen)
-        out.items.push(...judged.items.map(i => ({ ...i, source: 'generation' as const, doc, tier: SEALED_TIER_NUMBER['thread-key'] })))
+        loaded.push({ kind: 'generation', thread: t.id, gen: g })
+        tiers.push({ source: 'generation', generation: rowToGeneration(g), current: g.gen === current.gen, readers, provisional: provisional.get(`generation:${t.id}:${g.gen}`) })
       }
       for (const m of rows) {
         const headers = m.headers as SealedHeader[]
-        const doc = messageDocRef(ctx.hubId, t.id, m.id)
-        const base = { source: 'message' as const, doc, tier: SEALED_TIER_NUMBER.message }
-        // A message sealed to a thread generation is never moved to a later one
-        // until the reader set is signed (#3716 ruling 3, #4035). Nor is it
-        // counted as pending when its generation is one a removed member held
-        // (#4034 review F2b): whether it was sealed after a holder of that
-        // generation departed is not in anything the server stores. The
-        // generation's headers say nothing once re-wrapped, and the chain's
-        // answer at the message's head is a replay of its history the crate
-        // does not offer. #4035 closes the window itself.
-        if (headers.some(h => h.hk === 2)) continue
-        const judged = judgeTier(ctx, headers, { source: 'message', readers, provisional: provisional.get(`message:${m.id}:0`) })
-        if (judged.deleted.length > 0) {
-          const gone = new Set(judged.deleted)
-          await tx.update(messages).set({ headers: headers.filter(h => !gone.has(h)) }).where(eq(messages.id, m.id))
-          out.deleted += judged.deleted.length
-        }
-        out.waiting += judged.waiting
-        out.lapsed += judged.lapsed
-        out.items.push(...judged.items.map(i => ({ ...i, ...base })))
-      }
-      if (mint && ctx.manager && holdsAny(ctx, (current.sealed as SealedTier).headers, ctx.caller)) {
-        out.items.push({ source: 'generation', kind: 'mint', doc: generationDocRef(ctx.hubId, t.id, current.gen), tier: SEALED_TIER_NUMBER['thread-key'], headers: [], to: thread })
-      } else {
-        // The current generation's stale headers no device asking can move,
-        // and a mint this device cannot make (it reads none of its headers):
-        // pending, not silent (#4034 review F3).
-        out.waiting += currentWaiting + (mint && ctx.manager ? 1 : 0)
+        loaded.push({ kind: 'message', thread: t.id, id: m.id, headers })
+        tiers.push({ source: 'message', headers, readers, provisional: provisional.get(`message:${m.id}:0`) })
       }
       if (more) {
         out.cursor = `m:${t.id}${CURSOR_SEP}${rows.at(-1)!.id}`
-        return out
+        break
       }
       if (budget === 0 && t !== threads.at(-1)) {
         out.cursor = `t:${t.id}`
-        return out
+        break
+      }
+    }
+    const verdicts = judgeTiers(ctx, tiers)
+    const mints = new Map<string, number>()
+    for (const [i, l] of loaded.entries()) {
+      const v = verdicts[i]!
+      out.waiting += v.waiting
+      out.lapsed += v.lapsed
+      if (l.kind === 'generation') {
+        const sealed = l.gen.sealed as SealedTier
+        if (v.mint) mints.set(l.thread, l.gen.gen)
+        if (v.deleted.length > 0) {
+          const headers = sealed.headers.filter((_, d) => !v.deleted.includes(d))
+          await tx.update(threadKeyGenerations).set({ sealed: { ...sealed, headers } })
+            .where(and(eq(threadKeyGenerations.threadId, l.thread), eq(threadKeyGenerations.gen, l.gen.gen)))
+          out.deleted += v.deleted.length
+        }
+        const doc = generationDocRef(ctx.hubId, l.thread, l.gen.gen)
+        out.items.push(...v.items.map(item => ({ ...item, source: 'generation' as const, doc, tier: SEALED_TIER_NUMBER['thread-key'] })))
+      } else {
+        if (v.deleted.length > 0) {
+          await tx.update(messages).set({ headers: l.headers.filter((_, d) => !v.deleted.includes(d)) }).where(eq(messages.id, l.id))
+          out.deleted += v.deleted.length
+        }
+        const doc = messageDocRef(ctx.hubId, l.thread, l.id)
+        out.items.push(...v.items.map(item => ({ ...item, source: 'message' as const, doc, tier: SEALED_TIER_NUMBER.message })))
+      }
+      // A thread's mint follows its other work: the old generations are worked on the next pass.
+      const next = loaded[i + 1]
+      const gen = mints.get(l.thread)
+      if (gen !== undefined && next?.thread !== l.thread) {
+        const r = routing.get(l.thread)!
+        out.items.push({ source: 'generation', kind: 'mint', doc: generationDocRef(ctx.hubId, l.thread, gen), tier: SEALED_TIER_NUMBER['thread-key'], headers: [], to: { thread: r.thread, channelType: r.channelType, assignedTo: r.assignedTo } })
       }
     }
     return out
@@ -1190,8 +1205,8 @@ interface WorkContext {
   view: ChainView
   /** Whether the caller manages roles: if not, only `admin` adds are its work, and nothing is deleted for it. */
   manager: boolean
-  /** `group:epoch` → the current members of the group holding a grant of that epoch. */
-  holders: Map<string, Set<string>>
+  /** The hub's grant rows: who was granted which epoch. The crate judges who of them holds it now. */
+  holdings: { group: string; epoch: number; owner: string }[]
 }
 
 const epochKey = (group: string, epoch: number) => `${group}:${epoch}`
@@ -1215,165 +1230,19 @@ async function grantHolders(db: Reader, hubId: string, view: ChainView): Promise
   return out
 }
 
-function holdsAny(ctx: WorkContext, headers: readonly SealedHeader[], user: string): boolean {
-  return headers.some(h => h.hk === 1 && ctx.holders.get(epochKey(h.rid, h.epoch))?.has(user) === true)
-}
-
-/** One tier's work, as `judgeTier` hands it to the page. */
-type JudgedItem = Pick<HeaderWorkItem, 'kind' | 'header' | 'headers' | 'to' | 'replaces' | 'via' | 'generation'>
-
 /**
- * The pass's verdict on one tier's headers: the stale ones nobody can move,
- * deleted while a header a current reader opens stays (ruling 1); the
- * re-wraps, adds and the provisional-admin replacement `ctx.caller` can do;
- * and whether some work waits on a rotation. For a caller who does not manage
- * roles, only the `admin` add, and no deletion.
- *
- * `proof` is a non-current signed generation's own tier, with the signed
- * reader set the crate verified for it (`generationReaders`, #4035). The
- * targets it makes provable — and nothing else the server holds — decide two
- * kinds of work, both re-proven by the device's crate from the generation
- * itself (its signed set, and its secret's commitment to that record) before
- * anything is wrapped:
- *
- * - ruling 2: a stale header no current member of its group holds, its group
- *   in the signed set, is re-wrapped through another header of the tier the
- *   caller holds (`via`), not deleted. The `admin` group is always in the set,
- *   so this is also the same-group replacement of an unheld stale `admin`
- *   header;
- * - ruling 4: a group the signed set names that the tier has no header for —
- *   a responders group memberless when the generation was minted — is added
- *   once its current epoch has members.
- *
- * "Nobody can move it": its group's current epoch is memberless, or no current
- * member holds its epoch and no proof makes it a re-wrap through another
- * header. A generic document's `admin` header is never deleted: a document has
- * no add path, so it is the only way admins read the document again (#4034
- * review F3).
- *
- * `deletable` is false for a signed generation the crate did not find
- * adoptable, and for a caller who does not manage roles. A signed
- * generation's adoption judges its signed set, not its served headers (#4044),
- * so deleting a header leaves it adoptable; the page asks the crate again
- * before writing a deletion to one, and keeps the header if it says otherwise.
- *
- * Ruling 1 deletes only while a header stays that a CURRENT reader opens: one
- * that is not itself being deleted, not provisional, and whose epoch a current
- * member of its group holds (#4034 review F3). A header only a departed member
- * holds, or naming no group of the chain, is not that, so nothing is deleted
- * beside it: deletion is the pass's one irreversible act.
- *
- * A header naming a lapsed group — the user group of someone who left, a
- * revoked connector's — never goes stale (nobody can rotate the group) and
- * nobody current reads it: it is never deleted or served, and is reported in
- * `lapsed`, apart from `waiting`, because nobody can act on it.
+ * The crate's verdict on a page of the re-wrap pass's tiers (`judgeTiers`,
+ * #4035 item 9): per tier, the headers to delete (ruling 1, and a lapsed
+ * group's header beside a current reader), the work served to the caller
+ * (rulings 2 and 4 from a signed generation's verified reader set; the check
+ * of a provisional `admin` header on one, item 8), what stays pending and
+ * what nobody can act on, and whether the caller mints a thread's next
+ * generation. The rules are the crate's (`packages/crypto/src/group_keys/header_work.rs`);
+ * nothing here decides one.
  */
-function judgeTier(ctx: WorkContext, headers: SealedHeader[], { source, readers, provisional, deletable = true, proof }: { source: HeaderSource; readers: GroupRef[]; provisional?: { rid: string; epoch: number }; deletable?: boolean; proof?: { generation: ThreadGeneration; signed: readonly string[] } }): { deleted: SealedHeader[]; unmovable: SealedHeader[]; items: JudgedItem[]; blocked: boolean; waiting: number; lapsed: number } {
-  const { view } = ctx
-  const byId = new Map(view.groups.map(g => [g.group, g]))
-  const admin = resolveGroup(view.groups, ADMINS_GROUP)
-  const anyHolder = (h: SealedHeader) => (ctx.holders.get(epochKey(h.rid, h.epoch))?.size ?? 0) > 0
-  const threadContent = source !== 'document'
-  const provable = (group: string) => proof?.signed.includes(group) === true
-  // A group awaiting a rotation takes no header until it is rotated: one a
-  // departed party can still hold (`rotation_pending`), or one whose current
-  // epoch the grant index leaves unheld (#3729: `epoch_unheld`, which the
-  // `restore` rotation clears). Its work waits, like `staleHeaders` skips it.
-  const awaitsRotation = (group: string) => view.pendingRotation.has(group) || view.unheld.has(group)
-  const unmovable: SealedHeader[] = []
-  const movable: SealedHeader[] = []
-  const proven: SealedHeader[] = []
-  const stale: SealedHeader[] = []
-  const lapsed: SealedHeader[] = []
-  let blocked = false
-  for (const h of headers) {
-    if (h.hk !== 1) continue
-    const g = byId.get(h.rid)
-    if (!g) continue
-    if (view.lapsed.has(g.group)) {
-      lapsed.push(h)
-      continue
-    }
-    if (h.epoch >= g.epoch) continue
-    stale.push(h)
-    // A group awaiting a rotation is judged before ruling 1: a restore that
-    // lost its older epochs' grants makes its headers look unmovable, but the
-    // devices that hold those epochs may still re-wrap them once the group is
-    // rotated, and a deletion cannot be undone (#3729). Its headers wait,
-    // blocked and counted — a provable one (ruling 2) included.
-    if (awaitsRotation(g.group)) blocked = true
-    else if (view.memberless.has(g.group)) {
-      if (!threadContent && g.group === admin?.group) continue
-      unmovable.push(h)
-    } else if (!anyHolder(h) && provable(g.group)) {
-      // Ruling 2 (#4035): re-wrapped through another header, never deleted.
-      proven.push(h)
-    } else if (!anyHolder(h)) {
-      if (!threadContent && g.group === admin?.group) continue
-      unmovable.push(h)
-    } else movable.push(h)
-  }
-  // #4034 review F4: an `admin` header a non-manager added is provisional —
-  // nothing checked that it wraps the tier's key — so it never counts as the
-  // reader a deletion leaves behind; a manager who reads the tier through
-  // another header writes its own in its place.
-  const provisionalHeader = threadContent && provisional
-    ? headers.find(h => h.hk === 1 && h.rid === provisional.rid && h.epoch === provisional.epoch && !unmovable.includes(h))
-    : undefined
-  const candidates = ctx.manager && deletable ? unmovable : []
-  const opensForCurrentReader = (h: SealedHeader) => h.hk === 1 && h !== provisionalHeader && !candidates.includes(h) && anyHolder(h)
-  const deleted = candidates.length > 0 && headers.some(opensForCurrentReader) ? candidates : []
-  const kept = headers.filter(h => !deleted.includes(h))
-  const items: JudgedItem[] = []
-  const callerHolds = (h: SealedHeader) => ctx.holders.get(epochKey(h.rid, h.epoch))?.has(ctx.caller) === true
-  const adminWritable = admin !== undefined && !view.memberless.has(admin.group)
-  const replace = ctx.manager && adminWritable && provisionalHeader !== undefined && kept.some(h => h !== provisionalHeader && callerHolds(h))
-  for (const h of ctx.manager ? movable : []) {
-    if (replace && h === provisionalHeader) continue
-    if (callerHolds(h)) items.push({ kind: 'rewrap', header: h, headers: kept, to: { group: h.rid } })
-  }
-  // Ruling 2: opened through a header the caller holds that is not the
-  // provisional one (nothing checked that it wraps the tier's key) — one this
-  // page does not re-wrap first, so the opener is still stored when the
-  // re-wrap through it is posted.
-  const openers = kept.filter(h => h.hk === 1 && h !== provisionalHeader && callerHolds(h))
-  const opener = openers.find(h => !movable.includes(h)) ?? openers[0]
-  if (ctx.manager && proof && opener) {
-    for (const h of proven) items.push({ kind: 'rewrap', header: h, via: opener, headers: kept, to: { group: h.rid }, generation: proof.generation })
-  }
-  if (replace) {
-    if (awaitsRotation(admin!.group)) blocked = true
-    else items.push({ kind: 'add', headers: kept.filter(h => h !== provisionalHeader), replaces: provisionalHeader, to: { group: admin!.group } })
-  }
-  // The mirror of ruling 4: a thread tier with no `admin` header, which every
-  // thread's reader rule names.
-  if (threadContent && adminWritable && kept.every(h => h.hk === 1) && !kept.some(h => h.rid === admin!.group)
-    && readers.some(r => resolveGroup(view.groups, r)?.group === admin!.group)) {
-    if (awaitsRotation(admin!.group)) blocked = true
-    else if (kept.some(callerHolds)) items.push({ kind: 'add', headers: kept, to: { group: admin!.group } })
-  }
-  // Ruling 4 (#4035): a group the generation's signed reader set names that
-  // its tier has no header for, once its current epoch has members. Served to
-  // a role manager reading the tier; pending for anyone else.
-  let missing = 0
-  for (const group of proof?.signed ?? []) {
-    const g = byId.get(group)
-    if (!g || group === admin?.group || kept.some(h => h.hk === 1 && h.rid === group)) continue
-    if (view.memberless.has(group) || view.lapsed.has(group)) continue
-    if (awaitsRotation(group)) blocked = true
-    else if (ctx.manager && opener) items.push({ kind: 'add', headers: kept, to: { group }, generation: proof!.generation })
-    else missing++
-  }
-  // #4034 review F3: a stale header this pass neither deletes nor serves to
-  // this role manager — a user group's or a responders group's, held only by
-  // members who do not manage roles, one waiting on a rotation, one ruling 1
-  // keeps (one with no current reader beside it, or a generation the crate
-  // keeps it on) — is still stale, so it is counted as pending work rather
-  // than left silent, as is a missing signed reader nobody here can add. A
-  // header naming a lapsed group (F2a) is reported apart: nobody can act on it.
-  const served = new Set(items.flatMap(i => [i.header, i.replaces]).filter((h): h is SealedHeader => h !== undefined))
-  const waiting = ctx.manager ? stale.filter(h => !deleted.includes(h) && !served.has(h)).length + missing : 0
-  return { deleted, unmovable, items, blocked: ctx.manager && blocked, waiting, lapsed: ctx.manager ? lapsed.length : 0 }
+function judgeTiers(ctx: WorkContext, tiers: JudgeTier[]): TierVerdict[] {
+  if (tiers.length === 0) return []
+  return crate(() => v2ServerCall('judgeTiers', { chain: ctx.view.chain, existing: ctx.view.existing, holdings: ctx.holdings, caller: ctx.caller, manager: ctx.manager, tiers })).verdicts
 }
 
 /** Which tier a {@link provisionalAdminHeaders} row names: a message, or a generation of a thread. */

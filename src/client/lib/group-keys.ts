@@ -672,11 +672,14 @@ const TIER_NAME = Object.fromEntries(
  * page, and do the work this device can:
  *
  * - `rewrap`: move a header below its group's current epoch up to it, keeping
- *   the DEK, opened through the header itself (no other header stands in for
- *   it until the reader set is signed, #4035);
+ *   the DEK, opened through the header itself or (`via`, ruling 2) another
+ *   header, the target proven from the generation's signed reader set (#4035);
  * - `add`: give a thread tier the `admin` header it lacks, or (`replaces`)
  *   write this role manager's own in place of a provisional one a responder
  *   added;
+ * - `rewrap` with `replaces`: check a provisional `admin` header of a signed
+ *   generation by re-wrapping it through itself under the generation (#4035
+ *   item 8); one the crate refuses (`decryption_failed`) is discarded;
  * - `mint`: mint the next generation of a thread whose current one needs work.
  *
  * Nothing here moves a message to a later thread generation (#3716 ruling 3):
@@ -785,7 +788,18 @@ async function doHeaderWork(hubId: string, signer: string, item: HeaderWorkItem)
   }
   if (!header) return false
   // With `via`, opened through that other header of the tier (#3716 ruling 2).
-  const to = await v2Call(signer, 'rewrap', { format: CRYPTO_FORMAT_V2, doc, tier, header, to: group, ...(item.via ? { via: item.via } : {}), ...proof })
+  // With `replaces` (the provisional `admin` header itself) and `generation`,
+  // this re-wrap is its check (#4035 item 8): the crate re-wraps it only if
+  // the secret it opens commits to the generation's record. Refused
+  // `decryption_failed`, it does not wrap the tier's key, and is discarded.
+  let to: SealedHeader
+  try {
+    to = await v2Call(signer, 'rewrap', { format: CRYPTO_FORMAT_V2, doc, tier, header, to: group, ...(item.via ? { via: item.via } : {}), ...proof })
+  } catch (err) {
+    const { rejectionCode } = await import('./hub-chain')
+    if (!item.replaces || !item.generation || rejectionCode(err) !== 'decryption_failed') throw err
+    return (await postRewrap(hubId, { source, doc, from: headerRef(header), to: null })).replaced
+  }
   return (await postRewrap(hubId, { source, doc, from: headerRef(header), ...(item.via ? { via: headerRef(item.via) } : {}), to })).replaced
 }
 

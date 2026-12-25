@@ -203,8 +203,10 @@ routes.post('/headers/rewrap',
     // (docs/protocol/rest/hubs-setup-and-audit.md).
     const replaced = await services.groupKeys.replaceHeader(c.get('pubkey'), { hub: hubId, typeRef: doc.typeRef, doc: doc.doc, schemaVersion: doc.schemaVersion, thread: doc.thread }, from, to, source, { manager, via })
     if (replaced) {
+      // A discard (`to` null, #4035 item 8) is audited as a re-wrap to no epoch.
+      const written = to ?? from!
       await audit(services.audit, 'sealedHeaderRewrapped', c.get('pubkey'), {
-        source, typeRef: doc.typeRef, doc: doc.doc, tier: to.tier, hk: to.hk, rid: to.rid, fromEpoch: from?.epoch ?? null, toEpoch: to.epoch,
+        source, typeRef: doc.typeRef, doc: doc.doc, tier: written.tier, hk: written.hk, rid: written.rid, fromEpoch: from?.epoch ?? null, toEpoch: to?.epoch ?? null,
       }, undefined, hubId)
     }
     return c.json({ replaced })
