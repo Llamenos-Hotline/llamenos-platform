@@ -126,7 +126,6 @@ use aes_gcm::{
     aead::{Aead, KeyInit, Payload},
     Aes256Gcm, Nonce,
 };
-use argon2::{Algorithm, Argon2, Params, Version};
 use rand::Rng;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -134,7 +133,9 @@ use zeroize::Zeroizing;
 
 use crate::device_keys::DeviceSecrets;
 use crate::errors::CryptoError;
-use crate::kdf_params::{ARGON2_M_COST_KIB, ARGON2_P_COST, ARGON2_T_COST, KDF_VERSION};
+use crate::kdf_params::{
+    derive_argon2id_key, ARGON2_M_COST_KIB, ARGON2_P_COST, ARGON2_T_COST, KDF_VERSION,
+};
 use crate::labels::{LABEL_BACKUP, LABEL_BACKUP_HKDF_INFO};
 
 /// Container version written by [`create_backup`] and the only one
@@ -392,14 +393,8 @@ fn derive_pin_kek(
     if credential.is_empty() {
         return Err(CryptoError::InvalidInput("PIN is empty".into()));
     }
-    let params = Params::new(m_cost, t_cost, p_cost, Some(32))
-        .map_err(|e| CryptoError::KeyDerivationFailed(format!("Argon2 params: {e}")))?;
-    let argon2 = Argon2::new(Algorithm::Argon2id, Version::V0x13, params);
-    let mut kek = Zeroizing::new([0u8; 32]);
-    argon2
-        .hash_password_into(credential.as_bytes(), salt, kek.as_mut())
-        .map_err(|e| CryptoError::KeyDerivationFailed(format!("Argon2id: {e}")))?;
-    Ok(kek)
+    derive_argon2id_key(credential.as_bytes(), salt, m_cost, t_cost, p_cost)
+        .map_err(|e| CryptoError::KeyDerivationFailed(format!("Argon2id: {e}")))
 }
 
 /// AES-256-GCM seal with the block role bound as AAD.

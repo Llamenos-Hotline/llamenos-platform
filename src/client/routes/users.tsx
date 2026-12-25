@@ -14,7 +14,7 @@ import {
 } from '@/lib/api'
 import { rolesConferHubAdmin } from '@shared/permissions'
 import { loadReadableRoles, type ReadableRole } from '@/lib/role-vocabulary'
-import { runAdminJobs } from '@/lib/admin-jobs'
+import { requestAdminJobs } from '@/lib/admin-jobs'
 import { getHubOrigin } from '@/lib/api-config'
 import { buildInviteLink } from '@/lib/invite-code'
 import { createAnchoredInvite, setMemberBundles } from '@/lib/hub-chain'
@@ -366,9 +366,9 @@ function UserRow({ user, roles, onUpdate, onDelete }: {
       await setMemberBundles(hubId, publicKey, user.pubkey, [newRoleId])
       onUpdate({ ...user, roles: [newRoleId] })
       // The role change has landed. A revoke's re-key goes on in the hub's
-      // queue (setMemberBundles' `rekeyed`), and the jobs, queued behind it,
-      // pick up whatever it could not.
-      void runAdminJobs([hubId], publicKey)
+      // queue (setMemberBundles' `rekeyed`), and the jobs, asked of the
+      // session's scheduler, pick up whatever it could not.
+      requestAdminJobs([hubId])
     } catch {
       toast(t('common.error'), 'error')
     }
@@ -379,7 +379,7 @@ function UserRow({ user, roles, onUpdate, onDelete }: {
       const updated = await updateUser(user.pubkey, { active: !user.active })
       onUpdate(updated)
       const hubId = getActiveHub()
-      if (user.active && hubId && publicKey) void runAdminJobs([hubId], publicKey)
+      if (user.active && hubId) requestAdminJobs([hubId])
     } catch {
       toast(t('common.error'), 'error')
     }
@@ -396,10 +396,10 @@ function UserRow({ user, roles, onUpdate, onDelete }: {
       // Then out of the hub's chain, or the chain would go on listing a deleted
       // account with its bundles.
       // Resolves once the revokes land. The re-key goes on in the hub's queue,
-      // and the jobs queue behind it.
+      // and the jobs, asked of the session's scheduler, pick up what it could not.
       await setMemberBundles(hubId, publicKey, user.pubkey, [])
       onDelete()
-      void runAdminJobs([hubId], publicKey)
+      requestAdminJobs([hubId])
     } catch {
       toast(t('common.error'), 'error')
     }

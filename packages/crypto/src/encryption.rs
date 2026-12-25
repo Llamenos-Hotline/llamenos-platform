@@ -8,7 +8,6 @@ use aes_gcm::{
     aead::{Aead, KeyInit, Payload},
     Aes256Gcm, Nonce,
 };
-use argon2::Argon2;
 use base64::Engine;
 use hkdf::Hkdf;
 use serde::{Deserialize, Serialize};
@@ -18,7 +17,7 @@ use zeroize::Zeroizing;
 use crate::ct_hex_eq;
 use crate::errors::CryptoError;
 use crate::hpke_envelope::{self, HpkeEnvelope};
-use crate::kdf_params::{ARGON2_M_COST_KIB, ARGON2_P_COST, ARGON2_T_COST};
+use crate::kdf_params::derive_argon2id_key_at_build_params;
 use crate::labels::*;
 use crate::shape::{self, Shape};
 
@@ -544,14 +543,7 @@ pub struct EncryptedKeyData {
 
 /// Derive a 32-byte KEK from a credential using Argon2id.
 pub fn derive_kek_from_pin(credential: &str, salt: &[u8]) -> Zeroizing<[u8; 32]> {
-    let mut kek = Zeroizing::new([0u8; 32]);
-    let params = argon2::Params::new(ARGON2_M_COST_KIB, ARGON2_T_COST, ARGON2_P_COST, Some(32))
-        .expect("valid argon2 params");
-    let argon2 = Argon2::new(argon2::Algorithm::Argon2id, argon2::Version::V0x13, params);
-    argon2
-        .hash_password_into(credential.as_bytes(), salt, &mut *kek)
-        .expect("argon2id hash failed");
-    kek
+    derive_argon2id_key_at_build_params(credential.as_bytes(), salt).expect("argon2id hash failed")
 }
 
 /// Encrypt device key material with a credential (PIN or passphrase).

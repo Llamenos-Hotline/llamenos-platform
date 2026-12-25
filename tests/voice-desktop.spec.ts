@@ -19,7 +19,7 @@ import { simulateIncomingCall, uniqueCallerNumber } from './simulation-helpers'
 test.setTimeout(90_000)
 
 async function voiceTest(page: Page, cmd: string, args: Record<string, unknown> = {}): Promise<void> {
-  await page.waitForFunction(() => !!(window as unknown as Record<string, unknown>).__TEST_PLATFORM, { timeout: Timeouts.AUTH })
+  await page.waitForFunction(() => !!(window as unknown as Record<string, unknown>).__TEST_PLATFORM, undefined, { timeout: Timeouts.AUTH })
   await page.evaluate(async () => {
     const platform = (window as unknown as Record<string, unknown>).__TEST_PLATFORM as { isCryptoUnlocked: () => Promise<boolean> }
     await platform.isCryptoUnlocked()

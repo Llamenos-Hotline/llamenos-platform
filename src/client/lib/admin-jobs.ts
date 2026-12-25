@@ -26,7 +26,7 @@ import type { HubChainState, HubChainVerified, HubInviteVerified, LinkIntent } f
 import type { HubPendingMember } from '@protocol/schemas/invites'
 import { getErasedMembers, getPendingMembers } from './api'
 import { isDeferredRequest } from './api/client'
-import { appendIntents, appendKeyringLinks, catalogPlanIntents, catalogUpgradePending, chainPermissionsFor, completeUnfinishedFounding, foundingIsShippedWork, hubRestoreHeld, loadHubChain, managesRoles, ROLE_MANAGEMENT_PERMISSION, shippedCatalogPlan, signMemberIn, verifyInviteRecords, type CatalogBundleStep } from './hub-chain'
+import { appendIntents, appendKeyringLinks, catalogPlanIntents, catalogUpgradePending, chainPermissionsFor, completeUnfinishedFounding, foundingIsShippedWork, hubRestoreHeld, loadHubChain, managesRoles, queuedHubChainWork, ROLE_MANAGEMENT_PERMISSION, shippedCatalogPlan, signMemberIn, verifyInviteRecords, type CatalogBundleStep } from './hub-chain'
 import { grantPendingEpochs, missingRotationPolicies, nextGroupEpochLink, nextOwnUserGroupLink, noteErasureRevoked, rewrapStaleHeaders } from './group-keys'
 import { ADMINS_GROUP, HEADER_WORK_PERMISSIONS } from '@protocol/schemas/sealed'
 import { permissionGranted } from '@shared/permissions'
@@ -420,49 +420,229 @@ function report(message: string, err: unknown): void {
 }
 
 /**
- * Run every applicable job in every hub of `hubIds`. One hub's or one job's
- * failure never stops the others; it is logged and retried on the next run.
+ * Run every applicable job in every hub of `hubIds`, and resolve when that run
+ * has ended. One hub's or one job's failure never stops the others; it is
+ * logged and retried on the next run.
+ *
+ * Background work, and it yields to user work (#4069): see {@link runAdminJobsNow}.
+ * One run at a time, process-wide ({@link exclusively}): it starts once the
+ * run in flight, a scheduler's included, has ended. The app asks for runs
+ * through the unlocked session's scheduler ({@link requestAdminJobs}); this is
+ * the awaited form, for a caller that must know the run is over.
  */
 export function runAdminJobs(hubIds: readonly string[], signer: string, jobs: readonly AdminJob[] = ADMIN_JOBS): Promise<void> {
-  const run = runAdminJobsNow(hubIds, signer, jobs)
-  running.add(run)
-  void run.finally(() => running.delete(run))
-  return run
+  return exclusively(() => runAdminJobsNow(hubIds, signer, jobs, () => false))
+}
+
+/**
+ * The end of the last admin-job run started, process-wide: the next run starts
+ * only once it settles, so two runs — two sessions' schedulers across a lock
+ * and unlock, or a scheduler and {@link runAdminJobs} — never run at once.
+ */
+let previousRun: Promise<void> = Promise.resolve()
+
+function exclusively(run: () => Promise<void>): Promise<void> {
+  const next = previousRun.then(run)
+  previousRun = next.catch(() => undefined)
+  return track(next)
 }
 
 /** The runs in flight: what {@link adminJobsSettled} waits on. */
 const running = new Set<Promise<void>>()
+
+function track(run: Promise<void>): Promise<void> {
+  running.add(run)
+  void run.finally(() => running.delete(run))
+  return run
+}
 
 /** Resolves once no admin-job run is in flight (a run that starts meanwhile is waited on too). */
 export async function adminJobsSettled(): Promise<void> {
   while (running.size > 0) await Promise.allSettled([...running])
 }
 
-async function runAdminJobsNow(hubIds: readonly string[], signer: string, jobs: readonly AdminJob[]): Promise<void> {
-  // Every member hub's chain is checked first, all at once (multi-hub axiom):
-  // each hub's own queue keeps its checks and appends in order, and hubs do
-  // not wait on each other. Checked one hub at a time, a hub's first check sat
-  // behind every earlier hub's jobs — a hub this device founded has a dozen
-  // reader groups to create, each on a fresh verification — so with many hubs
-  // a new one was not checked for minutes.
-  const statuses = await Promise.all(hubIds.map(hubId => loadHubChain(hubId).catch((err: unknown) => {
-    report(`[admin-jobs] hub ${hubId}: could not check its chain; its jobs wait for a verification`, err)
-    return null
-  })))
-  for (const [i, hubId] of hubIds.entries()) {
+/**
+ * How long one background step yields to other chain work (#4069): at most
+ * `rounds` rounds — each waits for the chain work queued, in any hub, when it
+ * began ({@link queuedHubChainWork}) — and at most `ms` in all, whichever ends
+ * first. Then the step queues in its hub whatever is still running.
+ */
+export const USER_WORK_YIELD = { rounds: 4, ms: 2_000 } as const
+
+/**
+ * Let the chain work already queued run before the next background step — the
+ * user's work first (#4069). Called before each step, when this run holds
+ * nothing: whatever is queued then is someone else's — an invite's append, a
+ * page verifying the hub it shows, a call's hub being checked.
+ *
+ * BOUNDED ({@link USER_WORK_YIELD}), so background maintenance always
+ * progresses: a user who never stops acting, or one hub with a long item (a
+ * removal's re-key), delays each step by at most four rounds and two seconds,
+ * never indefinitely. That bound matters: `maintain-groups` is the backstop
+ * that rotates a group a departed member can still read. After the yield the
+ * step enters its hub's queue behind whatever is still there, and work queued
+ * after it runs after it: the per-hub order is the queue's, never changed.
+ */
+async function userWorkFirst(): Promise<void> {
+  const deadline = Date.now() + USER_WORK_YIELD.ms
+  for (let round = 0; round < USER_WORK_YIELD.rounds; round++) {
+    const queued = queuedHubChainWork()
+    const left = deadline - Date.now()
+    if (queued.length === 0 || left <= 0) return
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const outOfTime = new Promise<'timeout'>(resolve => { timer = setTimeout(() => resolve('timeout'), left) })
+    const ended = await Promise.race([Promise.allSettled(queued), outOfTime])
+    clearTimeout(timer)
+    if (ended === 'timeout') return
+  }
+}
+
+/**
+ * The run itself. Background maintenance yields to user work (#4069):
+ *
+ *  - ONE hub at a time, one step at a time. A step is a chain check or one
+ *    job; each enters the hub's queue only when it runs, never in advance, so
+ *    the background holds at most one hub's queue, for one item. With every
+ *    hub's check queued at once, an admin in 36 hubs had every queue held and
+ *    the network saturated, and an invite's append waited ~27s behind it.
+ *  - Before each step, {@link userWorkFirst}: a user action enqueued
+ *    meanwhile — in any hub — starts before the next step does, unless the
+ *    user keeps acting past the yield's bound ({@link USER_WORK_YIELD}), when
+ *    the step queues behind what is already there. A user action in hub H
+ *    waits at most for H's one in-flight background item; in any other hub,
+ *    for nothing.
+ *  - Per-hub order is the hub queue's ({@link serialisedForHub} in
+ *    hub-chain.ts): never reordered, never dropped. A background step that
+ *    runs after a user append re-verifies and decides again on the head that
+ *    append left, as every append does (appendIntents, appendKeyringLinks).
+ *
+ * Every hub's chain is checked before any hub's jobs run (multi-hub axiom):
+ * a hub this device founded has a dozen reader groups to create, each on a
+ * fresh verification, and a hub's first check must not sit behind every
+ * earlier hub's jobs (#3247). `stopped` ends the run at its next step: the
+ * session it ran for ended.
+ */
+async function runAdminJobsNow(hubIds: readonly string[], signer: string, jobs: readonly AdminJob[], stopped: () => boolean): Promise<void> {
+  const verified = new Map<string, HubChainState>()
+  for (const hubId of hubIds) {
+    await userWorkFirst()
+    if (stopped()) return
+    const status = await loadHubChain(hubId).catch((err: unknown) => {
+      report(`[admin-jobs] hub ${hubId}: could not check its chain; its jobs wait for a verification`, err)
+      return null
+    })
     // A chain that could not be checked runs no job: nothing is decided on an
     // unverified state. Each job decides again from the head it signs on.
-    const status = statuses[i]
-    if (status?.kind !== 'verified') continue
+    if (status?.kind === 'verified') verified.set(hubId, status.verified.state)
+  }
+  for (const [hubId, state] of verified) {
     // A hub on a restore hold (#3729 rule 7) may hold a short chain this
     // device takes for current — one offline since the backup does — so no
     // job signs anything in it until a role manager lifts the hold.
     if (hubRestoreHeld(hubId)) continue
     for (const job of jobs) {
-      if (!job.applies(status.verified.state, signer)) continue
-      await job.run(hubId, signer, status.verified.state).catch((err: unknown) => {
+      if (!job.applies(state, signer)) continue
+      await userWorkFirst()
+      if (stopped()) return
+      await job.run(hubId, signer, state).catch((err: unknown) => {
         report(`[admin-jobs] ${job.id} in hub ${hubId} failed`, err)
       })
     }
   }
+}
+
+/**
+ * What a chain doorbell runs: the grants alone. A member who just signed in
+ * creates their own user group — a chain link — and an online admin's device
+ * grants them the epochs they lack on that ring, not a minute later. The jobs
+ * that APPEND links stay on unlock and the timer: every admin client of the hub
+ * hears the same ring, and all of them appending at once only loses head races.
+ */
+export const DOORBELL_JOBS: readonly AdminJob[] = [grantPendingEpochsJob]
+
+/** Which jobs a request runs: `all` ({@link ADMIN_JOBS}), or `grants` ({@link DOORBELL_JOBS}). */
+export type AdminJobRequest = 'all' | 'grants'
+
+export interface AdminJobScheduler {
+  /** Run `kind` in `hubIds`: now if nothing runs, else in the run after the current one. Never dropped. */
+  request(hubIds: readonly string[], kind: AdminJobRequest): void
+  /** The session ended: drop what is queued, and end the run in flight at its next step. */
+  stop(): void
+}
+
+/** The unlocked session's scheduler, while one runs: where {@link requestAdminJobs} sends its requests. */
+let activeScheduler: AdminJobScheduler | null = null
+
+/**
+ * Ask the unlocked session's scheduler to run `kind` in `hubIds` — after a
+ * role change, a deactivation, a deletion or a founding, the jobs pick up
+ * whatever the user's own action left. Joins the scheduler's queue like any
+ * other request, so it never runs beside the background run. With no session
+ * unlocked nothing is queued: the next unlock runs every member hub.
+ */
+export function requestAdminJobs(hubIds: readonly string[], kind: AdminJobRequest = 'all'): void {
+  activeScheduler?.request(hubIds, kind)
+}
+
+/**
+ * The background runner's queue for one unlocked session (`components/admin-job-runner.tsx`),
+ * which {@link requestAdminJobs} reaches. One run at a time, process-wide
+ * ({@link exclusively}): a request made while one is in flight joins the next
+ * run, never a second run beside it, and the session's first run starts only
+ * once the last session's run has ended. A hub queued for both a full run and
+ * the grants runs once, in full. Each run is {@link runAdminJobsNow}: one hub,
+ * one step at a time, user work first.
+ */
+export function startAdminJobScheduler(
+  signer: string,
+  jobsFor: Readonly<Record<AdminJobRequest, readonly AdminJob[]>> = { all: ADMIN_JOBS, grants: DOORBELL_JOBS },
+): AdminJobScheduler {
+  let stopped = false
+  let draining = false
+  const queued: Record<AdminJobRequest, Set<string>> = { all: new Set(), grants: new Set() }
+  const take = (): { hubIds: string[]; jobs: readonly AdminJob[] } | null => {
+    if (queued.all.size > 0) {
+      const hubIds = [...queued.all]
+      queued.all.clear()
+      for (const h of hubIds) queued.grants.delete(h)
+      return { hubIds, jobs: jobsFor.all }
+    }
+    if (queued.grants.size > 0) {
+      const hubIds = [...queued.grants]
+      queued.grants.clear()
+      return { hubIds, jobs: jobsFor.grants }
+    }
+    return null
+  }
+  const drain = async () => {
+    for (let next = take(); next && !stopped; next = take()) {
+      await runAdminJobsNow(next.hubIds, signer, next.jobs, () => stopped)
+    }
+  }
+  const kick = () => {
+    if (draining || stopped) return
+    draining = true
+    void exclusively(drain)
+      .catch((err: unknown) => report('[admin-jobs] a scheduled run failed', err))
+      .finally(() => {
+        draining = false
+        // A request that landed after the last `take` and before this.
+        if (queued.all.size > 0 || queued.grants.size > 0) kick()
+      })
+  }
+  const scheduler: AdminJobScheduler = {
+    request(hubIds, kind) {
+      if (stopped) return
+      for (const h of hubIds) queued[kind].add(h)
+      kick()
+    },
+    stop() {
+      stopped = true
+      queued.all.clear()
+      queued.grants.clear()
+      if (activeScheduler === scheduler) activeScheduler = null
+    },
+  }
+  activeScheduler = scheduler
+  return scheduler
 }

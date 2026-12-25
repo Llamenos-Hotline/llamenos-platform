@@ -35,7 +35,7 @@ vi.mock('@/lib/api', () => ({
   deleteHub: vi.fn(),
 }))
 vi.mock('@/lib/admin-jobs', () => ({
-  runAdminJobs: vi.fn(async (hubIds: string[]) => { state.adminJobs.push(hubIds) }),
+  requestAdminJobs: vi.fn((hubIds: string[]) => { state.adminJobs.push(hubIds) }),
 }))
 vi.mock('@/lib/group-keys', () => ({
   groupKeysPendingWork: (hubId: string) => (state.progress.has(hubId) ? { foundingGroups: state.progress.get(hubId) } : undefined),

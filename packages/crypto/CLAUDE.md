@@ -28,7 +28,7 @@ There is no WASM build: the Playwright test build aliases the Tauri IPC layer to
 | `crypto_format` | The `crypto_format` a sealed row carries; `check_crypto_format` refuses unknown formats. Values pinned to `../../packages/protocol/crypto-formats.json` (#2964) |
 | `erasure` | Erasure-override and device-wipe signatures |
 | `shamir` | Shamir secret sharing over GF(2^8) for recovery groups |
-| `kdf_params` | Argon2id parameters, shared by every PIN/passphrase KDF; `test-kdf` release-build guard |
+| `kdf_params` | Argon2id parameters and the crate's one Argon2id call (`derive_argon2id_key`: lanes on the crate's own rayon pool, never the global one; the memory matrix is wiped), shared by every PIN/passphrase KDF and the desktop shell; known answers in `tests/fixtures/argon2id-kdf-vectors.json` (#3281); `test-kdf` release-build guard |
 | `device_keys` | Ed25519 signing + X25519 encryption keypair generation and PIN-protected storage |
 | `sigchain` | Append-only, hash-chained, Ed25519-signed device authorization records |
 | `puk` | Per-User Key hierarchy + Cascading Lazy Key Rotation (CLKR) |
