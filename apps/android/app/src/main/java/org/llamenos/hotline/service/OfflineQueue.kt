@@ -365,7 +365,8 @@ class OfflineQueue @Inject constructor(
          */
         fun isIdentityPath(path: String): Boolean {
             var route = path.substringBefore('?')
-            if (route == "/api" || route.startsWith("/api/")) route = route.removePrefix("/api")
+            val api = "/api"
+            if (route == api || route.startsWith("$api/")) route = route.removePrefix(api)
             var segments = route.split('/').filter { it.isNotEmpty() }
             if (segments.size >= 3 && segments[0] == "hubs") segments = segments.drop(2)
             return NEVER_QUEUED_IDENTITY_PATHS.any { pattern ->

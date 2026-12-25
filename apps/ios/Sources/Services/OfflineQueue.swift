@@ -369,7 +369,8 @@ final class OfflineQueue {
     /// `/hubs` holds back the hub writes themselves, and `/chain` is a hub's chain.
     nonisolated static func isIdentityPath(_ path: String) -> Bool {
         var route = path.components(separatedBy: "?").first ?? path
-        if route == "/api" || route.hasPrefix("/api/") { route = String(route.dropFirst("/api".count)) }
+        let api = "/api"
+        if route == api || route.hasPrefix(api + "/") { route = String(route.dropFirst(api.count)) }
         var segments = route.split(separator: "/").map(String.init)
         if segments.count >= 3, segments[0] == "hubs" { segments.removeFirst(2) }
         return neverQueuedIdentityPaths.contains { pattern in
