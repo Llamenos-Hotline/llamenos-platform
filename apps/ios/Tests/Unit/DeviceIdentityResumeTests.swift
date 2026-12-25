@@ -13,6 +13,7 @@ private final class SigchainServerURLProtocol: URLProtocol {
     private static var links: [[String: Any]] = []
     private static var envelopes: [[String: Any]] = []
     private static var failNextEnvelopePost = false
+    private static var dropNextEnvelopePost = false
     private static var posted: [[String: Any]] = []
     private static var keep: Int?
     private static var fork: [[String: Any]]?
@@ -22,6 +23,7 @@ private final class SigchainServerURLProtocol: URLProtocol {
         links = []
         envelopes = []
         failNextEnvelopePost = false
+        dropNextEnvelopePost = false
         posted = []
         keep = nil
         fork = nil
@@ -48,6 +50,19 @@ private final class SigchainServerURLProtocol: URLProtocol {
         keep = count
     }
 
+    /// The next envelope POST never reaches the server: the connection drops (#4083).
+    static func dropTheNextEnvelopePost() {
+        lock.lock(); defer { lock.unlock() }
+        dropNextEnvelopePost = true
+    }
+
+    private static func takeDroppedEnvelopePost(method: String, path: String) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        guard dropNextEnvelopePost, method == "POST", path.hasSuffix("/api/puk/envelopes") else { return false }
+        dropNextEnvelopePost = false
+        return true
+    }
+
     static func failTheNextEnvelopePost() {
         lock.lock(); defer { lock.unlock() }
         failNextEnvelopePost = true
@@ -70,6 +85,10 @@ private final class SigchainServerURLProtocol: URLProtocol {
         let data = request.httpBody ?? request.httpBodyStream.map(Self.readStream) ?? Data()
         let body = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
         let path = request.url?.path ?? ""
+        if Self.takeDroppedEnvelopePost(method: request.httpMethod ?? "GET", path: path) {
+            client?.urlProtocol(self, didFailWithError: URLError(.networkConnectionLost))
+            return
+        }
         let (status, json) = Self.answer(method: request.httpMethod ?? "GET", path: path, body: body)
         let response = HTTPURLResponse(
             url: request.url!, statusCode: status, httpVersion: "HTTP/1.1",
@@ -255,6 +274,39 @@ final class DeviceIdentityResumeTests: XCTestCase {
     }
 
     // MARK: - Resume
+
+    /// #4083: the network drops under the PUK envelope POST. The write is never held in the
+    /// offline queue (a replay would land out of order with the retry, which draws a new
+    /// seed); setup is reported unfinished, and the retry finishes it from the server's head
+    /// with no second genesis.
+    func testAnEnvelopePostTheNetworkDropsIsNeverQueuedAndTheRetryFinishesFromTheServersHead() async throws {
+        _ = try crypto.generateDeviceKeys(deviceId: UUID().uuidString, pin: pin)
+        let queue = OfflineQueue(apiService: api)
+        queue.clear()
+        api.offlineQueue = queue
+        defer {
+            queue.stopMonitoring()
+            queue.clear()
+            api.offlineQueue = nil
+        }
+        SigchainServerURLProtocol.dropTheNextEnvelopePost()
+        let service = identity()
+
+        do {
+            try await service.ensureIdentity()
+            XCTFail("the envelope POST never reached the server, so setup cannot have finished")
+        } catch {}
+        XCTAssertEqual(SigchainServerURLProtocol.storedLinks.map { $0["linkType"] as? String }, ["genesis"])
+        XCTAssertEqual(queue.pendingCount, 0, "an identity write must never be queued for a later replay")
+        XCTAssertEqual(service.setupState, .unfinished)
+
+        try await service.ensureIdentity()
+
+        try assertCompleteChain()
+        XCTAssertEqual(service.setupState, .complete)
+        XCTAssertEqual(SigchainServerURLProtocol.postedLinks.filter { $0["linkType"] as? String == "genesis" }.count, 1)
+        XCTAssertEqual(queue.pendingCount, 0)
+    }
 
     func testAGenesisOnlyChainIsResumedToItsPukEpoch() async throws {
         _ = try crypto.generateDeviceKeys(deviceId: UUID().uuidString, pin: pin)

@@ -5046,5 +5046,10 @@
     },
     "rekeyingRefusal": "Dieser Hub wechselt nach dem Entfernen eines Mitglieds seine Schlüssel. Es wurde nichts gesendet: Versuche es gleich noch einmal.",
     "adminMemberlessRefusal": "Dieser Hub hat keinen Admin, daher kann nichts gespeichert werden, was du schreibst (Nachrichten von Anrufenden in bestehenden Unterhaltungen werden weiterhin gespeichert). Ein Mitglied, das Rollen verwalten darf, muss einem bestehenden Mitglied eine Admin-Rolle geben."
+  },
+  "identitySetup": {
+    "unfinishedTitle": "Kontoeinrichtung nicht abgeschlossen",
+    "unfinishedBody": "Dieses Gerät konnte die Verschlüsselungsschlüssel deines Kontos nicht fertig einrichten. Einige geschützte Funktionen sind erst danach verfügbar.",
+    "unfinishableBody": "Die Einrichtung deines Kontos wurde auf einem anderen Gerät begonnen und nicht abgeschlossen. Melde dich auf diesem Gerät an, um sie abzuschließen, oder bitte eine Administratorin oder einen Administrator um eine neue Einladung."
   }
 }

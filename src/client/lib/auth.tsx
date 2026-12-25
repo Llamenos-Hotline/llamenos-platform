@@ -1,7 +1,7 @@
 import type { RelayEventKey } from '@protocol/schemas'
 import { createContext, useContext, useState, useEffect, useCallback, useRef, useMemo, type ReactNode } from 'react'
 import { ensureDeviceRegistered, resetDeviceRegistrationCache } from '@/lib/device-registration'
-import { ensureDeviceIdentity } from '@/lib/user-identity'
+import { driveDeviceIdentity } from '@/lib/user-identity'
 import { useTranslation } from 'react-i18next'
 import {
   deviceImportAndLoad,
@@ -11,7 +11,7 @@ import {
 } from './platform'
 import * as keyManager from './key-manager'
 import { clearCallNoteDrafts } from './call-note-drafts'
-import { ApiError, getApiErrorCode, getMe, login, logout as apiLogout, updateMyAvailability, setOnAuthExpired, setOnApiActivity } from './api'
+import { ApiError, getApiErrorCode, isDeferredRequest, getMe, login, logout as apiLogout, updateMyAvailability, setOnAuthExpired, setOnApiActivity } from './api'
 import { RESTORE_HOLD_CODE } from '@protocol/schemas/common'
 import { instancePermissions, permissionGranted } from '@shared/permissions'
 import { loginWithPasskey as webauthnLogin } from './webauthn'
@@ -237,14 +237,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       // this is failing will not be readable on this device.
       console.error('[auth] device encryption key registration failed', err)
     })
-    // Verify this device's identity in the user's chain (genesis for a user
-    // with no chain yet). Loud, not fatal: a chain that does not authorise this
-    // device under the X-Wing key it holds is reported, never re-keyed (#2496).
-    ensureDeviceIdentity(state.publicKey).catch((err) => {
-      if (cancelled) return
-      console.error('[auth] device identity verification failed', err)
+    // Verify this device's identity in the user's chain, finishing a setup that
+    // stopped part-way (genesis with no PUK) from the server's head, and keep
+    // retrying while it is unfinished (#4083) — IdentitySetupBanner shows the
+    // user where it stands. Loud, not fatal: a chain that does not authorise
+    // this device under the X-Wing key it holds is reported, never re-keyed (#2496).
+    const stopIdentity = driveDeviceIdentity(state.publicKey, (err) => {
+      if (isDeferredRequest(err)) console.debug('[auth] device identity: the server was not reached; retrying', err)
+      else console.error('[auth] device identity verification failed', err)
     })
-    return () => { cancelled = true }
+    return () => {
+      cancelled = true
+      stopIdentity()
+    }
   }, [state.publicKey, state.isKeyUnlocked])
 
   // Session expiry warning — check every 60s if idle > 30 min.

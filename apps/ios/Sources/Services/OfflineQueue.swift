@@ -140,9 +140,11 @@ final class OfflineQueue {
     ///   - path: API path (e.g., "/api/notes")
     ///   - method: HTTP method (POST, PUT, PATCH, DELETE)
     ///   - body: JSON-serialized request body, or nil
-    /// - Returns: The queued operation ID
+    /// - Returns: The queued operation ID, or nil when the write is one no offline queue may
+    ///   hold (`neverQueuedIdentityPaths`, #4083) — the queue itself refuses it, whoever asks.
     @discardableResult
-    func enqueue(path: String, method: String, body: String?) -> String {
+    func enqueue(path: String, method: String, body: String?) -> String? {
+        guard !Self.isIdentityPath(path) else { return nil }
         let op = QueuedOperation(
             id: UUID().uuidString,
             type: Self.classifyOperation(path: path, method: method),
@@ -180,6 +182,12 @@ final class OfflineQueue {
         for var op in queue {
             // Cleared or removed while an earlier operation was in flight — never send it.
             guard queue.contains(where: { $0.id == op.id }) else { continue }
+            // An identity-class write stored by an earlier build is dropped, never sent:
+            // replayed now it would run out of order with the protocol steps since (#4083).
+            if Self.isIdentityPath(op.path) {
+                toRemove.insert(op.id)
+                continue
+            }
 
             do {
                 let (statusCode, _) = try await executeRequest(op)
@@ -319,6 +327,50 @@ final class OfflineQueue {
     nonisolated static func isQueueableMethod(_ method: String) -> Bool {
         let upper = method.uppercased()
         return upper == "POST" || upper == "PUT" || upper == "PATCH" || upper == "DELETE"
+    }
+
+    /// Routes no offline queue may ever hold (#4083): identity, sigchain, PUK, device, session,
+    /// provisioning, recovery and hub-key (grant and re-wrap) writes. Each is a step of a
+    /// protocol whose next step reads the server's state right after it — a sigchain link is
+    /// signed over the head it extends, a PUK envelope is stored before the chain claims its
+    /// seed — so a copy replayed later runs out of order with the steps after it. Such a request
+    /// fails instead, and the step that sent it is retried from the server's current state.
+    ///
+    /// Mirrored, entry for entry, from desktop `NEVER_QUEUED_IDENTITY_PATHS`
+    /// (`src/client/lib/offline-queue.ts`) and Android `OfflineQueue.NEVER_QUEUED_IDENTITY_PATHS`;
+    /// `tests/offline-queue-identity-paths.test.ts` fails when the three drift.
+    nonisolated static let neverQueuedIdentityPaths: [String] = [
+        "/auth",
+        "/webauthn",
+        "/invites/redeem",
+        "/provision",
+        "/users/*/sigchain",
+        "/puk",
+        "/devices",
+        "/admin/devices",
+        "/sessions",
+        "/recovery-group",
+        "/keys",
+    ]
+
+    /// Whether `path` is an identity-class route (`neverQueuedIdentityPaths`). Each entry is
+    /// matched segment by segment against the start of the route, with the query, `/api` and a
+    /// `/hubs/<id>` scope removed; `*` matches any one segment.
+    nonisolated static func isIdentityPath(_ path: String) -> Bool {
+        var route = path.components(separatedBy: "?").first ?? path
+        if route == "/api" || route.hasPrefix("/api/") { route = String(route.dropFirst("/api".count)) }
+        var segments = route.split(separator: "/").map(String.init)
+        if segments.count >= 2, segments[0] == "hubs" { segments.removeFirst(2) }
+        return neverQueuedIdentityPaths.contains { pattern in
+            let want = pattern.split(separator: "/").map(String.init)
+            guard want.count <= segments.count else { return false }
+            return zip(want, segments).allSatisfy { part, segment in part == "*" || part == segment }
+        }
+    }
+
+    /// Whether a write to `path` with `method` may be held for replay.
+    nonisolated static func isQueueable(path: String, method: String) -> Bool {
+        isQueueableMethod(method) && !isIdentityPath(path)
     }
 
     // MARK: - Persistence

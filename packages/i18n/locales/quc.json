@@ -5050,5 +5050,10 @@
     },
     "rekeyingRefusal": "We hub ri' kukej ri llave are xel jun miembro. Majun xtaq: chatija chi jumul pa jun ch'uti ramaj.",
     "adminMemberlessRefusal": "We hub ri' majun ajchak'anel, rumal ri' majun jasach ri katz'ibaj kyak (ri tzijonik ke ri e oyowinaq pa ri tzijonem ri k'o chi, kyak na). Jun miembro ri kakwin kuchajij ri roles rajawaxik kuya jun rol ajchak'anel che jun miembro ri k'o chi."
+  },
+  "identitySetup": {
+    "unfinishedTitle": "Man xk'is ta ri ub'anik ri cuenta",
+    "unfinishedBody": "Ri aparato ri' man xkowin ta xuk'isij ri ub'anik ri llave cifrado re ri cuenta. Jujun chi ri samaj ri chajim man keb'ek ta k'a xk'isik.",
+    "unfinishableBody": "Ri ub'anik ri cuenta xtikitaj pa jun chik aparato xuquje' man xk'is ta. Katok pa ri aparato ri' rech kak'isij, on katz'onoj jun k'ak' invitación che jun administrador."
   }
 }

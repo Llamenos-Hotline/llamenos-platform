@@ -46,7 +46,7 @@ import {
 import type { AppendSigchainLinkBody } from '@protocol/schemas'
 import type { PukChainRequest } from '@protocol/schemas/hub-chain'
 import { appendSigchainLink, distributePukEnvelopes, getSigchain } from './api/identity'
-import { ApiError } from './api/client'
+import { ApiError, isDeferredRequest } from './api/client'
 import {
   getDevicePubkeys,
   getVerifiedSigchainHead,
@@ -73,6 +73,53 @@ function serialised<T>(step: () => Promise<T>): Promise<T> {
   const run = identityQueue.then(attempt, attempt)
   identityQueue = run.catch(() => undefined)
   return run
+}
+
+/**
+ * Where this device's identity setup stands for a user, after the last attempt
+ * to finish or check it (#4083):
+ *
+ * - `complete` — the chain holds a `puk_epoch`;
+ * - `unfinished` — the chain holds none, and the last attempt to finish it on
+ *   this device failed: it is retried, and the user is offered a retry;
+ * - `unfinishable` — the chain holds none and this is not the device that
+ *   created the user, so nothing here can finish it: the user is told how to
+ *   recover.
+ *
+ * No entry means no verdict yet (nothing has run, or the chain could not be
+ * read). A failure verifying a finished chain is not a setup state: it is
+ * reported where it is found, never offered as a retry.
+ */
+export type IdentitySetupState = 'complete' | 'unfinished' | 'unfinishable'
+
+let setupState: { userPubkey: string; state: IdentitySetupState } | null = null
+const setupListeners = new Set<(userPubkey: string, state: IdentitySetupState) => void>()
+
+function recordSetupState(userPubkey: string, state: IdentitySetupState): void {
+  setupState = { userPubkey, state }
+  for (const listener of setupListeners) listener(userPubkey, state)
+}
+
+/** The identity setup state last recorded for `userPubkey`, if any. */
+export function identitySetupState(userPubkey: string): IdentitySetupState | undefined {
+  return setupState?.userPubkey === userPubkey ? setupState.state : undefined
+}
+
+/** Be told each time an identity setup state is recorded. Returns the unsubscribe. */
+export function onIdentitySetupState(listener: (userPubkey: string, state: IdentitySetupState) => void): () => void {
+  setupListeners.add(listener)
+  return () => { setupListeners.delete(listener) }
+}
+
+/**
+ * A user's chain holds no `puk_epoch` and this device did not create the user:
+ * only the device whose keys the user's key is can sign its genesis and PUK.
+ */
+export class NotIdentityDeviceError extends Error {
+  constructor() {
+    super('Identity initialisation must run on the device that created the user')
+    this.name = 'NotIdentityDeviceError'
+  }
 }
 
 /**
@@ -152,9 +199,7 @@ export function initializeUserIdentity(userPubkey: string): Promise<SigchainVeri
 async function initializeUserIdentityNow(userPubkey: string): Promise<SigchainVerifiedState> {
   const device = await getDevicePubkeys()
   if (!device) throw new Error('Device keys are not unlocked')
-  if (device.signingPubkeyHex !== userPubkey) {
-    throw new Error('Identity initialisation must run on the device that created the user')
-  }
+  if (device.signingPubkeyHex !== userPubkey) throw new NotIdentityDeviceError()
 
   // Guard the chain this step signs over, not an earlier read of it: a server
   // that rolls the chain back between reads must not get a second genesis.
@@ -226,6 +271,7 @@ async function verifyDeviceIdentityNow(userPubkey: string): Promise<SigchainVeri
   const verified = await verifyAuthorisesDevice(userPubkey, links, device)
   await recordVerifiedHead(verified, links.map(toCryptoSigchainLink))
   assertNamesHeldKemKey(verified, device)
+  if (holdsPukEpoch(links)) recordSetupState(userPubkey, 'complete')
   return verified
 }
 
@@ -445,7 +491,53 @@ export function appendDeviceRemoval(userPubkey: string, target: { deviceId: stri
 export function ensureDeviceIdentity(userPubkey: string): Promise<SigchainVerifiedState> {
   return serialised(async () => {
     const links = await servedOwnChain(userPubkey)
-    if (!holdsPukEpoch(links)) return initializeUserIdentityNow(userPubkey)
-    return verifyDeviceIdentityNow(userPubkey)
+    if (holdsPukEpoch(links)) return verifyDeviceIdentityNow(userPubkey)
+    // A chain with no `puk_epoch` is a setup that never finished — this
+    // device's own, stopped part-way on an earlier start, or another device's.
+    // It is finished here, from the server's head, or the user is told (#4083).
+    try {
+      return await initializeUserIdentityNow(userPubkey)
+    } catch (err) {
+      recordSetupState(userPubkey, err instanceof NotIdentityDeviceError ? 'unfinishable' : 'unfinished')
+      throw err
+    }
   })
+}
+
+/** The first retry of an unfinished identity setup waits this long; each later one this much longer, up to the cap. */
+export const IDENTITY_RETRY_BASE_MS = 2_000
+const IDENTITY_RETRY_MAX_MS = 30_000
+/** Retries of a setup failing on something other than an unanswered request, before only the user's retry is left. */
+const IDENTITY_RETRY_ANSWERED_LIMIT = 5
+
+/**
+ * Run {@link ensureDeviceIdentity} for a signed-in, unlocked device, and keep
+ * running it while setup is unfinished (#4083): a request the server never
+ * answered is retried for as long as the session lasts, and any other failure
+ * of an unfinished setup a few times, with a growing pause. A finished chain
+ * that fails verification, or a setup only another device can finish, is
+ * reported and not retried. Returns the cancel, which stops further attempts.
+ */
+export function driveDeviceIdentity(userPubkey: string, onError: (err: unknown) => void): () => void {
+  let cancelled = false
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let answeredFailures = 0
+  const attempt = (n: number) => {
+    ensureDeviceIdentity(userPubkey).then(
+      () => undefined,
+      (err: unknown) => {
+        if (cancelled) return
+        onError(err)
+        const deferred = isDeferredRequest(err)
+        if (!deferred && identitySetupState(userPubkey) !== 'unfinished') return
+        if (!deferred && ++answeredFailures > IDENTITY_RETRY_ANSWERED_LIMIT) return
+        timer = setTimeout(() => attempt(n + 1), Math.min(IDENTITY_RETRY_BASE_MS * (n + 1), IDENTITY_RETRY_MAX_MS))
+      },
+    )
+  }
+  attempt(0)
+  return () => {
+    cancelled = true
+    if (timer) clearTimeout(timer)
+  }
 }

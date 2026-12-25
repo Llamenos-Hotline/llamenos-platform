@@ -5046,5 +5046,10 @@
     },
     "rekeyingRefusal": "Ce hub change ses clés après le retrait d'un membre. Rien n'a été envoyé : réessayez dans un instant.",
     "adminMemberlessRefusal": "Ce hub n'a pas d'administrateur : rien de ce que vous écrivez ne peut être enregistré (les messages des appelants dans les conversations existantes le sont toujours). Un membre qui peut gérer les rôles doit donner un rôle d'administrateur à un membre existant."
+  },
+  "identitySetup": {
+    "unfinishedTitle": "La configuration du compte n'est pas terminée",
+    "unfinishedBody": "Cet appareil n'a pas pu terminer la configuration des clés de chiffrement de votre compte. Certaines fonctions protégées ne marcheront pas tant que ce ne sera pas fait.",
+    "unfinishableBody": "La configuration de votre compte a commencé sur un autre appareil et ne s'est pas terminée. Connectez-vous sur cet appareil pour la terminer, ou demandez une nouvelle invitation à un administrateur."
   }
 }

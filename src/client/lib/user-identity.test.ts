@@ -37,7 +37,7 @@ import {
   type MockPukState,
 } from '../../../tests/mocks/sigchain-mock'
 import type { DeviceKeyState, PukCreateResult, StoredVerifiedSigchainHead, VerifiedSigchainHead } from './platform'
-import { ApiError } from './api/client'
+import { ApiError, NetworkError } from './api/client'
 
 interface Device {
   signingSeed: Uint8Array
@@ -143,7 +143,7 @@ vi.mock('./platform', async importOriginal => {
   }
 })
 
-const { appendDeviceRemoval, ensureDeviceIdentity, heldOwnUserChain, initializeUserIdentity, lostOwnLinks, pukChainRequest, replayLostUserLinks, toCryptoSigchainLink } = await import('./user-identity')
+const { appendDeviceRemoval, driveDeviceIdentity, ensureDeviceIdentity, heldOwnUserChain, identitySetupState, IDENTITY_RETRY_BASE_MS, initializeUserIdentity, NotIdentityDeviceError, lostOwnLinks, pukChainRequest, replayLostUserLinks, toCryptoSigchainLink } = await import('./user-identity')
 const { distributePukEnvelopes, appendSigchainLink, getSigchain } = await import('./api/identity')
 const { pukCreateFromState, sigchainCreateLinkFromState, userInitPayloadFromState } = await import('./platform')
 
@@ -570,5 +570,63 @@ describe('another member\'s user-chain links a restore lost (#3729)', () => {
     vi.mocked(appendSigchainLink).mockClear()
     expect(await replayLostUserLinks(user, held, 2)).toBe(0)
     expect(vi.mocked(appendSigchainLink)).not.toHaveBeenCalled()
+  })
+})
+
+describe('identity setup never stops at genesis (#4083)', () => {
+  it('finishes a setup whose envelope POST went unanswered, from the server\'s head: one genesis, one complete chain', async () => {
+    const device = newDevice('device-identity')
+    local.device = device
+    const user = device.keys.signingPubkeyHex
+    // The network drops under the PUK envelope POST, as in the 3-of-64 stall:
+    // the request is never answered (a NetworkError — no longer an offline queue entry).
+    vi.mocked(distributePukEnvelopes).mockRejectedValueOnce(new NetworkError('Failed to fetch'))
+    const errors: unknown[] = []
+    const initsBefore = vi.mocked(userInitPayloadFromState).mock.calls.length
+    const appendsBefore = vi.mocked(appendSigchainLink).mock.calls.length
+
+    const stop = driveDeviceIdentity(user, err => errors.push(err))
+    try {
+      await vi.waitFor(() => expect(identitySetupState(user)).toBe('unfinished'))
+      expect(server.links.map(l => l.linkType)).toEqual(['genesis'])
+      await vi.waitFor(() => expect(identitySetupState(user)).toBe('complete'), { timeout: IDENTITY_RETRY_BASE_MS * 3 })
+    } finally {
+      stop()
+    }
+
+    expectCompleteChain(device)
+    expect(errors).toHaveLength(1)
+    expect(errors[0]).toBeInstanceOf(NetworkError)
+    // The retry resumed the chain the server held: no second genesis was built or signed.
+    expect(vi.mocked(userInitPayloadFromState).mock.calls.length - initsBefore).toBe(1)
+    expect(vi.mocked(appendSigchainLink).mock.calls.slice(appendsBefore).filter(([, body]) => body.linkType === 'genesis')).toHaveLength(1)
+  })
+
+  it('records a finished chain as complete on every start', async () => {
+    const device = newDevice('device-identity')
+    local.device = device
+    await initializeUserIdentity(device.keys.signingPubkeyHex)
+    await ensureDeviceIdentity(device.keys.signingPubkeyHex)
+    expect(identitySetupState(device.keys.signingPubkeyHex)).toBe('complete')
+  })
+
+  it('tells a device that did not create the user how to recover, and does not retry what it cannot finish', async () => {
+    const creator = newDevice('device-creator')
+    local.device = creator
+    const user = creator.keys.signingPubkeyHex
+    await strandAfterGenesis(user)
+
+    local.device = newDevice('device-other')
+    const errors: unknown[] = []
+    const stop = driveDeviceIdentity(user, err => errors.push(err))
+    try {
+      await vi.waitFor(() => expect(identitySetupState(user)).toBe('unfinishable'))
+      await new Promise(resolve => setTimeout(resolve, IDENTITY_RETRY_BASE_MS + 500))
+    } finally {
+      stop()
+    }
+    expect(errors).toHaveLength(1)
+    expect(errors[0]).toBeInstanceOf(NotIdentityDeviceError)
+    expect(server.links.map(l => l.linkType)).toEqual(['genesis'])
   })
 })

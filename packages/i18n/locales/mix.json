@@ -5050,5 +5050,10 @@
     },
     "rekeyingRefusal": "Hub yo'o nchiñu llave tándi'i nxiko iin miembro. Ña ki'in nda'a: ndukú tuku iin xiin.",
     "adminMemberlessRefusal": "Hub yo'o koo administrador, ña kuu chuva'a ni iin tutu ña tee ní (tu'un ña sá'a ñayuu ña káná nu tu'un ña íyo xa, chuva'a va). Iin miembro ña kuu kunda'a roles kuni kuni ta'u iin rol administrador nda'a iin miembro ña íyo."
+  },
+  "identitySetup": {
+    "unfinishedTitle": "Kǒo ndíʼi tutu ndatíñu cuenta",
+    "unfinishedBody": "Aparato yóʼo kǒo kuchiño ndíʼi taniʼi ña llave cifrado ña cuenta noʼo. Sava ña tíñu ña kúndaa kǒo kachíñu nda ná ndíʼi.",
+    "unfinishableBody": "Tutu ndatíñu cuenta noʼo kixáʼa inka aparato ta kǒo ndíʼi. Kívi noʼo nuu aparato saá ña ná ndíʼi, á ndúkú noʼo inka invitación nuu iin administrador."
   }
 }

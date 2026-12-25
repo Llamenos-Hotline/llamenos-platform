@@ -5040,5 +5040,10 @@
     },
     "rekeyingRefusal": "This hub is re-keying after a member was removed. Nothing was sent: try again in a moment.",
     "adminMemberlessRefusal": "This hub has no admin, so nothing you write can be saved (a caller's messages on existing threads still are). A member who can manage roles must give an existing member an admin role."
+  },
+  "identitySetup": {
+    "unfinishedTitle": "Account setup is not finished",
+    "unfinishedBody": "This device could not finish setting up your account's encryption keys. Some protected features will not work until it does.",
+    "unfinishableBody": "Your account's setup was started on another device and did not finish. Sign in on that device to finish it, or ask an admin for a new invite."
   }
 }

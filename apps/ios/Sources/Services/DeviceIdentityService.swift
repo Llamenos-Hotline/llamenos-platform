@@ -22,6 +22,7 @@ import os
 /// Multi-hub axiom: the user sigchain is per user, not per hub; nothing here reads
 /// the active hub.
 @MainActor
+@Observable
 final class DeviceIdentityService {
     private let apiService: APIService
     private let cryptoService: CryptoService
@@ -29,8 +30,24 @@ final class DeviceIdentityService {
     private let logger = Logger(subsystem: "org.llamenos.hotline", category: "DeviceIdentity")
 
     /// The X-Wing key the verified chain was last seen to name for this device, this process.
-    private var verifiedKemKey: String?
-    private var inFlight: Task<Void, Error>?
+    @ObservationIgnored private var verifiedKemKey: String?
+    @ObservationIgnored private var inFlight: Task<Void, Error>?
+
+    /// Where this device's identity setup stands after the last attempt (#4083).
+    enum SetupState: Equatable {
+        /// The user's chain holds a `puk_epoch`.
+        case complete
+        /// The chain holds none, and the last attempt to finish it failed: it is retried,
+        /// and `IdentitySetupBanner` offers the user a retry.
+        case unfinished
+    }
+
+    /// Nil until an attempt has read the chain and either finished or failed to finish it.
+    /// A failure verifying a finished chain is not a setup state: it is logged where found.
+    private(set) var setupState: SetupState?
+
+    /// Attempts `ensureIdentityInBackground` makes while setup stays unfinished.
+    private static let backgroundAttempts = 5
 
     init(apiService: APIService, cryptoService: CryptoService, keychainService: KeychainService) {
         self.apiService = apiService
@@ -58,13 +75,21 @@ final class DeviceIdentityService {
         }
     }
 
-    /// Fire-and-forget form for the unlock and enrolment paths.
+    /// Fire-and-forget form for the unlock and enrolment paths. A setup that does not
+    /// finish (the network dropped under one of its requests) is tried again a few times,
+    /// each after a longer pause, resuming from the server's head; after that the banner's
+    /// retry and the next unlock are left (#4083).
     func ensureIdentityInBackground() {
         Task {
-            do {
-                try await ensureIdentity()
-            } catch {
-                logger.error("Device identity verification failed: \(error.localizedDescription, privacy: .public)")
+            for attempt in 1...Self.backgroundAttempts {
+                do {
+                    try await ensureIdentity()
+                    return
+                } catch {
+                    logger.error("Device identity verification failed: \(error.localizedDescription, privacy: .public)")
+                    guard setupState == .unfinished, attempt < Self.backgroundAttempts else { return }
+                    try? await Task.sleep(for: .seconds(Double(attempt) * 2))
+                }
             }
         }
     }
@@ -99,13 +124,19 @@ final class DeviceIdentityService {
         // earlier attempt left when the envelope POST or the epoch append failed,
         // is finished here rather than verified as if it were done.
         if !links.contains(where: { $0.linkType == SigchainLinkType.pukEpoch.rawValue }) {
-            links = try await initialiseIdentity(user: user, kem: kem, from: links)
+            do {
+                links = try await initialiseIdentity(user: user, kem: kem, from: links)
+            } catch {
+                setupState = .unfinished
+                throw error
+            }
         }
         let verified = try verifyAuthorises(user: user, links)
         try recordHead(user: user, verified, links: links)
         if verified.headSeq == links.count { try own.store(user: user, links: try rawLinks(links)) }
         try assertNamesHeldKemKey(verified, user: user, kem: kem)
         verifiedKemKey = kem
+        if links.contains(where: { $0.linkType == SigchainLinkType.pukEpoch.rawValue }) { setupState = .complete }
     }
 
     /// `links` verified in Rust as `user`'s chain, with this device among its active devices.

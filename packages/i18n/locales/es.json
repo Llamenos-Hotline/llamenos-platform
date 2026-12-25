@@ -5047,5 +5047,10 @@
     },
     "rekeyingRefusal": "Este hub está cambiando sus claves tras quitar a un miembro. No se envió nada: inténtalo de nuevo en un momento.",
     "adminMemberlessRefusal": "Este hub no tiene administrador, así que no se puede guardar nada de lo que escribas (los mensajes de quienes llaman en conversaciones existentes sí se siguen guardando). Un miembro que pueda gestionar roles debe dar a un miembro existente un rol de administrador."
+  },
+  "identitySetup": {
+    "unfinishedTitle": "La configuración de la cuenta no ha terminado",
+    "unfinishedBody": "Este dispositivo no pudo terminar de configurar las claves de cifrado de tu cuenta. Algunas funciones protegidas no funcionarán hasta que lo haga.",
+    "unfinishableBody": "La configuración de tu cuenta se inició en otro dispositivo y no terminó. Inicia sesión en ese dispositivo para terminarla o pide a un administrador una nueva invitación."
   }
 }

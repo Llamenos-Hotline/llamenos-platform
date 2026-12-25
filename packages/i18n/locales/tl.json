@@ -5047,5 +5047,10 @@
     },
     "rekeyingRefusal": "Nagpapalit ng mga susi ang hub na ito matapos alisin ang isang miyembro. Walang naipadala: subukan muli maya-maya.",
     "adminMemberlessRefusal": "Walang admin ang hub na ito, kaya hindi maiseseyb ang anumang isusulat mo (naiseseyb pa rin ang mga mensahe ng mga tumatawag sa mga kasalukuyang usapan). Ang isang miyembrong may kakayahang mamahala ng mga tungkulin ay dapat magbigay ng tungkuling admin sa isang kasalukuyang miyembro."
+  },
+  "identitySetup": {
+    "unfinishedTitle": "Hindi pa tapos ang pag-set up ng account",
+    "unfinishedBody": "Hindi natapos ng device na ito ang pag-set up ng mga encryption key ng iyong account. Hindi gagana ang ilang protektadong feature hangga't hindi ito natatapos.",
+    "unfinishableBody": "Sinimulan ang pag-set up ng iyong account sa ibang device at hindi ito natapos. Mag-sign in sa device na iyon para tapusin ito, o humingi ng bagong imbitasyon sa isang admin."
   }
 }

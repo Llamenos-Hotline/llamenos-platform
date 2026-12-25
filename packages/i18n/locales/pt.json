@@ -5046,5 +5046,10 @@
     },
     "rekeyingRefusal": "Este hub está trocando as chaves após a remoção de um membro. Nada foi enviado: tente novamente em instantes.",
     "adminMemberlessRefusal": "Este hub não tem administrador, então nada do que você escrever pode ser salvo (as mensagens de quem liga em conversas existentes continuam sendo salvas). Um membro que possa gerenciar funções deve dar a um membro existente uma função de administrador."
+  },
+  "identitySetup": {
+    "unfinishedTitle": "A configuração da conta não foi concluída",
+    "unfinishedBody": "Este dispositivo não conseguiu concluir a configuração das chaves de criptografia da sua conta. Alguns recursos protegidos não funcionarão até que isso aconteça.",
+    "unfinishableBody": "A configuração da sua conta foi iniciada em outro dispositivo e não foi concluída. Entre nesse dispositivo para concluí-la ou peça um novo convite a um administrador."
   }
 }
