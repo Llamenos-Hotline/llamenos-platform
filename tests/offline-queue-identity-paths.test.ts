@@ -11,11 +11,11 @@
  *
  * The lists are read as text: importing the desktop module would pull in Tauri.
  */
-import { afterEach, describe, expect, it } from 'bun:test'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { afterAll, describe, expect, it } from 'bun:test'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { mountedApi } from '../site/src/utils/worker-routes'
+import { cleanupTmpDirs, tmpDir } from './helpers/tmp'
 
 const ROOT = join(import.meta.dir, '..')
 const read = (path: string) => readFileSync(join(ROOT, path), 'utf8')
@@ -165,13 +165,11 @@ describe('NEVER_QUEUED_IDENTITY_PATHS (#4083)', () => {
  * key-material write the audit sees — a form it cannot read must throw, never pass.
  */
 describe('the key-material route audit reads every form a route can be declared in (#4087)', () => {
-  const dirs: string[] = []
-  afterEach(() => { for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }) })
+  afterAll(cleanupTmpDirs)
 
   /** A worker whose `app.ts` mounts `routes/leaf.ts` (and what the test adds) under `/api`. */
   function workerWith(files: Record<string, string>, appMount = "import { leaf } from './routes/leaf'\napi.route('/leaf', leaf)"): string {
-    const dir = mkdtempSync(join(tmpdir(), 'route-audit-'))
-    dirs.push(dir)
+    const dir = tmpDir('route-audit-')
     const write = (name: string, text: string) => {
       mkdirSync(dirname(join(dir, name)), { recursive: true })
       writeFileSync(join(dir, name), text)
