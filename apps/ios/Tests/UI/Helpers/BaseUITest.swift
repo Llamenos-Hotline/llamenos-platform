@@ -1039,15 +1039,18 @@ extension XCTestCase {
 extension BaseUITest {
 
     /// The launch argument that makes a 200pt banner land in the shell's banner area the
-    /// moment a finger goes down (`TestLateBanner`, UI_TESTING builds only).
+    /// moment a finger goes down on a one-tap control (`TestLateBanner`, UI_TESTING builds
+    /// only). Taps and scrolls elsewhere do not raise it, so reaching the control first is
+    /// safe.
     static let bannerOnPressArgument = "--test-banner-on-press"
 
     /// Put a finger down on `element` once it is settled, hold it while the late banner
     /// lands above it (`bannerOnPressArgument`), and lift it where it went down.
     ///
-    /// The hold is the gesture under test, not a wait: the banner lands on touch-down and is
-    /// laid out within a frame, so a one-second press spans it with room to spare. Without
-    /// the app's press hold, that banner would push the control 200pt down under the finger.
+    /// The hold is the gesture under test, not a wait: the banner lands on the control's
+    /// touch-down and is laid out within a frame, so a one-second press spans it with room
+    /// to spare. Without the app's press hold, that banner would push the control 200pt down
+    /// under the finger.
     /// Afterwards the banner must be on screen, proving the shift really was injected.
     func pressThroughLateBanner(
         _ element: XCUIElement, file: StaticString = #filePath, line: UInt = #line

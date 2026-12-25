@@ -210,6 +210,9 @@ private struct CommitOnPressBody: View {
                         // Once per press: the first update of a press finds it still false.
                         guard !isPressed else { return }
                         isPressed = true
+                        #if UI_TESTING
+                        OneTapPressSignal.post()
+                        #endif
                         configuration.trigger()
                     }
             )
@@ -301,7 +304,14 @@ private struct GuardedTapBody: View {
             )
             .simultaneousGesture(
                 DragGesture(minimumDistance: 0, coordinateSpace: .global)
-                    .updating($pressed) { _, isPressed, _ in isPressed = true }
+                    .updating($pressed) { _, isPressed, _ in
+                        // Once per press: the first update of a press finds it still false.
+                        guard !isPressed else { return }
+                        isPressed = true
+                        #if UI_TESTING
+                        OneTapPressSignal.post()
+                        #endif
+                    }
                     .onEnded { value in
                         // A press on a disabled control runs nothing, and that is not a miss.
                         guard isEnabled else { return }
@@ -334,12 +344,28 @@ struct MissedTapNotice: View {
 // MARK: - UI-test hook
 
 #if UI_TESTING
+/// Tells `TestLateBanner` that a finger went down on a one-tap control. UI_TESTING only.
+enum OneTapPressSignal {
+    static let didBegin = Notification.Name("OneTapPressSignal.didBegin")
+
+    /// Called by the one-tap button styles on the first update of a press, which is
+    /// touch-down. The window's `PressHoldRecognizer` sees the same touch in the same
+    /// dispatch, so the banner area is already held when the banner is laid out.
+    static func post() {
+        NotificationCenter.default.post(name: didBegin, object: nil)
+    }
+}
+
 /// UI-test hook (#4065). With the `--test-banner-on-press` launch argument, a 200pt banner
-/// lands in the shell's banner area the moment a finger first goes down, and stays: what a
-/// hub notice arriving mid-tap does. XCUITests press a one-tap control through it and
-/// assert the control still acted. Compiled only into UI_TESTING builds.
+/// lands in the shell's banner area the moment a finger goes down on a one-tap control
+/// (`CommitOnPressButtonStyle`, `GuardedTapButtonStyle`), and stays: what a hub notice
+/// arriving mid-tap does. XCUITests press a one-tap control through it and assert the
+/// control still acted. Compiled only into UI_TESTING builds.
+///
+/// It waits for a press on a one-tap control, not for any touch: a test reaches the control
+/// by tapping and scrolling first, and a banner those touches raised would already be laid
+/// out when the control is pressed, proving nothing about a banner landing mid-press.
 struct TestLateBanner: View {
-    @Environment(PressHold.self) private var pressHold: PressHold?
     @State private var shown = false
     private let enabled = ProcessInfo.processInfo.arguments.contains("--test-banner-on-press")
 
@@ -353,8 +379,8 @@ struct TestLateBanner: View {
                     .accessibilityIdentifier("test-late-banner")
             }
         }
-        .onChange(of: pressHold?.isHeld ?? false) { _, held in
-            if enabled, held { shown = true }
+        .onReceive(NotificationCenter.default.publisher(for: OneTapPressSignal.didBegin)) { _ in
+            if enabled { shown = true }
         }
     }
 }
