@@ -15,7 +15,6 @@ import org.llamenos.hotline.api.ApiException
 import org.llamenos.hotline.api.ApiService
 import org.llamenos.hotline.api.NetworkMonitor
 import org.llamenos.hotline.crypto.KeyValueStore
-import org.llamenos.protocol.HubChainConflictResponse
 import java.io.IOException
 import java.util.UUID
 import javax.inject.Inject
@@ -37,7 +36,6 @@ enum class QueuedOperationType {
     BAN_ADD,
     BAN_REMOVE,
     GENERIC_WRITE,
-    ROLE_CHANGE,
 }
 
 /**
@@ -72,16 +70,6 @@ data class QueuedOperation(
     /** Set once the server refuses the write: it is then kept, never resent, until the user discards it */
     val refusal: Refusal? = null,
 )
-
-/** The part of a queued chain append, and of a served chain link, that identifies the link. */
-@Serializable
-private data class LinkId(val hub: String, val seq: Int, val entryHash: String)
-
-@Serializable
-private data class QueuedAppend(val link: LinkId)
-
-@Serializable
-private data class ServedChain(val links: List<LinkId>)
 
 /**
  * Persists write operations when the network is unavailable and replays them
@@ -186,7 +174,7 @@ class OfflineQueue @Inject constructor(
     /**
      * Attempt to replay all pending operations in FIFO order.
      *
-     * - Applied (2xx, or a chain append the chain already holds): removed.
+     * - Applied (2xx): removed.
      * - Refused (any other 4xx but 401/408/426/429): kept with its [Refusal], never resent.
      * - Anything that says nothing about the write (401, 408, 426, 429, 5xx, network): stays pending.
      */
@@ -206,7 +194,7 @@ class OfflineQueue @Inject constructor(
                 }
 
                 try {
-                    send(api, op)
+                    api.requestRawNoContent(op.method, op.path, op.body)
                     remove(op.id)
                 } catch (e: ApiException) {
                     val refused = e.code in 400..499 && e.code !in RETRYABLE_CLIENT_ERRORS
@@ -230,36 +218,6 @@ class OfflineQueue @Inject constructor(
         } finally {
             _isReplaying.value = false
         }
-    }
-
-    /**
-     * Send [op]; returning means the server holds the write.
-     *
-     * A chain append is the one write whose conflict can prove that: its signed link carries its
-     * own hash. Any other head-moved answer is rethrown — the queue holds signed bytes it cannot
-     * re-sign, and another link has their seq, so sending them again could never succeed.
-     */
-    private suspend fun send(api: ApiService, op: QueuedOperation) {
-        try {
-            api.requestRawNoContent(op.method, op.path, op.body)
-        } catch (e: ApiException) {
-            if (!e.isChainHeadMoved || !chainHolds(api, op, e)) throw e
-        }
-    }
-
-    /**
-     * Whether the hub chain holds exactly the link [op] queued: the [conflict]'s head is that
-     * link, or the chain has moved past its seq and serves that link there. A failed chain read
-     * throws, and [replay] treats its answer like the write's own: never as applied.
-     */
-    private suspend fun chainHolds(api: ApiService, op: QueuedOperation, conflict: ApiException): Boolean {
-        val link = op.body
-            ?.let { runCatching { json.decodeFromString<QueuedAppend>(it).link }.getOrNull() }
-            ?: return false
-        val head = runCatching { json.decodeFromString<HubChainConflictResponse>(conflict.message).head }.getOrNull()
-        if (head != null && head.seq <= link.seq) return head.seq == link.seq && head.hash == link.entryHash
-        val served = api.request<ServedChain>("GET", api.hubPath(link.hub, "/api/chain?from=${link.seq}"))
-        return served.links.firstOrNull() == link
     }
 
     private fun backoffMs(attempts: Int): Long =
@@ -305,7 +263,6 @@ class OfflineQueue @Inject constructor(
     private fun classifyOperation(path: String, method: String): QueuedOperationType {
         val m = method.uppercase()
         return when {
-            path.endsWith("/chain") && m == "POST" -> QueuedOperationType.ROLE_CHANGE
             path.contains("/notes") && m == "POST" -> QueuedOperationType.NOTE_CREATE
             path.contains("/notes/") && m == "PATCH" -> QueuedOperationType.NOTE_UPDATE
             path.contains("/messages") && m == "POST" -> QueuedOperationType.MESSAGE_SEND

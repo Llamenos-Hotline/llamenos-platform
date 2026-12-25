@@ -2837,8 +2837,6 @@
     "pendingSyncMessageOne": "{{count}} operación esperando sincronización",
     "queueUnreadable": "No se pudieron leer las acciones guardadas sin conexión en este dispositivo, por lo que no se puede guardar nada nuevo sin conexión. Descártalas para continuar.",
     "refusedCode": "Código de error: {{code}}",
-    "refusedHeadMoved": "Los roles del hub cambiaron antes. Revísalos y vuelve a hacer este cambio si todavía lo necesitas.",
-    "refusedLastAdmin": "El hub se quedaría sin un administrador que pueda gestionar los roles y abrir sus registros.",
     "rejected": "No se guardó: el servidor lo rechazó",
     "relayReconnected": "Reconectado — recuperando eventos perdidos",
     "relayReconnecting": "Reconectando al servidor en tiempo real...",

@@ -33,6 +33,21 @@ final class DeviceIdentityService {
     @ObservationIgnored private var verifiedKemKey: String?
     @ObservationIgnored private var inFlight: Task<Void, Error>?
 
+    /// The envelope a `puk_epoch` claim is waiting to see stored: this device's address, the
+    /// claimed generation, the sealed bytes.
+    private struct PendingEnvelopeCheck: Equatable {
+        let deviceId: String
+        let generation: Int
+        let enc: String
+        let ct: String
+    }
+
+    /// Claims whose stored envelope this process has not yet seen to be the one sealed with the
+    /// claimed seed, by user (#4083). Set before the `puk_epoch` is sent, cleared only by a passing
+    /// check, and re-checked by every verification until then — so a setup is never recorded
+    /// complete while the server stores another seed's envelope under the claim.
+    @ObservationIgnored private var pendingEnvelopeChecks: [String: PendingEnvelopeCheck] = [:]
+
     /// Where this device's identity setup stands after the last attempt (#4083).
     enum SetupState: Equatable {
         /// The user's chain holds a `puk_epoch`.
@@ -62,6 +77,7 @@ final class DeviceIdentityService {
         case chainRolledBack
         case unreadableHead
         case noHeldHead
+        case pukEnvelopeMismatch
 
         var errorDescription: String? {
             switch self {
@@ -71,6 +87,7 @@ final class DeviceIdentityService {
             case .chainRolledBack: return "The server's sigchain does not extend the head this device verified"
             case .unreadableHead: return "The sigchain head this device recorded cannot be read"
             case .noHeldHead: return "No verified sigchain head is held for this user: a PUK operation needs one"
+            case .pukEnvelopeMismatch: return "The PUK envelope the server stores for this device is not the one sealed with the seed the chain claims"
             }
         }
     }
@@ -135,8 +152,10 @@ final class DeviceIdentityService {
         try recordHead(user: user, verified, links: links)
         if verified.headSeq == links.count { try own.store(user: user, links: try rawLinks(links)) }
         try assertNamesHeldKemKey(verified, user: user, kem: kem)
+        let claimed = links.contains(where: { $0.linkType == SigchainLinkType.pukEpoch.rawValue })
+        if claimed, let pending = pendingEnvelopeChecks[user] { try await checkStoredEnvelope(user: user, pending) }
         verifiedKemKey = kem
-        if links.contains(where: { $0.linkType == SigchainLinkType.pukEpoch.rawValue }) { setupState = .complete }
+        if claimed { setupState = .complete }
     }
 
     /// `links` verified in Rust as `user`'s chain, with this device among its active devices.
@@ -202,8 +221,12 @@ final class DeviceIdentityService {
             PukCreated.self, from: Data(try cryptoService.createInitialPuk(chainJson: try pukChainRequestJson(user: user, links: chain)).utf8)
         )
         let body = DistributePukEnvelopesBody(envelopes: [
+            // It names the seed it seals by the key the claim below names (#4083): the server
+            // supersedes an abandoned attempt's envelope with it, and refuses the claim while a
+            // stray one is stored.
             DistributePukEnvelopesBodyEnvelope(
                 deviceID: puk.deviceId,
+                dhPubkey: puk.pukState.dhPubkeyHex,
                 envelope: SharedAuthorEnvelope(ct: puk.envelope.ct, enc: puk.envelope.enc),
                 generation: puk.pukState.generation
             ),
@@ -217,8 +240,33 @@ final class DeviceIdentityService {
             "signPubkey": puk.pukState.signPubkeyHex,
             "dhPubkey": puk.pukState.dhPubkeyHex,
         ])
+        let pending = PendingEnvelopeCheck(
+            deviceId: puk.deviceId, generation: puk.pukState.generation, enc: puk.envelope.enc, ct: puk.envelope.ct
+        )
+        pendingEnvelopeChecks[user] = pending
         try await appendSigned(user: user, type: .pukEpoch, payloadJson: epoch, head: chain.last)
+        try await checkStoredEnvelope(user: user, pending)
         return try await sigchain(of: user)
+    }
+
+    /// Check the server stores, for this device, the envelope sealed with the claimed seed — byte
+    /// for byte, since Rust produced it together with the keys the claim names (#4083). The server
+    /// refuses a claim while a stored envelope seals another seed, and any other seed's envelope
+    /// after it; this is the client's own check that it did. Passing clears the pending check.
+    private func checkStoredEnvelope(user: String, _ pending: PendingEnvelopeCheck) async throws {
+        let stored: PukEnvelopeResponse = try await apiService.request(
+            method: "GET", path: "/api/puk/envelopes/\(pending.deviceId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? pending.deviceId)"
+        )
+        guard stored.userPubkey == user,
+              stored.deviceID == pending.deviceId,
+              stored.generation == pending.generation,
+              stored.envelope.enc.lowercased() == pending.enc.lowercased(),
+              stored.envelope.ct.lowercased() == pending.ct.lowercased()
+        else {
+            logger.error("The PUK envelope stored for \(pending.deviceId, privacy: .public) is not the one sealed with the claimed seed")
+            throw IdentityError.pukEnvelopeMismatch
+        }
+        if pendingEnvelopeChecks[user] == pending { pendingEnvelopeChecks[user] = nil }
     }
 
     // MARK: - Links

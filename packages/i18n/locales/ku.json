@@ -4488,8 +4488,6 @@
     "pendingSyncMessageOne": "{{count}} operation waiting to sync",
     "queueUnreadable": "Çalakiyên bê înternetê yên tomarkirî li ser vê amûrê nehatin xwendin, ji ber vê yekê nikare tiştekî nû bê înternetê were tomarkirin. Ji bo berdewamiyê wan jê bibe.",
     "refusedCode": "Koda çewtiyê: {{code}}",
-    "refusedHeadMoved": "Rolên navendê berê hatin guhertin. Wan kontrol bikin, heke hîn pêwîst be vê guhertinê dîsa bikin.",
-    "refusedLastAdmin": "Navend dê bê rêveberekî bima ku bikaribe rolan birêve bibe û qeydên wê veke.",
     "rejected": "Nehat tomarkirin: server red kir",
     "relayReconnected": "Reconnected — catching up on missed events",
     "relayReconnecting": "Reconnecting to real-time server...",

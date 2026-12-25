@@ -2837,8 +2837,6 @@
     "pendingSyncMessageOne": "{{count}} thao tác đang chờ đồng bộ",
     "queueUnreadable": "Không thể đọc các thao tác ngoại tuyến đã lưu trên thiết bị này, nên không thể lưu thêm thao tác mới khi ngoại tuyến. Hãy hủy chúng để tiếp tục.",
     "refusedCode": "Mã lỗi: {{code}}",
-    "refusedHeadMoved": "Vai trò trong hub đã thay đổi trước đó. Hãy kiểm tra, rồi thực hiện lại thay đổi này nếu bạn vẫn cần.",
-    "refusedLastAdmin": "Hub sẽ không còn quản trị viên nào có thể quản lý vai trò và mở hồ sơ của hub.",
     "rejected": "Chưa lưu: máy chủ đã từ chối",
     "relayReconnected": "Đã kết nối lại — đang đồng bộ sự kiện bị bỏ lỡ",
     "relayReconnecting": "Đang kết nối lại máy chủ thời gian thực...",

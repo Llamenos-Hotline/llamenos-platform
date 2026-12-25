@@ -4290,8 +4290,6 @@
     "pendingSyncMessageOne": "{{count}} operation waiting to sync",
     "queueUnreadable": "በዚህ መሣሪያ ላይ የተቀመጡ ከመስመር ውጭ እርምጃዎች ሊነበቡ አልቻሉም፣ ስለዚህ ከመስመር ውጭ ምንም አዲስ ነገር ማስቀመጥ አይቻልም። ለመቀጠል ይሰርዟቸው።",
     "refusedCode": "የስህተት ኮድ፦ {{code}}",
-    "refusedHeadMoved": "የሃቡ ሚናዎች ቀድመው ተቀይረዋል። ይፈትሿቸው፤ አሁንም ካስፈለገ ይህን ለውጥ እንደገና ያድርጉ።",
-    "refusedLastAdmin": "ሃቡ ሚናዎችን ማስተዳደር እና መዝገቦቹን መክፈት የሚችል አስተዳዳሪ ሳይኖረው ይቀር ነበር።",
     "rejected": "አልተቀመጠም፦ አገልጋዩ አልተቀበለውም",
     "relayReconnected": "Reconnected — catching up on missed events",
     "relayReconnecting": "Reconnecting to real-time server...",

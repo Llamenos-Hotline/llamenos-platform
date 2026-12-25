@@ -4560,8 +4560,6 @@
     "pendingSyncMessageOne": "{{count}} operation waiting to sync",
     "queueUnreadable": "Bu cihazda kayıtlı çevrimdışı işlemler okunamadı, bu nedenle çevrimdışıyken yeni bir şey kaydedilemiyor. Devam etmek için bunları silin.",
     "refusedCode": "Hata kodu: {{code}}",
-    "refusedHeadMoved": "Merkezdeki roller önce değişti. Rolleri kontrol edin, hâlâ gerekiyorsa bu değişikliği yeniden yapın.",
-    "refusedLastAdmin": "Merkez, rolleri yönetebilen ve kayıtlarını açabilen bir yöneticisiz kalırdı.",
     "rejected": "Kaydedilmedi: sunucu reddetti",
     "relayReconnected": "Reconnected — catching up on missed events",
     "relayReconnecting": "Reconnecting to real-time server...",

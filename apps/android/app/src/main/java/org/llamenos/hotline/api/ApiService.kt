@@ -40,6 +40,7 @@ import org.llamenos.hotline.telephony.SipConnectionParams
 import org.llamenos.protocol.AppendSigchainLinkBody
 import org.llamenos.protocol.DistributePukEnvelopesBody
 import org.llamenos.protocol.DistributePukEnvelopesResponse
+import org.llamenos.protocol.PukEnvelopeResponse
 import org.llamenos.protocol.HubChainConflictResponseCode
 import org.llamenos.protocol.HubIncidentListResponse
 import org.llamenos.protocol.SigchainLinkRecord
@@ -456,6 +457,10 @@ class ApiService @Inject constructor(
     /** Store PUK seed envelopes for devices the caller's sigchain authorises. */
     suspend fun distributePukEnvelopes(body: DistributePukEnvelopesBody): DistributePukEnvelopesResponse =
         request("POST", "/api/puk/envelopes", body)
+
+    /** The newest PUK envelope the server stores for [deviceId], a sigchain device ID of the caller's. */
+    suspend fun getPukEnvelope(deviceId: String): PukEnvelopeResponse =
+        request("GET", "/api/puk/envelopes/${java.net.URLEncoder.encode(deviceId, "UTF-8").replace("+", "%20")}")
 
     /**
      * Remove this device's push endpoint from the backend.

@@ -34,7 +34,6 @@ import org.llamenos.hotline.service.OfflineQueue
 import org.llamenos.hotline.service.QueuedOperation
 import org.llamenos.hotline.service.QueuedOperationType
 import org.llamenos.hotline.service.Refusal
-import org.llamenos.protocol.HubChainConflictResponseCode
 
 /**
  * Animated banner that appears at the top of the screen when the device is offline,
@@ -166,18 +165,14 @@ private fun RefusedOperation(operation: QueuedOperation, onDismiss: () -> Unit) 
 }
 
 /**
- * The reason, localized by the server's error code. The server's own message is English and is
- * never shown: a code with no wording here, or no code at all, is named as it is.
+ * The reason, named by the server's error code (or the status, when it sent none). The server's
+ * own message is English and is never shown.
  */
 @Composable
-private fun refusalReason(refusal: Refusal): String = when (refusal.code) {
-    HubChainConflictResponseCode.ChainLastAdmin.value -> stringResource(R.string.offline_refused_last_admin)
-    HubChainConflictResponseCode.ChainHeadMoved.value -> stringResource(R.string.offline_refused_head_moved)
-    else -> stringResource(R.string.offline_refused_code, refusal.code ?: "HTTP ${refusal.status}")
-}
+private fun refusalReason(refusal: Refusal): String =
+    stringResource(R.string.offline_refused_code, refusal.code ?: "HTTP ${refusal.status}")
 
 private fun QueuedOperationType.labelRes(): Int? = when (this) {
-    QueuedOperationType.ROLE_CHANGE -> R.string.users_role
     QueuedOperationType.NOTE_CREATE, QueuedOperationType.NOTE_UPDATE -> R.string.cases_timeline_filter_note
     QueuedOperationType.MESSAGE_SEND -> R.string.cases_timeline_filter_message
     QueuedOperationType.SHIFT_TOGGLE -> R.string.nav_shifts

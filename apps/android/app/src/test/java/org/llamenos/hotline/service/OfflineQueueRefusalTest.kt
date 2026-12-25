@@ -4,6 +4,8 @@ import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.llamenos.hotline.InMemoryKeyValueStore
@@ -17,18 +19,10 @@ import org.llamenos.hotline.api.NetworkMonitor
  */
 class OfflineQueueRefusalTest {
 
-    private val chainPath = "/api/hubs/hub-a/chain"
-    private val ourHash = "a".repeat(64)
-    private val theirHash = "b".repeat(64)
+    private val notePath = "/api/hubs/hub-a/notes"
+    private val queuedNote = """{"encryptedContent":"abc"}"""
 
-    /** The signed role link this device queued at seq 5. */
-    private val queuedLink = """{"link":{"hub":"hub-a","seq":5,"entryHash":"$ourHash"}}"""
-
-    private val lastAdmin =
-        Answer(409, """{"error":"After this link no member of the hub could manage roles","code":"chain_last_admin"}""")
-
-    private fun headMoved(seq: Int, hash: String) =
-        Answer(409, """{"error":"The hub chain head moved","code":"chain_head_moved","head":{"seq":$seq,"hash":"$hash"}}""")
+    private val conflict = Answer(409, """{"error":"The note's author no longer holds the hub","code":"note_conflict"}""")
 
     private val store = InMemoryKeyValueStore()
     private val networkMonitor = mockk<NetworkMonitor> {
@@ -39,31 +33,31 @@ class OfflineQueueRefusalTest {
         OfflineQueue(store, networkMonitor).also { it.apiService = backend.apiService }
 
     @Test
-    fun `a queued role change refused as chain_last_admin stays in the queue`() = runTest {
-        val backend = ScriptedBackend { lastAdmin }
+    fun `a queued write refused with a code stays in the queue`() = runTest {
+        val backend = ScriptedBackend { conflict }
         val queue = queueAgainst(backend)
-        val id = queue.enqueue(chainPath, "POST", queuedLink)
+        val id = queue.enqueue(notePath, "POST", queuedNote)
 
         queue.replay()
 
         assertEquals("the refused change must not vanish", listOf(id), queue.getQueue().map { it.id })
         assertEquals("marked failed", listOf(id), queue.refused.value.map { it.id })
-        assertEquals("with the server's reason", Refusal(409, "chain_last_admin"), queue.refused.value.single().refusal)
-        assertEquals(QueuedOperationType.ROLE_CHANGE, queue.refused.value.single().type)
+        assertEquals("with the server's reason", Refusal(409, "note_conflict"), queue.refused.value.single().refusal)
+        assertEquals(QueuedOperationType.NOTE_CREATE, queue.refused.value.single().type)
         assertEquals("it is no longer waiting to sync", 0, queue.pendingCount.value)
         val restarted = queueAgainst(backend)
         assertEquals(
             "and must still be refused after the app restarts",
-            listOf(Refusal(409, "chain_last_admin")),
+            listOf(Refusal(409, "note_conflict")),
             restarted.refused.value.map { it.refusal },
         )
     }
 
     @Test
     fun `discarding a refusal is the one way it leaves the queue`() = runTest {
-        val backend = ScriptedBackend { lastAdmin }
+        val backend = ScriptedBackend { conflict }
         val queue = queueAgainst(backend)
-        queue.enqueue(chainPath, "POST", queuedLink)
+        queue.enqueue(notePath, "POST", queuedNote)
         queue.replay()
 
         queue.remove(queue.refused.value.single().id)
@@ -74,14 +68,14 @@ class OfflineQueueRefusalTest {
 
     @Test
     fun `a refusal is not sent again by a later replay`() = runTest {
-        val backend = ScriptedBackend { lastAdmin }
+        val backend = ScriptedBackend { conflict }
         val queue = queueAgainst(backend)
-        queue.enqueue(chainPath, "POST", queuedLink)
+        queue.enqueue(notePath, "POST", queuedNote)
 
         queue.replay()
         queue.replay()
 
-        assertEquals(1, backend.posts(chainPath).size)
+        assertEquals(1, backend.posts(notePath).size)
         assertEquals(1, queue.getQueue().size)
     }
 
@@ -111,85 +105,40 @@ class OfflineQueueRefusalTest {
 
     @Test
     fun `an operation the server accepts is dequeued`() = runTest {
-        val backend = ScriptedBackend { Answer(201, """{"head":{"seq":5,"hash":"$ourHash"}}""") }
+        val backend = ScriptedBackend { Answer(201, """{"id":"n1"}""") }
         val queue = queueAgainst(backend)
-        queue.enqueue(chainPath, "POST", queuedLink)
+        queue.enqueue(notePath, "POST", queuedNote)
 
         queue.replay()
 
         assertEquals(emptyList<QueuedOperation>(), queue.getQueue())
     }
 
+    /**
+     * #4083: a hub chain append is never held — the queue refuses it at enqueue, and one an
+     * earlier build stored is dropped on replay, never sent: its signed link was made over a head
+     * the chain has since moved past, and a group_epoch among them would claim a key whose wraps
+     * were never stored.
+     */
     @Test
-    fun `a head-moved conflict naming the queued link as the head is already applied`() = runTest {
-        val backend = ScriptedBackend { headMoved(5, ourHash) }
+    fun `a hub chain append is never queued, and one an earlier build stored is dropped unsent`() = runTest {
+        val chainPath = "/api/hubs/hub-a/chain"
+        val link = """{"link":{"hub":"hub-a","seq":5,"entryHash":"${"a".repeat(64)}"}}"""
+        val backend = ScriptedBackend { Answer(201, "{}") }
+        assertEquals(null, queueAgainst(backend).enqueue(chainPath, "POST", link))
+
+        val stored = QueuedOperation(
+            id = "stored", type = QueuedOperationType.GENERIC_WRITE, path = chainPath, method = "POST",
+            body = link, queuedAt = "2026-12-01T00:00:00Z",
+        )
+        store.store("offline-queue", Json.encodeToString(listOf(stored)))
         val queue = queueAgainst(backend)
-        queue.enqueue(chainPath, "POST", queuedLink)
-
-        queue.replay()
-
-        assertEquals(emptyList<QueuedOperation>(), queue.getQueue())
-        assertEquals("the head alone proves it: no chain read", listOf("POST"), backend.sent.map { it.method })
-    }
-
-    @Test
-    fun `a head-moved conflict whose chain holds the queued link further back is already applied`() = runTest {
-        val backend = ScriptedBackend {
-            if (it.method == "GET") {
-                Answer(200, """{"links":[{"hub":"hub-a","seq":5,"entryHash":"$ourHash"}],"head":{"seq":7,"hash":"$theirHash"},"hasMore":false}""")
-            } else {
-                headMoved(7, theirHash)
-            }
-        }
-        val queue = queueAgainst(backend)
-        queue.enqueue(chainPath, "POST", queuedLink)
-
-        queue.replay()
-
-        assertEquals(emptyList<QueuedOperation>(), queue.getQueue())
-        assertEquals(chainPath to "from=5", backend.sent.last().path to backend.sent.last().query)
-    }
-
-    @Test
-    fun `a head-moved conflict where another link took the seq stays in the queue`() = runTest {
-        val backend = ScriptedBackend {
-            if (it.method == "GET") {
-                Answer(200, """{"links":[{"hub":"hub-a","seq":5,"entryHash":"$theirHash"}],"head":{"seq":5,"hash":"$theirHash"},"hasMore":false}""")
-            } else {
-                headMoved(5, theirHash)
-            }
-        }
-        val queue = queueAgainst(backend)
-        queue.enqueue(chainPath, "POST", queuedLink)
-
-        queue.replay()
-        queue.replay()
-
         assertEquals(1, queue.getQueue().size)
-        assertEquals("the same signed bytes can never take that seq", 1, backend.posts(chainPath).size)
-        assertEquals(Refusal(409, "chain_head_moved"), queue.refused.value.single().refusal)
-    }
-
-    @Test
-    fun `a head-moved conflict that cannot be checked is kept and asked again`() = runTest {
-        var chainReadable = false
-        val backend = ScriptedBackend {
-            when {
-                it.method != "GET" -> headMoved(7, theirHash)
-                chainReadable -> Answer(200, """{"links":[{"hub":"hub-a","seq":5,"entryHash":"$ourHash"}],"hasMore":false}""")
-                else -> Answer(500, """{"error":"Internal server error"}""")
-            }
-        }
-        val queue = queueAgainst(backend)
-        queue.enqueue(chainPath, "POST", queuedLink)
 
         queue.replay()
-        assertEquals("unproven is not applied", 1, queue.getQueue().size)
-        assertEquals("nor refused: it is asked again", 1, queue.pendingCount.value)
 
-        chainReadable = true
-        queue.replay()
         assertEquals(emptyList<QueuedOperation>(), queue.getQueue())
+        assertEquals("never sent", 0, backend.sent.size)
     }
 
     @Test

@@ -2837,8 +2837,6 @@
     "pendingSyncMessageOne": "{{count}} operasyon naghihintay ng sync",
     "queueUnreadable": "Hindi mabasa ang mga offline na aksyong naka-save sa device na ito, kaya walang bagong maisi-save offline. Itapon ang mga ito para magpatuloy.",
     "refusedCode": "Code ng error: {{code}}",
-    "refusedHeadMoved": "Nauna nang nagbago ang mga tungkulin sa hub. Suriin ang mga ito, saka gawing muli ang pagbabagong ito kung kailangan pa.",
-    "refusedLastAdmin": "Mawawalan ang hub ng admin na makakapamahala ng mga tungkulin at makakabukas ng mga tala nito.",
     "rejected": "Hindi na-save: tinanggihan ito ng server",
     "relayReconnected": "Nakakonekta muli — kinukuha ang mga nalalagpasang event",
     "relayReconnecting": "Kumokonekta muli sa real-time server...",

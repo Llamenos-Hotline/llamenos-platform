@@ -4507,8 +4507,6 @@
     "pendingSyncMessageOne": "{{count}} operation waiting to sync",
     "queueUnreadable": "Man xtikir ta xtzijoxik ri taq b'anoj ri xyakoj majun okem pa re samajib'al re', rumal ri' man xtikir ta kayakox k'ak'a' majun okem. Tiyuj taq ri' rech katisamajix na.",
     "refusedCode": "Retal ri sachoj: {{code}}",
-    "refusedHeadMoved": "Nab'e xk'ex ri taq ruk'amal pa ri hub. Tanik'oj, k'a te ri' tab'ana' chik we k'ex we k'a rajawaxik.",
-    "refusedLastAdmin": "Ri hub man kak'oji' ta chi jun k'amal b'e rech ketikir keunuk' ri taq ruk'amal xuqujeʼ kejaq ri taq tz'ib'.",
     "rejected": "Man xyak taj: ri servidor man xuk'ulu taj",
     "relayReconnected": "Reconnected — catching up on missed events",
     "relayReconnecting": "Reconnecting to real-time server...",

@@ -90,6 +90,7 @@ class IdentityWritesNeverQueuedTest {
                     listOf(
                         DistributePukEnvelopesBodyEnvelope(
                             deviceID = "device-1",
+                            dhPubkey = "ef".repeat(32),
                             envelope = SharedAuthorEnvelope(ct = "cd".repeat(48), enc = "ab".repeat(32)),
                             generation = 1,
                         ),

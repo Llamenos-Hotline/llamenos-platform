@@ -3229,8 +3229,6 @@
     "pendingSyncMessageOne": "{{count}} operation waiting to sync",
     "queueUnreadable": "Ñá ni̱ kúu ndaskíꞌin acciones ni̱ chikaa ñá íyo conexión nuu aparato yóꞌo, ña̱ ñá ku̱u chikaa ña̱ yáꞌa ñá íyo conexión. Xíta ná kuaꞌan noꞌó.",
     "refusedCode": "Código ña̱ falla: {{code}}",
-    "refusedHeadMoved": "Rol ña̱ hub ni̱ nasama xíꞌna. Koto va ña, ta nasama tuku ña yóꞌo tú kúni̱ ka ña.",
-    "refusedLastAdmin": "Hub ña ku koo iin administrador ña̱ kúu kaka rol ta nuná registro ña̱.",
     "rejected": "Ñá ni̱ chikaa: servidor ñá ni̱ kíꞌin ña",
     "relayReconnected": "Reconnected — catching up on missed events",
     "relayReconnecting": "Reconnecting to real-time server...",
