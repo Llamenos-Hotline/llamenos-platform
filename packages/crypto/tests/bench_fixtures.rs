@@ -162,7 +162,15 @@ fn a_header_is_re_wrapped_to_its_own_groups_current_epoch() {
         )
         .unwrap();
     let moved = kr
-        .rewrap(FORMAT, &doc, Tier::Summary, &sealed.headers[0], &admin)
+        .rewrap(
+            FORMAT,
+            &doc,
+            Tier::Summary,
+            &sealed.headers[0],
+            &admin,
+            None,
+            None,
+        )
         .unwrap();
     assert_eq!(moved.rid, sealed.headers[0].rid);
     let mut again = sealed.clone();
