@@ -12,7 +12,8 @@
 //! lying server costs availability (work not served, or a deletion of what
 //! nobody current reads), never a wrap to a reader the device cannot prove.
 //!
-//! Op `judgeTiers` (see [`super::server_call`]).
+//! Ops `judgeTiers` (the pass) and `judgeHeaderWrite` (the write guard on a
+//! posted header, [`WorkView::judge_write`]); see [`super::server_call`].
 
 use std::collections::{BTreeMap, BTreeSet};
 
