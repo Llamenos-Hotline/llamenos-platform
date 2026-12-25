@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import LocalAuthentication
 import Security
@@ -257,6 +258,42 @@ final class KeychainService: @unchecked Sendable {
             delete(key: key)
         }
         deleteHubChainRecords()
+    }
+
+    // MARK: - Pending wipe (#4065)
+
+    /// The marker for a wipe whose delete has not taken. Tests point it at a temporary file.
+    var pendingWipe: PendingWipe = .app
+
+    /// What ``identityFingerprint()`` answers when no identity is stored.
+    static let noIdentity = "none"
+
+    /// Names the identity stored here, for ``PendingWipe``: a SHA-256 of its PIN-encrypted keys
+    /// (already ciphertext, so the hash says nothing about the user), or ``noIdentity``. A new
+    /// identity has new keys, so it never matches the one a wipe was for.
+    func identityFingerprint() -> String {
+        guard let keys = try? retrieve(key: KeychainKey.encryptedKeys) else { return Self.noIdentity }
+        return SHA256.hash(data: keys).map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// Whether a panic or remote wipe of the identity stored now is still owed: no unlock may
+    /// go ahead while it is. A marker naming another identity is left from a wipe that took
+    /// (only the marker's removal did not), and is dropped here, never acted on.
+    func wipeIsOutstanding() -> Bool {
+        guard let recorded = pendingWipe.recordedIdentity else { return false }
+        if recorded == identityFingerprint() { return true }
+        pendingWipe.clear()
+        return false
+    }
+
+    /// The Keychain step of a panic or remote wipe: ``deleteAll()``, with the marker written
+    /// ahead (so a delete that fails, or a process that ends part-way, is retried at the next
+    /// launch and before every unlock) and removed once the delete has taken.
+    func deleteAllForWipe() -> Bool {
+        pendingWipe.record(identity: identityFingerprint())
+        guard deleteAll() else { return false }
+        pendingWipe.clear()
+        return true
     }
 
     /// Delete all items for this service. Used during account reset / logout. Answers whether

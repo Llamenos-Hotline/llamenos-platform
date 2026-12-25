@@ -5052,7 +5052,7 @@
     "panicWipeNotStarted": "L'effacement d'urgence n'a pas démarré. Appuyez à nouveau.",
     "callNotEnded": "Appel non terminé. Appuyez à nouveau sur Raccrocher.",
     "banNotStarted": "Bannir et raccrocher ne s'est pas ouvert. Appuyez à nouveau.",
-    "lockFailedClosed": "L'application n'a pas pu se verrouiller ; elle s'est donc fermée pour effacer vos clés de la mémoire.",
+    "lockFailedClosed": "L'application s'est fermée pendant le verrouillage ; elle ne s'est peut-être pas verrouillée. La fermeture a effacé vos clés de la mémoire.",
     "wipeIncomplete": "L'effacement ne s'est pas terminé. Vos clés protégées par PIN sont toujours enregistrées sur cet appareil. Redémarrez l'application et réessayez, ou désinstallez-la."
   }
 }

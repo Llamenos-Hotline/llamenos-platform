@@ -5052,7 +5052,7 @@
     "panicWipeNotStarted": "Die Notfalllöschung wurde nicht gestartet. Tippen Sie erneut darauf.",
     "callNotEnded": "Anruf nicht beendet. Tippen Sie erneut auf Auflegen.",
     "banNotStarted": "Sperren und Auflegen wurde nicht geöffnet. Tippen Sie erneut darauf.",
-    "lockFailedClosed": "Die App konnte nicht sperren und hat sich deshalb beendet, um Ihre Schlüssel aus dem Speicher zu löschen.",
+    "lockFailedClosed": "Die App wurde beim Sperren beendet und ist daher möglicherweise nicht gesperrt worden. Das Beenden hat Ihre Schlüssel aus dem Speicher gelöscht.",
     "wipeIncomplete": "Das Löschen wurde nicht abgeschlossen. Ihre mit PIN geschützten Schlüssel sind noch auf diesem Gerät gespeichert. Starten Sie die App neu und versuchen Sie es erneut, oder deinstallieren Sie die App."
   }
 }

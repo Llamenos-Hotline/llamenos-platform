@@ -12,6 +12,7 @@ enum AuthError: LocalizedError {
     case biometricNotAvailable
     case hubURLRequired
     case identityAlreadyExists
+    case wipeOutstanding
 
     var errorDescription: String? {
         switch self {
@@ -33,6 +34,11 @@ enum AuthError: LocalizedError {
             return NSLocalizedString("error_hub_url_required", comment: "Hub URL is required")
         case .identityAlreadyExists:
             return NSLocalizedString("error_identity_exists", comment: "An identity already exists")
+        case .wipeOutstanding:
+            return NSLocalizedString(
+                "one_tap_wipe_incomplete",
+                comment: "The wipe did not finish. Your PIN-protected keys are still stored on this device."
+            )
         }
     }
 }
@@ -75,8 +81,8 @@ final class AuthService {
 
     // MARK: - State Loading
 
-    /// Load persisted auth state from Keychain on startup.
-    private func loadPersistedState() {
+    /// Load persisted auth state from Keychain on startup, and again after a wipe has run.
+    func loadPersistedState() {
         do {
             hasStoredKeys = try keychainService.retrieve(key: KeychainKey.encryptedKeys) != nil
             hubURL = try keychainService.retrieveString(key: KeychainKey.hubURL)
@@ -185,12 +191,26 @@ final class AuthService {
     /// Unlock the stored device identity using the user's PIN.
     /// Decrypts device keys from Keychain and loads them into Rust crypto state.
     func unlockWithPIN(_ pin: String) throws {
+        // Keys a panic or remote wipe was meant to destroy are never unlocked (#4065).
+        if let done = finishOutstandingWipe() {
+            throw done ? AuthError.noStoredKeys : AuthError.wipeOutstanding
+        }
         guard let jsonData = try keychainService.retrieve(key: KeychainKey.encryptedKeys) else {
             throw AuthError.noStoredKeys
         }
 
         let encrypted = try JSONDecoder().decode(EncryptedDeviceKeys.self, from: jsonData)
         _ = try cryptoService.unlockWithPin(data: encrypted, pin: pin)
+    }
+
+    /// Retries the Keychain delete of a panic or remote wipe that has not taken yet (#4065).
+    /// Answers nil when none is owed for the identity stored now; otherwise whether the keys
+    /// are gone now. While it answers false, nothing may unlock.
+    func finishOutstandingWipe() -> Bool? {
+        guard keychainService.wipeIsOutstanding() else { return nil }
+        let done = keychainService.deleteAllForWipe()
+        loadPersistedState()
+        return done
     }
 
     // MARK: - Biometric Unlock

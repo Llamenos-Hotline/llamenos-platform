@@ -1,3 +1,4 @@
+import Security
 import XCTest
 @testable import Llamenos
 
@@ -35,6 +36,7 @@ final class WipeServiceTests: XCTestCase {
         URLCache.shared = Self.makeCachingCache(directory: cacheStoreDirectory)
 
         let keychain = KeychainService()
+        keychain.pendingWipe = Self.libraryPendingWipe()
         let crypto = CryptoService()
         let api = APIService(cryptoService: crypto, hubContext: HubContext())
         let wake = WakeKeyService(keychainService: keychain, cryptoService: crypto, apiService: api)
@@ -290,6 +292,58 @@ final class WipeServiceTests: XCTestCase {
             FileManager.default.fileExists(atPath: cacheFile.path),
             "Caches directory should be cleared after wipeAll"
         )
+    }
+
+    // MARK: - A wipe that does not take (#4065)
+
+    /// A pending-wipe marker in Library, which a wipe never clears (unlike the temporary
+    /// directory), so it survives the wipe it records, as the app's does.
+    private static func libraryPendingWipe() -> PendingWipe {
+        PendingWipe(
+            marker: FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask)[0]
+                .appendingPathComponent("test-pending-wipe-\(UUID().uuidString)")
+        )
+    }
+
+    func testAWipeWhoseKeychainDeleteFailsIsRecordedUntilItTakes() throws {
+        let auth = AuthService(cryptoService: cryptoService, keychainService: keychainService)
+        _ = try auth.createNewIdentity(pin: "12345678", enableBiometric: false)
+        let identity = keychainService.identityFingerprint()
+        defer {
+            keychainService.secItemDelete = { SecItemDelete($0) }
+            keychainService.deleteAll()
+            keychainService.pendingWipe.clear()
+        }
+        keychainService.secItemDelete = { _ in errSecInteractionNotAllowed }
+
+        XCTAssertFalse(wipeService.wipeAll(), "the wipe is not reported as done")
+        XCTAssertEqual(keychainService.pendingWipe.recordedIdentity, identity, "it is recorded for the identity it was for")
+        XCTAssertTrue(keychainService.wipeIsOutstanding())
+
+        keychainService.secItemDelete = { SecItemDelete($0) }
+        XCTAssertTrue(wipeService.wipeAll())
+        XCTAssertNil(keychainService.pendingWipe.recordedIdentity, "a wipe that took leaves nothing owed")
+    }
+
+    /// The next launch runs an unfinished wipe again before anything can unlock.
+    func testAWipeAnEarlierRunDidNotFinishIsFinishedAtLaunch() throws {
+        let marker = Self.libraryPendingWipe()
+        keychainService.pendingWipe = marker
+        let auth = AuthService(cryptoService: cryptoService, keychainService: keychainService)
+        _ = try auth.createNewIdentity(pin: "12345678", enableBiometric: false)
+        cryptoService.lock()
+        defer {
+            keychainService.deleteAll()
+            marker.clear()
+        }
+        marker.record(identity: keychainService.identityFingerprint())
+
+        let state = AppState(hubContext: HubContext(), pendingWipe: marker)
+
+        XCTAssertNil(try keychainService.retrieve(key: KeychainKey.encryptedKeys), "the keys are destroyed at launch")
+        XCTAssertNil(marker.recordedIdentity)
+        XCTAssertEqual(state.authStatus, .unauthenticated)
+        XCTAssertFalse(state.showWipeIncompleteNotice)
     }
 
     // MARK: - logout

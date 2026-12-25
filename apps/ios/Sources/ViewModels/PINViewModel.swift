@@ -65,6 +65,8 @@ final class PINViewModel {
     private let authService: AuthService
     private let keychainService: KeychainService
     private let onSuccess: () -> Void
+    /// A wipe that was outstanding took during an unlock attempt: the keys are gone.
+    private let onWiped: () -> Void
 
     /// Current mode (set or unlock).
     let mode: PINMode
@@ -158,11 +160,13 @@ final class PINViewModel {
         mode: PINMode,
         authService: AuthService,
         keychainService: KeychainService? = nil,
+        onWiped: @escaping () -> Void = {},
         onSuccess: @escaping () -> Void
     ) {
         self.mode = mode
         self.authService = authService
         self.keychainService = keychainService ?? authService.keychainService
+        self.onWiped = onWiped
         self.onSuccess = onSuccess
     }
 
@@ -266,11 +270,24 @@ final class PINViewModel {
         }
     }
 
-    /// A lockout wipe that has not taken yet (its Keychain delete failed, #4065) refuses every
-    /// unlock, the right PIN included: the attempt limit was reached, and a wipe that failed
-    /// must never give the guesses back. It retries the wipe instead, and answers whether the
-    /// unlock was refused.
+    /// A wipe that has not taken yet (its Keychain delete failed, #4065) refuses every unlock,
+    /// the right PIN included, retries the wipe instead, and answers whether the unlock was
+    /// refused. A panic or remote wipe is recorded on disk (``PendingWipe``): keys an admin or
+    /// the user ordered destroyed are never unlocked. A lockout wipe is recorded by the attempt
+    /// counter: the limit was reached, and a wipe that failed must never give the guesses back.
     private func refusedForOutstandingWipe() -> Bool {
+        if let done = authService.finishOutstandingWipe() {
+            if done {
+                errorMessage = NSLocalizedString("panic_wipe_message", comment: "All data has been wiped")
+                onWiped()
+            } else {
+                errorMessage = NSLocalizedString(
+                    "one_tap_wipe_incomplete",
+                    comment: "The wipe did not finish. Your PIN-protected keys are still stored on this device."
+                )
+            }
+            return true
+        }
         guard PINLockout.shouldWipeKeys(forAttempts: failedAttempts) else { return false }
         handleFailedAttempt()
         return true

@@ -82,8 +82,9 @@ final class AppState {
     /// Whether the app is currently locked (background timeout or manual lock).
     /// Distinct from authStatus == .locked because it tracks the explicit "needs re-auth" state.
     var isLocked: Bool = false
-    /// The last run closed itself because a lock could not clear the device keys (#4065,
-    /// ``HardLock``). Read at launch; the app says so until the user dismisses it
+    /// The last run ended while a lock was clearing the device keys (#4065, ``HardLock``): it
+    /// could not clear them and closed itself, or the OS ended it mid-lock, so it may not have
+    /// locked. Read at launch; the app says so until the user dismisses it
     /// (``dismissLockFailureNotice()``), and only that forgets it.
     var showLockFailureNotice: Bool = LockFailureNotice.app.isRecorded
     /// A wipe, logout or identity reset whose Keychain delete did not take, even on its
@@ -147,10 +148,13 @@ final class AppState {
 
     // MARK: - Initialization
 
-    init(hubContext: HubContext) {
+    /// `pendingWipe` is where an unfinished wipe is recorded; tests point it somewhere
+    /// temporary.
+    init(hubContext: HubContext, pendingWipe: PendingWipe = .app) {
         self.hubContext = hubContext
         let crypto = CryptoService()
         let keychain = KeychainService()
+        keychain.pendingWipe = pendingWipe
         let api = APIService(cryptoService: crypto, hubContext: hubContext)
         let accessMonitor = DeviceAccessMonitor(keychain: keychain)
         api.accessMonitor = accessMonitor
@@ -232,6 +236,18 @@ final class AppState {
             Task { @MainActor in
                 guard let self, !self.accessEnded else { return }
                 await self.checkDeviceAccess()
+            }
+        }
+
+        // A panic or remote wipe an earlier run did not finish (its Keychain delete failed, or
+        // the process ended part-way) runs again before anything can unlock (#4065).
+        if keychain.wipeIsOutstanding() {
+            let wiped = wipeService.wipeAll()
+            auth.loadPersistedState()
+            if !wiped {
+                logger.error("An interrupted wipe still does not clear the Keychain; the stored keys remain")
+                showWipeIncompleteNotice = true
+                isLocked = true
             }
         }
 

@@ -262,3 +262,98 @@ struct LockoutWipeFailureTests {
         #expect(try keychain.retrieve(key: KeychainKey.encryptedKeys) != nil, "the keys are still stored, as it says")
     }
 }
+
+/// A panic or remote wipe whose Keychain delete does not take must never leave keys an admin
+/// or the user ordered destroyed unlockable (#4065). A marker, bound to the identity it was
+/// for, refuses every unlock and retries the delete; a marker for another identity is left
+/// from a wipe that took, and never touches an identity created since.
+@MainActor
+@Suite("Panic or remote wipe that does not take")
+struct PendingWipeTests {
+
+    private let pin = "12345678"
+
+    private func services() -> (CryptoService, KeychainService, AuthService) {
+        let crypto = CryptoService()
+        crypto.lockFailureNotice = LockFailureNotice(
+            marker: FileManager.default.temporaryDirectory
+                .appendingPathComponent(UUID().uuidString, isDirectory: true)
+                .appendingPathComponent("lock-failure-notice")
+        )
+        let keychain = KeychainService()
+        keychain.pendingWipe = PendingWipe(
+            marker: FileManager.default.temporaryDirectory
+                .appendingPathComponent(UUID().uuidString, isDirectory: true)
+                .appendingPathComponent("pending-wipe")
+        )
+        return (crypto, keychain, AuthService(cryptoService: crypto, keychainService: keychain))
+    }
+
+    @Test func theRightPinIsRefusedWhileAWipeIsOutstandingAndTheNextAttemptFinishesIt() throws {
+        let (crypto, keychain, auth) = services()
+        _ = try auth.createNewIdentity(pin: pin, enableBiometric: false)
+        crypto.lock()
+        defer {
+            keychain.secItemDelete = { SecItemDelete($0) }
+            auth.logout()
+            keychain.clearLockoutState()
+            keychain.pendingWipe.clear()
+        }
+        keychain.secItemDelete = { _ in errSecInteractionNotAllowed }
+        #expect(!keychain.deleteAllForWipe(), "the wipe's Keychain delete fails")
+        var unlocked = false
+        let viewModel = PINViewModel(mode: .unlock, authService: auth, keychainService: keychain) {
+            unlocked = true
+        }
+
+        viewModel.onPINComplete(pin)
+
+        #expect(!unlocked, "the right PIN must not unlock keys a wipe was meant to destroy")
+        #expect(!crypto.isUnlocked)
+        #expect(viewModel.errorMessage == NSLocalizedString("one_tap_wipe_incomplete", comment: ""))
+        #expect(keychain.getLockoutAttempts() == 0, "a refusal is not a wrong guess")
+        #expect(throws: AuthError.self, "the service refuses too") { try auth.unlockWithPIN(pin) }
+        #expect(!crypto.isUnlocked)
+
+        // The Keychain deletes again: the next attempt finishes the wipe instead of unlocking.
+        keychain.secItemDelete = { SecItemDelete($0) }
+        var wiped = false
+        let next = PINViewModel(
+            mode: .unlock, authService: auth, keychainService: keychain, onWiped: { wiped = true }
+        ) { unlocked = true }
+
+        next.onPINComplete(pin)
+
+        #expect(wiped)
+        #expect(!unlocked)
+        #expect(try keychain.retrieve(key: KeychainKey.encryptedKeys) == nil)
+        #expect(!auth.hasStoredKeys)
+        #expect(keychain.pendingWipe.recordedIdentity == nil)
+    }
+
+    /// A wipe of identity A took, but its marker's removal did not reach the disk. Identity B,
+    /// created since, must unlock, and the marker is dropped.
+    @Test func aMarkerLeftByAWipeThatTookNeverTouchesAnIdentityCreatedSince() throws {
+        let (crypto, keychain, auth) = services()
+        _ = try auth.createNewIdentity(pin: pin, enableBiometric: false)
+        let identityA = keychain.identityFingerprint()
+        crypto.lock()
+        defer {
+            auth.logout()
+            keychain.pendingWipe.clear()
+        }
+        #expect(keychain.deleteAllForWipe(), "A is wiped")
+        keychain.pendingWipe.record(identity: identityA)
+        auth.loadPersistedState()
+
+        _ = try auth.createNewIdentity(pin: pin, enableBiometric: false)
+        crypto.lock()
+        #expect(keychain.identityFingerprint() != identityA)
+
+        #expect(!keychain.wipeIsOutstanding())
+        #expect(keychain.pendingWipe.recordedIdentity == nil, "the stale marker is dropped")
+        try auth.unlockWithPIN(pin)
+        #expect(crypto.isUnlocked, "identity B survives and unlocks")
+        #expect(try keychain.retrieve(key: KeychainKey.encryptedKeys) != nil)
+    }
+}

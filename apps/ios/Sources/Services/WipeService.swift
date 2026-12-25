@@ -45,11 +45,13 @@ final class WipeService {
     ///
     /// Answers whether the Keychain delete took (it is tried twice). When it did not, the
     /// PIN-encrypted keys are still on the device: the caller tells the user, and never
-    /// reports the wipe as done (#4065). Every other step runs either way.
+    /// reports the wipe as done (#4065). A ``PendingWipe`` marker then refuses every unlock,
+    /// and each launch and unlock attempt retries the delete. Every other step runs either way.
     @discardableResult
     func wipeAll() -> Bool {
-        // 1. Keychain — delete ALL items (device keys, PIN data, biometric, wake keys)
-        let keychainCleared = keychainService.deleteAll()
+        // 1. Keychain — delete ALL items (device keys, PIN data, biometric, wake keys). Until
+        // this takes, a marker refuses every unlock and the next launch retries it.
+        let keychainCleared = keychainService.deleteAllForWipe()
 
         // 2. Wake key service (the Rust lock is the last step) — remove registered wake keypair
         wakeKeyService.cleanup()
