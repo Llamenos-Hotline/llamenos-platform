@@ -344,7 +344,8 @@ export async function simulateIncomingMessage(
  * wire §2.7), as the hub admin's and its members' apps create them on first
  * open: `admins`, each of `channels`' responders, and the user group of every
  * seed in `memberSeeds` (a claimant or assignee reads through it). Idempotent.
- * `adminSeed` must hold role management in the hub; the default is the test admin.
+ * `adminSeed` must hold role management in the hub; the default is the test admin,
+ * which is refused for a hub it is not a member of (`refuseSharedAdminOutsideItsHub`).
  */
 export async function ensureThreadReaders(
   request: APIRequestContext,
@@ -355,7 +356,10 @@ export async function ensureThreadReaders(
   // would make — the test device the harness can open grants with
   // (`testDevice`) — never one the fixture invents and nobody holds.
   const { getSigchainViaApi, initializeIdentityViaApi, testDevice } = await import('./identity-helpers')
-  for (const seed of [options.adminSeed ?? ADMIN_SIGNING_SEED, ...(options.memberSeeds ?? [])]) {
+  const { readChainViaApi, refuseSharedAdminOutsideItsHub } = await import('./hub-chain-helpers')
+  const adminSeed = options.adminSeed ?? ADMIN_SIGNING_SEED
+  refuseSharedAdminOutsideItsHub(await readChainViaApi(request, options.hubId, adminSeed), options.hubId, adminSeed)
+  for (const seed of [adminSeed, ...(options.memberSeeds ?? [])]) {
     const device = testDevice(seed)
     if ((await getSigchainViaApi(request, device.signingPubkeyHex, seed)).length === 0) {
       await initializeIdentityViaApi(request, device.signingPubkeyHex, device)
@@ -363,7 +367,7 @@ export async function ensureThreadReaders(
   }
   await postSimulation<{ ok: true }>(request, 'thread-readers', {
     hubId: options.hubId,
-    adminSeed: options.adminSeed ?? ADMIN_SIGNING_SEED,
+    adminSeed,
     memberSeeds: options.memberSeeds ?? [],
     channels: options.channels ?? ['sms'],
   })

@@ -22,6 +22,7 @@ import {
 import { founderHead, inviteAnchorViaChain, inviteFieldsViaChain, readChainViaApi, setHubMemberBundlesViaChain } from '../../hub-chain-helpers'
 import { admitPendingMemberViaChain, ensureHubGroupsViaApi, rotateDepartedGroupsViaApi, loadHubKeyringViaApi, v2CallViaApi, type FirstMemberRotation } from '../../v2-keyring-helpers'
 import { signHubInviteMock } from '../../mocks/hub-chain-mock'
+import type { GroupGrantIndexResponse } from '@protocol/schemas/sealed'
 import { harnessClientHeaders } from '../../dev-surface-secret'
 
 // ── State ──────────────────────────────────────────────────────────���
@@ -371,7 +372,12 @@ Then('the sign-in rotated the custodian group for its first member', async ({ wo
 Then('no reader group of the hub is due a rotation', async ({ request, world }) => {
   const { hubId, adminSeed } = getS(world).ownHub!
   await loadHubKeyringViaApi(request, hubId, adminSeed)
-  const { pending } = await v2CallViaApi(request, adminSeed, 'rotationPending', { hub: hubId })
+  // With the grant index, as the client and `admitPendingMemberViaChain` ask:
+  // the keyring then also judges which current epochs the server leaves
+  // unheld (#3729), so a rotation due for that reason is not missed here.
+  const index = await apiGet<GroupGrantIndexResponse>(request, `/hubs/${hubId}/keys/grants/index`, adminSeed)
+  expect(index.status).toBe(200)
+  const { pending } = await v2CallViaApi(request, adminSeed, 'rotationPending', { hub: hubId, existing: index.data.existing })
   expect(pending.filter(p => p.kind !== 'user')).toEqual([])
 })
 

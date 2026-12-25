@@ -16,6 +16,7 @@ import { bytesToHex, hexToBytes } from '@noble/hashes/utils.js'
 import type { ChainHead, HubChainLink, HubFoundingResponse } from '@protocol/schemas/hub-chain'
 import type { InviterSignature } from '@protocol/schemas/invites'
 import { apiGet, apiPost } from './api-helpers'
+import { ADMIN_SIGNING_SEED } from './crypto-helpers'
 import { getSigchainViaApi, initializeIdentityViaApi, testDevice } from './identity-helpers'
 import { bundlePermsHashMock, newHubGenesisMock, signHubInviteMock, signHubLinkMock } from './mocks/hub-chain-mock'
 
@@ -92,7 +93,7 @@ export async function commitFounding(request: APIRequestContext, f: Founding): P
 // to the crate) and append — the server validates every link through the
 // crate. A 409 (the head moved) re-reads and re-signs.
 
-interface ChainView {
+export interface ChainView {
   links: HubChainLink[]
   /** Bundles with a `policy {kind: bundle}` link. */
   defined: Set<string>
@@ -121,6 +122,29 @@ export async function readChainViaApi(request: APIRequestContext, hubId: string,
   return { links, defined, held }
 }
 
+/**
+ * Refuse to act as the shared test admin in a hub whose chain it is not a
+ * member of (#4077).
+ *
+ * A scenario hub (`useScenarioHub`, `foundScenarioHubAs`) is founded by an
+ * admin of the scenario's own, so the shared admin holds no bundle in it. A
+ * helper that defaults its signer to the shared admin, called for such a hub
+ * without the hub's admin seed, would otherwise sign that hub's role links or
+ * create its reader groups as a user who does not belong to it — a shape no
+ * client produces. This turns that silent fallback into an error naming the fix.
+ * Any other signer is left to the server: a non-member admin being refused is
+ * what the negative scenarios assert (`signAndAppendViaApi` is their raw path).
+ */
+export function refuseSharedAdminOutsideItsHub(view: ChainView, hubId: string, signerSeedHex: string): void {
+  if (signerSeedHex.toLowerCase() !== ADMIN_SIGNING_SEED) return
+  const admin = bytesToHex(ed25519.getPublicKey(hexToBytes(ADMIN_SIGNING_SEED)))
+  if ((view.held.get(admin)?.size ?? 0) > 0) return
+  throw new Error(
+    `hub ${hubId} has an admin of its own and the shared test admin is not a member of it: ` +
+    "pass that hub's admin seed (useScenarioHub's `adminSeed`) instead of falling back to the shared admin",
+  )
+}
+
 type Body = HubChainLink['body']
 
 /** Sign `bodies` in order as `signerSeedHex` on `hubId`'s head and append them; rebuild on a lost race. */
@@ -134,6 +158,7 @@ async function appendBodiesViaApi(
   const head = await founderHead(request, signerSeedHex)
   for (let attempt = 1; attempt <= 3; attempt++) {
     const view = await readChainViaApi(request, hubId, signerSeedHex)
+    refuseSharedAdminOutsideItsHub(view, hubId, signerSeedHex)
     const bodies = await decide(view)
     let prev = view.links[view.links.length - 1]
     let lost = false
