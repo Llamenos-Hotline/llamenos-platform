@@ -382,6 +382,7 @@ describe('IdentityService.revokeDevice racing a concurrent sigchain append (#114
 
 describe('revoking a device removes its PUK envelopes and its authorisation (#1050)', () => {
   const hpke = { enc: 'ab'.repeat(32), ct: 'cd'.repeat(48) }
+  const dhPubkey = 'ef'.repeat(32)
 
   it('deletes the revoked device\'s envelopes and refuses new ones, though the revoke link names the registry id', async () => {
     const genesis = await service.appendSigchainLink(USER_PUBKEY, buildLink(1, null, genesisPayload('dev-1')))
@@ -395,8 +396,8 @@ describe('revoking a device removes its PUK envelopes and its authorisation (#10
       VALUES ('registry-row-2', ${USER_PUBKEY}, 'ios', ${device2Pubkey})
     `
     await service.distributePukEnvelopes(USER_PUBKEY, [
-      { deviceId: 'dev-1', generation: 1, envelope: hpke },
-      { deviceId: 'sig-dev-2', generation: 1, envelope: hpke },
+      { deviceId: 'dev-1', generation: 1, envelope: hpke, dhPubkey },
+      { deviceId: 'sig-dev-2', generation: 1, envelope: hpke, dhPubkey },
     ])
 
     const removeLink = buildLink(
@@ -419,10 +420,10 @@ describe('revoking a device removes its PUK envelopes and its authorisation (#10
     // the sigchain device out of the authorised set (the Rust verifier removes
     // by devicePubkey), or a revoked device could be handed a new PUK.
     await expect(
-      service.distributePukEnvelopes(USER_PUBKEY, [{ deviceId: 'sig-dev-2', generation: 2, envelope: hpke }]),
+      service.distributePukEnvelopes(USER_PUBKEY, [{ deviceId: 'sig-dev-2', generation: 2, envelope: hpke, dhPubkey }]),
     ).rejects.toMatchObject({ status: 400 })
     await expect(
-      service.distributePukEnvelopes(USER_PUBKEY, [{ deviceId: 'dev-1', generation: 2, envelope: hpke }]),
+      service.distributePukEnvelopes(USER_PUBKEY, [{ deviceId: 'dev-1', generation: 2, envelope: hpke, dhPubkey }]),
     ).resolves.toHaveLength(1)
   })
 
@@ -435,8 +436,8 @@ describe('revoking a device removes its PUK envelopes and its authorisation (#10
       VALUES ('registry-row-2', ${USER_PUBKEY}, 'ios', ${device2Pubkey}), ('registry-row-2b', ${USER_PUBKEY}, 'ios', ${device2Pubkey})
     `
     await service.distributePukEnvelopes(USER_PUBKEY, [
-      { deviceId: 'dev-1', generation: 1, envelope: hpke },
-      { deviceId: 'sig-dev-2', generation: 1, envelope: hpke },
+      { deviceId: 'dev-1', generation: 1, envelope: hpke, dhPubkey },
+      { deviceId: 'sig-dev-2', generation: 1, envelope: hpke, dhPubkey },
     ])
     const held = async () => (await testSql`SELECT device_id FROM puk_envelopes ORDER BY device_id`).map((r) => r.device_id)
 
@@ -456,7 +457,7 @@ describe('revoking a device removes its PUK envelopes and its authorisation (#10
       INSERT INTO devices (id, pubkey, platform, ed25519_pubkey)
       VALUES ('registry-row-2', ${USER_PUBKEY}, 'ios', ${device2Pubkey})
     `
-    await service.distributePukEnvelopes(USER_PUBKEY, [{ deviceId: 'sig-dev-2', generation: 1, envelope: hpke }])
+    await service.distributePukEnvelopes(USER_PUBKEY, [{ deviceId: 'sig-dev-2', generation: 1, envelope: hpke, dhPubkey }])
 
     // seqNo 9 does not extend the chain head (3): the append is rejected.
     const badLink = buildLink(9, 'ab'.repeat(32), { deviceId: 'registry-row-2', devicePubkey: device2Pubkey, platform: 'ios' }, {

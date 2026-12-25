@@ -423,6 +423,8 @@ export async function appendValidatedSigchainLink(
     }
   }
 
+  if (link.linkType === 'puk_epoch') await assertPukEnvelopesSealClaimedSeed(tx, userPubkey, link.payload)
+
   try {
     // A device_remove may name a device that is already revoked; every other
     // link naming a revoked device's key is refused (#3945).
@@ -585,20 +587,60 @@ function authorizedDevices(links: SigchainRow[]): Map<string, string> {
   return devices
 }
 
-/** The PUK generations a `puk_epoch` link of `links` claims. */
-function claimedPukGenerations(links: SigchainRow[]): Set<number> {
-  const generations = new Set<number>()
-  for (const link of links) {
-    if (link.linkType !== 'puk_epoch') continue
-    const generation = (link.payload as { generation?: unknown } | null)?.generation
-    if (typeof generation === 'number') generations.add(generation)
-  }
-  return generations
+/** The PUK generation and seed key a `puk_epoch` payload claims, or null for any other payload. */
+function pukEpochClaim(payload: unknown): { generation: number; dhPubkey: string } | null {
+  const claim = payload as { generation?: unknown; dhPubkey?: unknown } | null
+  if (typeof claim?.generation !== 'number' || typeof claim.dhPubkey !== 'string') return null
+  return { generation: claim.generation, dhPubkey: claim.dhPubkey }
 }
 
-/** Whether two HPKE envelopes are the same bytes (hex compared case-insensitively). */
+/** Each PUK generation a `puk_epoch` link of `links` claims, to the seed key it claims. */
+function claimedPukSeeds(links: SigchainRow[]): Map<number, string> {
+  const seeds = new Map<number, string>()
+  for (const link of links) {
+    if (link.linkType !== 'puk_epoch') continue
+    const claim = pukEpochClaim(link.payload)
+    if (claim !== null) seeds.set(claim.generation, claim.dhPubkey)
+  }
+  return seeds
+}
+
+/**
+ * Whether two HPKE envelopes are the same bytes (hex compared
+ * case-insensitively, in constant time: one side is a stored ciphertext).
+ */
 function sameEnvelope(a: { enc: string; ct: string }, b: { enc: string; ct: string }): boolean {
-  return a.enc.toLowerCase() === b.enc.toLowerCase() && a.ct.toLowerCase() === b.ct.toLowerCase()
+  const enc = timingSafeCompare(a.enc.toLowerCase(), b.enc.toLowerCase())
+  const ct = timingSafeCompare(a.ct.toLowerCase(), b.ct.toLowerCase())
+  return enc && ct
+}
+
+/**
+ * Refuse a `puk_epoch` claim while any envelope stored for its generation seals
+ * a seed other than the one it claims (#4083). The client stores the envelope
+ * first and claims second, and a late copy of an abandoned attempt's envelope
+ * can land between the two: claimed anyway, the chain would name a seed no
+ * stored envelope opens to. Refused, the claim is retried by a fresh attempt
+ * whose envelope supersedes the stray one. Caller holds the sigchain lock.
+ */
+async function assertPukEnvelopesSealClaimedSeed(tx: SigchainTx, userPubkey: string, payload: unknown): Promise<void> {
+  const claim = pukEpochClaim(payload)
+  if (claim === null) return
+  const strays = await tx
+    .select({ deviceId: pukEnvelopes.deviceId })
+    .from(pukEnvelopes)
+    .where(and(
+      eq(pukEnvelopes.userPubkey, userPubkey),
+      eq(pukEnvelopes.generation, claim.generation),
+      sql`${pukEnvelopes.pukDhPubkey} IS DISTINCT FROM ${claim.dhPubkey}`,
+    ))
+  if (strays.length > 0) {
+    throw new CryptoKeyError(
+      `puk_epoch refused: an envelope stored for generation ${claim.generation} seals another seed (${strays.map(r => r.deviceId).join(', ')}); store this seed's envelopes first`,
+      409,
+      'puk_envelope_seed_mismatch',
+    )
+  }
 }
 
 async function loadSigchainRows(db: Pick<Database, 'select'>, userPubkey: string): Promise<SigchainRow[]> {
@@ -707,23 +749,39 @@ export class CryptoKeysService {
    * currently authorises; anything else is rejected before any write.
    *
    * Runs under the per-user sigchain lock, so the chain it judges by is the one
-   * every append is serialised against: a `device_remove` cannot land between
-   * the authorisation check and the write.
+   * every append is serialised against: a `device_remove` or a `puk_epoch`
+   * cannot land between the checks below and the write.
    *
-   * A generation a `puk_epoch` link already claims is fixed (#4083): its stored
-   * envelopes may be re-sent byte for byte (a retry) and a device with none may be
-   * given one, but one is never replaced by different bytes. A client seals the
-   * envelope BEFORE the chain claims the PUK, and a retry of an interrupted setup
-   * draws a new seed, so a copy of an earlier attempt's envelope arriving late (a
-   * replayed request) would otherwise overwrite the seed the chain names with one
-   * it does not — a PUK no device of the user could open again. Before the claim
-   * a generation is still the client's to redo, so it is replaced as before.
+   * Each envelope names the seed it seals by that seed's X25519 public key
+   * (`dhPubkey`, the key a `puk_epoch` claims), because a client seals the
+   * envelope BEFORE the chain claims the PUK and a retry of an interrupted setup
+   * draws a new seed (#4083). An earlier attempt's envelope can still be in
+   * flight — waiting on this lock — after its client gave up and retried, so:
+   *
+   *  - A generation no `puk_epoch` claims yet belongs to the newest seed
+   *    written for it: an envelope of another seed than the stored ones
+   *    supersedes every envelope of that generation. If the late copy is the
+   *    one that lands last, the claim of the newer seed is refused
+   *    (`assertPukEnvelopesSealClaimedSeed`) and the client's next attempt
+   *    supersedes it in turn.
+   *  - A generation a `puk_epoch` claims is fixed: an envelope of any seed but
+   *    the claimed one is refused, and a stored envelope may be re-sent byte for
+   *    byte (a retry), never replaced. A device with none may be given one.
    */
   async distributePukEnvelopes(
     userPubkey: string,
     envelopes: PukEnvelopeItem[],
   ): Promise<PukEnvelopeResponse[]> {
     if (envelopes.length === 0) return []
+
+    const seedOf = new Map<number, string>()
+    for (const e of envelopes) {
+      const seed = seedOf.get(e.generation)
+      if (seed !== undefined && seed !== e.dhPubkey) {
+        throw new CryptoKeyError(`PUK envelopes for generation ${e.generation} seal more than one seed`, 400)
+      }
+      seedOf.set(e.generation, e.dhPubkey)
+    }
 
     return this.db.transaction(async (tx) => {
       await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${sigchainLockKey(userPubkey)}))`)
@@ -738,7 +796,16 @@ export class CryptoKeysService {
         )
       }
 
-      const claimed = claimedPukGenerations(links)
+      const claimed = claimedPukSeeds(links)
+      const unclaimedSeed = envelopes.filter(e => claimed.has(e.generation) && claimed.get(e.generation) !== e.dhPubkey)
+      if (unclaimedSeed.length > 0) {
+        throw new CryptoKeyError(
+          `PUK envelope seals a seed other than the one the user's sigchain claims for its generation: ${unclaimedSeed.map(e => `${e.deviceId}@${e.generation}`).join(', ')}`,
+          409,
+          'puk_seed_not_claimed',
+        )
+      }
+
       const atClaimed = envelopes.filter(e => claimed.has(e.generation))
       if (atClaimed.length > 0) {
         const stored = await tx
@@ -761,6 +828,19 @@ export class CryptoKeysService {
         }
       }
 
+      // A generation not yet claimed belongs to the newest seed written for it:
+      // every stored envelope of another seed is superseded.
+      for (const [generation, dhPubkey] of seedOf) {
+        if (claimed.has(generation)) continue
+        await tx
+          .delete(pukEnvelopes)
+          .where(and(
+            eq(pukEnvelopes.userPubkey, userPubkey),
+            eq(pukEnvelopes.generation, generation),
+            sql`${pukEnvelopes.pukDhPubkey} IS DISTINCT FROM ${dhPubkey}`,
+          ))
+      }
+
       // H09: upsert so two clients retrying the same (device, generation) are
       // idempotent. The conflict target includes userPubkey, so one user can
       // never overwrite another user's envelope.
@@ -771,11 +851,13 @@ export class CryptoKeysService {
           deviceId: e.deviceId,
           generation: e.generation,
           envelope: e.envelope,
+          pukDhPubkey: e.dhPubkey,
         })))
         .onConflictDoUpdate({
           target: [pukEnvelopes.userPubkey, pukEnvelopes.deviceId, pukEnvelopes.generation],
           set: {
             envelope: sql`excluded.envelope`,
+            pukDhPubkey: sql`excluded.puk_dh_pubkey`,
             createdAt: sql`excluded.created_at`,
           },
         })

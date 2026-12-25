@@ -159,7 +159,7 @@ beforeAll(async () => {
   await append(ORIGINAL_ID, userInitPayloadMock(signingSeed, ORIGINAL_ID, x25519Pub, kemPub))
   const created = await createInitialPukMock(x25519Pub, ORIGINAL_ID)
   gen1Seed = created.seed
-  await keys.distributePukEnvelopes(user, [{ deviceId: ORIGINAL_ID, generation: 1, envelope: created.envelope }])
+  await keys.distributePukEnvelopes(user, [{ deviceId: ORIGINAL_ID, generation: 1, envelope: created.envelope, dhPubkey: created.state.dhPubkeyHex }])
   await append(ORIGINAL_ID, { type: 'puk_epoch', generation: 1, signPubkey: created.state.signPubkeyHex, dhPubkey: created.state.dhPubkeyHex })
 })
 
@@ -174,7 +174,7 @@ describe('a device restored under a new local id gets its PUK (#4036)', () => {
     // Nothing is stored under the restored local id, and the server refuses to address one to it.
     expect(await keys.getPukEnvelopeForDevice(user, RESTORED_ID)).toBeNull()
     const stray = await createInitialPukMock(x25519Pub, RESTORED_ID)
-    const refused = await keys.distributePukEnvelopes(user, [{ deviceId: RESTORED_ID, generation: 1, envelope: stray.envelope }]).catch(e => e)
+    const refused = await keys.distributePukEnvelopes(user, [{ deviceId: RESTORED_ID, generation: 1, envelope: stray.envelope, dhPubkey: stray.state.dhPubkeyHex }]).catch(e => e)
     expect(refused).toBeInstanceOf(CryptoKeyError)
     expect((refused as CryptoKeyError).status).toBe(400)
   })
@@ -211,7 +211,7 @@ describe('a device restored under a new local id gets its PUK (#4036)', () => {
     const restoredKeys = { signingPubkeyHex: user, encryptionPubkeyHex: x25519Pub }
     const rotated = await rotatePukInMock(gen1Seed, 1, chain, restoredKeys)
     expect(rotated.deviceEnvelopes.map(e => e.deviceId)).toEqual([ORIGINAL_ID])
-    await keys.distributePukEnvelopes(user, rotated.deviceEnvelopes.map(e => ({ deviceId: e.deviceId, generation: 2, envelope: e.envelope })))
+    await keys.distributePukEnvelopes(user, rotated.deviceEnvelopes.map(e => ({ deviceId: e.deviceId, generation: 2, envelope: e.envelope, dhPubkey: rotated.state.dhPubkeyHex })))
     await append(RESTORED_ID, { type: 'puk_epoch', generation: 2, signPubkey: rotated.state.signPubkeyHex, dhPubkey: rotated.state.dhPubkeyHex })
 
     const answer = await addresses()

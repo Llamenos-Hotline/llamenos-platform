@@ -43,9 +43,9 @@ import {
   type SigchainLinkType,
   type SigchainPukEpochPayload,
 } from '@protocol/schemas'
-import type { AppendSigchainLinkBody } from '@protocol/schemas'
+import type { AppendSigchainLinkBody, KeyEnvelope } from '@protocol/schemas'
 import type { PukChainRequest } from '@protocol/schemas/hub-chain'
-import { appendSigchainLink, distributePukEnvelopes, getSigchain } from './api/identity'
+import { appendSigchainLink, distributePukEnvelopes, getPukEnvelope, getSigchain } from './api/identity'
 import { ApiError, isDeferredRequest } from './api/client'
 import {
   getDevicePubkeys,
@@ -227,8 +227,11 @@ async function initializeUserIdentityNow(userPubkey: string): Promise<SigchainVe
     // and says which it is: the envelope is stored there, the id the server
     // authorises and the envelope's AAD binds. The seed stays in Rust (#4041).
     const { pukState, envelope, deviceId } = await pukCreateFromState(await pukChainRequest(userPubkey, links))
+    // The envelope names the seed it seals by the key the claim below names
+    // (#4083): the server supersedes an abandoned attempt's envelope with it,
+    // and refuses the claim while a stray one is stored.
     await distributePukEnvelopes({
-      envelopes: [{ deviceId, generation: pukState.generation, envelope }],
+      envelopes: [{ deviceId, generation: pukState.generation, envelope, dhPubkey: pukState.dhPubkeyHex }],
     })
     const epoch: SigchainPukEpochPayload = {
       type: 'puk_epoch',
@@ -237,9 +240,42 @@ async function initializeUserIdentityNow(userPubkey: string): Promise<SigchainVe
       dhPubkey: pukState.dhPubkeyHex,
     }
     links = [...links, await appendSignedLink(userPubkey, 'puk_epoch', epoch, links[links.length - 1])]
+    await assertStoredEnvelopeIsSealed(deviceId, pukState.generation, envelope)
   }
 
   return verifyDeviceIdentityNow(userPubkey)
+}
+
+/**
+ * The envelope the server stores for this device at the generation just claimed
+ * is not the one this attempt sealed (#4083). Rust created that envelope and
+ * the claimed public keys from one seed in one call, so only those exact bytes
+ * are known to open to the seed the chain now names.
+ */
+export class PukEnvelopeMismatchError extends Error {
+  constructor(readonly deviceId: string, readonly generation: number) {
+    super(`The PUK envelope stored for device ${deviceId} at generation ${generation} is not the one sealed with the seed the chain claims`)
+    this.name = 'PukEnvelopeMismatchError'
+  }
+}
+
+/**
+ * After the chain claims a PUK, check the server stores, for this device, the
+ * envelope sealed with the claimed seed — byte for byte, since Rust produced it
+ * together with the keys the claim names. The server refuses a claim while a
+ * stored envelope seals another seed and any other seed's envelope after it;
+ * this is the client's own check that it did.
+ */
+async function assertStoredEnvelopeIsSealed(deviceId: string, generation: number, sealed: KeyEnvelope): Promise<void> {
+  const stored = await getPukEnvelope(deviceId)
+  const same = stored.generation === generation
+    && stored.envelope.enc.toLowerCase() === sealed.enc.toLowerCase()
+    && stored.envelope.ct.toLowerCase() === sealed.ct.toLowerCase()
+  if (!same) {
+    const err = new PukEnvelopeMismatchError(deviceId, generation)
+    console.error(`[user-identity] ${err.message}`)
+    throw err
+  }
 }
 
 /**

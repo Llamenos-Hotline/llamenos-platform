@@ -59,7 +59,7 @@ const link = {
 /** Every identity-class write the desktop sends, by the function that sends it. */
 const IDENTITY_WRITES: Record<string, () => Promise<unknown>> = {
   appendSigchainLink: () => identityApi.appendSigchainLink('aa'.repeat(32), link),
-  distributePukEnvelopes: () => identityApi.distributePukEnvelopes({ envelopes: [{ deviceId: 'device-1', generation: 1, envelope }] }),
+  distributePukEnvelopes: () => identityApi.distributePukEnvelopes({ envelopes: [{ deviceId: 'device-1', generation: 1, envelope, dhPubkey: 'ab'.repeat(32) }] }),
   enrollRecoveryGroup: () => enrollRecoveryGroup({} as Parameters<typeof enrollRecoveryGroup>[0]),
   submitLivenessProof: () => submitLivenessProof({} as Parameters<typeof submitLivenessProof>[0]),
   contributeShare: () => contributeShare('session-1', 'share', 'signature'),

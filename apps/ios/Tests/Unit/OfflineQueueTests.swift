@@ -304,8 +304,8 @@ final class OfflineQueueTests: XCTestCase {
 
     func testDismissRejectedDiscardsOnlyThatWrite() async throws {
         let (refusingQueue, _) = try makeQueue(answering: 400)
-        let first = refusingQueue.enqueue(path: "/api/notes", method: "POST", body: #"{"n":1}"#)
-        let second = refusingQueue.enqueue(path: "/api/notes", method: "POST", body: #"{"n":2}"#)
+        let first = refusingQueue.enqueue(path: "/api/notes", method: "POST", body: #"{"n":1}"#)!
+        let second = refusingQueue.enqueue(path: "/api/notes", method: "POST", body: #"{"n":2}"#)!
         await refusingQueue.replay()
         XCTAssertEqual(refusingQueue.rejected.map(\.id), [first, second])
 
