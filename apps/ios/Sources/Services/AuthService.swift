@@ -37,7 +37,7 @@ enum AuthError: LocalizedError {
         case .wipeOutstanding:
             return NSLocalizedString(
                 "one_tap_wipe_incomplete",
-                comment: "The wipe did not finish. Your PIN-protected keys are still stored on this device."
+                comment: "The wipe did not finish; the PIN-protected keys remain. Says to unlock the device and try again, else contact an admin."
             )
         }
     }
@@ -176,8 +176,14 @@ final class AuthService {
     /// is treated as another identity's.
     private func storeDeviceKeys(_ encrypted: EncryptedDeviceKeys) throws {
         // A wipe still owed is finished first (#4065): new keys must never sit beside items it
-        // was meant to destroy (the biometric PIN among them), nor hide what it was for.
-        if keychainService.wipeIsOutstanding(), !keychainService.deleteAllForWipe() {
+        // was meant to destroy (the biometric PIN among them), nor hide what it was for. One
+        // that may be owed (its record cannot be read) refuses too, and deletes nothing.
+        switch keychainService.owedWipe() {
+        case .none:
+            break
+        case .owed:
+            guard keychainService.deleteAllForWipe() else { throw AuthError.wipeOutstanding }
+        case .undetermined:
             throw AuthError.wipeOutstanding
         }
         let headUser = (try? keychainService.retrieveString(key: KeychainKey.sigchainHead))?
@@ -210,12 +216,19 @@ final class AuthService {
 
     /// Retries the Keychain delete of a panic or remote wipe that has not taken yet (#4065).
     /// Answers nil when none is owed for the identity stored now; otherwise whether the keys
-    /// are gone now. While it answers false, nothing may unlock.
+    /// are gone now. While it answers false, nothing may unlock. A wipe that may be owed (the
+    /// Keychain copy of its record cannot be read, #4075) answers false and deletes nothing.
     func finishOutstandingWipe() -> Bool? {
-        guard keychainService.wipeIsOutstanding() else { return nil }
-        let done = keychainService.deleteAllForWipe()
-        loadPersistedState()
-        return done
+        switch keychainService.owedWipe() {
+        case .none:
+            return nil
+        case .undetermined:
+            return false
+        case .owed:
+            let done = keychainService.deleteAllForWipe()
+            loadPersistedState()
+            return done
+        }
     }
 
     // MARK: - Biometric Unlock

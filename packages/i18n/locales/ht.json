@@ -5054,6 +5054,6 @@
     "callNotEnded": "Apèl la pa fini. Tape Rakwoche ankò.",
     "banNotStarted": "Bloke epi rakwoche pa t louvri. Tape l ankò.",
     "lockFailedClosed": "Aplikasyon an fèmen pandan l t ap fèmen ak kle, kidonk li ka pa t fèmen ak kle. Lè l fèmen an, kle ou yo efase nan memwa a.",
-    "wipeIncomplete": "Efasman an pa t fini. Kle ou yo ki pwoteje ak PIN toujou anrejistre sou aparèy sa a. Relanse aplikasyon an epi eseye ankò, oswa dezenstale aplikasyon an."
+    "wipeIncomplete": "Efasman an pa t fini. Kle ou yo ki pwoteje ak PIN toujou anrejistre sou aparèy sa a. Debloke aparèy ou a epi eseye ankò. Si li toujou pa fini, kontakte administratè ou."
   }
 }

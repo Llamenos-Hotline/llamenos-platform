@@ -180,7 +180,7 @@ struct LlamenosApp: App {
             .alert(
                 Text(NSLocalizedString(
                     "one_tap_wipe_incomplete",
-                    comment: "The wipe did not finish. Your PIN-protected keys are still stored on this device."
+                    comment: "The wipe did not finish; the PIN-protected keys remain. Says to unlock the device and try again, else contact an admin."
                 )),
                 isPresented: $appState.showWipeIncompleteNotice
             ) {

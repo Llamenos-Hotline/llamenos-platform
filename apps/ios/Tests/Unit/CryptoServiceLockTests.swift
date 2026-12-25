@@ -286,7 +286,14 @@ struct PendingWipeTests {
                 .appendingPathComponent(UUID().uuidString, isDirectory: true)
                 .appendingPathComponent("pending-wipe")
         )
+        keychain.pendingWipeAccount = "test-pending-wipe-\(UUID().uuidString)"
         return (crypto, keychain, AuthService(cryptoService: crypto, keychainService: keychain))
+    }
+
+    /// Both copies of the record, the Library file and the Keychain item, are removed.
+    private func clearRecords(_ keychain: KeychainService) {
+        keychain.pendingWipe.clear()
+        keychain.clearPendingWipeItem()
     }
 
     @Test func theRightPinIsRefusedWhileAWipeIsOutstandingAndTheNextAttemptFinishesIt() throws {
@@ -297,7 +304,7 @@ struct PendingWipeTests {
             keychain.secItemDelete = { SecItemDelete($0) }
             auth.logout()
             keychain.clearLockoutState()
-            keychain.pendingWipe.clear()
+            clearRecords(keychain)
         }
         keychain.secItemDelete = { _ in errSecInteractionNotAllowed }
         #expect(!keychain.deleteAllForWipe(), "the wipe's Keychain delete fails")
@@ -341,25 +348,25 @@ struct PendingWipeTests {
         defer {
             keychain.secItemDelete = { SecItemDelete($0) }
             auth.logout()
-            keychain.pendingWipe.clear()
+            clearRecords(keychain)
         }
         keychain.secItemDelete = { _ in errSecInteractionNotAllowed }
         #expect(!keychain.deleteAllForWipe())
 
         #expect(throws: AuthError.self) { try auth.createNewIdentity(pin: pin, enableBiometric: false) }
         #expect(keychain.identityFingerprint() == identityA, "A's keys are untouched, and still owed")
-        #expect(keychain.wipeIsOutstanding())
+        #expect(keychain.owedWipe() == .owed)
     }
 
     /// A Keychain that cannot be read cannot tell the identity a wipe was for from another:
     /// the wipe stays owed, and the marker is kept.
     @Test func anUnreadableKeychainNeverDropsAnOutstandingWipe() {
         let (_, keychain, _) = services()
-        defer { keychain.pendingWipe.clear() }
+        defer { clearRecords(keychain) }
         keychain.pendingWipe.record(identity: "the identity a wipe was for")
         keychain.secItemCopyMatching = { _, _ in errSecInteractionNotAllowed }
 
-        #expect(keychain.wipeIsOutstanding())
+        #expect(keychain.owedWipe() == .owed)
         #expect(keychain.pendingWipe.recordedIdentity == "the identity a wipe was for")
     }
 
@@ -375,7 +382,7 @@ struct PendingWipeTests {
         crypto.lock()
         defer {
             auth.logout()
-            keychain.pendingWipe.clear()
+            clearRecords(keychain)
         }
         #expect(keychain.deleteAllForWipe(), "A is wiped")
         keychain.pendingWipe.record(identity: identityA)
@@ -395,11 +402,106 @@ struct PendingWipeTests {
         keychain.pendingWipe.record(identity: identityA)
         #expect(keychain.pendingWipe.recordedIdentity == identityA)
 
-        #expect(!keychain.wipeIsOutstanding())
+        #expect(keychain.owedWipe() == .none)
         #expect(keychain.identityFingerprint() == identityB, "B is left alone")
         #expect(keychain.pendingWipe.recordedIdentity == nil, "the stale marker is dropped")
         try auth.unlockWithPIN(pin)
         #expect(crypto.isUnlocked, "identity B survives and unlocks")
         #expect(try keychain.retrieve(key: KeychainKey.encryptedKeys) != nil)
+    }
+
+    // MARK: - A reinstall (#4075)
+
+    /// Deleting the app removes Library, and the marker file with it, but not the Keychain,
+    /// which keeps the keys. The wipe must stay owed: a reinstall is a new process (nothing in
+    /// memory) with no marker file, and the right PIN must still not unlock the keys.
+    @Test func aWipeOwedBeforeAReinstallIsStillOwedAfterIt() throws {
+        let (crypto, keychain, auth) = services()
+        _ = try auth.createNewIdentity(pin: pin, enableBiometric: false)
+        let identity = try #require(keychain.identityFingerprint())
+        crypto.lock()
+        defer {
+            keychain.secItemDelete = { SecItemDelete($0) }
+            auth.logout()
+            clearRecords(keychain)
+        }
+        keychain.secItemDelete = { _ in errSecInteractionNotAllowed }
+        #expect(!keychain.deleteAllForWipe(), "the wipe's Keychain delete fails")
+        #expect(keychain.pendingWipeItem() == .recorded(identity), "it is recorded in the Keychain too")
+
+        // The reinstall: a new process, whose Library holds no marker file.
+        keychain.pendingWipe.clear()
+        let reinstalled = KeychainService()
+        reinstalled.pendingWipe = PendingWipe(
+            marker: FileManager.default.temporaryDirectory
+                .appendingPathComponent(UUID().uuidString, isDirectory: true)
+                .appendingPathComponent("pending-wipe")
+        )
+        reinstalled.pendingWipeAccount = keychain.pendingWipeAccount
+        reinstalled.secItemDelete = { _ in errSecInteractionNotAllowed }
+        let reinstalledAuth = AuthService(cryptoService: crypto, keychainService: reinstalled)
+        #expect(reinstalledAuth.hasStoredKeys, "the Keychain kept the keys")
+        #expect(reinstalled.owedWipe() == .owed)
+
+        #expect(throws: AuthError.wipeOutstanding, "the right PIN is refused") {
+            try reinstalledAuth.unlockWithPIN(pin)
+        }
+        #expect(!crypto.isUnlocked)
+
+        // The Keychain deletes again: the next attempt finishes the wipe instead of unlocking.
+        reinstalled.secItemDelete = { SecItemDelete($0) }
+        #expect(throws: AuthError.noStoredKeys) { try reinstalledAuth.unlockWithPIN(pin) }
+        #expect(!crypto.isUnlocked)
+        #expect(try reinstalled.retrieve(key: KeychainKey.encryptedKeys) == nil, "the keys are destroyed")
+        #expect(!reinstalledAuth.hasStoredKeys)
+        #expect(reinstalled.pendingWipeItem() == .absent, "a wipe that took leaves nothing owed")
+        #expect(reinstalled.pendingWipe.recordedIdentity == nil)
+    }
+
+    /// The Keychain copy of the record is kept outside the app's own service, so the delete it
+    /// guards never takes it along: only that delete's success removes it.
+    @Test func theKeychainRecordOutlivesTheDeleteItGuards() {
+        let (_, keychain, _) = services()
+        defer { clearRecords(keychain) }
+        #expect(keychain.recordPendingWipeItem(identity: "the identity a wipe was for"))
+
+        #expect(keychain.deleteAll())
+
+        #expect(keychain.pendingWipeItem() == .recorded("the identity a wipe was for"))
+    }
+
+    /// A Keychain copy of the record that cannot be read may name the keys stored here: no
+    /// unlock goes ahead and no identity is created, but a read that failed deletes nothing.
+    @Test func anUnreadableKeychainRecordRefusesAnUnlockAndDeletesNothing() throws {
+        let (crypto, keychain, auth) = services()
+        _ = try auth.createNewIdentity(pin: pin, enableBiometric: false)
+        let identity = try #require(keychain.identityFingerprint())
+        crypto.lock()
+        defer {
+            keychain.secItemCopyMatching = { SecItemCopyMatching($0, $1) }
+            auth.logout()
+            clearRecords(keychain)
+        }
+        // Only the record's read fails; the keys can still be read.
+        keychain.secItemCopyMatching = { query, result in
+            let service = (query as NSDictionary)[kSecAttrService as String] as? String
+            if service == KeychainService.pendingWipeService { return errSecInteractionNotAllowed }
+            return SecItemCopyMatching(query, result)
+        }
+
+        #expect(keychain.owedWipe() == .undetermined)
+        #expect(throws: AuthError.wipeOutstanding) { try auth.unlockWithPIN(pin) }
+        #expect(!crypto.isUnlocked)
+        #expect(throws: AuthError.wipeOutstanding) {
+            try auth.createNewIdentity(pin: pin, enableBiometric: false)
+        }
+        #expect(keychain.identityFingerprint() == identity, "nothing was deleted, nor replaced")
+
+        // The record reads again, and there is none: the identity unlocks.
+        keychain.secItemCopyMatching = { SecItemCopyMatching($0, $1) }
+        #expect(keychain.owedWipe() == .none)
+        try auth.unlockWithPIN(pin)
+        #expect(crypto.isUnlocked)
+        crypto.lock()
     }
 }

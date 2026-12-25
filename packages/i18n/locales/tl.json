@@ -5055,6 +5055,6 @@
     "callNotEnded": "Hindi natapos ang tawag. I-tap muli ang Ibaba.",
     "banNotStarted": "Hindi nagbukas ang I-ban at ibaba. I-tap ito muli.",
     "lockFailedClosed": "Nagsara ang app habang nagla-lock, kaya maaaring hindi ito na-lock. Nabura ng pagsasara ang iyong mga key sa memory.",
-    "wipeIncomplete": "Hindi natapos ang pagbura. Naka-store pa rin sa device na ito ang iyong mga key na protektado ng PIN. I-restart ang app at subukang muli, o i-uninstall ang app."
+    "wipeIncomplete": "Hindi natapos ang pagbura. Naka-store pa rin sa device na ito ang iyong mga key na protektado ng PIN. I-unlock ang iyong device at subukang muli. Kung hindi pa rin ito matapos, makipag-ugnayan sa iyong admin."
   }
 }

@@ -37,6 +37,7 @@ final class WipeServiceTests: XCTestCase {
 
         let keychain = KeychainService()
         keychain.pendingWipe = Self.libraryPendingWipe()
+        keychain.pendingWipeAccount = Self.testPendingWipeAccount()
         let crypto = CryptoService()
         let api = APIService(cryptoService: crypto, hubContext: HubContext())
         let wake = WakeKeyService(keychainService: keychain, cryptoService: crypto, apiService: api)
@@ -305,24 +306,35 @@ final class WipeServiceTests: XCTestCase {
         )
     }
 
+    /// A Keychain account for the record's Keychain copy that no other test, nor the app, uses.
+    private static func testPendingWipeAccount() -> String {
+        "test-pending-wipe-\(UUID().uuidString)"
+    }
+
     func testAWipeWhoseKeychainDeleteFailsIsRecordedUntilItTakes() throws {
         let auth = AuthService(cryptoService: cryptoService, keychainService: keychainService)
         _ = try auth.createNewIdentity(pin: "12345678", enableBiometric: false)
-        let identity = keychainService.identityFingerprint()
+        let identity = try XCTUnwrap(keychainService.identityFingerprint())
         defer {
             keychainService.secItemDelete = { SecItemDelete($0) }
             keychainService.deleteAll()
             keychainService.pendingWipe.clear()
+            keychainService.clearPendingWipeItem()
         }
         keychainService.secItemDelete = { _ in errSecInteractionNotAllowed }
 
         XCTAssertFalse(wipeService.wipeAll(), "the wipe is not reported as done")
         XCTAssertEqual(keychainService.pendingWipe.recordedIdentity, identity, "it is recorded for the identity it was for")
-        XCTAssertTrue(keychainService.wipeIsOutstanding())
+        XCTAssertEqual(
+            keychainService.pendingWipeItem(), .recorded(identity),
+            "and in the Keychain, which a reinstall keeps"
+        )
+        XCTAssertEqual(keychainService.owedWipe(), .owed)
 
         keychainService.secItemDelete = { SecItemDelete($0) }
         XCTAssertTrue(wipeService.wipeAll())
         XCTAssertNil(keychainService.pendingWipe.recordedIdentity, "a wipe that took leaves nothing owed")
+        XCTAssertEqual(keychainService.pendingWipeItem(), .absent)
     }
 
     /// The next launch runs an unfinished wipe again before anything can unlock.
@@ -335,15 +347,85 @@ final class WipeServiceTests: XCTestCase {
         defer {
             keychainService.deleteAll()
             marker.clear()
+            keychainService.clearPendingWipeItem()
         }
         marker.record(identity: try XCTUnwrap(keychainService.identityFingerprint()))
 
-        let state = AppState(hubContext: HubContext(), pendingWipe: marker)
+        let state = AppState(
+            hubContext: HubContext(), pendingWipe: marker,
+            pendingWipeAccount: keychainService.pendingWipeAccount
+        )
 
         XCTAssertNil(try keychainService.retrieve(key: KeychainKey.encryptedKeys), "the keys are destroyed at launch")
         XCTAssertNil(marker.recordedIdentity)
         XCTAssertEqual(state.authStatus, .unauthenticated)
         XCTAssertFalse(state.showWipeIncompleteNotice)
+    }
+
+    /// Deleting and reinstalling the app removes the marker file in Library, but the Keychain
+    /// keeps the keys and the record's Keychain copy (#4075). The first launch after the
+    /// reinstall must finish the wipe, not leave `resolveAuthStatus()` to show the keys as a
+    /// locked identity the PIN unlocks.
+    func testAWipeOwedBeforeAReinstallIsFinishedAtTheFirstLaunchAfterIt() throws {
+        let auth = AuthService(cryptoService: cryptoService, keychainService: keychainService)
+        _ = try auth.createNewIdentity(pin: "12345678", enableBiometric: false)
+        cryptoService.lock()
+        let emptyLibrary = Self.libraryPendingWipe()
+        defer {
+            keychainService.deleteAll()
+            emptyLibrary.clear()
+            keychainService.clearPendingWipeItem()
+        }
+        XCTAssertTrue(keychainService.recordPendingWipeItem(identity: try XCTUnwrap(keychainService.identityFingerprint())))
+        XCTAssertNil(emptyLibrary.recordedIdentity, "the reinstall left no marker file")
+
+        let state = AppState(
+            hubContext: HubContext(), pendingWipe: emptyLibrary,
+            pendingWipeAccount: keychainService.pendingWipeAccount
+        )
+
+        XCTAssertNil(try keychainService.retrieve(key: KeychainKey.encryptedKeys), "the keys are destroyed at launch")
+        XCTAssertEqual(keychainService.pendingWipeItem(), .absent)
+        XCTAssertEqual(state.authStatus, .unauthenticated, "not a locked identity the PIN would unlock")
+        XCTAssertFalse(state.authService.hasStoredKeys)
+        XCTAssertFalse(state.showWipeIncompleteNotice)
+    }
+
+    /// The lock-failure notice an earlier run left is not erased by the wipe this run finishes
+    /// for it (#4075): the wipe clears Application Support, so the notice lives in Library.
+    func testALockFailureNoticeAnEarlierRunLeftSurvivesTheWipe() {
+        let notice = LockFailureNotice.app
+        let wasRecorded = notice.isRecorded
+        notice.record()
+        defer { if !wasRecorded { notice.clear() } }
+        cryptoService.lockFailureNotice = notice
+
+        wipeService.wipeAll()
+
+        XCTAssertTrue(notice.isRecorded, "the user has not dismissed it, so it is still shown")
+    }
+
+    /// Neither the notice nor the wipe record sits in a directory a wipe clears.
+    func testTheNoticeAndTheWipeRecordLiveWhereAWipeNeverClears() {
+        let library = FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask)[0]
+            .standardizedFileURL
+        XCTAssertEqual(LockFailureNotice.app.marker.deletingLastPathComponent().standardizedFileURL, library)
+        XCTAssertEqual(PendingWipe.app.marker.deletingLastPathComponent().standardizedFileURL, library)
+    }
+
+    /// The stuck-wipe message says what to do next (#4075): unlock the device and try again,
+    /// otherwise contact an admin. It never says to uninstall: on iOS that leaves the Keychain,
+    /// and the keys, behind.
+    func testTheStuckWipeMessageSaysWhatToDoNext() throws {
+        let english = try XCTUnwrap(
+            Bundle.main.path(forResource: "en", ofType: "lproj").flatMap { Bundle(path: $0) }
+        )
+        let message = english.localizedString(forKey: "one_tap_wipe_incomplete", value: nil, table: nil)
+
+        XCTAssertTrue(message.contains("Unlock your device"), message)
+        XCTAssertTrue(message.contains("contact your admin"), message)
+        XCTAssertFalse(message.lowercased().contains("uninstall"), message)
+        XCTAssertEqual(AuthError.wipeOutstanding.errorDescription, NSLocalizedString("one_tap_wipe_incomplete", comment: ""))
     }
 
     // MARK: - logout

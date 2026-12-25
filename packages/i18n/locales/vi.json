@@ -5054,6 +5054,6 @@
     "callNotEnded": "Cuộc gọi chưa kết thúc. Hãy nhấn Gác máy lần nữa.",
     "banNotStarted": "Chưa mở Chặn và gác máy. Hãy nhấn lại lần nữa.",
     "lockFailedClosed": "Ứng dụng đã đóng trong khi đang khóa nên có thể chưa khóa được. Việc đóng đã xóa khóa của bạn khỏi bộ nhớ.",
-    "wipeIncomplete": "Việc xóa chưa hoàn tất. Các khóa được bảo vệ bằng PIN của bạn vẫn đang được lưu trên thiết bị này. Hãy khởi động lại ứng dụng và thử lại, hoặc gỡ cài đặt ứng dụng."
+    "wipeIncomplete": "Việc xóa chưa hoàn tất. Các khóa được bảo vệ bằng PIN của bạn vẫn đang được lưu trên thiết bị này. Hãy mở khóa thiết bị và thử lại. Nếu vẫn chưa hoàn tất, hãy liên hệ với quản trị viên của bạn."
   }
 }
