@@ -140,12 +140,12 @@ private func ffiMemberKeyFingerprint(signingPubkeyHex: String) throws -> String 
     try memberKeyFingerprint(signingPubkeyHex: signingPubkeyHex)
 }
 
-private func ffiMobileRandomBytesHex() -> String {
-    mobileRandomBytesHex()
+private func ffiMobileRandomBytesHex() throws -> String {
+    try mobileRandomBytesHex()
 }
 
-private func ffiGenerateEphemeralKeypair() -> EphemeralKeyPair {
-    generateEphemeralKeypairMobile()
+private func ffiGenerateEphemeralKeypair() throws -> EphemeralKeyPair {
+    try generateEphemeralKeypairMobile()
 }
 
 // V3 Shamir secret sharing (stateless — all ops are pure functions on share data)
@@ -182,8 +182,8 @@ private func ffiBanDigestFinalize(phone: String, blindHex: String, evaluatedElem
 }
 
 // V3 Recovery group keypair generation (stateless — produces X25519 keypair)
-private func ffiMobileRecoveryGroupGenerateKeypair() -> RecoveryGroupKeypair {
-    mobileRecoveryGroupGenerateKeypair()
+private func ffiMobileRecoveryGroupGenerateKeypair() throws -> RecoveryGroupKeypair {
+    try mobileRecoveryGroupGenerateKeypair()
 }
 
 // V3 Ed25519 signing (stateful — uses device signing key)
@@ -286,8 +286,8 @@ final class CryptoService: @unchecked Sendable {
     // MARK: - Device backup (packages/crypto backup.rs, v6)
 
     /// A fresh recovery key for display: base32, dash-grouped.
-    func generateRecoveryKey() -> String {
-        mobileGenerateRecoveryKey()
+    func generateRecoveryKey() throws -> String {
+        try mobileGenerateRecoveryKey()
     }
 
     /// The loaded device's backup file (JSON): its three seeds — signing, X25519
@@ -543,8 +543,8 @@ final class CryptoService: @unchecked Sendable {
     }
 
     /// Generate 32 random bytes as hex (for content keys, etc.).
-    func randomBytesHex() -> String {
-        ffiMobileRandomBytesHex()
+    func randomBytesHex() throws -> String {
+        try ffiMobileRandomBytesHex()
     }
 
     // MARK: - PUK Operations
@@ -644,8 +644,8 @@ final class CryptoService: @unchecked Sendable {
 
     // MARK: - Device Linking ECDH (X25519)
 
-    func generateEphemeralKeypair() -> (secretHex: String, publicHex: String) {
-        let kp = ffiGenerateEphemeralKeypair()
+    func generateEphemeralKeypair() throws -> (secretHex: String, publicHex: String) {
+        let kp = try ffiGenerateEphemeralKeypair()
         return (kp.secretKeyHex, kp.publicKey)
     }
 
@@ -790,8 +790,8 @@ final class CryptoService: @unchecked Sendable {
 
     // MARK: - Recovery Group
 
-    func recoveryGroupGenerateKeypair() -> RecoveryGroupKeypair {
-        ffiMobileRecoveryGroupGenerateKeypair()
+    func recoveryGroupGenerateKeypair() throws -> RecoveryGroupKeypair {
+        try ffiMobileRecoveryGroupGenerateKeypair()
     }
 
     /// Prove this device still holds its recovery share (#2782).

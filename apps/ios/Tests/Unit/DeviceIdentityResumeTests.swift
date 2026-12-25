@@ -302,7 +302,7 @@ final class DeviceIdentityResumeTests: XCTestCase {
     func testRestoringAnotherIdentityClearsItsHeadAndEnsureIdentityCompletes() async throws {
         // Identity B's backup, made elsewhere.
         _ = try crypto.generateDeviceKeys(deviceId: UUID().uuidString, pin: pin)
-        let recoveryKey = crypto.generateRecoveryKey()
+        let recoveryKey = try crypto.generateRecoveryKey()
         let backup = try crypto.createBackup(pin: pin, recoveryKey: recoveryKey)
         crypto.lock()
         // Identity A verified its chain on this phone and recorded the head.
@@ -339,7 +339,7 @@ final class DeviceIdentityResumeTests: XCTestCase {
         XCTAssertNotNil(head)
         let verified = SigchainServerURLProtocol.storedLinks
         let originalDevice = try XCTUnwrap(crypto.deviceId)
-        let recoveryKey = crypto.generateRecoveryKey()
+        let recoveryKey = try crypto.generateRecoveryKey()
         let backup = try crypto.createBackup(pin: pin, recoveryKey: recoveryKey)
         crypto.lock()
 
@@ -370,7 +370,7 @@ final class DeviceIdentityResumeTests: XCTestCase {
     /// local device id a restore assigns (a backup carries none). Answers the id before.
     private func restoreUnderANewDeviceId() throws -> String {
         let originalDevice = try XCTUnwrap(crypto.deviceId)
-        let recoveryKey = crypto.generateRecoveryKey()
+        let recoveryKey = try crypto.generateRecoveryKey()
         let backup = try crypto.createBackup(pin: pin, recoveryKey: recoveryKey)
         crypto.lock()
         let auth = AuthService(cryptoService: crypto, keychainService: keychain)
