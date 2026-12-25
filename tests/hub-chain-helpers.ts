@@ -240,6 +240,31 @@ async function currentAnchor(request: APIRequestContext, hubId: string, signerSe
 }
 
 /**
+ * The grants half of an admin's approval of a pending member
+ * (`approvePendingMember`, src/client/lib/admin-jobs.ts): a role_grant for each
+ * bundle their invite chose, signed here and never leaving the test process.
+ *
+ * The approval also rotates every group those grants gave its first member;
+ * `admitPendingMemberViaChain` (./v2-keyring-helpers) does both, and is what
+ * a suite against the local dev server uses. This half alone is for the live
+ * suite: the keyring ops run on the dev server's `/test-crypto/v2` route with
+ * the device's seeds, which a deployment does not serve and must never be sent.
+ * There, the deployment's own admin clients' `maintain-groups` job rotates.
+ */
+export async function grantPendingMemberViaChain(
+  request: APIRequestContext,
+  hubId: string,
+  signerSeedHex: string,
+  user: string,
+): Promise<void> {
+  const res = await apiGet<{ members: Array<{ pubkey: string; bundles: string[] }> }>(request, `/hubs/${hubId}/pending-members`, signerSeedHex)
+  if (res.status !== 200) throw new Error(`GET /hubs/${hubId}/pending-members failed: ${res.status}`)
+  const pending = res.data.members.find(m => m.pubkey === user)
+  if (!pending) throw new Error(`${user.slice(0, 8)} is not a pending member of ${hubId}`)
+  await setHubMemberBundlesViaChain(request, hubId, signerSeedHex, user, pending.bundles)
+}
+
+/**
  * Sign ONE link with `body` as `signerSeedHex` on `hubId`'s current head and
  * append it, returning the server's answer — for a scenario that asserts on a
  * refusal (the crate's code comes back as a 400).

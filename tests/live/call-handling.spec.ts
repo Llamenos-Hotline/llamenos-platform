@@ -28,8 +28,7 @@
 import { test, expect, type APIRequestContext } from '@playwright/test'
 import { callHistoryResponseSchema } from '@protocol/schemas/calls'
 import { apiGet, apiPost, apiPatch, apiPut, apiDelete } from '../api-helpers'
-import { inviteFieldsViaChain } from '../hub-chain-helpers'
-import { admitPendingMemberViaChain } from '../v2-keyring-helpers'
+import { grantPendingMemberViaChain, inviteFieldsViaChain } from '../hub-chain-helpers'
 import {
   requireAdminSeed,
   pacedWrite,
@@ -1232,7 +1231,10 @@ test.describe('R1 — a rung volunteer answers an inbound call', () => {
     expect(redeemed.status, 'POST /api/invites/redeem').toBe(200)
 
     // Redemption leaves the volunteer pending; the admin's device signs them in.
-    await admitPendingMemberViaChain(request, hubId, seed, identity.pubkey)
+    // The grants only: the first-member rotation runs the crate's keyring ops on
+    // the dev server with the signer's seeds, which this deployment must never
+    // be sent (its own admin clients' `maintain-groups` rotates).
+    await grantPendingMemberViaChain(request, hubId, seed, identity.pubkey)
 
     // Redemption answers `{ ok: true }` and nothing about the redeemer, so the
     // role is read from the hub's own view of the new member.

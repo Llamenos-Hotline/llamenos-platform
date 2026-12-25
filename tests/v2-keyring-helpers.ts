@@ -38,7 +38,7 @@ import {
 import type { SigchainLinkRecord } from '@protocol/schemas/sigchain'
 import { READER_PURPOSE_PERMISSIONS } from '@shared/permissions'
 import { ADMIN_SEED, apiGet, apiPost, devPost } from './api-helpers'
-import { founderHead, readChainViaApi, setHubMemberBundlesViaChain } from './hub-chain-helpers'
+import { founderHead, grantPendingMemberViaChain, readChainViaApi } from './hub-chain-helpers'
 import { getSigchainViaApi, testDevice, type TestDevice } from './identity-helpers'
 
 /**
@@ -256,9 +256,10 @@ export async function grantPendingEpochsViaApi(request: APIRequestContext, hubId
 /**
  * Sign a pending member in, as an admin's approval does (`approvePendingMember`
  * → `signMemberIn`, src/client/lib/admin-jobs.ts and hub-chain.ts): a
- * role_grant for each bundle their invite chose, then, in the same pass, the
- * first-member rotation the client's `rotateForFirstMember` runs
- * ({@link rotateForFirstMemberViaApi}).
+ * role_grant for each bundle their invite chose ({@link grantPendingMemberViaChain}),
+ * then, in the same pass, the first-member rotation the client's
+ * `rotateForFirstMember` runs ({@link rotateForFirstMemberViaApi}). Local dev
+ * server only: the keyring ops carry the signer's seeds to `/test-crypto/v2`.
  *
  * Without that rotation a group the member is the first of (a channel's
  * responders, in a hub nobody else answers) stays on a memberless epoch until
@@ -271,11 +272,7 @@ export async function admitPendingMemberViaChain(
   signerSeedHex: string,
   user: string,
 ): Promise<void> {
-  const res = await apiGet<{ members: Array<{ pubkey: string; bundles: string[] }> }>(request, `/hubs/${hubId}/pending-members`, signerSeedHex)
-  if (res.status !== 200) throw new Error(`GET /hubs/${hubId}/pending-members failed: ${res.status}`)
-  const pending = res.data.members.find(m => m.pubkey === user)
-  if (!pending) throw new Error(`${user.slice(0, 8)} is not a pending member of ${hubId}`)
-  await setHubMemberBundlesViaChain(request, hubId, signerSeedHex, user, pending.bundles)
+  await grantPendingMemberViaChain(request, hubId, signerSeedHex, user)
   await rotateForFirstMemberViaApi(request, hubId, signerSeedHex, user)
 }
 
