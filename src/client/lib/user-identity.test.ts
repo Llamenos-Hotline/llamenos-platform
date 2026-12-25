@@ -24,9 +24,11 @@ import type {
   SigchainPukEpochPayload,
 } from '@protocol/schemas'
 import {
+  checkPukEnvelopeMock,
   createInitialPukMock,
   createSigchainLinkMock,
   DEVICE_KEM_FORMAT,
+  owedPukEnvelopeMock,
   ownPukAddressMock,
   pukAddressesMock,
   rotatePukInMock,
@@ -41,17 +43,20 @@ import { ApiError, NetworkError } from './api/client'
 
 interface Device {
   signingSeed: Uint8Array
+  encryptionSeed: Uint8Array
   keys: DeviceKeyState
 }
 
 function newDevice(deviceId: string): Device {
   const signingSeed = randomBytes(32)
+  const encryptionSeed = randomBytes(32)
   return {
     signingSeed,
+    encryptionSeed,
     keys: {
       deviceId,
       signingPubkeyHex: bytesToHex(ed25519.getPublicKey(signingSeed)),
-      encryptionPubkeyHex: bytesToHex(x25519.getPublicKey(randomBytes(32))),
+      encryptionPubkeyHex: bytesToHex(x25519.getPublicKey(encryptionSeed)),
       kemPubkeyHex: bytesToHex(ml_kem768_x25519.keygen(randomBytes(32)).publicKey),
     },
   }
@@ -130,6 +135,13 @@ vi.mock('./platform', async importOriginal => {
       const { state, envelope } = await createInitialPukMock(own.x25519Pubkey, own.deviceId)
       local.puks.push(state)
       return { pukState: state, envelope, deviceId: own.deviceId }
+    }),
+    // As the crate does (`hub_chain::owed_puk_envelope_in` / `check_puk_envelope_in`,
+    // #4086): statelessly, from the chain, the served envelope and the device key.
+    pukOwedEnvelopeFromState: vi.fn(async (chain: unknown) => owedPukEnvelopeMock(chain, unlocked().keys)),
+    pukCheckEnvelopeFromState: vi.fn(async (chain: unknown, served: Parameters<typeof checkPukEnvelopeMock>[3]) => {
+      const d = unlocked()
+      return checkPukEnvelopeMock(bytesToHex(d.encryptionSeed), chain, d.keys, served)
     }),
     sigchainCreateLinkFromState: vi.fn(async (id: string, seq: number, prevHash: string | null, timestamp: string, payloadJson: string) => {
       const d = unlocked()
@@ -316,7 +328,7 @@ describe('ensureDeviceIdentity resumes a genesis-only chain (#3051)', () => {
 describe('a device restored under a new local id (#4036)', () => {
   /** The same keys as `device`, under the new local id a restore mints. */
   function restored(device: Device): Device {
-    return { signingSeed: device.signingSeed, keys: { ...device.keys, deviceId: 'device-restored' } }
+    return { signingSeed: device.signingSeed, encryptionSeed: device.encryptionSeed, keys: { ...device.keys, deviceId: 'device-restored' } }
   }
 
   it('resumes its genesis-only chain, and its PUK is sealed and stored at the id the chain names', async () => {
@@ -355,6 +367,23 @@ describe('a device restored under a new local id (#4036)', () => {
   })
 })
 
+/** `owner` signs a `device_add` for `added` under `deviceId`, appended off the server's head. */
+async function appendDeviceAdd(owner: Device, added: Device, deviceId: string): Promise<void> {
+  const head = server.links.at(-1)!
+  const payload = {
+    type: 'device_add', deviceId, devicePubkey: added.keys.signingPubkeyHex,
+    deviceEncryptionPubkey: added.keys.encryptionPubkeyHex, encryptionPubkey: added.keys.kemPubkeyHex,
+    format: DEVICE_KEM_FORMAT,
+    pop: signDevicePopMock(added.signingSeed, owner.keys.signingPubkeyHex, added.keys.kemPubkeyHex, DEVICE_KEM_FORMAT),
+  }
+  const timestamp = new Date().toISOString()
+  const link = createSigchainLinkMock(owner.signingSeed, crypto.randomUUID(), owner.keys.deviceId, head.seqNo + 1, head.hash, timestamp, JSON.stringify(payload))
+  await appendSigchainLink(owner.keys.signingPubkeyHex, {
+    seqNo: link.seq, linkType: 'device_add', payload, signature: link.signature, prevHash: head.hash,
+    hash: link.entryHash, signerDeviceId: link.signerDeviceId, signerPubkey: link.signerPubkey, timestamp,
+  } as AppendSigchainLinkBody)
+}
+
 /**
  * #4042: every PUK operation takes the head this device persisted, and the
  * crate (here its pinned mirror, parity-checked against the crate in
@@ -362,23 +391,6 @@ describe('a device restored under a new local id (#4036)', () => {
  * chain that is not that head or a strict extension of it.
  */
 describe('every PUK operation is bound to the head this device holds (#4042)', () => {
-  /** `owner` signs a `device_add` for `added` under `deviceId`, appended off the server's head. */
-  async function appendDeviceAdd(owner: Device, added: Device, deviceId: string): Promise<void> {
-    const head = server.links.at(-1)!
-    const payload = {
-      type: 'device_add', deviceId, devicePubkey: added.keys.signingPubkeyHex,
-      deviceEncryptionPubkey: added.keys.encryptionPubkeyHex, encryptionPubkey: added.keys.kemPubkeyHex,
-      format: DEVICE_KEM_FORMAT,
-      pop: signDevicePopMock(added.signingSeed, owner.keys.signingPubkeyHex, added.keys.kemPubkeyHex, DEVICE_KEM_FORMAT),
-    }
-    const timestamp = new Date().toISOString()
-    const link = createSigchainLinkMock(owner.signingSeed, crypto.randomUUID(), owner.keys.deviceId, head.seqNo + 1, head.hash, timestamp, JSON.stringify(payload))
-    await appendSigchainLink(owner.keys.signingPubkeyHex, {
-      seqNo: link.seq, linkType: 'device_add', payload, signature: link.signature, prevHash: head.hash,
-      hash: link.entryHash, signerDeviceId: link.signerDeviceId, signerPubkey: link.signerPubkey, timestamp,
-    } as AppendSigchainLinkBody)
-  }
-
   it('the generation-1 PUK is created against the head this device just verified', async () => {
     const device = newDevice('device-identity')
     local.device = device
@@ -615,11 +627,12 @@ describe('identity setup never stops at genesis (#4083)', () => {
     expect(server.envelopes.map(e => e.dhPubkey)).toEqual([epoch.dhPubkey])
   })
 
-  it('reports a stored envelope that is not the one sealed with the claimed seed until the server stores the sealed one', async () => {
+  it('reports a served envelope that does not open to the claimed keys on every verification, until the server serves one that does', async () => {
     const device = newDevice('device-identity')
     local.device = device
     const user = device.keys.signingPubkeyHex
-    // A server that answers with another attempt's envelope under the claim.
+    // A server that answers with another attempt's envelope under the claim:
+    // sealed to this device at its address, so it opens, but to another seed.
     const stray = await createInitialPukMock(device.keys.encryptionPubkeyHex, device.keys.deviceId)
     const strayAnswer = async (deviceId: string) => ({
       id: 'env', userPubkey: user, deviceId, generation: 1, envelope: stray.envelope, createdAt: new Date().toISOString(),
@@ -628,7 +641,7 @@ describe('identity setup never stops at genesis (#4083)', () => {
 
     await expect(ensureDeviceIdentity(user)).rejects.toBeInstanceOf(PukEnvelopeMismatchError)
     expect(server.links.map(l => l.linkType)).toEqual(['genesis', 'puk_epoch'])
-    // The chain now holds a puk_epoch, so a retry only verifies it: the check is still pending, and still fails.
+    // The chain now holds a puk_epoch, so a retry only verifies it, and the check runs again and still fails.
     await expect(ensureDeviceIdentity(user)).rejects.toBeInstanceOf(PukEnvelopeMismatchError)
     expect(identitySetupState(user)).not.toBe('complete')
     // Once the sealed envelope is what the server answers, the check passes and the setup is complete.
@@ -674,5 +687,79 @@ describe('identity setup never stops at genesis (#4083)', () => {
     expect(errors).toHaveLength(1)
     expect(errors[0]).toBeInstanceOf(NotIdentityDeviceError)
     expect(server.links.map(l => l.linkType)).toEqual(['genesis'])
+  })
+})
+
+/**
+ * #4086: the device's check of its served PUK envelope holds nothing between
+ * runs. Rust opens the envelope with the device key and matches it to the
+ * chain's claim, so a fresh process, and a device that never sealed it, run
+ * the same check as the device that did.
+ */
+describe('the PUK envelope check is stateless (#4086)', () => {
+  /** A second envelope for `device` at its address and generation 1: it opens, to another seed. */
+  async function swapStoredEnvelope(device: Device): Promise<void> {
+    const stray = await createInitialPukMock(device.keys.encryptionPubkeyHex, device.keys.deviceId)
+    server.envelopes = server.envelopes.map(e => ({ ...e, envelope: stray.envelope }))
+  }
+
+  it('a restart between the claim and the check still checks: a swapped envelope is reported by the new process', async () => {
+    const device = newDevice('device-identity')
+    local.device = device
+    const user = device.keys.signingPubkeyHex
+    // The claim lands, but its response is lost: this attempt never reaches its check.
+    const append = vi.mocked(appendSigchainLink).getMockImplementation()!
+    vi.mocked(appendSigchainLink).mockImplementationOnce(append).mockImplementationOnce(async (...args) => {
+      await append(...args)
+      throw new NetworkError('Failed to fetch')
+    })
+    await expect(initializeUserIdentity(user)).rejects.toBeInstanceOf(NetworkError)
+    expect(server.links.map(l => l.linkType)).toEqual(['genesis', 'puk_epoch'])
+    await swapStoredEnvelope(device)
+
+    // The restart: a new process, holding nothing from the attempt that sealed.
+    vi.resetModules()
+    const restarted = await import('./user-identity')
+    await expect(restarted.ensureDeviceIdentity(user)).rejects.toBeInstanceOf(restarted.PukEnvelopeMismatchError)
+    expect(restarted.identitySetupState(user)).toBeUndefined()
+  })
+
+  it('a device restored from a backup checks the envelope it did not seal, and a swapped one is reported to it', async () => {
+    const original = newDevice('device-identity')
+    local.device = original
+    const user = original.keys.signingPubkeyHex
+    await initializeUserIdentity(user)
+    const restored: Device = { ...original, keys: { ...original.keys, deviceId: 'device-restored' } }
+    local.device = restored
+
+    // The genuine envelope, at the id the chain names, passes for the restored device.
+    vi.mocked(getPukEnvelope).mockClear()
+    await ensureDeviceIdentity(user)
+    expect(vi.mocked(getPukEnvelope).mock.calls).toEqual([['device-identity']])
+    expect(identitySetupState(user)).toBe('complete')
+
+    await swapStoredEnvelope(original)
+    const err = await ensureDeviceIdentity(user).catch((e: unknown) => e)
+    expect(err).toBeInstanceOf(PukEnvelopeMismatchError)
+    expect((err as InstanceType<typeof PukEnvelopeMismatchError>).detail).toMatch(/not the ones the chain claims/)
+
+    // Nothing served at all (404), under a claim sealed to this device, is a mismatch too.
+    server.envelopes = []
+    await expect(ensureDeviceIdentity(user)).rejects.toThrow(/no PUK envelope is served/)
+  })
+
+  it('a device linked after the claim is owed no envelope: it verifies without fetching one', async () => {
+    const owner = newDevice('device-identity')
+    local.device = owner
+    const user = owner.keys.signingPubkeyHex
+    await initializeUserIdentity(user)
+    const linked = newDevice('device-linked')
+    await appendDeviceAdd(owner, linked, 'device-linked')
+
+    local.device = linked
+    vi.mocked(getPukEnvelope).mockClear()
+    await ensureDeviceIdentity(user)
+    expect(vi.mocked(getPukEnvelope)).not.toHaveBeenCalled()
+    expect(identitySetupState(user)).toBe('complete')
   })
 })

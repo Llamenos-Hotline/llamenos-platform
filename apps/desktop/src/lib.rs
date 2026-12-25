@@ -254,6 +254,8 @@ pub fn run() {
             crypto::puk_create_from_state,
             crypto::puk_rotate_from_state,
             crypto::puk_unwrap_seed_from_state,
+            crypto::puk_owed_envelope_from_state,
+            crypto::puk_check_envelope_from_state,
             // Sigchain
             crypto::sigchain_create_link_from_state,
             crypto::sigchain_verify,

@@ -933,6 +933,49 @@ pub fn puk_unwrap_seed_from_state(
     Ok(())
 }
 
+/// The PUK envelope this device is owed under the current `puk_epoch` claim of
+/// its user's chain `chain` (the PUK chain request), or `null` when it is owed
+/// none (`hub_chain::owed_puk_envelope_in`). Its `deviceId` is where the
+/// webview fetches it for [`puk_check_envelope_from_state`].
+#[tauri::command]
+pub fn puk_owed_envelope_from_state(
+    state: tauri::State<'_, CryptoState>,
+    chain: serde_json::Value,
+) -> Result<Option<puk::OwedPukEnvelope>, String> {
+    let ds = state.get_device_state()?;
+    llamenos_core::hub_chain::owed_puk_envelope_in(
+        chain,
+        &ds.signing_pubkey_hex,
+        &ds.encryption_pubkey_hex,
+    )
+    .map_err(crypto_err)
+}
+
+/// The device's own check of the PUK envelope it is served (#4086): `served`
+/// (`null` when the server has none for it) must open with this device's key
+/// to the keys the current `puk_epoch` claim of `chain` names, or it is refused
+/// (`puk_envelope_mismatch`; `hub_chain::check_puk_envelope_in`). Stateless,
+/// so it runs on every identity verification. The seed is opened and dropped
+/// in Rust: it is neither stored in CryptoState nor returned to JavaScript.
+#[tauri::command]
+pub fn puk_check_envelope_from_state(
+    state: tauri::State<'_, CryptoState>,
+    chain: serde_json::Value,
+    served: Option<puk::ServedPukEnvelope>,
+) -> Result<Option<puk::OwedPukEnvelope>, String> {
+    let ds = state.get_device_state()?;
+    state.with_secrets(|s| {
+        llamenos_core::hub_chain::check_puk_envelope_in(
+            &s.encryption_seed,
+            chain,
+            &ds.signing_pubkey_hex,
+            &ds.encryption_pubkey_hex,
+            served.as_ref(),
+        )
+        .map_err(crypto_err)
+    })
+}
+
 // ── Sigchain ────────────────────────────────────────────────────────
 
 /// Sign a new sigchain link using the device's Ed25519 key from CryptoState.

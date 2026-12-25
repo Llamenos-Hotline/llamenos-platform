@@ -25,7 +25,9 @@
  *      packages/crypto `verify_sigchain`, so any client/server disagreement on
  *      the canonical form fails onboarding instead of shipping a chain no
  *      device can verify — and the verified chain must name the X-Wing key
- *      this device holds.
+ *      this device holds. The PUK envelope the server serves this device must
+ *      open, with its key, to the keys the chain's `puk_epoch` claims (Rust's
+ *      stateless check, run on every verification, #4086).
  *
  * Every step is keyed off the server's current chain, so a retry after a
  * partial failure — onboarding's own, or `ensureDeviceIdentity` on a later
@@ -43,7 +45,7 @@ import {
   type SigchainLinkType,
   type SigchainPukEpochPayload,
 } from '@protocol/schemas'
-import type { AppendSigchainLinkBody, KeyEnvelope } from '@protocol/schemas'
+import type { AppendSigchainLinkBody, PukEnvelopeResponse } from '@protocol/schemas'
 import type { PukChainRequest } from '@protocol/schemas/hub-chain'
 import { appendSigchainLink, distributePukEnvelopes, getPukEnvelope, getSigchain } from './api/identity'
 import { ApiError, isDeferredRequest } from './api/client'
@@ -51,7 +53,9 @@ import {
   getDevicePubkeys,
   getVerifiedSigchainHead,
   setVerifiedSigchainHead,
+  pukCheckEnvelopeFromState,
   pukCreateFromState,
+  pukOwedEnvelopeFromState,
   sigchainCreateLinkFromState,
   hubChainCall,
   userInitPayloadFromState,
@@ -239,64 +243,60 @@ async function initializeUserIdentityNow(userPubkey: string): Promise<SigchainVe
       signPubkey: pukState.signPubkeyHex,
       dhPubkey: pukState.dhPubkeyHex,
     }
-    const pending: PendingEnvelopeCheck = { deviceId, generation: pukState.generation, sealed: envelope }
-    pendingEnvelopeChecks.set(userPubkey, pending)
-    links = [...links, await appendSignedLink(userPubkey, 'puk_epoch', epoch, links[links.length - 1])]
-    await checkStoredEnvelope(userPubkey, pending)
+    await appendSignedLink(userPubkey, 'puk_epoch', epoch, links[links.length - 1])
   }
+
+  // Verification checks the envelope the server now serves against the claim.
 
   return verifyDeviceIdentityNow(userPubkey)
 }
 
 /**
- * The envelope the server stores for this device at the generation just claimed
- * is not the one this attempt sealed (#4083). Rust created that envelope and
- * the claimed public keys from one seed in one call, so only those exact bytes
- * are known to open to the seed the chain now names.
+ * The PUK envelope the server serves this device does not open, with this
+ * device's key, to the keys its chain's current `puk_epoch` claims (#4086), or
+ * none is served though the claim was sealed to this device. Rust decides it
+ * (`puk_envelope_mismatch`); `detail` is its account of the difference.
  */
 export class PukEnvelopeMismatchError extends Error {
-  constructor(readonly deviceId: string, readonly generation: number) {
-    super(`The PUK envelope stored for device ${deviceId} at generation ${generation} is not the one sealed with the seed the chain claims`)
+  constructor(readonly deviceId: string, readonly generation: number, readonly detail: string) {
+    super(`The PUK envelope served for device ${deviceId} at generation ${generation} does not open to the keys the chain claims: ${detail}`)
     this.name = 'PukEnvelopeMismatchError'
   }
 }
 
-/** The envelope a claim is waiting to see stored: this device's address, the claimed generation, the sealed bytes. */
-interface PendingEnvelopeCheck {
-  deviceId: string
-  generation: number
-  sealed: KeyEnvelope
+/** The PUK envelope the server stores for `deviceId`, or null when it stores none (404). */
+async function servedPukEnvelope(deviceId: string): Promise<PukEnvelopeResponse | null> {
+  try {
+    return await getPukEnvelope(deviceId)
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 404) return null
+    throw err
+  }
 }
 
 /**
- * Claims whose stored envelope this session has not yet seen to be the one
- * sealed with the claimed seed, by user. Set before the `puk_epoch` is sent and
- * cleared only by a passing check, so a claim that lands while the check fails
- * or never runs (the response lost, the GET failing) is checked again by every
- * later verification, and the setup is never recorded complete before it passes.
+ * This device's own check of the PUK envelope it is served, against `links`
+ * (its user's chain, just verified and recorded as the held head): Rust says
+ * which envelope the chain's current claim owes this device, and checks the
+ * one served opens with the device key to the claimed keys (#4086). It holds
+ * nothing between runs, so it runs on every verification — after a restart
+ * between the claim and the check, and on a device restored from a backup,
+ * exactly as on the device that sealed it. The seed stays in Rust (#4041).
  */
-const pendingEnvelopeChecks = new Map<string, PendingEnvelopeCheck>()
-
-/**
- * Check the server stores, for this device, the envelope sealed with the
- * claimed seed — byte for byte, since Rust produced it together with the keys
- * the claim names. The server refuses a claim while a stored envelope seals
- * another seed and any other seed's envelope after it; this is the client's own
- * check that it did. Passing clears the pending check; failing keeps it.
- */
-async function checkStoredEnvelope(userPubkey: string, pending: PendingEnvelopeCheck): Promise<void> {
-  const stored = await getPukEnvelope(pending.deviceId)
-  const same = stored.userPubkey === userPubkey
-    && stored.deviceId === pending.deviceId
-    && stored.generation === pending.generation
-    && stored.envelope.enc.toLowerCase() === pending.sealed.enc.toLowerCase()
-    && stored.envelope.ct.toLowerCase() === pending.sealed.ct.toLowerCase()
-  if (!same) {
-    const err = new PukEnvelopeMismatchError(pending.deviceId, pending.generation)
-    console.error(`[user-identity] ${err.message}`)
-    throw err
+async function checkServedPukEnvelope(userPubkey: string, links: SigchainLinkRecord[]): Promise<void> {
+  const chain = await pukChainRequest(userPubkey, links)
+  const owed = await pukOwedEnvelopeFromState(chain)
+  if (!owed) return
+  const served = await servedPukEnvelope(owed.deviceId)
+  try {
+    await pukCheckEnvelopeFromState(chain, served)
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err)
+    if (!message.startsWith('puk_envelope_mismatch')) throw err
+    const mismatch = new PukEnvelopeMismatchError(owed.deviceId, owed.generation, message)
+    console.error(`[user-identity] ${mismatch.message}`)
+    throw mismatch
   }
-  if (pendingEnvelopeChecks.get(userPubkey) === pending) pendingEnvelopeChecks.delete(userPubkey)
 }
 
 /**
@@ -328,9 +328,10 @@ async function verifyDeviceIdentityNow(userPubkey: string): Promise<SigchainVeri
   const verified = await verifyAuthorisesDevice(userPubkey, links, device)
   await recordVerifiedHead(verified, links.map(toCryptoSigchainLink))
   assertNamesHeldKemKey(verified, device)
-  const pending = pendingEnvelopeChecks.get(userPubkey)
-  if (pending && holdsPukEpoch(links)) await checkStoredEnvelope(userPubkey, pending)
-  if (holdsPukEpoch(links)) recordSetupState(userPubkey, 'complete')
+  if (holdsPukEpoch(links)) {
+    await checkServedPukEnvelope(userPubkey, links)
+    recordSetupState(userPubkey, 'complete')
+  }
   return verified
 }
 
