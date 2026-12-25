@@ -38,7 +38,7 @@ import {
 import type { SigchainLinkRecord } from '@protocol/schemas/sigchain'
 import { READER_PURPOSE_PERMISSIONS } from '@shared/permissions'
 import { ADMIN_SEED, apiGet, apiPost, devPost } from './api-helpers'
-import { founderHead, readChainViaApi } from './hub-chain-helpers'
+import { founderHead, readChainViaApi, setHubMemberBundlesViaChain } from './hub-chain-helpers'
 import { getSigchainViaApi, testDevice, type TestDevice } from './identity-helpers'
 
 /**
@@ -251,6 +251,71 @@ export async function grantPendingEpochsViaApi(request: APIRequestContext, hubId
     if (stored.status !== 200 && stored.status !== 201) throw new Error(`POST /hubs/${hubId}/keys/grants failed: ${stored.status} ${JSON.stringify(stored.data)}`)
   }
   return grants
+}
+
+/**
+ * Sign a pending member in, as an admin's approval does (`approvePendingMember`
+ * → `signMemberIn`, src/client/lib/admin-jobs.ts and hub-chain.ts): a
+ * role_grant for each bundle their invite chose, then, in the same pass, the
+ * first-member rotation the client's `rotateForFirstMember` runs
+ * ({@link rotateForFirstMemberViaApi}).
+ *
+ * Without that rotation a group the member is the first of (a channel's
+ * responders, in a hub nobody else answers) stays on a memberless epoch until
+ * some admin client's `maintain-groups` backstop rotates it, and whatever a
+ * test seals or reads in between races that job (#4077).
+ */
+export async function admitPendingMemberViaChain(
+  request: APIRequestContext,
+  hubId: string,
+  signerSeedHex: string,
+  user: string,
+): Promise<void> {
+  const res = await apiGet<{ members: Array<{ pubkey: string; bundles: string[] }> }>(request, `/hubs/${hubId}/pending-members`, signerSeedHex)
+  if (res.status !== 200) throw new Error(`GET /hubs/${hubId}/pending-members failed: ${res.status}`)
+  const pending = res.data.members.find(m => m.pubkey === user)
+  if (!pending) throw new Error(`${user.slice(0, 8)} is not a pending member of ${hubId}`)
+  await setHubMemberBundlesViaChain(request, hubId, signerSeedHex, user, pending.bundles)
+  await rotateForFirstMemberViaApi(request, hubId, signerSeedHex, user)
+}
+
+/**
+ * The second half of a grant, as the client's `rotateForFirstMember` →
+ * `rotatePendingNow` plays it (src/client/lib/hub-chain.ts): rotate every
+ * non-user group the crate calls rotation pending with `member` among its
+ * `firstMembers`, one at a time on a freshly loaded chain, each signing the
+ * reason the crate derived and appended with its grants; then the
+ * pending-grant job. A head that moved (an admin client's own job rotated
+ * first) is re-read and re-decided. Resolves once no such rotation is pending.
+ */
+async function rotateForFirstMemberViaApi(
+  request: APIRequestContext,
+  hubId: string,
+  seedHex: string,
+  member: string,
+): Promise<void> {
+  const signerUserHead = await founderHead(request, seedHex)
+  const nextDue = async () => {
+    await loadHubKeyringViaApi(request, hubId, seedHex)
+    const index = await apiGet<GroupGrantIndexResponse>(request, `/hubs/${hubId}/keys/grants/index`, seedHex)
+    if (index.status !== 200) throw new Error(`GET /hubs/${hubId}/keys/grants/index failed: ${index.status} ${JSON.stringify(index.data)}`)
+    const { pending } = await v2CallViaApi(request, seedHex, 'rotationPending', { hub: hubId, existing: index.data.existing })
+    return pending.find(p => p.kind !== 'user' && p.firstMembers.includes(member))
+  }
+  // Each group rotates once; the budget covers that and a lost race per group.
+  for (let round = 0; round < 2 * HUB_PURPOSE_GROUPS.length + 2; round++) {
+    const due = await nextDue()
+    if (due === undefined) {
+      await grantPendingEpochsViaApi(request, hubId, seedHex)
+      return
+    }
+    const { link, grants } = await v2CallViaApi(request, seedHex, 'rotateGroup', {
+      hub: hubId, signerUserHead, target: { group: due.group }, reason: due.reason,
+    })
+    const appended = await apiPost(request, `/hubs/${hubId}/chain`, { link, grants }, seedHex)
+    if (appended.status !== 201 && appended.status !== 409) throw new Error(`rotating ${due.group} for its first member in ${hubId} failed: ${appended.status} ${JSON.stringify(appended.data)}`)
+  }
+  throw new Error(`hub ${hubId}: a first-member rotation for ${member.slice(0, 8)} is still pending`)
 }
 
 /**

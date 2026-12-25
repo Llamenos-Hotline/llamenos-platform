@@ -240,24 +240,6 @@ async function currentAnchor(request: APIRequestContext, hubId: string, signerSe
 }
 
 /**
- * Sign a pending member in, as an admin's approval does
- * (`approvePendingMember`, src/client/lib/admin-jobs.ts):
- * a role_grant for each bundle their invite chose.
- */
-export async function admitPendingMemberViaChain(
-  request: APIRequestContext,
-  hubId: string,
-  signerSeedHex: string,
-  user: string,
-): Promise<void> {
-  const res = await apiGet<{ members: Array<{ pubkey: string; bundles: string[] }> }>(request, `/hubs/${hubId}/pending-members`, signerSeedHex)
-  if (res.status !== 200) throw new Error(`GET /hubs/${hubId}/pending-members failed: ${res.status}`)
-  const pending = res.data.members.find(m => m.pubkey === user)
-  if (!pending) throw new Error(`${user.slice(0, 8)} is not a pending member of ${hubId}`)
-  await setHubMemberBundlesViaChain(request, hubId, signerSeedHex, user, pending.bundles)
-}
-
-/**
  * Sign ONE link with `body` as `signerSeedHex` on `hubId`'s current head and
  * append it, returning the server's answer — for a scenario that asserts on a
  * refusal (the crate's code comes back as a 400).

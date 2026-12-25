@@ -28,7 +28,8 @@
 import { test, expect, type APIRequestContext } from '@playwright/test'
 import { callHistoryResponseSchema } from '@protocol/schemas/calls'
 import { apiGet, apiPost, apiPatch, apiPut, apiDelete } from '../api-helpers'
-import { admitPendingMemberViaChain, inviteFieldsViaChain } from '../hub-chain-helpers'
+import { inviteFieldsViaChain } from '../hub-chain-helpers'
+import { admitPendingMemberViaChain } from '../v2-keyring-helpers'
 import {
   requireAdminSeed,
   pacedWrite,

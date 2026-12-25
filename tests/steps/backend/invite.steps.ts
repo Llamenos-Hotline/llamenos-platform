@@ -16,7 +16,8 @@ import {
   simulatedClientIp,
   ADMIN_SEED,
 } from '../../api-helpers'
-import { admitPendingMemberViaChain, founderHead, inviteFieldsViaChain, readChainViaApi } from '../../hub-chain-helpers'
+import { founderHead, inviteFieldsViaChain, readChainViaApi } from '../../hub-chain-helpers'
+import { admitPendingMemberViaChain } from '../../v2-keyring-helpers'
 import { signHubInviteMock } from '../../mocks/hub-chain-mock'
 import { harnessClientHeaders } from '../../dev-surface-secret'
 

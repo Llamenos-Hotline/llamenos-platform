@@ -2,7 +2,8 @@ import { type Page, type APIRequestContext, expect } from '@playwright/test'
 import { devSurfaceSecret } from './dev-surface-secret'
 import { TestIds } from './test-ids'
 import { apiGet, generateTestKeypair, redeemInviteViaApi, seedHexToPubkey } from './api-helpers'
-import { admitPendingMemberViaChain, foundingPolicyLinks, founderHead } from './hub-chain-helpers'
+import { foundingPolicyLinks, founderHead } from './hub-chain-helpers'
+import { admitPendingMemberViaChain } from './v2-keyring-helpers'
 import { newHubGenesisMock } from './mocks/hub-chain-mock'
 import type {
   AppendHubChainLinkResponse,
