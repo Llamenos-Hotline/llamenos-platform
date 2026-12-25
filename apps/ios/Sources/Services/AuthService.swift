@@ -179,7 +179,7 @@ final class AuthService {
         // was meant to destroy (the biometric PIN among them), nor hide what it was for. One
         // that may be owed (its record cannot be read) refuses too, and deletes nothing.
         switch keychainService.owedWipe() {
-        case .none:
+        case .notOwed:
             break
         case .owed:
             guard keychainService.deleteAllForWipe() else { throw AuthError.wipeOutstanding }
@@ -220,7 +220,7 @@ final class AuthService {
     /// Keychain copy of its record cannot be read, #4075) answers false and deletes nothing.
     func finishOutstandingWipe() -> Bool? {
         switch keychainService.owedWipe() {
-        case .none:
+        case .notOwed:
             return nil
         case .undetermined:
             return false

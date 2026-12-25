@@ -363,7 +363,7 @@ final class KeychainService: @unchecked Sendable {
         guard onDisk != nil || keychainRecord != nil || unrecordedWipe != nil else {
             // No record could be read. A Keychain item that cannot be read may still name the
             // keys stored here: nothing unlocks, but a failed read deletes nothing.
-            return inKeychain == .unreadable ? .undetermined : .none
+            return inKeychain == .unreadable ? .undetermined : .notOwed
         }
         guard let current = identityFingerprint() else { return .owed }
         // With no identity stored, the delete is run again (harmless on an empty Keychain) and
@@ -383,7 +383,7 @@ final class KeychainService: @unchecked Sendable {
             if owed(recorded) { outstanding = true } else { clearPendingWipeItem() }
         }
         if outstanding { return .owed }
-        return inKeychain == .unreadable ? .undetermined : .none
+        return inKeychain == .unreadable ? .undetermined : .notOwed
     }
 
     /// The Keychain step of a panic or remote wipe: ``deleteAll()``, with the record written

@@ -402,7 +402,7 @@ struct PendingWipeTests {
         keychain.pendingWipe.record(identity: identityA)
         #expect(keychain.pendingWipe.recordedIdentity == identityA)
 
-        #expect(keychain.owedWipe() == .none)
+        #expect(keychain.owedWipe() == .notOwed)
         #expect(keychain.identityFingerprint() == identityB, "B is left alone")
         #expect(keychain.pendingWipe.recordedIdentity == nil, "the stale marker is dropped")
         try auth.unlockWithPIN(pin)
@@ -499,7 +499,7 @@ struct PendingWipeTests {
 
         // The record reads again, and there is none: the identity unlocks.
         keychain.secItemCopyMatching = { SecItemCopyMatching($0, $1) }
-        #expect(keychain.owedWipe() == .none)
+        #expect(keychain.owedWipe() == .notOwed)
         try auth.unlockWithPIN(pin)
         #expect(crypto.isUnlocked)
         crypto.lock()

@@ -97,7 +97,7 @@ struct PendingWipe {
 /// (``KeychainService/owedWipe()``).
 enum OwedWipe: Equatable {
     /// None is owed: an unlock may go ahead.
-    case none
+    case notOwed
     /// One is owed: no unlock goes ahead, and the delete is retried.
     case owed
     /// The Keychain copy of the record cannot be read, so whether one is owed is unknown.
