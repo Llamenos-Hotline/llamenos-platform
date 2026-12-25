@@ -1731,6 +1731,35 @@ describe('the re-wrap pass covers every header source (#3716)', () => {
     expect(await admin.adoptThread(hubId, conv)).toContain(2)
   }, SCENARIO_MS * 2)
 
+  it('#4035 item 8 never on generation 1: the unsigned generation proves nothing, so its provisional admin header is neither checked nor discarded (crypto review of #4089)', async () => {
+    const { hubId, admin, vol1 } = await hub(true)
+    const contact = sender()
+    const { conversationId: conv } = await receive(hubId, contact, 'first')
+    await claimAndMint(hubId, conv, vol1)
+    const admins = await groupId(hubId, ADMINS)
+    const [gen1] = (await keys.generations(conv)).filter(g => g.record.gen === 1)
+    expect(gen1!.record.signer ?? null).toBeNull()
+    const genuine = gen1!.sealed.headers.find(h => h.rid === admins.group)!
+    await db.update(threadKeyGenerations).set({ sealed: { ...gen1!.sealed, headers: gen1!.sealed.headers.filter(h => h !== genuine) } })
+      .where(and(eq(threadKeyGenerations.threadId, conv), eq(threadKeyGenerations.gen, 1)))
+    const genScope = { hub: hubId, typeRef: 'thread-key', doc: conv, schemaVersion: 1 }
+    const provisionalRows = () => db.select().from(provisionalAdminHeaders).where(and(eq(provisionalAdminHeaders.docId, conv), eq(provisionalAdminHeaders.gen, 1)))
+    const headersOf1 = async () => (await keys.generations(conv)).find(g => g.record.gen === 1)!.sealed.headers
+
+    // A responder holding the generation's responders epoch adds an admin
+    // header that wraps nothing: the mirror of ruling 4, recorded provisional.
+    const junk: SealedHeader = { ...genuine, ct: 'ab'.repeat(genuine.ct.length / 2) }
+    expect(await keys.replaceHeader(vol1.pubkey, genScope, null, junk, 'generation', { manager: false })).toBe(true)
+    expect(await provisionalRows()).toHaveLength(1)
+    const stored = await headersOf1()
+    const junkRef = { tier: junk.tier, hk: 1, rid: junk.rid, epoch: junk.epoch }
+    // The admin holds its epoch, but generation 1 has no signed reader set to
+    // check it against: a discard is refused and nothing changes.
+    expect((await keys.replaceHeader(admin.pubkey, genScope, junkRef, null, 'generation').catch(e => e)).code).toBe('reader_not_declared')
+    expect(await headersOf1()).toEqual(stored)
+    expect(await provisionalRows()).toHaveLength(1)
+  }, SCENARIO_MS)
+
   it('pages by message, not by whole thread: a long thread is worked in bounded pages and every header is reached (#4034 review F2)', async () => {
     const { hubId, admin, vol1, vol2 } = await hub(true)
     const contact = sender()
