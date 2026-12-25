@@ -25,6 +25,7 @@ vi.mock('playwright-bdd', () => ({
  *
  *   deploy_config      ansible-validate: ansible-lint, the Caddy-adapt and ACME guards
  *   crypto_crate       crypto-tests: the crate's own tests (else only the envelope test)
+ *   crypto             crypto-tests starts at all: the envelope test's reads (#4054; platform flag, audited here)
  *   migration_tooling  migration-drift: "Test the migration gates"
  *   ci_tooling         repo-tests: the scripts/ci tier
  *
@@ -286,6 +287,47 @@ function crateExternalInputs(): Input[] {
   return [...out.values()]
 }
 
+/** What the Rust-target derivation reads of the repo: the real tree, or an in-memory one in the unit test of the derivation. */
+interface RepoFs { read: (path: string) => string; exists: (path: string) => boolean }
+const realFs: RepoFs = { read, exists: (p) => existsSync(join(ROOT, p)) }
+
+/** Rust source without comment lines: a path a comment merely mentions is not a read. */
+function rustCode(text: string): string {
+  return text.split('\n').filter((l) => !/^\s*\/\//.test(l)).join('\n')
+}
+
+/** The sources of a Rust test target: the file, and every module it pulls in by `#[path = "..."]` or `mod x;`. */
+function rustTargetSources(file: string, fs: RepoFs = realFs, seen = new Set<string>()): string[] {
+  if (seen.has(file)) return []
+  seen.add(file)
+  const text = rustCode(fs.read(file))
+  const modules = [
+    ...[...text.matchAll(/#\[path\s*=\s*"([^"]+)"\]/g)].map((m) => normalize(join(dirname(file), m[1] as string))),
+    ...[...text.matchAll(/^\s*(?:pub\s+)?mod\s+(\w+)\s*;/gm)].map((m) => `${file.replace(/\.rs$/, '')}/${m[1] as string}.rs`),
+  ]
+  return [file, ...modules.filter((m) => fs.exists(m)).flatMap((m) => rustTargetSources(m, fs, seen))]
+}
+
+/**
+ * Every repo path a Rust test target names in a string literal and that exists in the repo: the roots it walks
+ * (`ROOTS`), the files it reads (`read("...")`, `repo_root().join("...")`), the files it exempts. A path is a read
+ * the moment the test names it, so the next `ROOTS` entry or `read()` call is picked up here with no edit to
+ * this file. `#[path]` values are module locations, not reads.
+ */
+function rustTargetReads(sources: string[], fs: RepoFs = realFs): Input[] {
+  const out = new Map<string, Input>()
+  for (const file of sources) {
+    const text = rustCode(fs.read(file)).replace(/#\[path\s*=\s*"[^"]*"\]/g, '')
+    for (const m of text.matchAll(/"((?:[^"\\\n]|\\.)*)"/g)) {
+      const lit = m[1] as string
+      if (!lit.includes('/') || !looksLikeRepoPath(lit)) continue
+      const path = lit.replace(/\/$/, '')
+      if (fs.exists(path)) out.set(path, { path, via: `named in ${file}` })
+    }
+  }
+  return [...out.values()]
+}
+
 /** String constants of a Python file outside docstrings: what the script can actually read. */
 function pythonStrings(file: string): string[] {
   const code = [
@@ -427,6 +469,31 @@ describe('input audit: every input a narrowed check reads sets its flag — deri
     const readers = walkFiles(CRATE, '.rs').filter((f) => f !== ENVELOPE_TEST && /\brepo_root\s*\(|ancestors\(\)\s*\.nth\(/.test(read(f)))
     expect(readers, 'a second reader of the repo root: it would run only on the full crate run').toEqual([])
     expect(read(ENVELOPE_TEST)).toContain('fn repo_root()')
+  })
+
+  it('envelope target: every path it walks or reads sets the crypto flag, so a diff confined to one still runs crypto-tests', async () => {
+    const sources = rustTargetSources(ENVELOPE_TEST)
+    expect(sources[0]).toBe(ENVELOPE_TEST)
+    const inputs = rustTargetReads(sources)
+    expect(inputs.map((i) => i.path)).toEqual(expect.arrayContaining([
+      'src/client', 'apps/worker', 'apps/desktop/src', 'apps/ios/Sources', 'apps/android/app/src/main', 'packages/shared',
+      'packages/protocol/crypto-labels.json', 'packages/crypto/src/shape.rs',
+    ]))
+    const missing = (await uncovered(inputs, 'crypto')).map((i) => `${i.path}   (${i.via})`)
+    expect(missing, 'paths the envelope test reads that the crypto flag does not match: add them to CRYPTO_RE').toEqual([])
+  })
+
+  it('rust target derivation: modules are followed; comments and #[path] values are not reads', () => {
+    const files: Record<string, string> = {
+      'p/t.rs': '// "apps/commented/out.rs"\n#[path = "t/m.rs"]\nmod m;\nmod n;\nconst R: &[&str] = &["apps/walked", "apps/gone"];\n',
+      'p/t/m.rs': 'fn f() { read("apps/read/file.ts"); }\n',
+      'p/t/n.rs': 'const X: &str = "apps/walked"; const Y: &str = "not a path";\n',
+    }
+    const present = new Set(['p/t.rs', 'p/t/m.rs', 'p/t/n.rs', 'apps/walked', 'apps/read/file.ts', 'apps/commented/out.rs'])
+    const fs: RepoFs = { read: (p) => files[p] as string, exists: (p) => present.has(p) }
+    const sources = rustTargetSources('p/t.rs', fs)
+    expect(sources).toEqual(['p/t.rs', 'p/t/m.rs', 'p/t/n.rs'])
+    expect(rustTargetReads(sources, fs).map((i) => i.path).sort()).toEqual(['apps/read/file.ts', 'apps/walked'])
   })
 
   it('every NOT_READS exemption is still named by an audited file, and still exists', () => {
@@ -622,11 +689,13 @@ describe('break-it: the guards go red when an input is dropped from the classifi
   const migration = withoutText(tsInputs(MIGRATION_GATE_TESTS))
   const tooling = withoutText(tsInputs(ciToolingTests()))
   const crate = crateExternalInputs()
+  const envelope = rustTargetReads(rustTargetSources(ENVELOPE_TEST))
 
   it('the un-mutated classifier reports nothing, so the failures below are the mutation\'s', async () => {
     expect(await uncovered(migration, 'migration_tooling')).toEqual([])
     expect(await uncovered(tooling, 'ci_tooling')).toEqual([])
     expect(await uncovered(crate, 'crypto_crate')).toEqual([])
+    expect(await uncovered(envelope, 'crypto')).toEqual([])
   })
 
   it.each<[flag: string, varName: string, needle: string, mustReport: string]>([
@@ -649,8 +718,12 @@ describe('break-it: the guards go red when an input is dropped from the classifi
     ['ci_tooling', 'CI_TOOLING_RE', '|orchestrator/', 'orchestrator'],
     ['crypto_crate', 'CRYPTO_CRATE_RE', '|packages/protocol/payload-sizes\\.snapshot$', 'packages/protocol/payload-sizes.snapshot'],
     ['crypto_crate', 'CRYPTO_CRATE_RE', '|hub-chain-permissions', 'packages/protocol/hub-chain-permissions.json'],
+    ['crypto', 'CRYPTO_RE', 'apps/worker/|', 'apps/worker'],
+    ['crypto', 'CRYPTO_RE', 'apps/desktop/|', 'apps/desktop/src'],
+    ['crypto', 'CRYPTO_RE', 'apps/ios/|', 'apps/ios/Sources'],
+    ['crypto', 'CRYPTO_RE', 'apps/android/|', 'apps/android/app/src/main'],
   ])('%s: dropping %s from %s reports %s', async (flag, varName, needle, mustReport) => {
-    const inputs = flag === 'migration_tooling' ? migration : flag === 'ci_tooling' ? tooling : crate
+    const inputs = flag === 'migration_tooling' ? migration : flag === 'ci_tooling' ? tooling : flag === 'crypto' ? envelope : crate
     // Probe the named boundary even when another branch in the merge group introduces
     // its reader; otherwise this break-it case passes vacuously on main alone.
     const reported = (await uncovered([...inputs, { path: mustReport, via: 'the break-it boundary' }], flag, classifierWithout(varName, needle))).map((i) => i.path)
