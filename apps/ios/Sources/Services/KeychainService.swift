@@ -273,7 +273,7 @@ final class KeychainService: @unchecked Sendable {
     /// What ``identityFingerprint()`` answers when no identity is stored.
     static let noIdentity = "none"
     /// What a wipe records when the identity it is for could not be read: it is owed for
-    /// whatever identity is stored, until new keys replace it (``newIdentityStored()``).
+    /// whatever identity is stored, until a delete takes.
     static let unknownIdentity = "unknown"
 
     /// A wipe owed in this run whose marker could not be written: no unlock goes ahead in this
@@ -298,14 +298,21 @@ final class KeychainService: @unchecked Sendable {
     /// (only the marker's removal did not), and is dropped here, never acted on. A Keychain
     /// that cannot be read cannot tell the two apart, so the wipe stays owed.
     func wipeIsOutstanding() -> Bool {
-        guard let recorded = pendingWipe.recordedIdentity ?? unrecordedWipe else { return false }
+        let onDisk = pendingWipe.recordedIdentity
+        guard onDisk != nil || unrecordedWipe != nil else { return false }
         guard let current = identityFingerprint() else { return true }
-        if recorded == current || (recorded == Self.unknownIdentity && current != Self.noIdentity) {
-            return true
+        func owed(_ recorded: String) -> Bool {
+            recorded == current || (recorded == Self.unknownIdentity && current != Self.noIdentity)
         }
-        pendingWipe.clear()
-        unrecordedWipe = nil
-        return false
+        // Each record is judged on its own, and only one shown stale is dropped.
+        var outstanding = false
+        if let recorded = unrecordedWipe {
+            if owed(recorded) { outstanding = true } else { unrecordedWipe = nil }
+        }
+        if let recorded = onDisk {
+            if owed(recorded) { outstanding = true } else { pendingWipe.clear() }
+        }
+        return outstanding
     }
 
     /// The Keychain step of a panic or remote wipe: ``deleteAll()``, with the marker written
@@ -324,13 +331,6 @@ final class KeychainService: @unchecked Sendable {
         unrecordedWipe = nil
         pendingWipe.clear()
         return true
-    }
-
-    /// New device keys were stored over whatever was there: no key material a wipe was owed
-    /// for is left in the Keychain, so nothing is owed any more.
-    func newIdentityStored() {
-        unrecordedWipe = nil
-        pendingWipe.clear()
     }
 
     /// Delete all items for this service. Used during account reset / logout. Answers whether

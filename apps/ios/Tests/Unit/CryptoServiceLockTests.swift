@@ -331,6 +331,26 @@ struct PendingWipeTests {
         #expect(keychain.pendingWipe.recordedIdentity == nil)
     }
 
+    /// New keys never go in beside what an owed wipe was meant to destroy: the wipe runs first,
+    /// and while it fails, no identity is created.
+    @Test func noIdentityIsCreatedWhileAnOwedWipeStillFails() throws {
+        let (crypto, keychain, auth) = services()
+        _ = try auth.createNewIdentity(pin: pin, enableBiometric: false)
+        let identityA = keychain.identityFingerprint()
+        crypto.lock()
+        defer {
+            keychain.secItemDelete = { SecItemDelete($0) }
+            auth.logout()
+            keychain.pendingWipe.clear()
+        }
+        keychain.secItemDelete = { _ in errSecInteractionNotAllowed }
+        #expect(!keychain.deleteAllForWipe())
+
+        #expect(throws: AuthError.self) { try auth.createNewIdentity(pin: pin, enableBiometric: false) }
+        #expect(keychain.identityFingerprint() == identityA, "A's keys are untouched, and still owed")
+        #expect(keychain.wipeIsOutstanding())
+    }
+
     /// A Keychain that cannot be read cannot tell the identity a wipe was for from another:
     /// the wipe stays owed, and the marker is kept.
     @Test func anUnreadableKeychainNeverDropsAnOutstandingWipe() {
@@ -362,8 +382,7 @@ struct PendingWipeTests {
         _ = try auth.createNewIdentity(pin: pin, enableBiometric: false)
         crypto.lock()
         #expect(keychain.identityFingerprint() != identityA)
-        // Creating B drops the marker itself; put it back, as a launch would find it on disk.
-        keychain.pendingWipe.record(identity: identityA!)
+        #expect(keychain.pendingWipe.recordedIdentity == identityA, "creating B left A's marker alone")
 
         #expect(!keychain.wipeIsOutstanding())
         #expect(keychain.pendingWipe.recordedIdentity == nil, "the stale marker is dropped")

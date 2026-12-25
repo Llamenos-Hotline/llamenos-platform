@@ -175,6 +175,11 @@ final class AuthService {
     /// kept, so its rollback guard survives the restore. A head that cannot be read
     /// is treated as another identity's.
     private func storeDeviceKeys(_ encrypted: EncryptedDeviceKeys) throws {
+        // A wipe still owed is finished first (#4065): new keys must never sit beside items it
+        // was meant to destroy (the biometric PIN among them), nor hide what it was for.
+        if keychainService.wipeIsOutstanding(), !keychainService.deleteAllForWipe() {
+            throw AuthError.wipeOutstanding
+        }
         let headUser = (try? keychainService.retrieveString(key: KeychainKey.sigchainHead))?
             .split(separator: ":").first.map(String.init)
         if headUser != encrypted.state.signingPubkeyHex {
@@ -182,8 +187,6 @@ final class AuthService {
             keychainService.delete(key: KeychainKey.ownUserChain)
         }
         try keychainService.store(key: KeychainKey.encryptedKeys, data: try JSONEncoder().encode(encrypted))
-        // These keys replaced any a wipe was still owed for (#4065).
-        keychainService.newIdentityStored()
         // Device ID for the sigchain.
         try keychainService.storeString(encrypted.state.deviceId, key: KeychainKey.deviceID)
     }
