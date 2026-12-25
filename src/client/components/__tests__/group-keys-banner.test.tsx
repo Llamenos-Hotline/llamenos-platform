@@ -97,7 +97,7 @@ describe('GroupKeysBanner', () => {
     state.work = {
       unreachable: [{ group: 'g', epoch: 1, user: 'u1', reason: 'no_device_key' }, { group: 'h', epoch: 1, user: 'u1', reason: 'no_device_key' }],
       rotationPending: [{ group: 'g', kind: 'purpose', subject: 'members', epoch: 1, departed: ['u2'], firstMembers: [], reason: 'removal' }],
-      rewrapPending: 3,
+      rewrapPending: 3, rewrapLapsed: 2,
       grantsPending: [],
       rekeying: [],
       rekeyFailures: [],
@@ -109,6 +109,7 @@ describe('GroupKeysBanner', () => {
     expect(alert.textContent).toContain('groupKeys.admin.unreachable {"count":1}')
     expect(alert.textContent).toContain('groupKeys.admin.rotationPending {"count":1}')
     expect(alert.textContent).toContain('groupKeys.admin.rewrapPending {"count":3}')
+    expect(alert.textContent).toContain('groupKeys.admin.rewrapLapsed {"count":2}')
     expect(alert.textContent).not.toContain('groupKeys.admin.escrowRotated')
     expect(alert.textContent).not.toContain('groupKeys.admin.refused')
   })
@@ -122,7 +123,7 @@ describe('GroupKeysBanner', () => {
         { group: 'g', epoch: 2, user: '', reason: 'grant_pk_mismatch' },
       ],
       rotationPending: [],
-      rewrapPending: 0,
+      rewrapPending: 0, rewrapLapsed: 0,
       grantsPending: [],
       rekeying: [],
       rekeyFailures: [],
@@ -136,7 +137,7 @@ describe('GroupKeysBanner', () => {
   })
 
   it('shows new epochs whose grants have not uploaded yet: the rotation is not finished (#2961)', () => {
-    state.work = { unreachable: [], rotationPending: [], rewrapPending: 0, grantsPending: ['g', 'h'], rekeying: [], rekeyFailures: [], foundingGroups: null }
+    state.work = { unreachable: [], rotationPending: [], rewrapPending: 0, rewrapLapsed: 0, grantsPending: ['g', 'h'], rekeying: [], rekeyFailures: [], foundingGroups: null }
     render(<GroupKeysBanner />)
     const alert = screen.getByTestId('group-keys-alert')
     expect(alert.getAttribute('data-alert-kind')).toBe('admin-pending')
@@ -168,7 +169,7 @@ describe('GroupKeysBanner', () => {
   })
 
   it('shows no erasure notice when this device revoked no one on an erasure', () => {
-    state.work = { unreachable: [], rotationPending: [{ group: 'g', kind: 'purpose', subject: 'members', epoch: 1, departed: ['u2'], firstMembers: [], reason: 'removal' }], rewrapPending: 0, grantsPending: [], rekeying: [], rekeyFailures: [], foundingGroups: null }
+    state.work = { unreachable: [], rotationPending: [{ group: 'g', kind: 'purpose', subject: 'members', epoch: 1, departed: ['u2'], firstMembers: [], reason: 'removal' }], rewrapPending: 0, rewrapLapsed: 0, grantsPending: [], rekeying: [], rekeyFailures: [], foundingGroups: null }
     render(<GroupKeysBanner />)
     expect(screen.queryByTestId('group-keys-erasure-revoked')).toBeNull()
     expect(screen.getByTestId('group-keys-alert').textContent).not.toContain('erasureRevoked')
@@ -181,7 +182,7 @@ describe('GroupKeysBanner', () => {
     state.work = {
       unreachable: [],
       rotationPending: [{ group: 'g', kind: 'purpose', subject: 'members', epoch: 1, departed: ['u2'], firstMembers: [], reason: 'removal' }],
-      rewrapPending: 0,
+      rewrapPending: 0, rewrapLapsed: 0,
       grantsPending: [],
       rekeying: ['u2'],
       rekeyFailures: [],
@@ -198,7 +199,7 @@ describe('GroupKeysBanner', () => {
     state.work = {
       unreachable: [],
       rotationPending: [{ group: 'g', kind: 'purpose', subject: 'members', epoch: 1, departed: ['e'.repeat(64)], firstMembers: [], reason: 'removal' }],
-      rewrapPending: 0,
+      rewrapPending: 0, rewrapLapsed: 0,
       grantsPending: [],
       rekeying: [],
       rekeyFailures: [{ user: 'e'.repeat(64), error: 'API error 503' }],

@@ -11,6 +11,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createElement } from 'react'
 import { act, cleanup, render, screen } from '@testing-library/react'
+import type { HubChainVerified, LinkIntent } from '@protocol/schemas/hub-chain'
+import type { AdminJob } from './admin-jobs'
 
 const SIGNER = 'a'.repeat(64)
 // The anchors and held chains are stored for real: platform.ts writes them to
@@ -167,7 +169,7 @@ vi.mock('./api', () => ({
   getActiveHub: vi.fn(),
   getErasedMembers: vi.fn(async () => ({ members: mocks.erased })),
   getPendingMembers: vi.fn(async () => ({ members: [] })),
-  postHeaderWork: vi.fn(async () => ({ items: [], cursor: null, deleted: 0, waiting: 0 })),
+  postHeaderWork: vi.fn(async () => ({ items: [], cursor: null, deleted: 0, waiting: 0, lapsed: 0 })),
   getMyGrants: vi.fn(async () => ({ grants: (mocks.granted as { ownerUser: string }[]).filter(g => g.ownerUser === SIGNER) })),
   getGrantIndex: vi.fn(async () => ({ existing: (mocks.granted as { group: string; epoch: number; rkeyId: string }[]).map(({ group, epoch, rkeyId }) => ({ group, epoch, rkeyId })) })),
   postGrants: vi.fn(async (_hub: string, body: { grants: unknown[] }) => {
@@ -300,7 +302,7 @@ const { mockVaultStorageKey } = await import('../../../tests/mocks/vault-storage
 const { createHub, getHubChainPage, getHubFounding, getMyGrants } = await import('./api')
 const { erasureRevocations, grantPendingEpochs, groupKeyAlerts, groupKeysPendingWork, heldEpochs, nextRemovalEpochLink, refreshRotationPending, sealHubValue, sealNotesExport, sealTier } = await import('./group-keys')
 const { isRekeyingRefusal, writeFailureMessage } = await import('./rekeying')
-const { ADMIN_JOBS, revokeErasedMembers, runAdminJobs } = await import('./admin-jobs')
+const { ADMIN_JOBS, revokeErasedMembers, runAdminJobs, USER_WORK_YIELD } = await import('./admin-jobs')
 const { GroupKeysBanner } = await import('@/components/group-keys-banner')
 /** The groups of a hub whose chain is at catalogue 1, as this file's chains are. */
 const HUB_PURPOSE_SUBJECTS = (await import('@shared/permissions')).hubPurposeGroups(1).map(g => g.subject)
@@ -2232,3 +2234,229 @@ describe('the restore hold (#3729 rule 7)', () => {
 function rewrittenLink(hub: string, seq: number) {
   return { ...link(hub, seq), entryHash: H(0x2000 + seq) }
 }
+
+// #4069: after unlock the admin job runner verifies and tops up every hub the
+// user belongs to. With every hub's check queued at once, an admin in 36 hubs
+// had every hub's queue held and an invite's append waited ~27s behind it.
+// Background work now runs one hub and one step at a time and lets the user's
+// chain work go first; per-hub order is never changed. What is measured is
+// ORDER — which request the server saw first — never a duration.
+describe("the user's chain work goes first; background maintenance yields (#4069)", () => {
+  const HUBS = 52
+  const MEMBER = 'b'.repeat(64)
+  const TOP_UP: LinkIntent = { type: 'rotationPolicy', group: H(5), periodDays: 7 }
+  const GRANT: LinkIntent = { type: 'roleGrant', user: MEMBER, bundle: 'role-volunteer' }
+  type ServedLink = { hub: string; seq: number; intent?: LinkIntent; body?: { type: string } }
+
+  /** What the server saw, in order: `check:<hub>` per chain read, `append:<hub>:<intent type>` per link stored. */
+  let events: string[]
+  /** The hub whose next chain read is held until `releaseCheck`, if any. */
+  let holdCheckOf: string | null
+  let releaseCheck: () => void
+  /** The hub whose next appended link of this type is held until `releaseAppend`, if any. */
+  let holdAppendOf: { hub: string; type: string } | null
+  let releaseAppend: () => void
+  type Passthrough = (...args: unknown[]) => Promise<unknown>
+  let readPage: Passthrough
+  let append: Passthrough
+
+  /** The intent types each hub's served chain holds, as the crate's verified state for this test. */
+  const intentsOf = (links: ServedLink[]) => links.map(l => l.intent?.type ?? l.body?.type ?? '?')
+  /** A background top-up: one link per hub, decided afresh from the head it signs on. */
+  const heldIntents = (v: HubChainVerified) => (v.state as unknown as { intents: string[] }).intents
+  const topUp: AdminJob = {
+    id: 'top-up',
+    applies: () => true,
+    async run(hubId) { await appendIntents(hubId, SIGNER, v => (heldIntents(v).includes(TOP_UP.type) ? [] : [TOP_UP])) },
+  }
+  /** The user's own append in `hubId` (an invite's bundle definition, a role change). */
+  const userAppend = (hubId: string) => appendIntents(hubId, SIGNER, v => (heldIntents(v).includes(GRANT.type) ? [] : [GRANT]))
+  const served = (hub: string) => mocks.server.get(hub) as unknown as ServedLink[]
+  const servedIntents = (hub: string) => intentsOf(served(hub))
+
+  beforeEach(async () => {
+    const api = await import('./api')
+    events = []
+    holdCheckOf = null
+    holdAppendOf = null
+    mocks.verify.mockImplementation((req: { links: ServedLink[] }) => ({
+      ...verified(req.links[0].hub, req.links.length),
+      state: { intents: intentsOf(req.links) },
+    }))
+    readPage = vi.mocked(api.getHubChainPage).getMockImplementation() as Passthrough
+    vi.mocked(api.getHubChainPage).mockImplementation((async (hub: string, ...rest: unknown[]) => {
+      events.push(`check:${hub}`)
+      if (hub === holdCheckOf) {
+        holdCheckOf = null
+        await new Promise<void>(resolve => { releaseCheck = resolve })
+      }
+      return readPage(hub, ...rest)
+    }) as never)
+    append = vi.mocked(api.appendHubChainLink).getMockImplementation() as Passthrough
+    vi.mocked(api.appendHubChainLink).mockImplementation((async (hub: string, l: ServedLink, ...rest: unknown[]) => {
+      const type = l.intent?.type ?? '?'
+      if (holdAppendOf && holdAppendOf.hub === hub && holdAppendOf.type === type) {
+        holdAppendOf = null
+        events.push(`append-held:${hub}:${type}`)
+        await new Promise<void>(resolve => { releaseAppend = resolve })
+      }
+      const answer = await append(hub, l, ...rest)
+      events.push(`append:${hub}:${type}`)
+      return answer
+    }) as never)
+  })
+  afterEach(async () => {
+    const api = await import('./api')
+    vi.mocked(api.getHubChainPage).mockImplementation(readPage as never)
+    vi.mocked(api.appendHubChainLink).mockImplementation(append as never)
+  })
+
+  function joinHubs(n: number): string[] {
+    return Array.from({ length: n }, () => {
+      const hub = newHub()
+      mocks.server.set(hub, [link(hub, 1)])
+      return hub
+    })
+  }
+
+  it(`with ${HUBS} joined hubs, the user's append reaches the server before the background checks another hub`, async () => {
+    const hubs = joinHubs(HUBS)
+    const userHub = hubs[HUBS - 1]
+    // The background's first check is in flight when the user acts.
+    holdCheckOf = hubs[0]
+    const run = runAdminJobs(hubs, SIGNER, [topUp])
+    await vi.waitFor(() => expect(events).toEqual([`check:${hubs[0]}`]))
+
+    const user = userAppend(userHub)
+    releaseCheck()
+    await user
+
+    const userAt = events.indexOf(`append:${userHub}:roleGrant`)
+    expect(userAt).toBeGreaterThan(-1)
+    // Before the user's append: the one background check already in flight and
+    // the user's own verification of its hub — nothing for the other 50 hubs.
+    expect(events.slice(0, userAt)).toEqual([`check:${hubs[0]}`, `check:${userHub}`])
+
+    // The background is not starved: once the user's work is done, every hub is
+    // checked and topped up. The user's hub too, decided on the head the user's
+    // append left: after it, never in place of it.
+    await run
+    for (const hub of hubs.slice(0, -1)) expect(servedIntents(hub), hub).toEqual(['genesis', 'rotationPolicy'])
+    expect(servedIntents(userHub)).toEqual(['genesis', 'roleGrant', 'rotationPolicy'])
+  })
+
+  it("holds at most one hub's queue: no hub's check is queued before the background is ready to run it", async () => {
+    const hubs = joinHubs(HUBS)
+    holdCheckOf = hubs[0]
+    const run = runAdminJobs(hubs, SIGNER, [topUp])
+    await vi.waitFor(() => expect(events).toEqual([`check:${hubs[0]}`]))
+    // While hub 0's check is held, every other hub's queue is free: a verification
+    // a page asks for in hub 37 runs at once, beside the held one.
+    await loadHubChain(hubs[37])
+    expect(events).toEqual([`check:${hubs[0]}`, `check:${hubs[37]}`])
+    releaseCheck()
+    await run
+  })
+
+  it("per-hub order: a background append in flight in hub H lands first, the user's after it, and the next background step after both", async () => {
+    const hubs = joinHubs(HUBS)
+    const [h, next] = hubs
+    const other = hubs[HUBS - 1]
+    // Every hub checked, then the top-ups, hub by hub: H's top-up is held at the server.
+    holdAppendOf = { hub: h, type: 'rotationPolicy' }
+    const run = runAdminJobs(hubs, SIGNER, [topUp])
+    await vi.waitFor(() => expect(events).toContain(`append-held:${h}:rotationPolicy`))
+
+    // A user append in another hub waits for nothing the background holds.
+    await userAppend(other)
+    expect(servedIntents(other)).toEqual(['genesis', 'roleGrant'])
+
+    // In H it queues behind the one item in flight, and is never run beside it.
+    const user = userAppend(h)
+    let userDone = false
+    void user.then(() => { userDone = true })
+    await vi.waitFor(() => expect(events.filter(e => e === `check:${h}`)).toHaveLength(2))
+    expect(userDone).toBe(false)
+    releaseAppend()
+    await user
+
+    // One at a time, in queue order, each link on the head the one before left:
+    // seq 2 the background's, seq 3 the user's. No lost head race, nothing reordered.
+    expect(servedIntents(h)).toEqual(['genesis', 'rotationPolicy', 'roleGrant'])
+    expect(served(h).map(l => l.seq)).toEqual([1, 2, 3])
+    // The background's next step started only after the user's append.
+    await run
+    expect(events.indexOf(`append:${h}:roleGrant`)).toBeLessThan(events.indexOf(`append:${next}:rotationPolicy`))
+    // The other hub's top-up was decided after the user's append there: after it, not instead of it.
+    expect(servedIntents(other)).toEqual(['genesis', 'roleGrant', 'rotationPolicy'])
+    expect(servedIntents(h)).toEqual(['genesis', 'rotationPolicy', 'roleGrant'])
+  })
+
+  // The yield is BOUNDED (F1 of the #4073 review): `maintain-groups` is the
+  // backstop that rotates a group a departed member can still read, so no
+  // amount of user work, and no slow hub, may put background maintenance off
+  // indefinitely.
+
+  /**
+   * A user who never stops acting in `hub`: two appends always outstanding —
+   * one running, one queued behind it — each re-queued the moment it ends, so
+   * the hub's queue is never empty until `stop`.
+   */
+  function relentlessUser(hub: string) {
+    let stopped = false
+    let landed = 0
+    const loop = (): Promise<void> => (stopped ? Promise.resolve() : userAppend(hub).then(() => { landed++ }).then(loop))
+    const ended = Promise.all([loop(), loop()])
+    return { stop: async () => { stopped = true; await ended }, landed: () => landed, stopped: () => stopped }
+  }
+
+  it(`a user who never stops acting, in other hubs and in the background's own, delays each background step by at most ${USER_WORK_YIELD.rounds} rounds: every hub is still checked and topped up`, async () => {
+    const hubs = joinHubs(6)
+    // Hub 1 is another hub while the background works hubs 0 and 2–5, and its
+    // own hub while it works hub 1; likewise hub 4.
+    const users = [relentlessUser(hubs[1]), relentlessUser(hubs[4])]
+    await runAdminJobs(hubs, SIGNER, [topUp])
+    // The run ended while the user was still acting: it did not wait for them to stop.
+    expect(users.every(u => !u.stopped())).toBe(true)
+    const landed = users.reduce((n, u) => n + u.landed(), 0)
+    await Promise.all(users.map(u => u.stop()))
+    for (const hub of hubs) expect(servedIntents(hub), hub).toContain('rotationPolicy')
+    // The bound: each of the run's steps (a check and a top-up per hub) spans
+    // at most `rounds` rounds of waiting for what is queued, one wait behind
+    // what is left in its own hub, and its own run, during which the other
+    // busy hub goes on — each at most a hub's two outstanding user items, per
+    // busy hub. So the user's items landing during the run are at most
+    // steps × (rounds + 2) × 2 × busy hubs. Unbounded, the run never ends.
+    const steps = hubs.length * 2
+    expect(landed).toBeGreaterThan(0)
+    expect(landed).toBeLessThanOrEqual(steps * (USER_WORK_YIELD.rounds + 2) * 2 * users.length)
+  })
+
+  it(`one hub with a long item delays the background's steps in other hubs by at most ${USER_WORK_YIELD.ms}ms each, not until it ends`, async () => {
+    const hubs = joinHubs(5)
+    const [slow, ...rest] = hubs
+    // A long item in one hub — a removal's re-key, an append the server sits on.
+    holdAppendOf = { hub: slow, type: 'roleGrant' }
+    const long = userAppend(slow)
+    await vi.waitFor(() => expect(events).toContain(`append-held:${slow}:roleGrant`))
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+    try {
+      let done = false
+      const run = runAdminJobs(rest, SIGNER, [topUp]).then(() => { done = true })
+      // Each of the run's steps (a check and a top-up per hub) yields to the
+      // long item for at most USER_WORK_YIELD.ms, so the run ends within
+      // steps × USER_WORK_YIELD.ms of clock time while the item is still held.
+      const steps = rest.length * 2
+      for (let advanced = 0; !done && advanced < steps; advanced++) await vi.advanceTimersByTimeAsync(USER_WORK_YIELD.ms)
+      expect(done).toBe(true)
+      await run
+    } finally {
+      vi.useRealTimers()
+    }
+    for (const hub of rest) expect(servedIntents(hub), hub).toEqual(['genesis', 'rotationPolicy'])
+    expect(servedIntents(slow)).toEqual(['genesis'])
+    releaseAppend()
+    await long
+    expect(servedIntents(slow)).toEqual(['genesis', 'roleGrant'])
+  })
+})

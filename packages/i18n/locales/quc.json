@@ -5043,6 +5043,7 @@
       "grantsPending": "Ri k'ak' taq lawe re {{count}} molaj k'a man e jachom ta: we jun aparato ri' kuchajij ri lawe ruk' utzil xuquje' kutij chi jumul uq'axexik.",
       "erasureRevoked": "We aparato ri' xeresaj {{count}} winaq rumal chi ri servidor xubij chi xesach o xechup: {{members}}. We jun chke man je ta ri', chaya' chi jumul ri okem chare.",
       "rewrapPending": "Ri jun mul chik b'otik re {{count}} jastaq k'a tajin kak'iy: xkeq'ax pa ri lawe re kamik ri jun mul chik kachakun ri uch'akb'al jun b'anel.",
+      "rewrapLapsed": "K'o chik taq jun ri' ri kub'ij ub'i' {{count}} ri e b'ey chik: man k'o ta jun kuya'o chik jun uq'ij re ri taq uch'akb'al, rumal ri' man e k'o ta pa ri tajin kak'iy.",
       "rekeying": "Kejal ri llave are xel {{count}} miembro: ri taqoj chke ri grupo ri kekik'ij kuya'taj k'a kk'is na.",
       "rekeyFailedTitle": "Ri ukejaxik ri llave are xel jun miembro man xk'is ta ({{count}})",
       "rekeyFailedBody": "Rel {{member}}: {{error}}. Majun k'ak' kataq chke ri grupo ri kusik'ij k'a kkejax ri llave; we aparato ri' kutij chi jumul pa ukowinem."

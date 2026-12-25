@@ -69,7 +69,7 @@ export async function loginAsAdmin(page: Page) {
 
   await page.waitForFunction(
     () => !!(window as unknown as Record<string, unknown>).__TEST_PLATFORM,
-    { timeout: 15000 },
+    undefined, { timeout: 15000 },
   )
 
   await page.evaluate(async ({ adminSeed, pin }) => {

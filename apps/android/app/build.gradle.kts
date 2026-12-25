@@ -245,6 +245,8 @@ val copyCryptoVectors = tasks.register<CopyCryptoVectors>("copyCryptoVectors") {
         file("$fixtures/backup-v5-without-xwing-seed.json"),
         // Member key fingerprints (#3971), read by MemberFingerprintVectorTest.
         file("$fixtures/member-fingerprint.json"),
+        // Argon2id known answers (#3281), read by Argon2idKdfVectorTest.
+        file("$fixtures/argon2id-kdf-vectors.json"),
     )
 }
 

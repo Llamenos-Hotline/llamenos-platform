@@ -19,7 +19,7 @@ use llamenos_core::{
     auth, backup, ban_reason, case_record, device_keys, encryption,
     encryption::RecipientKeyEnvelope,
     events::{EventKeyring, ServerEventKey},
-    hpke_envelope,
+    hpke_envelope, kdf_params,
     labels::{LABEL_RECOVERY_SHARE_CONTRIBUTE, LABEL_WS_CHALLENGE},
     puk, recovery_liveness, sas, shamir, shape,
     shape::Shape,
@@ -578,6 +578,9 @@ impl CryptoState {
                 .map_err(|e| format!("The stored device key is unreadable: {e}"))?,
             None => return Err("No device key is stored".to_string()),
         };
+        // Before the attempt is counted: a KDF that cannot start its lane
+        // threads checked no PIN, so it must not move the count toward the wipe.
+        kdf_params::start_lane_pool().map_err(|e| e.to_string())?;
         let failed = vault.begin_attempt(now_ms)?;
 
         match device_keys::unlock_device_keys(&data, pin) {
@@ -1907,20 +1910,15 @@ fn encrypt_secrets_with_pin(
     let salt = random_salt();
     let nonce_bytes = random_nonce();
 
-    // Derive KEK with Argon2id (using llamenos_core's parameters)
-    use argon2::Argon2;
-    let argon2 = Argon2::new(
-        argon2::Algorithm::Argon2id,
-        argon2::Version::V0x13,
-        argon2::Params::new(65_536, 3, 4, Some(32)).map_err(|e| format!("Argon2 params: {e}"))?,
-    );
-    let mut kek = [0u8; 32];
-    argon2
-        .hash_password_into(credential.as_bytes(), &salt, &mut kek)
+    // Derive the KEK through the crate's one Argon2id call, at the crate's
+    // parameters — the ones `device_keys::unlock_device_keys` derives with — and
+    // wiped on drop.
+    let kek = kdf_params::derive_argon2id_key_at_build_params(credential.as_bytes(), &salt)
         .map_err(|e| format!("Argon2id derivation failed: {e}"))?;
 
     let nonce = Nonce::from_slice(&nonce_bytes);
-    let cipher = Aes256Gcm::new_from_slice(&kek).map_err(|e| format!("Invalid KEK: {e}"))?;
+    let cipher =
+        Aes256Gcm::new_from_slice(kek.as_slice()).map_err(|e| format!("Invalid KEK: {e}"))?;
 
     // Concatenate signing_seed || encryption_seed
     let mut plaintext = Vec::with_capacity(64);
@@ -1932,11 +1930,11 @@ fn encrypt_secrets_with_pin(
         .map_err(|e| format!("Encryption failed: {e}"))?;
 
     Ok(device_keys::EncryptedDeviceKeys {
-        kdf_version: 2,
+        kdf_version: kdf_params::KDF_VERSION,
         salt: hex::encode(salt),
-        argon2_m_cost: 65_536,
-        argon2_t_cost: 3,
-        argon2_p_cost: 4,
+        argon2_m_cost: kdf_params::ARGON2_M_COST_KIB,
+        argon2_t_cost: kdf_params::ARGON2_T_COST,
+        argon2_p_cost: kdf_params::ARGON2_P_COST,
         nonce: hex::encode(nonce_bytes),
         ciphertext: hex::encode(ciphertext),
         state: device_state.clone(),
@@ -2031,6 +2029,34 @@ mod v2_vector_tests {
                 }
             }
             state.lock();
+        }
+    }
+
+    /// thread-key.json's `plaintext` (#4035), computed here apart from the
+    /// crate: a signed generation's tier plaintext is
+    /// `sk ‖ SHA-256(signing message ‖ signer ‖ u16be(len(signerUser)) ‖ signerUser)`,
+    /// and the three refusals it names are `adoptThread` steps that
+    /// [`v2_vectors_through_the_v2_call_command`] replays to `decryption_failed`.
+    #[test]
+    fn thread_key_plaintext_vector_matches_its_formula() {
+        use sha2::Digest;
+        let f = load("thread-key.json");
+        let p = &f["plaintext"];
+        let hx = |k: &str| hex::decode(p[k].as_str().unwrap()).unwrap();
+        let user = p["signerUser"].as_str().unwrap().as_bytes();
+        let mut m = hx("signingMessageHex");
+        m.extend_from_slice(&hx("signer"));
+        m.extend_from_slice(&u16::try_from(user.len()).unwrap().to_be_bytes());
+        m.extend_from_slice(user);
+        let commitment = sha2::Sha256::digest(&m).to_vec();
+        assert_eq!(commitment, hx("commitmentHex"));
+        let pt = hx("plaintextHex");
+        assert_eq!((pt.len(), &pt[32..]), (64, &commitment[..]));
+        let refusals = strings(&p["refusals"]);
+        assert_eq!(refusals.len(), 3);
+        for name in &refusals {
+            let step = f["steps"].as_array().unwrap().iter().find(|s| s["name"] == name.as_str()).unwrap();
+            assert_eq!((step["op"].as_str(), step["expectCode"].as_str()), (Some("adoptThread"), Some("decryption_failed")), "{name}");
         }
     }
 
@@ -4042,5 +4068,63 @@ mod member_fingerprint_vector_tests {
                 n.name
             );
         }
+    }
+}
+
+/// The crate's Argon2id known answers (`packages/crypto/tests/fixtures/argon2id-kdf-vectors.json`,
+/// #3281) in the desktop's own build: every parameter set derives its pinned key, and
+/// the production PIN reader opens exactly the blob for the desktop's parameters
+/// (production — the desktop never builds `test-kdf`).
+#[cfg(test)]
+mod argon2id_kat_tests {
+    use super::*;
+
+    fn load() -> serde_json::Value {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../packages/crypto/tests/fixtures/argon2id-kdf-vectors.json");
+        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn every_argon2id_parameter_set_derives_its_pinned_key() {
+        let f = load();
+        let vectors = f["vectors"].as_array().unwrap();
+        assert!(!vectors.is_empty());
+        for v in vectors {
+            let n = |k: &str| u32::try_from(v[k].as_u64().unwrap()).unwrap();
+            let salt = hex::decode(v["saltHex"].as_str().unwrap()).unwrap();
+            let key = kdf_params::derive_argon2id_key(
+                v["credential"].as_str().unwrap().as_bytes(),
+                &salt,
+                n("mCostKib"),
+                n("tCost"),
+                n("pCost"),
+            )
+            .unwrap();
+            assert_eq!(hex::encode(*key), v["keyHex"].as_str().unwrap(), "{v}");
+        }
+    }
+
+    #[test]
+    fn the_pin_reader_opens_only_the_production_blob() {
+        let f = load();
+        let mut opened = 0;
+        for v in f["vectors"].as_array().unwrap() {
+            let Some(blob) = v.get("pinBlob") else {
+                continue;
+            };
+            let blob: encryption::EncryptedKeyData = serde_json::from_value(blob.clone()).unwrap();
+            let got = encryption::decrypt_with_pin(&blob, v["credential"].as_str().unwrap());
+            if v["paramSet"] == "production" {
+                assert_eq!(got.unwrap(), v["keyMaterial"].as_str().unwrap());
+                opened += 1;
+            } else {
+                assert!(matches!(
+                    got,
+                    Err(llamenos_core::errors::CryptoError::WrongPin)
+                ));
+            }
+        }
+        assert!(opened >= 1, "no production blob");
     }
 }

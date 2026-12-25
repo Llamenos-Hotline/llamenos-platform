@@ -86,7 +86,7 @@ Given('the crypto service is locked', async ({ page }) => {
     sessionStorage.clear()
   })
   // Establish the precondition, don't assume it.
-  await page.waitForFunction(() => !!(window as unknown as Record<string, unknown>).__TEST_PLATFORM, { timeout: Timeouts.AUTH })
+  await page.waitForFunction(() => !!(window as unknown as Record<string, unknown>).__TEST_PLATFORM, undefined, { timeout: Timeouts.AUTH })
   const unlocked = await page.evaluate(async () => {
     const p = (window as unknown as Record<string, unknown>).__TEST_PLATFORM as { isCryptoUnlocked(): Promise<boolean> }
     return p.isCryptoUnlocked()
@@ -130,7 +130,7 @@ Then('I should be able to navigate to all tabs:', async ({ page }, dataTable) =>
 
 /** Run one crypto operation in the page and record whether it was rejected. */
 async function attemptCryptoOp(page: import('@playwright/test').Page, adminWorld: AdminWorld, op: 'token' | 'encrypt') {
-  await page.waitForFunction(() => !!(window as unknown as Record<string, unknown>).__TEST_PLATFORM, { timeout: Timeouts.AUTH })
+  await page.waitForFunction(() => !!(window as unknown as Record<string, unknown>).__TEST_PLATFORM, undefined, { timeout: Timeouts.AUTH })
   const rejected = await page.evaluate(async (which) => {
     const p = (window as unknown as Record<string, unknown>).__TEST_PLATFORM as {
       createAuthToken(ts: number, method: string, path: string): Promise<string>

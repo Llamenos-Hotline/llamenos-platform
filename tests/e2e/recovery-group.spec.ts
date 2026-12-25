@@ -215,7 +215,7 @@ test.describe('Recovery Group - IPC Mock Verification', () => {
     await page.goto('/login')
     await page.waitForFunction(
       () => typeof (window as unknown as Record<symbol, unknown>)[Symbol.for('llamenos_test_invoke')] === 'function',
-      { timeout: 15_000 },
+      undefined, { timeout: 15_000 },
     )
   }
 
@@ -386,7 +386,7 @@ test.describe('Epic C - Key Isolation & Wipe Completeness', () => {
     await page.goto('/login')
     await page.waitForFunction(
       () => typeof (window as unknown as Record<symbol, unknown>)[Symbol.for('llamenos_test_invoke')] === 'function',
-      { timeout: 15_000 },
+      undefined, { timeout: 15_000 },
     )
   }
 

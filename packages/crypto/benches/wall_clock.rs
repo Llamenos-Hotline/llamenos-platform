@@ -371,7 +371,17 @@ fn v2_tiers(c: &mut Criterion) {
         .seal_tier(&doc, Tier::Summary, &pt, std::slice::from_ref(&admin), &[])
         .expect("seal");
     c.bench_function("v2_rewrap_header_one", |b| {
-        b.iter(|| kr.rewrap(FORMAT, &doc, Tier::Summary, &one.headers[0], &admin))
+        b.iter(|| {
+            kr.rewrap(
+                FORMAT,
+                &doc,
+                Tier::Summary,
+                &one.headers[0],
+                &admin,
+                None,
+                None,
+            )
+        })
     });
 }
 

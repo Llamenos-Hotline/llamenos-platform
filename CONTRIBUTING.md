@@ -273,6 +273,12 @@ refuses a `chore`, `ci`, `test`, `docs` or `build` that changes shipped code, a 
 other release-note type that changes only tests, CI or project tooling, and an unknown type.
 `scripts/release/notes-scope.ts` holds the rule.
 
+Before every push, commit first and run `bun run prepush "<the PR title>"`. It runs the cheap PR-head checks
+reviewers keep finding after the fact — `i18n:untranslated` when locales change, the orchestrator audits
+(`ci-tooling-inputs`, `ios-isolation`, `guards`) unless the change is docs-only, and the release-notes title
+scope above — each chosen by `.github/scripts/detect-changed-platforms.sh`, the same classifier CI uses. It names
+the fix for each failure and takes a few minutes.
+
 Version bumps are managed by `knope` automatically — never manually edit `package.json`,
 `Cargo.toml`, or platform version files for version bumps.
 

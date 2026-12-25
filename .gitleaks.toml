@@ -118,6 +118,100 @@ regexTarget = "match"
 regexes = ['''^escrowSecret": "95d41e5e2a7bed134f0d0f4de7becb32286ebb99d5ef79d2805a314fd684ddc3"$''']
 
 # ---------------------------------------------------------------------------
+# argon2id-kdf-vectors.json: Argon2id known answers (#3281).
+#
+# Same mechanism and same two-point justification as the v2 vectors above
+# (path + rule + `<namedKey>": "<that one value>"`, one entry per value, never
+# a shape and never a fingerprint). What differs is the provenance of point 1:
+#
+#   1. Derived from public inputs. Each vector's `credential` and `saltHex` are
+#      printed in the same file; `keyHex` is Argon2id(credential, salt, m, t, p)
+#      and anyone recomputes it. `keyMaterial` is the plaintext of the vector's
+#      `pinBlob`, drawn from `vectors::rng("argon2id-kdf/<n>")`, seeded by a
+#      public label string. The generator is the `#[cfg(test)]` module in
+#      packages/crypto/src/kdf_params.rs and the committed file is checked
+#      against its output (`committed_file_is_what_the_generator_produces`).
+#      The values were computed with argon2 0.5 and are PINNED on purpose: the
+#      point of the file is that every later Argon2id implementation (0.6,
+#      parallel lanes, each platform's PIN reader) reproduces them, so they
+#      cannot be drawn at test time without making the tests vacuous.
+#   2. Inert. Each value protects nothing in any deployment: the credential is
+#      a public test string (a PIN or passphrase that appears in the fixture),
+#      the blob it opens holds only random bytes that are not a device key, and
+#      nothing seeds a dev, staging or demo instance from them. The fixture is
+#      consumed only by tests (the crate's `kdf_params` tests and each
+#      platform's PIN-reader known-answer test).
+#
+# WHEN AN ENTRY STOPS MATCHING: a value changed. That is a KDF change which
+# locks out every existing PIN-encrypted blob; it needs a reviewed edit here,
+# after re-checking points 1 and 2.
+# ---------------------------------------------------------------------------
+
+[[allowlists]]
+description = "Argon2id known answer 0 (production): keyHex (packages/crypto/src/kdf_params.rs)"
+targetRules = ["generic-api-key"]
+condition = "AND"
+paths = ['''^packages/crypto/tests/fixtures/argon2id-kdf-vectors\.json$''']
+regexTarget = "match"
+regexes = ['''^keyHex": "4b6796f91ca82f21c36c81a5acd14fa167e439382eb3906d37ffc66858fc7f09"$''']
+
+[[allowlists]]
+description = "Argon2id known answer 0 (production): keyMaterial (packages/crypto/src/kdf_params.rs)"
+targetRules = ["generic-api-key"]
+condition = "AND"
+paths = ['''^packages/crypto/tests/fixtures/argon2id-kdf-vectors\.json$''']
+regexTarget = "match"
+regexes = ['''^keyMaterial": "65131db82b3c8f8d5cf5a3510ebe9d745fd1517580da5fe553adf1fc12a157c2"$''']
+
+[[allowlists]]
+description = "Argon2id known answer 1 (production): keyHex (packages/crypto/src/kdf_params.rs)"
+targetRules = ["generic-api-key"]
+condition = "AND"
+paths = ['''^packages/crypto/tests/fixtures/argon2id-kdf-vectors\.json$''']
+regexTarget = "match"
+regexes = ['''^keyHex": "da0823d3ab307f68b2f0df287fc07bd421b6ed3637f928f9c6407184523417be"$''']
+
+[[allowlists]]
+description = "Argon2id known answer 1 (production): keyMaterial (packages/crypto/src/kdf_params.rs)"
+targetRules = ["generic-api-key"]
+condition = "AND"
+paths = ['''^packages/crypto/tests/fixtures/argon2id-kdf-vectors\.json$''']
+regexTarget = "match"
+regexes = ['''^keyMaterial": "b90fe01c5e692943863d025df22c3b724236dd63c72cca459395df9b4d4e63f8"$''']
+
+[[allowlists]]
+description = "Argon2id known answer 2 (test-kdf): keyHex (packages/crypto/src/kdf_params.rs)"
+targetRules = ["generic-api-key"]
+condition = "AND"
+paths = ['''^packages/crypto/tests/fixtures/argon2id-kdf-vectors\.json$''']
+regexTarget = "match"
+regexes = ['''^keyHex": "9377da58a7b84053e542d97263ce7fbd2239adcf49eeca873a1848743473f1f3"$''']
+
+[[allowlists]]
+description = "Argon2id known answer 2 (test-kdf): keyMaterial (packages/crypto/src/kdf_params.rs)"
+targetRules = ["generic-api-key"]
+condition = "AND"
+paths = ['''^packages/crypto/tests/fixtures/argon2id-kdf-vectors\.json$''']
+regexTarget = "match"
+regexes = ['''^keyMaterial": "e03979893b535988fd14fa0f089ee6551d4a72d39e0acb90c7651c272934eadd"$''']
+
+[[allowlists]]
+description = "Argon2id known answer 3 (backup-envelope): keyHex (packages/crypto/src/kdf_params.rs)"
+targetRules = ["generic-api-key"]
+condition = "AND"
+paths = ['''^packages/crypto/tests/fixtures/argon2id-kdf-vectors\.json$''']
+regexTarget = "match"
+regexes = ['''^keyHex": "6269d8cd386960808ce4c79690eabb730cbd908ac4bc54e314fd0c5b37841ab3"$''']
+
+[[allowlists]]
+description = "Argon2id known answer 4 (backup-envelope): keyHex (packages/crypto/src/kdf_params.rs)"
+targetRules = ["generic-api-key"]
+condition = "AND"
+paths = ['''^packages/crypto/tests/fixtures/argon2id-kdf-vectors\.json$''']
+regexTarget = "match"
+regexes = ['''^keyHex": "929e2045d70dcf5d3a32756c23999779d8f92a0cda79241f98d58fc7b3d7d5ef"$''']
+
+# ---------------------------------------------------------------------------
 # Swift CryptoKit TYPE ANNOTATIONS (#3170).
 #
 # `generic-api-key` reads `key`, then `:`, then any 10+ character token with

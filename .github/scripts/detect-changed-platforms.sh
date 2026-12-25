@@ -112,7 +112,7 @@ SHARED_DEPS_EXCLUDE_RE='^(vitest\.(unit|integration|desktop|orchestrator)\.(conf
 # No platform job runs these: fleet and developer tooling, release-time tooling
 # (its own workflows), checks that unconditional jobs run, and tests run by
 # `repo-tests`. Directory entries are self-contained tools.
-SCRIPTS_NO_PLATFORM_RE='^scripts/((docs-sweep|api-schema-binding|release|iso-builder|eslint-rules|ci/fixtures)/|.*\.test\.ts$|fleet-[a-z-]+\.ts$|(android-parallel-e2e|build-iso|build-linphone-sdk-linux|check-bddgen-warmup|check-ecies-active|check-i18n-codegen-output|check-image-trust-sources|check-image-trust-store|check-ipc-allowlist|check-label-count|check-migration-drift|dev-setup|dev-tunnel|extract-cert-pins|extract-ios-screenshots|generate-update-manifest|image-smoke|ios-build|mac-run|setup-android-sdk|setup|supervisors|sync-versions|test-android|test-changed|test-crypto|test-desktop|test-feature|test-fleet|test-integration-full|test-ios|test-orchestrator|test-worker|update-image-digests|verify-build|verify-iso|worktree-setup|ci/mac-ci-work-volume|ci/rehearse-pr|lib/ios-build-data|lib/ios-simulator|lib/platform-detect)\.sh$|(bump-version|check-amendment-pointers|check-codeql-languages|check-unique-test-names|ci-baseline-fix|ci-trigger|generate-update-manifest|inject-cert-pins|test-repo|typecheck-tests-gate|ci/audit-dependency-trees|ci/audit-ecosystems|ci/audit-policy|ci/audit-tracking|ci/bun-cache-trust|ci/check-privileged-installs|ci/check-codeql-kotlin-support|ci/ios-e2e-request|ci/prune-ci-images|ci/wire-snapshot-append-only)\.ts$|ci/fail-fast\.py$)'
+SCRIPTS_NO_PLATFORM_RE='^scripts/((docs-sweep|api-schema-binding|release|iso-builder|eslint-rules|ci/fixtures)/|.*\.test\.ts$|fleet-[a-z-]+\.ts$|(android-parallel-e2e|build-iso|build-linphone-sdk-linux|check-bddgen-warmup|check-ecies-active|check-i18n-codegen-output|check-image-trust-sources|check-image-trust-store|check-ipc-allowlist|check-label-count|check-migration-drift|dev-setup|dev-tunnel|extract-cert-pins|extract-ios-screenshots|generate-update-manifest|image-smoke|ios-build|mac-run|setup-android-sdk|setup|supervisors|sync-versions|test-android|test-changed|test-crypto|test-desktop|test-feature|test-fleet|test-integration-full|test-ios|test-orchestrator|test-worker|update-image-digests|verify-build|verify-iso|worktree-setup|ci/mac-ci-work-volume|ci/rehearse-pr|lib/ios-build-data|lib/ios-simulator|lib/platform-detect)\.sh$|(bump-version|check-amendment-pointers|check-codeql-languages|check-unique-test-names|ci-baseline-fix|ci-trigger|generate-update-manifest|inject-cert-pins|prepush|test-repo|typecheck-tests-gate|ci/audit-dependency-trees|ci/audit-ecosystems|ci/audit-policy|ci/audit-tracking|ci/bun-cache-trust|ci/check-privileged-installs|ci/check-codeql-kotlin-support|ci/ios-e2e-request|ci/prune-ci-images|ci/wire-snapshot-append-only)\.ts$|ci/fail-fast\.py$)'
 # Consumed by backend jobs only: the migration gates, the integration and
 # backend-bdd launchers and the image transfer every compose job uses.
 SCRIPTS_BACKEND_RE='^scripts/((check-db-identity|db-generate(\.test)?|worktree-db|test-worker-integration|check-migration-(claims|order)(\.test)?|check-migration-drift|check-migration-safety\.test|ci-run-gate\.test|ci/migration-base(\.test)?|lib/drizzle-schema|lib/git-ancestry(\.test)?|lib/migration-graph\.test)\.ts$|(ci-run-gate|db-migrate|dev-bun|test-backend-bdd|test-worker-integration-bun|ci/backend-images|lib/codegen-guard|lib/test-reporter|lib/worktree-db)\.sh$)'
@@ -120,7 +120,7 @@ SCRIPTS_BACKEND_RE='^scripts/((check-db-identity|db-generate(\.test)?|worktree-d
 SCRIPTS_ANDROID_RE='^scripts/ci/((gradle-retry|assert-connected-test-offline)\.sh$|gradle-(cached-miss|resolution|test-failure)\.patterns$|gradle-resolve-connected-test\.init\.gradle\.kts$)'
 # The Mac guards and toolchain. IOS_COMPILE_RE names the same files and is what
 # sets `ios` for them; this entry only takes them out of the shared set.
-SCRIPTS_IOS_RE='^scripts/ci/((mac-runner-disk-guard(-wait)?|mac-rust-toolchain)\.sh|mac-rustup-init\.pins)$'
+SCRIPTS_IOS_RE='^scripts/ci/((mac-runner-disk-guard(-wait)?|mac-rust-toolchain|ios-runtime)\.sh|mac-rustup-init\.pins|ios-runtime\.pin)$'
 # What the desktop build itself fetches (`tauri:build`, the voice crate), and the
 # three backend scripts tests/db-helpers-identity-rail.spec.ts reads: that spec
 # runs only in the full desktop tier, which `backend` alone does not earn.
@@ -174,7 +174,7 @@ IOS_FULL_RE='^(apps/ios/|packages/crypto/|packages/protocol/|packages/i18n/|\.gi
 # can change the generated Swift. So are the composite action the job installs
 # through and the script behind it (#3312): an edit to either changes what the
 # install does.
-IOS_COMPILE_RE='^(apps/ios/|packages/crypto/|packages/protocol/|packages/i18n/|packages/shared/permissions\.ts$|package\.json$|bun\.lock|scripts/ci/patches/|tsconfig[^/]*\.json$|scripts/ci/mac-runner-disk-guard(-wait)?\.sh$|scripts/ci/mac-rust-toolchain\.sh$|scripts/ci/mac-rustup-init\.pins$|scripts/ci/bun-install-bounded\.sh$|\.github/actions/bun-install/action\.yml$|\.github/actions/mac-rust-toolchain/action\.yml$|\.github/workflows/ci\.yml$|\.github/scripts/detect-changed-platforms\.sh$)'
+IOS_COMPILE_RE='^(apps/ios/|packages/crypto/|packages/protocol/|packages/i18n/|packages/shared/permissions\.ts$|package\.json$|bun\.lock|scripts/ci/patches/|tsconfig[^/]*\.json$|scripts/ci/mac-runner-disk-guard(-wait)?\.sh$|scripts/ci/mac-rust-toolchain\.sh$|scripts/ci/mac-rustup-init\.pins$|scripts/ci/ios-runtime\.(sh|pin)$|scripts/ci/bun-install-bounded\.sh$|\.github/actions/bun-install/action\.yml$|\.github/actions/mac-rust-toolchain/action\.yml$|\.github/workflows/ci\.yml$|\.github/scripts/detect-changed-platforms\.sh$)'
 ANDROID_RE='^apps/android/'
 # No `.github/workflows/desktop-e2e\.yml$` term: that workflow no longer
 # exists. Its chromium tier is ci.yml's `desktop-e2e` job, and ci.yml is in
@@ -262,13 +262,17 @@ BACKEND_TESTS_RE='^tests/(steps/(common/|fixtures\.ts$)|mocks/|helpers/|pages/in
 # one of THOSE drifts from the registry, so a diff confined to them must run
 # it — with the old `^packages/crypto/` alone, a mobile-only diff that broke
 # the Android label-id table skipped the suite and reported green (#1941).
-# The desktop shell is one of those readers too: the envelope test walks
-# apps/desktop/src and its puk_seed_boundary module reads apps/desktop/src/crypto.rs
-# (#4041), so a diff confined to the shell must run it.
-# Whole app prefixes rather than the exact directories the test walks today:
-# the test grows new readers, this regex does not, and a missed path fails
-# toward a silent skip while an extra one costs ~3.5 min on a hosted runner.
-CRYPTO_RE='^(packages/crypto/|apps/android/|apps/ios/|apps/desktop/|src/client/)'
+# The server (apps/worker/) and the desktop shell (apps/desktop/) are readers too:
+# the envelope test walks apps/worker and apps/desktop/src, and its puk_seed_boundary
+# module reads apps/desktop/src/crypto.rs (#4041), so a diff confined to either must
+# run it (#4054). packages/shared and packages/protocol are read as well and set
+# `crypto` through SHARED_DEPS_RE. Whole app prefixes rather than the exact
+# directories the test walks today, but only the apps it reads:
+# tests/orchestrator/ci-tooling-inputs.test.ts derives every path the envelope
+# target names from its source and fails when the `crypto` flag does not cover one,
+# so the next new read cannot reopen the gap; an extra prefix costs ~3.5 min on a
+# hosted runner, which is why this is not widened beyond the reads.
+CRYPTO_RE='^(packages/crypto/|apps/android/|apps/ios/|apps/desktop/|apps/worker/|src/client/)'
 ANSIBLE_RE='^deploy/ansible/'
 # ── Path flags that narrow a STEP inside a job that runs for a wider reason (#3800) ──
 # Each one names the files a particular step actually reads, so the step can be

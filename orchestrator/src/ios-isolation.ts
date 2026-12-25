@@ -85,6 +85,8 @@ export const IOS_GATE_HARNESS: readonly string[] = [
   '.github/scripts/detect-changed-platforms.sh',
   'scripts/ci/mac-runner-disk-guard.sh',
   'scripts/ci/mac-runner-disk-guard-wait.sh',
+  'scripts/ci/ios-runtime.sh',
+  'scripts/ci/ios-runtime.pin',
   'scripts/ci/fail-fast.py',
   'scripts/lib/server-hash-keys.sh',
   'scripts/run-migrations.ts',

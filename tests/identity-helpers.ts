@@ -251,7 +251,7 @@ export interface PageIdentity {
  * CryptoState — nothing here holds the device's private keys.
  */
 export async function readIdentityFromPage(page: Page): Promise<PageIdentity> {
-  await page.waitForFunction(() => !!window.__TEST_PLATFORM, { timeout: 30_000 })
+  await page.waitForFunction(() => !!window.__TEST_PLATFORM, undefined, { timeout: 30_000 })
   return page.evaluate(async () => {
     const platform = window.__TEST_PLATFORM
     if (!platform) throw new Error('__TEST_PLATFORM not available')

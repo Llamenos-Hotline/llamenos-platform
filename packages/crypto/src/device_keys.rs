@@ -24,7 +24,6 @@ use aes_gcm::{
     aead::{Aead, KeyInit},
     Aes256Gcm, Nonce,
 };
-use argon2::Argon2;
 use ed25519_dalek::{SigningKey, VerifyingKey};
 use rand::Rng;
 use serde::{Deserialize, Serialize};
@@ -33,7 +32,10 @@ use zeroize::{Zeroize, Zeroizing};
 
 use crate::ct_hex_eq;
 use crate::errors::CryptoError;
-use crate::kdf_params::{ARGON2_M_COST_KIB, ARGON2_P_COST, ARGON2_T_COST, KDF_VERSION};
+use crate::kdf_params::{
+    derive_argon2id_key_at_build_params, ARGON2_M_COST_KIB, ARGON2_P_COST, ARGON2_T_COST,
+    KDF_VERSION,
+};
 
 /// Device key state exposed to callers (no secret material).
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -429,14 +431,8 @@ pub(crate) fn encrypt_device_secrets_with(
 
 /// Derive a 32-byte KEK from a credential using Argon2id.
 fn derive_kek(credential: &str, salt: &[u8]) -> Result<Zeroizing<[u8; 32]>, CryptoError> {
-    let mut kek = Zeroizing::new([0u8; 32]);
-    let params = argon2::Params::new(ARGON2_M_COST_KIB, ARGON2_T_COST, ARGON2_P_COST, Some(32))
-        .map_err(|e| CryptoError::EncryptionFailed(format!("argon2 params: {e}")))?;
-    let argon2 = Argon2::new(argon2::Algorithm::Argon2id, argon2::Version::V0x13, params);
-    argon2
-        .hash_password_into(credential.as_bytes(), salt, &mut *kek)
-        .map_err(|e| CryptoError::EncryptionFailed(format!("argon2id: {e}")))?;
-    Ok(kek)
+    derive_argon2id_key_at_build_params(credential.as_bytes(), salt)
+        .map_err(|e| CryptoError::EncryptionFailed(format!("argon2id: {e}")))
 }
 
 /// Validate a credential: numeric PIN (8+ digits) or alphanumeric passphrase (8+ chars with at least one letter).

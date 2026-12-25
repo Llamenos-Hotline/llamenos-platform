@@ -579,7 +579,7 @@ test.describe('Global Setup: Provision Test Accounts', () => {
   test('cache the fixed admin session for loginAsAdmin() reuse', async ({ page }) => {
     await page.goto('/login')
     await page.waitForLoadState('domcontentloaded')
-    await page.waitForFunction(() => !!window.__TEST_PLATFORM, { timeout: Timeouts.AUTH })
+    await page.waitForFunction(() => !!window.__TEST_PLATFORM, undefined, { timeout: Timeouts.AUTH })
 
     await page.evaluate(async ({ secretHex, pin }) => {
       const platform = window.__TEST_PLATFORM

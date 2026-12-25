@@ -637,7 +637,7 @@ fn rewrap_setup() -> (Keyring, DocRef, Header, GroupRef) {
 fn rewrap_header(input: (Keyring, DocRef, Header, GroupRef)) -> Header {
     let (kr, doc, header, to) = input;
     black_box(
-        kr.rewrap(FORMAT, &doc, Tier::Summary, &header, &to)
+        kr.rewrap(FORMAT, &doc, Tier::Summary, &header, &to, None, None)
             .expect("rewrap"),
     )
 }

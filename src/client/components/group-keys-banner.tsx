@@ -71,6 +71,7 @@ export function GroupKeysBanner() {
           : work.rotationPending.length > 0 ? t('groupKeys.admin.rotationPending', { count: work.rotationPending.length }) : null,
         work.grantsPending.length > 0 ? t('groupKeys.admin.grantsPending', { count: work.grantsPending.length }) : null,
         work.rewrapPending > 0 ? t('groupKeys.admin.rewrapPending', { count: work.rewrapPending }) : null,
+        work.rewrapLapsed > 0 ? t('groupKeys.admin.rewrapLapsed', { count: work.rewrapLapsed }) : null,
       ].filter((line): line is string => line !== null)
     : []
 

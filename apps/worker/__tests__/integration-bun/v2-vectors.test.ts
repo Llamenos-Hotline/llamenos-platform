@@ -19,6 +19,10 @@
  *  - group-grant.json, thread-key.json (#2961): every `serverSteps` entry runs
  *    through `v2ServerCall` — the same `ffi_v2` the grant and thread-key routes
  *    validate with.
+ *  - thread-key.json `plaintext` (#4035): a signed generation's tier plaintext
+ *    is `sk ‖ SHA-256(signing message ‖ signer ‖ u16be(len(signerUser)) ‖
+ *    signerUser)`, recomputed here apart from the crate; the refusals it names
+ *    are client `adoptThread` steps (the clients replay them).
  */
 import { describe, expect, it } from 'bun:test'
 import { readFileSync } from 'node:fs'
@@ -36,6 +40,7 @@ import {
   type Shape,
   type V2ServerSealForRequest,
 } from '@llamenos/crypto/ffi'
+import { sha256 } from '@noble/hashes/sha2.js'
 import { bytesToHex, hexToBytes } from '@shared/encoding'
 
 const FIXTURES = join(import.meta.dir, '../../../../packages/crypto/tests/fixtures/v2')
@@ -138,6 +143,32 @@ describe('v2 server-event vectors through the server binding', () => {
       expect(reasonOf(() => openServerEvent(hexToBytes(k.keyHex), n.hubId, n.kind, n.epoch, n.payload))).toBe(n.expect)
     })
   }
+})
+
+
+describe('thread-key.json plaintext: a signed generation seals its key and its record commitment (#4035)', () => {
+  const f = loadJson('thread-key.json') as {
+    plaintext: { signingMessageHex: string; signer: string; signerUser: string; commitmentHex: string; plaintextHex: string; refusals: string[] }
+    steps: Step[]
+  }
+  const p = f.plaintext
+
+  it('the commitment is SHA-256(signing message ‖ signer ‖ lp(signerUser)), sealed after the 32-byte key', () => {
+    const user = new TextEncoder().encode(p.signerUser)
+    const lp = new Uint8Array([user.length >> 8, user.length & 0xff])
+    const commitment = sha256(new Uint8Array([...hexToBytes(p.signingMessageHex), ...hexToBytes(p.signer), ...lp, ...user]))
+    expect(bytesToHex(commitment)).toBe(p.commitmentHex)
+    expect(p.plaintextHex.length).toBe(128)
+    expect(p.plaintextHex.slice(64)).toBe(p.commitmentHex)
+  })
+
+  it('names its three refusals, each an adoption the client refuses decryption_failed (guards a vacuous pass)', () => {
+    expect(p.refusals.length).toBe(3)
+    for (const name of p.refusals) {
+      const step = f.steps.find(s => s.name === name)
+      expect([name, step?.op, step?.expectCode]).toEqual([name, 'adoptThread', 'decryption_failed'])
+    }
+  })
 })
 
 interface Step { name: string; op: string; request: Record<string, unknown>; expect?: unknown; expectCode?: string }
