@@ -781,6 +781,36 @@ pub(crate) fn check_or_write(path: &str, v: &Value) {
     );
 }
 
+/// `check_or_write` for a fixture that has members only production Argon2id can
+/// produce. Under `test-kdf` the generator leaves `production_only` out, so the
+/// committed file is compared with those members removed — every other byte of
+/// it is still pinned. The committed file is never rewritten from here: a
+/// `test-kdf` write would drop the members from it. Without `test-kdf` this is
+/// exactly `check_or_write`, members included.
+pub(crate) fn check_or_write_production_only(path: &str, v: &Value, production_only: &[&str]) {
+    if !cfg!(feature = "test-kdf") {
+        return check_or_write(path, v);
+    }
+    assert!(
+        std::env::var_os("LLAMENOS_WRITE_VECTORS").is_none(),
+        "{path} carries members only production Argon2id can generate; regenerate it without \
+         `--features test-kdf`"
+    );
+    let mut committed = load(path);
+    let object = committed.as_object_mut().unwrap();
+    for member in production_only {
+        assert!(
+            object.remove(*member).is_some(),
+            "{path} has no `{member}` member — the production-only list is stale"
+        );
+    }
+    assert!(
+        render(&committed) == render(v),
+        "{path} differs from what this crate generates under test-kdf, even with {production_only:?} \
+         removed. A wire change must regenerate it without test-kdf and show the diff."
+    );
+}
+
 pub(crate) fn load(path: &str) -> Value {
     let full = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(path);
     serde_json::from_str(&std::fs::read_to_string(full).unwrap()).unwrap()
@@ -817,7 +847,12 @@ fn v2_fixtures_replay_through_the_op_surfaces() {
 
 #[test]
 fn vectors_are_generated_by_this_crate() {
-    check_or_write(HPKE_WRAP_PATH, &generate_hpke_wrap());
+    // `recipientDeviceKeys` is a PIN blob at production Argon2id parameters.
+    check_or_write_production_only(
+        HPKE_WRAP_PATH,
+        &generate_hpke_wrap(),
+        &["recipientDeviceKeys"],
+    );
     check_or_write(SERVER_EVENT_PATH, &generate_server_event());
     check_or_write(DEVICE_BINDING_PATH, &generate_device_binding());
     check_or_write(
