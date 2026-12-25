@@ -1108,6 +1108,52 @@ class CryptoService @Inject constructor() {
         }
     }
 
+    /**
+     * The PUK envelope this device is owed under the current `puk_epoch` claim of its
+     * user's chain ([chainJson], the crate's PUK chain request `{links, heldHead}`), or
+     * null when it is owed none (no claim yet, or a claim sealed before the chain added
+     * this device). Its `deviceId` is where to fetch it for [checkPukEnvelope].
+     */
+    suspend fun owedPukEnvelope(chainJson: String): org.llamenos.core.OwedPukEnvelope? =
+        withContext(computeDispatcher) {
+            NativeCryptoLibrary.require()
+            if (!isUnlocked) throw CryptoException("No key loaded")
+            try {
+                org.llamenos.core.mobilePukOwedEnvelope(chainJson)
+            } catch (e: org.llamenos.core.CryptoException) {
+                throw CryptoException("PUK envelope address failed: ${e.message}", e)
+            }
+        }
+
+    /**
+     * This device's own check of the PUK envelope it is served (#4086): [served] (null
+     * when the server has none for it) must open, with this device's key, to the keys the
+     * current `puk_epoch` claim of [chainJson] names. Rust opens it and drops the seed —
+     * nothing is loaded into the session and nothing returned but the envelope it checked
+     * (null when none is owed). A mismatch fails with a message naming
+     * `puk_envelope_mismatch`. Stateless: it runs on every identity verification.
+     */
+    suspend fun checkPukEnvelope(
+        served: org.llamenos.protocol.PukEnvelopeResponse?,
+        chainJson: String,
+    ): org.llamenos.core.OwedPukEnvelope? = withContext(computeDispatcher) {
+        NativeCryptoLibrary.require()
+        if (!isUnlocked) throw CryptoException("No key loaded")
+        val ffiServed = served?.let {
+            org.llamenos.core.ServedPukEnvelope(
+                userPubkey = it.userPubkey,
+                deviceId = it.deviceID,
+                generation = it.generation.toUInt(),
+                envelope = org.llamenos.core.HpkeEnvelope(enc = it.envelope.enc, ct = it.envelope.ct),
+            )
+        }
+        try {
+            org.llamenos.core.mobilePukCheckEnvelope(served = ffiServed, chainJson = chainJson)
+        } catch (e: org.llamenos.core.CryptoException) {
+            throw CryptoException("PUK envelope check failed: ${e.message}", e)
+        }
+    }
+
     // ---- Relay events (spec D9, #2999) ----
 
     /**

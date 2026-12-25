@@ -208,11 +208,21 @@ class DeviceIdentityResumeTest {
                 put("dhPubkeyHex", hex(32))
             }
             puks.add(state)
+            val ct = hex(48)
+            sealed[ct] = Sealed(d.x25519, address, state)
             buildJsonObject {
                 put("pukState", state)
-                put("envelope", buildJsonObject { put("ct", hex(48)); put("enc", hex(32)) })
+                put("envelope", buildJsonObject { put("ct", ct); put("enc", hex(32)) })
                 put("deviceId", address)
             }.toString()
+        }
+        coEvery { cryptoService.owedPukEnvelope(any()) } answers {
+            owed(Json.parseToJsonElement(firstArg<String>()).jsonObject, d)?.let { (address, claim) ->
+                org.llamenos.core.OwedPukEnvelope(address, claim.getValue("generation").jsonPrimitive.int.toUInt())
+            }
+        }
+        coEvery { cryptoService.checkPukEnvelope(any(), any()) } answers {
+            checkEnvelope(firstArg(), Json.parseToJsonElement(secondArg<String>()).jsonObject, d)
         }
         coEvery { cryptoService.createSigchainLink(any(), any(), any(), any(), any()) } answers {
             val id = arg<String>(0)
@@ -230,6 +240,52 @@ class DeviceIdentityResumeTest {
             check(op == "sigchainAppendBody") { "unexpected crate op $op" }
             buildJsonObject { put("body", appendBody(req.getValue("link").jsonObject)) }.toString()
         }
+    }
+
+    /** What each envelope the stand-in for Rust sealed opens to: its recipient key, its address (AAD), the PUK state. */
+    private data class Sealed(val x25519: String, val deviceId: String, val state: JsonObject)
+
+    private val sealed = mutableMapOf<String, Sealed>()
+
+    /**
+     * As the crate's `owed_puk_envelope_in` (#4086): this device's address and the chain's
+     * current `puk_epoch` claim, when that claim was sealed to it — generation 1 to the
+     * device that signed it. The crate's own rule, every generation included, is tested in
+     * packages/crypto `puk.rs` and over UniFFI in `ffi_v3.rs`.
+     */
+    private fun owed(request: JsonObject, d: Device): Pair<String, JsonObject>? {
+        val chain = request.getValue("links") as JsonArray
+        extendsHeldHead(request, chain, verify(chain.toString()))
+        val claim = chain.map { crateShape(it.jsonObject) }.lastOrNull {
+            Json.parseToJsonElement(it.getValue("payloadJson").jsonPrimitive.content).jsonObject["type"]?.jsonPrimitive?.content == "puk_epoch"
+        } ?: return null
+        if (claim.getValue("signerPubkey").jsonPrimitive.content != d.user) return null
+        return pukAddress(chain, d) to Json.parseToJsonElement(claim.getValue("payloadJson").jsonPrimitive.content).jsonObject
+    }
+
+    /** The failure `CryptoService.checkPukEnvelope` throws for the crate's `puk_envelope_mismatch`. */
+    private fun mismatch(detail: String) =
+        CryptoException("PUK envelope check failed: sigchain rejected (puk_envelope_mismatch): $detail")
+
+    /**
+     * As the crate's `check_puk_envelope_in` (#4086): the served envelope must be the owed
+     * one and open, with [d]'s key at its address, to the keys the claim names.
+     */
+    private fun checkEnvelope(served: PukEnvelopeResponse?, request: JsonObject, d: Device): org.llamenos.core.OwedPukEnvelope? {
+        val (address, claim) = owed(request, d) ?: return null
+        val generation = claim.getValue("generation").jsonPrimitive.int
+        if (served == null) throw mismatch("no PUK envelope is served for device $address at generation $generation")
+        if (served.userPubkey != d.user || served.deviceID != address || served.generation != generation) {
+            throw mismatch("the PUK envelope served is not the one owed to device $address at generation $generation")
+        }
+        val opened = sealed[served.envelope.ct]?.takeIf { it.x25519 == d.x25519 && it.deviceId == address }
+            ?: throw mismatch("the PUK envelope served does not open with this device's key")
+        if (opened.state.getValue("signPubkeyHex") != claim.getValue("signPubkey") ||
+            opened.state.getValue("dhPubkeyHex") != claim.getValue("dhPubkey")
+        ) {
+            throw mismatch("the PUK envelope served opens to a seed whose keys are not the ones the chain claims")
+        }
+        return org.llamenos.core.OwedPukEnvelope(address, generation.toUInt())
     }
 
     /** Every PUK chain request the stand-in for Rust was handed, in order. */
@@ -786,6 +842,71 @@ class DeviceIdentityResumeTest {
         // The fork verifies on its own: only the held head refuses it.
         verify(cryptoLinksJson(forkedFromGenesis(links, "2026-12-24T00:00:00Z")))
         assertEquals("${device.user}:1:${links[0].hash}", store.retrieve(KeystoreService.KEY_SIGCHAIN_HEAD))
+    }
+
+    /** Replace every stored envelope with another sealed to [d] at its address: it opens, to another seed. */
+    private fun swapStoredEnvelopes(d: Device) {
+        val strayCt = hex(48)
+        val strayState = buildJsonObject {
+            put("generation", 1)
+            put("signPubkeyHex", hex(32))
+            put("dhPubkeyHex", hex(32))
+        }
+        sealed[strayCt] = Sealed(d.x25519, d.deviceId, strayState)
+        val swapped = envelopes.map { it.copy(envelope = SharedAuthorEnvelope(ct = strayCt, enc = hex(32))) }
+        envelopes.clear()
+        envelopes.addAll(swapped)
+    }
+
+    /**
+     * #4086: the check holds nothing between runs. The claim lands but the read after it
+     * fails, so the claiming process never checks; the stored envelope is then swapped. The
+     * next process — a restart — still finds the envelope does not open to the claim.
+     */
+    @Test
+    fun `a restart between the claim and the check still reports a swapped envelope`() = runTest(testDispatcher) {
+        var reads = 0
+        coEvery { apiService.getSigchain(any()) } answers {
+            // The read after the puk_epoch append (the third read) fails.
+            if (++reads == 3) throw java.io.IOException("offline")
+            SigchainResponse(links = links.toList())
+        }
+        assertTrue(manager().ensureIdentity().isFailure)
+        assertEquals(listOf("genesis", "puk_epoch"), links.map { it.linkType })
+        coEvery { apiService.getSigchain(any()) } answers { SigchainResponse(links = links.toList()) }
+        swapStoredEnvelopes(device)
+
+        val restarted = manager()
+        val result = restarted.ensureIdentity()
+
+        assertTrue(result.exceptionOrNull()?.toString(), result.exceptionOrNull() is PukEnvelopeMismatchException)
+        assertTrue(restarted.setupState.value != DeviceRegistrationManager.SetupState.COMPLETE)
+    }
+
+    /**
+     * #4086: a device restored from a backup did not seal the envelope it finds, and checks
+     * it all the same: the genuine one at the chain's ID passes, a swapped one is reported,
+     * and so is none at all.
+     */
+    @Test
+    fun `a restored device checks the envelope it did not seal and reports a swapped or missing one`() = runTest(testDispatcher) {
+        assertTrue(manager().ensureIdentity().isSuccess)
+        val original = device
+        unlock(original.copy(deviceId = "device-restored"))
+        store.storeDeviceKeys(encryptedKeysFor(device))
+
+        val genuine = manager().ensureIdentity()
+        assertTrue(genuine.exceptionOrNull()?.toString(), genuine.isSuccess)
+        coVerify { apiService.getPukEnvelope(original.deviceId) }
+
+        swapStoredEnvelopes(original)
+        val swapped = manager().ensureIdentity().exceptionOrNull()
+        assertTrue(swapped?.toString(), swapped is PukEnvelopeMismatchException)
+        assertTrue((swapped as PukEnvelopeMismatchException).detail.contains("not the ones the chain claims"))
+
+        envelopes.clear()
+        val missing = manager().ensureIdentity().exceptionOrNull()
+        assertTrue(missing?.toString(), missing is PukEnvelopeMismatchException)
     }
 
     /** The fields a link is signed and chained over, as sent or as stored. */
