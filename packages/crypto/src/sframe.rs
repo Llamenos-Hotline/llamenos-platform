@@ -40,6 +40,10 @@ const TAG_SIZE: usize = 16;
 /// Derive the SFrame base key for a specific call.
 ///
 /// `base_key = HKDF-Expand(exporter_secret, "llamenos:sframe-base-key:v1:" + call_id, 32)`
+#[allow(
+    clippy::expect_used,
+    reason = "HKDF-Expand fails only for output over 8160 bytes; this one is a fixed small constant"
+)]
 pub fn derive_sframe_base_key(exporter_secret: &[u8], call_id: &str) -> Zeroizing<[u8; 32]> {
     let info = format!("{LABEL_SFRAME_BASE_KEY}:{call_id}");
     let hk = Hkdf::<Sha256>::new(None, exporter_secret);
@@ -52,6 +56,10 @@ pub fn derive_sframe_base_key(exporter_secret: &[u8], call_id: &str) -> Zeroizin
 /// Derive a per-participant send key from the base key.
 ///
 /// `send_key = HKDF-Expand(base_key, participant_index_be32, 32)`
+#[allow(
+    clippy::expect_used,
+    reason = "HKDF-Expand fails only for output over 8160 bytes; this one is a fixed small constant"
+)]
 pub fn derive_sframe_send_key(base_key: &[u8; 32], participant_index: u32) -> Zeroizing<[u8; 32]> {
     let hk = Hkdf::<Sha256>::new(None, base_key);
     let mut key = Zeroizing::new([0u8; 32]);
@@ -64,6 +72,10 @@ pub fn derive_sframe_send_key(base_key: &[u8; 32], participant_index: u32) -> Ze
 ///
 /// This is the top-level derivation when MLS is the key source.
 /// `call_secret = HKDF-Expand(mls_export, "llamenos:sframe-call-secret:v1:" + call_id, 32)`
+#[allow(
+    clippy::expect_used,
+    reason = "HKDF-Expand fails only for output over 8160 bytes; this one is a fixed small constant"
+)]
 pub fn derive_call_secret_from_mls(mls_export_secret: &[u8], call_id: &str) -> Zeroizing<[u8; 32]> {
     let info = format!("{LABEL_SFRAME_CALL_SECRET}:{call_id}");
     let hk = Hkdf::<Sha256>::new(None, mls_export_secret);
@@ -209,6 +221,10 @@ fn parse_header(data: &[u8]) -> Result<SframeHeader, CryptoError> {
 // nonce = base_nonce XOR counter (zero-padded to 12 bytes, big-endian)
 
 /// Derive the base nonce from the send key.
+#[allow(
+    clippy::expect_used,
+    reason = "HKDF-Expand fails only for output over 8160 bytes; this one is a fixed small constant"
+)]
 fn derive_base_nonce(send_key: &[u8; 32]) -> [u8; NONCE_SIZE] {
     let hk = Hkdf::<Sha256>::new(None, send_key);
     let mut nonce = [0u8; NONCE_SIZE];
@@ -258,7 +274,9 @@ pub fn sframe_encrypt(
         ));
     }
 
-    let key: &[u8; 32] = send_key.try_into().unwrap();
+    let key: &[u8; 32] = send_key
+        .try_into()
+        .map_err(|_| CryptoError::InvalidInput("send_key must be 32 bytes".into()))?;
     let header = encode_header(key_id, counter);
 
     let base_nonce = derive_base_nonce(key);
@@ -313,7 +331,9 @@ pub fn sframe_decrypt(send_key: &[u8], ciphertext: &[u8]) -> Result<Vec<u8>, Cry
         return Err(CryptoError::InvalidCiphertext);
     }
 
-    let key: &[u8; 32] = send_key.try_into().unwrap();
+    let key: &[u8; 32] = send_key
+        .try_into()
+        .map_err(|_| CryptoError::InvalidInput("send_key must be 32 bytes".into()))?;
     let base_nonce = derive_base_nonce(key);
     let nonce_bytes = compute_nonce(&base_nonce, header_info.counter);
     let nonce = aes_gcm::Nonce::from_slice(&nonce_bytes);
@@ -353,7 +373,9 @@ pub fn sframe_decrypt_with_metadata(
         return Err(CryptoError::InvalidCiphertext);
     }
 
-    let key: &[u8; 32] = send_key.try_into().unwrap();
+    let key: &[u8; 32] = send_key
+        .try_into()
+        .map_err(|_| CryptoError::InvalidInput("send_key must be 32 bytes".into()))?;
     let base_nonce = derive_base_nonce(key);
     let nonce_bytes = compute_nonce(&base_nonce, header_info.counter);
     let nonce = aes_gcm::Nonce::from_slice(&nonce_bytes);

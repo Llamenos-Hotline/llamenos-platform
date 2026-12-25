@@ -55,7 +55,7 @@ pub(crate) fn aes256gcm_encrypt(
     aad: &[u8],
 ) -> Result<Vec<u8>, CryptoError> {
     let mut nonce_bytes = [0u8; 12];
-    getrandom::getrandom(&mut nonce_bytes).expect("getrandom failed");
+    crate::rng::fill(&mut nonce_bytes)?;
     aes256gcm_encrypt_with_nonce(key, &nonce_bytes, plaintext, aad)
 }
 
@@ -110,10 +110,8 @@ pub(crate) fn aes256gcm_decrypt(
 }
 
 /// Generate 32 random bytes.
-pub fn random_bytes_32() -> [u8; 32] {
-    let mut bytes = [0u8; 32];
-    getrandom::getrandom(&mut bytes).expect("getrandom failed");
-    bytes
+pub fn random_bytes_32() -> Result<[u8; 32], CryptoError> {
+    crate::rng::array()
 }
 
 // ── Per-Note Encryption (forward secrecy via random per-note key) ───
@@ -285,7 +283,7 @@ pub(crate) fn seal_multi_reader(
     content_aad: &[u8],
     wrap_aad: &[u8],
 ) -> Result<EncryptedMessage, CryptoError> {
-    let content_key = Zeroizing::new(random_bytes_32());
+    let content_key = Zeroizing::new(random_bytes_32()?);
     let packed = aes256gcm_encrypt(&content_key, plaintext, content_aad)?;
 
     let reader_envelopes = readers
@@ -369,6 +367,10 @@ pub(crate) fn open_multi_reader(
 // ── HKDF-based Symmetric Encryption (drafts, export) ────────────────
 
 /// Derive a symmetric encryption key from a secret key and label using HKDF.
+#[allow(
+    clippy::expect_used,
+    reason = "HKDF-Expand fails only for output over 8160 bytes; this one is a fixed small constant"
+)]
 fn derive_encryption_key(secret_key: &[u8; 32], label: &str) -> [u8; 32] {
     let salt = HKDF_SALT.as_bytes();
     let hk = Hkdf::<Sha256>::new(Some(salt), secret_key);
@@ -542,8 +544,15 @@ pub struct EncryptedKeyData {
 }
 
 /// Derive a 32-byte KEK from a credential using Argon2id.
-pub fn derive_kek_from_pin(credential: &str, salt: &[u8]) -> Zeroizing<[u8; 32]> {
-    derive_argon2id_key_at_build_params(credential.as_bytes(), salt).expect("argon2id hash failed")
+///
+/// A salt the KDF refuses (too short) or a host that cannot start its lane
+/// threads is an error, never a panic: the salt comes from a stored blob.
+pub fn derive_kek_from_pin(
+    credential: &str,
+    salt: &[u8],
+) -> Result<Zeroizing<[u8; 32]>, CryptoError> {
+    derive_argon2id_key_at_build_params(credential.as_bytes(), salt)
+        .map_err(|e| CryptoError::KeyDerivationFailed(e.to_string()))
 }
 
 /// Encrypt device key material with a credential (PIN or passphrase).
@@ -558,12 +567,12 @@ pub fn encrypt_with_pin(
     }
 
     let mut salt = [0u8; 32];
-    getrandom::getrandom(&mut salt).expect("getrandom failed");
+    crate::rng::fill(&mut salt)?;
 
-    let kek = derive_kek_from_pin(pin, &salt);
+    let kek = derive_kek_from_pin(pin, &salt)?;
 
     let mut nonce_bytes = [0u8; 12];
-    getrandom::getrandom(&mut nonce_bytes).expect("getrandom failed");
+    crate::rng::fill(&mut nonce_bytes)?;
 
     let nonce = Nonce::from_slice(&nonce_bytes);
     let cipher = Aes256Gcm::new_from_slice(kek.as_slice())
@@ -605,7 +614,7 @@ pub fn decrypt_with_pin(data: &EncryptedKeyData, pin: &str) -> Result<String, Cr
 
     // `Zeroizing`: a wrong PIN exits through the `?` below, and must not leave
     // the KEK in memory.
-    let kek = derive_kek_from_pin(pin, &salt);
+    let kek = derive_kek_from_pin(pin, &salt)?;
     let nonce = Nonce::from_slice(&nonce_bytes);
 
     let cipher = Aes256Gcm::new_from_slice(kek.as_slice())
@@ -631,7 +640,7 @@ mod tests {
     use crate::hpke_envelope::generate_x25519_keypair;
 
     fn gen_keypair() -> (zeroize::Zeroizing<String>, String) {
-        generate_x25519_keypair()
+        generate_x25519_keypair().unwrap()
     }
 
     /// #2552: a client that hands an account's Ed25519 *signing* pubkey to the
@@ -1134,7 +1143,7 @@ mod tests {
         let (admin_sk, admin_pk) = gen_keypair();
         let (vol_sk, vol_pk) = gen_keypair();
         // The admin's envelope is addressed by an account key that is not its X25519 key.
-        let admin_account = hex::encode(random_bytes_32());
+        let admin_account = hex::encode(random_bytes_32().unwrap());
         let record = seal_record_for_readers(
             b"caller texted: I need help",
             &[reader(&admin_account, &admin_pk), reader(&vol_pk, &vol_pk)],
@@ -1224,7 +1233,7 @@ mod tests {
     /// label as content AAD, `<label>:key-wrap` as wrap AAD — or with either layer
     /// bare, so each layer's AAD is tested on its own.
     fn seal_with_aad(pk: &str, content_aad: &[u8], wrap_aad: &[u8]) -> EncryptedMessage {
-        let key = Zeroizing::new(random_bytes_32());
+        let key = Zeroizing::new(random_bytes_32().unwrap());
         let packed = aes256gcm_encrypt(&key, b"inbound sms", content_aad).unwrap();
         let sealed = hpke_envelope::hpke_seal_key(&key, pk, LABEL_MESSAGE, wrap_aad).unwrap();
         EncryptedMessage {

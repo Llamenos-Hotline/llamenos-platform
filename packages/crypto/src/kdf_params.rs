@@ -445,7 +445,7 @@ mod tests {
         let credential = v["credential"].as_str().unwrap();
         let key = derive_argon2id_key_at_build_params(credential.as_bytes(), &salt).unwrap();
         assert_eq!(hex::encode(*key), v["keyHex"].as_str().unwrap());
-        let pin_key = crate::encryption::derive_kek_from_pin(credential, &salt);
+        let pin_key = crate::encryption::derive_kek_from_pin(credential, &salt).unwrap();
         assert_eq!(hex::encode(*pin_key), v["keyHex"].as_str().unwrap());
     }
 }

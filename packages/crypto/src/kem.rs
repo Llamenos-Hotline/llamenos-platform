@@ -60,7 +60,7 @@ pub fn pk_hex_from_sk(format: u32, sk: &[u8; SECRET_LEN]) -> Result<String, Cryp
 /// A fresh keypair of the suite: `sk` is 32 random bytes, never derived from
 /// anything (an epoch is never derived from a previous one, #2961 A3).
 pub fn generate(format: u32) -> Result<(Zeroizing<[u8; SECRET_LEN]>, String), CryptoError> {
-    let sk = Zeroizing::new(crate::encryption::random_bytes_32());
+    let sk = Zeroizing::new(crate::encryption::random_bytes_32()?);
     let pk = pk_hex_from_sk(format, &sk)?;
     Ok((sk, pk))
 }
@@ -171,8 +171,8 @@ pub(crate) fn open_key(
 mod tests {
     use super::*;
     use crate::crypto_format::{CRYPTO_FORMAT_V1, CRYPTO_FORMAT_V2};
-    use crate::hpke_envelope::OsRng;
     use crate::labels::LABEL_V2_DEK_WRAP;
+    use crate::rng::OsRng;
 
     #[test]
     fn xwing_roundtrip_and_sizes() {
@@ -185,7 +185,7 @@ mod tests {
             LABEL_V2_DEK_WRAP,
             b"aad",
             &[7u8; 32],
-            &mut OsRng,
+            &mut OsRng::default(),
         )
         .unwrap();
         assert_eq!(env.enc.len(), 2 * 1120);
@@ -208,7 +208,14 @@ mod tests {
         for info in [near_miss.as_str(), ""] {
             assert!(
                 matches!(
-                    seal_with_rng(CRYPTO_FORMAT_V2, &pk, info, b"aad", &[7u8; 32], &mut OsRng),
+                    seal_with_rng(
+                        CRYPTO_FORMAT_V2,
+                        &pk,
+                        info,
+                        b"aad",
+                        &[7u8; 32],
+                        &mut OsRng::default()
+                    ),
                     Err(CryptoError::InvalidInput(_))
                 ),
                 "sealed under {info:?}"

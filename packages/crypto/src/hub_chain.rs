@@ -2436,7 +2436,10 @@ pub(crate) fn verify_hub_chain_under(
     let state_hash = st.state_hash()?;
     Ok(HubChainVerified {
         hub: st.hub.clone(),
-        head: st.head.clone().expect("a replayed chain has a head"),
+        head: st
+            .head
+            .clone()
+            .ok_or_else(|| rej("chain_profile", "a replayed chain has no head"))?,
         state: st.view(),
         state_hash,
         alerts,
@@ -3249,7 +3252,9 @@ pub fn verify_hub_invite(input: &HubInviteInput) -> Result<HubInviteVerified, Cr
     // The signature: over the record as served, re-canonicalised (D10). A
     // bundles list that is not a sorted set fails the profile check here.
     let mut v = serde_json::to_value(inv)?;
-    let obj = v.as_object_mut().expect("a record is an object");
+    let obj = v
+        .as_object_mut()
+        .ok_or_else(|| rej("chain_profile", "a record is not an object"))?;
     let sig = obj
         .remove("sig")
         .and_then(|s| s.as_str().map(str::to_string))

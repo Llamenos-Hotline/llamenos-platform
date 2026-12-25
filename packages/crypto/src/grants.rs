@@ -43,7 +43,7 @@ use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
 
 use crate::errors::CryptoError;
-use crate::hpke_envelope::{decode_hex_exact, HpkeEnvelope, OsRng};
+use crate::hpke_envelope::{decode_hex_exact, HpkeEnvelope};
 use crate::hub_chain::{ChainHead, GroupState, HubState};
 use crate::hub_context::{HubContext, KIND_USER};
 use crate::kem;
@@ -478,16 +478,9 @@ pub fn seal_grant(
     epoch_sk: &[u8; 32],
     to: &GrantRecipient,
 ) -> Result<Grant, CryptoError> {
-    seal_grant_with_rng(
-        ctx,
-        granter_user,
-        granter,
-        group,
-        epoch,
-        epoch_sk,
-        to,
-        &mut OsRng,
-    )
+    crate::rng::with_os_rng(|rng| {
+        seal_grant_with_rng(ctx, granter_user, granter, group, epoch, epoch_sk, to, rng)
+    })
 }
 
 #[allow(clippy::too_many_arguments)]

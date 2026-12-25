@@ -126,7 +126,6 @@ use aes_gcm::{
     aead::{Aead, KeyInit, Payload},
     Aes256Gcm, Nonce,
 };
-use rand::Rng;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
@@ -241,9 +240,9 @@ pub enum BackupCredential<'a> {
 /// This is the only generator: the string shown to the user and the string fed
 /// to [`create_backup`] come from here, and the round-trip tests in this module
 /// consume exactly what it produces.
-pub fn generate_recovery_key() -> String {
-    let bytes = Zeroizing::new(rand::rngs::OsRng.gen::<[u8; RECOVERY_KEY_BYTES]>());
-    encode_recovery_key(bytes.as_ref())
+pub fn generate_recovery_key() -> Result<String, CryptoError> {
+    let bytes = Zeroizing::new(crate::rng::array::<RECOVERY_KEY_BYTES>()?);
+    Ok(encode_recovery_key(bytes.as_ref()))
 }
 
 /// A fresh random AES-256-GCM nonce.
@@ -256,14 +255,14 @@ pub fn generate_recovery_key() -> String {
 /// bytes makes that unrepresentable, and leaves no constant for a reader or a
 /// static analyser to have to rule out (CodeQL
 /// `rust/hard-coded-cryptographic-value` reported exactly that shape here).
-fn random_nonce() -> [u8; 12] {
-    rand::rngs::OsRng.gen()
+fn random_nonce() -> Result<[u8; 12], CryptoError> {
+    crate::rng::array()
 }
 
 /// A fresh random 32-byte KDF salt. See [`random_nonce`] for why it is returned
 /// rather than written into a zeroed buffer.
-fn random_salt() -> [u8; 32] {
-    rand::rngs::OsRng.gen()
+fn random_salt() -> Result<[u8; 32], CryptoError> {
+    crate::rng::array()
 }
 
 /// Base32-encode (RFC 4648, no padding) and group into dash-separated quads.
@@ -286,7 +285,7 @@ fn encode_recovery_key(bytes: &[u8]) -> String {
     chars
         .as_bytes()
         .chunks(RECOVERY_KEY_GROUP)
-        .map(|chunk| std::str::from_utf8(chunk).expect("base32 output is ASCII"))
+        .map(|chunk| chunk.iter().map(|&b| char::from(b)).collect::<String>())
         .collect::<Vec<_>>()
         .join("-")
 }
@@ -399,7 +398,7 @@ fn derive_pin_kek(
 
 /// AES-256-GCM seal with the block role bound as AAD.
 fn seal(kek: &[u8; 32], plaintext: &[u8], aad: &str) -> Result<(String, String), CryptoError> {
-    let nonce_bytes = random_nonce();
+    let nonce_bytes = random_nonce()?;
     let cipher = Aes256Gcm::new_from_slice(kek)
         .map_err(|e| CryptoError::EncryptionFailed(format!("Invalid KEK: {e}")))?;
     let ciphertext = cipher
@@ -486,8 +485,8 @@ pub fn create_backup(
 
     // Independent per-backup salts, both random. Nothing in this file derives a
     // KEK under a fixed salt.
-    let pin_salt = random_salt();
-    let recovery_salt = random_salt();
+    let pin_salt = random_salt()?;
+    let recovery_salt = random_salt()?;
 
     let pin_kek = derive_pin_kek(
         pin,
@@ -622,7 +621,7 @@ mod tests {
 
     #[test]
     fn generated_key_has_the_displayed_shape() {
-        let key = generate_recovery_key();
+        let key = generate_recovery_key().unwrap();
         // 16 bytes -> 26 base32 chars -> 6 quads + a pair.
         let groups: Vec<&str> = key.split('-').collect();
         assert_eq!(groups.len(), 7, "key was {} groups: {key}", groups.len());
@@ -633,7 +632,11 @@ mod tests {
                 .all(|c| c == '-' || BASE32_ALPHABET.contains(&(c as u8))),
             "non-base32 character in {key}"
         );
-        assert_ne!(key, generate_recovery_key(), "generator is not random");
+        assert_ne!(
+            key,
+            generate_recovery_key().unwrap(),
+            "generator is not random"
+        );
     }
 
     #[test]
@@ -641,7 +644,7 @@ mod tests {
         // The production generator feeds the production writer and reader, with
         // no hand-written key in between. This is the whole of #1709.
         for _ in 0..16 {
-            let key = generate_recovery_key();
+            let key = generate_recovery_key().unwrap();
             let backup = write(&key);
             let recovered = open_backup(&backup, BackupCredential::RecoveryKey(&key))
                 .expect("recovery-key open");
@@ -677,14 +680,14 @@ mod tests {
 
     #[test]
     fn round_trips_the_pin() {
-        let backup = write(&generate_recovery_key());
+        let backup = write(&generate_recovery_key().unwrap());
         let recovered = open_backup(&backup, BackupCredential::Pin(PIN)).expect("pin open");
         assert_restored(&recovered);
     }
 
     #[test]
     fn accepts_the_recovery_key_as_a_human_retypes_it() {
-        let key = generate_recovery_key();
+        let key = generate_recovery_key().unwrap();
         let backup = write(&key);
         let stripped = key.replace('-', "");
         for variant in [
@@ -702,10 +705,10 @@ mod tests {
 
     #[test]
     fn rejects_a_wrong_recovery_key() {
-        let backup = write(&generate_recovery_key());
+        let backup = write(&generate_recovery_key().unwrap());
         let err = open_backup(
             &backup,
-            BackupCredential::RecoveryKey(&generate_recovery_key()),
+            BackupCredential::RecoveryKey(&generate_recovery_key().unwrap()),
         )
         .expect_err("a different key must not open the backup");
         assert!(matches!(err, CryptoError::DecryptionFailed));
@@ -713,7 +716,7 @@ mod tests {
 
     #[test]
     fn rejects_a_wrong_pin() {
-        let backup = write(&generate_recovery_key());
+        let backup = write(&generate_recovery_key().unwrap());
         let err = open_backup(&backup, BackupCredential::Pin("wrong-pin-123"))
             .expect_err("a different PIN must not open the backup");
         assert!(matches!(err, CryptoError::DecryptionFailed));
@@ -721,14 +724,14 @@ mod tests {
 
     #[test]
     fn rejects_an_empty_credential() {
-        let backup = write(&generate_recovery_key());
+        let backup = write(&generate_recovery_key().unwrap());
         assert!(open_backup(&backup, BackupCredential::Pin("")).is_err());
         assert!(open_backup(&backup, BackupCredential::RecoveryKey("----")).is_err());
     }
 
     #[test]
     fn rejects_a_tampered_ciphertext() {
-        let key = generate_recovery_key();
+        let key = generate_recovery_key().unwrap();
         let mut backup = write(&key);
         let mut bytes = hex::decode(&backup.r.c).unwrap();
         bytes[0] ^= 0x01;
@@ -742,7 +745,7 @@ mod tests {
     fn blocks_are_not_interchangeable() {
         // Swapping the two blocks' material must leave neither credential able
         // to open the file.
-        let key = generate_recovery_key();
+        let key = generate_recovery_key().unwrap();
         let backup = write(&key);
         let swapped = BackupFile {
             d: PinBlock {
@@ -770,7 +773,7 @@ mod tests {
         // The KEK is random rather than a fixed array: this test is about the
         // AAD, so nothing here needs a constant key, and a literal one would be
         // a hard-coded cryptographic value whether or not it is a test.
-        let kek: [u8; 32] = rand::rngs::OsRng.gen();
+        let kek: [u8; 32] = crate::rng::array().unwrap();
         let plaintext = [0x5au8; BACKUP_PLAINTEXT_LEN];
         let (nonce, ciphertext) = seal(&kek, &plaintext, LABEL_BACKUP).unwrap();
         assert!(open_secrets(&kek, &nonce, &ciphertext, LABEL_BACKUP).is_ok());
@@ -781,7 +784,7 @@ mod tests {
 
     #[test]
     fn rejects_other_container_versions() {
-        let key = generate_recovery_key();
+        let key = generate_recovery_key().unwrap();
         let mut backup = write(&key);
         for version in [1u8, 3, 4, 7] {
             backup.v = version;
@@ -798,7 +801,7 @@ mod tests {
     fn refuses_a_v5_backup_by_name() {
         // v5 carried the signing and X25519 seeds but no X-Wing seed. Its
         // refusal names what is missing rather than reading as "unsupported".
-        let key = generate_recovery_key();
+        let key = generate_recovery_key().unwrap();
         let mut backup = write(&key);
         backup.v = 5;
         for credential in [
@@ -820,7 +823,7 @@ mod tests {
         // The v5 payload shape — signing and X25519 seeds, no X-Wing seed —
         // relabelled as v6 and sealed under the right key, is refused by name:
         // never restored with an invented or missing X-Wing key.
-        let key = generate_recovery_key();
+        let key = generate_recovery_key().unwrap();
         let mut backup = write(&key);
         let salt = decode_salt(&backup.r.s).unwrap();
         let kek = derive_recovery_kek(&key, &salt).unwrap();
@@ -843,7 +846,7 @@ mod tests {
         // The v4 shape — one 32-byte seed — must never be half-restored by
         // inventing the encryption seed, even if relabelled as v6 and sealed
         // under the right recovery key. That invention is #2140.
-        let key = generate_recovery_key();
+        let key = generate_recovery_key().unwrap();
         let mut backup = write(&key);
         let salt = decode_salt(&backup.r.s).unwrap();
         let kek = derive_recovery_kek(&key, &salt).unwrap();
@@ -863,7 +866,7 @@ mod tests {
         // this check `m = u32::MAX` reaches `hash_password_into` as a ~4 TiB
         // allocation and aborts the process. Each of these must be refused
         // BEFORE any derivation — the test returning at all is the evidence.
-        let key = generate_recovery_key();
+        let key = generate_recovery_key().unwrap();
         let base = write(&key);
         for (label, block) in [
             (
@@ -915,7 +918,7 @@ mod tests {
         // The envelope exists to bound abuse, not to reject legitimate files:
         // whatever this build writes must round-trip, and the ceiling must sit
         // above it so a future cost increase stays readable.
-        let key = generate_recovery_key();
+        let key = generate_recovery_key().unwrap();
         let backup = write(&key);
         assert_eq!(backup.d.m, ARGON2_M_COST_KIB);
         assert_eq!(backup.d.i, ARGON2_T_COST);
@@ -933,7 +936,7 @@ mod tests {
         // Everything but the ciphertext is fixed-length in v6, and the
         // ciphertext is exactly one sealed seed triple. Nothing variable reaches a
         // primitive.
-        let key = generate_recovery_key();
+        let key = generate_recovery_key().unwrap();
         let base = write(&key);
         assert_eq!(hex::decode(&base.d.s).unwrap().len(), BACKUP_SALT_LEN);
         assert_eq!(hex::decode(&base.d.n).unwrap().len(), BACKUP_NONCE_LEN);
@@ -971,7 +974,7 @@ mod tests {
 
     #[test]
     fn container_hides_device_identifiers() {
-        let key = generate_recovery_key();
+        let key = generate_recovery_key().unwrap();
         let backup = write(&key);
         let json = serde_json::to_string(&backup).unwrap();
         assert!(
@@ -987,7 +990,7 @@ mod tests {
     fn survives_a_json_round_trip() {
         // The desktop IPC boundary hands this struct across as JSON in both
         // directions; serde must read back exactly what it wrote.
-        let key = generate_recovery_key();
+        let key = generate_recovery_key().unwrap();
         let backup = write(&key);
         let json = serde_json::to_string(&backup).unwrap();
         let parsed: BackupFile = serde_json::from_str(&json).unwrap();

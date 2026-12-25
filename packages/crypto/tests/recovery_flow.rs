@@ -43,15 +43,15 @@ fn full_recovery_ceremony_flow() {
     // --- Setup: participants ---
 
     // 3 share holders, each with their own device keypair
-    let holder_keys: Vec<_> = (0..3).map(|_| generate_x25519_keypair()).collect();
+    let holder_keys: Vec<_> = (0..3).map(|_| generate_x25519_keypair().unwrap()).collect();
     let holder_pubkeys: Vec<&str> = holder_keys.iter().map(|(_, pk)| pk.as_str()).collect();
 
     // Recovering user's new device keypair
-    let (new_device_sk, new_device_pk) = generate_x25519_keypair();
+    let (new_device_sk, new_device_pk) = generate_x25519_keypair().unwrap();
 
     // --- Step 1: Generate recovery group keypair ---
 
-    let (recovery_sk, recovery_pk) = generate_recovery_group_keypair();
+    let (recovery_sk, recovery_pk) = generate_recovery_group_keypair().unwrap();
     assert_eq!(recovery_sk.len(), 64);
     assert_eq!(recovery_pk.len(), 64);
 
@@ -171,7 +171,7 @@ fn full_recovery_ceremony_flow() {
 
 #[test]
 fn wrong_label_on_share_wrap_rejected() {
-    let (holder_sk, holder_pk) = generate_x25519_keypair();
+    let (holder_sk, holder_pk) = generate_x25519_keypair().unwrap();
     let secret = vec![42u8; 32];
     let shares = split(&secret, 3, 2).unwrap();
 
@@ -190,8 +190,8 @@ fn wrong_label_on_share_wrap_rejected() {
 
 #[test]
 fn aad_binding_prevents_cross_session_replay() {
-    let (new_device_sk, new_device_pk) = generate_x25519_keypair();
-    let (_holder_sk, holder_pk) = generate_x25519_keypair();
+    let (new_device_sk, new_device_pk) = generate_x25519_keypair().unwrap();
+    let (_holder_sk, holder_pk) = generate_x25519_keypair().unwrap();
 
     let secret = vec![42u8; 32];
     let shares = split(&secret, 3, 2).unwrap();

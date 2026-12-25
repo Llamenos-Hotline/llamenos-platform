@@ -219,6 +219,10 @@ fn compute_shared_secret(
 /// Derive the symmetric key for provisioning using HKDF-SHA256.
 ///
 /// Uses PROVISIONING_HKDF_SALT and LABEL_DEVICE_PROVISION as the HKDF info parameter.
+#[allow(
+    clippy::expect_used,
+    reason = "HKDF-Expand fails only for output over 8160 bytes; this one is a fixed small constant"
+)]
 pub(crate) fn derive_provisioning_key(shared_secret: &[u8]) -> [u8; 32] {
     let hk = Hkdf::<Sha256>::new(Some(LABEL_PROVISIONING_SALT.as_bytes()), shared_secret);
     let mut okm = [0u8; 32];
@@ -234,6 +238,10 @@ pub(crate) fn derive_provisioning_key(shared_secret: &[u8]) -> [u8; 32] {
 ///
 /// The single implementation of the 6-digit provisioning SAS: the mobile
 /// `compute_sas_code` export delegates here.
+#[allow(
+    clippy::expect_used,
+    reason = "HKDF-Expand fails only for output over 8160 bytes; this one is a fixed small constant"
+)]
 pub(crate) fn compute_sas(shared_secret: &[u8]) -> String {
     let hk = Hkdf::<Sha256>::new(Some(SAS_SALT.as_bytes()), shared_secret);
     let mut sas_bytes = [0u8; 4];
@@ -304,7 +312,9 @@ fn verify_claim(
     }
 
     let primary_ephemeral_pk = x25519_pubkey_from_bytes(&bytes[1..33])?;
-    let signing_pk_bytes: [u8; 32] = bytes[33..65].try_into().expect("slice is exactly 32 bytes");
+    let signing_pk_bytes: [u8; 32] = bytes[33..65]
+        .try_into()
+        .map_err(|_| CryptoError::InvalidFormat("claim signing key is not 32 bytes".into()))?;
     let primary_signing_pk =
         VerifyingKey::from_bytes(&signing_pk_bytes).map_err(|_| CryptoError::InvalidPublicKey)?;
     if primary_signing_pk.is_weak() {
@@ -312,7 +322,7 @@ fn verify_claim(
     }
     let sig_bytes: [u8; 64] = bytes[65..PROVISIONING_CLAIM_LEN]
         .try_into()
-        .expect("slice is exactly 64 bytes");
+        .map_err(|_| CryptoError::InvalidFormat("claim signature is not 64 bytes".into()))?;
     let signature = Signature::from_bytes(&sig_bytes);
 
     // verify_strict: rejects non-canonical R/S and small-order components, so a
@@ -372,7 +382,8 @@ pub fn encrypt_device_bundle_for_provisioning(
 
     // EphemeralSecret's diffie_hellman takes `self`: the type system guarantees
     // this secret performs exactly one ECDH and is then dropped (zeroized).
-    let primary_ephemeral = EphemeralSecret::random_from_rng(&mut crate::hpke_envelope::OsRng);
+    let primary_ephemeral =
+        crate::rng::with_os_rng(|rng| Ok(EphemeralSecret::random_from_rng(rng)))?;
     let primary_ephemeral_pk = X25519PublicKey::from(&primary_ephemeral);
     let shared = checked_shared_secret(primary_ephemeral.diffie_hellman(&new_device_ephemeral_pk))?;
 
@@ -422,7 +433,7 @@ fn seal_bundle(
     let sas_code = compute_sas(shared);
 
     let mut nonce_bytes = [0u8; 12];
-    getrandom::getrandom(&mut nonce_bytes).expect("getrandom failed");
+    crate::rng::fill(&mut nonce_bytes)?;
     let cipher = Aes256Gcm::new_from_slice(symmetric_key.as_slice())
         .map_err(|e| CryptoError::EncryptionFailed(e.to_string()))?;
     let ciphertext = cipher
@@ -554,7 +565,7 @@ pub fn decrypt_provisioned_bundle(
         })
     };
     let secrets =
-        DeviceSecrets::with_fresh_kem_seed(bundle_seed(1..33)?, bundle_seed(33..BUNDLE_LEN)?);
+        DeviceSecrets::with_fresh_kem_seed(bundle_seed(1..33)?, bundle_seed(33..BUNDLE_LEN)?)?;
 
     // The identity being transported must be the identity that authorized this
     // room's ephemeral key.
@@ -635,7 +646,7 @@ mod tests {
 
     /// The new device's side of a room: (eSK bytes, ePK hex).
     fn new_device_ephemeral() -> (Vec<u8>, String) {
-        let (sk_hex, pk_hex) = generate_x25519_keypair();
+        let (sk_hex, pk_hex) = generate_x25519_keypair().unwrap();
         (hex::decode(sk_hex.as_str()).unwrap(), pk_hex)
     }
 
@@ -1020,7 +1031,7 @@ mod tests {
         let (new_sk, new_pk) = new_device_ephemeral();
         let result = encrypt_device_bundle_for_provisioning(&primary, &new_pk).unwrap();
 
-        let (_mitm_sk, mitm_pk) = generate_x25519_keypair();
+        let (_mitm_sk, mitm_pk) = generate_x25519_keypair().unwrap();
         let mut claim = claim_bytes(&result.claim_hex);
         claim[1..33].copy_from_slice(&hex::decode(mitm_pk).unwrap());
 
@@ -1317,7 +1328,7 @@ mod tests {
         // A low-order point produces all-zeros output from X25519 DH.
         // Construct the all-zeros "public key" directly to simulate this.
         // x25519-dalek allows constructing this, so we test our wrapper rejects it.
-        let (sk_hex, _pk_hex) = generate_x25519_keypair();
+        let (sk_hex, _pk_hex) = generate_x25519_keypair().unwrap();
         let sk_bytes = hex::decode(&sk_hex).unwrap();
         let sk_arr: [u8; 32] = sk_bytes.try_into().unwrap();
         let secret = X25519StaticSecret::from(sk_arr);
@@ -1335,7 +1346,7 @@ mod tests {
 
     #[test]
     fn valid_pubkey_accepted() {
-        let (_sk, pk_hex) = generate_x25519_keypair();
+        let (_sk, pk_hex) = generate_x25519_keypair().unwrap();
         // A freshly generated key must pass validation
         assert!(parse_x25519_pubkey(&pk_hex).is_ok());
     }
