@@ -50,6 +50,22 @@ export const pukEnvelopes = pgTable(
      * to the device's X25519 key under LABEL_PUK_WRAP_TO_DEVICE.
      */
     envelope: jsonb('envelope').$type<KeyEnvelope>().notNull(),
+    /**
+     * The X25519 public key (LABEL_PUK_DH) of the PUK seed this envelope seals,
+     * as the client that sealed it states — the key the generation's
+     * `puk_epoch` link claims (#4083). It binds the opaque envelope to a seed,
+     * so the server can tell an envelope of the seed the chain claims (or is
+     * about to claim) from a late copy of an abandoned attempt's: a
+     * `puk_epoch` is refused while any envelope of its generation seals
+     * another seed, and once claimed a generation takes envelopes of the
+     * claimed seed only (`CryptoKeysService.distributePukEnvelopes`).
+     *
+     * Null only on a row a release before #4083 wrote at a generation no
+     * chain had claimed when the column was added: such a row seals an
+     * unknown seed, and is superseded like any other seed the chain does not
+     * claim.
+     */
+    pukDhPubkey: text('puk_dh_pubkey'),
     createdAt: timestamp('created_at', { withTimezone: true })
       .notNull()
       .defaultNow(),

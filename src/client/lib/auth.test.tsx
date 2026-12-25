@@ -77,7 +77,12 @@ vi.mock('./config', () => ({
 // from the server; its behaviour is covered by user-identity.test.ts. Here only
 // the hand-off is asserted, so no request leaves the test.
 vi.mock('./user-identity', () => ({
-  ensureDeviceIdentity: ensureDeviceIdentityMock,
+  // The unlock hands the user to the identity driver (#4083), which runs the check
+  // and keeps retrying an unfinished setup; here it runs the check once.
+  driveDeviceIdentity: (userPubkey: string, onError: (err: unknown) => void) => {
+    Promise.resolve(ensureDeviceIdentityMock(userPubkey)).catch(onError)
+    return () => {}
+  },
 }))
 
 // Hub permissions are the verified CHAIN's (#3133): the crate's verdict is

@@ -23,6 +23,9 @@ Error: 400 on invalid link semantics (genesis only at seq 1, payload.type must m
        payload shape per §2.11, signerPubkey must be the user's identity key, genesis must name
        its signing device), non-canonical payload numbers, or entry-hash mismatch
 Error: 409 on hash-chain continuity violation (seqNo / prevHash, incl. a concurrent append)
+Error: 409 { "code": "puk_envelope_seed_mismatch" } on a puk_epoch link whose generation has a
+       stored envelope naming a different dhPubkey (§4.38): the claim would strand a PUK no
+       device can open. Nothing is appended; re-post the envelope for the seed being claimed.
 ```
 
 Canonical rules (binding — the crate verifier in `packages/crypto` is the
@@ -50,11 +53,21 @@ PUK envelope distribution and retrieval (Phase 6).
 ```
 POST /api/puk/envelopes
 Auth: Required
-Body: { "envelopes": [{ "deviceId": string, "generation": number (≥ 1), "envelope": HpkeEnvelope }] }
+Body: { "envelopes": [{ "deviceId": string, "generation": number (≥ 1), "dhPubkey": hex64, "envelope": HpkeEnvelope }] }
   deviceId: sigchain device ID (§2.11); must be authorised by the caller's sigchain
+  dhPubkey: the generation's PUK DH public key the sealed seed derives (lowercase hex) — the
+            value the generation's puk_epoch link claims, or will claim (#4083)
   envelope: { "enc": hex (64 chars), "ct": hex (96 chars) }   // §2.2, shape puk-seed
 Response: { "distributed": number, "envelopes": PukEnvelope[] } (201)
-Error: 400 if any envelope is addressed to a device the sigchain does not authorise (nothing stored)
+Error: 400 if any envelope is addressed to a device the sigchain does not authorise, or one request
+       names two dhPubkeys for one generation (nothing stored)
+Error: 409 { "code": "puk_seed_not_claimed" } at a generation the chain has claimed, for a dhPubkey
+       other than the claimed one (nothing stored)
+Error: 409 at a claimed generation, replacing a stored envelope with different bytes
+At a generation the chain has not claimed yet, an envelope for a new dhPubkey supersedes the
+caller's stored envelopes of any other dhPubkey at that generation: a setup that stopped before
+its claim and restarts with a fresh seed replaces what it left behind, and the claim is then
+checked against what is stored.
 
 GET  /api/puk/envelopes/:deviceId
 Auth: Required (own device only)

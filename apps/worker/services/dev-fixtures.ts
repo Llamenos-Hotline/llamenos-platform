@@ -106,12 +106,15 @@ export class DevFixtureService {
     })
     await this.parts.cryptoKeys.appendSigchainLink(user, toBody(init.genesis, 'genesis'))
     // The envelope is stored before the chain claims the PUK, as a client does.
+    // It names its seed by the key the epoch claims (#4083).
+    const epochBody = toBody(init.pukEpoch, 'puk_epoch')
     await this.parts.cryptoKeys.distributePukEnvelopes(user, [{
       deviceId: init.genesis.signerDeviceId,
       generation: init.pukGeneration,
       envelope: init.pukEnvelope,
+      dhPubkey: String(epochBody.payload.dhPubkey),
     }])
-    const epoch = await this.parts.cryptoKeys.appendSigchainLink(user, toBody(init.pukEpoch, 'puk_epoch'))
+    const epoch = await this.parts.cryptoKeys.appendSigchainLink(user, epochBody)
     return { seq: epoch.seqNo, hash: epoch.hash }
   }
 

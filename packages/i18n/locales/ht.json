@@ -2837,8 +2837,6 @@
     "pendingSyncMessageOne": "{{count}} operasyon ap tann senkronizasyon",
     "queueUnreadable": "Pa t kapab li aksyon ki sovgade san koneksyon sou aparèy sa a, kidonk pa gen anyen nouvo ki ka sovgade san koneksyon. Jete yo pou kontinye.",
     "refusedCode": "Kòd erè: {{code}}",
-    "refusedHeadMoved": "Wòl nan hub la te chanje anvan. Verifye yo, epi fè chanjman sa a ankò si ou toujou bezwen li.",
-    "refusedLastAdmin": "Hub la t ap rete san yon administratè ki ka jere wòl yo epi louvri dosye li yo.",
     "rejected": "Pa anrejistre: sèvè a refize l",
     "relayReconnected": "Rekonekte — ap rattrape evènman ki te manke",
     "relayReconnecting": "Rekoneksyon ak sèvè an tan reyèl...",
@@ -5046,6 +5044,11 @@
     },
     "rekeyingRefusal": "Hub sa a ap chanje kle li apre yo retire yon manm. Anyen pa t voye: eseye ankò nan yon ti moman.",
     "adminMemberlessRefusal": "Hub sa a pa gen administratè, kidonk anyen ou ekri pa ka anrejistre (mesaj moun k ap rele yo nan konvèsasyon ki la deja toujou anrejistre). Yon manm ki ka jere wòl yo dwe bay yon manm ki la deja yon wòl administratè."
+  },
+  "identitySetup": {
+    "unfinishedTitle": "Konfigirasyon kont lan pa fini",
+    "unfinishedBody": "Aparèy sa a pa t ka fini konfigire kle chifreman kont ou. Gen kèk fonksyon pwoteje ki p ap mache jiskaske li fini.",
+    "unfinishableBody": "Konfigirasyon kont ou a te kòmanse sou yon lòt aparèy epi li pa t fini. Konekte sou aparèy sa a pou fini l, oswa mande yon administratè yon nouvo envitasyon."
   },
   "oneTap": {
     "notLocked": "Li pa fèmen ak kle. Tape Fèmen ankò.",

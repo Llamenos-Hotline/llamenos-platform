@@ -45,7 +45,7 @@ class OfflineBannerRefusalTest {
     private fun refusedBy(answer: Answer): OfflineQueue {
         val queue = OfflineQueue(InMemoryKeyValueStore(), networkMonitor)
         queue.apiService = ScriptedBackend { answer }.apiService
-        queue.enqueue("/api/hubs/hub-a/chain", "POST", """{"link":{"hub":"hub-a","seq":5,"entryHash":"aa"}}""")
+        queue.enqueue("/api/hubs/hub-a/notes", "POST", """{"encryptedContent":"abc"}""")
         runTest { queue.replay() }
         compose.setContent { OfflineBanner(networkMonitor, queue) }
         return queue
@@ -57,14 +57,14 @@ class OfflineBannerRefusalTest {
             .assertTextEquals(expected)
     }
 
-    private val lastAdmin = Answer(409, """{"error":"SERVER ENGLISH","code":"chain_last_admin"}""")
+    private val conflict = Answer(409, """{"error":"SERVER ENGLISH","code":"note_conflict"}""")
 
     @Test
-    fun `a chain_last_admin refusal is shown with its localized reason until dismissed`() {
-        val queue = refusedBy(lastAdmin)
+    fun `a refusal is shown with its reason until dismissed`() {
+        val queue = refusedBy(conflict)
 
         compose.onNodeWithText(string(R.string.offline_rejected), useUnmergedTree = true).assertIsDisplayed()
-        assertReason(string(R.string.offline_refused_last_admin))
+        assertReason(string(R.string.offline_refused_code, "note_conflict"))
         compose.onNodeWithText("SERVER ENGLISH", substring = true, useUnmergedTree = true).assertDoesNotExist()
 
         compose.onNodeWithTag("offline-refused-dismiss").performClick()
@@ -76,9 +76,9 @@ class OfflineBannerRefusalTest {
     @Test
     @Config(qualifiers = "es")
     fun `the reason is in the user's language`() {
-        refusedBy(lastAdmin)
+        refusedBy(conflict)
 
-        assertReason("El hub se quedaría sin un administrador que pueda gestionar los roles y abrir sus registros.")
+        assertReason("Código de error: note_conflict")
     }
 
     @Test

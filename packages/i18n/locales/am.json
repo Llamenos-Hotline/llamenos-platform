@@ -4290,8 +4290,6 @@
     "pendingSyncMessageOne": "{{count}} operation waiting to sync",
     "queueUnreadable": "በዚህ መሣሪያ ላይ የተቀመጡ ከመስመር ውጭ እርምጃዎች ሊነበቡ አልቻሉም፣ ስለዚህ ከመስመር ውጭ ምንም አዲስ ነገር ማስቀመጥ አይቻልም። ለመቀጠል ይሰርዟቸው።",
     "refusedCode": "የስህተት ኮድ፦ {{code}}",
-    "refusedHeadMoved": "የሃቡ ሚናዎች ቀድመው ተቀይረዋል። ይፈትሿቸው፤ አሁንም ካስፈለገ ይህን ለውጥ እንደገና ያድርጉ።",
-    "refusedLastAdmin": "ሃቡ ሚናዎችን ማስተዳደር እና መዝገቦቹን መክፈት የሚችል አስተዳዳሪ ሳይኖረው ይቀር ነበር።",
     "rejected": "አልተቀመጠም፦ አገልጋዩ አልተቀበለውም",
     "relayReconnected": "Reconnected — catching up on missed events",
     "relayReconnecting": "Reconnecting to real-time server...",
@@ -5043,6 +5041,11 @@
     },
     "rekeyingRefusal": "ይህ ማዕከል አንድ አባል ከተወገደ በኋላ ቁልፎቹን እየቀየረ ነው። ምንም አልተላከም፦ ትንሽ ቆይተው እንደገና ይሞክሩ።",
     "adminMemberlessRefusal": "ይህ ማዕከል አስተዳዳሪ የለውም፣ ስለዚህ የሚጽፉት ምንም ነገር ሊቀመጥ አይችልም (በነባር ውይይቶች ላይ የደዋዮች መልዕክቶች ግን አሁንም ይቀመጣሉ)። ሚናዎችን ማስተዳደር የሚችል አባል ለአንድ ነባር አባል የአስተዳዳሪ ሚና መስጠት አለበት።"
+  },
+  "identitySetup": {
+    "unfinishedTitle": "የመለያ ማዋቀር አልተጠናቀቀም",
+    "unfinishedBody": "ይህ መሣሪያ የመለያዎን የምስጠራ ቁልፎች ማዋቀር ማጠናቀቅ አልቻለም። እስኪጠናቀቅ ድረስ አንዳንድ የተጠበቁ ባህሪያት አይሰሩም።",
+    "unfinishableBody": "የመለያዎ ማዋቀር በሌላ መሣሪያ ላይ ተጀምሮ አልተጠናቀቀም። ለማጠናቀቅ በዚያ መሣሪያ ላይ ይግቡ፣ ወይም አስተዳዳሪን አዲስ ግብዣ ይጠይቁ።"
   },
   "oneTap": {
     "notLocked": "አልተቆለፈም። ቆልፍን እንደገና ይንኩ።",

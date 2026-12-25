@@ -2837,8 +2837,6 @@
     "pendingSyncMessageOne": "{{count}} thao tác đang chờ đồng bộ",
     "queueUnreadable": "Không thể đọc các thao tác ngoại tuyến đã lưu trên thiết bị này, nên không thể lưu thêm thao tác mới khi ngoại tuyến. Hãy hủy chúng để tiếp tục.",
     "refusedCode": "Mã lỗi: {{code}}",
-    "refusedHeadMoved": "Vai trò trong hub đã thay đổi trước đó. Hãy kiểm tra, rồi thực hiện lại thay đổi này nếu bạn vẫn cần.",
-    "refusedLastAdmin": "Hub sẽ không còn quản trị viên nào có thể quản lý vai trò và mở hồ sơ của hub.",
     "rejected": "Chưa lưu: máy chủ đã từ chối",
     "relayReconnected": "Đã kết nối lại — đang đồng bộ sự kiện bị bỏ lỡ",
     "relayReconnecting": "Đang kết nối lại máy chủ thời gian thực...",
@@ -5046,6 +5044,11 @@
     },
     "rekeyingRefusal": "Hub này đang đổi khóa sau khi xóa một thành viên. Chưa gửi gì cả: hãy thử lại sau giây lát.",
     "adminMemberlessRefusal": "Hub này không có quản trị viên nên không thể lưu bất cứ nội dung nào bạn viết (tin nhắn của người gọi trong các cuộc trò chuyện hiện có vẫn được lưu). Một thành viên có quyền quản lý vai trò phải cấp vai trò quản trị viên cho một thành viên hiện có."
+  },
+  "identitySetup": {
+    "unfinishedTitle": "Chưa hoàn tất thiết lập tài khoản",
+    "unfinishedBody": "Thiết bị này không thể hoàn tất việc thiết lập khóa mã hóa cho tài khoản của bạn. Một số tính năng được bảo vệ sẽ không hoạt động cho đến khi hoàn tất.",
+    "unfinishableBody": "Việc thiết lập tài khoản của bạn đã bắt đầu trên một thiết bị khác và chưa hoàn tất. Hãy đăng nhập trên thiết bị đó để hoàn tất, hoặc yêu cầu quản trị viên gửi lời mời mới."
   },
   "oneTap": {
     "notLocked": "Chưa khóa. Hãy nhấn Khóa lần nữa.",
