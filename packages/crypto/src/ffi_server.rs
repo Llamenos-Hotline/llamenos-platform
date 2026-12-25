@@ -277,11 +277,10 @@ pub extern "C" fn ffi_aes256gcm_encrypt(
     let aad_slice = nullable_slice!(aad, aad_len);
 
     // Generate random 12-byte nonce
-    let mut nonce_bytes = [0u8; 12];
-    if getrandom::getrandom(&mut nonce_bytes).is_err() {
+    let Ok(nonce_bytes) = crate::rng::array::<12>() else {
         set_error("failed to generate random nonce");
         return -1;
-    }
+    };
 
     let cipher = match Aes256Gcm::new_from_slice(key_slice) {
         Ok(c) => c,

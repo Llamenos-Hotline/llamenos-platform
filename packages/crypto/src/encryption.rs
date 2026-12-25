@@ -54,8 +54,7 @@ pub(crate) fn aes256gcm_encrypt(
     plaintext: &[u8],
     aad: &[u8],
 ) -> Result<Vec<u8>, CryptoError> {
-    let mut nonce_bytes = [0u8; 12];
-    crate::rng::fill(&mut nonce_bytes)?;
+    let nonce_bytes: [u8; 12] = crate::rng::array()?;
     aes256gcm_encrypt_with_nonce(key, &nonce_bytes, plaintext, aad)
 }
 
@@ -571,13 +570,11 @@ pub fn encrypt_with_pin(
         return Err(CryptoError::InvalidPin);
     }
 
-    let mut salt = [0u8; 32];
-    crate::rng::fill(&mut salt)?;
+    let salt: [u8; 32] = crate::rng::array()?;
 
     let kek = derive_kek_from_pin(pin, &salt)?;
 
-    let mut nonce_bytes = [0u8; 12];
-    crate::rng::fill(&mut nonce_bytes)?;
+    let nonce_bytes: [u8; 12] = crate::rng::array()?;
 
     let nonce = Nonce::from_slice(&nonce_bytes);
     let cipher = Aes256Gcm::new_from_slice(kek.as_slice())

@@ -383,10 +383,8 @@ pub(crate) fn encrypt_device_secrets(
     credential: &str,
     state: &DeviceKeyState,
 ) -> Result<EncryptedDeviceKeys, CryptoError> {
-    let mut salt = [0u8; 32];
-    crate::rng::fill(&mut salt)?;
-    let mut nonce_bytes = [0u8; 12];
-    crate::rng::fill(&mut nonce_bytes)?;
+    let salt: [u8; 32] = crate::rng::array()?;
+    let nonce_bytes: [u8; 12] = crate::rng::array()?;
     encrypt_device_secrets_with(secrets, credential, state, &salt, &nonce_bytes)
 }
 

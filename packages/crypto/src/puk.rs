@@ -342,8 +342,7 @@ pub fn create_initial_puk(
     // `Zeroizing`: the `?` on the seal below would otherwise skip any trailing
     // wipe. The caller gets the same `Zeroizing` seed, never a bare copy, so it
     // is erased wherever the caller drops it.
-    let mut seed = Zeroizing::new([0u8; 32]);
-    crate::rng::fill(&mut *seed)?;
+    let seed = Zeroizing::new(crate::rng::array::<32>()?);
 
     let state = derive_puk_subkeys(&seed, 1);
 
@@ -376,8 +375,7 @@ pub(crate) fn rotate_puk(
     let new_gen = old_gen + 1;
 
     // Generate new seed
-    let mut new_seed = Zeroizing::new([0u8; 32]);
-    crate::rng::fill(&mut *new_seed)?;
+    let new_seed = Zeroizing::new(crate::rng::array::<32>()?);
 
     let state = derive_puk_subkeys(&new_seed, new_gen);
 
@@ -415,8 +413,7 @@ fn encrypt_clkr_link(
     secretbox_key: &[u8; 32],
     generation: u32,
 ) -> Result<String, CryptoError> {
-    let mut nonce_bytes = [0u8; 12];
-    crate::rng::fill(&mut nonce_bytes)?;
+    let nonce_bytes: [u8; 12] = crate::rng::array()?;
     let nonce = Nonce::from_slice(&nonce_bytes);
 
     // Include generation in AAD to prevent replay

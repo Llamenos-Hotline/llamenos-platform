@@ -432,8 +432,7 @@ fn seal_bundle(
     let symmetric_key = Zeroizing::new(derive_provisioning_key(shared));
     let sas_code = compute_sas(shared);
 
-    let mut nonce_bytes = [0u8; 12];
-    crate::rng::fill(&mut nonce_bytes)?;
+    let nonce_bytes: [u8; 12] = crate::rng::array()?;
     let cipher = Aes256Gcm::new_from_slice(symmetric_key.as_slice())
         .map_err(|e| CryptoError::EncryptionFailed(e.to_string()))?;
     let ciphertext = cipher

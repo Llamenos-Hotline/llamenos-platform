@@ -28,16 +28,45 @@ fn failure(e: impl std::fmt::Display) -> CryptoError {
     ))
 }
 
-/// Fill `buf` from the OS RNG.
+/// Fill `buf` from the OS RNG. For a buffer that is a SINK (padding, a
+/// caller-owned output). A nonce, salt, key or seed comes from [`array`].
 pub(crate) fn fill(buf: &mut [u8]) -> Result<(), CryptoError> {
     getrandom::getrandom(buf).map_err(failure)
 }
 
-/// `N` fresh random bytes.
-pub(crate) fn array<const N: usize>() -> Result<[u8; N], CryptoError> {
-    let mut out = [0u8; N];
-    fill(&mut out)?;
+/// `N` fresh random bytes: the one source of a nonce, salt, key or seed, in this
+/// crate and in the desktop shell.
+///
+/// Randomness is the value's only initialisation. The array is never born as a
+/// literal (`[0u8; N]` then fill), so no constant exists for a dropped or
+/// misplaced fill to leave in place, or for a reader or CodeQL
+/// (`rust/hard-coded-cryptographic-value`) to have to rule out (#4091). The OS
+/// fills uninitialised memory (`getrandom_uninit` guarantees every byte is
+/// written when it returns `Ok`), the bytes are copied out with no `unsafe`,
+/// and the scratch copy is wiped. A refusal is the error, never a panic (#4082).
+pub fn array<const N: usize>() -> Result<[u8; N], CryptoError> {
+    draw::<N>().map_err(failure)
+}
+
+/// `len` fresh random bytes of secret material (Shamir coefficients), wiped
+/// on drop. The variable-length form of [`array`], drawn the same way: into
+/// uninitialised memory, copied out, scratch wiped.
+pub(crate) fn secret_vec(len: usize) -> Result<zeroize::Zeroizing<Vec<u8>>, CryptoError> {
+    let mut scratch = vec![core::mem::MaybeUninit::<u8>::uninit(); len];
+    let filled = getrandom::getrandom_uninit(&mut scratch).map_err(failure)?;
+    let out = zeroize::Zeroizing::new(filled.to_vec());
+    zeroize::Zeroize::zeroize(filled);
     Ok(out)
+}
+
+fn draw<const N: usize>() -> Result<[u8; N], getrandom::Error> {
+    let mut scratch = [core::mem::MaybeUninit::<u8>::uninit(); N];
+    let filled = getrandom::getrandom_uninit(&mut scratch)?;
+    // `filled` is `scratch`, all `N` bytes, by `getrandom_uninit`'s contract; a
+    // length mismatch would be an error here, never a panic.
+    let out = <[u8; N]>::try_from(&*filled).map_err(|_| getrandom::Error::UNEXPECTED);
+    zeroize::Zeroize::zeroize(filled);
+    out
 }
 
 /// An OS-backed RNG for APIs that require an infallible one.
@@ -52,6 +81,20 @@ pub struct OsRng {
 impl OsRng {
     fn new() -> Self {
         Self { failed: None }
+    }
+
+    /// `N` bytes for a word draw, from [`draw`] like every other random value.
+    /// After a failure (now or earlier) the latch is set and the bytes are
+    /// zeros: meaningless, and discarded by `finish`.
+    fn word<const N: usize>(&mut self) -> [u8; N] {
+        let drawn = match self.failed {
+            Some(e) => Err(e),
+            None => draw::<N>(),
+        };
+        drawn.unwrap_or_else(|e| {
+            self.failed = Some(e);
+            [0u8; N]
+        })
     }
 
     fn fill(&mut self, dest: &mut [u8]) {
@@ -77,14 +120,10 @@ impl hpke::rand_core::TryRng for OsRng {
     type Error = core::convert::Infallible;
 
     fn try_next_u32(&mut self) -> Result<u32, Self::Error> {
-        let mut buf = [0u8; 4];
-        self.fill(&mut buf);
-        Ok(u32::from_le_bytes(buf))
+        Ok(u32::from_le_bytes(self.word()))
     }
     fn try_next_u64(&mut self) -> Result<u64, Self::Error> {
-        let mut buf = [0u8; 8];
-        self.fill(&mut buf);
-        Ok(u64::from_le_bytes(buf))
+        Ok(u64::from_le_bytes(self.word()))
     }
     fn try_fill_bytes(&mut self, dest: &mut [u8]) -> Result<(), Self::Error> {
         self.fill(dest);
@@ -122,6 +161,30 @@ mod tests {
         assert!(
             matches!(err, CryptoError::EncryptionFailed(m) if m.contains("random number generator"))
         );
+    }
+
+    #[test]
+    fn a_word_draw_after_a_failure_is_latched_zeros() {
+        let mut rng = OsRng {
+            failed: Some(getrandom::Error::UNSUPPORTED),
+        };
+        assert_eq!(hpke::rand_core::TryRng::try_next_u64(&mut rng), Ok(0));
+        assert!(rng.finish::<u8>(Ok(7)).is_err());
+    }
+
+    #[test]
+    fn array_draws_are_fresh_and_not_zero() {
+        let (a, b) = (array::<32>().unwrap(), array::<32>().unwrap());
+        assert_ne!(a, b);
+        assert_ne!(a, [0u8; 32]);
+        assert_eq!(array::<0>().unwrap(), [0u8; 0]);
+        let mut rng = OsRng::new();
+        let (x, y) = (
+            hpke::rand_core::TryRng::try_next_u64(&mut rng).unwrap(),
+            hpke::rand_core::TryRng::try_next_u64(&mut rng).unwrap(),
+        );
+        assert_ne!(x, y);
+        assert!(rng.finish::<u8>(Ok(7)).is_ok());
     }
 
     #[test]

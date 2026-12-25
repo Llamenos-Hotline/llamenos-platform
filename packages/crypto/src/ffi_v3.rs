@@ -1158,9 +1158,7 @@ pub fn mobile_clear_server_event_keys() {
 pub fn mobile_generate_ephemeral_key() -> Result<String, CryptoError> {
     use x25519_dalek::{PublicKey as X25519PublicKey, StaticSecret as X25519StaticSecret};
 
-    let mut rng_bytes = Zeroizing::new([0u8; 32]);
-    getrandom::getrandom(&mut *rng_bytes)
-        .map_err(|_| CryptoError::InvalidInput("getrandom failed".into()))?;
+    let rng_bytes = Zeroizing::new(crate::rng::array::<32>()?);
     let secret = X25519StaticSecret::from(*rng_bytes);
     let public_key = X25519PublicKey::from(&secret);
     let pubkey_hex = hex::encode(public_key.as_bytes());
@@ -1223,9 +1221,7 @@ pub fn mobile_clear_ephemeral_key() {
 pub fn mobile_generate_wake_key() -> Result<String, CryptoError> {
     use x25519_dalek::{PublicKey as X25519PublicKey, StaticSecret as X25519StaticSecret};
 
-    let mut rng_bytes = Zeroizing::new([0u8; 32]);
-    getrandom::getrandom(&mut *rng_bytes)
-        .map_err(|_| CryptoError::InvalidInput("getrandom failed".into()))?;
+    let rng_bytes = Zeroizing::new(crate::rng::array::<32>()?);
     let secret = X25519StaticSecret::from(*rng_bytes);
     let public_key = X25519PublicKey::from(&secret);
     let pubkey_hex = hex::encode(public_key.as_bytes());

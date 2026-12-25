@@ -45,7 +45,7 @@ pub mod labels;
 pub mod puk;
 pub mod readers;
 pub mod recovery_liveness;
-pub(crate) mod rng;
+pub mod rng;
 pub mod shamir;
 pub mod sigchain;
 

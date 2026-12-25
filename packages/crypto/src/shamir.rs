@@ -209,9 +209,7 @@ pub fn split(secret: &[u8], total: u8, threshold: u8) -> Result<Vec<Share>, Cryp
     // Generate random coefficients for each byte's polynomial.
     // For each secret byte, we need (threshold - 1) random coefficients.
     let num_coeffs = (threshold as usize - 1) * secret_len;
-    let mut coeffs = vec![0u8; num_coeffs];
-    getrandom::getrandom(&mut coeffs)
-        .map_err(|e| CryptoError::EncryptionFailed(format!("RNG failed: {e}")))?;
+    let coeffs = crate::rng::secret_vec(num_coeffs)?;
 
     // Initialize shares
     let mut shares: Vec<Share> = (1..=total)
@@ -240,9 +238,7 @@ pub fn split(secret: &[u8], total: u8, threshold: u8) -> Result<Vec<Share>, Cryp
         }
     }
 
-    // Zeroize coefficient buffer
-    coeffs.zeroize();
-
+    // `coeffs` is `Zeroizing`: wiped here, and on any early return.
     Ok(shares)
 }
 

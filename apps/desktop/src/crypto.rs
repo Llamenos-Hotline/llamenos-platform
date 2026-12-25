@@ -21,7 +21,7 @@ use llamenos_core::{
     events::{EventKeyring, ServerEventKey},
     hpke_envelope, kdf_params,
     labels::{LABEL_RECOVERY_SHARE_CONTRIBUTE, LABEL_WS_CHALLENGE},
-    puk, recovery_liveness, sas, shamir, shape,
+    puk, recovery_liveness, rng, sas, shamir, shape,
     shape::Shape,
     sigchain,
 };
@@ -54,44 +54,38 @@ fn crypto_err(e: llamenos_core::CryptoError) -> String {
 // AES-GCM a fixed nonce with a fixed key destroys both confidentiality and
 // integrity, so the failure mode that idiom invites is the most severe one
 // available, reached by an edit that looks harmless. Returning the value from
-// `OsRng.r#gen()` makes a missing fill UNREPRESENTABLE rather than merely
-// wrong, and leaves no constant for a reader or a static analyser to have to
-// rule out. Same remedy as packages/crypto/src/backup.rs (#1718). (#1726)
+// the RNG makes a missing fill UNREPRESENTABLE rather than merely wrong, and
+// leaves no constant for a reader or a static analyser (CodeQL
+// `rust/hard-coded-cryptographic-value`) to have to rule out. (#1718, #1726)
+//
+// The shell has no generator of its own: every value comes from the crate's
+// `rng::array`, which fills uninitialised memory, so no `[0u8; N]` is ever a
+// random value's first state (#4091). The OS RNG can refuse (a sandbox that
+// closes `/dev/urandom`, an early-boot kernel); that is an `Err` the IPC
+// caller receives, never a panic that takes the app down (#4082). `rand`'s
+// `r#gen()` panics on that failure, so it is not used for a nonce, salt, key
+// or seed.
 //
 // This does NOT apply to `[0u8; N]` buffers an API writes into with no
 // returning form — HKDF/Argon2 output buffers, recovered-seed destinations.
 // Those are sinks, not sources, and stay as they are.
 
-/// `N` fresh random bytes. The OS RNG can refuse (a sandbox that closes
-/// `/dev/urandom`, an early-boot kernel); that is an `Err` the IPC caller
-/// receives, never a panic that takes the app down (#4082). `rand`'s `r#gen()`
-/// panics on that failure, so it is not used for a nonce, salt, key or seed.
-///
-/// The buffer is filled before it is returned and the fill's result is
-/// propagated, so no zeroed array ever escapes (see the module comment above).
-fn random_array<const N: usize>() -> Result<[u8; N], String> {
-    use rand::RngCore;
-    let mut bytes = [0u8; N];
-    rand::rngs::OsRng.try_fill_bytes(&mut bytes).map_err(err_str)?;
-    Ok(bytes)
-}
-
 /// A fresh random 12-byte AES-GCM nonce (tests).
 #[cfg(test)]
 fn random_nonce() -> [u8; 12] {
-    random_array().unwrap()
+    rng::array().unwrap()
 }
 
 /// A fresh random 32-byte KDF salt (tests).
 #[cfg(test)]
 fn random_salt() -> [u8; 32] {
-    random_array().unwrap()
+    rng::array().unwrap()
 }
 
 /// A fresh random 32-byte key or seed (tests).
 #[cfg(test)]
 fn random_key() -> [u8; 32] {
-    random_array().unwrap()
+    rng::array().unwrap()
 }
 
 /// Acquire a mutex lock, converting a poisoned-mutex error to a descriptive String.
@@ -1363,7 +1357,7 @@ pub fn recovery_group_create(
     // `StaticSecret::random_from_rng` takes a rand_core 0.10 RNG and this crate's
     // `rand` is 0.8, so draw the 32 bytes the same way every other key here is
     // drawn (`random_key`) and wipe our copy once the secret owns its own.
-    let mut seed = random_array::<32>()?;
+    let mut seed = rng::array::<32>().map_err(crypto_err)?;
     let secret = StaticSecret::from(seed);
     zeroize::Zeroize::zeroize(&mut seed);
     let public = PublicKey::from(&secret);
@@ -1812,7 +1806,7 @@ pub fn wipe_device(
 /// The secret is stored in CryptoState. Only the pubkey is returned.
 #[tauri::command]
 pub fn provision_create_session(state: tauri::State<'_, CryptoState>) -> Result<String, String> {
-    let ephemeral_secret = random_array::<32>()?;
+    let ephemeral_secret = rng::array::<32>().map_err(crypto_err)?;
 
     let ephemeral_public =
         x25519_dalek::PublicKey::from(&x25519_dalek::StaticSecret::from(ephemeral_secret));
@@ -1925,8 +1919,8 @@ fn encrypt_secrets_with_pin(
 ) -> Result<device_keys::EncryptedDeviceKeys, String> {
     // Salt and nonce come from OsRng as their only initialisation — a literal
     // never reaches either (see random_nonce).
-    let salt = random_array::<32>()?;
-    let nonce_bytes = random_array::<12>()?;
+    let salt = rng::array::<32>().map_err(crypto_err)?;
+    let nonce_bytes = rng::array::<12>().map_err(crypto_err)?;
 
     // Derive the KEK through the crate's one Argon2id call, at the crate's
     // parameters — the ones `device_keys::unlock_device_keys` derives with — and
