@@ -160,13 +160,17 @@ class OfflineQueue @Inject constructor(
      * @param method HTTP method (POST, PUT, PATCH, DELETE)
      * @param body JSON-serialized request body, or null
      * @return The queued operation ID, or null when the operation is a liveness signal that
-     *   must not be replayed (see [isLivenessSignal])
+     *   must not be replayed (see [isLivenessSignal]) or an identity-class write no offline
+     *   queue may hold (see [isIdentityPath])
      */
     fun enqueue(path: String, method: String, body: String?): String? {
         // A heartbeat says "still here, now". Replayed after a reconnect it would say it about a
         // moment that has passed, and against a clock-in that has since gone stale it can only be
         // refused (#2886). The sender simply beats again on its next tick.
         if (isLivenessSignal(path)) return null
+        // The queue itself refuses, whoever the caller: an identity-class write is never held
+        // for a later replay (#4083).
+        if (isIdentityPath(path)) return null
         val op = QueuedOperation(
             id = UUID.randomUUID().toString(),
             type = classifyOperation(path, method),
@@ -194,6 +198,12 @@ class OfflineQueue @Inject constructor(
         try {
             for (op in getQueue().filter { it.refusal == null }) {
                 if (!networkMonitor.isOnline.value) break
+                // An identity-class write stored by an earlier build is dropped, never sent:
+                // replayed now it would run out of order with the protocol steps since (#4083).
+                if (isIdentityPath(op.path)) {
+                    remove(op.id)
+                    continue
+                }
 
                 try {
                     send(api, op)
@@ -345,6 +355,52 @@ class OfflineQueue @Inject constructor(
         /** Whether an HTTP method is a write operation eligible for queueing. */
         fun isQueueableMethod(method: String): Boolean =
             method.uppercase() in QUEUEABLE_METHODS
+
+        /**
+         * Routes no offline queue may ever hold (#4083): identity, sigchain, PUK, device,
+         * session, provisioning, recovery and hub-key (grant and re-wrap) writes. Each is a step
+         * of a protocol whose next step reads the server's state right after it — a sigchain link
+         * is signed over the head it extends, a PUK envelope is stored before the chain claims
+         * its seed — so a copy replayed later runs out of order with the steps after it. Such a
+         * request fails instead, and the step that sent it is retried from the server's state.
+         *
+         * Mirrored, entry for entry, from desktop `NEVER_QUEUED_IDENTITY_PATHS`
+         * (`src/client/lib/offline-queue.ts`) and iOS `OfflineQueue.neverQueuedIdentityPaths`;
+         * `tests/offline-queue-identity-paths.test.ts` fails when the three drift.
+         */
+        val NEVER_QUEUED_IDENTITY_PATHS: List<String> = listOf(
+            "/auth",
+            "/webauthn",
+            "/invites/redeem",
+            "/provision",
+            "/users/*/sigchain",
+            "/puk",
+            "/devices",
+            "/admin/devices",
+            "/sessions",
+            "/recovery-group",
+            "/keys",
+        )
+
+        /**
+         * Whether [path] is an identity-class route ([NEVER_QUEUED_IDENTITY_PATHS]). Each entry
+         * is matched segment by segment against the start of the route, with the query, `/api`
+         * and a `/hubs/<id>` scope removed; `*` matches any one segment.
+         */
+        fun isIdentityPath(path: String): Boolean {
+            var route = path.substringBefore('?')
+            if (route == "/api" || route.startsWith("/api/")) route = route.removePrefix("/api")
+            var segments = route.split('/').filter { it.isNotEmpty() }
+            if (segments.size >= 2 && segments[0] == "hubs") segments = segments.drop(2)
+            return NEVER_QUEUED_IDENTITY_PATHS.any { pattern ->
+                val want = pattern.split('/').filter { it.isNotEmpty() }
+                want.size <= segments.size && want.indices.all { i -> want[i] == "*" || want[i] == segments[i] }
+            }
+        }
+
+        /** Whether a write to [path] with [method] may be held for replay. */
+        fun isQueueable(path: String, method: String): Boolean =
+            isQueueableMethod(method) && !isIdentityPath(path)
     }
 }
 

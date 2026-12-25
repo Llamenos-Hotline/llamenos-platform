@@ -187,6 +187,7 @@ fun MainScreen(
     ) { paddingValues ->
         Column(modifier = Modifier.padding(paddingValues)) {
             OfflineBanner(networkMonitor, offlineQueue)
+            org.llamenos.hotline.ui.components.IdentitySetupBanner()
             ImeWarning()
             HubMembershipBanner(visible = membershipUnavailable, onRetry = hubSelectionViewModel::refresh)
             IncidentBanner(rows = incidentRows, onOpen = onNavigateToIncidents)

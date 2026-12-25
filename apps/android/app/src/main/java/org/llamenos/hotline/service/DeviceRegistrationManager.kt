@@ -3,6 +3,10 @@ package org.llamenos.hotline.service
 
 import android.os.Build
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -77,8 +81,40 @@ class DeviceRegistrationManager @Inject constructor(
     fun ensureRegistered() {
         scope.launch {
             register()
-            ensureIdentity()
+            // A setup that does not finish (the network dropped under one of its requests) is
+            // tried again a few times, each after a longer pause, resuming from the server's
+            // head; after that the banner's retry and the next unlock are left (#4083).
+            for (attempt in 1..IDENTITY_BACKGROUND_ATTEMPTS) {
+                if (ensureIdentity().isSuccess) break
+                if (_setupState.value != SetupState.UNFINISHED || attempt == IDENTITY_BACKGROUND_ATTEMPTS) break
+                delay(IDENTITY_RETRY_BASE_MS * attempt)
+            }
         }
+    }
+
+    /** Where this device's identity setup stands after the last attempt (#4083). */
+    enum class SetupState {
+        /** The user's chain holds a `puk_epoch`. */
+        COMPLETE,
+
+        /**
+         * The chain holds none, and the last attempt to finish it failed: it is retried, and
+         * the identity setup banner offers the user a retry.
+         */
+        UNFINISHED,
+    }
+
+    private val _setupState = MutableStateFlow<SetupState?>(null)
+
+    /**
+     * Null until an attempt has read the chain and either finished or failed to finish it. A
+     * failure verifying a finished chain is not a setup state: it is logged where it is found.
+     */
+    val setupState: StateFlow<SetupState?> = _setupState.asStateFlow()
+
+    /** Retry identity setup now — the banner's action. */
+    fun retryIdentity() {
+        scope.launch { ensureIdentity() }
     }
 
     /**
@@ -144,13 +180,19 @@ class DeviceRegistrationManager @Inject constructor(
             // an earlier attempt left when the envelope POST or the epoch append
             // failed, is finished here rather than verified as if it were done.
             if (links.none { it.linkType == SigchainLinkType.PukEpoch.value }) {
-                links = initialiseIdentity(user, kem, links)
+                links = try {
+                    initialiseIdentity(user, kem, links)
+                } catch (e: Exception) {
+                    _setupState.value = SetupState.UNFINISHED
+                    throw e
+                }
             }
             val verified = verifyAuthorises(user, links)
             recordHead(user, verified, links)
             if (verified.headSeq.toInt() == links.size) own.store(user, rawLinks(links))
             assertNamesHeldKemKey(verified, user, kem)
             verifiedKemKey = kem
+            if (links.any { it.linkType == SigchainLinkType.PukEpoch.value }) _setupState.value = SetupState.COMPLETE
             Result.success(Unit)
         } catch (e: Exception) {
             AppLog.e(TAG, "Device identity verification failed", cause = e)
@@ -372,5 +414,11 @@ class DeviceRegistrationManager @Inject constructor(
 
     private companion object {
         const val TAG = "DeviceRegistration"
+
+        /** Attempts [ensureRegistered] makes while identity setup stays unfinished. */
+        const val IDENTITY_BACKGROUND_ATTEMPTS = 5
+
+        /** The pause before the first retry of an unfinished setup; each later one is this much longer. */
+        const val IDENTITY_RETRY_BASE_MS = 2_000L
     }
 }

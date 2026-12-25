@@ -230,8 +230,9 @@ class ApiService @Inject constructor(
         val response = try {
             client.newCall(request).execute()
         } catch (e: IOException) {
-            // On network error for write operations, enqueue for offline replay
-            if (signed && OfflineQueue.isQueueableMethod(httpMethod)) {
+            // On network error for write operations, enqueue for offline replay — never an
+            // identity-class write, which fails and is retried from the server's state (#4083).
+            if (signed && OfflineQueue.isQueueable(path, httpMethod)) {
                 val bodyString = body?.let { bodyValue ->
                     val serializer = serializer(bodyValue::class.java)
                     @Suppress("UNCHECKED_CAST")
@@ -287,8 +288,9 @@ class ApiService @Inject constructor(
         val response = try {
             client.newCall(request).execute()
         } catch (e: IOException) {
-            // On network error for write operations, enqueue for offline replay
-            if (signed && OfflineQueue.isQueueableMethod(httpMethod)) {
+            // On network error for write operations, enqueue for offline replay — never an
+            // identity-class write, which fails and is retried from the server's state (#4083).
+            if (signed && OfflineQueue.isQueueable(path, httpMethod)) {
                 val bodyString = body?.let { bodyValue ->
                     val serializer = serializer(bodyValue::class.java)
                     @Suppress("UNCHECKED_CAST")

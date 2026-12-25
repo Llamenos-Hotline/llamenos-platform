@@ -383,6 +383,33 @@ class DeviceIdentityResumeTest {
         },
     ).toString()
 
+    /**
+     * #4083: the network drops under the PUK envelope POST. Setup is reported unfinished
+     * (the banner's state), and the retry finishes it from the server's head with no
+     * second genesis.
+     */
+    @Test
+    fun `an envelope POST the network drops is reported unfinished and the retry finishes from the server head`() =
+        runTest(testDispatcher) {
+            val registration = manager()
+            coEvery { apiService.distributePukEnvelopes(any()) } throws java.io.IOException("offline") andThenAnswer {
+                val body = firstArg<DistributePukEnvelopesBody>()
+                envelopes.addAll(body.envelopes)
+                DistributePukEnvelopesResponse(distributed = body.envelopes.size, envelopes = emptyList())
+            }
+
+            assertTrue(registration.ensureIdentity().isFailure)
+            assertEquals(listOf("genesis"), links.map { it.linkType })
+            assertEquals(DeviceRegistrationManager.SetupState.UNFINISHED, registration.setupState.value)
+
+            val result = registration.ensureIdentity()
+
+            assertTrue(result.exceptionOrNull()?.toString(), result.isSuccess)
+            assertCompleteChain()
+            assertEquals(DeviceRegistrationManager.SetupState.COMPLETE, registration.setupState.value)
+            assertEquals(1, posted.count { it.linkType == SigchainLinkType.Genesis })
+        }
+
     @Test
     fun `a genesis-only chain is resumed to its puk_epoch`() = runTest(testDispatcher) {
         strandAfterGenesis()
