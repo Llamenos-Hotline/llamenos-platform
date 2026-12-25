@@ -263,7 +263,7 @@ impl<'a> WorkView<'a> {
     }
 
     /// The tier's headers: a generation's come from the generation.
-    fn tier_headers<'t>(t: &'t WorkTier) -> Result<&'t [Header], CryptoError> {
+    fn tier_headers(t: &WorkTier) -> Result<&[Header], CryptoError> {
         match (t.source, &t.generation) {
             (WorkSource::Generation, Some(g)) if t.headers.is_empty() => Ok(&g.sealed.headers),
             (WorkSource::Generation, _) => Err(rej(
