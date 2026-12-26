@@ -84,12 +84,13 @@ function benchmark(): Map<string, number> {
       `gungraun-runner is not on PATH: cargo install gungraun-runner --version ${lockedVersion('gungraun')} --locked`,
     );
   }
-  // Production parameters, by construction: no `--features`, the shipped release
-  // profile. The bench binary also asserts the Argon2id constants at start-up,
+  // Production parameters, by construction: the only feature is `bench-seams` (seeded
+  // thread-key mints, src/bench_seams.rs; it changes no cost parameter), on the shipped
+  // release profile. The bench binary also asserts the Argon2id constants at start-up,
   // and `kdf_params.rs` refuses to compile `test-kdf` into a release-profile build.
   const { stdout } = run(
-    ['cargo', 'bench', '--bench', 'instructions', '--', '--output-format=json'],
-    'cargo bench --bench instructions',
+    ['cargo', 'bench', '--bench', 'instructions', '--features', 'bench-seams', '--', '--output-format=json'],
+    'cargo bench --bench instructions --features bench-seams',
   );
   return parseCallgrindJson(stdout);
 }

@@ -48,7 +48,7 @@ reporter_record_step_results "cargo test" cargo
 
 # Step 3: cargo clippy (--all-targets so test code is linted too — #1686)
 if reporter_run_step "cargo clippy" \
-  cargo clippy --manifest-path packages/crypto/Cargo.toml --all-targets -- -D warnings; then
+  cargo clippy --manifest-path packages/crypto/Cargo.toml --all-targets --features bench-seams -- -D warnings; then
   reporter_record_suite "clippy" 1 0 0
 else
   overall_result="fail"

@@ -103,6 +103,22 @@ pub mod index_key;
 
 pub mod thread_key;
 
+// `bench-seams` exposes seeded (deterministic) key minting. It exists for the
+// instruction benches and must never be linked into a shipped artifact: the server
+// cdylib (`server`) and the UniFFI libraries (`mobile`) refuse to build with it.
+// The desktop app depends on this crate with no features at all, so there is no
+// feature to key a check on there; it depends on the crate featureless, and that
+// stays safe only while nothing under `apps/desktop/` enables `bench-seams`.
+#[cfg(all(feature = "bench-seams", any(feature = "server", feature = "mobile")))]
+compile_error!(
+    "feature `bench-seams` (seeded key minting) must not be combined with `server` or `mobile`: \
+     it is for the instruction benches only and may not reach a shipped build"
+);
+
+// Seeded mint entry points for the instruction benches only (see the module).
+#[cfg(any(test, feature = "bench-seams"))]
+pub mod bench_seams;
+
 pub mod group_keys;
 
 // === Erasure override + device wipe signatures ===

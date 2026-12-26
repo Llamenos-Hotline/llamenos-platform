@@ -27,6 +27,7 @@ mod common;
 use std::hint::black_box;
 
 use gungraun::{library_benchmark, library_benchmark_group, main};
+use llamenos_core::bench_seams;
 use llamenos_core::case_record::{self, CasePurpose, EncryptedCaseCiphertext};
 use llamenos_core::device_keys::{
     sign_bytes, verify_signature, xwing_decapsulation_key, xwing_public_key,
@@ -42,6 +43,8 @@ use llamenos_core::shape::{self, Shape};
 use llamenos_core::sigchain::{verify_sigchain, SigchainLink};
 use llamenos_core::thread_key::{self, Generation};
 use llamenos_core::{padding, sframe};
+use rand_chacha::rand_core::SeedableRng;
+use rand_chacha::ChaCha20Rng;
 use sha2::{Digest, Sha256};
 use x_wing::{Ciphertext, Decapsulate, DecapsulationKey, EncapsulationKey};
 
@@ -643,7 +646,15 @@ fn thread_readers(hub: &V2Hub) -> Vec<GroupRef> {
     vec![hub.purpose(SUBJECT_RESPONDERS), hub.purpose(SUBJECT_ADMIN)]
 }
 
-fn mint_server_setup() -> (HubContext, Vec<Recipient>) {
+/// A fixed-seed RNG for the thread-key mints. A mint draws a fresh keypair, and under
+/// `OsRng` that moved the three thread rows by ~0.3% run to run; seeded, the same
+/// instructions run every time. The seam is `llamenos_core::bench_seams` (feature
+/// `bench-seams`): the production `*_with_rng` mint, nothing else.
+fn mint_rng() -> ChaCha20Rng {
+    ChaCha20Rng::seed_from_u64(0x7468_7265_6164)
+}
+
+fn mint_server_setup() -> (HubContext, Vec<Recipient>, ChaCha20Rng) {
     assert_production_kdf();
     let hub = small_hub();
     let ctx = hub.context();
@@ -654,39 +665,41 @@ fn mint_server_setup() -> (HubContext, Vec<Recipient>) {
                 .expect("recipient")
         })
         .collect();
-    (ctx, recipients)
+    (ctx, recipients, mint_rng())
 }
 
 // The server's generation 1: no signature, sealed in one call.
 #[library_benchmark]
 #[bench::server(setup = mint_server_setup)]
-fn thread_mint_generation_1(input: (HubContext, Vec<Recipient>)) -> SealedTier {
-    let (ctx, recipients) = input;
+fn thread_mint_generation_1(input: (HubContext, Vec<Recipient>, ChaCha20Rng)) -> SealedTier {
+    let (ctx, recipients, mut rng) = input;
     black_box(
-        thread_key::mint_generation_1(&ctx, "conv-1", FORMAT, &recipients)
+        bench_seams::mint_generation_1(&ctx, "conv-1", FORMAT, &recipients, &mut rng)
             .expect("mint generation 1")
             .sealed,
     )
 }
 
-fn thread_mint_setup() -> (Keyring, V2Hub) {
+fn thread_mint_setup() -> (Keyring, V2Hub, ChaCha20Rng) {
     assert_production_kdf();
     let hub = small_hub();
-    (working_keyring(&hub), hub)
+    (working_keyring(&hub), hub, mint_rng())
 }
 
 #[library_benchmark]
 #[bench::gen_2(setup = thread_mint_setup)]
-fn thread_mint(input: (Keyring, V2Hub)) -> Generation {
-    let (mut kr, hub) = input;
+fn thread_mint(input: (Keyring, V2Hub, ChaCha20Rng)) -> Generation {
+    let (mut kr, hub, mut rng) = input;
     black_box(
-        kr.mint_thread(
+        bench_seams::mint_thread(
+            &mut kr,
             hub.admin.first(),
             &hub.admin.user,
             HUB,
             "conv-1",
             2,
             &thread_readers(&hub),
+            &mut rng,
         )
         .expect("mint thread"),
     )
@@ -697,16 +710,17 @@ fn thread_mint(input: (Keyring, V2Hub)) -> Generation {
 fn minted_generation() -> (Keyring, HubContext, Generation) {
     let hub = small_hub();
     let mut minter = working_keyring(&hub);
-    let generation = minter
-        .mint_thread(
-            hub.admin.first(),
-            &hub.admin.user,
-            HUB,
-            "conv-1",
-            2,
-            &thread_readers(&hub),
-        )
-        .expect("mint fixture");
+    let generation = bench_seams::mint_thread(
+        &mut minter,
+        hub.admin.first(),
+        &hub.admin.user,
+        HUB,
+        "conv-1",
+        2,
+        &thread_readers(&hub),
+        &mut mint_rng(),
+    )
+    .expect("mint fixture");
     (working_keyring(&hub), hub.context(), generation)
 }
 

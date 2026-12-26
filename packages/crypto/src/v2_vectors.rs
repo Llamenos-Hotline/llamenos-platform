@@ -2055,3 +2055,36 @@ fn inbound_message_is_sealed_to_members_while_admin_is_memberless() {
         "a new thread's generation 1 is never minted without an admin reader"
     );
 }
+
+// The bench seam (`bench_seams.rs`) exists so a seeded RNG gives a mint that is the
+// same every time; show it does, for both mints, and that the seed is what decides it.
+#[test]
+fn seeded_bench_mints_are_reproducible() {
+    let mint = |seed: &str| {
+        let mut r = rng(seed);
+        let mut f = Fixture::new(&mut r);
+        let a = pk(&f.admin);
+        let ctx = f.ctx();
+        let readers = [purpose("perm:conversations:claim-sms"), purpose("admin")];
+        let recips: Vec<_> = readers
+            .iter()
+            .map(|g| {
+                ctx.current_recipient(
+                    &ctx.group_for("purpose", g.subject.as_deref().unwrap())
+                        .unwrap()
+                        .group,
+                )
+                .unwrap()
+            })
+            .collect();
+        let mut m = rng(&format!("{seed} mint"));
+        let g1 = crate::bench_seams::mint_generation_1(&ctx, "conv-1", 2, &recips, &mut m).unwrap();
+        let g2 = crate::bench_seams::mint_thread(
+            &mut f.kr, &f.admin, &a, HUB, "conv-1", 2, &readers, &mut m,
+        )
+        .unwrap();
+        (g1.pk, g1.sealed.blob, g2.record.pk, g2.sealed.blob)
+    };
+    assert_eq!(mint("bench seam a"), mint("bench seam a"));
+    assert_ne!(mint("bench seam a").0, mint("bench seam b").0);
+}
