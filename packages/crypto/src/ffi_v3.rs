@@ -846,6 +846,62 @@ pub fn mobile_puk_unwrap_seed(
     Ok(())
 }
 
+/// The PUK envelope this device is owed under the current `puk_epoch` claim of
+/// its user's chain `chain_json` (the PUK chain request), or `None` when it is
+/// owed none (no claim yet, or a claim sealed before the chain added this
+/// device): its `deviceId` is where to fetch it
+/// (`GET /api/puk/envelopes/:deviceId`) for [`mobile_puk_check_envelope`].
+#[uniffi::export]
+pub fn mobile_puk_owed_envelope(
+    chain_json: String,
+) -> Result<Option<puk::OwedPukEnvelope>, CryptoError> {
+    let guard = state().lock().unwrap();
+    let ds = guard
+        .device_state
+        .as_ref()
+        .filter(|_| guard.secrets.is_some())
+        .ok_or_else(|| {
+            CryptoError::InvalidInput("Device is locked. Enter PIN to unlock.".into())
+        })?;
+    crate::hub_chain::owed_puk_envelope_in(
+        puk_chain_request(&chain_json)?,
+        &ds.signing_pubkey_hex,
+        &ds.encryption_pubkey_hex,
+    )
+}
+
+/// The device's own check of the PUK envelope it is served (#4086): `served`
+/// (`None` when the server has none for it) must open with this device's key
+/// to the keys the current `puk_epoch` claim of `chain_json` names, or it is
+/// refused with `SigchainRejected` code `puk_envelope_mismatch`. Stateless: run
+/// on every identity verification, by a restored device as by the one that
+/// sealed it. Answers the envelope it checked, or `None` when the device is
+/// owed none. The seed is opened inside the crate and dropped there; it is
+/// neither loaded into the mobile state nor returned (#4041).
+#[uniffi::export]
+pub fn mobile_puk_check_envelope(
+    served: Option<puk::ServedPukEnvelope>,
+    chain_json: String,
+) -> Result<Option<puk::OwedPukEnvelope>, CryptoError> {
+    let request = puk_chain_request(&chain_json)?;
+    let guard = state().lock().unwrap();
+    let (secrets, ds) = match (guard.secrets.as_ref(), guard.device_state.as_ref()) {
+        (Some(secrets), Some(ds)) => (secrets, ds),
+        _ => {
+            return Err(CryptoError::InvalidInput(
+                "Device is locked. Enter PIN to unlock.".into(),
+            ))
+        }
+    };
+    crate::hub_chain::check_puk_envelope_in(
+        &secrets.encryption_seed,
+        request,
+        &ds.signing_pubkey_hex,
+        &ds.encryption_pubkey_hex,
+        served.as_ref(),
+    )
+}
+
 // ── Sigchain operations ────────────────────────────────────────────
 
 /// Create a new sigchain link using the device's Ed25519 key from mobile state.
@@ -1888,6 +1944,69 @@ mod tests {
         assert_eq!(loaded_puk_seed(), None, "loading a device clears the seed");
         mobile_lock();
         assert_eq!(loaded_puk_seed(), None, "locking clears the seed");
+    }
+
+    /// #4086: the served envelope is checked against the chain's claim with
+    /// nothing held from the attempt that sealed it — after a restart (lock
+    /// and unlock) between the claim and the check, the check still passes for
+    /// the sealed envelope and still refuses a swapped one, and it never loads
+    /// a seed into the session.
+    #[test]
+    fn the_puk_envelope_check_survives_a_restart_and_refuses_a_swap() {
+        let encrypted = mobile_generate_and_load("check-dev".into(), "12345678".into()).unwrap();
+        let mut links = vec![mobile_genesis()];
+        let created: serde_json::Value =
+            serde_json::from_str(&mobile_puk_create(chain_request(&links)).unwrap()).unwrap();
+        let state = &created["pukState"];
+        let payload = serde_json::json!({
+            "type": "puk_epoch", "generation": state["generation"],
+            "signPubkey": state["signPubkeyHex"], "dhPubkey": state["dhPubkeyHex"],
+        });
+        mobile_append(&mut links, payload.to_string());
+        let user = mobile_get_device_state().unwrap().signing_pubkey_hex;
+        let sealed = puk::ServedPukEnvelope {
+            user_pubkey: user,
+            device_id: "check-dev".into(),
+            generation: 1,
+            envelope: serde_json::from_value(created["envelope"].clone()).unwrap(),
+        };
+
+        // The restart: the session, and the seed create loaded, are gone.
+        mobile_lock();
+        mobile_unlock(encrypted, "12345678".into()).unwrap();
+        assert_eq!(loaded_puk_seed(), None);
+
+        let chain = chain_request(&links);
+        let owed = mobile_puk_owed_envelope(chain.clone()).unwrap().unwrap();
+        assert_eq!((owed.device_id.as_str(), owed.generation), ("check-dev", 1));
+        assert_eq!(
+            mobile_puk_check_envelope(Some(sealed.clone()), chain.clone()).unwrap(),
+            Some(owed)
+        );
+        assert_eq!(loaded_puk_seed(), None, "the check loads no seed");
+
+        let ds = mobile_get_device_state().unwrap();
+        let other = crate::vectors::bytes32(&mut crate::vectors::rng("mobile puk check: swap"));
+        let swapped = puk::ServedPukEnvelope {
+            envelope: shape::seal_to(
+                &ds.encryption_pubkey_hex,
+                Shape::PukSeed,
+                &["check-dev".to_string()],
+                &other,
+            )
+            .unwrap(),
+            ..sealed
+        };
+        for served in [Some(swapped), None] {
+            match mobile_puk_check_envelope(served, chain.clone()) {
+                Err(CryptoError::SigchainRejected { code, .. }) => {
+                    assert_eq!(code, "puk_envelope_mismatch")
+                }
+                other => panic!("expected puk_envelope_mismatch, got {other:?}"),
+            }
+        }
+        mobile_lock();
+        assert!(mobile_puk_check_envelope(None, chain).is_err(), "locked");
     }
 
     /// #4041: open loads the seed, rotate consumes it, lock clears it — and a

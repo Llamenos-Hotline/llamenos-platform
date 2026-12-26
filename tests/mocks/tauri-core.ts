@@ -24,14 +24,17 @@ import type { Shape } from '@shared/crypto-shapes'
 import { MOCK_PIN_LOCKOUT_STORAGE_KEY } from './pin-lockout'
 import { MOCK_VAULT_RECORDS, mockVaultStorageKey } from './vault-storage'
 import {
+  checkPukEnvelopeMock,
   createInitialPukMock,
   createSigchainLinkMock,
+  owedPukEnvelopeMock,
   ownPukAddressMock,
   userInitPayloadMock,
   rotatePukInMock,
   verifySigchainLinkMock,
   verifySigchainMock,
   verifyUserSigchainsMock,
+  type MockServedPukEnvelope,
   type MockSigchainLink,
 } from './sigchain-mock'
 // X-Wing (ML-KEM-768 + X25519): the mock only has to name a real X-Wing public
@@ -1129,6 +1132,17 @@ const commands: Record<TauriIpcCommand | MockOnlyCommand, CommandHandler> = {
     // Store PUK seed in mock state — never return it to JS
     mockPukSeed = seed
   },
+
+  puk_owed_envelope_from_state: async (a) => owedPukEnvelopeMock(a.chain, requireDeviceState()),
+
+  // The seed is opened and dropped here, as in crypto.rs: never stored, never returned.
+  puk_check_envelope_from_state: async (a) =>
+    await checkPukEnvelopeMock(
+      bytesToHex(requireSecrets().encryptionSeed),
+      a.chain,
+      requireDeviceState(),
+      (a.served ?? null) as MockServedPukEnvelope | null,
+    ),
 
   // --- Sigchain ---
   // Mirrors apps/desktop/src/crypto.rs sigchain_* commands over packages/crypto sigchain.rs.
