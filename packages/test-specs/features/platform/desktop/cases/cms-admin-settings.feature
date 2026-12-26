@@ -142,7 +142,7 @@ Feature: Case Management Settings
     And the "jail-support" template has been applied
     When I navigate to the "Case Management" admin page
     And I expand the entity types section
-    And I click the edit button on the first entity type
+    And I click the edit button on the "Arrest Case" entity type
     And I click the "fields" editor tab
     Then field rows should be visible
     And the add field button should be visible
