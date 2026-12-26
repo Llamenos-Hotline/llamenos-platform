@@ -255,6 +255,6 @@ Technical documentation:
 - [Data Classification](https://github.com/rhonda-rodododo/llamenos-platform/blob/main/docs/security/DATA_CLASSIFICATION.md)
 - [Security Gaps and Roadmap](https://github.com/rhonda-rodododo/llamenos-platform/blob/main/docs/security/SECURITY_GAPS_AND_ROADMAP.md)
 - [Security Audits](https://github.com/rhonda-rodododo/llamenos-platform/tree/main/docs/security)
-- [API Documentation](/api/docs)
+- [API Reference](/docs/reference/api-reference)
 
 Llamenos is open source: [github.com/rhonda-rodododo/llamenos-platform](https://github.com/rhonda-rodododo/llamenos-platform)

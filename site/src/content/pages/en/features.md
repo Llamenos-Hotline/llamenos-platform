@@ -17,7 +17,7 @@ Llámenos was designed from the start to protect callers and volunteers against 
 
 **Per-device Ed25519/X25519 keys** — Users have per-device keys (not a single identity key). New devices are authorized via an append-only, hash-chained, Ed25519-signed sigchain. Device linking uses ephemeral ECDH provisioning rooms that expire after 5 minutes.
 
-**PIN-encrypted key storage** — Device private keys are encrypted with 600,000 PBKDF2 iterations + XChaCha20-Poly1305 before storage. The raw key lives only in an in-memory closure, zeroed on lock. It never touches sessionStorage, IndexedDB, or disk in plaintext.
+**PIN-encrypted key storage** — Device private keys are encrypted with an Argon2id-derived key (64 MB, 3 iterations) and AES-256-GCM before storage. The raw key lives only in an in-memory closure, zeroed on lock. It never touches sessionStorage, IndexedDB, or disk in plaintext.
 
 **Platform-native secure storage** — Desktop: Tauri Stronghold encrypted vault. iOS: iOS Keychain. Android: Android Keystore via EncryptedSharedPreferences.
 
@@ -168,15 +168,14 @@ Most platforms ship a web app with a thin native wrapper. Llámenos ships three 
 `packages/crypto/` implements:
 
 - HPKE (RFC 9180): X25519-HKDF-SHA256-AES256-GCM
-- Ed25519 signatures (BIP-340 Schnorr for WebSocket compatibility)
+- Ed25519 signatures
 - X25519 key agreement
-- PBKDF2 key derivation (600K iterations)
+- Argon2id key derivation for PINs
 - HKDF (RFC 5869)
-- XChaCha20-Poly1305 authenticated encryption
-- SFrame (RFC 9605) voice E2EE
-- MLS (Messaging Layer Security) via OpenMLS — behind `mls` feature flag
+- AES-256-GCM authenticated encryption
+- SFrame (RFC 9605) frame format and key schedule (voice E2EE for app-to-app calls is planned, not shipped)
 - UniFFI scaffolding for iOS/Android bindings
-- WASM compilation for browser use
+- A C-ABI library loaded by the Bun backend (there is no WASM build)
 
 ---
 
@@ -202,7 +201,7 @@ Llámenos is not hardcoded to any specific use case. Everything is template-driv
 
 ## Authentication & Key Management
 
-**WebSocket keypairs** — Users authenticate with WebSocket-compatible Ed25519 keypairs. BIP-340 Schnorr signature verification. No passwords, no email addresses required for authentication.
+**WebSocket keypairs** — Users authenticate with per-device Ed25519 keys authorized through a signed device chain, with WebAuthn session tokens for multi-device use. No passwords, no email addresses required for authentication.
 
 **WebAuthn passkeys** — Optional passkey support for multi-device login. Register a hardware security key or platform biometric, then sign in without typing a PIN.
 
@@ -286,10 +285,9 @@ Llámenos is not hardcoded to any specific use case. Everything is template-driv
 - Recipe for Co-op Cloud deployments
 - Built for worker co-ops and community organizations that run their own infrastructure
 
-### Cloudflare Tunnels
+### Caddy ingress
 
-- Ingress via Cloudflare Tunnels — no open inbound ports required
-- Compatible with self-hosted servers behind NAT
+- Automatic Let's Encrypt TLS, terminated on your own host — no CDN or proxy in front
 - EU/GDPR-compatible data residency when combined with EU-hosted VPS
 
 ### GDPR Compliance
