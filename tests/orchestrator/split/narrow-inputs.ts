@@ -50,6 +50,8 @@ export const NARROW_INPUTS: readonly string[] = [
   'docs/runbooks/mac-ci-runner-disk.md',
   'docs/runbooks/mac-ci-runner-rust.md',
   'docs/runbooks/trust-signoff.md',
+  // The crate manifest crypto-bench-clippy.test.ts checks CI's clippy steps against.
+  'packages/crypto/Cargo.toml',
   // The trust-snapshot tooling, imported by the orchestrator, and the package
   // manifests module resolution looks up beside it.
   'packages/protocol/package.json',

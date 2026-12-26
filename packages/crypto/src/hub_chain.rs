@@ -2725,6 +2725,50 @@ pub fn own_puk_address_in(
     crate::puk::own_puk_address_of(&links, &verified, device_pubkey, x25519_pubkey)
 }
 
+/// The PUK envelope this device (`device_pubkey`, holding `x25519_pubkey`) is
+/// owed under the current claim of its user's chain, verified from `request`
+/// (the `pukAddresses` request; the served chain must extend `heldHead`, see
+/// [`extends_held_head`]), or `None` when it is owed none
+/// ([`crate::puk::owed_puk_envelope_of`]). A host fetches the envelope stored
+/// at the answer's `deviceId` and checks it with [`check_puk_envelope_in`].
+pub fn owed_puk_envelope_in(
+    request: Value,
+    device_pubkey: &str,
+    x25519_pubkey: &str,
+) -> Result<Option<crate::puk::OwedPukEnvelope>, CryptoError> {
+    let (links, verified) = verified_puk_chain(request)?;
+    crate::puk::owed_puk_envelope_of(&links, &verified, device_pubkey, x25519_pubkey)
+}
+
+/// The device's own check of the PUK envelope it is served (#4086), against
+/// its user's chain verified from `request` (as [`owed_puk_envelope_in`]):
+/// `served` must open with the device's key to the keys the chain's current
+/// `puk_epoch` claims, or it is refused by name (`puk_envelope_mismatch`; see
+/// [`crate::puk::check_puk_envelope_of`]). Stateless, so a device restored
+/// from a backup, or restarted between its claim and the check, runs it the
+/// same as the device that sealed the envelope.
+///
+/// `encryption_seed` never crosses a host boundary: the desktop shell passes
+/// the one its Rust `CryptoState` holds and mobile the one its crate session
+/// holds.
+pub fn check_puk_envelope_in(
+    encryption_seed: &[u8; 32],
+    request: Value,
+    device_pubkey: &str,
+    x25519_pubkey: &str,
+    served: Option<&crate::puk::ServedPukEnvelope>,
+) -> Result<Option<crate::puk::OwedPukEnvelope>, CryptoError> {
+    let (links, verified) = verified_puk_chain(request)?;
+    crate::puk::check_puk_envelope_of(
+        encryption_seed,
+        &links,
+        &verified,
+        device_pubkey,
+        x25519_pubkey,
+        served,
+    )
+}
+
 /// The verified chain and the PUK address of every active device in it, from
 /// `request` (the `pukAddresses` request; see [`crate::puk::puk_addresses_of`]
 /// for what is refused, and [`extends_held_head`]).

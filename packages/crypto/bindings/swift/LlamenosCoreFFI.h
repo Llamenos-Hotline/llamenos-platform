@@ -557,9 +557,19 @@ RustBuffer uniffi_llamenos_core_fn_func_mobile_open_server_event(RustBuffer hub_
 RustBuffer uniffi_llamenos_core_fn_func_mobile_open_shift_field(RustBuffer purpose, RustBuffer encrypted_content, RustBuffer envelopes, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LLAMENOS_CORE_FN_FUNC_MOBILE_PUK_CHECK_ENVELOPE
+#define UNIFFI_FFIDEF_UNIFFI_LLAMENOS_CORE_FN_FUNC_MOBILE_PUK_CHECK_ENVELOPE
+RustBuffer uniffi_llamenos_core_fn_func_mobile_puk_check_envelope(RustBuffer served, RustBuffer chain_json, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_LLAMENOS_CORE_FN_FUNC_MOBILE_PUK_CREATE
 #define UNIFFI_FFIDEF_UNIFFI_LLAMENOS_CORE_FN_FUNC_MOBILE_PUK_CREATE
 RustBuffer uniffi_llamenos_core_fn_func_mobile_puk_create(RustBuffer chain_json, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LLAMENOS_CORE_FN_FUNC_MOBILE_PUK_OWED_ENVELOPE
+#define UNIFFI_FFIDEF_UNIFFI_LLAMENOS_CORE_FN_FUNC_MOBILE_PUK_OWED_ENVELOPE
+RustBuffer uniffi_llamenos_core_fn_func_mobile_puk_owed_envelope(RustBuffer chain_json, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_LLAMENOS_CORE_FN_FUNC_MOBILE_PUK_ROTATE
@@ -1320,9 +1330,21 @@ uint16_t uniffi_llamenos_core_checksum_func_mobile_open_shift_field(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LLAMENOS_CORE_CHECKSUM_FUNC_MOBILE_PUK_CHECK_ENVELOPE
+#define UNIFFI_FFIDEF_UNIFFI_LLAMENOS_CORE_CHECKSUM_FUNC_MOBILE_PUK_CHECK_ENVELOPE
+uint16_t uniffi_llamenos_core_checksum_func_mobile_puk_check_envelope(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_LLAMENOS_CORE_CHECKSUM_FUNC_MOBILE_PUK_CREATE
 #define UNIFFI_FFIDEF_UNIFFI_LLAMENOS_CORE_CHECKSUM_FUNC_MOBILE_PUK_CREATE
 uint16_t uniffi_llamenos_core_checksum_func_mobile_puk_create(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LLAMENOS_CORE_CHECKSUM_FUNC_MOBILE_PUK_OWED_ENVELOPE
+#define UNIFFI_FFIDEF_UNIFFI_LLAMENOS_CORE_CHECKSUM_FUNC_MOBILE_PUK_OWED_ENVELOPE
+uint16_t uniffi_llamenos_core_checksum_func_mobile_puk_owed_envelope(void
     
 );
 #endif

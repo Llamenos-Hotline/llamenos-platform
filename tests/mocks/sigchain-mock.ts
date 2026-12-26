@@ -28,7 +28,7 @@ import {
   LABEL_PUK_SIGN,
   LABEL_PUK_WRAP_TO_DEVICE,
 } from '@shared/crypto-labels'
-import { hpkeSealMock, type MockHpkeEnvelope } from './hpke-mock'
+import { hpkeSealMock, shapeOpenMock, type MockHpkeEnvelope } from './hpke-mock'
 
 // ── Types (serde camelCase shapes of the Rust structs) ─────────────────
 
@@ -657,6 +657,125 @@ export function ownPukAddressMock(
     throw duplicateDeviceIdError(address.deviceId)
   }
   return address
+}
+
+/** packages/crypto `puk::OwedPukEnvelope`. */
+export interface MockOwedPukEnvelope {
+  deviceId: string
+  generation: number
+}
+
+/** packages/crypto `puk::ServedPukEnvelope` (the server's `PukEnvelopeResponse`; other fields ignored). */
+export interface MockServedPukEnvelope {
+  userPubkey: string
+  deviceId: string
+  generation: number
+  envelope: MockHpkeEnvelope
+}
+
+/** Mirror of the crate-private `puk::PukClaim`. */
+interface MockPukClaim {
+  generation: number
+  signPubkey: string
+  dhPubkey: string
+  seq: number
+  signerPubkey: string
+}
+
+/** Mirror of `puk::current_puk_claim`: the highest-generation `puk_epoch`, its first link. */
+function currentPukClaimMock(links: MockSigchainLink[]): MockPukClaim | null {
+  let current: MockPukClaim | null = null
+  for (const link of links) {
+    const p = JSON.parse(link.payloadJson) as Record<string, unknown>
+    if (p.type !== 'puk_epoch') continue
+    if (typeof p.generation !== 'number' || typeof p.signPubkey !== 'string' || typeof p.dhPubkey !== 'string') {
+      throw new Error(`invalid_format: puk_epoch at seq ${link.seq} is malformed`)
+    }
+    const claim = { generation: p.generation, signPubkey: p.signPubkey, dhPubkey: p.dhPubkey, seq: link.seq, signerPubkey: link.signerPubkey }
+    if (current && current.generation > claim.generation) continue
+    if (current && current.generation === claim.generation) {
+      const same = current.signPubkey.toLowerCase() === claim.signPubkey.toLowerCase()
+        && current.dhPubkey.toLowerCase() === claim.dhPubkey.toLowerCase()
+      if (!same) throw new Error(`puk_claim_conflict: the sigchain claims two PUKs for generation ${claim.generation} (seq ${current.seq} and seq ${claim.seq})`)
+      continue
+    }
+    current = claim
+  }
+  return current
+}
+
+/**
+ * Mirror of `puk::owed_of`: this device's address and the chain's current
+ * claim when the claim was sealed to it — generation 1 to the device that
+ * signed it, a later one to every device the chain added before it.
+ */
+function owedOfMock(
+  chain: unknown,
+  device: { signingPubkeyHex: string; encryptionPubkeyHex: string },
+): { own: MockPukAddress; claim: MockPukClaim } | null {
+  const links = servedLinksMock(chain)
+  const want = device.signingPubkeyHex.toLowerCase()
+  if (!verifySigchainMock(links).activeDevicePubkeys.some(d => d.toLowerCase() === want)) {
+    throw new Error(`puk_no_address: the sigchain does not authorise device ${device.signingPubkeyHex}`)
+  }
+  const claim = currentPukClaimMock(links)
+  if (!claim) return null
+  let owed: boolean
+  if (claim.generation === 1) {
+    owed = claim.signerPubkey.toLowerCase() === want
+  } else {
+    const added = links.find(link => {
+      const p = JSON.parse(link.payloadJson) as Record<string, unknown>
+      return ['user_init', 'device_add', 'recovery_device_add'].includes(p.type as string)
+        && typeof p.devicePubkey === 'string' && p.devicePubkey.toLowerCase() === want
+    })
+    owed = added !== undefined && added.seq < claim.seq
+  }
+  return owed ? { own: ownPukAddressMock(chain, device), claim } : null
+}
+
+/** Mirror of `hub_chain::owed_puk_envelope_in`. */
+export function owedPukEnvelopeMock(
+  chain: unknown,
+  device: { signingPubkeyHex: string; encryptionPubkeyHex: string },
+): MockOwedPukEnvelope | null {
+  const owed = owedOfMock(chain, device)
+  return owed ? { deviceId: owed.own.deviceId, generation: owed.claim.generation } : null
+}
+
+/**
+ * Mirror of `hub_chain::check_puk_envelope_in` (#4086): the served envelope
+ * must be the one owed and open with the device key to the claimed keys, or
+ * `puk_envelope_mismatch`.
+ */
+export async function checkPukEnvelopeMock(
+  encryptionSeedHex: string,
+  chain: unknown,
+  device: { signingPubkeyHex: string; encryptionPubkeyHex: string },
+  served: MockServedPukEnvelope | null,
+): Promise<MockOwedPukEnvelope | null> {
+  const owed = owedOfMock(chain, device)
+  if (!owed) return null
+  const { own, claim } = owed
+  const at = `device ${own.deviceId} at generation ${claim.generation}`
+  const mismatch = (detail: string) => new Error(`puk_envelope_mismatch: sigchain rejected (puk_envelope_mismatch): ${detail}`)
+  if (!served) throw mismatch(`no PUK envelope is served for ${at}, which the chain claims`)
+  const user = verifySigchainMock(servedLinksMock(chain)).userPubkey
+  if (served.userPubkey.toLowerCase() !== user.toLowerCase()) throw mismatch(`the PUK envelope served for ${at} is user ${served.userPubkey}'s`)
+  if (served.deviceId !== own.deviceId) throw mismatch(`the PUK envelope served for ${at} is stored for device ${served.deviceId}`)
+  if (served.generation !== claim.generation) throw mismatch(`the PUK envelope served for ${at} is generation ${served.generation}`)
+  let seed: Uint8Array
+  try {
+    seed = await shapeOpenMock('puk-seed', encryptionSeedHex, [own.deviceId], served.envelope)
+  } catch {
+    throw mismatch(`the PUK envelope served for ${at} does not open with this device's key`)
+  }
+  const opened = derivePukSubkeysMock(seed, claim.generation)
+  seed.fill(0)
+  if (opened.signPubkeyHex !== claim.signPubkey.toLowerCase() || opened.dhPubkeyHex !== claim.dhPubkey.toLowerCase()) {
+    throw mismatch(`the PUK envelope served for ${at} opens to a seed whose keys are not the ones the chain claims`)
+  }
+  return { deviceId: own.deviceId, generation: claim.generation }
 }
 
 /** Mirror of `puk::create_initial_puk`. `seed` is injectable for vector tests only. */
