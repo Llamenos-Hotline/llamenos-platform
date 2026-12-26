@@ -3951,9 +3951,10 @@ jobs:
       # used to merge without ever exercising it — #3843 shipped Kotlin 2.5.0,
       # which no released CodeQL extracts, and main went red invisibly. This is
       # the PR-time equivalent check: it fails on an unrecorded/stale coverage
-      # gap, a stale skip, or a codeql-action pin move that must be re-verified,
-      # so the next toolchain bump cannot break main analysis invisibly. It is
-      # the same guard the staged job runs to decide skip-vs-analyse.
+      # gap, a stale record, a substitute Kotlin CodeQL cannot read, or a
+      # codeql-action pin move that must be re-verified, so the next toolchain
+      # bump cannot break main analysis invisibly. It is the same guard the
+      # staged job runs (with --apply) to pick the Kotlin its traced build uses.
       - name: Check Kotlin / CodeQL support gap
         run: bun scripts/ci/check-codeql-kotlin-support.ts
 
