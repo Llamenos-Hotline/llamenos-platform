@@ -60,6 +60,9 @@ resolvePermissions(role_ids[], all_role_definitions[]):
 | `calls:read-own-history` | View the calls you answered, within the hub access window (#1342) |
 | `calls:read-presence` | View volunteer presence |
 | `calls:read-recording` | Listen to call recordings |
+| `calls:hangup` | Hang up an active call |
+| `calls:report-spam` | Report a call as spam |
+| `calls:identify-caller` | Identify caller by hash (screen pop) |
 | `calls:debug` | Debug call state |
 
 #### Notes
