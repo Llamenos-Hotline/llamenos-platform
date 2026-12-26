@@ -865,7 +865,7 @@ pub fn mobile_puk_unwrap_seed(
 pub fn mobile_puk_owed_envelope(
     chain_json: String,
 ) -> Result<Option<puk::OwedPukEnvelope>, CryptoError> {
-    let guard = state().lock().unwrap();
+    let guard = lock_state();
     let ds = guard
         .device_state
         .as_ref()
@@ -894,7 +894,7 @@ pub fn mobile_puk_check_envelope(
     chain_json: String,
 ) -> Result<Option<puk::OwedPukEnvelope>, CryptoError> {
     let request = puk_chain_request(&chain_json)?;
-    let guard = state().lock().unwrap();
+    let guard = lock_state();
     let (secrets, ds) = match (guard.secrets.as_ref(), guard.device_state.as_ref()) {
         (Some(secrets), Some(ds)) => (secrets, ds),
         _ => {

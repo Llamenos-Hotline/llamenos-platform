@@ -1845,8 +1845,10 @@ impl Keyring {
         Ok(generation)
     }
 
+    /// [`Self::mint_thread`] with the caller's RNG: the crate's tests and the
+    /// seeded instruction benches (`bench_seams`) only.
     #[allow(clippy::too_many_arguments)]
-    #[cfg(test)]
+    #[cfg(any(test, feature = "bench-seams"))]
     pub(crate) fn mint_thread_with_rng<R: CryptoRng>(
         &mut self,
         device: &DeviceSecrets,
