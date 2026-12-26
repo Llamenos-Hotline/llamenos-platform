@@ -19,6 +19,8 @@ import { dirname, join, resolve } from 'node:path';
  */
 
 interface Registration {
+  /** Upper-case HTTP verb; `ALL` for `.all()`. */
+  method: string;
   path: string;
 }
 interface Mount {
@@ -40,8 +42,26 @@ interface FileGraph {
   factories: Map<string, string>;
 }
 
-const METHODS = 'get|post|put|patch|delete|all|on';
-const PATH_LITERAL = String.raw`['"\`]([^'"\`]*)['"\`]`;
+const METHODS = 'get|post|put|patch|delete|all';
+/** A path written in single quotes, double quotes or backticks — the capture groups are 1, 2 and 3. */
+const PATH_LITERAL = String.raw`(?:'([^']*)'|"([^"]*)"|\`([^\`]*)\`)`;
+const WRITE_METHODS: ReadonlySet<string> = new Set(['POST', 'PUT', 'PATCH', 'DELETE', 'ALL']);
+
+/**
+ * The text of the path literal a regex matched in groups `at`, `at+1`, `at+2`. A
+ * template literal whose interpolation is not a bare path-parameter name
+ * (`/:${idParam}`, whose shape is the same whatever the name) is a path this reader
+ * cannot know, so it fails loudly rather than leaving a route out (#4087).
+ */
+function literalPath(file: string, m: RegExpMatchArray, at: number): string {
+  const text = m[at] ?? m[at + 1] ?? m[at + 2] ?? '';
+  if (m[at + 2] === undefined) return text;
+  const shaped = text.replace(/(?<=\/:)\$\{[^}]*\}(?=\/|$)/g, 'param');
+  if (shaped.includes('${')) {
+    throw new Error(`${file} registers a route at an interpolated path (\`${text}\`); write it as a literal so the route audit can read it`);
+  }
+  return shaped;
+}
 
 function resolveModule(fromFile: string, spec: string): string | null {
   const base = resolve(dirname(fromFile), spec);
@@ -82,11 +102,23 @@ function parseFile(file: string): FileGraph {
   for (const m of src.matchAll(/(?:const|let|var)\s+([\w$]+)\s*(?::[^=\n]+)?=\s*new\s+Hono\b/g)) {
     graph.instances.set(m[1]!, { regs: [], mounts: [] });
   }
-  for (const m of src.matchAll(new RegExp(String.raw`\b([\w$]+)\s*\.\s*(?:${METHODS})\s*\(\s*${PATH_LITERAL}`, 'g'))) {
-    graph.instances.get(m[1]!)?.regs.push({ path: m[2]! });
+  const registered = (name: string) => graph.instances.has(name);
+  for (const m of src.matchAll(new RegExp(String.raw`(?<![\w$.])([\w$]+)\s*\.\s*(${METHODS}|on)\s*\(\s*(${PATH_LITERAL})?`, 'g'))) {
+    if (!registered(m[1]!)) continue;
+    // A route this reader cannot see is a route an audit built on it would miss.
+    if (m[2] === 'on') throw new Error(`${file} registers a route with .on(); use a verb method so the route audit can read it`);
+    if (!m[3]) throw new Error(`${file}: ${m[1]}.${m[2]}() is called with a path that is not a string literal`);
+    graph.instances.get(m[1]!)!.regs.push({ method: m[2]!.toUpperCase(), path: literalPath(file, m, 4) });
   }
-  for (const m of src.matchAll(new RegExp(String.raw`\b([\w$]+)\s*\.\s*route\s*\(\s*${PATH_LITERAL}\s*,\s*([\w$.]+)`, 'g'))) {
-    graph.instances.get(m[1]!)?.mounts.push({ prefix: m[2]!, target: m[3]!.split('.')[0]! });
+  const chained = src.match(new RegExp(String.raw`\)\s*\.\s*(?:${METHODS})\s*\(\s*['"\`]/`));
+  if (graph.instances.size > 0 && chained) {
+    throw new Error(`${file} chains a route registration onto a call (${chained[0].replace(/\s+/g, ' ')}); register each route on its router so the route audit can read it`);
+  }
+  for (const m of src.matchAll(/(?<![\w$.])([\w$]+)\s*\.\s*route\s*\(\s*([^,)]*)(?:,\s*([\w$.]+))?/g)) {
+    if (!registered(m[1]!)) continue;
+    const prefix = m[2]!.trim().match(new RegExp(`^${PATH_LITERAL}$`));
+    if (!prefix || !m[3]) throw new Error(`${file}: ${m[1]}.route(${m[2]!.trim()}…) mounts a router this reader cannot resolve (prefix or router is not a plain literal/identifier)`);
+    graph.instances.get(m[1]!)!.mounts.push({ prefix: literalPath(file, prefix, 1), target: m[3].split('.')[0]! });
   }
   return graph;
 }
@@ -96,13 +128,14 @@ function join2(prefix: string, path: string): string {
   return p.length > 1 && p.endsWith('/') && !path.endsWith('/') ? p.slice(0, -1) : p;
 }
 
+/** `out` holds `METHOD /full/path`. */
 function expandInstance(graph: FileGraph, name: string, prefix: string, out: Set<string>, mounts: Set<string>, seen: Set<string>): void {
   const key = `${graph.file}#${name}@${prefix}`;
   if (seen.has(key)) return;
   seen.add(key);
   const inst = graph.instances.get(name);
   if (!inst) return;
-  for (const r of inst.regs) out.add(join2(prefix, r.path));
+  for (const r of inst.regs) out.add(`${r.method} ${join2(prefix, r.path)}`);
   for (const mount of inst.mounts) {
     const next = join2(prefix, mount.prefix);
     mounts.add(next);
@@ -111,7 +144,9 @@ function expandInstance(graph: FileGraph, name: string, prefix: string, out: Set
       continue;
     }
     const imported = graph.imports.get(mount.target) ?? graph.factories.get(mount.target);
-    if (!imported) continue;
+    if (!imported) {
+      throw new Error(`${graph.file} mounts ${mount.target} at ${next}, which is neither a Hono instance in that file nor an import from a file this reader can follow`);
+    }
     const child = parseFile(imported);
     for (const childName of child.instances.keys()) expandInstance(child, childName, next, out, mounts, seen);
   }
@@ -120,6 +155,8 @@ function expandInstance(graph: FileGraph, name: string, prefix: string, out: Set
 export interface MountedApi {
   /** Every route pattern under `/api`, e.g. `/api/telephony/call-status`. */
   routes: string[];
+  /** Every `POST`/`PUT`/`PATCH`/`DELETE`/`ALL` registration under `/api`, as `METHOD /api/path`. */
+  writeRoutes: string[];
   /** Every router mount point under `/api`, e.g. `/api/telephony` — what a base URL names. */
   mounts: string[];
 }
@@ -127,11 +164,16 @@ export interface MountedApi {
 export function mountedApi(workerDir: string): MountedApi {
   graphCache.clear();
   const appGraph = parseFile(join(workerDir, 'app.ts'));
-  const routes = new Set<string>();
+  const registrations = new Set<string>();
   const mounts = new Set<string>();
-  expandInstance(appGraph, 'app', '', routes, mounts, new Set());
-  const underApi = (set: Set<string>) => [...set].filter((p) => p === '/api' || p.startsWith('/api/')).sort();
-  return { routes: underApi(routes), mounts: underApi(mounts) };
+  expandInstance(appGraph, 'app', '', registrations, mounts, new Set());
+  const underApi = (path: string) => path === '/api' || path.startsWith('/api/');
+  const parsed = [...registrations].map((r) => ({ method: r.split(' ')[0]!, path: r.slice(r.indexOf(' ') + 1) })).filter((r) => underApi(r.path));
+  return {
+    routes: [...new Set(parsed.map((r) => r.path))].sort(),
+    writeRoutes: parsed.filter((r) => WRITE_METHODS.has(r.method)).map((r) => `${r.method} ${r.path}`).sort(),
+    mounts: [...mounts].filter(underApi).sort(),
+  };
 }
 
 const segments = (p: string): string[] => p.split('/').filter(Boolean);

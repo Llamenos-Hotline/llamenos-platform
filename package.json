@@ -59,7 +59,7 @@
     "models:pin": "bun scripts/whisper-models.ts pin",
     "tauri:icon": "bunx tauri icon apps/desktop",
     "crypto:test": "cd packages/crypto && cargo test",
-    "crypto:clippy": "cd packages/crypto && cargo clippy --all-targets -- -D warnings",
+    "crypto:clippy": "cd packages/crypto && cargo clippy --all-targets --features bench-seams -- -D warnings",
     "crypto:fmt": "cd packages/crypto && cargo fmt --check",
     "crypto:build:server": "packages/crypto/scripts/build-server.sh",
     "i18n:codegen": "bun run packages/i18n/tools/i18n-codegen.ts",

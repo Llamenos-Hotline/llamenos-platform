@@ -575,6 +575,38 @@ final class CryptoService: @unchecked Sendable {
         try mobilePukUnwrapSeed(envelope: envelope, chainJson: chainJson)
     }
 
+    /// The PUK envelope this device is owed under the current `puk_epoch` claim of its user's
+    /// chain (`chainJson`, the crate's PUK chain request), or nil when it is owed none (no claim
+    /// yet, or a claim sealed before the chain added this device). Its `deviceId` is where to
+    /// fetch it for `checkPukEnvelope`.
+    func owedPukEnvelope(chainJson: String) throws -> OwedPukEnvelope? {
+        guard isUnlocked else { throw CryptoServiceError.noKeyLoaded }
+        return try mobilePukOwedEnvelope(chainJson: chainJson)
+    }
+
+    /// This device's own check of the PUK envelope it is served (#4086): `served` (nil when the
+    /// server has none for it) must open, with this device's key, to the keys the current
+    /// `puk_epoch` claim of `chainJson` names. Rust opens it and drops the seed: nothing is
+    /// loaded into the session and nothing returned but the envelope it checked (nil when none
+    /// is owed). A mismatch throws `CryptoError.SigchainRejected` naming `puk_envelope_mismatch`.
+    func checkPukEnvelope(served: PukEnvelopeResponse?, chainJson: String) throws -> OwedPukEnvelope? {
+        guard isUnlocked else { throw CryptoServiceError.noKeyLoaded }
+        let ffiServed = try served.map { response -> ServedPukEnvelope in
+            guard let generation = UInt32(exactly: response.generation) else {
+                throw CryptoError.SigchainRejected(
+                    message: "sigchain rejected (puk_envelope_mismatch): the PUK envelope served is generation \(response.generation)"
+                )
+            }
+            return ServedPukEnvelope(
+                userPubkey: response.userPubkey,
+                deviceId: response.deviceID,
+                generation: generation,
+                envelope: HpkeEnvelope(enc: response.envelope.enc, ct: response.envelope.ct)
+            )
+        }
+        return try mobilePukCheckEnvelope(served: ffiServed, chainJson: chainJson)
+    }
+
     /// Rotate the PUK from the seed loaded in the Rust session (generation `oldGen`),
     /// sealed to every active device of the user's chain at the address that chain
     /// names for it. Rust picks the recipients from the verified chain, never this
