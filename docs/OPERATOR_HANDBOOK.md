@@ -86,7 +86,7 @@ The Ansible `setup-all` command performs:
 - Enables unattended security updates
 - Installs auditd for file access and privilege escalation logging
 - Installs Docker with `userns-remap` and `no-new-privileges`
-- Configures NTP (required for Schnorr token validation)
+- Configures NTP (required for signed-token and session expiry validation)
 
 **Application deployment**:
 - Clones the repo or pulls latest
@@ -815,7 +815,6 @@ Do not promise either.
 |--------------|----------|------------|
 | Docker Compose on VPS | Small orgs (1-10 volunteers) | Low |
 | Kubernetes (Helm) | Medium-large orgs (10-100+) | High |
-| Cloudflare Workers | Any size, managed infra | Medium |
 
 See [DEPLOYMENT_HARDENING.md](security/DEPLOYMENT_HARDENING.md) for detailed guidance on each architecture.
 
@@ -947,18 +946,14 @@ docker run --rm -v llamenos_WebSocket-data:/data -v /opt/llamenos/backups:/backu
 | **Admin** | The operator role with full access to settings, volunteers, audit logs, and admin-wrapped note envelopes. |
 | **age** | A modern file encryption tool used for encrypting database backups. |
 | **Caddy** | The reverse proxy that handles TLS termination and routes traffic to backend services. |
-| **DO (Durable Object)** | A Cloudflare Workers primitive for stateful, single-threaded compute. Used in the CF deployment architecture. |
 | **E2EE** | End-to-end encryption. Notes are encrypted client-side; the server never sees plaintext. |
-| **ECIES** | Elliptic Curve Integrated Encryption Scheme. Used for wrapping per-note symmetric keys for each reader. |
+| **HPKE** | Hybrid Public Key Encryption (RFC 9180, X25519-HKDF-SHA256-AES256-GCM). Used for wrapping per-note symmetric keys for each reader's device key. |
 | **Forward secrecy** | Each note uses a unique random key. Compromising one key does not reveal other notes. |
 | **Hub key** | A random symmetric key shared among all members for encrypting WebSocket relay events. Rotated when members depart. |
 | **HMAC secret** | Server-side secret used for hashing phone numbers and IPs in ban lists and audit logs. |
 | **RustFS** | S3-compatible blob storage for encrypted file uploads (reports, IVR audio). |
-| **NIP-42** | WebSocket Implementation Possibility 42: client authentication for relay access control. |
-| **WebSocket** | An open protocol for decentralized event relay. Llamenos uses it for real-time communication. |
-| **nsec** | A WebSocket secret key (BIP-340 Schnorr). The admin nsec is the master credential. |
+| **Admin seed** | The secret printed under `SECRET` by `bun run bootstrap-admin`. It derives the admin's Ed25519 signing key (`ADMIN_PUBKEY`) and X25519 decryption key (`ADMIN_DECRYPTION_PUBKEY`). It is the master credential and never goes in `.env`. |
 | **Parallel ringing** | All on-shift, non-busy volunteers ring simultaneously. First pickup terminates others. |
-| **WebSocket relay** | A high-performance C++ WebSocket relay using LMDB storage. The default relay for self-hosted deployments. |
 | **Volunteer** | An on-shift responder who answers calls and writes encrypted notes. Cannot see other volunteers' identities. |
 
 ---
