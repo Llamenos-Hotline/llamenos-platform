@@ -41,8 +41,9 @@ docker compose -f deploy/docker/docker-compose.yml -f deploy/docker/docker-compo
 Or use the setup script:
 
 ```bash
-./scripts/docker-setup.sh                                     # local
-./scripts/docker-setup.sh --domain hotline.org --email a@b   # production
+cd deploy/docker
+bash first-run.sh                  # generate secrets and start the base stack
+bash first-run.sh --secrets-only   # generate secrets only, then start with the production overlay
 ```
 
 ## Core services
@@ -61,9 +62,11 @@ All deployment targets run these core services:
 | Component | Profile | Purpose |
 |-----------|---------|---------|
 | **signal-notifier** | `signal` | Zero-knowledge Signal notification sidecar (port 3100) |
-| **sip-bridge** | `asterisk` | SIP bridge for Asterisk/FreeSWITCH/Kamailio (PBX_TYPE selects backend) |
-| **Ollama/vLLM** | `inference` | LLM inference for message extraction |
-| **Prometheus + Grafana** | `monitoring` | Metrics and alerting |
+| **asterisk + sip-bridge** | `asterisk` | Self-hosted PBX and the SIP bridge (PBX_TYPE selects backend) |
+| **kamailio + coturn** | `telephony` | SIP edge and TURN relay |
+| **ntfy** | `push` | Self-hosted UnifiedPush broker for Android |
+| **whisper** | `transcription` | Server-side transcription |
+| **GlitchTip** | `monitoring` | Error tracking |
 
 ## What you need
 
@@ -81,17 +84,9 @@ All deployment targets run these core services:
 - **SIP bridge** — for self-hosted PBX (Asterisk/FreeSWITCH/Kamailio)
 - **Signal bridge** — for Signal messaging
 
-## Cloudflare Tunnels (alternative ingress)
+## Ingress: no CDN or proxy in front
 
-Instead of exposing ports 80/443 directly, you can use [Cloudflare Tunnels](https://www.cloudflare.com/products/tunnel/) for ingress. This hides your server IP and provides DDoS protection:
-
-```bash
-cloudflared tunnel create llamenos
-cloudflared tunnel route dns llamenos hotline.yourorg.com
-cloudflared tunnel run llamenos
-```
-
-Configure the tunnel to forward to `http://localhost:3000`.
+Caddy on your own host terminates TLS with its own Let's Encrypt certificate. Do not put Cloudflare (or any CDN, tunnel or TLS-terminating proxy) in front of the app host: the Android app only accepts certificate chains that lead to the Let's Encrypt ISRG roots, so a proxy's certificate would leave the web working and every Android client unable to connect.
 
 ## Security considerations
 

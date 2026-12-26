@@ -32,6 +32,9 @@ helm install llamenos deploy/helm/llamenos/ \
   --set secrets.postgresPassword=YOUR_PG_PASSWORD \
   --set secrets.hmacSecret=YOUR_HMAC_HEX \
   --set secrets.serverSecret=YOUR_SERVER_SECRET_HEX \
+  --set secrets.serverKek=YOUR_SERVER_KEK_HEX \
+  --set secrets.banHashKey=YOUR_BAN_HASH_KEY_HEX \
+  --set secrets.messagingHashKey=YOUR_MESSAGING_HASH_KEY_HEX \
   --set postgres.host=YOUR_PG_HOST \
   --set rustfs.credentials.accessKey=your-access-key \
   --set rustfs.credentials.secretKey=your-secret-key \
@@ -81,6 +84,12 @@ secrets:
   postgresPassword: "your-strong-password"
   hmacSecret: "64-hex-chars-hmac-signing-key"
   serverSecret: "64-hex-chars-server-secret"
+  serverKek: "64-hex-chars-server-key-encryption-key"
+  banHashKey: "64-hex-chars-ban-hash-key"
+  messagingHashKey: "64-hex-chars-messaging-hash-key"
+  # Every hex secret above is `openssl rand -hex 32` and must differ from the
+  # others. Keep an offline copy of banHashKey and messagingHashKey: they cannot
+  # be regenerated, and the app refuses to boot on a different ban key.
   # Telephony (at least one required for voice):
   # twilioAccountSid: ""
   # twilioAuthToken: ""
@@ -228,6 +237,9 @@ spec:
     - secretKey: server-secret
       remoteRef:
         key: llamenos/server-secret
+    - secretKey: server-kek
+      remoteRef:
+        key: llamenos/server-kek
     - secretKey: rustfs-access-key
       remoteRef:
         key: llamenos/rustfs-access-key
@@ -250,6 +262,7 @@ kubectl create secret generic llamenos-secrets \
   --from-literal=postgres-password=your_password \
   --from-literal=hmac-secret=your_hmac_hex \
   --from-literal=server-secret=your_server_secret_hex \
+  --from-literal=server-kek=your_server_kek_hex \
   --from-literal=rustfs-access-key=your_key \
   --from-literal=rustfs-secret-key=your_secret
 ```
