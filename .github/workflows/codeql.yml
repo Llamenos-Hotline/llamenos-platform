@@ -248,29 +248,33 @@ jobs:
   # and skip every .kt file with only a warning. On main pushes as well as the
   # weekly schedule: it runs on ubuntu-latest, which costs nothing here.
   #
-  # ─── The Kotlin 2.5.0 gap (#3911) ──────────────────────────────────────────
+  # ─── The Kotlin 2.5.0 gap (#3911, #4099) ───────────────────────────────────
   # #3843 shipped Kotlin 2.5.0, but no released CodeQL extracts it: the latest
   # bundle (v2.27.7, 2026-12-14, which codeql-action v4.39.7 pins) supports
   # Kotlin only BELOW 2.4.30 (docs: "1.8.0 to 2.4.2x"; extractor diagnostic
   # kotlin-version-too-new: "Install a version lower than 2.4.30"). The traced
-  # compile therefore fails with "Kotlin version 2.5.0 is too recent", which is
-  # what turned every main push red after #3843. Kotlin is NOT downgraded for
-  # CodeQL's sake. Instead the gap is recorded explicitly below as the named
-  # CODEQL_KOTLIN_GAP skip, and scripts/ci/check-codeql-kotlin-support.ts decides
-  # skip-vs-analyse from the shipped Kotlin version and the pinned CodeQL:
+  # compile therefore fails with "Kotlin version 2.5.0 is too recent". The
+  # leg is neither hidden nor skipped, and the shipped Kotlin is NOT downgraded:
+  # scripts/ci/check-codeql-kotlin-support.ts --apply rewrites `kotlin` in this
+  # job's CHECKOUT of the version catalog to the substitute recorded as
+  # `analysis=` in CODEQL_KOTLIN_GAP (below the ceiling), so the traced build
+  # compiles the app's real sources under a compiler CodeQL can read. A source
+  # that needs the newer compiler fails this job red. The guard decides:
   #   - Kotlin >= ceiling AND the gap is recorded naming exactly these versions
-  #     → the build/analysis steps are skipped and the job is GREEN, with a loud
-  #       warning + job summary naming the gap (this is the current state).
-  #   - Kotlin < ceiling (a supporting CodeQL was adopted) → the analysis runs,
-  #       and a still-present skip is a stale coverage hole the guard FAILS on.
+  #     and a substitute below the ceiling → analysis runs under the substitute
+  #     (this is the current state), with a loud warning + job summary.
+  #   - Kotlin < ceiling (a supporting CodeQL was adopted) → the analysis runs
+  #       on the shipped Kotlin, and a still-present record is a stale coverage
+  #       hole the guard FAILS on.
   #   - the codeql-action pin moves off the verified version → the guard fails
   #       closed and demands re-verification, so a supporting CodeQL can never
-  #       be adopted while the skip silently stays ("fails again the moment a
-  #       supporting CodeQL exists").
-  # The same guard runs in ci.yml's docs-guard, so a Kotlin bump or a change to
-  # this workflow exercises the check on the PR before merge (#3911 item 3).
-  # Accepting the coverage gap (no Android SAST until CodeQL catches up) is a
-  # human decision tracked in #3911; this file records it, it does not decide it.
+  #       be adopted while the substitute silently stays.
+  # The same guard runs (without --apply) in ci.yml's docs-guard, so a Kotlin
+  # bump or a change to this workflow exercises the check on the PR before merge
+  # (#3911 item 3). The substitute compile was verified 2026-12-25:
+  # `compileDebugKotlin` succeeds on the tree with Kotlin 2.4.21.
+  # Whether the analysis runs on a substitute is a coverage trade-off tracked in
+  # #3911; this file records it, it does not decide it.
   analyze-java-kotlin:
     name: Analyze staged (java-kotlin)
     if: github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
@@ -281,11 +285,12 @@ jobs:
       security-events: read  # staged: no upload, so no write
     timeout-minutes: 45
     env:
-      # The named, documented skip (#3911). The guard requires every field to
+      # The named, documented gap (#3911). The guard requires every field to
       # match the shipped Kotlin, the verified ceiling and the pinned CodeQL, so
-      # a toolchain bump cannot leave a stale record behind. Remove this whole
-      # env entry once a supporting CodeQL is adopted and analysis is restored.
-      CODEQL_KOTLIN_GAP: "kotlin=2.5.0;ceiling=2.4.30;codeql=2.27.7;action=v4.39.7;issue=3911"
+      # a toolchain bump cannot leave a stale record behind; `analysis` is the
+      # Kotlin the traced build uses instead (below the ceiling). Remove this
+      # whole env entry once a supporting CodeQL is adopted.
+      CODEQL_KOTLIN_GAP: "kotlin=2.5.0;ceiling=2.4.30;codeql=2.27.7;action=v4.39.7;analysis=2.4.21;issue=3911"
 
     steps:
       - name: Checkout
@@ -296,28 +301,25 @@ jobs:
         with:
           bun-version: ${{ env.BUN_VERSION }}
 
-      # Decides skip-vs-analyse (#3911). Outputs skip=true when the shipped
-      # Kotlin exceeds the pinned CodeQL's ceiling and the gap is recorded;
-      # fails (red) on an unrecorded/stale gap, a stale skip, or a CodeQL pin
-      # move that must be re-verified. Needs only Bun built-ins — no install.
+      # Decides which Kotlin the traced build uses (#3911, #4099). With the gap
+      # recorded it rewrites `kotlin` in this checkout's version catalog to the
+      # recorded substitute (below CodeQL's ceiling) and fails if that did not
+      # land; with Kotlin supported it changes nothing. Fails (red) on an
+      # unrecorded/stale gap, a stale record, or a CodeQL pin move that must be
+      # re-verified. Needs only Bun built-ins — no install.
       - name: Check Kotlin / CodeQL support
         id: support
-        run: bun scripts/ci/check-codeql-kotlin-support.ts
+        run: bun scripts/ci/check-codeql-kotlin-support.ts --apply
 
       # The app compiles generated protocol types and I18n.kt, which are
       # gitignored. Generated before init, so only the Gradle build is traced.
-      # Every step from here to the SARIF upload is gated on the guard: when the
-      # gap is recorded (skip=true) there is nothing to build or analyse.
       - name: Install dependencies
-        if: ${{ success() && steps.support.outputs.skip != 'true' }}
         uses: ./.github/actions/bun-install
 
       - name: Run codegen
-        if: ${{ success() && steps.support.outputs.skip != 'true' }}
         run: bun run codegen && bun run i18n:codegen
 
       - name: Setup Java 17
-        if: ${{ success() && steps.support.outputs.skip != 'true' }}
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
@@ -331,13 +333,11 @@ jobs:
       # the rest from Maven Central (429 -> run 44629546088). It still restores
       # the complete entry, so its own traced build gets faster.
       - name: Setup Gradle
-        if: ${{ success() && steps.support.outputs.skip != 'true' }}
         uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
         with:
           cache-read-only: true
 
       - name: Initialize CodeQL
-        if: ${{ success() && steps.support.outputs.skip != 'true' }}
         uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           languages: java-kotlin
@@ -348,14 +348,12 @@ jobs:
       # a compile task restored FROM-CACHE never runs kotlinc — CodeQL would
       # extract nothing and report an empty, green analysis.
       - name: Build (traced)
-        if: ${{ success() && steps.support.outputs.skip != 'true' }}
         working-directory: apps/android
         run: bash ../../scripts/ci/gradle-retry.sh --no-daemon --no-build-cache compileDebugKotlin --console=plain
 
       # upload: never — see the header: a staged configuration on main would
       # neutralise the required gate on every PR.
       - name: Perform CodeQL analysis
-        if: ${{ success() && steps.support.outputs.skip != 'true' }}
         uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           category: /language:java-kotlin
@@ -364,19 +362,11 @@ jobs:
           output: ${{ runner.temp }}/codeql-results
 
       - name: Upload SARIF
-        if: ${{ success() && steps.support.outputs.skip != 'true' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: codeql-staged-java-kotlin
           path: ${{ runner.temp }}/codeql-results
           if-no-files-found: error
-
-      # The skip is named and loud, never a silent green: the guard already wrote
-      # a warning + step summary; this makes the job's own conclusion say it too.
-      - name: Record the skipped analysis
-        if: ${{ success() && steps.support.outputs.skip == 'true' }}
-        run: |
-          echo "::notice title=java-kotlin analysis skipped (#3911)::Kotlin 2.5.0 exceeds the pinned CodeQL's Kotlin support ceiling (< 2.4.30). The Android app is not analysed until a supporting CodeQL is adopted. See the Check Kotlin / CodeQL support step and #3911."
 
   # ─── Staged, not required: swift (#1243) ──────────────────────────────
   # Swift analysis needs macOS, priced as multiplier x minutes x frequency:
