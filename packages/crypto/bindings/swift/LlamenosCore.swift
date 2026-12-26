@@ -3744,8 +3744,8 @@ public func encryptNoteForRecipients(payloadJson: String, authorPubkey: String, 
  * Use `mobile_recovery_group_split_private_key` with the returned handle
  * to Shamir-split the private key, after which it is zeroized from memory.
  */
-public func mobileRecoveryGroupGenerateKeypair() -> RecoveryGroupKeypair  {
-    return try!  FfiConverterTypeRecoveryGroupKeypair_lift(try! rustCall() {
+public func mobileRecoveryGroupGenerateKeypair()throws  -> RecoveryGroupKeypair  {
+    return try  FfiConverterTypeRecoveryGroupKeypair_lift(try rustCallWithError(FfiConverterTypeCryptoError_lift) {
     uniffi_llamenos_core_fn_func_mobile_recovery_group_generate_keypair($0
     )
 })
@@ -3831,8 +3831,8 @@ public func mobileShamirVerify(share: ShamirShare, commitmentHex: String)throws 
 /**
  * Generate 32 random bytes, returned as a hex string.
  */
-public func randomBytesHex() -> String  {
-    return try!  FfiConverterString.lift(try! rustCall() {
+public func randomBytesHex()throws  -> String  {
+    return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeCryptoError_lift) {
     uniffi_llamenos_core_fn_func_random_bytes_hex($0
     )
 })
@@ -3840,8 +3840,8 @@ public func randomBytesHex() -> String  {
 /**
  * Generate an ephemeral X25519 keypair for device-linking ECDH provisioning.
  */
-public func generateEphemeralKeypairMobile() -> EphemeralKeyPair  {
-    return try!  FfiConverterTypeEphemeralKeyPair_lift(try! rustCall() {
+public func generateEphemeralKeypairMobile()throws  -> EphemeralKeyPair  {
+    return try  FfiConverterTypeEphemeralKeyPair_lift(try rustCallWithError(FfiConverterTypeCryptoError_lift) {
     uniffi_llamenos_core_fn_func_generate_ephemeral_keypair_mobile($0
     )
 })
@@ -4097,8 +4097,8 @@ public func mobileGenerateEphemeralKey()throws  -> String  {
  * A fresh 128-bit recovery key for display: base32, dash-grouped — the exact
  * string [`mobile_create_backup`] expects back.
  */
-public func mobileGenerateRecoveryKey() -> String  {
-    return try!  FfiConverterString.lift(try! rustCall() {
+public func mobileGenerateRecoveryKey()throws  -> String  {
+    return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeCryptoError_lift) {
     uniffi_llamenos_core_fn_func_mobile_generate_recovery_key($0
     )
 })
@@ -4412,8 +4412,8 @@ public func mobilePukUnwrapSeed(envelope: HpkeEnvelope, chainJson: String)throws
 /**
  * Generate 32 random bytes as hex (for nonces, IDs, etc.).
  */
-public func mobileRandomBytesHex() -> String  {
-    return try!  FfiConverterString.lift(try! rustCall() {
+public func mobileRandomBytesHex()throws  -> String  {
+    return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeCryptoError_lift) {
     uniffi_llamenos_core_fn_func_mobile_random_bytes_hex($0
     )
 })
@@ -4810,7 +4810,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_llamenos_core_checksum_func_encrypt_note_for_recipients() != 17380) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_llamenos_core_checksum_func_mobile_recovery_group_generate_keypair() != 55070) {
+    if (uniffi_llamenos_core_checksum_func_mobile_recovery_group_generate_keypair() != 44918) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_llamenos_core_checksum_func_mobile_recovery_group_split_private_key() != 15169) {
@@ -4831,10 +4831,10 @@ private let initializationResult: InitializationResult = {
     if (uniffi_llamenos_core_checksum_func_mobile_shamir_verify() != 19779) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_llamenos_core_checksum_func_random_bytes_hex() != 29596) {
+    if (uniffi_llamenos_core_checksum_func_random_bytes_hex() != 7803) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_llamenos_core_checksum_func_generate_ephemeral_keypair_mobile() != 60891) {
+    if (uniffi_llamenos_core_checksum_func_generate_ephemeral_keypair_mobile() != 34718) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_llamenos_core_checksum_func_get_public_key() != 4118) {
@@ -4894,7 +4894,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_llamenos_core_checksum_func_mobile_generate_ephemeral_key() != 28329) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_llamenos_core_checksum_func_mobile_generate_recovery_key() != 4653) {
+    if (uniffi_llamenos_core_checksum_func_mobile_generate_recovery_key() != 60894) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_llamenos_core_checksum_func_mobile_generate_wake_key() != 33299) {
@@ -4966,7 +4966,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_llamenos_core_checksum_func_mobile_puk_unwrap_seed() != 57183) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_llamenos_core_checksum_func_mobile_random_bytes_hex() != 24092) {
+    if (uniffi_llamenos_core_checksum_func_mobile_random_bytes_hex() != 29984) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_llamenos_core_checksum_func_mobile_recovery_approval_sign() != 52329) {
