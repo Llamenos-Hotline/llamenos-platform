@@ -35,6 +35,7 @@ import type { ShiftStatus, shiftListResponseSchema } from '@protocol/schemas/shi
 import type { SimulatedTelephonyStatusResponse } from '@protocol/schemas/simulation'
 import type { UserListResponse } from '@protocol/schemas/users'
 import { MOCK_PIN_LOCKOUT_STORAGE_KEY } from './mocks/pin-lockout'
+import { ACTIVE_HUB_STORAGE_KEY } from '../src/client/lib/hub-preference-key'
 
 export const ADMIN_SEED = 'f54a5851e9372b87810a8e60cdd2e7cfd80b6e31c7af18188f7db106ceda8be7'
 /** @deprecated Use ADMIN_SEED */
@@ -298,6 +299,28 @@ export async function reenterPinAfterReload(page: Page): Promise<void> {
 }
 
 /**
+ * The hub the shared test admin's own page browses: one it founded, so its
+ * chain lists it as an admin there. One per Playwright worker, founded the
+ * first time a page of that worker signs in as the shared admin and left for
+ * the run (a hub is never deleted, #2524).
+ *
+ * A worker founds one rather than every spec founding its own as the shared
+ * admin: each hub it founds is maintained by every one of its clients in every
+ * worker (`createScenarioHubAdminViaApi`), so a hub per scenario is what
+ * scenario admins exist to avoid, while a hub per worker is four.
+ */
+let sharedAdminHome: Promise<string> | undefined
+function sharedAdminHomeHub(request: APIRequestContext): Promise<string> {
+  sharedAdminHome ??= import('./api-helpers')
+    .then(({ createOwnHubViaApi }) => createOwnHubViaApi(request, 'admin-home'))
+    .catch((cause: unknown) => {
+      sharedAdminHome = undefined
+      throw cause
+    })
+  return sharedAdminHome
+}
+
+/**
  * Login as admin: restores the admin's encrypted device key from the
  * `tests/storage/admin.json` session cache and enters PIN to unlock.
  *
@@ -354,18 +377,27 @@ export async function loginAsAdmin(page: Page) {
     localStorage.removeItem(key)
   }, MOCK_PIN_LOCKOUT_STORAGE_KEY)
 
-  await page.evaluate((state) => {
+  // The page browses a hub the shared admin belongs to. It is a super-admin, so
+  // `GET /hubs` lists every hub in the database — including those a scenario's
+  // own admin founded (`signInScenarioHubAdmin`), which sort ahead of any other
+  // by name — and with no preference the app opens the first of them: a hub whose
+  // chain grants this account nothing, where no admin section renders. A page
+  // pinned by `__TEST_WORKER_HUB` already has its hub.
+  const pinned = await page.evaluate(() => !!(window as unknown as Record<string, unknown>).__TEST_WORKER_HUB)
+  const homeHub = pinned ? undefined : await sharedAdminHomeHub(page.request)
+
+  await page.evaluate(({ state, homeHub, hubKey }) => {
     sessionStorage.clear()
     localStorage.clear()
     // `state` is null when no saved session exists (first run, or the cache
     // file was cleared) — clearing storage is then the whole job.
-    if (!state) return
-    for (const origin of state.origins || []) {
+    for (const origin of state?.origins || []) {
       for (const item of origin.localStorage || []) {
         localStorage.setItem(item.name, item.value)
       }
     }
-  }, storageState)
+    if (homeHub) localStorage.setItem(hubKey, homeHub)
+  }, { state: storageState, homeHub, hubKey: ACTIVE_HUB_STORAGE_KEY })
 
   await page.reload()
   await page.waitForLoadState('domcontentloaded')

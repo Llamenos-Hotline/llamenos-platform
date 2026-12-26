@@ -2,6 +2,7 @@ import { createContext, useContext, useState, useEffect, useCallback, useRef, ty
 import { getConfig, listHubs, setActiveHub, setOnHubGone } from './api'
 import { isSupportedCountry, type Country } from 'react-phone-number-input'
 import type { EnabledChannels, Hub } from '@shared/types'
+import { ACTIVE_HUB_STORAGE_KEY } from './hub-preference-key'
 
 interface ConfigContextValue {
   hotlineName: string
@@ -61,9 +62,6 @@ const defaultChannels: EnabledChannels = {
   telegram: false,
   reports: false,
 }
-
-/** Remembers the hub the user last chose, so a relaunch reopens where they were. */
-const ACTIVE_HUB_STORAGE_KEY = 'llamenos-active-hub'
 
 function readHubPreference(): string | undefined {
   try {
