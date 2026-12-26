@@ -45,7 +45,15 @@
 #     next by the same order as they differ from the committed ones, so a
 #     re-record would swap one set of sub-0.1% differences for another.
 # Re-check when a pin below moves, with the `measured-instructions-snapshot`
-# artifact each run uploads (CPU, per-operation delta, and two `update` runs).
+# artifact each run uploads (CPU, per-operation delta, and the counts gate runs
+# 1 and 2 measured, each in `update`'s snapshot format).
+#
+# WALL TIME (#4104). One measurement of the whole bench target is ~9-10 minutes
+# under valgrind, and the gate already makes BENCH_GATE_REPEAT of them. The
+# artifact reuses what gate runs 1 and 2 measured (`--measured=`, written by the
+# gate itself in the same format as `update`) instead of running `update` twice
+# more: five measurements did not fit in the 45-minute limit, three do. `update`
+# still runs when the gate did not measure (the gate step was skipped).
 #
 # MODE. `BENCH_GATE_MODE: enforce` makes a REGRESSION fail this job; `report`
 # would make it a warning annotation. Failing this job still BLOCKS NO MERGE:
@@ -198,22 +206,35 @@ jobs:
       # Repeated back to back on one runner: every run must agree, or the
       # verdict is UNSTABLE and the gate must not be enforced.
       - name: Instruction gate
+        env:
+          # Each run also keeps what it measured (run-N.snapshot) for the next step.
+          BENCH_GATE_MEASURED_DIR: ${{ runner.temp }}/gate-measured
         run: bash .github/scripts/bench-gate-ci.sh
 
-      # What this runner ACTUALLY measured, whatever the verdict: `update`
-      # twice (are two runs on one VM identical?), each compared with the
-      # committed snapshot count by count. An all-zero delta is the proof that
-      # the runner reproduces #3285; anything else is the measured variance the
-      # tolerance has to be justified by. The CPU is recorded because valgrind
-      # reports the host's cpuid, and crypto dependencies dispatch on it.
+      # What this runner ACTUALLY measured, whatever the verdict: gate runs 1
+      # and 2 (are two runs on one VM identical?), each compared with the
+      # committed snapshot count by count. They are the gate's own measurements,
+      # kept in `update`'s snapshot format, not two more runs (#4104); only a run
+      # the gate did not make is measured here, with `update`. An
+      # all-zero delta is the proof that the runner reproduces #3285; anything
+      # else is the measured variance the tolerance has to be justified by. The
+      # CPU is recorded because valgrind reports the host's cpuid, and crypto
+      # dependencies dispatch on it.
       - name: Measured counts vs the committed snapshot
         if: always()
+        env:
+          GATE_MEASURED_DIR: ${{ runner.temp }}/gate-measured
         run: |
           snapshot=packages/crypto/benches/instructions.snapshot
           mkdir -p measured
           cpu=$(grep -m1 'model name' /proc/cpuinfo | sed 's/.*: //')
           for n in 1 2; do
-            if bun packages/crypto/scripts/bench-gate.ts update > "/tmp/update-$n.log" 2>&1; then
+            if [ -s "$GATE_MEASURED_DIR/run-$n.snapshot" ]; then
+              cp "$GATE_MEASURED_DIR/run-$n.snapshot" "measured/run-$n.snapshot"
+            elif bun packages/crypto/scripts/bench-gate.ts update > "/tmp/update-$n.log" 2>&1; then
+              # The gate did not measure (e.g. the environment check refused and the
+              # gate step never ran): measure here, so a PR that moves a pin still
+              # gets this runner's counts to re-record from.
               cp "$snapshot" "measured/run-$n.snapshot"
               git checkout -- "$snapshot"
             else

@@ -1,6 +1,9 @@
 // Offline tests for bench-gate-ci.sh: the exit-code distinction the CI job
 // exists to preserve (#3286). A stub command stands in for the real gate.
 import { describe, expect, test } from "bun:test";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 const SCRIPT = new URL("./bench-gate-ci.sh", import.meta.url).pathname;
 
@@ -46,6 +49,49 @@ describe("bench-gate-ci.sh", () => {
     const r = run({ BENCH_GATE_CMD: flip, BENCH_GATE_REPEAT: "2" });
     expect(r.code).toBe(1);
     expect(r.out).toContain("UNSTABLE");
+  });
+
+  test("BENCH_GATE_MEASURED_DIR: every run writes run-N.snapshot through the gate's --measured=", () => {
+    const dir = mkdtempSync(join(tmpdir(), "bench-gate-ci-measured-"));
+    try {
+      const measured = join(dir, "sub dir");
+      // Stands in for the gate: writes its --measured= argument, then exits with the verdict.
+      const stub = `sh -c 'for a; do case "$a" in --measured=*) echo "counts" > "\${a#--measured=}";; esac; done; exit 0' stub`;
+      mkdirSync(measured);
+      writeFileSync(join(measured, "run-2.snapshot"), "stale from an earlier invocation\n");
+      const r = run({ BENCH_GATE_CMD: stub, BENCH_GATE_REPEAT: "3", BENCH_GATE_MEASURED_DIR: measured });
+      expect(r.code).toBe(0);
+      expect(r.out).toContain("PASS on 3 run(s)");
+      expect(readdirSync(measured).sort()).toEqual(["run-1.snapshot", "run-2.snapshot", "run-3.snapshot"]);
+      for (const n of [1, 2, 3]) expect(readFileSync(join(measured, `run-${n}.snapshot`), "utf8")).toBe("counts\n");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("BENCH_GATE_MEASURED_DIR does not change the verdict, and a run that measures nothing leaves no file", () => {
+    const dir = mkdtempSync(join(tmpdir(), "bench-gate-ci-measured-"));
+    try {
+      writeFileSync(join(dir, "run-1.snapshot"), "stale from an earlier invocation\n");
+      for (const [rc, mode, want] of [
+        ["1", "enforce", 1],
+        ["1", "report", 0],
+        ["2", "enforce", 2],
+      ] as const) {
+        const r = run({ BENCH_GATE_CMD: `sh -c 'exit ${rc}'`, BENCH_GATE_MODE: mode, BENCH_GATE_MEASURED_DIR: dir });
+        expect(r.code).toBe(want);
+      }
+      // The stub never writes: the stale file was removed, not passed off as this run's counts.
+      expect(existsSync(join(dir, "run-1.snapshot"))).toBe(false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("without BENCH_GATE_MEASURED_DIR the gate is called exactly as before", () => {
+    // The stub fails if it was given any argument at all.
+    const r = run({ BENCH_GATE_CMD: `sh -c '[ $# -eq 0 ]' stub` });
+    expect(r.code).toBe(0);
   });
 
   test("a bad configuration is could-not-run", () => {
