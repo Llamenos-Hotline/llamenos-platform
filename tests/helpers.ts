@@ -2,7 +2,8 @@ import { type Page, type APIRequestContext, type ConsoleMessage, type Request, e
 import { devSurfaceSecret } from './dev-surface-secret'
 import { TestIds } from './test-ids'
 import { apiGet, generateTestKeypair, redeemInviteViaApi, seedHexToPubkey } from './api-helpers'
-import { admitPendingMemberViaChain, foundingPolicyLinks, founderHead } from './hub-chain-helpers'
+import { foundingPolicyLinks, founderHead } from './hub-chain-helpers'
+import { admitPendingMemberViaChain } from './v2-keyring-helpers'
 import { newHubGenesisMock } from './mocks/hub-chain-mock'
 import type {
   AppendHubChainLinkResponse,
@@ -34,6 +35,7 @@ import type { ShiftStatus, shiftListResponseSchema } from '@protocol/schemas/shi
 import type { SimulatedTelephonyStatusResponse } from '@protocol/schemas/simulation'
 import type { UserListResponse } from '@protocol/schemas/users'
 import { MOCK_PIN_LOCKOUT_STORAGE_KEY } from './mocks/pin-lockout'
+import { ACTIVE_HUB_STORAGE_KEY } from '../src/client/lib/hub-preference-key'
 
 export const ADMIN_SEED = 'f54a5851e9372b87810a8e60cdd2e7cfd80b6e31c7af18188f7db106ceda8be7'
 /** @deprecated Use ADMIN_SEED */
@@ -297,6 +299,28 @@ export async function reenterPinAfterReload(page: Page): Promise<void> {
 }
 
 /**
+ * The hub the shared test admin's own page browses: one it founded, so its
+ * chain lists it as an admin there. One per Playwright worker, founded the
+ * first time a page of that worker signs in as the shared admin and left for
+ * the run (a hub is never deleted, #2524).
+ *
+ * A worker founds one rather than every spec founding its own as the shared
+ * admin: each hub it founds is maintained by every one of its clients in every
+ * worker (`createScenarioHubAdminViaApi`), so a hub per scenario is what
+ * scenario admins exist to avoid, while a hub per worker is four.
+ */
+let sharedAdminHome: Promise<string> | undefined
+function sharedAdminHomeHub(request: APIRequestContext): Promise<string> {
+  sharedAdminHome ??= import('./api-helpers')
+    .then(({ createOwnHubViaApi }) => createOwnHubViaApi(request, 'admin-home'))
+    .catch((cause: unknown) => {
+      sharedAdminHome = undefined
+      throw cause
+    })
+  return sharedAdminHome
+}
+
+/**
  * Login as admin: restores the admin's encrypted device key from the
  * `tests/storage/admin.json` session cache and enters PIN to unlock.
  *
@@ -353,18 +377,27 @@ export async function loginAsAdmin(page: Page) {
     localStorage.removeItem(key)
   }, MOCK_PIN_LOCKOUT_STORAGE_KEY)
 
-  await page.evaluate((state) => {
+  // The page browses a hub the shared admin belongs to. It is a super-admin, so
+  // `GET /hubs` lists every hub in the database — including those a scenario's
+  // own admin founded (`signInScenarioHubAdmin`), which sort ahead of any other
+  // by name — and with no preference the app opens the first of them: a hub whose
+  // chain grants this account nothing, where no admin section renders. A page
+  // pinned by `__TEST_WORKER_HUB` already has its hub.
+  const pinned = await page.evaluate(() => !!(window as unknown as Record<string, unknown>).__TEST_WORKER_HUB)
+  const homeHub = pinned ? undefined : await sharedAdminHomeHub(page.request)
+
+  await page.evaluate(({ state, homeHub, hubKey }) => {
     sessionStorage.clear()
     localStorage.clear()
     // `state` is null when no saved session exists (first run, or the cache
     // file was cleared) — clearing storage is then the whole job.
-    if (!state) return
-    for (const origin of state.origins || []) {
+    for (const origin of state?.origins || []) {
       for (const item of origin.localStorage || []) {
         localStorage.setItem(item.name, item.value)
       }
     }
-  }, storageState)
+    if (homeHub) localStorage.setItem(hubKey, homeHub)
+  }, { state: storageState, homeHub, hubKey: ACTIVE_HUB_STORAGE_KEY })
 
   await page.reload()
   await page.waitForLoadState('domcontentloaded')
@@ -591,6 +624,8 @@ export async function inviteVolunteerAndJoin(
   name: string,
   phone: string,
   roleId = 'role-volunteer',
+  /** The hub admin whose device approves the member: the shared admin unless the hub has its own (`signInScenarioHubAdmin`). */
+  adminSeed: string = ADMIN_SEED,
 ): Promise<string> {
   await page.getByTestId(TestIds.NAV_VOLUNTEERS).click()
   const inviteBtn = page.getByTestId(TestIds.INVITE_BTN)
@@ -614,7 +649,7 @@ export async function inviteVolunteerAndJoin(
   // harness signs that approval as the admin's device.
   const anchorHub = new URL(link).searchParams.get('anchor')?.split('.')[0]
   if (!anchorHub) throw new Error(`invite link carries no anchor: ${link}`)
-  await admitPendingMemberViaChain(page.request, anchorHub, ADMIN_SEED, seedHexToPubkey(seedHex))
+  await admitPendingMemberViaChain(page.request, anchorHub, adminSeed, seedHexToPubkey(seedHex))
 
   await page.getByTestId(TestIds.DISMISS_INVITE).click()
   // The list was loaded before the volunteer existed. Re-enter the page (a
@@ -946,7 +981,49 @@ export async function mockConfigWithHub(page: Page, hubId = 'test-hub-1'): Promi
 }
 
 /**
- * Create a hub this scenario owns and make it the page's active hub.
+ * Sign `page` in as a hub admin of the scenario's own (#4069): a fresh
+ * identity, promoted to super-admin, with no hub yet. Then
+ * {@link foundScenarioHubAs} founds the scenario's hub as them.
+ *
+ * Why not the shared admin: every hub it founds makes it a chain member, and
+ * then every client of that admin, in every worker, runs that hub's admin jobs
+ * — a new hub's reader groups are created by all of them at once, racing for
+ * its head, and a user's append in it (an invite) loses those races too
+ * (`createScenarioHubAdminViaApi`). Only this page maintains a hub this admin
+ * founds.
+ *
+ * The page's device initialises the admin's identity (sigchain genesis + PUK)
+ * BEFORE the hub is founded: the genesis names the X-Wing key that device
+ * holds, and a chain the API had started first (`founderHead`, with a test
+ * device's key) is one the browser rightly refuses (spec L6).
+ */
+export async function signInScenarioHubAdmin(page: Page, request: APIRequestContext): Promise<{ seedHex: string; pubkey: string }> {
+  const { createScenarioHubAdminViaApi } = await import('./api-helpers')
+  const { getSigchainViaApi } = await import('./identity-helpers')
+  const admin = await createScenarioHubAdminViaApi(request, { browser: true })
+  await loginAsVolunteer(page, admin.seedHex)
+  await expect.poll(async () => (await getSigchainViaApi(request, admin.pubkey, admin.seedHex)).length, {
+    message: "the scenario hub admin's device initialises its sigchain (genesis + PUK)",
+    timeout: Timeouts.AUTH,
+  }).toBe(2)
+  return admin
+}
+
+/**
+ * Found a hub as `admin` — whose device {@link signInScenarioHubAdmin} has
+ * already initialised — under a unique name. Returns the hub id. A page signed
+ * in as `admin` loads it on its next sign-in ({@link loginAsVolunteer}).
+ */
+export async function foundScenarioHubAs(request: APIRequestContext, admin: { seedHex: string }, namePrefix: string): Promise<string> {
+  const { createHubViaApi } = await import('./api-helpers')
+  const suffix = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+  return createHubViaApi(request, `${namePrefix}-${suffix}`, undefined, admin.seedHex)
+}
+
+/**
+ * Create a hub this scenario owns and make it the page's active hub, signed in
+ * as the hub's own admin ({@link signInScenarioHubAdmin}) — never the shared
+ * admin, which is not a member of it.
  *
  * The `workerHub` fixture is worker-scoped: every scenario a Playwright worker
  * runs shares one hub, and none of them clean up after themselves. A scenario
@@ -957,29 +1034,29 @@ export async function mockConfigWithHub(page: Page, hubId = 'test-hub-1'): Promi
  * the hub it looks at.
  *
  * Case management is enabled in the new hub because every caller is a CMS page.
- * The returned id is the hub to seed through the API for the rest of the
- * scenario — `workerHub` is no longer what the page is looking at.
+ * The returned `hubId` is the hub to seed through the API for the rest of the
+ * scenario — `workerHub` is no longer what the page is looking at — and
+ * `adminSeed` is who may seed it: the shared admin is not a member of the hub.
  */
 export async function useScenarioHub(
   page: Page,
   request: APIRequestContext,
   namePrefix: string,
-): Promise<string> {
-  const { createHubViaApi, verifyHubMembership, enableCaseManagementViaApi } = await import('./api-helpers')
-  const suffix = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
-  const hubId = await createHubViaApi(request, `${namePrefix}-${suffix}`)
-  await verifyHubMembership(request, hubId)
-  await enableCaseManagementViaApi(request, true, ADMIN_SEED, hubId)
+): Promise<{ hubId: string; adminSeed: string }> {
+  const { enableCaseManagementViaApi } = await import('./api-helpers')
+  const admin = await signInScenarioHubAdmin(page, request)
+  const hubId = await foundScenarioHubAs(request, admin, namePrefix)
+  await enableCaseManagementViaApi(request, true, admin.seedHex, hubId)
   // Registered after common/before-hooks.ts set the worker hub, so this one wins
-  // on the next full page load — which loginAsAdmin() performs.
+  // on the next full page load — which loginAsVolunteer() performs.
   await page.addInitScript((id) => {
     (window as unknown as Record<string, unknown>).__TEST_WORKER_HUB = id
   }, hubId)
-  await loginAsAdmin(page)
+  await loginAsVolunteer(page, admin.seedHex)
   await expect
     .poll(() => page.evaluate(() => window.__TEST_GET_ACTIVE_HUB?.() ?? null), { timeout: Timeouts.AUTH })
     .toBe(hubId)
-  return hubId
+  return { hubId, adminSeed: admin.seedHex }
 }
 
 /**

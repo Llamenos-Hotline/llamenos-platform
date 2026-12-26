@@ -55,6 +55,23 @@ Feature: Invite Lifecycle
     Then the redeemed user is a member of the hub
 
   @backend
+  Scenario: Signing in a member whose inviter has left rotates the reader group they are first of
+    # An admin's approval (`signMemberIn`) rotates, in the same pass, every
+    # reader group the grant gives its first member (#4077); left to some admin
+    # client's `maintain-groups` backstop, anything sealed or read in between
+    # races that job. The chain refuses an invite whose bundle exceeds its
+    # inviter (`invite_exceeds_inviter`), so the inviter is in every group the
+    # invitee joins, until the inviter leaves. The hub's own admin holds
+    # role-hub-admin, which confers every permission a default role does; the
+    # group here is of the one hub permission it does not, a recovery custodian's.
+    Given a hub of its own admin, with a custodian role whose only holder invites a user to it
+    And the invite has been redeemed by a user
+    And the inviter leaves the hub, so the custodian group has no member
+    When the hub admin's device signs the pending member in
+    Then the sign-in rotated the custodian group for its first member
+    And no reader group of the hub is due a rotation
+
+  @backend
   Scenario: The pending member's record is the inviter's signature, naming the bundles the inviter chose
     # The server cannot fabricate a pending member or widen one's bundles
     # (#3142): an admin device signs a member in only against a record its

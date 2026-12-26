@@ -57,7 +57,7 @@ test.describe('desktop in-app voice (mock IPC)', () => {
   })
 
   test('an in-app ring is answered in the app: connecting → active, mute toggles, hang-up ends the leg', async ({ page, request }) => {
-    const hubId = await useScenarioHub(page, request, 'voice-answer')
+    const { hubId } = await useScenarioHub(page, request, 'voice-answer')
     await clockInAndRegister(page)
     const callId = await ringingCall(page, request, hubId)
 
@@ -76,7 +76,7 @@ test.describe('desktop in-app voice (mock IPC)', () => {
   })
 
   test('declining in the app ends only the in-app leg; the call keeps ringing for the phone', async ({ page, request }) => {
-    const hubId = await useScenarioHub(page, request, 'voice-decline')
+    const { hubId } = await useScenarioHub(page, request, 'voice-decline')
     await clockInAndRegister(page)
     const callId = await ringingCall(page, request, hubId)
 
@@ -88,7 +88,7 @@ test.describe('desktop in-app voice (mock IPC)', () => {
   })
 
   test('a registration failure renders the reason and offers no Answer into silence (#1147/#1741)', async ({ page, request }) => {
-    const hubId = await useScenarioHub(page, request, 'voice-failed')
+    const { hubId } = await useScenarioHub(page, request, 'voice-failed')
     await clockInAndRegister(page)
     const callId = await ringingCall(page, request, hubId)
     // Rung while registered, then the registrar drops us.
@@ -104,7 +104,7 @@ test.describe('desktop in-app voice (mock IPC)', () => {
   })
 
   test('an in-app leg that names a different call never answers this one', async ({ page, request }) => {
-    const hubId = await useScenarioHub(page, request, 'voice-binding')
+    const { hubId } = await useScenarioHub(page, request, 'voice-binding')
     await clockInAndRegister(page)
     const callId = await ringingCall(page, request, hubId)
     // A leg for some other call (or one that names none) is not this call's leg.
@@ -114,7 +114,7 @@ test.describe('desktop in-app voice (mock IPC)', () => {
   })
 
   test('the caller hanging up mid-call ends the in-app leg', async ({ page, request }) => {
-    const hubId = await useScenarioHub(page, request, 'voice-remote-hangup')
+    const { hubId } = await useScenarioHub(page, request, 'voice-remote-hangup')
     await clockInAndRegister(page)
     const callId = await ringingCall(page, request, hubId)
     await voiceTest(page, 'voice_test_ring', { callId: 'sip-5', appCallId: callId })

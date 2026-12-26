@@ -21,7 +21,8 @@ import {
   uniquePhone,
   ADMIN_SEED,
 } from '../../api-helpers'
-import { admitPendingMemberViaChain, founderHead, inviteFieldsViaChain, readChainViaApi, setHubMemberBundlesViaChain, signAndAppendViaApi } from '../../hub-chain-helpers'
+import { founderHead, inviteFieldsViaChain, readChainViaApi, setHubMemberBundlesViaChain, signAndAppendViaApi } from '../../hub-chain-helpers'
+import { admitPendingMemberViaChain } from '../../v2-keyring-helpers'
 import { signHubLinkMock } from '../../mocks/hub-chain-mock'
 import { CATALOG_VERSION, type HubRoleAssignment } from '@shared/permissions'
 

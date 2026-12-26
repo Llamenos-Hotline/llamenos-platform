@@ -332,7 +332,7 @@ export async function createOwnHubViaApi(
 /**
  * A hub admin of one scenario's own (#4069): a fresh identity, promoted to
  * super-admin through the dev surface, that founds the scenario's hub through
- * the API and never signs in to a browser.
+ * the API — and, with `browser`, that a page signs in as.
  *
  * Every hub the shared test admin founds makes it a chain member, and every
  * admin client of that user, in every worker, runs the admin jobs of each such
@@ -349,13 +349,22 @@ export async function createOwnHubViaApi(
  * super-admin every hub), and the shared admin is one, as is this admin: each
  * lists, polls and checks every hub the suite founds, whoever founded it.
  */
-export async function createScenarioHubAdminViaApi(request: APIRequestContext): Promise<{ seedHex: string; pubkey: string }> {
+export async function createScenarioHubAdminViaApi(
+  request: APIRequestContext,
+  /**
+   * `browser`: a page signs in as this admin (`signInScenarioHubAdmin` in
+   * helpers.ts), so the key registered is the one the webview's device holds
+   * (see {@link createBrowserVolunteerViaApi}); otherwise the raw key test
+   * code unwraps with.
+   */
+  opts: { browser?: boolean } = {},
+): Promise<{ seedHex: string; pubkey: string }> {
   const { seedHex, pubkey } = generateTestKeypair()
   const { status, data } = await devPost(request, '/test-promote-admin', { pubkey })
   if (status !== 200) throw new Error(`POST /api/test-promote-admin for a scenario hub admin returned ${status} ${JSON.stringify(data)}`)
   // A hub's admins read what the server seals for them through a registered
   // device key (#1034), as the shared admin's is registered by global-setup.
-  await registerDeviceKeyViaApi(request, seedHex)
+  await registerDeviceKeyViaApi(request, seedHex, opts.browser ? importedDeviceHpkeRecipient(seedHex).pubkeyHex : undefined)
   return { seedHex, pubkey }
 }
 
@@ -1111,7 +1120,7 @@ export async function listRolesViaApi(
  */
 export async function createRoleViaApi(
   request: APIRequestContext,
-  opts: { hubId: string; permissions: string[]; name?: string; description?: string },
+  opts: { hubId: string; permissions: string[]; name?: string; description?: string; seedHex?: string },
 ): Promise<RoleDefinition> {
   const { status, role } = await createHubRoleViaApi(request, opts.hubId, opts)
   if (status !== 201) {
@@ -1142,14 +1151,19 @@ export async function seededRoleGranting(request: APIRequestContext, permission:
 export async function createHubRoleViaApi(
   request: APIRequestContext,
   hubId: string,
-  opts: { permissions: string[]; id?: string; name?: string; description?: string },
+  opts: {
+    permissions: string[]; id?: string; name?: string; description?: string
+    /** Who defines the role: the shared test admin unless the hub has an admin of its own ({@link createScenarioHubAdminViaApi}). */
+    seedHex?: string
+  },
 ): Promise<{ status: number; role: RoleDefinition }> {
   const id = opts.id ?? `role-${crypto.randomUUID()}`
+  const seedHex = opts.seedHex ?? ADMIN_SEED
   const sealed = await sealHubValueViaApi(request, hubId, HUB_VALUE_TYPE.role, id, {
     name: opts.name ?? `Custom ${id.slice(5, 13)}`,
     description: opts.description ?? '',
-  })
-  const { status, data } = await apiPost<RoleDefinition>(request, `/hubs/${hubId}/settings/roles`, { id, permissions: opts.permissions, sealed })
+  }, seedHex)
+  const { status, data } = await apiPost<RoleDefinition>(request, `/hubs/${hubId}/settings/roles`, { id, permissions: opts.permissions, sealed }, seedHex)
   return { status, role: data }
 }
 

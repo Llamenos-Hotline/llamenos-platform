@@ -19,7 +19,6 @@ import {
   loginAsAdmin,
   TestIds,
   Timeouts,
-  resetTestState,
   useScenarioHub,
 } from './helpers'
 import { Navigation } from './pages/index'
@@ -28,7 +27,7 @@ import {
   createShiftViaApi,
   createBanViaApi,
   createReportViaApi,
-  apiGet,
+  createOwnHubViaApi,
   createContactByNameViaApi,
   enableCaseManagementViaApi,
   createEntityTypeViaApi,
@@ -99,9 +98,26 @@ test.describe.configure({ mode: 'serial' })
 test.describe('App Screenshots', () => {
   // ── Setup: seed realistic data ────────────────────────────────────
 
+  /** The hub `beforeAll` founds and seeds — what every admin capture shows. */
+  let seededHubId = ''
+
+  // Pin each page to the seeded hub before its first render (`chooseActiveHub`,
+  // src/client/lib/config.tsx). Unpinned, the shared admin — a super-admin, which
+  // is listed every hub — opened on a hub a capture before it founded with an admin
+  // of its own (`useScenarioHub`), whose keys it does not hold (#4077). A capture
+  // that calls `useScenarioHub` registers its own pin after this one, which wins.
+  test.beforeEach(async ({ page }) => {
+    await page.addInitScript((id) => {
+      (window as unknown as Record<string, unknown>).__TEST_WORKER_HUB = id
+    }, seededHubId)
+  })
+
   test.beforeAll(async ({ request }) => {
-    // Clean slate
-    await resetTestState(request)
+    // No reset here: the `bootstrap` dependency has just reset the database and
+    // had the admin's browser device write its sigchain (genesis + PUK). A
+    // second reset deleted that chain, so founding a hub below started it again
+    // from a test device, and the admin's browser refused the hub's chain
+    // ("a change nobody authorised") — every admin page after it timed out.
 
     // Create 4 volunteers with distinct names
     const volunteers = await Promise.all([
@@ -112,10 +128,11 @@ test.describe('App Screenshots', () => {
     ])
 
     // Everything below lives in the hub the admin's UI opens on: shifts, reports
-    // and records have no unscoped route (#2395, #2461).
-    const { data: hubList } = await apiGet<{ hubs: Array<{ id: string }> }>(request, '/hubs')
-    const hubId = hubList.hubs[0]?.id
-    if (!hubId) throw new Error('screenshots: the admin belongs to no hub to file shifts, reports and records in')
+    // and records have no unscoped route (#2395, #2461). The spec founds it: the
+    // reset above leaves the admin a member of no hub, and `/hubs`' first entry
+    // is whatever hub the server lists first, not necessarily one the admin is in.
+    const hubId = await createOwnHubViaApi(request, 'screenshots')
+    seededHubId = hubId
 
     // Create shifts
     await Promise.all([
@@ -233,7 +250,7 @@ test.describe('App Screenshots', () => {
   test('active call', async ({ page, request }) => {
     await page.setViewportSize(DESKTOP_SIZE)
     // A call belongs to a hub (#2460): create one, pin the client to it, log in.
-    const hubId = await useScenarioHub(page, request, 'screenshot-active-call')
+    const { hubId } = await useScenarioHub(page, request, 'screenshot-active-call')
 
     // Simulate incoming call and leave it ringing so the UI shows the call panel
     const callerNumber = uniqueCallerNumber()
@@ -257,19 +274,16 @@ test.describe('App Screenshots', () => {
 
   test('conversations', async ({ page, request }) => {
     await page.setViewportSize(DESKTOP_SIZE)
-    await loginAsAdmin(page)
-
-    // Simulate incoming SMS messages to populate conversations, in the hub the
-    // admin's UI opens on: every conversation has a hub (#2459).
-    const { data: hubList } = await apiGet<{ hubs: Array<{ id: string }> }>(request, '/hubs')
-    const hubId = hubList.hubs[0]?.id
-    if (!hubId) throw new Error('screenshots: the admin belongs to no hub to receive messages in')
+    // Every conversation has a hub (#2459): the spec's own, with the client
+    // pinned to it. Not `/hubs`' first entry — a super-admin is listed every
+    // hub the suite founds, including ones it is no member of (#4077).
+    const { hubId, adminSeed } = await useScenarioHub(page, request, 'screenshot-conversations')
     for (const msg of [
       { senderNumber: uniqueCallerNumber(), body: 'Hi, I need some support right now' },
       { senderNumber: uniqueCallerNumber(), body: 'Is there anyone available to talk?' },
       { senderNumber: uniqueCallerNumber(), body: 'Following up from yesterday' },
     ]) {
-      await simulateIncomingMessage(request, { ...msg, hubId })
+      await simulateIncomingMessage(request, { ...msg, hubId, adminSeed })
     }
 
     await Navigation.goToConversations(page)
