@@ -38,7 +38,9 @@ const execFileAsync = promisify(execFile)
  * review), installed from that tree's lockfile with `--ignore-scripts`. The
  * head commit is fetched as an object and extracted with `git archive | tar`
  * into a directory with no `.git` — files, never a checkout, never a module
- * path.
+ * path. Two named files are the exception, both fetched by `fleet-verify.yml`
+ * from the commit its own YAML came from and both owned like that YAML: the
+ * `gh-read.sh` retry helper and the pinned Bun installer (#4111).
  *
  * The first version of this design checked out the head and ran
  * `bun install` plus the CLI from it. A PR editing `package.json` (an

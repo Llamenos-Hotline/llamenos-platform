@@ -34,9 +34,6 @@ concurrency:
 permissions:
   contents: read
 
-env:
-  BUN_VERSION: "1.5.0"
-
 jobs:
   scan:
     name: Kotlin SAST (mobsfscan)
@@ -53,9 +50,7 @@ jobs:
           persist-credentials: false
 
       - name: Setup Bun
-        uses: oven-sh/setup-bun@735343b667d3e6f658f44d0eca948eb6282f2b76 # v2.0.2
-        with:
-          bun-version: ${{ env.BUN_VERSION }}
+        uses: ./.github/actions/setup-bun
 
       - name: Setup Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
