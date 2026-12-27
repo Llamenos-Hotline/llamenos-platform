@@ -1,6 +1,6 @@
 // CI-structure guards that need no `bun install`: Bun's built-in YAML parser
 // and node: built-ins only, so ci.yml's `docs-guard` job runs this file on
-// every event with nothing but setup-bun.
+// every event with nothing but the pinned Bun install (.github/actions/setup-bun).
 //
 // ── Self-hosted Mac jobs give `bun install` a per-runner BUN_TMPDIR ──────────
 //
@@ -20,16 +20,20 @@
 // tests assert the variable bun actually reads, on every job that can land on
 // that host, before the first step that could run bun.
 //
-// ── ...and setup-bun installs into a per-runner HOME ─────────────────────────
+// ── ...and each job installs its own bun, never into the shared HOME ─────────
 //
-// The same two runners are the same macOS user, so setup-bun's
-// `$HOME/.bun/bin/bun` is one file. Its cache restore is a `tar -xf -P` over
-// that file — an in-place rewrite of a signed Mach-O that the other runner may
-// be exec'ing or running (the native backend is a bun process for a whole
-// job). macOS SIGKILLs a process whose executable no longer matches its
-// signature: `bun install` died `Killed: 9` (exit 137) 40 ms in, before any
+// The same two runners are the same macOS user, so `$HOME/.bun/bin/bun` is one
+// file. oven-sh/setup-bun installed there, and its cache restore was a
+// `tar -xf -P` over that file — an in-place rewrite of a signed Mach-O that the
+// other runner may be exec'ing or running (the native backend is a bun process
+// for a whole job). macOS SIGKILLs a process whose executable no longer matches
+// its signature: `bun install` died `Killed: 9` (exit 137) 40 ms in, before any
 // test, in merge group 40438235535, 25 ms after the other runner's tar wrote
-// the file. A setup-bun step with HOME under runner.temp gets its own copy.
+// the file. The first fix pinned HOME under runner.temp on that step. Since
+// #4111 every job installs bun with .github/actions/setup-bun, which installs
+// under RUNNER_TEMP (per runner, emptied between jobs) and never touches HOME;
+// the guard below holds every Mac job to that action and the action to that
+// directory.
 //
 // ── The installed Playwright must support the image its job runs on ─────────
 //
@@ -105,7 +109,7 @@ export function canRunOnSelfHostedMac(job: Job): boolean {
 
 /** A step that runs bun, or installs it. */
 export function touchesBun(step: Step): boolean {
-  if (step.uses?.includes('oven-sh/setup-bun')) return true
+  if (installsBun(step)) return true
   // The bounded installer runs `bun install` for the job (#3312).
   if (step.uses?.startsWith('./.github/actions/bun-install')) return true
   return /(^|[^\w-])bunx?(\s|$)/m.test(step.run ?? '')
@@ -155,17 +159,26 @@ export function bunTmpdirViolations(workflows: Map<string, Workflow>): { checked
   return { checked, violations }
 }
 
-/** Does this step install bun? */
+/** The pinned action (#4111), in either of the two forms a workflow may use it. */
+const PINNED_SETUP_BUN = ['./.github/actions/setup-bun', './.setup-bun/.github/actions/setup-bun']
+
+/** Does this step install bun? Any setup-bun action counts, pinned or not. */
 export function installsBun(step: Step): boolean {
-  return step.uses?.includes('oven-sh/setup-bun') === true
+  return /setup-bun/i.test(step.uses ?? '')
 }
 
-/** Does this step install bun under a HOME that only this runner can see? */
-export function installsBunIntoPerRunnerHome(step: Step): boolean {
-  return /^\$\{\{\s*runner\.temp\s*\}\}\/\S+$/.test(String(step.env?.HOME ?? ''))
+/** Does this step install bun with the pinned action, which installs under RUNNER_TEMP? */
+export function installsBunPerJob(step: Step): boolean {
+  return PINNED_SETUP_BUN.includes(step.uses ?? '') && step.env?.HOME === undefined
 }
 
-/** Every self-hosted-Mac job whose setup-bun could rewrite a bun the co-tenant is running. */
+/** The pinned action's install directory: per runner, never HOME. */
+export function pinnedActionInstallsUnderRunnerTemp(actionYaml: string, installer: string): boolean {
+  const code = (t: string): string => t.split('\n').filter((l) => !/^\s*#/.test(l)).join('\n')
+  return code(actionYaml).includes('prefix="$RUNNER_TEMP/setup-bun"') && !/\$\{?HOME\b|~\//.test(code(installer))
+}
+
+/** Every self-hosted-Mac step that installs bun anywhere but its own per-job directory. */
 export function bunHomeViolations(workflows: Map<string, Workflow>): { checked: string[]; violations: Violation[] } {
   const checked: string[] = []
   const violations: Violation[] = []
@@ -175,8 +188,11 @@ export function bunHomeViolations(workflows: Map<string, Workflow>): { checked: 
       for (const step of (job.steps ?? []).filter(installsBun)) {
         const where = `${file}:${id}:${step.name ?? step.uses}`
         checked.push(where)
-        if (!installsBunIntoPerRunnerHome(step)) {
-          violations.push({ job: where, problem: 'setup-bun runs without HOME=${{ runner.temp }}/…, so it rewrites the shared ~/.bun/bin/bun' })
+        if (!installsBunPerJob(step)) {
+          violations.push({
+            job: where,
+            problem: `installs bun with ${step.uses}${step.env?.HOME !== undefined ? ' under a step-level HOME' : ''}, not the pinned action's per-job RUNNER_TEMP directory`,
+          })
         }
       }
     }
@@ -198,19 +214,24 @@ describe('self-hosted Mac jobs give bun install a per-runner BUN_TMPDIR', () => 
   })
 })
 
-describe('self-hosted Mac jobs install bun into a per-runner HOME', () => {
+describe('self-hosted Mac jobs install their own bun, never into the shared HOME', () => {
   const workflows = loadWorkflows()
 
-  test('finds every setup-bun step that can land on the self-hosted Mac (an empty scan would pass vacuously)', () => {
+  test('finds every bun install that can land on the self-hosted Mac (an empty scan would pass vacuously)', () => {
     const { checked } = bunHomeViolations(workflows)
     expect(checked.map((c) => c.split(':').slice(0, 2).join(':'))).toEqual(
       expect.arrayContaining(['ci.yml:ios-build-test', 'ios-e2e.yml:build', 'ios-e2e.yml:ui']),
     )
   })
 
-  test('each pins HOME under runner.temp on its setup-bun step', () => {
+  test('each installs with the pinned action', () => {
     const { violations } = bunHomeViolations(workflows)
     expect(violations).toEqual([])
+  })
+
+  test('the pinned action installs under RUNNER_TEMP and the installer never writes under HOME', () => {
+    const dir = join(import.meta.dir, '..', '.github', 'actions', 'setup-bun')
+    expect(pinnedActionInstallsUnderRunnerTemp(readFileSync(join(dir, 'action.yml'), 'utf8'), readFileSync(join(dir, 'install.sh'), 'utf8'))).toBe(true)
   })
 })
 
@@ -218,7 +239,7 @@ describe('self-hosted Mac jobs install bun into a per-runner HOME', () => {
 // Each fixture is the real defect, in miniature.
 describe('the BUN_TMPDIR check rejects the defects it was written for', () => {
   const mac = ['self-hosted', 'macOS', 'ARM64', 'ios-e2e']
-  const setupBun: Step = { name: 'Setup Bun', uses: 'oven-sh/setup-bun@x' }
+  const setupBun: Step = { name: 'Setup Bun', uses: './.github/actions/setup-bun' }
   const install: Step = { name: 'Install', run: 'bun install --frozen-lockfile' }
   const exporter: Step = {
     name: 'Give bun a per-runner temp dir',
@@ -266,24 +287,29 @@ describe('the BUN_TMPDIR check rejects the defects it was written for', () => {
   })
 })
 
-describe('the setup-bun HOME check rejects the defect it was written for', () => {
+describe('the Mac bun-install check rejects the defects it was written for', () => {
   const mac = ['self-hosted', 'macOS', 'ARM64', 'ios-e2e']
-  const shared: Step = { name: 'Setup Bun', uses: 'oven-sh/setup-bun@x', env: { TMPDIR: '${{ runner.temp }}' } }
-  const isolated: Step = { ...shared, env: { ...shared.env, HOME: '${{ runner.temp }}/bun-home' } }
+  const pinned: Step = { name: 'Setup Bun', uses: './.github/actions/setup-bun', env: { TMPDIR: '${{ runner.temp }}' } }
   const one = (job: Job) => bunHomeViolations(new Map([['w.yml', { jobs: { j: job } }]])).violations
 
-  test('a setup-bun step on the real HOME — merge group 40438235535\'s shape — is rejected', () => {
-    expect(one({ 'runs-on': mac, steps: [shared] })).toHaveLength(1)
+  test("oven-sh/setup-bun on the real HOME — merge group 40438235535's shape — is rejected", () => {
+    expect(one({ 'runs-on': mac, steps: [{ name: 'Setup Bun', uses: 'oven-sh/setup-bun@x' }] })).toHaveLength(1)
   })
 
-  test('a HOME that is not per-runner is rejected', () => {
-    const fixed = { ...shared, env: { HOME: '/opt/shared-home' } }
-    expect(one({ 'runs-on': mac, steps: [fixed] })).toHaveLength(1)
+  test('the pinned action under a step-level HOME is rejected (HOME is not what it installs under)', () => {
+    expect(one({ 'runs-on': mac, steps: [{ ...pinned, env: { HOME: '/opt/shared-home' } }] })).toHaveLength(1)
   })
 
-  test('a per-runner HOME passes, and hosted jobs are out of scope', () => {
-    expect(one({ 'runs-on': mac, steps: [isolated] })).toEqual([])
-    expect(one({ 'runs-on': 'macos-15', steps: [shared] })).toEqual([])
+  test('the pinned action passes, in either form, and hosted jobs are out of scope', () => {
+    expect(one({ 'runs-on': mac, steps: [pinned] })).toEqual([])
+    expect(one({ 'runs-on': mac, steps: [{ ...pinned, uses: './.setup-bun/.github/actions/setup-bun' }] })).toEqual([])
+    expect(one({ 'runs-on': 'macos-15', steps: [{ name: 'Setup Bun', uses: 'oven-sh/setup-bun@x' }] })).toEqual([])
+  })
+
+  test('an action that installs under HOME is rejected', () => {
+    expect(pinnedActionInstallsUnderRunnerTemp('prefix="$RUNNER_TEMP/setup-bun"', 'mkdir -p "$HOME/.bun/bin"')).toBe(false)
+    expect(pinnedActionInstallsUnderRunnerTemp('prefix="$HOME/.bun"', 'echo ok')).toBe(false)
+    expect(pinnedActionInstallsUnderRunnerTemp('prefix="$RUNNER_TEMP/setup-bun"', '# $HOME is never used\necho ok')).toBe(true)
   })
 })
 

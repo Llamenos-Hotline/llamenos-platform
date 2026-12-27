@@ -189,9 +189,6 @@ concurrency:
 
 permissions: {}  # deny-all; per-job permissions below
 
-env:
-  BUN_VERSION: "1.5.0"
-
 jobs:
   # ─── Required legs: exact parity with default setup ───────────────────
   analyze:
@@ -297,9 +294,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Setup Bun (for codegen)
-        uses: oven-sh/setup-bun@735343b667d3e6f658f44d0eca948eb6282f2b76 # v2.0.2
-        with:
-          bun-version: ${{ env.BUN_VERSION }}
+        uses: ./.github/actions/setup-bun
 
       # Decides which Kotlin the traced build uses (#3911, #4099). With the gap
       # recorded it rewrites `kotlin` in this checkout's version catalog to the
@@ -394,9 +389,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Setup Bun (for codegen)
-        uses: oven-sh/setup-bun@735343b667d3e6f658f44d0eca948eb6282f2b76 # v2.0.2
-        with:
-          bun-version: ${{ env.BUN_VERSION }}
+        uses: ./.github/actions/setup-bun
 
       - name: Install dependencies
         uses: ./.github/actions/bun-install
