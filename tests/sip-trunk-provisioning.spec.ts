@@ -25,7 +25,19 @@ interface ProvisionedTrunk {
  * A stand-in for the server and the PBX behind it: it holds the one trunk the
  * way Asterisk does, answers the status read from it, and never repeats a password.
  */
-async function mockPbx(page: Page, opts: { carrier?: 'reachable' | 'unreachable' | 'unknown' } = {}) {
+async function mockPbx(
+  page: Page,
+  opts: {
+    carrier?: 'reachable' | 'unreachable' | 'unknown'
+    /**
+     * Hold the FIRST status read open once the PBX has answered it: `started` fires when
+     * the read reaches the PBX (with nothing provisioned yet), and the answer is delivered
+     * only when `released` settles — a read that was in flight while the operator provisioned.
+     */
+    holdFirstStatusRead?: { started: () => void; released: Promise<void> }
+  } = {},
+) {
+  let firstStatusRead = true
   const provisioned: ProvisionedTrunk[] = []
   await page.route(TRUNK_ROUTE, async (route) => {
     const request = route.request()
@@ -42,7 +54,13 @@ async function mockPbx(page: Page, opts: { carrier?: 'reachable' | 'unreachable'
     }
     expect(new URL(request.url()).pathname).toBe(PLATFORM_STATUS_PATH)
     const trunk = provisioned.at(-1)
-    await route.fulfill({
+    const hold = firstStatusRead ? opts.holdFirstStatusRead : undefined
+    firstStatusRead = false
+    if (hold) {
+      hold.started()
+      await hold.released
+    }
+    const answered = route.fulfill({
       status: 200,
       contentType: 'application/json',
       body: JSON.stringify(
@@ -57,6 +75,8 @@ async function mockPbx(page: Page, opts: { carrier?: 'reachable' | 'unreachable'
           : { provisioned: false },
       ),
     })
+    // A held read may be one the page has already abandoned, and then it cannot be answered.
+    await (hold ? answered.catch(() => undefined) : answered)
   })
   return provisioned
 }
@@ -134,6 +154,28 @@ test.describe('Asterisk SIP trunk provisioning', () => {
     // The operator can tell the carrier cannot be reached from the screen alone.
     await expect(page.getByTestId('sip-trunk-status')).toHaveAttribute('data-carrier', 'unreachable')
     expect(provisioned).toEqual([{ provider: 'asterisk', domain: '198.51.100.7' }])
+  })
+
+  test('a status read that was in flight while the trunk was provisioned does not hide it', async ({ page }) => {
+    let readStarted!: () => void
+    let releaseRead!: () => void
+    const started = new Promise<void>((resolve) => { readStarted = resolve })
+    const released = new Promise<void>((resolve) => { releaseRead = resolve })
+    await mockAdminSettingsApi(page, { type: 'asterisk' })
+    const provisioned = await mockPbx(page, { holdFirstStatusRead: { started: readStarted, released } })
+    await openTelephonySection(page)
+
+    // The PBX has answered the first read — nothing provisioned — and the answer is still on its way.
+    await started
+    await page.getByTestId('sip-trunk-host').fill('198.51.100.7')
+    await page.getByTestId('sip-trunk-provision').click()
+    await expect.poll(() => provisioned.length).toBe(1)
+    releaseRead()
+
+    // What the operator sees is what the PBX holds now, not what it held when that read began.
+    await expect(page.getByTestId('sip-trunk-status')).toHaveAttribute('data-provisioned', 'true')
+    await expect(page.getByTestId('sip-trunk-status')).toHaveAttribute('data-authentication', 'ip')
+    await expect(page.getByTestId('sip-trunk-held-host')).toHaveText('198.51.100.7')
   })
 
   test('a registration trunk cannot be provisioned without both carrier credentials', async ({ page }) => {

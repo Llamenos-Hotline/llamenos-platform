@@ -36,11 +36,20 @@ export function useSipTrunkStatus(enabled: boolean) {
   })
 }
 
-/** Provision the trunk, then read back what the PBX now holds. */
+/**
+ * Provision the trunk, then read back what the PBX now holds. A status read still in
+ * flight began before the write, so its answer is the old one: cancel it first. An
+ * invalidation alone would join that read instead of starting a new one whenever the
+ * query has no data yet, and the page would keep showing "no trunk" for a trunk the PBX has.
+ */
 export function useProvisionSipTrunk() {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: createSipTrunk,
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: providerSetupKeys.sipTrunk() }),
+    onSuccess: async () => {
+      const queryKey = providerSetupKeys.sipTrunk()
+      await queryClient.cancelQueries({ queryKey })
+      await queryClient.invalidateQueries({ queryKey })
+    },
   })
 }
