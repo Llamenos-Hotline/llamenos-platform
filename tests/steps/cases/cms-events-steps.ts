@@ -46,10 +46,12 @@ async function ensureEventEntityType(
   request: APIRequestContext,
   casesWorld: { eventEntityTypeId?: string },
   workerHub: string,
+  /** Who seeds the hub: the shared admin, or a scenario hub's own admin (`useScenarioHub`). */
+  adminSeed: string = ADMIN_NSEC,
 ): Promise<string> {
   if (casesWorld.eventEntityTypeId) return casesWorld.eventEntityTypeId
 
-  const types = await listEntityTypesViaApi(request, workerHub)
+  const types = await listEntityTypesViaApi(request, workerHub, adminSeed)
   const eventType = types.find(et => {
     const cat = (et as { category?: string }).category
     const name = (et as { name?: string }).name
@@ -65,7 +67,7 @@ async function ensureEventEntityType(
         { value: 'active', label: 'Active', order: 0 },
         { value: 'concluded', label: 'Concluded', order: 1, isClosed: true },
       ],
-    })) as { id: string }).id
+    }, adminSeed)) as { id: string }).id
     casesWorld.eventEntityTypeId = id
     return id
   }
@@ -77,7 +79,7 @@ async function ensureEventEntityType(
   if (!statuses.some(s => s.value === 'concluded')) {
     await updateEntityTypeViaApi(request, eventType.id, {
       statuses: [...statuses, { value: 'concluded', label: 'Concluded', order: statuses.length, isClosed: true }],
-    }, ADMIN_NSEC, workerHub)
+    }, adminSeed, workerHub)
   }
 
   casesWorld.eventEntityTypeId = eventType.id
@@ -113,9 +115,9 @@ Given('no events have been created', async ({ page, backendRequest: request, cas
   // shard rather than about the app: the worker hub is shared by every scenario
   // the worker runs, two of which (in this file) create events. Own the hub
   // instead, and seed it with an event type and no records.
-  const hubId = await useScenarioHub(page, request, 'events-empty')
+  const { hubId, adminSeed } = await useScenarioHub(page, request, 'events-empty')
   casesWorld.eventEntityTypeId = ''
-  await ensureEventEntityType(request, casesWorld, hubId)
+  await ensureEventEntityType(request, casesWorld, hubId, adminSeed)
 })
 
 Given('events exist', async ({ backendRequest: request, casesWorld, workerHub }) => {

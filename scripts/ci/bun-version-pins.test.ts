@@ -10,11 +10,12 @@
  *
  *   * .mise.toml is the source of truth for the version — an exact x.y.z,
  *     never a range or alias (#3885);
+ *   * CI's Bun installer, .github/actions/setup-bun/install.sh (#4111), must
+ *     pin exactly it (`BUN_VERSION=` there, beside the archive digests; the
+ *     install method itself is scripts/ci/bun-pinned-install.test.ts's rail);
  *   * every `BUN_VERSION:` env and every literal `bun-version:` input in
  *     .github/workflows/ and .github/actions/ must equal it (an
  *     `${{ env.BUN_VERSION }}` reference is fine — the env it names is checked);
- *   * every `oven-sh/setup-bun` step must set an explicit `bun-version` — no
- *     bare step (installs latest) and no `bun-version-file` indirection;
  *   * every `FROM oven/bun:` base in every tracked Dockerfile must be that
  *     version (or its -slim variant), pinned by a sha256 digest, and all
  *     references to the same tag must agree on ONE digest. `--platform=…`
@@ -23,9 +24,9 @@
  *     `oven/bun:` text in a shape the parser does not recognise fails the
  *     guard rather than passing silently (docs/ holds historical prose and
  *     is exempt; comment lines are prose, not pins);
- *   * Dockerfile.ci-base's `ARG BUN_VERSION` (the bun.sh installer pin), the
- *     telephony wire scripts' BUN_IMAGE and scripts/update-image-digests.sh's
- *     oven/bun tags must agree too.
+ *   * the telephony wire scripts' BUN_IMAGE and scripts/update-image-digests.sh's
+ *     oven/bun tags must agree too (Dockerfile.ci-base installs with install.sh,
+ *     so its Bun is install.sh's pin).
  *
  * The text-lockfile migration (#3883) renamed the root lockfile to bun.lock;
  * its lockfile-shape rail is scripts/ci/text-lockfile.test.ts. This guard
@@ -157,7 +158,9 @@ describe('one Bun version everywhere (#3865)', () => {
         if (pin.value !== expected) wrong.push(`${file}:${pin.line}: ${pin.kind} = ${pin.value} (expected ${expected})`)
       }
     }
-    expect(pins, 'no bun-version/BUN_VERSION pin found — the guard would pass vacuously').toBeGreaterThan(20)
+    // #4111 left only the envs a script still reads (fleet-review's host-Bun
+    // probe, release.yml's manifest); the installs carry no version input.
+    expect(pins, 'no bun-version/BUN_VERSION pin found — the guard would pass vacuously').toBeGreaterThan(1)
     expect(wrong, 'Bun pins disagreeing with .mise.toml — bump every pin in one PR').toEqual([])
   })
 
@@ -209,30 +212,9 @@ describe('one Bun version everywhere (#3865)', () => {
     expect(unaccounted, 'oven/bun references the guard does not parse — extend imageRefs (or move prose to docs/)').toEqual([])
   })
 
-  it('every oven-sh/setup-bun step pins bun-version explicitly', () => {
-    interface UsesStep { name?: string; uses?: string; with?: Record<string, unknown> }
-    const files = [...yamlFiles('.github/workflows'), ...yamlFiles('.github/actions')]
-    const wrong: string[] = []
-    let steps = 0
-    for (const file of files) {
-      const doc = Bun.YAML.parse(read(file)) as { jobs?: Record<string, { steps?: UsesStep[] }>; runs?: { steps?: UsesStep[] } }
-      const all = [...Object.values(doc.jobs ?? {}).flatMap((j) => j.steps ?? []), ...(doc.runs?.steps ?? [])]
-      for (const s of all) {
-        if (!s.uses?.startsWith('oven-sh/setup-bun@')) continue
-        steps++
-        const w = s.with ?? {}
-        if (w['bun-version-file'] !== undefined) wrong.push(`${file}: step "${s.name}" uses bun-version-file — pin bun-version explicitly`)
-        if (typeof w['bun-version'] !== 'string' || w['bun-version'].trim() === '')
-          wrong.push(`${file}: step "${s.name}" has no explicit bun-version (a bare setup-bun installs latest)`)
-      }
-    }
-    expect(steps, 'no setup-bun steps found — the guard would pass vacuously').toBeGreaterThan(10)
-    expect(wrong, 'setup-bun steps without an explicit bun-version pin').toEqual([])
-  })
-
-  it("Dockerfile.ci-base's installer ARG matches the pin", () => {
-    const m = /^ARG\s+BUN_VERSION=(\S+)/m.exec(read('deploy/docker/Dockerfile.ci-base'))
-    expect(m, 'Dockerfile.ci-base must carry ARG BUN_VERSION').not.toBeNull()
-    expect((m as RegExpExecArray)[1]).toBe(expected)
+  it("CI's Bun installer (install.sh, #4111) pins exactly that version", () => {
+    const m = /^BUN_VERSION=(\S+)$/m.exec(read('.github/actions/setup-bun/install.sh'))
+    expect(m, '.github/actions/setup-bun/install.sh must carry BUN_VERSION=<version>').not.toBeNull()
+    expect((m as RegExpExecArray)[1], 'bump install.sh (version AND digests) with .mise.toml').toBe(expected)
   })
 })

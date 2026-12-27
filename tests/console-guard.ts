@@ -70,6 +70,15 @@ export const EXPECTED_CONSOLE_ERRORS: readonly ExpectedConsoleError[] = [
   },
   {
     // Chromium logs every non-2xx response, whether or not the app handles it.
+    // A hub with no enrolled recovery group gets a 404 from
+    // apps/worker/routes/recovery-group.ts; getRecoveryGroup maps exactly that
+    // response to null (src/client/lib/api/recovery.ts).
+    message: /^Failed to load resource: the server responded with a status of 404 \(Not Found\)$/,
+    source: /\/api\/recovery-group\/[0-9a-f-]{36}$/,
+    reason: 'no enrolled recovery group is a 404 by contract; the client maps it to null',
+  },
+  {
+    // Chromium logs every non-2xx response, whether or not the app handles it.
     // `POST /api/users/:pubkey/sigchain` refuses an append whose seq or prevHash
     // is not the chain head with a 409 (`appendValidatedSigchainLink`): another
     // window of the same user appended first. `retryOnChainConflict`

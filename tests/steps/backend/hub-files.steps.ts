@@ -22,7 +22,8 @@ import {
   adminPlaceholderEnvelopes,
   type UploadedTestFile,
 } from '../../api-helpers'
-import { admitPendingMemberViaChain, inviteFieldsViaChain } from '../../hub-chain-helpers'
+import { inviteFieldsViaChain } from '../../hub-chain-helpers'
+import { admitPendingMemberViaChain } from '../../v2-keyring-helpers'
 import { hpkeRecipientForSeed, unwrapKey, decryptContent } from '../../crypto-helpers'
 import { bytesToHex } from '@shared/encoding'
 import { LABEL_FILE_KEY } from '@shared/crypto-labels'

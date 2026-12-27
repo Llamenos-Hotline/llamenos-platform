@@ -25,7 +25,6 @@ use aes_gcm::{
     Aes256Gcm, Nonce,
 };
 use ed25519_dalek::{SigningKey, VerifyingKey};
-use rand::Rng;
 use serde::{Deserialize, Serialize};
 use x25519_dalek::{PublicKey as X25519PublicKey, StaticSecret as X25519Secret};
 use zeroize::{Zeroize, Zeroizing};
@@ -152,12 +151,15 @@ impl DeviceSecrets {
     /// signing seed, or the seeds a provisioning bundle carries), completed
     /// with a freshly drawn X-Wing seed. This is how such a device is created:
     /// it is the one moment its X-Wing key is drawn.
-    pub fn with_fresh_kem_seed(signing_seed: &[u8; 32], encryption_seed: &[u8; 32]) -> Self {
-        DeviceSecrets {
+    pub fn with_fresh_kem_seed(
+        signing_seed: &[u8; 32],
+        encryption_seed: &[u8; 32],
+    ) -> Result<Self, CryptoError> {
+        Ok(DeviceSecrets {
             signing_seed: *signing_seed,
             encryption_seed: *encryption_seed,
-            kem_seed: rand::rngs::OsRng.gen(),
-        }
+            kem_seed: crate::rng::array()?,
+        })
     }
 
     /// Secrets for an imported single-seed identity: the X25519 seed is derived
@@ -173,25 +175,25 @@ impl DeviceSecrets {
     /// instead of receiving it holds the wrong X25519 key and silently decrypts
     /// nothing, and the derivation collapses PROTOCOL.md §2.11's independence
     /// guarantee (holding the signing seed means holding the decryption key).
-    pub fn imported_from_signing_seed(signing_seed: &[u8; 32]) -> Self {
+    pub fn imported_from_signing_seed(signing_seed: &[u8; 32]) -> Result<Self, CryptoError> {
         let hk = hkdf::Hkdf::<sha2::Sha256>::new(None, signing_seed);
         let mut encryption_seed = zeroize::Zeroizing::new([0u8; 32]);
         hk.expand(
             crate::labels::LABEL_DEVICE_ENCRYPTION_SEED.as_bytes(),
             encryption_seed.as_mut_slice(),
         )
-        .expect("HKDF-SHA256 expands 32 bytes");
+        .map_err(|_| CryptoError::HkdfExpandError)?;
         Self::with_fresh_kem_seed(signing_seed, &encryption_seed)
     }
 
     /// A new device's secrets: all three seeds drawn from the OS RNG, each
     /// straight into its field.
-    pub fn generate() -> Self {
-        DeviceSecrets {
-            signing_seed: rand::rngs::OsRng.gen(),
-            encryption_seed: rand::rngs::OsRng.gen(),
-            kem_seed: rand::rngs::OsRng.gen(),
-        }
+    pub fn generate() -> Result<Self, CryptoError> {
+        Ok(DeviceSecrets {
+            signing_seed: crate::rng::array()?,
+            encryption_seed: crate::rng::array()?,
+            kem_seed: crate::rng::array()?,
+        })
     }
 
     /// Secrets read back from a stored seed blob: signing, X25519 and X-Wing
@@ -249,7 +251,7 @@ pub fn generate_device_keys(
     // `DeviceSecrets` is zeroize-on-drop and owns the only copy: seeds are
     // drawn straight into it, so it is wiped on every path (including the `?`
     // on the encrypt below).
-    let secrets = DeviceSecrets::generate();
+    let secrets = DeviceSecrets::generate()?;
 
     let state = DeviceKeyState::of(device_id, &secrets);
 
@@ -381,10 +383,8 @@ pub(crate) fn encrypt_device_secrets(
     credential: &str,
     state: &DeviceKeyState,
 ) -> Result<EncryptedDeviceKeys, CryptoError> {
-    let mut salt = [0u8; 32];
-    getrandom::getrandom(&mut salt).expect("getrandom failed");
-    let mut nonce_bytes = [0u8; 12];
-    getrandom::getrandom(&mut nonce_bytes).expect("getrandom failed");
+    let salt: [u8; 32] = crate::rng::array()?;
+    let nonce_bytes: [u8; 12] = crate::rng::array()?;
     encrypt_device_secrets_with(secrets, credential, state, &salt, &nonce_bytes)
 }
 
@@ -532,10 +532,10 @@ mod tests {
     fn a_blob_without_an_xwing_seed_is_refused() {
         // A 64-byte blob — signing and X25519 seeds only, the shape written
         // before X-Wing keys existed — is never completed at unlock.
-        let secrets = DeviceSecrets::generate();
+        let secrets = DeviceSecrets::generate().unwrap();
         let state = DeviceKeyState::of("two-seed-dev", &secrets);
-        let salt: [u8; 32] = rand::rngs::OsRng.gen();
-        let nonce: [u8; 12] = rand::rngs::OsRng.gen();
+        let salt: [u8; 32] = crate::rng::array().unwrap();
+        let nonce: [u8; 12] = crate::rng::array().unwrap();
         let kek = derive_kek("12345678", &salt).unwrap();
         let cipher = Aes256Gcm::new_from_slice(kek.as_slice()).unwrap();
         let mut two_seeds = Vec::with_capacity(64);
@@ -594,8 +594,8 @@ mod tests {
 
     #[test]
     fn with_fresh_kem_seed_keeps_the_given_seeds_and_draws_the_third() {
-        let a = DeviceSecrets::with_fresh_kem_seed(&[1u8; 32], &[2u8; 32]);
-        let b = DeviceSecrets::with_fresh_kem_seed(&[1u8; 32], &[2u8; 32]);
+        let a = DeviceSecrets::with_fresh_kem_seed(&[1u8; 32], &[2u8; 32]).unwrap();
+        let b = DeviceSecrets::with_fresh_kem_seed(&[1u8; 32], &[2u8; 32]).unwrap();
         assert_eq!(a.signing_seed, [1u8; 32]);
         assert_eq!(a.encryption_seed, [2u8; 32]);
         assert_ne!(
@@ -614,8 +614,8 @@ mod tests {
                 .unwrap()
                 .try_into()
                 .unwrap();
-        let a = DeviceSecrets::imported_from_signing_seed(&seed);
-        let b = DeviceSecrets::imported_from_signing_seed(&seed);
+        let a = DeviceSecrets::imported_from_signing_seed(&seed).unwrap();
+        let b = DeviceSecrets::imported_from_signing_seed(&seed).unwrap();
         assert_eq!(a.signing_seed, seed);
         assert_eq!(
             hex::encode(a.encryption_pubkey().to_bytes()),

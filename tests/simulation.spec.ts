@@ -42,20 +42,16 @@ import { createUserViaApi } from './api-helpers'
  * hub comes from the user's memberships (#1708) the client is always in a real
  * hub, so the simulation has to name the same one.
  *
- * `useScenarioHub` creates a hub, grants the admin membership, pins the client
- * to it and logs in; the returned id is what every simulate call below passes.
+ * `useScenarioHub` signs in a hub admin of the scenario's own, founds a hub as
+ * them, pins the client to it and logs in; the returned id is what every
+ * simulate call below passes. The shared admin is not a member of that hub, so
+ * everything done in it as an admin — creating a member, giving a thread its
+ * reader groups — is done as the returned `adminSeed` (#4077).
  */
-async function simulationHub(
-  page: import('@playwright/test').Page,
-  request: import('@playwright/test').APIRequestContext,
-  name: string,
-): Promise<string> {
-  return useScenarioHub(page, request, name)
-}
 
 test.describe('Call Simulation', () => {
   test('simulated incoming call appears in call history', async ({ page, request }) => {
-    const hubId = await simulationHub(page, request, 'sim-call-history')
+    const { hubId } = await useScenarioHub(page, request, 'sim-call-history')
     const callerNumber = uniqueCallerNumber()
 
     // Simulate an incoming call
@@ -83,7 +79,7 @@ test.describe('Call Simulation', () => {
   })
 
   test('simulated incoming call can be answered and ended', async ({ page, request }) => {
-    const hubId = await simulationHub(page, request, 'sim-answer-end')
+    const { hubId, adminSeed } = await useScenarioHub(page, request, 'sim-answer-end')
     const callerNumber = uniqueCallerNumber()
 
     // Create a volunteer to answer the call — IN the hub the call arrives in,
@@ -91,6 +87,7 @@ test.describe('Call Simulation', () => {
     const volunteer = await createUserViaApi(request, {
       name: `SimVol ${Date.now()}`,
       hubId,
+      hubAdminSeed: adminSeed,
     })
 
     // Simulate incoming call
@@ -121,7 +118,7 @@ test.describe('Call Simulation', () => {
   })
 
   test('simulated call goes to voicemail when unanswered', async ({ page, request }) => {
-    const hubId = await simulationHub(page, request, 'sim-voicemail')
+    const { hubId } = await useScenarioHub(page, request, 'sim-voicemail')
     const callerNumber = uniqueCallerNumber()
 
     const { callId } = await simulateIncomingCall(request, {
@@ -142,7 +139,7 @@ test.describe('Call Simulation', () => {
   })
 
   test('multiple simulated calls appear in call history', async ({ page, request }) => {
-    const hubId = await simulationHub(page, request, 'sim-multi-call')
+    const { hubId } = await useScenarioHub(page, request, 'sim-multi-call')
     // Create three calls with different outcomes
     const call1 = await simulateIncomingCall(request, {
       callerNumber: uniqueCallerNumber(),
@@ -178,7 +175,7 @@ test.describe('Call Simulation', () => {
 
 test.describe('Message Simulation', () => {
   test('simulated incoming SMS creates a conversation', async ({ page, request }) => {
-    const hubId = await simulationHub(page, request, 'sim-sms')
+    const { hubId, adminSeed } = await useScenarioHub(page, request, 'sim-sms')
     const senderNumber = uniqueCallerNumber()
     const messageBody = `Test SMS ${Date.now()}`
 
@@ -188,6 +185,7 @@ test.describe('Message Simulation', () => {
       body: messageBody,
       channel: 'sms',
       hubId,
+      adminSeed,
     })
     expect(conversationId).toBeTruthy()
     expect(messageId).toBeTruthy()
@@ -205,7 +203,7 @@ test.describe('Message Simulation', () => {
   })
 
   test('simulated incoming WhatsApp message creates a conversation', async ({ page, request }) => {
-    const hubId = await simulationHub(page, request, 'sim-whatsapp')
+    const { hubId, adminSeed } = await useScenarioHub(page, request, 'sim-whatsapp')
     const senderNumber = uniqueCallerNumber()
     const messageBody = `WhatsApp test ${Date.now()}`
 
@@ -214,6 +212,7 @@ test.describe('Message Simulation', () => {
       body: messageBody,
       channel: 'whatsapp',
       hubId,
+      adminSeed,
     })
     expect(conversationId).toBeTruthy()
     expect(messageId).toBeTruthy()
@@ -229,7 +228,7 @@ test.describe('Message Simulation', () => {
   })
 
   test('multiple messages from same sender appear in one conversation', async ({ page, request }) => {
-    const hubId = await simulationHub(page, request, 'sim-multi-msg')
+    const { hubId, adminSeed } = await useScenarioHub(page, request, 'sim-multi-msg')
     const senderNumber = uniqueCallerNumber()
 
     // Send two messages from the same number
@@ -238,12 +237,14 @@ test.describe('Message Simulation', () => {
       body: `First message ${Date.now()}`,
       channel: 'sms',
       hubId,
+      adminSeed,
     })
     const msg2 = await simulateIncomingMessage(request, {
       senderNumber,
       body: `Second message ${Date.now()}`,
       channel: 'sms',
       hubId,
+      adminSeed,
     })
 
     // Both messages should be in the same conversation
@@ -290,12 +291,13 @@ test.describe('Simulation endpoint validation', () => {
   })
 
   test('incoming message requires senderNumber and body', async ({ page, request }) => {
-    const hubId = await simulationHub(page, request, 'sim-msg-empty')
+    const { hubId, adminSeed } = await useScenarioHub(page, request, 'sim-msg-empty')
     try {
       await simulateIncomingMessage(request, {
         senderNumber: '',
         body: '',
         hubId,
+        adminSeed,
       })
       expect(true).toBe(false)
     } catch (err) {
