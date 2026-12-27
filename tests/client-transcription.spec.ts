@@ -2,30 +2,6 @@ import { test, expect } from './console-guard'
 import { loginAsAdmin, navigateAfterLogin } from './helpers'
 
 test.describe('Client-side transcription settings', () => {
-  test.beforeEach(async ({ page }) => {
-    await page.route(/\/api\/recovery-group\/[0-9a-f-]{36}$/, async (route) => {
-      const hubId = new URL(route.request().url()).pathname.split('/').pop()!
-      await route.fulfill({
-        status: 200,
-        contentType: 'application/json',
-        body: JSON.stringify({
-          hubId,
-          groupPublicKey: '00'.repeat(32),
-          threshold: 2,
-          totalShares: 3,
-          shareCommitments: ['share-1', 'share-2', 'share-3'],
-          duressCommitments: null,
-          sigchainLinkHash: 'genesis',
-          delayHours: 24,
-          emergencyFloorHours: 4,
-          createdAt: '2026-01-01T00:00:00.000Z',
-          rotatedAt: null,
-          shareHolderLiveness: [],
-        }),
-      })
-    })
-  })
-
   test('can enable and configure client-side transcription', async ({ page }) => {
     await loginAsAdmin(page)
     await navigateAfterLogin(page, '/settings?section=transcription')

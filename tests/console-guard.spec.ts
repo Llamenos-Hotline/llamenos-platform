@@ -57,6 +57,26 @@ test.describe('console-error guard', () => {
     expect(() => watch.assertClean()).toThrow(/still uncaught/)
   })
 
+  test('an unenrolled recovery group is a contract 404, without tolerating other missing resources', async ({ page, context }) => {
+    const watch = watchConsole(context)
+    const recoveryGroupUrl = 'http://guard.test/api/recovery-group/123e4567-e89b-42d3-a456-426614174000'
+    await page.route('http://guard.test/**', (route) => {
+      const url = route.request().url()
+      return url.endsWith('/')
+        ? route.fulfill({
+            status: 200,
+            contentType: 'text/html',
+            body: '<img src="/api/recovery-group/123e4567-e89b-42d3-a456-426614174000"><img src="/api/other">',
+          })
+        : route.fulfill({ status: 404, body: 'missing' })
+    })
+    await page.goto('http://guard.test/')
+    await expect.poll(() => watch.all().length).toBe(2)
+    expect(watch.tolerated().map((t) => t.finding.source)).toEqual([recoveryGroupUrl])
+    expect(watch.unexpected().map((f) => f.source)).toEqual(['http://guard.test/api/other'])
+    expect(() => watch.assertClean()).toThrow(/api\/other/)
+  })
+
   test('an HTTP error from a declared request is tolerated, the same status from another request is not', async ({ page, context }) => {
     const watch = watchConsole(context)
     watch.expect({
