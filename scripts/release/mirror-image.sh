@@ -4,7 +4,7 @@
 # the copy.
 #
 #   scripts/release/mirror-image.sh [--repo <owner>/<repo>] [--source <image>] \
-#       <version> <destination-repository>
+#       [--digest sha256:<hex>] <version> <destination-repository>
 #
 # Example:
 #   scripts/release/mirror-image.sh 1.2.3 <your-registry>/<path>/llamenos-platform
@@ -36,6 +36,12 @@
 # <version> is the release without its leading `v` (0.23.2), as the image tags
 # are. --source defaults to ghcr.io/<owner>/<repo>, lowercased.
 #
+# What the verification does NOT bind: that the digest is the one released as
+# <version>. The signature proves this repository's release workflow built the
+# image; it does not say which release, so a tag moved to an older image the
+# workflow also signed would verify. If you hold the expected digest from another
+# channel, pass --digest and the copy stops unless the tag resolves to it.
+#
 # Exit status: 0 = mirrored and verified, 1 = a step failed, 2 = usage/environment.
 
 set -euo pipefail
@@ -43,6 +49,7 @@ set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="${LLAMENOS_REPO:-Llamenos-Hotline/llamenos-platform}"
 SOURCE=""
+EXPECTED_DIGEST=""
 
 usage() {
   sed -n '2,/^set -euo/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'
@@ -69,6 +76,11 @@ while [ $# -gt 0 ]; do
     --source)
       [ $# -ge 2 ] || die "--source needs an image repository"
       SOURCE="$2"
+      shift 2
+      ;;
+    --digest)
+      [ $# -ge 2 ] || die "--digest needs sha256:<hex>"
+      EXPECTED_DIGEST="$2"
       shift 2
       ;;
     -h | --help)
@@ -136,6 +148,9 @@ case "$DIGEST" in
   *) fail "${SOURCE}:${VERSION} resolved to '${DIGEST}', not a sha256 digest" ;;
 esac
 echo "mirror-image: ${SOURCE}:${VERSION} is ${DIGEST}"
+if [ -n "$EXPECTED_DIGEST" ] && [ "$DIGEST" != "$EXPECTED_DIGEST" ]; then
+  fail "${SOURCE}:${VERSION} is ${DIGEST}, not the expected ${EXPECTED_DIGEST}; nothing was copied"
+fi
 
 "$HERE/verify-image.sh" --repo "$REPO" "${SOURCE}@${DIGEST}" ||
   fail "the source image does not verify; nothing was copied"

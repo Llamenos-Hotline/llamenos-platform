@@ -124,6 +124,8 @@ gh attestation verify oci://ghcr.io/<owner>/llamenos-platform@sha256:<digest> \
 
 A failure means the image was not built and signed by that workflow. Do not run it.
 
+A pass means that workflow built and signed those bytes. It does not say *which release* they are: a tag moved to an older image the same workflow also signed would still verify. So take the digest from a source you trust for that release, not from the tag alone, and pin it.
+
 #### Pulling from a mirror
 
 The registry that serves an image decides whether you can fetch it, never whether you can trust it. A mirror is a digest-identical copy of the GHCR image **with its referrers**, so the same checks pass against the mirror and need nothing from GHCR:
@@ -140,7 +142,7 @@ To run a mirror of your own, any registry that implements the OCI 1.1 distributi
 scripts/release/mirror-image.sh <version> <your-registry>/<path>/llamenos-platform
 ```
 
-It resolves the version to a digest, verifies the GHCR image at that digest, copies the digest and every referrer with `oras cp --recursive`, checks that your tag resolves to the same digest, verifies the copy from your registry alone, and prints the `@sha256` reference to put in `llamenos_app_image`. It needs `oras`, `cosign` and `gh` on `PATH`. Copy with a tool that moves referrers; `docker pull` / `docker push`, `skopeo copy` and `crane copy` copy the image only, and the copy then fails `cosign verify` with `no signatures found`.
+It resolves the version to a digest, verifies the GHCR image at that digest, copies the digest and every referrer with `oras cp --recursive`, checks that your tag resolves to the same digest, verifies the copy from your registry alone, and prints the `@sha256` reference to put in `llamenos_app_image`. If you already hold the release's digest, pass `--digest sha256:<digest>` and it refuses to copy anything else. It needs `oras`, `cosign` and `gh` on `PATH`. Copy with a tool that moves referrers; `docker pull` / `docker push`, `skopeo copy` and `crane copy` copy the image only, and the copy then fails `cosign verify` with `no signatures found`.
 
 The project's own mirror, where there is one, is published operator-side after each release.
 

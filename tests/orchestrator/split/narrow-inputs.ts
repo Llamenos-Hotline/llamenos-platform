@@ -70,9 +70,11 @@ export const NARROW_INPUTS: readonly string[] = [
   'scripts/lib/ios-build-data.sh',
   'scripts/lib/server-hash-keys.sh',
   'scripts/lib/worktree-db.sh',
+  'scripts/release/mirror-image.sh',
   'scripts/release/promote-release.sh',
   'scripts/release/release-assets.sh',
   'scripts/release/sign-artifacts.sh',
+  'scripts/release/verify-image.sh',
   // The site constants the release-address tests compare against.
   'site/src/config.ts',
 ]
