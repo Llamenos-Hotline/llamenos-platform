@@ -76,8 +76,9 @@ describe('purgeHub covers every hub-scoped table', () => {
     for (const name of PURGE_HUB_OUTLIVES_HUB_TABLES) {
       const config = real.get(name)
       expect(config, `${name} is not a table`).toBeDefined()
-      expect(config!.columns.some((c) => c.name === 'hub_id'), `${name} has no hub_id`).toBe(true)
-      const cascadedFromHub = config!.foreignKeys.some((fk) => {
+      if (!config) continue
+      expect(config.columns.some((c) => c.name === 'hub_id'), `${name} has no hub_id`).toBe(true)
+      const cascadedFromHub = config.foreignKeys.some((fk) => {
         const ref = fk.reference()
         return getTableConfig(ref.foreignTable).name === 'hubs' && fk.onDelete === 'cascade'
       })
