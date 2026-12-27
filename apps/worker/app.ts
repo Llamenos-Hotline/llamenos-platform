@@ -27,6 +27,7 @@ import messagingRoutes from './messaging/router'
 import conversationsRoutes from './routes/conversations'
 import uploadsRoutes from './routes/uploads'
 import filesRoutes from './routes/files'
+import sealedFilesRoutes from './routes/sealed-files'
 import reportsRoutes from './routes/reports'
 import setupRoutes from './routes/setup'
 import provisioningRoutes from './routes/provisioning'
@@ -328,6 +329,7 @@ hubScoped.route('/calls', callsRoutes)
 hubScoped.route('/audit', auditRoutes)
 hubScoped.route('/conversations', conversationsRoutes)
 hubScoped.route('/uploads', uploadsRoutes)
+hubScoped.route('/files', sealedFilesRoutes)
 hubScoped.route('/files', filesRoutes)
 hubScoped.route('/reports', reportsRoutes)
 hubScoped.route('/blasts', blastsRoutes)

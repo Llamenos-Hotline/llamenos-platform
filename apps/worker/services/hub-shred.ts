@@ -26,6 +26,9 @@ import {
   type EnvelopeClearValue,
   type HubScope,
 } from './hub-shred-targets'
+import { deleteBlobPrefix } from '../lib/blob-prefix'
+import type { BlobStorage } from '../types'
+import { hubPrefix } from '@protocol/schemas/sealed-files'
 import type { AuditService } from './audit'
 import { lockHubChainExclusive } from './hub-chain'
 import type { ProviderMediaEraser } from './provider-recordings'
@@ -37,6 +40,8 @@ const logger = createLogger('services.hub-shred')
 /** Minimal blob-store surface — matches Env.BLOB_STORAGE (types/infra.ts). */
 export interface BlobMirrorStore {
   delete(key: string): Promise<void>
+  /** Present on the real store: lets a shred delete v2 file segments by the hub's prefix and prove the listing empty (#3245). */
+  list?: BlobStorage['list']
 }
 
 /**
@@ -122,6 +127,10 @@ export class HubShredService {
     }
 
     let fileIds: string[] = []
+    // v2 file segments are objects under one hub prefix (F7), deleted BEFORE the
+    // rows that describe them: a crash in between leaves rows with no blobs,
+    // which a re-run finishes, never blobs no row names.
+    if (this.blobStorage?.list) await deleteBlobPrefix({ delete: k => this.blobStorage!.delete(k), list: this.blobStorage.list }, hubPrefix(hubId))
     let rowsAffected = 0
     let mirrorMarkerId: string | null = null
     // postgres-js reports affected-row counts on RowList; other drivers may
@@ -232,6 +241,10 @@ export class HubShredService {
         mirrorMarkerId = marker?.id ?? null
       }
     })
+
+    // A second pass after commit: an upload that landed a segment while the
+    // shred ran is removed too, and the listing proves the prefix is empty.
+    if (this.blobStorage?.list) await deleteBlobPrefix({ delete: k => this.blobStorage!.delete(k), list: this.blobStorage.list }, hubPrefix(hubId))
 
     // Object storage is not transactional — delete the mirrors now.
     if (fileIds.length > 0) {

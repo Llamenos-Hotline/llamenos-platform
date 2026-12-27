@@ -1,0 +1,400 @@
+/**
+ * v2 files (#3245, files spec #3007 §9 "at the server boundary"), against a real
+ * database, an in-memory bucket and the real crate on both sides: the clients'
+ * seals are the crate's own keyring (`mockClientCall`), and the server's layout,
+ * Merkle root and signature checks run through `ffi_file`.
+ *
+ * - the header guard: a file tier sealed to anyone but the parent's declared
+ *   readers is refused, as is a summary hash that is not the summary blob's;
+ * - the upload protocol: idempotent segments (same bytes a no-op, different bytes
+ *   409), out-of-range and wrong-length segments refused, complete a
+ *   compare-and-set that needs every segment and a valid uploader signature;
+ * - access: a member of the parent's readers reads it, nobody else does;
+ * - quota and per-file maximum are 413s, never truncation;
+ * - deletion leaves NOTHING under the prefix, proved by listing the bucket: a
+ *   file, its parent, its hub, and a stale pending upload.
+ *
+ * Needs DATABASE_URL (a per-run database, #2912). MUST run under `bun test`.
+ */
+import { afterAll, describe, expect, it } from 'bun:test'
+import { eq, inArray, sql } from 'drizzle-orm'
+import { ed25519, x25519 } from '@noble/curves/ed25519.js'
+import { ml_kem768_x25519 } from '@noble/post-quantum/hybrid.js'
+import { sha256 } from '@noble/hashes/sha2.js'
+import { bytesToHex, hexToBytes, randomBytes } from '@noble/hashes/utils.js'
+import '../../db/pg-array-patch'
+import { createDatabase } from '../../db'
+import { auditLog, conversations, envelopeRevocationJobs, hubSettings, hubs, sealedFileTombstones, sealedFiles, sigchainLinks, users } from '../../db/schema'
+import { createSettingsDomain } from '../../services/settings-domain'
+import { HubChainService } from '../../services/hub-chain'
+import { GroupKeysService, V2RejectedError } from '../../services/group-keys'
+import { ConversationsService } from '../../services/conversations'
+import { SealedFilesService } from '../../services/sealed-files'
+import { ServiceError } from '../../services/service-error'
+import { appendValidatedSigchainLink } from '../../services/crypto-keys'
+import { messagingContactHash } from '../../lib/messaging-contact-hash'
+import { fileServerCall, v2ServerCallJson } from '@llamenos/crypto/ffi'
+import { createSigchainLinkMock, userInitPayloadMock } from '../../../../tests/mocks/sigchain-mock'
+import { bundlePermsHashMock, newHubGenesisMock, signHubLinkMock } from '../../../../tests/mocks/hub-chain-mock'
+import type { ChainHead, HubChainLink } from '@protocol/schemas/hub-chain'
+import { respondersGroup, threadReadersFor, type GroupGrant, type GroupRef, type SealedTier, type V2Rotation } from '@protocol/schemas/sealed'
+import { filePrefix, hubPrefix, segmentKey, type InitSealedFileBody } from '@protocol/schemas/sealed-files'
+import type { BlobStorage } from '../../types'
+import { CATALOG_VERSION, DEFAULT_ROLES, expandPermissions } from '@shared/permissions'
+import { requireDatabaseUrl } from '../helpers/database-url'
+
+const db = createDatabase(requireDatabaseUrl())
+const settings = createSettingsDomain(db)
+const keys = new GroupKeysService(db)
+const chain = new HubChainService(db, keys)
+const conversationsService = new ConversationsService(db, 'b'.repeat(64), keys)
+
+/** An in-memory bucket with the production adapter's surface. */
+function memoryBucket(): BlobStorage & { keys(): string[] } {
+  const m = new Map<string, Uint8Array>()
+  return {
+    async put(key, body) { m.set(key, new Uint8Array(body as Uint8Array)) },
+    async get(key) {
+      const v = m.get(key)
+      return v ? { body: new Response(v).body!, size: v.length, arrayBuffer: async () => v.buffer as ArrayBuffer } : null
+    },
+    async delete(key) { m.delete(key) },
+    async list(prefix, opts) {
+      const all = [...m.keys()].filter(k => k.startsWith(prefix)).sort()
+      const limit = opts?.limit ?? 1000
+      return { objects: all.slice(0, limit).map(key => ({ key, size: m.get(key)!.length, lastModified: new Date() })), nextCursor: undefined }
+    },
+    keys: () => [...m.keys()],
+  }
+}
+const bucket = memoryBucket()
+const files = new SealedFilesService(db, keys, bucket)
+
+const createdUsers: string[] = []
+const createdHubs: string[] = []
+
+afterAll(async () => {
+  if (createdUsers.length > 0) await db.delete(envelopeRevocationJobs).where(inArray(envelopeRevocationJobs.userId, createdUsers))
+  if (createdHubs.length > 0) {
+    await db.delete(auditLog).where(inArray(auditLog.hubId, createdHubs))
+    await db.delete(hubs).where(inArray(hubs.id, createdHubs))
+    await db.delete(sealedFiles).where(inArray(sealedFiles.hubId, createdHubs))
+    await db.delete(sealedFileTombstones).where(inArray(sealedFileTombstones.hubId, createdHubs))
+  }
+  if (createdUsers.length > 0) {
+    await db.delete(sigchainLinks).where(inArray(sigchainLinks.userPubkey, createdUsers))
+    await db.delete(users).where(inArray(users.pubkey, createdUsers))
+  }
+})
+
+/** A test user: a registered one-device user chain, and that device's crate keyring. */
+class Client {
+  snapshot: unknown = { hubs: [] }
+  constructor(
+    readonly name: string,
+    readonly signingSeed: Uint8Array,
+    readonly encryptionSeed: Uint8Array,
+    readonly kemSeed: Uint8Array,
+    readonly pubkey: string,
+    public head: ChainHead,
+  ) {}
+
+  get seedHex() { return bytesToHex(this.signingSeed) }
+
+  /** One `group_keys::call` on this device's keyring; throws `code: message` like the apps' bindings. */
+  call<T = unknown>(op: string, request: Record<string, unknown>): T {
+    const step = JSON.parse(v2ServerCallJson(JSON.stringify({
+      op: 'mockClientCall',
+      device: { signingSeed: bytesToHex(this.signingSeed), encryptionSeed: bytesToHex(this.encryptionSeed), kemSeed: bytesToHex(this.kemSeed) },
+      user: this.pubkey,
+      snapshot: this.snapshot,
+      request: { op, ...request },
+    }))) as { answer?: T; error?: string; snapshot: unknown }
+    this.snapshot = step.snapshot
+    if (step.error !== undefined) throw new Error(step.error)
+    return step.answer as T
+  }
+
+  /** The app's chain sync: load the hub's chain and adopt this device's grants. */
+  async sync(hubId: string): Promise<void> {
+    this.call('loadHub', { chain: await keys.chainInput(db, hubId) })
+    this.call('adoptGrants', { hub: hubId, grants: await keys.grantsFor(hubId, this.pubkey) })
+  }
+}
+
+async function makeClient(name: string): Promise<Client> {
+  const signingSeed = randomBytes(32)
+  const encryptionSeed = randomBytes(32)
+  const kemSeed = randomBytes(32)
+  const pubkey = bytesToHex(ed25519.getPublicKey(signingSeed))
+  await db.insert(users).values({ pubkey })
+  createdUsers.push(pubkey)
+  const payloadJson = userInitPayloadMock(
+    signingSeed,
+    `${name}-dev`,
+    bytesToHex(x25519.getPublicKey(encryptionSeed)),
+    bytesToHex(ml_kem768_x25519.keygen(kemSeed).publicKey),
+  )
+  const timestamp = new Date().toISOString()
+  const link = createSigchainLinkMock(signingSeed, crypto.randomUUID(), `${name}-dev`, 1, null, timestamp, payloadJson)
+  await db.transaction(tx => appendValidatedSigchainLink(tx, pubkey, {
+    seqNo: 1,
+    linkType: 'genesis',
+    payload: JSON.parse(payloadJson),
+    signature: link.signature,
+    prevHash: null,
+    hash: link.entryHash,
+    signerDeviceId: link.signerDeviceId,
+    signerPubkey: link.signerPubkey,
+    timestamp,
+  }))
+  return new Client(name, signingSeed, encryptionSeed, kemSeed, pubkey, { seq: 1, hash: link.entryHash })
+}
+
+const rolePerms = (id: string) => expandPermissions(DEFAULT_ROLES.find(r => r.id === id)!.permissions, CATALOG_VERSION)
+const bundle = (name: string, permissions: string[]) => {
+  const sorted = [...new Set(permissions)].sort()
+  return { type: 'policy' as const, kind: 'bundle', bundle: name, permissions: sorted, permsHash: bundlePermsHashMock(sorted) }
+}
+
+async function appendSigned(hubId: string, signer: Client, body: HubChainLink['body']): Promise<void> {
+  const head = await chain.head(db, hubId)
+  await chain.append(hubId, signHubLinkMock({
+    hub: hubId, seq: head!.seq + 1, prevHash: head!.hash, signerUser: signer.pubkey, signerUserHead: signer.head, body,
+  }, signer.seedHex))
+}
+
+/** `rotateGroup` in `signer`'s keyring, appended with its grants as the app appends it (#3247); the keyring keeps the fresh secret. */
+async function rotate(hubId: string, signer: Client, target: GroupRef, reason: string): Promise<void> {
+  signer.call('loadHub', { chain: await keys.chainInput(db, hubId) })
+  const { link, grants } = signer.call<V2Rotation>('rotateGroup', { hub: hubId, signerUserHead: signer.head, target, reason })
+  await chain.append(hubId, link, { grants })
+}
+
+/** The admin app's removal job: rotate every group someone who left could still hold, then grant. */
+async function rotateAfterRemoval(hubId: string, admin: Client): Promise<void> {
+  admin.call('loadHub', { chain: await keys.chainInput(db, hubId) })
+  const { pending } = admin.call<{ pending: { group: string; kind: string }[] }>('rotationPending', { hub: hubId })
+  for (const p of pending.filter(p => p.kind !== 'user')) await rotate(hubId, admin, { group: p.group }, 'removal')
+  await grantPending(hubId, admin)
+}
+
+/** The pending-grant job of `granter`'s app: grant every epoch it holds to every member device that lacks it. */
+async function grantPending(hubId: string, granter: Client): Promise<void> {
+  granter.call('loadHub', { chain: await keys.chainInput(db, hubId) })
+  const { grants } = granter.call<{ grants: GroupGrant[] }>('pendingGrants', { hub: hubId, existing: await keys.grantIndex(hubId) })
+  if (grants.length > 0) await keys.putGrants(hubId, granter.pubkey, grants)
+}
+
+
+const SCENARIO_MS = 30_000
+const SMS = respondersGroup('sms')
+const ADMINS: GroupRef = { kind: 'purpose', subject: 'admin' }
+const lp = (s: string) => { const b = new TextEncoder().encode(s); return new Uint8Array([b.length >> 8, b.length & 255, ...b]) }
+const concat = (...p: Uint8Array[]) => { const o = new Uint8Array(p.reduce((n, x) => n + x.length, 0)); let i = 0; for (const x of p) { o.set(x, i); i += x.length } return o }
+
+async function hub() {
+  const [admin, vol] = await Promise.all(['admin', 'vol'].map(makeClient))
+  const hubId = crypto.randomUUID()
+  const now = new Date().toISOString()
+  await settings.hubs.createHub(
+    { id: hubId, name: `files ${hubId}`, slug: `files-${hubId}`, status: 'active', timezone: 'UTC', createdBy: admin.pubkey, createdAt: now, updatedAt: now },
+    { pubkey: admin.pubkey, genesis: newHubGenesisMock(hubId, admin.seedHex, admin.head, ['role-hub-admin']) },
+  )
+  createdHubs.push(hubId)
+  await appendSigned(hubId, admin, bundle('role-hub-admin', rolePerms('role-hub-admin')))
+  await appendSigned(hubId, admin, bundle('role-volunteer', rolePerms('role-volunteer')))
+  await appendSigned(hubId, admin, { type: 'role_grant', user: vol.pubkey, bundle: 'role-volunteer' })
+  for (const target of [ADMINS, { kind: 'purpose' as const, subject: 'members' }, SMS]) await rotate(hubId, admin, target, 'create')
+  await grantPending(hubId, admin)
+  for (const c of [admin, vol]) await c.sync(hubId)
+  return { hubId, admin, vol }
+}
+
+/** What a client sends at init for a file of `size` bytes, sealed by `client` to `groups`. */
+function initBody(hubId: string, client: Client, parent: InitSealedFileBody['parent'], groups: GroupRef[], paddedSize: number, segments: number, fileId = bytesToHex(randomBytes(16))): InitSealedFileBody {
+  const seal = (tier: 'summary' | 'file', plaintext: Uint8Array) => client.call<SealedTier>('sealTier', {
+    doc: { hub: hubId, typeRef: 'file', doc: fileId, schemaVersion: 1 }, tier, plaintextHex: bytesToHex(plaintext), groups, threads: [],
+  })
+  const summary = seal('summary', new TextEncoder().encode('{"name":"door.jpg"}'))
+  const file = seal('file', randomBytes(32))
+  return {
+    fileId, parent, cryptoFormat: 2, segments, paddedSize, prefix: bytesToHex(randomBytes(7)), summary, file,
+    summaryHash: bytesToHex(sha256(hexToBytes(summary.blob))),
+  }
+}
+
+/** The ciphertext lengths the layout fixes: opaque random bytes of exactly that length stand in for sealed segments (the server holds no key and checks length, hash, root and signature). */
+function segmentBytes(paddedSize: number, segments: number): Uint8Array[] {
+  const MIB = 1 << 20
+  return Array.from({ length: segments }, (_, i) => {
+    // `crypto.getRandomValues` takes at most 64 KiB a call.
+    const out = new Uint8Array(Math.min(MIB, paddedSize - i * MIB) + 16)
+    for (let o = 0; o < out.length; o += 65536) crypto.getRandomValues(out.subarray(o, o + 65536))
+    return out
+  })
+}
+
+/** The uploader's signature, built independently of the crate from the spec's message. */
+async function sign(client: Client, hubId: string, fileId: string, body: InitSealedFileBody, segs: Uint8Array[]): Promise<string> {
+  const { root } = fileServerCall('merkleRoot', { segmentHashes: segs.map(s => bytesToHex(sha256(s))) })
+  const msg = concat(new TextEncoder().encode('llamenos:v2-file-sig:v1'), new Uint8Array([0]), lp(hubId), lp(fileId), hexToBytes(root), hexToBytes(body.summaryHash))
+  return bytesToHex(ed25519.sign(msg, client.signingSeed))
+}
+
+async function upload(hubId: string, client: Client, body: InitSealedFileBody, segs = segmentBytes(body.paddedSize, body.segments)) {
+  await files.init(hubId, client.pubkey, body)
+  for (const [i, s] of segs.entries()) await files.putSegment(hubId, body.fileId, client.pubkey, i, s)
+  return files.complete(hubId, body.fileId, client.pubkey, client.pubkey, await sign(client, hubId, body.fileId, body, segs))
+}
+
+const refusal = async (p: Promise<unknown>) => p.then(() => 'accepted', (e: unknown) => e instanceof V2RejectedError ? e.code ?? e.message : e instanceof ServiceError ? `${e.status}:${e.code ?? ''}` : String(e))
+const listed = async (prefix: string) => (await bucket.list(prefix)).objects.map(o => o.key)
+
+describe('v2 files at the server boundary', () => {
+  it('uploads, completes and serves a three-segment file to the parent\'s readers only', async () => {
+    const { hubId, admin, vol } = await hub()
+    const padded = 2_621_440
+    const body = initBody(hubId, admin, { kind: 'entity_field' }, [ADMINS], padded, 3)
+    const done = await upload(hubId, admin, body)
+    expect(done.row.status).toBe('complete')
+    expect(done.row.merkleRoot).toHaveLength(64)
+    expect(done.received).toEqual([0, 1, 2])
+    expect(await listed(filePrefix(hubId, body.fileId))).toEqual([0, 1, 2].map(i => segmentKey(hubId, body.fileId, i)))
+    // The row carries no name, type or true size, and its headers go to the declared group.
+    const res = files.toResponse(done)
+    expect(Object.keys(res)).not.toContain('name')
+    expect(res.file.headers.map(h => h.hk)).toEqual([1])
+    expect(await files.callerReads(done.row, admin.pubkey)).toBe(true)
+    expect(await files.callerReads(done.row, vol.pubkey)).toBe(false)
+    // A volunteer is not a reader of the admin group: no read, and a complete file serves segments.
+    expect((await files.readSegment(hubId, body.fileId, 2)).size).toBe(padded - 2 * (1 << 20) + 16)
+  }, SCENARIO_MS)
+
+  it('refuses every write the header guard and layout checks name', async () => {
+    const { hubId, admin, vol } = await hub()
+    const a = initBody(hubId, admin, { kind: 'entity_field' }, [ADMINS], 104, 1)
+    // Sealed to a group the parent does not declare.
+    const wrongReaders = initBody(hubId, admin, { kind: 'entity_field' }, [{ kind: 'purpose', subject: 'members' }], 104, 1)
+    expect(await refusal(files.init(hubId, admin.pubkey, wrongReaders))).toBe('reader_not_declared')
+    // A padded size that is not a Padmé length (105), and a count that does not cover it.
+    expect(await refusal(files.init(hubId, admin.pubkey, { ...a, paddedSize: 105 }))).toBe('layout_mismatch')
+    expect(await refusal(files.init(hubId, admin.pubkey, { ...a, segments: 2 }))).toBe('layout_mismatch')
+    // A summary hash that is not the summary blob's.
+    expect(await refusal(files.init(hubId, admin.pubkey, { ...a, summaryHash: '00'.repeat(32) }))).toBe('summary_hash_mismatch')
+    // The summary and file tiers swapped.
+    expect(await refusal(files.init(hubId, admin.pubkey, { ...a, summary: a.file, file: a.summary }))).toBe('tier_mismatch')
+    // A conversation parent of another hub is a 404, not a guess.
+    expect(await refusal(files.init(hubId, admin.pubkey, { ...a, parent: { kind: 'conversation', conversationId: crypto.randomUUID() } }))).toBe('404:')
+    // And nothing was stored by any refusal.
+    expect(await db.select().from(sealedFiles).where(eq(sealedFiles.hubId, hubId))).toEqual([])
+    await files.init(hubId, admin.pubkey, a)
+    expect(await refusal(files.init(hubId, vol.pubkey, a))).toBe('409:file_exists')
+  }, SCENARIO_MS)
+
+  it('takes segments idempotently, and refuses a conflict, a wrong length and an index outside the layout', async () => {
+    const { hubId, admin, vol } = await hub()
+    const body = initBody(hubId, admin, { kind: 'entity_field' }, [ADMINS], 2_621_440, 3)
+    await files.init(hubId, admin.pubkey, body)
+    const segs = segmentBytes(2_621_440, 3)
+    const first = await files.putSegment(hubId, body.fileId, admin.pubkey, 0, segs[0]!)
+    expect(first.duplicate).toBe(false)
+    expect((await files.putSegment(hubId, body.fileId, admin.pubkey, 0, segs[0]!)).duplicate).toBe(true)
+    expect(await refusal(files.putSegment(hubId, body.fileId, admin.pubkey, 0, segmentBytes(2_621_440, 3)[0]!))).toBe('409:segment_conflict')
+    expect(await refusal(files.putSegment(hubId, body.fileId, admin.pubkey, 3, segs[0]!))).toBe('400:segment_out_of_range')
+    expect(await refusal(files.putSegment(hubId, body.fileId, admin.pubkey, 1, segs[2]!))).toBe('400:segment_length')
+    expect(await refusal(files.putSegment(hubId, body.fileId, vol.pubkey, 1, segs[1]!))).toBe('403:')
+    // The received set counts each index once however often it is re-sent.
+    expect((await files.find(hubId, body.fileId)).received).toEqual([0])
+    // Complete needs every segment.
+    expect(await refusal(files.complete(hubId, body.fileId, admin.pubkey, admin.pubkey, '00'.repeat(64)))).toBe('409:upload_incomplete')
+    // A pending file serves nothing.
+    expect(await refusal(files.readSegment(hubId, body.fileId, 0))).toBe('409:upload_incomplete')
+  }, SCENARIO_MS)
+
+  it('completes only with the uploader\'s signature over the root and the summary, and only once', async () => {
+    const { hubId, admin, vol } = await hub()
+    const body = initBody(hubId, admin, { kind: 'entity_field' }, [ADMINS], 104, 1)
+    const segs = segmentBytes(104, 1)
+    await files.init(hubId, admin.pubkey, body)
+    await files.putSegment(hubId, body.fileId, admin.pubkey, 0, segs[0]!)
+    const good = await sign(admin, hubId, body.fileId, body, segs)
+    // A signature by a different device key, over another file, or over another root.
+    expect(await refusal(files.complete(hubId, body.fileId, admin.pubkey, vol.pubkey, good))).toBe('signature_invalid')
+    expect(await refusal(files.complete(hubId, body.fileId, admin.pubkey, admin.pubkey, await sign(admin, hubId, 'ab'.repeat(16), body, segs)))).toBe('signature_invalid')
+    expect(await refusal(files.complete(hubId, body.fileId, admin.pubkey, admin.pubkey, await sign(admin, hubId, body.fileId, body, segmentBytes(104, 1))))).toBe('signature_invalid')
+    expect(await refusal(files.complete(hubId, body.fileId, vol.pubkey, vol.pubkey, good))).toBe('403:')
+    expect((await files.find(hubId, body.fileId)).row.status).toBe('pending')
+    const done = await files.complete(hubId, body.fileId, admin.pubkey, admin.pubkey, good)
+    expect(done.row.status).toBe('complete')
+    expect(done.row.uploaderDevice).toBe(admin.pubkey)
+    // Concurrent completes: one transition, the same answer for both.
+    const again = await Promise.all([1, 2].map(() => files.complete(hubId, body.fileId, admin.pubkey, admin.pubkey, good)))
+    expect(again.every(r => r.row.status === 'complete' && r.row.merkleRoot === done.row.merkleRoot)).toBe(true)
+    // A complete file is immutable.
+    expect(await refusal(files.putSegment(hubId, body.fileId, admin.pubkey, 0, segs[0]!))).toBe('409:upload_not_pending')
+  }, SCENARIO_MS)
+
+  it('refuses a file over the per-file maximum and over the hub quota with 413, never by truncating', async () => {
+    const { hubId, admin } = await hub()
+    const settings = { files: { maxFileBytes: 200, hubQuotaBytes: 300 } }
+    await db.insert(hubSettings).values({ hubId, settings }).onConflictDoUpdate({ target: hubSettings.hubId, set: { settings } })
+    // padme(100) = 104 and padme(190) = 192: both fit the 200-byte maximum.
+    await files.init(hubId, admin.pubkey, initBody(hubId, admin, { kind: 'entity_field' }, [ADMINS], 104, 1))
+    expect(await refusal(files.init(hubId, admin.pubkey, initBody(hubId, admin, { kind: 'entity_field' }, [ADMINS], 2_621_440, 3)))).toBe('413:file_too_large')
+    await files.init(hubId, admin.pubkey, initBody(hubId, admin, { kind: 'entity_field' }, [ADMINS], 192, 1))
+    // 104 + 192 = 296 of 300; another 104 does not fit.
+    expect(await refusal(files.init(hubId, admin.pubkey, initBody(hubId, admin, { kind: 'entity_field' }, [ADMINS], 104, 1)))).toBe('413:quota_exceeded')
+  }, SCENARIO_MS)
+
+  it('deleting a file, a stale upload, a parent and a hub each leave nothing under the prefix', async () => {
+    const { hubId, admin } = await hub()
+    // A file.
+    const one = initBody(hubId, admin, { kind: 'entity_field' }, [ADMINS], 2_621_440, 3)
+    await upload(hubId, admin, one)
+    expect((await listed(filePrefix(hubId, one.fileId))).length).toBe(3)
+    await files.deleteFile(hubId, one.fileId)
+    expect(await listed(filePrefix(hubId, one.fileId))).toEqual([])
+    expect(await db.select().from(sealedFiles).where(eq(sealedFiles.id, one.fileId))).toEqual([])
+    expect((await keys.headersOf({ hub: hubId, typeRef: 'file' }, [one.fileId])).get(one.fileId) ?? []).toEqual([])
+
+    // A pending upload older than 24 h is collected, blobs included.
+    const stale = initBody(hubId, admin, { kind: 'entity_field' }, [ADMINS], 2_621_440, 3)
+    await files.init(hubId, admin.pubkey, stale)
+    await files.putSegment(hubId, stale.fileId, admin.pubkey, 0, segmentBytes(2_621_440, 3)[0]!)
+    expect((await files.collect()).stale).toBe(0)
+    await db.update(sealedFiles).set({ createdAt: new Date(Date.now() - 25 * 3600_000) }).where(eq(sealedFiles.id, stale.fileId))
+    expect((await files.collect()).stale).toBe(1)
+    expect(await listed(filePrefix(hubId, stale.fileId))).toEqual([])
+
+    // A parent: the conversation's deletion cascades the row; the tombstone brings the blobs down.
+    const conv = await conversationsService.handleIncoming(
+      { channelType: 'sms', externalId: `ext-${crypto.randomUUID()}`, senderIdentifier: '+15550001111', body: 'hi', timestamp: new Date().toISOString() },
+      messagingContactHash('+15550001111', hubId, 'f'.repeat(64)),
+      hubId,
+    )
+    const readers = threadReadersFor('sms', null)
+    const attached = initBody(hubId, admin, { kind: 'conversation', conversationId: conv.conversationId }, readers, 104, 1)
+    await upload(hubId, admin, attached)
+    expect((await listed(filePrefix(hubId, attached.fileId))).length).toBe(1)
+    await db.delete(conversations).where(eq(conversations.id, conv.conversationId))
+    expect(await db.select().from(sealedFiles).where(eq(sealedFiles.id, attached.fileId))).toEqual([])
+    expect((await files.collect()).orphaned).toBeGreaterThanOrEqual(1)
+    expect(await listed(filePrefix(hubId, attached.fileId))).toEqual([])
+    expect(await db.select().from(sealedFileTombstones).where(eq(sealedFileTombstones.fileId, attached.fileId))).toEqual([])
+
+    // A hub.
+    const last = initBody(hubId, admin, { kind: 'entity_field' }, [ADMINS], 104, 1)
+    await upload(hubId, admin, last)
+    await files.deleteHubFiles(hubId)
+    expect(await listed(hubPrefix(hubId))).toEqual([])
+    expect(await db.select().from(sealedFiles).where(eq(sealedFiles.hubId, hubId))).toEqual([])
+    // And a hub deleted outright (its rows cascade) is finished by the collector.
+    const { hubId: other, admin: a2 } = await hub()
+    const orphan = initBody(other, a2, { kind: 'entity_field' }, [ADMINS], 104, 1)
+    await upload(other, a2, orphan)
+    await db.delete(hubs).where(eq(hubs.id, other))
+    await files.collect()
+    expect(await listed(hubPrefix(other))).toEqual([])
+  }, SCENARIO_MS * 2)
+})

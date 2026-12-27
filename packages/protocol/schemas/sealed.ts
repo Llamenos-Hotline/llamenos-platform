@@ -28,7 +28,7 @@ const format2Schema = z.number().int().min(2).max(2)
 const idSchema = z.string().regex(/^(?:[0-9a-z][0-9a-z-]{0,63}|[0-9a-f]{1,128})$/, 'Outside the identifier profile')
 
 /** The crate's closed tier enum (§2.1), as the client op surface names it. */
-export const sealedTierNameSchema = z.enum(['summary', 'fields', 'pii', 'hub', 'thread-key', 'message', 'export'])
+export const sealedTierNameSchema = z.enum(['summary', 'fields', 'pii', 'hub', 'thread-key', 'message', 'export', 'file'])
 export type SealedTierName = z.infer<typeof sealedTierNameSchema>
 /**
  * The tiers the `openTier` op returns to a host. A thread key's secret never
@@ -46,6 +46,8 @@ export const SEALED_TIER_NUMBER = {
   'thread-key': 5,
   message: 6,
   export: 7,
+  // Spec #3007 calls this "tier 7"; 7 was already `export`, so the file tier is 8 (#3245).
+  file: 8,
 } as const satisfies Record<SealedTierName, number>
 
 /** `(hub, typeRef, doc, schemaVersion)`: what a content AAD binds besides the tier. */
@@ -65,7 +67,7 @@ export type DocRef = z.infer<typeof docRefSchema>
  * `rkind` (device, PUK, escrow).
  */
 export const sealedHeaderSchema = z.object({
-  tier: z.number().int().min(1).max(7),
+  tier: z.number().int().min(1).max(8),
   hk: z.number().int().min(1).max(2),
   rid: hex16Schema,
   epoch: z.number().int().min(1),
@@ -150,7 +152,7 @@ export const PADDING_BUCKET_CODE = 'padding_bucket'
  * its own type to its own bound ({@link sealedBlobWithin}).
  */
 export const sealedTierSchema = z.object({
-  tier: z.number().int().min(1).max(7),
+  tier: z.number().int().min(1).max(8),
   blob: hexBytesBetween(MIN_SEALED_BLOB_BYTES, sealedBlobBytesFor(SEALED_PLAINTEXT_MAX_BYTES.message))
     .refine(blob => isPaddedBlobBytes(blob.length / 2), PADDING_BUCKET_CODE),
   headers: z.array(sealedHeaderSchema).min(1).max(MAX_SEALED_HEADERS),
