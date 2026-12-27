@@ -17,7 +17,7 @@
  * Needs DATABASE_URL (a per-run database, #2912). MUST run under `bun test`.
  */
 import { afterAll, describe, expect, it } from 'bun:test'
-import { eq, inArray, sql } from 'drizzle-orm'
+import { eq, inArray } from 'drizzle-orm'
 import { ed25519, x25519 } from '@noble/curves/ed25519.js'
 import { ml_kem768_x25519 } from '@noble/post-quantum/hybrid.js'
 import { sha256 } from '@noble/hashes/sha2.js'
@@ -169,14 +169,6 @@ async function rotate(hubId: string, signer: Client, target: GroupRef, reason: s
   signer.call('loadHub', { chain: await keys.chainInput(db, hubId) })
   const { link, grants } = signer.call<V2Rotation>('rotateGroup', { hub: hubId, signerUserHead: signer.head, target, reason })
   await chain.append(hubId, link, { grants })
-}
-
-/** The admin app's removal job: rotate every group someone who left could still hold, then grant. */
-async function rotateAfterRemoval(hubId: string, admin: Client): Promise<void> {
-  admin.call('loadHub', { chain: await keys.chainInput(db, hubId) })
-  const { pending } = admin.call<{ pending: { group: string; kind: string }[] }>('rotationPending', { hub: hubId })
-  for (const p of pending.filter(p => p.kind !== 'user')) await rotate(hubId, admin, { group: p.group }, 'removal')
-  await grantPending(hubId, admin)
 }
 
 /** The pending-grant job of `granter`'s app: grant every epoch it holds to every member device that lacks it. */

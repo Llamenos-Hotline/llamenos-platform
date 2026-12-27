@@ -71,6 +71,26 @@ Body: {
 Response: { "ok": true }
 ```
 
+#### Sealed files (format 2, #3245)
+
+A format-2 file is a sealed document of type `file` whose content is a sequence of STREAM-sealed segments in blob storage. It is served beside the format-1 upload routes above, under `/hubs/:hubId/files`. The design is the files spec (#3007); the numbers below are the crate's (`packages/crypto/src/file.rs`) and the vectors are `packages/crypto/tests/fixtures/v2/file.json`.
+
+**Sealing.** A 32-byte content key (DEK) is sealed as the document's `file` tier (tier number 8; `summary` is 1) to the parent's declared readers, and the file's metadata (name, type, true size, plaintext hash) is sealed as the `summary` tier. Segment `i` of `n` is AES-256-GCM under `HKDF-SHA256(salt = LABEL_V2_FILE_SEGMENT_KEY, ikm = DEK, info = lp(hub) ‖ lp(file))`, nonce `prefix(7) ‖ u32be(i) ‖ u8(last)`, AAD `lp(LABEL_V2_FILE_SEGMENT) ‖ u16be(format) ‖ lp(hub) ‖ lp(file) ‖ u32be(i) ‖ u8(last) ‖ u32be(n)`. Segments are 1 MiB; the plaintext is padded with zeros to a Padmé length inside the final segment(s), so the server sees only a Padmé size, never the true one. A restart is a new file (new key, prefix and id); a retry of one HTTP request re-sends the same ciphertext.
+
+**Integrity.** The ciphertext root is a Merkle tree over `SHA-256(ciphertext)` of each segment (leaf `SHA-256(0x00 ‖ h)`, node `SHA-256(0x01 ‖ l ‖ r)`, an odd node carried up). The uploader's device key signs `utf8(LABEL_V2_FILE_SIG) ‖ 0x00 ‖ lp(hub) ‖ lp(file) ‖ root ‖ summaryHash`, where `summaryHash` is the SHA-256 of the **sealed summary blob's bytes** (not of the summary plaintext, which would be a confirmation oracle for a guessed name and which the server could not check). Closed error codes: `segment_auth_failed`, `segment_after_last`, `file_truncated`, `layout_mismatch`, `segment_length`, `root_mismatch`, `signature_invalid`, `file_too_large`, `no_segments`, `segment_out_of_range`.
+
+**Routes.**
+
+| Route | Permission | Behaviour |
+|---|---|---|
+| `POST /files` | `files:upload`, plus the parent's add right (`conversations:send-any` or assignee; `evidence:upload`) | Body: `fileId` (client-chosen, 16 random bytes hex), `parent` (`conversation`, `case_record` or `entity_field`), `segments`, `paddedSize`, `prefix`, the sealed `summary` and `file` tiers, `summaryHash`. Refused by the crate's layout check, the per-file maximum (`413 file_too_large`), the hub quota (`413 quota_exceeded`), a header set that is not exactly the parent's declared readers, a summary hash that is not the blob's, an existing or still-being-collected id (`409 file_exists`). Reports (non-thread conversations) are `400 format_mismatch` until ported. |
+| `PUT /files/:fileId/segments/:i` | `files:upload`, the uploader only | Raw ciphertext, body limit enforced on the stream before buffering. Idempotent: the same bytes again are a duplicate; different bytes at a held index are `409 segment_conflict`; a wrong length is `400 segment_length`. Serialised per segment and against `complete`. |
+| `POST /files/:fileId/complete` | the uploader only | Compare-and-set `pending → complete`: every segment present, root computed by the server, signature by the request's own device key verified. A revoked device has no session. |
+| `GET /files/:fileId`, `GET /files/:fileId/segments/:i` | a reader of the parent | The caller's own headers only; a segment is served only for a complete file. |
+| `DELETE /files/:fileId` | the uploader, or `files:manage-all` | Blobs first (prefix delete, confirmed empty by listing), then the row and headers. |
+
+Blob keys are `hubs/<hub>/files/<file>/seg-<i:06>`. Deleting a file, a parent or a hub leaves nothing under its prefix: a trigger records a tombstone on every row delete, and the periodic cleanup deletes the tombstone's prefix and confirms it empty. A pending upload older than 24 hours is collected the same way. Per-hub policy is `hub_settings.settings.files.{maxFileBytes, hubQuotaBytes}` (defaults 100 MB and 10 GiB).
+
 ### 4.14 Blasts (Message Broadcasting)
 
 #### Subscribers
