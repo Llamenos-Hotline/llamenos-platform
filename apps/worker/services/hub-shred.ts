@@ -84,7 +84,12 @@ export class HubShredService {
    * shred, which can be abandoned and its hub thawed, have deleted files of it.
    * (Call recordings are different, and do refuse without the override: no key
    * this shred destroys protects them, neither the provider's plaintext nor our
-   * copy sealed under SERVER_KEK, and the provider's credentials go with it.)
+   * copy sealed under SERVER_KEK, and the provider's credentials go with it.
+   * What the override leaves of our copies, the provider-recording sweep deletes.)
+   *
+   * A store that never answers is a store that fails: every call to it has a
+   * deadline (lib/blob-deadline.ts), and one missed deadline ends the recording
+   * loop before the transaction, so the keys wait for one and not one per call.
    *
    * What the store still has to lose is recorded by the transaction itself, so
    * a crash or an outage after the commit forgets nothing:

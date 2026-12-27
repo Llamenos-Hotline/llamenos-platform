@@ -25,7 +25,7 @@
  */
 import { and, eq, inArray } from 'drizzle-orm'
 import type { Database } from '../db'
-import { activeCalls, callRecords, providerRecordings } from '../db/schema'
+import { activeCalls, callRecords, hubs, providerRecordings } from '../db/schema'
 import type { BlobStorage, Env } from '../types'
 import type { Services } from '../services'
 import type { TelephonyAdapter } from '../telephony/adapter'
@@ -184,6 +184,27 @@ export class CallRecordingsService implements SealedRecordingEraser {
   async eraseForHub(hubId: string): Promise<void> {
     const failures = await this.deleteCopies(hubId, await this.copyCandidates(hubId, 'all'))
     if (failures.length > 0) throw new SealedRecordingDeleteError(hubId, failures)
+  }
+
+  /**
+   * Delete the sealed copies that shredded hubs still have. An emergency shred
+   * goes ahead without them when the store will not delete them, and no key it
+   * destroys protects them (they are sealed under SERVER_KEK), so somebody has to
+   * come back: the hub's call rows survive the shred and still name each copy.
+   * A failure is logged and left for the next run.
+   */
+  async retryShreddedHubs(): Promise<void> {
+    const marked = (table: typeof activeCalls | typeof callRecords) => this.db
+      .selectDistinct({ hubId: hubs.id })
+      .from(hubs)
+      .innerJoin(table, eq(table.hubId, hubs.id))
+      .where(and(eq(hubs.status, 'shredded'), eq(table.hasRecording, true)))
+    const [live, history] = await Promise.all([marked(activeCalls), marked(callRecords)])
+    for (const hubId of new Set([...live, ...history].map(r => r.hubId))) {
+      const callIds = await this.copyCandidates(hubId, 'all')
+      const failures = await this.deleteCopies(hubId, callIds)
+      logger.info('Retried the stored call recordings a hub shred left', { hubId, deleted: callIds.length - failures.length, remaining: failures.length })
+    }
   }
 
   private async callsWithCopies(hubId: string, callIds?: string[]): Promise<string[]> {

@@ -8,8 +8,8 @@
  * is a second copy of the wrap, and clearing the database column alone would
  * leave it fully usable.
  */
-import { eq } from 'drizzle-orm'
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { and, eq } from 'drizzle-orm'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { insertHubFounder } from '../helpers/hub-founder'
 import * as schema from '../../db/schema'
 import { encryptCallRecordForStorage, encryptMessageForStorage } from '../../lib/crypto'
@@ -24,6 +24,9 @@ import { ErasureService } from '../../services/erasure'
 import { GroupKeysService } from '../../services/group-keys'
 import { SealedFilesService } from '../../services/sealed-files'
 import type { BlobStorage } from '../../types'
+import { BlobStoreTimeoutError } from '../../lib/blob-deadline'
+import { silentObjectStore, type SilentObjectStore } from '../helpers/silent-object-store'
+import { CallRecordingsService } from '../../services/call-recordings'
 import { segmentKey } from '@protocol/schemas/sealed-files'
 import {
   freshHubDb,
@@ -468,6 +471,101 @@ describe('HubShredService.execute', () => {
       expect(mirrors.some(k => blob.objects.has(k))).toBe(false)
       await collector(blob).collect()
       expect([...blob.objects.keys()]).toEqual([])
+    })
+
+    /** The store takes the request and never answers it, through the real S3 client. */
+    describe('by never answering', () => {
+      let silent: SilentObjectStore
+      beforeEach(async () => { silent = await silentObjectStore({ respondMs: 300, minBytesPerSecond: 1024 * 1024 }) })
+      afterEach(async () => {
+        fresh.useBlobStorage(fakeBlobStore())
+        await silent.close()
+      })
+
+      /** Schedule a shred of the hub, already due, and run the worker's tick over it. */
+      async function runDueShred(hubId: string, emergencyOverride: boolean) {
+        await fresh.erasure.createHubShredRequest(hubId, EXECUTOR)
+        await fresh.db
+          .update(schema.erasureRequests)
+          .set({ emergencyOverride, executeAt: new Date(Date.now() - 60_000) })
+          .where(eq(schema.erasureRequests.hubId, hubId))
+        await erasureExpiryTick({
+          erasureService: fresh.erasure, auditService: fresh.audit, hubShred: fresh.shred,
+          providerMedia: fresh.providerMedia, incidents: fresh.incidents,
+        })
+        return (await fresh.db.select().from(schema.erasureRequests).where(eq(schema.erasureRequests.hubId, hubId)))[0]!.status
+      }
+      const withRecordings = (hubId: string, n: number) =>
+        fresh.db.insert(schema.callRecords).values(Array.from({ length: n }, (_, i) => ({
+          callId: `${hubId}-call-${i}`, hubId, startedAt: new Date(), status: 'completed', encryptedContent: 'x', hasRecording: true,
+        })))
+      const askedAbout = (text: string) => silent.requests.filter(r => decodeURIComponent(r).includes(text))
+
+      it('an emergency shred destroys the keys and completes, asking about one recording and not all of them', async () => {
+        const blob = fakeBlobStore()
+        const { hubId, noteId, mirrors, segments } = await hubWithBlobs(blob)
+        await withRecordings(hubId, 3)
+        const recordings = [0, 1, 2].map(i => CallRecordingsService.blobKey(hubId, `${hubId}-call-${i}`))
+        for (const key of recordings) blob.objects.set(key, 'x')
+        fresh.useBlobStorage(silent.blobs)
+
+        expect(await runDueShred(hubId, true)).toBe('completed')
+        expect(await hubStatus(hubId)).toBe('shredded')
+        const [note] = await fresh.db.select().from(schema.notes).where(eq(schema.notes.id, noteId))
+        expect([note!.authorEnvelope, note!.adminEnvelopes]).toEqual([null, []])
+        expect(await fresh.shred.verifyShredded(hubId)).toEqual({ complete: true })
+        expect(askedAbout('call-recordings/')).toHaveLength(1)
+
+        // Recorded exactly as for a store that throws, and listed under its category.
+        const { entries } = await fresh.audit.list(null, { eventType: 'calls', limit: 200 })
+        const ofHub = (action: string) => entries.find(e => e.action === action && (e.details as { hubId?: string }).hubId === hubId)
+        expect(ofHub('hubShredProviderMediaRemaining')).toMatchObject({ details: { remaining: 3 } })
+        expect(ofHub('hubShredBlobsRemaining')).toMatchObject({ details: { fileMirrors: 1, sealedFiles: 1 } })
+        expect((await markers(hubId))[0]!.status).toBe('queued')
+        expect(await tombstones(hubId)).toHaveLength(1)
+
+        // The collector gives up on the store after one request, whatever is queued.
+        await fresh.db.insert(schema.sealedFileTombstones).values({ hubId, fileId: 'ee'.repeat(16) })
+        silent.requests.length = 0
+        await expect(collector(silent.blobs).collect()).rejects.toBeInstanceOf(BlobStoreTimeoutError)
+        expect(silent.requests).toHaveLength(1)
+        expect(await tombstones(hubId)).toHaveLength(2)
+
+        // So does the sweep that comes back for the recordings, which no destroyed key protects.
+        silent.requests.length = 0
+        await fresh.providerMedia.retryPending(0)
+        expect(askedAbout(encodeURIComponent(hubId))).toHaveLength(1)
+        const stillMarked = () => fresh.db.select().from(schema.callRecords)
+          .where(and(eq(schema.callRecords.hubId, hubId), eq(schema.callRecords.hasRecording, true)))
+        expect(await stillMarked()).toHaveLength(3)
+
+        // Once the store answers, the queues and the sweep finish it.
+        fresh.useBlobStorage(blob)
+        await fresh.providerMedia.retryPending(0)
+        expect(recordings.some(k => blob.objects.has(k))).toBe(false)
+        expect(await stillMarked()).toEqual([])
+        await fresh.erasure.processEnvelopeRevocationJob((await markers(hubId))[0]!.id)
+        await collector(blob).collect()
+        expect([...mirrors, ...segments].some(k => blob.objects.has(k))).toBe(false)
+        expect(await tombstones(hubId)).toEqual([])
+      })
+
+      it('without the override, a hub whose recordings are left is refused as failed, never left executing', async () => {
+        const { hubId } = await hubWithBlobs(fakeBlobStore())
+        await withRecordings(hubId, 3)
+        fresh.useBlobStorage(silent.blobs)
+        expect(await runDueShred(hubId, false)).toBe('failed')
+        expect(await hubStatus(hubId)).toBe('shred_pending')
+        expect(askedAbout('call-recordings/')).toHaveLength(1)
+      })
+
+      it('without the override, a hub with only file blobs is shredded and what is left is queued', async () => {
+        const { hubId } = await hubWithBlobs(fakeBlobStore())
+        fresh.useBlobStorage(silent.blobs)
+        expect(await runDueShred(hubId, false)).toBe('completed')
+        expect(await hubStatus(hubId)).toBe('shredded')
+        expect(await remainingEntry(hubId)).toMatchObject({ details: { fileMirrors: 1, sealedFiles: 1 } })
+      })
     })
   })
 

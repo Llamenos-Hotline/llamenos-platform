@@ -51,6 +51,7 @@ import { filePrefix, hubPrefix, initSealedFileBodySchema, sealedFileResponseSche
 import type { AppEnv, BlobStorage } from '../../types'
 import { CATALOG_VERSION, DEFAULT_ROLES, expandPermissions, resolvePermissions, type Role } from '@shared/permissions'
 import { requireDatabaseUrl } from '../helpers/database-url'
+import { silentObjectStore } from '../helpers/silent-object-store'
 
 const db = createDatabase(requireDatabaseUrl())
 const settings = createSettingsDomain(db)
@@ -459,6 +460,36 @@ describe('v2 files at the server boundary', () => {
     await files.init(hubId, admin.pubkey, initBody(hubId, admin, { kind: 'entity_field' }, [ADMINS], 190))
     // 104 + 192 = 296 of 300; another 104 does not fit.
     expect(await refusal(files.init(hubId, admin.pubkey, initBody(hubId, admin, { kind: 'entity_field' }, [ADMINS], 100)))).toBe('413:quota_exceeded')
+  }, SCENARIO_MS)
+
+  it('segment PUTs a store never answers hold an emergency shred for one deadline, however many are queued', async () => {
+    const { hubId, admin } = await hub()
+    const silent = await silentObjectStore({ respondMs: 4_000, minBytesPerSecond: 1024 ** 3 })
+    try {
+      // Only the write hangs, so the shred's own deletions are not what is measured.
+      const uploads = new SealedFilesService(db, keys, { ...bucket, put: silent.blobs.put }, { format2Files: true })
+      const body = initBody(hubId, admin, { kind: 'entity_field' }, [ADMINS], 100)
+      await uploads.init(hubId, admin.pubkey, body)
+      const [segment] = segmentBytes(body.paddedSize, body.segments)
+      // One PUT and three retries of it: the first holds the file row, the rest wait for its index.
+      const puts = Array.from({ length: 4 }, () => refusal(uploads.putSegment(hubId, body.fileId, admin.pubkey, 0, segment!)))
+      await silent.received('PUT')
+
+      const services = createServices(db, { blobStorage: bucket, env: { ADMIN_DECRYPTION_PUBKEY: ESCROW } })
+      const noProviderMedia = { deleteForHub: async () => ({ deleted: 0, failed: [] }), deleteForCalls: async () => ({ deleted: 0, failed: [] }), retryPending: async () => ({ deleted: 0, failed: [] }) }
+      await services.hubShred.execute(hubId, 'system', services.audit, noProviderMedia, { emergencyOverride: true })
+
+      expect((await db.select().from(hubs).where(eq(hubs.id, hubId)))[0]!.status).toBe('shredded')
+      expect(await services.hubShred.verifyShredded(hubId)).toEqual({ complete: true })
+      expect((await Promise.all(puts)).sort()).toEqual([
+        '409:upload_not_pending', '409:upload_not_pending', '409:upload_not_pending',
+        expect.stringContaining('BlobStoreTimeoutError'),
+      ])
+      // The retries never reached the store: each would have held the row for a deadline of its own.
+      expect(silent.requests).toHaveLength(1)
+    } finally {
+      await silent.close()
+    }
   }, SCENARIO_MS)
 
   it('deleting a file, a stale upload, a parent and a hub each leave nothing under the prefix', async () => {
