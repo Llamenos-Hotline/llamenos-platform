@@ -67,7 +67,6 @@ concurrency:
 permissions: {}  # deny-all; per-job permissions below
 
 env:
-  BUN_VERSION: "1.5.0"
   TEST_ADMIN_PUBKEY: "79215a4c04f08fcd817c6f820c87169beb8cddf96dfa590a1315556b78af9183"
   # The X25519 HPKE recipient derived from the same test seed
   # (tests/api-helpers.ts ADMIN_SEED). A DIFFERENT key from TEST_ADMIN_PUBKEY,
@@ -216,10 +215,35 @@ jobs:
         with:
           fetch-depth: 0
 
+      # #4111: CI must not depend on bun.sh. This job runs on every event, so it
+      # proves that on every run: bun.sh resolves to an unroutable address here,
+      # and the pinned action below must still install (from the GitHub release)
+      # and verify the archive's SHA-256. If any install path still went to
+      # bun.sh, this job would fail at setup.
+      - name: Make bun.sh unreachable for this job (#4111)
+        run: |
+          set -euo pipefail
+          echo '0.0.0.0 bun.sh' | sudo tee -a /etc/hosts >/dev/null
+          if curl --silent --show-error --max-time 10 --output /dev/null https://bun.sh/; then
+            echo "::error::bun.sh is still reachable after the /etc/hosts block; the check below would prove nothing"
+            exit 1
+          fi
+          echo "bun.sh is unreachable from this job"
+
       - name: Setup Bun
-        uses: oven-sh/setup-bun@735343b667d3e6f658f44d0eca948eb6282f2b76 # v2.0.2
-        with:
-          bun-version: ${{ env.BUN_VERSION }}
+        uses: ./.github/actions/setup-bun
+
+      - name: Bun is the pinned version, installed without bun.sh
+        run: |
+          set -euo pipefail
+          expected="$(sed -n 's/^bun *= *"\([^"]*\)".*/\1/p' .mise.toml)"
+          actual="$(bun --version)"
+          echo "bun $actual at $(command -v bun)"
+          [ "$actual" = "$expected" ] || { echo "::error::bun $actual is not the .mise.toml pin $expected"; exit 1; }
+          case "$(command -v bun)" in
+            "$RUNNER_TEMP"/setup-bun/bin/bun) ;;
+            *) echo "::error::bun on PATH is not the pinned action's install"; exit 1 ;;
+          esac
 
       - name: Detect changes
         id: filter
@@ -453,9 +477,7 @@ jobs:
           fetch-depth: 0
 
       - name: Setup Bun
-        uses: oven-sh/setup-bun@735343b667d3e6f658f44d0eca948eb6282f2b76 # v2.0.2
-        with:
-          bun-version: ${{ env.BUN_VERSION }}
+        uses: ./.github/actions/setup-bun
 
       - name: Install dependencies
         uses: ./.github/actions/bun-install
@@ -671,9 +693,7 @@ jobs:
           fetch-depth: 2
 
       - name: Setup Bun
-        uses: oven-sh/setup-bun@735343b667d3e6f658f44d0eca948eb6282f2b76 # v2.0.2
-        with:
-          bun-version: ${{ env.BUN_VERSION }}
+        uses: ./.github/actions/setup-bun
 
       - name: Install dependencies
         uses: ./.github/actions/bun-install
@@ -778,9 +798,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Setup Bun
-        uses: oven-sh/setup-bun@735343b667d3e6f658f44d0eca948eb6282f2b76 # v2.0.2
-        with:
-          bun-version: ${{ env.BUN_VERSION }}
+        uses: ./.github/actions/setup-bun
 
       - name: Install dependencies
         uses: ./.github/actions/bun-install
@@ -980,9 +998,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install Bun
-        uses: oven-sh/setup-bun@735343b667d3e6f658f44d0eca948eb6282f2b76 # v2.0.2
-        with:
-          bun-version: ${{ env.BUN_VERSION }}
+        uses: ./.github/actions/setup-bun
 
       - name: Install dependencies
         uses: ./.github/actions/bun-install
@@ -1143,9 +1159,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Setup Bun
-        uses: oven-sh/setup-bun@735343b667d3e6f658f44d0eca948eb6282f2b76 # v2.0.2
-        with:
-          bun-version: ${{ env.BUN_VERSION }}
+        uses: ./.github/actions/setup-bun
 
       - name: Install dependencies
         uses: ./.github/actions/bun-install
@@ -1289,9 +1303,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Setup Bun
-        uses: oven-sh/setup-bun@735343b667d3e6f658f44d0eca948eb6282f2b76 # v2.0.2
-        with:
-          bun-version: ${{ env.BUN_VERSION }}
+        uses: ./.github/actions/setup-bun
 
       - name: Install dependencies
         uses: ./.github/actions/bun-install
@@ -1398,9 +1410,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Setup Bun
-        uses: oven-sh/setup-bun@735343b667d3e6f658f44d0eca948eb6282f2b76 # v2.0.2
-        with:
-          bun-version: ${{ env.BUN_VERSION }}
+        uses: ./.github/actions/setup-bun
 
       - name: Install dependencies
         uses: ./.github/actions/bun-install
@@ -1550,9 +1560,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Setup Bun
-        uses: oven-sh/setup-bun@735343b667d3e6f658f44d0eca948eb6282f2b76 # v2.0.2
-        with:
-          bun-version: ${{ env.BUN_VERSION }}
+        uses: ./.github/actions/setup-bun
 
       - name: Install dependencies
         uses: ./.github/actions/bun-install
@@ -1690,9 +1698,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Setup Bun
-        uses: oven-sh/setup-bun@735343b667d3e6f658f44d0eca948eb6282f2b76 # v2.0.2
-        with:
-          bun-version: ${{ env.BUN_VERSION }}
+        uses: ./.github/actions/setup-bun
 
       - name: Install dependencies
         uses: ./.github/actions/bun-install
@@ -1817,9 +1823,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Setup Bun
-        uses: oven-sh/setup-bun@735343b667d3e6f658f44d0eca948eb6282f2b76 # v2.0.2
-        with:
-          bun-version: ${{ env.BUN_VERSION }}
+        uses: ./.github/actions/setup-bun
 
       - name: Install dependencies
         uses: ./.github/actions/bun-install
@@ -1961,9 +1965,7 @@ jobs:
           bash scripts/ci/apt-install-bounded.sh $APT_PACKAGES
 
       - name: Setup Bun
-        uses: oven-sh/setup-bun@735343b667d3e6f658f44d0eca948eb6282f2b76 # v2.0.2
-        with:
-          bun-version: ${{ env.BUN_VERSION }}
+        uses: ./.github/actions/setup-bun
 
       - name: Install dependencies
         uses: ./.github/actions/bun-install
@@ -2262,9 +2264,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Setup Bun
-        uses: oven-sh/setup-bun@735343b667d3e6f658f44d0eca948eb6282f2b76 # v2.0.2
-        with:
-          bun-version: ${{ env.BUN_VERSION }}
+        uses: ./.github/actions/setup-bun
 
       - name: Install dependencies
         uses: ./.github/actions/bun-install
@@ -2304,9 +2304,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Setup Bun (for codegen)
-        uses: oven-sh/setup-bun@735343b667d3e6f658f44d0eca948eb6282f2b76 # v2.0.2
-        with:
-          bun-version: ${{ env.BUN_VERSION }}
+        uses: ./.github/actions/setup-bun
 
       - name: Install dependencies
         uses: ./.github/actions/bun-install
@@ -2378,9 +2376,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Setup Bun (for codegen)
-        uses: oven-sh/setup-bun@735343b667d3e6f658f44d0eca948eb6282f2b76 # v2.0.2
-        with:
-          bun-version: ${{ env.BUN_VERSION }}
+        uses: ./.github/actions/setup-bun
 
       - name: Install dependencies
         uses: ./.github/actions/bun-install
@@ -2434,9 +2430,7 @@ jobs:
           sudo udevadm trigger --name-match=kvm
 
       - name: Setup Bun (for codegen)
-        uses: oven-sh/setup-bun@735343b667d3e6f658f44d0eca948eb6282f2b76 # v2.0.2
-        with:
-          bun-version: ${{ env.BUN_VERSION }}
+        uses: ./.github/actions/setup-bun
 
       - name: Install dependencies
         uses: ./.github/actions/bun-install
@@ -3065,17 +3059,14 @@ jobs:
           echo "BUN_INSTALL_LOCK_FILE=$HOME/.llamenos-mac/bun-install.lock" >> "$GITHUB_ENV"
 
       # TMPDIR pinned on every bun/node step for node's and bun's JS temp
-      # files; it is NOT what `bun install` uses (see the step above). HOME is
-      # pinned on this step only, so setup-bun's cache restore cannot rewrite
-      # the ~/.bun/bin/bun that the other runner on this Mac is executing (a
-      # SIGKILLed `bun install` — see ios-e2e.yml's `build` copy of this step).
+      # files; it is NOT what `bun install` uses (see the step above). The
+      # pinned action installs bun under RUNNER_TEMP, never ~/.bun/bin/bun, so
+      # it cannot rewrite the bun the other runner on this Mac is executing
+      # (see ios-e2e.yml's `build` copy of this step).
       - name: Setup Bun (for codegen)
-        uses: oven-sh/setup-bun@735343b667d3e6f658f44d0eca948eb6282f2b76 # v2.0.2
+        uses: ./.github/actions/setup-bun
         env:
           TMPDIR: ${{ runner.temp }}
-          HOME: ${{ runner.temp }}/bun-home
-        with:
-          bun-version: ${{ env.BUN_VERSION }}
 
       # `isolated`: no cache restore on a runner that keeps state, and the install
       # refuses to run unless BUN_INSTALL_CACHE_DIR is under RUNNER_TEMP (exported
@@ -3332,9 +3323,9 @@ jobs:
           DISK_GUARD_ATTEMPT_MAX_SEC: "90"
         run: bash scripts/ci/mac-runner-disk-guard-wait.sh
 
-      # Per-runner BUN_TMPDIR and HOME: this job shares the two Macs with
-      # ios-build-test and ios-e2e.yml, and tests/guards.test.ts fails CI if
-      # either goes missing. Reasoning on ios-e2e.yml's `build` copies.
+      # Per-runner BUN_TMPDIR and a per-job bun install: this job shares the
+      # two Macs with ios-build-test and ios-e2e.yml, and tests/guards.test.ts
+      # fails CI if either goes missing. Reasoning on ios-e2e.yml's `build` copies.
       - name: Give bun a per-runner temp dir and package cache
         run: |
           mkdir -p "$RUNNER_TEMP/bun-tmp"
@@ -3351,12 +3342,9 @@ jobs:
           echo "BUN_INSTALL_LOCK_FILE=$HOME/.llamenos-mac/bun-install.lock" >> "$GITHUB_ENV"
 
       - name: Setup Bun (for codegen)
-        uses: oven-sh/setup-bun@735343b667d3e6f658f44d0eca948eb6282f2b76 # v2.0.2
+        uses: ./.github/actions/setup-bun
         env:
           TMPDIR: ${{ runner.temp }}
-          HOME: ${{ runner.temp }}/bun-home
-        with:
-          bun-version: ${{ env.BUN_VERSION }}
 
       # `isolated`: no cache restore on a runner that keeps state, and the install
       # refuses to run unless BUN_INSTALL_CACHE_DIR is under RUNNER_TEMP (exported
@@ -3525,9 +3513,7 @@ jobs:
           fetch-depth: 2
 
       - name: Setup Bun
-        uses: oven-sh/setup-bun@735343b667d3e6f658f44d0eca948eb6282f2b76 # v2.0.2
-        with:
-          bun-version: ${{ env.BUN_VERSION }}
+        uses: ./.github/actions/setup-bun
 
       # All crypto context strings must use constants from crypto-labels, never
       # raw "llamenos:" literals. The script takes the files from git and exits 2
@@ -3609,9 +3595,7 @@ jobs:
           fetch-depth: 0
 
       - name: Setup Bun
-        uses: oven-sh/setup-bun@735343b667d3e6f658f44d0eca948eb6282f2b76 # v2.0.2
-        with:
-          bun-version: ${{ env.BUN_VERSION }}
+        uses: ./.github/actions/setup-bun
 
       - name: Install dependencies
         uses: ./.github/actions/bun-install
@@ -3719,9 +3703,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Setup Bun
-        uses: oven-sh/setup-bun@735343b667d3e6f658f44d0eca948eb6282f2b76 # v2.0.2
-        with:
-          bun-version: "1.5.0"
+        uses: ./.github/actions/setup-bun
 
       - name: Install dependencies
         uses: ./.github/actions/bun-install
@@ -3824,9 +3806,7 @@ jobs:
 
       # No `bun install`: the gate imports only node: built-ins.
       - name: Setup Bun
-        uses: oven-sh/setup-bun@735343b667d3e6f658f44d0eca948eb6282f2b76 # v2.0.2
-        with:
-          bun-version: ${{ env.BUN_VERSION }}
+        uses: ./.github/actions/setup-bun
 
       - name: Test the authorship gate
         run: bun test ./.github/scripts/check-authorship.test.ts
@@ -3938,9 +3918,7 @@ jobs:
 
       # No `bun install`: the rail uses only Bun's built-in YAML parser.
       - name: Setup Bun
-        uses: oven-sh/setup-bun@735343b667d3e6f658f44d0eca948eb6282f2b76 # v2.0.2
-        with:
-          bun-version: ${{ env.BUN_VERSION }}
+        uses: ./.github/actions/setup-bun
 
       # A github.com/<owner>/ link under deploy/, docs/ or site/ must name an owner
       # on the allowlist (#3582). Tests first (each bad link must be refused), then

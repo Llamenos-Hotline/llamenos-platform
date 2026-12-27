@@ -51,6 +51,9 @@ on:
       - "apps/desktop/linphone-sdk-NOTICES.md"
       - "apps/desktop/licenses/**"
       - ".github/workflows/desktop-voice.yml"
+      # The Windows leg is the only PR-time Windows Bun install (#4111): a Bun
+      # bump or digest change proves the windows-x64 pin here, not at release.
+      - ".github/actions/setup-bun/**"
   pull_request:
     paths:
       - "apps/desktop/linphone-sdk-checksums.txt"
@@ -69,6 +72,9 @@ on:
       - "apps/desktop/linphone-sdk-NOTICES.md"
       - "apps/desktop/licenses/**"
       - ".github/workflows/desktop-voice.yml"
+      # The Windows leg is the only PR-time Windows Bun install (#4111): a Bun
+      # bump or digest change proves the windows-x64 pin here, not at release.
+      - ".github/actions/setup-bun/**"
   workflow_dispatch:
 
 concurrency:
@@ -77,9 +83,6 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions: {}  # deny-all; per-job permissions below
-
-env:
-  BUN_VERSION: "1.5.0"
 
 jobs:
   gate:
@@ -93,9 +96,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Setup Bun
-        uses: oven-sh/setup-bun@735343b667d3e6f658f44d0eca948eb6282f2b76 # v2.0.2
-        with:
-          bun-version: ${{ env.BUN_VERSION }}
+        uses: ./.github/actions/setup-bun
       - name: Test the checksum gate by breaking it
         run: bun test scripts/fetch-linphone-sdk.test.ts
       # cc and dpkg-deb build the fixture installers the artifact check is
@@ -246,9 +247,7 @@ jobs:
             p7zip-full \
             cpio
       - name: Setup Bun
-        uses: oven-sh/setup-bun@735343b667d3e6f658f44d0eca948eb6282f2b76 # v2.0.2
-        with:
-          bun-version: ${{ env.BUN_VERSION }}
+        uses: ./.github/actions/setup-bun
       # Cold and fully verified, as in the release build: the Linux-built
       # dependency cache can never hit on the Windows leg anyway.
       - name: Install dependencies
