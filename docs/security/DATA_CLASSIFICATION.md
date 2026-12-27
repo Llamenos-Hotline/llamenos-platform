@@ -126,9 +126,8 @@ Complete inventory of all data stored and processed by Llamenos, with classifica
 | Field | Classification | Retention | Notes |
 |-------|---------------|-----------|-------|
 | `contacts[].encryptedFields` | **E2EE** | Indefinite | HPKE-wrapped contact PII (label: `LABEL_CONTACT_ID`) |
-| `contacts[].blindIndexes` | Hashed (HMAC-SHA256) | Indefinite | Server-side search indexes (exact, date, trigram) |
+| `contacts[].blindIndexes` | Hashed (HMAC-SHA256) | Indefinite | Server-side search tokens; [no client sends any today](THREAT_MODEL.md#blind-indexes-as-built) |
 | `cases[].encryptedFields` | **E2EE** | Indefinite | HPKE-wrapped case fields (label: `LABEL_CASE_FIELDS`) |
-| `cases[].statusIndex` | Hashed (HMAC-SHA256) | Indefinite | Blind index for status filtering |
 | `reports[].encryptedContent` | **E2EE** | Indefinite | HPKE-wrapped report body |
 | `interactions[].encryptedContent` | **E2EE** | Indefinite | HPKE-wrapped interaction notes |
 
@@ -148,8 +147,7 @@ Complete inventory of all data stored and processed by Llamenos, with classifica
 | `platformRoles[].encryptedDescription` | **E2EE** | Indefinite | Per-admin HPKE envelopes (label: `LABEL_PLATFORM_ROLE_DESC_ENCRYPT`) |
 | `platformRoles[].adminEnvelopes[]` | **E2EE** | Indefinite | HPKE-wrapped key, one per super-admin |
 | `platformRoles[].permissions` | Plaintext | Indefinite | Permission string array. Defines capabilities, not identity — but see the template fingerprint note below |
-| `hubRoles[].encryptedName` | **E2EE** | Indefinite | Hub-key encrypted (label: `LABEL_HUB_ROLE_ENCRYPT`) |
-| `hubRoles[].encryptedDescription` | **E2EE** | Indefinite | Hub-key encrypted (label: `LABEL_HUB_ROLE_ENCRYPT`) |
+| `roles[].sealedBlob` (hub roles: name, description) | **E2EE** | Indefinite | Sealed to the hub's `members` group; no writer signature ([Threat Model](THREAT_MODEL.md#hub-vocabulary-under-reader-groups)) |
 | `hubRoles[].permissions` | Plaintext | Indefinite | Permission string array. A role imported unmodified from a template can be matched to its public template entry by this set alone (#2780) |
 | `roles[].slug` | Plaintext | Indefinite | Equals the role id for every custom role — never typed or derived from the name, which it would leak (#2780). Seeded defaults keep public slugs |
 | `roles[].name`, `roles[].description` | Plaintext **only for seeded defaults** | Indefinite | Public constants from `packages/shared/permissions.ts`. Null / empty for every custom role (#2780) |
@@ -183,9 +181,7 @@ Complete inventory of all data stored and processed by Llamenos, with classifica
 |-------|---------------|-----------|-------|
 | `teams[].id` | Plaintext | Indefinite | Client-generated UUID |
 | `teams[].hubId` | Plaintext | Indefinite | Hub scope |
-| `teams[].encryptedName` | **E2EE** | Indefinite | Hub-key encrypted (label: `LABEL_TEAM_ENCRYPT`) |
-| `teams[].encryptedDescription` | **E2EE** | Indefinite | Hub-key encrypted (label: `LABEL_TEAM_ENCRYPT`) |
-| `teams[].slug` | Plaintext | Indefinite | URL-safe identifier (server can see) |
+| `teams[].sealedBlob` (name, description) | **E2EE** | Indefinite | Sealed to the hub's `members` group; no writer signature ([Threat Model](THREAT_MODEL.md#hub-vocabulary-under-reader-groups)) |
 | `teamMembers[].teamId` | Plaintext | Indefinite | FK to teams |
 | `teamMembers[].userPubkey` | Plaintext | Indefinite | User public key |
 | `teamMembers[].addedBy` | Plaintext | Indefinite | Pubkey of admin who added |
@@ -198,11 +194,10 @@ Complete inventory of all data stored and processed by Llamenos, with classifica
 |-------|---------------|-----------|-------|
 | `tags[].id` | Plaintext | Indefinite | Client-generated UUID |
 | `tags[].hubId` | Plaintext | Indefinite | Hub scope |
-| `tags[].encryptedLabel` | **E2EE** | Indefinite | Hub-key encrypted (label: `LABEL_TAG_ENCRYPT`) |
-| `tags[].encryptedCategory` | **E2EE** | Indefinite | Hub-key encrypted (label: `LABEL_TAG_ENCRYPT`); freeform text |
-| `tags[].slug` | Plaintext | Indefinite | Auto-generated URL-safe identifier |
+| `tags[].sealedBlob` (label, category) | **E2EE** | Indefinite | Sealed to the hub's `members` group; no writer signature ([Threat Model](THREAT_MODEL.md#hub-vocabulary-under-reader-groups)) |
+| `tags[].name` (slug) | Plaintext | Indefinite | Usually derived from the tag label, so it reveals it (#1966); also written to the audit log |
 | `tags[].color` | Plaintext | Indefinite | Display color (not sensitive) |
-| Contact tag blind indexes | Hashed (HMAC-SHA256) | Indefinite | `HMAC_CONTACT_TAG` prefix; enables server-side tag filtering without revealing tag labels |
+| Contact tag blind indexes | Hashed (HMAC-SHA256) | Indefinite | [None are computed today](THREAT_MODEL.md#blind-indexes-as-built) |
 
 #### Blast/Broadcast (EP05)
 
@@ -229,7 +224,7 @@ Complete inventory of all data stored and processed by Llamenos, with classifica
 
 | Field | Classification | Retention | Notes |
 |-------|---------------|-----------|-------|
-| `entity_types[].encryptedDefinition` | **E2EE** | Indefinite | Hub-key encrypted (label: `LABEL_ENTITY_TYPE_DEFINITION`); contains field names, types, options |
+| `entity_types[]` names, fields, statuses, options | **Plaintext** | Indefinite | Sealed definitions are part of #2947 |
 | `entity_types[].category` | Plaintext | Indefinite | `case`, `event`, `incident`, etc. — structural category |
 | `entity_types[].slug` | Plaintext | Indefinite | URL-safe identifier |
 | `records[].encryptedSummary` | **E2EE** | Indefinite | Tier 1: case title/status display (label: `LABEL_CASE_SUMMARY`) |
@@ -238,8 +233,6 @@ Complete inventory of all data stored and processed by Llamenos, with classifica
 | `records[].fieldEnvelopes[]` | **E2EE** | Indefinite | HPKE-wrapped fields key (per reader tier) |
 | `records[].parentRecordId` | Plaintext | Indefinite | Parent-child hierarchy (sub-events, sub-cases) |
 | `records[].entityTypeId` | Plaintext | Indefinite | FK to entity type definition |
-| Date blind indexes | Hashed (HMAC-SHA256) | Indefinite | Day/week/month bucket tokens for encrypted date fields |
-| Location blind indexes | Hashed (HMAC-SHA256) | Indefinite | Region-level bucket tokens for encrypted location fields |
 | `evidence[].id` | Plaintext | Indefinite | Evidence entry UUID |
 | `evidence[].recordId` | Plaintext | Indefinite | FK to parent record |
 | `evidence[].encryptedMetadata` | **E2EE** | Indefinite | HPKE-wrapped evidence metadata (description, chain of custody notes) |
@@ -248,19 +241,19 @@ Complete inventory of all data stored and processed by Llamenos, with classifica
 | `evidence[].addedBy` | Plaintext | Indefinite | Pubkey of user who added evidence |
 | `evidence[].addedAt` | Plaintext | Indefinite | Timestamp |
 
-> **Note on event dates/locations**: Previously stored in cleartext columns on the `events` table. After EP06 entity unification, event dates and locations are encrypted in entity `fieldEnvelopes` with blind index bucketing for server-side queries. This is a threat model improvement — protest dates and incident locations are no longer server-visible.
+> **Note on event dates/locations**: Previously stored in cleartext columns on the `events` table. After EP06 entity unification, event dates and locations are encrypted in entity `fieldEnvelopes`, so protest dates and incident locations are no longer server-visible. No blind-index buckets are sent for them.
 
 #### Shift Management (EP07)
 
 | Field | Classification | Retention | Notes |
 |-------|---------------|-----------|-------|
-| `shifts[].encryptedName` | **E2EE** | Indefinite | Hub-key encrypted (replaces plaintext `name`; label: `LABEL_SHIFT_NAME`) |
+| `shifts[].encryptedName` | **Plaintext** | Indefinite | Stored as typed despite the column name (#1876) |
 | `shifts[].startTime` | Plaintext | Indefinite | HH:MM UTC — routing requires plaintext |
 | `shifts[].endTime` | Plaintext | Indefinite | HH:MM UTC — routing requires plaintext |
 | `shifts[].days` | Plaintext | Indefinite | Day-of-week array — routing requires plaintext |
 | `shifts[].userPubkeys` | Plaintext | Indefinite | Assigned volunteer pubkeys — routing requires plaintext |
 | `shifts[].ringGroupId` | Plaintext | Indefinite | FK to ring_groups (nullable) |
-| `ring_groups[].encryptedName` | **E2EE** | Indefinite | Hub-key encrypted (label: `LABEL_RING_GROUP_NAME`) |
+| `ring_groups[].encryptedName` | **Plaintext** | Indefinite | Stored as typed despite the column name (#1876) |
 | `ring_group_members[].userPubkey` | Plaintext | Indefinite | Member pubkey |
 | `ring_group_members[].addedBy` | Plaintext | Indefinite | Admin pubkey who added |
 | `shift_overrides[].encryptedNote` | **E2EE** | Indefinite | Admin note, HPKE-sealed per reader (`admin` + `shift-overrides` reader sets) under `LABEL_SHIFT_OVERRIDE_NOTE` by `shift_record.rs`; stored as `encrypted_note` + `note_envelopes` (PROTOCOL §2.19). Plaintext until #2778 |
