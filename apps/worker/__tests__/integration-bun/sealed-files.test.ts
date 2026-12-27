@@ -46,8 +46,8 @@ import { fileServerCall, v2ServerCallJson } from '@llamenos/crypto/ffi'
 import { createSigchainLinkMock, userInitPayloadMock } from '../../../../tests/mocks/sigchain-mock'
 import { bundlePermsHashMock, newHubGenesisMock, signHubLinkMock } from '../../../../tests/mocks/hub-chain-mock'
 import type { ChainHead, HubChainLink } from '@protocol/schemas/hub-chain'
-import { respondersGroup, threadReadersFor, type GroupGrant, type GroupRef, type SealedTier, type V2Rotation } from '@protocol/schemas/sealed'
-import { filePrefix, hubPrefix, segmentKey, type InitSealedFileBody } from '@protocol/schemas/sealed-files'
+import { respondersGroup, threadReadersFor, type GroupGrant, type GroupRef, type SealedTier, type V2Rotation, type V2ServerSealForRequest } from '@protocol/schemas/sealed'
+import { filePrefix, hubPrefix, initSealedFileBodySchema, sealedFileResponseSchema, segmentKey, type InitSealedFileBody } from '@protocol/schemas/sealed-files'
 import type { AppEnv, BlobStorage } from '../../types'
 import { CATALOG_VERSION, DEFAULT_ROLES, expandPermissions, resolvePermissions, type Role } from '@shared/permissions'
 import { requireDatabaseUrl } from '../helpers/database-url'
@@ -297,6 +297,9 @@ describe('v2 files at the server boundary', () => {
       .toBe(bytesToHex(new TextEncoder().encode('{"name":"door.jpg"}')))
     // And the server's sealFor refuses it too.
     expect(await refusal(keys.sealFor(hubId, doc, 'file' as never, new Uint8Array(32), { groups: [ADMINS] }))).toBe('file_key_not_host_sealable')
+    // As its request's type says: `tsc` fails here if the type admits the tier again.
+    const typeAdmitsFile: 'file' extends V2ServerSealForRequest['tier'] ? true : false = false
+    expect(typeAdmitsFile).toBe(false)
   }, SCENARIO_MS)
 
   it('serves a reader only the headers of their own groups', async () => {
@@ -612,6 +615,34 @@ describe('the format-2 switch', () => {
     const done = await on(admin, 'POST', `/files/${body.fileId}/complete`, { signature: await sign(admin, hubId, body.fileId, body, segs) })
     expect([done.status, done.json.status]).toEqual([200, 'complete'])
     expect((await on(admin, 'GET', `/files/${body.fileId}`)).json.id).toBe(body.fileId)
+  }, SCENARIO_MS)
+
+  it('answers an uploader who is not a reader with a file that has no header, as the response schema says', async () => {
+    const { hubId, admin, vol } = await hub()
+    const on = requester(hubId, { format2Files: true })
+    const body = initBody(hubId, vol, { kind: 'entity_field' }, [ADMINS], 100)
+    const segs = segmentBytes(body.paddedSize, body.segments)
+    const headerCounts = (json: unknown) => {
+      const { summary, file } = sealedFileResponseSchema.parse(json)
+      return [summary.headers.length, file.headers.length]
+    }
+    // The volunteer may attach the file, and is not in the admin group it is sealed to.
+    const init = await on(vol, 'POST', '/files', body)
+    expect([init.status, headerCounts(init.json)]).toEqual([201, [0, 0]])
+    const pending = await on(vol, 'GET', `/files/${body.fileId}`)
+    expect([pending.status, headerCounts(pending.json)]).toEqual([200, [0, 0]])
+    for (const [i, seg] of segs.entries()) expect((await on(vol, 'PUT', `/files/${body.fileId}/segments/${i}`, seg)).status).toBe(200)
+    const done = await on(vol, 'POST', `/files/${body.fileId}/complete`, { signature: await sign(vol, hubId, body.fileId, body, segs) })
+    expect([done.status, headerCounts(done.json)]).toEqual([200, [0, 0]])
+    // A reader of the same file gets theirs.
+    expect(headerCounts((await on(admin, 'GET', `/files/${body.fileId}`)).json)).toEqual([1, 1])
+    // What is submitted still names a reader on each tier.
+    expect(initSealedFileBodySchema.safeParse(body).success).toBe(true)
+    for (const tier of ['summary', 'file'] as const) {
+      const headerless = { ...body, fileId: bytesToHex(randomBytes(16)), [tier]: { ...body[tier], headers: [] } }
+      expect(initSealedFileBodySchema.safeParse(headerless).success).toBe(false)
+      expect((await on(vol, 'POST', '/files', headerless)).status).toBe(400)
+    }
   }, SCENARIO_MS)
 
   it('off, leaves a format-1 upload working end to end', async () => {

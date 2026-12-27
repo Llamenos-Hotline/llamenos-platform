@@ -37,12 +37,8 @@ import { createLogger } from '../lib/logger'
 
 const logger = createLogger('services.hub-shred')
 
-/** Minimal blob-store surface — matches Env.BLOB_STORAGE (types/infra.ts). */
-export interface BlobMirrorStore {
-  delete(key: string): Promise<void>
-  /** Present on the real store: lets a shred delete v2 file segments by the hub's prefix and prove the listing empty (#3245). */
-  list?: BlobStorage['list']
-}
+/** What a shred needs of the object store — a subset of Env.BLOB_STORAGE (types/infra.ts). */
+export type BlobMirrorStore = Pick<BlobStorage, 'delete' | 'list'>
 
 /**
  * The ONLY predicate a shred may use. Both branches bind the hub id as a
@@ -78,8 +74,25 @@ export class HubShredService {
 
   /**
    * Execute the shred for one hub. One transaction for every destructive
-   * statement plus the completeness assertion; the blob-store mirror deletion
-   * runs after commit because object storage is not transactional.
+   * statement plus the completeness assertion, then the hub's blobs.
+   *
+   * No file blob is touched before the keys are gone, and nothing the object
+   * store does afterwards fails the shred, with or without the emergency
+   * override (#4110). Refusing instead would keep the hub readable for as long as the
+   * store is down, and protect nothing: what the store holds is ciphertext and
+   * wraps, and it holds them just the same after a refusal. Nor may a refused
+   * shred, which can be abandoned and its hub thawed, have deleted files of it.
+   * (Call recordings are different, and do refuse without the override: no key
+   * this shred destroys protects them, neither the provider's plaintext nor our
+   * copy sealed under SERVER_KEK, and the provider's credentials go with it.)
+   *
+   * What the store still has to lose is recorded by the transaction itself, so
+   * a crash or an outage after the commit forgets nothing:
+   *  - format-1 envelope mirrors: a queued `scope = 'hub'` row in
+   *    `envelope_revocation_jobs`, finished by the envelope-revocation worker;
+   *  - format-2 segments: one `sealed_file_tombstones` row per file, written by
+   *    the trigger on `sealed_files` and finished by `SealedFilesService.collect`
+   *    in the periodic cleanup. It names the blobs without the file or hub row.
    */
   async execute(
     hubId: string,
@@ -127,10 +140,7 @@ export class HubShredService {
     }
 
     let fileIds: string[] = []
-    // v2 file segments are objects under one hub prefix (F7), deleted BEFORE the
-    // rows that describe them: a crash in between leaves rows with no blobs,
-    // which a re-run finishes, never blobs no row names.
-    if (this.blobStorage?.list) await deleteBlobPrefix({ delete: k => this.blobStorage!.delete(k), list: this.blobStorage.list }, hubPrefix(hubId))
+    let sealedFileCount = 0
     let rowsAffected = 0
     let mirrorMarkerId: string | null = null
     // postgres-js reports affected-row counts on RowList; other drivers may
@@ -151,9 +161,11 @@ export class HubShredService {
         SELECT f.id FROM files f WHERE f.hub_id = ${hubId}
       `)
       fileIds = fileRows.map(r => r.id)
-      if (fileIds.length > 0 && !this.blobStorage) {
-        // A shred that cannot reach the mirrors must not report success: the
-        // database column is not the only copy of the wrap.
+      if (fileIds.length > 0 && !this.blobStorage && !options.emergencyOverride) {
+        // Not an outage: this process has no store at all, so no retry of its
+        // own could ever delete the mirrors, and the database column is not the
+        // only copy of the wrap. The override still destroys the keys, and
+        // leaves the queues for a process that has a store.
         throw new ServiceError(500, 'Blob storage unavailable — cannot shred file envelope mirrors')
       }
 
@@ -179,6 +191,13 @@ export class HubShredService {
           rowsAffected += affected(result)
         }
       }
+
+      // Counted after the deletes above, whose trigger wrote them: every format-2
+      // file of the hub whose segments may still be in the store.
+      const [tombstones] = await tx.execute<{ cnt: string }>(sql`
+        SELECT COUNT(*) AS cnt FROM sealed_file_tombstones WHERE hub_id = ${hubId}
+      `)
+      sealedFileCount = Number(tombstones.cnt)
 
       // Class E — audit: null the content, keep every hash. Never touch
       // entry_hash or previous_entry_hash: the hash is the commitment.
@@ -230,7 +249,7 @@ export class HubShredService {
       await audit.log('hubShredded', executedBy, { hubId }, undefined, undefined, tx)
 
       // Marker for the blob-mirror deletion that must happen after commit.
-      // A crash between commit and deletion leaves this queued, and the
+      // A crash or a store failure after the commit leaves this queued, and the
       // envelope revocation worker's retry path re-derives the file ids and finishes
       // the job rather than losing the mirrors silently.
       if (fileIds.length > 0) {
@@ -242,23 +261,65 @@ export class HubShredService {
       }
     })
 
-    // A second pass after commit: an upload that landed a segment while the
-    // shred ran is removed too, and the listing proves the prefix is empty.
-    if (this.blobStorage?.list) await deleteBlobPrefix({ delete: k => this.blobStorage!.delete(k), list: this.blobStorage.list }, hubPrefix(hubId))
-
-    // Object storage is not transactional — delete the mirrors now.
-    if (fileIds.length > 0) {
-      await this.deleteBlobEnvelopeMirrors(fileIds)
-      if (mirrorMarkerId) {
-        await this.db.execute(sql`
-          UPDATE envelope_revocation_jobs SET status = 'completed', completed_at = NOW()
-          WHERE id = ${mirrorMarkerId}
-        `)
-      }
-    }
+    await this.deleteBlobsAfterCommit(hubId, executedBy, audit, fileIds, mirrorMarkerId, sealedFileCount)
 
     logger.info('Hub shredded', { hubId, rowsAffected, fileMirrors: fileIds.length })
     return { rowsAffected }
+  }
+
+  /**
+   * Delete what the object store holds of a hub whose shred has COMMITTED, so
+   * this never throws: a failure leaves the rows the transaction queued, which
+   * their workers retry (see {@link execute}), and is recorded on the platform
+   * audit chain. The mirrors go first — they are wraps, the segments ciphertext —
+   * and neither failure skips the other.
+   */
+  private async deleteBlobsAfterCommit(
+    hubId: string,
+    executedBy: string,
+    audit: AuditService,
+    fileIds: string[],
+    mirrorMarkerId: string | null,
+    sealedFileCount: number,
+  ): Promise<void> {
+    const errors: string[] = []
+    const attempt = async (work: () => Promise<void>): Promise<boolean> => {
+      try {
+        await work()
+        return true
+      } catch (err) {
+        errors.push((err instanceof Error ? err.message : String(err)).slice(0, 200))
+        return false
+      }
+    }
+
+    const mirrorsGone = fileIds.length === 0 || await attempt(async () => {
+      await this.deleteBlobEnvelopeMirrors(fileIds)
+      await this.db.execute(sql`
+        UPDATE envelope_revocation_jobs SET status = 'completed', completed_at = NOW()
+        WHERE id = ${mirrorMarkerId}
+      `)
+    })
+    // The tombstones stay even on success: the collector removes each one once
+    // it has listed that file's prefix empty.
+    const segmentsGone = sealedFileCount === 0 || await attempt(async () => {
+      if (!this.blobStorage) throw new ServiceError(500, 'Blob storage unavailable — cannot delete file segments')
+      await deleteBlobPrefix(this.blobStorage, hubPrefix(hubId))
+    })
+    if (errors.length === 0) return
+
+    const remaining = {
+      hubId,
+      fileMirrors: mirrorsGone ? 0 : fileIds.length,
+      sealedFiles: segmentsGone ? 0 : sealedFileCount,
+      errors,
+    }
+    logger.error('Hub shredded, but the object store still holds blobs of it; they are queued for deletion', remaining)
+    try {
+      await audit.log('hubShredBlobsRemaining', executedBy, remaining)
+    } catch (err) {
+      logger.error('Could not audit the blobs left by a hub shred', { hubId, error: err })
+    }
   }
 
   /**

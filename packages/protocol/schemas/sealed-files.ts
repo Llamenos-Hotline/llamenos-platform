@@ -9,7 +9,7 @@
  */
 import { z } from 'zod'
 import { CRYPTO_FORMAT_V2 } from '../crypto-format'
-import { sealedTierSchema } from './sealed'
+import { MAX_SEALED_HEADERS, sealedHeaderSchema, sealedTierSchema } from './sealed'
 
 /** A client-chosen file id: 16 random bytes, lowercase hex. */
 export const fileIdSchema = z.string().regex(/^[0-9a-f]{32}$/, 'A file id is 16 random bytes as lowercase hex')
@@ -58,6 +58,14 @@ export const completeSealedFileBodySchema = z.object({
 export type CompleteSealedFileBody = z.infer<typeof completeSealedFileBodySchema>
 
 /**
+ * A file's tier as a response carries it: `headers` holds only the caller's own,
+ * so it is empty for a caller who is in none of the groups the tier is sealed to
+ * — an uploader who may attach the file but not read it. Only a response is
+ * narrowed: a submitted or stored tier ({@link sealedTierSchema}) always names a reader.
+ */
+const servedFileTierSchema = sealedTierSchema.extend({ headers: z.array(sealedHeaderSchema).max(MAX_SEALED_HEADERS) })
+
+/**
  * What a caller reads of a file row: the clear columns and the caller's own
  * headers — a group header for each group the caller is a member of, and any
  * thread header — never another group's.
@@ -75,8 +83,8 @@ export const sealedFileResponseSchema = z.object({
   uploadedBy: z.string(),
   uploaderKind: z.enum(['device', 'server']),
   uploaderDevice: z.string().nullable(),
-  summary: sealedTierSchema,
-  file: sealedTierSchema,
+  summary: servedFileTierSchema,
+  file: servedFileTierSchema,
   summaryHash: sha256HexSchema,
   merkleRoot: sha256HexSchema.nullable(),
   signature: z.string().nullable(),

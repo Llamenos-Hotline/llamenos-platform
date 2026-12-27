@@ -594,7 +594,7 @@ export interface MintedGeneration1 {
 export interface V2ServerSealForRequest {
   chain: HubChainInput
   doc: DocRef
-  tier: SealedTierName
+  tier: HostSealableTierName
   groups?: GroupRef[]
   threads?: ThreadGenerationRecord[]
   /**

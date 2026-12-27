@@ -19,6 +19,12 @@ import { encryptCallRecordForStorage, encryptMessageForStorage } from '../../lib
 // test on this import graph mocks it — with a pure-TS HPKE that matches the
 // Rust wire format. Unwrap-after-shred throwing is meaningful either way.
 vi.mock('@llamenos/crypto/ffi', async () => await import('../mocks/llamenos-crypto-ffi'))
+import { erasureExpiryTick } from '../../lib/erasure-expiry-worker'
+import { ErasureService } from '../../services/erasure'
+import { GroupKeysService } from '../../services/group-keys'
+import { SealedFilesService } from '../../services/sealed-files'
+import type { BlobStorage } from '../../types'
+import { segmentKey } from '@protocol/schemas/sealed-files'
 import {
   freshHubDb,
   openEnvelope,
@@ -61,6 +67,11 @@ function fakeBlobStore() {
     },
     async delete(key: string) {
       objects.delete(key)
+    },
+    async list(prefix: string) {
+      return {
+        objects: [...objects].filter(([key]) => key.startsWith(prefix)).map(([key, body]) => ({ key, size: body.length, lastModified: new Date() })),
+      }
     },
   }
 }
@@ -273,7 +284,7 @@ describe('HubShredService.execute', () => {
 
   it('refuses to shred a hub with files when no blob store is reachable', async () => {
     const hubId = await createHub()
-    fresh.useBlobStorage(undefined as never)
+    fresh.useBlobStorage(undefined)
     await fresh.db
       .insert(schema.files)
       .values({
@@ -289,6 +300,175 @@ describe('HubShredService.execute', () => {
     })
     const [hub] = await fresh.db.select().from(schema.hubs).where(eq(schema.hubs.id, hubId))
     expect(hub!.status, 'a shred that cannot reach the mirrors must not report success').toBe('active')
+  })
+
+  /**
+   * #4110 N1: the store failing, at each call it is asked for, against a hub that
+   * holds both kinds of blob — a format-1 file's envelope mirrors, which are
+   * usable wraps, and a format-2 file's segments.
+   */
+  describe('an object store that fails', () => {
+    /** The bucket with `list` or `delete` throwing until `up` is set. */
+    function flakyStore(broken: 'list' | 'delete') {
+      const blob = fakeBlobStore()
+      const state = { up: false }
+      const guard = (op: string) => {
+        if (!state.up && op === broken) throw new Error(`object store down: ${op}`)
+      }
+      return {
+        state,
+        objects: blob.objects,
+        delete: async (key: string) => { guard('delete'); await blob.delete(key) },
+        list: async (prefix: string) => { guard('list'); return blob.list(prefix) },
+      }
+    }
+
+    async function hubWithBlobs(blob: { objects: Map<string, string> }) {
+      const hubId = await createHub()
+      const { note, author, plaintext } = await seedReadableNote(fresh.db, hubId)
+      await expectNoteReadable(fresh.db, note.id, author.secret, plaintext)
+      const [file] = await fresh.db
+        .insert(schema.files)
+        .values({ hubId, ownerKind: 'entity_field', uploadedBy: author.pubkey, status: 'completed' })
+        .returning()
+      const mirrors = [`files/${file!.id}/envelopes`, `files/${file!.id}/metadata`]
+      const sealedId = crypto.randomUUID().replaceAll('-', '')
+      await fresh.db.insert(schema.sealedFiles).values({
+        id: sealedId, hubId, ownerKind: 'entity_field', uploadedBy: author.pubkey, segments: 2, paddedSize: 2 ** 21,
+        prefix: '00'.repeat(7), summaryBlob: 'aa', fileBlob: 'bb', summaryHash: '00'.repeat(32),
+      })
+      const segments = [0, 1].map(i => segmentKey(hubId, sealedId, i))
+      for (const key of [...mirrors, ...segments]) blob.objects.set(key, 'x')
+      return { hubId, noteId: note.id, mirrors, segments }
+    }
+
+    const hubStatus = async (hubId: string) =>
+      (await fresh.db.select().from(schema.hubs).where(eq(schema.hubs.id, hubId)))[0]?.status
+    const tombstones = (hubId: string) =>
+      fresh.db.select().from(schema.sealedFileTombstones).where(eq(schema.sealedFileTombstones.hubId, hubId))
+    const markers = (hubId: string) =>
+      fresh.db.select().from(schema.envelopeRevocationJobs).where(eq(schema.envelopeRevocationJobs.hubId, hubId))
+    /** The two queues' own workers, over the store the shred used. */
+    const collector = (blob: Pick<BlobStorage, 'delete' | 'list'>) =>
+      new SealedFilesService(fresh.db, new GroupKeysService(fresh.db), blob as BlobStorage)
+    const remainingEntry = async (hubId: string) =>
+      (await fresh.audit.list(null)).entries.find(e => e.action === 'hubShredBlobsRemaining' && (e.details as { hubId?: string }).hubId === hubId)
+
+    // The request's own path, override and not, so "not failed" is the request's
+    // status and not only the absence of a throw.
+    it.each([
+      { broken: 'list', emergencyOverride: true },
+      { broken: 'delete', emergencyOverride: true },
+      { broken: 'list', emergencyOverride: false },
+      { broken: 'delete', emergencyOverride: false },
+    ] as const)(
+      'destroys the keys, completes the request and queues what is left when $broken throws (override: $emergencyOverride)',
+      async ({ broken, emergencyOverride }) => {
+        const blob = flakyStore(broken)
+        fresh.useBlobStorage(blob)
+        const { hubId, noteId, mirrors, segments } = await hubWithBlobs(blob)
+        await fresh.erasure.createHubShredRequest(hubId, EXECUTOR)
+        await fresh.db
+          .update(schema.erasureRequests)
+          .set({ emergencyOverride, executeAt: new Date(Date.now() - 60_000) })
+          .where(eq(schema.erasureRequests.hubId, hubId))
+
+        await erasureExpiryTick({
+          erasureService: fresh.erasure, auditService: fresh.audit, hubShred: fresh.shred,
+          providerMedia: fresh.providerMedia, incidents: fresh.incidents,
+        })
+
+        const [request] = await fresh.db.select().from(schema.erasureRequests).where(eq(schema.erasureRequests.hubId, hubId))
+        expect(request!.status).toBe('completed')
+        expect(await hubStatus(hubId)).toBe('shredded')
+        const [note] = await fresh.db.select().from(schema.notes).where(eq(schema.notes.id, noteId))
+        expect([note!.authorEnvelope, note!.adminEnvelopes]).toEqual([null, []])
+        expect(await fresh.shred.verifyShredded(hubId)).toEqual({ complete: true })
+
+        // What is left is named by a queue, and on the platform chain.
+        expect(segments.every(k => blob.objects.has(k))).toBe(true)
+        expect(await tombstones(hubId)).toHaveLength(1)
+        expect(await remainingEntry(hubId)).toMatchObject({ details: { hubId, sealedFiles: 1 } })
+        // Only `delete` reaches the mirrors: with `list` down they are gone already.
+        const [marker] = await markers(hubId)
+        expect(marker!.status).toBe(broken === 'delete' ? 'queued' : 'completed')
+        expect(mirrors.every(k => blob.objects.has(k))).toBe(broken === 'delete')
+
+        // Still down: both retries fail and keep their record.
+        if (broken === 'delete') await expect(fresh.erasure.processEnvelopeRevocationJob(marker!.id)).rejects.toThrow(/object store down/)
+        await collector(blob).collect()
+        expect(await tombstones(hubId)).toHaveLength(1)
+        expect((await markers(hubId))[0]!.status).toBe(marker!.status)
+
+        // Back up: the envelope-revocation worker's job takes the mirrors...
+        blob.state.up = true
+        for (const job of await fresh.erasure.getQueuedEnvelopeRevocationJobs()) await fresh.erasure.processEnvelopeRevocationJob(job.id)
+        expect((await markers(hubId))[0]!.status).toBe('completed')
+        expect(mirrors.some(k => blob.objects.has(k))).toBe(false)
+        // ...and the periodic cleanup's collector the segments, with the hub row,
+        // and everything that cascades from it, already gone.
+        await fresh.db.delete(schema.hubs).where(eq(schema.hubs.id, hubId))
+        expect(await hubStatus(hubId)).toBeUndefined()
+        await collector(blob).collect()
+        expect([...blob.objects.keys()]).toEqual([])
+        expect(await tombstones(hubId)).toEqual([])
+      },
+    )
+
+    it('a store that goes down only once the shred has committed does not make it a failed one', async () => {
+      const blob = fakeBlobStore()
+      const { hubId } = await hubWithBlobs(blob)
+      const upUntilCommit = async () => {
+        if ((await hubStatus(hubId)) === 'shredded') throw new Error('object store down')
+      }
+      fresh.useBlobStorage({
+        delete: async (key) => { await upUntilCommit(); await blob.delete(key) },
+        list: async (prefix) => { await upUntilCommit(); return blob.list(prefix) },
+      })
+      await fresh.shred.execute(hubId, EXECUTOR, fresh.audit, fresh.providerMedia)
+      expect(await hubStatus(hubId)).toBe('shredded')
+      expect(await remainingEntry(hubId)).toMatchObject({ details: { hubId, fileMirrors: 1, sealedFiles: 1 } })
+
+      fresh.useBlobStorage(blob)
+      const [marker] = await markers(hubId)
+      await fresh.erasure.processEnvelopeRevocationJob(marker!.id)
+      await collector(blob).collect()
+      expect([...blob.objects.keys()]).toEqual([])
+    })
+
+    it('never asks the store about a hub that has no files', async () => {
+      const hubId = await createHub()
+      const calls: string[] = []
+      fresh.useBlobStorage({
+        delete: async (key) => { calls.push(key); throw new Error('object store down') },
+        list: async (prefix) => { calls.push(prefix); throw new Error('object store down') },
+      })
+      await fresh.shred.execute(hubId, EXECUTOR, fresh.audit, fresh.providerMedia)
+      expect(await hubStatus(hubId)).toBe('shredded')
+      expect(calls).toEqual([])
+      expect(await remainingEntry(hubId)).toBeUndefined()
+    })
+
+    it('an emergency shred proceeds with no store configured at all, and leaves both queues for one that is', async () => {
+      const blob = fakeBlobStore()
+      const { hubId, mirrors } = await hubWithBlobs(blob)
+      fresh.useBlobStorage(undefined)
+      await fresh.shred.execute(hubId, EXECUTOR, fresh.audit, fresh.providerMedia, { emergencyOverride: true })
+      expect(await hubStatus(hubId)).toBe('shredded')
+      expect(await remainingEntry(hubId)).toMatchObject({ details: { hubId, fileMirrors: 1, sealedFiles: 1 } })
+      const [marker] = await markers(hubId)
+      expect(marker!.status).toBe('queued')
+      expect(await tombstones(hubId)).toHaveLength(1)
+      // A retry with nothing to delete through must not call the mirrors deleted.
+      await expect(new ErasureService(fresh.db).processEnvelopeRevocationJob(marker!.id)).rejects.toThrow(/mirror/)
+      expect((await markers(hubId))[0]!.status).toBe('queued')
+
+      fresh.useBlobStorage(blob)
+      await fresh.erasure.processEnvelopeRevocationJob(marker!.id)
+      expect(mirrors.some(k => blob.objects.has(k))).toBe(false)
+      await collector(blob).collect()
+      expect([...blob.objects.keys()]).toEqual([])
+    })
   })
 
   it('404s for a hub that does not exist', async () => {

@@ -258,7 +258,8 @@ export class SealedFilesService {
    * member of per the chain, and a thread header (`hk` 2), which names the
    * thread the caller reads as a reader of the parent. Another group's header is
    * never served: the crate opens a tier through any one header its device holds
-   * a secret for, so the others are of no use to this caller.
+   * a secret for, so the others are of no use to this caller. An uploader who is
+   * not a reader has none, and gets tiers with no header at all.
    */
   async responseFor(stored: StoredFile, caller: string): Promise<SealedFileResponse> {
     const mine = await this.keys.memberGroupIds(stored.row.hubId, caller)
