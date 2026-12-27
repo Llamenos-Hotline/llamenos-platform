@@ -127,6 +127,20 @@ export async function lockHubChainExclusive(tx: Pick<Database, 'execute'>, hubId
 }
 
 /**
+ * Wait behind any chain append or hub shred that holds or is waiting for
+ * `hubId`'s chain, then let go of it. For a transaction that will hold a row the
+ * shred deletes while it does something slow, and so must not hold the chain:
+ * a row lock is shared past a waiting DELETE, so without this gate new holders
+ * would keep a waiting shred waiting. Take it before any row lock.
+ */
+export async function passHubChainGate(tx: Pick<Database, 'execute'>, hubId: string): Promise<void> {
+  const key = hubChainLockKey(hubId)
+  // Session-level, so it can be released before the transaction ends.
+  await tx.execute(sql`SELECT pg_advisory_lock_shared(hashtext(${key}))`)
+  await tx.execute(sql`SELECT pg_advisory_unlock_shared(hashtext(${key}))`)
+}
+
+/**
  * The precondition of every write of a hub's key material or of a header — a
  * grant, a thread-key generation, a document's or a message's headers: hold
  * the chain shared to commit, then refuse a shredded hub (`hub_shredded`).

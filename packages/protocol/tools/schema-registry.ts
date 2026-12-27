@@ -172,6 +172,56 @@ export interface SchemaRegistryEntry {
 }
 
 /**
+ * Registered schemas whose generated type an inline copy keeps even when the
+ * copy allows a different NUMBER of array items.
+ *
+ * Swift and Kotlin have no type for `minItems` / `maxItems`, so such a copy is
+ * the same type there. Codegen matches shapes on their whole JSON Schema, though,
+ * so without this a second bound mints a second type and renames the first one's
+ * parts: a file response's tier, which may carry no header (#4110), turned the
+ * `Header` the mobile clients import into `SealedHeaderClass`.
+ *
+ * Opt-in, like `REFERENCED_BY_NAME` in codegen.ts: ignoring the bounds
+ * everywhere renames unrelated types that mobile code imports.
+ */
+const ONE_TYPE_WHATEVER_ITS_BOUNDS = ['SealedTier'] as const
+
+/** JSON with sorted keys and without array bounds: equal for two schemas that generate one type. */
+function shapeWithoutBounds(schema: unknown): string {
+  return JSON.stringify(schema, (key, value: unknown) => {
+    if (key === '$schema' || key === 'minItems' || key === 'maxItems') return undefined
+    if (value === null || typeof value !== 'object' || Array.isArray(value)) return value
+    return Object.fromEntries(Object.entries(value).sort(([a], [b]) => (a < b ? -1 : 1)))
+  })
+}
+
+/**
+ * The registry as codegen names types from it: every inline copy of a schema in
+ * {@link ONE_TYPE_WHATEVER_ITS_BOUNDS} that differs only in array bounds becomes
+ * that schema. For type generation alone: the Zod schemas, and the API
+ * description made from them, keep the bounds each one really has.
+ */
+export function unifyArrayBounds(entries: readonly SchemaRegistryEntry[]): SchemaRegistryEntry[] {
+  const named = new Map<string, object>()
+  for (const name of ONE_TYPE_WHATEVER_ITS_BOUNDS) {
+    const entry = entries.find(e => e.name === name)
+    if (!entry) throw new Error(`${name} is not a registered schema`)
+    const { $schema: _dialect, ...body } = entry.jsonSchema as Record<string, unknown>
+    named.set(shapeWithoutBounds(body), body)
+  }
+  const unify = (node: unknown): unknown => {
+    if (Array.isArray(node)) return node.map(unify)
+    if (node === null || typeof node !== 'object') return node
+    return named.get(shapeWithoutBounds(node))
+      ?? Object.fromEntries(Object.entries(node).map(([key, value]) => [key, unify(value)]))
+  }
+  return entries.map(({ name, jsonSchema }) => ({
+    name,
+    jsonSchema: Object.fromEntries(Object.entries(jsonSchema).map(([key, value]) => [key, unify(value)])),
+  }))
+}
+
+/**
  * Strip "Schema" suffix and capitalize first letter to produce PascalCase type name.
  * e.g. "noteResponseSchema" -> "NoteResponse"
  *      "createNoteBodySchema" -> "CreateNoteBody"

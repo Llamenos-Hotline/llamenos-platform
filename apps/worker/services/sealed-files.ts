@@ -42,10 +42,11 @@ import { caseRecords, conversations, hubSettings, sealedFileSegments, sealedFile
 import type { SealedFileStatus } from '../db/schema/sealed-files'
 import type { BlobStorage } from '../types'
 import { createLogger } from '../lib/logger'
+import { BlobStoreTimeoutError } from '../lib/blob-deadline'
 import { deleteBlobPrefix } from '../lib/blob-prefix'
 import { GroupKeysService, V2RejectedError } from './group-keys'
 import { isThread } from './conversations'
-import { holdHubForKeyWrite } from './hub-chain'
+import { holdHubForKeyWrite, passHubChainGate } from './hub-chain'
 import { ServiceError } from './service-error'
 
 const logger = createLogger('services.sealed-files')
@@ -323,10 +324,16 @@ export class SealedFilesService {
     // `complete` and a delete take the row exclusively, so they wait for a PUT in
     // flight and a PUT after them sees the new status; two PUTs of one index are
     // serialised, so a loser can never overwrite the bytes the winner's hash names.
+    //
+    // A hub shred waits for that row lock, so it is held for one store write at
+    // most, which the store's deadline bounds (lib/blob-deadline.ts): the index
+    // lock comes first, so a PUT queued behind another of its index holds no row,
+    // and the chain gate next, so none that starts after a shred gets ahead of it.
     const duplicate = await this.db.transaction(async (tx) => {
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${`sealed-file-segment:${fileId}:${index}`}, 0))`)
+      await passHubChainGate(tx, hubId)
       const [fresh] = await tx.select({ status: sealedFiles.status }).from(sealedFiles).where(and(eq(sealedFiles.id, fileId), eq(sealedFiles.hubId, hubId))).for('share')
       if (!fresh || fresh.status !== 'pending') throw new ServiceError(409, 'The upload is not pending', 'upload_not_pending')
-      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${`sealed-file-segment:${fileId}:${index}`}, 0))`)
       const [held] = await tx.select().from(sealedFileSegments).where(and(eq(sealedFileSegments.fileId, fileId), eq(sealedFileSegments.idx, index)))
       if (held) {
         if (held.sha256 !== sha256) throw new ServiceError(409, 'A different segment is already stored at this index', 'segment_conflict')
@@ -439,6 +446,8 @@ export class SealedFilesService {
   /**
    * The scheduled job: finish deletions that stopped half way, and delete
    * `pending` files older than 24 hours, blobs included (F7). Returns what it did.
+   * One file's failure does not stop the rest, except a store that stopped
+   * answering: that ends the run, or the cleanup would wait once per file.
    */
   async collect(now: Date = new Date()): Promise<{ stale: number; resumed: number; orphaned: number }> {
     const cutoff = new Date(now.getTime() - PENDING_UPLOAD_TTL_MS)
@@ -456,6 +465,7 @@ export class SealedFilesService {
           if ((await this.deleteFile(r.hubId, r.id, from)) && from === 'pending') staleDeleted++
         } catch (e) {
           logger.error('file deletion failed; it stays deleting and is retried', { fileId: r.id, error: e instanceof Error ? e.message : String(e) })
+          if (e instanceof BlobStoreTimeoutError) throw e
         }
       }
     }
@@ -468,6 +478,7 @@ export class SealedFilesService {
         await this.db.delete(sealedFileTombstones).where(and(eq(sealedFileTombstones.hubId, t.hubId), eq(sealedFileTombstones.fileId, t.fileId)))
       } catch (e) {
         logger.error('tombstone collection failed; it is retried', { fileId: t.fileId, error: e instanceof Error ? e.message : String(e) })
+        if (e instanceof BlobStoreTimeoutError) throw e
       }
     }
     return { stale: staleDeleted, resumed: resumed.length, orphaned: tombstones.length }

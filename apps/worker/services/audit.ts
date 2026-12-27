@@ -98,6 +98,7 @@ const EVENT_CATEGORIES: Record<string, string[]> = {
     'spamReported', 'voicemailReceived', 'callRecordingPlayed',
     'callSimulated', 'simulatedCallerHungUp',
     'providerRecordingDeleteFailed', 'providerRecordingUnaddressable', 'hubShredProviderMediaRemaining',
+    'hubShredBlobsRemaining',
     'callRecordingCopyDeleteFailed', 'providerCallLogDeleteFailed',
   ],
   settings: [
