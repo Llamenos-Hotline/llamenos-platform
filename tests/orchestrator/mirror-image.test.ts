@@ -1,8 +1,8 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import { spawnSync } from 'node:child_process'
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { chmodSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { tmpDir, cleanupTmpDirs } from '../helpers/tmp'
 
 /**
  * Behaviour of scripts/release/mirror-image.sh (#4106), the script a self-hoster
@@ -26,7 +26,7 @@ const OTHER = `sha256:${'b'.repeat(64)}`
 let dir: string
 
 beforeAll(() => {
-  dir = mkdtempSync(join(tmpdir(), 'mirror-image-'))
+  dir = tmpDir('mirror-image-')
   // `resolve` answers per registry host so a test can make source and copy differ.
   writeFileSync(
     join(dir, 'oras'),
@@ -45,7 +45,7 @@ beforeAll(() => {
   for (const f of ['oras', 'cosign', 'gh']) chmodSync(join(dir, f), 0o755)
 })
 
-afterAll(() => rmSync(dir, { recursive: true, force: true }))
+afterAll(cleanupTmpDirs)
 
 function mirror(args: string[], env: Record<string, string> = {}) {
   const log = join(dir, `log-${Math.random().toString(36).slice(2)}`)

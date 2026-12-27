@@ -2,11 +2,11 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import { execFile, execFileSync } from 'node:child_process'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { chmodSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { parse as parseYaml } from 'yaml'
+import { tmpDir, cleanupTmpDirs } from '../helpers/tmp'
 
 /**
  * Rail for verify-release-live's container-image surface (Surface 6).
@@ -172,7 +172,7 @@ let stubs: string
 const open: Server[] = []
 
 beforeAll(() => {
-  stubs = mkdtempSync(join(tmpdir(), 'surface6-stubs-'))
+  stubs = tmpDir('surface6-stubs-')
   // The verdict of each stub is set per test through env. They log every call so
   // a test can show which references were (and were not) verified.
   writeFileSync(
@@ -195,8 +195,9 @@ beforeAll(() => {
 
 afterAll(() => {
   for (const s of open) s.close()
-  rmSync(stubs, { recursive: true, force: true })
 })
+
+afterAll(cleanupTmpDirs)
 
 async function registry(mode: Mode, path?: string): Promise<string> {
   const r = await fakeRegistry(mode, path)
