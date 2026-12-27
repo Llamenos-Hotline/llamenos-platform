@@ -63,17 +63,30 @@ jobs:
       pull-requests: read  # read the live title and body
     timeout-minutes: 10
     steps:
+      # Bun, pinned and checksum-verified (#4111), installed from this workflow
+      # file's own commit, where the pin (`bun-version:` here) came from before:
+      # the base checkout below may predate the installer. One directory is
+      # fetched and nothing in it judges the PR; the base checkout then replaces
+      # the workspace. Same pattern as fleet-verify.yml.
+      - name: Fetch the pinned Bun installer (this workflow's own commit)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          path: .setup-bun
+          fetch-depth: 1
+          sparse-checkout: .github/actions/setup-bun
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: Setup Bun
+        uses: ./.setup-bun/.github/actions/setup-bun
+
       - name: Checkout the base (the checker and its rules; never the PR head)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.pull_request.base.ref }}
           # The merge base needs the history of both sides.
           fetch-depth: 0
-
-      - name: Setup Bun
-        uses: oven-sh/setup-bun@735343b667d3e6f658f44d0eca948eb6282f2b76 # v2.0.2
-        with:
-          bun-version: "1.5.0"
 
       - name: The commit this PR becomes has a type that fits its diff
         env:

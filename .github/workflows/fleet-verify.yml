@@ -28,14 +28,14 @@
 # false for every event this job can now be triggered by — that is what
 # actually clears the alert (3 HIGH, PR #844 round 3), not any per-step
 # cache setting. Confirmed by testing: `no-cache: true` on the "Setup Bun"
-# step, tried first, did NOT clear it — CodeQL's flagged "poisonable steps"
+# step (oven-sh/setup-bun, since replaced by the pinned action, #4111),
+# tried first, did NOT clear it — CodeQL's flagged "poisonable steps"
 # are the `bun ...` commands themselves (matched by its
 # `poisonableCommandsDataModel`, which lists `bun` alongside `npm`/`cargo`/
 # `pip install -r`/etc. as commands capable of running attacker-controlled
 # lifecycle code), independent of whether any caching action is used at
-# all. `no-cache: true` is kept below anyway as defense in depth — it costs
-# nothing for a job that reinstalls fresh every run — but it is not what
-# makes CodeQL go green.
+# all. The pinned Bun install (.github/actions/setup-bun) uses no cache at
+# all, as defense in depth — but that is not what makes CodeQL go green.
 name: Fleet Verify
 
 on:
@@ -64,9 +64,6 @@ concurrency:
   cancel-in-progress: false
 
 permissions: {}  # deny-all; the job below sets its own
-
-env:
-  BUN_VERSION: "1.5.0"
 
 jobs:
   fleet-verify:
@@ -282,6 +279,27 @@ jobs:
           echo "::error::Either way the entry is rejected now, in seconds, rather than after a full ios-e2e cycle."
           exit 1
 
+      # Bun, pinned and checksum-verified, from its GitHub release (#4111): never
+      # from bun.sh, never through the Actions cache. The installer is taken from
+      # THIS WORKFLOW FILE'S OWN COMMIT (github.sha: the PR's merge commit, or the
+      # merge group's head), not from the base checkout below. That is where this
+      # job's Bun pin came from before (a `bun-version:` input in this file), so
+      # it adds nothing the workflow file could not already do itself; and it is what lets a PR that changes the pin, or introduces the
+      # installer, be judged with it. Fetched as one directory, nothing else; run
+      # before the base checkout, which then replaces the workspace.
+      - name: Fetch the pinned Bun installer (this workflow's own commit)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          path: .setup-bun
+          fetch-depth: 1
+          sparse-checkout: .github/actions/setup-bun
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: Setup Bun
+        uses: ./.setup-bun/.github/actions/setup-bun
+
       # The BASE commit, not the head. Everything the gate decides is computed
       # from this tree: its git history, its orchestrator code, its lockfile,
       # its node_modules. The commit under judgement never becomes code here.
@@ -306,25 +324,13 @@ jobs:
           git archive "$HEAD_SHA" | tar -x -C "$RUNNER_TEMP/head"
           test ! -e "$RUNNER_TEMP/head/.git"
 
-      # `no-cache: true` — defense in depth, not what clears the CodeQL
-      # alert (see the file-level comment above: the real fix is this
-      # workflow's narrower `on:` block). Costs nothing for a job that
-      # reinstalls fresh every run, and it still means this job never asks
-      # GitHub's cache service for anything, belt-and-suspenders on top of
-      # the trigger-scoping fix.
-      - name: Setup Bun
-        uses: oven-sh/setup-bun@735343b667d3e6f658f44d0eca948eb6282f2b76 # v2.0.2
-        with:
-          bun-version: ${{ env.BUN_VERSION }}
-          no-cache: true
-
       # From the BASE lockfile, and `--ignore-scripts` on top: a postinstall is
       # the shortest path from "PR edits a dependency" to "PR runs code inside
       # its own judge".
       #
       # Bounded and classified like every other install (#3312), but called as the
       # script itself and with NO cache restore: this job never asks the Actions
-      # cache service for anything (see `no-cache` above), and the script is the one
+      # cache service for anything (nor does the pinned Bun install), and the script is the one
       # from the trusted BASE checkout. The install is a cold, fully verified one.
       - name: Install dependencies (base lockfile, no install scripts)
         env:

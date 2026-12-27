@@ -78,9 +78,6 @@ concurrency:
 
 permissions: {}  # deny-all; per-job permissions below
 
-env:
-  BUN_VERSION: "1.5.0"
-
 jobs:
   gate:
     runs-on: ubuntu-latest
@@ -93,9 +90,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Setup Bun
-        uses: oven-sh/setup-bun@735343b667d3e6f658f44d0eca948eb6282f2b76 # v2.0.2
-        with:
-          bun-version: ${{ env.BUN_VERSION }}
+        uses: ./.github/actions/setup-bun
       - name: Test the checksum gate by breaking it
         run: bun test scripts/fetch-linphone-sdk.test.ts
       # cc and dpkg-deb build the fixture installers the artifact check is
@@ -246,9 +241,7 @@ jobs:
             p7zip-full \
             cpio
       - name: Setup Bun
-        uses: oven-sh/setup-bun@735343b667d3e6f658f44d0eca948eb6282f2b76 # v2.0.2
-        with:
-          bun-version: ${{ env.BUN_VERSION }}
+        uses: ./.github/actions/setup-bun
       # Cold and fully verified, as in the release build: the Linux-built
       # dependency cache can never hit on the Windows leg anyway.
       - name: Install dependencies
