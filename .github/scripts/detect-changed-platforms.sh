@@ -173,8 +173,9 @@ IOS_FULL_RE='^(apps/ios/|packages/crypto/|packages/protocol/|packages/i18n/|\.gi
 # runs `bun install --frozen-lockfile` and then codegen, so a dependency bump
 # can change the generated Swift. So are the composite action the job installs
 # through and the script behind it (#3312): an edit to either changes what the
-# install does.
-IOS_COMPILE_RE='^(apps/ios/|packages/crypto/|packages/protocol/|packages/i18n/|packages/shared/permissions\.ts$|package\.json$|bun\.lock|scripts/ci/patches/|tsconfig[^/]*\.json$|scripts/ci/mac-runner-disk-guard(-wait)?\.sh$|scripts/ci/mac-rust-toolchain\.sh$|scripts/ci/mac-rustup-init\.pins$|scripts/ci/ios-runtime\.(sh|pin)$|scripts/ci/bun-install-bounded\.sh$|\.github/actions/bun-install/action\.yml$|\.github/actions/mac-rust-toolchain/action\.yml$|\.github/workflows/ci\.yml$|\.github/scripts/detect-changed-platforms\.sh$)'
+# install does. Likewise the pinned Bun action and its installer (#4111): a Bun
+# bump or a digest change is a different toolchain for codegen.
+IOS_COMPILE_RE='^(apps/ios/|packages/crypto/|packages/protocol/|packages/i18n/|packages/shared/permissions\.ts$|package\.json$|bun\.lock|scripts/ci/patches/|tsconfig[^/]*\.json$|scripts/ci/mac-runner-disk-guard(-wait)?\.sh$|scripts/ci/mac-rust-toolchain\.sh$|scripts/ci/mac-rustup-init\.pins$|scripts/ci/ios-runtime\.(sh|pin)$|scripts/ci/bun-install-bounded\.sh$|\.github/actions/bun-install/action\.yml$|\.github/actions/setup-bun/(action\.yml|install\.sh)$|\.github/actions/mac-rust-toolchain/action\.yml$|\.github/workflows/ci\.yml$|\.github/scripts/detect-changed-platforms\.sh$)'
 ANDROID_RE='^apps/android/'
 # No `.github/workflows/desktop-e2e\.yml$` term: that workflow no longer
 # exists. Its chromium tier is ci.yml's `desktop-e2e` job, and ci.yml is in
@@ -352,8 +353,9 @@ AUDIT_RE='(^|/)(package\.json|bun\.lockb?|package-lock\.json|npm-shrinkwrap\.jso
 # own suites; no other job looks at site/, and DOCS_ONLY_EXEMPT_RE only makes a
 # site change count as "not docs-only" — it names no suite. ci.yml is here because
 # the job's definition lives in it: a gate whose own definition changed has to run.
-# So is the composite action the job installs through (#3891).
-SITE_RE='^(site/|CHANGELOG\.md$|\.github/workflows/ci\.yml$|\.github/actions/bun-install/action\.yml$|scripts/ci/(bun-install-bounded|playwright-deps)\.sh$)'
+# So are the composite actions the job installs through (#3891), the pinned Bun
+# one and its installer included (#4111).
+SITE_RE='^(site/|CHANGELOG\.md$|\.github/workflows/ci\.yml$|\.github/actions/bun-install/action\.yml$|\.github/actions/setup-bun/(action\.yml|install\.sh)$|scripts/ci/(bun-install-bounded|playwright-deps)\.sh$)'
 # The fleet orchestrator has no backend/DB dependency and its safety-rail
 # tests run inside the backend-unit job (see that job's own comment in
 # ci.yml) — its own source and tests must gate that job too, independent of
