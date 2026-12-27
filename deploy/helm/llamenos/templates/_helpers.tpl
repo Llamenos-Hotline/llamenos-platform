@@ -34,7 +34,8 @@ Common labels
 {{- define "llamenos.labels" -}}
 helm.sh/chart: {{ include "llamenos.chart" . }}
 {{ include "llamenos.selectorLabels" . }}
-app.kubernetes.io/version: {{ .Values.app.image.tag | default .Chart.AppVersion | quote }}
+{{- /* A digest pinned in the tag stays out of the label: Kubernetes rejects "@" and ":" in one. */}}
+app.kubernetes.io/version: {{ include "llamenos.appImageTag" . | splitList "@" | first | quote }}
 app.kubernetes.io/managed-by: {{ .Release.Service }}
 {{- end }}
 

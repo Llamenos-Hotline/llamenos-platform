@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import { spawnSync } from 'node:child_process'
-import { chmodSync, readFileSync, writeFileSync } from 'node:fs'
+import { chmodSync, copyFileSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpDir, cleanupTmpDirs } from '../helpers/tmp'
 
@@ -34,12 +34,15 @@ beforeAll(() => {
       'echo "oras $*" >> "$STUB_LOG"\n' +
       'case "$1" in\n' +
       '  resolve) case "${@: -1}" in ghcr.io/*) echo "$SRC_DIGEST" ;; *) echo "${DST_DIGEST:-$SRC_DIGEST}" ;; esac ;;\n' +
-      '  cp) exit "${CP_EXIT:-0}" ;;\n' +
+      // As the real one does, `cp` carries the signature and provenance only when recursive.
+      '  cp) case " $* " in *" --recursive "* | *" -r "*) touch "$STUB_LOG.referrers" ;; esac; exit "${CP_EXIT:-0}" ;;\n' +
       'esac\n',
   )
   writeFileSync(
     join(dir, 'cosign'),
-    '#!/bin/bash\necho "cosign $*" >> "$STUB_LOG"\ncase "$*" in *"$FAIL_COSIGN_FOR"*) [ -n "${FAIL_COSIGN_FOR:-}" ] && exit 1 ;; esac\nexit 0\n',
+    '#!/bin/bash\necho "cosign $*" >> "$STUB_LOG"\ncase "$*" in *"$FAIL_COSIGN_FOR"*) [ -n "${FAIL_COSIGN_FOR:-}" ] && exit 1 ;; esac\n' +
+      // Anywhere but the source, there is a signature to find only if the copy brought it.
+      'case "${@: -1}" in ghcr.io/*) exit 0 ;; *) [ -e "$STUB_LOG.referrers" ] ;; esac\n',
   )
   writeFileSync(join(dir, 'gh'), '#!/bin/bash\necho "gh $*" >> "$STUB_LOG"\nexit 0\n')
   for (const f of ['oras', 'cosign', 'gh']) chmodSync(join(dir, f), 0o755)
@@ -47,10 +50,10 @@ beforeAll(() => {
 
 afterAll(cleanupTmpDirs)
 
-function mirror(args: string[], env: Record<string, string> = {}) {
+function mirror(args: string[], env: Record<string, string> = {}, script = SCRIPT) {
   const log = join(dir, `log-${Math.random().toString(36).slice(2)}`)
   writeFileSync(log, '')
-  const r = spawnSync('bash', [SCRIPT, ...args], {
+  const r = spawnSync('bash', [script, ...args], {
     encoding: 'utf8',
     env: { ...process.env, PATH: `${dir}:${process.env['PATH']}`, STUB_LOG: log, SRC_DIGEST: SRC, ...env },
   })
@@ -95,6 +98,23 @@ describe('mirror-image.sh', () => {
     const r = mirror(['1.2.3', DEST], { FAIL_COSIGN_FOR: DEST })
     expect(r.code).toBe(1)
     expect(r.out).toContain('does not verify')
+    expect(r.out).not.toContain('done. Pin')
+  })
+
+  it('MUTATION: the script without --recursive leaves the signature behind, and its own check of the copy fails', () => {
+    const release = tmpDir('mirror-image-mutant-')
+    const mutant = join(release, 'mirror-image.sh')
+    const source = readFileSync(SCRIPT, 'utf8')
+    expect(source.split('CP_FLAGS=(--recursive)')).toHaveLength(2)
+    writeFileSync(mutant, source.replace('CP_FLAGS=(--recursive)', 'CP_FLAGS=()'))
+    const verifier = join(release, 'verify-image.sh')
+    copyFileSync(join(process.cwd(), 'scripts', 'release', 'verify-image.sh'), verifier)
+    chmodSync(verifier, 0o755)
+
+    const r = mirror(['1.2.3', DEST], {}, mutant)
+    expect(r.calls.some((c) => c.startsWith('oras cp'))).toBe(true)
+    expect(r.code).toBe(1)
+    expect(r.out).toContain('were the referrers copied?')
     expect(r.out).not.toContain('done. Pin')
   })
 

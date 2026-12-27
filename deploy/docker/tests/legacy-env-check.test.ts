@@ -23,8 +23,11 @@ const ROOT = resolve(__dirname, '../../..')
 const SCRIPT = join(ROOT, 'deploy/docker/check-legacy-env.sh')
 const read = (rel: string) => readFileSync(join(ROOT, rel), 'utf8')
 
-/** Every retired name and what it became: the sidecar's table plus the app's `NOTIFIER_URL` (#3395). */
-const RENAMES: Record<string, string> = { ...LEGACY_ENV_RENAMES, NOTIFIER_URL: 'SIGNAL_NOTIFIER_URL' }
+/** Watchtower's registry login in docker-compose.production.yml (#4106). */
+const REGISTRY_RENAMES = { GHCR_USERNAME: 'REGISTRY_USERNAME', GHCR_TOKEN: 'REGISTRY_TOKEN' }
+
+/** Every retired name and what it became: the sidecar's table, the app's `NOTIFIER_URL` (#3395) and Watchtower's login. */
+const RENAMES: Record<string, string> = { ...LEGACY_ENV_RENAMES, NOTIFIER_URL: 'SIGNAL_NOTIFIER_URL', ...REGISTRY_RENAMES }
 const VALUE = 'placeholder-value-never-printed'
 
 const dirs: string[] = []
@@ -42,10 +45,29 @@ function check(envText: string | null): { status: number | null; out: string; fi
 }
 
 describe('check-legacy-env.sh', () => {
-  it('reads a table as large as the one the sidecar and the app warn from', () => {
-    expect(Object.keys(RENAMES).sort()).toEqual(['NOTIFIER_API_KEY', 'NOTIFIER_API_KEY_PREVIOUS', 'NOTIFIER_URL'])
+  it('covers what the sidecar, the app and the Compose file retired', () => {
+    expect(Object.keys(RENAMES).sort()).toEqual(['GHCR_TOKEN', 'GHCR_USERNAME', 'NOTIFIER_API_KEY', 'NOTIFIER_API_KEY_PREVIOUS', 'NOTIFIER_URL'])
     // The app's own warning is the third entry: pin it to the source so the table cannot drift from it.
     expect(read('src/server/index.ts')).toMatch(/NOTIFIER_URL is set but no longer read: rename it to SIGNAL_NOTIFIER_URL/)
+  })
+
+  it('the Compose file reads the new registry names and neither old one', () => {
+    const compose = read('deploy/docker/docker-compose.production.yml')
+    for (const [oldName, newName] of Object.entries(REGISTRY_RENAMES)) {
+      expect(compose).toContain(`\${${newName}:-}`)
+      expect(compose).not.toContain(`\${${oldName}`)
+    }
+  })
+
+  it('says what stops working for the names that are set, and nothing about the others', () => {
+    const registry = check(`GHCR_USERNAME=${VALUE}\nGHCR_TOKEN=${VALUE}\n`)
+    expect(registry.status).toBe(1)
+    expect(registry.out).toMatch(/Watchtower .*private image registry/)
+    expect(registry.out).not.toMatch(/signal/i)
+
+    const signal = check(`NOTIFIER_URL=${VALUE}\n`)
+    expect(signal.out).toContain('Signal notifications stop')
+    expect(signal.out).not.toMatch(/watchtower|registry/i)
   })
 
   it('with NOTIFIER_API_KEY_PREVIOUS set: prints the rename instruction and exits non-zero', () => {

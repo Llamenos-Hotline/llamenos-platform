@@ -23,11 +23,16 @@
 # HTTP, as Docker does — this is how the workflow's own test drives it). The
 # bearer-token handshake is the standard registry one (WWW-Authenticate on
 # /v2/), not anything GHCR-specific, so a Quay or Harbor mirror needs no change.
+# The token endpoint that handshake names is the registry's to choose, so it is
+# held to the same rule: HTTPS, or plain HTTP on this host for a registry that is
+# itself on this host.
 
 set -uo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-VERIFY_IMAGE="${VERIFY_IMAGE:-$HERE/../../scripts/release/verify-image.sh}"
+# Fixed, never taken from the environment: whatever could replace it would decide
+# what counts as a valid signature.
+VERIFY_IMAGE="$HERE/../../scripts/release/verify-image.sh"
 SUMMARY="${GITHUB_STEP_SUMMARY:-/dev/null}"
 ACCEPT='application/vnd.oci.image.index.v1+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.docker.distribution.manifest.v2+json'
 
@@ -62,6 +67,27 @@ status_of() {
   awk 'toupper($1) ~ /^HTTP/ { code = $2 } END { print code }' "$1"
 }
 
+# is_local <authority> — the authority is exactly this host, with or without a port.
+is_local() {
+  [[ "$1" =~ ^(localhost|127\.0\.0\.1)(:[0-9]+)?$ ]]
+}
+
+# token_url_allowed <realm> <registry scheme> — HTTPS anywhere; plain HTTP only on
+# this host, and only for a registry that is itself local. The whole authority is
+# compared, so `http://localhost:80@elsewhere/` is not mistaken for localhost.
+token_url_allowed() {
+  local authority
+  case "$1" in
+    https://*) return 0 ;;
+    http://*)
+      authority="${1#http://}"
+      authority="${authority%%[/?#]*}"
+      [ "$2" = http ] && is_local "$authority"
+      ;;
+    *) return 1 ;;
+  esac
+}
+
 # resolve_digest <registry/path> — prints the digest on success; on failure
 # prints the reason on stdout and returns 1.
 resolve_digest() {
@@ -69,9 +95,7 @@ resolve_digest() {
   host="${addr%%/*}"
   path="${addr#*/}"
   scheme=https
-  case "$host" in
-    localhost | localhost:* | 127.0.0.1 | 127.0.0.1:*) scheme=http ;;
-  esac
+  if is_local "$host"; then scheme=http; fi
   base="${scheme}://${host}/v2"
   tmp="$(mktemp)"
 
@@ -92,6 +116,11 @@ resolve_digest() {
       if [ -z "$realm" ]; then
         rm -f "$tmp"
         echo "${host} requires authentication for /v2/ and offered no token endpoint, so it cannot be pulled anonymously"
+        return 1
+      fi
+      if ! token_url_allowed "$realm" "$scheme"; then
+        rm -f "$tmp"
+        echo "${host} names a token endpoint that is not HTTPS (${realm}); it was not contacted"
         return 1
       fi
       token_resp="$(curl -sS -m 30 -G "$realm" \

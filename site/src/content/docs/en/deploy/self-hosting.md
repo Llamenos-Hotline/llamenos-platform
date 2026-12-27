@@ -210,16 +210,20 @@ Settings renamed so far (the old names are no longer read):
 | `NOTIFIER_API_KEY` | `SIGNAL_NOTIFIER_BEARER_TOKEN` |
 | `NOTIFIER_URL` | `SIGNAL_NOTIFIER_URL` |
 | `NOTIFIER_API_KEY_PREVIOUS` | `SIGNAL_NOTIFIER_BEARER_TOKEN_PREVIOUS` |
+| `GHCR_USERNAME` | `REGISTRY_USERNAME` |
+| `GHCR_TOKEN` | `REGISTRY_TOKEN` |
 
-If an old name is still set, Signal notifications stop until you rename it. In the middle of a token rotation that matters: with only `NOTIFIER_API_KEY_PREVIOUS` set, the Signal notifier sidecar starts but no longer accepts the previous token.
+If `NOTIFIER_API_KEY` or `NOTIFIER_URL` is still set, Signal notifications stop until you rename it. In the middle of a token rotation, check `NOTIFIER_API_KEY_PREVIOUS` too: with only the old name set, the Signal notifier sidecar starts but no longer accepts the previous token.
 
-Nothing in the stack will tell you. Docker Compose gives each container an explicit list of variables that names only the new settings, so an old name in `.env` never reaches the server or the sidecar, and neither can log a warning about it. Check `.env` yourself before you pull the new images, from `deploy/docker/`:
+`GHCR_USERNAME` and `GHCR_TOKEN` matter only if you run the optional Watchtower service against a **private** image registry. With only the old names set, Watchtower starts without a login and stops updating from that registry.
+
+Nothing in the stack will tell you. Docker Compose gives each container an explicit list of variables that names only the new settings, so an old name in `.env` never reaches the server, the sidecar or Watchtower, and none of them can log a warning about it. Check `.env` yourself before you pull the new images, from `deploy/docker/`:
 
 ```bash
 bash check-legacy-env.sh
 ```
 
-It names every old setting that still has a value (it never prints the value), says what to rename it to, and exits non-zero if it finds any. `first-run.sh` runs the same check and stops before starting the stack.
+It names every old setting that still has a value (it never prints the value), says what to rename it to and what stops working until you do, and exits non-zero if it finds any. `first-run.sh` runs the same check and stops before starting the stack.
 
 Settings that are newly required:
 

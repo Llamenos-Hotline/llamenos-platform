@@ -39,7 +39,7 @@ import { tmpDir, cleanupTmpDirs } from '../helpers/tmp'
  * `oras cp --recursive` into a local `registry:3`, `cosign verify` and
  * `gh attestation verify --bundle-from-oci` both passed against the copy, and
  * both failed against a copy made without `--recursive` and against a wrong
- * `--repo`. release.yml's docker-stable job repeats that proof on every release.
+ * `--repo`. release.yml's image-mirror-proof job repeats that proof on every release.
  */
 
 const WORKFLOWS = join(process.cwd(), '.github', 'workflows')
@@ -129,13 +129,21 @@ type Mode = 'ok' | 'private-token' | 'private-manifest' | 'missing-tag' | 'other
 interface FakeRegistry {
   server: Server
   address: string
+  /** Every path requested, in order. */
+  requests: string[]
 }
 
 /** A registry that speaks the bearer-token handshake and answers one image. */
-function fakeRegistry(mode: Mode, path = 'owner/llamenos-platform'): Promise<FakeRegistry> {
+function fakeRegistry(
+  mode: Mode,
+  path = 'owner/llamenos-platform',
+  realm = (port: number) => `http://127.0.0.1:${port}/token`,
+): Promise<FakeRegistry> {
   return new Promise((resolve) => {
+    const requests: string[] = []
     const server = createServer((req, res) => {
       const url = req.url ?? ''
+      requests.push(url)
       const { port } = server.address() as AddressInfo
       const json = (code: number, body: unknown, headers: Record<string, string> = {}) => {
         res.writeHead(code, { 'content-type': 'application/json', ...headers })
@@ -145,7 +153,7 @@ function fakeRegistry(mode: Mode, path = 'owner/llamenos-platform'): Promise<Fak
         return json(
           401,
           { errors: [{ code: 'UNAUTHORIZED' }] },
-          { 'www-authenticate': `Bearer realm="http://127.0.0.1:${port}/token",service="fake-registry"` },
+          { 'www-authenticate': `Bearer realm="${realm(port)}",service="fake-registry"` },
         )
       }
       if (url.startsWith('/token')) {
@@ -163,7 +171,7 @@ function fakeRegistry(mode: Mode, path = 'owner/llamenos-platform'): Promise<Fak
     })
     server.listen(0, '127.0.0.1', () => {
       const { port } = server.address() as AddressInfo
-      resolve({ server, address: `127.0.0.1:${port}/${path}` })
+      resolve({ server, address: `127.0.0.1:${port}/${path}`, requests })
     })
   })
 }
@@ -321,6 +329,55 @@ describe('Surface 6 mutations: each way a listed registry can be wrong turns the
     expect(r.code).toBe(1)
     expect(r.out).toContain('PRIVATE')
     expect(r.out).toContain('has no tag 1.2.3')
+  })
+
+  it('MUTATION: the environment cannot replace the signature verifier', async () => {
+    const ghcr = await registry('ok')
+    const r = await surface6([ghcr], { VERIFY_IMAGE: '/bin/true', FAIL_COSIGN_FOR: 'llamenos-platform' })
+    expect(r.calls.some((c) => c.startsWith('cosign verify'))).toBe(true)
+    expect(r.code).toBe(1)
+    expect(r.out).toContain('fails signature or provenance verification')
+  })
+
+  // The registry chooses the token URL. The first three would reach the
+  // fake registry's own token endpoint if it were followed, so "never requested" is observed.
+  it.each([
+    ['localhost only as the user part of another host', (port: number) => `http://127.0.0.1:80@127.0.0.1:${port}/token`],
+    ['a name that merely starts with a local address', (port: number) => `http://127.0.0.1.:${port}/token`],
+    ['no scheme', (port: number) => `127.0.0.1:${port}/token`],
+    ['plain HTTP on another host', () => 'http://registry.example.org/token'],
+    ['a local file', () => 'file:///etc/hostname'],
+  ])('MUTATION: a token endpoint that is not HTTPS is not contacted: %s', async (_label, realm) => {
+    const r = await fakeRegistry('ok', undefined, realm)
+    open.push(r.server)
+    const result = await surface6([r.address])
+    expect(result.code).toBe(1)
+    expect(result.out).toContain('names a token endpoint that is not HTTPS')
+    expect(r.requests).toEqual(['/v2/'])
+  })
+
+  it.each([
+    ['http://127.0.0.1:9/token', false],
+    ['https://auth.example.org/token', true],
+  ])('a remote registry naming %s as its token endpoint: contacted = %s', async (realm, contacted) => {
+    // No network: this curl answers /v2/ with the challenge, and fails any other request.
+    const bin = tmpDir('surface6-curl-')
+    writeFileSync(
+      join(bin, 'curl'),
+      '#!/bin/bash\n' +
+        'echo "curl $*" >> "$STUB_LOG"\n' +
+        'out=; url=; while [ $# -gt 0 ]; do case "$1" in -D) out="$2"; shift ;; *://*) url="$1" ;; esac; shift; done\n' +
+        '[ "$url" = https://registry.example.org/v2/ ] || exit 7\n' +
+        `printf 'HTTP/1.1 401 Unauthorized\\r\\nWWW-Authenticate: Bearer realm="%s",service="s"\\r\\n' "$REALM" > "$out"\n`,
+    )
+    chmodSync(join(bin, 'curl'), 0o755)
+    const r = await surface6(['registry.example.org/o/llamenos-platform'], {
+      PATH: `${bin}:${stubs}:${process.env['PATH']}`,
+      REALM: realm,
+    })
+    expect(r.code).toBe(1)
+    expect(r.calls.some((c) => c.includes(realm))).toBe(contacted)
+    expect(r.out).toContain(contacted ? 'could not reach the token endpoint' : 'names a token endpoint that is not HTTPS')
   })
 
   it('a bare invocation is a usage error, never a pass', async () => {

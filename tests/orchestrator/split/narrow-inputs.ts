@@ -33,6 +33,10 @@ export const NARROW_INPUTS: readonly string[] = [
   'deploy/docker/docker-compose.yml',
   'deploy/docker/docker-compose.dev.yml',
   'deploy/docker/docker-compose.test.yml',
+  // The retired-settings check, and the two docs whose rename tables must equal its own.
+  'deploy/docker/check-legacy-env.sh',
+  'docs/OPERATOR_HANDBOOK.md',
+  'site/src/content/docs/en/deploy/self-hosting.md',
   // The desktop release inputs `release-completeness-guard` checks the workflows against.
   'apps/desktop/build.rs',
   'apps/desktop/linphone-sdk-checksums.txt',

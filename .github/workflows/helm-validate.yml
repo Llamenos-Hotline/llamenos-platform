@@ -279,6 +279,22 @@ jobs:
           fi
           grep -q "only supports 1" /tmp/should-have-failed.log
 
+      # A digest pinned in the tag must reach the container image and stay out of
+      # the version label, which the API server rejects with an "@" or ":" in it.
+      # `helm template` renders an invalid label without complaint, so it is
+      # asserted here.
+      - name: Verify app.image.tag can pin a digest
+        run: |
+          DIGEST="sha256:$(printf 'a%.0s' {1..64})"
+          helm template llamenos-ci "$CHART" -f "$CHART/ci-values.yaml" \
+            --set "app.image.tag=1.2.3@${DIGEST}" > /tmp/digest-pin.yaml
+          grep -qF "image: \"example.invalid/llamenos:1.2.3@${DIGEST}\"" /tmp/digest-pin.yaml
+          grep -qF 'app.kubernetes.io/version: "1.2.3"' /tmp/digest-pin.yaml
+          if grep -F 'app.kubernetes.io/version:' /tmp/digest-pin.yaml | grep -qF '@'; then
+            echo "::error::a digest in app.image.tag reached the version label, which Kubernetes rejects."
+            exit 1
+          fi
+
       - name: Verify the chart refuses a blank app.image.repository
         run: |
           if helm template llamenos-ci "$CHART" -f "$CHART/ci-values.yaml" \

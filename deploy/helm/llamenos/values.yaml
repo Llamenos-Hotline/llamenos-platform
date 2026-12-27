@@ -5,14 +5,15 @@ app:
     # REQUIRED — no default. CI publishes each release's signed image to GHCR
     # (`ghcr.io/<owner>/llamenos-platform`, owner lowercased); set this to that,
     # to a mirror of it you run (scripts/release/mirror-image.sh), or to wherever
-    # your own build was pushed. Pin the tag you verified with `tag: <version>`
-    # and, to be exact about the bytes, a digest — the registry serving an image
-    # decides availability, the digest decides integrity. A chart that filled in
-    # a plausible-looking default here (as this one used to: `ghcr.io/your-org/llamenos`)
-    # fails with a silent, confusing ImagePullBackOff instead of a clear error
-    # at install time (#1120).
+    # your own build was pushed. A chart that filled in a plausible-looking default
+    # here (as this one used to: `ghcr.io/your-org/llamenos`) fails with a silent,
+    # confusing ImagePullBackOff instead of a clear error at install time (#1120).
     repository: ""
-    tag: ""  # Defaults to Chart.appVersion
+    # Defaults to Chart.appVersion. Pin the digest you verified
+    # (docs/REPRODUCIBLE_BUILDS.md, "Verify a container image") by putting it after
+    # the version: "<version>@sha256:<digest>". The registry decides whether you can
+    # fetch the image; the digest decides which bytes you run.
+    tag: ""
     pullPolicy: IfNotPresent
   # Llamenos is NOT safe to run with more than one replica yet: call routing,
   # ringing state, and WebSocket/relay sessions are process-local, and there

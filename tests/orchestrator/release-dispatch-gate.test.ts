@@ -49,6 +49,7 @@ interface WorkflowStep {
 }
 interface WorkflowJob {
   needs?: string | string[]
+  permissions?: Record<string, string>
   steps: WorkflowStep[]
 }
 interface WorkflowDoc {
@@ -119,24 +120,44 @@ describe('rail: dispatch must not be gated by optional container publishing', ()
     expect(wouldRunUnderDefaultCondition(needs, statuses)).toBe(true)
   })
 
+  /** Every job that waits for docker-stable and could ship something, or that another
+   *  job waits for: either way a failed image publish would hold back an artifact. */
+  function gatedByDockerStable(doc: WorkflowDoc): string[] {
+    const jobs = Object.entries(doc.jobs)
+    return jobs
+      .filter(([, j]) => needsOf(j).includes('docker-stable'))
+      .filter(([name, j]) => {
+        const readOnly = JSON.stringify(j.permissions) === JSON.stringify({ contents: 'read' })
+        return !readOnly || jobs.some(([, other]) => needsOf(other).includes(name))
+      })
+      .map(([name]) => name)
+  }
+
   it('no other job in this file has an optional-publish job gating a required-artifact job', () => {
     // Audit every job's needs: `build` and `release` are required-artifact
     // dependencies (their outputs/artifacts are consumed downstream), and
     // `docker-stable` legitimately needs `release` (it publishes what
-    // `release` produced) — but nothing needs `docker-stable` except the
-    // now-removed dispatch edge. If a future job adds a dependency on
-    // docker-stable, this test forces a conscious decision about whether
-    // that repeats the exact shape being fixed here.
+    // `release` produced) — but nothing that ships may need `docker-stable`.
+    // `image-mirror-proof` (#4106) does need it, to check the image it signed:
+    // that job can write nothing and nothing waits for it, so skipping it holds
+    // back no artifact. Any other dependency repeats the shape being fixed here.
     const doc = loadWorkflow()
-    for (const [jobName, j] of Object.entries(doc.jobs)) {
-      const needs = needsOf(j)
-      if (needs.includes('docker-stable')) {
-        throw new Error(
-          `job "${jobName}" needs docker-stable — an optional publish job must never gate another job; ` +
-          `see the shape this test guards against`,
-        )
-      }
-    }
+    expect(needsOf(job(doc, 'image-mirror-proof'))).toContain('docker-stable')
+    expect(gatedByDockerStable(doc)).toEqual([])
+  })
+
+  it('MUTATION: a proof job that could write, or that another job waits for, is refused', () => {
+    const writes = structuredClone(loadWorkflow())
+    job(writes, 'image-mirror-proof').permissions = { contents: 'read', packages: 'write' }
+    expect(gatedByDockerStable(writes)).toEqual(['image-mirror-proof'])
+
+    const waitedFor = structuredClone(loadWorkflow())
+    job(waitedFor, 'dispatch').needs = ['check', 'release', 'image-mirror-proof']
+    expect(gatedByDockerStable(waitedFor)).toEqual(['image-mirror-proof'])
+
+    const direct = structuredClone(loadWorkflow())
+    job(direct, 'dispatch').needs = ['check', 'release', 'docker-stable']
+    expect(gatedByDockerStable(direct)).toEqual(['dispatch'])
   })
 
   // MUTATION GUARD: reintroduce the exact pre-fix shape (docker-stable back

@@ -54,9 +54,13 @@ interface WorkflowStep {
   run?: string
   uses?: string
   with?: Record<string, unknown>
+  env?: Record<string, string>
   'continue-on-error'?: boolean
 }
 interface WorkflowJob {
+  needs?: string[]
+  permissions?: Record<string, string>
+  outputs?: Record<string, string>
   env?: Record<string, string>
   steps: WorkflowStep[]
 }
@@ -71,6 +75,13 @@ function loadWorkflow(): WorkflowDoc {
 function dockerStableJob(doc: WorkflowDoc): WorkflowJob {
   const j = doc.jobs['docker-stable']
   if (!j) throw new Error('no "docker-stable" job found in release.yml — the parser must not pass vacuously')
+  return j
+}
+
+/** The job that mirrors the signed digest and verifies the copy (#4106). */
+function mirrorProofJob(doc: WorkflowDoc): WorkflowJob {
+  const j = doc.jobs['image-mirror-proof']
+  if (!j) throw new Error('no "image-mirror-proof" job found in release.yml — the parser must not pass vacuously')
   return j
 }
 
@@ -322,6 +333,9 @@ describe('rail: docker-stable publishes to GHCR under this repository\'s own low
     'Attest image build provenance',
     'Sign container image (keyless)',
     'Gate on fixable CRITICAL/HIGH vulnerabilities',
+  ]
+  const MIRROR_PROOF_STEP_NAMES = [
+    'Install cosign',
     'Install oras',
     'Mirror the signed release into a second registry',
     'Verify the mirror with ghcr.io unreachable',
@@ -329,10 +343,14 @@ describe('rail: docker-stable publishes to GHCR under this repository\'s own low
 
   it('none of the critical publish/scan/sign/attest steps tolerate failure', () => {
     const doc = loadWorkflow()
-    const j = dockerStableJob(doc)
-    for (const name of CRITICAL_STEP_NAMES) {
-      const s = step(j, name)
-      expect(s['continue-on-error'], `step "${name}" must not tolerate failure`).not.toBe(true)
+    for (const [j, names] of [
+      [dockerStableJob(doc), CRITICAL_STEP_NAMES],
+      [mirrorProofJob(doc), MIRROR_PROOF_STEP_NAMES],
+    ] as const) {
+      for (const name of names) {
+        const s = step(j, name)
+        expect(s['continue-on-error'], `step "${name}" must not tolerate failure`).not.toBe(true)
+      }
     }
   })
 
@@ -361,52 +379,59 @@ describe('rail: docker-stable publishes to GHCR under this repository\'s own low
 
   // ---------------------------------------------------------------------
   // The signed digest survives a mirror (#4106). A copy that moves only the
-  // image leaves a registry serving bytes nobody can verify, so the release job
+  // image leaves a registry serving bytes nobody can verify, so the release run
   // makes the copy with the script self-hosters use and verifies the result.
+  // (That the script copies the referrers is tested in mirror-image.test.ts.)
   // ---------------------------------------------------------------------
 
-  const MIRROR_SCRIPT = join(process.cwd(), 'scripts', 'release', 'mirror-image.sh')
+  // It runs third-party tooling, so it is a job of its own: the one that signs and
+  // writes packages must not run it, and it must hold none of those permissions.
+  it('the proof runs apart from the signing job, with read access to the repository and nothing else', () => {
+    const doc = loadWorkflow()
+    const proof = mirrorProofJob(doc)
+    expect(proof.permissions).toEqual({ contents: 'read' })
+    expect(proof.steps.some((s) => (s.uses ?? '').startsWith('docker/login-action@'))).toBe(false)
+    expect(proof.steps.find((s) => (s.uses ?? '').startsWith('actions/checkout@'))?.with?.['persist-credentials']).toBe(false)
 
-  /** True if every `oras cp` in the script is recursive — `-r`/`--recursive` is
-   *  what carries the cosign bundle and the provenance attestation (OCI
-   *  referrers) with the image. */
-  function copiesReferrers(script: string): boolean {
-    const copies = script.split('\n').filter((l) => /\boras\s+cp\b/.test(l) && !l.trim().startsWith('#'))
-    if (copies.length === 0) throw new Error('no `oras cp` found — the check must not pass vacuously')
-    return copies.every((l) => /\s(-r|--recursive)\b/.test(l) || l.includes('CP_FLAGS'))
-  }
-
-  it('the mirror script copies recursively, so referrers travel with the digest', () => {
-    const script = readFileSync(MIRROR_SCRIPT, 'utf8')
-    expect(script).toMatch(/CP_FLAGS=\(--recursive\)/)
-    expect(script).toMatch(/oras cp "\$\{CP_FLAGS\[@\]\}"/)
+    const signing = dockerStableJob(doc)
+    expect(signing.steps.map((s) => `${s.uses ?? ''}\n${s.run ?? ''}`).join('\n')).not.toMatch(/\boras\b|mirror-image\.sh/)
   })
 
-  it('MUTATION: an `oras cp` without --recursive is not accepted as a referrer-carrying copy', () => {
-    expect(copiesReferrers('oras cp --recursive a b')).toBe(true)
-    expect(copiesReferrers('oras cp -r a b')).toBe(true)
-    expect(copiesReferrers('oras cp a b')).toBe(false)
-    expect(copiesReferrers('oras cp --to-plain-http a b')).toBe(false)
+  it('verifies the digest docker-stable signed, with the cosign that signed it', () => {
+    const doc = loadWorkflow()
+    const signing = dockerStableJob(doc)
+    const proof = mirrorProofJob(doc)
+    expect(proof.needs).toContain('docker-stable')
+    expect(signing.outputs).toEqual({
+      image: '${{ steps.meta.outputs.image }}',
+      digest: '${{ steps.build.outputs.digest }}',
+    })
+    const mirror = step(proof, 'Mirror the signed release into a second registry')
+    expect(mirror.env?.['DIGEST']).toBe('${{ needs.docker-stable.outputs.digest }}')
+    expect(mirror.env?.['IMAGE']).toBe('${{ needs.docker-stable.outputs.image }}')
+    expect(step(proof, 'Verify the mirror with ghcr.io unreachable').env?.['DIGEST']).toBe('${{ needs.docker-stable.outputs.digest }}')
+    const installed = step(proof, 'Install cosign')
+    const signer = step(signing, 'Install cosign')
+    expect(installed.uses).toBe(signer.uses)
+    expect(installed.with).toEqual(signer.with)
   })
 
-  it('mirrors the signed release after signing, into the job-local registry, and re-verifies it with ghcr.io unreachable', () => {
-    const j = dockerStableJob(loadWorkflow())
+  it('mirrors the signed release into a job-local registry, and re-verifies it with ghcr.io unreachable', () => {
+    const j = mirrorProofJob(loadWorkflow())
     const names = j.steps.map((s) => s.name)
     const at = (n: string) => {
       const i = names.indexOf(n)
       expect(i, `no "${n}" step`).toBeGreaterThanOrEqual(0)
       return i
     }
-    expect(at('Install oras')).toBeGreaterThan(at('Sign container image (keyless)'))
     expect(at('Mirror the signed release into a second registry')).toBeGreaterThan(at('Install oras'))
     expect(at('Verify the mirror with ghcr.io unreachable')).toBeGreaterThan(
       at('Mirror the signed release into a second registry'),
     )
 
-    // The second registry is the OCI 1.1 registry the job already runs; no
-    // credential for any real extra registry exists in CI.
+    // The second registry exists only for this job; no credential for any real
+    // extra registry exists in CI.
     expect(j.env?.['MIRROR']).toMatch(/^localhost:5000\//)
-    expect(j.env?.['MIRROR']).not.toBe(j.env?.['CANDIDATE'])
 
     const mirror = step(j, 'Mirror the signed release into a second registry')
     expect(mirror.run).toContain('scripts/release/mirror-image.sh')
@@ -426,9 +451,9 @@ describe('rail: docker-stable publishes to GHCR under this repository\'s own low
   })
 
   it('the mirror and the verifier take their repository and release ref from the run, not from a literal', () => {
-    const j = dockerStableJob(loadWorkflow())
+    const j = mirrorProofJob(loadWorkflow())
     for (const name of ['Mirror the signed release into a second registry', 'Verify the mirror with ghcr.io unreachable']) {
-      const env = (step(j, name) as unknown as { env?: Record<string, string> }).env ?? {}
+      const env = step(j, name).env ?? {}
       expect(env['LLAMENOS_REPO'], name).toBe('${{ github.repository }}')
       expect(env['LLAMENOS_RELEASE_REF'], name).toBe('${{ github.ref }}')
     }

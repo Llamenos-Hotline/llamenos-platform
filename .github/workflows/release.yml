@@ -845,6 +845,10 @@ jobs:
       packages: write
       id-token: write
       attestations: write
+    # What `image-mirror-proof` copies and verifies.
+    outputs:
+      image: ${{ steps.meta.outputs.image }}
+      digest: ${{ steps.build.outputs.digest }}
 
     # Where the one build of this release's image is held while it is gated:
     # a registry that exists only for this job. See "Build the release image".
@@ -860,17 +864,14 @@ jobs:
 
     env:
       CANDIDATE: localhost:5000/llamenos-release-candidate
-      # The second registry the release is mirrored into and verified from
-      # (#4106): same job-local registry:3, a different repository.
-      MIRROR: localhost:5000/mirror-check/llamenos-platform
       REGISTRY: ghcr.io
       # Published under this repository's own GHCR namespace — no
       # operator-provided secret to configure or rotate (unlike the Docker
       # Hub push this replaces, #885/#902, which never had DOCKERHUB_USERNAME
       # / DOCKERHUB_TOKEN configured and so never produced an image).
       #
-      # `registry.app` in site/src/config.ts — what operators are told to
-      # `docker pull` — is derived the same way, and
+      # The first `registry` entry in site/src/config.ts — what operators are
+      # told to `docker pull` — is derived the same way, and
       # tests/orchestrator/release-ghcr-publish.test.ts fails if it, or any
       # deploy doc, names another address. Whether the package is publicly
       # pullable is checked live by verify-release-live.yml's container-image
@@ -1082,16 +1083,54 @@ jobs:
             "${{ steps.meta.outputs.image }}@${DIGEST}"
           echo "Signed: ${{ steps.meta.outputs.image }}@${DIGEST}"
 
-      # ── The signed digest must survive a mirror (#4106) ──
-      # GHCR stays the signing source and the default address; any other
-      # registry serves a digest-identical copy that scripts/release/mirror-image.sh
-      # makes by `oras cp --recursive`, which copies the image together with its
-      # OCI referrers (the cosign bundle and the build-provenance attestation).
-      # A copy that moves only the image would leave a registry serving bytes
-      # nobody can verify. So this job does the copy itself, into the
-      # job-local registry:3 (an OCI 1.1 registry, like any a self-hoster runs),
-      # and proves the result. CI never gets a push credential for a real extra
-      # registry; mirroring to one is an operator-side step.
+  # --- The signed digest must survive a mirror (#4106) ---
+  #
+  # GHCR stays the signing source and the default address; any other registry
+  # serves a digest-identical copy that scripts/release/mirror-image.sh makes by
+  # `oras cp --recursive`, which copies the image together with its OCI referrers
+  # (the cosign bundle and the build-provenance attestation). A copy that moves
+  # only the image would leave a registry serving bytes nobody can verify. So this
+  # job makes the copy itself, into a job-local registry:3 (an OCI 1.1 registry,
+  # like any a self-hoster runs), and proves the result. CI never gets a push
+  # credential for a real extra registry; mirroring to one is an operator-side step.
+  #
+  # A job of its own because it runs third-party tooling and needs none of what
+  # `docker-stable` holds: no signing identity, no package write, no registry
+  # login. It pulls anonymously, as a self-hoster does, so a package that is still
+  # private fails here. It publishes nothing, and no job may wait for it.
+  image-mirror-proof:
+    needs: [check, docker-stable]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+
+    services:
+      mirror-registry:
+        image: registry:3@sha256:29172d09b5bc18e830ee72cb587f969766f6305b479daacab52575e1bbc27469
+        ports:
+          - 5000:5000
+        options: >-
+          --health-cmd "wget -q --spider http://127.0.0.1:5000/v2/"
+          --health-interval 2s
+          --health-retries 15
+
+    env:
+      MIRROR: localhost:5000/mirror-check/llamenos-platform
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      # Same pin as docker-stable's, so the signature is verified by the cosign
+      # that made it.
+      - name: Install cosign
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with:
+          cosign-release: 'v3.0.6'
+
       - name: Install oras
         uses: oras-project/setup-oras@7aaaa39a92a58d993bf61fb110ec1fe52ce4b965 # v2.0.5
         with:
@@ -1100,8 +1139,8 @@ jobs:
 
       - name: Mirror the signed release into a second registry
         env:
-          DIGEST: ${{ steps.build.outputs.digest }}
-          IMAGE: ${{ steps.meta.outputs.image }}
+          DIGEST: ${{ needs.docker-stable.outputs.digest }}
+          IMAGE: ${{ needs.docker-stable.outputs.image }}
           VERSION: ${{ needs.check.outputs.version }}
           LLAMENOS_REPO: ${{ github.repository }}
           LLAMENOS_RELEASE_REF: ${{ github.ref }}
@@ -1123,7 +1162,7 @@ jobs:
       # network. Sigstore's trust roots are a different host and stay reachable.
       - name: Verify the mirror with ghcr.io unreachable
         env:
-          DIGEST: ${{ steps.build.outputs.digest }}
+          DIGEST: ${{ needs.docker-stable.outputs.digest }}
           LLAMENOS_REPO: ${{ github.repository }}
           LLAMENOS_RELEASE_REF: ${{ github.ref }}
           GH_TOKEN: ${{ github.token }}
