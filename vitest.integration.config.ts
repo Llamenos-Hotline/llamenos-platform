@@ -55,47 +55,50 @@ const sharedAliases = [
   },
 ];
 
-export default defineConfig({
+// Declared here, not inline in `defineConfig`: tests/orchestrator/guards.test.ts reads the
+// first `test: { … }` block of a root vitest config and refuses a `test.alias` in it (#1525).
+// The aliases belong to each project's `resolve`, and read as a block of the same text they
+// would not be told apart from one.
+const gatedProject = {
   test: {
-    // passWithNoTests is deliberately NOT set (#1167). It was `true`, which
-    // made the whole suite report success when the `include` glob matched
-    // nothing — a renamed directory or a typo in the pattern read as a pass.
-    // With it absent (vitest's default is false) an empty match is a hard
-    // failure. The *count* floor is enforced one level up, by
-    // scripts/test-worker-integration.ts, because vitest cannot assert
-    // "N files actually ran" from inside its own config.
-    projects: [
+    ...sharedTest,
+    name: "worker-integration-gated",
+    include: ["apps/worker/__tests__/integration-gated/**/*.test.ts"],
+  },
+  resolve: { alias: sharedAliases },
+};
+
+const legacyProject = {
+  test: {
+    ...sharedTest,
+    name: "worker-integration",
+    include: ["apps/worker/__tests__/integration/**/*.test.ts"],
+  },
+  resolve: {
+    alias: [
+      ...sharedAliases,
+      // These suites run drizzle-orm/postgres-js (Node.js compatible).
+      // postgres-js installs transparent serializers for JSONB, so drizzle
+      // relies on mapToDriverValue. The production bun-jsonb.ts has no toDriver
+      // (correct for Bun SQL, which handles object→JSONB natively). This alias
+      // substitutes a postgres-js-compatible column that adds toDriver:
+      // JSON.stringify. The gated project must NOT have it: on Bun SQL it
+      // double-serializes.
       {
-        test: {
-          ...sharedTest,
-          name: "worker-integration-gated",
-          include: ["apps/worker/__tests__/integration-gated/**/*.test.ts"],
-        },
-        resolve: { alias: sharedAliases },
-      },
-      {
-        test: {
-          ...sharedTest,
-          name: "worker-integration",
-          include: ["apps/worker/__tests__/integration/**/*.test.ts"],
-        },
-        resolve: {
-          alias: [
-            ...sharedAliases,
-            // These suites run drizzle-orm/postgres-js (Node.js compatible).
-            // postgres-js installs transparent serializers for JSONB, so drizzle
-            // relies on mapToDriverValue. The production bun-jsonb.ts has no toDriver
-            // (correct for Bun SQL, which handles object→JSONB natively). This alias
-            // substitutes a postgres-js-compatible column that adds toDriver:
-            // JSON.stringify. The gated project must NOT have it: on Bun SQL it
-            // double-serializes.
-            {
-              find: /^.*\/bun-jsonb$/,
-              replacement: root("apps/worker/__tests__/helpers/test-jsonb.ts"),
-            },
-          ],
-        },
+        find: /^.*\/bun-jsonb$/,
+        replacement: root("apps/worker/__tests__/helpers/test-jsonb.ts"),
       },
     ],
   },
+};
+
+export default defineConfig({
+  // passWithNoTests is deliberately NOT set (#1167). It was `true`, which
+  // made the whole suite report success when the `include` glob matched
+  // nothing — a renamed directory or a typo in the pattern read as a pass.
+  // With it absent (vitest's default is false) an empty match is a hard
+  // failure. The *count* floor is enforced one level up, by
+  // scripts/test-worker-integration.ts, because vitest cannot assert
+  // "N files actually ran" from inside its own config.
+  test: { projects: [gatedProject, legacyProject] },
 });
