@@ -27,6 +27,12 @@ const sharedTest = {
   // long. The job's own `timeout-minutes` remains the outer bound.
   testTimeout: 120_000,
   hookTimeout: 120_000,
+  // The tier runs under Bun (see the header). Vitest loads an external dependency with a
+  // native `import()`, and under Bun that namespace comes back without zod's `z` — zod's
+  // entry point is `export * as z` — so every schema module in packages/protocol throws
+  // `undefined is not an object (evaluating 'z.string')` at load. Inlining zod runs it
+  // through vite's own transform, which keeps the export.
+  server: { deps: { inline: [/zod/] } },
 } as const;
 
 const root = (p: string) => path.resolve(__dirname, p);
@@ -63,7 +69,6 @@ export default defineConfig({
         test: {
           ...sharedTest,
           name: "worker-integration-gated",
-          server: { deps: { inline: [/zod/] } },
           include: ["apps/worker/__tests__/integration-gated/**/*.test.ts"],
         },
         resolve: { alias: sharedAliases },
