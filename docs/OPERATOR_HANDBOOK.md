@@ -287,8 +287,12 @@ Settings renamed so far (the old names are no longer read):
 | `NOTIFIER_API_KEY` | `SIGNAL_NOTIFIER_BEARER_TOKEN` | first release after 0.21.26 |
 | `NOTIFIER_URL` | `SIGNAL_NOTIFIER_URL` | first release after 0.21.26 |
 | `NOTIFIER_API_KEY_PREVIOUS` | `SIGNAL_NOTIFIER_BEARER_TOKEN_PREVIOUS` | first release after 0.21.26 |
+| `GHCR_USERNAME` | `REGISTRY_USERNAME` | the release that added image mirrors (#4106) |
+| `GHCR_TOKEN` | `REGISTRY_TOKEN` | the release that added image mirrors (#4106) |
 
 If you upgrade with an old name still set, Signal notifications stop until it is renamed. `NOTIFIER_API_KEY_PREVIOUS` is the one to check mid-rotation: with only the old name set, the sidecar still starts, but it no longer accepts the previous token, so anything still presenting it is rejected.
+
+`GHCR_USERNAME` and `GHCR_TOKEN` only matter if you run the optional Watchtower service against a **private** image registry. They became registry-neutral because the app image can now be pulled from a mirror as well as from GHCR (see [Verify a container image](REPRODUCIBLE_BUILDS.md#verify-a-container-image)). With only the old names set, Watchtower starts, finds no credentials, and its checks against that registry fail from then on. A deployment that pulls the public image anonymously sets neither.
 
 **Upgrading to the release that checks rotation reasons (#3725) requires resetting every hub founded before it.** That release refuses a group key rotation whose stated reason is not the cause the hub's authority chain records. Earlier clients signed rotations it refuses (a new member's first rotation labelled as a removal, a scheduled rotation with no rotation policy), and the server re-verifies a hub's whole chain on every change, so such a hub can never change again, and a backup taken before the upgrade cannot be restored into it. The project is pre-production, so these hubs are not migrated: reset the deployment's hubs and found them again after upgrading, and take a fresh backup.
 

@@ -19,8 +19,13 @@
 #                     one-shot refuses a reserved one such as admin@example.org)
 #   BUILD_VERSION   — image tag to deploy (set by CI)
 #   BUILD_COMMIT    — git SHA (set by CI)
-#   GHCR_USERNAME   — GitHub username for GHCR pull auth
-#   GHCR_TOKEN      — GitHub PAT with packages:read
+#   REGISTRY_USERNAME — (only if your image registry is private) user Watchtower
+#                       logs in to the registry with, GHCR or a mirror alike
+#   REGISTRY_TOKEN    — (only if your image registry is private) that user's
+#                       pull-only token (GHCR: a PAT with packages:read)
+#                       Renamed from GHCR_USERNAME / GHCR_TOKEN, which are no
+#                       longer read: see "Settings renamed so far" in
+#                       docs/OPERATOR_HANDBOOK.md before you upgrade.
 
 services:
   app:
@@ -300,9 +305,9 @@ services:
       # Remove old images after updating
       - WATCHTOWER_CLEANUP=true
       - WATCHTOWER_LOG_LEVEL=${WATCHTOWER_LOG_LEVEL:-info}
-      # GHCR authentication (if image is private)
-      - REPO_USER=${GHCR_USERNAME:-}
-      - REPO_PASS=${GHCR_TOKEN:-}
+      # Registry authentication (only if the image registry is private)
+      - REPO_USER=${REGISTRY_USERNAME:-}
+      - REPO_PASS=${REGISTRY_TOKEN:-}
       # Optional: shoutrrr URL for update notifications
       # e.g. slack://token-a/token-b/token-c or discord://token@id
       - WATCHTOWER_NOTIFICATION_URL=${WATCHTOWER_NOTIFICATION_URL:-}
