@@ -29,7 +29,7 @@ import type {
   UnsignedRecoveryApproval,
 } from '@protocol/schemas/hub-chain'
 import type { GroupGrant, SealedTier, V2ClientOps, V2OpenTierRequest, V2SealTierRequest } from '@protocol/schemas/sealed'
-import type { KeyEnvelope, RelayEventKey } from '@protocol/schemas'
+import type { KeyEnvelope, PukEnvelopeResponse, RelayEventKey } from '@protocol/schemas'
 
 export type { KeyEnvelope, RelayEventKey, Shape }
 
@@ -84,6 +84,8 @@ export type TauriIpcCommand =
   | 'puk_create_from_state'
   | 'puk_rotate_from_state'
   | 'puk_unwrap_seed_from_state'
+  | 'puk_owed_envelope_from_state'
+  | 'puk_check_envelope_from_state'
   | 'sigchain_create_link_from_state'
   | 'sigchain_verify'
   | 'sigchain_verify_users'
@@ -203,6 +205,15 @@ export interface PukCreateResult {
   pukState: PukState
   envelope: KeyEnvelope
   deviceId: string
+}
+
+/**
+ * The PUK envelope this device is owed under its chain's current `puk_epoch`
+ * claim (packages/crypto puk.rs `OwedPukEnvelope`): fetched at `deviceId`.
+ */
+export interface OwedPukEnvelope {
+  deviceId: string
+  generation: number
 }
 
 /** PUK rotation result. */
@@ -497,6 +508,31 @@ export async function pukUnwrapSeedFromState(envelope: KeyEnvelope, chain: PukCh
     return
   }
   throw new Error('WASM puk unwrap seed not yet implemented')
+}
+
+/**
+ * The PUK envelope this device is owed under the current `puk_epoch` claim of
+ * its chain, or `null` when it is owed none (no claim yet, or a claim sealed
+ * before the chain added this device). Rust resolves the address from the
+ * verified chain (`hub_chain::owed_puk_envelope_in`).
+ */
+export async function pukOwedEnvelopeFromState(chain: PukChainRequest): Promise<OwedPukEnvelope | null> {
+  return tauriInvoke<OwedPukEnvelope | null>('puk_owed_envelope_from_state', { chain })
+}
+
+/**
+ * The device's own check of the PUK envelope it is served (#4086): `served`
+ * (`null` when the server has none for this device) must open with this
+ * device's key to the keys the chain's current `puk_epoch` claims. Rust opens
+ * it and drops the seed: nothing is stored, nothing returned but the envelope
+ * it checked (`null` when none is owed). A mismatch rejects with a message
+ * starting `puk_envelope_mismatch`.
+ */
+export async function pukCheckEnvelopeFromState(
+  chain: PukChainRequest,
+  served: PukEnvelopeResponse | null,
+): Promise<OwedPukEnvelope | null> {
+  return tauriInvoke<OwedPukEnvelope | null>('puk_check_envelope_from_state', { chain, served })
 }
 
 // ── Sigchain ────────────────────────────────────────────────────────

@@ -276,18 +276,18 @@ final class CryptoServiceTests: XCTestCase {
 
     // MARK: - Ephemeral Keypair (Device Linking)
 
-    func testEphemeralKeypairProducesDistinctSecretAndPublic() {
+    func testEphemeralKeypairProducesDistinctSecretAndPublic() throws {
         let service = CryptoService()
-        let kp = service.generateEphemeralKeypair()
+        let kp = try service.generateEphemeralKeypair()
         XCTAssertEqual(kp.secretHex.count, 64)
         XCTAssertEqual(kp.publicHex.count, 64)
         XCTAssertNotEqual(kp.secretHex, kp.publicHex)
     }
 
-    func testEphemeralKeypairsAreUnique() {
+    func testEphemeralKeypairsAreUnique() throws {
         let service = CryptoService()
-        let a = service.generateEphemeralKeypair()
-        let b = service.generateEphemeralKeypair()
+        let a = try service.generateEphemeralKeypair()
+        let b = try service.generateEphemeralKeypair()
         XCTAssertNotEqual(a.secretHex, b.secretHex)
         XCTAssertNotEqual(a.publicHex, b.publicHex)
     }

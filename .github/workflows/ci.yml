@@ -612,8 +612,18 @@ jobs:
       # `--all-targets` is deliberate (#1686): without it clippy lints only the
       # library and never looks at the crate's test code — where #1484, #1658
       # and the harness defects behind #1641 all lived.
+      # `uniffi-bindgen` implies `mobile` and is the feature the `uniffi-bindgen` bin
+      # requires, so `--all-targets` only lints that bin with it on.
       - name: Clippy
-        run: cargo clippy --manifest-path packages/crypto/Cargo.toml --features mobile --all-targets -- -D warnings
+        run: cargo clippy --manifest-path packages/crypto/Cargo.toml --features uniffi-bindgen --all-targets -- -D warnings
+
+      # The instructions bench has `required-features = ["bench-seams"]`, so the step
+      # above does not build it. `bench-seams` refuses to compile together with
+      # `mobile` or `server` (src/lib.rs), so it cannot ride on that step's feature
+      # list: it is its own invocation. tests/orchestrator/crypto-bench-clippy.test.ts
+      # fails when a target with `required-features` is covered by no clippy step.
+      - name: Clippy (bench targets)
+        run: cargo clippy --manifest-path packages/crypto/Cargo.toml --features bench-seams --all-targets -- -D warnings
 
       - name: Format check
         run: cargo fmt --manifest-path packages/crypto/Cargo.toml --check

@@ -38,7 +38,7 @@ const MOCK_DELIVERIES = [
 
 async function mockBlastsApi(page: import('@playwright/test').Page, blast: Record<string, unknown> = MOCK_BLAST_DRAFT) {
   // List blasts
-  await page.route('**/api/blasts', async (route) => {
+  await page.route('**/api/hubs/*/blasts', async (route) => {
     if (route.request().method() === 'GET') {
       await route.fulfill({
         status: 200,
@@ -57,7 +57,7 @@ async function mockBlastsApi(page: import('@playwright/test').Page, blast: Recor
   })
 
   // Get single blast
-  await page.route(`**/api/blasts/${MOCK_BLAST_ID}`, async (route) => {
+  await page.route(`**/api/hubs/*/blasts/${MOCK_BLAST_ID}`, async (route) => {
     await route.fulfill({
       status: 200,
       contentType: 'application/json',
@@ -66,7 +66,7 @@ async function mockBlastsApi(page: import('@playwright/test').Page, blast: Recor
   })
 
   // Blast stats
-  await page.route(`**/api/blasts/${MOCK_BLAST_ID}/stats`, async (route) => {
+  await page.route(`**/api/hubs/*/blasts/${MOCK_BLAST_ID}/stats`, async (route) => {
     await route.fulfill({
       status: 200,
       contentType: 'application/json',
@@ -75,7 +75,7 @@ async function mockBlastsApi(page: import('@playwright/test').Page, blast: Recor
   })
 
   // Blast deliveries
-  await page.route(`**/api/blasts/${MOCK_BLAST_ID}/deliveries*`, async (route) => {
+  await page.route(`**/api/hubs/*/blasts/${MOCK_BLAST_ID}/deliveries*`, async (route) => {
     await route.fulfill({
       status: 200,
       contentType: 'application/json',
@@ -84,7 +84,7 @@ async function mockBlastsApi(page: import('@playwright/test').Page, blast: Recor
   })
 
   // Send blast
-  await page.route(`**/api/blasts/${MOCK_BLAST_ID}/send`, async (route) => {
+  await page.route(`**/api/hubs/*/blasts/${MOCK_BLAST_ID}/send`, async (route) => {
     await route.fulfill({
       status: 200,
       contentType: 'application/json',
@@ -93,7 +93,7 @@ async function mockBlastsApi(page: import('@playwright/test').Page, blast: Recor
   })
 
   // Schedule blast (via create with scheduledAt)
-  await page.route(`**/api/blasts/${MOCK_BLAST_ID}/schedule`, async (route) => {
+  await page.route(`**/api/hubs/*/blasts/${MOCK_BLAST_ID}/schedule`, async (route) => {
     await route.fulfill({
       status: 200,
       contentType: 'application/json',
@@ -102,7 +102,7 @@ async function mockBlastsApi(page: import('@playwright/test').Page, blast: Recor
   })
 
   // Cancel blast
-  await page.route(`**/api/blasts/${MOCK_BLAST_ID}/cancel`, async (route) => {
+  await page.route(`**/api/hubs/*/blasts/${MOCK_BLAST_ID}/cancel`, async (route) => {
     await route.fulfill({
       status: 200,
       contentType: 'application/json',
@@ -111,7 +111,7 @@ async function mockBlastsApi(page: import('@playwright/test').Page, blast: Recor
   })
 
   // Retry individual delivery
-  await page.route(`**/api/blasts/${MOCK_BLAST_ID}/deliveries/*/retry`, async (route) => {
+  await page.route(`**/api/hubs/*/blasts/${MOCK_BLAST_ID}/deliveries/*/retry`, async (route) => {
     await route.fulfill({
       status: 200,
       contentType: 'application/json',
@@ -120,7 +120,7 @@ async function mockBlastsApi(page: import('@playwright/test').Page, blast: Recor
   })
 
   // Retry all failed
-  await page.route(`**/api/blasts/${MOCK_BLAST_ID}/retry-failed`, async (route) => {
+  await page.route(`**/api/hubs/*/blasts/${MOCK_BLAST_ID}/retry-failed`, async (route) => {
     await route.fulfill({
       status: 200,
       contentType: 'application/json',
@@ -129,7 +129,7 @@ async function mockBlastsApi(page: import('@playwright/test').Page, blast: Recor
   })
 
   // Blast settings
-  await page.route('**/api/blasts/settings', async (route) => {
+  await page.route('**/api/hubs/*/blasts/settings', async (route) => {
     await route.fulfill({
       status: 200,
       contentType: 'application/json',
@@ -147,7 +147,7 @@ async function mockBlastsApi(page: import('@playwright/test').Page, blast: Recor
   })
 
   // Blast subscribers
-  await page.route('**/api/blasts/subscribers*', async (route) => {
+  await page.route('**/api/hubs/*/blasts/subscribers*', async (route) => {
     await route.fulfill({
       status: 200,
       contentType: 'application/json',
@@ -231,7 +231,7 @@ test.describe('Blast Detail Panel', () => {
   })
 
   test('Send Now triggers send API call', async ({ page }) => {
-    const sendPromise = page.waitForResponse('**/api/blasts/**/send')
+    const sendPromise = page.waitForResponse('**/api/hubs/*/blasts/**/send')
     await page.getByTestId('blast-send-btn').click()
     const response = await sendPromise
     expect(response.status()).toBe(200)
@@ -266,7 +266,7 @@ test.describe('Blast Delivery Sheet', () => {
   })
 
   test('retry all failed triggers API call', async ({ page }) => {
-    const retryPromise = page.waitForResponse('**/api/blasts/**/retry-failed')
+    const retryPromise = page.waitForResponse('**/api/hubs/*/blasts/**/retry-failed')
     await page.getByText(/Retry All Failed/i).first().click()
     const response = await retryPromise
     expect(response.status()).toBe(200)

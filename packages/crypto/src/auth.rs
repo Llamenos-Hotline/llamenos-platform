@@ -90,10 +90,8 @@ pub fn is_canonical_nonce(nonce: &str) -> bool {
 ///
 /// Each auth token gets a unique nonce so that even requests with identical
 /// (timestamp, method, path) produce distinct signatures.
-fn generate_nonce() -> String {
-    let mut bytes = [0u8; 16];
-    getrandom::getrandom(&mut bytes).expect("getrandom failed");
-    hex::encode(bytes)
+fn generate_nonce() -> Result<String, CryptoError> {
+    Ok(hex::encode(crate::rng::array::<16>()?))
 }
 
 /// Sign an auth token over the canonical message.
@@ -153,7 +151,7 @@ pub fn create_auth_token(
         timestamp,
         method,
         path,
-        Some(generate_nonce()),
+        Some(generate_nonce()?),
     ))
 }
 
@@ -201,7 +199,7 @@ pub fn create_auth_token_from_signing_key(
         timestamp,
         method,
         path,
-        Some(generate_nonce()),
+        Some(generate_nonce()?),
     ))
 }
 
@@ -537,7 +535,7 @@ mod tests {
         let token =
             create_auth_token_without_nonce(&secrets, 1708900000000, "POST", "/api/test").unwrap();
         let dressed = AuthToken {
-            nonce: Some(generate_nonce()),
+            nonce: Some(generate_nonce().unwrap()),
             ..token
         };
         assert!(!verify_auth_token(&dressed, "POST", "/api/test").unwrap());
@@ -548,7 +546,7 @@ mod tests {
     #[test]
     fn colon_in_path_cannot_collide_shapes() {
         let pubkey = hex::encode([0xabu8; 32]);
-        let nonce = generate_nonce();
+        let nonce = generate_nonce().unwrap();
         let nonceless = build_auth_message(&pubkey, 1, "POST", &format!("/x:{nonce}"), None);
         let nonced = build_auth_message(&pubkey, 1, "POST", "/x", Some(&nonce));
         assert_ne!(nonceless, nonced);
@@ -562,7 +560,7 @@ mod tests {
         // cryptographic value (CodeQL rust/hard-coded-cryptographic-value),
         // and deriving them also keeps the test honest about what the real
         // generator actually produces.
-        let good = generate_nonce();
+        let good = generate_nonce().unwrap();
         assert!(is_canonical_nonce(&good));
 
         let empty = String::new();
@@ -597,7 +595,7 @@ mod tests {
     #[test]
     fn generated_nonce_is_canonical() {
         for _ in 0..32 {
-            assert!(is_canonical_nonce(&generate_nonce()));
+            assert!(is_canonical_nonce(&generate_nonce().unwrap()));
         }
     }
 }

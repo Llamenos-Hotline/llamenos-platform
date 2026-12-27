@@ -42,6 +42,16 @@ There is no WASM build: the Playwright test build aliases the Tauri IPC layer to
 | `ffi`, `ffi_v3` | UniFFI bindings for iOS/Android (`ffi`: stateless hex-boundary wrappers; `ffi_v3`: the stateful mobile session) |
 | `ffi_server` | C-ABI exports for the Bun server (`--features server`) |
 
+## No panics on a reachable path (#4082)
+
+A panic unwinding across UniFFI, the C-ABI `server` cdylib or desktop IPC aborts the host app, so no non-test code may panic on an RNG or KDF failure or on bytes a peer sent.
+
+- Randomness comes from `rng.rs` only: `rng::fill` / `rng::array` return `CryptoError::EncryptionFailed`. Never `getrandom(..).expect(..)` and never `rand::rngs::OsRng.gen()` (rand 0.8 panics on failure).
+- `hpke` demands an infallible RNG, so `rng::OsRng` latches a failure and `rng::with_os_rng` turns it into the error. State that must not hold a key derived from a failed draw (`Keyring::rotate_group`, `mint_thread`) is changed only after `with_os_rng` returns `Ok`.
+- `lib.rs` denies `clippy::expect_used`, `unwrap_used` and `panic` outside tests; an infallible derivation carries an `#[allow(.., reason = "..")]`. `rng::tests::no_panicking_rng_calls` independently fails on any `getrandom`/`OsRng` call followed by `.expect`/`.unwrap`, whatever the `#[allow]`s say.
+- A new fallible export changes the UniFFI bindings: run `scripts/generate-bindings.sh sync` and `scripts/kotlin-bindings.sh sync`.
+- Not covered: slice indexing (`clippy::indexing_slicing`, ~100 sites, mostly length-checked) is not denied.
+
 ## Protocol Compatibility
 
 The authoritative reference is `../../docs/protocol/PROTOCOL.md`. Domain separation constants are defined in `../../packages/protocol/crypto-labels.json` and must match generated constants in all clients. NEVER use raw string literals for crypto contexts.
@@ -71,6 +81,7 @@ bun run crypto:fmt           # cargo fmt --check
 
 - `mobile` — Enable UniFFI scaffolding for iOS/Android. Required for library builds targeting mobile. Without it, the static archive has zero UniFFI symbols.
 - `test-kdf` — Use minimal Argon2id params (1MB/1iter/1lane) instead of production params (64MB/3iter/4lanes). For emulator/CI testing only — MUST NEVER be in `default` features or release builds.
+- `bench-seams` — Seeded thread-key mint entry points for the instruction benches (`src/bench_seams.rs`). Only `scripts/bench-gate.ts` and the clippy scripts enable it; never in a shipped build.
 - `uniffi-bindgen` — Extends `mobile` with the `uniffi-bindgen` CLI tool.
 - There is no `mls` feature. MLS was retired in favour of the reader-group model (#2961) and `src/mls.rs`, with its `openmls` dependencies, was removed (#3201): the only published `openmls_rust_crypto` (0.6) pins `ed25519-dalek` 2 / `x25519-dalek` 2 / `curve25519-dalek` 4.1.3, which RUSTSEC-2026-0620 flags, and the first release on dalek 3 is still a release candidate. A default-off feature still puts its optional dependencies in `Cargo.lock`.
   - **`Cargo.lock` is not the build graph.** `cargo audit` scans the lockfile, which is feature-agnostic and so lists every optional dependency in the resolved graph — including ones no feature ever enables. When an advisory lands on a lockfile-only crate, establish reachability from the **build artefacts**, not from the lockfile or the advisory count; the live allowlist entries and their reasoning are in `.cargo/audit.toml`.

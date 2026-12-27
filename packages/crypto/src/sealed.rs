@@ -34,7 +34,7 @@ use zeroize::Zeroizing;
 use crate::crypto_format::{suite, CRYPTO_FORMAT_V2};
 use crate::encryption::{aes256gcm_decrypt, aes256gcm_encrypt_with_nonce};
 use crate::errors::CryptoError;
-use crate::hpke_envelope::{decode_hex_exact, decode_hex_min, HpkeEnvelope, OsRng};
+use crate::hpke_envelope::{decode_hex_exact, decode_hex_min, HpkeEnvelope};
 use crate::hub_chain::ChainHead;
 use crate::id_profile::check_id;
 use crate::kem;
@@ -312,7 +312,9 @@ pub fn seal_tier(
     recipients: &[Recipient],
     head: &ChainHead,
 ) -> Result<SealedTier, CryptoError> {
-    seal_tier_with_rng(format, doc, tier, plaintext, recipients, head, &mut OsRng)
+    crate::rng::with_os_rng(|rng| {
+        seal_tier_with_rng(format, doc, tier, plaintext, recipients, head, rng)
+    })
 }
 
 /// [`seal_tier`] with an explicit RNG (the seeded vectors).
@@ -339,8 +341,9 @@ pub(crate) fn seal_tier_with_rng<R: CryptoRng>(
     let mut dek = Zeroizing::new([0u8; 32]);
     rng.fill_bytes(&mut dek[..]);
     let padded = Zeroizing::new(crate::padding::pad_to_bucket_with(plaintext, |t| {
-        rng.fill_bytes(t)
-    }));
+        rng.fill_bytes(t);
+        Ok(())
+    })?);
     let mut nonce = [0u8; 12];
     rng.fill_bytes(&mut nonce);
     let packed = aes256gcm_encrypt_with_nonce(&dek, &nonce, &padded, &caad)?;
@@ -469,7 +472,9 @@ pub(crate) fn rewrap_header(
     to: &Recipient,
     head: &ChainHead,
 ) -> Result<Header, CryptoError> {
-    rewrap_header_with_rng(format, doc, tier, header, secret, to, head, &mut OsRng)
+    crate::rng::with_os_rng(|rng| {
+        rewrap_header_with_rng(format, doc, tier, header, secret, to, head, rng)
+    })
 }
 
 #[allow(clippy::too_many_arguments)]

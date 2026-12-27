@@ -21,7 +21,7 @@ use llamenos_core::{
     events::{EventKeyring, ServerEventKey},
     hpke_envelope, kdf_params,
     labels::{LABEL_RECOVERY_SHARE_CONTRIBUTE, LABEL_WS_CHALLENGE},
-    puk, recovery_liveness, sas, shamir, shape,
+    puk, recovery_liveness, rng, sas, shamir, shape,
     shape::Shape,
     sigchain,
 };
@@ -33,6 +33,7 @@ use aes_gcm::{
     Aes256Gcm, Nonce,
     aead::{Aead, KeyInit},
 };
+#[cfg(test)]
 use rand::Rng;
 
 fn err_str(e: impl std::fmt::Display) -> String {
@@ -53,28 +54,38 @@ fn crypto_err(e: llamenos_core::CryptoError) -> String {
 // AES-GCM a fixed nonce with a fixed key destroys both confidentiality and
 // integrity, so the failure mode that idiom invites is the most severe one
 // available, reached by an edit that looks harmless. Returning the value from
-// `OsRng.r#gen()` makes a missing fill UNREPRESENTABLE rather than merely
-// wrong, and leaves no constant for a reader or a static analyser to have to
-// rule out. Same remedy as packages/crypto/src/backup.rs (#1718). (#1726)
+// the RNG makes a missing fill UNREPRESENTABLE rather than merely wrong, and
+// leaves no constant for a reader or a static analyser (CodeQL
+// `rust/hard-coded-cryptographic-value`) to have to rule out. (#1718, #1726)
+//
+// The shell has no generator of its own: every value comes from the crate's
+// `rng::array`, which fills uninitialised memory, so no `[0u8; N]` is ever a
+// random value's first state (#4091). The OS RNG can refuse (a sandbox that
+// closes `/dev/urandom`, an early-boot kernel); that is an `Err` the IPC
+// caller receives, never a panic that takes the app down (#4082). `rand`'s
+// `r#gen()` panics on that failure, so it is not used for a nonce, salt, key
+// or seed.
 //
 // This does NOT apply to `[0u8; N]` buffers an API writes into with no
 // returning form — HKDF/Argon2 output buffers, recovered-seed destinations.
 // Those are sinks, not sources, and stay as they are.
 
-/// A fresh random 12-byte AES-GCM nonce.
+/// A fresh random 12-byte AES-GCM nonce (tests).
+#[cfg(test)]
 fn random_nonce() -> [u8; 12] {
-    rand::rngs::OsRng.r#gen()
+    rng::array().unwrap()
 }
 
-/// A fresh random 32-byte KDF salt. See the module comment above for why it
-/// is returned rather than written into a zeroed buffer.
+/// A fresh random 32-byte KDF salt (tests).
+#[cfg(test)]
 fn random_salt() -> [u8; 32] {
-    rand::rngs::OsRng.r#gen()
+    rng::array().unwrap()
 }
 
-/// A fresh random 32-byte key or seed. See the module comment above.
+/// A fresh random 32-byte key or seed (tests).
+#[cfg(test)]
 fn random_key() -> [u8; 32] {
-    rand::rngs::OsRng.r#gen()
+    rng::array().unwrap()
 }
 
 /// Acquire a mutex lock, converting a poisoned-mutex error to a descriptive String.
@@ -933,6 +944,49 @@ pub fn puk_unwrap_seed_from_state(
     Ok(())
 }
 
+/// The PUK envelope this device is owed under the current `puk_epoch` claim of
+/// its user's chain `chain` (the PUK chain request), or `null` when it is owed
+/// none (`hub_chain::owed_puk_envelope_in`). Its `deviceId` is where the
+/// webview fetches it for [`puk_check_envelope_from_state`].
+#[tauri::command]
+pub fn puk_owed_envelope_from_state(
+    state: tauri::State<'_, CryptoState>,
+    chain: serde_json::Value,
+) -> Result<Option<puk::OwedPukEnvelope>, String> {
+    let ds = state.get_device_state()?;
+    llamenos_core::hub_chain::owed_puk_envelope_in(
+        chain,
+        &ds.signing_pubkey_hex,
+        &ds.encryption_pubkey_hex,
+    )
+    .map_err(crypto_err)
+}
+
+/// The device's own check of the PUK envelope it is served (#4086): `served`
+/// (`null` when the server has none for it) must open with this device's key
+/// to the keys the current `puk_epoch` claim of `chain` names, or it is refused
+/// (`puk_envelope_mismatch`; `hub_chain::check_puk_envelope_in`). Stateless,
+/// so it runs on every identity verification. The seed is opened and dropped
+/// in Rust: it is neither stored in CryptoState nor returned to JavaScript.
+#[tauri::command]
+pub fn puk_check_envelope_from_state(
+    state: tauri::State<'_, CryptoState>,
+    chain: serde_json::Value,
+    served: Option<puk::ServedPukEnvelope>,
+) -> Result<Option<puk::OwedPukEnvelope>, String> {
+    let ds = state.get_device_state()?;
+    state.with_secrets(|s| {
+        llamenos_core::hub_chain::check_puk_envelope_in(
+            &s.encryption_seed,
+            chain,
+            &ds.signing_pubkey_hex,
+            &ds.encryption_pubkey_hex,
+            served.as_ref(),
+        )
+        .map_err(crypto_err)
+    })
+}
+
 // ── Sigchain ────────────────────────────────────────────────────────
 
 /// Sign a new sigchain link using the device's Ed25519 key from CryptoState.
@@ -1346,7 +1400,7 @@ pub fn recovery_group_create(
     // `StaticSecret::random_from_rng` takes a rand_core 0.10 RNG and this crate's
     // `rand` is 0.8, so draw the 32 bytes the same way every other key here is
     // drawn (`random_key`) and wipe our copy once the secret owns its own.
-    let mut seed = random_key();
+    let mut seed = rng::array::<32>().map_err(crypto_err)?;
     let secret = StaticSecret::from(seed);
     zeroize::Zeroize::zeroize(&mut seed);
     let public = PublicKey::from(&secret);
@@ -1576,6 +1630,7 @@ pub fn device_import_and_load(
     // as the device is created — unlocking never redraws it.
     let secrets = device_keys::DeviceSecrets::imported_from_signing_seed(&signing_seed);
     zeroize::Zeroize::zeroize(&mut signing_seed);
+    let secrets = secrets.map_err(err_str)?;
 
     let device_state = device_keys::DeviceKeyState::of(&device_id, &secrets);
 
@@ -1592,8 +1647,8 @@ pub fn device_import_and_load(
 /// Generate a fresh 128-bit recovery key for display to the user.
 /// Base32, dash-grouped — the exact string `generate_backup_from_state` expects back.
 #[tauri::command]
-pub fn generate_recovery_key() -> String {
-    backup::generate_recovery_key()
+pub fn generate_recovery_key() -> Result<String, String> {
+    backup::generate_recovery_key().map_err(err_str)
 }
 
 /// Generate an encrypted backup of the loaded device key.
@@ -1794,7 +1849,7 @@ pub fn wipe_device(
 /// The secret is stored in CryptoState. Only the pubkey is returned.
 #[tauri::command]
 pub fn provision_create_session(state: tauri::State<'_, CryptoState>) -> Result<String, String> {
-    let ephemeral_secret = random_key();
+    let ephemeral_secret = rng::array::<32>().map_err(crypto_err)?;
 
     let ephemeral_public =
         x25519_dalek::PublicKey::from(&x25519_dalek::StaticSecret::from(ephemeral_secret));
@@ -1907,8 +1962,8 @@ fn encrypt_secrets_with_pin(
 ) -> Result<device_keys::EncryptedDeviceKeys, String> {
     // Salt and nonce come from OsRng as their only initialisation — a literal
     // never reaches either (see random_nonce).
-    let salt = random_salt();
-    let nonce_bytes = random_nonce();
+    let salt = rng::array::<32>().map_err(crypto_err)?;
+    let nonce_bytes = rng::array::<12>().map_err(crypto_err)?;
 
     // Derive the KEK through the crate's one Argon2id call, at the crate's
     // parameters — the ones `device_keys::unlock_device_keys` derives with — and
@@ -3605,7 +3660,7 @@ mod backup_restore_tests {
         randomness[32..].copy_from_slice(&random_key());
         let (ct, shared) = ek.encapsulate_deterministic(&randomness.into());
 
-        let recovery_key = backup::generate_recovery_key();
+        let recovery_key = backup::generate_recovery_key().unwrap();
         let backup_json = original.backup_json(PIN, &recovery_key).unwrap();
         drop(original);
 
@@ -3644,7 +3699,7 @@ mod backup_restore_tests {
     #[test]
     fn a_backup_without_the_xwing_seed_is_refused_by_name() {
         let (original, _, _) = device();
-        let recovery_key = backup::generate_recovery_key();
+        let recovery_key = backup::generate_recovery_key().unwrap();
         let mut v5: serde_json::Value =
             serde_json::from_str(&original.backup_json(PIN, &recovery_key).unwrap()).unwrap();
         v5["v"] = 5.into();

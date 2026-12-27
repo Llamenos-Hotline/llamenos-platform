@@ -140,12 +140,12 @@ private func ffiMemberKeyFingerprint(signingPubkeyHex: String) throws -> String 
     try memberKeyFingerprint(signingPubkeyHex: signingPubkeyHex)
 }
 
-private func ffiMobileRandomBytesHex() -> String {
-    mobileRandomBytesHex()
+private func ffiMobileRandomBytesHex() throws -> String {
+    try mobileRandomBytesHex()
 }
 
-private func ffiGenerateEphemeralKeypair() -> EphemeralKeyPair {
-    generateEphemeralKeypairMobile()
+private func ffiGenerateEphemeralKeypair() throws -> EphemeralKeyPair {
+    try generateEphemeralKeypairMobile()
 }
 
 // V3 Shamir secret sharing (stateless — all ops are pure functions on share data)
@@ -182,8 +182,8 @@ private func ffiBanDigestFinalize(phone: String, blindHex: String, evaluatedElem
 }
 
 // V3 Recovery group keypair generation (stateless — produces X25519 keypair)
-private func ffiMobileRecoveryGroupGenerateKeypair() -> RecoveryGroupKeypair {
-    mobileRecoveryGroupGenerateKeypair()
+private func ffiMobileRecoveryGroupGenerateKeypair() throws -> RecoveryGroupKeypair {
+    try mobileRecoveryGroupGenerateKeypair()
 }
 
 // V3 Ed25519 signing (stateful — uses device signing key)
@@ -286,8 +286,8 @@ final class CryptoService: @unchecked Sendable {
     // MARK: - Device backup (packages/crypto backup.rs, v6)
 
     /// A fresh recovery key for display: base32, dash-grouped.
-    func generateRecoveryKey() -> String {
-        mobileGenerateRecoveryKey()
+    func generateRecoveryKey() throws -> String {
+        try mobileGenerateRecoveryKey()
     }
 
     /// The loaded device's backup file (JSON): its three seeds — signing, X25519
@@ -543,8 +543,8 @@ final class CryptoService: @unchecked Sendable {
     }
 
     /// Generate 32 random bytes as hex (for content keys, etc.).
-    func randomBytesHex() -> String {
-        ffiMobileRandomBytesHex()
+    func randomBytesHex() throws -> String {
+        try ffiMobileRandomBytesHex()
     }
 
     // MARK: - PUK Operations
@@ -573,6 +573,38 @@ final class CryptoService: @unchecked Sendable {
     func unwrapPukSeed(envelope: HpkeEnvelope, chainJson: String) throws {
         guard isUnlocked else { throw CryptoServiceError.noKeyLoaded }
         try mobilePukUnwrapSeed(envelope: envelope, chainJson: chainJson)
+    }
+
+    /// The PUK envelope this device is owed under the current `puk_epoch` claim of its user's
+    /// chain (`chainJson`, the crate's PUK chain request), or nil when it is owed none (no claim
+    /// yet, or a claim sealed before the chain added this device). Its `deviceId` is where to
+    /// fetch it for `checkPukEnvelope`.
+    func owedPukEnvelope(chainJson: String) throws -> OwedPukEnvelope? {
+        guard isUnlocked else { throw CryptoServiceError.noKeyLoaded }
+        return try mobilePukOwedEnvelope(chainJson: chainJson)
+    }
+
+    /// This device's own check of the PUK envelope it is served (#4086): `served` (nil when the
+    /// server has none for it) must open, with this device's key, to the keys the current
+    /// `puk_epoch` claim of `chainJson` names. Rust opens it and drops the seed: nothing is
+    /// loaded into the session and nothing returned but the envelope it checked (nil when none
+    /// is owed). A mismatch throws `CryptoError.SigchainRejected` naming `puk_envelope_mismatch`.
+    func checkPukEnvelope(served: PukEnvelopeResponse?, chainJson: String) throws -> OwedPukEnvelope? {
+        guard isUnlocked else { throw CryptoServiceError.noKeyLoaded }
+        let ffiServed = try served.map { response -> ServedPukEnvelope in
+            guard let generation = UInt32(exactly: response.generation) else {
+                throw CryptoError.SigchainRejected(
+                    message: "sigchain rejected (puk_envelope_mismatch): the PUK envelope served is generation \(response.generation)"
+                )
+            }
+            return ServedPukEnvelope(
+                userPubkey: response.userPubkey,
+                deviceId: response.deviceID,
+                generation: generation,
+                envelope: HpkeEnvelope(enc: response.envelope.enc, ct: response.envelope.ct)
+            )
+        }
+        return try mobilePukCheckEnvelope(served: ffiServed, chainJson: chainJson)
     }
 
     /// Rotate the PUK from the seed loaded in the Rust session (generation `oldGen`),
@@ -644,8 +676,8 @@ final class CryptoService: @unchecked Sendable {
 
     // MARK: - Device Linking ECDH (X25519)
 
-    func generateEphemeralKeypair() -> (secretHex: String, publicHex: String) {
-        let kp = ffiGenerateEphemeralKeypair()
+    func generateEphemeralKeypair() throws -> (secretHex: String, publicHex: String) {
+        let kp = try ffiGenerateEphemeralKeypair()
         return (kp.secretKeyHex, kp.publicKey)
     }
 
@@ -790,8 +822,8 @@ final class CryptoService: @unchecked Sendable {
 
     // MARK: - Recovery Group
 
-    func recoveryGroupGenerateKeypair() -> RecoveryGroupKeypair {
-        ffiMobileRecoveryGroupGenerateKeypair()
+    func recoveryGroupGenerateKeypair() throws -> RecoveryGroupKeypair {
+        try ffiMobileRecoveryGroupGenerateKeypair()
     }
 
     /// Prove this device still holds its recovery share (#2782).

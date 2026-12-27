@@ -112,10 +112,20 @@ fn state() -> &'static Mutex<MobileState> {
     STATE.with(|s| *s)
 }
 
+/// The state's lock. A thread that panicked while holding it (a bug in a host
+/// callback, never in this crate's non-panicking paths) leaves the mutex
+/// poisoned; the state it guards is plain data that stays consistent between
+/// assignments, so the next call recovers it rather than aborting the app.
+fn lock_state() -> std::sync::MutexGuard<'static, MobileState> {
+    state()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 fn with_secrets<T>(
     f: impl FnOnce(&DeviceSecrets, &DeviceKeyState) -> Result<T, CryptoError>,
 ) -> Result<T, CryptoError> {
-    let guard = state().lock().unwrap();
+    let guard = lock_state();
     let secrets = guard.secrets.as_ref().ok_or_else(|| {
         CryptoError::InvalidInput("Device is locked. Enter PIN to unlock.".into())
     })?;
@@ -138,7 +148,7 @@ pub fn mobile_generate_and_load(
     let encrypted = device_keys::generate_device_keys(&device_id, &pin)?;
     let secrets = device_keys::unlock_device_keys(&encrypted, &pin)?;
 
-    let mut guard = state().lock().unwrap();
+    let mut guard = lock_state();
     guard.device_state = Some(encrypted.state.clone());
     guard.secrets = Some(secrets);
     guard.puk_seed = None;
@@ -156,7 +166,7 @@ pub fn mobile_unlock(
     let secrets = device_keys::unlock_device_keys(&data, &pin)?;
     let ds = data.state.clone();
 
-    let mut guard = state().lock().unwrap();
+    let mut guard = lock_state();
     guard.secrets = Some(secrets);
     guard.device_state = Some(ds.clone());
     guard.puk_seed = None;
@@ -169,7 +179,7 @@ pub fn mobile_unlock(
 /// A fresh 128-bit recovery key for display: base32, dash-grouped — the exact
 /// string [`mobile_create_backup`] expects back.
 #[uniffi::export]
-pub fn mobile_generate_recovery_key() -> String {
+pub fn mobile_generate_recovery_key() -> Result<String, CryptoError> {
     crate::backup::generate_recovery_key()
 }
 
@@ -212,7 +222,7 @@ pub fn mobile_restore_backup_and_load(
     let ds = DeviceKeyState::of(&device_id, &secrets);
     let encrypted = device_keys::encrypt_device_secrets(&secrets, &new_pin, &ds)?;
 
-    let mut guard = state().lock().unwrap();
+    let mut guard = lock_state();
     guard.secrets = Some(secrets);
     guard.device_state = Some(ds);
     guard.puk_seed = None;
@@ -223,7 +233,7 @@ pub fn mobile_restore_backup_and_load(
 /// Lock the mobile crypto state — zeroize device secrets, hub keys, and server event keys.
 #[uniffi::export]
 pub fn mobile_lock() {
-    let mut guard = state().lock().unwrap();
+    let mut guard = lock_state();
     // DeviceSecrets implements Zeroize on drop
     guard.secrets = None;
     guard.device_state = None;
@@ -240,13 +250,13 @@ pub fn mobile_lock() {
 /// Check if the mobile crypto state is unlocked.
 #[uniffi::export]
 pub fn mobile_is_unlocked() -> bool {
-    state().lock().unwrap().secrets.is_some()
+    lock_state().secrets.is_some()
 }
 
 /// Get the device public keys from mobile state (no secrets exposed).
 #[uniffi::export]
 pub fn mobile_get_device_state() -> Result<DeviceKeyState, CryptoError> {
-    let guard = state().lock().unwrap();
+    let guard = lock_state();
     guard
         .device_state
         .clone()
@@ -764,7 +774,7 @@ fn puk_chain_request(chain_json: &str) -> Result<serde_json::Value, CryptoError>
 /// address to store the envelope under (`POST /api/puk/envelopes`).
 #[uniffi::export]
 pub fn mobile_puk_create(chain_json: String) -> Result<String, CryptoError> {
-    let mut guard = state().lock().unwrap();
+    let mut guard = lock_state();
     let ds = guard
         .device_state
         .as_ref()
@@ -800,7 +810,7 @@ pub fn mobile_puk_create(chain_json: String) -> Result<String, CryptoError> {
 #[uniffi::export]
 pub fn mobile_puk_rotate(old_gen: u32, chain_json: String) -> Result<RotatePukResult, CryptoError> {
     let request = puk_chain_request(&chain_json)?;
-    let mut guard = state().lock().unwrap();
+    let mut guard = lock_state();
     let ds = guard
         .device_state
         .as_ref()
@@ -831,7 +841,7 @@ pub fn mobile_puk_unwrap_seed(
     envelope: HpkeEnvelope,
     chain_json: String,
 ) -> Result<(), CryptoError> {
-    let mut guard = state().lock().unwrap();
+    let mut guard = lock_state();
     let (secrets, ds) = match (guard.secrets.as_ref(), guard.device_state.as_ref()) {
         (Some(secrets), Some(ds)) => (secrets, ds),
         _ => {
@@ -844,6 +854,62 @@ pub fn mobile_puk_unwrap_seed(
     let seed = puk::open_puk_seed(&secrets.encryption_seed, &own, &envelope)?;
     guard.puk_seed = Some(seed);
     Ok(())
+}
+
+/// The PUK envelope this device is owed under the current `puk_epoch` claim of
+/// its user's chain `chain_json` (the PUK chain request), or `None` when it is
+/// owed none (no claim yet, or a claim sealed before the chain added this
+/// device): its `deviceId` is where to fetch it
+/// (`GET /api/puk/envelopes/:deviceId`) for [`mobile_puk_check_envelope`].
+#[uniffi::export]
+pub fn mobile_puk_owed_envelope(
+    chain_json: String,
+) -> Result<Option<puk::OwedPukEnvelope>, CryptoError> {
+    let guard = lock_state();
+    let ds = guard
+        .device_state
+        .as_ref()
+        .filter(|_| guard.secrets.is_some())
+        .ok_or_else(|| {
+            CryptoError::InvalidInput("Device is locked. Enter PIN to unlock.".into())
+        })?;
+    crate::hub_chain::owed_puk_envelope_in(
+        puk_chain_request(&chain_json)?,
+        &ds.signing_pubkey_hex,
+        &ds.encryption_pubkey_hex,
+    )
+}
+
+/// The device's own check of the PUK envelope it is served (#4086): `served`
+/// (`None` when the server has none for it) must open with this device's key
+/// to the keys the current `puk_epoch` claim of `chain_json` names, or it is
+/// refused with `SigchainRejected` code `puk_envelope_mismatch`. Stateless: run
+/// on every identity verification, by a restored device as by the one that
+/// sealed it. Answers the envelope it checked, or `None` when the device is
+/// owed none. The seed is opened inside the crate and dropped there; it is
+/// neither loaded into the mobile state nor returned (#4041).
+#[uniffi::export]
+pub fn mobile_puk_check_envelope(
+    served: Option<puk::ServedPukEnvelope>,
+    chain_json: String,
+) -> Result<Option<puk::OwedPukEnvelope>, CryptoError> {
+    let request = puk_chain_request(&chain_json)?;
+    let guard = lock_state();
+    let (secrets, ds) = match (guard.secrets.as_ref(), guard.device_state.as_ref()) {
+        (Some(secrets), Some(ds)) => (secrets, ds),
+        _ => {
+            return Err(CryptoError::InvalidInput(
+                "Device is locked. Enter PIN to unlock.".into(),
+            ))
+        }
+    };
+    crate::hub_chain::check_puk_envelope_in(
+        &secrets.encryption_seed,
+        request,
+        &ds.signing_pubkey_hex,
+        &ds.encryption_pubkey_hex,
+        served.as_ref(),
+    )
 }
 
 // ── Sigchain operations ────────────────────────────────────────────
@@ -1009,7 +1075,7 @@ pub fn mobile_hub_invite_sign_with_signing_key(
 /// its closed rejection code.
 #[uniffi::export]
 pub fn mobile_v2(user: String, request_json: String) -> Result<String, CryptoError> {
-    let mut guard = state().lock().unwrap();
+    let mut guard = lock_state();
     let MobileState {
         secrets, keyring, ..
     } = &mut *guard;
@@ -1029,7 +1095,7 @@ pub fn mobile_v2_seal_tier(
     plaintext: Vec<u8>,
 ) -> Result<String, CryptoError> {
     let plaintext = Zeroizing::new(plaintext);
-    let guard = state().lock().unwrap();
+    let guard = lock_state();
     if guard.secrets.is_none() {
         return Err(CryptoError::InvalidInput(
             "Device is locked. Enter PIN to unlock.".into(),
@@ -1044,7 +1110,7 @@ pub fn mobile_v2_seal_tier(
 /// (`thread_key_not_host_readable`).
 #[uniffi::export]
 pub fn mobile_v2_open_tier(request_json: String) -> Result<Vec<u8>, CryptoError> {
-    let guard = state().lock().unwrap();
+    let guard = lock_state();
     if guard.secrets.is_none() {
         return Err(CryptoError::InvalidInput(
             "Device is locked. Enter PIN to unlock.".into(),
@@ -1063,7 +1129,7 @@ pub fn mobile_v2_open_tier(request_json: String) -> Result<Vec<u8>, CryptoError>
 #[uniffi::export]
 pub fn mobile_set_server_event_keys(keys: Vec<ServerEventKey>) -> Result<(), CryptoError> {
     let ring = EventKeyring::from_keys(&keys)?;
-    state().lock().unwrap().event_keys = ring;
+    lock_state().event_keys = ring;
     Ok(())
 }
 
@@ -1076,9 +1142,7 @@ pub fn mobile_open_server_event(
     epoch: u64,
     payload_hex: String,
 ) -> Result<String, CryptoError> {
-    state()
-        .lock()
-        .unwrap()
+    lock_state()
         .event_keys
         .open(&hub_id, kind, epoch, &payload_hex)
 }
@@ -1087,10 +1151,8 @@ pub fn mobile_open_server_event(
 
 /// Generate 32 random bytes as hex (for nonces, IDs, etc.).
 #[uniffi::export]
-pub fn mobile_random_bytes_hex() -> String {
-    let mut bytes = [0u8; 32];
-    getrandom::getrandom(&mut bytes).expect("getrandom failed");
-    hex::encode(bytes)
+pub fn mobile_random_bytes_hex() -> Result<String, CryptoError> {
+    Ok(hex::encode(crate::rng::array::<32>()?))
 }
 
 // ── Device linking ephemeral keypair ────────────────────────────────
@@ -1112,12 +1174,12 @@ pub struct EphemeralKeyPair {
 
 /// Generate an ephemeral X25519 keypair for device-linking ECDH provisioning.
 #[uniffi::export]
-pub fn generate_ephemeral_keypair_mobile() -> EphemeralKeyPair {
-    let (sk, pk) = hpke_envelope::generate_x25519_keypair();
-    EphemeralKeyPair {
+pub fn generate_ephemeral_keypair_mobile() -> Result<EphemeralKeyPair, CryptoError> {
+    let (sk, pk) = hpke_envelope::generate_x25519_keypair()?;
+    Ok(EphemeralKeyPair {
         secret_key_hex: (*sk).clone(),
         public_key: pk,
-    }
+    })
 }
 
 /// Derive the X25519 public key from a hex-encoded 32-byte secret key.
@@ -1140,7 +1202,7 @@ pub fn get_public_key(secret_key_hex: String) -> Result<String, CryptoError> {
 /// Clear the relay-event keys from Rust memory.
 #[uniffi::export]
 pub fn mobile_clear_server_event_keys() {
-    state().lock().unwrap().event_keys = EventKeyring::default();
+    lock_state().event_keys = EventKeyring::default();
 }
 
 // ── A3: Ephemeral ECDH held entirely in Rust ─────────────────────────
@@ -1152,15 +1214,13 @@ pub fn mobile_clear_server_event_keys() {
 pub fn mobile_generate_ephemeral_key() -> Result<String, CryptoError> {
     use x25519_dalek::{PublicKey as X25519PublicKey, StaticSecret as X25519StaticSecret};
 
-    let mut rng_bytes = Zeroizing::new([0u8; 32]);
-    getrandom::getrandom(&mut *rng_bytes)
-        .map_err(|_| CryptoError::InvalidInput("getrandom failed".into()))?;
+    let rng_bytes = Zeroizing::new(crate::rng::array::<32>()?);
     let secret = X25519StaticSecret::from(*rng_bytes);
     let public_key = X25519PublicKey::from(&secret);
     let pubkey_hex = hex::encode(public_key.as_bytes());
 
     // Store the secret in Rust state
-    let mut guard = state().lock().unwrap();
+    let mut guard = lock_state();
     guard.ephemeral_secret = Some(rng_bytes);
 
     Ok(pubkey_hex)
@@ -1173,7 +1233,7 @@ pub fn mobile_generate_ephemeral_key() -> Result<String, CryptoError> {
 pub fn mobile_ecdh_complete(their_pubkey_hex: String) -> Result<String, CryptoError> {
     use x25519_dalek::StaticSecret as X25519StaticSecret;
 
-    let mut guard = state().lock().unwrap();
+    let mut guard = lock_state();
     let ephemeral_bytes = guard
         .ephemeral_secret
         .take() // Remove from state (Zeroizing will clear on drop)
@@ -1204,7 +1264,7 @@ pub fn mobile_ecdh_complete(their_pubkey_hex: String) -> Result<String, CryptoEr
 /// Called when the device linking flow is cancelled.
 #[uniffi::export]
 pub fn mobile_clear_ephemeral_key() {
-    let mut guard = state().lock().unwrap();
+    let mut guard = lock_state();
     // Zeroizing<[u8; 32]> handles zeroization on drop
     guard.ephemeral_secret = None;
 }
@@ -1217,14 +1277,12 @@ pub fn mobile_clear_ephemeral_key() {
 pub fn mobile_generate_wake_key() -> Result<String, CryptoError> {
     use x25519_dalek::{PublicKey as X25519PublicKey, StaticSecret as X25519StaticSecret};
 
-    let mut rng_bytes = Zeroizing::new([0u8; 32]);
-    getrandom::getrandom(&mut *rng_bytes)
-        .map_err(|_| CryptoError::InvalidInput("getrandom failed".into()))?;
+    let rng_bytes = Zeroizing::new(crate::rng::array::<32>()?);
     let secret = X25519StaticSecret::from(*rng_bytes);
     let public_key = X25519PublicKey::from(&secret);
     let pubkey_hex = hex::encode(public_key.as_bytes());
 
-    let mut guard = state().lock().unwrap();
+    let mut guard = lock_state();
     guard.wake_key_secret = Some(rng_bytes);
 
     Ok(pubkey_hex)
@@ -1238,7 +1296,7 @@ pub fn mobile_load_wake_key(secret_hex: String) -> Result<(), CryptoError> {
     let secret_hex = Zeroizing::new(secret_hex);
     let arr = crate::encryption::secret_from_hex(&secret_hex)?;
 
-    let mut guard = state().lock().unwrap();
+    let mut guard = lock_state();
     guard.wake_key_secret = Some(arr);
     Ok(())
 }
@@ -1247,7 +1305,7 @@ pub fn mobile_load_wake_key(secret_hex: String) -> Result<(), CryptoError> {
 /// The caller MUST immediately encrypt this and zeroize the hex string.
 #[uniffi::export]
 pub fn mobile_export_wake_key_hex() -> Result<String, CryptoError> {
-    let guard = state().lock().unwrap();
+    let guard = lock_state();
     let secret = guard
         .wake_key_secret
         .as_ref()
@@ -1260,7 +1318,7 @@ pub fn mobile_export_wake_key_hex() -> Result<String, CryptoError> {
 pub fn mobile_wake_key_pubkey() -> Result<String, CryptoError> {
     use x25519_dalek::{PublicKey as X25519PublicKey, StaticSecret as X25519StaticSecret};
 
-    let guard = state().lock().unwrap();
+    let guard = lock_state();
     let secret_bytes = guard
         .wake_key_secret
         .as_ref()
@@ -1273,7 +1331,7 @@ pub fn mobile_wake_key_pubkey() -> Result<String, CryptoError> {
 /// Check whether a wake key is loaded in Rust state.
 #[uniffi::export]
 pub fn mobile_has_wake_key() -> bool {
-    state().lock().unwrap().wake_key_secret.is_some()
+    lock_state().wake_key_secret.is_some()
 }
 
 /// Open a push payload of `shape` with the stored wake key (not the device key),
@@ -1290,7 +1348,7 @@ pub fn mobile_shape_open_with_wake_key(
         ));
     }
     let secret = {
-        let guard = state().lock().unwrap();
+        let guard = lock_state();
         Zeroizing::new(
             **guard
                 .wake_key_secret
@@ -1305,7 +1363,7 @@ pub fn mobile_shape_open_with_wake_key(
 /// Clear the wake key from Rust state. Called on logout/wipe.
 #[uniffi::export]
 pub fn mobile_clear_wake_key() {
-    let mut guard = state().lock().unwrap();
+    let mut guard = lock_state();
     // Zeroizing<[u8; 32]> handles zeroization on drop
     guard.wake_key_secret = None;
 }
@@ -1322,7 +1380,7 @@ mod tests {
     /// A freshly generated device whose Ed25519 and X25519 keys are, as
     /// always, different keys.
     fn a_device() -> (DeviceSecrets, DeviceKeyState) {
-        let secrets = DeviceSecrets::generate();
+        let secrets = DeviceSecrets::generate().unwrap();
         let ds = DeviceKeyState::of("stored-record-dev", &secrets);
         assert_ne!(ds.signing_pubkey_hex, ds.encryption_pubkey_hex);
         (secrets, ds)
@@ -1333,7 +1391,7 @@ mod tests {
     #[test]
     fn call_metadata_opens_whichever_device_key_the_envelope_is_addressed_to() {
         let (secrets, ds) = a_device();
-        let (_, other_pk) = crate::hpke_envelope::generate_x25519_keypair();
+        let (_, other_pk) = crate::hpke_envelope::generate_x25519_keypair().unwrap();
         // The server and desktop address envelopes by the account (Ed25519) key;
         // iOS and Android address their own by the X25519 key. Either way the
         // wrap is sealed to the X25519 key.
@@ -1833,7 +1891,7 @@ mod tests {
     /// The PUK seed loaded in this thread's mobile session, if any. Only a
     /// test inside the crate can read it; no export returns it (#4041).
     fn loaded_puk_seed() -> Option<[u8; 32]> {
-        state().lock().unwrap().puk_seed.as_deref().copied()
+        lock_state().puk_seed.as_deref().copied()
     }
 
     /// Sign `payload_json` in the mobile session as the link after `chain`.
@@ -1880,7 +1938,7 @@ mod tests {
 
         // Opening the envelope loads the same seed, and returns nothing.
         let envelope: HpkeEnvelope = serde_json::from_value(puk_value["envelope"].clone()).unwrap();
-        state().lock().unwrap().puk_seed = None;
+        lock_state().puk_seed = None;
         mobile_puk_unwrap_seed(envelope, chain).unwrap();
         assert_eq!(loaded_puk_seed(), Some(seed));
 
@@ -1888,6 +1946,69 @@ mod tests {
         assert_eq!(loaded_puk_seed(), None, "loading a device clears the seed");
         mobile_lock();
         assert_eq!(loaded_puk_seed(), None, "locking clears the seed");
+    }
+
+    /// #4086: the served envelope is checked against the chain's claim with
+    /// nothing held from the attempt that sealed it — after a restart (lock
+    /// and unlock) between the claim and the check, the check still passes for
+    /// the sealed envelope and still refuses a swapped one, and it never loads
+    /// a seed into the session.
+    #[test]
+    fn the_puk_envelope_check_survives_a_restart_and_refuses_a_swap() {
+        let encrypted = mobile_generate_and_load("check-dev".into(), "12345678".into()).unwrap();
+        let mut links = vec![mobile_genesis()];
+        let created: serde_json::Value =
+            serde_json::from_str(&mobile_puk_create(chain_request(&links)).unwrap()).unwrap();
+        let state = &created["pukState"];
+        let payload = serde_json::json!({
+            "type": "puk_epoch", "generation": state["generation"],
+            "signPubkey": state["signPubkeyHex"], "dhPubkey": state["dhPubkeyHex"],
+        });
+        mobile_append(&mut links, payload.to_string());
+        let user = mobile_get_device_state().unwrap().signing_pubkey_hex;
+        let sealed = puk::ServedPukEnvelope {
+            user_pubkey: user,
+            device_id: "check-dev".into(),
+            generation: 1,
+            envelope: serde_json::from_value(created["envelope"].clone()).unwrap(),
+        };
+
+        // The restart: the session, and the seed create loaded, are gone.
+        mobile_lock();
+        mobile_unlock(encrypted, "12345678".into()).unwrap();
+        assert_eq!(loaded_puk_seed(), None);
+
+        let chain = chain_request(&links);
+        let owed = mobile_puk_owed_envelope(chain.clone()).unwrap().unwrap();
+        assert_eq!((owed.device_id.as_str(), owed.generation), ("check-dev", 1));
+        assert_eq!(
+            mobile_puk_check_envelope(Some(sealed.clone()), chain.clone()).unwrap(),
+            Some(owed)
+        );
+        assert_eq!(loaded_puk_seed(), None, "the check loads no seed");
+
+        let ds = mobile_get_device_state().unwrap();
+        let other = crate::vectors::bytes32(&mut crate::vectors::rng("mobile puk check: swap"));
+        let swapped = puk::ServedPukEnvelope {
+            envelope: shape::seal_to(
+                &ds.encryption_pubkey_hex,
+                Shape::PukSeed,
+                &["check-dev".to_string()],
+                &other,
+            )
+            .unwrap(),
+            ..sealed
+        };
+        for served in [Some(swapped), None] {
+            match mobile_puk_check_envelope(served, chain.clone()) {
+                Err(CryptoError::SigchainRejected { code, .. }) => {
+                    assert_eq!(code, "puk_envelope_mismatch")
+                }
+                other => panic!("expected puk_envelope_mismatch, got {other:?}"),
+            }
+        }
+        mobile_lock();
+        assert!(mobile_puk_check_envelope(None, chain).is_err(), "locked");
     }
 
     /// #4041: open loads the seed, rotate consumes it, lock clears it — and a
@@ -1965,7 +2086,7 @@ mod tests {
     fn a_chain_cut_short_before_a_device_remove_is_refused_on_mobile() {
         let _ = mobile_generate_and_load("dev-a".into(), "12345678".into()).unwrap();
         let ds = mobile_get_device_state().unwrap();
-        let removed = DeviceSecrets::generate();
+        let removed = DeviceSecrets::generate().unwrap();
         let removed_pk = hex::encode(removed.signing_pubkey().to_bytes());
         let removed_kem = hex::encode(removed.kem_pubkey());
         let mut chain = vec![mobile_genesis()];
@@ -2028,7 +2149,7 @@ mod tests {
         let gen1_seed = loaded_puk_seed().unwrap();
         let gen1_envelope: HpkeEnvelope =
             serde_json::from_value(created["envelope"].clone()).unwrap();
-        let recovery_key = crate::backup::generate_recovery_key();
+        let recovery_key = crate::backup::generate_recovery_key().unwrap();
         let backup = mobile_create_backup("13572468".into(), recovery_key.clone()).unwrap();
         mobile_lock();
 
@@ -2167,17 +2288,17 @@ mod tests {
             key_hex: key,
         }])
         .unwrap();
-        assert!(!state().lock().unwrap().event_keys.is_empty());
+        assert!(!lock_state().event_keys.is_empty());
 
         mobile_lock();
 
-        assert!(state().lock().unwrap().event_keys.is_empty());
+        assert!(lock_state().event_keys.is_empty());
     }
 
     #[test]
     fn backup_restores_the_chain_named_xwing_key_and_refuses_a_backup_without_it() {
         let encrypted = mobile_generate_and_load("bk-dev".into(), "12345678".into()).unwrap();
-        let recovery_key = mobile_generate_recovery_key();
+        let recovery_key = mobile_generate_recovery_key().unwrap();
         let backup = mobile_create_backup("12345678".into(), recovery_key.clone()).unwrap();
         mobile_lock();
 
@@ -2333,7 +2454,7 @@ mod stored_record_vector_tests {
         let ds = DeviceKeyState::of(&format!("vector-{}", reader.name), &secrets);
         // The fixture's published pubkey must be the one its secret derives.
         assert_eq!(ds.encryption_pubkey_hex, reader.x25519_pubkey_hex);
-        let mut guard = state().lock().unwrap();
+        let mut guard = lock_state();
         guard.secrets = Some(secrets);
         guard.device_state = Some(ds);
     }
@@ -2599,7 +2720,7 @@ mod v2_vector_tests {
                 kem_seed: crate::vectors::bytes32(&mut stream),
             };
             let state_of = DeviceKeyState::of("v2-vectors", &secrets);
-            let mut guard = state().lock().unwrap();
+            let mut guard = lock_state();
             guard.device_state = Some(state_of.clone());
             guard.secrets = Some(secrets);
             state_of.encryption_pubkey_hex
@@ -2676,7 +2797,7 @@ mod v2_vector_tests {
                 kem_seed: seed("kemSeed"),
             };
             {
-                let mut guard = state().lock().unwrap();
+                let mut guard = lock_state();
                 guard.device_state = Some(DeviceKeyState::of("v2-vector", &secrets));
                 guard.secrets = Some(secrets);
             }

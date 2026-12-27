@@ -294,7 +294,10 @@ pub(crate) fn generate_server_event() -> Value {
             epoch,
             &plaintext,
             &nonce,
-            |t| r.fill_bytes(t),
+            |t| {
+                r.fill_bytes(t);
+                Ok(())
+            },
         )
         .unwrap();
         frames.push(json!({

@@ -287,6 +287,18 @@ When('I click the edit button on the entity type', async ({ page }) => {
   await editBtn.click()
 })
 
+// The worker's hub is reused across scenarios and the server lists entity types in no fixed
+// order, so "the first" can be a type an earlier scenario created with no fields. A scenario
+// that needs a type with a particular shape names it.
+When('I click the edit button on the {string} entity type', async ({ page }, label: string) => {
+  const row = page.getByTestId('entity-type-row').filter({
+    has: page.getByTestId('entity-type-label').getByText(label, { exact: true }),
+  })
+  const editBtn = row.getByTestId('entity-type-edit-btn')
+  await expect(editBtn).toBeVisible({ timeout: Timeouts.ELEMENT })
+  await editBtn.click()
+})
+
 Then('the label input should be populated with the entity type label', async ({ page }) => {
   const labelInput = page.getByTestId('entity-type-label-input')
   const value = await labelInput.inputValue()

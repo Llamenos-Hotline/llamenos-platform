@@ -755,7 +755,11 @@ internal object IntegrityCheckingUniffiLib {
     ): Short
     external fun uniffi_llamenos_core_checksum_func_mobile_open_shift_field(
     ): Short
+    external fun uniffi_llamenos_core_checksum_func_mobile_puk_check_envelope(
+    ): Short
     external fun uniffi_llamenos_core_checksum_func_mobile_puk_create(
+    ): Short
+    external fun uniffi_llamenos_core_checksum_func_mobile_puk_owed_envelope(
     ): Short
     external fun uniffi_llamenos_core_checksum_func_mobile_puk_rotate(
     ): Short
@@ -944,7 +948,11 @@ external fun uniffi_llamenos_core_fn_func_mobile_open_server_event(`hubId`: Rust
 ): RustBuffer.ByValue
 external fun uniffi_llamenos_core_fn_func_mobile_open_shift_field(`purpose`: RustBuffer.ByValue,`encryptedContent`: RustBuffer.ByValue,`envelopes`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
+external fun uniffi_llamenos_core_fn_func_mobile_puk_check_envelope(`served`: RustBuffer.ByValue,`chainJson`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+): RustBuffer.ByValue
 external fun uniffi_llamenos_core_fn_func_mobile_puk_create(`chainJson`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+): RustBuffer.ByValue
+external fun uniffi_llamenos_core_fn_func_mobile_puk_owed_envelope(`chainJson`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
 external fun uniffi_llamenos_core_fn_func_mobile_puk_rotate(`oldGen`: Int,`chainJson`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
@@ -1158,7 +1166,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_llamenos_core_checksum_func_encrypt_note_for_recipients() != 17380.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_llamenos_core_checksum_func_mobile_recovery_group_generate_keypair() != 55070.toShort()) {
+    if (lib.uniffi_llamenos_core_checksum_func_mobile_recovery_group_generate_keypair() != 44918.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_llamenos_core_checksum_func_mobile_recovery_group_split_private_key() != 15169.toShort()) {
@@ -1179,10 +1187,10 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_llamenos_core_checksum_func_mobile_shamir_verify() != 19779.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_llamenos_core_checksum_func_random_bytes_hex() != 29596.toShort()) {
+    if (lib.uniffi_llamenos_core_checksum_func_random_bytes_hex() != 7803.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_llamenos_core_checksum_func_generate_ephemeral_keypair_mobile() != 60891.toShort()) {
+    if (lib.uniffi_llamenos_core_checksum_func_generate_ephemeral_keypair_mobile() != 34718.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_llamenos_core_checksum_func_get_public_key() != 4118.toShort()) {
@@ -1242,7 +1250,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_llamenos_core_checksum_func_mobile_generate_ephemeral_key() != 28329.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_llamenos_core_checksum_func_mobile_generate_recovery_key() != 4653.toShort()) {
+    if (lib.uniffi_llamenos_core_checksum_func_mobile_generate_recovery_key() != 60894.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_llamenos_core_checksum_func_mobile_generate_wake_key() != 33299.toShort()) {
@@ -1299,7 +1307,13 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_llamenos_core_checksum_func_mobile_open_shift_field() != 64391.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if (lib.uniffi_llamenos_core_checksum_func_mobile_puk_check_envelope() != 36287.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_llamenos_core_checksum_func_mobile_puk_create() != 54129.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_llamenos_core_checksum_func_mobile_puk_owed_envelope() != 50367.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_llamenos_core_checksum_func_mobile_puk_rotate() != 48660.toShort()) {
@@ -1308,7 +1322,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_llamenos_core_checksum_func_mobile_puk_unwrap_seed() != 57183.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_llamenos_core_checksum_func_mobile_random_bytes_hex() != 24092.toShort()) {
+    if (lib.uniffi_llamenos_core_checksum_func_mobile_random_bytes_hex() != 29984.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_llamenos_core_checksum_func_mobile_recovery_approval_sign() != 52329.toShort()) {
@@ -2510,6 +2524,56 @@ public object FfiConverterTypeImportedIdentityInit: FfiConverterRustBuffer<Impor
 
 
 /**
+ * The PUK envelope a device is owed: the generation its user's chain claims
+ * now, at the address the chain names for the device. A host fetches it
+ * (`GET /api/puk/envelopes/:deviceId`) and hands it back to
+ * [`check_puk_envelope_of`] (through [`crate::hub_chain::check_puk_envelope_in`]).
+ */
+data class OwedPukEnvelope (
+    /**
+     * The sigchain device ID the envelope is stored under and its AAD binds
+     */
+    val `deviceId`: kotlin.String
+    , 
+    /**
+     * The generation the chain's current `puk_epoch` claims
+     */
+    val `generation`: kotlin.UInt
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeOwedPukEnvelope: FfiConverterRustBuffer<OwedPukEnvelope> {
+    override fun read(buf: ByteBuffer): OwedPukEnvelope {
+        return OwedPukEnvelope(
+            FfiConverterString.read(buf),
+            FfiConverterUInt.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: OwedPukEnvelope) = (
+            FfiConverterString.allocationSize(value.`deviceId`) +
+            FfiConverterUInt.allocationSize(value.`generation`)
+    )
+
+    override fun write(value: OwedPukEnvelope, buf: ByteBuffer) {
+            FfiConverterString.write(value.`deviceId`, buf)
+            FfiConverterUInt.write(value.`generation`, buf)
+    }
+}
+
+
+
+/**
  * PUK state (public info) — no secret material.
  */
 data class PukState (
@@ -2719,6 +2783,59 @@ public object FfiConverterTypeRotatePukResult: FfiConverterRustBuffer<RotatePukR
             FfiConverterTypePukState.write(value.`state`, buf)
             FfiConverterSequenceTypeDevicePukEnvelope.write(value.`deviceEnvelopes`, buf)
             FfiConverterString.write(value.`clkrChainLinkHex`, buf)
+    }
+}
+
+
+
+/**
+ * A PUK envelope as the server serves it (`GET /api/puk/envelopes/:deviceId`,
+ * `pukEnvelopeResponseSchema`). The fields the check does not read (`id`,
+ * `createdAt`) are ignored, so a host passes the response as it came.
+ */
+data class ServedPukEnvelope (
+    val `userPubkey`: kotlin.String
+    , 
+    val `deviceId`: kotlin.String
+    , 
+    val `generation`: kotlin.UInt
+    , 
+    val `envelope`: HpkeEnvelope
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeServedPukEnvelope: FfiConverterRustBuffer<ServedPukEnvelope> {
+    override fun read(buf: ByteBuffer): ServedPukEnvelope {
+        return ServedPukEnvelope(
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterUInt.read(buf),
+            FfiConverterTypeHpkeEnvelope.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: ServedPukEnvelope) = (
+            FfiConverterString.allocationSize(value.`userPubkey`) +
+            FfiConverterString.allocationSize(value.`deviceId`) +
+            FfiConverterUInt.allocationSize(value.`generation`) +
+            FfiConverterTypeHpkeEnvelope.allocationSize(value.`envelope`)
+    )
+
+    override fun write(value: ServedPukEnvelope, buf: ByteBuffer) {
+            FfiConverterString.write(value.`userPubkey`, buf)
+            FfiConverterString.write(value.`deviceId`, buf)
+            FfiConverterUInt.write(value.`generation`, buf)
+            FfiConverterTypeHpkeEnvelope.write(value.`envelope`, buf)
     }
 }
 
@@ -3524,6 +3641,70 @@ public object FfiConverterOptionalString: FfiConverterRustBuffer<kotlin.String?>
 /**
  * @suppress
  */
+public object FfiConverterOptionalTypeOwedPukEnvelope: FfiConverterRustBuffer<OwedPukEnvelope?> {
+    override fun read(buf: ByteBuffer): OwedPukEnvelope? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeOwedPukEnvelope.read(buf)
+    }
+
+    override fun allocationSize(value: OwedPukEnvelope?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeOwedPukEnvelope.allocationSize(value)
+        }
+    }
+
+    override fun write(value: OwedPukEnvelope?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeOwedPukEnvelope.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalTypeServedPukEnvelope: FfiConverterRustBuffer<ServedPukEnvelope?> {
+    override fun read(buf: ByteBuffer): ServedPukEnvelope? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeServedPukEnvelope.read(buf)
+    }
+
+    override fun allocationSize(value: ServedPukEnvelope?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeServedPukEnvelope.allocationSize(value)
+        }
+    }
+
+    override fun write(value: ServedPukEnvelope?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeServedPukEnvelope.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterSequenceString: FfiConverterRustBuffer<List<kotlin.String>> {
     override fun read(buf: ByteBuffer): List<kotlin.String> {
         val len = buf.getInt()
@@ -3918,9 +4099,10 @@ public object FfiConverterSequenceTypeSigchainVerifiedState: FfiConverterRustBuf
          * The private key is stored internally and never crosses the FFI boundary.
          * Use `mobile_recovery_group_split_private_key` with the returned handle
          * to Shamir-split the private key, after which it is zeroized from memory.
-         */ fun `mobileRecoveryGroupGenerateKeypair`(): RecoveryGroupKeypair {
+         */
+    @Throws(CryptoException::class) fun `mobileRecoveryGroupGenerateKeypair`(): RecoveryGroupKeypair {
             return FfiConverterTypeRecoveryGroupKeypair.lift(
-    uniffiRustCall() { _status ->
+    uniffiRustCallWithError(CryptoException) { _status ->
     UniffiLib.uniffi_llamenos_core_fn_func_mobile_recovery_group_generate_keypair(
     
         _status)
@@ -4027,9 +4209,10 @@ public object FfiConverterSequenceTypeSigchainVerifiedState: FfiConverterRustBuf
 
         /**
          * Generate 32 random bytes, returned as a hex string.
-         */ fun `randomBytesHex`(): kotlin.String {
+         */
+    @Throws(CryptoException::class) fun `randomBytesHex`(): kotlin.String {
             return FfiConverterString.lift(
-    uniffiRustCall() { _status ->
+    uniffiRustCallWithError(CryptoException) { _status ->
     UniffiLib.uniffi_llamenos_core_fn_func_random_bytes_hex(
     
         _status)
@@ -4040,9 +4223,10 @@ public object FfiConverterSequenceTypeSigchainVerifiedState: FfiConverterRustBuf
 
         /**
          * Generate an ephemeral X25519 keypair for device-linking ECDH provisioning.
-         */ fun `generateEphemeralKeypairMobile`(): EphemeralKeyPair {
+         */
+    @Throws(CryptoException::class) fun `generateEphemeralKeypairMobile`(): EphemeralKeyPair {
             return FfiConverterTypeEphemeralKeyPair.lift(
-    uniffiRustCall() { _status ->
+    uniffiRustCallWithError(CryptoException) { _status ->
     UniffiLib.uniffi_llamenos_core_fn_func_generate_ephemeral_keypair_mobile(
     
         _status)
@@ -4357,9 +4541,10 @@ public object FfiConverterSequenceTypeSigchainVerifiedState: FfiConverterRustBuf
         /**
          * A fresh 128-bit recovery key for display: base32, dash-grouped — the exact
          * string [`mobile_create_backup`] expects back.
-         */ fun `mobileGenerateRecoveryKey`(): kotlin.String {
+         */
+    @Throws(CryptoException::class) fun `mobileGenerateRecoveryKey`(): kotlin.String {
             return FfiConverterString.lift(
-    uniffiRustCall() { _status ->
+    uniffiRustCallWithError(CryptoException) { _status ->
     UniffiLib.uniffi_llamenos_core_fn_func_mobile_generate_recovery_key(
     
         _status)
@@ -4653,6 +4838,27 @@ public object FfiConverterSequenceTypeSigchainVerifiedState: FfiConverterRustBuf
     
 
         /**
+         * The device's own check of the PUK envelope it is served (#4086): `served`
+         * (`None` when the server has none for it) must open with this device's key
+         * to the keys the current `puk_epoch` claim of `chain_json` names, or it is
+         * refused with `SigchainRejected` code `puk_envelope_mismatch`. Stateless: run
+         * on every identity verification, by a restored device as by the one that
+         * sealed it. Answers the envelope it checked, or `None` when the device is
+         * owed none. The seed is opened inside the crate and dropped there; it is
+         * neither loaded into the mobile state nor returned (#4041).
+         */
+    @Throws(CryptoException::class) fun `mobilePukCheckEnvelope`(`served`: ServedPukEnvelope?, `chainJson`: kotlin.String): OwedPukEnvelope? {
+            return FfiConverterOptionalTypeOwedPukEnvelope.lift(
+    uniffiRustCallWithError(CryptoException) { _status ->
+    UniffiLib.uniffi_llamenos_core_fn_func_mobile_puk_check_envelope(
+    
+        FfiConverterOptionalTypeServedPukEnvelope.lower(`served`),FfiConverterString.lower(`chainJson`),_status)
+}
+    )
+    }
+    
+
+        /**
          * Create the initial PUK (generation 1), sealed to this device's X25519 key
          * at the address its user's chain (`chain_json`, see [`own_puk_address`])
          * names for it. The seed is loaded into the mobile state for a later
@@ -4664,6 +4870,24 @@ public object FfiConverterSequenceTypeSigchainVerifiedState: FfiConverterRustBuf
             return FfiConverterString.lift(
     uniffiRustCallWithError(CryptoException) { _status ->
     UniffiLib.uniffi_llamenos_core_fn_func_mobile_puk_create(
+    
+        FfiConverterString.lower(`chainJson`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * The PUK envelope this device is owed under the current `puk_epoch` claim of
+         * its user's chain `chain_json` (the PUK chain request), or `None` when it is
+         * owed none (no claim yet, or a claim sealed before the chain added this
+         * device): its `deviceId` is where to fetch it
+         * (`GET /api/puk/envelopes/:deviceId`) for [`mobile_puk_check_envelope`].
+         */
+    @Throws(CryptoException::class) fun `mobilePukOwedEnvelope`(`chainJson`: kotlin.String): OwedPukEnvelope? {
+            return FfiConverterOptionalTypeOwedPukEnvelope.lift(
+    uniffiRustCallWithError(CryptoException) { _status ->
+    UniffiLib.uniffi_llamenos_core_fn_func_mobile_puk_owed_envelope(
     
         FfiConverterString.lower(`chainJson`),_status)
 }
@@ -4713,9 +4937,10 @@ public object FfiConverterSequenceTypeSigchainVerifiedState: FfiConverterRustBuf
 
         /**
          * Generate 32 random bytes as hex (for nonces, IDs, etc.).
-         */ fun `mobileRandomBytesHex`(): kotlin.String {
+         */
+    @Throws(CryptoException::class) fun `mobileRandomBytesHex`(): kotlin.String {
             return FfiConverterString.lift(
-    uniffiRustCall() { _status ->
+    uniffiRustCallWithError(CryptoException) { _status ->
     UniffiLib.uniffi_llamenos_core_fn_func_mobile_random_bytes_hex(
     
         _status)

@@ -178,9 +178,13 @@ fn no_rust_puk_export_takes_or_returns_a_seed() {
         "mobile_puk_create",
         "mobile_puk_rotate",
         "mobile_puk_unwrap_seed",
+        "mobile_puk_owed_envelope",
+        "mobile_puk_check_envelope",
         "puk_create_from_state",
         "puk_rotate_from_state",
         "puk_unwrap_seed_from_state",
+        "puk_owed_envelope_from_state",
+        "puk_check_envelope_from_state",
     ] {
         assert!(
             seen.iter().any(|s| s == want),
@@ -401,7 +405,13 @@ fn the_desktop_webview_allow_list_names_no_seed_shape() {
 }
 
 /// The records a PUK binding returns. None of them may carry a seed.
-const PUK_RECORDS: &[&str] = &["PukState", "RotatePukResult", "DevicePukEnvelope"];
+const PUK_RECORDS: &[&str] = &[
+    "PukState",
+    "RotatePukResult",
+    "DevicePukEnvelope",
+    "OwedPukEnvelope",
+    "ServedPukEnvelope",
+];
 
 /// The text of the declaration `start` opens, up to the line that closes it.
 fn declaration<'a>(text: &'a str, start: &str, close: &str) -> Option<&'a str> {
@@ -447,7 +457,7 @@ fn no_tracked_binding_exposes_a_seed() {
         }
     }
     assert!(
-        found >= 6,
+        found >= 10,
         "found {found} mobilePuk functions across both bindings — the scan is broken"
     );
 

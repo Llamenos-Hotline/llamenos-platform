@@ -24,6 +24,16 @@
 //! - HPKE provides authenticated encryption with label binding
 //! - Label enforcement at decrypt (Albrecht defense) rejects mismatched envelopes
 
+// No production path of this crate may panic: a panic unwinding across a UniFFI,
+// C-ABI or Tauri IPC boundary aborts the host app, and the inputs here are an
+// RNG, a KDF and bytes a server or a peer sent (#4082). Return a `CryptoError`.
+// Test code keeps its `unwrap`s. `rng::tests::no_panicking_rng_calls` pins the
+// RNG half of this independently of any `#[allow]`.
+#![cfg_attr(
+    not(test),
+    deny(clippy::expect_used, clippy::unwrap_used, clippy::panic)
+)]
+
 #[cfg(feature = "mobile")]
 uniffi::setup_scaffolding!();
 
@@ -35,6 +45,7 @@ pub mod labels;
 pub mod puk;
 pub mod readers;
 pub mod recovery_liveness;
+pub mod rng;
 pub mod shamir;
 pub mod sigchain;
 
@@ -102,6 +113,22 @@ pub mod grants;
 pub mod index_key;
 
 pub mod thread_key;
+
+// `bench-seams` exposes seeded (deterministic) key minting. It exists for the
+// instruction benches and must never be linked into a shipped artifact: the server
+// cdylib (`server`) and the UniFFI libraries (`mobile`) refuse to build with it.
+// The desktop app depends on this crate with no features at all, so there is no
+// feature to key a check on there; it depends on the crate featureless, and that
+// stays safe only while nothing under `apps/desktop/` enables `bench-seams`.
+#[cfg(all(feature = "bench-seams", any(feature = "server", feature = "mobile")))]
+compile_error!(
+    "feature `bench-seams` (seeded key minting) must not be combined with `server` or `mobile`: \
+     it is for the instruction benches only and may not reach a shipped build"
+);
+
+// Seeded mint entry points for the instruction benches only (see the module).
+#[cfg(any(test, feature = "bench-seams"))]
+pub mod bench_seams;
 
 pub mod group_keys;
 

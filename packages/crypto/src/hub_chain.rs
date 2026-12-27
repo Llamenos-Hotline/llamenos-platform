@@ -2436,7 +2436,10 @@ pub(crate) fn verify_hub_chain_under(
     let state_hash = st.state_hash()?;
     Ok(HubChainVerified {
         hub: st.hub.clone(),
-        head: st.head.clone().expect("a replayed chain has a head"),
+        head: st
+            .head
+            .clone()
+            .ok_or_else(|| rej("chain_profile", "a replayed chain has no head"))?,
         state: st.view(),
         state_hash,
         alerts,
@@ -2723,6 +2726,50 @@ pub fn own_puk_address_in(
 ) -> Result<crate::puk::PukAddress, CryptoError> {
     let (links, verified) = verified_puk_chain(request)?;
     crate::puk::own_puk_address_of(&links, &verified, device_pubkey, x25519_pubkey)
+}
+
+/// The PUK envelope this device (`device_pubkey`, holding `x25519_pubkey`) is
+/// owed under the current claim of its user's chain, verified from `request`
+/// (the `pukAddresses` request; the served chain must extend `heldHead`, see
+/// [`extends_held_head`]), or `None` when it is owed none
+/// ([`crate::puk::owed_puk_envelope_of`]). A host fetches the envelope stored
+/// at the answer's `deviceId` and checks it with [`check_puk_envelope_in`].
+pub fn owed_puk_envelope_in(
+    request: Value,
+    device_pubkey: &str,
+    x25519_pubkey: &str,
+) -> Result<Option<crate::puk::OwedPukEnvelope>, CryptoError> {
+    let (links, verified) = verified_puk_chain(request)?;
+    crate::puk::owed_puk_envelope_of(&links, &verified, device_pubkey, x25519_pubkey)
+}
+
+/// The device's own check of the PUK envelope it is served (#4086), against
+/// its user's chain verified from `request` (as [`owed_puk_envelope_in`]):
+/// `served` must open with the device's key to the keys the chain's current
+/// `puk_epoch` claims, or it is refused by name (`puk_envelope_mismatch`; see
+/// [`crate::puk::check_puk_envelope_of`]). Stateless, so a device restored
+/// from a backup, or restarted between its claim and the check, runs it the
+/// same as the device that sealed the envelope.
+///
+/// `encryption_seed` never crosses a host boundary: the desktop shell passes
+/// the one its Rust `CryptoState` holds and mobile the one its crate session
+/// holds.
+pub fn check_puk_envelope_in(
+    encryption_seed: &[u8; 32],
+    request: Value,
+    device_pubkey: &str,
+    x25519_pubkey: &str,
+    served: Option<&crate::puk::ServedPukEnvelope>,
+) -> Result<Option<crate::puk::OwedPukEnvelope>, CryptoError> {
+    let (links, verified) = verified_puk_chain(request)?;
+    crate::puk::check_puk_envelope_of(
+        encryption_seed,
+        &links,
+        &verified,
+        device_pubkey,
+        x25519_pubkey,
+        served,
+    )
 }
 
 /// The verified chain and the PUK address of every active device in it, from
@@ -3249,7 +3296,9 @@ pub fn verify_hub_invite(input: &HubInviteInput) -> Result<HubInviteVerified, Cr
     // The signature: over the record as served, re-canonicalised (D10). A
     // bundles list that is not a sorted set fails the profile check here.
     let mut v = serde_json::to_value(inv)?;
-    let obj = v.as_object_mut().expect("a record is an object");
+    let obj = v
+        .as_object_mut()
+        .ok_or_else(|| rej("chain_profile", "a record is not an object"))?;
     let sig = obj
         .remove("sig")
         .and_then(|s| s.as_str().map(str::to_string))
