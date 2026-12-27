@@ -199,6 +199,9 @@ describe('CI installs Bun only from the pinned, checksum-verified release asset 
     // Shell scripts the workflows and actions run beside their YAML.
     for (const file of [...files('.github/actions', /\.sh$/), ...files('.github/scripts', /\.sh$/), ...files('scripts/ci', /\.sh$/)]) {
       if (file === INSTALLER) continue // the one place the release URL lives
+      // Fetches only the release's signed SHASUMS256.txt.asc, to print digests for a
+      // bump; it installs nothing and CI never runs it.
+      if (file === 'scripts/ci/bun-release-digests.sh') continue
       wrong.push(...forbiddenInstalls(file, read(file)))
     }
     const dockerfiles = trackedDockerfiles()

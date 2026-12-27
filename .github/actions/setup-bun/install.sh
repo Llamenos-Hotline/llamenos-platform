@@ -109,7 +109,7 @@ unpack() {
 }
 
 main() {
-  [ "$#" -eq 1 ] && [ -n "$1" ] || fail "usage: install.sh <prefix>"
+  if [ "$#" -ne 1 ] || [ -z "$1" ]; then fail "usage: install.sh <prefix>"; fi
   local prefix="$1" asset expected exe=""
   asset="$(asset_for "$(uname -s)" "$(uname -m)")"
   expected="$(pinned_digest "$asset")"
