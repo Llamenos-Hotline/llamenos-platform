@@ -17,9 +17,9 @@
  * both of which bind the hub id. Cross-hub reach is unrepresentable, not
  * merely tested against.
  */
-import { sql } from 'drizzle-orm'
+import { and, eq, inArray, sql } from 'drizzle-orm'
 import type { Database } from '../db'
-import { envelopeRevocationJobs } from '../db/schema'
+import { activeCalls, callRecords, envelopeRevocationJobs } from '../db/schema'
 import {
   HUB_KEY_MATERIAL_TABLES,
   HUB_SHRED_TARGETS,
@@ -172,6 +172,17 @@ export class HubShredService {
         // only copy of the wrap. The override still destroys the keys, and
         // leaves the queues for a process that has a store.
         throw new ServiceError(500, 'Blob storage unavailable — cannot shred file envelope mirrors')
+      }
+
+      // Our copy of a recording may be named only by its provider_recordings row
+      // (written, but its call not marked yet), and that row goes below. Mark the
+      // call, which stays, so the sweep finds the copy. A mark with no copy behind
+      // it costs one delete of a missing object, which clears it.
+      const recordingsLeft = [...new Set(media.failed.filter(f => f.kind === 'call').map(f => f.callId))]
+      if (recordingsLeft.length > 0) {
+        for (const table of [activeCalls, callRecords]) {
+          await tx.update(table).set({ hasRecording: true }).where(and(eq(table.hubId, hubId), inArray(table.callId, recordingsLeft)))
+        }
       }
 
       for (const target of HUB_SHRED_TARGETS) {

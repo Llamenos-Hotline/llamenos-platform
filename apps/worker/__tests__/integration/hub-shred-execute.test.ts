@@ -479,6 +479,7 @@ describe('HubShredService.execute', () => {
       beforeEach(async () => { silent = await silentObjectStore({ respondMs: 300, minBytesPerSecond: 1024 * 1024 }) })
       afterEach(async () => {
         fresh.useBlobStorage(fakeBlobStore())
+        fresh.useTelephonyAdapter(null)
         await silent.close()
       })
 
@@ -505,7 +506,13 @@ describe('HubShredService.execute', () => {
         const blob = fakeBlobStore()
         const { hubId, noteId, mirrors, segments } = await hubWithBlobs(blob)
         await withRecordings(hubId, 3)
-        const recordings = [0, 1, 2].map(i => CallRecordingsService.blobKey(hubId, `${hubId}-call-${i}`))
+        // A fourth was copied but its call not marked: only the provider ledger names it.
+        const adapter = { providerAccountId: () => 'twilio:AC-silent', deleteRecording: async () => {} }
+        fresh.useTelephonyAdapter(adapter)
+        const unmarked = `${hubId}-call-3`
+        await fresh.db.insert(schema.callRecords).values({ callId: unmarked, hubId, startedAt: new Date(), status: 'completed', encryptedContent: 'x' })
+        await fresh.recordings.track({ hubId, callId: unmarked, recordingSid: `RE-${unmarked}`, kind: 'call', adapter })
+        const recordings = [0, 1, 2, 3].map(i => CallRecordingsService.blobKey(hubId, `${hubId}-call-${i}`))
         for (const key of recordings) blob.objects.set(key, 'x')
         fresh.useBlobStorage(silent.blobs)
 
@@ -519,7 +526,7 @@ describe('HubShredService.execute', () => {
         // Recorded exactly as for a store that throws, and listed under its category.
         const { entries } = await fresh.audit.list(null, { eventType: 'calls', limit: 200 })
         const ofHub = (action: string) => entries.find(e => e.action === action && (e.details as { hubId?: string }).hubId === hubId)
-        expect(ofHub('hubShredProviderMediaRemaining')).toMatchObject({ details: { remaining: 3 } })
+        expect(ofHub('hubShredProviderMediaRemaining')).toMatchObject({ details: { remaining: 4 } })
         expect(ofHub('hubShredBlobsRemaining')).toMatchObject({ details: { fileMirrors: 1, sealedFiles: 1 } })
         expect((await markers(hubId))[0]!.status).toBe('queued')
         expect(await tombstones(hubId)).toHaveLength(1)
@@ -537,7 +544,7 @@ describe('HubShredService.execute', () => {
         expect(askedAbout(encodeURIComponent(hubId))).toHaveLength(1)
         const stillMarked = () => fresh.db.select().from(schema.callRecords)
           .where(and(eq(schema.callRecords.hubId, hubId), eq(schema.callRecords.hasRecording, true)))
-        expect(await stillMarked()).toHaveLength(3)
+        expect(await stillMarked()).toHaveLength(4)
 
         // Once the store answers, the queues and the sweep finish it.
         fresh.useBlobStorage(blob)

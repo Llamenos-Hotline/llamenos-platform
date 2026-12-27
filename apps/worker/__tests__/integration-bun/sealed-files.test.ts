@@ -20,7 +20,7 @@
  * Needs DATABASE_URL (a per-run database, #2912). MUST run under `bun test`.
  */
 import { afterAll, describe, expect, it } from 'bun:test'
-import { and, eq, inArray } from 'drizzle-orm'
+import { and, eq, inArray, sql } from 'drizzle-orm'
 import { Hono } from 'hono'
 import { ed25519, x25519 } from '@noble/curves/ed25519.js'
 import { ml_kem768_x25519 } from '@noble/post-quantum/hybrid.js'
@@ -462,30 +462,38 @@ describe('v2 files at the server boundary', () => {
     expect(await refusal(files.init(hubId, admin.pubkey, initBody(hubId, admin, { kind: 'entity_field' }, [ADMINS], 100)))).toBe('413:quota_exceeded')
   }, SCENARIO_MS)
 
-  it('segment PUTs a store never answers hold an emergency shred for one deadline, however many are queued', async () => {
+  it('segment PUTs a store never answers hold an emergency shred for one deadline, however many follow', async () => {
     const { hubId, admin } = await hub()
     const silent = await silentObjectStore({ respondMs: 4_000, minBytesPerSecond: 1024 ** 3 })
     try {
       // Only the write hangs, so the shred's own deletions are not what is measured.
       const uploads = new SealedFilesService(db, keys, { ...bucket, put: silent.blobs.put }, { format2Files: true })
-      const body = initBody(hubId, admin, { kind: 'entity_field' }, [ADMINS], 100)
+      const body = initBody(hubId, admin, { kind: 'entity_field' }, [ADMINS], 2_621_440)
       await uploads.init(hubId, admin.pubkey, body)
-      const [segment] = segmentBytes(body.paddedSize, body.segments)
-      // One PUT and three retries of it: the first holds the file row, the rest wait for its index.
-      const puts = Array.from({ length: 4 }, () => refusal(uploads.putSegment(hubId, body.fileId, admin.pubkey, 0, segment!)))
+      const segs = segmentBytes(body.paddedSize, body.segments)
+      const put = (i: number) => refusal(uploads.putSegment(hubId, body.fileId, admin.pubkey, i, segs[i]!))
+      const inFlight = put(0)
       await silent.received('PUT')
 
       const services = createServices(db, { blobStorage: bucket, env: { ADMIN_DECRYPTION_PUBKEY: ESCROW } })
       const noProviderMedia = { deleteForHub: async () => ({ deleted: 0, failed: [] }), deleteForCalls: async () => ({ deleted: 0, failed: [] }), retryPending: async () => ({ deleted: 0, failed: [] }) }
-      await services.hubShred.execute(hubId, 'system', services.audit, noProviderMedia, { emergencyOverride: true })
+      const shred = services.hubShred.execute(hubId, 'system', services.audit, noProviderMedia, { emergencyOverride: true })
+      // The shred is waiting for the file row the PUT holds.
+      for (;;) {
+        const [{ n }] = await db.execute<{ n: number }>(sql`
+          SELECT count(*)::int AS n FROM pg_stat_activity
+          WHERE datname = current_database() AND wait_event_type = 'Lock' AND query ILIKE '%delete from "sealed_files"%'`)
+        if (n > 0) break
+      }
+      // A retry of that segment, and the file's other segments, arrive behind it.
+      const later = [put(0), put(1), put(2)]
+      await shred
 
       expect((await db.select().from(hubs).where(eq(hubs.id, hubId)))[0]!.status).toBe('shredded')
       expect(await services.hubShred.verifyShredded(hubId)).toEqual({ complete: true })
-      expect((await Promise.all(puts)).sort()).toEqual([
-        '409:upload_not_pending', '409:upload_not_pending', '409:upload_not_pending',
-        expect.stringContaining('BlobStoreTimeoutError'),
-      ])
-      // The retries never reached the store: each would have held the row for a deadline of its own.
+      expect(await inFlight).toContain('BlobStoreTimeoutError')
+      expect(await Promise.all(later)).toEqual(['409:upload_not_pending', '409:upload_not_pending', '409:upload_not_pending'])
+      // None of them reached the store: each would have held the row for a deadline of its own.
       expect(silent.requests).toHaveLength(1)
     } finally {
       await silent.close()
