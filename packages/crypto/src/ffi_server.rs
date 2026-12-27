@@ -186,8 +186,13 @@ pub extern "C" fn ffi_hmac_sha256(
     let key_slice = unsafe { std::slice::from_raw_parts(key, key_len) };
     let data_slice = unsafe { std::slice::from_raw_parts(data, data_len) };
 
-    let mut mac =
-        <Hmac<Sha256> as Mac>::new_from_slice(key_slice).expect("HMAC can accept any key length");
+    let mut mac = match <Hmac<Sha256> as Mac>::new_from_slice(key_slice) {
+        Ok(m) => m,
+        Err(e) => {
+            set_error(&format!("HMAC init failed: {e}"));
+            return -1;
+        }
+    };
     mac.update(data_slice);
     let result = mac.finalize().into_bytes();
 
@@ -272,11 +277,10 @@ pub extern "C" fn ffi_aes256gcm_encrypt(
     let aad_slice = nullable_slice!(aad, aad_len);
 
     // Generate random 12-byte nonce
-    let mut nonce_bytes = [0u8; 12];
-    if getrandom::getrandom(&mut nonce_bytes).is_err() {
+    let Ok(nonce_bytes) = crate::rng::array::<12>() else {
         set_error("failed to generate random nonce");
         return -1;
-    }
+    };
 
     let cipher = match Aes256Gcm::new_from_slice(key_slice) {
         Ok(c) => c,
@@ -898,7 +902,8 @@ pub extern "C" fn ffi_ed25519_verify(
     let msg_slice = unsafe { std::slice::from_raw_parts(message, msg_len) };
     let sig_slice = unsafe { std::slice::from_raw_parts(signature, 64) };
 
-    let pk_arr: [u8; 32] = pk_slice.try_into().unwrap();
+    let mut pk_arr = [0u8; 32];
+    pk_arr.copy_from_slice(pk_slice);
     let verifying_key = match VerifyingKey::from_bytes(&pk_arr) {
         Ok(vk) => vk,
         Err(_) => {
@@ -907,7 +912,8 @@ pub extern "C" fn ffi_ed25519_verify(
         }
     };
 
-    let sig_arr: [u8; 64] = sig_slice.try_into().unwrap();
+    let mut sig_arr = [0u8; 64];
+    sig_arr.copy_from_slice(sig_slice);
     let sig = ed25519_dalek::Signature::from_bytes(&sig_arr);
 
     match verifying_key.verify(msg_slice, &sig) {
@@ -1131,15 +1137,12 @@ pub extern "C" fn ffi_recovery_liveness_verify(
         return -5;
     }
 
-    let pk: [u8; 32] = unsafe { std::slice::from_raw_parts(liveness_pubkey, 32) }
-        .try_into()
-        .unwrap();
-    let chal: [u8; 32] = unsafe { std::slice::from_raw_parts(challenge, 32) }
-        .try_into()
-        .unwrap();
-    let sig: [u8; 64] = unsafe { std::slice::from_raw_parts(signature, 64) }
-        .try_into()
-        .unwrap();
+    let (mut pk, mut chal, mut sig) = ([0u8; 32], [0u8; 32], [0u8; 64]);
+    // SAFETY: the caller promised 32 / 32 / 64 readable bytes behind these
+    // pointers (checked non-null and `sig_len == 64` above).
+    pk.copy_from_slice(unsafe { std::slice::from_raw_parts(liveness_pubkey, 32) });
+    chal.copy_from_slice(unsafe { std::slice::from_raw_parts(challenge, 32) });
+    sig.copy_from_slice(unsafe { std::slice::from_raw_parts(signature, 64) });
     let hub_slice = unsafe { std::slice::from_raw_parts(hub_id, hub_id_len) };
     let holder_slice = unsafe { std::slice::from_raw_parts(holder_pubkey, holder_len) };
     let (Ok(hub_str), Ok(holder_str)) = (
@@ -1750,9 +1753,11 @@ mod tests {
     fn x25519_pair() -> ([u8; 32], [u8; 32]) {
         use hpke::kem::X25519HkdfSha256;
         use hpke::{Kem as KemTrait, Serializable};
-        let mut rng = hpke_envelope::OsRng;
-        let (sk, pk) = X25519HkdfSha256::gen_keypair_with_rng(&mut rng);
-        (sk.to_bytes().into(), pk.to_bytes().into())
+        crate::rng::with_os_rng(|rng| {
+            let (sk, pk) = X25519HkdfSha256::gen_keypair_with_rng(rng);
+            Ok((sk.to_bytes().into(), pk.to_bytes().into()))
+        })
+        .unwrap()
     }
 
     fn shape_seal(shape: u8, pk: &[u8; 32], fields: &[u8], pt: &[u8]) -> (i32, Vec<u8>) {

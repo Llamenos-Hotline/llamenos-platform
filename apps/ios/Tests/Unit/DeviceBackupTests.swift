@@ -32,7 +32,7 @@ final class DeviceBackupTests: XCTestCase {
         )
         XCTAssertEqual(chainNamed, blob.state.kemPubkeyHex)
 
-        let recoveryKey = original.generateRecoveryKey()
+        let recoveryKey = try original.generateRecoveryKey()
         let backup = try original.createBackup(pin: pin, recoveryKey: recoveryKey)
         original.lock()
 
@@ -52,7 +52,7 @@ final class DeviceBackupTests: XCTestCase {
     func testABackupWithoutTheXWingSeedIsRefusedByName() throws {
         let original = CryptoService()
         _ = try original.generateDeviceKeys(deviceId: UUID().uuidString, pin: pin)
-        let recoveryKey = original.generateRecoveryKey()
+        let recoveryKey = try original.generateRecoveryKey()
         var v6 = try XCTUnwrap(
             JSONSerialization.jsonObject(with: Data(try original.createBackup(pin: pin, recoveryKey: recoveryKey).utf8))
                 as? [String: Any]

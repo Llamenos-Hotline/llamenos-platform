@@ -1,13 +1,14 @@
 //! Seeded entry points for the instruction benches (feature `bench-seams`; also
 //! compiled for this crate's own tests).
 //!
-//! A thread-key mint draws a fresh keypair from `OsRng`, so an instruction count of
-//! a mint (or of an adopt, whose fixture is a mint) wobbles by ~0.3% from run to run.
-//! These two functions run the production mint with the caller's RNG instead, so a
-//! bench can pass a seeded one and measure the same instructions every time.
+//! A thread-key mint draws a fresh keypair from the OS RNG (`crate::rng::with_os_rng`),
+//! so an instruction count of a mint (or of an adopt, whose fixture is a mint) wobbles
+//! by ~0.3% from run to run. These two functions run the production mint with the
+//! caller's RNG instead, so a bench can pass a seeded one and measure the same
+//! instructions every time.
 //!
-//! This is not an API: each function is the `*_with_rng` function that production
-//! already calls with `OsRng`, re-exported, with no second code path. The feature is
+//! This is not an API: each function runs the mint production runs inside
+//! `crate::rng::with_os_rng`, re-exported, with no second code path. The feature is
 //! off in every shipped build (server cdylib, UniFFI, Tauri) and nothing in the crate
 //! depends on it.
 

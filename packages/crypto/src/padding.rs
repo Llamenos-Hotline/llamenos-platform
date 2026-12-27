@@ -21,15 +21,16 @@ pub(crate) const MIN_BUCKET: usize = 512;
 /// Pad `plaintext` to the next power-of-2 bucket (minimum 512 B).
 ///
 /// Output format: `[4-byte LE length][plaintext][random padding]`
-pub fn pad_to_bucket(plaintext: &[u8]) -> Vec<u8> {
-    pad_to_bucket_with(plaintext, |tail| {
-        getrandom::getrandom(tail).expect("getrandom failed")
-    })
+pub fn pad_to_bucket(plaintext: &[u8]) -> Result<Vec<u8>, CryptoError> {
+    pad_to_bucket_with(plaintext, crate::rng::fill)
 }
 
 /// [`pad_to_bucket`] with the padding filled by `fill`, so the cross-platform
 /// vectors can be generated from a fixed seed. Production uses [`pad_to_bucket`].
-pub(crate) fn pad_to_bucket_with(plaintext: &[u8], mut fill: impl FnMut(&mut [u8])) -> Vec<u8> {
+pub(crate) fn pad_to_bucket_with(
+    plaintext: &[u8],
+    mut fill: impl FnMut(&mut [u8]) -> Result<(), CryptoError>,
+) -> Result<Vec<u8>, CryptoError> {
     let total_needed = 4 + plaintext.len();
     let mut bucket = MIN_BUCKET;
     while bucket < total_needed {
@@ -48,10 +49,10 @@ pub(crate) fn pad_to_bucket_with(plaintext: &[u8], mut fill: impl FnMut(&mut [u8
     // Fill padding region with random bytes
     let padding_start = 4 + plaintext.len();
     if padding_start < bucket {
-        fill(&mut out[padding_start..]);
+        fill(&mut out[padding_start..])?;
     }
 
-    out
+    Ok(out)
 }
 
 /// Strip padding added by [`pad_to_bucket`].
@@ -67,7 +68,7 @@ pub fn unpad(padded: &[u8]) -> Result<Vec<u8>, CryptoError> {
         return Err(CryptoError::InvalidCiphertext);
     }
 
-    let actual_len = u32::from_le_bytes(padded[..4].try_into().unwrap()) as usize;
+    let actual_len = u32::from_le_bytes([padded[0], padded[1], padded[2], padded[3]]) as usize;
 
     if actual_len + 4 > padded.len() {
         return Err(CryptoError::InvalidCiphertext);
@@ -84,13 +85,13 @@ mod tests {
 
     #[test]
     fn empty_input_pads_to_512() {
-        let out = pad_to_bucket(&[]);
+        let out = pad_to_bucket(&[]).unwrap();
         assert_eq!(out.len(), 512);
     }
 
     #[test]
     fn one_byte_pads_to_512() {
-        let out = pad_to_bucket(&[0x42]);
+        let out = pad_to_bucket(&[0x42]).unwrap();
         assert_eq!(out.len(), 512);
     }
 
@@ -98,7 +99,7 @@ mod tests {
     fn exactly_fits_512_bucket() {
         // 4 + 508 = 512 — fits exactly, no promotion needed
         let plaintext = vec![0u8; 508];
-        let out = pad_to_bucket(&plaintext);
+        let out = pad_to_bucket(&plaintext).unwrap();
         assert_eq!(out.len(), 512);
     }
 
@@ -106,7 +107,7 @@ mod tests {
     fn one_byte_over_512_bucket_promotes_to_1024() {
         // 4 + 509 = 513 > 512
         let plaintext = vec![0u8; 509];
-        let out = pad_to_bucket(&plaintext);
+        let out = pad_to_bucket(&plaintext).unwrap();
         assert_eq!(out.len(), 1024);
     }
 
@@ -114,7 +115,7 @@ mod tests {
     fn exactly_fits_1024_bucket() {
         // 4 + 1020 = 1024
         let plaintext = vec![0u8; 1020];
-        let out = pad_to_bucket(&plaintext);
+        let out = pad_to_bucket(&plaintext).unwrap();
         assert_eq!(out.len(), 1024);
     }
 
@@ -122,7 +123,7 @@ mod tests {
     fn promotes_to_2048_bucket() {
         // 4 + 1021 = 1025
         let plaintext = vec![0u8; 1021];
-        let out = pad_to_bucket(&plaintext);
+        let out = pad_to_bucket(&plaintext).unwrap();
         assert_eq!(out.len(), 2048);
     }
 
@@ -130,7 +131,7 @@ mod tests {
     fn exactly_fits_4096_bucket() {
         // 4 + 4092 = 4096
         let plaintext = vec![0u8; 4092];
-        let out = pad_to_bucket(&plaintext);
+        let out = pad_to_bucket(&plaintext).unwrap();
         assert_eq!(out.len(), 4096);
     }
 
@@ -138,7 +139,7 @@ mod tests {
     fn promotes_to_8192_bucket() {
         // 4 + 4093 = 4097
         let plaintext = vec![0u8; 4093];
-        let out = pad_to_bucket(&plaintext);
+        let out = pad_to_bucket(&plaintext).unwrap();
         assert_eq!(out.len(), 8192);
     }
 
@@ -147,7 +148,7 @@ mod tests {
     #[test]
     fn length_prefix_is_4_byte_le() {
         let plaintext = b"hello";
-        let out = pad_to_bucket(plaintext);
+        let out = pad_to_bucket(plaintext).unwrap();
         let actual_len = u32::from_le_bytes(out[..4].try_into().unwrap()) as usize;
         assert_eq!(actual_len, plaintext.len());
     }
@@ -155,7 +156,7 @@ mod tests {
     #[test]
     fn plaintext_bytes_at_offset_4() {
         let plaintext = b"abc";
-        let out = pad_to_bucket(plaintext);
+        let out = pad_to_bucket(plaintext).unwrap();
         assert_eq!(&out[4..7], plaintext);
     }
 
@@ -163,7 +164,7 @@ mod tests {
     fn padding_bytes_are_not_all_zero() {
         // 4 + 1 = 5 bytes used, 507 bytes of padding — statistically impossible for all to be zero
         let plaintext = b"x";
-        let out = pad_to_bucket(plaintext);
+        let out = pad_to_bucket(plaintext).unwrap();
         let padding = &out[5..];
         assert!(!padding.iter().all(|&b| b == 0));
     }
@@ -171,8 +172,8 @@ mod tests {
     #[test]
     fn two_calls_produce_different_padding() {
         let plaintext = b"same input";
-        let out1 = pad_to_bucket(plaintext);
-        let out2 = pad_to_bucket(plaintext);
+        let out1 = pad_to_bucket(plaintext).unwrap();
+        let out2 = pad_to_bucket(plaintext).unwrap();
         // Length prefix and plaintext bytes are identical; the padding region differs
         assert_ne!(out1[4 + plaintext.len()..], out2[4 + plaintext.len()..]);
     }
@@ -182,7 +183,7 @@ mod tests {
     #[test]
     fn roundtrip_empty() {
         let original: &[u8] = &[];
-        let padded = pad_to_bucket(original);
+        let padded = pad_to_bucket(original).unwrap();
         let recovered = unpad(&padded).unwrap();
         assert_eq!(recovered, original);
     }
@@ -190,7 +191,7 @@ mod tests {
     #[test]
     fn roundtrip_small() {
         let original = b"hello, world";
-        let padded = pad_to_bucket(original);
+        let padded = pad_to_bucket(original).unwrap();
         let recovered = unpad(&padded).unwrap();
         assert_eq!(recovered, original);
     }
@@ -199,7 +200,7 @@ mod tests {
     fn roundtrip_exact_bucket_boundary() {
         // 4 + 508 = 512
         let original = vec![0xABu8; 508];
-        let padded = pad_to_bucket(&original);
+        let padded = pad_to_bucket(&original).unwrap();
         assert_eq!(padded.len(), 512);
         let recovered = unpad(&padded).unwrap();
         assert_eq!(recovered, original);
@@ -208,7 +209,7 @@ mod tests {
     #[test]
     fn roundtrip_large_payload() {
         let original = vec![0x7Fu8; 5000];
-        let padded = pad_to_bucket(&original);
+        let padded = pad_to_bucket(&original).unwrap();
         assert_eq!(padded.len(), 8192);
         let recovered = unpad(&padded).unwrap();
         assert_eq!(recovered, original);

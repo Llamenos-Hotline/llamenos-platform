@@ -19,6 +19,10 @@ type HmacSha256 = Hmac<Sha256>;
 
 /// Derive a field-specific blind index key from the hub key.
 /// Each field gets its own key to prevent cross-field correlation.
+#[allow(
+    clippy::expect_used,
+    reason = "HKDF-Expand fails only for output over 8160 bytes; this one is a fixed small constant"
+)]
 pub fn derive_blind_index_key(hub_key: &[u8; 32], field_name: &str) -> [u8; 32] {
     let hkdf = Hkdf::<Sha256>::new(Some(LABEL_BLIND_INDEX_KEY.as_bytes()), hub_key);
     let mut okm = [0u8; 32];
@@ -30,6 +34,10 @@ pub fn derive_blind_index_key(hub_key: &[u8; 32], field_name: &str) -> [u8; 32] 
 
 /// Compute a blind index token for exact-match queries.
 /// Returns hex-encoded HMAC-SHA256 of the canonicalized value.
+#[allow(
+    clippy::expect_used,
+    reason = "HMAC-SHA256 accepts a key of any length, so new_from_slice cannot fail"
+)]
 pub fn blind_index(hub_key: &[u8; 32], field_name: &str, value: &str) -> String {
     let key = derive_blind_index_key(hub_key, field_name);
     let canonical = canonicalize(value);

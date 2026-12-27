@@ -209,9 +209,7 @@ pub fn split(secret: &[u8], total: u8, threshold: u8) -> Result<Vec<Share>, Cryp
     // Generate random coefficients for each byte's polynomial.
     // For each secret byte, we need (threshold - 1) random coefficients.
     let num_coeffs = (threshold as usize - 1) * secret_len;
-    let mut coeffs = vec![0u8; num_coeffs];
-    getrandom::getrandom(&mut coeffs)
-        .map_err(|e| CryptoError::EncryptionFailed(format!("RNG failed: {e}")))?;
+    let coeffs = crate::rng::secret_vec(num_coeffs)?;
 
     // Initialize shares
     let mut shares: Vec<Share> = (1..=total)
@@ -240,9 +238,7 @@ pub fn split(secret: &[u8], total: u8, threshold: u8) -> Result<Vec<Share>, Cryp
         }
     }
 
-    // Zeroize coefficient buffer
-    coeffs.zeroize();
-
+    // `coeffs` is `Zeroizing`: wiped here, and on any early return.
     Ok(shares)
 }
 
@@ -357,7 +353,8 @@ pub fn verify(share: &Share, commitment: &[u8; 32]) -> bool {
 /// This is a thin wrapper around `hpke_envelope::generate_x25519_keypair()` that
 /// exists for API clarity — recovery group keypairs are X25519 like all other
 /// HPKE keypairs in the system.
-pub fn generate_recovery_group_keypair() -> (zeroize::Zeroizing<String>, String) {
+pub fn generate_recovery_group_keypair() -> Result<(zeroize::Zeroizing<String>, String), CryptoError>
+{
     crate::hpke_envelope::generate_x25519_keypair()
 }
 
@@ -874,7 +871,7 @@ mod tests {
         use crate::hpke_envelope::{hpke_open, hpke_seal};
         use crate::labels::LABEL_RECOVERY_PUK_SEED_WRAP;
 
-        let (sk_hex, pk_hex) = generate_recovery_group_keypair();
+        let (sk_hex, pk_hex) = generate_recovery_group_keypair().unwrap();
 
         // Verify key lengths
         assert_eq!(sk_hex.len(), 64, "secret key should be 32 bytes hex");
@@ -890,8 +887,8 @@ mod tests {
 
     #[test]
     fn recovery_group_keypair_unique() {
-        let (sk1, pk1) = generate_recovery_group_keypair();
-        let (sk2, pk2) = generate_recovery_group_keypair();
+        let (sk1, pk1) = generate_recovery_group_keypair().unwrap();
+        let (sk2, pk2) = generate_recovery_group_keypair().unwrap();
         assert_ne!(*sk1, *sk2);
         assert_ne!(pk1, pk2);
     }
