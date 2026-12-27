@@ -121,9 +121,7 @@ jobs:
       # No `bun install`: the script imports only node: built-ins and Bun's
       # own TOML parser.
       - name: Setup Bun
-        uses: oven-sh/setup-bun@735343b667d3e6f658f44d0eca948eb6282f2b76 # v2.0.2
-        with:
-          bun-version: "1.5.0"
+        uses: ./.github/actions/setup-bun
 
       - name: Select the exact tested main commit
         id: select

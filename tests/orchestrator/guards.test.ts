@@ -113,6 +113,42 @@ describe('rail: the fleet cannot merge its own changes', () => {
     }
   })
 
+  // fleet-verify.yml and release-notes-scope.yml run from the BASE, but each
+  // sparse-checks-out a named path from the head side of the diff and runs it
+  // before that: the retry helper (#2483) and the pinned Bun installer (#4111).
+  // An edit to one of those is an edit to the gate, so it must earn the review
+  // the same edit inside the workflow file would. Derived from the workflows, so
+  // a third fetched path fails here until it is protected as well.
+  it('everything a base-side gate fetches from the head and runs is code-owned by name and high impact', () => {
+    const HEAD_REFS = ['${{ github.sha }}', '${{ github.event.merge_group.head_sha }}']
+    const fetched = new Map<string, string[]>()
+    for (const file of ['fleet-verify.yml', 'release-notes-scope.yml']) {
+      const jobs = loadRunnerWorkflows(join(process.cwd(), '.github', 'workflows')).get(file)?.jobs ?? {}
+      const paths = Object.values(jobs)
+        .flatMap((job) => (job.steps ?? []) as { uses?: string; with?: Record<string, unknown> }[])
+        .filter((s) => s.uses?.startsWith('actions/checkout@') && HEAD_REFS.includes(String(s.with?.['ref'])))
+        .flatMap((s) => {
+          const sparse = String(s.with?.['sparse-checkout'] ?? '').split('\n').map((p) => p.trim()).filter(Boolean)
+          expect(sparse, `${file} checks out the whole head: a gate may fetch named paths only`).not.toEqual([])
+          return sparse
+        })
+      fetched.set(file, paths)
+    }
+    expect(fetched.get('fleet-verify.yml')?.sort()).toEqual(['.github/actions/setup-bun', '.github/scripts/gh-read.sh'])
+    expect(fetched.get('release-notes-scope.yml')).toEqual(['.github/actions/setup-bun'])
+
+    const files = trackedFiles()
+    const owner = namedCodeownersMatcher()
+    for (const path of new Set([...fetched.values()].flat())) {
+      const under = files.filter((f) => f === path || f.startsWith(`${path}/`))
+      expect(under, `${path} holds no tracked file`).not.toEqual([])
+      for (const f of under) {
+        expect(owner.owns(f), `${f} has no CODEOWNERS entry of its own`).toBe(true)
+        expect(classifyImpact([f], 1).impact, `${f} is not under a HIGH_IMPACT_PATHS entry`).toBe('high')
+      }
+    }
+  })
+
   // #1525. `prepareTestRoot` re-points every workspace package at the test
   // root by DERIVING the list from the trusted install, so a sixth package
   // needs no edit anywhere. This is the rail that keeps it derived: the
@@ -1084,8 +1120,9 @@ describe('rail: the release-commit guard never starves a pull_request/merge_grou
  * workflow file (`fleet-verify.yml`) whose `on:` block is `pull_request` +
  * `merge_group` only — neither has default-branch cache-write access, so
  * `hasDefaultBranchCacheWriteAccess` is false for every event this job can
- * be triggered by, full stop. `no-cache: true` is kept as defense in depth
- * (asserted below) but is not what CodeQL is actually satisfied by.
+ * be triggered by, full stop. Since #4111 the job installs Bun with the pinned
+ * action, which never asks the cache service for anything (asserted below as
+ * defense in depth), but that is not what CodeQL is actually satisfied by.
  *
  * fleet-review.yml's `review` job is deliberately NOT covered here: it never
  * executes HEAD code, only reads it as data for the review model (the "export
@@ -1160,10 +1197,11 @@ describe('rail: the job that executes the judged commit\'s code cannot be reache
       }
     })
 
-    it(`${job}'s "Setup Bun" step disables cache-save (no-cache: true) — defense in depth, not the CodeQL fix itself`, () => {
+    it(`${job}'s "Setup Bun" step uses the pinned action, which touches no cache — defense in depth, not the CodeQL fix itself`, () => {
       const setupBun = stepBlock(jobBlock(workflowYaml(file), job), 'Setup Bun')
-      expect(setupBun).toContain('oven-sh/setup-bun@')
-      expect(setupBun).toMatch(/\n\s*no-cache:\s*true\b/)
+      expect(setupBun).toContain('uses: ./.setup-bun/.github/actions/setup-bun')
+      const action = readFileSync(join(process.cwd(), '.github', 'actions', 'setup-bun', 'action.yml'), 'utf8')
+      expect(action, 'the pinned Bun action must not use the Actions cache (#4111)').not.toMatch(/actions\/cache/)
     })
   }
 
@@ -2567,6 +2605,10 @@ describe("rail: a PR's changes decide which ci.yml platform jobs run (#664)", ()
     ['.github/workflows/ci.yml', 'full'],
     ['.github/workflows/ios-e2e.yml', 'full'],
     ['.github/scripts/detect-changed-platforms.sh', 'full'],
+    ['.github/actions/setup-bun/install.sh', 'full'],
+    ['.github/actions/setup-bun/action.yml', 'full'],
+    // The other actions the Mac jobs use are not where the Bun pin lives.
+    ['.github/actions/bun-install/action.yml', 'smoke'],
     // Shared scripts/ files (the server image's migrator, and anything the
     // classifier has not been told about) reach iOS; tooling does not (#3888).
     ['scripts/run-migrations.ts', 'smoke'],
@@ -2583,6 +2625,17 @@ describe("rail: a PR's changes decide which ci.yml platform jobs run (#664)", ()
     expect(outputs['ios_tier'], `outputs=${JSON.stringify(outputs)}`).toBe(tier)
     // The tier never contradicts the flag the job's `if:` actually gates on.
     expect(outputs['ios']).toBe(tier === 'none' ? 'false' : 'true')
+  })
+
+  // #4111 moved the Bun pin out of ci.yml's and ios-e2e.yml's `env:` into the
+  // pinned action. A bump used to edit those two files; it must still schedule
+  // exactly what it did then, every flag, not only the iOS tier.
+  it.each(['install.sh', 'action.yml'])('a change to the pinned Bun %s earns every flag an unclassified ci.yml change earns', (file) => {
+    const pin = `.github/actions/setup-bun/${file}`
+    expect(classify([pin])).toEqual(classify(['.github/workflows/ci.yml']))
+    expect(classify([pin, '.mise.toml'])).toEqual(
+      classify(['.github/workflows/ci.yml', '.github/workflows/ios-e2e.yml', '.mise.toml']),
+    )
   })
 
   it('a full-tier file anywhere in the diff wins over smoke-tier files', () => {

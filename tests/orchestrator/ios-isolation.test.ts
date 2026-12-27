@@ -60,6 +60,8 @@ describe('classifyIosGateFile — what one file means for "can this fail the iOS
     ['bun.lock', 'risky'],
     ['scripts/ci/patches/domutils@4.1.2.patch', 'risky'],
     ['.mise.toml', 'risky'],
+    ['.github/actions/setup-bun/install.sh', 'risky'], // the Bun pin, in ci.yml's env until #4111
+    ['.github/actions/setup-bun/action.yml', 'risky'],
     ['tsconfig.json', 'risky'],
     [PLIST, 'content'],
     ['packages/i18n/locales/en.json', 'content'],

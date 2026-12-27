@@ -193,9 +193,7 @@ jobs:
             cpio
 
       - name: Install Bun
-        uses: oven-sh/setup-bun@735343b667d3e6f658f44d0eca948eb6282f2b76 # v2.0.2
-        with:
-          bun-version: "1.5.0"
+        uses: ./.github/actions/setup-bun
 
       # A release build takes the cold, fully verified install on purpose: no cache
       # restore, so nothing it installs was ever taken on the strength of a cache hit.
@@ -562,9 +560,7 @@ jobs:
           persist-credentials: false
 
       - name: Setup Bun
-        uses: oven-sh/setup-bun@735343b667d3e6f658f44d0eca948eb6282f2b76 # v2.0.2
-        with:
-          bun-version: "1.5.0"
+        uses: ./.github/actions/setup-bun
 
       - name: Install the pinned SBOM tool (frozen lockfile)
         working-directory: scripts/release/sbom
@@ -643,9 +639,7 @@ jobs:
 
       # notes-scope.ts needs only Bun itself (no dependencies installed).
       - name: Install Bun
-        uses: oven-sh/setup-bun@735343b667d3e6f658f44d0eca948eb6282f2b76 # v2.0.2
-        with:
-          bun-version: "1.5.0"
+        uses: ./.github/actions/setup-bun
 
       - name: Validate version format
         env:
