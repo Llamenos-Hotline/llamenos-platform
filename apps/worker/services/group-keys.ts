@@ -30,6 +30,7 @@ import type {
   MintedGeneration1,
   SealedHeader,
   SealedTier,
+  HostSealableTierName,
   SealedTierName,
   ThreadGeneration,
   ThreadGenerationRecord,
@@ -694,7 +695,7 @@ export class GroupKeysService {
    * generation of `threads`. The plaintext never leaves this call except
    * sealed; the server holds no secret that opens the result.
    */
-  async sealFor(hubId: string, doc: DocRef, tier: SealedTierName, plaintext: Uint8Array, readers: { groups?: GroupRef[]; threads?: ThreadGenerationRecord[] }, db: Reader = this.db, view?: ChainView, inbound = false): Promise<SealedTier> {
+  async sealFor(hubId: string, doc: DocRef, tier: HostSealableTierName, plaintext: Uint8Array, readers: { groups?: GroupRef[]; threads?: ThreadGenerationRecord[] }, db: Reader = this.db, view?: ChainView, inbound = false): Promise<SealedTier> {
     const chain = view?.chain ?? await this.chainInput(db, hubId)
     // Nothing is sealed to an epoch the grant index leaves unheld (#3729).
     const existing = view?.existing ?? await this.grantIndex(hubId, db)

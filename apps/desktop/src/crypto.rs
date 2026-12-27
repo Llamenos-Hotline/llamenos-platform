@@ -1093,6 +1093,8 @@ fn v2_call_on(state: &CryptoState, user: &str, request_json: &str) -> Result<Str
 /// Seal one tier of a document with this device's keyring (`sealTier`):
 /// `request_json` is `{doc, tier, groups, threads}` and `plaintext` the record
 /// content as bytes — never hex inside the JSON (#3247). Zeroized once sealed.
+/// A file tier is refused (`file_key_not_host_sealable`): a file's content key
+/// is drawn in the crate.
 #[tauri::command]
 pub fn v2_seal_tier(
     state: tauri::State<'_, CryptoState>,
@@ -1114,7 +1116,8 @@ fn v2_seal_tier_on(state: &CryptoState, request_json: &str, plaintext: zeroize::
 /// Open one tier of a document with this device's keyring (`openTier`):
 /// `request_json` is `{format, doc, tier, blob, headers}`; the answer is the
 /// record content as bytes (#3247). A thread-key tier is refused
-/// (`thread_key_not_host_readable`).
+/// (`thread_key_not_host_readable`), and a file tier
+/// (`file_key_not_host_readable`): a file's content key stays in the crate.
 #[tauri::command]
 pub fn v2_open_tier(state: tauri::State<'_, CryptoState>, request_json: String) -> Result<Vec<u8>, String> {
     v2_open_tier_on(&state, &request_json)

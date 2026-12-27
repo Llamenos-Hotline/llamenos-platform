@@ -489,6 +489,31 @@ pub(crate) fn generate_sealed_document() -> Value {
         ),
         "padding_bucket",
     ));
+    // A file tier's plaintext is the file's content key (#3245, F1 of the
+    // #4110 crypto review): no host route opens one, even on a device that
+    // holds every reader secret, and no host chooses one. Its own seeded
+    // stream, so no step after this one moves.
+    let mut r_file = rng("llamenos v2 vectors: sealed-document file tier");
+    let fdoc = crate::file::file_doc(HUB, "5b0e6c1a9d2f4e7a8b3c1d0e9f8a7b6c");
+    let file_tier =
+        f.kr.seal_tier_with_rng(&fdoc, Tier::File, &[7u8; 32], &groups, &[], &mut r_file)
+            .unwrap();
+    let file_groups = json!([
+        {"kind": "purpose", "subject": "admin"},
+        {"kind": "purpose", "subject": "members"}
+    ]);
+    steps.push(bad(
+        "a file tier's key is not returned to the host",
+        "openTier",
+        open_step(2, &fdoc, Tier::File, &file_tier.blob, &file_tier.headers),
+        "file_key_not_host_readable",
+    ));
+    steps.push(bad(
+        "a host does not choose a file tier's key",
+        "sealTier",
+        json!({"doc": fdoc, "tier": "file", "plaintextHex": "07".repeat(32), "groups": file_groups}),
+        "file_key_not_host_sealable",
+    ));
 
     // Re-wrap: the admin moves the summary header to the next `admin` epoch
     // (the A4 job), keeping the DEK and the blob.
@@ -682,6 +707,12 @@ pub(crate) fn generate_sealed_document() -> Value {
         json!({"chain": "$chain3", "doc": d, "tier": "summary", "plaintextHex": "00", "groups": [to_empty]}),
         "epoch_memberless",
     )];
+    server.push(bad(
+        "the server does not choose a file tier's key",
+        "sealFor",
+        json!({"chain": "$chain", "doc": fdoc, "tier": "file", "plaintextHex": "07".repeat(32), "groups": file_groups}),
+        "file_key_not_host_sealable",
+    ));
 
     // #3729 rules 2 and 3: a restore lost the `members` epoch's grants (its
     // link came back through a replay without them). Judged against the
@@ -839,7 +870,7 @@ pub(crate) fn generate_sealed_document() -> Value {
     out["chain2"] = serde_json::to_value(chain2).unwrap();
     out["chain3"] = serde_json::to_value(f2.input()).unwrap();
     out["chain4"] = serde_json::to_value(chain4).unwrap();
-    out["description"] = json!("Format-2 sealed documents (wire spec §2.2-§2.7): tiers padded to their buckets under a fresh DEK, headers to two groups, every AAD field bound, format_mismatch / unknown_format / invalid_format refusals, a header re-wrap that keeps the DEK and names no new reader (rewrap_new_reader), no header to a memberless epoch (epoch_memberless), no seal at all while the admin group's current epoch is memberless ($chain4, a second hub), an epoch the grant index (`existing`) leaves unheld listed rotation pending with reason restore and sealed to by nothing (epoch_unheld, #3729), and a blob whose length is not 2 + 12 + 2^k + 16 with k >= 9 refused as padding_bucket. Replay `steps` through the client v2 op surface with `device`, and `serverSteps` through the server surface (a `sealFor` step's `plaintextHex` is passed as server_seal_for's separate plaintext bytes, never inside the JSON); a request field \"$chain\" / \"$chain2\" / \"$chain3\" / \"$chain4\" names the fixture's top-level chain of that name. The hub binding is covered where a second hub is loaded: a client asked for a document of a hub it has not loaded answers hub_not_loaded.");
+    out["description"] = json!("Format-2 sealed documents (wire spec §2.2-§2.7): tiers padded to their buckets under a fresh DEK, headers to two groups, every AAD field bound, format_mismatch / unknown_format / invalid_format refusals, a header re-wrap that keeps the DEK and names no new reader (rewrap_new_reader), no header to a memberless epoch (epoch_memberless), no seal at all while the admin group's current epoch is memberless ($chain4, a second hub), an epoch the grant index (`existing`) leaves unheld listed rotation pending with reason restore and sealed to by nothing (epoch_unheld, #3729), a blob whose length is not 2 + 12 + 2^k + 16 with k >= 9 refused as padding_bucket, and a file tier (its plaintext is the file's content key) neither opened by a host's openTier (file_key_not_host_readable) nor sealed by a host's sealTier or the server's sealFor (file_key_not_host_sealable). Replay `steps` through the client v2 op surface with `device`, and `serverSteps` through the server surface (a `sealFor` step's `plaintextHex` is passed as server_seal_for's separate plaintext bytes, never inside the JSON); a request field \"$chain\" / \"$chain2\" / \"$chain3\" / \"$chain4\" names the fixture's top-level chain of that name. The hub binding is covered where a second hub is loaded: a client asked for a document of a hub it has not loaded answers hub_not_loaded.");
     out["steps"] = Value::Array(steps);
     out["serverSteps"] = Value::Array(server);
     out

@@ -948,7 +948,7 @@
       ]
     ]
   },
-  "description": "Format-2 sealed documents (wire spec §2.2-§2.7): tiers padded to their buckets under a fresh DEK, headers to two groups, every AAD field bound, format_mismatch / unknown_format / invalid_format refusals, a header re-wrap that keeps the DEK and names no new reader (rewrap_new_reader), no header to a memberless epoch (epoch_memberless), no seal at all while the admin group's current epoch is memberless ($chain4, a second hub), an epoch the grant index (`existing`) leaves unheld listed rotation pending with reason restore and sealed to by nothing (epoch_unheld, #3729), and a blob whose length is not 2 + 12 + 2^k + 16 with k >= 9 refused as padding_bucket. Replay `steps` through the client v2 op surface with `device`, and `serverSteps` through the server surface (a `sealFor` step's `plaintextHex` is passed as server_seal_for's separate plaintext bytes, never inside the JSON); a request field \"$chain\" / \"$chain2\" / \"$chain3\" / \"$chain4\" names the fixture's top-level chain of that name. The hub binding is covered where a second hub is loaded: a client asked for a document of a hub it has not loaded answers hub_not_loaded.",
+  "description": "Format-2 sealed documents (wire spec §2.2-§2.7): tiers padded to their buckets under a fresh DEK, headers to two groups, every AAD field bound, format_mismatch / unknown_format / invalid_format refusals, a header re-wrap that keeps the DEK and names no new reader (rewrap_new_reader), no header to a memberless epoch (epoch_memberless), no seal at all while the admin group's current epoch is memberless ($chain4, a second hub), an epoch the grant index (`existing`) leaves unheld listed rotation pending with reason restore and sealed to by nothing (epoch_unheld, #3729), a blob whose length is not 2 + 12 + 2^k + 16 with k >= 9 refused as padding_bucket, and a file tier (its plaintext is the file's content key) neither opened by a host's openTier (file_key_not_host_readable) nor sealed by a host's sealTier or the server's sealFor (file_key_not_host_sealable). Replay `steps` through the client v2 op surface with `device`, and `serverSteps` through the server surface (a `sealFor` step's `plaintextHex` is passed as server_seal_for's separate plaintext bytes, never inside the JSON); a request field \"$chain\" / \"$chain2\" / \"$chain3\" / \"$chain4\" names the fixture's top-level chain of that name. The hub binding is covered where a second hub is loaded: a client asked for a document of a hub it has not loaded answers hub_not_loaded.",
   "device": {
     "encryptionSeed": "53b6d7efc3c29c3052b39f892d234d4f6978dd1d672097a52f7a5f72d0059846",
     "kemSeed": "6a26f8d33c400952166b029d1f064af0db2bf50c7398e6a3a46fcb31ecfcb7eb",
@@ -976,6 +976,32 @@
         ],
         "plaintextHex": "00",
         "tier": "summary"
+      }
+    },
+    {
+      "expectCode": "file_key_not_host_sealable",
+      "name": "the server does not choose a file tier's key",
+      "op": "sealFor",
+      "request": {
+        "chain": "$chain",
+        "doc": {
+          "doc": "5b0e6c1a9d2f4e7a8b3c1d0e9f8a7b6c",
+          "hub": "7d3e9a10-4b2c-4f5e-8a1d-2c3b4a5d6e7f",
+          "schemaVersion": 1,
+          "typeRef": "file"
+        },
+        "groups": [
+          {
+            "kind": "purpose",
+            "subject": "admin"
+          },
+          {
+            "kind": "purpose",
+            "subject": "members"
+          }
+        ],
+        "plaintextHex": "0707070707070707070707070707070707070707070707070707070707070707",
+        "tier": "file"
       }
     },
     {
@@ -2125,6 +2151,73 @@
           }
         ],
         "tier": "summary"
+      }
+    },
+    {
+      "expectCode": "file_key_not_host_readable",
+      "name": "a file tier's key is not returned to the host",
+      "op": "openTier",
+      "request": {
+        "blob": "0002a7964cc79581bc67b6a31aeb1279d505f2aa33f3d985f92d2b9669bf2358ed1f2e211da867a2bc9b8e5b7f54b3abe24c03e586bbf92bf466fec2e278f6ead6efbf89b409465403aa2ef197db04cb00c996ccec6707895fa84e5ac17d762de90c184b3ae6b2d672f67f4d4bf4c99ae8c32d451c7d906691196b62f5ca45e54ede8097d133fc45066d7c3e9217b3f052ab13fba4bcbc0ad9d21f9451e58ab801d5448fa794159a07574cda6cee72b304268c9b2ad3df8800c2c6000f1907934974db38709e0ff1e45ba62ae9d91166fc98ecd2cfab0b0d2c949f119d286e82eb4f93ad39470f8cde505d9992fd18d1647bbccdf4012c00fce585e6138e9c7425e0b5950f076172545975abcf83cd8229bdccdb12f742f7a9ba0767f536b91331ffa08c1b64144454ca9809654a9d1479a80415afbde1094ca04a801498cfe191258301a5a80d33fb04352f988df910faf822cd428fb6dd8c9bbce14ad8c05bc909314468bec48b6f1835fedb6e9b7c625a151ba9c6795e25b4baf75c30edcc164325b7e95f6a43138059ec13f5e64e60d921044f5a5e955467cbb223445a226edadee6d2a1f1c053e162b2ee34a3806989c61b59f37972b65a57187b9ec1df673f44ff913dd12b1297a51a7e35bab9b699983e6942fd01fb3f9e4bfaeb1332a8f0f4da35abb074f3f91229baca48c7e7fb78ff7c9efe8099eaf7bc03f7e4549885720dddef4efe262144ab5a960edcdb749828d8c66b487afdb1b10249",
+        "doc": {
+          "doc": "5b0e6c1a9d2f4e7a8b3c1d0e9f8a7b6c",
+          "hub": "7d3e9a10-4b2c-4f5e-8a1d-2c3b4a5d6e7f",
+          "schemaVersion": 1,
+          "typeRef": "file"
+        },
+        "format": 2,
+        "headers": [
+          {
+            "ct": "ebc983bc1a4599e45e361febe224b775c264cf94ed5dae52daffca7b2ef24d7de88852da1d678916b1a0426bac855cdb",
+            "enc": "421be72f3034eef45239e5dfc9ae128a7914bd0f5a2f0e1345decf5f1d9ed7b7a0f1ea524cd1a5c5748c620188275db1574d67ae0b1b2fff12ebfae934841d44feae19a0ac2e5f2e07718da8819b0d6345613a686aec03df90b555e8df685551a1bde7ae56c1e66a366f4aeebc3944e0d55d9144ce0fd04f2ac9789fdfae18a1df188ae7c4d825ed3892573095960f6a2b4a3aaec032993cc092002a29cfb9d1d70502c810eade9412bf2a59905d9c653bdb8f41f4999601ee4921287168b7a49a558ec242e743c082fe719373d303dbb727f6ef1354b5d4112cf21a88f40663adb8d1933649d6c5468418285b0e6e8022c440fe5ae6a097ae92fde664c45f4c5f36f0f748892103c0d903de0dd5dc194c2d696db19a6e81eb1c17cca6b531d1e7d1961625d2a7bcb150b269769aedbdde1b3eec7debb1357d59112fbd5176683b3590d04ac372cb7fd3bc96a4bbb0e35535aabbeb44550150ce12045a3e799dd2907c4058151c2630ea01378aec738a2d4c4b02f839f9439c9528bd27eda8f6cf367e306d865a6ec05d338425849d7a304c3849b0f55042ef26d23cc998fee8f54f4e2a8ed31c221e9e9093d4102a85864ca1d7247513e234e6eb646f154b718ba2fb4947e6a2c46ed0a4d93e48c626d996f99548b301ed9a8f117f0684b3d6a4617226e669e4b5fea471518f2386fe1b4e8def964d83032db605403b8f845f67348536dca3e7fd57052a72244e183f3c7a755172007a203a526bb7c80b3fd1ba225c2cd9440dd6e241777cf3a73b77b8a42d6ae9576dda600a98db90cabba710e8bddbdcc586d1fcd5dc240456ca6f2461509a01f9f6035915bab59dc61b8143d08a21283a033b408b60fec10850074b4f83c49a94375f2c38bef051e55184c21a384d1f21a5730ba380183f8cf1e7a5ec79451b179c7d5d55ec175e55b65c36e0b8275085f4eb0b6e782a0229919987d6f0c502d0bccf29f14a259f9ce7e31334c81afa8450fae6a7d94c09cba831cc628cd89329ea8c9b927606281185b2ea5cf1b4efcf978c79796cc3e5e86f1fcfdd17062a74532286fa3e52616e4b857cb0d590fcaec3a4a088e6c3ce627e4177a5a0817a0f57eca38dc267fd8b2c8f6401695bec386fe0548aa7eb6a435d6cfc5dbd7133aa1ce2c271163456b270756f269130ee9d08fdb785b6f46351722fa088ab6ddb2deb7133c78fdca085457d4f0a4b07a857343a0443d57b311a512069609cf877261658f35566ef072f6e85b1f45b8a18f92e99c2a5cb10ee62ad1f45c4d0225f3ff032a8b0f4cab125e59c35508296e9b36bf93fd49a06f4f1306491905d2ffddc1a55defe643661e88c73384e3164a04da9e939db9bcc7fe76878d50239891825158c2e2b7eb8191ead20a67676c2416ae75d424305683ddc8604b5c84c23f3ef9a64642d4c4c1d54735ac660aa6cef43093e1d05c1f70f9674abb6f5bf8f79b054d06353761ed201cdc8c732a3d57b81f8d5149e4c63d751143012be67feb9a9512ab2d1c99194d44d8971108e77d97f5e8c2495b86d42540bf2deb0b6bc5f88c052280e66e6699cf145",
+            "epoch": 1,
+            "head": {
+              "hash": "bea5540d6da16e25f83a33eeaddd330bd5d4c2e9d0e0691b567e67098e581285",
+              "seq": 8
+            },
+            "hk": 1,
+            "rid": "04c58cdc0311c209764522b057327fcc",
+            "tier": 8
+          },
+          {
+            "ct": "d8809fedfcf2968a03a34b463e01775cffddfded0f84b27d4dc09e0dad8871a5f3807268f854ba356e11ffd15e6d5f61",
+            "enc": "c118a12d099c2af24ad884ea1f149c115102642187a6d2d558131c6b076cf41e620bb5892fccfae73ead4a56f1b047dc8e8629f784b2a97236d3a7e82bd55d19b35da86eee96029a6e62855538003a01ed9c1c8a4ca449cb9ad87ac7a74fb1d9ec38caa40dc80b6aa36b9a91b049e7db3cd62b53a3cde347ee172d8af5832de4f1c260f8ebeef251d5a5658963ee7a42c2dd49b29ea65a4c0eac4a41e94e1c17d7e78e2e9d498cc689cac1985e87a70a3d12a7f77443ff51ab3fb1bd20e1406920c641032f590e032e8aef82f67e026a93247651cf65421271ebde47256ef5b6473ec21ee3b2a3cd1cb94e8c960e91a34bd5c4df9681b82879fa3e3f8f9ae194a5b77a7f88aeae2e637ff63b289c4d17bfe6d73b0f494e2bb8caa89b050371109a4bfd7fbc7d6306f095a0a95c1a01c9810d22a7d496eadda65af11e917fa40dff0586172fefaaf9a0a6ecc9bc741611ee33e26a9f5c33af82afde72888633ba4a9f383db7c36c2d0230d4e1dce9d4ebce2eada11be37daf4ee38adecb36ee6fb4018dae309923eb4e5671f07801f856426097a914207f2bd15a921fcd5d1fa21f9e69cb055d6df18eb73eb7f3d9be983054ac9062880d34f0ad75c2d5284f7dc0e83e7362082b9274dea5a8f157065e69cd766bdbc213802fdb38322794cc21313e875bbe6cc7a137afb3371050376d7d937c6cbe0f90b782248f98113ddacb3b9ac73d2c02233087072b85956b5a2c7459024a9a0f0b6841485eb0cdca4eee0d445b57c0a94bd046b065f4dd8b8fb59f269b49d8eb6edca37c32351e8c7bc3c1dbaf4e192f0c351466a335bd00415a63feda6e4da0b20c0b9e478627a58022aaf3332222eb847305c33ca9c801d222d935021f0bb6d4a98edad129a9cc3263372b06caa74b34ce88c6ab017fdb847a61733ffdfad4df01ef3a9dd350f492f0e4f0be99819605a157285c7049e90ddbdc1807bcdcddb23246b235e0ecf1af5a5cc990c3319f188961a8a3c1bec38e1972b0f0f770f85e1a971290019bfb7313bf95ed63f718373be1f1f76ad6b8b7b8addded3ed43de8dc71c297dff146df31683ad5fa00f355df764c1c56fcb5d0b41bc8d203a3256fa6a585ff0a1ad77870379930028f22adab08a0ec0c055f7f7eb5c793974aa118f80c3441c7e2ec57ef7dce875bb0e89f8214d51b0910b4b20d5f717bfb18aaab2b3faa809c1c84acb8993daf708d626609d1344345524935d83b8faaded2f0b71565023dc2bfa4cf1727d8a6311eb573d7730040cfe3c66163275844b863c479964ce3782a04128eed66a41d26d598aee7063dbfaab4b034af866e10487e850a807116a4be7d959e09ac44c55b8700676265ae43b9eef5f8f5681aacc5c895225664ab12307d834b03a5f54984e7659f170d47291cef7623606e82912d102a0652b3054e74e4040d424d57abd154bf66f09fdb3ef6c0653782ce73e5714d77ff1191d3a29e3534481d7e4e18d8138fbe833ad9d387df530ad539a97c5f265dda26e1c15d53faf6e05a09e6864642d86dd76f199f6ee4cbafa721334569e373968c6a6f517a90537276",
+            "epoch": 1,
+            "head": {
+              "hash": "bea5540d6da16e25f83a33eeaddd330bd5d4c2e9d0e0691b567e67098e581285",
+              "seq": 8
+            },
+            "hk": 1,
+            "rid": "933c0eb21ba161303de08316a05f2f9e",
+            "tier": 8
+          }
+        ],
+        "tier": "file"
+      }
+    },
+    {
+      "expectCode": "file_key_not_host_sealable",
+      "name": "a host does not choose a file tier's key",
+      "op": "sealTier",
+      "request": {
+        "doc": {
+          "doc": "5b0e6c1a9d2f4e7a8b3c1d0e9f8a7b6c",
+          "hub": "7d3e9a10-4b2c-4f5e-8a1d-2c3b4a5d6e7f",
+          "schemaVersion": 1,
+          "typeRef": "file"
+        },
+        "groups": [
+          {
+            "kind": "purpose",
+            "subject": "admin"
+          },
+          {
+            "kind": "purpose",
+            "subject": "members"
+          }
+        ],
+        "plaintextHex": "0707070707070707070707070707070707070707070707070707070707070707",
+        "tier": "file"
       }
     },
     {
