@@ -51,6 +51,9 @@ on:
       - "apps/desktop/linphone-sdk-NOTICES.md"
       - "apps/desktop/licenses/**"
       - ".github/workflows/desktop-voice.yml"
+      # The Windows leg is the only PR-time Windows Bun install (#4111): a Bun
+      # bump or digest change proves the windows-x64 pin here, not at release.
+      - ".github/actions/setup-bun/**"
   pull_request:
     paths:
       - "apps/desktop/linphone-sdk-checksums.txt"
@@ -69,6 +72,9 @@ on:
       - "apps/desktop/linphone-sdk-NOTICES.md"
       - "apps/desktop/licenses/**"
       - ".github/workflows/desktop-voice.yml"
+      # The Windows leg is the only PR-time Windows Bun install (#4111): a Bun
+      # bump or digest change proves the windows-x64 pin here, not at release.
+      - ".github/actions/setup-bun/**"
   workflow_dispatch:
 
 concurrency:
