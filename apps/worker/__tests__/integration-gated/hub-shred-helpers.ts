@@ -8,6 +8,19 @@
  *
  * Requires postgres at DATABASE_URL. Each consumer gets its own database,
  * created with the real migrations and dropped on teardown.
+ *
+ * `db` is built by the app's own factory (`openDatabase`, db/index.ts) on the
+ * Bun SQL driver, behind the pool gate — the handle production runs on, so the
+ * re-entry guard (#1208) fires here exactly as it does there. This tier runs
+ * under Bun (vitest.integration.config.ts, project `worker-integration-gated`).
+ * A handle built any other way — a different driver wrapped in drizzle and cast
+ * to `Database` — has no gate, and a nested transaction on it just takes a second
+ * connection and commits: that is how an isolation suite's audit-entry assertion
+ * passed on every run while every production shred aborted (#3665). The guard
+ * test `unit/gated-test-database.test.ts` refuses that construction.
+ *
+ * `raw` is a separate connection to the same database, the test's own SQL
+ * console for seeding and inspection. It is never handed to the code under test.
  */
 
 // pg-array-patch must be imported before any schema is loaded.
@@ -15,9 +28,8 @@ import '../../db/pg-array-patch'
 
 import { spawnSync } from 'node:child_process'
 import path from 'node:path'
-import { expect } from 'vitest'
+import { expect, vi } from 'vitest'
 import postgres from 'postgres'
-import { drizzle } from 'drizzle-orm/postgres-js'
 import { eq } from 'drizzle-orm'
 import { x25519 } from '@noble/curves/ed25519.js'
 import { bytesToHex, hexToBytes } from '@shared/encoding'
@@ -38,10 +50,35 @@ import type { TelephonyAdapter } from '../../telephony/adapter'
 import { notes } from '../../db/schema'
 import { requireDatabaseUrl } from '../helpers/database-url'
 
+/**
+ * The app's own database factory, loaded past any `vi.mock('../../db')` a suite
+ * installs. Seven suites replace the module with a bare `getDb` stub so the
+ * service factories they exercise resolve without a server database; the handle
+ * under test must still come from the real factory, so it is loaded as
+ * `importActual` rather than imported.
+ */
+const database = () => vi.importActual<typeof import('../../db')>('../../db')
+
 const REPO_ROOT = path.resolve(__dirname, '../../../..')
 const DATABASE_URL = requireDatabaseUrl()
 
 /** Stored records seal with no AAD; the label is bound as the HPKE info. */
+
+/**
+ * Temporal columns read as the text PostgreSQL prints, not as `Date`.
+ *
+ * `raw` used to be the very connection drizzle-orm/postgres-js wrapped, and drizzle
+ * installs pass-through parsers on its client, so a raw read returned `timestamptz`
+ * as full-precision text (microseconds). The suites' plaintext scans and
+ * microsecond-precision assertions read it that way; a plain postgres.js connection
+ * rounds to a millisecond `Date`.
+ */
+const temporalAsText = {
+  to: 0,
+  from: [1082, 1083, 1114, 1184],
+  serialize: (value: unknown) => String(value),
+  parse: (value: string) => value,
+}
 
 function urlFor(name: string): string {
   const url = new URL(DATABASE_URL)
@@ -214,18 +251,9 @@ export function freshHubDb(name: string): FreshHubDb {
         throw new Error(`migrations failed:\n${migrate.stdout}\n${migrate.stderr}`)
       }
 
-      sql = postgres(urlFor(DB_NAME), { max: 4 })
-      const db = drizzle(sql, { schema }) as unknown as Database
-      // drizzle-orm/postgres-js replaces serializers['3802'] (jsonb) with a
-      // transparent pass-through in construct(), assuming the column type
-      // already serialized the value. The bun-jsonb customType has no toDriver
-      // (correct for Bun SQL, which serializes natively), so raw objects would
-      // reach postgres.js's byte encoder and throw. Re-register a JSON
-      // serializer AFTER drizzle() so the same schema works on this driver.
-      // Strings pass through untouched, so this is a no-op for values already
-      // serialized by a toDriver (e.g. the test-jsonb vitest alias).
-      const serializers = (sql as unknown as { options: { serializers: Record<string, (v: unknown) => unknown> } }).options.serializers
-      serializers['3802'] = (v: unknown) => (typeof v === 'string' ? v : JSON.stringify(v))
+      sql = postgres(urlFor(DB_NAME), { max: 2, types: { temporalAsText } })
+      const { openDatabase } = await database()
+      const db = openDatabase(urlFor(DB_NAME), { name: `shred-test:${name}`, max: 4, idleTimeout: 0, acquireTimeoutMs: 10_000 })
       const identity = new IdentityService(db, undefined, 'a'.repeat(64))
       const audit = new AuditService(db)
       const erasure = new ErasureService(db, {
@@ -244,6 +272,7 @@ export function freshHubDb(name: string): FreshHubDb {
       dbRef.providerMedia = dbRef.recordings.eraser(async () => telephonyAdapter as TelephonyAdapter | null)
     },
     async teardown() {
+      if (dbRef.db) await (await database()).closeDatabase(dbRef.db)
       await sql?.end()
       const admin = postgres(DATABASE_URL, { max: 1 })
       try {

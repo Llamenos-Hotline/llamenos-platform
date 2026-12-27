@@ -270,8 +270,12 @@ describe('ProviderRecordingsService — recordings the provider holds without a 
     // #2309: the sweep also covers call recordings now; their residue is never
     // handed to the copy step or the provider either.
     await fresh.recordings.trackUnaddressable({ hubId, callId: 'u5', kind: 'call', adapter: ACCOUNT })
-    await fresh.db.update(schema.providerRecordings).set({ createdAt: new Date(Date.now() - 60 * 60 * 1000) })
-      .where(eq(schema.providerRecordings.hubId, hubId))
+    // Distinct ages: `listHeld` is oldest first, and two rows with one timestamp have no order.
+    // Which comes back first is then up to the driver's plan, not the product.
+    for (const [callId, minutesAgo] of [['u4', 61], ['u5', 60]] as const) {
+      await fresh.db.update(schema.providerRecordings).set({ createdAt: new Date(Date.now() - minutesAgo * 60 * 1000) })
+        .where(and(eq(schema.providerRecordings.hubId, hubId), eq(schema.providerRecordings.callId, callId)))
+    }
     const { deleted, resolve } = provider()
     const result = await fresh.recordings.eraser(resolve).retryPending(15 * 60 * 1000)
     expect(result.failed.filter(f => f.callId === 'u4' || f.callId === 'u5')).toEqual([])
