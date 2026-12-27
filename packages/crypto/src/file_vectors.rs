@@ -16,8 +16,8 @@ use serde_json::{json, Value};
 
 use crate::errors::CryptoError;
 use crate::file::{
-    check_root, file_sig_message, merkle_root, segment_hash, sign_file, summary_hash, verify_file,
-    FileLayout, SegmentOpener, SegmentSealer, PREFIX_LEN,
+    check_root, file_sig_message, merkle_root, plaintext_sha256, segment_hash, sign_file,
+    summary_blob_hash, verify_file, FileLayout, SegmentOpener, SegmentSealer, PREFIX_LEN,
 };
 use crate::vectors::{bytes32, rng};
 
@@ -98,8 +98,17 @@ pub(crate) fn generate_file() -> Value {
             .verifying_key()
             .to_bytes(),
     );
-    let summary = b"{\"name\":\"door.jpg\",\"mime\":\"image/jpeg\"}".to_vec();
-    let sh = summary_hash(&summary);
+    // The sealed summary tier blob, opaque here: the signature commits to its bytes.
+    let summary_blob = hex::encode({
+        let mut b = vec![0u8; 560];
+        for (i, c) in b.chunks_mut(32).enumerate() {
+            let h = bytes32(&mut r);
+            c.copy_from_slice(&h[..c.len()]);
+            let _ = i;
+        }
+        b
+    });
+    let sh = summary_blob_hash(&summary_blob).unwrap();
 
     let describe = |b: &Built| -> Value {
         let hashes: Vec<[u8; 32]> = b.segments.iter().map(|s| segment_hash(s)).collect();
@@ -113,7 +122,7 @@ pub(crate) fn generate_file() -> Value {
             "layout": layout_json(&b.layout),
             "segmentHashes": hashes.iter().map(hex::encode).collect::<Vec<_>>(),
             "merkleRoot": hex::encode(root),
-            "summaryPlaintext": String::from_utf8(summary.clone()).unwrap(),
+            "summaryBlob": summary_blob,
             "summaryHash": hex::encode(sh),
             "signerPubkey": signer_pk,
             "signature": hex::encode(sig),
@@ -124,7 +133,7 @@ pub(crate) fn generate_file() -> Value {
             v["segmentCiphertexts"] = json!(b.segments.iter().map(hex::encode).collect::<Vec<_>>());
         } else {
             v["plaintextPattern"] = json!("byte[j] = (j * 251 + 13) mod 256");
-            v["plaintextSha256"] = json!(hex::encode(summary_hash(&b.plaintext)));
+            v["plaintextSha256"] = json!(hex::encode(plaintext_sha256(&b.plaintext)));
         }
         v
     };
@@ -436,6 +445,10 @@ pub(crate) fn replay(fx: &Value) {
         }
         let root = merkle_root(&hashes).unwrap();
         assert_eq!(hex::encode(root), f["merkleRoot"].as_str().unwrap());
+        assert_eq!(
+            hex::encode(summary_blob_hash(f["summaryBlob"].as_str().unwrap()).unwrap()),
+            f["summaryHash"].as_str().unwrap()
+        );
         verify_file(
             &h32(&f["signerPubkey"]),
             f["hub"].as_str().unwrap(),
@@ -465,7 +478,7 @@ pub(crate) fn replay(fx: &Value) {
         match f.get("plaintext") {
             Some(p) => assert_eq!(hex::encode(&got), p.as_str().unwrap()),
             None => assert_eq!(
-                hex::encode(summary_hash(&got)),
+                hex::encode(plaintext_sha256(&got)),
                 f["plaintextSha256"].as_str().unwrap()
             ),
         }

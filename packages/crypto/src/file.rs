@@ -36,6 +36,7 @@ use zeroize::Zeroizing;
 
 use crate::crypto_format::{suite, CRYPTO_FORMAT_V2};
 use crate::errors::CryptoError;
+use crate::group_keys::{GroupRef, Keyring};
 use crate::hpke_envelope::decode_hex_exact;
 use crate::hub_chain::ChainHead;
 use crate::id_profile::check_id;
@@ -43,6 +44,7 @@ use crate::labels::{LABEL_V2_FILE_SEGMENT, LABEL_V2_FILE_SEGMENT_KEY, LABEL_V2_F
 use crate::sealed::{
     self, format_u16, lp, rej, DocRef, Header, ReaderSecret, Recipient, SealedTier, Tier,
 };
+use crate::thread_key::GenerationRecord;
 
 /// The plaintext bytes of every segment but the last (1 MiB).
 pub const SEGMENT_SIZE: u64 = 1 << 20;
@@ -291,6 +293,13 @@ impl Ctx {
 // ── The sealer and the opener ──
 
 /// Seals one file a segment at a time, in constant memory.
+///
+/// Each index is sealed exactly once: the nonce is `prefix ‖ i ‖ last`, so sealing
+/// two different plaintexts at one index under one key would reuse a GCM nonce.
+/// There is therefore no way to seal an arbitrary index. An upload that must
+/// start over (the source changed, the process died) mints a new file — a new
+/// DEK, prefix and id — and a retry of one HTTP request re-sends the ciphertext
+/// it already has, which the server accepts idempotently (spec §4.1).
 pub struct SegmentSealer {
     ctx: Ctx,
     next: u32,
@@ -335,11 +344,6 @@ impl SegmentSealer {
         let ct = self.ctx.seal(self.next, data)?;
         self.next += 1;
         Ok(ct)
-    }
-
-    /// Seal segment `i` (an upload resuming at segment granularity).
-    pub fn seal_at(&self, i: u32, data: &[u8]) -> Result<Vec<u8>, CryptoError> {
-        self.ctx.seal(i, data)
     }
 
     /// Whether every segment has been sealed.
@@ -476,6 +480,57 @@ pub fn file_open_stream(
     SegmentOpener::from_dek(&dek, hub, file, prefix, layout)
 }
 
+/// Mint a file for a client: the same as [`file_seal_stream`], but the `file`
+/// tier is sealed through the device's [`Keyring`] to the parent's declared
+/// `groups` and thread `generations`, under every guard a tier write has
+/// (`rotation_pending`, a memberless epoch, a reader-less set). The DEK is drawn
+/// here and never crosses the host boundary.
+pub fn keyring_file_seal_stream(
+    keyring: &Keyring,
+    hub: &str,
+    file: &str,
+    plaintext_size: u64,
+    groups: &[GroupRef],
+    threads: &[GenerationRecord],
+) -> Result<NewFile, CryptoError> {
+    let dek: Zeroizing<[u8; 32]> = Zeroizing::new(crate::rng::array()?);
+    let prefix: [u8; PREFIX_LEN] = crate::rng::array()?;
+    let sealer = SegmentSealer::from_dek(&dek, hub, file, prefix, plaintext_size)?;
+    let tier = keyring.seal_tier(&file_doc(hub, file), Tier::File, &dek[..], groups, threads)?;
+    Ok(NewFile { sealer, tier })
+}
+
+/// Open a file for a client through the device's [`Keyring`]: the first header of
+/// `headers` the device holds a secret for yields the DEK, which stays here.
+#[allow(clippy::too_many_arguments)]
+pub fn keyring_file_open_stream(
+    keyring: &Keyring,
+    hub: &str,
+    file: &str,
+    tier_blob_hex: &str,
+    headers: &[Header],
+    prefix_hex: &str,
+    plaintext_size: u64,
+    padded_size: u64,
+    segments: u32,
+) -> Result<SegmentOpener, CryptoError> {
+    let layout = FileLayout::from_parts(plaintext_size, padded_size, segments)?;
+    let prefix = decode_prefix(prefix_hex)?;
+    let dek_bytes = keyring.open_tier(
+        CRYPTO_FORMAT_V2,
+        &file_doc(hub, file),
+        Tier::File,
+        tier_blob_hex,
+        headers,
+    )?;
+    let dek: Zeroizing<[u8; 32]> = Zeroizing::new(
+        dek_bytes[..]
+            .try_into()
+            .map_err(|_| CryptoError::DecryptionFailed)?,
+    );
+    SegmentOpener::from_dek(&dek, hub, file, prefix, layout)
+}
+
 /// Parse the clear `prefix` column.
 pub fn decode_prefix(prefix_hex: &str) -> Result<[u8; PREFIX_LEN], CryptoError> {
     let b = decode_hex_exact("prefix", prefix_hex, PREFIX_LEN)?;
@@ -527,7 +582,7 @@ pub fn merkle_root(segment_hashes: &[[u8; 32]]) -> Result<[u8; 32], CryptoError>
 }
 
 /// The message an uploader signs:
-/// `utf8(L_V2_FILE_SIG) ‖ 0x00 ‖ lp(hub) ‖ lp(file) ‖ merkle_root ‖ H(summary plaintext)`.
+/// `utf8(L_V2_FILE_SIG) ‖ 0x00 ‖ lp(hub) ‖ lp(file) ‖ merkle_root ‖ H(summary blob)`.
 pub fn file_sig_message(
     hub: &str,
     file: &str,
@@ -546,9 +601,24 @@ pub fn file_sig_message(
     Ok(m)
 }
 
-/// `H(summary plaintext)`, the value the signature and the sealed metadata share.
-pub fn summary_hash(summary_plaintext: &[u8]) -> [u8; 32] {
-    Sha256::digest(summary_plaintext).into()
+/// `H(summary blob)`: SHA-256 of the bytes of the sealed `summary` tier blob.
+///
+/// The spec text commits to the summary PLAINTEXT. A bare hash of a guessable
+/// plaintext (a name, a MIME type, a size, a content hash) is a confirmation
+/// oracle for anyone who sees the signature row, which is the server. The sealed
+/// blob is ciphertext under a fresh DEK, so its hash confirms nothing, and the
+/// server can recompute it over the blob it stores: it checks that the signed
+/// summary is the summary it holds, and a summary swapped after signing breaks
+/// the signature for every reader.
+pub fn summary_blob_hash(summary_blob_hex: &str) -> Result<[u8; 32], CryptoError> {
+    let blob = crate::hpke_envelope::decode_hex_min("summary blob", summary_blob_hex, 1)?;
+    Ok(Sha256::digest(&blob).into())
+}
+
+/// SHA-256 of plaintext bytes: the `plaintext_sha256` commitment inside the sealed
+/// metadata, which a reader compares with the opened content (evidence step 5).
+pub fn plaintext_sha256(plaintext: &[u8]) -> [u8; 32] {
+    Sha256::digest(plaintext).into()
 }
 
 /// Sign a file with the uploader's device signing seed.
@@ -601,6 +671,101 @@ pub fn check_root(segment_hashes: &[[u8; 32]], stored_root: &[u8; 32]) -> Result
         ));
     }
     Ok(())
+}
+
+// ── The server's op surface (no keys, no content) ──
+
+fn hex32(field: &str, v: &str) -> Result<[u8; 32], CryptoError> {
+    let b = decode_hex_exact(field, v, 32)?;
+    let mut out = [0u8; 32];
+    out.copy_from_slice(&b);
+    Ok(out)
+}
+
+/// The server's file ops, JSON in and JSON out (`ffi_server::ffi_file`). The
+/// server holds no DEK and sees no plaintext: it checks a layout, computes a root
+/// from the segment hashes it stored, and verifies the uploader's signature.
+///
+/// | `op` | request | response |
+/// |---|---|---|
+/// | `layout` | `{paddedSize, segments}` | `{ciphertextLens: [first, last], segmentSize}` — refuses a padded size that is not a Padmé length or a count that does not cover it (`layout_mismatch`) |
+/// | `merkleRoot` | `{segmentHashes: [hex32]}` | `{root}` |
+/// | `verifySignature` | `{pubkey, hub, file, root, summaryHash, signature}` | `{ok: true}` or `signature_invalid` |
+/// | `summaryBlobHash` | `{summaryBlob}` | `{summaryHash}` |
+pub fn server_call(op: &str, request: serde_json::Value) -> Result<serde_json::Value, CryptoError> {
+    use serde_json::json;
+    let str_of = |k: &str| -> Result<&str, CryptoError> {
+        request
+            .get(k)
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| CryptoError::InvalidFormat(format!("file op {op}: {k} is required")))
+    };
+    Ok(match op {
+        "layout" => {
+            let padded = request
+                .get("paddedSize")
+                .and_then(|v| v.as_u64())
+                .ok_or_else(|| CryptoError::InvalidFormat("paddedSize is required".into()))?;
+            let segments = request
+                .get("segments")
+                .and_then(|v| v.as_u64())
+                .and_then(|v| u32::try_from(v).ok())
+                .ok_or_else(|| CryptoError::InvalidFormat("segments is required".into()))?;
+            if padded > MAX_FILE_SIZE || padme(padded) != padded {
+                return Err(rej("layout_mismatch", "paddedSize is not a Padmé length"));
+            }
+            json!({
+                "ciphertextLens": [
+                    ciphertext_len(padded, segments, 0)?,
+                    ciphertext_len(padded, segments, segments - 1)?
+                ],
+                "segmentSize": SEGMENT_SIZE,
+            })
+        }
+        "merkleRoot" => {
+            let hashes = request
+                .get("segmentHashes")
+                .and_then(|v| v.as_array())
+                .ok_or_else(|| CryptoError::InvalidFormat("segmentHashes is required".into()))?
+                .iter()
+                .map(|h| hex32("segmentHash", h.as_str().unwrap_or("")))
+                .collect::<Result<Vec<_>, _>>()?;
+            json!({ "root": hex::encode(merkle_root(&hashes)?) })
+        }
+        "verifySignature" => {
+            let sig =
+                crate::hpke_envelope::decode_hex_exact("signature", str_of("signature")?, 64)?;
+            verify_file(
+                &hex32("pubkey", str_of("pubkey")?)?,
+                str_of("hub")?,
+                str_of("file")?,
+                &hex32("root", str_of("root")?)?,
+                &hex32("summaryHash", str_of("summaryHash")?)?,
+                &sig,
+            )?;
+            json!({ "ok": true })
+        }
+        "summaryBlobHash" => {
+            json!({ "summaryHash": hex::encode(summary_blob_hash(str_of("summaryBlob")?)?) })
+        }
+        other => {
+            return Err(CryptoError::InvalidInput(format!(
+                "unknown file op {other}"
+            )))
+        }
+    })
+}
+
+/// [`server_call`] over `{"op": …, …rest}` JSON text.
+pub fn server_call_json(request_json: &str) -> Result<String, CryptoError> {
+    let mut v: serde_json::Value = serde_json::from_str(request_json)
+        .map_err(|e| CryptoError::InvalidFormat(format!("file request: {e}")))?;
+    let op = v
+        .as_object_mut()
+        .and_then(|o| o.remove("op"))
+        .and_then(|o| o.as_str().map(str::to_string))
+        .ok_or_else(|| CryptoError::InvalidFormat("file request has no op".into()))?;
+    Ok(serde_json::to_string(&server_call(&op, v)?)?)
 }
 
 #[cfg(test)]
@@ -709,5 +874,47 @@ mod tests {
         assert_ne!(a, merkle_root(&[h(1), h(2)]).unwrap());
         assert_ne!(a, merkle_root(&[h(1), h(2), h(3), h(3)]).unwrap());
         assert_eq!(merkle_root(&[]).unwrap_err().code(), "no_segments");
+    }
+
+    #[test]
+    fn the_server_surface_checks_layout_root_and_signature_without_keys() {
+        use serde_json::json;
+        let l = FileLayout::of(2_621_440).unwrap();
+        let ok = server_call(
+            "layout",
+            json!({"paddedSize": l.padded_size, "segments": l.segments}),
+        )
+        .unwrap();
+        assert_eq!(ok["ciphertextLens"][0], SEGMENT_SIZE + 16);
+        assert_eq!(ok["ciphertextLens"][1], SEGMENT_SIZE / 2 + 16);
+        // 2_621_441 is not a Padmé length; nor does 2 cover 2.5 MiB.
+        for bad in [
+            json!({"paddedSize": 2_621_441u64, "segments": 3}),
+            json!({"paddedSize": 2_621_440u64, "segments": 2}),
+        ] {
+            assert_eq!(
+                server_call("layout", bad).unwrap_err().code(),
+                "layout_mismatch"
+            );
+        }
+        let hashes: Vec<String> = (0..3u8).map(|b| hex::encode(segment_hash(&[b]))).collect();
+        let root = server_call("merkleRoot", json!({"segmentHashes": hashes})).unwrap();
+        let seed = [5u8; 32];
+        let pk = SigningKey::from_bytes(&seed).verifying_key().to_bytes();
+        let r = hex32("root", root["root"].as_str().unwrap()).unwrap();
+        let sh = [3u8; 32];
+        let sig = sign_file(&seed, "h1", "f1", &r, &sh).unwrap();
+        let req = |hub: &str| {
+            json!({"pubkey": hex::encode(pk), "hub": hub, "file": "f1",
+                   "root": hex::encode(r), "summaryHash": hex::encode(sh),
+                   "signature": hex::encode(sig)})
+        };
+        assert!(server_call("verifySignature", req("h1")).is_ok());
+        assert_eq!(
+            server_call("verifySignature", req("h2"))
+                .unwrap_err()
+                .code(),
+            "signature_invalid"
+        );
     }
 }
