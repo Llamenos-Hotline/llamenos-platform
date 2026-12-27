@@ -28,7 +28,6 @@ concurrency:
 permissions: {} # deny-all; per-job permissions below
 
 env:
-  BUN_VERSION: "1.5.0"
   TEST_ADMIN_PUBKEY: "79215a4c04f08fcd817c6f820c87169beb8cddf96dfa590a1315556b78af9183"
   # The X25519 HPKE recipient derived from the same test seed
   # (tests/api-helpers.ts ADMIN_SEED). A DIFFERENT key from TEST_ADMIN_PUBKEY,
@@ -74,9 +73,7 @@ jobs:
           sudo udevadm trigger --name-match=kvm
 
       - name: Setup Bun (for codegen)
-        uses: oven-sh/setup-bun@735343b667d3e6f658f44d0eca948eb6282f2b76 # v2.0.2
-        with:
-          bun-version: ${{ env.BUN_VERSION }}
+        uses: ./.github/actions/setup-bun
 
       - name: Install dependencies
         uses: ./.github/actions/bun-install

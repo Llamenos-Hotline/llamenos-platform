@@ -35,11 +35,15 @@
 # The checker comes from the BASE, the thing it judges from the PR head's git objects
 # (#3535). Checking out the head and running its copy of `notes-scope.ts` made the gate
 # fail with a usage error on any branch cut before `check-pr` existed, and would let a
-# branch that edits the checker decide its own verdict: a gate must not execute code
-# supplied by the thing under test. The head is fetched as objects only, never checked
-# out or run; `check-pr` reads it through `git diff`, so the diff is still the PR's
+# branch that edits the checker decide its own verdict. The head's tree is fetched as
+# objects only; `check-pr` reads it through `git diff`, so the diff is still the PR's
 # own, not the synthetic `refs/pull/N/merge` commit that would include main's changes.
-# The rules (knope.toml) are the base's too, so a PR cannot loosen its own gate.
+# The rules (knope.toml) are the base's too, so a PR cannot loosen its own gate there.
+#
+# One thing from the PR's side does run: the pinned Bun installer (#4111), taken from
+# the commit this workflow file itself comes from. A PR that edits it could reach the
+# verdict, exactly as a PR that edits this file could, so it is protected like this
+# file: CODEOWNERS and HIGH_IMPACT_PATHS name `.github/actions/setup-bun/`.
 #
 # Hosted runner, nothing from the repository's secrets: a fork PR must not execute
 # on our own infrastructure. Not a required check by itself; it informs the author.
@@ -63,17 +67,30 @@ jobs:
       pull-requests: read  # read the live title and body
     timeout-minutes: 10
     steps:
+      # Bun, pinned and checksum-verified (#4111), installed from this workflow
+      # file's own commit, where the pin (`bun-version:` here) came from before:
+      # the base checkout below may predate the installer. This runs code from the
+      # PR's side (see the header); it is one directory, and the base checkout then
+      # replaces the workspace. Same pattern as fleet-verify.yml.
+      - name: Fetch the pinned Bun installer (this workflow's own commit)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          path: .setup-bun
+          fetch-depth: 1
+          sparse-checkout: .github/actions/setup-bun
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: Setup Bun
+        uses: ./.setup-bun/.github/actions/setup-bun
+
       - name: Checkout the base (the checker and its rules; never the PR head)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.pull_request.base.ref }}
           # The merge base needs the history of both sides.
           fetch-depth: 0
-
-      - name: Setup Bun
-        uses: oven-sh/setup-bun@735343b667d3e6f658f44d0eca948eb6282f2b76 # v2.0.2
-        with:
-          bun-version: "1.5.0"
 
       - name: The commit this PR becomes has a type that fits its diff
         env:

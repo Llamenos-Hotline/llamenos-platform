@@ -23,8 +23,8 @@ ARG TARGETARCH
 
 # Stage 1: Install runtime deps
 FROM oven/bun:1.5.0@sha256:01967713f1169462f5d7a800801b3371a1061262bb44b9425a9049cee5d8eed8 AS deps
-# One Bun version everywhere (#3865): this runtime base, .mise.toml and every
-# workflow's bun-version pin the SAME version, enforced by
+# One Bun version everywhere (#3865): this runtime base, .mise.toml and CI's
+# installer (.github/actions/setup-bun) pin the SAME version, enforced by
 # scripts/ci/bun-version-pins.test.ts. Tests run on the Bun that ships.
 # Digest pinned; refresh it with scripts/update-image-digests.sh and bump
 # every pin together in one PR.

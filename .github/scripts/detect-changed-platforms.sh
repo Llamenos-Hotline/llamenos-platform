@@ -32,7 +32,13 @@ CHANGED_FILES=$(cat)
 # change to it gets the same "run everything" treatment as ci.yml itself —
 # anything narrower risks a broken rewrite of this script shipping with its
 # own blast radius silently gated to `false`.
-SHARED_DEPS_RE='^(packages/crypto/|packages/protocol/|packages/shared/|packages/i18n/|package\.json$|bun\.lock|\.mise\.toml$|tsconfig[^/]*\.json$|vitest[^/]*\.(config|setup)\.ts$|scripts/|\.github/workflows/ci\.yml$|\.github/scripts/detect-changed-platforms\.sh$)'
+#
+# .github/actions/setup-bun/ is here, and in every other expression that names
+# ci.yml, because it holds the Bun version and digests that were `env:` lines in
+# ci.yml and ios-e2e.yml until #4111. A Bun bump no longer edits those files, and
+# must still run what it ran when it did: every platform, and the FULL iOS tier.
+# guards.test.ts holds its flags equal to an unclassified ci.yml change's.
+SHARED_DEPS_RE='^(packages/crypto/|packages/protocol/|packages/shared/|packages/i18n/|package\.json$|bun\.lock|\.mise\.toml$|tsconfig[^/]*\.json$|vitest[^/]*\.(config|setup)\.ts$|scripts/|\.github/workflows/ci\.yml$|\.github/actions/setup-bun/|\.github/scripts/detect-changed-platforms\.sh$)'
 # Carved out of SHARED_DEPS_RE's `vitest*` catch-all: the vitest files whose
 # ONLY reader is `vitest run --config <that config>` (plus the config's own
 # `setupFiles`). Nothing else loads them — not tsc (tsconfig.json's `include`
@@ -147,7 +153,7 @@ IOS_RE='^apps/ios/'
 # fail-closed default only: a diff to it is narrowed by its parsed CONTENT
 # (`ci_yml_class` below, #3131) when the caller supplies both sides, and earns
 # exactly what this regex says when it does not.
-IOS_FULL_RE='^(apps/ios/|packages/crypto/|packages/protocol/|packages/i18n/|\.github/workflows/ci\.yml$|\.github/workflows/ios-e2e\.yml$|\.github/scripts/detect-changed-platforms\.sh$)'
+IOS_FULL_RE='^(apps/ios/|packages/crypto/|packages/protocol/|packages/i18n/|\.github/workflows/ci\.yml$|\.github/actions/setup-bun/|\.github/workflows/ios-e2e\.yml$|\.github/scripts/detect-changed-platforms\.sh$)'
 # `ios_compile` is the NARROW iOS question: "can this diff change what
 # `ios-compile-check` compiles?" It exists because `ios` is a blast-radius flag
 # (every SHARED_DEPS_RE hit sets it — `scripts/`, `packages/shared/`, the vitest
@@ -173,8 +179,9 @@ IOS_FULL_RE='^(apps/ios/|packages/crypto/|packages/protocol/|packages/i18n/|\.gi
 # runs `bun install --frozen-lockfile` and then codegen, so a dependency bump
 # can change the generated Swift. So are the composite action the job installs
 # through and the script behind it (#3312): an edit to either changes what the
-# install does.
-IOS_COMPILE_RE='^(apps/ios/|packages/crypto/|packages/protocol/|packages/i18n/|packages/shared/permissions\.ts$|package\.json$|bun\.lock|scripts/ci/patches/|tsconfig[^/]*\.json$|scripts/ci/mac-runner-disk-guard(-wait)?\.sh$|scripts/ci/mac-rust-toolchain\.sh$|scripts/ci/mac-rustup-init\.pins$|scripts/ci/ios-runtime\.(sh|pin)$|scripts/ci/bun-install-bounded\.sh$|\.github/actions/bun-install/action\.yml$|\.github/actions/mac-rust-toolchain/action\.yml$|\.github/workflows/ci\.yml$|\.github/scripts/detect-changed-platforms\.sh$)'
+# install does. Likewise the pinned Bun action and its installer (#4111): a Bun
+# bump or a digest change is a different toolchain for codegen.
+IOS_COMPILE_RE='^(apps/ios/|packages/crypto/|packages/protocol/|packages/i18n/|packages/shared/permissions\.ts$|package\.json$|bun\.lock|scripts/ci/patches/|tsconfig[^/]*\.json$|scripts/ci/mac-runner-disk-guard(-wait)?\.sh$|scripts/ci/mac-rust-toolchain\.sh$|scripts/ci/mac-rustup-init\.pins$|scripts/ci/ios-runtime\.(sh|pin)$|scripts/ci/bun-install-bounded\.sh$|\.github/actions/bun-install/action\.yml$|\.github/actions/setup-bun/(action\.yml|install\.sh)$|\.github/actions/mac-rust-toolchain/action\.yml$|\.github/workflows/ci\.yml$|\.github/scripts/detect-changed-platforms\.sh$)'
 ANDROID_RE='^apps/android/'
 # No `.github/workflows/desktop-e2e\.yml$` term: that workflow no longer
 # exists. Its chromium tier is ci.yml's `desktop-e2e` job, and ci.yml is in
@@ -278,9 +285,10 @@ ANSIBLE_RE='^deploy/ansible/'
 # Each one names the files a particular step actually reads, so the step can be
 # skipped when none of them changed. They are narrower than the platform flags
 # above and are never a reason for a job to start: a job's own `if:` still says
-# that. ci.yml and this script are inputs to every one of them — the step's
-# definition lives in the first and the classification in the second, and a gate
-# whose own definition changed has to run (the SITE_RE reasoning). They are
+# that. ci.yml, the pinned Bun action and this script are inputs to every one of
+# them — the step's definition lives in the first, the Bun it runs on in the
+# second and the classification in the third, and a gate whose own definition
+# changed has to run (the SITE_RE reasoning). They are
 # matched against the file NAME, with no ci.yml content class: several of the
 # tests below read ci.yml's raw text, so a comment-only edit is still an edit.
 #
@@ -291,7 +299,7 @@ ANSIBLE_RE='^deploy/ansible/'
 # Every regex below is checked against what its consumer really reads, not
 # trusted: tests/orchestrator/ci-tooling-inputs.test.ts derives the inputs from
 # the tests and guards themselves and fails when one is not matched here.
-CI_DEFINITION_RE='\.github/workflows/ci\.yml$|\.github/scripts/detect-changed-platforms\.sh$'
+CI_DEFINITION_RE='\.github/workflows/ci\.yml$|\.github/actions/setup-bun/|\.github/scripts/detect-changed-platforms\.sh$'
 # `ansible-validate`'s deploy-config steps: ansible-lint, and the Caddy-adapt and
 # ACME-contact guards (deploy/ansible/ci-guards/, `scope = "deploy-config"`).
 # `caddy adapt` renders every Caddy config under deploy/ and judges them with the
@@ -323,8 +331,9 @@ MIGRATION_TOOLING_RE="^(drizzle/|drizzle\.config\.ts$|scripts/|apps/worker/db/|o
 # workspace. README.md and the worker/sidecar entry points audit-dependency-trees.test.ts
 # names are fixtures for a regex, not reads, so they are NOT here.
 # bun-version-pins.test.ts (#3865) additionally reads .mise.toml, every tracked
-# Dockerfile (the oven/bun base pins and Dockerfile.ci-base's ARG BUN_VERSION) and the
-# telephony wire scripts' BUN_IMAGE, so a pin change anywhere runs the tier that judges
+# Dockerfile (the oven/bun base pins) and the telephony wire scripts' BUN_IMAGE, and
+# bun-pinned-install.test.ts (#4111) every tracked Dockerfile's Bun install (ci-base's
+# runs .github/actions/setup-bun/install.sh, which `.github/` covers), so a pin change anywhere runs the tier that judges
 # it. Each Dockerfile is named rather than matched by a bare `Dockerfile*` glob: the
 # break-it cases in ci-tooling-inputs.test.ts strike one name out and require the guard
 # to go red, which a catch-all alternative would make vacuous.
@@ -352,8 +361,9 @@ AUDIT_RE='(^|/)(package\.json|bun\.lockb?|package-lock\.json|npm-shrinkwrap\.jso
 # own suites; no other job looks at site/, and DOCS_ONLY_EXEMPT_RE only makes a
 # site change count as "not docs-only" — it names no suite. ci.yml is here because
 # the job's definition lives in it: a gate whose own definition changed has to run.
-# So is the composite action the job installs through (#3891).
-SITE_RE='^(site/|CHANGELOG\.md$|\.github/workflows/ci\.yml$|\.github/actions/bun-install/action\.yml$|scripts/ci/(bun-install-bounded|playwright-deps)\.sh$)'
+# So are the composite actions the job installs through (#3891), the pinned Bun
+# one and its installer included (#4111).
+SITE_RE='^(site/|CHANGELOG\.md$|\.github/workflows/ci\.yml$|\.github/actions/bun-install/action\.yml$|\.github/actions/setup-bun/(action\.yml|install\.sh)$|scripts/ci/(bun-install-bounded|playwright-deps)\.sh$)'
 # The fleet orchestrator has no backend/DB dependency and its safety-rail
 # tests run inside the backend-unit job (see that job's own comment in
 # ci.yml) — its own source and tests must gate that job too, independent of
@@ -377,7 +387,7 @@ SITE_RE='^(site/|CHANGELOG\.md$|\.github/workflows/ci\.yml$|\.github/actions/bun
 # entry of that list. Keep the two lists in step; the second half is the part that
 # fails when they are not.
 ORCHESTRATOR_NARROW_INPUTS_RE='\.github/(workflows|scripts)/|\.github/actions/bootstrap-backend/action\.yml$|\.gitignore$|CODEOWNERS$|knope\.toml$|package\.json$|vitest\.unit\.config\.ts$|tests/helpers/tmp\.ts$|deploy/docker/docker-compose(\.(dev|test))?\.yml$|apps/desktop/(build\.rs|linphone-sdk-checksums\.txt|tauri\.conf\.json|tauri\.voice\.(linux|windows)-x86_64\.conf\.json)$|docs/protocol/|docs/(REPRODUCIBLE_BUILDS\.md|deployment/(first-deploy|ios-distribution)\.md|runbooks/(android-release|desktop-update-release|mac-ci-runner-disk|mac-ci-runner-rust|trust-signoff)\.md)$|packages/crypto/Cargo\.toml$|packages/protocol/(package\.json|tools/(package\.json|trust-snapshot(-cli)?\.ts))$|scripts/(check-ecies-active\.sh|check-image-trust-sources\.sh|dev-bun\.sh|verify-build\.sh|ci/(mac-ci-work-volume|mac-runner-disk-guard|mac-rust-toolchain)\.sh|lib/(dev-server-secret|ios-build-data|server-hash-keys|worktree-db)\.sh|release/(promote-release|release-assets|sign-artifacts)\.sh)$|site/src/config\.ts$'
-ORCHESTRATOR_RE="^(orchestrator/|tests/orchestrator/|vitest\\.orchestrator\\.(config|setup)\\.ts\$|\\.claude/agents/|$ORCHESTRATOR_NARROW_INPUTS_RE)"
+ORCHESTRATOR_RE="^(orchestrator/|\\.github/actions/setup-bun/|tests/orchestrator/|vitest\\.orchestrator\\.(config|setup)\\.ts\$|\\.claude/agents/|$ORCHESTRATOR_NARROW_INPUTS_RE)"
 # The cross-platform BDD feature corpus (packages/test-specs/features/**)
 # and the one composite action every backend-bootstrapping job shares
 # (.github/actions/bootstrap-backend). Both are read directly by ci.yml's
