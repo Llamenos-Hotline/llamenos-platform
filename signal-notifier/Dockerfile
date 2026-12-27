@@ -19,7 +19,7 @@ ADD https://curl.se/ca/cacert.pem.sha256 /cacert.pem.sha256
 
 # The production runtime, pinned to the SAME image and digest as
 # deploy/docker/Dockerfile's `app-base`, and to the SAME Bun version as
-# .mise.toml and every workflow's bun-version pin (#3865) — see that file's
+# .mise.toml and CI's installer (#3865) — see that file's
 # `deps` stage; scripts/ci/bun-version-pins.test.ts fails on any divergence.
 #
 # The runtime selects a current Mozilla bundle below. Bun 1.3.5 still trusted

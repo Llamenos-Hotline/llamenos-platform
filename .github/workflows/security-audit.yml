@@ -71,9 +71,6 @@ concurrency:
 
 permissions: {}  # deny-all; per-job permissions below
 
-env:
-  BUN_VERSION: "1.5.0"
-
 jobs:
   # ─── JavaScript/TypeScript Dependency Audit ─────────────────
   # The five PR-eligible jobs below each carry the SAME release-PR exemption
@@ -101,9 +98,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Setup Bun
-        uses: oven-sh/setup-bun@735343b667d3e6f658f44d0eca948eb6282f2b76 # v2.0.2
-        with:
-          bun-version: ${{ env.BUN_VERSION }}
+        uses: ./.github/actions/setup-bun
 
       - name: Install dependencies
         uses: ./.github/actions/bun-install
@@ -216,9 +211,7 @@ jobs:
         run: pip install --require-hashes -r deploy/ansible/requirements.txt
 
       - name: Setup Bun
-        uses: oven-sh/setup-bun@735343b667d3e6f658f44d0eca948eb6282f2b76 # v2.0.2
-        with:
-          bun-version: ${{ env.BUN_VERSION }}
+        uses: ./.github/actions/setup-bun
 
       - name: Install Trivy
         uses: aquasecurity/setup-trivy@81e514348e19b6112ce2a7e3ecbafe19c1e1f567 # v0.3.1

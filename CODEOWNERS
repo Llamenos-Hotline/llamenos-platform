@@ -137,6 +137,10 @@ lefthook.yml                        @rhonda-rodododo
 # Sourced by fleet-verify.yml's merge_group reads, including the #1894 queue
 # guard (#2483): gate logic outside the workflow file, so owned like it.
 .github/scripts/gh-read.sh          @rhonda-rodododo
+# The pinned Bun installer every job runs (#4111). fleet-verify.yml, a required
+# gate, takes it from the head side of the diff and executes it, and it holds
+# the version and digests that used to sit in the workflow files: owned like them.
+.github/actions/setup-bun/          @rhonda-rodododo
 knope.toml                          @rhonda-rodododo
 
 # ─── scripts/: key generation, signing, installers, updater, and gates ──

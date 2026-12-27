@@ -50,9 +50,6 @@ concurrency:
 
 permissions: {} # deny-all; per-job permissions below
 
-env:
-  BUN_VERSION: "1.5.0"
-
 jobs:
   warm:
     name: Warm bun package cache
@@ -66,9 +63,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Setup Bun
-        uses: oven-sh/setup-bun@735343b667d3e6f658f44d0eca948eb6282f2b76 # v2.0.2
-        with:
-          bun-version: ${{ env.BUN_VERSION }}
+        uses: ./.github/actions/setup-bun
 
       - name: Install dependencies and save the cache
         uses: ./.github/actions/bun-install
