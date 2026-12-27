@@ -1084,8 +1084,9 @@ describe('rail: the release-commit guard never starves a pull_request/merge_grou
  * workflow file (`fleet-verify.yml`) whose `on:` block is `pull_request` +
  * `merge_group` only — neither has default-branch cache-write access, so
  * `hasDefaultBranchCacheWriteAccess` is false for every event this job can
- * be triggered by, full stop. `no-cache: true` is kept as defense in depth
- * (asserted below) but is not what CodeQL is actually satisfied by.
+ * be triggered by, full stop. Since #4111 the job installs Bun with the pinned
+ * action, which never asks the cache service for anything (asserted below as
+ * defense in depth), but that is not what CodeQL is actually satisfied by.
  *
  * fleet-review.yml's `review` job is deliberately NOT covered here: it never
  * executes HEAD code, only reads it as data for the review model (the "export
@@ -1160,10 +1161,11 @@ describe('rail: the job that executes the judged commit\'s code cannot be reache
       }
     })
 
-    it(`${job}'s "Setup Bun" step disables cache-save (no-cache: true) — defense in depth, not the CodeQL fix itself`, () => {
+    it(`${job}'s "Setup Bun" step uses the pinned action, which touches no cache — defense in depth, not the CodeQL fix itself`, () => {
       const setupBun = stepBlock(jobBlock(workflowYaml(file), job), 'Setup Bun')
-      expect(setupBun).toContain('oven-sh/setup-bun@')
-      expect(setupBun).toMatch(/\n\s*no-cache:\s*true\b/)
+      expect(setupBun).toContain('uses: ./.setup-bun/.github/actions/setup-bun')
+      const action = readFileSync(join(process.cwd(), '.github', 'actions', 'setup-bun', 'action.yml'), 'utf8')
+      expect(action, 'the pinned Bun action must not use the Actions cache (#4111)').not.toMatch(/actions\/cache/)
     })
   }
 

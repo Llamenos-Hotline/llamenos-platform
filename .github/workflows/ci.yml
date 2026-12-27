@@ -224,7 +224,7 @@ jobs:
         run: |
           set -euo pipefail
           echo '0.0.0.0 bun.sh' | sudo tee -a /etc/hosts >/dev/null
-          if curl --silent --show-error --max-time 10 --output /dev/null https://bun.sh/install; then
+          if curl --silent --show-error --max-time 10 --output /dev/null https://bun.sh/; then
             echo "::error::bun.sh is still reachable after the /etc/hosts block; the check below would prove nothing"
             exit 1
           fi
