@@ -1,0 +1,41 @@
+name: 'Setup Bun (pinned version, checksum-verified, from the GitHub release)'
+description: >-
+  Installs the Bun that install.sh pins, from its oven-sh/bun GitHub release asset,
+  after checking the archive against the SHA-256 pinned beside it, into a per-job
+  directory under RUNNER_TEMP, and puts it on PATH. Never contacts bun.sh and never
+  uses the Actions cache. The only way a workflow job installs Bun (#4111).
+
+# WHY (#4111): `oven-sh/setup-bun` downloads from bun.sh, and a bun.sh outage failed
+# every job without a warm tool cache at setup. The version, the source and the
+# digests live in install.sh, once, for every workflow and for Dockerfile.ci-base;
+# scripts/ci/bun-pinned-install.test.ts refuses any other install method.
+#
+# A local action resolves from the job's checkout, so a job must check out a tree
+# that carries this directory before this step. The judges that check out the BASE
+# (fleet-verify.yml, release-notes-scope.yml) fetch this directory from the commit
+# their own workflow file came from instead, which is where their Bun pin came from
+# before this action existed (a `bun-version:` input in that file).
+#
+# No inputs: the version is the one install.sh pins, so a caller cannot ask for
+# a different one.
+
+runs:
+  using: composite
+  steps:
+    - name: Install the pinned Bun and put it on PATH
+      shell: bash
+      run: |
+        set -euo pipefail
+        prefix="$RUNNER_TEMP/setup-bun"
+        action_dir="$GITHUB_ACTION_PATH"
+        # Windows (Git Bash): work in POSIX paths, hand PATH a Windows one.
+        if command -v cygpath >/dev/null 2>&1; then
+          prefix="$(cygpath -u "$prefix")"
+          action_dir="$(cygpath -u "$action_dir")"
+        fi
+        bash "$action_dir/install.sh" "$prefix"
+        if command -v cygpath >/dev/null 2>&1; then
+          cygpath -w "$prefix/bin" >> "$GITHUB_PATH"
+        else
+          echo "$prefix/bin" >> "$GITHUB_PATH"
+        fi

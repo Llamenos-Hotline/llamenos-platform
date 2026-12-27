@@ -38,6 +38,8 @@ on:
   pull_request:
     paths:
       - deploy/docker/Dockerfile.ci-base
+      # The image installs Bun with this script (#4111): a Bun bump builds it here.
+      - .github/actions/setup-bun/install.sh
       - .github/workflows/ci-base-image-nightly.yml
 
 concurrency:
