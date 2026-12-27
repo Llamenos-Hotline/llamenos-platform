@@ -49,7 +49,11 @@ export const completeSealedFileBodySchema = z.object({
 })
 export type CompleteSealedFileBody = z.infer<typeof completeSealedFileBodySchema>
 
-/** What a caller reads of a file row: the clear columns and the caller's own headers (never another's). */
+/**
+ * What a caller reads of a file row: the clear columns and the caller's own
+ * headers — a group header for each group the caller is a member of, and any
+ * thread header — never another group's.
+ */
 export const sealedFileResponseSchema = z.object({
   id: fileIdSchema,
   hubId: z.string(),

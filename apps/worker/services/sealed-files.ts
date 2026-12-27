@@ -35,6 +35,7 @@ import {
 } from '@protocol/schemas/sealed-files'
 import type { Database } from '../db'
 import { caseRecords, conversations, hubSettings, sealedFileSegments, sealedFileTombstones, sealedFiles } from '../db/schema'
+import type { SealedFileStatus } from '../db/schema/sealed-files'
 import type { BlobStorage } from '../types'
 import { createLogger } from '../lib/logger'
 import { deleteBlobPrefix } from '../lib/blob-prefix'
@@ -81,7 +82,7 @@ async function sha256Hex(bytes: Uint8Array): Promise<string> {
   return hex(await crypto.subtle.digest('SHA-256', bytes as BufferSource))
 }
 
-/** The caller's own part of a file's headers: those naming a group the caller reads through, never another's. */
+/** A file row as stored: every header of its tiers, and the segment indices held. Served only through {@link SealedFilesService.responseFor}, which narrows the headers to the caller's. */
 export interface StoredFile {
   row: FileRow
   headers: SealedHeader[]
@@ -233,7 +234,20 @@ export class SealedFilesService {
     return this.keys.isReader(row.hubId, caller, readers)
   }
 
-  toResponse(stored: StoredFile): SealedFileResponse {
+  /**
+   * What `caller` reads of a file: the clear columns and the caller's own
+   * headers only — a group header (`hk` 1) naming a group the caller is a
+   * member of per the chain, and a thread header (`hk` 2), which names the
+   * thread the caller reads as a reader of the parent. Another group's header is
+   * never served: the crate opens a tier through any one header its device holds
+   * a secret for, so the others are of no use to this caller.
+   */
+  async responseFor(stored: StoredFile, caller: string): Promise<SealedFileResponse> {
+    const mine = await this.keys.memberGroupIds(stored.row.hubId, caller)
+    return this.toResponse({ ...stored, headers: stored.headers.filter(h => h.hk !== 1 || mine.has(h.rid)) })
+  }
+
+  private toResponse(stored: StoredFile): SealedFileResponse {
     const { row, headers } = stored
     const tierOf = (tier: number, blob: string): SealedTier => ({ tier, blob, headers: headers.filter(h => h.tier === tier) })
     return {
@@ -359,14 +373,27 @@ export class SealedFilesService {
    * Delete one file: mark it `deleting` (it stops being served at once), delete
    * its blobs, confirm by listing that none remain, then its headers and row.
    * A failure leaves the row `deleting`, which {@link collect} retries.
+   *
+   * `from` is the status the caller decided on, and the move to `deleting` is a
+   * compare-and-set on it, as `complete` is on `pending`: an uploader's DELETE or
+   * the stale-upload collector judged a `pending` row, and a `complete` that
+   * lands in between must win, never lose the finished file. Returns `false`,
+   * deleting nothing, when the row no longer has that status or is gone. Without
+   * `from` (a files manager, a parent's deletion) the row goes whatever its status.
    */
-  async deleteFile(hubId: string, fileId: string): Promise<void> {
-    await this.db.update(sealedFiles).set({ status: 'deleting' }).where(and(eq(sealedFiles.id, fileId), eq(sealedFiles.hubId, hubId)))
+  async deleteFile(hubId: string, fileId: string, from?: SealedFileStatus): Promise<boolean> {
+    const marked = await this.db
+      .update(sealedFiles)
+      .set({ status: 'deleting' })
+      .where(and(eq(sealedFiles.id, fileId), eq(sealedFiles.hubId, hubId), from ? eq(sealedFiles.status, from) : undefined))
+      .returning({ id: sealedFiles.id })
+    if (marked.length === 0) return false
     await this.deletePrefix(filePrefix(hubId, fileId))
     await this.db.transaction(async (tx) => {
       await this.keys.deleteHeaders(tx, { hub: hubId, typeRef: 'file' }, [fileId])
       await tx.delete(sealedFiles).where(and(eq(sealedFiles.id, fileId), eq(sealedFiles.hubId, hubId)))
     })
+    return true
   }
 
   /** Delete the files attached to `parent`. A parent's deletion calls this BEFORE its own row goes, because the row's cascade removes file rows but not blobs. */
@@ -401,11 +428,16 @@ export class SealedFilesService {
       .select({ id: sealedFiles.id, hubId: sealedFiles.hubId })
       .from(sealedFiles)
       .where(and(eq(sealedFiles.status, 'pending'), lt(sealedFiles.createdAt, cutoff)))
-    for (const r of [...resumed, ...stale]) {
-      try {
-        await this.deleteFile(r.hubId, r.id)
-      } catch (e) {
-        logger.error('file deletion failed; it stays deleting and is retried', { fileId: r.id, error: e instanceof Error ? e.message : String(e) })
+    // Each row is deleted only if it still has the status it was selected by: a
+    // stale upload that completed after the select is kept.
+    let staleDeleted = 0
+    for (const [rows, from] of [[resumed, 'deleting'], [stale, 'pending']] as const) {
+      for (const r of rows) {
+        try {
+          if ((await this.deleteFile(r.hubId, r.id, from)) && from === 'pending') staleDeleted++
+        } catch (e) {
+          logger.error('file deletion failed; it stays deleting and is retried', { fileId: r.id, error: e instanceof Error ? e.message : String(e) })
+        }
       }
     }
     // Files whose rows went with a parent, a hub or a shred: the trigger left a
@@ -419,7 +451,7 @@ export class SealedFilesService {
         logger.error('tombstone collection failed; it is retried', { fileId: t.fileId, error: e instanceof Error ? e.message : String(e) })
       }
     }
-    return { stale: stale.length, resumed: resumed.length, orphaned: tombstones.length }
+    return { stale: staleDeleted, resumed: resumed.length, orphaned: tombstones.length }
   }
 
   /** Mark attachments taken by a message (the parent claims them). */

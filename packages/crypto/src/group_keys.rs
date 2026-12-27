@@ -2114,6 +2114,15 @@ impl Keyring {
 /// One mock-client step: `{device: {signingSeed, encryptionSeed, kemSeed},
 /// user, snapshot, request}` → `{answer}` or `{error, code}`, with the keyring
 /// after the step either way.
+///
+/// Besides the [`call`] ops, a mock client mints a file the way a client does,
+/// through the crate's file operation (a host's `sealTier` refuses the `file`
+/// tier, `file_key_not_host_sealable`): `fileSealStream` `{hub, file,
+/// plaintextSize, groups?, threads?}` → `{file: SealedTier, prefix, paddedSize,
+/// segments}`. It runs [`crate::file::keyring_file_seal_stream`], so the DEK is
+/// drawn and sealed in the crate and never answered. A caller-carried keyring
+/// has nowhere to keep the stateful sealer, so it is dropped (and the DEK with
+/// it): what a test uploads as segments is opaque to the key-less server.
 fn mock_client_call(request: Value) -> Result<Value, CryptoError> {
     #[derive(Deserialize)]
     #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -2158,7 +2167,11 @@ fn mock_client_call(request: Value) -> Result<Value, CryptoError> {
             ))
         }
     };
-    let result = call(&mut kr, &device, &r.user, &op, rest);
+    let result = if op == "fileSealStream" {
+        mock_file_seal_stream(&kr, rest)
+    } else {
+        call(&mut kr, &device, &r.user, &op, rest)
+    };
     let snapshot = serde_json::to_value(kr.to_snapshot())?;
     Ok(match result {
         Ok(answer) => json!({"answer": answer, "snapshot": snapshot}),
@@ -2166,6 +2179,37 @@ fn mock_client_call(request: Value) -> Result<Value, CryptoError> {
             json!({"error": format!("{}: {e}", e.code()), "code": e.code(), "snapshot": snapshot})
         }
     })
+}
+
+/// The mock client's `fileSealStream` ([`mock_client_call`]).
+fn mock_file_seal_stream(keyring: &Keyring, request: Value) -> Result<Value, CryptoError> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase", deny_unknown_fields)]
+    struct R {
+        hub: String,
+        file: String,
+        plaintext_size: u64,
+        #[serde(default)]
+        groups: Vec<GroupRef>,
+        #[serde(default)]
+        threads: Vec<GenerationRecord>,
+    }
+    let r: R = parse(request, "fileSealStream")?;
+    let minted = crate::file::keyring_file_seal_stream(
+        keyring,
+        &r.hub,
+        &r.file,
+        r.plaintext_size,
+        &r.groups,
+        &r.threads,
+    )?;
+    let layout = minted.sealer.layout();
+    Ok(json!({
+        "file": minted.tier,
+        "prefix": hex::encode(minted.sealer.prefix()),
+        "paddedSize": layout.padded_size,
+        "segments": layout.segments,
+    }))
 }
 
 // ── JSON surface (clients) ──

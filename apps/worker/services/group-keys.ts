@@ -267,6 +267,12 @@ export class GroupKeysService {
     return readers.some(ref => resolveGroup(view.groups, ref)?.members.includes(user) === true)
   }
 
+  /** The groups `user` is a member of at their current epochs, per the chain: the ids a group header (`hk` 1) of theirs names. */
+  async memberGroupIds(hubId: string, user: string, db: Reader = this.db): Promise<Set<string>> {
+    const view = await this.chainView(hubId, db)
+    return new Set(view.groups.filter(g => g.members.includes(user)).map(g => g.group))
+  }
+
   /**
    * Refuse a write whose headers do not cover every declared group at its
    * current epoch per the chain — but a group whose current epoch is

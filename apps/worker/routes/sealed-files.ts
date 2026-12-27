@@ -69,7 +69,7 @@ sealedFiles.post('/',
     }
     const stored = await services.sealedFiles.init(hubId, c.get('pubkey'), body)
     await audit(services.audit, 'fileUploadStarted', c.get('pubkey'), { fileId: body.fileId, segments: body.segments }, undefined, hubId)
-    return c.json(services.sealedFiles.toResponse(stored), 201)
+    return c.json(await services.sealedFiles.responseFor(stored, c.get('pubkey')), 201)
   },
 )
 
@@ -119,7 +119,7 @@ sealedFiles.post('/:fileId/complete',
     const services = c.get('services')
     const stored = await services.sealedFiles.complete(hubId, fileIdOf(c), c.get('pubkey'), c.get('devicePubkey'), c.req.valid('json').signature)
     await audit(services.audit, 'fileUploaded', c.get('pubkey'), { fileId: stored.row.id }, undefined, hubId)
-    return c.json(services.sealedFiles.toResponse(stored))
+    return c.json(await services.sealedFiles.responseFor(stored, c.get('pubkey')))
   },
 )
 
@@ -139,7 +139,7 @@ sealedFiles.get('/:fileId',
     const stored = await services.sealedFiles.find(pathHubId(c), fileIdOf(c))
     // A caller outside the parent's readers is told the file does not exist.
     if (!(await services.sealedFiles.callerReads(stored.row, c.get('pubkey')))) return c.json({ error: 'File not found' }, 404)
-    return c.json(services.sealedFiles.toResponse(stored))
+    return c.json(await services.sealedFiles.responseFor(stored, c.get('pubkey')))
   },
 )
 
@@ -180,6 +180,7 @@ sealedFiles.delete('/:fileId',
     summary: 'Delete a sealed file and its segments',
     responses: {
       200: { description: 'Deleted', content: { 'application/json': { schema: resolver(okResponseSchema) } } },
+      409: { description: 'The uploader\'s upload completed since it was read: only a files manager deletes it now' },
       ...authErrors,
       ...notFoundError,
     },
@@ -192,7 +193,12 @@ sealedFiles.delete('/:fileId',
     const manager = checkPermission(c.get('permissions'), 'files:manage-all')
     const own = stored.row.uploadedBy === c.get('pubkey') && stored.row.status === 'pending'
     if (!own && !manager) return c.json({ error: 'Forbidden' }, 403)
-    await services.sealedFiles.deleteFile(hubId, fileId)
+    // The uploader's right rests on the row being `pending`: the delete is a
+    // compare-and-set on it, so an upload that completed since the read is kept.
+    if (!(await services.sealedFiles.deleteFile(hubId, fileId, manager ? undefined : 'pending'))) {
+      if (manager) throw new ServiceError(404, 'File not found')
+      throw new ServiceError(409, 'The upload is not pending', 'upload_not_pending')
+    }
     await audit(services.audit, 'fileDeleted', c.get('pubkey'), { fileId }, undefined, hubId)
     return c.json({ ok: true })
   },
