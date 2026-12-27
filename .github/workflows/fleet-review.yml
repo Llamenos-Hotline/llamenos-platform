@@ -132,7 +132,9 @@ jobs:
       # swapping the box's default at the merge instant); installed Buns of
       # which none is the pin are a runner-image drift, reported loudly before
       # setup-bun fetches the pin; setup-bun's fetch is otherwise paid only
-      # when Bun is absent.
+      # when Bun is absent. setup-bun is the repo's pinned action (#4111): it
+      # fetches the pin from its GitHub release and checks the archive's
+      # SHA-256, never bun.sh.
       - name: Use the runner's own Bun when it is the pinned version
         id: host_bun
         continue-on-error: true
@@ -201,9 +203,7 @@ jobs:
         # #1887: a stalled download must free the one review runner in minutes,
         # never hold it for the job's whole timeout (#3887 restored this).
         timeout-minutes: 3
-        uses: oven-sh/setup-bun@735343b667d3e6f658f44d0eca948eb6282f2b76 # v2.0.2
-        with:
-          bun-version: ${{ env.BUN_VERSION }}
+        uses: ./.github/actions/setup-bun
 
       - name: Install dependencies (base lockfile, no install scripts)
         env:

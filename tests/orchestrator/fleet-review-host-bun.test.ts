@@ -25,8 +25,9 @@ afterAll(cleanupTmpDirs)
  *      swapping the box's default.
  *   2. When Bun exists but none is the pin, the probe step fails LOUDLY
  *      (`bun-version-mismatch`). It is `continue-on-error` (#3868): the job
- *      goes on to `setup-bun`, which fetches exactly the pin, so a review
- *      never runs on an unpinned toolchain.
+ *      goes on to `setup-bun` — the repo's pinned action (#4111), which
+ *      fetches exactly the pin from its GitHub release and checks its
+ *      SHA-256 — so a review never runs on an unpinned toolchain.
  *   3. `setup-bun` runs only when the probe did not report a usable Bun, and
  *      carries its own short `timeout-minutes`: a stalled download frees the
  *      single review runner in minutes, never the job's whole timeout
@@ -176,8 +177,11 @@ describe('rail: the host-Bun probe and the setup-bun fallback (#1887)', () => {
     expect(stepByName(PROBE_NAME)['continue-on-error']).toBe(true)
     const setup = stepByName(SETUP_NAME)
     expect(setup.if).toBe("steps.host_bun.outputs.usable != 'true'")
-    expect(setup.uses).toContain('oven-sh/setup-bun@')
-    expect(setup.with?.['bun-version']).toBe('${{ env.BUN_VERSION }}')
+    // #4111: the pinned action, whose version is install.sh's — the same pin
+    // as BUN_VERSION here (scripts/ci/bun-version-pins.test.ts holds both to
+    // .mise.toml), and no version input a caller could change.
+    expect(setup.uses).toBe('./.github/actions/setup-bun')
+    expect(setup.with).toBeUndefined()
     // The whole point of #1887's second half: a stalled download frees the
     // single review runner in minutes, never the job's whole timeout. The
     // merge of #3870 into #3868 dropped this assertion; #3887 restores it.

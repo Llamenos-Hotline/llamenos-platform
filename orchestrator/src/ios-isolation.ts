@@ -50,8 +50,8 @@
  *    tier they run), and every repo script those jobs run
  *    (`IOS_GATE_HARNESS` — bound to the workflow text by
  *    tests/orchestrator/ios-isolation.test.ts, transitively);
- *  - the toolchain the gate bootstraps on macOS: `bun.lock`, `.mise.toml`,
- *    `tsconfig*.json`, and `package.json` unless the only top-level keys that
+ *  - the toolchain the gate bootstraps on macOS: `bun.lock`, `.mise.toml`, the
+ *    pinned Bun action (`.github/actions/setup-bun/`), `tsconfig*.json`, and `package.json` unless the only top-level keys that
  *    changed are `version` and `scripts` and no changed script is one the
  *    gate runs (`IOS_GATE_BUN_SCRIPTS`, closed over `bun run` and pre/post
  *    hooks).
@@ -160,7 +160,7 @@ export function classifyIosGateFile(path: string): IosGateFileClass {
   if (path === IOS_E2E_YML) return { kind: 'content', check: 'ios-e2e-yml' }
   if (IOS_GATE_HARNESS.includes(path)) return { kind: 'risky', why: 'run by the queue-only iOS jobs' }
   if (path === 'package.json') return { kind: 'content', check: 'package-json' }
-  if (path === 'bun.lock' || path.startsWith('scripts/ci/patches/') || path === '.mise.toml' || /^tsconfig[^/]*\.json$/.test(path)) {
+  if (path === 'bun.lock' || path.startsWith('scripts/ci/patches/') || path === '.mise.toml' || path.startsWith('.github/actions/setup-bun/') || /^tsconfig[^/]*\.json$/.test(path)) {
     return { kind: 'risky', why: 'toolchain the iOS gate bootstraps on macOS' }
   }
   return { kind: 'inert' }
