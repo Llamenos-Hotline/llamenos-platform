@@ -57,7 +57,14 @@ CREATE INDEX "sealed_files_pending_idx" ON "sealed_files" USING btree ("status",
 CREATE UNIQUE INDEX "sealed_files_hub_id_id_idx" ON "sealed_files" USING btree ("hub_id","id");--> statement-breakpoint
 -- migration-safety: constrain column public.sealed_document_headers.tier because the previous release writes only tiers 1 to 7, and the widened check admits 1 to 8 (the file tier), so no row it writes is rejected
 ALTER TABLE "sealed_document_headers" ADD CONSTRAINT "sealed_document_headers_tier_known" CHECK ("sealed_document_headers"."tier" BETWEEN 1 AND 8);--> statement-breakpoint
-CREATE FUNCTION sealed_files_tombstone() RETURNS trigger AS $$
+-- Every statement is re-runnable. The runner applies a file statement by statement
+-- and records it only once all of them succeed, so a boot that dies partway through
+-- runs this whole file again on the next boot, and a database predating the ledger
+-- replays it once to reconcile; a bare CREATE FUNCTION / CREATE TRIGGER fails that
+-- retry on "already exists" (42710) and no pod could start again. OR REPLACE swaps
+-- each object in place, so sealed_files is never without its tombstone trigger
+-- during a retry — the same idiom as 20261031214240_scrub_caller_last4.sql.
+CREATE OR REPLACE FUNCTION sealed_files_tombstone() RETURNS trigger AS $$
 BEGIN
   INSERT INTO sealed_file_tombstones (file_id, hub_id) VALUES (OLD.id, OLD.hub_id) ON CONFLICT DO NOTHING;
   -- A document's headers go with it on every path, cascades included.
@@ -66,4 +73,4 @@ BEGIN
 END;
 $$ LANGUAGE plpgsql;
 --> statement-breakpoint
-CREATE TRIGGER sealed_files_tombstone AFTER DELETE ON sealed_files FOR EACH ROW EXECUTE FUNCTION sealed_files_tombstone();
+CREATE OR REPLACE TRIGGER sealed_files_tombstone AFTER DELETE ON sealed_files FOR EACH ROW EXECUTE FUNCTION sealed_files_tombstone();

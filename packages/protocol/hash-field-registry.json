@@ -375,6 +375,14 @@
         "symbol": "hashIdentifier"
       }
     },
+    "summaryHash": {
+      "derivation": "SHA-256 of the summary blob's bytes, computed by the crate (summary_blob_hash, exposed to the worker as the `summaryBlobHash` op). The uploader's device signature commits to it; init recomputes it from the blob it was given and refuses a mismatch, and every read forwards the stored column.",
+      "producer": {
+        "kind": "digest",
+        "file": "packages/crypto/src/file.rs",
+        "symbol": "summary_blob_hash"
+      }
+    },
     "tagHashes": {
       "derivation": "HMAC blind index of a tag under the hub's index key (blind_index, salt LABEL_BLIND_INDEX_KEY). Not implemented: every writer writes []. Real tokens come with per-hub versioned index keys (#2996 D7, #3025 E5). Registered as HMAC, not debt.",
       "producer": {
