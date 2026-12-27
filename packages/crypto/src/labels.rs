@@ -336,6 +336,19 @@ pub const LABEL_BAN_KEY_FINGERPRINT: &str = "llamenos:ban-key-fingerprint:v1";
 /// the member's role grants (`member_fingerprint`). Displayed only, never sent or stored.
 pub const LABEL_MEMBER_KEY_FINGERPRINT: &str = "llamenos:member-key-fingerprint:v1";
 
+/// The per-file segment key (#3245, files spec §3.1) — HKDF-SHA256 salt. Derives the AES-256-GCM
+/// key every segment of one file is sealed under from the file's DEK, with
+/// `info = lp(hub_id) ‖ lp(file_id)`, so the key is bound to its hub and file (`file`).
+pub const LABEL_V2_FILE_SEGMENT_KEY: &str = "llamenos:v2-file-segment-key:v1";
+
+/// One sealed file segment (#3245, files spec §3.1) — the first field of the segment AAD, which
+/// binds `(format, hub, file, index, last, segments)` so a segment opens only as itself (`file`).
+pub const LABEL_V2_FILE_SEGMENT: &str = "llamenos:v2-file-segment:v1";
+
+/// The uploader's signature over a file (#3245, files spec §5) — the signed message begins with
+/// this label, then `0x00`, `lp(hub)`, `lp(file)`, the ciphertext Merkle root and the summary hash.
+pub const LABEL_V2_FILE_SIG: &str = "llamenos:v2-file-sig:v1";
+
 /// Per-hub messaging-thread key derivation — HKDF info = `label:hubId` (or `label:global` for
 /// the hub-less webhook path). Derives the HMAC key behind a conversation's contact hash from
 /// the file-only MESSAGING_HASH_KEY, so one hub's thread hashes cannot be compared with another's.
@@ -803,6 +816,12 @@ pub const LABEL_REGISTRY: &[&str] = &[
     LABEL_BAN_KEY_FINGERPRINT, // 132
     // 133: Member key fingerprint an admin compares before approving (#3971)
     LABEL_MEMBER_KEY_FINGERPRINT, // 133
+    // 134: Per-file segment key derivation (#3245, files spec §3.1)
+    LABEL_V2_FILE_SEGMENT_KEY, // 134
+    // 135: One sealed file segment's AAD (#3245, files spec §3.1)
+    LABEL_V2_FILE_SEGMENT, // 135
+    // 136: Uploader signature over a file (#3245, files spec §5)
+    LABEL_V2_FILE_SIG, // 136
 ];
 
 /// Look up a label string by its registry index.
