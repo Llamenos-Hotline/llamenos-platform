@@ -107,6 +107,10 @@ export const HIGH_IMPACT_PATHS: readonly string[] = [
   // gate's logic, so it is owned like the workflow that sources it. Editing
   // it must need the same review as editing the guard inline would.
   '.github/scripts/gh-read.sh',
+  // The pinned Bun installer (#4111). fleet-verify.yml runs it from the head
+  // side of the diff, and the pin it holds used to be a line in the workflow
+  // files above, so an edit here must need the same review as one there.
+  '.github/actions/setup-bun/',
   'knope.toml',
   // The vitest configs. `fleet/verify` no longer loads a PR's copy of these
   // (verify.ts installs the base's bytes over it), but whatever lands on main

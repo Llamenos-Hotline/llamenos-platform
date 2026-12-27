@@ -32,8 +32,10 @@ After installing mise, one command installs all pinned versions:
 mise install     # installs Bun 1.5.0, JDK 17, Ruby 3.3
 ```
 
-**Bumping Bun:** one Bun version everywhere (#3865) — `.mise.toml`, every workflow
-pin and every shipped image move together in ONE PR, enforced by
+**Bumping Bun:** one Bun version everywhere (#3865) — `.mise.toml`, CI's installer
+(`.github/actions/setup-bun/install.sh`: the version and the digests that
+`scripts/ci/bun-release-digests.sh <version>` prints), every remaining `BUN_VERSION` and
+every shipped image move together in ONE PR, enforced by
 `scripts/ci/bun-version-pins.test.ts` (Dependabot ignores the base image for this
 reason). Refresh the image digests with `scripts/update-image-digests.sh` and
 paste them into every site that script names.

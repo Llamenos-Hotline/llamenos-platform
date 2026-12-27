@@ -101,9 +101,9 @@ jobs:
       # workflow file is executing, so it is exactly as trusted as the `run:`
       # scripts that source it (a PR able to change this file could change
       # those scripts directly), and the helper is live on the PR that
-      # introduces it, as the guard itself is. Nothing else from the head is
-      # read here; it still arrives only as data, below. merge_group only:
-      # on pull_request neither read happens.
+      # introduces it, as the guard itself is. The pinned Bun installer below is
+      # fetched the same way; the rest of the head arrives only as data.
+      # merge_group only: on pull_request neither read happens.
       - name: Fetch the shared gh-read retry helper (merge_group)
         if: github.event_name == 'merge_group'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -280,13 +280,17 @@ jobs:
           exit 1
 
       # Bun, pinned and checksum-verified, from its GitHub release (#4111): never
-      # from bun.sh, never through the Actions cache. The installer is taken from
-      # THIS WORKFLOW FILE'S OWN COMMIT (github.sha: the PR's merge commit, or the
-      # merge group's head), not from the base checkout below. That is where this
-      # job's Bun pin came from before (a `bun-version:` input in this file), so
-      # it adds nothing the workflow file could not already do itself; and it is what lets a PR that changes the pin, or introduces the
-      # installer, be judged with it. Fetched as one directory, nothing else; run
-      # before the base checkout, which then replaces the workspace.
+      # from bun.sh, never through the Actions cache.
+      #
+      # THIS RUNS CODE FROM THE HEAD SIDE. The installer is taken from this
+      # workflow file's own commit (github.sha: the PR's merge commit, or the
+      # merge group's head), not from the base checkout below, so a PR that edits
+      # install.sh runs its edit here, before anything is judged. That is what lets
+      # a PR that changes the pin, or introduces the installer, be judged with it.
+      # It is as trusted as this file, which comes from the same commit and could
+      # do the same inline, and it is protected like this file: CODEOWNERS and
+      # HIGH_IMPACT_PATHS name the directory (tests/orchestrator/guards.test.ts).
+      # One directory is fetched, before the base checkout replaces the workspace.
       - name: Fetch the pinned Bun installer (this workflow's own commit)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -300,9 +304,11 @@ jobs:
       - name: Setup Bun
         uses: ./.setup-bun/.github/actions/setup-bun
 
-      # The BASE commit, not the head. Everything the gate decides is computed
-      # from this tree: its git history, its orchestrator code, its lockfile,
-      # its node_modules. The commit under judgement never becomes code here.
+      # The BASE commit, not the head. The gate's logic and everything it installs
+      # come from this tree: its git history, its orchestrator code, its lockfile,
+      # its node_modules. From the head side this job executes only what is named
+      # above (the Bun installer and, in the queue, gh-read.sh) and, in the last
+      # step, the judged commit's own tests.
       - name: Checkout the PR BASE (trusted)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -310,9 +316,9 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      # The head arrives as DATA: fetched as an object, extracted with
+      # The head's tree arrives as DATA: fetched as an object, extracted with
       # `git archive | tar`. No `.git`, no checkout, nothing on a module path,
-      # nothing executed. verify-ci/review-ci refuse outright if a `.git` ever
+      # nothing executed by this step. verify-ci/review-ci refuse outright if a `.git` ever
       # appears in there — see headDirRefusal in ci.ts.
       - name: Export the PR head as data
         env:
@@ -330,8 +336,9 @@ jobs:
       #
       # Bounded and classified like every other install (#3312), but called as the
       # script itself and with NO cache restore: this job never asks the Actions
-      # cache service for anything (nor does the pinned Bun install), and the script is the one
-      # from the trusted BASE checkout. The install is a cold, fully verified one.
+      # cache service for anything (nor does the pinned Bun install), and the
+      # script is the one from the trusted BASE checkout. The install is a cold,
+      # fully verified one.
       - name: Install dependencies (base lockfile, no install scripts)
         env:
           BUN_INSTALL_IGNORE_SCRIPTS: '1'
