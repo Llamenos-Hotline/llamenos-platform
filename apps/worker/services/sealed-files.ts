@@ -2,6 +2,9 @@
  * v2 files (#3245, files spec #3007): the upload protocol, access, deletion and
  * collection of STREAM-sealed files.
  *
+ * - **The switch** ({@link SealedFilesOpts.format2Files}) is off by default: init,
+ *   the only place a file row is created, refuses `format_not_enabled` before it
+ *   reads or stores anything. Reads, deletion and collection do not depend on it.
  * - **Init** takes the file's two tiers, sealed by the client to the parent's
  *   declared readers (F1); the write guard is the one every v2 document has
  *   (`GroupKeysService.assertHeadersExactly`, or the fresh thread generation).
@@ -24,6 +27,7 @@ import { SEALED_TIER_NUMBER, ADMINS_GROUP, threadReadersFor, type SealedHeader, 
 import {
   DEFAULT_HUB_FILE_QUOTA_BYTES,
   DEFAULT_MAX_FILE_BYTES,
+  FORMAT_NOT_ENABLED_CODE,
   MAX_SEGMENT_CIPHERTEXT_BYTES,
   PENDING_UPLOAD_TTL_MS,
   filePrefix,
@@ -89,11 +93,22 @@ export interface StoredFile {
   received: number[]
 }
 
+export interface SealedFilesOpts {
+  /**
+   * Whether init accepts format-2 files. Off unless the server's own code turns
+   * it on: no client opens format 2 yet, and a client must never list a file it
+   * cannot open. It is not a deployment setting. The client stage of #3245 turns
+   * it on in the change that ships the readers and deletes the format-1 writers.
+   */
+  format2Files?: boolean
+}
+
 export class SealedFilesService {
   constructor(
     private readonly db: Database,
     private readonly keys: GroupKeysService,
     private readonly blobs?: BlobStorage,
+    private readonly opts: SealedFilesOpts = {},
   ) {}
 
   private blobStore(): BlobStorage {
@@ -138,6 +153,9 @@ export class SealedFilesService {
   }
 
   async init(hubId: string, caller: string, body: InitSealedFileBody): Promise<StoredFile> {
+    if (this.opts.format2Files !== true) {
+      throw new ServiceError(400, 'This server does not accept format-2 files yet', FORMAT_NOT_ENABLED_CODE)
+    }
     if (body.summary.tier !== SEALED_TIER_NUMBER.summary) throw new V2RejectedError('tier_mismatch', 'The summary is the summary tier')
     if (body.file.tier !== SEALED_TIER_NUMBER.file) throw new V2RejectedError('tier_mismatch', 'The content key is the file tier')
     // The layout is the crate's: a padded size that is not a Padmé length, or a

@@ -25,6 +25,14 @@ export const sealedFileParentSchema = z.discriminatedUnion('kind', [
 ])
 export type SealedFileParent = z.infer<typeof sealedFileParentSchema>
 
+/**
+ * The `code` of the init refusal (HTTP 400) by a server whose format-2 switch is
+ * off, which is the default: files are format 1 (`/uploads`) until every client
+ * can open format 2, so that no client lists a file it cannot open. Nothing is
+ * stored when an init is refused, and a retry of it is refused the same way.
+ */
+export const FORMAT_NOT_ENABLED_CODE = 'format_not_enabled' as const
+
 export const initSealedFileBodySchema = z.object({
   fileId: fileIdSchema,
   parent: sealedFileParentSchema,

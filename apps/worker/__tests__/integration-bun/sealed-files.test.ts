@@ -12,25 +12,34 @@
  * - access: a member of the parent's readers reads it, nobody else does;
  * - quota and per-file maximum are 413s, never truncation;
  * - deletion leaves NOTHING under the prefix, proved by listing the bucket: a
- *   file, its parent, its hub, and a stale pending upload.
+ *   file, its parent, its hub, and a stale pending upload;
+ * - the format-2 switch: off by default, when init is refused
+ *   `format_not_enabled` through the real routes and stores nothing, while a
+ *   format-1 upload runs to completion. Every other test here turns it on.
  *
  * Needs DATABASE_URL (a per-run database, #2912). MUST run under `bun test`.
  */
 import { afterAll, describe, expect, it } from 'bun:test'
-import { eq, inArray } from 'drizzle-orm'
+import { and, eq, inArray } from 'drizzle-orm'
+import { Hono } from 'hono'
 import { ed25519, x25519 } from '@noble/curves/ed25519.js'
 import { ml_kem768_x25519 } from '@noble/post-quantum/hybrid.js'
 import { sha256 } from '@noble/hashes/sha2.js'
 import { bytesToHex, hexToBytes, randomBytes } from '@noble/hashes/utils.js'
 import '../../db/pg-array-patch'
 import { createDatabase } from '../../db'
-import { auditLog, conversations, envelopeRevocationJobs, hubSettings, hubs, sealedFileTombstones, sealedFiles, sigchainLinks, users } from '../../db/schema'
+import { auditLog, conversations, envelopeRevocationJobs, files as format1Files, hubSettings, hubs, sealedDocumentHeaders, sealedFileTombstones, sealedFiles, sigchainLinks, users } from '../../db/schema'
+import { createServices } from '../../services'
 import { createSettingsDomain } from '../../services/settings-domain'
 import { HubChainService } from '../../services/hub-chain'
 import { GroupKeysService, V2RejectedError } from '../../services/group-keys'
 import { ConversationsService } from '../../services/conversations'
 import { SealedFilesService } from '../../services/sealed-files'
-import { ServiceError } from '../../services/service-error'
+import { ServiceError, serviceErrorBody } from '../../services/service-error'
+import { hubContext } from '../../middleware/hub'
+import filesRoutes from '../../routes/files'
+import sealedFilesRoutes from '../../routes/sealed-files'
+import uploadsRoutes from '../../routes/uploads'
 import { appendValidatedSigchainLink } from '../../services/crypto-keys'
 import { messagingContactHash } from '../../lib/messaging-contact-hash'
 import { fileServerCall, v2ServerCallJson } from '@llamenos/crypto/ffi'
@@ -39,8 +48,8 @@ import { bundlePermsHashMock, newHubGenesisMock, signHubLinkMock } from '../../.
 import type { ChainHead, HubChainLink } from '@protocol/schemas/hub-chain'
 import { respondersGroup, threadReadersFor, type GroupGrant, type GroupRef, type SealedTier, type V2Rotation } from '@protocol/schemas/sealed'
 import { filePrefix, hubPrefix, segmentKey, type InitSealedFileBody } from '@protocol/schemas/sealed-files'
-import type { BlobStorage } from '../../types'
-import { CATALOG_VERSION, DEFAULT_ROLES, expandPermissions } from '@shared/permissions'
+import type { AppEnv, BlobStorage } from '../../types'
+import { CATALOG_VERSION, DEFAULT_ROLES, expandPermissions, resolvePermissions, type Role } from '@shared/permissions'
 import { requireDatabaseUrl } from '../helpers/database-url'
 
 const db = createDatabase(requireDatabaseUrl())
@@ -68,7 +77,8 @@ function memoryBucket(): BlobStorage & { keys(): string[] } {
   }
 }
 const bucket = memoryBucket()
-const files = new SealedFilesService(db, keys, bucket)
+// The format-2 switch is off by default; these tests are of what it turns on.
+const files = new SealedFilesService(db, keys, bucket, { format2Files: true })
 
 const createdUsers: string[] = []
 const createdHubs: string[] = []
@@ -359,7 +369,7 @@ describe('v2 files at the server boundary', () => {
     const body = initBody(hubId, admin, { kind: 'entity_field' }, [ADMINS], 100)
     await upload(hubId, admin, body)
     // A store whose deletes are acknowledged and not performed.
-    const lying = new SealedFilesService(db, keys, { ...bucket, delete: async () => {} })
+    const lying = new SealedFilesService(db, keys, { ...bucket, delete: async () => {} }, { format2Files: true })
     expect(await refusal(lying.deleteFile(hubId, body.fileId))).toMatch(/acknowledged deleting/)
     const [row] = await db.select().from(sealedFiles).where(eq(sealedFiles.id, body.fileId))
     expect(row?.status).toBe('deleting')
@@ -502,4 +512,120 @@ describe('v2 files at the server boundary', () => {
     await files.collect()
     expect(await listed(hubPrefix(other))).toEqual([])
   }, SCENARIO_MS * 2)
+})
+
+const ESCROW = bytesToHex(x25519.getPublicKey(randomBytes(32)))
+const ROLES: Role[] = DEFAULT_ROLES.map(r => ({ ...r, createdAt: '2026-01-01T00:00:00Z', updatedAt: '2026-01-01T00:00:00Z' }))
+
+/** The three files routers as `app.ts` mounts them under a hub, behind the real `hubContext`, over `createServices` with or without the switch. */
+function requester(hubId: string, opts: { format2Files?: boolean }) {
+  const services = createServices(db, { blobStorage: bucket, env: { ADMIN_DECRYPTION_PUBKEY: ESCROW }, ...opts })
+  return async (caller: Client, method: string, path: string, body?: unknown): Promise<{ status: number; json: Record<string, unknown> }> => {
+    const user = await services.identity.getUserInternal(caller.pubkey)
+    if (!user) throw new Error(`no user ${caller.name}`)
+    const app = new Hono<AppEnv>()
+    app.onError((err, c) => {
+      if (err instanceof ServiceError) return c.json(serviceErrorBody(err), err.status as 400)
+      throw err
+    })
+    app.use('*', async (c, next) => {
+      c.set('pubkey', caller.pubkey)
+      c.set('devicePubkey', caller.pubkey)
+      c.set('user', user)
+      c.set('allRoles', ROLES)
+      c.set('permissions', resolvePermissions(user.roles, ROLES))
+      c.set('services', services)
+      await next()
+    })
+    const hubScoped = new Hono<AppEnv>()
+    hubScoped.use('*', hubContext)
+    hubScoped.route('/uploads', uploadsRoutes)
+    hubScoped.route('/files', sealedFilesRoutes)
+    hubScoped.route('/files', filesRoutes)
+    app.route('/hubs/:hubId', hubScoped)
+    const raw = body instanceof Uint8Array
+    const res = await app.request(`/hubs/${hubId}${path}`, {
+      method,
+      headers: body === undefined || raw ? {} : { 'Content-Type': 'application/json' },
+      body: body === undefined ? undefined : raw ? (body as Uint8Array<ArrayBuffer>) : JSON.stringify(body),
+    }, { BLOB_STORAGE: bucket, ADMIN_DECRYPTION_PUBKEY: ESCROW })
+    const text = await res.text()
+    return { status: res.status, json: res.headers.get('Content-Type')?.includes('json') ? JSON.parse(text) as Record<string, unknown> : { text } }
+  }
+}
+
+/** Everything a format-2 init writes for this hub: rows, headers, blobs and the audit entry. */
+async function format2Writes(hubId: string) {
+  return {
+    rows: (await db.select().from(sealedFiles).where(eq(sealedFiles.hubId, hubId))).length,
+    headers: (await db.select().from(sealedDocumentHeaders).where(and(eq(sealedDocumentHeaders.hubId, hubId), eq(sealedDocumentHeaders.typeRef, 'file')))).length,
+    blobs: (await listed(hubPrefix(hubId))).length,
+    audits: (await db.select().from(auditLog).where(and(eq(auditLog.hubId, hubId), eq(auditLog.action, 'fileUploadStarted')))).length,
+  }
+}
+const NOTHING = { rows: 0, headers: 0, blobs: 0, audits: 0 }
+
+describe('the format-2 switch', () => {
+  async function smsThread(hubId: string): Promise<string> {
+    const conv = await conversationsService.handleIncoming(
+      { channelType: 'sms', externalId: `ext-${crypto.randomUUID()}`, senderIdentifier: '+15550003333', body: 'hi', timestamp: new Date().toISOString() },
+      messagingContactHash('+15550003333', hubId, 'f'.repeat(64)),
+      hubId,
+    )
+    return conv.conversationId
+  }
+
+  it('is off by default: no parent takes a format-2 file, and a refusal stores nothing', async () => {
+    const { hubId, admin, vol } = await hub()
+    const off = requester(hubId, {})
+    const conversationId = await smsThread(hubId)
+    const attempts: [Client, InitSealedFileBody][] = [
+      [admin, initBody(hubId, admin, { kind: 'entity_field' }, [ADMINS], 100)],
+      [admin, initBody(hubId, admin, { kind: 'conversation', conversationId }, threadReadersFor('sms', null), 100)],
+      [admin, initBody(hubId, admin, { kind: 'case_record', caseRecordId: crypto.randomUUID() }, [ADMINS], 100)],
+      // A volunteer's `files:upload` is no way round it either.
+      [vol, initBody(hubId, vol, { kind: 'entity_field' }, [ADMINS], 100)],
+    ]
+    for (const [caller, body] of attempts) {
+      const res = await off(caller, 'POST', '/files', body)
+      expect({ status: res.status, code: res.json.code }, `${caller.name} on ${body.parent.kind}`).toEqual({ status: 400, code: 'format_not_enabled' })
+      // With no row there is nothing for the later steps to finish.
+      expect((await off(caller, 'PUT', `/files/${body.fileId}/segments/0`, segmentBytes(body.paddedSize, body.segments)[0])).status).toBe(404)
+      expect((await off(caller, 'POST', `/files/${body.fileId}/complete`, { signature: '00'.repeat(64) })).status).toBe(404)
+    }
+    expect(await format2Writes(hubId)).toEqual(NOTHING)
+    // The service's own default is the same, whoever constructs it.
+    expect(await refusal(new SealedFilesService(db, keys, bucket).init(hubId, admin.pubkey, attempts[0]![1]))).toBe('400:format_not_enabled')
+    expect(await format2Writes(hubId)).toEqual(NOTHING)
+  }, SCENARIO_MS)
+
+  it('on, takes the same upload through the routes to a complete file its readers fetch', async () => {
+    const { hubId, admin } = await hub()
+    const body = initBody(hubId, admin, { kind: 'conversation', conversationId: await smsThread(hubId) }, threadReadersFor('sms', null), 100)
+    expect((await requester(hubId, {})(admin, 'POST', '/files', body)).json.code).toBe('format_not_enabled')
+    const on = requester(hubId, { format2Files: true })
+    // The very body the default refused: only the switch stood in its way.
+    expect((await on(admin, 'POST', '/files', body)).status).toBe(201)
+    expect(await format2Writes(hubId)).toMatchObject({ rows: 1, audits: 1 })
+    const segs = segmentBytes(body.paddedSize, body.segments)
+    for (const [i, seg] of segs.entries()) expect((await on(admin, 'PUT', `/files/${body.fileId}/segments/${i}`, seg)).status).toBe(200)
+    const done = await on(admin, 'POST', `/files/${body.fileId}/complete`, { signature: await sign(admin, hubId, body.fileId, body, segs) })
+    expect([done.status, done.json.status]).toEqual([200, 'complete'])
+    expect((await on(admin, 'GET', `/files/${body.fileId}`)).json.id).toBe(body.fileId)
+  }, SCENARIO_MS)
+
+  it('off, leaves a format-1 upload working end to end', async () => {
+    const { hubId, admin } = await hub()
+    const off = requester(hubId, {})
+    const init = await off(admin, 'POST', '/uploads/init', {
+      totalSize: 5, totalChunks: 1, owner: { kind: 'entity_field' },
+      recipientEnvelopes: [{ pubkey: ESCROW, enc: 'b'.repeat(64), ct: 'c'.repeat(96) }],
+    })
+    expect(init.status).toBe(200)
+    const id = String(init.json.uploadId)
+    expect((await off(admin, 'PUT', `/uploads/${id}/chunks/0`, new TextEncoder().encode('bytes'))).status).toBe(200)
+    expect((await off(admin, 'POST', `/uploads/${id}/complete`)).status).toBe(200)
+    expect((await off(admin, 'GET', `/files/${id}/content`)).json.text).toBe('bytes')
+    expect((await db.select({ status: format1Files.status }).from(format1Files).where(eq(format1Files.id, id)))).toEqual([{ status: 'complete' }])
+  }, SCENARIO_MS)
 })
