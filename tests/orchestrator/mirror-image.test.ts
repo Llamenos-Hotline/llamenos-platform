@@ -109,6 +109,12 @@ describe('mirror-image.sh', () => {
     expect(r.code).toBe(1)
     expect(r.calls.some((c) => c.startsWith('oras cp'))).toBe(false)
     expect(mirror(['--digest', SRC, '1.2.3', DEST]).code).toBe(0)
+    // an empty or malformed pin is a usage error, never a silently skipped check
+    for (const bad of ['', 'sha256:abc', `sha256:${'A'.repeat(64)}`, SRC.replace('sha256:', '')]) {
+      const r2 = mirror(['--digest', bad, '1.2.3', DEST])
+      expect(r2.code, `--digest '${bad}'`).toBe(2)
+      expect(r2.calls.some((c) => c.startsWith('oras cp'))).toBe(false)
+    }
   })
 
   it('refuses a v-prefixed version, a tagged destination and a missing argument', () => {
