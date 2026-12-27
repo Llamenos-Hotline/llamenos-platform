@@ -1669,6 +1669,46 @@ fn hub_chain_vectors_open_through_verify_hub_chain() {
     }
 }
 
+/// #3634: the reused-epoch-key check is keyed on the decoded key bytes.
+/// A key that differs from an already-named one in a single byte is a new key,
+/// and is accepted; the same key is still refused. (The last byte is in the
+/// X25519 half of an X-Wing key, where any 32 bytes are a valid key.)
+#[test]
+fn an_epoch_key_one_byte_from_a_named_one_is_a_new_key() {
+    let f = load(HUB_CHAIN_PATH);
+    let mut r = rng("llamenos v2 vectors: hub-chain");
+    let devices: Vec<DeviceSecrets> = (0..4).map(|_| dev(&mut r)).collect();
+    for name in [
+        "removal-epoch-reuses-previous-pk",
+        "epoch-reuses-another-groups-pk",
+    ] {
+        let case = f["negatives"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|n| n["name"] == name)
+            .unwrap_or_else(|| panic!("{name} is not a negative vector"));
+        let input = hub_case_input(&f, case);
+        let err = hub_chain::verify_hub_chain(&input).expect_err(name);
+        assert_eq!(err.code(), "chain_key_reused", "{name}");
+
+        let last = input.links.last().unwrap();
+        let signer = devices
+            .iter()
+            .find(|d| pk(d) == last.signer_device)
+            .expect("signed by a generator device");
+        let mut pk_hex = last.body["pk"].as_str().unwrap().to_string();
+        let tail = pk_hex.pop().unwrap();
+        pk_hex.push(if tail == '0' { '1' } else { '0' });
+        let mut body = last.body.clone();
+        body["pk"] = json!(pk_hex);
+        let mut links = input.links[..input.links.len() - 1].to_vec();
+        links.push(resign(last, signer, body));
+        hub_chain::verify_hub_chain(&HubChainInput { links, ..input })
+            .unwrap_or_else(|e| panic!("{name}: a key one byte apart was refused: {e}"));
+    }
+}
+
 /// #3725: the reason the crate's rotation-pending list tells a client to sign
 /// is the verifier's derived reason, and the verifier accepts it and nothing
 /// else — but `device` from a signer whose link first pins their own removal
