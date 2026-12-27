@@ -8,9 +8,10 @@ CREATE TABLE "sealed_file_segments" (
 );
 --> statement-breakpoint
 CREATE TABLE "sealed_file_tombstones" (
-	"file_id" text PRIMARY KEY NOT NULL,
+	"file_id" text NOT NULL,
 	"hub_id" text NOT NULL,
-	"deleted_at" timestamp with time zone DEFAULT now() NOT NULL
+	"deleted_at" timestamp with time zone DEFAULT now() NOT NULL,
+	CONSTRAINT "sealed_file_tombstones_hub_id_file_id_pk" PRIMARY KEY("hub_id","file_id")
 );
 --> statement-breakpoint
 CREATE TABLE "sealed_files" (
@@ -54,11 +55,13 @@ CREATE INDEX "sealed_files_conversation_idx" ON "sealed_files" USING btree ("con
 CREATE INDEX "sealed_files_case_record_idx" ON "sealed_files" USING btree ("case_record_id");--> statement-breakpoint
 CREATE INDEX "sealed_files_pending_idx" ON "sealed_files" USING btree ("status","created_at");--> statement-breakpoint
 CREATE UNIQUE INDEX "sealed_files_hub_id_id_idx" ON "sealed_files" USING btree ("hub_id","id");--> statement-breakpoint
-ALTER TABLE "sealed_document_headers" ADD CONSTRAINT "sealed_document_headers_tier_known" CHECK ("sealed_document_headers"."tier" BETWEEN 1 AND 8);
---> statement-breakpoint
+-- migration-safety: constrain column public.sealed_document_headers.tier because the previous release writes only tiers 1 to 7, and the widened check admits 1 to 8 (the file tier), so no row it writes is rejected
+ALTER TABLE "sealed_document_headers" ADD CONSTRAINT "sealed_document_headers_tier_known" CHECK ("sealed_document_headers"."tier" BETWEEN 1 AND 8);--> statement-breakpoint
 CREATE FUNCTION sealed_files_tombstone() RETURNS trigger AS $$
 BEGIN
   INSERT INTO sealed_file_tombstones (file_id, hub_id) VALUES (OLD.id, OLD.hub_id) ON CONFLICT DO NOTHING;
+  -- A document's headers go with it on every path, cascades included.
+  DELETE FROM sealed_document_headers WHERE hub_id = OLD.hub_id AND type_ref = 'file' AND doc_id = OLD.id;
   RETURN OLD;
 END;
 $$ LANGUAGE plpgsql;

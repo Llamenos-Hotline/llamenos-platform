@@ -115,12 +115,18 @@ export const sealedFileSegments = pgTable(
  * cannot delete the object-storage blobs it described, so the collector deletes
  * each tombstone's prefix, confirms by listing that it is empty, and only then
  * removes the tombstone. Deliberately no foreign keys: it must outlive the hub.
+ * `init` refuses an id with a tombstone, so a collected prefix is never a live file's.
+ * The trigger also deletes the file's `sealed_document_headers`, so no cascade can
+ * leave key material behind a document that is gone.
  */
 export const sealedFileTombstones = pgTable(
   'sealed_file_tombstones',
   {
-    fileId: text('file_id').primaryKey(),
+    fileId: text('file_id').notNull(),
     hubId: text('hub_id').notNull(),
     deletedAt: timestamp('deleted_at', { withTimezone: true }).notNull().defaultNow(),
   },
+  // A file id is the client's choice, so it names a file only within its hub: one
+  // hub's tombstone must never stand in for, or delete, another hub's.
+  (table) => [primaryKey({ columns: [table.hubId, table.fileId] })],
 )

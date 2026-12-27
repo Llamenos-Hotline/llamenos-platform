@@ -8,6 +8,7 @@
  * only what spec §4.2 lists, never a name, a type or the true size.
  */
 import { z } from 'zod'
+import { CRYPTO_FORMAT_V2 } from '../crypto-format'
 import { sealedTierSchema } from './sealed'
 
 /** A client-chosen file id: 16 random bytes, lowercase hex. */
@@ -27,7 +28,7 @@ export type SealedFileParent = z.infer<typeof sealedFileParentSchema>
 export const initSealedFileBodySchema = z.object({
   fileId: fileIdSchema,
   parent: sealedFileParentSchema,
-  cryptoFormat: z.literal(2),
+  cryptoFormat: z.number().int().min(CRYPTO_FORMAT_V2).max(CRYPTO_FORMAT_V2),
   segments: z.number().int().min(1).max(2 ** 20),
   /** The Padmé length of the plaintext, including padding (the true size is sealed). */
   paddedSize: z.number().int().min(0),
@@ -55,7 +56,7 @@ export const sealedFileResponseSchema = z.object({
   parent: sealedFileParentSchema,
   messageId: z.string().nullable(),
   status: z.enum(['pending', 'complete', 'deleting']),
-  cryptoFormat: z.literal(2),
+  cryptoFormat: z.number().int().min(CRYPTO_FORMAT_V2).max(CRYPTO_FORMAT_V2),
   segments: z.number().int(),
   paddedSize: z.number().int(),
   prefix: z.string(),

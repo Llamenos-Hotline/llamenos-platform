@@ -54,6 +54,19 @@ sealedFiles.post('/',
     const body = c.req.valid('json')
     const hubId = pathHubId(c)
     const services = c.get('services')
+    // Attaching a file to a parent takes the right to add to that parent, as on
+    // the format-1 upload route: posting into the conversation, or registering
+    // evidence on the case record — not merely `files:upload` somewhere in the hub.
+    const permissions = c.get('permissions')
+    const { parent } = body
+    if (parent.kind === 'conversation') {
+      const conv = await services.conversations.getByIdForHub(parent.conversationId, hubId)
+      if (!checkPermission(permissions, 'conversations:send-any') && conv.assignedTo !== c.get('pubkey')) {
+        return c.json({ error: 'Forbidden' }, 403)
+      }
+    } else if (parent.kind === 'case_record' && !checkPermission(permissions, 'evidence:upload')) {
+      return c.json({ error: 'Forbidden', required: 'evidence:upload' }, 403)
+    }
     const stored = await services.sealedFiles.init(hubId, c.get('pubkey'), body)
     await audit(services.audit, 'fileUploadStarted', c.get('pubkey'), { fileId: body.fileId, segments: body.segments }, undefined, hubId)
     return c.json(services.sealedFiles.toResponse(stored), 201)

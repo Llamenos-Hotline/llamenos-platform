@@ -40,6 +40,7 @@ import { createLogger } from '../lib/logger'
 import { deleteBlobPrefix } from '../lib/blob-prefix'
 import { GroupKeysService, V2RejectedError } from './group-keys'
 import { isThread } from './conversations'
+import { holdHubForKeyWrite } from './hub-chain'
 import { ServiceError } from './service-error'
 
 const logger = createLogger('services.sealed-files')
@@ -108,15 +109,15 @@ export class SealedFilesService {
    * name them (#2947). Reports are format 1 until they are ported, so no file
    * is attached to one.
    */
-  async parentReaders(hubId: string, parent: SealedFileParent): Promise<{ readers: GroupRef[]; threadId?: string }> {
+  async parentReaders(hubId: string, parent: SealedFileParent, db: Pick<Database, 'select'> = this.db): Promise<{ readers: GroupRef[]; threadId?: string }> {
     if (parent.kind === 'conversation') {
-      const [conv] = await this.db.select().from(conversations).where(and(eq(conversations.id, parent.conversationId), eq(conversations.hubId, hubId)))
+      const [conv] = await db.select().from(conversations).where(and(eq(conversations.id, parent.conversationId), eq(conversations.hubId, hubId)))
       if (!conv) throw new ServiceError(404, 'Conversation not found')
       if (!isThread(conv)) throw new ServiceError(400, "A report's attachments are format 1 until reports are ported", 'format_mismatch')
       return { readers: threadReadersFor(conv.channelType, conv.assignedTo), threadId: conv.id }
     }
     if (parent.kind === 'case_record') {
-      const [rec] = await this.db.select({ id: caseRecords.id }).from(caseRecords).where(and(eq(caseRecords.id, parent.caseRecordId), eq(caseRecords.hubId, hubId)))
+      const [rec] = await db.select({ id: caseRecords.id }).from(caseRecords).where(and(eq(caseRecords.id, parent.caseRecordId), eq(caseRecords.hubId, hubId)))
       if (!rec) throw new ServiceError(404, 'Case record not found')
     }
     return { readers: [ADMINS_GROUP] }
@@ -145,8 +146,6 @@ export class SealedFilesService {
     if (body.paddedSize > limits.maxFileBytes) {
       throw new ServiceError(413, `A file is at most ${limits.maxFileBytes} bytes in this hub`, 'file_too_large')
     }
-    const { readers, threadId } = await this.parentReaders(hubId, body.parent)
-    for (const tier of [body.summary, body.file] as SealedTier[]) await this.assertSealedToReaders(hubId, tier, readers, threadId)
     crate(() => {
       const { summaryHash } = fileServerCall('summaryBlobHash', { summaryBlob: body.summary.blob })
       if (summaryHash !== body.summaryHash) throw new V2RejectedError('summary_hash_mismatch', 'summaryHash is not the SHA-256 of the summary blob')
@@ -154,6 +153,13 @@ export class SealedFilesService {
 
     const parent = body.parent
     return this.db.transaction(async (tx) => {
+      // The key-write precondition first (chain shared, hub not shredded), then
+      // the parent's readers and the epoch the headers are checked against, all
+      // under it: a shred or a rotation racing this init either commits first
+      // and is seen here, or waits for this commit and deletes what it wrote.
+      await holdHubForKeyWrite(tx, hubId)
+      const { readers, threadId } = await this.parentReaders(hubId, body.parent, tx)
+      for (const tier of [body.summary, body.file] as SealedTier[]) await this.assertSealedToReaders(hubId, tier, readers, threadId, tx)
       // One quota decision at a time per hub: the sum is read under the same lock
       // every init takes, so two inits cannot each see room for both.
       await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${`sealed-files-quota:${hubId}`}, 0))`)
@@ -161,6 +167,10 @@ export class SealedFilesService {
         .select({ used: sql<number>`COALESCE(SUM(${sealedFiles.paddedSize}), 0)::double precision` })
         .from(sealedFiles)
         .where(eq(sealedFiles.hubId, hubId))
+      // A file id whose blobs are still being collected is not reusable: the
+      // collector would delete the new file's prefix.
+      const [tomb] = await tx.select({ id: sealedFileTombstones.fileId }).from(sealedFileTombstones).where(and(eq(sealedFileTombstones.hubId, hubId), eq(sealedFileTombstones.fileId, body.fileId)))
+      if (tomb) throw new ServiceError(409, 'A file with this id exists', 'file_exists')
       if (Number(used) + body.paddedSize > limits.hubQuotaBytes) {
         throw new ServiceError(413, "This hub's file storage is full", 'quota_exceeded')
       }
@@ -190,14 +200,14 @@ export class SealedFilesService {
     })
   }
 
-  private async assertSealedToReaders(hubId: string, tier: SealedTier, readers: GroupRef[], threadId: string | undefined): Promise<void> {
+  private async assertSealedToReaders(hubId: string, tier: SealedTier, readers: GroupRef[], threadId: string | undefined, db: Pick<Database, 'select' | 'execute'>): Promise<void> {
     const name = tier.tier === SEALED_TIER_NUMBER.summary ? 'summary' : 'file'
     if (tier.headers.every(h => h.hk === 1)) {
-      await this.keys.assertHeadersExactly(hubId, name, tier.headers, readers, this.db)
+      await this.keys.assertHeadersExactly(hubId, name, tier.headers, readers, db)
       return
     }
     if (!threadId) throw new V2RejectedError('reader_not_declared', 'Only a thread has a key generation to seal a file to')
-    await this.keys.assertSealedToFreshThread(hubId, threadId, tier, readers, this.db, { refusePending: false }, name)
+    await this.keys.assertSealedToFreshThread(hubId, threadId, tier, readers, db, { refusePending: false }, name)
   }
 
   // --- Reads ---
@@ -275,26 +285,27 @@ export class SealedFilesService {
       throw new ServiceError(400, `Segment ${index} is ${want} bytes`, 'segment_length')
     }
     const sha256 = await sha256Hex(bytes)
-    const [held] = await this.db.select().from(sealedFileSegments).where(and(eq(sealedFileSegments.fileId, fileId), eq(sealedFileSegments.idx, index)))
-    if (held) {
-      if (held.sha256 !== sha256) throw new ServiceError(409, 'A different segment is already stored at this index', 'segment_conflict')
-      return { sha256, duplicate: true, ...(await this.progress(row)) }
-    }
-    // Blob first, then the row that names it: a crash between the two leaves an
-    // unnamed blob, which the stale-upload collector's prefix delete removes.
-    await this.blobStore().put(segmentKey(hubId, fileId, index), bytes)
-    const inserted = await this.db
-      .insert(sealedFileSegments)
-      .values({ fileId, idx: index, sha256, size: bytes.length })
-      .onConflictDoNothing()
-      .returning({ idx: sealedFileSegments.idx })
-    if (inserted.length === 0) {
-      // A concurrent PUT won the index: the same bytes are a duplicate, others a conflict.
-      const [now] = await this.db.select().from(sealedFileSegments).where(and(eq(sealedFileSegments.fileId, fileId), eq(sealedFileSegments.idx, index)))
-      if (!now || now.sha256 !== sha256) throw new ServiceError(409, 'A different segment is already stored at this index', 'segment_conflict')
-      return { sha256, duplicate: true, ...(await this.progress(row)) }
-    }
-    return { sha256, duplicate: false, ...(await this.progress(row)) }
+    // The status re-check, the held-hash check, the blob write and the row insert
+    // are one transaction under the file row's shared lock and an index lock:
+    // `complete` and a delete take the row exclusively, so they wait for a PUT in
+    // flight and a PUT after them sees the new status; two PUTs of one index are
+    // serialised, so a loser can never overwrite the bytes the winner's hash names.
+    const duplicate = await this.db.transaction(async (tx) => {
+      const [fresh] = await tx.select({ status: sealedFiles.status }).from(sealedFiles).where(and(eq(sealedFiles.id, fileId), eq(sealedFiles.hubId, hubId))).for('share')
+      if (!fresh || fresh.status !== 'pending') throw new ServiceError(409, 'The upload is not pending', 'upload_not_pending')
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${`sealed-file-segment:${fileId}:${index}`}, 0))`)
+      const [held] = await tx.select().from(sealedFileSegments).where(and(eq(sealedFileSegments.fileId, fileId), eq(sealedFileSegments.idx, index)))
+      if (held) {
+        if (held.sha256 !== sha256) throw new ServiceError(409, 'A different segment is already stored at this index', 'segment_conflict')
+        return true
+      }
+      // Blob first, then the row that names it: a crash between the two leaves an
+      // unnamed blob, which the stale-upload collector's prefix delete removes.
+      await this.blobStore().put(segmentKey(hubId, fileId, index), bytes)
+      await tx.insert(sealedFileSegments).values({ fileId, idx: index, sha256, size: bytes.length })
+      return false
+    })
+    return { sha256, duplicate, ...(await this.progress(row)) }
   }
 
   private async progress(row: FileRow): Promise<{ received: number; segments: number }> {
@@ -403,7 +414,7 @@ export class SealedFilesService {
     for (const t of tombstones) {
       try {
         await this.deletePrefix(filePrefix(t.hubId, t.fileId))
-        await this.db.delete(sealedFileTombstones).where(eq(sealedFileTombstones.fileId, t.fileId))
+        await this.db.delete(sealedFileTombstones).where(and(eq(sealedFileTombstones.hubId, t.hubId), eq(sealedFileTombstones.fileId, t.fileId)))
       } catch (e) {
         logger.error('tombstone collection failed; it is retried', { fileId: t.fileId, error: e instanceof Error ? e.message : String(e) })
       }

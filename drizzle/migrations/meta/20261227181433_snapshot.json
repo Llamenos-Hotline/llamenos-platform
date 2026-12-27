@@ -1,5 +1,5 @@
 {
-  "id": "9062e3e6-f39b-4348-a755-a7967c6f712f",
+  "id": "0619229e-ba56-43b9-a35a-56ba8f1ee408",
   "prevId": "ad55a38a-2b0a-4f42-bf44-f523f42eae53",
   "prevIds": [
     "ad55a38a-2b0a-4f42-bf44-f523f42eae53"
@@ -11210,7 +11210,7 @@
         "file_id": {
           "name": "file_id",
           "type": "text",
-          "primaryKey": true,
+          "primaryKey": false,
           "notNull": true
         },
         "hub_id": {
@@ -11229,7 +11229,15 @@
       },
       "indexes": {},
       "foreignKeys": {},
-      "compositePrimaryKeys": {},
+      "compositePrimaryKeys": {
+        "sealed_file_tombstones_hub_id_file_id_pk": {
+          "name": "sealed_file_tombstones_hub_id_file_id_pk",
+          "columns": [
+            "hub_id",
+            "file_id"
+          ]
+        }
+      },
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {},

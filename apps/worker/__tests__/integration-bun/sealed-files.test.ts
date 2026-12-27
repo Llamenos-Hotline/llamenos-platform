@@ -51,9 +51,9 @@ const conversationsService = new ConversationsService(db, 'b'.repeat(64), keys)
 
 /** An in-memory bucket with the production adapter's surface. */
 function memoryBucket(): BlobStorage & { keys(): string[] } {
-  const m = new Map<string, Uint8Array>()
+  const m = new Map<string, Uint8Array<ArrayBuffer>>()
   return {
-    async put(key, body) { m.set(key, new Uint8Array(body as Uint8Array)) },
+    async put(key, body) { m.set(key, new Uint8Array(body as Uint8Array<ArrayBuffer>)) },
     async get(key) {
       const v = m.get(key)
       return v ? { body: new Response(v).body!, size: v.length, arrayBuffer: async () => v.buffer as ArrayBuffer } : null
@@ -379,6 +379,10 @@ describe('v2 files at the server boundary', () => {
     expect((await listed(filePrefix(hubId, attached.fileId))).length).toBe(1)
     await db.delete(conversations).where(eq(conversations.id, conv.conversationId))
     expect(await db.select().from(sealedFiles).where(eq(sealedFiles.id, attached.fileId))).toEqual([])
+    // The cascade took the key material with the row, not only the blobs.
+    expect((await keys.headersOf({ hub: hubId, typeRef: 'file' }, [attached.fileId])).get(attached.fileId) ?? []).toEqual([])
+    // Until its blobs are collected the id is not reusable: a re-init would have its prefix deleted under it.
+    expect(await refusal(files.init(hubId, admin.pubkey, initBody(hubId, admin, { kind: 'entity_field' }, [ADMINS], 104, 1, attached.fileId)))).toBe('409:file_exists')
     expect((await files.collect()).orphaned).toBeGreaterThanOrEqual(1)
     expect(await listed(filePrefix(hubId, attached.fileId))).toEqual([])
     expect(await db.select().from(sealedFileTombstones).where(eq(sealedFileTombstones.fileId, attached.fileId))).toEqual([])
