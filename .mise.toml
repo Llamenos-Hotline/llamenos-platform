@@ -15,9 +15,8 @@
 # Docker Compose: not mise-managed. Install via Docker Desktop or your distro package manager.
 
 [tools]
-bun  = "1.5.0"          # One Bun version everywhere (#3865): kept in sync with CI's
-                        # installer (.github/actions/setup-bun/install.sh, version
-                        # and digests) and every BUN_VERSION and oven/bun image pin —
+bun  = "1.5.0"          # One Bun version everywhere (#3865): kept in sync with every
+                        # workflow's BUN_VERSION and every oven/bun image pin —
                         # scripts/ci/bun-version-pins.test.ts fails on any divergence.
 java = "temurin-17.0"   # Required for Android builds (AGP 9.1 + Kotlin 2.3)
 ruby = "3.3"            # Required for Fastlane (apps/ios/fastlane + apps/android/fastlane)
