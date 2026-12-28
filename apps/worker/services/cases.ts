@@ -34,6 +34,7 @@ import {
   custodyEntries,
   entityTypeDefinitions,
   contacts,
+  sealedFiles,
 } from '../db/schema'
 import { conversations, files } from '../db/schema/conversations'
 import type { DeletionService } from './deletion'
@@ -391,7 +392,7 @@ export class CasesService {
     if (outcome.deleted.length === 0) {
       throw new ServiceError(
         502,
-        'The files attached to this record could not be deleted, so nothing was removed — the object store refused or is unavailable',
+        'Some files attached to this record could not be deleted, so the record was kept — the object store refused or is unavailable; retry the delete',
       )
     }
   }
@@ -493,6 +494,17 @@ export class CasesService {
           .set({ caseId: primaryId })
           .where(eq(evidence.caseId, secondaryId))
       }
+
+      // The files follow their evidence to the primary. A file stays owned by
+      // the record it was uploaded to, and evidence may only name a file of its
+      // own record (#2462): left on the secondary, they would be deleted with it
+      // — blobs and all — under evidence that still refers to them (#3364).
+      await tx.update(files)
+        .set({ caseRecordId: primaryId })
+        .where(and(eq(files.caseRecordId, secondaryId), eq(files.hubId, hubId)))
+      await tx.update(sealedFiles)
+        .set({ caseRecordId: primaryId })
+        .where(and(eq(sealedFiles.caseRecordId, secondaryId), eq(sealedFiles.hubId, hubId)))
 
       // Relink report links
       await tx.update(reportCases)
