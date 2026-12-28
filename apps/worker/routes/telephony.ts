@@ -19,7 +19,7 @@ import { processVoicemailRecording } from '../services/voicemail'
 import { publishEvent } from '../lib/ws-events'
 import { KIND_CALL_UPDATE, KIND_CALL_VOICEMAIL, KIND_PRESENCE_UPDATE } from '@shared/event-kinds'
 import { createLogger } from '../lib/logger'
-import { incCounter } from './metrics'
+import { incCounter, recordRateLimitFailOpen, recordTelephonyWebhookError } from './metrics'
 import { backgroundTask } from '../lib/hono-compat'
 import { checkWebhookReplay } from '../services/webhook-replay'
 import { getDb } from '../db'
@@ -485,6 +485,14 @@ async function validateWebhook(c: Context<AppEnv>, next: Next) {
   }
 
   await next()
+
+  // The request is authenticated from here (the provider's signature checked out), so
+  // a 5xx is OUR fault answered to OUR provider: the provider retries, then gives up.
+  // Counted here rather than from a router-wide wrapper so that nothing an anonymous
+  // sender can do (every refusal above is 403/413) can raise it. A thrown handler error
+  // has already been turned into a 500 by the time `next()` returns. `HighErrorRate`
+  // cannot see this: it is instance-wide, and webhook volume is dwarfed by admin traffic.
+  if (c.res.status >= 500) recordTelephonyWebhookError()
 }
 
 // --- Step 1: Incoming call -> hub lookup -> ban check -> language menu ---
@@ -622,11 +630,20 @@ telephony.post('/language-selected',
 
   let rateLimited = false
   if (spamSettings.rateLimitEnabled) {
-    const rlResult = await services.rateLimits.checkRateLimit({
-      key: `phone:${hubId}:${callerRateLimitDigest(callerNumber)}`,
-      maxPerMinute: spamSettings.maxCallsPerMinute,
-    })
-    rateLimited = rlResult.limited
+    // Fails OPEN, like the tier middleware: the per-caller limit is spam
+    // mitigation, and a rate-limit store that throws must not turn into a 500 that
+    // drops a caller who may be in crisis. The failure is counted and alerted on
+    // (`RateLimitFailingOpen`), never swallowed silently (#3511).
+    try {
+      const rlResult = await services.rateLimits.checkRateLimit({
+        key: `phone:${hubId}:${callerRateLimitDigest(callerNumber)}`,
+        maxPerMinute: spamSettings.maxCallsPerMinute,
+      })
+      rateLimited = rlResult.limited
+    } catch (err) {
+      logger.error('Per-caller rate limit check failed, admitting the caller', err, { callSid, hubId })
+      recordRateLimitFailOpen('webhook')
+    }
   }
 
   // Over the per-number limit: the hub's over-limit action, and an incident

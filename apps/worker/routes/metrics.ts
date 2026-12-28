@@ -13,7 +13,8 @@ import type { AppEnv } from '../types'
 import { getErrorSummary } from '../lib/error-counter'
 import { auth } from '../middleware/auth'
 import { requirePermission } from '../middleware/permission-guard'
-import { getAllCircuitBreakerMetrics } from '../lib/circuit-breaker'
+import { getAllCircuitBreakerMetrics, type CircuitBreakerMetrics } from '../lib/circuit-breaker'
+import { timingSafeCompareDigest } from '../lib/timing-safe'
 import { renderWorkerLivenessMetrics } from '../metrics/worker-liveness'
 import { renderSipEdgeMetrics } from '../metrics/sip-edge'
 import { metricsResponseSchema } from '@protocol/schemas/metrics'
@@ -49,9 +50,18 @@ function metricName(key: string): string {
   return key.split('{')[0]
 }
 
+/**
+ * Escape a label value for the Prometheus text format (backslash, double quote,
+ * newline). A value that carries a `"` (a request path is attacker-chosen)
+ * would otherwise close the label early and corrupt the whole scrape.
+ */
+function escapeLabelValue(value: string): string {
+  return value.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\n/g, '\\n')
+}
+
 function labelStr(labels?: Record<string, string>): string {
   if (!labels || Object.keys(labels).length === 0) return ''
-  return `{${Object.entries(labels).map(([k, v]) => `${k}="${v}"`).join(',')}}`
+  return `{${Object.entries(labels).map(([k, v]) => `${k}="${escapeLabelValue(v)}"`).join(',')}}`
 }
 
 /** Increment a counter metric */
@@ -120,13 +130,17 @@ export function setSipBridgeStatus(hubId: string, up: boolean): void {
 }
 
 // ---------------------------------------------------------------------------
-// Routing backstop counters (instance-level, #2330)
+// Alerting counters (instance-level, #2330)
 //
-// Labels here are CLOSED unions: a hub id, user, caller or address can not be
-// passed, so nothing downstream can grow a per-hub series. These feed the
-// WebhookAuthOutage / InboundButNoAnswers alert rules, which judge the whole
-// instance from outside the app and so still work when hub-level alerting is
-// itself what broke.
+// ONE declared registry of the counter families an alert rule reads. Every
+// label is a CLOSED union, so a hub, user, caller, provider id or address can
+// not be passed to a recorder, and nothing downstream can grow a per-entity
+// series. The rules judge the whole instance from outside the app, so they
+// still work when hub-level alerting is itself what broke.
+//
+// Every series is published as 0 from process start: Prometheus' increase()
+// reports nothing for a series that first appears already at 1, so a counter
+// born on its first event would make the very first failure invisible.
 // ---------------------------------------------------------------------------
 
 /** Why a provider webhook was refused before reaching a handler. */
@@ -140,29 +154,142 @@ export type WebhookRejectReason = 'no_provider' | 'ip_not_allowed' | 'signature_
  */
 export type WebhookAttribution = 'own_account' | 'unattributed'
 
-const COUNTER_HELP = {
-  llamenos_telephony_webhook_rejected_total:
-    'Provider webhooks refused before reaching a handler, by reason and attribution (never by hub or address)',
-  llamenos_calls_inbound_total: 'Inbound calls that entered the ringing queue (instance-wide, no hub label)',
-  llamenos_calls_answered_total: 'Inbound calls a volunteer answered (instance-wide, no hub label)',
-} as const
+/** Why a call that reached the ringing path could not be routed. */
+export type CallUnroutableReason = 'no-volunteers' | 'no-available-volunteers' | 'telephony-failure'
+
+export type VoipPushTransport = 'apns' | 'ntfy'
+/** `credentials`: our APNs key / ntfy token was refused. `device`: that device's token is gone. */
+export type VoipPushFailureReason = 'credentials' | 'device' | 'other'
+export type VoipPushOutcome = 'sent' | VoipPushFailureReason
+
+/** The relay's rate-limited kind groups (ws-manager `kindGroup()`), plus `unknown` for ephemeral kinds. */
+export type RelayKindGroup = 'calls' | 'messages' | 'records' | 'blast' | 'unknown'
+export type RelayDropReason =
+  | 'rate_limited'
+  | 'no_hub'
+  | 'seal_failed'
+  | 'no_connection_manager'
+  | 'outbox_enqueue_failed'
+
+export type RateLimitFailOpenTier = 'strict' | 'write' | 'read' | 'webhook' | 'poll' | 'provisioning_room'
+
+interface CounterFamily {
+  readonly name: string
+  readonly help: string
+  /** Every label set the family can take. `[{}]` for an unlabelled counter. */
+  readonly series: readonly Record<string, string>[]
+}
+
+function product<K extends string>(key: K, values: readonly string[]): Record<K, string>[] {
+  return values.map((v) => ({ [key]: v }) as Record<K, string>)
+}
+
+function cross(
+  a: readonly Record<string, string>[],
+  b: readonly Record<string, string>[],
+): Record<string, string>[] {
+  return a.flatMap((x) => b.map((y) => ({ ...x, ...y })))
+}
+
+const CALL_UNROUTABLE_REASONS: readonly CallUnroutableReason[] = [
+  'no-volunteers',
+  'no-available-volunteers',
+  'telephony-failure',
+]
+const VOIP_TRANSPORTS: readonly VoipPushTransport[] = ['apns', 'ntfy']
+const VOIP_FAILURE_REASONS: readonly VoipPushFailureReason[] = ['credentials', 'device', 'other']
+const RELAY_DROP_REASONS: readonly RelayDropReason[] = [
+  'rate_limited',
+  'no_hub',
+  'seal_failed',
+  'no_connection_manager',
+  'outbox_enqueue_failed',
+]
+const RELAY_KIND_GROUPS: readonly RelayKindGroup[] = ['calls', 'messages', 'records', 'blast', 'unknown']
+const RATE_LIMIT_FAIL_OPEN_TIERS: readonly RateLimitFailOpenTier[] = [
+  'strict',
+  'write',
+  'read',
+  'webhook',
+  'poll',
+  'provisioning_room',
+]
 
 /**
- * Every label set a routing-backstop counter can take. Each is published as 0
- * from process start: Prometheus' increase() reports nothing for a series that
- * first appears already at 1, so a counter born on its first event would make
- * the very first rejection or call invisible to the rules.
+ * The declared alerting counter families. Label order inside each series is the
+ * order the recorders pass them, which is the order the exposition prints.
  */
-const ROUTING_COUNTER_SERIES: readonly string[] = [
-  ...(['no_provider', 'ip_not_allowed'] as const).map(
-    (reason) => `llamenos_telephony_webhook_rejected_total${labelStr({ reason, attribution: 'unattributed' })}`,
-  ),
-  `llamenos_telephony_webhook_rejected_total${labelStr({ reason: 'signature_invalid', attribution: 'own_account' })}`,
-  `llamenos_telephony_webhook_rejected_total${labelStr({ reason: 'signature_invalid', attribution: 'unattributed' })}`,
-  'llamenos_calls_inbound_total',
-  'llamenos_calls_answered_total',
+const ALERTING_COUNTER_FAMILIES: readonly CounterFamily[] = [
+  {
+    name: 'llamenos_telephony_webhook_rejected_total',
+    help: 'Provider webhooks refused before reaching a handler, by reason and attribution (never by hub or address)',
+    series: [
+      { reason: 'no_provider', attribution: 'unattributed' },
+      { reason: 'ip_not_allowed', attribution: 'unattributed' },
+      { reason: 'signature_invalid', attribution: 'own_account' },
+      { reason: 'signature_invalid', attribution: 'unattributed' },
+    ],
+  },
+  {
+    name: 'llamenos_calls_inbound_total',
+    help: 'Inbound calls that entered the ringing queue (instance-wide, no hub label)',
+    series: [{}],
+  },
+  {
+    name: 'llamenos_calls_answered_total',
+    help: 'Inbound calls a volunteer answered (instance-wide, no hub label)',
+    series: [{}],
+  },
+  {
+    name: 'llamenos_calls_unroutable_total',
+    help: 'Calls that reached the ringing path and could not be routed, by reason (instance-wide, no hub label)',
+    series: product('reason', CALL_UNROUTABLE_REASONS),
+  },
+  {
+    name: 'llamenos_telephony_webhook_errors_total',
+    help: 'Authenticated provider webhooks the server answered with a 5xx (counted after validation, so unauthenticated traffic cannot drive it)',
+    series: [{}],
+  },
+  {
+    name: 'llamenos_voip_push_sent_total',
+    help: 'VoIP pushes accepted by the push transport, by transport',
+    series: product('transport', VOIP_TRANSPORTS),
+  },
+  {
+    name: 'llamenos_voip_push_failed_total',
+    help: 'VoIP pushes that failed, by transport and reason (credentials = our key or token was refused; device = that device token is gone)',
+    series: cross(product('transport', VOIP_TRANSPORTS), product('reason', VOIP_FAILURE_REASONS)),
+  },
+  {
+    name: 'llamenos_relay_events_dropped_total',
+    help: 'Relay events dropped instead of delivered, by reason and kind group (never by hub)',
+    series: cross(product('reason', RELAY_DROP_REASONS), product('kindGroup', RELAY_KIND_GROUPS)),
+  },
+  {
+    name: 'llamenos_background_task_failures_total',
+    help: 'Fire-and-forget background tasks that rejected after the request had already been answered',
+    series: [{}],
+  },
+  {
+    name: 'llamenos_rate_limit_fail_open_total',
+    help: 'Requests admitted because the rate-limit store failed (fail-open), by tier',
+    series: product('tier', RATE_LIMIT_FAIL_OPEN_TIERS),
+  },
 ]
-for (const series of ROUTING_COUNTER_SERIES) counters.set(series, 0)
+
+const COUNTER_HELP: Record<string, string> = Object.fromEntries(
+  ALERTING_COUNTER_FAMILIES.map((f) => [f.name, f.help]),
+)
+
+/**
+ * Every declared series, zero-initialised at module load. Exported so the
+ * "alerting counters are zero from boot" test walks the registry rather than a
+ * copy of it.
+ */
+export const ALERTING_COUNTER_SERIES: readonly string[] = ALERTING_COUNTER_FAMILIES.flatMap((f) =>
+  f.series.map((labels) => f.name + labelStr(labels)),
+)
+for (const series of ALERTING_COUNTER_SERIES) counters.set(series, 0)
 
 /** Count one refused provider webhook. */
 export function recordWebhookRejected(reason: WebhookRejectReason, attribution: WebhookAttribution): void {
@@ -179,9 +306,79 @@ export function recordCallAnswered(): void {
   incCounter('llamenos_calls_answered_total')
 }
 
+/** Count one call that reached the ringing path and could not be routed. */
+export function recordCallUnroutable(reason: CallUnroutableReason): void {
+  incCounter('llamenos_calls_unroutable_total', { reason })
+}
+
+/** Count one authenticated provider webhook that the server answered with a 5xx. */
+export function recordTelephonyWebhookError(): void {
+  incCounter('llamenos_telephony_webhook_errors_total')
+}
+
+/** Count one VoIP push attempt by its outcome. */
+export function recordVoipPush(transport: VoipPushTransport, outcome: VoipPushOutcome): void {
+  if (outcome === 'sent') incCounter('llamenos_voip_push_sent_total', { transport })
+  else incCounter('llamenos_voip_push_failed_total', { transport, reason: outcome })
+}
+
+/** Count one relay event dropped instead of delivered. */
+export function recordRelayDrop(reason: RelayDropReason, kindGroup: RelayKindGroup): void {
+  incCounter('llamenos_relay_events_dropped_total', { reason, kindGroup })
+}
+
+/** Count one fire-and-forget background task that rejected. */
+export function recordBackgroundTaskFailure(): void {
+  incCounter('llamenos_background_task_failures_total')
+}
+
+/** Count one request admitted because the rate-limit store failed. */
+export function recordRateLimitFailOpen(tier: RateLimitFailOpenTier): void {
+  incCounter('llamenos_rate_limit_fail_open_total', { tier })
+}
+
 /** Update backup age in seconds (from last successful backup timestamp) */
 export function setBackupAge(seconds: number): void {
   setGauge('llamenos_backup_age_seconds', seconds)
+}
+
+// ---------------------------------------------------------------------------
+// Circuit breaker grouping
+// ---------------------------------------------------------------------------
+
+interface CircuitBreakerGroup {
+  name: string
+  /** Worst state in the group, as the exported value: 0 closed, 1 open, 2 half_open. */
+  state: 0 | 1 | 2
+  open: number
+  requests: number
+  failures: number
+  rejections: number
+}
+
+/** open > half_open > closed. */
+const CIRCUIT_STATE_SEVERITY = { closed: 0, half_open: 1, open: 2 } as const
+const CIRCUIT_STATE_VALUE = { closed: 0, open: 1, half_open: 2 } as const
+
+function groupCircuitBreakers(breakers: readonly CircuitBreakerMetrics[]): CircuitBreakerGroup[] {
+  const groups = new Map<string, CircuitBreakerGroup & { severity: number }>()
+  for (const cb of breakers) {
+    const name = cb.metricsName
+    let group = groups.get(name)
+    if (!group) {
+      group = { name, state: 0, severity: 0, open: 0, requests: 0, failures: 0, rejections: 0 }
+      groups.set(name, group)
+    }
+    if (CIRCUIT_STATE_SEVERITY[cb.state] > group.severity) {
+      group.severity = CIRCUIT_STATE_SEVERITY[cb.state]
+      group.state = CIRCUIT_STATE_VALUE[cb.state]
+    }
+    if (cb.state === 'open') group.open++
+    group.requests += cb.totalRequests
+    group.failures += cb.totalFailures
+    group.rejections += cb.totalRejections
+  }
+  return [...groups.values()]
 }
 
 // ---------------------------------------------------------------------------
@@ -219,7 +416,9 @@ function formatPrometheusMetrics(): string {
   lines.push('# TYPE llamenos_http_request_duration_seconds histogram')
   for (const [key, data] of histograms) {
     if (!key.startsWith('llamenos_http_request_duration_seconds')) continue
-    const labelPart = key.includes('{') ? key.slice(key.indexOf('{'), key.indexOf('}') + 1) : ''
+    // The key is name + labelStr, so everything from the first `{` is the label
+    // set. (A route pattern may itself contain `}`, e.g. `/:id{[0-9]+}`.)
+    const labelPart = key.includes('{') ? key.slice(key.indexOf('{')) : ''
     const baseName = key.split('{')[0]
     // Buckets are already cumulative (each le stores count of observations ≤ le)
     for (const le of HISTOGRAM_BUCKETS) {
@@ -272,11 +471,15 @@ function formatPrometheusMetrics(): string {
   // Judged out of process too: an edge that stopped pulling says nothing here.
   lines.push(...renderSipEdgeMetrics())
 
-  // Circuit breaker metrics
-  const cbMetrics = getAllCircuitBreakerMetrics()
-  if (cbMetrics.length > 0) {
-    lines.push('# HELP llamenos_circuit_breaker_state Circuit breaker state (0=closed, 1=open, 2=half_open)')
+  // Circuit breaker metrics, grouped by `metricsName`. A breaker keyed per hub
+  // (isolation: one hub's outage must not open another's circuit) is exported
+  // once, under its group name — a hub id never reaches a label.
+  const cbGroups = groupCircuitBreakers(getAllCircuitBreakerMetrics())
+  if (cbGroups.length > 0) {
+    lines.push('# HELP llamenos_circuit_breaker_state Circuit breaker state, worst across the group (0=closed, 1=open, 2=half_open)')
     lines.push('# TYPE llamenos_circuit_breaker_state gauge')
+    lines.push('# HELP llamenos_circuit_breakers_open Number of open circuit breakers in the group')
+    lines.push('# TYPE llamenos_circuit_breakers_open gauge')
     lines.push('# HELP llamenos_circuit_breaker_requests_total Total requests through circuit breaker')
     lines.push('# TYPE llamenos_circuit_breaker_requests_total counter')
     lines.push('# HELP llamenos_circuit_breaker_failures_total Total failures recorded by circuit breaker')
@@ -284,18 +487,17 @@ function formatPrometheusMetrics(): string {
     lines.push('# HELP llamenos_circuit_breaker_rejections_total Requests rejected by open circuit')
     lines.push('# TYPE llamenos_circuit_breaker_rejections_total counter')
 
-    const stateValue = (state: string) => state === 'closed' ? 0 : state === 'open' ? 1 : 2
-
-    for (const cb of cbMetrics) {
-      const labels = `name="${cb.name}"`
-      lines.push(`llamenos_circuit_breaker_state{${labels}} ${stateValue(cb.state)}`)
-      lines.push(`llamenos_circuit_breaker_requests_total{${labels}} ${cb.totalRequests}`)
-      lines.push(`llamenos_circuit_breaker_failures_total{${labels}} ${cb.totalFailures}`)
-      lines.push(`llamenos_circuit_breaker_rejections_total{${labels}} ${cb.totalRejections}`)
+    for (const group of cbGroups) {
+      const labels = labelStr({ name: group.name })
+      lines.push(`llamenos_circuit_breaker_state${labels} ${group.state}`)
+      lines.push(`llamenos_circuit_breakers_open${labels} ${group.open}`)
+      lines.push(`llamenos_circuit_breaker_requests_total${labels} ${group.requests}`)
+      lines.push(`llamenos_circuit_breaker_failures_total${labels} ${group.failures}`)
+      lines.push(`llamenos_circuit_breaker_rejections_total${labels} ${group.rejections}`)
     }
   }
 
-  // Routing backstop counters — HELP/TYPE once per family, every series (the
+  // Alerting counters — HELP/TYPE once per family, every series (the
   // zero-initialised ones included) below it.
   for (const [name, help] of Object.entries(COUNTER_HELP)) {
     lines.push(`# HELP ${name} ${help}`)
@@ -343,7 +545,7 @@ metrics.get('/prometheus',
     const scrapeToken = c.env.METRICS_SCRAPE_TOKEN
     if (scrapeToken) {
       const bearerToken = authHeader.replace(/^Bearer\s+/i, '')
-      if (bearerToken !== scrapeToken) {
+      if (!timingSafeCompareDigest(bearerToken, scrapeToken)) {
         return c.json({ error: 'Authentication failed' }, 401)
       }
     } else {

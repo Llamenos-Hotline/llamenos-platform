@@ -198,7 +198,7 @@ describe('GET /prometheus', () => {
   it('includes circuit breaker metrics when available', async () => {
     const { getAllCircuitBreakerMetrics } = await import('@worker/lib/circuit-breaker')
     vi.mocked(getAllCircuitBreakerMetrics).mockReturnValueOnce([
-      { name: 'twilio', state: 'open', totalRequests: 50, totalSuccesses: 40, totalFailures: 10, totalRejections: 5, recentFailures: 3, failureThreshold: 5, resetTimeoutMs: 60000, lastStateChangeTime: Date.now(), uptimeSinceLastChange: 1000 },
+      { name: 'twilio', metricsName: 'twilio', state: 'open', totalRequests: 50, totalSuccesses: 40, totalFailures: 10, totalRejections: 5, recentFailures: 3, failureThreshold: 5, resetTimeoutMs: 60000, lastStateChangeTime: Date.now(), uptimeSinceLastChange: 1000 },
     ])
 
     const { app } = makeApp({ env: {}, permissions: ['*'] })

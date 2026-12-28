@@ -13,7 +13,8 @@
  */
 import { sealServerEvent } from '@llamenos/crypto/ffi'
 import { hexToBytes } from '@shared/encoding'
-import { getConnectionManager } from './ws-manager'
+import { getConnectionManager, kindGroup } from './ws-manager'
+import { recordRelayDrop } from '../routes/metrics'
 import type { EventOutbox } from './event-outbox'
 import type { Env } from '../types/infra'
 import { createLogger } from './logger'
@@ -63,6 +64,16 @@ function isDurable(kind: number): boolean {
 }
 
 /**
+ * A relay event that never reached a subscriber because of a server-side fault.
+ * Counted (`llamenos_relay_events_dropped_total`, read by `RelayEventsDropped`) in
+ * addition to the caller's log, because the log alone is what made these invisible.
+ * Only the closed reason and kind group are recorded, never the hub.
+ */
+function dropped(reason: Parameters<typeof recordRelayDrop>[0], kind: number): void {
+  recordRelayDrop(reason, kindGroup(kind) ?? 'unknown')
+}
+
+/**
  * Publish an event to all WebSocket subscribers of a hub.
  *
  * This is the drop-in replacement for publishNostrEvent.
@@ -83,6 +94,7 @@ export function publishEvent(
   // loudly rather than fanned out to a channel every user could subscribe to.
   if (!hubId) {
     log.error('publishEvent called without a hubId — event dropped', { kind })
+    dropped('no_hub', kind)
     return
   }
 
@@ -92,6 +104,7 @@ export function publishEvent(
   // SERVER_SECRET there is no event key, and no client could open the frame.
   if (!serverSecret) {
     log.error('publishEvent without SERVER_SECRET — event dropped', { kind })
+    dropped('seal_failed', kind)
     return
   }
   let payload: string
@@ -102,6 +115,7 @@ export function publishEvent(
       kind,
       reason: err instanceof Error ? err.message : String(err),
     })
+    dropped('seal_failed', kind)
     return
   }
 
@@ -123,11 +137,17 @@ export function publishEvent(
         if (delivered) {
           await outboxRef.markDelivered(id)
         } else {
+          // A rate-limited drop is counted by the manager itself; only a missing manager is ours.
+          if (!manager) {
+            log.error('No connection manager — event not delivered (left in the outbox for redrive)', { kind })
+            dropped('no_connection_manager', kind)
+          }
           await outboxRef.markFailed(id, manager ? 'rate limited at publish time' : 'no connection manager at publish time')
         }
       })
       .catch((err) => {
         log.error('Outbox enqueue failed — falling back to in-memory fan-out', { kind, err })
+        dropped('outbox_enqueue_failed', kind)
         // Still attempt in-memory delivery even if outbox write failed
         const manager = getConnectionManager()
         if (manager) {
@@ -140,7 +160,10 @@ export function publishEvent(
   // Non-durable events or no outbox: direct in-memory fan-out only
   const manager = getConnectionManager()
   if (!manager) {
-    log.debug('No connection manager — event dropped', { kind })
+    // Error, not debug: at the default log level a debug line is invisible, and an event
+    // that reaches nobody is exactly what an operator must be able to see.
+    log.error('No connection manager — event dropped', { kind })
+    dropped('no_connection_manager', kind)
     return
   }
   manager.publishToHub(targetHub, kind, payload, epoch)

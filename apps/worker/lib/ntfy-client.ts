@@ -23,6 +23,17 @@ export interface NtfySendOptions {
   priority: 'high' | 'default'
 }
 
+/** ntfy answered a publish with a non-success status that is not a gone endpoint. */
+export class NtfyPublishError extends Error {
+  readonly status: number
+
+  constructor(status: number) {
+    super(`ntfy publish failed: ${status}`)
+    this.name = 'NtfyPublishError'
+    this.status = status
+  }
+}
+
 export class NtfyClient {
   private baseUrl: string
   private authToken: string | undefined
@@ -94,9 +105,9 @@ export class NtfyClient {
       const body = await response.text().catch(() => '')
       logger.error(`ntfy publish failed: ${response.status} ${body.slice(0, 200)}`)
       // Transient error — don't mark endpoint as stale
-      throw new Error(`ntfy publish failed: ${response.status}`)
+      throw new NtfyPublishError(response.status)
     } catch (error) {
-      if (error instanceof Error && error.message.startsWith('ntfy publish failed:')) {
+      if (error instanceof NtfyPublishError) {
         throw error
       }
       // Network error — transient, retry later

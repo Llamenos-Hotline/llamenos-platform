@@ -391,3 +391,247 @@ tests:
       - eval_time: 40m
         alertname: InboundButNoAnswers
         exp_alerts: []
+
+  # ══ Hotline failure signals (#2330) ═══════════════════════════════════════
+  # Each rule has a case where it FIRES and one where it stays SILENT on the
+  # noise it is deliberately blind to. A first event is modelled the way the app
+  # publishes it: the series exists at 0 from boot, then steps to 1 (a counter
+  # first seen already at 1 would make increase() report nothing).
+
+  # ── CallsUnroutable: ONE telephony-failure fires ───────────────────────────
+  - interval: 1m
+    input_series:
+      - series: 'up{job="llamenos-app",instance="app-under-test"}'
+        values: '1x60'
+      - series: 'llamenos_calls_unroutable_total{reason="telephony-failure",job="llamenos-app",instance="app-under-test"}'
+        values: '0x20 1x40'
+      - series: 'llamenos_calls_unroutable_total{reason="no-available-volunteers",job="llamenos-app",instance="app-under-test"}'
+        values: '0x60'
+      - series: 'llamenos_calls_unroutable_total{reason="no-volunteers",job="llamenos-app",instance="app-under-test"}'
+        values: '0x60'
+    alert_rule_test:
+      - eval_time: 19m
+        alertname: CallsUnroutable
+        exp_alerts: []
+      - eval_time: 25m
+        alertname: CallsUnroutable
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              reason: telephony_failure
+              job: llamenos-app
+              instance: app-under-test
+            exp_annotations:
+              summary: "Calls reached the app and the telephony provider could not ring anyone"
+              description: "At least one call entered the ringing path and every ring leg failed or the provider circuit was open: volunteers are not being phoned. Check the telephony provider's status and credentials. See docs/runbooks/hotline-failure-signals.md. Hub members are NOT notified of this by the app."
+      - eval_time: 45m
+        alertname: CallsUnroutable
+        exp_alerts: []
+
+  # ── CallsUnroutable: 50 `no-available-volunteers` is the schedule, SILENT ──
+  - interval: 1m
+    input_series:
+      - series: 'up{job="llamenos-app",instance="app-under-test"}'
+        values: '1x60'
+      - series: 'llamenos_calls_unroutable_total{reason="telephony-failure",job="llamenos-app",instance="app-under-test"}'
+        values: '0x60'
+      - series: 'llamenos_calls_unroutable_total{reason="no-available-volunteers",job="llamenos-app",instance="app-under-test"}'
+        values: '0x20 50x40'
+      - series: 'llamenos_calls_unroutable_total{reason="no-volunteers",job="llamenos-app",instance="app-under-test"}'
+        values: '0x20 50x40'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: CallsUnroutable
+        exp_alerts: []
+
+  # ── TelephonyWebhookErrors: one error fires, zero is silent ───────────────
+  - interval: 1m
+    input_series:
+      - series: 'up{job="llamenos-app",instance="app-under-test"}'
+        values: '1x60'
+      - series: 'llamenos_telephony_webhook_errors_total{job="llamenos-app",instance="app-under-test"}'
+        values: '0x20 1x40'
+    alert_rule_test:
+      - eval_time: 19m
+        alertname: TelephonyWebhookErrors
+        exp_alerts: []
+      - eval_time: 25m
+        alertname: TelephonyWebhookErrors
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job: llamenos-app
+              instance: app-under-test
+            exp_annotations:
+              summary: "The app answered a genuine provider webhook with a server error"
+              description: "An authenticated telephony provider webhook was answered with a 5xx. The provider retries and then gives up, so the call is lost. This is the post-authentication counterpart of the WebhookAuthOutage rules and is too small a share of all requests for HighErrorRate to see. Check the app logs. See docs/runbooks/hotline-failure-signals.md. Hub members are NOT notified of this by the app."
+      - eval_time: 45m
+        alertname: TelephonyWebhookErrors
+        exp_alerts: []
+
+  - interval: 1m
+    input_series:
+      - series: 'up{job="llamenos-app",instance="app-under-test"}'
+        values: '1x60'
+      - series: 'llamenos_telephony_webhook_errors_total{job="llamenos-app",instance="app-under-test"}'
+        values: '0x60'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: TelephonyWebhookErrors
+        exp_alerts: []
+
+  # ── VoipPushCredentialsFailing: one credentials failure fires, labelled ───
+  - interval: 1m
+    input_series:
+      - series: 'up{job="llamenos-app",instance="app-under-test"}'
+        values: '1x60'
+      - series: 'llamenos_voip_push_failed_total{transport="apns",reason="credentials",job="llamenos-app",instance="app-under-test"}'
+        values: '0x20 1x40'
+      - series: 'llamenos_voip_push_failed_total{transport="ntfy",reason="credentials",job="llamenos-app",instance="app-under-test"}'
+        values: '0x60'
+    alert_rule_test:
+      - eval_time: 19m
+        alertname: VoipPushCredentialsFailing
+        exp_alerts: []
+      - eval_time: 25m
+        alertname: VoipPushCredentialsFailing
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              transport: apns
+              job: llamenos-app
+              instance: app-under-test
+            exp_annotations:
+              summary: "VoIP push credentials are being refused"
+              description: "The push transport named in the `transport` label (apns or ntfy) refused this deployment's own credentials. No in-app volunteer is being woken for an incoming call until they are renewed. See docs/runbooks/hotline-failure-signals.md. Hub members are NOT notified of this by the app."
+
+  # ── VoipPushCredentialsFailing: 20 `device` failures (uninstalled apps) SILENT ──
+  - interval: 1m
+    input_series:
+      - series: 'up{job="llamenos-app",instance="app-under-test"}'
+        values: '1x60'
+      - series: 'llamenos_voip_push_failed_total{transport="apns",reason="credentials",job="llamenos-app",instance="app-under-test"}'
+        values: '0x60'
+      - series: 'llamenos_voip_push_failed_total{transport="apns",reason="device",job="llamenos-app",instance="app-under-test"}'
+        values: '0x20 20x40'
+      - series: 'llamenos_voip_push_failed_total{transport="ntfy",reason="device",job="llamenos-app",instance="app-under-test"}'
+        values: '0x20 20x40'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: VoipPushCredentialsFailing
+        exp_alerts: []
+
+  # ── RelayEventsDropped: one seal_failed fires ──────────────────────────────
+  - interval: 1m
+    input_series:
+      - series: 'up{job="llamenos-app",instance="app-under-test"}'
+        values: '1x60'
+      - series: 'llamenos_relay_events_dropped_total{reason="seal_failed",kindGroup="calls",job="llamenos-app",instance="app-under-test"}'
+        values: '0x20 1x40'
+      - series: 'llamenos_relay_events_dropped_total{reason="rate_limited",kindGroup="calls",job="llamenos-app",instance="app-under-test"}'
+        values: '0x60'
+    alert_rule_test:
+      - eval_time: 19m
+        alertname: RelayEventsDropped
+        exp_alerts: []
+      - eval_time: 25m
+        alertname: RelayEventsDropped
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              reason: seal_failed
+              job: llamenos-app
+              instance: app-under-test
+            exp_annotations:
+              summary: "Relay events are being dropped by a server-side fault"
+              description: "Realtime events (incoming-call rings, message and record updates) were not delivered because of the fault named in the `reason` label. Clients catch up on reconnect, but a ring that is dropped is a missed call. See docs/runbooks/hotline-failure-signals.md. Hub members are NOT notified of this by the app."
+
+  # ── RelayEventsDropped: 500 rate_limited (a client flood) SILENT ───────────
+  - interval: 1m
+    input_series:
+      - series: 'up{job="llamenos-app",instance="app-under-test"}'
+        values: '1x60'
+      - series: 'llamenos_relay_events_dropped_total{reason="seal_failed",kindGroup="calls",job="llamenos-app",instance="app-under-test"}'
+        values: '0x60'
+      - series: 'llamenos_relay_events_dropped_total{reason="rate_limited",kindGroup="calls",job="llamenos-app",instance="app-under-test"}'
+        values: '0x20 500x40'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: RelayEventsDropped
+        exp_alerts: []
+
+  # ── BackgroundTaskFailing: one failure fires, zero is silent ──────────────
+  - interval: 1m
+    input_series:
+      - series: 'up{job="llamenos-app",instance="app-under-test"}'
+        values: '1x60'
+      - series: 'llamenos_background_task_failures_total{job="llamenos-app",instance="app-under-test"}'
+        values: '0x20 1x40'
+    alert_rule_test:
+      - eval_time: 19m
+        alertname: BackgroundTaskFailing
+        exp_alerts: []
+      - eval_time: 25m
+        alertname: BackgroundTaskFailing
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: llamenos-app
+              instance: app-under-test
+            exp_annotations:
+              summary: "A background task started by the server has thrown"
+              description: "A fire-and-forget task (the ring task, call-recording or voicemail processing, ...) rejected after the request had already been answered, so nothing else reported it. Check the app logs for \"Background task failed\". See docs/runbooks/hotline-failure-signals.md. Hub members are NOT notified of this by the app."
+
+  - interval: 1m
+    input_series:
+      - series: 'up{job="llamenos-app",instance="app-under-test"}'
+        values: '1x60'
+      - series: 'llamenos_background_task_failures_total{job="llamenos-app",instance="app-under-test"}'
+        values: '0x60'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: BackgroundTaskFailing
+        exp_alerts: []
+
+  # ── RateLimitFailingOpen: continuous failure fires (after `for`), carrying the tier ──
+  - interval: 1m
+    input_series:
+      - series: 'up{job="llamenos-app",instance="app-under-test"}'
+        values: '1x40'
+      - series: 'llamenos_rate_limit_fail_open_total{tier="strict",job="llamenos-app",instance="app-under-test"}'
+        values: '0x10 1+1x30'
+      - series: 'llamenos_rate_limit_fail_open_total{tier="write",job="llamenos-app",instance="app-under-test"}'
+        values: '0x40'
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: RateLimitFailingOpen
+        exp_alerts: []
+      - eval_time: 25m
+        alertname: RateLimitFailingOpen
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              tier: strict
+              job: llamenos-app
+              instance: app-under-test
+            exp_annotations:
+              summary: "The rate limiter is failing open"
+              description: "The rate-limit store has been failing for the tier named in the `tier` label, so requests are being admitted without a throttle. Check the database. See docs/runbooks/hotline-failure-signals.md. Hub members are NOT notified of this by the app."
+
+  # ── RateLimitFailingOpen: one blip, then flat, SILENT ───────────────────────
+  - interval: 1m
+    input_series:
+      - series: 'up{job="llamenos-app",instance="app-under-test"}'
+        values: '1x40'
+      - series: 'llamenos_rate_limit_fail_open_total{tier="strict",job="llamenos-app",instance="app-under-test"}'
+        values: '0x10 1x30'
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: RateLimitFailingOpen
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: RateLimitFailingOpen
+        exp_alerts: []
+      - eval_time: 35m
+        alertname: RateLimitFailingOpen
+        exp_alerts: []
