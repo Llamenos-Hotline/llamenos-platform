@@ -66,7 +66,7 @@ export function createBlobStorage(opts?: {
   }
 
   return {
-    async put(key: string, body: ReadableStream | ArrayBuffer | Uint8Array | string): Promise<void> {
+    async put(key: string, body: ReadableStream | ArrayBuffer | Uint8Array | string, putOpts?: { signal?: AbortSignal }): Promise<void> {
       let bodyBytes: Uint8Array | string
       if (body instanceof ArrayBuffer) {
         bodyBytes = new Uint8Array(body)
@@ -93,7 +93,9 @@ export function createBlobStorage(opts?: {
       }
 
       const size = typeof bodyBytes === 'string' ? Buffer.byteLength(bodyBytes) : bodyBytes.byteLength
-      await withinDeadline('put', transferMs(limits, size), async (abortSignal) => {
+      await withinDeadline('put', transferMs(limits, size), async (deadline) => {
+        // The caller's deadline, when it has one, ends the request as this one does.
+        const abortSignal = putOpts?.signal ? AbortSignal.any([deadline, putOpts.signal]) : deadline
         await ensureBucket(abortSignal)
         await client.send(new PutObjectCommand({
           Bucket: bucket,

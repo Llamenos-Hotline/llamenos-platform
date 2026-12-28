@@ -10,16 +10,19 @@
  *   (`GroupKeysService.assertHeadersExactly`, or the fresh thread generation).
  *   The server stores the row `pending`, with the quota check (F5).
  * - **Segments** are stored once each under `hubs/<hub>/files/<file>/seg-<i>`.
- *   The set of received indices is the `sealed_file_segments` primary key; a
- *   re-send of the same bytes is a no-op, different bytes at one index a 409.
+ *   An index is claimed with its hash (the `sealed_file_segments` primary key)
+ *   before the write, and received once the write is confirmed; a re-send of the
+ *   same bytes is a no-op, different bytes at one index a 409. No connection is
+ *   held while the store is written to ({@link SealedFilesService.putSegment}).
  * - **Complete** is a compare-and-set on `status = 'pending'`: every index is
- *   present, the crate computes the Merkle root from the stored hashes and
+ *   stored, the crate computes the Merkle root from the stored hashes and
  *   verifies the uploader's signature, and the row becomes `complete`.
  * - **Delete** removes blobs first and the row after, the row `deleting` until a
  *   listing of the file's prefix is empty. Hub erasure and parent deletion call
- *   the same path ({@link SealedFilesService.deleteHubFiles}).
+ *   the same path ({@link SealedFilesService.deleteHubFiles}). The tombstone a
+ *   row's delete leaves is collected once no segment write can still land.
  */
-import { and, count, eq, inArray, lt, sql } from 'drizzle-orm'
+import { and, count, eq, inArray, isNotNull, isNull, lt, lte, or, sql } from 'drizzle-orm'
 import { fileServerCall } from '@llamenos/crypto/ffi'
 import { CryptoError } from '@llamenos/crypto/ffi'
 import { CRYPTO_FORMAT_V2 } from '@protocol/crypto-format'
@@ -42,7 +45,7 @@ import { caseRecords, conversations, hubSettings, sealedFileSegments, sealedFile
 import type { SealedFileStatus } from '../db/schema/sealed-files'
 import type { BlobStorage } from '../types'
 import { createLogger } from '../lib/logger'
-import { BlobStoreTimeoutError } from '../lib/blob-deadline'
+import { BlobStoreTimeoutError, DEFAULT_BLOB_STORE_LIMITS, transferMs, withinDeadline, type BlobStoreLimits } from '../lib/blob-deadline'
 import { deleteBlobPrefix } from '../lib/blob-prefix'
 import { GroupKeysService, V2RejectedError } from './group-keys'
 import { isThread } from './conversations'
@@ -102,7 +105,19 @@ export interface SealedFilesOpts {
    * it on in the change that ships the readers and deletes the format-1 writers.
    */
   format2Files?: boolean
+  /**
+   * The deadline a segment write gets, which the file's `writes_until` covers.
+   * The store's own (lib/blob-storage.ts) when not given.
+   */
+  storeLimits?: BlobStoreLimits
 }
+
+/**
+ * How long after its deadline a write that was aborted may still land: a store
+ * that had the whole body when the request was cut off can finish it. The
+ * collector waits this much longer before it confirms a file's prefix empty.
+ */
+const WRITE_LANDS_WITHIN_MS = 60_000
 
 export class SealedFilesService {
   constructor(
@@ -237,7 +252,7 @@ export class SealedFilesService {
     if (!row || row.status === 'deleting') throw new ServiceError(404, 'File not found')
     const [headers, received] = await Promise.all([
       this.keys.headersOf({ hub: hubId, typeRef: 'file' }, [fileId]),
-      this.db.select({ idx: sealedFileSegments.idx }).from(sealedFileSegments).where(eq(sealedFileSegments.fileId, fileId)).orderBy(sealedFileSegments.idx),
+      this.db.select({ idx: sealedFileSegments.idx }).from(sealedFileSegments).where(and(eq(sealedFileSegments.fileId, fileId), isNotNull(sealedFileSegments.storedAt))).orderBy(sealedFileSegments.idx),
     ])
     return { row, headers: headers.get(fileId) ?? [], received: received.map(r => r.idx) }
   }
@@ -305,7 +320,32 @@ export class SealedFilesService {
 
   // --- Segments ---
 
-  /** Store segment `index`. Idempotent for the same bytes; a 409 for different bytes at an index already held. */
+  /**
+   * Store segment `index`. Idempotent for the same bytes; a 409 for different
+   * bytes at an index already claimed.
+   *
+   * No database connection is held while the store is written to, so uploads
+   * waiting on a slow store can never take the connections a hub shred or any
+   * other request needs. Three steps:
+   *
+   * 1. **Claim**, one short transaction: past the chain gate (a PUT that starts
+   *    after a shred waits for it, then finds the row gone), the file row locked
+   *    and still `pending`, then the index claimed with this segment's hash. The
+   *    first claim of an index wins and is never released while the file exists,
+   *    so every write to the index carries the same bytes, including one that
+   *    timed out and lands later. Different bytes are `segment_conflict`. The
+   *    claim also moves the file's `writes_until` past this write's deadline.
+   * 2. **Write**, no connection held, under that deadline; the request is
+   *    aborted when it passes. An index already stored is not written again.
+   * 3. **Mark stored**, one statement: only now is the index received, and
+   *    `complete` needs every index stored. A file that stopped being `pending`
+   *    meanwhile is not marked.
+   *
+   * A delete does not wait for writes in flight. The tombstone it leaves carries
+   * the file's `writes_until`, and the collector only deletes the prefix and
+   * then the tombstone after that time, so no segment is left that nothing
+   * names or collects.
+   */
   async putSegment(hubId: string, fileId: string, caller: string, index: number, bytes: Uint8Array): Promise<{ sha256: string; duplicate: boolean; received: number; segments: number }> {
     const { row } = await this.find(hubId, fileId)
     if (row.uploadedBy !== caller) throw new ServiceError(403, 'Only the uploader adds segments')
@@ -319,37 +359,51 @@ export class SealedFilesService {
       throw new ServiceError(400, `Segment ${index} is ${want} bytes`, 'segment_length')
     }
     const sha256 = await sha256Hex(bytes)
-    // The status re-check, the held-hash check, the blob write and the row insert
-    // are one transaction under the file row's shared lock and an index lock:
-    // `complete` and a delete take the row exclusively, so they wait for a PUT in
-    // flight and a PUT after them sees the new status; two PUTs of one index are
-    // serialised, so a loser can never overwrite the bytes the winner's hash names.
-    //
-    // A hub shred waits for that row lock, so it is held for one store write at
-    // most, which the store's deadline bounds (lib/blob-deadline.ts): the index
-    // lock comes first, so a PUT queued behind another of its index holds no row,
-    // and the chain gate next, so none that starts after a shred gets ahead of it.
-    const duplicate = await this.db.transaction(async (tx) => {
-      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${`sealed-file-segment:${fileId}:${index}`}, 0))`)
+    const writeMs = transferMs(this.opts.storeLimits ?? DEFAULT_BLOB_STORE_LIMITS, bytes.length)
+    const segment = and(eq(sealedFileSegments.fileId, fileId), eq(sealedFileSegments.idx, index))
+
+    const alreadyStored = await this.db.transaction(async (tx) => {
       await passHubChainGate(tx, hubId)
-      const [fresh] = await tx.select({ status: sealedFiles.status }).from(sealedFiles).where(and(eq(sealedFiles.id, fileId), eq(sealedFiles.hubId, hubId))).for('share')
-      if (!fresh || fresh.status !== 'pending') throw new ServiceError(409, 'The upload is not pending', 'upload_not_pending')
-      const [held] = await tx.select().from(sealedFileSegments).where(and(eq(sealedFileSegments.fileId, fileId), eq(sealedFileSegments.idx, index)))
-      if (held) {
-        if (held.sha256 !== sha256) throw new ServiceError(409, 'A different segment is already stored at this index', 'segment_conflict')
-        return true
-      }
-      // Blob first, then the row that names it: a crash between the two leaves an
-      // unnamed blob, which the stale-upload collector's prefix delete removes.
-      await this.blobStore().put(segmentKey(hubId, fileId, index), bytes)
-      await tx.insert(sealedFileSegments).values({ fileId, idx: index, sha256, size: bytes.length })
+      const [fresh] = await tx.select({ status: sealedFiles.status }).from(sealedFiles)
+        .where(and(eq(sealedFiles.id, fileId), eq(sealedFiles.hubId, hubId)))
+        .for('no key update')
+      if (!fresh) throw new ServiceError(404, 'File not found')
+      if (fresh.status !== 'pending') throw new ServiceError(409, 'The upload is not pending', 'upload_not_pending')
+      await tx.insert(sealedFileSegments).values({ fileId, idx: index, sha256, size: bytes.length }).onConflictDoNothing()
+      const [held] = await tx.select({ sha256: sealedFileSegments.sha256, storedAt: sealedFileSegments.storedAt }).from(sealedFileSegments).where(segment)
+      if (held!.sha256 !== sha256) throw new ServiceError(409, 'A different segment is already stored at this index', 'segment_conflict')
+      if (held!.storedAt) return true
+      await tx.update(sealedFiles)
+        .set({ writesUntil: sql`GREATEST(${sealedFiles.writesUntil}, now() + make_interval(secs => ${(writeMs + WRITE_LANDS_WITHIN_MS) / 1000}))` })
+        .where(eq(sealedFiles.id, fileId))
       return false
     })
-    return { sha256, duplicate, ...(await this.progress(row)) }
+    if (alreadyStored) return { sha256, duplicate: true, ...(await this.progress(row)) }
+
+    const key = segmentKey(hubId, fileId, index)
+    await withinDeadline('put', writeMs, signal => this.blobStore().put(key, bytes, { signal }))
+
+    const marked = await this.db.update(sealedFileSegments)
+      .set({ storedAt: sql`now()` })
+      .where(and(
+        segment,
+        eq(sealedFileSegments.sha256, sha256),
+        isNull(sealedFileSegments.storedAt),
+        sql`EXISTS (SELECT 1 FROM ${sealedFiles} WHERE ${sealedFiles.id} = ${fileId} AND ${sealedFiles.hubId} = ${hubId} AND ${sealedFiles.status} = 'pending')`,
+      ))
+      .returning({ idx: sealedFileSegments.idx })
+    if (marked.length === 0) {
+      // A concurrent PUT of the same bytes marked it first, or the file is no
+      // longer pending (completed by that PUT's client, deleted, or shredded).
+      const [held] = await this.db.select({ storedAt: sealedFileSegments.storedAt }).from(sealedFileSegments).where(segment)
+      if (!held) throw new ServiceError(404, 'File not found')
+      if (!held.storedAt) throw new ServiceError(409, 'The upload is not pending', 'upload_not_pending')
+    }
+    return { sha256, duplicate: false, ...(await this.progress(row)) }
   }
 
   private async progress(row: FileRow): Promise<{ received: number; segments: number }> {
-    const [{ n }] = await this.db.select({ n: count() }).from(sealedFileSegments).where(eq(sealedFileSegments.fileId, row.id))
+    const [{ n }] = await this.db.select({ n: count() }).from(sealedFileSegments).where(and(eq(sealedFileSegments.fileId, row.id), isNotNull(sealedFileSegments.storedAt)))
     return { received: n, segments: row.segments }
   }
 
@@ -360,7 +414,9 @@ export class SealedFilesService {
     if (row.uploadedBy !== caller) throw new ServiceError(403, 'Only the uploader completes an upload')
     if (row.status === 'complete') return this.find(hubId, fileId)
     if (row.status !== 'pending') throw new ServiceError(409, 'The upload is not pending', 'upload_not_pending')
-    const segs = await this.db.select().from(sealedFileSegments).where(eq(sealedFileSegments.fileId, fileId)).orderBy(sealedFileSegments.idx)
+    // Only stored segments count: a claimed index whose write was never confirmed
+    // may not be in the store, and its hash is what the root is computed from.
+    const segs = await this.db.select().from(sealedFileSegments).where(and(eq(sealedFileSegments.fileId, fileId), isNotNull(sealedFileSegments.storedAt))).orderBy(sealedFileSegments.idx)
     if (segs.length !== row.segments || segs.some((s, i) => s.idx !== i)) {
       throw new ServiceError(409, 'Every segment must be uploaded before the file completes', 'upload_incomplete')
     }
@@ -471,7 +527,10 @@ export class SealedFilesService {
     }
     // Files whose rows went with a parent, a hub or a shred: the trigger left a
     // tombstone, and the blobs are deleted and the prefix listed empty before it goes.
-    const tombstones = await this.db.select().from(sealedFileTombstones).limit(500)
+    // Not before its `collect_after`: a segment write in flight could still land.
+    const tombstones = await this.db.select().from(sealedFileTombstones)
+      .where(or(isNull(sealedFileTombstones.collectAfter), lte(sealedFileTombstones.collectAfter, sql`now()`)))
+      .limit(500)
     for (const t of tombstones) {
       try {
         await this.deletePrefix(filePrefix(t.hubId, t.fileId))

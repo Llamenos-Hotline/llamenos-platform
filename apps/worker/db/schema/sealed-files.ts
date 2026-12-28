@@ -50,6 +50,14 @@ export const sealedFiles = pgTable(
     merkleRoot: text('merkle_root'),
     signature: text('signature'),
     status: text('status', { enum: SEALED_FILE_STATUSES }).notNull().default('pending'),
+    /**
+     * No segment write this server started can reach the store after this time:
+     * each segment PUT moves it to at least its own write deadline before it
+     * writes, and holds no connection while it writes. The tombstone a delete
+     * leaves inherits it, so the collector never confirms a prefix empty while
+     * a write in flight could still land in it.
+     */
+    writesUntil: timestamp('writes_until', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     completedAt: timestamp('completed_at', { withTimezone: true }),
   },
@@ -89,9 +97,14 @@ export const sealedFiles = pgTable(
 )
 
 /**
- * The SHA-256 of each segment's ciphertext, one row per index received. The set
+ * The SHA-256 of each segment's ciphertext, one row per index claimed. The set
  * is the primary key, so a re-sent segment is no second row, and the hash is what
  * makes a re-send idempotent (the same bytes) or a conflict (different bytes).
+ * The first PUT of an index claims it with its hash before it writes, and the
+ * claim is never released while the file exists: a write that timed out may
+ * still land, and it can only ever carry these bytes. `stored_at` is set once a
+ * write of them has been confirmed; until then the index is not received and the
+ * file cannot complete.
  */
 export const sealedFileSegments = pgTable(
   'sealed_file_segments',
@@ -102,6 +115,7 @@ export const sealedFileSegments = pgTable(
     idx: integer('idx').notNull(),
     sha256: text('sha256').notNull(),
     size: integer('size').notNull(),
+    storedAt: timestamp('stored_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [primaryKey({ columns: [table.fileId, table.idx] })],
@@ -125,6 +139,8 @@ export const sealedFileTombstones = pgTable(
     fileId: text('file_id').notNull(),
     hubId: text('hub_id').notNull(),
     deletedAt: timestamp('deleted_at', { withTimezone: true }).notNull().defaultNow(),
+    /** The file's `writes_until`: the collector leaves the tombstone until then, so a segment write still in flight is collected too. */
+    collectAfter: timestamp('collect_after', { withTimezone: true }),
   },
   // A file id is the client's choice, so it names a file only within its hub: one
   // hub's tombstone must never stand in for, or delete, another hub's.

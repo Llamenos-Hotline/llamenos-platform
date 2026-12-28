@@ -27,7 +27,7 @@ import { ml_kem768_x25519 } from '@noble/post-quantum/hybrid.js'
 import { sha256 } from '@noble/hashes/sha2.js'
 import { bytesToHex, hexToBytes, randomBytes } from '@noble/hashes/utils.js'
 import '../../db/pg-array-patch'
-import { createDatabase } from '../../db'
+import { DEFAULT_PG_POOL_ACQUIRE_TIMEOUT_MS, DEFAULT_PG_POOL_SIZE, closeDatabase, createDatabase, openDatabase } from '../../db'
 import { auditLog, conversations, envelopeRevocationJobs, files as format1Files, hubSettings, hubs, sealedDocumentHeaders, sealedFileTombstones, sealedFiles, sigchainLinks, users } from '../../db/schema'
 import { createServices } from '../../services'
 import { createSettingsDomain } from '../../services/settings-domain'
@@ -262,6 +262,8 @@ async function upload(hubId: string, client: Client, body: InitSealedFileBody, s
 }
 
 const refusal = async (p: Promise<unknown>) => p.then(() => 'accepted', (e: unknown) => e instanceof V2RejectedError ? e.code ?? e.message : e instanceof ServiceError ? `${e.status}:${e.code ?? ''}` : String(e))
+/** Age a file's segment-write deadline, as time passing does: its tombstone is collectable at once. */
+const finishedWriting = (fileId: string) => db.update(sealedFiles).set({ writesUntil: new Date(Date.now() - 1000) }).where(eq(sealedFiles.id, fileId))
 const listed = async (prefix: string) => (await bucket.list(prefix)).objects.map(o => o.key)
 
 describe('v2 files at the server boundary', () => {
@@ -462,39 +464,105 @@ describe('v2 files at the server boundary', () => {
     expect(await refusal(files.init(hubId, admin.pubkey, initBody(hubId, admin, { kind: 'entity_field' }, [ADMINS], 100)))).toBe('413:quota_exceeded')
   }, SCENARIO_MS)
 
-  it('segment PUTs a store never answers hold an emergency shred for one deadline, however many follow', async () => {
+  // A real pool of the server's default size and acquire timeout: what a segment
+  // PUT may hold while the store is silent is measured against the connections a
+  // hub shred and every other request need.
+  it.each([
+    ['for distinct indices', (n: number) => Array.from({ length: n }, (_, i) => i)],
+    ['for one index', (n: number) => Array.from({ length: n }, () => 0)],
+  ] as const)('segment PUTs a store never answers, %s, leave a hub shred and other requests the database', async (_case, indices) => {
     const { hubId, admin } = await hub()
-    const silent = await silentObjectStore({ respondMs: 4_000, minBytesPerSecond: 1024 ** 3 })
+    const pool = openDatabase(requireDatabaseUrl(), { name: 'stalled-puts', max: DEFAULT_PG_POOL_SIZE, idleTimeout: 0, acquireTimeoutMs: DEFAULT_PG_POOL_ACQUIRE_TIMEOUT_MS })
+    // Silent for longer than a connection may be waited for: a PUT that held one
+    // while it waited would leave the shred none.
+    const limits = { respondMs: DEFAULT_PG_POOL_ACQUIRE_TIMEOUT_MS * 2, minBytesPerSecond: 1024 ** 3 }
+    const silent = await silentObjectStore(limits)
     try {
-      // Only the write hangs, so the shred's own deletions are not what is measured.
-      const uploads = new SealedFilesService(db, keys, { ...bucket, put: silent.blobs.put }, { format2Files: true })
-      const body = initBody(hubId, admin, { kind: 'entity_field' }, [ADMINS], 2_621_440)
-      await uploads.init(hubId, admin.pubkey, body)
+      const uploads = new SealedFilesService(pool, new GroupKeysService(pool), { ...bucket, put: silent.blobs.put }, { format2Files: true, storeLimits: limits })
+      // More segments than the pool has connections.
+      const body = initBody(hubId, admin, { kind: 'entity_field' }, [ADMINS], (DEFAULT_PG_POOL_SIZE + 1) * (1 << 20))
+      expect(body.segments).toBeGreaterThan(DEFAULT_PG_POOL_SIZE)
+      await files.init(hubId, admin.pubkey, body)
       const segs = segmentBytes(body.paddedSize, body.segments)
-      const put = (i: number) => refusal(uploads.putSegment(hubId, body.fileId, admin.pubkey, i, segs[i]!))
-      const inFlight = put(0)
-      await silent.received('PUT')
+      const stalled = indices(DEFAULT_PG_POOL_SIZE).map(i => refusal(uploads.putSegment(hubId, body.fileId, admin.pubkey, i, segs[i]!)))
+      // Every one of them is waiting on the store, none on the database.
+      await silent.received('PUT', stalled.length)
+      expect(silent.requests).toHaveLength(stalled.length)
 
-      const services = createServices(db, { blobStorage: bucket, env: { ADMIN_DECRYPTION_PUBKEY: ESCROW } })
+      // An unrelated request gets a connection.
+      const [{ one }] = await pool.execute<{ one: number }>(sql`SELECT 1 AS one`)
+      expect(one).toBe(1)
+      // And so does a shred, which finishes while the PUTs are still waiting.
+      const services = createServices(pool, { blobStorage: bucket, env: { ADMIN_DECRYPTION_PUBKEY: ESCROW } })
       const noProviderMedia = { deleteForHub: async () => ({ deleted: 0, failed: [] }), deleteForCalls: async () => ({ deleted: 0, failed: [] }), retryPending: async () => ({ deleted: 0, failed: [] }) }
-      const shred = services.hubShred.execute(hubId, 'system', services.audit, noProviderMedia, { emergencyOverride: true })
-      // The shred is waiting for the file row the PUT holds.
-      for (;;) {
-        const [{ n }] = await db.execute<{ n: number }>(sql`
-          SELECT count(*)::int AS n FROM pg_stat_activity
-          WHERE datname = current_database() AND wait_event_type = 'Lock' AND query ILIKE '%delete from "sealed_files"%'`)
-        if (n > 0) break
-      }
-      // A retry of that segment, and the file's other segments, arrive behind it.
-      const later = [put(0), put(1), put(2)]
-      await shred
-
+      await services.hubShred.execute(hubId, 'system', services.audit, noProviderMedia)
       expect((await db.select().from(hubs).where(eq(hubs.id, hubId)))[0]!.status).toBe('shredded')
       expect(await services.hubShred.verifyShredded(hubId)).toEqual({ complete: true })
-      expect(await inFlight).toContain('BlobStoreTimeoutError')
-      expect(await Promise.all(later)).toEqual(['409:upload_not_pending', '409:upload_not_pending', '409:upload_not_pending'])
-      // None of them reached the store: each would have held the row for a deadline of its own.
-      expect(silent.requests).toHaveLength(1)
+      // The file's tombstone is not collected before the writes in flight can no longer land.
+      const [tomb] = await db.select().from(sealedFileTombstones).where(and(eq(sealedFileTombstones.hubId, hubId), eq(sealedFileTombstones.fileId, body.fileId)))
+      expect(tomb?.collectAfter?.getTime() ?? 0).toBeGreaterThan(Date.now() + limits.respondMs / 2)
+
+      // A PUT that starts after the shred is refused without reaching the store.
+      expect(await refusal(uploads.putSegment(hubId, body.fileId, admin.pubkey, 0, segs[0]!))).toBe('404:')
+      expect(silent.requests).toHaveLength(stalled.length)
+      await silent.close()
+      // The store went away: none of the stalled PUTs was stored.
+      for (const r of await Promise.all(stalled)) expect(r).not.toBe('accepted')
+    } finally {
+      await silent.close()
+      await closeDatabase(pool)
+    }
+  }, SCENARIO_MS)
+
+  it('collects a segment whose write lands after its file was deleted, once no write can still land', async () => {
+    const { hubId, admin } = await hub()
+    let land!: () => void
+    const landed = new Promise<void>(resolve => { land = resolve })
+    let writing!: () => void
+    const started = new Promise<void>(resolve => { writing = resolve })
+    // A store that takes the write and finishes it only when told to.
+    const late = new SealedFilesService(db, keys, { ...bucket, put: async (key, b) => { writing(); await landed; await bucket.put(key, b) } }, { format2Files: true })
+    const body = initBody(hubId, admin, { kind: 'entity_field' }, [ADMINS], 100)
+    await files.init(hubId, admin.pubkey, body)
+    const seg = segmentBytes(body.paddedSize, body.segments)[0]!
+    const put = refusal(late.putSegment(hubId, body.fileId, admin.pubkey, 0, seg))
+    await started
+    expect(await files.deleteFile(hubId, body.fileId)).toBe(true)
+    land()
+    expect(await put).toBe('404:')
+    expect(await listed(filePrefix(hubId, body.fileId))).toEqual([segmentKey(hubId, body.fileId, 0)])
+    // The tombstone waits for the write's deadline: collecting it now could leave the blob for good.
+    await files.collect()
+    expect(await listed(filePrefix(hubId, body.fileId))).toHaveLength(1)
+    // Once that has passed, the collector deletes the blob and then the tombstone.
+    await db.update(sealedFileTombstones).set({ collectAfter: new Date(Date.now() - 1000) }).where(eq(sealedFileTombstones.fileId, body.fileId))
+    await files.collect()
+    expect(await listed(filePrefix(hubId, body.fileId))).toEqual([])
+    expect(await db.select().from(sealedFileTombstones).where(eq(sealedFileTombstones.fileId, body.fileId))).toEqual([])
+  }, SCENARIO_MS)
+
+  it('keeps the bytes a segment was first sent with after a write that timed out, and completes only once it is stored', async () => {
+    const { hubId, admin } = await hub()
+    const limits = { respondMs: 300, minBytesPerSecond: 1024 ** 3 }
+    const silent = await silentObjectStore(limits)
+    try {
+      const stalling = new SealedFilesService(db, keys, { ...bucket, put: silent.blobs.put }, { format2Files: true, storeLimits: limits })
+      const body = initBody(hubId, admin, { kind: 'entity_field' }, [ADMINS], 100)
+      await files.init(hubId, admin.pubkey, body)
+      const segs = segmentBytes(body.paddedSize, body.segments)
+      expect(await refusal(stalling.putSegment(hubId, body.fileId, admin.pubkey, 0, segs[0]!))).toContain('BlobStoreTimeoutError')
+      // The write may still land, so the index keeps its bytes: other bytes are a conflict.
+      expect(await refusal(files.putSegment(hubId, body.fileId, admin.pubkey, 0, segmentBytes(body.paddedSize, body.segments)[0]!))).toBe('409:segment_conflict')
+      // Not stored, so not received, and the file does not complete.
+      expect((await files.find(hubId, body.fileId)).received).toEqual([])
+      const signature = await sign(admin, hubId, body.fileId, body, segs)
+      expect(await refusal(files.complete(hubId, body.fileId, admin.pubkey, admin.pubkey, signature))).toBe('409:upload_incomplete')
+      // The same bytes again are stored, and then it completes.
+      expect(await files.putSegment(hubId, body.fileId, admin.pubkey, 0, segs[0]!)).toMatchObject({ duplicate: false, received: 1 })
+      expect((await files.putSegment(hubId, body.fileId, admin.pubkey, 0, segs[0]!)).duplicate).toBe(true)
+      expect((await files.complete(hubId, body.fileId, admin.pubkey, admin.pubkey, signature)).row.status).toBe('complete')
+      const stored = await bucket.get(segmentKey(hubId, body.fileId, 0))
+      expect(bytesToHex(new Uint8Array(await stored!.arrayBuffer()))).toBe(bytesToHex(segs[0]!))
     } finally {
       await silent.close()
     }
@@ -529,6 +597,8 @@ describe('v2 files at the server boundary', () => {
     const readers = threadReadersFor('sms', null)
     const attached = initBody(hubId, admin, { kind: 'conversation', conversationId: conv.conversationId }, readers, 100)
     await upload(hubId, admin, attached)
+    // Its segment writes finished long ago (until then the tombstone waits for them, tested above).
+    await finishedWriting(attached.fileId)
     expect((await listed(filePrefix(hubId, attached.fileId))).length).toBe(1)
     await db.delete(conversations).where(eq(conversations.id, conv.conversationId))
     expect(await db.select().from(sealedFiles).where(eq(sealedFiles.id, attached.fileId))).toEqual([])
@@ -550,6 +620,7 @@ describe('v2 files at the server boundary', () => {
     const { hubId: other, admin: a2 } = await hub()
     const orphan = initBody(other, a2, { kind: 'entity_field' }, [ADMINS], 100)
     await upload(other, a2, orphan)
+    await finishedWriting(orphan.fileId)
     await db.delete(hubs).where(eq(hubs.id, other))
     await files.collect()
     expect(await listed(hubPrefix(other))).toEqual([])
