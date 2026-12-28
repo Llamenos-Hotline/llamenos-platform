@@ -198,7 +198,7 @@ export class PlivoAdapter implements TelephonyAdapter {
       ${greetingXml}
       ${noticeXml}
       ${holdXml}
-      <Conference waitSound="/api/telephony/wait-music?lang=${lang}${hp}" action="/api/telephony/queue-exit?callSid=${params.callSid}&amp;lang=${lang}${hp}" method="POST" startConferenceOnEnter="false" endConferenceOnExit="false" stayAlone="true">${params.callSid}</Conference>
+      <Conference waitSound="/api/telephony/wait-music?callSid=${params.callSid}&amp;lang=${lang}${hp}" action="/api/telephony/queue-exit?callSid=${params.callSid}&amp;lang=${lang}${hp}" method="POST" startConferenceOnEnter="false" endConferenceOnExit="false" stayAlone="true">${params.callSid}</Conference>
     `)
   }
 
@@ -209,7 +209,7 @@ export class PlivoAdapter implements TelephonyAdapter {
     if (params.outcome === 'pass') {
       return this.plivoXml(`
         ${speak(getPrompt('captchaSuccess', lang), lang)}
-        <Conference waitSound="/api/telephony/wait-music?lang=${lang}${hp}" action="/api/telephony/queue-exit?callSid=${params.callSid}&amp;lang=${lang}${hp}" method="POST" startConferenceOnEnter="false" endConferenceOnExit="false" stayAlone="true">${params.callSid}</Conference>
+        <Conference waitSound="/api/telephony/wait-music?callSid=${params.callSid}&amp;lang=${lang}${hp}" action="/api/telephony/queue-exit?callSid=${params.callSid}&amp;lang=${lang}${hp}" method="POST" startConferenceOnEnter="false" endConferenceOnExit="false" stayAlone="true">${params.callSid}</Conference>
       `)
     }
 

@@ -185,7 +185,7 @@ export class TwilioAdapter implements TelephonyAdapter {
         ${greetingTwiml}
         ${noticeTwiml}
         ${holdTwiml}
-        <Enqueue waitUrl="/api/telephony/wait-music?lang=${lang}${hp}" action="/api/telephony/queue-exit?callSid=${params.callSid}&amp;lang=${lang}${hp}" method="POST">${params.callSid}</Enqueue>
+        <Enqueue waitUrl="/api/telephony/wait-music?callSid=${params.callSid}&amp;lang=${lang}${hp}" action="/api/telephony/queue-exit?callSid=${params.callSid}&amp;lang=${lang}${hp}" method="POST">${params.callSid}</Enqueue>
       </Response>
     `)
   }
@@ -199,7 +199,7 @@ export class TwilioAdapter implements TelephonyAdapter {
       return this.twiml(`
         <Response>
           <Say language="${tLang}">${escapeXml(getPrompt('captchaSuccess', lang))}</Say>
-          <Enqueue waitUrl="/api/telephony/wait-music?lang=${lang}${hp}" action="/api/telephony/queue-exit?callSid=${params.callSid}&amp;lang=${lang}${hp}" method="POST">${params.callSid}</Enqueue>
+          <Enqueue waitUrl="/api/telephony/wait-music?callSid=${params.callSid}&amp;lang=${lang}${hp}" action="/api/telephony/queue-exit?callSid=${params.callSid}&amp;lang=${lang}${hp}" method="POST">${params.callSid}</Enqueue>
         </Response>
       `)
     }

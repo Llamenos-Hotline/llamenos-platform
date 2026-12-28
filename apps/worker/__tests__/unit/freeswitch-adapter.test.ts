@@ -154,6 +154,19 @@ describe('FreeSwitchAdapter', () => {
     })
   })
 
+  describe('handleVoicemail', () => {
+    it('names the call and its hub in the recording callback, or the route refuses it (#3362)', async () => {
+      const response = await adapter.handleVoicemail({
+        callSid: 'fs-call-1',
+        callerLanguage: 'en',
+        callbackUrl: 'http://callback.local',
+        hubId: 'hub-42',
+        speechUrl: fakeSpeech,
+      })
+      expect(response.body).toContain('/api/telephony/voicemail-recording?callSid=fs-call-1&amp;hub=hub-42')
+    })
+  })
+
   describe('rejectCall', () => {
     it('returns XML with hangup', () => {
       const response = adapter.rejectCall()

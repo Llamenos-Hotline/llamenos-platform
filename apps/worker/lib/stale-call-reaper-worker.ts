@@ -44,6 +44,7 @@ export function startStaleCallReaperWorker(
       if (reaped > 0) {
         logger.info('Reaped stale call(s)', { count: reaped })
       }
+      await callsService.purgeExpiredCallHubs()
       // After the reap, so a call past the TTL is archived without a provider lookup.
       const reconciled = await callsService.reconcileInProgressCalls(resolveTelephony)
       if (reconciled.settled > 0) {

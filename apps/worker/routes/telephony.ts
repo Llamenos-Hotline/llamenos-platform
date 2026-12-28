@@ -238,26 +238,74 @@ async function signalUnroutedCall(services: Services, calledNumberPresent: boole
   }
 }
 
+/** Why a mid-call webhook was refused. Metric and log only — the response never says. */
+type CallHubRefusal = 'no_hub' | 'unknown_call' | 'other_hub'
+
 /**
- * The hub a mid-call webhook is for, from its `?hub=`. Every callback URL this
- * server hands a provider names the call's hub, because /incoming refuses a
- * call that resolves to none (#2460); a mid-call webhook without one is not
- * part of any call we accepted. It is refused loudly and the leg is ended —
- * never served as though it belonged to some hub.
+ * The one door into every mid-call webhook route: the hub and the call it may
+ * act on, or the refusal to return (#3362). `?hub=` is served only when it is
+ * the hub the call is recorded for. The provider's signature over the URL is
+ * not enough on its own: hubs sharing one provider account verify under the
+ * same key, so a validly signed callback can name either.
+ *
+ * The call is the URL's `callSid`, or else the one the body names; a handler
+ * acts on the `callSid` returned here and reads no other. Plivo's and
+ * Bandwidth's authentication leaves the query out (#2627), so a body naming a
+ * DIFFERENT call that the server knows is refused too. (A body id the server
+ * does not know is another namespace — Vonage's recording callback names the
+ * conversation, not the call leg.)
+ *
+ * A refusal is logged, counted, and raised as a `provider-auth` incident on the
+ * call's recorded hub, or on the platform when nothing records the call. A call
+ * leg is hung up; the recording status callback, which is no leg, gets a 403.
  */
 async function webhookHub(
   c: Context<AppEnv>,
   route: string,
-): Promise<{ hubId: string; adapter: TelephonyAdapter } | { refused: Response }> {
+): Promise<{ hubId: string; callSid: string; adapter: TelephonyAdapter } | { refused: Response }> {
   const services = c.get('services')
-  const hubId = new URL(c.req.url).searchParams.get('hub')
-  if (!hubId) {
-    logger.error(`Telephony webhook ${route} names no hub — refused (#2460)`)
-    incCounter('llamenos_telephony_hubless_webhook_total', { route })
-    const platform = (await getTelephonyFromService(c.env, services.providerConfig))!
-    return { refused: telephonyResponse(platform.hangupResponse()) }
+  const url = new URL(c.req.url)
+  const hubId = url.searchParams.get('hub') || undefined
+  // The adapter validateWebhook checked the signature with.
+  const adapter = (await getHubAdapter(c.env, services, hubId))!
+  const inUrl = url.searchParams.get('callSid') || undefined
+  // A body that does not parse names no call: with none in the URL either, the
+  // call is unknown and the webhook is refused.
+  const inBody = c.req.method === 'POST'
+    ? await adapter.parseIncomingWebhook(c.req.raw.clone()).then((info) => info.callSid || undefined, () => undefined)
+    : undefined
+  const callSid = inUrl ?? inBody ?? ''
+  const recordedHub = await services.calls.getHubIdForCall(callSid)
+  // A body naming another recorded call contradicts the URL's.
+  const bodyHub = inBody && inBody !== callSid ? await services.calls.getHubIdForCall(inBody) : null
+  if (hubId && recordedHub === hubId && !bodyHub) return { hubId, callSid, adapter }
+
+  // The call is unknown only when no call the request names is recorded: a
+  // query a provider leaves unsigned must not turn a real call into an unknown
+  // one (#2627).
+  const knownHub = recordedHub ?? bodyHub
+  const reason: CallHubRefusal = !hubId ? 'no_hub' : !knownHub ? 'unknown_call' : 'other_hub'
+  logger.error(`Telephony webhook ${route} does not match the hub its call is recorded for — refused (#3362)`, { reason, callSid })
+  incCounter('llamenos_telephony_call_hub_refused_total', { route, reason })
+  await signalCallHubMismatch(services, knownHub)
+
+  if (route !== '/voicemail-recording') return { refused: telephonyResponse(adapter.hangupResponse()) }
+  // Audio of a call nobody accepted has no hub to be tracked in: it is not left
+  // at the provider. A recorded call's audio is left to that hub's own callback.
+  if (!knownHub) await deleteOrphanRecording(c, adapter, callSid)
+  return { refused: forbidden(c) }
+}
+
+/** Never throws: the webhook is refused whether or not this is recorded. */
+async function signalCallHubMismatch(services: Services, recordedHub: string | null): Promise<void> {
+  try {
+    const n = providerAuthMonitor.admitSignal(recordedHub ?? '', 'call_hub_mismatch')
+    if (n === 0) return
+    if (recordedHub) await services.incidents.signal(recordedHub, 'provider-auth', 'call_hub_mismatch', n)
+    else await services.incidents.signalPlatform('provider-auth', 'call_hub_mismatch', n)
+  } catch (err) {
+    logger.error('Could not record a provider-auth incident', { kind: 'call_hub_mismatch', error: err })
   }
-  return { hubId, adapter: (await getHubAdapter(c.env, services, hubId))! }
 }
 
 /** Every refusal reads the same — never reveal which check refused, or whether telephony is set up. */
@@ -572,6 +620,10 @@ telephony.post('/incoming',
     return telephonyResponse(adapter.rejectCall())
   }
 
+  // The call is accepted for this hub: every later webhook about it must name
+  // this hub (#3362). Recorded before the caller is given anything to answer.
+  await services.calls.recordCallHub(hubId, callSid)
+
   const { enabledLanguages } = await services.ivrSettings.getIvrLanguages(hubId)
 
   const response = await adapter.handleLanguageMenu({
@@ -601,9 +653,9 @@ telephony.post('/language-selected',
   const url = new URL(c.req.url)
   const resolved = await webhookHub(c, '/language-selected')
   if ('refused' in resolved) return resolved.refused
-  const { hubId, adapter } = resolved
+  const { hubId, callSid, adapter } = resolved
   const services = c.get('services')
-  const { callSid, callerNumber, digits } = await adapter.parseLanguageWebhook(c.req.raw)
+  const { callerNumber, digits } = await adapter.parseLanguageWebhook(c.req.raw)
   const isAuto = url.searchParams.get('auto') === '1'
 
   // Bans are enforced when the call is answered (/incoming), but a ban can be added
@@ -724,10 +776,9 @@ telephony.post('/captcha',
   const url = new URL(c.req.url)
   const resolved = await webhookHub(c, '/captcha')
   if ('refused' in resolved) return resolved.refused
-  const { hubId, adapter } = resolved
+  const { hubId, callSid, adapter } = resolved
   const services = c.get('services')
   const { digits, callerNumber } = await adapter.parseCaptchaWebhook(c.req.raw)
-  const callSid = url.searchParams.get('callSid') || ''
   const callerLang = url.searchParams.get('lang') || DEFAULT_LANGUAGE
 
   // A ban added while the caller was in the menu / CAPTCHA must still take effect.
@@ -961,7 +1012,7 @@ telephony.all('/wait-music', validateWebhook, async (c) => {
   const url = new URL(c.req.url)
   const resolved = await webhookHub(c, '/wait-music')
   if ('refused' in resolved) return resolved.refused
-  const { hubId, adapter } = resolved
+  const { hubId, callSid, adapter } = resolved
   const services = c.get('services')
   const lang = url.searchParams.get('lang') || DEFAULT_LANGUAGE
   const queueTime = c.req.method === 'POST'
@@ -975,6 +1026,7 @@ telephony.all('/wait-music', validateWebhook, async (c) => {
     queueTime,
     callSettings.queueTimeoutSeconds,
     await speechUrlFor(c, adapter),
+    { callSid, hubId },
   )
   return telephonyResponse(response)
 })
@@ -984,10 +1036,9 @@ telephony.post('/queue-exit', validateWebhook, async (c) => {
   const url = new URL(c.req.url)
   const resolved = await webhookHub(c, '/queue-exit')
   if ('refused' in resolved) return resolved.refused
-  const { hubId, adapter } = resolved
+  const { hubId, callSid, adapter } = resolved
   const services = c.get('services')
   const { result: queueResult } = await adapter.parseQueueExitWebhook(c.req.raw)
-  const callSid = url.searchParams.get('callSid') || ''
   const lang = url.searchParams.get('lang') || DEFAULT_LANGUAGE
 
   // The caller has left the queue — hung up, or is being sent to voicemail — so
@@ -1060,31 +1111,28 @@ telephony.post('/voicemail-complete', validateWebhook, async (c) => {
 
 /**
  * A recording callback for a call we have no record of. Every call we accept
- * belongs to a hub and is recorded before anything rings (#2460), so this is
+ * belongs to a hub and is recorded at /incoming (#2460, #3362), so this is
  * not one of ours — but the provider may still hold its audio, and with no
  * hub there is no ledger to track it on. It is deleted at the provider now,
  * and the outcome is logged and counted either way: caller audio is never
  * left behind silently.
  */
-async function refuseOrphanRecording(c: Context<AppEnv>, parentCallSid: string): Promise<Response> {
-  const services = c.get('services')
-  const adapter = (await getTelephonyFromService(c.env, services.providerConfig))!
+async function deleteOrphanRecording(c: Context<AppEnv>, adapter: TelephonyAdapter, callSid: string): Promise<void> {
   const { status, recordingSid } = await adapter.parseRecordingWebhook(c.req.raw)
-  logger.error('Call recording for a call with no record — it belongs to no hub (#2460)', { parentCallSid, status })
-  if (status !== 'completed') return telephonyResponse(adapter.emptyResponse())
+  logger.error('Call recording for a call with no record — it belongs to no hub (#2460)', { callSid, status })
+  if (status !== 'completed') return
   if (!recordingSid) {
     incCounter('llamenos_orphan_call_recording_total', { outcome: 'unaddressable' })
-    logger.error('Orphan call recording carries no handle — it cannot be deleted at the provider', { parentCallSid })
-    return telephonyResponse(adapter.emptyResponse())
+    logger.error('Orphan call recording carries no handle — it cannot be deleted at the provider', { callSid })
+    return
   }
   try {
     await adapter.deleteRecording(recordingSid)
     incCounter('llamenos_orphan_call_recording_total', { outcome: 'deleted' })
   } catch (err) {
     incCounter('llamenos_orphan_call_recording_total', { outcome: 'kept' })
-    logger.error('Orphan call recording could not be deleted at the provider', { parentCallSid, error: err })
+    logger.error('Orphan call recording could not be deleted at the provider', { callSid, error: err })
   }
-  return telephonyResponse(adapter.emptyResponse())
 }
 
 // --- Step 9: Call recording status callback (bridged call recording) ---
@@ -1096,7 +1144,11 @@ telephony.post('/call-recording', validateWebhook, async (c) => {
   // CRIT-W2: Pubkey resolved from active call record (answeredBy), not URL param
   const parentCallSid = url.searchParams.get('parentCallSid') || ''
   const hubId = await services.calls.getHubIdForCall(parentCallSid)
-  if (!hubId) return refuseOrphanRecording(c, parentCallSid)
+  if (!hubId) {
+    const platform = (await getTelephonyFromService(c.env, services.providerConfig))!
+    await deleteOrphanRecording(c, platform, parentCallSid)
+    return telephonyResponse(platform.emptyResponse())
+  }
   const adapter = (await getHubAdapter(c.env, services, hubId))!
   const { status: recordingStatus, recordingSid, callSid: webhookCallSid } = await adapter.parseRecordingWebhook(c.req.raw)
 
@@ -1160,13 +1212,11 @@ telephony.post('/call-recording', validateWebhook, async (c) => {
 
 // --- Step 10: Voicemail recording status callback ---
 telephony.post('/voicemail-recording', validateWebhook, async (c) => {
-  const url = new URL(c.req.url)
   const resolved = await webhookHub(c, '/voicemail-recording')
   if ('refused' in resolved) return resolved.refused
-  const { hubId, adapter } = resolved
+  const { hubId, callSid, adapter } = resolved
   const services = c.get('services')
   const { status: recordingStatus, recordingSid } = await adapter.parseRecordingWebhook(c.req.raw)
-  const callSid = url.searchParams.get('callSid') || ''
 
   if (recordingStatus === 'completed') {
     // #2297: tracked before anything else — markVoicemail below throws for an

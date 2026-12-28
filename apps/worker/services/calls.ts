@@ -12,7 +12,7 @@
 import { randomBytes } from 'node:crypto'
 import { eq, and, desc, sql, gte, lte, count, lt, isNull, isNotNull } from 'drizzle-orm'
 import type { Database } from '../db'
-import { activeCalls, callRecords, callTokens, type CallRingSet } from '../db/schema'
+import { activeCalls, callHubs, callRecords, callTokens, type CallRingSet } from '../db/schema'
 import { encryptCallRecordForStorage, openCallerNumber } from '../lib/crypto'
 import { createLogger } from '../lib/logger'
 import { ServiceError } from './service-error'
@@ -50,6 +50,12 @@ export function ringingTtlMs(queueTimeoutSeconds: number): number {
  * adapter with no call-status lookup, and a call the lookup could not answer for.
  */
 const IN_PROGRESS_TTL_MS = 2 * 60 * 60 * 1000
+
+/**
+ * How long `/incoming`'s record of a call's hub is kept (`call_hubs`, #3362). It only has to span
+ * the language menu and the CAPTCHA: a call that rings is on `active_calls`, then `call_records`.
+ */
+const CALL_HUB_TTL_MS = 60 * 60 * 1000
 
 /**
  * How long a call is left to its provider's own callbacks before the provider is
@@ -509,6 +515,21 @@ export class CallsService {
   // =========================================================================
   // Call Lifecycle
   // =========================================================================
+
+  /**
+   * Record the hub an inbound call was accepted for, before it has a call row
+   * (#3362). Every mid-call webhook is checked against it. The first hub
+   * recorded for a call stands: a redelivered `/incoming` changes nothing.
+   */
+  async recordCallHub(hubId: string, callId: string): Promise<void> {
+    assertCallHub(hubId)
+    await this.db.insert(callHubs).values({ callId, hubId }).onConflictDoNothing()
+  }
+
+  /** Delete the {@link recordCallHub} rows past {@link CALL_HUB_TTL_MS}. Run by the stale-call reaper. */
+  async purgeExpiredCallHubs(): Promise<void> {
+    await this.db.delete(callHubs).where(lt(callHubs.createdAt, new Date(Date.now() - CALL_HUB_TTL_MS)))
+  }
 
   /** Add a new active call */
   async addCall(
@@ -1142,8 +1163,10 @@ export class CallsService {
   }
 
   /**
-   * Resolve hub ID for a given call SID from active_calls, then call_records.
-   * Used by /call-recording to get hub without trusting URL params (CRIT-W1).
+   * The hub a call is recorded for: from active_calls, then call_records, then
+   * what `/incoming` recorded before the call rang ({@link recordCallHub}).
+   * Telephony webhooks take or check their hub against this rather than trust a
+   * URL parameter (CRIT-W1, #3362).
    */
   async getHubIdForCall(callSid: string): Promise<string | null> {
     if (!callSid) return null
@@ -1160,7 +1183,13 @@ export class CallsService {
       .from(callRecords)
       .where(eq(callRecords.callId, callSid))
       .limit(1)
-    return archived[0]?.hubId ?? null
+    if (archived.length > 0) return archived[0].hubId ?? null
+    const accepted = await this.db
+      .select({ hubId: callHubs.hubId })
+      .from(callHubs)
+      .where(eq(callHubs.callId, callSid))
+      .limit(1)
+    return accepted[0]?.hubId ?? null
   }
 
   /**
@@ -1173,6 +1202,7 @@ export class CallsService {
     await recordings.eraseForHub(hubId)
     await this.db.delete(activeCalls).where(eq(activeCalls.hubId, hubId))
     await this.db.delete(callRecords).where(eq(callRecords.hubId, hubId))
+    await this.db.delete(callHubs).where(eq(callHubs.hubId, hubId))
     // Also clean up any expired call tokens (best-effort)
     await this.db.delete(callTokens).where(
       lt(callTokens.createdAt, new Date(Date.now() - 10 * 60 * 1000)),

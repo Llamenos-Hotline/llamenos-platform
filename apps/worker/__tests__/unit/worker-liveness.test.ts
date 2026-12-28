@@ -123,6 +123,7 @@ const DRIVERS: Record<SchedulerWorkerName, { start: () => void; stop: () => void
       startStaleCallReaperWorker(
         {
           reapStaleCalls: async () => 0,
+          purgeExpiredCallHubs: async () => {},
           reconcileInProgressCalls: async () => ({ settled: 0, live: 0, unsupported: 0, unanswered: 0 }),
         } as never,
         async () => null,

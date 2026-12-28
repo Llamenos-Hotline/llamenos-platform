@@ -151,3 +151,39 @@ Feature: A call routed by the provider's own signed webhooks
     When a call to the other hub's number arrives signed by this hub's provider account
     Then the call is rejected at the first webhook
     And neither hub recorded the call
+
+  # A webhook names its hub in ?hub=, which whoever sends it chooses. Two hubs on
+  # one provider account verify with one secret, so the server acts on a call only
+  # for the hub it accepted that call for (#3362).
+  @security
+  Scenario: A language choice naming another hub on the same provider account is refused
+    Given another hub shares this hub's provider account
+    And 1 volunteers are on shift
+    When a caller dials the hotline
+    And the language choice is delivered naming the other hub
+    Then each of them is refused
+    And no call was recorded
+    And this hub has an incident for a webhook naming the wrong hub
+    When the caller chooses a language
+    Then the caller hears the greeting and waits in the queue
+    And the ringing service rang exactly volunteer "1" from the shift
+
+  @security
+  Scenario: No later webhook of a call is acted on for another hub
+    Given another hub shares this hub's provider account
+    And 1 volunteers are on shift
+    When a caller dials the hotline and chooses a language
+    And the provider was asked to dial one leg to each of volunteer "1"
+    And every later webhook of the call is delivered naming the other hub
+    Then each of them is refused
+    And the call is still ringing with nobody on it
+    And the provider was told to stop no leg
+    And the other hub has no record of the call
+    When volunteer 1 picks up their leg
+    Then volunteer 1's leg is bridged to the caller
+
+  @security
+  Scenario: A webhook for a call the hotline never accepted is refused
+    When webhooks for a call the hotline never accepted are delivered
+    Then each of them is refused
+    And no call was recorded

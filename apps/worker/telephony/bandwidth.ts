@@ -31,6 +31,7 @@ import type {
   WebhookQueueWait,
   WebhookRecordingStatus,
   RecordingPostureContext,
+  SpeechUrlBuilder,
 } from './adapter'
 import type {
   ProviderRecordingPosture,
@@ -265,6 +266,8 @@ export class BandwidthAdapter implements TelephonyAdapter {
     audioUrls?: AudioUrlMap,
     queueTime?: number,
     queueTimeout?: number,
+    _speechUrl?: SpeechUrlBuilder,
+    call?: { callSid: string; hubId: string },
   ): Promise<TelephonyResponse> {
     if (queueTime !== undefined && queueTime >= (queueTimeout ?? 90)) {
       return this.bxml('<Response><Hangup/></Response>')
@@ -272,10 +275,11 @@ export class BandwidthAdapter implements TelephonyAdapter {
 
     const waitBxml = speakOrPlay('waitMessage', lang, audioUrls)
     const holdMusic = holdMusicUrl(audioUrls)
+    const callQuery = call ? `&amp;callSid=${escapeXml(encodeURIComponent(call.callSid))}${hubXmlParam(call.hubId)}` : ''
     return this.bxml(`
       ${waitBxml}
       ${holdMusic ? `<PlayAudio>${escapeXml(holdMusic)}</PlayAudio>` : ''}
-      <Redirect redirectUrl="/api/telephony/wait-music?lang=${lang}"/>
+      <Redirect redirectUrl="/api/telephony/wait-music?lang=${lang}${callQuery}"/>
     `)
   }
 

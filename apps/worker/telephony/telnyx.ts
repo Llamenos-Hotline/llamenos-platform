@@ -423,7 +423,7 @@ export class TelnyxAdapter implements TelephonyAdapter {
    * document finishes); `/queue-exit` runs when the caller leaves the queue.
    */
   private enqueue(callSid: string, lang: string, hubId: string | undefined): string {
-    return `<Enqueue waitUrl="${this.hook('wait-music', { lang, hub: hubId })}" waitUrlMethod="POST" action="${this.hook('queue-exit', { callSid, lang, hub: hubId })}" method="POST">${escapeXml(callSid)}</Enqueue>`
+    return `<Enqueue waitUrl="${this.hook('wait-music', { callSid, lang, hub: hubId })}" waitUrlMethod="POST" action="${this.hook('queue-exit', { callSid, lang, hub: hubId })}" method="POST">${escapeXml(callSid)}</Enqueue>`
   }
 
   /**
