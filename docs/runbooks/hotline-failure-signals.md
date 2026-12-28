@@ -26,7 +26,7 @@ them to your call volume.
 
 | Variable | Default | Used by |
 |---|---|---|
-| `prometheus_failure_signal_window` | `15m` | `CallsUnroutable`, `TelephonyWebhookErrors`, `VoipPushCredentialsFailing`, `RelayEventsDropped`, `BackgroundTaskFailing` |
+| `prometheus_failure_signal_window` | `15m` | `CallsUnroutable`, `TelephonyWebhookErrors`, `VoipPushCredentialsFailing`, `RelayEventsDropped`, `BackgroundTaskFailing`, `RetentionAuditFailing` |
 | `prometheus_rate_limit_fail_open_for` | `5m` | `RateLimitFailingOpen` |
 
 ## What the app counts
@@ -230,8 +230,10 @@ Critical.
    or copy a different tip over the chain: that discards the evidence the guard
    is preserving. If rows exist without a head after an old release created the
    chain during a rolling upgrade, establish that provenance, stop old writers,
-   and rerun the backfill from `20261228095740_audit_chain_heads.sql` before
-   verification.
+   and rebuild only that chain's missing head with the backfill statement from
+   `20261228095740_audit_chain_heads.sql`, restricted to the affected hub (or
+   `hub_id IS NULL` for the platform) so existing heads are not touched. Verify
+   before resuming writes.
 5. Verify the affected chain through `GET /api/hubs/:hubId/audit/verify` or, for
    the platform chain, `GET /api/admin/audit/verify`. Resume writers only after
    verification succeeds and a new append chains to the restored tip. If no
