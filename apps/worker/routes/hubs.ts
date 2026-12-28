@@ -567,13 +567,14 @@ routes.delete('/:hubId',
           getHubTelephonyFromService(c.env as unknown as Env, services.providerConfig, id)),
         { beforeDrop: destroyHubStorage },
       )
-      // In the instance's log, as every channel assignment is: the hub's own went with it.
-      if (released) {
-        await audit(services.audit, 'channelsReleasedByDeletedHub', c.get('pubkey'), { deletedHubId: hubId, ...released }, undefined, null)
-      }
 
       for (const member of members) {
         await revokeSipIdentityIfRoleless(services, c.env.SERVER_KEK, member, c.get('allRoles'))
+      }
+      // In the instance's log, as every channel assignment is: the hub's own went
+      // with it. After the revocations, which a failed audit write must not skip.
+      if (released) {
+        await audit(services.audit, 'channelsReleasedByDeletedHub', c.get('pubkey'), { deletedHubId: hubId, ...released }, undefined, null)
       }
       return c.json({ ok: true })
     } catch (err) {

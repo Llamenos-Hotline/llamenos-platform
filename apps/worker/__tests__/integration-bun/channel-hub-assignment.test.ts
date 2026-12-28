@@ -356,6 +356,8 @@ describe('deleting a hub', () => {
 
     // A hub administrator declaring it would not make it the hub's to receive on.
     await expect(replaceDeclaredNumbers(db, stays, ['+15550100172'], 'hub')).rejects.toMatchObject({ status: 409 })
+    // Nor would recording it as bought on the hub's own account.
+    await expect(recordProvisionedNumber(db, stays, '+15550100172', null)).rejects.toMatchObject({ status: 409 })
     expect(await deliver('telegram', '+15550100172')).toEqual({ status: 'unassigned' })
     // Instance authority takes both, by the hub's own declarations too.
     await db.transaction((tx) => replaceDeclaredNumbers(tx, stays, ['+15550100172'], 'platform'))

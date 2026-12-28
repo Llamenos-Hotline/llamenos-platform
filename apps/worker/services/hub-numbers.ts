@@ -225,7 +225,7 @@ async function insertOne(
  * Record a number bought through a provider's number API for a hub. It reaches
  * the instance through that hub's own provider account, so it carries `hub`
  * scope. Idempotent for the hub that already holds it (a retried provision); a
- * number held by a different hub is a 409.
+ * number held by a different hub, or released by a deleted one, is a 409.
  */
 export async function recordProvisionedNumber(
   db: Executor,
@@ -237,9 +237,8 @@ export async function recordProvisionedNumber(
   const [existing] = await db.select().from(hubNumbers).where(eq(hubNumbers.number, number)).limit(1)
   if (existing) {
     if (existing.hubId === hubId) return
-    if (existing.hubId !== null) throw numberTakenError()
-    // Released by a deleted hub, and since bought again on this hub's own account.
-    await db.delete(hubNumbers).where(eq(hubNumbers.id, existing.id))
+    // A released number is instance authority's alone to give, as in `claim`.
+    throw existing.hubId === null ? numberReleasedError() : numberTakenError()
   }
   await insertOne(db, hubId, number, 'provisioned', 'hub', providerConfigId)
 }
