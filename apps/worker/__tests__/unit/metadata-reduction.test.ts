@@ -10,6 +10,7 @@ import { bytesToHex } from '@noble/hashes/utils.js'
 import { utf8ToBytes } from '@noble/ciphers/utils.js'
 import { hashPhone } from '../../lib/crypto'
 import { AuditService, audit } from '../../services/audit'
+import { auditChainHeads, auditLog } from '../../db/schema'
 
 // ---------------------------------------------------------------------------
 // Shared HMAC secret for tests
@@ -60,29 +61,52 @@ describe('hashPhone', () => {
 
 function makeAuditService() {
   const rows: Array<{ action: string; details: Record<string, unknown> | null }> = []
+  // The chain state log() reads and writes: the tip of the log and the head
+  // row beside it (#3363). Modelled, not canned, so an append after an append
+  // sees the tip and head the previous one left.
+  let tip: { seq: number; entryHash: string } | null = null
+  let head: { chainKey: string; seq: number; entryHash: string } | null = null
 
   const db = {
     transaction: vi.fn().mockImplementation(async (fn: (tx: unknown) => Promise<unknown>) => {
       const tx = {
         // per-chain advisory lock taken before the tip is read
         execute: vi.fn().mockResolvedValue([]),
-        select: vi.fn().mockReturnValue({
-          from: vi.fn().mockReturnValue({
-            where: vi.fn().mockReturnValue({
-              orderBy: vi.fn().mockReturnValue({
-                limit: vi.fn().mockResolvedValue([]),
-              }),
-            }),
-          }),
-        }),
-        insert: vi.fn().mockReturnValue({
-          values: vi.fn().mockImplementation((vals: Record<string, unknown>) => {
-            rows.push({ action: vals.action as string, details: vals.details as Record<string, unknown> | null })
+        select: vi.fn().mockImplementation(() => ({
+          from: vi.fn().mockImplementation((table: unknown) => {
+            if (table === auditChainHeads) {
+              // head read: .where(...) resolves directly
+              return { where: vi.fn().mockImplementation(() => Promise.resolve(head ? [head] : [])) }
+            }
+            // tip read: .where(...).orderBy(...).limit(1)
             return {
-              returning: vi.fn().mockResolvedValue([vals]),
+              where: vi.fn().mockReturnValue({
+                orderBy: vi.fn().mockReturnValue({
+                  limit: vi.fn().mockImplementation(() => Promise.resolve(tip ? [tip] : [])),
+                }),
+              }),
             }
           }),
-        }),
+        })),
+        insert: vi.fn().mockImplementation((table: unknown) => ({
+          values: vi.fn().mockImplementation((vals: Record<string, unknown>) => {
+            if (table === auditLog) {
+              rows.push({ action: vals.action as string, details: vals.details as Record<string, unknown> | null })
+              tip = { seq: vals.seq as number, entryHash: vals.entryHash as string }
+              return {
+                returning: vi.fn().mockResolvedValue([vals]),
+              }
+            }
+            // auditChainHeads upsert: insert, or update the head on conflict.
+            head = { chainKey: vals.chainKey as string, seq: vals.seq as number, entryHash: vals.entryHash as string }
+            return {
+              onConflictDoUpdate: vi.fn().mockImplementation((conflict: { set: Record<string, unknown> }) => {
+                head = { chainKey: vals.chainKey as string, seq: conflict.set.seq as number, entryHash: conflict.set.entryHash as string }
+                return Promise.resolve([])
+              }),
+            }
+          }),
+        })),
       }
       return fn(tx)
     }),
