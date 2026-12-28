@@ -141,6 +141,10 @@ to miss without the alert. Critical.
 is wrong (`InvalidProviderToken`, `ExpiredProviderToken`, `MissingProviderToken`,
 or a 403). `ntfy`: the access token expired or the broker's ACL changed (401/403).
 
+`ntfy` 401/403 counts as `credentials` only when the request actually carried our
+bearer token (the configured broker and its public origin). Additional approved
+relays receive no token, so their refusal is `other` and does not page.
+
 **First checks.** Renew the APNs key in the Apple developer account and update
 `APNS_KEY_P8`, `APNS_KEY_ID`, `APNS_TEAM_ID`; or reissue the ntfy token
 (`NTFY_AUTH_TOKEN`). Then redeploy.
@@ -196,7 +200,11 @@ increase(llamenos_background_task_failures_total[15m])
 **Means.** The rate-limit store has been failing for the tier in the `tier`
 label for longer than `prometheus_rate_limit_fail_open_for`, so requests are
 admitted without a throttle. Warning. A single blip (a database failover) is
-silent: the rule waits out `for`.
+silent: the rule waits out `for`. The expression examines a fixed trailing 5m
+range, so keep `prometheus_rate_limit_fail_open_for` at 5m or longer. On a quiet
+tier, failures more than 5m apart may never keep the alert pending for that whole
+duration, even if every request fails; tune the range and duration together for
+that traffic level.
 
 `tier` is one of `strict`, `write`, `read`, `webhook`, `poll` (the middleware
 tiers), or `provisioning_room` (the per-room brute-force budget of device

@@ -92,26 +92,33 @@ const APNS_DEVICE_REASONS: ReadonlySet<string> = new Set([
   'DeviceTokenNotForTopic',
 ])
 
+const APNS_KEY_IMPORT_ERRORS: ReadonlySet<string> = new Set(['DataError', 'OperationError', 'SyntaxError'])
+
 /**
  * Classify a failed APNs send. `ApnsError` (from `@fivesheepco/cloudflare-apns2`) carries
- * the HTTP `statusCode` and APNs' `reason`; anything else (a signing key that will not
- * import, a network error) is `other`.
+ * the HTTP `statusCode` and APNs' `reason`. The library imports and uses the private key
+ * inside `send()` before calling fetch; WebCrypto reports malformed or unusable key material
+ * as a DOMException, which is a deployment-wide credentials failure. Network and other
+ * errors remain `other`.
  */
 export function classifyApnsFailure(err: unknown): VoipPushFailureReason {
   const status = typeof err === 'object' && err !== null && 'statusCode' in err ? Number(err.statusCode) : NaN
   const reason = typeof err === 'object' && err !== null && 'reason' in err ? String(err.reason) : ''
   if (APNS_CREDENTIAL_REASONS.has(reason) || status === 403) return 'credentials'
   if (APNS_DEVICE_REASONS.has(reason) || status === 410) return 'device'
+  if (err instanceof DOMException && APNS_KEY_IMPORT_ERRORS.has(err.name)) return 'credentials'
   return 'other'
 }
 
 /**
- * Classify a failed ntfy send: 401/403 is our token (or the broker's ACL) refusing us;
- * 404/410 is that endpoint gone. A thrown non-HTTP error is `other`.
+ * Classify a failed ntfy send: 401/403 after sending our token is a credentials
+ * failure. Additional approved relays receive no token, so their refusal is not
+ * evidence that this deployment's credentials failed. 404/410 is that endpoint
+ * gone. A thrown non-HTTP error is `other`.
  */
 export function classifyNtfyFailure(err: unknown): VoipPushFailureReason {
   if (err instanceof NtfyPublishError) {
-    if (err.status === 401 || err.status === 403) return 'credentials'
+    if ((err.status === 401 || err.status === 403) && err.authorizationSent) return 'credentials'
     if (err.status === 404 || err.status === 410) return 'device'
   }
   return 'other'

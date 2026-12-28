@@ -98,6 +98,16 @@ describe('VoIP push outcome counters', () => {
     expect(await failed('apns', 'credentials')).toBe(before + 1)
   })
 
+  it('an invalid APNs signing key is a credentials failure', async () => {
+    const [credBefore, otherBefore] = [await failed('apns', 'credentials'), await failed('apns', 'other')]
+    // Verified against the installed APNs/JWT libraries: WebCrypto throws this
+    // before fetch when the configured string cannot be used as an ECDSA key.
+    apnsSend.mockRejectedValue(new DOMException('Unsupported key usage for an ECDSA key', 'SyntaxError'))
+    await dispatch('ios', DEVICE_TOKEN)
+    expect(await failed('apns', 'credentials')).toBe(credBefore + 1)
+    expect(await failed('apns', 'other')).toBe(otherBefore)
+  })
+
   it('a BadDeviceToken is a device failure, never a credentials one', async () => {
     const [deviceBefore, credBefore] = [await failed('apns', 'device'), await failed('apns', 'credentials')]
     apnsSend.mockRejectedValue(apnsError(400, 'BadDeviceToken'))
@@ -114,7 +124,7 @@ describe('VoIP push outcome counters', () => {
 
   it('an ntfy 401 is a credentials failure and a 410 is a device failure', async () => {
     const [credBefore, deviceBefore] = [await failed('ntfy', 'credentials'), await failed('ntfy', 'device')]
-    ntfySend.mockRejectedValueOnce(new NtfyPublishError(401))
+    ntfySend.mockRejectedValueOnce(new NtfyPublishError(401, true))
     await dispatch('android', NTFY_ENDPOINT)
     expect(await failed('ntfy', 'credentials')).toBe(credBefore + 1)
 
@@ -123,6 +133,14 @@ describe('VoIP push outcome counters', () => {
     await dispatch('android', NTFY_ENDPOINT)
     expect(await failed('ntfy', 'device')).toBe(deviceBefore + 1)
     expect(await failed('ntfy', 'credentials')).toBe(credBefore + 1)
+  })
+
+  it('an ntfy refusal when no authorization was sent is other, never our credentials', async () => {
+    const [credBefore, otherBefore] = [await failed('ntfy', 'credentials'), await failed('ntfy', 'other')]
+    ntfySend.mockRejectedValueOnce(new NtfyPublishError(403, false))
+    await dispatch('android', NTFY_ENDPOINT)
+    expect(await failed('ntfy', 'other')).toBe(otherBefore + 1)
+    expect(await failed('ntfy', 'credentials')).toBe(credBefore)
   })
 
   it('classifies anything else as other', async () => {
