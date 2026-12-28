@@ -261,11 +261,30 @@ fn check_member(
     }
 }
 
-/// Whether `user` may grant `g`'s epochs in `state`: a user group's own
-/// subject; for the rest a role manager, or the founder during the bootstrap.
-fn manages_group(state: &HubState, g: &GroupState, user: &str) -> bool {
+/// Whether `user` may grant epoch `epoch` of `g` in `state`: a user group's
+/// own subject; for the rest a role manager, or the founder during the
+/// bootstrap, or the member who signed that epoch's removal rotation
+/// (#3609) while the state still lists them in the group: their device made
+/// the secret, so it is theirs to hand on, to nobody it was not made for.
+fn manages_group(
+    ctx: &HubContext,
+    state: &HubState,
+    g: &GroupState,
+    epoch: u32,
+    user: &str,
+) -> bool {
     if g.kind == KIND_USER {
         return g.subject == user;
+    }
+    if ctx
+        .verified
+        .signed_as_member(&g.group, u64::from(epoch), user)
+        && state
+            .groups
+            .iter()
+            .any(|x| x.group == g.group && x.members.iter().any(|m| m == user))
+    {
+        return true;
     }
     (state.bootstrap == 1 && state.founder == user)
         || state.members.iter().any(|m| {
@@ -301,7 +320,7 @@ fn check_granter(
             head.seq
         )));
     }
-    if manages_group(&at, ctx.group(group)?, granter_user) {
+    if manages_group(ctx, &at, ctx.group(group)?, epoch, granter_user) {
         Ok(())
     } else {
         Err(unauth(format!(
@@ -403,7 +422,13 @@ pub fn verify_grant(ctx: &HubContext, grant: &Grant) -> Result<(), CryptoError> 
             "{} is no longer an active device of {}",
             grant.granter_device, grant.granter_user
         )
-    } else if !manages_group(ctx.state(), ctx.group(&grant.group)?, &grant.granter_user) {
+    } else if !manages_group(
+        ctx,
+        ctx.state(),
+        ctx.group(&grant.group)?,
+        grant.epoch,
+        &grant.granter_user,
+    ) {
         format!(
             "{} no longer manages group {}",
             grant.granter_user, grant.group

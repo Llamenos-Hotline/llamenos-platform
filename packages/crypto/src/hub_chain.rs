@@ -698,6 +698,13 @@ pub(crate) struct EpochWindow {
     /// memberless epoch ([`HubChainVerified::memberless`]). Fixed when the
     /// window opens, so every verifier of the same links agrees on it.
     memberless: bool,
+    /// Per user the chain placed in the group since the epoch's link and no
+    /// longer lists there: the seq of the first link whose state lacked them
+    /// (#3609). A removal rotation a mere member signs cites one of these
+    /// seqs as its trigger. A user who is back in the group has no entry, and
+    /// a new epoch opens a new window, so a trigger an epoch has cited is
+    /// never in a later window: each can be cited once.
+    departures: BTreeMap<String, u64>,
 }
 
 /// The chain-derived state after a verified prefix (§5.4, §5.6). Every
@@ -787,6 +794,9 @@ struct Replay {
     /// Per user, the hub seq whose link first pinned their latest device
     /// removal, and that removal's user-chain seq ([`HubChainVerified::device_departed`]).
     device_removals: BTreeMap<String, (u64, u64)>,
+    /// Per `(group, epoch)` whose link a mere member of the group signed
+    /// (#3609), that member.
+    member_epochs: BTreeMap<(String, u64), String>,
 }
 
 impl Replay {
@@ -812,6 +822,7 @@ impl Replay {
             epoch_pks: BTreeMap::new(),
             windows: BTreeMap::new(),
             device_removals: BTreeMap::new(),
+            member_epochs: BTreeMap::new(),
         }
     }
 
@@ -881,7 +892,7 @@ impl Replay {
 
     /// Add what the state now says, after a link of `signer`'s, to every
     /// group's [`EpochWindow`].
-    fn observe_membership(&mut self, signer: &str) {
+    fn observe_membership(&mut self, signer: &str, n: u64) {
         let now: Vec<(String, Vec<String>, bool)> = self
             .groups
             .values()
@@ -902,8 +913,18 @@ impl Replay {
                 memberless: members.is_empty(),
                 ..EpochWindow::default()
             });
-            window.seen.extend(members);
+            window.seen.extend(members.iter().cloned());
             window.lapsed |= lapsed;
+            // Who the group lists no longer is departed from this link on;
+            // a member who is back is not.
+            let listed: BTreeSet<&String> = members.iter().collect();
+            for user in &window.seen {
+                if listed.contains(user) {
+                    window.departures.remove(user);
+                } else {
+                    window.departures.entry(user.clone()).or_insert(n);
+                }
+            }
         }
     }
 
@@ -1028,6 +1049,18 @@ impl<'a> Body<'a> {
                 "chain_invalid_body",
                 format!("{} body `{k}` is not a string", self.ty),
             )),
+        }
+    }
+
+    fn opt_int(&self, k: &str) -> Result<Option<u64>, CryptoError> {
+        match self.obj.get(k) {
+            None => Ok(None),
+            Some(v) => v.as_u64().map(Some).ok_or_else(|| {
+                rej(
+                    "chain_invalid_body",
+                    format!("{} body `{k}` is not an integer", self.ty),
+                )
+            }),
         }
     }
 
@@ -1394,15 +1427,26 @@ fn apply_link(
                 ));
             }
         }
-        "group_epoch" => apply_group_epoch(
-            st,
-            &body,
-            user,
-            &role_mgmt,
-            n,
-            acked_removal.is_some(),
-            &require,
-        )?,
+        "group_epoch" => {
+            // DL-2 (#3609): a member-signed rotation comes after the PUK step
+            // of any device removal its signer's chain carries. Read only for
+            // such a link, which is the one that names a trigger.
+            let puk_rotated = if body.obj.contains_key("trigger") {
+                puk_follows_device_removal(ctx.user_chain(user)?, &link.signer_user_head)
+            } else {
+                true
+            };
+            apply_group_epoch(
+                st,
+                &body,
+                user,
+                &role_mgmt,
+                n,
+                acked_removal.is_some(),
+                puk_rotated,
+                &require,
+            )?
+        }
         "connector_enroll" => {
             require(st, &role_mgmt)?;
             body.only(&[
@@ -1642,7 +1686,7 @@ fn apply_link(
         body.ty,
         "connector_enroll" | "connector_revoke" | "escrow_set" | "recovery_group" | "checkpoint"
     ) {
-        st.observe_membership(user);
+        st.observe_membership(user, n);
     }
     if let Some(removal) = acked_removal {
         st.device_removals.insert(user.to_string(), (n, removal));
@@ -1735,6 +1779,7 @@ fn apply_genesis(st: &mut Replay, body: &Body<'_>, signer: &str) -> Result<(), C
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn apply_group_epoch(
     st: &mut Replay,
     body: &Body<'_>,
@@ -1742,10 +1787,11 @@ fn apply_group_epoch(
     role_mgmt: &[String],
     n: u64,
     acks_device_removal: bool,
+    puk_rotated: bool,
     require: &Require<'_>,
 ) -> Result<(), CryptoError> {
     body.only(&[
-        "group", "kind", "subject", "epoch", "format", "pk", "escrow", "reason", "index",
+        "group", "kind", "subject", "epoch", "format", "pk", "escrow", "reason", "index", "trigger",
     ])?;
     let group = body.str("group")?;
     if group.len() != 32 || !crate::hpke_envelope::is_lower_hex(group) {
@@ -1756,6 +1802,10 @@ fn apply_group_epoch(
     }
     let kind = body.str("kind")?;
     let subject = body.str("subject")?;
+    // A purpose group's epoch is a role manager's, except a removal rotation
+    // any member of the group may sign when its remover's client did not
+    // (#3609): checked below, once the group's previous epoch is known.
+    let mut member_signed = false;
     match kind {
         "purpose" => {
             if subject_permissions(st.rules, subject).is_none() {
@@ -1777,7 +1827,7 @@ fn apply_group_epoch(
                     ),
                 ));
             }
-            require(st, role_mgmt)?;
+            member_signed = require(st, role_mgmt).is_err();
         }
         "user" => {
             user_id(subject, "subject")?;
@@ -1818,6 +1868,17 @@ fn apply_group_epoch(
             format!(
                 "epoch {epoch} of group {group} at seq {n} names the key of epoch {e} of group {g}"
             ),
+        ));
+    }
+    // A group is created by a role manager alone.
+    if member_signed && !st.groups.contains_key(group) {
+        require(st, role_mgmt)?;
+    }
+    let trigger = body.opt_int("trigger")?;
+    if trigger.is_some() && !member_signed {
+        return Err(rej(
+            "chain_invalid_body",
+            "only a member-signed rotation names a trigger",
         ));
     }
     let reason = body.str("reason")?;
@@ -1893,6 +1954,9 @@ fn apply_group_epoch(
                     format!("group {group} cannot change its kind or subject"),
                 ));
             }
+            if member_signed {
+                check_member_rotation(st, prev, signer, reason, trigger, puk_rotated)?;
+            }
             // The reason names the cause the chain derives for this rotation
             // (#3725): an audit trail whose reasons nobody checks says nothing.
             let derived = st.rotation_reason(prev);
@@ -1949,6 +2013,10 @@ fn apply_group_epoch(
         }
     }
     st.epoch_pks.insert(pk_key, (group.to_string(), epoch));
+    if member_signed {
+        st.member_epochs
+            .insert((group.to_string(), epoch), signer.to_string());
+    }
     st.epochs.insert(
         (group.to_string(), epoch),
         EpochRecord {
@@ -1978,6 +2046,82 @@ fn apply_group_epoch(
             members: vec![],
         },
     );
+    Ok(())
+}
+
+/// What a mere member of a purpose group must show to sign its next epoch
+/// (#3609): after a removal the removing admin's client did not rotate for, any
+/// member may, under all of these.
+///
+/// - the signer is a member of the group in the state at `n − 1`;
+/// - the epoch is rotation-only, with reason `removal` (the caller then holds
+///   it to the cause the chain derives, so a `schedule`, `device` or
+///   `restore` rotation stays a role manager's);
+/// - it cites, as `trigger`, the seq of a link at which someone who could hold
+///   the current epoch stopped being listed in the group
+///   ([`EpochWindow::departures`]). The window ends with the epoch, so a
+///   trigger an epoch has cited belongs to no later window: each is cited
+///   once;
+/// - the signer's own user chain has rotated its PUK since its last device
+///   removal (DL-2).
+fn check_member_rotation(
+    st: &Replay,
+    prev: &GroupState,
+    signer: &str,
+    reason: &str,
+    trigger: Option<u64>,
+    puk_rotated: bool,
+) -> Result<(), CryptoError> {
+    let unauth = |detail: String| rej("chain_unauthorised_signer", detail);
+    if !st.members_of(prev).iter().any(|m| m == signer) {
+        return Err(unauth(format!(
+            "{signer} is neither a role manager nor a member of group {}",
+            prev.group
+        )));
+    }
+    if reason != "removal" {
+        return Err(unauth(format!(
+            "a member signs only a removal rotation, not {reason}"
+        )));
+    }
+    let Some(trigger) = trigger else {
+        return Err(rej(
+            "chain_invalid_body",
+            "a member-signed rotation cites its trigger",
+        ));
+    };
+    let epoch_seq = st
+        .epochs
+        .get(&(prev.group.clone(), prev.epoch))
+        .map(|e| e.seq);
+    if epoch_seq.is_some_and(|e| trigger <= e) {
+        return Err(rej(
+            "chain_trigger_reused",
+            format!(
+                "trigger {trigger} predates epoch {} of group {}, which already answered it",
+                prev.epoch, prev.group
+            ),
+        ));
+    }
+    let departed = st
+        .windows
+        .get(&prev.group)
+        .is_some_and(|w| w.departures.values().any(|seq| *seq == trigger));
+    if !departed {
+        return Err(rej(
+            "chain_trigger_unknown",
+            format!(
+                "seq {trigger} is no link at which a holder of group {}'s epoch {} left it",
+                prev.group, prev.epoch
+            ),
+        ));
+    }
+    if !puk_rotated {
+        return Err(rej(
+            "chain_puk_not_rotated",
+            format!("{signer} removed a device and has not rotated the PUK since (DL-2)"),
+        ));
+    }
     Ok(())
 }
 
@@ -2161,6 +2305,36 @@ fn latest_device_removal(chain: &[SigchainLink], head: &ChainHead) -> u64 {
         .unwrap_or(0)
 }
 
+/// The type of each user-chain link up to `head`, as `(seq, type)`.
+fn user_link_types<'c>(
+    chain: &'c [SigchainLink],
+    head: &ChainHead,
+) -> impl Iterator<Item = (u64, String)> + 'c {
+    chain
+        .iter()
+        .take(usize::try_from(head.seq).unwrap_or(usize::MAX))
+        .filter_map(|l| {
+            let payload = serde_json::from_str::<serde_json::Value>(&l.payload_json).ok()?;
+            Some((l.seq, payload.get("type")?.as_str()?.to_string()))
+        })
+}
+
+/// Whether the user chain, at `head`, has rotated the PUK since its last
+/// device removal: a `puk_epoch` follows the last `device_remove`, or there is
+/// no removal (DL-2, device-linking spec §7: `device_remove`, then `puk_epoch`,
+/// then any group epoch). Seqs only, never time.
+fn puk_follows_device_removal(chain: &[SigchainLink], head: &ChainHead) -> bool {
+    let (mut removal, mut puk) = (0, 0);
+    for (seq, ty) in user_link_types(chain, head) {
+        match ty.as_str() {
+            "device_remove" => removal = removal.max(seq),
+            "puk_epoch" => puk = puk.max(seq),
+            _ => {}
+        }
+    }
+    removal == 0 || puk > removal
+}
+
 // ── Public verification API ──
 
 /// A trusted anchor for a hub other than the one being verified (§5.7).
@@ -2213,6 +2387,10 @@ pub struct HubChainVerified {
     /// contains a device removal at or below its signed user head.
     #[serde(skip)]
     pub(crate) device_removals: BTreeMap<String, (u64, u64)>,
+    /// The epochs a mere member of their group signed (#3609), with that
+    /// member: [`Self::signed_as_member`].
+    #[serde(skip)]
+    pub(crate) member_epochs: BTreeMap<(String, u64), String>,
 }
 
 impl HubChainVerified {
@@ -2299,6 +2477,27 @@ impl HubChainVerified {
     /// also give `device`.
     pub fn rotation_reason(&self, g: &GroupState) -> Option<&'static str> {
         self.rotation_causes(g).reason()
+    }
+
+    /// Whether `user` signed epoch `(group, epoch)` as a mere member of the
+    /// group, under the rule of #3609. Such a signer holds the secret they
+    /// made and may grant it on, as a role manager would
+    /// ([`crate::grants`]).
+    pub fn signed_as_member(&self, group: &str, epoch: u64, user: &str) -> bool {
+        self.member_epochs
+            .get(&(group.to_string(), epoch))
+            .is_some_and(|m| m == user)
+    }
+
+    /// The trigger a member's removal rotation of `g` cites (#3609): the seq
+    /// of the earliest link at which someone who could hold `g`'s current
+    /// epoch stopped being listed in the group, or `None` when nobody did. The
+    /// verifier accepts any of the window's departures; the clients cite this
+    /// one, so every device signs the same link.
+    pub fn removal_trigger(&self, g: &GroupState) -> Option<u64> {
+        self.windows
+            .get(&g.group)
+            .and_then(|w| w.departures.values().min().copied())
     }
 
     /// Whether `g`'s current epoch is memberless: the chain placed nobody in
@@ -2445,6 +2644,7 @@ pub(crate) fn verify_hub_chain_under(
         alerts,
         epochs: st.epochs.values().cloned().collect(),
         device_removals: st.device_removals,
+        member_epochs: st.member_epochs,
         windows: st.windows,
     })
 }
@@ -4595,6 +4795,286 @@ pub(crate) mod tests {
             group_body(&second, "members", 4),
         ])
         .unwrap();
+    }
+
+    // ── Member-signed removal rotation (#3609) ──
+
+    /// Admin `a`, members `b` and `c` (each with a role, so each is in the
+    /// `members` group), the group's epoch 1 at seq 6, and `a` removing `c` at
+    /// seq 7: the rotation the removal calls for was withheld.
+    struct Removal {
+        a: DeviceSecrets,
+        b: DeviceSecrets,
+        c: DeviceSecrets,
+        users: Vec<Vec<SigchainLink>>,
+        chain: Builder,
+        group: String,
+    }
+
+    const REMOVED_AT: u64 = 7;
+
+    fn removal_hub() -> Removal {
+        let (a, b, c) = (device(1), device(2), device(3));
+        let users = vec![user_chain(&a), user_chain(&b), user_chain(&c)];
+        let group = "0f".repeat(16);
+        let mut chain = Builder::new("hub-1");
+        let ha = head_of(&users[0]);
+        chain
+            .push(&a, ha.clone(), current_genesis_body(&pk(&a)))
+            .push(&a, ha.clone(), bundle_body("role-hub-admin", ADMIN_PERMS))
+            .push(&a, ha.clone(), bundle_body("role-volunteer", &["calls:answer"]))
+            .push(
+                &a,
+                ha.clone(),
+                serde_json::json!({"type": "role_grant", "user": pk(&b), "bundle": "role-volunteer"}),
+            )
+            .push(
+                &a,
+                ha.clone(),
+                serde_json::json!({"type": "role_grant", "user": pk(&c), "bundle": "role-volunteer"}),
+            )
+            .push(&a, ha.clone(), group_body(&group, "members", 3))
+            .push(
+                &a,
+                ha,
+                serde_json::json!({"type": "role_revoke", "user": pk(&c), "bundle": "role-volunteer"}),
+            );
+        Removal {
+            a,
+            b,
+            c,
+            users,
+            chain,
+            group,
+        }
+    }
+
+    impl Removal {
+        fn rotation(&self, epoch: u64, reason: &str, trigger: Option<u64>, seed: u8) -> Value {
+            let mut body = group_body(&self.group, "members", seed);
+            body["epoch"] = serde_json::json!(epoch);
+            body["reason"] = serde_json::json!(reason);
+            if let Some(t) = trigger {
+                body["trigger"] = serde_json::json!(t);
+            }
+            body
+        }
+
+        /// A builder holding `links`.
+        fn chain_with(&self, links: &[HubChainLink]) -> Builder {
+            let mut chain = Builder::new("hub-1");
+            chain.links = links.to_vec();
+            chain
+        }
+
+        /// The chain with `signer`'s link `body` appended, verified.
+        fn with(&self, signer: &DeviceSecrets, body: Value) -> Result<HubChainVerified, String> {
+            let mut chain = Builder::new("hub-1");
+            chain.links = self.chain.links.clone();
+            let user = self
+                .users
+                .iter()
+                .find(|u| u[0].signer_pubkey == pk(signer))
+                .unwrap();
+            chain.push(signer, head_of(user), body);
+            verify(&chain.links, &self.users).map_err(|e| e.code().to_string())
+        }
+    }
+
+    #[test]
+    fn a_member_signs_the_removal_rotation_the_removing_admin_withheld() {
+        let h = removal_hub();
+        let before = verify(&h.chain.links, &h.users).unwrap();
+        let g = before.group(&h.group).unwrap();
+        assert_eq!(before.rotation_reason(g), Some("removal"));
+        assert_eq!(before.departed(g), vec![pk(&h.c)]);
+        assert_eq!(before.removal_trigger(g), Some(REMOVED_AT));
+        let after = h
+            .with(&h.b, h.rotation(2, "removal", Some(REMOVED_AT), 4))
+            .unwrap();
+        let g = after.group(&h.group).unwrap();
+        assert_eq!(g.epoch, 2);
+        assert_eq!(g.reason, "removal");
+        assert!(after.departed(g).is_empty(), "the rotation answers it");
+        assert_eq!(after.removal_trigger(g), None);
+        assert!(after.signed_as_member(&h.group, 2, &pk(&h.b)));
+        assert!(!after.signed_as_member(&h.group, 2, &pk(&h.a)));
+        assert!(!after.signed_as_member(&h.group, 1, &pk(&h.b)));
+        // The admin's own rotation of the same removal is as before: no trigger.
+        let admin = h.with(&h.a, h.rotation(2, "removal", None, 4)).unwrap();
+        assert!(!admin.signed_as_member(&h.group, 2, &pk(&h.a)));
+    }
+
+    #[test]
+    fn a_signature_from_outside_the_group_is_refused() {
+        let h = removal_hub();
+        // `c` was the removed member; the signer's membership is read at n − 1.
+        assert_eq!(
+            h.with(&h.c, h.rotation(2, "removal", Some(REMOVED_AT), 4))
+                .err(),
+            Some("chain_unauthorised_signer".into())
+        );
+        // A member the chain removed in a link before this one is out too.
+        let mut gone = removal_hub();
+        let ha = head_of(&gone.users[0]);
+        gone.chain.push(
+            &gone.a,
+            ha,
+            serde_json::json!({"type": "role_revoke", "user": pk(&gone.b), "bundle": "role-volunteer"}),
+        );
+        assert_eq!(
+            gone.with(&gone.b, gone.rotation(2, "removal", Some(REMOVED_AT), 4))
+                .err(),
+            Some("chain_unauthorised_signer".into())
+        );
+    }
+
+    #[test]
+    fn a_trigger_is_cited_once_and_must_name_a_departure() {
+        let h = removal_hub();
+        // 8: `b` rotates answering the removal at 7. 9: `c` is back. 10: `c`
+        // is removed again, which is a trigger of its own.
+        let mut chain = h.chain_with(&h.chain.links);
+        let ha = head_of(&h.users[0]);
+        chain.push(
+            &h.b,
+            head_of(&h.users[1]),
+            h.rotation(2, "removal", Some(REMOVED_AT), 4),
+        );
+        chain.push(
+            &h.a,
+            ha.clone(),
+            serde_json::json!({"type": "role_grant", "user": pk(&h.c), "bundle": "role-volunteer"}),
+        );
+        chain.push(
+            &h.a,
+            ha,
+            serde_json::json!({"type": "role_revoke", "user": pk(&h.c), "bundle": "role-volunteer"}),
+        );
+        let cite = |trigger: u64| {
+            let mut next = h.chain_with(&chain.links);
+            next.push(
+                &h.b,
+                head_of(&h.users[1]),
+                h.rotation(3, "removal", Some(trigger), 5),
+            );
+            verify(&next.links, &h.users).map_err(|e| e.code().to_string())
+        };
+        assert_eq!(cite(REMOVED_AT).err(), Some("chain_trigger_reused".into()));
+        assert_eq!(cite(8).err(), Some("chain_trigger_reused".into()));
+        assert_eq!(
+            cite(9).err(),
+            Some("chain_trigger_unknown".into()),
+            "a join"
+        );
+        assert_eq!(cite(99).err(), Some("chain_trigger_unknown".into()));
+        assert!(cite(10).is_ok());
+    }
+
+    #[test]
+    fn a_member_signs_nothing_but_a_removal_rotation() {
+        let h = removal_hub();
+        for reason in ["schedule", "restore", "device", "first_member"] {
+            assert_eq!(
+                h.with(&h.b, h.rotation(2, reason, Some(REMOVED_AT), 4))
+                    .err(),
+                Some("chain_unauthorised_signer".into()),
+                "{reason}"
+            );
+        }
+        // A rotation with no trigger is a manager's.
+        assert_eq!(
+            h.with(&h.b, h.rotation(2, "removal", None, 4)).err(),
+            Some("chain_invalid_body".into())
+        );
+        // A role manager cites no trigger.
+        assert_eq!(
+            h.with(&h.a, h.rotation(2, "removal", Some(REMOVED_AT), 4))
+                .err(),
+            Some("chain_invalid_body".into())
+        );
+        // A member does not create a group.
+        let mut create = group_body(&"01".repeat(16), "admin", 9);
+        create["subject"] = serde_json::json!("admin");
+        assert_eq!(
+            h.with(&h.b, create).err(),
+            Some("chain_unauthorised_signer".into())
+        );
+    }
+
+    #[test]
+    fn a_member_who_removed_a_device_signs_only_after_rotating_the_puk() {
+        let (a, b1, b2, c) = (device(1), device(2), device(4), device(3));
+        let user_b = pk(&b1);
+        let mut cb = user_chain(&b1);
+        let then = |chain: &mut Vec<SigchainLink>,
+                    signer: &DeviceSecrets,
+                    device_id: &str,
+                    payload: Value| {
+            let prev = chain.last().unwrap().clone();
+            let seq = prev.seq + 1;
+            chain.push(
+                create_sigchain_link(
+                    signer,
+                    &format!("{device_id}-{seq}"),
+                    device_id,
+                    seq,
+                    Some(prev.entry_hash),
+                    "2026-11-28T00:00:00Z",
+                    &payload.to_string(),
+                )
+                .unwrap(),
+            );
+        };
+        let kem = hex::encode(b2.kem_pubkey());
+        then(
+            &mut cb,
+            &b1,
+            "dev",
+            serde_json::json!({
+                "type": "device_add",
+                "deviceId": "dev-2",
+                "devicePubkey": pk(&b2),
+                "deviceEncryptionPubkey": hex::encode(b2.encryption_pubkey().to_bytes()),
+                "encryptionPubkey": kem,
+                "format": crate::sigchain::DEVICE_KEM_FORMAT,
+                "pop": crate::sigchain::sign_device_pop(&b2, &user_b, &kem, crate::sigchain::DEVICE_KEM_FORMAT).unwrap(),
+            }),
+        );
+        then(
+            &mut cb,
+            &b2,
+            "dev-2",
+            serde_json::json!({"type": "device_remove", "deviceId": "dev", "devicePubkey": pk(&b1)}),
+        );
+        let removed_only = cb.clone();
+        then(
+            &mut cb,
+            &b2,
+            "dev-2",
+            serde_json::json!({"type": "puk_epoch", "generation": 2,
+                "signPubkey": "aa".repeat(32), "dhPubkey": "bb".repeat(32)}),
+        );
+        let h = removal_hub();
+        let run = |chain_b: &[SigchainLink]| {
+            let users = vec![h.users[0].clone(), chain_b.to_vec(), h.users[2].clone()];
+            let mut chain = Builder::new("hub-1");
+            chain.links = h.chain.links.clone();
+            let mut u = chain.unsigned(
+                &b2,
+                head_of(chain_b),
+                h.rotation(2, "removal", Some(REMOVED_AT), 4),
+            );
+            u.signer_user = user_b.clone();
+            chain.links.push(sign_hub_link(&b2, &u).unwrap());
+            verify(&chain.links, &users).map_err(|e| e.code().to_string())
+        };
+        let _ = (&a, &c);
+        assert_eq!(
+            run(&removed_only).err(),
+            Some("chain_puk_not_rotated".into())
+        );
+        assert!(run(&cb).is_ok());
     }
 
     #[test]
