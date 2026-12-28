@@ -369,10 +369,13 @@ export class SealedFilesService {
         .for('no key update')
       if (!fresh) throw new ServiceError(404, 'File not found')
       if (fresh.status !== 'pending') throw new ServiceError(409, 'The upload is not pending', 'upload_not_pending')
-      await tx.insert(sealedFileSegments).values({ fileId, idx: index, sha256, size: bytes.length }).onConflictDoNothing()
-      const [held] = await tx.select({ sha256: sealedFileSegments.sha256, storedAt: sealedFileSegments.storedAt }).from(sealedFileSegments).where(segment)
-      if (held!.sha256 !== sha256) throw new ServiceError(409, 'A different segment is already stored at this index', 'segment_conflict')
-      if (held!.storedAt) return true
+      // The claim, or the index's existing claim unchanged: either way the row held.
+      const [held] = await tx.insert(sealedFileSegments)
+        .values({ fileId, idx: index, sha256, size: bytes.length })
+        .onConflictDoUpdate({ target: [sealedFileSegments.fileId, sealedFileSegments.idx], set: { sha256: sql`${sealedFileSegments.sha256}` } })
+        .returning({ sha256: sealedFileSegments.sha256, storedAt: sealedFileSegments.storedAt })
+      if (held?.sha256 !== sha256) throw new ServiceError(409, 'A different segment is already stored at this index', 'segment_conflict')
+      if (held.storedAt) return true
       await tx.update(sealedFiles)
         .set({ writesUntil: sql`GREATEST(${sealedFiles.writesUntil}, now() + make_interval(secs => ${(writeMs + WRITE_LANDS_WITHIN_MS) / 1000}))` })
         .where(eq(sealedFiles.id, fileId))
