@@ -39,7 +39,7 @@ All cryptographic operations are implemented once in `packages/crypto/` (Rust), 
 
 | Primitive | Usage |
 |-----------|-------|
-| HPKE (RFC 9180, X25519-HKDF-SHA256-AES256-GCM) | All key wrapping (notes, messages, files, hub key, PUK) |
+| HPKE (RFC 9180, X25519-HKDF-SHA256-AES256-GCM) | All key wrapping (notes, messages, files, group epoch grants, PUK) |
 | Ed25519 | Device signing keys, auth tokens, sigchain entries |
 | X25519 | Device encryption keys, HPKE decapsulation |
 | AES-256-GCM | Symmetric encryption (notes, messages, HPKE AEAD) |
@@ -65,14 +65,14 @@ The server **cannot read** these, even under legal compulsion:
 | CMS contacts/cases | AES-256-GCM + HPKE wrapping | Yes |
 | Draft notes | AES-256-GCM (HKDF-derived key) | No (deterministic key, local-only) |
 | Device private keys | Argon2id + AES-256-GCM | N/A (platform secure storage) |
-| Role names/descriptions | AES-256-GCM + HPKE wrapping | Yes (per-admin for platform; hub-key for hub) |
-| Team names/descriptions | AES-256-GCM + hub-key encryption | N/A (hub-key symmetric) |
-| Tag labels/categories | AES-256-GCM + hub-key encryption | N/A (hub-key symmetric) |
+| Role names/descriptions | AES-256-GCM + HPKE wrapping | Yes (per-admin for platform; per-write key, sealed to the hub's `members` group, for hub roles) |
+| Team names/descriptions | AES-256-GCM, key sealed to the `members` group | Yes (per-write key) |
+| Tag labels/categories | AES-256-GCM, key sealed to the `members` group; [tag slugs are plaintext](THREAT_MODEL.md#hub-vocabulary-under-reader-groups) | Yes (per-write key) |
 | Blast message content | AES-256-GCM + HPKE wrapping | Yes (per-blast key) |
-| Entity type definitions | AES-256-GCM + hub-key encryption | N/A (hub-key symmetric) |
+| Entity type definitions | **Not encrypted** (plaintext; sealed definitions are part of #2947) | N/A |
 | Entity field values (3-tier) | AES-256-GCM + HPKE wrapping | Yes (per-entity key) |
 | Evidence chain metadata | AES-256-GCM + HPKE wrapping | Yes (per-evidence key) |
-| Shift/ring group names | AES-256-GCM + hub-key encryption | N/A (hub-key symmetric) |
+| Shift/ring group names | **Not encrypted** (stored as typed, #1876) | N/A |
 | Recovery group shares | AES-256-GCM + HPKE wrapping | Yes (per-share holder) |
 | PUK seed (recovery escrow) | AES-256-GCM + HPKE wrapping | Yes (under recovery group pubkey) |
 
@@ -83,7 +83,7 @@ The server **cannot read** these, even under legal compulsion:
 - **Per-device Ed25519/X25519 keys** — not a single "nsec" per user
 - **Sigchain** — append-only, hash-chained, Ed25519-signed device authorization log
 - **PUK (Per-User Key)** — user-level key hierarchy with Cascading Lazy Key Rotation (CLKR)
-- **Hub key** — random 32 bytes, HPKE-wrapped per member, rotated on departure
+- **Reader groups** — per-hub groups with rotating KEM epochs, signed into the hub chain and rotated on departure (the per-hub hub key is retired)
 - **Hub event epoch rotation** — server event key rotates every 24 hours for forward secrecy
 - **SFrame** — voice E2EE key derivation (media frame encryption planned — see [Security Gaps](SECURITY_GAPS_AND_ROADMAP.md#13-sframe-voice-e2ee-low))
 - **SAS emoji verification** (EP02) — out-of-band device identity confirmation (HKDF-derived 7-emoji sequence)
@@ -138,7 +138,7 @@ The threat model has been updated with attack surfaces from 9 major epics. Key a
 - **Recovery groups** (EP09): Shamir secret sharing introduces a new key escrow path; sigchain-anchored pubkey transparency prevents server substitution
 - **Account erasure** (EP08): 4-phase cryptographic cascade with active re-encryption; co-approver mechanism for emergency overrides
 - **Entity system** (EP06): 3-tier envelope model for granular decryption access; evidence custody chains with hash linking
-- **Permission system** (EP01): Role metadata encryption (platform roles: per-admin HPKE; hub roles: hub-key) protects organizational structure
+- **Permission system** (EP01): Role metadata encryption (platform roles: per-admin HPKE; hub roles: sealed to `members`) protects organizational structure
 - **SAS verification** (EP02): Out-of-band emoji verification with HKDF derivation; nonce never relayed via server
 
 ## Reporting Security Issues

@@ -9,6 +9,11 @@
  *   --tolerance=<percent>   default 2 (spec §4.2)
  *   --from=<file>           read gungraun's `--output-format=json` output
  *                           from a file instead of running the benches
+ *   --measured=<file>       `check` only: also write what this run measured to
+ *                           <file>, byte for byte what `update` would have written
+ *                           to the snapshot (same header, same environment). CI
+ *                           keeps each gate run's counts this way instead of
+ *                           measuring again with `update` (#4104).
  *
  * `check` runs `cargo bench --bench instructions` under callgrind at production
  * Argon2id parameters and compares every operation's instruction count with
@@ -109,14 +114,28 @@ function main(): number {
   }
   const tolerance = Number(argValue(args, '--tolerance') ?? DEFAULT_TOLERANCE_PERCENT);
   const from = argValue(args, '--from');
+  const measured = argValue(args, '--measured');
+  if (measured !== undefined && command !== 'check') {
+    console.error('--measured is for `check`; `update` already writes the snapshot');
+    return 2;
+  }
 
   const actual = from ? parseCallgrindJson(readFileSync(from, 'utf8')) : benchmark();
+  // The environment the counts came from, exactly as `update` records it.
+  const env = from ? undefined : environment();
+  const recorded: Record<string, string> = env ?? { source: from ?? '' };
 
   if (command === 'update') {
-    const env = from ? { source: from } : environment();
-    writeFileSync(SNAPSHOT, renderSnapshot(actual, env));
+    writeFileSync(SNAPSHOT, renderSnapshot(actual, recorded));
     console.log(`wrote ${actual.size} operation(s) to packages/crypto/benches/instructions.snapshot`);
     return 0;
+  }
+
+  // Written before the comparison, so a run that fails the gate still leaves
+  // what it measured.
+  if (measured !== undefined) {
+    writeFileSync(measured, renderSnapshot(actual, recorded));
+    console.log(`wrote what this run measured (${actual.size} operation(s)) to ${measured}`);
   }
 
   if (!existsSync(SNAPSHOT)) {
@@ -124,13 +143,12 @@ function main(): number {
     return 2;
   }
   const snapshot = parseSnapshot(readFileSync(SNAPSHOT, 'utf8'));
-  if (!from) {
-    const now = environment();
+  if (env) {
     for (const key of ['valgrind', 'gungraun', 'rustc'] as const) {
       const was = snapshot.environment.get(key);
-      if (was !== undefined && was !== now[key]) {
+      if (was !== undefined && was !== env[key]) {
         console.warn(
-          `note: ${key} differs from the snapshot's (${was} -> ${now[key]}). Counts can move with it; ` +
+          `note: ${key} differs from the snapshot's (${was} -> ${env[key]}). Counts can move with it; ` +
             'if the gate fails only for that reason, re-record with `update` in a PR that says so.',
         );
       }

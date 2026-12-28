@@ -1,4 +1,7 @@
 import { describe, expect, test } from 'bun:test';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import {
   compare,
   parseCallgrindJson,
@@ -105,5 +108,73 @@ describe('compare', () => {
   test('refuses a nonsense tolerance', () => {
     expect(() => compare(snapshot, snapshot, -1)).toThrow();
     expect(() => compare(snapshot, snapshot, Number.NaN)).toThrow();
+  });
+});
+
+describe('bench-gate.ts --measured (#4104)', () => {
+  const SCRIPT = new URL('./bench-gate.ts', import.meta.url).pathname;
+  const SNAPSHOT = new URL('../benches/instructions.snapshot', import.meta.url).pathname;
+  const committed = parseSnapshot(readFileSync(SNAPSHOT, 'utf8')).counts;
+
+  // gungraun JSON for the committed counts, with one operation scaled by `factor`.
+  const gungraun = (factor: number) =>
+    [...committed.entries()]
+      .map(([name, ir], i) => {
+        const [path, id] = name.split('.') as [string, string];
+        return line(`instructions::${path}`, id, i === 0 ? Math.round(ir * factor) : ir);
+      })
+      .join('\n');
+
+  const gate = (args: string[]) => {
+    const proc = Bun.spawnSync(['bun', SCRIPT, ...args], { stdout: 'pipe', stderr: 'pipe' });
+    return { code: proc.exitCode, out: proc.stdout.toString() + proc.stderr.toString() };
+  };
+
+  const withDir = (fn: (dir: string) => void) => {
+    const dir = mkdtempSync(join(tmpdir(), 'bench-gate-measured-'));
+    try {
+      fn(dir);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+
+  test('writes exactly what `update` would write, and the verdict is unchanged', () => {
+    withDir((dir) => {
+      const from = join(dir, 'out.json');
+      writeFileSync(from, gungraun(1));
+      const measured = join(dir, 'run-1.snapshot');
+      const plain = gate(['check', `--from=${from}`]);
+      const r = gate(['check', `--from=${from}`, `--measured=${measured}`]);
+      expect(plain.code).toBe(0);
+      expect(r.code).toBe(plain.code);
+      const written = readFileSync(measured, 'utf8');
+      // `update --from=<file>` renders these counts under this environment.
+      expect(written).toBe(renderSnapshot(parseCallgrindJson(gungraun(1)), { source: from }));
+      expect(parseSnapshot(written).counts).toEqual(committed);
+    });
+  });
+
+  test('a run that fails the gate still leaves what it measured', () => {
+    withDir((dir) => {
+      const from = join(dir, 'out.json');
+      writeFileSync(from, gungraun(1.5));
+      const measured = join(dir, 'run-1.snapshot');
+      const r = gate(['check', `--from=${from}`, `--measured=${measured}`]);
+      expect(r.code).toBe(1);
+      expect(r.out).toContain('REGRESSION');
+      expect(parseSnapshot(readFileSync(measured, 'utf8')).counts).toEqual(parseCallgrindJson(gungraun(1.5)));
+    });
+  });
+
+  test('--measured is refused on `update`, which never touches the snapshot then', () => {
+    withDir((dir) => {
+      const from = join(dir, 'out.json');
+      writeFileSync(from, gungraun(1.5));
+      const before = readFileSync(SNAPSHOT, 'utf8');
+      const r = gate(['update', `--from=${from}`, `--measured=${join(dir, 'x')}`]);
+      expect(r.code).toBe(2);
+      expect(readFileSync(SNAPSHOT, 'utf8')).toBe(before);
+    });
   });
 });

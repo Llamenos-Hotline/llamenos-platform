@@ -15,13 +15,21 @@ For _fastlane_ installation instructions, see [Installing _fastlane_](https://do
 
 ## Android
 
+### android dry_run
+
+```sh
+[bundle exec] fastlane android dry_run
+```
+
+Check publishing access: open an edit, have Play validate it, delete it
+
 ### android metadata
 
 ```sh
 [bundle exec] fastlane android metadata
 ```
 
-Upload metadata and screenshots to Google Play (no binary)
+Upload metadata and screenshots (no binary); needs SUPPLY_VERSION_CODE for the changelog
 
 ### android internal
 

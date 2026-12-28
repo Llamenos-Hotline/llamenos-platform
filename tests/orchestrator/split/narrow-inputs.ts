@@ -33,6 +33,9 @@ export const NARROW_INPUTS: readonly string[] = [
   'deploy/docker/docker-compose.yml',
   'deploy/docker/docker-compose.dev.yml',
   'deploy/docker/docker-compose.test.yml',
+  // The Play package name the live check reads, and the lanes held to "no key file".
+  'apps/android/fastlane/Appfile',
+  'apps/android/fastlane/Fastfile',
   // The retired-settings check, and the two docs whose rename tables must equal its own.
   'deploy/docker/check-legacy-env.sh',
   'docs/OPERATOR_HANDBOOK.md',

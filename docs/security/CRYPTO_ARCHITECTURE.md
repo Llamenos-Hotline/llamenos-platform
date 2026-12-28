@@ -412,7 +412,7 @@ Using separate labels means a signing key compromise does not compromise content
 
 ## Blind Indexing (Server-Side E2EE Search)
 
-Enables searching over encrypted data without server-side plaintext access.
+**Not in use:** no app or server code calls these functions, and no client sends blind-index tokens (see [Threat Model: Blind indexes](THREAT_MODEL.md#blind-indexes-as-built)).
 
 | Function | Purpose |
 |----------|---------|
@@ -420,7 +420,7 @@ Enables searching over encrypted data without server-side plaintext access.
 | `date_blind_indexes(hub_key, field_name, iso_date)` | Day/week/month range indexes |
 | `name_trigram_indexes(hub_key, field_name, value)` | Fuzzy name search via trigrams |
 
-Values are canonicalized (lowercase + NFKD + strip diacritics) before indexing. The hub key is the root secret — blind index keys are derived per-field via `derive_blind_index_key(hub_key, field_name)`.
+Values are canonicalized (lowercase + NFKD + strip diacritics) before indexing. Blind index keys are derived per-field from a 32-byte root the caller passes, via `derive_blind_index_key(hub_key, field_name)`. The parameter is named for the hub key, which is retired (#2961); the replacement root is the index key of the encryption v2 wire format (§2.9), which no client creates yet.
 
 ---
 
