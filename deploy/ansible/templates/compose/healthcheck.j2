@@ -10,6 +10,9 @@ services:
       - no-new-privileges:true
     volumes:
       - ./healthcheck.sh:/healthcheck.sh:ro
+{% if (healthcheck_ntfy_token | default('')) | length > 0 %}
+      - ./ntfy-auth-header:/ntfy-auth-header:ro
+{% endif %}
     command: /bin/sh /healthcheck.sh
     networks:
       - llamenos-internal

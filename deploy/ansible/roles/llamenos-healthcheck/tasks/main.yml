@@ -25,6 +25,28 @@
     mode: "0400"
   notify: Restart healthcheck
 
+# The ntfy bearer token reaches curl through a file of its own, never its command
+# line (argv is world-readable on the host, #3699). One ready-made header line,
+# read with `curl -H @file`; 0400 for the uid the container runs as, like the
+# script. no_log keeps the value out of the play's diff output.
+- name: Write the ntfy auth header
+  ansible.builtin.copy:
+    content: "Authorization: Bearer {{ healthcheck_ntfy_token }}\n"
+    dest: "{{ app_dir }}/observability/healthcheck/ntfy-auth-header"
+    owner: "{{ healthcheck_host_uid }}"
+    group: "{{ healthcheck_host_uid }}"
+    mode: "0400"
+  no_log: true
+  when: (healthcheck_ntfy_token | default('')) | length > 0
+  notify: Restart healthcheck
+
+- name: Remove the ntfy auth header when no token is configured
+  ansible.builtin.file:
+    path: "{{ app_dir }}/observability/healthcheck/ntfy-auth-header"
+    state: absent
+  when: (healthcheck_ntfy_token | default('')) | length == 0
+  notify: Restart healthcheck
+
 - name: Template healthcheck docker-compose.yml
   ansible.builtin.template:
     src: ../../../templates/compose/healthcheck.j2

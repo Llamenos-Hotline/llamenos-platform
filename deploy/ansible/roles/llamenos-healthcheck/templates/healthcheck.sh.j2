@@ -24,7 +24,13 @@ set -eu
 INTERVAL="{{ healthcheck_interval | default(30) }}"
 NTFY_URL="{{ healthcheck_ntfy_url | default('') }}"
 NTFY_TOPIC="{{ healthcheck_ntfy_topic | default('') }}"
-NTFY_TOKEN="{{ healthcheck_ntfy_token | default('') }}"
+# The bearer token is NOT in this file. It lives in its own 0400 file the role
+# mounts at ${NTFY_AUTH_HEADER}, holding one ready-made `Authorization: Bearer ...`
+# header line, and curl reads it with `-H @file`. Passing it as
+# `-H "Authorization: Bearer ${TOKEN}"` puts the token in curl's argv, which is
+# /proc/<pid>/cmdline and readable by every account on the host while an alert
+# is being sent (#3699, the class #3687 fixed for the TURN secret).
+NTFY_AUTH_HEADER="{{ '/ntfy-auth-header' if (healthcheck_ntfy_token | default('')) | length > 0 else '' }}"
 
 notify() {
   title="$1"
@@ -34,10 +40,10 @@ notify() {
   if [ -z "${NTFY_URL}" ] || [ -z "${NTFY_TOPIC}" ]; then
     return 0
   fi
-  if [ -n "${NTFY_TOKEN}" ]; then
+  if [ -n "${NTFY_AUTH_HEADER}" ]; then
     curl -sf --max-time 10 \
       -H "Title: ${title}" \
-      -H "Authorization: Bearer ${NTFY_TOKEN}" \
+      -H "@${NTFY_AUTH_HEADER}" \
       -d "${message}" \
       "${NTFY_URL}/${NTFY_TOPIC}" >/dev/null 2>&1 || true
   else

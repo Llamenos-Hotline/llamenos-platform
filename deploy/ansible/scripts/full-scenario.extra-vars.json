@@ -28,6 +28,10 @@
   "_comment_3632": "Added with #3632: the outage-fallback settings (#2170). check-required-env.py asserts these exact values reach both .env renders and that the directory is mounted.",
   "fallback_base_url": "https://fallback.example.org",
   "outage_export_dir": "/var/lib/llamenos/outage-export",
+  "_comment_3699": "Added with #3699: the healthcheck poller's ntfy settings. check-required-env.py asserts the token reaches curl through a 0400 file (`-H @file`) and appears in neither the rendered script nor its compose file. Dummy non-secret placeholder, as above.",
+  "healthcheck_ntfy_url": "https://ntfy.example.org",
+  "healthcheck_ntfy_topic": "check-required-env-fixture-topic",
+  "healthcheck_ntfy_token": "check-required-env-fixture-healthcheck-token",
   "webhook_ip_allowlists": {
     "twilio": ["203.0.113.0/24"]
   }
