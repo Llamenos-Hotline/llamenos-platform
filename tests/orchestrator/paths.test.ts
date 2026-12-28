@@ -3,6 +3,7 @@ import { rmSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { tmpDir, cleanupTmpDirs } from '../helpers/tmp'
+import { resolveFleetHome } from '../../orchestrator/src/paths.js'
 
 afterAll(cleanupTmpDirs)
 
@@ -21,6 +22,8 @@ afterAll(cleanupTmpDirs)
  * pointing it at a SECOND, different temp dir here and re-evaluating the
  * module fresh.
  */
+const HOMES = { home: '/home/fleet', realHome: '/home/fleet' }
+
 describe('FLEET_HOME — single resolution point for fleet state paths', () => {
   const originalFleetHome = process.env['FLEET_HOME']
   let tempHome: string | undefined
@@ -73,12 +76,54 @@ describe('FLEET_HOME — single resolution point for fleet state paths', () => {
     expect(LANE_MODES_FILE.startsWith(tempHome)).toBe(true)
   })
 
-  it('falls back to the real homedir() when FLEET_HOME is unset, preserving production behaviour', async () => {
+  // #4162: outside a test process an unset FLEET_HOME is the real home (production
+  // behaviour, unchanged). Inside one it must never be: `resumed-at`, the halt file
+  // and the ledger there are the live fleet's.
+  it('outside a test process, an unset FLEET_HOME falls back to the real home directory', () => {
+    expect(resolveFleetHome({}, HOMES, () => { throw new Error('no scratch dir expected') })).toBe('/home/fleet')
+    expect(resolveFleetHome({ FLEET_HOME: '/srv/f' }, HOMES, () => '/unused')).toBe('/srv/f')
+  })
+
+  it.each([
+    ['vitest', { VITEST: 'true' }],
+    ['bun test', { NODE_ENV: 'test' }],
+  ])('a %s process with no FLEET_HOME gets a scratch directory, never the real home', (_runner, env) => {
+    const home = HOMES.home
+    const resolved = resolveFleetHome(env, HOMES, (prefix) => `/tmp/${prefix}x`)
+    expect(resolved).toBe('/tmp/llamenos-fleet-unset-home-x')
+    expect(resolved).not.toBe(home)
+  })
+
+  it.each([
+    ['vitest', { VITEST: 'true' }],
+    ['bun test', { NODE_ENV: 'test' }],
+  ])('a %s process whose FLEET_HOME is the real home directory is refused', (_runner, env) => {
+    expect(() => resolveFleetHome({ ...env, FLEET_HOME: '/home/fleet/' }, HOMES, () => '/tmp/x'))
+      .toThrow(/real home directory/)
+  })
+
+  // The runtime-sync suite runs the wrapper with HOME and FLEET_HOME both set to one
+  // throwaway directory; that is isolation, not a leak, and must not trip the guard.
+  it('a test process whose HOME was moved to a throwaway FLEET_HOME is accepted', () => {
+    expect(resolveFleetHome({ VITEST: 'true', FLEET_HOME: '/tmp/state' }, { home: '/tmp/state', realHome: '/home/fleet' }, () => '/tmp/x'))
+      .toBe('/tmp/state')
+  })
+
+  it('this very test process (any runner) never resolves FLEET_DIR or HALT_FILE under the real home directory', async () => {
     delete process.env['FLEET_HOME']
     vi.resetModules()
-    const paths = await import('../../orchestrator/src/paths.js')
-    expect(paths.FLEET_DIR.startsWith(homedir())).toBe(true)
-    expect(paths.HALT_FILE.startsWith(homedir())).toBe(true)
+    const { FLEET_DIR, HALT_FILE } = await import('../../orchestrator/src/paths.js')
+    const real = join(homedir(), '.llamenos-fleet')
+    expect(FLEET_DIR).not.toBe(real)
+    expect(FLEET_DIR.startsWith(homedir() + '/')).toBe(false)
+    expect(HALT_FILE).not.toBe(join(homedir(), '.llamenos-fleet-disabled'))
+    expect(FLEET_DIR.startsWith(HALT_FILE.replace(/\.llamenos-fleet-disabled$/, ''))).toBe(true)
+  })
+
+  it('importing paths.ts with FLEET_HOME pointed at the real home throws in a test process', async () => {
+    process.env['FLEET_HOME'] = homedir()
+    vi.resetModules()
+    await expect(import('../../orchestrator/src/paths.js')).rejects.toThrow(/real home directory/)
   })
 
   // MUTATION GUARD: a version of fleetHome() that only some exports called
