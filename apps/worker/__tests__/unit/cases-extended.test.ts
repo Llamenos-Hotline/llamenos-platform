@@ -8,7 +8,7 @@
  * createInteraction/listInteractions, addEvidence/getEvidence/listEvidence/deleteEvidence,
  * addCustodyEntry/listCustodyEntries.
  */
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import { CasesService } from '@worker/services/cases'
 import { createMockDb } from './mock-db'
 
@@ -133,10 +133,27 @@ function _makeCustodyEntryRow(overrides: Record<string, unknown> = {}) {
   }
 }
 
-function setup() {
+/** The deletion routine's contract, minimally: steps in order, a failed id is carried no further. */
+function fakeDeps(blobFailures: string[] = []) {
+  const deletion = {
+    execute: vi.fn(async (_scope: string, _hub: string, ids: readonly string[], steps: { run(ids: readonly string[]): Promise<readonly string[]> }[]) => {
+      let surviving = ids
+      for (const step of steps) {
+        const failed = await step.run(surviving)
+        surviving = surviving.filter((id) => !failed.includes(id))
+      }
+      return { deleted: [...surviving], held: {} }
+    }),
+    deleteFileBlobs: vi.fn(async (_ids: readonly string[]) => blobFailures),
+  }
+  const sealedFiles = { deleteParentFiles: vi.fn(async () => 0) }
+  return { deletion, sealedFiles }
+}
+
+function setup(deps: ReturnType<typeof fakeDeps> = fakeDeps()) {
   const { db } = createMockDb()
-  const service = new CasesService(db as any)
-  return { db, service }
+  const service = new CasesService(db as any, deps as never)
+  return { db, service, deps }
 }
 
 // ---------------------------------------------------------------------------
@@ -151,23 +168,30 @@ describe('CasesService.delete', () => {
     await expect(service.delete('nonexistent')).rejects.toMatchObject({ status: 404 })
   })
 
-  it('deletes case and cascades to related tables', async () => {
-    const { db, service } = setup()
-    // Existence check
+  it('deletes the files blobs, then the case and its related rows', async () => {
+    const { db, service, deps } = setup()
     db.$setSelectResults([
-      [{ id: 'case-1' }],
+      [{ id: 'case-1', hubId: 'hub-1' }],
+      [{ id: 'file-1' }, { id: 'file-2' }], // legacy file rows of the case
       [], // case-event links (none)
       [], // evidence rows (none)
     ])
+    db.delete.mockImplementation(() => {
+      expect(deps.deletion.deleteFileBlobs).toHaveBeenCalledWith(['file-1', 'file-2'])
+      expect(deps.sealedFiles.deleteParentFiles).toHaveBeenCalledWith('hub-1', { caseRecordId: 'case-1' })
+      return { where: vi.fn().mockResolvedValue(undefined) }
+    })
 
     await service.delete('case-1')
+    expect(deps.deletion.execute).toHaveBeenCalledWith('user:case', 'hub-1', ['case-1'], expect.any(Array))
     expect(db.delete).toHaveBeenCalled()
   })
 
   it('decrements event caseCount for linked events', async () => {
     const { db, service } = setup()
     db.$setSelectResults([
-      [{ id: 'case-1' }],
+      [{ id: 'case-1', hubId: 'hub-1' }],
+      [], // legacy files
       [{ eventId: 'event-1' }], // case-event links
       [], // evidence
     ])
@@ -180,13 +204,36 @@ describe('CasesService.delete', () => {
   it('deletes custody entries for evidence rows', async () => {
     const { db, service } = setup()
     db.$setSelectResults([
-      [{ id: 'case-1' }],
+      [{ id: 'case-1', hubId: 'hub-1' }],
+      [], // legacy files
       [], // case-event links
       [{ id: 'evidence-1' }], // evidence rows
     ])
 
     await service.delete('case-1')
     expect(db.delete).toHaveBeenCalled()
+  })
+
+  it('keeps the case whole and answers 502 when a file blob cannot be deleted', async () => {
+    const { db, service, deps } = setup(fakeDeps(['file-1']))
+    db.$setSelectResults([
+      [{ id: 'case-1', hubId: 'hub-1' }],
+      [{ id: 'file-1' }],
+    ])
+
+    await expect(service.delete('case-1')).rejects.toMatchObject({ status: 502 })
+    expect(db.delete).not.toHaveBeenCalled()
+    expect(deps.sealedFiles.deleteParentFiles).not.toHaveBeenCalled()
+  })
+
+  it('keeps the case whole when the sealed files cannot be deleted', async () => {
+    const deps = fakeDeps()
+    deps.sealedFiles.deleteParentFiles.mockRejectedValue(new Error('store down'))
+    const { db, service } = setup(deps)
+    db.$setSelectResults([[{ id: 'case-1', hubId: 'hub-1' }], []])
+
+    await expect(service.delete('case-1')).rejects.toMatchObject({ status: 502 })
+    expect(db.delete).not.toHaveBeenCalled()
   })
 })
 

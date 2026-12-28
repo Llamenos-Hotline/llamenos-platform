@@ -42,7 +42,7 @@ const DATABASE_URL = requireDatabaseUrl()
 const db = createDatabase(DATABASE_URL)
 const identity = new IdentityService(db)
 const settings = createSettingsDomain(db)
-const cases = new CasesService(db)
+const cases = new CasesService(db, {} as never)
 const contactsService = new ContactsService(db)
 
 // Uploads and evidence reach their service only past the guard; the refusals

@@ -60,7 +60,7 @@ const settings = createSettingsDomain(db)
 const svc = {
   ...settings,
   audit: new AuditService(db),
-  cases: new CasesService(db),
+  cases: new CasesService(db, {} as never),
   // The auto-assign branch reads these; the entity types seeded here have
   // autoAssign off, so they are never reached.
   shifts: { getCurrentVolunteers: async () => [] as string[] },

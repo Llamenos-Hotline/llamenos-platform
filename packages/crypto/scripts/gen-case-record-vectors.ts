@@ -100,7 +100,7 @@ try {
 
   client = new SQL({ url: urlFor(DB_NAME), max: 2 })
   const db = drizzle({ client, schema }) as unknown as Database
-  const cases = new CasesService(db)
+  const cases = new CasesService(db, {} as never)
   const entitySchema = new EntitySchemaService(db)
 
   const hubId = crypto.randomUUID()

@@ -35,7 +35,10 @@ import {
   entityTypeDefinitions,
   contacts,
 } from '../db/schema'
-import { conversations } from '../db/schema/conversations'
+import { conversations, files } from '../db/schema/conversations'
+import type { DeletionService } from './deletion'
+import type { SealedFilesService } from './sealed-files'
+import { createLogger } from '../lib/logger'
 import type { ConvertFromReportResponse } from '@protocol/schemas/records'
 import { ServiceError } from './service-error'
 import { isCrossHubSharingEnabled } from './system-settings-row'
@@ -129,8 +132,21 @@ export interface ListInteractionsInput {
 // CasesService
 // ---------------------------------------------------------------------------
 
+const logger = createLogger('services.cases')
+
+/** What deleting a case needs to erase the files attached to it. */
+export interface CasesServiceDeps {
+  /** The one deletion routine: blobs before rows, a failure holds the subject (#2186). */
+  deletion: Pick<DeletionService, 'execute' | 'deleteFileBlobs'>
+  /** The sealed (v2) files of a case, blobs and rows. */
+  sealedFiles: Pick<SealedFilesService, 'deleteParentFiles'>
+}
+
 export class CasesService {
-  constructor(protected db: Database) {}
+  constructor(
+    protected db: Database,
+    private readonly deps: CasesServiceDeps,
+  ) {}
 
   // =========================================================================
   // Hub binding of body-supplied ids (#2605)
@@ -319,48 +335,102 @@ export class CasesService {
     return updated
   }
 
+  /**
+   * Delete a case and everything attached to it, through the one deletion
+   * routine (§5.1): the case's files' blobs first, then its rows. A file's blob
+   * is found by the row that names it, so the rows go last; if the store will
+   * not delete a blob the case is kept whole and the delete answers 502, so the
+   * caller can retry rather than leave ciphertext no row names (#3364).
+   */
   async delete(id: string): Promise<void> {
-    const existing = await this.db
-      .select({ id: caseRecords.id })
+    const [existing] = await this.db
+      .select({ id: caseRecords.id, hubId: caseRecords.hubId })
       .from(caseRecords)
       .where(eq(caseRecords.id, id))
-    if (existing.length === 0) {
+    if (!existing) {
       throw new ServiceError(404, 'Record not found')
     }
+    const hubId = existing.hubId
 
-    // Clean up case-event links and decrement event caseCount
-    const eventLinks = await this.db
-      .select({ eventId: caseEvents.eventId })
-      .from(caseEvents)
-      .where(eq(caseEvents.caseId, id))
-    for (const { eventId } of eventLinks) {
-      await this.db
-        .update(events)
-        .set({
-          caseCount: sql`GREATEST(0, ${events.caseCount} - 1)`,
-          updatedAt: new Date(),
-        })
-        .where(eq(events.id, eventId))
+    const outcome = await this.deps.deletion.execute('user:case', hubId, [id], [
+      {
+        step: 'blobs',
+        run: async (ids) => {
+          const failed: string[] = []
+          for (const caseId of ids) {
+            try {
+              // Legacy (v1) file rows: their blobs are named by the row, so
+              // they go before the cascade removes it.
+              const legacy = await this.db
+                .select({ id: files.id })
+                .from(files)
+                .where(eq(files.caseRecordId, caseId))
+              const stuck = await this.deps.deletion.deleteFileBlobs(legacy.map((f) => f.id))
+              if (stuck.length > 0) {
+                failed.push(caseId)
+                continue
+              }
+              // Sealed (v2) files delete blobs, headers and rows themselves.
+              await this.deps.sealedFiles.deleteParentFiles(hubId, { caseRecordId: caseId })
+            } catch (err) {
+              logger.error('Could not delete the files of a case', { caseId, error: err })
+              failed.push(caseId)
+            }
+          }
+          return failed
+        },
+      },
+      {
+        step: 'rows',
+        run: async (ids) => {
+          for (const caseId of ids) await this.deleteCaseRows(caseId)
+          return []
+        },
+      },
+    ])
+    if (outcome.deleted.length === 0) {
+      throw new ServiceError(
+        502,
+        'The files attached to this record could not be deleted, so nothing was removed — the object store refused or is unavailable',
+      )
     }
+  }
 
-    // Delete all related data
-    await this.db.delete(caseContacts).where(eq(caseContacts.caseId, id))
-    await this.db.delete(caseEvents).where(eq(caseEvents.caseId, id))
-    await this.db.delete(reportCases).where(eq(reportCases.caseId, id))
-    await this.db.delete(caseInteractions).where(eq(caseInteractions.caseId, id))
+  private async deleteCaseRows(id: string): Promise<void> {
+    await this.db.transaction(async (tx) => {
+      // Clean up case-event links and decrement event caseCount
+      const eventLinks = await tx
+        .select({ eventId: caseEvents.eventId })
+        .from(caseEvents)
+        .where(eq(caseEvents.caseId, id))
+      for (const { eventId } of eventLinks) {
+        await tx
+          .update(events)
+          .set({
+            caseCount: sql`GREATEST(0, ${events.caseCount} - 1)`,
+            updatedAt: new Date(),
+          })
+          .where(eq(events.id, eventId))
+      }
 
-    // Delete evidence and custody entries
-    const evidenceRows = await this.db
-      .select({ id: evidence.id })
-      .from(evidence)
-      .where(eq(evidence.caseId, id))
-    for (const { id: evidenceId } of evidenceRows) {
-      await this.db.delete(custodyEntries).where(eq(custodyEntries.evidenceId, evidenceId))
-    }
-    await this.db.delete(evidence).where(eq(evidence.caseId, id))
+      await tx.delete(caseContacts).where(eq(caseContacts.caseId, id))
+      await tx.delete(caseEvents).where(eq(caseEvents.caseId, id))
+      await tx.delete(reportCases).where(eq(reportCases.caseId, id))
+      await tx.delete(caseInteractions).where(eq(caseInteractions.caseId, id))
 
-    // Delete the record itself
-    await this.db.delete(caseRecords).where(eq(caseRecords.id, id))
+      const evidenceRows = await tx
+        .select({ id: evidence.id })
+        .from(evidence)
+        .where(eq(evidence.caseId, id))
+      for (const { id: evidenceId } of evidenceRows) {
+        await tx.delete(custodyEntries).where(eq(custodyEntries.evidenceId, evidenceId))
+      }
+      await tx.delete(evidence).where(eq(evidence.caseId, id))
+
+      // The file rows go with the record (files_case_record_hub_fk ON DELETE
+      // CASCADE); their blobs were deleted above.
+      await tx.delete(caseRecords).where(eq(caseRecords.id, id))
+    })
   }
 
   // =========================================================================
