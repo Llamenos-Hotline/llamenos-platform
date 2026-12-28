@@ -158,9 +158,10 @@ describe('one Bun version everywhere (#3865)', () => {
         if (pin.value !== expected) wrong.push(`${file}:${pin.line}: ${pin.kind} = ${pin.value} (expected ${expected})`)
       }
     }
-    // #4111 left only the envs a script still reads (fleet-review's host-Bun
-    // probe, release.yml's manifest); the installs carry no version input.
-    expect(pins, 'no bun-version/BUN_VERSION pin found — the guard would pass vacuously').toBeGreaterThan(1)
+    // #4111 left only the envs a script still reads; the installs carry no
+    // version input, and #4145 removed the review box's host-Bun probe, so
+    // release.yml's manifest env is the one pin left in these files.
+    expect(pins, 'no bun-version/BUN_VERSION pin found — the guard would pass vacuously').toBeGreaterThan(0)
     expect(wrong, 'Bun pins disagreeing with .mise.toml — bump every pin in one PR').toEqual([])
   })
 

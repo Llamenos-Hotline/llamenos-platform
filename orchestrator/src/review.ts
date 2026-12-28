@@ -19,9 +19,15 @@ import {
   type DiffCoverage, type ReviewDiffInput, type ReviewDiffPlan,
 } from './review-diff.js'
 import { sessionInputDigests, type ReviewSession } from './review-provenance.js'
-import { isFableModel, type FablePassSlot } from './review-budget.js'
-import { FABLE_GUARD_MODEL } from './review-profiles.js'
 import { chunkProse, FINDINGS_CONTRACT, mergeChunkFindings, normalizeFindingsVerdict } from './review-findings.js'
+
+/** The model the budget guard runs a review on when a Fable id is requested
+ *  (`invokeVerifierEngine`): the fleet's review never spends Fable (#3866). */
+export const FABLE_GUARD_MODEL = 'opus'
+
+export function isFableModel(model: string): boolean {
+  return model.toLowerCase().includes('fable')
+}
 
 const execFileAsync = promisify(execFile)
 
@@ -44,9 +50,8 @@ export class VerifierTamperedWorktreeError extends Error {
 }
 
 /**
- * The read-only half of every reviewer's contract — the generalist's
- * (`VERIFIER_BRIEF`) and every label-driven specialist's (specialist.ts).
- * One copy, so the two can never disagree about what a reviewer may do.
+ * The read-only half of the reviewer's contract (`VERIFIER_BRIEF`). One
+ * copy, so no prompt can disagree about what a reviewer may do.
  */
 export const READ_ONLY_CONTRACT = `You are READ-ONLY. You are a reader, not an editor: do not modify any file, \
 do not run any command that writes to the repository or to any external \
@@ -263,8 +268,8 @@ export function verifierFor(authorEngine: EngineId): ReviewRunEngine {
  * the default must never be defeated by a typo, and the smoke step's
  * `reviewerInvocationFor` import resolves through this exact function, so
  * the smoke test and the real review can never disagree about the order.
- * The dial does not reach a reviewer that requires an engine of its own
- * (`profileEngineInputs`, specialist.ts).
+ * The dial does not reach a run that names an engine of its own
+ * (`requiredEngine`, `invokeVerifierEngine`).
  */
 export function reviewPrimaryEngine(): ReviewRunEngine {
   return process.env['FLEET_REVIEW_PRIMARY'] === 'claude' ? 'claude' : 'kimi'
@@ -273,8 +278,8 @@ export function reviewPrimaryEngine(): ReviewRunEngine {
 /**
  * The reviewer's last non-empty line, with trailing whitespace removed, or
  * `undefined` for output with no visible text. This is the ONLY line a verdict
- * may come from — `parseVerdict` and `verdictSummary` (ci.ts) both select it
- * here, so the verdict and the printed summary cannot name different lines.
+ * may come from — `parseVerdict` selects it here, so every reader of a
+ * verdict names the same line.
  */
 export function finalLine(output: string): string | undefined {
   const lines = output.split('\n').map((l) => l.trimEnd()).filter((l) => l.length > 0)
@@ -402,11 +407,8 @@ export function outOfScopeFindings(text: string): string[] {
  * like `kimiReviewModel`, so a test — or an operator exporting it for one
  * local run — sees it take effect without a process restart; the budget guard
  * (`invokeVerifierEngine`) re-reads it on every review, so a dial naming Fable
- * is guarded on every run, not just the first.
- * `.github/workflows/fleet-review.yml`'s `fleet-review` job sets this from
- * `vars.FLEET_REVIEW_MODEL` with the same default — so raising the
- * reviewer's tier (e.g. to `opus`) is one repo variable, never a code
- * change here.
+ * is guarded on every run, not just the first. Raising the reviewer's tier
+ * (e.g. to `opus`) is one environment variable, never a code change here.
  */
 function reviewerModel(): string {
   return process.env['FLEET_REVIEW_MODEL'] || 'sonnet'
@@ -489,8 +491,7 @@ export type EngineFailureKind =
  * what the bad id looks like (unlike #876's opencode-only, provider/model-
  * shaped check, this has no "well-formed but unknown" precondition to miss).
  * Heuristic, not authoritative: `claude` does not expose a structured error
- * code here, the same caveat the workflow's own smoke-test `classify()`
- * (fleet-review.yml) already carries for quota/auth text.
+ * code here.
  */
 export function classifyEngineFailure(text: string): EngineFailureKind {
   if (/unrecognized_model|isn'?t described by this version'?s model catalog|issue with the selected model/i.test(text)) {
@@ -523,9 +524,8 @@ export function classifyEngineFailure(text: string): EngineFailureKind {
  * direction, the same one the whole review gate uses — an unrecognised
  * value must never silently turn the required non-author review into "no
  * fallback exists", the way an unrecognised value turning it ON would at
- * worst spend one extra engine call. The workflow's job env pins the
- * default explicitly (`vars.FLEET_REVIEW_FALLBACK || 'on'`), so the repo
- * variable is the operator's dial exactly as `FLEET_REVIEW_PRIMARY` is.
+ * worst spend one extra engine call. It is the operator's dial exactly as
+ * `FLEET_REVIEW_PRIMARY` is.
  */
 export const KIMI_REVIEWER_ENGINE = 'kimi'
 
@@ -627,8 +627,7 @@ export function kimiReviewerModelProblem(resolution: KimiModelResolution | undef
 }
 
 /**
- * Auth-failure-shaped text, aligned with the smoke step's `classify()`
- * (fleet-review.yml) — the one family of engine-unavailable failures that
+ * Auth-failure-shaped text — the one family of engine-unavailable failures that
  * must NOT cross to the other engine, on EITHER arm. The reasoning is
  * deliberately conservative, and worth stating because it is the asymmetry
  * in this design:
@@ -730,8 +729,7 @@ export function kimiBinaryOnPath(pathEnv: string | undefined): string | undefine
  * the engine's own documentation, so the brief's "you have exactly three
  * tools" claim stays TRUE on the kimi path, and `Bash` is not merely
  * denied but absent. `tests/orchestrator/guards.test.ts` pins the
- * profile's tool list equal to `REVIEWER_TOOLS` and the workflow's smoke
- * step references this exact file.
+ * profile's tool list equal to `REVIEWER_TOOLS`.
  *
  * Resolved from this module's own URL (never cwd) so the CI path — where
  * this code runs from the BASE checkout — finds the BASE copy, the same
@@ -869,27 +867,12 @@ export function reviewerBinaryFor(engine: ReviewRunEngine): string {
  * THE single source for what the reviewer actually runs — binary AND model
  * together, so nothing downstream can mix a binary resolved one way with a
  * model resolved another. `invokeVerifierEngine` (the real review) calls
- * this directly, and so does `fleet-review.yml`'s "Smoke-test the review
- * engine" step — via a `bun -e` import of this exact function, the same
- * mechanism that step already used for `parseVerdict`, run from the trusted
- * BASE checkout the real review also runs from (see the file header of
- * fleet-review.yml on why that checkout is the one that matters). One
- * function, imported twice from the same file, cannot resolve two different
- * answers to "what does the reviewer run" the way two independently
- * hardcoded literals could.
+ * this directly, so no second, independently hardcoded literal can resolve a
+ * different answer to "what does the reviewer run".
  *
- * This is the direct structural fix for #866's own failure mode: before it,
- * the smoke step's shell script hardcoded `claude` directly in the workflow
- * YAML, while the real review resolved its engine from `verifierFor` /
- * `VERIFIER_ENGINE` — two independent decisions that happened to agree only
- * because nobody had changed one without the other YET. They diverged the
- * instant one of them changed (this PR's own fix to `verifierFor`) without
- * the other picking it up (the trusted BASE the review job actually runs
- * from, which only sees this PR's fix once it MERGES — see the file header
- * of fleet-review.yml on why the gate always judges from base, never from
- * the commit it judges). "Hardcode the same value in two places" was never
- * a fix, only a coincidence with an expiry date; calling this one function
- * from both places is what removes the expiry date.
+ * This is the direct structural fix for #866's own failure mode, where a
+ * workflow's smoke step hardcoded `claude` while the real review resolved its
+ * engine from `verifierFor`, and the two diverged the instant one changed.
  */
 export function reviewerInvocationFor(authorEngine: EngineId): ReviewerInvocation {
   return reviewerInvocationForEngine(verifierFor(authorEngine))
@@ -997,9 +980,6 @@ export function otherReviewerEngine(engine: ReviewRunEngine): ReviewRunEngine {
  * `execFileAsync`'s `timeout` option, independent of whatever the turn count
  * does — because a session can still spend a long time on a FEW turns (one
  * slow tool call, one large file) even inside a small turn budget.
- * `fleet-review.yml`'s job-level `timeout-minutes` must stay comfortably
- * above `HIGH_IMPACT_TIMEOUT_MS` so the job itself is never what kills a
- * review that was still within its own budget.
  */
 export const DEFAULT_MAX_TURNS = 20
 export const HIGH_IMPACT_MAX_TURNS = 40
@@ -1186,9 +1166,8 @@ export const REVIEW_FILES_HEADING = '## Files at the PR head'
 
 /**
  * The "what changed, and where to read it" section of a reviewer prompt —
- * shared by `buildReviewPrompt` (the generalist) and `buildSpecialistPrompt`
- * (specialist.ts), so both hand the engine the export path the same way:
- * as data in the prompt, never as its working directory.
+ * used by `buildReviewPrompt`, which hands the engine the export path as
+ * data in the prompt, never as its working directory.
  */
 export function reviewFilesSection(
   changedFiles: readonly string[], exportDir: string, baseDir?: string,
@@ -1270,11 +1249,11 @@ export function reviewFilesSection(
  *
  * `VERIFIER_BRIEF` asks the reviewer "does the diff do what the PR claims,
  * and nothing else?" and the `## Pull request` section used to carry the PR
- * NUMBER and nothing else (`FLEET_CI_PR`, ci.ts), so that question had no
+ * NUMBER and nothing else, so that question had no
  * answerable form: the claim was never in the prompt (#1696). The pipeline
  * already read the title and body — and then discarded them before any prompt
- * was built. (Prose no longer selects profiles, #3866; the claim is shown to
- * the reviewers, not scanned for keywords.)
+ * was built. (The claim is shown to the reviewer, never scanned for
+ * keywords, #3866.)
  *
  * Optional everywhere it travels. A caller with no PR (the pre-PR review
  * loop, `runReviewLoop`) or an unreadable PR read passes nothing and gets
@@ -1409,18 +1388,15 @@ function renderClaim(claim: PrClaim | undefined): { title: string; body: string;
 }
 
 /**
- * The `## Pull request` section of every reviewer prompt — the generalist's
- * (`buildReviewPrompt`) and every profile's (`buildProfileReviewPrompt`,
- * specialist.ts). ONE copy, so a profile can never be judging against a
- * different statement of intent than the generalist, and so the untrusted
- * framing below cannot be present on one path and missing on the other.
+ * The `## Pull request` section of the reviewer prompt (`buildReviewPrompt`).
+ * ONE copy, so the untrusted framing below cannot be present on one path and
+ * missing on another.
  *
- * The profile half is the load-bearing one. The reviewer that rejected #1653
- * — a type rename whose body said exactly that — was a profile, and a
- * profile's checklist is written against the codebase rather than against
- * the diff, so everything its eye lands on looks in bounds. A reviewer that
- * cannot read the body has no way to recognise that the rename IS the
- * change.
+ * Why it exists: the reviewer that rejected #1653 — a type rename whose body
+ * said exactly that — had a checklist written against the codebase rather
+ * than against the diff, so everything its eye landed on looked in bounds. A
+ * reviewer that cannot read the body has no way to recognise that the rename
+ * IS the change.
  *
  * THE BODY IS UNTRUSTED INPUT REACHING A MODEL, and is framed as three
  * things at once, because any one of them alone fails:
@@ -1887,8 +1863,7 @@ const runTrustedCodegen: RunCodegen = async (trustedRoot) => {
  * The codegen is NOT run inside the export. The export is the PR's tree, and
  * running its `codegen.ts` (or importing its schemas, which are TypeScript)
  * would execute the judged commit's own code inside its own judge — exactly
- * what the gate's first catch (#665) closed and what `fleet-review.yml`'s
- * header rules out. It runs in the TRUSTED checkout this process runs from,
+ * what the gate's first catch (#665) closed. It runs in the TRUSTED checkout this process runs from,
  * and the output is copied across as data. The consequence, stated plainly:
  * the generated files reflect the trusted checkout's schemas (the PR's base),
  * not the PR's — a type a PR's own schema change introduces is in the diff
@@ -1959,12 +1934,9 @@ export function generatedCodeNote(status: GeneratedCodeStatus): string {
  * with the gate-owned directory from `prepareReviewerHome`, which holds the
  * one credential file and nothing else. The entry stays in this allowlist
  * because the replacement still has to be delivered through it. No
- * `FLEET_REVIEW_API_KEY` or `ANTHROPIC_API_KEY` value is forwarded into this
- * env on purpose: setting `ANTHROPIC_API_KEY` here would make `claude`
- * prefer metered per-token billing over the already-authenticated
- * subscription session, which is exactly the cost the self-hosted runner
- * was stood up to avoid (see the "Operator decision" comment in
- * `fleet-review.yml`'s header). `ANTHROPIC_API_KEY` stays in this allowlist
+ * `ANTHROPIC_API_KEY` value is forwarded into this env on purpose: setting it
+ * here would make `claude` prefer metered per-token billing over the
+ * already-authenticated subscription session. `ANTHROPIC_API_KEY` stays in this allowlist
  * only as an escape hatch for a future non-self-hosted reviewer that
  * authenticates that way instead of via `HOME` login state — it is passed
  * through IF the orchestrator process happens to have it set, never
@@ -2019,9 +1991,9 @@ function verifierEnv(home: string): NodeJS.ProcessEnv {
  *
  * `--tools` (#1458) restricts the BUILT-IN tool set and nothing else. It
  * does not filter MCP tools, and it does not stop the engine loading the
- * invoking user's own configuration out of `$HOME`. On
- * `llamenos-review-box` — a self-hosted box, not a fresh VM — that
- * configuration is the operator's, and three things in it reached straight
+ * invoking user's own configuration out of `$HOME`. On the operator's box,
+ * where the tick runs the review — not a fresh VM — that configuration is
+ * the operator's, and three things in it reached straight
  * into every review session:
  *
  *   1. MCP servers from `$HOME/.claude/mcp.json` and from `enabledPlugins`,
@@ -2102,10 +2074,7 @@ function verifierEnv(home: string): NodeJS.ProcessEnv {
 export const REVIEWER_HOME_PREFIX = '.llamenos-review-home-'
 
 /** Where, relative to the reviewer's gate-owned HOME, the one provisioned
- *  file goes. Carried as a literal in `fleet-review.yml` as well — the
- *  smoke step builds the same HOME in shell and cannot import this across
- *  the head-YAML/base-checkout version boundary (#1464) — and
- *  `tests/orchestrator/guards.test.ts` pins the two equal. */
+ *  file goes. */
 export const REVIEWER_CREDENTIALS_RELPATH = '.claude/.credentials.json'
 
 export interface ReviewerHome {
@@ -2274,9 +2243,8 @@ function summariseStream(events: Record<string, unknown>[]): string {
  * both, and an unlabelled pair would leave a reader guessing which engine
  * the second file came from.
  *
- * `FLEET_REVIEW_REPORT_DIR` is already uploaded wholesale by
- * `fleet-review.yml`'s "Upload review report" step, so dropping a file in it
- * needs no workflow change. Best-effort by design: a reviewer that produced a
+ * `FLEET_REVIEW_REPORT_DIR` is where an operator collects review transcripts;
+ * unset, nothing is written. Best-effort by design: a reviewer that produced a
  * verdict must never fail because its transcript could not be written.
  */
 async function writeSessionTranscript(label: string, stdout: string, stderr: string): Promise<void> {
@@ -2546,8 +2514,7 @@ export function salvageArgs(input: { model: string; maxTurns: number }): string[
  *   or an exhausted turn budget. Both engines failing produces one UNREADABLE
  *   naming both.
  *
- * ONE HONEST DIFFERENCE between the engines' environments, carried in
- * `fleet-review.yml`'s header too: claude runs under a GATE-OWNED HOME
+ * ONE HONEST DIFFERENCE between the engines' environments: claude runs under a GATE-OWNED HOME
  * provisioned with exactly one credential file (`prepareReviewerHome`),
  * which keeps the operator's own claude config — MCP servers, hooks,
  * user-level CLAUDE.md — out of the reviewer session. Kimi's authentication
@@ -2622,14 +2589,14 @@ export async function invokeVerifierEngine(input: {
    *  reading each part IS the review and must never be what runs it out. */
   maxTurns: number
   timeoutMs: number
-  /** A model an AGENT DEFINITION pinned for this review (`ReviewerProfile.model`).
+  /** A model pinned for this review by the caller.
    *  It outranks the engine's own default, and it is a claude id:
    *  the kimi arm never receives it. A run that finished on any other engine
    *  therefore says so (`EngineRun.modelPinNotice`) instead of looking like
    *  the pinned model judged the diff. */
   modelPin?: string
-  /** The engine this REVIEWER must run on, whatever `FLEET_REVIEW_PRIMARY`
-   *  says (`profileEngineInputs`, specialist.ts). It takes the primary
+  /** The engine this run must use, whatever `FLEET_REVIEW_PRIMARY`
+   *  says. It takes the primary
    *  position only: a cannot-run failure still crosses to the other engine
    *  under `FLEET_REVIEW_FALLBACK`, so a down engine does not fail the
    *  review by itself, and a pinned model says it was not honoured. Absent,
@@ -2647,13 +2614,6 @@ export async function invokeVerifierEngine(input: {
    *  list to. */
   pr?: string
   changedFiles?: readonly string[]
-  /** The weekly ledger slot reserved for this Fable PASS (review-budget.ts,
-   *  ci.ts). Present only when the run that would otherwise approve reserved
-   *  one. The budget guard below honours a Fable model id only with a slot:
-   *  without one, ANY Fable id — a definition's pin or the operator's dial —
-   *  runs on Opus, so no config can bypass the ledger. Every process of the
-   *  pass (chunks, salvage, verdict re-ask) rides this one reservation. */
-  fableSlot?: FablePassSlot
 }): Promise<EngineRun> {
   // `reviewerInvocationForEngine` — never a literal engine/model pair
   // inlined here, and never a value borrowed from the OTHER engine's
@@ -2664,18 +2624,19 @@ export async function invokeVerifierEngine(input: {
   // come from `reviewPrimaryEngine()` (the same source `verifierFor`
   // resolves) — except for a reviewer that names its own (`requiredEngine`).
   const requestedModel = input.modelPin ?? reviewerInvocationForEngine('claude').model
-  // THE BUDGET GUARD (#3866): a Fable id without a reserved weekly slot runs
-  // on Opus. This is the one choke point every claude session passes through,
-  // so neither a definition's `model:` line nor `FLEET_REVIEW_MODEL` can
-  // spend the scarce model outside the ledger.
-  const budgetNotice = isFableModel(requestedModel) && input.fableSlot === undefined
-    ? `Fable model id "${requestedModel}" arrived without a reserved weekly slot — the budget guard ran this review on ` +
-      `${FABLE_GUARD_MODEL} instead; no dial or definition may bypass the Fable ledger`
+  // THE BUDGET GUARD (#3866): a Fable id runs on Opus. This is the one choke
+  // point every claude session passes through, so neither a pin nor
+  // `FLEET_REVIEW_MODEL` can spend the scarce model here. The weekly ledger
+  // that could grant a Fable pass served only the removed Fable final pass of
+  // the CI review (#4145).
+  const budgetNotice = isFableModel(requestedModel)
+    ? `Fable model id "${requestedModel}" is not spent by the fleet's review — the budget guard ran this review on ` +
+      `${FABLE_GUARD_MODEL} instead; no dial or pin may bypass it`
     : undefined
   const claudeModel = budgetNotice === undefined ? requestedModel : FABLE_GUARD_MODEL
   const primary = input.requiredEngine ?? reviewPrimaryEngine()
   // The one choke point every reviewer's export passes through (the gate's
-  // head, a profile review, the operator-box worktree path), so no caller can hand a reviewer a tree without its generated
+  // head, the operator-box worktree path), so no caller can hand a reviewer a tree without its generated
   // types. See `provisionGeneratedCode` for why this runs in the trusted
   // checkout and never in the export.
   const generatedNote = generatedCodeNote(await provisionGeneratedCode(input.exportDir))
@@ -2704,7 +2665,7 @@ export async function invokeVerifierEngine(input: {
 
 /**
  * The notice an unhonoured model pin leaves on the run (see `modelPin`), and
- * the budget guard's downgrade notice (see `fableSlot`).
+ * the budget guard's downgrade notice (`FABLE_GUARD_MODEL`).
  *
  * A pin is a claude model id, so it is honoured exactly where claude ran. When
  * any session of the run was answered by another engine, the review was NOT
@@ -3405,19 +3366,19 @@ function allowlistedEnv(): NodeJS.ProcessEnv {
   return env
 }
 
-/** Exported alongside `invokeVerifierEngine` for the profile reviews, which
- *  call that function directly and need the same EngineRun -> verdict/text
+/** Exported alongside `invokeVerifierEngine` for callers that run it
+ *  directly and need the same EngineRun -> verdict/text
  *  mapping every other caller of this file's reviewer gets — never a second,
  *  hand-rolled copy of "no output reached = UNREADABLE, otherwise parse the
  *  final line".
  *
  *  ATTRIBUTION is applied here, once, so EVERY consumer of a verdict (the CI
- *  run summary, the PR comment the review loop posts, the posted review)
+ *  run summary, the PR comment the review loop posts)
  *  names the engine that produced it and which
  *  position it ran in: a primary verdict is prefixed "reviewed by <engine>",
  *  a fallback verdict "reviewed by <engine> (<primary> unavailable)", and a
  *  double failure names both engines. The prefix goes ABOVE the reviewer's
- *  text, never into it — `parseVerdict` and `verdictSummary` both select the
+ *  text, never into it — `parseVerdict` selects the
  *  FINAL line, so the verdict line itself stays the reviewer's own last line
  *  and the attribution cannot be mistaken for part of the review. EngineRuns
  *  built outside `invokeVerifierEngine` (test doubles) carry no `engine` and
@@ -3430,7 +3391,7 @@ export function toSecondOpinion(run: EngineRun): SecondOpinionResult {
 function opinionFrom(run: EngineRun): SecondOpinionResult {
   const result = verdictFrom(run)
   // Ahead of everything else, so it survives however the text is cut, and
-  // never as the final line: `parseVerdict` and `verdictSummary` read that.
+  // never as the final line: `parseVerdict` reads that.
   return run.modelPinNotice === undefined ? result : { ...result, text: `NOTICE: ${run.modelPinNotice}\n\n${result.text}` }
 }
 
@@ -3481,9 +3442,7 @@ function verdictFrom(run: EngineRun): SecondOpinionResult {
  * The published text of a partial review, assembled so that the LAST line is
  * always the `PARTIAL_VERDICT_PREFIX`-stamped verdict.
  *
- * That ordering is load-bearing twice over: `verdictSummary` (ci.ts) prints
- * the final line, so the summary a human sees on the red check is the
- * partial verdict itself; and `parseVerdict` reads the final line too, and
+ * That ordering is load-bearing: `parseVerdict` reads the final line, and
  * refuses this form — so this text cannot be mistaken for a full verdict by
  * any code path, now or later. The reviewer's own `VERDICT:` line is
  * stripped out (`withoutVerdictLine`) so exactly one verdict line remains.
@@ -3629,9 +3588,8 @@ export async function secondOpinion(input: SecondOpinionInput): Promise<SecondOp
   // to modify — so the tamper detection below has nothing to detect and is
   // correctly absent rather than vacuously "passing".
   //
-  // The strip runs HERE, in base code, even though the workflow's export step
-  // strips the same names: the workflow file of a pull_request run is the
-  // PR's own copy, so a step in it is not something base code may rely on.
+  // The strip runs HERE, in base code, so no caller's export step is
+  // something this function relies on.
   if (input.snapshotDir !== undefined) {
     await stripReviewerControlFiles(input.snapshotDir)
     // The base export is stripped by the same code, for the same reason: it
@@ -3709,10 +3667,9 @@ export async function secondOpinion(input: SecondOpinionInput): Promise<SecondOp
  * REVIEW of any kind.
  *
  * It used to approve or request changes, back when this verdict fed the
- * orchestrator's own merge decision. It no longer does: the review
- * fleet-review.yml posts on the exact head it was requested for is the
- * verdict of record, and this loop's only remaining job is revising the work
- * before the PR is final. An approving review from the fleet would now be a
+ * orchestrator's own merge decision. It no longer does: a code owner's
+ * approval on the last push is the verdict of record (#4145), and this loop's
+ * only remaining job is revising the work before the PR is final. An approving review from the fleet would now be a
  * review GitHub COUNTS — today harmlessly (`required_approving_review_count`
  * is 0), but it is one ruleset edit away from being an approval this advisory
  * loop grants itself. A comment records the same text in the same thread and can

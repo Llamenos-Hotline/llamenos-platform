@@ -32,7 +32,7 @@ import { isAlive } from './lock.js'
 /**
  * Set to a non-empty value in the environment of every process a
  * verification starts: the diff-targeted test runs (`verify.ts`), the
- * `verify-ci` / `review-ci` commands themselves, and the
+ * `verify-ci` command itself, and the
  * reviewer engine's allowlisted env (`review.ts`). Environment inheritance is
  * what carries it down a process tree, which is the only channel a recursion
  * spawned by `execFile` / `spawn` / a test's `execFileSync` shares with the

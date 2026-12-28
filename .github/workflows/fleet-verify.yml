@@ -1,9 +1,9 @@
 # Fleet Verify
 #
 # The mechanical half of the fleet's merge gate (scope, never-write, impact,
-# diff-targeted tests against the judged commit). The review half is a PR
-# review (fleet-review.yml, #3868), gated by the ruleset's code-owner
-# approval, not by a check. This job lives in its OWN workflow file, split
+# diff-targeted tests against the judged commit). The review half is a code
+# owner's approval on the last push (CODEOWNERS plus the ruleset, #4145), not
+# a check. This job lives in its OWN workflow file, split
 # out of ci.yml in round 3 of #844.
 #
 # Why a separate file, not just a step-level tweak: this job deliberately
@@ -318,7 +318,7 @@ jobs:
 
       # The head's tree arrives as DATA: fetched as an object, extracted with
       # `git archive | tar`. No `.git`, no checkout, nothing on a module path,
-      # nothing executed by this step. verify-ci/review-ci refuse outright if a `.git` ever
+      # nothing executed by this step. verify-ci refuses outright if a `.git` ever
       # appears in there — see headDirRefusal in ci.ts.
       - name: Export the PR head as data
         env:
@@ -431,9 +431,8 @@ jobs:
       # silently fail for want of one.
       #
       # This job has no review stage — its trace's `review=not-run` is printed
-      # on every run. The review is a PR review (fleet-review.yml), which
-      # decides no review set from an unreadable read. The same rail file pins
-      # both halves' behaviour when the read fails.
+      # on every run. Review is a code owner's approval, not a check (#4145).
+      # The same rail file pins this job's behaviour when the read fails.
       - name: Verify
         env:
           GH_TOKEN: ${{ github.token }}

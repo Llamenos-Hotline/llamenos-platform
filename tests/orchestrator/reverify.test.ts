@@ -108,7 +108,6 @@ function deps(over: Partial<TickDeps> = {}): TickDeps {
     readTree: async () => undefined, relabelLane: vi.fn(async () => {}),
     prHead: vi.fn(async () => ({ sha: NEW, branch: 'fleet/infra/7' })),
     verifyOpenPrHead: vi.fn(async () => passing),
-    requestReviewOnNewHead: vi.fn(async () => 'Review re-requested from llamenos-auto.'),
     claimReentry: vi.fn(() => ({ ok: true as const, release: () => {} })),
     dispatch: vi.fn(async () => ({ outcome: 'SUCCESS' as const })),
     verifyMechanical: vi.fn(), prDiff: vi.fn(), secondOpinion: vi.fn(), postReview: vi.fn(), reviseWithWorker: vi.fn(),
@@ -120,21 +119,20 @@ function deps(over: Partial<TickDeps> = {}): TickDeps {
 }
 
 describe('tick re-enters a PR whose verification failed when its head moves (#2738)', () => {
-  it('re-verifies the NEW head, requests the skipped review, comments, and records a non-failure row', async () => {
+  it('re-verifies the NEW head, comments that it passes, and records a non-failure row', async () => {
     const d = deps()
     await tick(d)
     expect(d.verifyOpenPrHead).toHaveBeenCalledWith(expect.objectContaining({ pr: '55', headSha: NEW, branch: 'fleet/infra/7' }))
-    expect(d.requestReviewOnNewHead).toHaveBeenCalledWith('55', 'fleet/infra/7')
     expect(d.commentOnPr).toHaveBeenCalledWith('55', expect.stringContaining('mechanical verification now passes'))
+    expect(d.commentOnPr).toHaveBeenCalledWith('55', expect.stringContaining('code-owner approval'))
     expect(d.record).toHaveBeenCalledWith(expect.objectContaining({ outcome: 'UNVERIFIED', pr: '55', note: expect.stringContaining(`sha=${NEW}`) }))
     expect(d.dispatch).not.toHaveBeenCalled()
   })
 
-  it('a head that still fails is recorded against the NEW sha and says so on the PR, without a review request', async () => {
+  it('a head that still fails is recorded against the NEW sha and says so on the PR', async () => {
     const failing: VerifyReport = { ...passing, passed: false, testsPassed: false, reasons: ['orchestrator: tests failed — 1 failed'] }
     const d = deps({ verifyOpenPrHead: vi.fn(async () => failing) })
     await tick(d)
-    expect(d.requestReviewOnNewHead).not.toHaveBeenCalled()
     expect(d.record).toHaveBeenCalledWith(expect.objectContaining({
       outcome: 'REJECTED', note: expect.stringContaining(`sha=${NEW}`), verification: { failedSha: NEW, runnerCrashed: false },
     }))
@@ -228,7 +226,7 @@ describe('a crashed suite is not an adverse verdict, and does not end the review
     expect(failedAttemptsIn([rejected(OLD, 'fail', 1), rejected(OLD, 'fail', 2), rejected(OLD, 'fail', 3)], '7')).toBe(3)
   })
 
-  it('end to end: round 1 crashes, the next pass re-runs the SAME head and requests the review', async () => {
+  it('end to end: round 1 crashes, the next pass re-runs the SAME head and comments that it passes', async () => {
     const recorded: RunRecord[] = []
     const log = vi.fn()
     const first = deps({
@@ -253,7 +251,7 @@ describe('a crashed suite is not an adverse verdict, and does not end the review
     })
     await tick(second)
     expect(second.verifyOpenPrHead).toHaveBeenCalledWith(expect.objectContaining({ pr: '55', headSha: NEW }))
-    expect(second.requestReviewOnNewHead).toHaveBeenCalledWith('55', 'fleet/infra/7')
+    expect(second.commentOnPr).toHaveBeenCalledWith('55', expect.stringContaining('mechanical verification now passes'))
     expect(second.dispatch).not.toHaveBeenCalled()
   })
 })

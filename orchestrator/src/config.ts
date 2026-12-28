@@ -577,13 +577,10 @@ export const TRUST_ANCHOR_APPROVERS: readonly string[] = ['rhonda-rodododo']
 /**
  * The supply chain: what decides how the app is built, tested, signed and
  * shipped, and what the scanners and reviewers see. Any PR may write these;
- * one that does needs a supply-chain-reviewer PASS (Opus) on its current head
- * (`decideReviewSet`, over the review-profiles table), and `fleet/verify`
- * names them (#3860). The two standing no-review rulings still hold: knope's
- * version-only release PR (#1944) and a bot-only dependency PR. Renamed from
+ * one that does is held by the code owner's approval of its current head
+ * (#4145), and `fleet/verify` names them (#3860). Renamed from
  * `GRANT_EXCLUDED_PATHS` (#3866): lanes and grants no longer decide anything
- * about these paths; the list is the supply-chain reviewer's scope, shared
- * by both gates.
+ * about these paths; the list is the supply-chain reviewer's scope.
  *
  * This is NOT a never-write list and must not be confused with one:
  * `NEVER_WRITE_PATHS` is `SECRET_PATH_PATTERNS`, covers secrets only and

@@ -852,7 +852,6 @@ describe('a change to a script or composite action schedules every job that cons
 
   it.each([
     'scripts/fleet-triage.ts',
-    'scripts/fleet-review-wait.ts',
     'scripts/supervisors.sh',
     'scripts/docs-sweep/inventory.ts',
     'scripts/ci/audit-policy.test.ts',

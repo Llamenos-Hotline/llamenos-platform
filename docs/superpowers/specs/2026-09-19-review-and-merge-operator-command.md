@@ -2,6 +2,9 @@
 
 Status: **Addendum to** `docs/superpowers/specs/2026-09-11-llamenos-fleet-orchestrator-design.md`
 Date: 2026-09-19
+
+Superseded (#4145): the Fleet Review workflow this addendum names was removed; the merge is now
+gated by CODEOWNERS plus the ruleset's required code-owner approval on the last push.
 Refs: #812
 Scope: `orchestrator/src/review-and-merge.ts`, `orchestrator/src/cli.ts`,
 `orchestrator/src/review.ts` (new exports only), `tests/orchestrator/`,
@@ -11,13 +14,13 @@ Scope: `orchestrator/src/review-and-merge.ts`, `orchestrator/src/cli.ts`,
 
 ## 1. Why this exists
 
-`fleet/review` has run as a GitHub Actions job (`.github/workflows/fleet-review.yml`) since
+`fleet/review` has run as a GitHub Actions job (the Fleet Review workflow) since
 #812 first split it out of `ci.yml`. That design is correct in policy — GitHub computes the
 verdict on its own runners, against the PR's exact head commit, and the ruleset requires it
 — but expensive in practice: nearly every PR against this job's own bootstrap, base-ref
 availability, skipped-vs-absent semantics, label wiring, engine smoke test, or provider
 quota has been a pure-plumbing fix with no product value of its own (see this file's own
-git history, and `fleet-review.yml`'s header comment, which documents three separate
+git history, and the Fleet Review workflow's header comment, which documents three separate
 fail-open bugs found and fixed in that plumbing before this addendum).
 
 A coding-agent session run from an operator's own terminal reviews better than a metered
@@ -58,7 +61,7 @@ One new subcommand, `llamenos-fleet review-and-merge <pr>`:
    stops here instead of merging — `CODEOWNERS` forbids self-approval, and this command
    never approves on the operator's behalf.
 
-`.github/workflows/fleet-review.yml` is **not** deleted by this change — removing the only
+The Fleet Review workflow is **not** deleted by this change — removing the only
 reviewer this repo has, even briefly, is worse than the plumbing cost above. It stays until
 this command is proven on real PRs; removing it is an explicit follow-up.
 

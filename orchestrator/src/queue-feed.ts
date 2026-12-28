@@ -309,7 +309,7 @@ export interface MergeGroupRun {
 
 /**
  * One queue attempt: EVERY workflow run of one merge-group commit. A group
- * runs ~7 workflows (CI, Fleet Verify, Fleet Review, CodeQL, …); judging one
+ * runs several workflows (CI, Fleet Verify, CodeQL, …); judging one
  * of them — whichever the list happened to put first — let a green CodeQL
  * run stand for an attempt whose CI failed on the PR's own diff.
  */

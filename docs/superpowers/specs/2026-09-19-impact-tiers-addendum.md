@@ -2,10 +2,13 @@
 
 Status: **Addendum to** `docs/superpowers/specs/2026-09-11-llamenos-fleet-orchestrator-design.md`
 Date: 2026-09-19
+
+Superseded (#4145): the Fleet Review workflow this addendum names was removed; the merge is now
+gated by CODEOWNERS plus the ruleset's required code-owner approval on the last push.
 Refs: #812, #664
 Scope: `orchestrator/src/impact.ts` (new exports only), `orchestrator/src/ci.ts`
 (`decideReviewGate`), `orchestrator/src/cli.ts` (`review-gate`),
-`.github/workflows/fleet-review.yml` (comments only — no step or trigger
+the Fleet Review workflow (comments only — no step or trigger
 change), `tests/orchestrator/`.
 
 ---
@@ -84,14 +87,14 @@ the human code-owner review its own tier definition describes.
 ## 4. Where this is wired in today, and where it composes with in-flight PRs
 
 **Landed here:** `fleet/review`'s decision step (`decideReviewGate`, `ci.ts`, called from
-`review-gate` in `cli.ts` and `fleet-review.yml`'s "Decide whether to run the review engine"
+`review-gate` in `cli.ts` and the Fleet Review workflow's "Decide whether to run the review engine"
 step) gains one new branch, ordered after the cached-PASS check and before the label check:
 
 > diff is Tier 0 or Tier 1 → conclude success with reason `no reviewable content (tier N)`,
 > no engine call.
 
 The job still always runs and never skips — a skipped required check is satisfied silently,
-which is the fail-open `fleet-review.yml`'s own header already documents removing (#844/#848).
+which is the fail-open that the Fleet Review workflow's own header documented removing (#844/#848).
 This branch concludes success **explicitly**, with the tier and the contributing file list
 printed to the step's own stdout (`runReviewGate`, `cli.ts`) — that stdout IS this check's
 auditable output, the same convention `runVerifyCi`/`runReviewCi` already use for their own

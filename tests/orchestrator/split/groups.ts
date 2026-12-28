@@ -62,7 +62,6 @@ export const WIDE_TEST_FILES: readonly string[] = [
   // a lane that no longer matches a path), so no list of inputs describes them, and the
   // read fence cannot name which paths git covered. A backend-only PR that adds a file
   // must still run them.
-  'crypto-review.test.ts',
   'grant-exclusion-exceptions.test.ts',
   'lane-coverage.test.ts',
   'route.test.ts',
