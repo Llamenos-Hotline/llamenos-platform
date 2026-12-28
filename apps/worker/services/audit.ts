@@ -285,9 +285,12 @@ function chainCondition(hubId: string | null | undefined) {
   return hubId ? eq(auditLog.hubId, hubId) : sql`${auditLog.hubId} IS NULL`
 }
 
-/** The chain's name outside `audit_log`: the hub id, or 'platform' for the hub-less chain. */
+/** Cannot collide with a client-minted hub id: hubIdSchema forbids the leading colon. */
+export const PLATFORM_AUDIT_CHAIN_KEY = ':platform'
+
+/** The chain's name outside `audit_log`: the hub id, or a reserved non-hub key for the hub-less chain. */
 function chainKey(hubId: string | null | undefined): string {
-  return hubId ?? 'platform'
+  return hubId ?? PLATFORM_AUDIT_CHAIN_KEY
 }
 
 /**
@@ -812,27 +815,29 @@ export class AuditService {
       .select({ seq: auditChainHeads.seq, entryHash: auditChainHeads.entryHash })
       .from(auditChainHeads)
       .where(eq(auditChainHeads.chainKey, chainKey(hubId)))
-    if (head) {
-      const [tip] = await this.db
+    const [tip] = head || totalEntries > 0
+      ? await this.db
         .select({ id: auditLog.id, seq: auditLog.seq, entryHash: auditLog.entryHash })
         .from(auditLog)
         .where(condition)
         .orderBy(desc(auditLog.seq))
         .limit(1)
-      const fault = tipFault(head, tip)
-      if (fault) {
-        return {
-          valid: false,
-          totalEntries,
-          checkedEntries: 0,
-          firstBrokenEntry: {
-            id: tip?.id ?? '',
-            seqIndex: totalEntries,
-            expected: head.entryHash,
-            actual: tip?.entryHash ?? null,
-            reason: fault,
-          },
-        }
+      : []
+    // Rows without the backfilled head are a verification fault. log() still
+    // accepts one during a rolling upgrade, when an old release can create it.
+    const fault = tipFault(head, tip) ?? (!head && tip ? 'chain has entries but no head' : null)
+    if (fault) {
+      return {
+        valid: false,
+        totalEntries,
+        checkedEntries: 0,
+        firstBrokenEntry: {
+          id: tip?.id ?? '',
+          seqIndex: totalEntries,
+          expected: head?.entryHash ?? null,
+          actual: tip?.entryHash ?? null,
+          reason: fault,
+        },
       }
     }
 
@@ -985,7 +990,7 @@ export class AuditService {
     ])
     // A chain that lost every row still has a head, and must still be verified.
     const ids = new Set<string | null>(rows.map((r) => r.hubId))
-    for (const h of heads) ids.add(h.chainKey === 'platform' ? null : h.chainKey)
+    for (const h of heads) ids.add(h.chainKey === PLATFORM_AUDIT_CHAIN_KEY ? null : h.chainKey)
     return [...ids]
   }
 

@@ -47,6 +47,7 @@ import {
   insertDefaultRetentionRows,
 } from './retention-limits'
 import { createLogger } from '../lib/logger'
+import { recordRetentionAuditFailure } from '../routes/metrics'
 
 const logger = createLogger('services.retention')
 
@@ -405,12 +406,19 @@ export class RetentionService {
         }
         results.push(result)
 
-        await auditService.log(
-          'retentionPurgeExecuted',
-          'system',
-          { ...result, retentionDays: job.days },
-          job.hubId || undefined,
-        )
+        try {
+          await auditService.log(
+            'retentionPurgeExecuted',
+            'system',
+            { ...result, retentionDays: job.days },
+            job.hubId || undefined,
+          )
+        } catch (err) {
+          // The deletion stands; only its audit record failed. Keep every later
+          // job running, and surface the refused append to the instance operator.
+          logger.error('Retention purge audit append failed', { hubId: job.hubId, category: job.category, error: err })
+          recordRetentionAuditFailure()
+        }
       }
     }
 

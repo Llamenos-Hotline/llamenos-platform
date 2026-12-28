@@ -343,6 +343,25 @@ describe('AuditService.verifyChain head consistency (#3363)', () => {
     })
   })
 
+  it('refuses a chain that has entries but no head row', async () => {
+    const chain = buildValidChain()
+    const { db } = setupVerifyDb()
+    const service = new AuditService(db as any)
+
+    db.$setTableSelectResults(auditChainHeads, [[]])
+    db.$setSelectResults([[{ total: 3 }], tipResult(chain)])
+
+    const result = await service.verifyChain('hub-1')
+    expect(result.valid).toBe(false)
+    expect(result.checkedEntries).toBe(0)
+    expect(result.firstBrokenEntry).toMatchObject({
+      id: 'e3',
+      expected: null,
+      actual: chain[2].entryHash,
+      reason: 'chain has entries but no head',
+    })
+  })
+
   it('accepts a tip newer than the head — a previous release appended without writing it', async () => {
     const chain = buildValidChain()
     const { db } = setupVerifyDb()

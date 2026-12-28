@@ -349,6 +349,21 @@ groups:
             docs/runbooks/hotline-failure-signals.md. Hub members are
             NOT notified of this by the app.
 
+      - alert: RetentionAuditFailing
+        expr: >-
+          sum by (job, instance) (
+            increase(llamenos_retention_audit_failures_total{job="llamenos-app"}[{{ prometheus_failure_signal_window }}])
+          ) > 0
+        labels:
+          severity: critical
+        annotations:
+          summary: "Retention purge could not record its audit entry"
+          description: >-
+            A retention purge deleted or held expired rows but its audit append
+            was refused. Other purge jobs continued. Follow the audit-chain
+            recovery procedure in docs/runbooks/hotline-failure-signals.md; do
+            not resume appends until the chain is verified.
+
       - alert: RateLimitFailingOpen
         # The request is still served (fail-open is deliberate: refusing callers is
         # worse than an unthrottled endpoint), so this is a warning, and it waits

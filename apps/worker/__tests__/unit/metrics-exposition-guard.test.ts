@@ -18,6 +18,7 @@ import {
   recordHttpRequest,
   recordRateLimitFailOpen,
   recordRelayDrop,
+  recordRetentionAuditFailure,
   recordTelephonyWebhookError,
   recordVoipPush,
   recordWebhookRejected,
@@ -79,6 +80,7 @@ describe('exposition guard', () => {
     recordRelayDrop('seal_failed', 'calls')
     recordRelayDrop('rate_limited', 'unknown')
     recordBackgroundTaskFailure()
+    recordRetentionAuditFailure()
     for (const tier of ['strict', 'write', 'read', 'webhook', 'poll', 'provisioning_room'] as const) recordRateLimitFailOpen(tier)
 
     // Two hubs' telephony breakers, one open: the per-hub key must not reach the scrape.
@@ -178,6 +180,7 @@ describe('alerting counters are zero from boot', () => {
       'llamenos_voip_push_failed_total{transport="ntfy",reason="credentials"}',
       'llamenos_relay_events_dropped_total{reason="seal_failed",kindGroup="calls"}',
       'llamenos_background_task_failures_total',
+      'llamenos_retention_audit_failures_total',
       'llamenos_rate_limit_fail_open_total{tier="strict"}',
       'llamenos_rate_limit_fail_open_total{tier="provisioning_room"}',
     ]) {

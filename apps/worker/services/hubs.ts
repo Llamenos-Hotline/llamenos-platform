@@ -67,6 +67,7 @@ import {
 } from '../lib/hub-admin'
 import { HubNotFoundError, ServiceError } from './service-error'
 import { insertDefaultRetentionRows } from './retention-limits'
+import { lockAuditChain } from './audit'
 import { heldHubIds, restoreHoldUntil } from '../lib/restore-hold'
 import {
   findAssignedHub,
@@ -552,6 +553,7 @@ export class HubService {
       await tx.delete(bans).where(eq(bans.hubId, id))
       await tx.delete(banReentries).where(eq(banReentries.hubId, id))
       await tx.delete(contactMetadata).where(eq(contactMetadata.hubId, id))
+      await lockAuditChain(tx, id)
       await tx.delete(auditLog).where(eq(auditLog.hubId, id))
       await tx.delete(auditChainHeads).where(eq(auditChainHeads.chainKey, id))
 

@@ -4,8 +4,10 @@
  * Against real PostgreSQL and the real migrations.
  */
 import { eq, asc, sql } from 'drizzle-orm'
+import { readFileSync } from 'node:fs'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { insertHubFounder } from '../helpers/hub-founder'
+import { scrapeValue } from '../helpers/metrics-scrape'
 import * as schema from '../../db/schema'
 
 vi.mock('@llamenos/crypto/ffi', async () => await import('../mocks/llamenos-crypto-ffi'))
@@ -31,8 +33,8 @@ const noProviderMedia = {
 } as unknown as ProviderMediaEraser
 
 let hubCounter = 0
-async function createHub(): Promise<string> {
-  const id = `hub-audpurge-${++hubCounter}-${Math.random().toString(36).slice(2, 8)}`
+async function createHub(requestedId?: string): Promise<string> {
+  const id = requestedId ?? `hub-audpurge-${++hubCounter}-${Math.random().toString(36).slice(2, 8)}`
   await fresh.hubs.createHubWithoutChain({
     id, name: id, slug: id, status: 'active', createdBy: 'integration-test',
     createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
@@ -130,8 +132,11 @@ describe('the audit purge never deletes the chain tip (#3363)', () => {
       purge = purgeAudit(retentionService(), hubId, ago(AUDIT_FLOOR))
       // Event-based: the purge is a waiter on an advisory lock, not a timer.
       await vi.waitFor(async () => {
-        const [{ n }] = await holder`SELECT count(*)::int AS n FROM pg_locks WHERE locktype = 'advisory' AND NOT granted`
-        expect(n).toBeGreaterThan(0)
+        const [{ n }] = await holder`
+          SELECT count(*)::int AS n FROM pg_locks
+          WHERE locktype = 'advisory' AND NOT granted AND objid = hashtext(${`audit:${hubId}`})
+        `
+        expect(n).toBe(1)
       }, { timeout: 15_000 })
       expect(await holder`SELECT 1 FROM audit_log WHERE hub_id = ${hubId}`).toHaveLength(3)
     })
@@ -158,6 +163,50 @@ describe('the audit purge never deletes the chain tip (#3363)', () => {
       expectContiguous(rows)
       expect(rows.filter((r) => r.action === 'live')).toHaveLength(6)
     }
+  })
+  it('a faulted chain neither receives an audit entry nor stops another hub\'s purge', async () => {
+    const faulted = await createHub()
+    const healthy = await createHub()
+    await fresh.audit.log('seed', ACTOR, {}, faulted)
+    await fresh.raw`DELETE FROM audit_log WHERE hub_id = ${faulted}`
+    for (const hubId of [faulted, healthy]) {
+      await fresh.db.insert(schema.notes).values({
+        hubId, authorPubkey: ACTOR, encryptedContent: 'sealed', createdAt: ago(400),
+      })
+    }
+    const before = await scrapeValue('llamenos_retention_audit_failures_total')
+
+    const results = await retentionService().executePurge(fresh.audit, noProviderMedia)
+
+    expect(results).toContainEqual(expect.objectContaining({ hubId: faulted, category: 'notes', deletedCount: 1 }))
+    expect(results).toContainEqual(expect.objectContaining({ hubId: healthy, category: 'notes', deletedCount: 1 }))
+    expect(await fresh.db.select().from(schema.notes).where(eq(schema.notes.hubId, healthy))).toHaveLength(0)
+    expect(await fresh.db.select().from(schema.auditLog).where(eq(schema.auditLog.hubId, faulted))).toHaveLength(0)
+    expect(await scrapeValue('llamenos_retention_audit_failures_total')).toBe(before + 1)
+  })
+
+  it('keeps the platform and platform-named hub chains separate, including hub deletion', async () => {
+    const hubId = await createHub('platform')
+    const platformFirst = await fresh.audit.log('platformOne', 'system')
+    const hubFirst = await fresh.audit.log('hubOne', 'system', {}, hubId)
+    const platformSecond = await fresh.audit.log('platformTwo', 'system')
+    const hubSecond = await fresh.audit.log('hubTwo', 'system', {}, hubId)
+
+    expect(platformSecond.previousEntryHash).toBe(platformFirst.entryHash)
+    expect(hubSecond.previousEntryHash).toBe(hubFirst.entryHash)
+    expect((await fresh.audit.verifyChain(undefined)).valid).toBe(true)
+    expect((await fresh.audit.verifyChain(hubId)).valid).toBe(true)
+    expect(await fresh.db.select().from(schema.auditChainHeads).where(eq(schema.auditChainHeads.chainKey, ':platform'))).toHaveLength(1)
+    expect(await fresh.db.select().from(schema.auditChainHeads).where(eq(schema.auditChainHeads.chainKey, hubId))).toHaveLength(1)
+
+    await fresh.hubs.purgeHub(hubId, { eraseForHub: async () => {} } as never)
+
+    const [platformHead] = await fresh.db.select().from(schema.auditChainHeads).where(eq(schema.auditChainHeads.chainKey, ':platform'))
+    expect(platformHead).toMatchObject({ seq: platformSecond.seq, entryHash: platformSecond.entryHash })
+    expect(await fresh.db.select().from(schema.auditChainHeads).where(eq(schema.auditChainHeads.chainKey, hubId))).toHaveLength(0)
+    const platformThird = await fresh.audit.log('platformThree', 'system')
+    expect(platformThird.previousEntryHash).toBe(platformSecond.entryHash)
+    expect((await fresh.audit.verifyChain(undefined)).valid).toBe(true)
   })
 })
 
@@ -215,19 +264,29 @@ describe('a chain that lost its end is refused, never restarted at seq 1 (#3363)
     expect(await chainOf(hubId)).toHaveLength(0)
   })
 
-  it('the migration backfilled a head for a chain that predates the table', async () => {
-    // Run the migration's backfill statement over a chain with no head row.
-    const hubId = await createHub()
+  it('runs the migration file\'s backfill, with distinct platform and platform-named hub heads', async () => {
+    await fresh.db.delete(schema.auditChainHeads)
+    await fresh.db.delete(schema.auditLog)
+    const hubId = await createHub('platform')
     await fresh.audit.log('one', ACTOR, {}, hubId)
-    const tip = await fresh.audit.log('two', ACTOR, {}, hubId)
-    await fresh.db.delete(schema.auditChainHeads).where(eq(schema.auditChainHeads.chainKey, hubId))
-    await fresh.raw`
-      INSERT INTO audit_chain_heads (chain_key, seq, entry_hash)
-      SELECT DISTINCT ON (COALESCE(hub_id, 'platform')) COALESCE(hub_id, 'platform'), seq, entry_hash
-      FROM audit_log WHERE hub_id = ${hubId}
-      ORDER BY COALESCE(hub_id, 'platform'), seq DESC`
-    const [head] = await fresh.db.select().from(schema.auditChainHeads).where(eq(schema.auditChainHeads.chainKey, hubId))
-    expect(head).toMatchObject({ seq: tip.seq, entryHash: tip.entryHash })
+    const hubTip = await fresh.audit.log('two', ACTOR, {}, hubId)
+    const platformTip = await fresh.audit.log('platform', 'system')
+    await fresh.db.delete(schema.auditChainHeads)
+
+    const migration = readFileSync(
+      new URL('../../../../drizzle/migrations/20261228095740_audit_chain_heads.sql', import.meta.url),
+      'utf8',
+    )
+    const backfill = migration.split('--> statement-breakpoint')
+      .map((statement) => statement.trim())
+      .find((statement) => statement.includes('INSERT INTO "audit_chain_heads"'))
+    if (!backfill) throw new Error('audit head backfill missing from migration')
+    await fresh.raw.unsafe(backfill)
+
+    const heads = await fresh.db.select().from(schema.auditChainHeads)
+    expect(heads).toHaveLength(2)
+    expect(heads.find((head) => head.chainKey === hubId)).toMatchObject({ seq: hubTip.seq, entryHash: hubTip.entryHash })
+    expect(heads.find((head) => head.chainKey === ':platform')).toMatchObject({ seq: platformTip.seq, entryHash: platformTip.entryHash })
   })
 })
 

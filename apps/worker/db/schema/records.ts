@@ -288,7 +288,8 @@ export const auditLog = pgTable(
  * where this row says otherwise. Retention never deletes the tip, so for a
  * running system the two never disagree; only tampering or a lost tip does.
  *
- * `chain_key` is the hub id, or 'platform' for the hub-less chain.
+ * `chain_key` is the hub id, or ':platform' for the hub-less chain. The leading
+ * colon cannot occur in a client-minted hub id.
  */
 export const auditChainHeads = pgTable('audit_chain_heads', {
   chainKey: text('chain_key').primaryKey(),

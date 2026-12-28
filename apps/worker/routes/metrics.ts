@@ -272,6 +272,11 @@ const ALERTING_COUNTER_FAMILIES: readonly CounterFamily[] = [
     series: [{}],
   },
   {
+    name: 'llamenos_retention_audit_failures_total',
+    help: 'Retention purge results whose audit append failed (instance-wide, no hub label)',
+    series: [{}],
+  },
+  {
     name: 'llamenos_rate_limit_fail_open_total',
     help: 'Requests admitted because the rate-limit store failed (fail-open), by tier',
     series: product('tier', RATE_LIMIT_FAIL_OPEN_TIERS),
@@ -331,6 +336,11 @@ export function recordRelayDrop(reason: RelayDropReason, kindGroup: RelayKindGro
 /** Count one fire-and-forget background task that rejected. */
 export function recordBackgroundTaskFailure(): void {
   incCounter('llamenos_background_task_failures_total')
+}
+
+/** Count one retention result whose audit append failed; the purge continues. */
+export function recordRetentionAuditFailure(): void {
+  incCounter('llamenos_retention_audit_failures_total')
 }
 
 /** Count one request admitted because the rate-limit store failed. */
