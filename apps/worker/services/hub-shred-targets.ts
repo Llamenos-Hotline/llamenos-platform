@@ -164,12 +164,6 @@ export const HUB_SHRED_TARGETS: readonly HubShredTarget[] = [
   // `hubs/<hub>/files/`, or leaves it to the tombstones' collector (F7). The
   // file's headers are in `sealed_document_headers`, a key-material table above.
   { kind: 'delete-rows', table: 'sealed_files', scope: BY_HUB },
-  // Sealed with a server HMAC secret rather than a reader envelope, so
-  // clearing the column is the only way to destroy it.
-  {
-    kind: 'clear-envelopes', table: 'contact_identifiers', scope: VIA_CONVERSATION,
-    columns: { encrypted_identifier: 'NULL' },
-  },
   {
     kind: 'clear-envelopes', table: 'case_records', scope: BY_HUB,
     columns: {
@@ -210,6 +204,10 @@ export const HUB_SHRED_TARGETS: readonly HubShredTarget[] = [
   // --- Class C: server-sealed hub data ------------------------------------
   // The sealing key is the server's, shared across every hub, so destroying a
   // key cannot help: the row itself must go.
+  // The reply address of a thread, sealed under the server's KEK rather than to a
+  // reader. The column is NOT NULL, so clearing it was refused by the database on
+  // every hub that had a conversation (#3666): the row goes.
+  { kind: 'delete-rows', table: 'contact_identifiers', scope: VIA_CONVERSATION },
   { kind: 'delete-rows', table: 'hub_storage_credentials', scope: BY_HUB },
   { kind: 'delete-rows', table: 'provider_configs', scope: BY_HUB },
   { kind: 'delete-rows', table: 'signal_registrations', scope: BY_HUB },
