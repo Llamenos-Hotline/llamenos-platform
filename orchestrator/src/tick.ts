@@ -178,10 +178,6 @@ export interface TickDeps {
    *  clean export of exactly that commit — not from a worker's worktree,
    *  which settle() has destroyed by now. */
   verifyOpenPrHead?(input: { lane: Lane; pr: string; headSha: string; branch: string }): Promise<VerifyReport>
-  /** Re-requests the fleet review on a head that now passes (a push
-   *  never starts a review on its own). Resolves to a one-line description of
-   *  what happened, for the PR comment; throws if nothing could be asked. */
-  requestReviewOnNewHead?(pr: string, branch: string): Promise<string>
   /**
    * The bound on a re-entry (`claimReentry`, reverify.ts): refuses inside a
    * verification, while another re-entry of the same PR is in flight, and past
@@ -452,24 +448,13 @@ async function reenterFailedOpenPr(deps: TickDeps, lane: Lane, item: WorkItem, r
       return
     }
 
-    let review: string
-    if (deps.requestReviewOnNewHead === undefined) {
-      review = 'No review was requested from here.'
-    } else {
-      try {
-        review = await deps.requestReviewOnNewHead(pr, head.branch)
-      } catch (e) {
-        review = `The review could not be requested (${errorMessage(e)}); it must be requested by hand.`
-        deps.log(`reverify: pr ${pr} passes but the review request failed: ${errorMessage(e)}`)
-      }
-    }
     // UNVERIFIED, not SUCCESS: the fleet's own non-author review loop did not
-    // run on this head (the requested PR review will), so the ledger must not
+    // run on this head (the code-owner review is GitHub's), so the ledger must not
     // claim "verified, reviewed, armed". It is also not REJECTED, so it ends
     // the re-entry for this head and feeds no failure breaker.
     deps.record({ ...base, outcome: 'UNVERIFIED', branch: head.branch, pr, note: truncateNote(`${REENTRY_NOTE_PREFIX} ${trace}`) })
     try {
-      await deps.commentOnPr(pr, buildReentryPassedComment(sha, review))
+      await deps.commentOnPr(pr, buildReentryPassedComment(sha))
     } catch (e) {
       deps.log(`reverify: could not comment on pr ${pr}: ${errorMessage(e)}`)
     }

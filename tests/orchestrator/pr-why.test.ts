@@ -352,36 +352,31 @@ describe('required-context-absent — delegated to missing-checks', () => {
   })
 })
 
-describe('review requests — the review is GitHub\'s, read from reviews and requested_reviewers (#3868)', () => {
+describe('review requests — the review is GitHub\'s, read from reviews and requested_reviewers (#3868, #4145)', () => {
   const humanAuthored = { authorLogin: 'some-human', headRefName: 'feat/y' }
   const workerAuthored = { authorLogin: 'llamenos-auto', headRefName: 'fleet/infra/2850' }
   const remedyOf = (state: Partial<PrState>): string =>
     expectVerdict(facts({ state }), 'codeowner-approval-missing').verdicts.find((v) => v.name === 'codeowner-approval-missing')?.remedy ?? ''
 
-  it('nobody requested: the approval remedy is to request a review, and the evidence says nobody is', () => {
-    expect(remedyOf(humanAuthored)).toContain('request a review from llamenos-auto on #4242')
+  it('nobody requested: the remedy names the code owner whose approval is missing, and the evidence says nobody is', () => {
+    expect(remedyOf(humanAuthored)).toContain(`request a review from @${OWNER} on #4242`)
     const v = diagnosePrWhy(facts({ state: humanAuthored })).verdicts.find((x) => x.name === 'codeowner-approval-missing')
     expect(v?.evidence.join('\n')).toContain('nobody is requested')
   })
   it('flips: a requested reviewer → the remedy says wait for it', () => {
-    expect(remedyOf({ ...humanAuthored, reviewRequests: ['llamenos-auto'] })).toContain('wait for the requested review (llamenos-auto)')
+    expect(remedyOf({ ...humanAuthored, reviewRequests: [OWNER] })).toContain(`wait for the requested review (${OWNER})`)
   })
-  it('changes requested names the re-request', () => {
+  it('changes requested names the reviewer who requested them', () => {
     const changes = { reviews: [{ login: OWNER, state: 'CHANGES_REQUESTED', submittedAt: '2026-11-05T09:00:00Z' }] }
     const r = diagnosePrWhy(facts({ state: { ...humanAuthored, ...changes } }))
-    expect(r.verdicts.find((v) => v.name === 'changes-requested')?.remedy).toContain('request a review from llamenos-auto')
+    expect(r.verdicts.find((v) => v.name === 'changes-requested')?.remedy).toContain(`request a review from @${OWNER}`)
   })
-
-  // #2850: GitHub refuses a review request from a PR's own author (422), and
-  // every worker PR is authored by llamenos-auto — so the remedy on those must
-  // never tell the reader to request llamenos-auto.
-  it('on a llamenos-auto PR the remedy names rhonda-rodododo, never llamenos-auto', () => {
+  // A worker PR is authored by llamenos-auto, which is not a code owner: the
+  // remedy names the owner, never the author (GitHub refuses that request).
+  it('on a llamenos-auto PR the remedy names the code owner, never llamenos-auto', () => {
     const remedy = remedyOf(workerAuthored)
-    expect(remedy).toContain('request a review from rhonda-rodododo on #4242')
-    expect(remedy).not.toContain('request a review from llamenos-auto')
-  })
-  it('the release PR on a non-operator author may ask either login → llamenos-auto is first', () => {
-    expect(remedyOf({ authorLogin: 'github-actions[bot]', headRefName: 'release' })).toContain('request a review from llamenos-auto')
+    expect(remedy).toContain(`request a review from @${OWNER} on #4242`)
+    expect(remedy).not.toContain('llamenos-auto')
   })
 })
 

@@ -21,8 +21,7 @@ import { acquireInFlight, nestedInVerification, recordAttempt } from './verifica
  *
  *  - `head-moved`: the failure is on an OLDER commit than the PR's head now.
  *    A push (a human's, or a dispatched worker's) is what the failure was
- *    waiting for; re-verify the new head, and on a pass request the review the
- *    first round skipped.
+ *    waiting for; re-verify the new head, and on a pass say so on the PR.
  *  - `runner-crash`: the SAME head, but the failure never reached a verdict —
  *    the test runner died or wrote no report (`tests=<suite>:crash`). That is a
  *    property of the run, not of the commit, so one more run is owed. Bounded
@@ -106,14 +105,16 @@ export function buildVerificationFailedComment(input: {
     '',
     input.reentry
       ? 'This was a re-verification after the head moved. The fleet re-verifies again on the next push.'
-      : 'The fleet re-verifies this PR automatically when its head moves (a push, by a person or a worker) ' +
-        'and requests the review then; a runner crash is retried once on the same head. Nothing else is needed to unblock it.',
+      : 'The fleet re-verifies this PR automatically when its head moves (a push, by a person or a worker); ' +
+        'a runner crash is retried once on the same head. Nothing else is needed to unblock it.',
   ].join('\n')
 }
 
-/** Posted when a re-verification of a moved head passes. */
-export function buildReentryPassedComment(sha: string, review: string): string {
-  return `**Fleet: re-verified \`${short(sha)}\` after the head moved — mechanical verification now passes.** ${review}`
+/** Posted when a re-verification of a moved head passes. The merge still
+ *  needs a code owner's approval on this head (#4145); nothing here asks. */
+export function buildReentryPassedComment(sha: string): string {
+  return `**Fleet: re-verified \`${short(sha)}\` after the head moved — mechanical verification now passes.** ` +
+    'Merging still needs a code-owner approval on this head.'
 }
 
 /**
