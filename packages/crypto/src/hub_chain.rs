@@ -5057,7 +5057,7 @@ pub(crate) mod tests {
 
     #[test]
     fn a_member_who_removed_a_device_signs_only_after_rotating_the_puk() {
-        let (a, b1, b2, c) = (device(1), device(2), device(4), device(3));
+        let (b1, b2) = (device(2), device(4));
         let user_b = pk(&b1);
         let mut cb = user_chain(&b1);
         let then = |chain: &mut Vec<SigchainLink>,
@@ -5122,7 +5122,6 @@ pub(crate) mod tests {
             chain.links.push(sign_hub_link(&b2, &u).unwrap());
             verify(&chain.links, &users).map_err(|e| e.code().to_string())
         };
-        let _ = (&a, &c);
         assert_eq!(
             run(&removed_only).err(),
             Some("chain_puk_not_rotated".into())

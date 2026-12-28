@@ -1094,7 +1094,9 @@ async function appendKeyringLink(
   try {
     // The crate orders this user's own grants and the escrow's first: a
     // rotation larger than one request keeps those with its link, and the
-    // pending-grant job uploads the rest from the secret this device holds.
+    // pending-grant job uploads the rest from the secret this device holds. A
+    // member's removal rotation (#3609) is no exception: its epoch is unheld
+    // until the rest land, never refused for its size.
     await appendHubChainLink(hubId, rotation.link, rotation.grants.slice(0, APPEND_GRANTS_MAX))
     run.appended++
     run.lost = 0

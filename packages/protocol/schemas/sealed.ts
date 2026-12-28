@@ -310,7 +310,11 @@ export type PostGroupGrantsBody = z.infer<typeof postGroupGrantsBodySchema>
  * group) and the escrow key whenever the epoch names one. The grants route's
  * limit applies: a larger rotation sends the signer's own and the escrow
  * grants here (the crate orders them first) and the rest through
- * `POST …/keys/grants`.
+ * `POST …/keys/grants`. That holds for a rotation a mere member of the group
+ * signed after a removal (#3609) too, so no hub is too large for one: such an
+ * epoch is unheld — nothing is sealed to it and it stays rotation pending —
+ * until an active device of every member it was made for holds a grant,
+ * whichever request carried them (the crate's `unheld_epochs`).
  */
 export const appendHubChainLinkBodySchema = z.object({
   link: hubChainLinkSchema,
