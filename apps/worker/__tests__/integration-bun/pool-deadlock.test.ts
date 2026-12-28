@@ -110,6 +110,7 @@ afterAll(async () => {
   for (const db of opened) await (db as Database & { $client: { close(o: { timeout: number }): Promise<void> } }).$client.close({ timeout: 0 })
   if (createdHubs.length) {
     await monitor`DELETE FROM audit_log WHERE hub_id IN ${monitor(createdHubs)}`
+    await monitor`DELETE FROM audit_chain_heads WHERE chain_key IN ${monitor(createdHubs)}`
     await monitor`DELETE FROM hubs WHERE id IN ${monitor(createdHubs)}`
   }
   if (createdActors.length) await monitor`DELETE FROM audit_user_keys WHERE user_pubkey IN ${monitor(createdActors)}`

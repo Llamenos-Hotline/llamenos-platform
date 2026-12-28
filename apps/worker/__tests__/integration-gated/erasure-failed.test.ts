@@ -165,6 +165,10 @@ beforeEach(async () => {
   await fresh.db.delete(schema.erasureRequests)
   await fresh.db.delete(schema.hubIncidents)
   await fresh.db.delete(schema.auditLog)
+  // The heads are the chains' memory of their tips (#3363): clearing the log
+  // without them leaves every chain "empty but has had entries", and the next
+  // append — the incident's audit entry — is refused.
+  await fresh.db.delete(schema.auditChainHeads)
 })
 
 const ROLES: Role[] = [

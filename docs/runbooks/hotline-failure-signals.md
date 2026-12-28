@@ -8,7 +8,7 @@ caller to volunteer path below can happen while `up == 1`, `/api/health` returns
 counter nobody read, or nothing at all, so a hotline could fail entirely with no
 person ever told.
 
-This runbook covers the six Prometheus alerts that watch that path from outside
+This runbook covers the seven Prometheus alerts that watch that path from outside
 the app, one section each. They sit beside the webhook rejection alerts
 (`WebhookAuthOutage`, `InboundButNoAnswers`; see
 [provider-webhook-rejections.md](provider-webhook-rejections.md)) and the
@@ -26,7 +26,7 @@ them to your call volume.
 
 | Variable | Default | Used by |
 |---|---|---|
-| `prometheus_failure_signal_window` | `15m` | `CallsUnroutable`, `TelephonyWebhookErrors`, `VoipPushCredentialsFailing`, `RelayEventsDropped`, `BackgroundTaskFailing` |
+| `prometheus_failure_signal_window` | `15m` | `CallsUnroutable`, `TelephonyWebhookErrors`, `VoipPushCredentialsFailing`, `RelayEventsDropped`, `BackgroundTaskFailing`, `RetentionAuditFailing` |
 | `prometheus_rate_limit_fail_open_for` | `5m` | `RateLimitFailingOpen` |
 
 ## What the app counts
@@ -44,6 +44,7 @@ first appears already at `1`. They are declared in one registry in
 | `llamenos_voip_push_sent_total{transport}` / `llamenos_voip_push_failed_total{transport,reason}` | A VoIP push (`apns`, `ntfy`) accepted, or failed as `credentials`, `device` or `other` |
 | `llamenos_relay_events_dropped_total{reason,kindGroup}` | A relay event not delivered: `rate_limited`, `no_hub`, `seal_failed`, `no_connection_manager`, `outbox_enqueue_failed` |
 | `llamenos_background_task_failures_total` | A fire-and-forget task that rejected after the request was answered |
+| `llamenos_retention_audit_failures_total` | A completed retention job whose audit append was refused |
 | `llamenos_rate_limit_fail_open_total{tier}` | A request admitted because the rate-limit store failed |
 
 The `path` label of `llamenos_http_request_duration_seconds` is the **route
@@ -191,6 +192,56 @@ error class and message, with any query parameters removed.
 
 ```promql
 increase(llamenos_background_task_failures_total[15m])
+```
+
+**Tune.** `prometheus_failure_signal_window`.
+
+## RetentionAuditFailing
+
+**Means.** A retention job deleted or held expired rows, but its
+`retentionPurgeExecuted` audit append failed. Other hubs and categories continue
+to purge. The chain itself still refuses appends until its integrity is restored.
+Critical.
+
+**Recover the faulted chain.**
+
+1. Preserve the database and app logs. Identify the hub and category in
+   `Retention purge audit append failed` and the chain fault in
+   `audit chain lost its tip; refusing to append`. A fault can also be found by
+   the hourly `audit_chain_broken` security event.
+2. Stop writers for the affected hub, or stop the app if the platform chain
+   (`:platform` in `audit_chain_heads`) is affected. During a rolling upgrade,
+   finish retiring the previous release before proceeding: its purge can remove
+   the tip that the new release's head remembers.
+3. Compare the chain's head with its current tip. The platform chain has
+   `audit_log.hub_id IS NULL`; a hub chain has its literal hub id in both tables.
+
+   ```sql
+   SELECT chain_key, seq, entry_hash FROM audit_chain_heads
+   WHERE chain_key = '<hub-id-or-:platform>';
+
+   SELECT id, seq, entry_hash, previous_entry_hash FROM audit_log
+   WHERE hub_id = '<hub-id>' ORDER BY seq DESC LIMIT 1;
+   -- For the platform chain, use hub_id IS NULL instead of the hub predicate.
+   ```
+
+4. Restore the missing or replaced entries and their matching head from a
+   trusted backup taken before the fault. Do not delete the head, renumber rows,
+   or copy a different tip over the chain: that discards the evidence the guard
+   is preserving. If rows exist without a head after an old release created the
+   chain during a rolling upgrade, establish that provenance, stop old writers,
+   and rebuild only that chain's missing head with the backfill statement from
+   `20261228095740_audit_chain_heads.sql`, restricted to the affected hub (or
+   `hub_id IS NULL` for the platform) so existing heads are not touched. Verify
+   before resuming writes.
+5. Verify the affected chain through `GET /api/hubs/:hubId/audit/verify` or, for
+   the platform chain, `GET /api/admin/audit/verify`. Resume writers only after
+   verification succeeds and a new append chains to the restored tip. If no
+   trusted backup can reconstruct the chain, keep appends stopped and escalate
+   under the incident-response runbook.
+
+```promql
+increase(llamenos_retention_audit_failures_total[15m])
 ```
 
 **Tune.** `prometheus_failure_signal_window`.

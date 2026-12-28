@@ -185,7 +185,7 @@ type SigchainTx = Parameters<Database['transaction']>[0] extends
  * enough: under READ COMMITTED a waiter re-reads the row it locked, not the
  * newer tip the winner inserted, so both appends chain from the same
  * predecessor (a fork), and an empty chain has no row to lock at all. This
- * mirrors `chainLockKey` in services/audit.ts, which solved the identical
+ * mirrors `lockAuditChain` in services/audit.ts, which solved the identical
  * problem for the hash-chained audit log.
  */
 export function sigchainLockKey(userPubkey: string): string {

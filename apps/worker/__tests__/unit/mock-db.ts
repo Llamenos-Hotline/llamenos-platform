@@ -19,7 +19,20 @@ export function createMockDb(tables: string[] = []) {
   let _deleteResult: any[] = []
   let _executeResult: any = null
 
-  function nextSelect() {
+  // Per-table select queues, consumed by `from(table)` before the global
+  // queue. A service that reads several tables in one operation (e.g. the
+  // audit chain head beside the log) is answered per table, so the global
+  // queue does not have to encode the order of its queries.
+  const _tableSelectResults = new Map<any, any[][]>()
+  const _tableSelectIndex = new Map<any, number>()
+
+  function nextSelect(table?: any) {
+    if (table !== undefined && _tableSelectResults.has(table)) {
+      const results = _tableSelectResults.get(table)!
+      const index = _tableSelectIndex.get(table) ?? 0
+      _tableSelectIndex.set(table, index + 1)
+      return results[index] ?? []
+    }
     const result = _selectResults[_selectIndex] ?? []
     _selectIndex++
     return result
@@ -33,6 +46,8 @@ export function createMockDb(tables: string[] = []) {
     _updateResult = []
     _deleteResult = []
     _executeResult = null
+    _tableSelectResults.clear()
+    _tableSelectIndex.clear()
   }
 
   function buildSelectChain(result: any[]) {
@@ -77,6 +92,10 @@ export function createMockDb(tables: string[] = []) {
     $store: store,
     $setSelectResult: (rows: any[]) => { _selectResults = [rows]; _selectIndex = 0 },
     $setSelectResults: (results: any[][]) => { _selectResults = results; _selectIndex = 0 },
+    $setTableSelectResults: (table: any, results: any[][]) => {
+      _tableSelectResults.set(table, results)
+      _tableSelectIndex.set(table, 0)
+    },
     $setInsertResult: (rows: any[]) => { _insertResult = rows },
     $setUpdateResult: (rows: any[]) => { _updateResult = rows },
     $setDeleteResult: (rows: any[]) => { _deleteResult = rows },
@@ -84,9 +103,9 @@ export function createMockDb(tables: string[] = []) {
     $reset: reset,
 
     select: vi.fn(() => {
-      const result = nextSelect()
       return {
-        from: vi.fn(() => {
+        from: vi.fn((table?: any) => {
+          const result = nextSelect(table)
           const whereFn = vi.fn(() => buildSelectChain(result))
           const limitFn = vi.fn((n?: number) =>
             makeChainable(result.slice(0, n ?? result.length), {

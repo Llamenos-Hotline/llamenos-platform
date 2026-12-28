@@ -12,7 +12,7 @@ it is created, at the platform default, and the daily purge enforces them with n
 | `call_records` | call records (provider media first), call tokens | created |
 | `notes` | notes and replies | created |
 | `messages` | **the whole conversation skeleton**: conversation, messages, contact identifiers, files (blobs first), Signal queue; and messages older than the window in a live conversation | last activity |
-| `audit_log` | audit entries | created |
+| `audit_log` | the oldest audit entries of a hub's chain, never the newest (see below) | created |
 | `records` | closed case records and their children and files; events and contacts with no remaining case and no activity | closed / last activity |
 | `identities` | Signal identities, subscribers | last seen / last delivery |
 | `bans` | bans and re-entry notes (digest and sealed free-text reason) | created |
@@ -47,6 +47,18 @@ The purge reads the *effective* window: the hub's choice clamped into the platfo
   Only the limits named change; the result must satisfy floor <= default <= maximum (400 otherwise).
   Audited. A hub whose window the new range no longer contains is clamped at once, and the change is
   written to that hub's audit log as `retentionSettingsClamped` (`category`, `from`, `to`).
+- The `audit_log` floor is 730 days and no platform row can lower it: a `minRetentionDays` below 730 for
+  `audit_log` is refused (400), and a hub's setting below it is refused the same way. The audit log must
+  outlast the records it describes.
+
+## The audit log's purge keeps the chain tip
+
+The audit log is a hash chain. The purge deletes only a prefix of a hub's chain in append order: entries
+older than the window and older than the newest entry. The newest entry (the tip) always stays, so a hub
+that has been quiet for longer than its window keeps its last entry and the purge's own record chains to
+it. The purge takes the same per-chain lock as an append. `seq` never restarts: `audit_chain_heads`
+records the newest entry each chain has had, an append to a chain that is empty or whose tip is older than
+that record is refused (500), and `verifyChain` reports such a chain as invalid.
 
 ## Deletion (§5.1)
 

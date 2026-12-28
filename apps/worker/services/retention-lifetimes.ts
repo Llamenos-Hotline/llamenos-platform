@@ -68,6 +68,9 @@ export const TABLE_LIFETIMES: Record<string, Lifetime> = {
 
   // --- audit ---------------------------------------------------------------
   audit_log: category('audit_log'),
+  // One row per chain naming the tip it last had (#3363). Not a clock of its own: the
+  // purge never deletes the tip, so the head it holds stays true as the chain is purged.
+  audit_chain_heads: child('audit_log'),
   audit_user_keys: owned('user'),
 
   // --- records -------------------------------------------------------------

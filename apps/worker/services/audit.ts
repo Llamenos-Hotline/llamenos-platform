@@ -22,7 +22,7 @@ import { sha256 } from '@noble/hashes/sha2.js'
 import { bytesToHex } from '@noble/hashes/utils.js'
 import { utf8ToBytes } from '@noble/ciphers/utils.js'
 import type { Database } from '../db'
-import { auditLog, auditUserKeys } from '../db/schema'
+import { auditChainHeads, auditLog, auditUserKeys } from '../db/schema'
 import {
   hashIP,
   sealAuditKeyForServer,
@@ -261,14 +261,50 @@ async function nextSeq(
   return Number(rows[0].seq)
 }
 
+/**
+ * Whether a chain's tip is consistent with the head `log()` last recorded for it
+ * (#3363): null when it is, the reason when it is not. An empty chain or a tip
+ * older than the head lost its end; a tip AT the head with another hash was
+ * replaced. A tip newer than the head is fine: a previous release's append does
+ * not write the head, and a purge may have removed the older row the head names.
+ * One check for `log()` and `verifyChain`, so the two cannot disagree.
+ */
+function tipFault(
+  head: { seq: number; entryHash: string } | undefined,
+  tip: { seq: number; entryHash: string } | undefined,
+): string | null {
+  if (!head) return null
+  if (!tip) return 'chain is empty but has had entries'
+  if (tip.seq < head.seq) return 'chain tip is older than the last entry ever appended'
+  if (tip.seq === head.seq && tip.entryHash !== head.entryHash) return 'chain tip was replaced'
+  return null
+}
+
 /** Rows of one chain: a hub's, or the platform chain when `hubId` is undefined. */
 function chainCondition(hubId: string | null | undefined) {
   return hubId ? eq(auditLog.hubId, hubId) : sql`${auditLog.hubId} IS NULL`
 }
 
-/** Advisory-lock key text for a chain. Distinct chains may share a hashtext bucket; that only over-serialises. */
-function chainLockKey(hubId: string | null | undefined): string {
-  return `audit:${hubId ?? 'platform'}`
+/** Cannot collide with a client-minted hub id: hubIdSchema forbids the leading colon. */
+export const PLATFORM_AUDIT_CHAIN_KEY = ':platform'
+
+/** The chain's name outside `audit_log`: the hub id, or a reserved non-hub key for the hub-less chain. */
+function chainKey(hubId: string | null | undefined): string {
+  return hubId ?? PLATFORM_AUDIT_CHAIN_KEY
+}
+
+/**
+ * Take the per-chain advisory lock, held to the end of `tx`. Every writer of a
+ * chain's rows takes it first: `log()` before reading the tip, and the
+ * retention purge before deleting, so an append can never chain to a hash
+ * that is being deleted. Distinct chains may share a hashtext bucket; that
+ * only over-serialises.
+ */
+export async function lockAuditChain(
+  tx: Pick<Database, 'execute'>,
+  hubId: string | null | undefined,
+): Promise<void> {
+  await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`audit:${chainKey(hubId)}`}))`)
 }
 
 // ---------------------------------------------------------------------------
@@ -459,7 +495,7 @@ export class AuditService {
       // aborts with it (#3668). A key made here commits with the entry.
       const userKey = keyedActor ? await this.ensureUserAuditKey(actorPubkey, tx) : null
 
-      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${chainLockKey(hubId)}))`)
+      await lockAuditChain(tx, hubId)
 
       // An erased actor's entry is written the way erasure leaves that user's
       // earlier entries: actor '[erased]', no details, erasedAt stamped. The
@@ -497,6 +533,25 @@ export class AuditService {
         .orderBy(desc(auditLog.seq))
         .limit(1)
 
+      // The chain's memory of itself, outside the rows retention and tampering
+      // can touch. An empty chain that once had entries, or a tip older than
+      // the head, is a chain that lost its end; appending would start it again
+      // at seq 1 with no predecessor, which reads as a new chain (#3363).
+      const [head] = await tx
+        .select({ seq: auditChainHeads.seq, entryHash: auditChainHeads.entryHash })
+        .from(auditChainHeads)
+        .where(eq(auditChainHeads.chainKey, chainKey(hubId)))
+      const fault = tipFault(head, latest)
+      if (fault) {
+        logger.error('audit chain lost its tip; refusing to append', {
+          chain: chainKey(hubId),
+          fault,
+          headSeq: head.seq,
+          tipSeq: latest?.seq ?? null,
+        })
+        throw new ServiceError(500, 'Audit chain is missing entries it once held; refusing to append')
+      }
+
       const previousEntryHash = latest?.entryHash ?? null
       const seq = await nextSeq(tx, latest?.seq)
 
@@ -529,6 +584,14 @@ export class AuditService {
           createdAt: sql`${createdAt}::timestamptz`,
         })
         .returning()
+
+      await tx
+        .insert(auditChainHeads)
+        .values({ chainKey: chainKey(hubId), seq, entryHash })
+        .onConflictDoUpdate({
+          target: auditChainHeads.chainKey,
+          set: { seq, entryHash, updatedAt: sql`now()` },
+        })
 
       // Callers and the tests pinning this method's return contract see the
       // plaintext details they passed in, never the sealed storage form —
@@ -743,6 +806,41 @@ export class AuditService {
 
     const totalEntries = Number(total)
 
+    // The head `log()` last recorded for this chain. An empty chain, or a tip
+    // older than it, is a chain that lost its end (#3363), and every entry that
+    // remains would still verify. Retention never deletes the tip, so this can
+    // only be tampering. A tip newer than the head is fine: a previous release's
+    // append does not write the head.
+    const [head] = await this.db
+      .select({ seq: auditChainHeads.seq, entryHash: auditChainHeads.entryHash })
+      .from(auditChainHeads)
+      .where(eq(auditChainHeads.chainKey, chainKey(hubId)))
+    const [tip] = head || totalEntries > 0
+      ? await this.db
+        .select({ id: auditLog.id, seq: auditLog.seq, entryHash: auditLog.entryHash })
+        .from(auditLog)
+        .where(condition)
+        .orderBy(desc(auditLog.seq))
+        .limit(1)
+      : []
+    // Rows without the backfilled head are a verification fault. log() still
+    // accepts one during a rolling upgrade, when an old release can create it.
+    const fault = tipFault(head, tip) ?? (!head && tip ? 'chain has entries but no head' : null)
+    if (fault) {
+      return {
+        valid: false,
+        totalEntries,
+        checkedEntries: 0,
+        firstBrokenEntry: {
+          id: tip?.id ?? '',
+          seqIndex: totalEntries,
+          expected: head?.entryHash ?? null,
+          actual: tip?.entryHash ?? null,
+          reason: fault,
+        },
+      }
+    }
+
     if (totalEntries === 0) {
       return { valid: true, totalEntries: 0, checkedEntries: 0 }
     }
@@ -886,10 +984,14 @@ export class AuditService {
    * Hub ids that have an audit chain, plus `null` for the platform chain.
    */
   async listChainHubIds(): Promise<Array<string | null>> {
-    const rows = await this.db
-      .selectDistinct({ hubId: auditLog.hubId })
-      .from(auditLog)
-    return rows.map((r) => r.hubId)
+    const [rows, heads] = await Promise.all([
+      this.db.selectDistinct({ hubId: auditLog.hubId }).from(auditLog),
+      this.db.select({ chainKey: auditChainHeads.chainKey }).from(auditChainHeads),
+    ])
+    // A chain that lost every row still has a head, and must still be verified.
+    const ids = new Set<string | null>(rows.map((r) => r.hubId))
+    for (const h of heads) ids.add(h.chainKey === PLATFORM_AUDIT_CHAIN_KEY ? null : h.chainKey)
+    return [...ids]
   }
 
   /**
@@ -918,7 +1020,7 @@ export class AuditService {
 
   /** Clear all audit log entries and per-user audit keys (the secret-gated test reset only). */
   async reset(): Promise<void> {
-    await clearTables(this.db, [auditLog, auditUserKeys])
+    await clearTables(this.db, [auditLog, auditChainHeads, auditUserKeys])
   }
 }
 

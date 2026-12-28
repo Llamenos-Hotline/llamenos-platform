@@ -119,6 +119,7 @@ groups:
       #   llamenos_voip_push_failed_total{transport,reason}  a VoIP push that failed
       #   llamenos_relay_events_dropped_total{reason,kindGroup}  a relay event never delivered
       #   llamenos_background_task_failures_total        a fire-and-forget task that threw
+      #   llamenos_retention_audit_failures_total        a retention result whose audit append failed
       #   llamenos_rate_limit_fail_open_total{tier}      a request admitted because the limiter failed
       #
       # There is deliberately NO rule on the raw rejection count. A refusal
@@ -348,6 +349,21 @@ groups:
             reported it. Check the app logs for "Background task failed". See
             docs/runbooks/hotline-failure-signals.md. Hub members are
             NOT notified of this by the app.
+
+      - alert: RetentionAuditFailing
+        expr: >-
+          sum by (job, instance) (
+            increase(llamenos_retention_audit_failures_total{job="llamenos-app"}[{{ prometheus_failure_signal_window }}])
+          ) > 0
+        labels:
+          severity: critical
+        annotations:
+          summary: "Retention purge could not record its audit entry"
+          description: >-
+            A retention purge deleted or held expired rows but its audit append
+            was refused. Other purge jobs continued. Follow the audit-chain
+            recovery procedure in docs/runbooks/hotline-failure-signals.md; do
+            not resume appends until the chain is verified.
 
       - alert: RateLimitFailingOpen
         # The request is still served (fail-open is deliberate: refusing callers is

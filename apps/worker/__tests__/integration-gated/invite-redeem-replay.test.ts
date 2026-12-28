@@ -158,7 +158,7 @@ afterAll(fresh.teardown, 60_000)
 // nonces and audit entries. The hub is seeded idempotently by seedInvite, and
 // the role catalog (no FK to these) survives.
 beforeEach(async () => {
-  await fresh.raw`TRUNCATE TABLE users, invite_codes, auth_nonces, audit_log CASCADE`
+  await fresh.raw`TRUNCATE TABLE users, invite_codes, auth_nonces, audit_log, audit_chain_heads CASCADE`
 })
 
 describe('POST /api/invites/redeem — replay protection (#1367)', () => {

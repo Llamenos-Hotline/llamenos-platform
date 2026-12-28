@@ -631,6 +631,39 @@ tests:
         alertname: BackgroundTaskFailing
         exp_alerts: []
 
+  # ── RetentionAuditFailing: one refused audit append fires, zero is silent ──
+  - interval: 1m
+    input_series:
+      - series: 'up{job="llamenos-app",instance="app-under-test"}'
+        values: '1x60'
+      - series: 'llamenos_retention_audit_failures_total{job="llamenos-app",instance="app-under-test"}'
+        values: '0x20 1x40'
+    alert_rule_test:
+      - eval_time: 19m
+        alertname: RetentionAuditFailing
+        exp_alerts: []
+      - eval_time: 25m
+        alertname: RetentionAuditFailing
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job: llamenos-app
+              instance: app-under-test
+            exp_annotations:
+              summary: "Retention purge could not record its audit entry"
+              description: "A retention purge deleted or held expired rows but its audit append was refused. Other purge jobs continued. Follow the audit-chain recovery procedure in docs/runbooks/hotline-failure-signals.md; do not resume appends until the chain is verified."
+
+  - interval: 1m
+    input_series:
+      - series: 'up{job="llamenos-app",instance="app-under-test"}'
+        values: '1x60'
+      - series: 'llamenos_retention_audit_failures_total{job="llamenos-app",instance="app-under-test"}'
+        values: '0x60'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: RetentionAuditFailing
+        exp_alerts: []
+
   # ── RateLimitFailingOpen: continuous failure fires (after `for`), carrying the tier ──
   - interval: 1m
     input_series:

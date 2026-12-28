@@ -26,10 +26,9 @@ import {
   callRecords,
   callTokens,
   notes,
-  auditLog,
 } from '../db/schema'
 import { ServiceError } from './service-error'
-import type { AuditService } from './audit'
+import { lockAuditChain, type AuditService } from './audit'
 import type { ProviderMediaEraser } from './provider-recordings'
 import type { DeletionService } from './deletion'
 import { hardDeleteContacts } from './contacts'
@@ -42,11 +41,13 @@ import {
 import {
   clampToLimits,
   limitsAreOrdered,
+  RETENTION_HARD_FLOORS,
   resolveAllLimits,
   type RetentionLimits,
   insertDefaultRetentionRows,
 } from './retention-limits'
 import { createLogger } from '../lib/logger'
+import { recordRetentionAuditFailure } from '../routes/metrics'
 
 const logger = createLogger('services.retention')
 
@@ -247,6 +248,13 @@ export class RetentionService {
       if (!isValidCategory(c.category)) {
         throw new ServiceError(400, `Invalid retention category: ${c.category}`)
       }
+      const hardFloor = RETENTION_HARD_FLOORS[c.category]
+      if (hardFloor !== undefined && c.minRetentionDays !== undefined && c.minRetentionDays < hardFloor) {
+        throw new ServiceError(
+          400,
+          `The ${c.category} floor cannot be below ${hardFloor} days: it must outlast the records it describes`,
+        )
+      }
     }
     return this.db.transaction(async (tx) => {
       const current = resolveAllLimits(await tx.select().from(retentionPlatformFloors))
@@ -398,12 +406,19 @@ export class RetentionService {
         }
         results.push(result)
 
-        await auditService.log(
-          'retentionPurgeExecuted',
-          'system',
-          { ...result, retentionDays: job.days },
-          job.hubId || undefined,
-        )
+        try {
+          await auditService.log(
+            'retentionPurgeExecuted',
+            'system',
+            { ...result, retentionDays: job.days },
+            job.hubId || undefined,
+          )
+        } catch (err) {
+          // The deletion stands; only its audit record failed. Keep every later
+          // job running, and surface the refused append to the instance operator.
+          logger.error('Retention purge audit append failed', { hubId: job.hubId, category: job.category, error: err })
+          recordRetentionAuditFailure()
+        }
       }
     }
 
@@ -626,12 +641,37 @@ export class RetentionService {
 
   // --- audit ----------------------------------------------------------------
 
+  /**
+   * Delete the oldest entries of a hub's chain, never the tip.
+   *
+   * The chain is a linked list: what stays has to remain a contiguous run from
+   * some entry to the tip, so an append can still chain to it and `seq` keeps
+   * counting from it. So this deletes a PREFIX in append order, not "every row
+   * older than the cutoff": created_at is when the event happened and is not
+   * monotonic in `seq` (an entry may be stamped earlier than its predecessor),
+   * and removing only the old rows would leave a survivor chained to a hash that
+   * is gone. The prefix ends before the first entry still inside the window, and
+   * at the tip when none is: a hub quiet for longer than its retention period
+   * keeps its last entry, which the purge's own record of itself then chains to
+   * (#3363).
+   *
+   * Under the same per-chain lock as `AuditService.log`, so an append cannot read
+   * a tip that this delete is about to remove.
+   */
   private async purgeAuditLog({ hubId, cutoff }: PurgeContext): Promise<PurgeOutcome> {
-    const result = await this.db
-      .delete(auditLog)
-      .where(and(eq(auditLog.hubId, hubId), lt(auditLog.createdAt, cutoff)))
-      .returning({ id: auditLog.id })
-    return { deleted: result.length, kept: 0 }
+    const deleted = await this.db.transaction(async (tx) => {
+      await lockAuditChain(tx, hubId)
+      return await tx.execute<{ id: string }>(sql`
+        DELETE FROM audit_log
+        WHERE hub_id = ${hubId}
+          AND seq < (
+            SELECT COALESCE(MIN(seq) FILTER (WHERE created_at >= ${cutoff.toISOString()}::timestamptz), MAX(seq))
+            FROM audit_log WHERE hub_id = ${hubId}
+          )
+        RETURNING id
+      `)
+    })
+    return { deleted: deleted.length, kept: 0 }
   }
 
   // --- records ----------------------------------------------------------------
