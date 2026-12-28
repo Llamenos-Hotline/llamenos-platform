@@ -1411,8 +1411,13 @@ pub(crate) fn generate_hub_chain() -> Value {
         answer_epoch(2, &answer_pk2, "removal", Some(carol_left)),
     );
     let rotated_by_bob = rep.links.clone();
-    let report = |epoch: u64| json!({"type": "grant_report", "group": answer_group, "epoch": epoch});
-    let then = |links: &[HubChainLink], signer: &DeviceSecrets, head: ChainHead, user: &str, body: Value| {
+    let report =
+        |epoch: u64| json!({"type": "grant_report", "group": answer_group, "epoch": epoch});
+    let then = |links: &[HubChainLink],
+                signer: &DeviceSecrets,
+                head: ChainHead,
+                user: &str,
+                body: Value| {
         let mut b = Builder {
             hub: HUB.into(),
             links: links.to_vec(),
