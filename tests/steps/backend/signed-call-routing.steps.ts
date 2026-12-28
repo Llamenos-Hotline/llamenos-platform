@@ -92,6 +92,8 @@ interface SignedCallState {
   forged?: ProviderResponse
   /** A second hub, with a number of its own, for cross-hub refusals. */
   otherHub?: { id: string; number: string }
+  /** Webhooks the server is expected to have refused, by route. */
+  refusals?: Array<{ route: string; response: ProviderResponse }>
 }
 
 const STATE_KEY = 'signedCallRouting'
@@ -237,7 +239,7 @@ async function dial(request: APIRequestContext, world: Record<string, unknown>, 
   const s = signed(world)
   s.callSid = `mock-call-${crypto.randomUUID()}`
   s.callerNumber = callerNumber
-  s.incoming = s.languageSelected = s.queueExit = s.forged = undefined
+  s.incoming = s.languageSelected = s.queueExit = s.forged = s.refusals = undefined
   s.pickups = []
   s.incoming = await deliver(request, s.secret, `/api/telephony/incoming?hub=${s.hubId}`, {
     callSid: s.callSid,
@@ -262,13 +264,113 @@ When('a caller dials the hotline and chooses a language', async ({ request, worl
   await chooseLanguage(request, world)
 })
 
-Given('another hub owns a number of its own', async ({ request, world }) => {
+async function createOtherHub(request: APIRequestContext, world: Record<string, unknown>) {
   const s = signed(world)
   const id = await createHubViaApi(request, uniqueName('signed-calls-other'))
   const number = fictionalNumber()
   s.otherHub = { id, number }
   const patched = await apiPatch(request, `/hubs/${id}`, { phoneNumber: number })
   expect(patched.status, `set the other hub's number: ${JSON.stringify(patched.data)}`).toBe(200)
+  return s.otherHub
+}
+
+Given('another hub owns a number of its own', async ({ request, world }) => {
+  await createOtherHub(request, world)
+})
+
+// One provider account behind two hubs: both verify with the same secret, so a
+// callback's signature cannot say which of them it is for (#3362).
+Given("another hub shares this hub's provider account", async ({ request, world }) => {
+  const other = await createOtherHub(request, world)
+  const mock = await apiPut(request, `/hubs/${other.id}/simulated-telephony/mock`, {
+    enabled: true,
+    phoneNumber: other.number,
+    webhookSecret: signed(world).secret,
+  })
+  expect(mock.status, `select the signed mock provider: ${JSON.stringify(mock.data)}`).toBe(200)
+})
+
+When('a caller dials the hotline', async ({ request, world }) => {
+  await dial(request, world, uniqueCallerNumber())
+})
+
+When('the caller chooses a language', async ({ request, world }) => {
+  await chooseLanguage(request, world)
+})
+
+/** Every webhook a call gets after `/incoming`, each correctly signed and naming `hubId`. */
+async function deliverMidCallWebhooks(
+  request: APIRequestContext,
+  world: Record<string, unknown>,
+  hubId: string,
+  routes?: string[],
+): Promise<void> {
+  const s = signed(world)
+  const query = `hub=${hubId}&callSid=${s.callSid}&lang=en`
+  const call = { callSid: s.callSid, callerNumber: s.callerNumber }
+  const webhooks: Record<string, { query: string; body: Record<string, unknown> }> = {
+    'language-selected': { query: `hub=${hubId}`, body: { ...call, digits: '1' } },
+    captcha: { query: `${query}&round=0`, body: { digits: '1234', callerNumber: s.callerNumber } },
+    // Past any queue timeout: a server that acted on it would take the caller out of the queue.
+    'wait-music': { query, body: { queueTime: 3600 } },
+    'queue-exit': { query, body: { result: 'hangup' } },
+    'voicemail-complete': { query, body: {} },
+    'voicemail-recording': { query, body: { status: 'completed', recordingSid: `RE-${s.callSid}` } },
+  }
+  s.refusals = []
+  for (const route of routes ?? Object.keys(webhooks)) {
+    const webhook = webhooks[route]!
+    const response = await deliver(request, s.secret, `/api/telephony/${route}?${webhook.query}`, webhook.body)
+    s.refusals.push({ route, response })
+  }
+}
+
+When('the language choice is delivered naming the other hub', async ({ request, world }) => {
+  await deliverMidCallWebhooks(request, world, signed(world).otherHub!.id, ['language-selected'])
+})
+
+When('every later webhook of the call is delivered naming the other hub', async ({ request, world }) => {
+  await deliverMidCallWebhooks(request, world, signed(world).otherHub!.id)
+})
+
+When('webhooks for a call the hotline never accepted are delivered', async ({ request, world }) => {
+  const s = signed(world)
+  s.callSid = `mock-call-${crypto.randomUUID()}`
+  s.callerNumber = uniqueCallerNumber()
+  await deliverMidCallWebhooks(request, world, s.hubId)
+})
+
+Then('each of them is refused', async ({ world }) => {
+  const { refusals } = signed(world)
+  expect(refusals?.length, 'no webhook was delivered').toBeGreaterThan(0)
+  for (const { route, response } of refusals!) {
+    // A recording callback answers no caller, so it is refused outright; every
+    // other route has a caller on the line, who is hung up.
+    if (route === 'voicemail-recording') expect(response.status, `/${route}: ${response.body}`).toBe(403)
+    else expectAction(response, 'hangup', `/${route}`)
+  }
+})
+
+Then('this hub has an incident for a webhook naming the wrong hub', async ({ request, world }) => {
+  const { status, data } = await apiGet<{ incidents: Array<{ category: string; counts: Record<string, number> }> }>(
+    request,
+    `/hubs/${signed(world).hubId}/incidents?open=true`,
+  )
+  expect(status, `GET incidents: ${JSON.stringify(data)}`).toBe(200)
+  const incident = data.incidents.find(i => i.category === 'provider-auth')
+  expect(incident?.counts.call_hub_mismatch, `open incidents: ${JSON.stringify(data.incidents)}`).toBeGreaterThan(0)
+})
+
+Then('the provider was told to stop no leg', async ({ request, world }) => {
+  const trace = await providerTrace(request, signed(world))
+  expect(trace, 'the provider was asked to dial nothing').not.toBeNull()
+  expect(trace!.cancelledLegSids).toEqual([])
+})
+
+Then('the other hub has no record of the call', async ({ request, world }) => {
+  const s = signed(world)
+  const { status } = await apiGet(request, `/hubs/${s.otherHub!.id}/calls/${encodeURIComponent(s.callSid!)}`)
+  expect(status).toBe(404)
 })
 
 When("a call to the other hub's number arrives signed by this hub's provider account", async ({ request, world }) => {

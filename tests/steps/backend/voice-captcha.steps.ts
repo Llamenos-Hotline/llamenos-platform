@@ -46,6 +46,8 @@ interface Reply {
 
 interface CaptchaState {
   authToken: string
+  /** The incident hub's own number: `/incoming` routes a call by the number dialled. */
+  hotline: string
   /** One caller per scenario: a fictional 555-01xx-style number. */
   callerNumber: string
   /** Every call SID this scenario used — none may appear in an incident. */
@@ -114,6 +116,13 @@ async function callIn(request: APIRequestContext, world: Record<string, unknown>
   const s = st(world)
   const callSid = `CA${randomUUID().replace(/-/g, '')}`
   s.callSids.push(callSid)
+  // The call is accepted first, as a provider delivers it: a language choice for
+  // a call the hub never accepted is refused (#3362).
+  expectTwiml(await postSigned(request, s.authToken, `/incoming?hub=${encodeURIComponent(hubId(world))}`, {
+    CallSid: callSid,
+    From: s.callerNumber,
+    To: s.hotline,
+  }))
   // forceLang is the route's own single-language path: the hub's menu order
   // decides which digit means English, so the caller does not guess a digit.
   const reply = await postSigned(request, s.authToken, `/language-selected?forceLang=en&hub=${encodeURIComponent(hubId(world))}`, {
@@ -158,7 +167,7 @@ async function patchSpam(request: APIRequestContext, world: Record<string, unkno
 
 // ── Setup ──────────────────────────────────────────────────────────
 
-Given('the server accepts Twilio-signed calls for the incident hub', async ({ world }) => {
+Given('the server accepts Twilio-signed calls for the incident hub', async ({ request, world }) => {
   const authToken = process.env.TWILIO_AUTH_TOKEN
   if (!authToken || !process.env.TWILIO_ACCOUNT_SID || !process.env.TWILIO_PHONE_NUMBER) {
     // Fail loudly: a signed-webhook scenario that runs without a signed webhook proves nothing.
@@ -168,7 +177,10 @@ Given('the server accepts Twilio-signed calls for the incident hub', async ({ wo
     )
   }
   const suffix = String(Math.floor(Math.random() * 10_000)).padStart(4, '0')
-  setState<CaptchaState>(world, KEY, { authToken, callerNumber: `+1555555${suffix}`, callSids: [], replies: [] })
+  const hotline = `+1555${String(Math.floor(Math.random() * 10_000_000)).padStart(7, '0')}`
+  const patched = await apiPatch(request, `/hubs/${hubId(world)}`, { phoneNumber: hotline })
+  expect(patched.status, `set the incident hub's number: ${JSON.stringify(patched.data)}`).toBe(200)
+  setState<CaptchaState>(world, KEY, { authToken, hotline, callerNumber: `+1555555${suffix}`, callSids: [], replies: [] })
 })
 
 Given('the incident hub allows {int} calls a minute from one number', async ({ request, world }, max: number) => {
