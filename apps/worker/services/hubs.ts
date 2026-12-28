@@ -28,6 +28,7 @@ import {
   bans,
   banReentries,
   contactMetadata,
+  auditChainHeads,
   auditLog,
   shifts,
   activeCalls,
@@ -552,6 +553,7 @@ export class HubService {
       await tx.delete(banReentries).where(eq(banReentries.hubId, id))
       await tx.delete(contactMetadata).where(eq(contactMetadata.hubId, id))
       await tx.delete(auditLog).where(eq(auditLog.hubId, id))
+      await tx.delete(auditChainHeads).where(eq(auditChainHeads.chainKey, id))
 
       // 5. Case-related tables (join tables reference caseId, not hubId)
       const hubCaseIds = await tx

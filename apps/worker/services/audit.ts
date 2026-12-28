@@ -22,7 +22,7 @@ import { sha256 } from '@noble/hashes/sha2.js'
 import { bytesToHex } from '@noble/hashes/utils.js'
 import { utf8ToBytes } from '@noble/ciphers/utils.js'
 import type { Database } from '../db'
-import { auditLog, auditUserKeys } from '../db/schema'
+import { auditChainHeads, auditLog, auditUserKeys } from '../db/schema'
 import {
   hashIP,
   sealAuditKeyForServer,
@@ -266,9 +266,23 @@ function chainCondition(hubId: string | null | undefined) {
   return hubId ? eq(auditLog.hubId, hubId) : sql`${auditLog.hubId} IS NULL`
 }
 
-/** Advisory-lock key text for a chain. Distinct chains may share a hashtext bucket; that only over-serialises. */
-function chainLockKey(hubId: string | null | undefined): string {
-  return `audit:${hubId ?? 'platform'}`
+/** The chain's name outside `audit_log`: the hub id, or 'platform' for the hub-less chain. */
+function chainKey(hubId: string | null | undefined): string {
+  return hubId ?? 'platform'
+}
+
+/**
+ * Take the per-chain advisory lock, held to the end of `tx`. Every writer of a
+ * chain's rows takes it first: `log()` before reading the tip, and the
+ * retention purge before deleting, so an append can never chain to a hash
+ * that is being deleted. Distinct chains may share a hashtext bucket; that
+ * only over-serialises.
+ */
+export async function lockAuditChain(
+  tx: Pick<Database, 'execute'>,
+  hubId: string | null | undefined,
+): Promise<void> {
+  await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`audit:${chainKey(hubId)}`}))`)
 }
 
 // ---------------------------------------------------------------------------
@@ -459,7 +473,7 @@ export class AuditService {
       // aborts with it (#3668). A key made here commits with the entry.
       const userKey = keyedActor ? await this.ensureUserAuditKey(actorPubkey, tx) : null
 
-      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${chainLockKey(hubId)}))`)
+      await lockAuditChain(tx, hubId)
 
       // An erased actor's entry is written the way erasure leaves that user's
       // earlier entries: actor '[erased]', no details, erasedAt stamped. The
@@ -497,6 +511,23 @@ export class AuditService {
         .orderBy(desc(auditLog.seq))
         .limit(1)
 
+      // The chain's memory of itself, outside the rows retention and tampering
+      // can touch. An empty chain that once had entries, or a tip older than
+      // the head, is a chain that lost its end; appending would start it again
+      // at seq 1 with no predecessor, which reads as a new chain (#3363).
+      const [head] = await tx
+        .select({ seq: auditChainHeads.seq })
+        .from(auditChainHeads)
+        .where(eq(auditChainHeads.chainKey, chainKey(hubId)))
+      if (head && (!latest || latest.seq < head.seq)) {
+        logger.error('audit chain lost its tip; refusing to append', {
+          chain: chainKey(hubId),
+          headSeq: head.seq,
+          tipSeq: latest?.seq ?? null,
+        })
+        throw new ServiceError(500, 'Audit chain is missing entries it once held; refusing to append')
+      }
+
       const previousEntryHash = latest?.entryHash ?? null
       const seq = await nextSeq(tx, latest?.seq)
 
@@ -529,6 +560,14 @@ export class AuditService {
           createdAt: sql`${createdAt}::timestamptz`,
         })
         .returning()
+
+      await tx
+        .insert(auditChainHeads)
+        .values({ chainKey: chainKey(hubId), seq, entryHash })
+        .onConflictDoUpdate({
+          target: auditChainHeads.chainKey,
+          set: { seq, entryHash, updatedAt: sql`now()` },
+        })
 
       // Callers and the tests pinning this method's return contract see the
       // plaintext details they passed in, never the sealed storage form —
@@ -918,7 +957,7 @@ export class AuditService {
 
   /** Clear all audit log entries and per-user audit keys (the secret-gated test reset only). */
   async reset(): Promise<void> {
-    await clearTables(this.db, [auditLog, auditUserKeys])
+    await clearTables(this.db, [auditLog, auditChainHeads, auditUserKeys])
   }
 }
 

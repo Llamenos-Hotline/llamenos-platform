@@ -272,3 +272,27 @@ export const auditLog = pgTable(
       .where(sql`hub_id IS NULL`),
   ],
 )
+
+// ---------------------------------------------------------------------------
+// audit_chain_heads
+// ---------------------------------------------------------------------------
+
+/**
+ * The newest entry each audit chain has ever had, written in the same
+ * transaction that appends it (and under the same per-chain lock).
+ *
+ * `audit_log` alone cannot say that a chain once had entries: an emptied chain
+ * is indistinguishable from a new one, and the next append would start again at
+ * seq 1 with no predecessor (#3363). This row is that memory. `log()` refuses
+ * to append to a chain that is empty, or whose tip is older than this head,
+ * where this row says otherwise. Retention never deletes the tip, so for a
+ * running system the two never disagree; only tampering or a lost tip does.
+ *
+ * `chain_key` is the hub id, or 'platform' for the hub-less chain.
+ */
+export const auditChainHeads = pgTable('audit_chain_heads', {
+  chainKey: text('chain_key').primaryKey(),
+  seq: bigint('seq', { mode: 'number' }).notNull(),
+  entryHash: text('entry_hash').notNull(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+})

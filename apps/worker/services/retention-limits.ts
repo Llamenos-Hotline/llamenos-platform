@@ -22,15 +22,24 @@ export interface RetentionLimits {
   maxDays: number
 }
 
-/** Days. Floors are 30 across the board: the shortest window the API ever accepted. */
+/** Days. Floors are 30 across the board (the shortest window the API ever accepted), except the audit log's. */
 const FLOOR_DAYS = 30
 const YEAR = 365
+
+/**
+ * Floors no operator row can lower. The audit log must outlast the records it
+ * describes, so it keeps a chain's history for at least two years, however the
+ * platform's own floor rows are set (#3363).
+ */
+export const RETENTION_HARD_FLOORS: Partial<Record<RetentionCategory, number>> = {
+  audit_log: 2 * YEAR,
+}
 
 export const RETENTION_STARTING_LIMITS: Record<RetentionCategory, RetentionLimits> = {
   call_records: { floorDays: FLOOR_DAYS, defaultDays: YEAR, maxDays: 3 * YEAR },
   notes: { floorDays: FLOOR_DAYS, defaultDays: 2 * YEAR, maxDays: 7 * YEAR },
   messages: { floorDays: FLOOR_DAYS, defaultDays: 180, maxDays: 2 * YEAR },
-  audit_log: { floorDays: FLOOR_DAYS, defaultDays: 2 * YEAR, maxDays: 7 * YEAR },
+  audit_log: { floorDays: 2 * YEAR, defaultDays: 2 * YEAR, maxDays: 7 * YEAR },
   records: { floorDays: FLOOR_DAYS, defaultDays: 2 * YEAR, maxDays: 7 * YEAR },
   identities: { floorDays: FLOOR_DAYS, defaultDays: 180, maxDays: YEAR },
   bans: { floorDays: FLOOR_DAYS, defaultDays: YEAR, maxDays: 3 * YEAR },
@@ -54,7 +63,7 @@ export function resolveLimits(
 ): RetentionLimits {
   const start = RETENTION_STARTING_LIMITS[category]
   return {
-    floorDays: row?.minRetentionDays ?? start.floorDays,
+    floorDays: Math.max(row?.minRetentionDays ?? start.floorDays, RETENTION_HARD_FLOORS[category] ?? 0),
     defaultDays: row?.defaultRetentionDays ?? start.defaultDays,
     maxDays: row?.maxRetentionDays ?? start.maxDays,
   }
