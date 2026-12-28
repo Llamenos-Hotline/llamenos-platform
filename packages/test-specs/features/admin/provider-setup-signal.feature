@@ -50,3 +50,9 @@ Feature: Signal Bridge Registration
     Given I am a signal registration volunteer
     When I POST to start Signal registration with SMS method
     Then the signal registration response is 403
+
+  Scenario: A hub's Signal admin cannot act on another hub's registration
+    Given the Signal admins of two hubs, the second hub having a Signal registration
+    When the first hub's Signal admin requests status, account details, verification and unregistration of that registration
+    Then every one of those Signal requests is refused with 403
+    And the second hub's Signal admin can read its status and account details and unregister it

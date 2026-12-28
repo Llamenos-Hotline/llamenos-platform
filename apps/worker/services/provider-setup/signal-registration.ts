@@ -414,6 +414,11 @@ export class SignalRegistrationService {
     }
   }
 
+  /** The hub a registration belongs to, for the caller to be authorized in. */
+  async getRegistrationHubId(registrationId: string): Promise<string> {
+    return (await this.loadRow(registrationId)).hubId
+  }
+
   /**
    * Get the current registration for a hub, if any.
    */
