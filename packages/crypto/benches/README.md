@@ -167,7 +167,11 @@ A re-record would only swap one set of sub-0.1% differences for another.
 
 One run of the whole target takes about 10 minutes alone; the gate's 3 repeats (the CI's
 `BENCH_GATE_REPEAT`) took about 27 minutes here (warm build cache), against the job's 45-minute limit (which
-also pays for checkout, toolchain and valgrind installs). The limit is unchanged.
+also pays for checkout, toolchain and valgrind installs). The limit is unchanged. Those three runs are
+the only measurements the job makes: the `measured-instructions-snapshot` artifact's `run-1.snapshot` and
+`run-2.snapshot` are what gate runs 1 and 2 measured (`check --measured=<file>` writes the same bytes
+`update` would), not two more `update` runs. Five measurements ran the job to 47-48 minutes and a
+CANCELLED check after the gate had passed (#4104).
 
 ### `hub_chain_verify` against the #3247 snapshot (+1.06%)
 
