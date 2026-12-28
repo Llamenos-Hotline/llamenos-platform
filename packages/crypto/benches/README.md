@@ -119,7 +119,7 @@ open: `v2::open_tier`, `v2::keyring_open_tier`) and C3 (#3282: opening a list:
 | `v2::rewrap_header` | `Keyring::rewrap`: one decapsulation, one encapsulation |
 | `v2::thread_mint_generation_1` | the server's mint, sealed in one call |
 | `v2::thread_mint` / `thread_adopt` | a client's generation 2; adopting it (record, signed reader set and signer standing of #4044, then the open) |
-| `v2::thread_verify_record` / `thread_check_reader_set` / `thread_check_signer_reads` | the three checks of an adopt, alone. **Cold**, like the grant rows: the context has answered nothing yet, so `thread_verify_record` (~150 M) and `thread_check_signer_reads` (~148 M) each include the chain-state verification the first question of a session pays. `thread_check_reader_set` (~0.35 M) asks the generation alone |
+| `v2::thread_verify_record` / `thread_check_reader_set` / `thread_check_signer_reads` | the three checks of an adopt, alone. **Cold**, like the grant rows: the context has answered nothing yet, so `thread_verify_record` (~150 M) and `thread_check_signer_reads` (~148 M) each include the chain-state verification the first question of a session pays. `thread_check_reader_set` (~0.36 M) asks the generation alone, and almost all of its count is glibc freeing the cold context the call drops: it moves with the setup's heap layout, not with the check (see the #4112 section below) |
 | `v2::index_key_wrap` / `index_key_open` | wrap, and open with its commitment check |
 | `v2::load_hub.links_470_epochs_1/30` | a client reloading a year-old hub that already holds N epochs: full chain verify, head check, and the key check of every held epoch |
 | `chains::hub_chain_verify.links_1000` | beside 100 and 470 |
@@ -221,6 +221,52 @@ fixture, the tree before and after, run back to back (this host, not the runner)
 The committed snapshot is not rewritten here: it is recorded from the runner (see above),
 and the change is inside the 2% tolerance (about -1.5% from it). Re-record it from the PR's
 own gate run when convenient.
+
+### `thread_check_reader_set`: +3.42% from setup heap layout, not measured work (#4112)
+
+The merge of #3634 (#4112, f7334fb48) moved `v2::thread_check_reader_set.gen_2` from 349,851
+to 361,832 instructions (+3.42%, past the 2% limit) and moved nothing else past it. The
+snapshot line takes 361,832 from the `measured-instructions-snapshot` artifact of main's gate
+run on that merge (run 52227722327, `run-1.snapshot`). The other 50 lines are unchanged.
+The `hub_chain_verify` rows stay at their pre-#3634 figures, about 1.50% above what the runner
+now measures for them, so a further ~0.5% saving there trips the gate and re-records them.
+
+**Not a regression in the measured call.** The bench body is `check_reader_set`:
+`signed_part` (borrows only) and a loop of `ct_hex_eq` over the served headers, then the drop
+of its `(HubContext, Generation)` input. #4112 changed only `Replay::epoch_pks` and
+`apply_group_epoch`. `Replay` exists only inside `hub_chain::replay` during
+`verify_hub_chain` and is not kept in `HubContext`, `HubChainVerified` or the context's memo,
+so neither the check nor the drop runs that code. The setup does run it: `thread_check_setup`
+verifies the hub chain repeatedly (`load_hub` and grant adoption for two keyrings, the mint,
+the context), and each `group_epoch` link now allocates and frees a ~1.2 KB `Vec<u8>` instead
+of a ~2.4 KB `String`. That changes how fragmented the heap is when the measured drop frees
+the context.
+
+**Where it moved.** The tree, not the runner:
+
+| Runner CPU (gate run) | Tree | `thread_check_reader_set.gen_2` |
+|---|---|---|
+| Intel Xeon 6975P-C (52027434193), 6973P-C (51898386074, 52164724125), Platinum 8573C (52189779587, 52210121136), AMD EPYC 9V74 (52176738316) | before #4112 | 349,851 in every run |
+| AMD EPYC 9V45 (52190062217), AMD EPYC 7763 (52210170232), Intel Platinum 8573C (52227722327, main) | #4112 | 361,832 in every run |
+
+The same row in the gate's image on an AMD Zen 3 host, with only #4112's line changed back
+and forth (callgrind profiles of both): 679,075 with the hex key and 301,748 with the byte key
+(-55.6%). Everything outside glibc's `malloc.c` is identical to the instruction in both
+profiles (30,045; `check_reader_set_of` itself is 105). The difference is in
+`malloc_consolidate` (351,752 -> 83,013) and `unlink_chunk` (148,492 -> 39,811); the other
+`malloc.c` functions move by under 100. glibc's free path is 96% (hex) and 90% (bytes) of the
+row on that host.
+
+**This row is layout-sensitive enough to keep failing for unrelated changes.** On that host,
+a change to code the measured call never runs moved it by 2.25x. On the runner the same change
+moved it 3.4%, and the AMD host and the runner already differ by 27% on one tree (above). Any
+change that alters what the setup allocates (hub chain verification, keyring construction,
+the mint) can move it past 2% again with no change to `check_reader_set`. The limit stays where
+it is. The row measures the drop because the bench consumes its input. Returning the input to
+a gungraun `teardown` would move the drop out of the measured region, leaving the check
+(at most ~30 k here). That changes what the row measures, so it is its own change with a re-recorded
+line. `thread_verify_record`, `thread_check_signer_reads` and the cold grant rows drop the same
+context but are ~150 M, so the drop is noise there.
 
 ### Wall clock
 
