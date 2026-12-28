@@ -16,7 +16,7 @@ import { getCircuitBreaker, resetAllCircuitBreakers } from '../../lib/circuit-br
 import { AllDialsFailedError } from '../../telephony/adapter'
 import { AsteriskAdapter } from '../../telephony/asterisk'
 import { ringIdentityStub } from '../helpers/ring-identity'
-import { scrapeValue } from '../helpers/metrics-scrape'
+import { scrapeText, scrapeValue } from '../helpers/metrics-scrape'
 
 type UnroutableReason = 'no-volunteers' | 'no-available-volunteers' | 'telephony-failure'
 /** The published `llamenos_calls_unroutable_total{reason}` series, read from the scrape. */
@@ -807,6 +807,15 @@ describe('startParallelRinging — total telephony provider outage (#1136)', () 
 
     expect(result).toEqual({ ringing: true, volunteersNotified: 1 })
     expect(getCircuitBreaker({ name: 'telephony:ringVolunteers:hub-b' }).getState()).toBe('closed')
+
+    // Per-hub isolation is a property of the registry; the SCRAPE carries one grouped series
+    // and no hub id (a metric label must never carry a per-entity value).
+    const scrape = await scrapeText()
+    expect(scrape).toContain('llamenos_circuit_breaker_state{name="telephony:ringVolunteers"} 1')
+    expect(scrape).toContain('llamenos_circuit_breakers_open{name="telephony:ringVolunteers"} 1')
+    expect(scrape).not.toMatch(/telephony:ringVolunteers:/)
+    expect(scrape).not.toContain('hub-a')
+    expect(scrape).not.toContain('hub-b')
   })
 
   it('still reports ringing:true for a partial failure — some legs succeeding is not a provider outage', async () => {
