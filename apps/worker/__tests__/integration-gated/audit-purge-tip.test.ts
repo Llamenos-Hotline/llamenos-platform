@@ -171,7 +171,7 @@ describe('the audit purge never deletes the chain tip (#3363)', () => {
     await fresh.raw`DELETE FROM audit_log WHERE hub_id = ${faulted}`
     for (const hubId of [faulted, healthy]) {
       await fresh.db.insert(schema.notes).values({
-        hubId, authorPubkey: ACTOR, encryptedContent: 'sealed', createdAt: ago(400),
+        hubId, authorPubkey: ACTOR, encryptedContent: 'sealed', createdAt: ago(800),
       })
     }
     const before = await scrapeValue('llamenos_retention_audit_failures_total')
