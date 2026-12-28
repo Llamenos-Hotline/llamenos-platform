@@ -764,7 +764,8 @@ providerSetup.get('/channel-assignments',
     description:
       'Instance administrators only (system:manage-hubs). The status is how deliveries are decided: "assigned" and ' +
       '"only-hub" (nothing assigned, one active hub) reach that hub; "archived-hub" (held by an archived hub) and ' +
-      '"unassigned" (nothing assigned, several active hubs) are refused with a 503 until an active hub is given them.',
+      '"unassigned" (nothing assigned and several active hubs, or released by a deleted hub) are refused with a 503 ' +
+      'until an active hub is given them.',
     responses: {
       200: {
         description: 'Channels, numbers and the active hubs',

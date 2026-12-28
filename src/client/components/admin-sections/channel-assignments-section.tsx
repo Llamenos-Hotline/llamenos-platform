@@ -151,12 +151,12 @@ export function ChannelAssignmentsSection() {
               className={SELECT_CLASS}
               aria-label={`${entry.number}: ${t('channelAssignments.hub')}`}
               data-testid={`number-assignment-select-${entry.number}`}
-              value={entry.hubId}
+              value={entry.hubId ?? ''}
               disabled={busy !== null}
               onChange={(e) => void change(entry.number, () => assignNumber({ number: entry.number, hubId: e.target.value || null }))}
             >
               <option value="">{t('channelAssignments.unassigned')}</option>
-              {entry.status === 'archived-hub' && <option value={entry.hubId}>{hubName(entry.hubId)}</option>}
+              {entry.status === 'archived-hub' && entry.hubId && <option value={entry.hubId}>{hubName(entry.hubId)}</option>}
               {active.map((h) => <option key={h.id} value={h.id}>{h.name}</option>)}
             </select>
           </div>

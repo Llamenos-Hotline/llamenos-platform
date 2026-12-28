@@ -1,5 +1,5 @@
 /**
- * What creating, archiving and reactivating a hub does to the channels and numbers
+ * What creating, archiving, reactivating and deleting a hub does to the channels and numbers
  * deliveries are bound by (#3954), and what an instance administrator is shown of
  * them. The invariant: a delivery reaches only the hub an instance administrator
  * gave its channel or number to (or the only active hub, when nothing was given),
@@ -110,6 +110,8 @@ const deliver = (channel: MessagingChannelType, number?: string) => bindDelivery
 
 const shown = async (channel: MessagingChannelType) => (await loadChannelAssignments(db)).channels.find((c) => c.channel === channel)
 const shownNumber = async (number: string) => (await loadChannelAssignments(db)).numbers.find((n) => n.number === number)
+
+const noSealedRecordings = { eraseForHub: async () => {} }
 
 describe('creating a hub', () => {
   it('the first hub keeps the channels nobody assigned, so the second hub does not stop them', async () => {
@@ -267,6 +269,101 @@ describe('archiving the only active hub', () => {
   })
 })
 
+describe('deleting a hub', () => {
+  it('releases what it held: refused and listed as unassigned, never handed to the hub left alone', async () => {
+    await configure(['telegram', 'signal', 'rcs'])
+    const { id: doomed } = await makeHub()
+    const { id: stays } = await makeHub() // the first hub keeps all three on this creation
+    await assignChannel(db, 'rcs', stays)
+    await assignNumber(db, '+15550100170', doomed)
+
+    const { released } = await service.purgeHub(doomed, noSealedRecordings)
+    expect(released).toEqual({ channels: ['signal', 'telegram'], numbers: ['+15550100170'] })
+
+    // One hub is left, and it gets none of what the deleted one held.
+    expect(await deliver('telegram')).toEqual({ status: 'unassigned' })
+    expect(await deliver('signal', '+15550100170')).toEqual({ status: 'unassigned' })
+    expect(await deliver('rcs')).toEqual({ status: 'bound', hubId: stays })
+    expect(await shown('telegram')).toMatchObject({ hubId: null, status: 'unassigned' })
+    expect(await shownNumber('+15550100170')).toMatchObject({ hubId: null, status: 'unassigned' })
+
+    // The instance administrator settles it, and deliveries resume where they say.
+    await assignChannel(db, 'telegram', stays)
+    await assignNumber(db, '+15550100170', stays)
+    expect(await deliver('telegram')).toEqual({ status: 'bound', hubId: stays })
+    expect(await deliver('signal', '+15550100170')).toEqual({ status: 'bound', hubId: stays })
+    expect(await shown('telegram')).toMatchObject({ hubId: stays, status: 'assigned' })
+    expect(await shownNumber('+15550100170')).toMatchObject({ hubId: stays, status: 'assigned' })
+  })
+
+  it('that was the only active hub: the next hub created receives none of its channels', async () => {
+    await configure(['telegram', 'rcs'])
+    const { id: only } = await makeHub()
+    expect(await deliver('telegram')).toEqual({ status: 'bound', hubId: only })
+
+    const { released } = await service.purgeHub(only, noSealedRecordings)
+    expect(released).toEqual({ channels: ['rcs', 'telegram'], numbers: [] })
+
+    const { id: next, kept } = await makeHub()
+    expect(kept).toBeUndefined()
+    expect(await heldBy(next)).toEqual([])
+    expect(await deliver('telegram')).toEqual({ status: 'unassigned' })
+    expect(await deliver('rcs')).toEqual({ status: 'unassigned' })
+    expect(await shown('rcs')).toMatchObject({ hubId: null, status: 'unassigned' })
+
+    // Nor does a third hub's creation hand a released channel to the one that was alone.
+    expect((await makeHub()).kept).toBeUndefined()
+    expect(await heldBy(next)).toEqual([])
+  })
+
+  it('that was archived: what it kept is released, not passed on', async () => {
+    await configure(['telegram'])
+    const { id: only } = await makeHub()
+    await service.updateHub(only, { status: 'archived' })
+    const { id: next } = await makeHub()
+
+    expect((await service.purgeHub(only, noSealedRecordings)).released).toEqual({ channels: ['telegram'], numbers: [] })
+    expect(await deliver('telegram')).toEqual({ status: 'unassigned' })
+    expect(await heldBy(next)).toEqual([])
+  })
+
+  it('that held nothing releases nothing, and leaves the other hub what it had', async () => {
+    await configure(['telegram'])
+    const { id: stays } = await makeHub()
+    const { id: doomed } = await makeHub()
+    expect((await service.purgeHub(doomed, noSealedRecordings)).released).toBeUndefined()
+    expect(await deliver('telegram')).toEqual({ status: 'bound', hubId: stays })
+  })
+
+  it("drops a number only its own provider account reached: it routed nothing of the deployment's", async () => {
+    await configure(['signal'])
+    const { id: doomed } = await makeHub()
+    const { id: stays } = await makeHub()
+    await assignChannel(db, 'signal', stays)
+    await replaceDeclaredNumbers(db, doomed, ['+15550100171'], 'hub')
+
+    expect((await service.purgeHub(doomed, noSealedRecordings)).released).toBeUndefined()
+    expect(await shownNumber('+15550100171')).toBeUndefined()
+    expect(await deliver('signal', '+15550100171')).toEqual({ status: 'bound', hubId: stays })
+  })
+
+  it('leaves a released number to the instance administrator alone, and a released channel to instance authority', async () => {
+    await configure(['telegram'])
+    const { id: doomed } = await makeHub()
+    const { id: stays } = await makeHub()
+    await assignNumber(db, '+15550100172', doomed)
+    await service.purgeHub(doomed, noSealedRecordings)
+
+    // A hub administrator declaring it would not make it the hub's to receive on.
+    await expect(replaceDeclaredNumbers(db, stays, ['+15550100172'], 'hub')).rejects.toMatchObject({ status: 409 })
+    expect(await deliver('telegram', '+15550100172')).toEqual({ status: 'unassigned' })
+    // Instance authority takes both, by the hub's own declarations too.
+    await db.transaction((tx) => replaceDeclaredNumbers(tx, stays, ['+15550100172'], 'platform'))
+    expect(await db.transaction((tx) => replaceAssignedChannels(tx, stays, ['telegram']))).toEqual(['telegram'])
+    expect(await deliver('telegram', '+15550100172')).toEqual({ status: 'bound', hubId: stays })
+  })
+})
+
 describe('reactivating a hub', () => {
   it('while another is the only active hub: that one keeps its implicit channels, and the change is reported', async () => {
     await configure(['telegram', 'rcs'])
@@ -415,8 +512,6 @@ describe('what the instance administrator is shown', () => {
  * "no hub yet", so none kept anything and every channel was refused.
  */
 describe('concurrent hub changes', () => {
-  const noSealedRecordings = { eraseForHub: async () => {} }
-
   /** A founder is made first, so what runs concurrently is only the creation. */
   async function hubToCreate() {
     const founder = await insertHubFounder(db)
@@ -444,7 +539,7 @@ describe('concurrent hub changes', () => {
 
     const rows = await assignments()
     expect(rows.map((r) => r.channel)).toEqual(['rcs', 'signal', 'telegram'])
-    const keepers = new Set(rows.map((r) => r.hubId))
+    const keepers = new Set(rows.flatMap((r) => r.hubId ?? []))
     expect(keepers.size).toBe(1)
     const [keeper] = keepers
     // The keeper is the first hub committed: the creation that made the second one
@@ -475,21 +570,21 @@ describe('concurrent hub changes', () => {
       ])
       expect(settled.flatMap((s) => s.status === 'rejected' ? [describeFailure(s.reason)] : [])).toEqual([])
 
-      // Either order is a correct outcome: deleted first, the first new hub keeps
-      // the channels; created first, the sole hub kept them and they went with it.
-      // Never half of each, and never a channel held by the deleted hub.
-      const rows = await assignments()
-      expect(rows.some((r) => r.hubId === sole)).toBe(false)
-      if (rows.length > 0) {
-        expect(rows.map((r) => r.channel)).toEqual(['rcs', 'telegram'])
-        expect(new Set(rows.map((r) => r.hubId)).size).toBe(1)
-        expect(pending.map((p) => p.id)).toContain(rows[0].hubId)
-      }
+      // Whichever came first, the sole hub held the channels until it was deleted
+      // (kept by a creation, or by the deletion itself), so they are released:
+      // never held by the deleted hub, never handed to one of the new ones.
+      expect(await assignments()).toEqual([
+        { channel: 'rcs', hubId: null },
+        { channel: 'telegram', hubId: null },
+      ])
     }
   }, 60_000)
 
   it('assigning a channel to a hub while it is deleted is refused as no such hub, never a database error', async () => {
     await configure(['telegram'])
+    // The hub deleted each round is not alone, so only the assignment can give it the channel.
+    await makeHub()
+    await makeHub()
     for (let round = 0; round < 20; round++) {
       const { id: doomed } = await makeHub()
       const settled = await Promise.allSettled([

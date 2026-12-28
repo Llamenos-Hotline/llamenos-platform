@@ -17,8 +17,8 @@
  * 3. Otherwise the deployment's only active hub.
  *
  * The delivery reaches that hub if it is active. It is refused, and the provider
- * told to retry, when the hub is archived (what it held is never handed to another
- * hub) or when nothing is assigned and several hubs are active. The instance
+ * told to retry, when the hub is archived or was deleted (what it held is never
+ * handed to another hub) or when nothing is assigned and several hubs are active. The instance
  * administrator is shown the same decision (`deliveryStatus`), so a channel never
  * shows as working while its deliveries are refused.
  *
@@ -46,9 +46,9 @@ export async function bindDeliveryToHub(
   channel: MessagingChannelType,
   target: DeliveryTarget,
 ): Promise<HubBinding> {
-  const { assignedHubId, activeHubIds } = await services.hubs.getMessagingAssignment(channel, target.number)
-  const status = deliveryStatus(assignedHubId, activeHubIds)
-  if (assignedHubId !== null) return { status: status === 'assigned' ? 'bound' : 'archived-hub', hubId: assignedHubId }
+  const { held, activeHubIds } = await services.hubs.getMessagingAssignment(channel, target.number)
+  const status = deliveryStatus(held, activeHubIds)
+  if (held?.hubId) return { status: status === 'assigned' ? 'bound' : 'archived-hub', hubId: held.hubId }
   const [only] = activeHubIds
   return status === 'only-hub' && only !== undefined ? { status: 'bound', hubId: only } : { status: 'unassigned' }
 }

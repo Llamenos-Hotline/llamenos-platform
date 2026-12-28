@@ -159,8 +159,10 @@ export const TABLE_LIFETIMES: Record<string, Lifetime> = {
   sealed_document_headers: owned('hub'),
   hub_chain_links: owned('hub'),
   hub_incidents: owned('hub'),
-  hub_numbers: owned('hub'),
-  channel_assignments: owned('hub'),
+  // Instance routing records: a deleted hub releases them, unassigned, rather than
+  // taking them with it (#4013).
+  hub_numbers: owned('platform'),
+  channel_assignments: owned('platform'),
   hub_onboarding_state: owned('hub'),
   hub_pending_members: owned('hub'),
   // The inviter-signed records behind a pending member (#3142): FK-cascaded from

@@ -8,10 +8,11 @@
  * others were orphaned for every purged hub. This test derives the set from the
  * schema and fails for the next one.
  *
- * One shape is deliberately not covered: a table whose rows are a queue that must
- * outlive the hub row (`PURGE_HUB_OUTLIVES_HUB_TABLES`). It is declared in the
- * service, and the last test here holds the declaration to its promise — a real
- * hub-scoped table, no cascade from `hubs`, and a TTL lifetime naming its drainer.
+ * Two shapes are deliberately not covered, each declared in the service and held to
+ * its promise by a test here: a queue that must outlive the hub row
+ * (`PURGE_HUB_OUTLIVES_HUB_TABLES`: no cascade from `hubs`, a TTL lifetime naming its
+ * drainer), and an instance routing record the deletion releases rather than removes
+ * (`PURGE_HUB_RELEASED_TABLES`: its foreign key to `hubs` sets null).
  */
 import { describe, expect, it } from 'vitest'
 import { readFileSync } from 'node:fs'
@@ -19,7 +20,7 @@ import path from 'node:path'
 import { is } from 'drizzle-orm'
 import { getTableConfig, PgTable } from 'drizzle-orm/pg-core'
 import * as schema from '../../db/schema'
-import { PURGE_HUB_NO_FK_TABLES, PURGE_HUB_OUTLIVES_HUB_TABLES } from '../../services/hubs'
+import { PURGE_HUB_NO_FK_TABLES, PURGE_HUB_OUTLIVES_HUB_TABLES, PURGE_HUB_RELEASED_TABLES } from '../../services/hubs'
 import { TABLE_LIFETIMES } from '../../services/retention-lifetimes'
 
 const hubsSource = readFileSync(path.resolve(__dirname, '../../services/hubs.ts'), 'utf8')
@@ -37,10 +38,11 @@ function deletedByName(): Set<string> {
 describe('purgeHub covers every hub-scoped table', () => {
   const tables = Object.entries(schema).filter(([, v]) => is(v, PgTable)) as [string, PgTable][]
 
-  it('a table with a hub_id is cascaded from hubs, deleted by name, listed, outlives the hub by declaration, or cascaded from a parent that is', () => {
+  it('a table with a hub_id is cascaded from hubs, deleted by name, listed, outlives or is released by declaration, or cascaded from a parent that is', () => {
     const byName = deletedByName()
     const listed = new Set<string>(PURGE_HUB_NO_FK_TABLES)
     const outlives = new Set<string>(PURGE_HUB_OUTLIVES_HUB_TABLES)
+    const releasedTables = new Set<string>(PURGE_HUB_RELEASED_TABLES)
     const uncovered: string[] = []
     for (const [identifier, table] of tables) {
       const config = getTableConfig(table)
@@ -51,7 +53,7 @@ describe('purgeHub covers every hub-scoped table', () => {
       })
       // A child whose parent is covered goes with it.
       const cascadedFromParent = config.foreignKeys.some((fk) => fk.onDelete === 'cascade')
-      if (cascadedFromHub || cascadedFromParent || byName.has(identifier) || listed.has(config.name) || outlives.has(config.name)) continue
+      if (cascadedFromHub || cascadedFromParent || byName.has(identifier) || listed.has(config.name) || outlives.has(config.name) || releasedTables.has(config.name)) continue
       uncovered.push(config.name)
     }
     expect(uncovered).toEqual([])
@@ -85,6 +87,15 @@ describe('purgeHub covers every hub-scoped table', () => {
       expect(cascadedFromHub, `${name} cascades from hubs, so it cannot outlive the hub`).toBe(false)
       const lifetime = TABLE_LIFETIMES[name]
       expect(lifetime?.kind, `${name} must declare a ttl lifetime naming its drainer`).toBe('ttl')
+    }
+  })
+
+  /** A released row survives its hub naming no hub: only a foreign key that sets null guarantees that. */
+  it('a table the deletion releases sets its hub_id null when the hub row goes', () => {
+    const real = new Map(tables.map(([, t]) => [getTableConfig(t).name, getTableConfig(t)]))
+    for (const name of PURGE_HUB_RELEASED_TABLES) {
+      const fromHubs = real.get(name)?.foreignKeys.filter((fk) => getTableConfig(fk.reference().foreignTable).name === 'hubs')
+      expect(fromHubs?.map((fk) => fk.onDelete), name).toEqual(['set null'])
     }
   })
 })

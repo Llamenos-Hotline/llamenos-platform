@@ -1592,12 +1592,17 @@ describe('HubService.deleteHub', () => {
     const { db, service } = setup()
     db.$setSelectResult([makeHub()])
 
-    // deleteHub transaction uses execute, select, and delete — mock all
+    // deleteHub transaction uses execute, select, update and delete — mock all
     const tx = {
       execute: vi.fn().mockResolvedValue([]),
       select: vi.fn().mockReturnValue({
         from: vi.fn().mockReturnValue({
-          where: vi.fn().mockResolvedValue([]),
+          where: vi.fn().mockReturnValue(Object.assign(Promise.resolve([]), { for: vi.fn().mockResolvedValue([]) })),
+        }),
+      }),
+      update: vi.fn().mockReturnValue({
+        set: vi.fn().mockReturnValue({
+          where: vi.fn().mockReturnValue({ returning: vi.fn().mockResolvedValue([]) }),
         }),
       }),
       delete: vi.fn().mockReturnValue({

@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, notInArray, sql } from 'drizzle-orm'
+import { and, asc, eq, inArray, isNull, notInArray, sql } from 'drizzle-orm'
 import type {
   AssignedNumber,
   ChannelAssignmentStatus,
@@ -28,10 +28,20 @@ export interface HubNumber {
   providerConfigId: string | null
 }
 
-function fromRow(row: typeof hubNumbers.$inferSelect): HubNumber {
+/**
+ * Who instance authority's row says a channel or a number belongs to. A null
+ * `hubId` is a released one: the hub that held it was deleted, and no hub takes it
+ * until an instance administrator says which ({@link releaseHubHoldings}). No
+ * row at all is different: nobody has said anything.
+ */
+export interface Holding {
+  hubId: string | null
+}
+
+function fromRow(row: typeof hubNumbers.$inferSelect, hubId: string): HubNumber {
   return {
     id: row.id,
-    hubId: row.hubId,
+    hubId,
     number: row.number,
     source: row.source as HubNumberSource,
     scope: row.scope as HubNumberScope,
@@ -59,6 +69,10 @@ function numberTakenError(): ServiceError {
   return new ServiceError(409, 'That number already belongs to another hub')
 }
 
+function numberReleasedError(): ServiceError {
+  return new ServiceError(409, 'That number belonged to a deleted hub. An instance administrator must give it to a hub.')
+}
+
 /**
  * The numbers a hub answers on, oldest first. The first is the hub's primary
  * number (`Hub.phoneNumber`).
@@ -72,9 +86,11 @@ export async function loadHubNumbers(db: Executor, hubIds: readonly string[]): P
     .where(inArray(hubNumbers.hubId, [...hubIds]))
     .orderBy(asc(hubNumbers.createdAt), asc(hubNumbers.number))
   for (const row of rows) {
-    const list = byHub.get(row.hubId) ?? []
-    list.push(fromRow(row))
-    byHub.set(row.hubId, list)
+    const { hubId } = row
+    if (hubId === null) continue // never: a released number matches no hub id
+    const list = byHub.get(hubId) ?? []
+    list.push(fromRow(row, hubId))
+    byHub.set(hubId, list)
   }
   return byHub
 }
@@ -92,7 +108,8 @@ function mayReplace(scope: HubNumberScope, row: Pick<HubNumber, 'source' | 'scop
  * hub — unless instance authority is claiming a number that only another hub's
  * own administrator declared, which it outranks (otherwise a hub administrator
  * could squat an instance's number and block its rightful hub from ever
- * declaring it). A provisioned number is never taken: it was bought.
+ * declaring it). A provisioned number is never taken: it was bought. A number
+ * released by a deleted hub is instance authority's alone to give.
  */
 async function claim(
   db: Executor,
@@ -109,10 +126,10 @@ async function claim(
       }
       return
     }
-    if (scope === 'platform' && held.source === 'declared' && held.scope === 'hub') {
+    if (scope === 'platform' && (held.hubId === null || (held.source === 'declared' && held.scope === 'hub'))) {
       await db.delete(hubNumbers).where(eq(hubNumbers.id, held.id))
     } else {
-      throw numberTakenError()
+      throw held.hubId === null ? numberReleasedError() : numberTakenError()
     }
   }
   await insertOne(db, hubId, number, 'declared', scope, null, createdAt)
@@ -219,15 +236,17 @@ export async function recordProvisionedNumber(
   const number = requireE164(rawNumber)
   const [existing] = await db.select().from(hubNumbers).where(eq(hubNumbers.number, number)).limit(1)
   if (existing) {
-    if (existing.hubId !== hubId) throw numberTakenError()
-    return
+    if (existing.hubId === hubId) return
+    if (existing.hubId !== null) throw numberTakenError()
+    // Released by a deleted hub, and since bought again on this hub's own account.
+    await db.delete(hubNumbers).where(eq(hubNumbers.id, existing.id))
   }
   await insertOne(db, hubId, number, 'provisioned', 'hub', providerConfigId)
 }
 
 /**
- * The number row a dialled number resolves to, or null. `rawNumber` is
- * normalised first. A `hub`-scope number resolves only for a call delivered
+ * Who a dialled number resolves to, or null when it resolves by no row. `rawNumber`
+ * is normalised first. A released number resolves to no hub (`hubId` null). A `hub`-scope number resolves only for a call delivered
  * through that hub's own provider account (`deliveredByHub`): a call the
  * platform account delivered can reach only numbers instance authority set.
  */
@@ -235,19 +254,19 @@ export async function findRoutableNumber(
   db: Executor,
   rawNumber: string,
   deliveredByHub: string | undefined,
-): Promise<HubNumber | null> {
+): Promise<Holding | null> {
   const number = normalizeE164(rawNumber)
   if (!number) return null
   const [row] = await db.select().from(hubNumbers).where(eq(hubNumbers.number, number)).limit(1)
   if (!row) return null
   if (row.scope === 'hub' && row.hubId !== deliveredByHub) return null
-  return fromRow(row)
+  return { hubId: row.hubId }
 }
 
-/** The hub instance authority assigned `channel` to, if any. */
-export async function findAssignedHub(db: Executor, channel: MessagingChannelType): Promise<string | null> {
+/** What instance authority's assignment of `channel` says, or null when there is none. */
+export async function findChannelHolding(db: Executor, channel: MessagingChannelType): Promise<Holding | null> {
   const [row] = await db.select().from(channelAssignments).where(eq(channelAssignments.channel, channel)).limit(1)
-  return row?.hubId ?? null
+  return row ? { hubId: row.hubId } : null
 }
 
 /** The channels assigned to a hub. */
@@ -309,18 +328,20 @@ export async function loadActiveHubIds(db: Executor): Promise<string[]> {
 }
 
 /**
- * Whose deliveries on a channel or to a number are, from the hub instance authority
- * gave it to (`heldBy`, null for none) and the active hubs. This is the one rule:
- * `messaging/hub-binding.ts` delivers by it and the instance administrator is shown
- * it, so the screen never says a channel works while its deliveries are refused.
- * A hub that is archived keeps what it held, and nothing it held is handed to
- * another hub; with nothing held, the only active hub takes it.
+ * Whose deliveries on a channel or to a number are, from what instance authority
+ * holds for it (`held`, null when nothing) and the active hubs. This is the one
+ * rule: `messaging/hub-binding.ts` delivers by it and the instance administrator is
+ * shown it, so the screen never says a channel works while its deliveries are
+ * refused. A hub that is archived keeps what it held, a deleted one releases it,
+ * and neither is handed to another hub; with nothing held, the only active hub
+ * takes it.
  */
 export type DeliveryBinding = Extract<ChannelAssignmentStatus, 'assigned' | 'only-hub' | 'archived-hub' | 'unassigned'>
 
-export function deliveryStatus(heldBy: string | null, activeHubIds: readonly string[]): DeliveryBinding {
-  if (heldBy !== null) return activeHubIds.includes(heldBy) ? 'assigned' : 'archived-hub'
-  return activeHubIds.length === 1 ? 'only-hub' : 'unassigned'
+export function deliveryStatus(held: Holding | null, activeHubIds: readonly string[]): DeliveryBinding {
+  if (held === null) return activeHubIds.length === 1 ? 'only-hub' : 'unassigned'
+  if (held.hubId === null) return 'unassigned'
+  return activeHubIds.includes(held.hubId) ? 'assigned' : 'archived-hub'
 }
 
 /**
@@ -338,7 +359,7 @@ export function deliveryStatus(heldBy: string | null, activeHubIds: readonly str
 export async function loadChannelAssignments(db: Executor): Promise<ChannelAssignmentsResponse> {
   const [settings] = await db.select({ messagingConfig: systemSettings.messagingConfig }).from(systemSettings).limit(1)
   const activeHubIds = await loadActiveHubIds(db)
-  const assigned = new Map((await db.select().from(channelAssignments)).map((r) => [r.channel, r.hubId]))
+  const assigned = new Map((await db.select().from(channelAssignments)).map((r) => [r.channel, r]))
   const switches = new Map(
     activeHubIds.length === 0
       ? []
@@ -346,8 +367,9 @@ export async function loadChannelAssignments(db: Executor): Promise<ChannelAssig
         .map((r) => [r.hubId, (r.settings as Record<string, unknown> | null)?.channels]),
   )
   const channels = configuredChannels(settings?.messagingConfig).map(({ channel, identity }): ChannelIdentity => {
-    const hubId = assigned.get(channel) ?? null
-    const bound = deliveryStatus(hubId, activeHubIds)
+    const held = assigned.get(channel) ?? null
+    const hubId = held?.hubId ?? null
+    const bound = deliveryStatus(held, activeHubIds)
     // The hub its deliveries reach, when they reach one.
     const reaches = bound === 'assigned' ? hubId : bound === 'only-hub' ? activeHubIds[0] : null
     const status = reaches && !hubChannelSwitchedOn(switches.get(reaches), channel) ? 'switched-off' : bound
@@ -357,7 +379,7 @@ export async function loadChannelAssignments(db: Executor): Promise<ChannelAssig
   return {
     channels,
     numbers: numberRows.map((r): AssignedNumber => {
-      const bound = deliveryStatus(r.hubId, activeHubIds)
+      const bound = deliveryStatus(r, activeHubIds)
       return {
         number: r.number,
         hubId: r.hubId,
@@ -400,13 +422,13 @@ export async function assignChannel(
     return
   }
   await requireActiveHub(db, hubId)
-  const insert = db.insert(channelAssignments).values({ channel, hubId })
-  if (takeOver) {
-    await insert.onConflictDoUpdate({ target: channelAssignments.channel, set: { hubId } })
-    return
-  }
-  await insert.onConflictDoNothing()
-  if (await findAssignedHub(db, channel) !== hubId) {
+  // Without `takeOver`, only a released channel's row is taken: it is held by no hub.
+  await db.insert(channelAssignments).values({ channel, hubId }).onConflictDoUpdate({
+    target: channelAssignments.channel,
+    set: { hubId },
+    setWhere: takeOver ? undefined : isNull(channelAssignments.hubId),
+  })
+  if (!takeOver && (await findChannelHolding(db, channel))?.hubId !== hubId) {
     throw new ServiceError(409, `The ${channel} channel is already assigned to another hub`)
   }
 }
@@ -419,12 +441,12 @@ export async function assignChannel(
 export async function assignNumber(db: Executor, rawNumber: string, hubId: string | null): Promise<void> {
   const number = requireE164(rawNumber)
   const [held] = await db.select().from(hubNumbers).where(eq(hubNumbers.number, number)).limit(1)
-  if (held && held.hubId === hubId) {
-    await claim(db, held.hubId, number, 'platform')
+  if (held && hubId !== null && held.hubId === hubId) {
+    await claim(db, hubId, number, 'platform')
     return
   }
   if (held) {
-    if (held.source !== 'declared') throw new ServiceError(409, 'That number was bought through a provider for another hub')
+    if (held.hubId !== null && held.source !== 'declared') throw new ServiceError(409, 'That number was bought through a provider for another hub')
     await db.delete(hubNumbers).where(eq(hubNumbers.id, held.id))
   }
   if (hubId === null) return
@@ -473,4 +495,30 @@ export async function keepChannelsForSoleHub(db: Executor): Promise<HubKeptChann
   if (channels.length === 0) return null
   await db.insert(channelAssignments).values(channels.map((channel) => ({ channel, hubId }))).onConflictDoNothing()
   return { hubId, channels }
+}
+
+/** What a deleted hub released: held by no hub, refused until assigned. */
+export interface ReleasedHoldings {
+  channels: MessagingChannelType[]
+  numbers: string[]
+}
+
+/**
+ * Release what a hub holds, before it is deleted (#4013): its channels, and the
+ * numbers instance authority gave it, stay as rows held by no hub, so none of them
+ * passes to another hub by default. A number only the hub's own provider account
+ * reached (`hub` scope) is removed: it never routed what the deployment delivers,
+ * and the account goes with the hub. Returns what was released, or null when
+ * nothing was. Run it in the deletion's transaction.
+ */
+export async function releaseHubHoldings(db: Executor, hubId: string): Promise<ReleasedHoldings | null> {
+  const channels = await db.update(channelAssignments).set({ hubId: null })
+    .where(eq(channelAssignments.hubId, hubId))
+    .returning({ channel: channelAssignments.channel })
+  await db.delete(hubNumbers).where(and(eq(hubNumbers.hubId, hubId), eq(hubNumbers.scope, 'hub')))
+  const numbers = await db.update(hubNumbers).set({ hubId: null })
+    .where(eq(hubNumbers.hubId, hubId))
+    .returning({ number: hubNumbers.number })
+  if (channels.length === 0 && numbers.length === 0) return null
+  return { channels: channels.map((r) => r.channel).sort(), numbers: numbers.map((r) => r.number).sort() }
 }

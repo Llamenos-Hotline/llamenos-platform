@@ -48,7 +48,7 @@ function makeFormAdapter(): MessagingAdapter {
 function makeServices() {
   return {
     audit: { log: vi.fn().mockResolvedValue(undefined) },
-    hubs: { getMessagingAssignment: vi.fn().mockResolvedValue({ assignedHubId: 'hub-test', activeHubIds: ['hub-test'] }) }, messagingConfig: { getMessagingConfig: vi.fn().mockResolvedValue(null) },
+    hubs: { getMessagingAssignment: vi.fn().mockResolvedValue({ held: { hubId: 'hub-test' }, activeHubIds: ['hub-test'] }) }, messagingConfig: { getMessagingConfig: vi.fn().mockResolvedValue(null) },
     blasts: {
       handleSubscriberKeyword: vi.fn().mockResolvedValue(undefined),
       getBlastSettings: vi.fn().mockResolvedValue({ subscribeKeyword: 'JOIN' }),
