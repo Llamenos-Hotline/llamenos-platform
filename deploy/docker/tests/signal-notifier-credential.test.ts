@@ -287,8 +287,19 @@ describe('Signal notifier credential and address: one name each, end to end (#33
    * "optional" is a decision and a new variable is required until someone makes it.
    */
   describe('every variable the sidecar reads is deployed (#3422)', () => {
-    /** Read with a working default: the sidecar starts without them. */
-    const OPTIONAL = new Set(['PORT', 'SIGNAL_BRIDGE_URL', 'SIGNAL_BRIDGE_API_KEY', 'SIGNAL_REGISTERED_NUMBER'])
+    /**
+     * Read with a working default: the sidecar starts without them. SIGNAL_NOTIFIER_TRUSTED_PROXIES
+     * is one: empty (the default) is the secure setting, the limiter keys on the peer address
+     * and believes no forwarded header; it is an address list, not a secret, so nothing may
+     * generate or demand a value. The base compose file still passes it (checked above).
+     */
+    const OPTIONAL = new Set([
+      'PORT',
+      'SIGNAL_BRIDGE_URL',
+      'SIGNAL_BRIDGE_API_KEY',
+      'SIGNAL_REGISTERED_NUMBER',
+      'SIGNAL_NOTIFIER_TRUSTED_PROXIES',
+    ])
     /** Rotation slots: empty means "no rotation in progress". */
     const isRotationSlot = (name: string) => name.endsWith('_PREVIOUS')
     const REQUIRED = SIDECAR_READS.filter((n) => !OPTIONAL.has(n) && !isRotationSlot(n))
