@@ -18,7 +18,7 @@ import { afterAll, describe, expect, it, spyOn } from 'bun:test'
 import { and, eq, inArray, isNull, sql } from 'drizzle-orm'
 import { ed25519, x25519 } from '@noble/curves/ed25519.js'
 import { ml_kem768_x25519 } from '@noble/post-quantum/hybrid.js'
-import { bytesToHex, randomBytes } from '@noble/hashes/utils.js'
+import { bytesToHex, hexToBytes, randomBytes } from '@noble/hashes/utils.js'
 import '../../db/pg-array-patch'
 import { createDatabase } from '../../db'
 import { auditLog, auditUserKeys, envelopeRevocationJobs, groupGrants, hubs, indexKeyWraps, sealedDocumentHeaders, sigchainLinks, threadKeyGenerations, users } from '../../db/schema'
@@ -39,6 +39,7 @@ import type { GroupGrant, HubTier, HubValueType, SealedHeader, SealedTier, Store
 import { ADMINS_GROUP, HUB_VALUE_SCHEMA_VERSION, HUB_VALUE_TYPE } from '@protocol/schemas/sealed'
 import { CATALOG_VERSION, DEFAULT_ROLES, expandPermissions } from '@shared/permissions'
 import { requireDatabaseUrl } from '../helpers/database-url'
+import { LABEL_V2_GRANT_SIG, LABEL_V2_GROUP_GRANT } from '@shared/crypto-labels'
 import { hubRolesDrift } from '../helpers/hub-roles-invariant'
 
 const db = createDatabase(requireDatabaseUrl())
@@ -513,6 +514,29 @@ describe('a restore that lost a group_epoch and its grants (#3729 rules 1–3)',
 
 const withRotationGrants = (caller: string, r: V2Rotation) => ({ caller, grants: r.grants })
 
+/**
+ * `grant` with ciphertext `ct` in place of its own, signed by `granter`'s
+ * device: what a member's client that wants a recipient left unable to open
+ * an epoch would upload. The grant AAD and signing message as the crate builds
+ * them (`grants.rs` `grant_aad`, `signing_message`; wire spec §2.8).
+ */
+function resignedWithCt(grant: GroupGrant, ct: string, owner: Client, granter: Client): GroupGrant {
+  const u16 = (n: number) => [n >> 8, n & 0xff]
+  const u32 = (n: number) => [(n >>> 24) & 0xff, (n >>> 16) & 0xff, (n >>> 8) & 0xff, n & 0xff]
+  const u64 = (n: number) => [...u32(Math.floor(n / 2 ** 32)), ...u32(n >>> 0)]
+  const lp = (b: Uint8Array) => [...u16(b.length), ...b]
+  const utf8 = (t: string) => new TextEncoder().encode(t)
+  const aad = [
+    ...lp(utf8(LABEL_V2_GROUP_GRANT)), ...u16(grant.format), ...lp(utf8(grant.hub)), ...hexToBytes(grant.group),
+    ...u32(grant.epoch), grant.rkind, ...lp(ml_kem768_x25519.keygen(owner.kemSeed).publicKey), ...lp(utf8(grant.ownerUser)), ...u32(0),
+  ]
+  const message = new Uint8Array([
+    ...utf8(LABEL_V2_GRANT_SIG), 0, ...aad, ...hexToBytes(grant.enc), ...hexToBytes(ct),
+    ...u64(grant.granterHead.seq), ...hexToBytes(grant.granterHead.hash), ...u64(grant.granterUserHead.seq), ...hexToBytes(grant.granterUserHead.hash),
+  ])
+  return { ...grant, ct, sig: bytesToHex(ed25519.sign(message, granter.signingSeed)) }
+}
+
 // After a removal the removing admin's client did not rotate for, any member of
 // the group may sign the rotation (#3609). Such an epoch is held only once an
 // active device of every member the epoch was made for has a grant: judged the
@@ -603,6 +627,63 @@ describe('a member-signed removal rotation (#3609)', () => {
     const forD = byAdmin.filter(g => g.ownerUser === d.pubkey)
     expect(forD.map(g => g.epoch).sort()).toEqual([1, 2])
     expect(await keys.putGrants(hubId, admin.pubkey, forD)).toBe(2)
+  }, 60_000)
+
+  it('a grant that does not open is reported by its reader’s device, and a role manager outside the group rotates it away (#3609 ruling)', async () => {
+    // The answering group, and a role manager who is not in it.
+    const admin = await makeClient('admin')
+    const manager = await makeClient('manager')
+    const b = await makeClient('b')
+    const c = await makeClient('c')
+    const r = await makeClient('r')
+    const { hubId } = await hubWithMembers(admin, b)
+    await appendSigned(hubId, admin, bundle('role-manager', ['hubs:manage-members']))
+    await appendSigned(hubId, admin, { type: 'role_grant', user: manager.pubkey, bundle: 'role-manager' })
+    for (const v of [c, r]) await appendSigned(hubId, admin, { type: 'role_grant', user: v.pubkey, bundle: 'role-volunteer' })
+    await admin.load(hubId)
+    const created = admin.call<V2Rotation>('rotateGroup', { hub: hubId, signerUserHead: admin.head, target: { kind: 'purpose', subject: 'perm:calls:answer' }, reason: 'create' })
+    await chain.append(hubId, created.link, withRotationGrants(admin.pubkey, created))
+    const answer = String(created.link.body.group)
+    await appendSigned(hubId, admin, { type: 'role_revoke', user: c.pubkey, bundle: 'role-volunteer' })
+
+    // `b` signs the removal rotation; `r`'s grant carries another grant's ciphertext.
+    await b.load(hubId)
+    b.call('adoptGrants', { hub: hubId, grants: await keys.grantsFor(hubId, b.pubkey) })
+    const rotation = b.call<V2Rotation>('rotateGroup', { hub: hubId, signerUserHead: b.head, target: { group: answer }, reason: 'removal' })
+    const own = rotation.grants.find(g => g.ownerUser === b.pubkey)!
+    const grants = rotation.grants.map(g => g.ownerUser === r.pubkey ? resignedWithCt(g, own.ct, r, b) : g)
+    await chain.append(hubId, rotation.link, { caller: b.pubkey, grants })
+    expect([...(await keys.chainView(hubId)).unheld]).toEqual([])
+
+    // `r`'s device cannot open its grant: `b`'s client put another grant's
+    // ciphertext in it and signed it, so the server's checks pass.
+    await r.load(hubId)
+    const { alerts } = r.call<{ alerts: { code: string }[] }>('adoptGrants', { hub: hubId, grants: await keys.grantsFor(hubId, r.pubkey) })
+    expect(alerts.map(a => a.code)).toEqual(['decryption_failed'])
+    const report = r.call<V2Rotation | null>('grantReport', { hub: hubId, signerUserHead: r.head })
+    expect(report?.link.body).toEqual({ type: 'grant_report', group: answer, epoch: 2 })
+    expect(report?.grants).toEqual([])
+    // Another member's device may not append it; its own device does.
+    expect(await chain.append(hubId, report!.link, { caller: b.pubkey }).catch(e => e)).toMatchObject({ status: 403, code: 'chain_not_signer' })
+    await chain.append(hubId, report!.link, { caller: r.pubkey })
+
+    // The server counts the epoch unheld from the chain: a seal to it is refused.
+    expect([...(await keys.chainView(hubId)).unheld]).toEqual([answer])
+    const sealed = await keys.sealFor(hubId, doc(hubId, 'reported'), 'hub', new TextEncoder().encode('x'), { groups: [{ group: answer }] }).catch(e => e)
+    expect((sealed as V2RejectedError).reason).toBe('epoch_unheld')
+
+    // The manager, outside the group, finds it due from the chain and rotates it with restore.
+    expect((await keys.currentEpochs(hubId)).groups.find(g => g.group === answer)!.members).not.toContain(manager.pubkey)
+    await manager.load(hubId)
+    const { pending } = manager.call<{ pending: { group: string; reason: string }[] }>('rotationPending', { hub: hubId, existing: await keys.grantIndex(hubId) })
+    // (`members` is also due, for `c`'s removal.)
+    expect(pending.filter(p => p.group === answer)).toEqual([expect.objectContaining({ group: answer, reason: 'restore' })])
+    const next = manager.call<V2Rotation>('rotateGroup', { hub: hubId, signerUserHead: manager.head, target: { group: answer }, reason: 'restore' })
+    await chain.append(hubId, next.link, withRotationGrants(manager.pubkey, next))
+    expect([...(await keys.chainView(hubId)).unheld]).toEqual([])
+    await r.load(hubId)
+    const after = r.call<{ adopted: { group: string; epoch: number }[]; alerts: unknown[] }>('adoptGrants', { hub: hubId, grants: await keys.grantsFor(hubId, r.pubkey) })
+    expect(after.adopted).toContainEqual({ group: answer, epoch: 3 })
   }, 60_000)
 
   it('a restore that lost it is replayed by another member and rotated away by a role manager', async () => {
