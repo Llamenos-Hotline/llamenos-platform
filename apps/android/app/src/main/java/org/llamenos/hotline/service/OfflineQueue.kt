@@ -116,6 +116,13 @@ class OfflineQueue @Inject constructor(
 
     private val queue: MutableList<QueuedOperation> = mutableListOf()
 
+    /**
+     * The identity [clear] last destroyed, until another sign-in. A request of that identity that
+     * was in flight when it was destroyed fails afterwards and asks to be queued: refused, or it
+     * would put a write back on the wiped disk (#3695).
+     */
+    private var destroyedIdentity: String? = null
+
     private val _pendingCount = MutableStateFlow(0)
 
     /** Number of operations waiting to be replayed. Observable by UI. */
@@ -150,7 +157,12 @@ class OfflineQueue @Inject constructor(
         // A different identity signing in (or this one unlocking) drops whatever another
         // identity queued, before anything is replayed or shown for it (#3695).
         scope.launch {
-            cryptoService.unlockedState.collect { dropOtherIdentities() }
+            cryptoService.unlockedState.collect { unlocked ->
+                // A sign-in is a new start for whoever signed in, the destroyed identity restored
+                // from a backup included.
+                if (unlocked) synchronized(queue) { destroyedIdentity = null }
+                dropOtherIdentities()
+            }
         }
         scope.launch {
             var wasOnline = networkMonitor.isOnline.value
@@ -169,11 +181,14 @@ class OfflineQueue @Inject constructor(
      * @param path API path (e.g., "/api/notes")
      * @param method HTTP method (POST, PUT, PATCH, DELETE)
      * @param body JSON-serialized request body, or null
+     * @param signedBy the identity the request was made as ([currentIdentity] read before it was
+     *   sent). A request that failed after another identity signed in is not that identity's to
+     *   queue.
      * @return The queued operation ID, or null when the operation is a liveness signal that
      *   must not be replayed (see [isLivenessSignal]), an identity-class write no offline
      *   queue may hold (see [isIdentityPath]), or one nobody is signed in to own
      */
-    fun enqueue(path: String, method: String, body: String?): String? {
+    fun enqueue(path: String, method: String, body: String?, signedBy: String? = currentIdentity()): String? {
         // A heartbeat says "still here, now". Replayed after a reconnect it would say it about a
         // moment that has passed, and against a clock-in that has since gone stale it can only be
         // refused (#2886). The sender simply beats again on its next tick.
@@ -182,7 +197,8 @@ class OfflineQueue @Inject constructor(
         // for a later replay (#4083).
         if (isIdentityPath(path)) return null
         // Bound to the identity that signs it: replay signs with whoever is signed in then.
-        val owner = cryptoService.signingPubkeyHex ?: return null
+        val owner = signedBy ?: return null
+        if (owner != currentIdentity()) return null
         val op = QueuedOperation(
             id = UUID.randomUUID().toString(),
             type = classifyOperation(path, method),
@@ -192,7 +208,10 @@ class OfflineQueue @Inject constructor(
             queuedAt = java.time.Instant.now().toString(),
             identity = owner,
         )
-        change { it.add(op) }
+        synchronized(queue) {
+            if (owner == destroyedIdentity) return null
+            change { it.add(op) }
+        }
         return op.id
     }
 
@@ -205,6 +224,8 @@ class OfflineQueue @Inject constructor(
      */
     suspend fun replay() {
         val api = apiService ?: return
+        // Before anything is counted or sent: another identity's writes are not this one's to replay.
+        dropOtherIdentities()
         if (_isReplaying.value || _pendingCount.value == 0) return
 
         _isReplaying.value = true
@@ -272,6 +293,7 @@ class OfflineQueue @Inject constructor(
      */
     fun clear() {
         synchronized(queue) {
+            destroyedIdentity = cryptoService.signingPubkeyHex
             queue.clear()
             publish()
             try {
@@ -281,6 +303,9 @@ class OfflineQueue @Inject constructor(
             }
         }
     }
+
+    /** The signing pubkey of the identity signed in now, or null while none is known. */
+    fun currentIdentity(): String? = cryptoService.signingPubkeyHex
 
     /**
      * Drop every operation another identity queued: any change to the queue does (see

@@ -104,6 +104,30 @@ class OfflineQueueIdentityTest {
     }
 
     @Test
+    fun `a request in flight when the identity is destroyed does not queue itself afterwards`() {
+        val queue = queueAgainst(ScriptedBackend { Answer(200, "{}") })
+        val signedBy = queue.currentIdentity() // read before the request goes, as ApiService does
+
+        queue.clear() // logout or a wipe, while the request is still going
+        val id = queue.enqueue(notePath, "POST", """{"encryptedContent":"late"}""", signedBy) // it fails now
+
+        assertNull(id)
+        assertEquals(emptyList<QueuedOperation>(), queue.getQueue())
+        assertNull("nothing written back to the wiped disk", stored())
+    }
+
+    @Test
+    fun `a request made as one identity is not queued for the one signed in when it fails`() {
+        val queue = queueAgainst(ScriptedBackend { Answer(200, "{}") })
+        val signedBy = queue.currentIdentity()
+        crypto.signedInAs("identity-b")
+
+        assertNull(queue.enqueue(notePath, "POST", "{}", signedBy))
+
+        assertEquals(emptyList<QueuedOperation>(), queue.getQueue())
+    }
+
+    @Test
     fun `an identity's own queued writes still replay after it locks and unlocks`() = runTest {
         val backend = ScriptedBackend { Answer(201, "{}") }
         val queue = queueAgainst(backend)

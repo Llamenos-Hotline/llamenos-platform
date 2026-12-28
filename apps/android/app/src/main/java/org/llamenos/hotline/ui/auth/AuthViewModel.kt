@@ -505,6 +505,7 @@ class AuthViewModel @Inject constructor(
                     }
                     is PinLockoutState.Wiped, is PinLockoutState.WipeIncomplete -> {
                         val incomplete = lockout is PinLockoutState.WipeIncomplete
+                        offlineQueue.clear()
                         _uiState.update {
                             it.copy(
                                 isLoading = false,
@@ -563,6 +564,8 @@ class AuthViewModel @Inject constructor(
                 // Record failed attempt for lockout tracking
                 val lockoutState = ks?.recordFailedAttempt()
                 val failedCount = ks?.getFailedAttemptCount() ?: 0
+                // The lockout wiped the store this identity's queued writes live in (#3695).
+                if (lockoutState is PinLockoutState.Wiped || lockoutState is PinLockoutState.WipeIncomplete) offlineQueue.clear()
 
                 val errorMsg = when (lockoutState) {
                     is PinLockoutState.LockedOut -> "Incorrect PIN. Locked out."

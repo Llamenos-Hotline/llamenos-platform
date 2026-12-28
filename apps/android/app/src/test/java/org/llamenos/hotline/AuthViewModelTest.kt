@@ -31,6 +31,7 @@ import org.llamenos.hotline.crypto.EncryptedDeviceKeys
 import org.llamenos.hotline.crypto.KeystoreService
 import org.llamenos.hotline.crypto.PinLockoutState
 import org.llamenos.hotline.service.DeviceRegistrationManager
+import org.llamenos.hotline.service.OfflineQueue
 import org.llamenos.hotline.service.PushRegistrationManager
 import org.llamenos.hotline.ui.auth.AuthUiState
 import org.llamenos.hotline.ui.auth.AuthViewModel
@@ -713,6 +714,27 @@ class AuthViewModelTest {
         assertEquals(0, state.failedAttempts)
         // Failed attempts accumulate toward lockout and a key wipe; a build fault must not feed them.
         verify(exactly = 0) { ks.recordFailedAttempt() }
+    }
+
+    /** #3695: the lockout wipe empties the store the queued writes are kept in, so it empties the queue. */
+    @Test
+    fun `the PIN lockout wipe forgets the queued writes`() = runTest {
+        val ks = lockoutTrackingKeystore()
+        every { ks.recordFailedAttempt() } returns PinLockoutState.Wiped
+        val queue = mockk<OfflineQueue>(relaxed = true)
+        val vm = AuthViewModel(
+            cryptoService, ks, biometricKeyStore, inviteRepository,
+            deviceRegistrationManager, pushRegistrationManager, webSocketService,
+            queue,
+        )
+        // A wrong PIN against the stored blob, with the native library absent, would be the
+        // missing-library path; the wipe state comes from a lockout seen before decrypting.
+        every { ks.checkLockoutState() } returns PinLockoutState.Wiped
+
+        vm.unlockWithPin("123456")
+
+        assertTrue(vm.uiState.value.isWiped)
+        verify(exactly = 1) { queue.clear() }
     }
 
     @Test
