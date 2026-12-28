@@ -20,12 +20,16 @@ import { ServiceError } from './service-error'
 export class EntitySchemaService {
   constructor(protected db: Database) {}
 
-  async getEntityTypes(hubId?: string): Promise<{
+  /**
+   * The entity types of `hubId`. `hubId` is required, not optional: with the
+   * filter dropped on `undefined` a request that named no hub answered with
+   * every hub's case schemas (#3683). A deployment-wide listing, if one is ever
+   * needed, is its own method behind its own permission, never "no hub id".
+   */
+  async getEntityTypes(hubId: string): Promise<{
     entityTypes: EntityTypeDefinition[]
   }> {
-    const rows = hubId !== undefined
-      ? await this.db.select().from(entityTypeDefinitions).where(eq(entityTypeDefinitions.hubId, hubId))
-      : await this.db.select().from(entityTypeDefinitions)
+    const rows = await this.db.select().from(entityTypeDefinitions).where(eq(entityTypeDefinitions.hubId, hubId))
     return {
       entityTypes: rows.map((r) => this.rowToEntityType(r)),
     }
@@ -299,12 +303,11 @@ export class EntitySchemaService {
     return { deleted: true }
   }
 
-  async getRelationshipTypes(hubId?: string): Promise<{
+  /** The relationship types of `hubId` — the hub is required, as for {@link getEntityTypes}. */
+  async getRelationshipTypes(hubId: string): Promise<{
     relationshipTypes: RelationshipTypeDefinition[]
   }> {
-    const rows = hubId !== undefined
-      ? await this.db.select().from(relationshipTypeDefinitions).where(eq(relationshipTypeDefinitions.hubId, hubId))
-      : await this.db.select().from(relationshipTypeDefinitions)
+    const rows = await this.db.select().from(relationshipTypeDefinitions).where(eq(relationshipTypeDefinitions.hubId, hubId))
     return {
       relationshipTypes: rows.map((r) => this.rowToRelationshipType(r)),
     }
