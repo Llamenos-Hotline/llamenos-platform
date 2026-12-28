@@ -15,7 +15,6 @@
 import { x25519 } from '@noble/curves/ed25519.js'
 import { caseSeal, contentSeal, deviceEncryptionSeed, shapeSeal, type CasePurpose, type Shape } from '@llamenos/crypto/ffi'
 import { bytesToHex, hexToBytes, utf8ToBytes } from '@shared/encoding'
-import { LABEL_DEVICE_ENCRYPTION_SEED } from '@shared/crypto-labels'
 import type { RecipientEnvelope } from '@shared/types'
 import type { SampleIdentity } from './sample-identities'
 
