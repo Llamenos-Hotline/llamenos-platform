@@ -119,7 +119,7 @@ open: `v2::open_tier`, `v2::keyring_open_tier`) and C3 (#3282: opening a list:
 | `v2::rewrap_header` | `Keyring::rewrap`: one decapsulation, one encapsulation |
 | `v2::thread_mint_generation_1` | the server's mint, sealed in one call |
 | `v2::thread_mint` / `thread_adopt` | a client's generation 2; adopting it (record, signed reader set and signer standing of #4044, then the open) |
-| `v2::thread_verify_record` / `thread_check_reader_set` / `thread_check_signer_reads` | the three checks of an adopt, alone. **Cold**, like the grant rows: the context has answered nothing yet, so `thread_verify_record` (~150 M) and `thread_check_signer_reads` (~148 M) each include the chain-state verification the first question of a session pays. `thread_check_reader_set` (~0.36 M) asks the generation alone, and almost all of its count is glibc freeing the cold context the call drops: it moves with the setup's heap layout, not with the check (see the #4112 section below) |
+| `v2::thread_verify_record` / `thread_check_reader_set` / `thread_check_signer_reads` | the three checks of an adopt, alone. **Cold**, like the grant rows: the context has answered nothing yet, so `thread_verify_record` (~150 M) and `thread_check_signer_reads` (~148 M) each include the chain-state verification the first question of a session pays. `thread_check_reader_set` (~0.69 M) asks the generation alone, and almost all of its count is glibc freeing the cold context the call drops: it moves with the setup's heap layout, not with the check (see the #4112 and #4130 sections below) |
 | `v2::index_key_wrap` / `index_key_open` | wrap, and open with its commitment check |
 | `v2::load_hub.links_470_epochs_1/30` | a client reloading a year-old hub that already holds N epochs: full chain verify, head check, and the key check of every held epoch |
 | `chains::hub_chain_verify.links_1000` | beside 100 and 470 |
@@ -267,6 +267,58 @@ a gungraun `teardown` would move the drop out of the measured region, leaving th
 (at most ~30 k here). That changes what the row measures, so it is its own change with a re-recorded
 line. `thread_verify_record`, `thread_check_signer_reads` and the cold grant rows drop the same
 context but are ~150 M, so the drop is noise there.
+
+### `index_key_wrap` +2.72% and `thread_check_reader_set` +91.06%: the drop of the context (#4130)
+
+#4130 (#3609, a member's removal rotation) moved two rows past the 2% limit. Both lines take
+their count from `run-1.snapshot` in the `measured-instructions-snapshot` artifact of its gate
+run 52280065095; the other 49 are unchanged. `v2::index_key_open.v1` rose by about the same
+amount as the wrap (+55,440) and stays inside the limit at +1.61%, so its line is unchanged too.
+
+| Row | Snapshot before | Runner, #4130 |
+|---|---|---|
+| `v2::index_key_wrap.v1` | 2,067,628 | 2,123,826 |
+| `v2::thread_check_reader_set.gen_2` | 361,832 | 691,311 |
+
+**Where it is.** Both benches consume their `HubContext`, so its drop is inside the measured
+region. Callgrind profiles of the base (3a656271c) and the head (aa7c50f89) in the gate's image
+put the increase there. On the host that made them the base's `thread_check_reader_set` reads
+361,832, the snapshot's own figure, and every other count it reproduces is within 0.04% of the runner's:
+
+| | `index_key_wrap` | `thread_check_reader_set` |
+|---|---|---|
+| Whole row | 2,067,336 -> 2,123,809 (+56,473) | 361,832 -> 691,281 (+329,449) |
+| Drop of `HubContext`, inclusive | 206,139 -> 261,974 (+55,835) | 350,564 -> 680,295 (+329,731) |
+| `malloc_consolidate` | 71,338 -> 109,893 | 114,190 -> 348,714 |
+| `unlink_chunk` | 28,875 -> 45,176 | 52,522 -> 146,922 |
+| Everything outside glibc's `malloc.c` | 1,806,037 -> 1,806,632 (+595) | 42,178 -> 42,730 (+552) |
+
+`free` itself costs the same on both sides. The +552 to +595 is the drop of the new, empty maps.
+The wrap and the reader-set check run the same instructions as before.
+
+**What moves it.** Four scratch builds, same image, none of them committed:
+
+| Tree | `index_key_wrap` | `thread_check_reader_set` |
+|---|---|---|
+| Base | 2,067,336 | 361,832 |
+| Base + the `departures` field of `EpochWindow`, never filled | 2,131,788 | 197,110 |
+| Base + every field #4130 keeps, never filled | 2,131,918 | 358,960 |
+| Base + the member-list copies `observe_membership` now makes | 2,074,855 | 197,286 |
+| Head | 2,123,809 | 691,281 |
+| Head without those copies | 2,131,846 | 358,960 |
+
+- **`index_key_wrap` is the cost of state the rule needs.** The empty `departures` field alone
+  brings the whole increase, and `index_key_open`'s with it (3,431,965 -> 3,496,659). A context
+  holds one `EpochWindow` per group, and a member's removal rotation is checked against the
+  departures recorded there, so the field has to be kept. It makes the map's nodes larger, and
+  glibc then does more consolidating when the context is freed.
+- **`thread_check_reader_set` is heap layout.** It reads anywhere from 197,110 to 691,281 over
+  these six trees, and no change has a consistent sign: the member-list copies lower it by 45%
+  on the base and raise it by 93% on the head. See the #4112 section for why this row does that.
+
+**Not avoidable work in production.** The member-list copies are the one candidate, and
+`chains::hub_chain_verify`, which runs them on every link, does not see them: taking them out of
+the head moves `links_100` by +0.05% and `links_1000` by -0.02%.
 
 ### Wall clock
 

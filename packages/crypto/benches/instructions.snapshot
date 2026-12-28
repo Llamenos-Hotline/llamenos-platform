@@ -45,7 +45,7 @@ records::seal_case_fields.fields_1400_two_readers	2520121
 v2::adopt_grants.grants_1	393742459
 v2::adopt_grants.grants_50	649058251
 v2::index_key_open.v1	3433254
-v2::index_key_wrap.v1	2067628
+v2::index_key_wrap.v1	2123826
 v2::keyring_open_list.records_100	317124239
 v2::keyring_open_list.records_50	158764540
 v2::keyring_open_tier.summary_180b	3784465
@@ -62,7 +62,7 @@ v2::seal_tier.summary_180b_recipients_1	1825822
 v2::seal_tier.summary_180b_recipients_4	7001082
 v2::seal_tier.summary_180b_recipients_8	13945573
 v2::thread_adopt.gen_2	5667639
-v2::thread_check_reader_set.gen_2	361832
+v2::thread_check_reader_set.gen_2	691311
 v2::thread_check_signer_reads.gen_2	148041261
 v2::thread_mint.gen_2	6898253
 v2::thread_mint_generation_1.server	4712627
