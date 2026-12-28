@@ -22,6 +22,11 @@
 #   BENCH_GATE_REPEAT  how many times to run the gate back to back (default 1).
 #                      Used to show the verdict is stable: every run must agree,
 #                      and a disagreement is reported as UNSTABLE and fails the job.
+#   BENCH_GATE_MEASURED_DIR  when set, run N also writes what it measured to
+#                      $BENCH_GATE_MEASURED_DIR/run-N.snapshot (the gate's
+#                      `--measured=`, the same bytes `update` would write), so a
+#                      later step can report the counts without measuring again
+#                      (#4104). The directory is created if missing.
 #   BENCH_GATE_CMD     the command to run (default: the real gate). Tests only.
 #
 # Exit codes of THIS script: 0 ok (or REGRESSION in report mode) · 1 REGRESSION in
@@ -32,6 +37,7 @@ mode="${BENCH_GATE_MODE:-report}"
 repeat="${BENCH_GATE_REPEAT:-1}"
 cmd="${BENCH_GATE_CMD:-bun packages/crypto/scripts/bench-gate.ts}"
 summary="${GITHUB_STEP_SUMMARY:-/dev/null}"
+measured_dir="${BENCH_GATE_MEASURED_DIR:-}"
 
 case "$mode" in report | enforce) ;; *)
   echo "::error title=bench gate COULD NOT RUN (not a regression)::BENCH_GATE_MODE must be report or enforce, got '$mode'"
@@ -42,12 +48,22 @@ if ! [[ "$repeat" =~ ^[1-9][0-9]*$ ]]; then
   echo "::error title=bench gate COULD NOT RUN (not a regression)::BENCH_GATE_REPEAT must be a positive integer, got '$repeat'"
   exit 2
 fi
+if [ -n "$measured_dir" ] && ! mkdir -p "$measured_dir"; then
+  echo "::error title=bench gate COULD NOT RUN (not a regression)::cannot create BENCH_GATE_MEASURED_DIR '$measured_dir'"
+  exit 2
+fi
 
 codes=()
 for ((i = 1; i <= repeat; i++)); do
   echo "::group::instruction gate, run $i of $repeat"
   out="$(mktemp)"
-  bash -c "$cmd" 2>&1 | tee "$out"
+  run_cmd="$cmd"
+  if [ -n "$measured_dir" ]; then
+    # A file left by an earlier invocation must never stand in for this run.
+    rm -f "$measured_dir/run-$i.snapshot"
+    run_cmd="$cmd --measured=$(printf '%q' "$measured_dir/run-$i.snapshot")"
+  fi
+  bash -c "$run_cmd" 2>&1 | tee "$out"
   rc="${PIPESTATUS[0]}"
   echo "::endgroup::"
   case "$rc" in 0 | 1 | 2) ;; *) rc=2 ;; esac
