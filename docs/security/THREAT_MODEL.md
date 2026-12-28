@@ -24,18 +24,18 @@ This document defines the threat model for Llamenos, a secure crisis response ho
 | Session tokens | Secret | Client memory, PostgreSQL (server) | 256-bit random, 8-hour TTL, revocable |
 | User sigchain | Integrity-Critical | PostgreSQL | Append-only, hash-chained, Ed25519-signed device authorization log |
 | PUK seed | Secret | HPKE-wrapped per device, stored server-side | Per-user key hierarchy with cascading lazy key rotation (CLKR) |
-| Hub key | Secret | HPKE-wrapped per member, client memory | Random 32 bytes; rotated on member departure |
+| Group epoch secrets | Secret | HPKE-sealed to each member device (and the hub's escrow key, if set), held only in the crate's keyring | Random per epoch; the public key is signed into the hub chain; rotated on removal ([PROTOCOL §2.7](../protocol/crypto/hub-keys-and-ws-encryption.md)) |
 | Audit logs | Operational | PostgreSQL | Admin-only access; IP hashes truncated to 96 bits; SHA-256 hash chain |
 | Telephony credentials | Secret | Environment variables / Kubernetes Secrets | Never in source control; never sent to client |
 | Recovery group shares | Secret | HPKE-wrapped per share holder, stored server-side | Shamir K-of-N; below-threshold shares reveal zero information |
 | Blast delivery records | Operational | PostgreSQL | Delivery status per recipient; message content is E2EE |
 | Entity evidence chains | Integrity-Critical | PostgreSQL (E2EE content, plaintext chain metadata) | Hash-linked custody chain; evidence content HPKE-wrapped |
-| Team/tag assignments | Encrypted-at-Rest | PostgreSQL | Team names hub-key encrypted; tag labels hub-key encrypted; slugs plaintext |
+| Team/tag vocabulary and assignments | Mixed | PostgreSQL | Team names, tag labels and categories sealed to the `members` group; tag slugs and team assignments plaintext ([Hub Vocabulary](#hub-vocabulary-under-reader-groups)) |
 | Platform ban records | Hashed | PostgreSQL | HMAC-SHA256 phone hashes; cross-hub aggregation for multi-number harassers |
 | Device wipe confirmations | Operational | PostgreSQL | Signed wipe acknowledgments (`LABEL_DEVICE_WIPE_SIG`) |
 | SAS verification records | Integrity-Critical | PostgreSQL | Verifier-signed audit entry; global per-device scope |
 | Role definitions (platform) | E2EE | PostgreSQL | Per-admin HPKE envelopes for name/description (`LABEL_PLATFORM_ROLE_NAME_ENCRYPT`) |
-| Role definitions (hub) | E2EE | PostgreSQL | Hub-key encrypted name/description (`LABEL_HUB_ROLE_ENCRYPT`) |
+| Role definitions (hub) | E2EE (confidentiality only) | PostgreSQL | Name/description sealed to the `members` group; permission set plaintext; [authorship is not protected](#hub-vocabulary-under-reader-groups) |
 | Erasure config | Plaintext | PostgreSQL | Per-hub delay hours; platform-enforced minimum floor |
 
 ## Adversary Profiles
@@ -217,20 +217,20 @@ flowchart TB
 | User → Other user's notes | Note content theft | E2EE — server has no plaintext; `notes:read-own` permission scoping; per-note HPKE wrapping |
 | User → Caller identification | PII exposure | No part of the caller's number (no last-four digits) is stored or sent to any volunteer; the number is sealed server-side for the life of the call and then only in the admin envelope |
 | Admin → Excessive data access | Insider threat | Audit logging of all admin actions; admin notes are separately encrypted |
-| WebSocket event injection | Fake call events | Server-signed events (clients verify server pubkey) + authenticated connections + hub key encryption |
+| WebSocket event injection | Fake call events | Server-signed events (clients verify server pubkey) + authenticated connections + relay frames sealed under a server-derived event key (no defence against the server itself) |
 | Device compromise → Other devices | Lateral movement | Sigchain-based device authorization — compromised device can be deauthorized without affecting others |
 | Blast message injection | Mass spam/phishing via bulk send | Permission-gated (`blasts:create`); per-channel rate limiting; delivery queue with status tracking |
 | Team membership manipulation | Privilege escalation via team join | `teams:manage` permission required; audit log entry for every membership change |
-| Tag-based information disclosure | Leak organizational taxonomy | Tag labels hub-key encrypted; server sees only slugs and HMAC blind indexes |
+| Tag-based information disclosure | Leak organizational taxonomy | Tag labels sealed to `members`, but the slug the server stores is usually derived from the label ([Hub Vocabulary](#hub-vocabulary-under-reader-groups)) |
 | Permission template import | Excessive privilege grant | Templates arrive as plaintext suggestions; admin must review and approve each permission before role creation |
 | Recovery group share collusion | PUK seed reconstruction | K-of-N Shamir threshold; configurable delay with rejection window; duress detection; sigchain-anchored group pubkey |
 | Entity relationship manipulation | False evidence chain links | Evidence custody chain with hash-linked entries; all evidence operations audit-logged |
 | Account erasure abuse | Coerced or premature data destruction | Configurable delay (24h–7d); emergency override requires co-approver Ed25519 signature; 4h hard minimum floor |
 | Device wipe abuse | Unauthorized remote key destruction | Wipe requires `erasure:admin` permission; signed wipe confirmation (`LABEL_DEVICE_WIPE_SIG`); audit-logged |
 | Cross-entity data leakage | Information leak between entity types | Entity records scoped to hub; 3-tier envelope model (summary/fields/pii) limits decryption surface per permission tier |
-| Role name reconnaissance | Organizational structure disclosure | Platform role names per-admin HPKE encrypted; hub role names hub-key encrypted; server never sees plaintext |
+| Role name reconnaissance | Organizational structure disclosure | Platform role names per-admin HPKE encrypted; hub role names sealed to the hub's `members` group; custom role names never reach the server in plaintext |
 | SAS verification MITM | False device identity confirmation | SAS derived from both pubkeys + out-of-band nonce; HKDF with `LABEL_SAS_DERIVE`; nonce never relayed via server |
-| Shift schedule information leak | Volunteer activity pattern disclosure | Shift names hub-key encrypted; clock-in heartbeat is server-side only; shift times plaintext for routing (accepted) |
+| Shift schedule information leak | Volunteer activity pattern disclosure | **Not mitigated for names:** shift and ring-group names are stored as typed (#1876); clock-in heartbeat is server-side only; shift times plaintext for routing (accepted) |
 
 ## Cryptographic Properties
 
@@ -250,7 +250,7 @@ flowchart TB
 | Recovery group integrity | Group pubkey anchored to user sigchain + share holder cross-signatures | Tamper-evident, server cannot substitute |
 | Erasure completeness | Crypto-shredding — per-user audit key destroyed; envelope revocation removes departed envelope entries | Forward-secure revocation |
 | Entity field confidentiality | 3-tier envelope model (summary/fields/pii) per entity | Per-tier HPKE wrapping |
-| Role metadata confidentiality | Platform roles: per-admin HPKE; Hub roles: hub-key symmetric | Domain-separated labels |
+| Role metadata confidentiality | Platform roles: per-admin HPKE; hub roles: `hub` tier sealed to `members` (confidentiality only, no writer signature) | Domain-separated labels |
 | Device authorization integrity | Sigchain — append-only, hash-chained, Ed25519-signed | Tamper-evident |
 | User key forward secrecy | PUK with CLKR — key rotation without re-encrypting historical data | Per-generation isolation |
 
@@ -283,7 +283,7 @@ This section documents what data can be obtained through legal process against v
 
 **Also obtainable (new with EP01-EP09):**
 - Blast delivery status records (recipient hashes, delivery timestamps, channel, status per delivery)
-- Team and tag IDs, slugs, and membership associations (names are hub-key encrypted — ciphertext only)
+- Team and tag IDs, tag slugs (usually derived from the tag label), and team membership associations (team names, tag labels and tag categories are ciphertext)
 - Erasure request metadata (timestamps, delay configuration, co-approver pubkey)
 - Recovery session metadata (session ID, share holder pubkeys, contribution timestamps — not share content)
 - Entity relationship metadata (record IDs, parent-child links, evidence chain hashes)
@@ -298,8 +298,8 @@ This section documents what data can be obtained through legal process against v
 - PUK seeds (HPKE-wrapped for each device — server has ciphertext only)
 - Operator's HMAC secret (not stored with hosting provider)
 - Recovery group shares (HPKE-wrapped per share holder — server has ciphertext only)
-- Role names and descriptions (E2EE — per-admin HPKE for platform roles, hub-key encrypted for hub roles)
-- Team names, tag labels, tag categories (hub-key encrypted)
+- Custom role names and descriptions (E2EE — per-admin HPKE for platform roles, sealed to the hub's `members` group for hub roles)
+- Team names, tag labels, tag categories (sealed to the `members` group; tag labels remain guessable from their slugs, listed above)
 - Entity field values (3-tier HPKE envelope encryption)
 - Blast message content (E2EE envelope encryption; only delivery metadata is plaintext)
 
@@ -339,9 +339,9 @@ This section documents what data can be obtained through legal process against v
 - Enable auto-lock on shorter timeout
 - Admin can remotely deauthorize device via sigchain + revoke sessions
 - Admin can trigger remote device wipe — server pushes key destruction + data wipe to the seized device (EP08)
-- Hub key rotation on departure excludes seized device
+- Revoking the device deletes its grants, and the groups whose epochs it held are rotated; nothing sealed after that rotation opens with what it held
 - Argon2id (64MB/3/4) applied automatically — no user action required
-- If seizure is detected, admin can initiate immediate account erasure with cryptographic cascade — hub keys rotated, PUK envelopes deleted, envelope revocation removes departed user's envelope entries
+- If seizure is detected, admin can initiate immediate account erasure with cryptographic cascade — the member is signed off the hub chain and groups rotated, PUK envelopes deleted, envelope revocation removes departed user's envelope entries
 
 ### Device Seizure (Admin)
 
@@ -435,7 +435,9 @@ A server compromise can serve modified client code that removes the pinning chec
 
 Every client decides who may read E2EE content from X25519 public keys **the server hands it**, and verifies none of them: the admin recipient from `/auth/me`, record recipients from `/records/:id/envelope-recipients`, a report assignee's device keys from `/reports/:id/assignee-envelopes`. `POST /api/devices/register` needs only an authenticated session — no proof of possession, no sigchain link — and overwrites the X25519 key of an existing device matched by its Ed25519 key (#2143, #2148).
 
-**Accepted for M1.** A compromised or compelled server, or anyone with database write access, can list a key of its own as a user's device and receive everything subsequently sealed to that user. The user sigchain is built but not yet consulted by any sealing client; checking each recipient key against the owner's verified sigchain **is the M2 gate** and the only thing that closes this. Until then the zero-knowledge claim holds against a server that does not lie about recipient keys, not against one that does.
+**Accepted for M1.** A compromised or compelled server, or anyone with database write access, can list a key of its own as a user's device and receive everything subsequently sealed to that user. Those sealing paths do not yet consult the user sigchain; checking each recipient key against the owner's verified sigchain **is the M2 gate** and the only thing that closes this. Until then the zero-knowledge claim holds against a server that does not lie about recipient keys, not against one that does.
+
+Group-sealed content (hub vocabulary, conversations) is different: epoch grants go to device keys read from each member's verified user chain, so a key the server merely lists receives no grant.
 
 ### History re-wrap gate (narrows the stolen-session case only)
 
@@ -464,19 +466,19 @@ When a user departs the organization, they retain their device private keys. The
 
 | Action | Reason |
 |--------|--------|
-| Decrypt new hub events | Hub key rotated on departure; new key not distributed to them |
+| Decrypt group-sealed content written after the rotation | Removal rotates every purpose group they could hold; the new epochs are not granted to them |
 | Decrypt other users' notes | They never had those HPKE envelope keys |
 | Decrypt notes created after departure | New notes use keys they don't possess |
 | Access the application | Sessions revoked; WebAuthn credentials revoked; device deauthorized via sigchain |
 
-### Hub Key Rotation and Envelope Revocation (EP08)
+### Group Rotation and Envelope Revocation (EP08)
 
 When a user departs (voluntarily or via admin erasure):
 
 **Phase 1 — Immediate revocation:**
 1. Admin deactivates the user and revokes all sessions
 2. Sigchain terminal entry (`revoke-user`) appended — tamper-evident revocation record
-3. New hub key generated and HPKE-wrapped for remaining members (label: `LABEL_HUB_KEY_WRAP`)
+3. The removing admin's client revokes their roles on the hub chain and rotates every purpose group they could still hold, granting the new epochs to the remaining members. Until a rotation lands, the old epoch stays current; an erasure or deactivation signs no link by itself, so an admin device must do both ([PROTOCOL §2.7](../protocol/crypto/hub-keys-and-ws-encryption.md))
 4. Remote device wipe pushed to all user's devices
 5. WebSocket connection terminated immediately
 
@@ -585,7 +587,7 @@ The permission-based access control (PBAC) system replaces role-name checks with
 |--------|---------|------------|
 | Permission escalation via self-update | Attacker modifies their own `roles` array via `PATCH /api/users/:id` | Safe-fields allowlist on self-update endpoint; `roles` field requires `volunteers:update` permission |
 | Template import with excessive permissions | Admin imports a role template containing `*` wildcard or `system:*` permissions without reviewing | Templates arrive as plaintext suggestions requiring explicit admin review; hub roles exclude `system:*` permissions by design |
-| Role name reconnaissance | Server operator reads platform role names (e.g., "ICE Rapid Response Coordinator") to infer organizational structure | Platform role names encrypted with per-admin HPKE envelopes (`LABEL_PLATFORM_ROLE_NAME_ENCRYPT`); hub role names encrypted with hub key (`LABEL_HUB_ROLE_ENCRYPT`) |
+| Role name reconnaissance | Server operator reads platform role names (e.g., "ICE Rapid Response Coordinator") to infer organizational structure | Platform role names encrypted with per-admin HPKE envelopes (`LABEL_PLATFORM_ROLE_NAME_ENCRYPT`); hub role names sealed to the hub's `members` group ([Hub Vocabulary](#hub-vocabulary-under-reader-groups)) |
 | Multi-role permission explosion | User granted multiple roles accumulates unexpected permission combinations | Permission resolution is union-only (no deny rules); admin can inspect effective permissions via `GET /users/:id/effective-permissions` |
 | Role definition tampering | Attacker modifies a role definition to grant themselves permissions | Role CRUD requires `system:manage-roles` (platform) or hub-admin permission; all changes audit-logged |
 
@@ -594,8 +596,8 @@ The permission-based access control (PBAC) system replaces role-name checks with
 Role names like "ICE Rapid Response Coordinator" or "Protest Legal Observer" reveal organizational intent. The server must not see these in plaintext.
 
 - **Platform roles**: Per-admin HPKE envelopes — each super-admin gets their own envelope for name and description fields
-- **Hub roles**: Hub-key symmetric encryption — all hub members can decrypt
-- **Template-suggested roles**: The suggestions are public constants in the shipped templates. The client seals each one it imports under the hub key before sending it, so the server never receives a role name in the clear — there is no server-side "create from template" route (#2780). Residual exposure: a role's permission set is stored in the clear, so a role imported unmodified can be matched to its template entry, revealing which template's role the hub adopted (not what it renamed it to)
+- **Hub roles**: One `hub`-tier document sealed to the hub's `members` group — every member can decrypt; [no writer signature](#hub-vocabulary-under-reader-groups)
+- **Template-suggested roles**: The suggestions are public constants in the shipped templates. The client seals each one it imports to the hub's `members` group before sending it, so the server never receives a role name in the clear — there is no server-side "create from template" route (#2780). Residual exposure: a role's permission set is stored in the clear, so a role imported unmodified can be matched to its template entry, revealing which template's role the hub adopted (not what it renamed it to)
 - **Slugs**: A custom role's slug is its id. A slug typed from the name would be the name in the clear
 - **Seeded defaults** ("Hub Admin", "Volunteer", ...): stored in plaintext — they are public constants in the source
 
@@ -625,10 +627,40 @@ Role names like "ICE Rapid Response Coordinator" or "Protest Legal Observer" rev
 | Threat | Example | Mitigation |
 |--------|---------|------------|
 | Privilege escalation via team assignment | Attacker adds themselves to a team that grants access to sensitive cases | `teams:manage` permission required; junction table `teamMembers` records `addedBy` for audit; all membership changes logged |
-| Tag-based information disclosure | Server operator reads tag labels to learn organizational taxonomy (e.g., "domestic violence", "immigration raid") | Tag labels and categories hub-key encrypted; server sees only auto-generated slugs and HMAC blind indexes |
-| Unauthorized tag creation | Volunteer creates misleading or malicious tags | `tags:create` permission gates inline tag creation; defaults to hub-admin only; configurable per role |
-| Contact filtering by tag reveals grouping | Server observes which contacts share blind index tokens for the same tag | HMAC blind indexes use hub key as root secret; without hub key, server cannot correlate tag assignments across contacts |
+| Tag-based information disclosure | Server operator reads tag labels to learn organizational taxonomy (e.g., "domestic violence", "immigration raid") | **Partial.** Label and category are sealed to `members`, but desktop and iOS build the plaintext slug from the label by default ([below](#hub-vocabulary-under-reader-groups)) |
+| Unauthorized tag creation | Volunteer creates misleading or malicious tags | `tags:create` permission gates inline tag creation; defaults to hub-admin only; configurable per role. Enforced by the server only ([below](#hub-vocabulary-under-reader-groups)) |
+| Contact filtering by tag reveals grouping | Server observes which contacts share blind index tokens for the same tag | No client sends tag tokens today, so there is nothing to compare ([Blind indexes](#blind-indexes-as-built)) |
 | Team deletion while in use by shifts | Deleting a team that EP07 shift routing depends on breaks call routing | EP07 adds `onDelete: 'restrict'` FK constraint or application-level guard preventing deletion of teams in active shift routing |
+
+## Hub Vocabulary Under Reader Groups
+
+Hub vocabulary is the words a hub chooses for itself: tag labels and categories, team names and descriptions, and the names and descriptions of its own roles. Each is one `hub`-tier document sealed by a member's device to the current epoch of the hub's `members` group ([PROTOCOL §2.7](../protocol/crypto/hub-keys-and-ws-encryption.md)). The per-hub symmetric hub key that used to encrypt these values is retired (#2961).
+
+### Confidentiality rests on the `members` epoch
+
+- A value opens for whoever holds an epoch secret of `members`: the devices of every member with a role, and the hub's escrow key if one is set.
+- Membership and each epoch's public key are read from the signed hub chain, and grants go to device keys read from each member's verified user chain. A server cannot make itself, or a key of its own, a reader.
+- Removing a member rotates the group, and vocabulary writes are refused while that rotation is pending. Rotation does not take back what the member already read.
+
+### Authorship rests on the server's permission check
+
+Sealing needs only the epoch's public key, which the chain publishes (decided on #3247), and a sealed tier carries no writer signature. Who may write a value is decided by the server alone (`tags:create`, `tags:manage`, `teams:manage`, `system:manage-roles`).
+
+**Residual risk (accepted).** A compromised or compelled server, or anyone with database write access, can create or replace a tag, team or hub-role value that every member opens as genuine. Under the retired symmetric hub key, a server that had not obtained the key could not. It still cannot read the values members sealed. A relabelled role matters most, since an admin may grant it on the strength of its name. This adds little beyond #3662, where the permission set of a not-yet-granted custom role is also taken from the server's copy. #2947 decides whether client-written sealed tiers carry a writer signature; if they do, hub vocabulary gets one in the same change.
+
+### What is not sealed
+
+- **Tag slugs (#1966).** iOS builds the slug from the tag label, and desktop does too unless the admin types another. The server stores it in plaintext and writes it to the audit log, so it can read most tag labels approximately, whatever the sealed value holds.
+- Role permission sets and role assignments, team membership and tag colours are plaintext.
+- Shift and ring-group names are not sealed at all (#1876).
+
+### Blind indexes (as built)
+
+No client computes a blind-index token today, so there is no server-side tag, date, location or name search over sealed content, and no token for the server to correlate. (The server's own HMAC of caller numbers is a separate mechanism.)
+
+- Desktop, iOS and Android send empty or no blind indexes. The server has the columns, and a filter that matches whatever tokens a client sends.
+- The crate's `blind_index.rs` derives per-field HMAC keys from a 32-byte root that the caller passes. It was written for the hub key, and no app or server code calls it.
+- Its replacement is index keys (encryption v2 wire format §2.9): a random symmetric key per version, wrapped to a group epoch and committed in that epoch's signed chain link, so that a server cannot substitute a key it knows. The crate has the wrap, the commitment and the client-side check. No client creates an index key and no route stores or serves a wrap. Token derivation arrives with #2947.
 
 ## Blast/Broadcast Attack Surface (EP05)
 
@@ -656,10 +688,10 @@ Blast progress events are sent via WebSocket (`blast:progress`). These events co
 | Evidence chain tampering | Attacker modifies evidence metadata to break custody chain | Hash-linked evidence entries; each entry references previous hash; all evidence operations audit-logged |
 | Entity relationship manipulation | Attacker links unrelated entities to fabricate connections (e.g., linking a contact to an incident they weren't involved in) | Entity linking requires appropriate record permission; all relationship changes audit-logged; `parentRecordId` changes tracked |
 | Cross-entity data leakage | Attacker with access to entity type A reads fields from entity type B through relationship traversal | Entity records scoped to hub; 3-tier envelope model limits decryption: `summary` tier (case title), `fields` tier (custom fields), `pii` tier (contact identifiers) — each tier gated by separate permission |
-| Event date/location disclosure | Server operator reads event dates (protest timing) or locations (incident sites) from cleartext columns | Event dates and locations encrypted in entity `fieldEnvelopes`; server-side queries use blind index date bucketing (day/week/month tokens) and blind-indexed region buckets |
-| Entity type definition leak | Server reads entity type configuration to learn what categories of incidents the organization tracks | Entity type definitions encrypted with hub key; field names and types are inside the encrypted blob |
+| Event date/location disclosure | Server operator reads event dates (protest timing) or locations (incident sites) from cleartext columns | Event dates and locations are sealed in entity `fieldEnvelopes`; no blind-index buckets are sent, so the server cannot filter on them ([Blind indexes](#blind-indexes-as-built)) |
+| Entity type definition leak | Server reads entity type configuration to learn what categories of incidents the organization tracks | **Not mitigated:** type names, fields and statuses are stored in plaintext. Sealed definitions are part of #2947 |
 | Contact merge data leak | During client-side contact merge, decrypted PII from both contacts is temporarily in memory | Merge is client-side only; server receives only re-encrypted merged payload; no plaintext sent to server; merge requires admin-level permission |
-| Batch import injection | Attacker uploads a crafted CSV that exploits the batch import process | Import is client-side: CSV parsed in browser, each row encrypted individually with hub key before upload; server receives only HPKE-wrapped payloads; duplicate detection uses blind indexes |
+| Batch import injection | Attacker uploads a crafted CSV that exploits the batch import process | Import is client-side: CSV parsed on the client, each contact encrypted individually for the importer and the hub's admins before upload; no blind-index tokens are sent, so the server does not detect duplicates |
 
 ### 3-Tier Envelope Model
 
@@ -677,7 +709,7 @@ Entity records (cases, contacts, events) use a 3-tier encryption model that limi
 
 | Threat | Example | Mitigation |
 |--------|---------|------------|
-| Shift schedule reconnaissance | Server operator reads shift names to learn volunteer schedule patterns (e.g., "Emergency Weekend Team") | Shift names, ring group names, and override notes hub-key encrypted; start/end times and days are plaintext (required for server-side routing — accepted trade-off) |
+| Shift schedule reconnaissance | Server operator reads shift names to learn volunteer schedule patterns (e.g., "Emergency Weekend Team") | **Not mitigated for names:** shift and ring-group names are stored as typed (#1876). Override notes are sealed per note to their readers. Start/end times and days are plaintext (required for server-side routing — accepted trade-off) |
 | Clock-in spoofing | Attacker sends forged clock-in requests to appear on-shift | Clock-in requires authenticated session; heartbeat liveness (30s interval, 90s timeout) confirms continued presence; stale records auto-cleaned |
 | Shift routing manipulation | Attacker modifies shift user assignments to redirect calls | Shift CRUD requires `shifts:create` / `shifts:update` / `shifts:delete`, and changing a shift someone else created also requires `shifts:manage`; all changes audit-logged; routing pipeline validates assignments against current shift state |
 | Override abuse | Attacker creates substitute overrides to redirect calls to accomplices | Override creation requires `shifts:manage-overrides` permission; overrides audit-logged with creator pubkey; substitute overrides specify replacement user pubkeys explicitly |
@@ -690,7 +722,7 @@ Entity records (cases, contacts, events) use a 3-tier encryption model that limi
 |--------|---------|------------|
 | Coerced erasure | Adversary forces volunteer to request account erasure under duress | Configurable delay (24h–7d) with cancellation window; emergency override requires co-approver Ed25519 signature from a different user; 4h hard minimum floor prevents zero-delay erasure |
 | Incomplete data purge | Erasure process fails to remove all user data from all locations | 4-phase cryptographic cascade: revocation → cleanup → crypto-shredding → envelope revocation; `envelope_revocation_jobs` table tracks progress; idempotent retry on failure |
-| Re-registration with old data | Erased user re-registers and somehow regains access to old encrypted data | Erasure destroys per-user audit envelope key and removes all HPKE envelopes addressed to the departed user; new registration creates fresh keypair with no link to old envelopes; hub keys were rotated on departure |
+| Re-registration with old data | Erased user re-registers and somehow regains access to old encrypted data | Erasure destroys per-user audit envelope key and removes all HPKE envelopes addressed to the departed user; new registration creates fresh keypair with no link to old envelopes; group epochs are rotated on departure |
 | Retention bypass | Hub admin sets data retention to minimum (24h) to destroy evidence | Platform admin enforces a minimum delay floor across all hubs via `erasurePlatformFloor.minDelayHours`; retention minimums are hard-coded constants, not configurable by hub admins |
 | Remote wipe abuse | Malicious admin triggers device wipe on a legitimate volunteer's device | Wipe requires `erasure:admin` permission; wipe events audit-logged; signed wipe confirmation (`LABEL_DEVICE_WIPE_SIG`) creates tamper-evident record |
 | Cross-hub ban evasion | Harasser uses multiple phone numbers across different hubs | Platform-scoped ban aggregation matches HMAC-hashed phone numbers across all hubs; `bans:create-platform` permission for cross-hub bans |
@@ -781,6 +813,7 @@ Audio from the volunteer's microphone is processed entirely in-browser/in-app:
 
 | Date | Version | Author | Changes |
 |------|---------|--------|---------|
+| 2026-12-27 | 3.1 | Reader groups | Replaced hub-key claims with group epochs; added Hub Vocabulary Under Reader Groups (confidentiality, authorship residual, plaintext slugs, blind indexes as built); corrected claims about shift names, entity type definitions and batch import |
 | 2026-05-18 | 3.0 | EP01-EP09 threat model overhaul | Added attack surfaces for 9 epics: permissions (EP01), device identity/SAS verification (EP02), teams/tags (EP03), blast/broadcast (EP05), CMS entities/evidence chains (EP06), shift management (EP07), account lifecycle/erasure/device wipe (EP08), recovery groups/Shamir (EP09). Updated domain separation label count to 87. Updated trust boundary diagram with blast queue, erasure engine, recovery relay, signal notifier sidecar. Added 11 new protected assets. Expanded subpoena scenarios for blast and new data types. Added blast amplification risk section. Updated departed user section with EP08 4-phase cryptographic cascade. Added co-approver security analysis. Added recovery group pubkey transparency section. |
 | 2026-05-11 | 2.2 | Security docs overhaul | Added Security Gaps cross-references; added certificate pinning residual risk; added SFrame media encryption gap; added iOS DEBUG block risk; added WebAuthn enforcement gap; added audit log verification gap; updated domain separation label count to 69 |
 | 2026-05-03 | 2.1 | Post-hardening update | Argon2id + min-8 PIN; WebSocket write-policy publisher verification; epoch-rotating event keys; power-of-2 payload padding; Signal-first routing; SMS notification-only mode; User-Agent hashed / country removed from audit; MLS always-on |
