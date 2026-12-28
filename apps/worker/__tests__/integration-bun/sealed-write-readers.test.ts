@@ -24,6 +24,7 @@ import { caseNumberSequences, caseRecords, contacts, devices, entityTypeDefiniti
 import { AuditService } from '../../services/audit'
 import { CasesService } from '../../services/cases'
 import { ContactsService } from '../../services/contacts'
+import { ConversationsService } from '../../services/conversations'
 import { IdentityService } from '../../services/identity'
 import { ServiceError } from '../../services/service-error'
 import { createSettingsDomain } from '../../services/settings-domain'
@@ -44,6 +45,7 @@ const identity = new IdentityService(db)
 const settings = createSettingsDomain(db)
 const cases = new CasesService(db)
 const contactsService = new ContactsService(db)
+const conversationsService = new ConversationsService(db)
 
 // Uploads and evidence reach their service only past the guard; the refusals
 // below must never get that far, and `reached` proves it.
@@ -55,6 +57,8 @@ const services = {
   contacts: contactsService,
   audit: new AuditService(db),
   conversations: {
+    // The real shred check (#3666), against this database: the hubs here are live.
+    assertHubAcceptsUploads: (hubId: string) => conversationsService.assertHubAcceptsUploads(hubId),
     createFile: async () => { reached.push('createFile') },
     getByIdForHub: async () => ({ id: 'c1', assignedTo: ADMIN_PUBKEY, contactIdentifierHash: 'h', metadata: null }),
     getCaseRecordFile: async () => { reached.push('getCaseRecordFile'); throw new ServiceError(404, 'File not found') },
