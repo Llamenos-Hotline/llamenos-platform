@@ -219,7 +219,7 @@ describe('bin/llamenos-fleet — the end-to-end invariant', () => {
       mkdirSync(join(pusher, 'orchestrator', 'bin'), { recursive: true })
       cpSync(join(REPO, 'orchestrator/bin/llamenos-fleet'), join(pusher, 'orchestrator/bin/llamenos-fleet'))
       chmodSync(join(pusher, 'orchestrator/bin/llamenos-fleet'), 0o755)
-      for (const f of ['runtime-sync.ts', 'provenance.ts', 'dependency.ts', 'paths.ts']) {
+      for (const f of ['runtime-sync.ts', 'provenance.ts', 'dependency.ts', 'paths.ts', 'pid-lock.ts']) {
         cpSync(join(REPO, 'orchestrator/src', f), join(pusher, 'orchestrator/src', f))
       }
       writeFileSync(join(pusher, 'orchestrator/src/cli.ts'), 'console.log("running v1")\n')
