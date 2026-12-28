@@ -24,7 +24,7 @@
  * check in the integration suite fails on a path that forgets to cache.
  * Nothing reconciles the cache at runtime: drift is for tests to surface.
  */
-import { and, asc, desc, eq, gte, inArray, ne, or, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, gte, inArray, or, sql } from 'drizzle-orm'
 import { CryptoError, hubChainCall, type HubChainInput, type SigchainLink } from '@llamenos/crypto/ffi'
 import type { ChainHead, HubChainLink, HubChainState, HubChainVerified, SignedHubInvite } from '@protocol/schemas/hub-chain'
 import { signedHubInviteSchema } from '@protocol/schemas/hub-chain'
@@ -51,6 +51,7 @@ import {
 import { CATALOG_VERSION, catalogVersionOf } from '@shared/permissions'
 import { createLogger } from '../lib/logger'
 import { assertNotHeld, liftRestoreHoldInTx, noteRestoreReplay, type RestoreHoldLift } from '../lib/restore-hold'
+import { erasedActorsAmong } from './erased-actors'
 
 const log = createLogger('services.hub-chain')
 
@@ -255,7 +256,12 @@ interface AppendInTxOptions extends AppendOptions {
 }
 
 export class HubChainService {
-  constructor(private readonly db: Database, private readonly rotationGrants: RotationGrantStore) {}
+  constructor(
+    private readonly db: Database,
+    private readonly rotationGrants: RotationGrantStore,
+    /** HMAC_SECRET: reads the `erased_actors` marker of an account whose erasure deleted its user row (#3672). */
+    private readonly markerSecret?: string,
+  ) {}
 
   async head(db: Reader, hubId: string): Promise<ChainHead | null> {
     const [row] = await db
@@ -423,14 +429,16 @@ export class HubChainService {
       .from(users)
       .where(inArray(users.pubkey, departed))
       .orderBy(asc(users.pubkey))
-    const accountOf = new Map(departedAccounts.map(a => [a.pubkey, a]))
-    // A departed member with no user row was erased: an erasure that deleted the account
-    // removes it, and nothing else does (#3672). Absent is not "an admin's own decision".
-    const erased = (user: string) => { const a = accountOf.get(user); return !a || a.status === 'erased' }
+    // A departed member with no user row is erased only with the marker an account-deleting
+    // erasure leaves: a member can be granted before they register, so no row alone is not
+    // evidence of an erasure (#3672).
+    const deletedAccounts = await erasedActorsAmong(
+      tx, departed.filter(u => !departedAccounts.some(a => a.pubkey === u)), this.markerSecret,
+    )
     return {
       head: verified.head,
       departed,
-      departedErased: departed.filter(erased).sort(),
+      departedErased: [...departedAccounts.filter(a => a.status === 'erased').map(a => a.pubkey), ...deletedAccounts].sort(),
       departedDeactivated: departedAccounts.filter(a => a.status !== 'erased' && !a.active).map(a => a.pubkey),
       joined: [...isMember].filter(u => !wasMember.has(u)),
       admitted,
@@ -481,14 +489,19 @@ export class HubChainService {
   async departedAccountMembers(hubId: string): Promise<string[]> {
     const members = (await this.state(hubId))?.members.map(m => m.user) ?? []
     if (members.length === 0) return []
-    const live = new Set((await this.db
-      .select({ pubkey: users.pubkey })
+    const rows = await this.db
+      .select({ pubkey: users.pubkey, status: users.status, active: users.active })
       .from(users)
-      .where(and(inArray(users.pubkey, members), ne(users.status, 'erased'), eq(users.active, true))))
-      .map(r => r.pubkey))
-    // A member with no user row is in the queue too: an erasure that deleted the account
-    // leaves none, and the epochs they hold must still be rotated away (#3672).
-    return members.filter(m => !live.has(m)).sort()
+      .where(inArray(users.pubkey, members))
+    const hasRow = new Set(rows.map(r => r.pubkey))
+    // A member whose erasure deleted their user row is queued too, on the marker that
+    // erasure left: their epochs must still be rotated away. A member with no row and no
+    // marker may simply not have registered yet, and is left alone (#3672).
+    const deletedAccounts = await erasedActorsAmong(this.db, members.filter(m => !hasRow.has(m)), this.markerSecret)
+    return [
+      ...rows.filter(r => r.status === 'erased' || !r.active).map(r => r.pubkey),
+      ...deletedAccounts,
+    ].sort()
   }
 
   // --- Pending members (#3133) ---

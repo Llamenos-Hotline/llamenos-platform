@@ -192,7 +192,7 @@ export function createServices(db: Database, opts?: ServicesOpts): Services {
   const cryptoKeys = new CryptoKeysService(db)
   const groupKeys = new GroupKeysService(db)
   const sealedFiles = new SealedFilesService(db, groupKeys, opts?.blobStorage, { format2Files: opts?.format2Files })
-  const hubChain = new HubChainService(db, groupKeys)
+  const hubChain = new HubChainService(db, groupKeys, opts?.hmacSecret)
 
   const services: Services = {
     identity,
