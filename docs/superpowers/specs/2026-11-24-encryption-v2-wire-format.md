@@ -918,6 +918,44 @@ subject user: a user the chain does not list cannot open a user group in the hub
 Authority races resolve by construction: an admin revoked at `n` cannot land a link built on
 `n − 1` (#2963 §1).
 
+*Amended by #3609 (§5.4, member-signed removal rotation), effective once #3609 merges.* **After a
+removal, any member of the affected group may sign its rotation.** Normally the removing admin's own
+client rotates in the same action, so no window remains. This covers the case where it did not: the
+client crashed, went offline mid-action, or the removal came by another path. Until a rotation is
+accepted, sensitive types refuse writes to the group and writers see "rotation pending" (§5.6). A
+`purpose` group's `group_epoch` is otherwise a role manager's; a link whose signer holds role
+management is judged as before, and one whose signer does not is valid iff **all** of these hold:
+
+1. The signer is a member of the group in the chain-derived state at `n − 1` (checked as of the
+   link's position, so a member removed by an earlier link is out).
+2. It is rotation-only: the group already exists (a member never creates one), the `reason` is
+   `removal` and is the cause the chain derives (§5.6), and the link carries the group's current
+   `index` commitment unchanged, so a member cannot swap the key search is committed to.
+3. It carries **`trigger`**: the seq of a link at which someone who could hold the current epoch
+   stopped being listed in the group. The verifier tracks, per group and epoch window, the seq of
+   the first link whose state lacked each such user; a user who is back has none. A new epoch opens a
+   new window, so a trigger an epoch has cited is in no later window: **each trigger is cited once**
+   (`chain_trigger_reused` when it predates the epoch it would replace, `chain_trigger_unknown` when
+   it names no departure). A role manager's rotation names no trigger, and a link that names one
+   without being member-signed is `chain_invalid_body`.
+4. **DL-2 ordering.** If the signer's own user chain, at the head the link pins, holds a
+   `device_remove`, a `puk_epoch` must follow it (`chain_puk_not_rotated`): the signer's PUK step
+   comes before any group epoch it signs (device-linking spec §7).
+5. The new secret is committed in the link: its `pk` is the epoch key, every grant is checked against
+   it (§2.8 check 4), and a grant that does not open to the secret that key names is the recipient's
+   alert (`grant_pk_mismatch`, `decryption_failed`), never skipped. The epoch's grants are appended in
+   the same request and must reach an active device of **every** member who has one, not only the
+   signer and the escrow key (`epoch_unheld`), because a stored grant is never replaced.
+
+A refusal of 1 or 2 is `chain_unauthorised_signer`; of 3, `chain_invalid_body`,
+`chain_trigger_reused` or `chain_trigger_unknown`. The member who signed the epoch holds its secret,
+so it may grant it on (§2.8 check 3) while the state still lists them in the group, to the same
+members the epoch was made for. A group may still be rotation pending afterwards for another cause
+(a `device` cause ranks first, so a member cannot sign over one; the holder's own device or a role
+manager does). The crate says which pending rotations are a member's to sign
+(`RotationPending.memberSignable`, with its `trigger`); no client decides.
+
+
 **D13: stale signer heads — OPERATOR DECISION.** A device removed from its user chain at user seq
 `s` could still sign a hub link that references an older user head `< s`, where it was active.
 

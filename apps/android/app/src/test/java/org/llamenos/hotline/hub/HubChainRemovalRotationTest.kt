@@ -854,6 +854,7 @@ class HubChainRemovalRotationTest {
             listOf(
                 "revoke-erased-members",
                 "maintain-groups",
+                "rotate-after-removal",
                 "maintain-own-user-group",
                 "grant-pending-epochs",
                 "rewrap-stale-headers",

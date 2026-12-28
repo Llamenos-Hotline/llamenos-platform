@@ -36,7 +36,7 @@ final class AdminJobRunner: @unchecked Sendable {
     /// then groups and this member's own user group (an epoch must exist before it is granted), then
     /// grants, then the re-wrap (which needs the new epoch held).
     static let defaultJobs: [Job] = [
-        revokeErasedMembers, maintainGroups, maintainOwnUserGroup, grantPendingEpochs, rewrapStaleHeaders,
+        revokeErasedMembers, maintainGroups, rotateAfterRemoval, maintainOwnUserGroup, grantPendingEpochs, rewrapStaleHeaders,
     ]
 
     init(hubChain: HubChainService, apiService: APIService, jobs: [Job] = AdminJobRunner.defaultJobs) {
@@ -302,6 +302,22 @@ final class AdminJobRunner: @unchecked Sendable {
         id: "rewrap-stale-headers",
         applies: { hubChain, state, signer in try hubChain.managesRoles(state, user: signer) },
         run: { hubChain, _, hubId, _, _ in _ = try await hubChain.groupKeys.rewrapStaleHeaders(hubId: hubId) }
+    )
+
+    /// Sign the rotation a removal left pending, as a member of the group (#3609) — desktop's
+    /// `rotate-after-removal`. Normally the removing admin's own client rotates in the same
+    /// action; when it did not, any member of the affected group may sign the rotation, so
+    /// nothing waits for an admin device. The crate decides which pending rotations are this
+    /// member's to sign and adds the removal it cites; a role manager's are ``maintainGroups``'.
+    static let rotateAfterRemoval = Job(
+        id: "rotate-after-removal",
+        applies: { _, state, signer in isMember(state, signer: signer) },
+        run: { hubChain, _, hubId, _, _ in
+            let keys = hubChain.groupKeys
+            try await hubChain.appendKeyringLinks(hubId: hubId) { _, head in
+                try await keys.nextMemberRemovalEpochLink(hubId: hubId, signerUserHead: head)
+            }
+        }
     )
 
     /// Create this member's own user group and rotate it when it is due (§5.6: only its

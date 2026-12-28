@@ -553,6 +553,22 @@ export async function nextRemovalEpochLink(
     : null
 }
 
+/**
+ * The next removal rotation this device may sign as a MEMBER of the group, or
+ * `null` (#3609). After a removal, any member of the group may sign the
+ * rotation when the removing admin's client did not: the crate lists the ones
+ * that are this user's to sign (`memberSignable`, never for a role manager,
+ * who signs them in {@link nextRemovalEpochLink}) and adds the trigger it
+ * cites. Until one lands, sensitive tiers refuse writes to the group
+ * (`rotation_pending`).
+ */
+export async function nextMemberRemovalEpochLink(hubId: string, signerUserHead: ChainHead): Promise<V2Rotation | null> {
+  const first = (await refreshRotationPending(hubId)).find(p => p.memberSignable === true)
+  return first
+    ? v2Call(user(), 'rotateGroup', { hub: hubId, signerUserHead, target: { group: first.group }, reason: first.reason })
+    : null
+}
+
 /** Where a device records when it first saw a group epoch: what the schedule is measured from. */
 export interface EpochClock {
   getItem(key: string): string | null

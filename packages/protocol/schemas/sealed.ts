@@ -741,6 +741,18 @@ export interface V2RotationPending {
    * this and never chooses one itself.
    */
   reason: Exclude<GroupEpochReason, 'create' | 'schedule'>
+  /**
+   * A purpose group due a `removal` rotation: the seq of the hub-chain link at
+   * which someone who could hold its epoch left it (#3609). The rotation a
+   * mere member signs cites it; the crate adds it, no client does.
+   */
+  trigger?: number
+  /**
+   * This rotation is the signed-in user's to sign as a MEMBER of the group
+   * (#3609): a removal no role manager's client rotated for. Set by the crate
+   * for the user `rotationPending` was asked about, never for a role manager.
+   */
+  memberSignable?: boolean
 }
 
 /**

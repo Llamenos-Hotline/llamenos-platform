@@ -275,6 +275,23 @@ class AdminJobRunner internal constructor(
         )
 
         /**
+         * Sign the rotation a removal left pending, as a member of the group (#3609) — desktop's
+         * `rotate-after-removal`. Normally the removing admin's own client rotates in the same
+         * action; when it did not, any member of the affected group may sign the rotation, so
+         * nothing waits for an admin device. The crate decides which pending rotations are this
+         * member's to sign and adds the removal it cites; a role manager's are [MAINTAIN_GROUPS]'.
+         */
+        val ROTATE_AFTER_REMOVAL = Job(
+            id = "rotate-after-removal",
+            applies = { _, state, signer -> isMember(state, signer) },
+            run = { hubChain, _, hubId, _, _ ->
+                hubChain.appendKeyringLinks(hubId) { _, head ->
+                    hubChain.groupKeys.nextMemberRemovalEpochLink(hubId, head)
+                }
+            },
+        )
+
+        /**
          * Create this member's own user group and rotate it when it is due (§5.6: only
          * its subject's device signs its epochs). Every member runs it. It is the one
          * job that needs no role.
@@ -320,6 +337,7 @@ class AdminJobRunner internal constructor(
         val DEFAULT_JOBS: List<Job> = listOf(
             REVOKE_ERASED_MEMBERS,
             MAINTAIN_GROUPS,
+            ROTATE_AFTER_REMOVAL,
             MAINTAIN_OWN_USER_GROUP,
             GRANT_PENDING_EPOCHS,
             REWRAP_STALE_HEADERS,
