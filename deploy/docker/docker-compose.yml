@@ -124,6 +124,17 @@ services:
 
       - HOTLINE_NAME=${HOTLINE_NAME:-Hotline}
       - ENVIRONMENT=${ENVIRONMENT:-production}
+      # The app is reachable only through Caddy in this stack (no published port), and
+      # Caddy sets X-Forwarded-For to the real remote address. Without this the app keys
+      # every per-client rate limit, the audit-log address and the webhook IP allowlist
+      # on Caddy's container address (#3584). Do not publish the app port to turn it on
+      # for a stack that has no proxy in front.
+      - TRUST_PROXY_HEADERS=true
+      # The browser origins the API answers with credentialed CORS headers (#3584). There
+      # is no built-in default and the app refuses to boot in production without one. The
+      # base stack's Caddy serves the one DOMAIN; the production overlay renders the SPA's
+      # APP_DOMAIN instead. Set CORS_ALLOWED_ORIGINS (comma-separated) to name others.
+      - CORS_ALLOWED_ORIGINS=${CORS_ALLOWED_ORIGINS:-https://${DOMAIN:-localhost}}
       # Required by the app whenever ENVIRONMENT is production (the default above).
       # validateConfig() throws without it rather than fall back to the spoofable
       # Host header for webhook signature validation — so the container would

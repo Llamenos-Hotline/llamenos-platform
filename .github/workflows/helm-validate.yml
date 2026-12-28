@@ -73,6 +73,7 @@ jobs:
             --set app.image.repository=example.invalid/llamenos \
             --set app.env.WEBHOOK_BASE_URL=https://hotline.example.invalid \
             --set app.env.WEBHOOK_IP_ALLOWLIST=disabled \
+            --set app.env.CORS_ALLOWED_ORIGINS=https://app.hotline.example.invalid \
             --set secrets.postgresPassword=ci-placeholder \
             --set secrets.hmacSecret=0000000000000000000000000000000000000000000000000000000000000000 \
             --set secrets.serverSecret=1111111111111111111111111111111111111111111111111111111111111111 \
@@ -180,6 +181,30 @@ jobs:
             exit 1
           fi
           grep -q "is not a recognised value" /tmp/should-have-failed-allowlist-3.log
+
+      # Client address and CORS (#3584). The app keys per-client rate limits, the
+      # audit-log address and the webhook IP allowlist on X-Forwarded-For only while
+      # TRUST_PROXY_HEADERS is true, and the ingress controller is always in front
+      # of it, so the chart defaults it on. CORS_ALLOWED_ORIGINS has no built-in
+      # default in the app, so production must name it and the chart refuses to
+      # render without it.
+      - name: Verify the chart trusts the ingress's forwarded address by default, and can be switched off
+        run: |
+          helm template llamenos-ci "$CHART" -f "$CHART/ci-values.yaml" > /tmp/proxy-on.yaml
+          grep -A1 'name: TRUST_PROXY_HEADERS' /tmp/proxy-on.yaml | grep -q 'value: "true"'
+          helm template llamenos-ci "$CHART" -f "$CHART/ci-values.yaml" \
+            --set app.trustProxyHeaders=false > /tmp/proxy-off.yaml
+          grep -A1 'name: TRUST_PROXY_HEADERS' /tmp/proxy-off.yaml | grep -q 'value: "false"'
+
+      - name: Verify the chart renders CORS_ALLOWED_ORIGINS and refuses production without it
+        run: |
+          grep -A1 'name: CORS_ALLOWED_ORIGINS' /tmp/proxy-on.yaml | grep -q 'value: "https://app.hotline.example.invalid"'
+          if helm template llamenos-ci "$CHART" -f "$CHART/ci-values.yaml" \
+            --set app.env.CORS_ALLOWED_ORIGINS= > /tmp/should-have-failed-cors.yaml 2>/tmp/should-have-failed-cors.log; then
+            echo "::error::helm template succeeded in production with no app.env.CORS_ALLOWED_ORIGINS — the app refuses to boot without it (#3584)."
+            exit 1
+          fi
+          grep -q "app.env.CORS_ALLOWED_ORIGINS is required" /tmp/should-have-failed-cors.log
 
       # D6 (#2171): each key has one role and the chart must never render an
       # empty one. serverKek lands in the "-secrets" Secret, banHashKey and

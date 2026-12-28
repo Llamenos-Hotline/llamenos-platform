@@ -70,12 +70,11 @@ HOTLINE_NAME={{ hotline_name | default('Hotline') }}
 {#
   CORS_ALLOWED_ORIGINS — the deployed host's actual browser origins.
 
-  Before #1624 this was rendered nowhere, so every deployed host ran with NO
-  configured CORS policy and fell through to the two hardcoded origins in
-  apps/worker/middleware/cors.ts — app.llamenos-hotline.org and
-  demo.llamenos-platform.com, which belong to this project's own hosts and to
-  no self-hoster. A self-hosted deployment's own SPA origin was not on its own
-  allowlist.
+  The app has NO built-in default for it (#3584; it used to name this
+  project's own host, which belongs to no self-hoster), and refuses to boot
+  with ENVIRONMENT=production and none. Docker Compose renders it from
+  DOMAIN/APP_DOMAIN and Helm from app.env.CORS_ALLOWED_ORIGINS, so every deploy
+  option states its own browser origins.
 
   Note what SETTING it does, and why the list below must stay complete:
   cors.ts and lib/redirect-guard.ts both take their localhost-development

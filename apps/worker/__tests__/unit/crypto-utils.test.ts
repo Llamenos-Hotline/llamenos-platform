@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { hashPhone, hashIP, hashAuditEntry, stableJsonStringify, encryptMessageForStorage, encryptCallRecordForStorage, getClientIp } from '@worker/lib/crypto'
+import { bindSocketAddress } from '@worker/lib/client-ip'
 import { bytesToHex } from '@noble/hashes/utils.js'
 import { sha256 } from '@noble/hashes/sha2.js'
 import { utf8ToBytes } from '@noble/ciphers/utils.js'
@@ -139,6 +140,66 @@ describe('getClientIp', () => {
       headers: { 'X-Forwarded-For': '9.9.9.9, 10.0.0.5' },
     })
     expect(getClientIp(req)).toBe('10.0.0.5')
+  })
+
+  // `requestIP` is a method of the Bun server, not of the Request, so the address
+  // has to be recorded by the server's fetch (#3584). Nothing on the request can
+  // supply or change it.
+  describe('socket address (bindSocketAddress)', () => {
+    const server = (address: string | null) => ({ requestIP: () => (address ? { address } : null) })
+
+    it('is the client IP when no proxy headers are trusted, whatever the client sends', () => {
+      const a = new Request('http://localhost/', { headers: { 'User-Agent': 'agent-a' } })
+      const b = new Request('http://localhost/', { headers: { 'User-Agent': 'agent-b', 'X-Forwarded-For': '9.9.9.9' } })
+      bindSocketAddress(a, server('203.0.113.7'))
+      bindSocketAddress(b, server('203.0.113.7'))
+      expect(getClientIp(a)).toBe('203.0.113.7')
+      expect(getClientIp(b)).toBe('203.0.113.7')
+    })
+
+    it('is what a trusted proxy that sent no forwarded header leaves, not a fingerprint', () => {
+      process.env.TRUST_PROXY_HEADERS = 'true'
+      const req = new Request('http://localhost/', { headers: { 'User-Agent': 'agent-a' } })
+      bindSocketAddress(req, server('10.0.0.5'))
+      expect(getClientIp(req)).toBe('10.0.0.5')
+    })
+
+    it('yields to the right-most forwarded address when the proxy is trusted', () => {
+      process.env.TRUST_PROXY_HEADERS = 'true'
+      const req = new Request('http://localhost/', { headers: { 'X-Forwarded-For': '9.9.9.9, 198.51.100.4' } })
+      bindSocketAddress(req, server('10.0.0.5'))
+      expect(getClientIp(req)).toBe('198.51.100.4')
+    })
+
+    it('reads an IPv4-mapped IPv6 peer as IPv4, so it matches the IPv4 webhook CIDRs', () => {
+      const req = new Request('http://localhost/')
+      bindSocketAddress(req, server('::ffff:203.0.113.7'))
+      expect(getClientIp(req)).toBe('203.0.113.7')
+    })
+
+    it('keeps a real IPv6 peer as it is', () => {
+      const req = new Request('http://localhost/')
+      bindSocketAddress(req, server('2001:db8::1'))
+      expect(getClientIp(req)).toBe('2001:db8::1')
+    })
+
+    it('binds one request only', () => {
+      const bound = new Request('http://localhost/')
+      const other = new Request('http://localhost/')
+      bindSocketAddress(bound, server('203.0.113.7'))
+      expect(getClientIp(other)).toMatch(/^fingerprint:/)
+    })
+
+    it('records nothing when the server reports no peer address', () => {
+      const req = new Request('http://localhost/')
+      bindSocketAddress(req, server(null))
+      expect(getClientIp(req)).toMatch(/^fingerprint:/)
+    })
+
+    it('ignores a requestIP a client-shaped object might carry', () => {
+      const req = Object.assign(new Request('http://localhost/'), { requestIP: () => ({ address: '1.2.3.4' }) })
+      expect(getClientIp(req)).toMatch(/^fingerprint:/)
+    })
   })
 
   it('falls back to a per-client fingerprint when no headers or socket address are available', () => {

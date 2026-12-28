@@ -13,11 +13,17 @@ import type { AppEnv } from '@worker/types/infra'
 // Helpers
 // ---------------------------------------------------------------------------
 
+/** What a production deployment renders: its own browser origin. There is no built-in default (#3584). */
+const CONFIGURED_ORIGIN = 'https://app.hotline.example'
+
 function makeApp(env: Partial<AppEnv['Bindings']> = {}) {
   const app = new Hono<AppEnv>()
   app.use('*', cors)
   app.get('/test', (c) => c.json({ ok: true }))
-  return { app, env: { ENVIRONMENT: 'production', ...env } as AppEnv['Bindings'] }
+  return {
+    app,
+    env: { ENVIRONMENT: 'production', CORS_ALLOWED_ORIGINS: CONFIGURED_ORIGIN, ...env } as AppEnv['Bindings'],
+  }
 }
 
 async function req(
@@ -47,14 +53,26 @@ async function preflight(
 }
 
 // ---------------------------------------------------------------------------
-// Production defaults
+// Configured origins
 // ---------------------------------------------------------------------------
 
-describe('CORS production defaults', () => {
-  it('allows https://app.llamenos-hotline.org', async () => {
+describe('CORS configured origins', () => {
+  // The app used to name this project's own host when CORS_ALLOWED_ORIGINS was unset,
+  // which allowed another instance's origin on any deployment that forgot the variable.
+  it('allows no browser origin at all when none is configured, including the old built-in one', async () => {
+    const { app, env } = makeApp({ CORS_ALLOWED_ORIGINS: undefined })
+    for (const origin of ['https://app.llamenos-hotline.org', 'https://app.hotline.example']) {
+      const res = await req(app, env, origin)
+      expect(res.headers.get('Access-Control-Allow-Origin')).toBeNull()
+    }
+    const desktop = await req(app, env, 'tauri://localhost')
+    expect(desktop.headers.get('Access-Control-Allow-Origin')).toBe('tauri://localhost')
+  })
+
+  it('allows https://app.hotline.example', async () => {
     const { app, env } = makeApp()
-    const res = await req(app, env, 'https://app.llamenos-hotline.org')
-    expect(res.headers.get('Access-Control-Allow-Origin')).toBe('https://app.llamenos-hotline.org')
+    const res = await req(app, env, 'https://app.hotline.example')
+    expect(res.headers.get('Access-Control-Allow-Origin')).toBe('https://app.hotline.example')
     expect(res.headers.get('Access-Control-Allow-Credentials')).toBe('true')
   })
 
@@ -104,7 +122,7 @@ describe('CORS production defaults', () => {
 
   it('rejects http downgrade of allowed origin', async () => {
     const { app, env } = makeApp()
-    const res = await req(app, env, 'http://app.llamenos-hotline.org')
+    const res = await req(app, env, 'http://app.hotline.example')
     expect(res.headers.get('Access-Control-Allow-Origin')).toBeNull()
   })
 
@@ -128,7 +146,7 @@ describe('CORS production defaults', () => {
 describe('CORS credentials mode', () => {
   it('includes Access-Control-Allow-Credentials on allowed origin', async () => {
     const { app, env } = makeApp()
-    const res = await req(app, env, 'https://app.llamenos-hotline.org')
+    const res = await req(app, env, 'https://app.hotline.example')
     expect(res.headers.get('Access-Control-Allow-Credentials')).toBe('true')
   })
 
@@ -146,9 +164,9 @@ describe('CORS credentials mode', () => {
 describe('CORS preflight', () => {
   it('returns 204 for allowed origin', async () => {
     const { app, env } = makeApp()
-    const res = await preflight(app, env, 'https://app.llamenos-hotline.org')
+    const res = await preflight(app, env, 'https://app.hotline.example')
     expect(res.status).toBe(204)
-    expect(res.headers.get('Access-Control-Allow-Origin')).toBe('https://app.llamenos-hotline.org')
+    expect(res.headers.get('Access-Control-Allow-Origin')).toBe('https://app.hotline.example')
     expect(res.headers.get('Access-Control-Allow-Methods')).toContain('POST')
     expect(res.headers.get('Access-Control-Allow-Headers')).toContain('Authorization')
     expect(res.headers.get('Access-Control-Allow-Credentials')).toBe('true')
@@ -182,10 +200,10 @@ describe('CORS_ALLOWED_ORIGINS env override', () => {
     expect(res.headers.get('Access-Control-Allow-Origin')).toBe('https://custom.example.com')
   })
 
-  it('excludes production defaults when CORS_ALLOWED_ORIGINS is set', async () => {
+  it('excludes the previously configured origin when CORS_ALLOWED_ORIGINS names another', async () => {
     // When an explicit list is provided, production defaults are NOT auto-added
     const { app, env } = makeApp({ CORS_ALLOWED_ORIGINS: 'https://custom.example.com' })
-    const res = await req(app, env, 'https://app.llamenos-hotline.org')
+    const res = await req(app, env, 'https://app.hotline.example')
     expect(res.headers.get('Access-Control-Allow-Origin')).toBeNull()
   })
 
@@ -235,13 +253,13 @@ describe('CORS wildcard rejection', () => {
 
 describe('CORS development mode', () => {
   it('allows localhost:5173 in development', async () => {
-    const { app, env } = makeApp({ ENVIRONMENT: 'development' })
+    const { app, env } = makeApp({ ENVIRONMENT: 'development', CORS_ALLOWED_ORIGINS: undefined })
     const res = await req(app, env, 'http://localhost:5173')
     expect(res.headers.get('Access-Control-Allow-Origin')).toBe('http://localhost:5173')
   })
 
   it('allows localhost:1420 in development', async () => {
-    const { app, env } = makeApp({ ENVIRONMENT: 'development' })
+    const { app, env } = makeApp({ ENVIRONMENT: 'development', CORS_ALLOWED_ORIGINS: undefined })
     const res = await req(app, env, 'http://localhost:1420')
     expect(res.headers.get('Access-Control-Allow-Origin')).toBe('http://localhost:1420')
   })

@@ -83,7 +83,7 @@ export interface Env {
   /** https URL the invite page offers for installing the client (a store listing or download page). Omitted: the page offers no link. Must not name the organisation. */
   APP_DOWNLOAD_URL?: string
   WEBHOOK_BASE_URL?: string        // Public base URL used for webhook signature verification (prevents Host header spoofing)
-  CORS_ALLOWED_ORIGINS?: string   // Comma-separated allowed origins (overrides hardcoded defaults)
+  CORS_ALLOWED_ORIGINS?: string   // Comma-separated allowed browser origins; no built-in default, required in production
   /** Hashing key ONLY (phone/IP hashes, signed URLs). Encrypts nothing. */
   HMAC_SECRET: string
   /**

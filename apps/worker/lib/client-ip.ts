@@ -19,20 +19,23 @@
  */
 
 /**
- * Extract the client IP from request headers with multi-source fallback.
+ * Extract the client IP: the trusted proxy's forwarded address when
+ * TRUST_PROXY_HEADERS=true, otherwise the TCP peer address the server
+ * recorded for this request (see bindSocketAddress).
  *
  * B-M7: Never returns a constant like 'unknown' — self-hosted instances
  * still get per-client rate limit buckets via X-Forwarded-For, X-Real-IP,
- * or the Bun socket address.
+ * or the socket address.
  *
  * Forwarded-for headers are fully client-controlled unless a trusted proxy
  * sets/overwrites them, so they're only honored when TRUST_PROXY_HEADERS=true
  * (operator confirms a reverse proxy sits in front and strips/sets these
  * headers itself — deploy/ansible/roles/llamenos-caddy/templates/caddy.j2
- * does exactly that). Otherwise a spoofed header would let an attacker pick
- * their own rate-limit bucket. When trusted, we take the right-most
- * X-Forwarded-For entry — the value appended by the nearest (trusted) hop —
- * not the left-most, which the client fully controls.
+ * does exactly that, and every shipped deploy option sets the variable: see
+ * deploy/docker/tests/client-ip-env.test.ts). Otherwise a spoofed header would
+ * let an attacker pick their own rate-limit bucket. When trusted, we take the
+ * right-most X-Forwarded-For entry — the value appended by the nearest
+ * (trusted) hop — not the left-most, which the client fully controls.
  *
  * `CF-Connecting-IP` is deliberately NOT consulted, even when proxy headers
  * are trusted (issue #1606). It used to be preferred over X-Forwarded-For as
@@ -52,8 +55,39 @@
  * is available at all. Callers that want "the client's address, if we know
  * one" (the audit log) test for it; callers that only need a stable bucket key
  * (rate limiting) do not care.
+ *
+ * Under Bun.serve a request always has a socket address, so this value only
+ * appears for a request that never went through bindSocketAddress (a unit
+ * test, or a transport with no peer address such as a unix socket).
  */
 export const CLIENT_FINGERPRINT_PREFIX = 'fingerprint:'
+
+/**
+ * Where the server says each request came from. `req.requestIP` does not
+ * exist: `requestIP` is a method of the Bun server object, which never reaches
+ * the Request, so the socket address has to be carried alongside it. Keyed by
+ * the Request object so it lives and dies with that request and no client
+ * input can write to it.
+ */
+const socketAddresses = new WeakMap<Request, string>()
+
+/** The part of `Bun.Server` this module needs. */
+export interface SocketAddressSource {
+  requestIP(req: Request): { address: string } | null
+}
+
+/**
+ * Record the TCP peer address of `req` as reported by the server. Call it once,
+ * from the server's `fetch`, before the request reaches the Hono app.
+ * An IPv4-mapped IPv6 peer (`::ffff:203.0.113.7`) is stored as plain IPv4 so
+ * that it compares against the IPv4 webhook CIDRs.
+ */
+export function bindSocketAddress(req: Request, server: SocketAddressSource): void {
+  const address = server.requestIP(req)?.address
+  if (!address) return
+  const mapped = /^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/i.exec(address)
+  socketAddresses.set(req, mapped ? mapped[1] : address)
+}
 
 export function getClientIp(req: Request): string {
   if (process.env.TRUST_PROXY_HEADERS === 'true') {
@@ -70,17 +104,13 @@ export function getClientIp(req: Request): string {
     if (realIp) return realIp
   }
 
-  // Bun exposes the socket address on the request (non-standard)
-  const bunAddr = (req as unknown as Record<string, unknown>).requestIP
-  if (typeof bunAddr === 'function') {
-    const addr = bunAddr()
-    if (addr && typeof addr === 'object' && 'address' in addr) {
-      return String((addr as { address: string }).address)
-    }
-  }
+  const socketAddress = socketAddresses.get(req)
+  if (socketAddress) return socketAddress
 
-  // Last resort: use a hash of invariant request characteristics so each
-  // unique client at least gets its own bucket (TLS fingerprint, UA, etc.)
+  // No peer address was recorded. Only a request that bypassed the server's
+  // fetch reaches here (see CLIENT_FINGERPRINT_PREFIX); the value is built
+  // from request headers the client chooses, so it is a bucket key of last
+  // resort and never an identity.
   const ua = req.headers.get('User-Agent') || ''
   const accept = req.headers.get('Accept-Language') || ''
   return `${CLIENT_FINGERPRINT_PREFIX}${ua}:${accept}`

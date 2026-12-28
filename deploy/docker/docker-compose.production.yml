@@ -31,12 +31,10 @@ services:
   app:
     environment:
       - ENVIRONMENT=production
-      # Tier 4 PR-A: API enforces cross-site CORS/cookies scoped to the SPA origin.
-      - APP_ORIGIN=https://${APP_DOMAIN:?APP_DOMAIN is required}
-      - API_COOKIE_DOMAIN=${API_DOMAIN:?API_DOMAIN is required}
-      # Caddy is the only path into `app` in this topology and sets/overwrites
-      # X-Forwarded-For itself, so forwarded headers are safe to trust here.
-      - TRUST_PROXY_HEADERS=true
+      # The SPA is served from APP_DOMAIN and calls the API on API_DOMAIN, so APP_DOMAIN's
+      # origin is the browser origin the API must answer (#3584). Overrides the base file's
+      # DOMAIN-derived value; set CORS_ALLOWED_ORIGINS (comma-separated) to name others.
+      - CORS_ALLOWED_ORIGINS=${CORS_ALLOWED_ORIGINS:-https://${APP_DOMAIN:?APP_DOMAIN is required}}
     deploy:
       resources:
         limits:

@@ -64,6 +64,10 @@ services:
       # simulates one (CF-Connecting-IP) to test per-client rate-limit
       # buckets — same trust posture as docker-compose.production.yml.
       - TRUST_PROXY_HEADERS=true
+      # Development: no allowlist, so the app admits localhost origins (the BDD suite's
+      # CORS scenarios run from one). The base file's DOMAIN-derived value would turn that
+      # off, so it is cleared here (#3584).
+      - CORS_ALLOWED_ORIGINS=
       # Wire up sidecar services so integration tests can reach them
       - SIGNAL_NOTIFIER_URL=http://signal-notifier:3100
       - SIGNAL_NOTIFIER_BEARER_TOKEN=${SIGNAL_NOTIFIER_BEARER_TOKEN:-ci-test-notifier-key}

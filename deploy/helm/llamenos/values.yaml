@@ -30,6 +30,13 @@ app:
     limits:
       cpu: "1"
       memory: 512Mi
+  # Believe the client address in X-Forwarded-For / X-Real-IP (#3584). Keep this true
+  # while an ingress controller is the only path to the app (the NetworkPolicy below
+  # enforces that): it sets the header itself. Without it every per-client rate limit,
+  # the audit-log address and the webhook IP allowlist see the ingress pod's address.
+  # Set false only if the app port is reachable WITHOUT passing through a proxy that
+  # sets the header, because a client could then choose its own address.
+  trustProxyHeaders: true
   env:
     HOTLINE_NAME: "Hotline"
     ENVIRONMENT: "production"
@@ -37,6 +44,10 @@ app:
     # telephony/messaging webhooks are delivered to. The app refuses to boot
     # without it rather than trust the spoofable Host header.
     WEBHOOK_BASE_URL: ""
+    # Required while ENVIRONMENT is "production" (#3584) — the comma-separated https://
+    # origins your browser clients load from, e.g. "https://app.hotline.example". There is
+    # no built-in default; the desktop app's own origins are always allowed and not listed.
+    CORS_ALLOWED_ORIGINS: ""
     # Required while ENVIRONMENT is "production" (#1622): say whether the inbound
     # webhook IP allowlist is on or off. The app refuses to boot when it is neither,
     # because an unset allowlist silently skips the check.
