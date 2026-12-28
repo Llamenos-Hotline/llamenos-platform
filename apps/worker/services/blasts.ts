@@ -32,7 +32,7 @@ import { sha256 } from '@noble/hashes/sha2.js'
 import { bytesToHex, hexToBytes } from '@noble/hashes/utils.js'
 import { utf8ToBytes } from '@noble/ciphers/utils.js'
 import { HMAC_PREFERENCE_TOKEN } from '@shared/crypto-labels'
-import { encryptContactIdentifier } from '../lib/crypto'
+import { sealBlastSubscriber } from '../lib/crypto'
 import { messagingContactHash, canonicalSubscriberIdentifier } from '../lib/messaging-contact-hash'
 import { ServiceError } from './service-error'
 import { MessagingSuppressionService } from './messaging-suppression'
@@ -102,12 +102,12 @@ export class BlastsService {
     protected suppression: MessagingSuppressionService = new MessagingSuppressionService(db, messagingHashKey),
   ) {}
 
-  /** Seal a subscriber identifier under SERVER_KEK; the server needs it back to send. */
-  private sealIdentifier(identifier: string): string {
+  /** Seal a subscriber identifier under SERVER_KEK, bound to the subscriber's row; the server needs it back to send. */
+  private sealIdentifier(identifier: string, subscriberId: string): string {
     if (!this.serverKek) {
       throw new ServiceError(500, 'Server KEK not configured')
     }
-    return encryptContactIdentifier(identifier, this.serverKek)
+    return sealBlastSubscriber(identifier, subscriberId, this.serverKek)
   }
 
   // --- Preference token generation ---
@@ -274,13 +274,15 @@ export class BlastsService {
       const suppressed = await this.suppression.isSuppressed(entry.channel, [entry.identifier])
       const identifierHash = this.hashIdentifier(entry.identifier, entry.channel, hubId)
       const preferenceToken = this.generatePreferenceToken(identifierHash)
-      const encrypted = this.sealIdentifier(entry.identifier)
+      const subscriberId = crypto.randomUUID()
+      const encrypted = this.sealIdentifier(entry.identifier, subscriberId)
       const newChannels = [{ type: entry.channel, verified: false }]
       const entryTags = entry.tags ?? []
 
       const [result] = await this.db
         .insert(subscribers)
         .values({
+          id: subscriberId,
           hubId,
           identifierHash,
           encryptedIdentifier: encrypted,
@@ -491,10 +493,12 @@ export class BlastsService {
 
       // Create new subscriber
       const preferenceToken = this.generatePreferenceToken(data.identifierHash)
-      const encrypted = this.sealIdentifier(data.identifier)
+      const subscriberId = crypto.randomUUID()
+      const encrypted = this.sealIdentifier(data.identifier, subscriberId)
       const [created] = await this.db
         .insert(subscribers)
         .values({
+          id: subscriberId,
           hubId,
           identifierHash: data.identifierHash,
           encryptedIdentifier: encrypted,
@@ -1236,11 +1240,11 @@ export class BlastsService {
     if (!row?.encryptedIdentifier) return null
 
     // Delegate to crypto utility for decryption
-    const { decryptContactIdentifier } = await import('../lib/crypto')
+    const { openBlastSubscriber } = await import('../lib/crypto')
     if (!this.serverKek) {
       throw new ServiceError(500, 'Server KEK not configured')
     }
-    return decryptContactIdentifier(row.encryptedIdentifier, this.serverKek)
+    return openBlastSubscriber(row.encryptedIdentifier, subscriberId, this.serverKek)
   }
 
   async resolveSubscriberIdentifierHash(subscriberId: string): Promise<string | null> {

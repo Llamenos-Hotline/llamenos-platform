@@ -1,13 +1,12 @@
 /**
  * Server identity — Ed25519 keypair derived deterministically from SERVER_SECRET.
  *
- * Uses HKDF-SHA256 with registered domain separation labels to derive a 32-byte
- * Ed25519 signing seed. The server pubkey is the identity that clients verify
+ * The crate derives a 32-byte
+ * Ed25519 signing seed (HKDF-SHA256 under registered domain separation labels). The server pubkey is the identity that clients verify
  * server-signed messages against.
  */
-import { hkdfSha256, ed25519PubkeyFromSeed } from '@llamenos/crypto/ffi'
-import { hexToBytes, bytesToHex, utf8ToBytes } from '@shared/encoding'
-import { LABEL_SERVER_SIGNING_KEY, LABEL_SERVER_SIGNING_INFO } from '@shared/crypto-labels'
+import { serverSigningSeed, ed25519PubkeyFromSeed } from '@llamenos/crypto/ffi'
+import { hexToBytes, bytesToHex } from '@shared/encoding'
 
 export interface ServerKeypair {
   secretKey: Uint8Array
@@ -21,11 +20,7 @@ export interface ServerKeypair {
  * server instances to derive the same identity without key distribution.
  */
 export function deriveServerKeypair(serverSecret: string): ServerKeypair {
-  const ikm = hexToBytes(serverSecret)
-  const salt = utf8ToBytes(LABEL_SERVER_SIGNING_KEY)
-  const info = utf8ToBytes(LABEL_SERVER_SIGNING_INFO)
-
-  const secretKey = hkdfSha256(ikm, salt, info, 32)
+  const secretKey = serverSigningSeed(hexToBytes(serverSecret))
   const pubkey = ed25519PubkeyFromSeed(secretKey)
 
   return {

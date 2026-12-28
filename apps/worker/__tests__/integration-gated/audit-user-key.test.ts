@@ -36,9 +36,8 @@ import '../mocks/llamenos-crypto-ffi'
 
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { eq, sql } from 'drizzle-orm'
-import { shapeOpen, symmetricDecrypt } from '@llamenos/crypto/ffi'
-import { hexToBytes, utf8ToBytes } from '@shared/encoding'
-import { LABEL_AUDIT_DETAILS } from '@shared/crypto-labels'
+import { auditDetailsOpen, shapeOpen } from '@llamenos/crypto/ffi'
+import { hexToBytes } from '@shared/encoding'
 import * as schema from '../../db/schema'
 import { AuditService, computeEntryHash } from '../../services/audit'
 import { auditKeyLockKey, ErasureService } from '../../services/erasure'
@@ -84,13 +83,9 @@ function unwrapAuditKey(admin: ReturnType<typeof reader>, envelope: { enc: strin
   return shapeOpen('audit-user-key', admin.secret, [userPubkey], envelope)
 }
 
-/** audit_key.rs-compatible details decryption: nonce_hex:ciphertext_hex. */
+/** The crate's audit-details open: nonce_hex:ciphertext_hex, bound to the user and the entry. */
 function openDetails(auditKey: Uint8Array, encrypted: string, userPubkey: string, entryId: string): string {
-  const [nonceHex, ctHex] = encrypted.split(':')
-  const data = new Uint8Array([...hexToBytes(nonceHex!), ...hexToBytes(ctHex!)])
-  return new TextDecoder().decode(
-    symmetricDecrypt(auditKey, data, utf8ToBytes(`${LABEL_AUDIT_DETAILS}:${userPubkey}:${entryId}`)),
-  )
+  return new TextDecoder().decode(auditDetailsOpen(auditKey, userPubkey, entryId, encrypted))
 }
 
 describe('per-user audit key — wired', () => {

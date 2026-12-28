@@ -31,6 +31,7 @@ const VALID_PROVIDER_TYPES = [
  * like any provider credential; a mock with no secret accepts no webhooks.
  */
 async function mockCredentials(
+  hubId: string,
   phoneNumber: string,
   options: { webhookSecret?: string; serverKek?: string },
 ): Promise<string> {
@@ -39,8 +40,8 @@ async function mockCredentials(
   if (!options.serverKek) throw new ServiceError(500, 'A mock webhook secret cannot be stored without SERVER_KEK')
   // Loaded on demand: `provider-setup/crypto` binds the native crypto library at import time, and this
   // module is imported (for `ServiceError`) by code that must stay loadable without it.
-  const { encryptCredentials } = await import('./provider-setup/crypto')
-  return encryptCredentials({ ...creds, authToken: options.webhookSecret }, options.serverKek)
+  const { encryptCredentials, providerCredentialSeal } = await import('./provider-setup/crypto')
+  return encryptCredentials({ ...creds, authToken: options.webhookSecret }, providerCredentialSeal(hubId), options.serverKek)
 }
 
 /**
@@ -166,8 +167,8 @@ export class ProviderConfigService {
     // Decrypt credentials if the server KEK is provided and credentials exist
     if (row.credentials && serverKek) {
       try {
-        const { decryptCredentials } = await import('./provider-setup/crypto')
-        const creds = decryptCredentials(row.credentials, serverKek)
+        const { decryptCredentials, providerCredentialSeal } = await import('./provider-setup/crypto')
+        const creds = decryptCredentials(row.credentials, providerCredentialSeal(row.hubId), serverKek)
         Object.assign(config, creds)
       } catch {
         // Credentials may be plain JSON (legacy) — try parsing directly
@@ -328,7 +329,7 @@ export class ProviderConfigService {
     const id = existing?.id ?? crypto.randomUUID()
     const values = {
       providerType: MOCK_PROVIDER_TYPE,
-      credentials: await mockCredentials(phoneNumber, options),
+      credentials: await mockCredentials(hubId, phoneNumber, options),
       status: 'connected',
       updatedAt: new Date(),
     }

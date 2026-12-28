@@ -13,7 +13,7 @@
  * and `ct` (spec D2).
  */
 import { x25519 } from '@noble/curves/ed25519.js'
-import { caseSeal, contentSeal, hkdfSha256, shapeSeal, type CasePurpose, type Shape } from '@llamenos/crypto/ffi'
+import { caseSeal, contentSeal, deviceEncryptionSeed, shapeSeal, type CasePurpose, type Shape } from '@llamenos/crypto/ffi'
 import { bytesToHex, hexToBytes, utf8ToBytes } from '@shared/encoding'
 import { LABEL_DEVICE_ENCRYPTION_SEED } from '@shared/crypto-labels'
 import type { RecipientEnvelope } from '@shared/types'
@@ -29,12 +29,7 @@ export interface SampleReader {
 
 /** X25519 encryption pubkey of a sample account, derived from its Ed25519 signing seed. */
 export function deriveSampleEncryptionPubkey(signingSeedHex: string): string {
-  const encryptionSeed = hkdfSha256(
-    hexToBytes(signingSeedHex),
-    new Uint8Array(0),
-    utf8ToBytes(LABEL_DEVICE_ENCRYPTION_SEED),
-    32,
-  )
+  const encryptionSeed = deviceEncryptionSeed(hexToBytes(signingSeedHex))
   return bytesToHex(x25519.getPublicKey(encryptionSeed))
 }
 

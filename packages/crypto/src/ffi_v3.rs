@@ -1790,19 +1790,22 @@ mod tests {
         let plaintext_hex = field("plaintextHex");
         let plaintext_len = plaintext_hex.len() / 2;
 
-        for sealer in ["desktopCiphertextHex", "crateCiphertextHex"] {
+        for (sealer, key_field) in [
+            ("desktopCiphertextHex", "keyHex"),
+            ("crateCiphertextHex", "crateKeyHex"),
+        ] {
             let ct_hex = field(sealer);
             assert_eq!(
                 ct_hex.len() / 2,
                 plaintext_len + 28,
                 "{sealer}: not raw bytes"
             );
-            let opened = mobile_content_open(Shape::FileKey, ct_hex.clone(), field("keyHex"))
+            let opened = mobile_content_open(Shape::FileKey, ct_hex.clone(), field(key_field))
                 .unwrap_or_else(|e| panic!("{sealer} does not open through mobile: {e}"));
             assert_eq!(opened, plaintext_hex, "{sealer} opened to different bytes");
             // Verify by breaking it: the open is bound to the file shape's AAD.
             assert!(
-                mobile_content_open(Shape::FileMetadataKey, ct_hex, field("keyHex")).is_err(),
+                mobile_content_open(Shape::FileMetadataKey, ct_hex, field(key_field)).is_err(),
                 "{sealer} opened as another shape"
             );
         }

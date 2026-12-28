@@ -23,7 +23,7 @@ import type { ConversationStatus, MessageDeliveryStatus } from '../types'
 import type { IncomingMessage, MessageStatusUpdate } from '../messaging/adapter'
 import type { MessagingChannelType, FileKeyEnvelope, FileOwner } from '@shared/types'
 import type { RecipientEnvelope } from '@shared/types'
-import { encryptContactIdentifier, decryptContactIdentifier } from '../lib/crypto'
+import { sealConversationContact, openConversationContact } from '../lib/crypto'
 import { GroupKeysService, V2RejectedError } from './group-keys'
 import { holdHubForKeyWrite, lockHubChainShared } from './hub-chain'
 import { ServiceError } from './service-error'
@@ -1438,7 +1438,7 @@ export class ConversationsService {
         // Store encrypted contact identifier for outbound sends
         await tx.insert(contactIdentifiers).values({
           conversationId: conv.id,
-          encryptedIdentifier: encryptContactIdentifier(incoming.senderIdentifier, serverKek),
+          encryptedIdentifier: sealConversationContact(incoming.senderIdentifier, conv.id, serverKek),
         })
       }
 
@@ -1503,7 +1503,7 @@ export class ConversationsService {
 
     if (!row) throw new ServiceError(404, 'No contact identifier stored')
 
-    const identifier = decryptContactIdentifier(row.encryptedIdentifier, this.serverKek)
+    const identifier = openConversationContact(row.encryptedIdentifier, conversationId, this.serverKek)
 
     return identifier
   }
