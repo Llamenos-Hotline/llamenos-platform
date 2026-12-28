@@ -30,14 +30,21 @@
 #   5. desktop-updater — the canonical Tauri updater manifest resolves,
 #      and every platform binary it points at downloads and matches the
 #      published CHECKSUMS.txt.
-#   6. container-image — the latest `v<ver>` release's app image can be pulled
-#      ANONYMOUSLY from where release.yml's `docker-stable` job publishes it.
-#      That is also the only address operators are told to pull from:
-#      site/src/config.ts derives `registry.app` the same way, and
-#      tests/orchestrator/release-ghcr-publish.test.ts fails if it or any
-#      deploy doc names another. `docker-stable` reports success when the push
-#      lands, so a package GHCR created private left self-hosters on the
-#      previous version while every job here stayed green.
+#   6. container-image — the latest `v<ver>` release's app image, in EVERY
+#      registry listed under `container-image.registries` in
+#      verify-release-live.surfaces.json (the same list as `registry` in
+#      site/src/config.ts). GHCR is first: it is where release.yml's
+#      `docker-stable` job builds, signs and attests. Any other entry is a
+#      digest-identical mirror made by scripts/release/mirror-image.sh. For each
+#      registry the tag must resolve ANONYMOUSLY, to the same digest as GHCR,
+#      and `cosign verify` and `gh attestation verify` must pass against that
+#      registry alone (.github/scripts/verify-image-registries.sh).
+#      tests/orchestrator/release-ghcr-publish.test.ts fails if the config or
+#      any deploy doc names an address `docker-stable` does not publish to.
+#      `docker-stable` reports success when the push lands, so a package GHCR
+#      created private left self-hosters on the previous version while every job
+#      here stayed green; a mirror that lacks the tag, serves another digest or
+#      lost its referrers is the same failure one registry over.
 #
 # RE-SCOPE (#956, milestone #769): on 2026-09-24 the first internal beta was
 # re-scoped to Android + desktop ONLY, with no production auto-update channel.
@@ -148,6 +155,9 @@ jobs:
           # A descoped surface must say why.
           MISSING_REASON=$(jq -r '.surfaces | to_entries[] | select(.value.required == false and ((.value.reason // "") | length) == 0) | .key' "$CFG")
           [ -z "$MISSING_REASON" ] || { echo "::error::$CFG: surface(s) marked required=false with no .reason: $MISSING_REASON"; exit 1; }
+          # The container-image surface names the registries it checks, GHCR first.
+          jq -e '.surfaces["container-image"].registries | type == "array" and length > 0 and all(.[]; type == "string" and test("^[a-z0-9.-]+(:[0-9]+)?/[a-z0-9._/-]+$")) and (.[0] | startswith("ghcr.io/"))' "$CFG" >/dev/null \
+            || { echo "::error::$CFG: surfaces.container-image.registries must be a non-empty list of <registry>/<path> addresses, ghcr.io first"; exit 1; }
           # Same rule for desktop platforms.
           jq -e '.desktopInstallerPlatforms | length > 0 and all(.[]; (.required | type == "boolean") and (.installerPattern | type == "string" and length > 0) and (.required or ((.reason // "") | length > 0)))' "$CFG" >/dev/null \
             || { echo "::error::$CFG: desktopInstallerPlatforms must be non-empty; each needs .required (bool), .installerPattern, and a .reason when required=false"; exit 1; }
@@ -800,25 +810,44 @@ jobs:
           fi
           echo "OK: TestFlight build number matches release $EXPECTED_TAG"
 
-  # ─── Surface 6: Container image (GHCR, anonymous pull) ───────────
+  # ─── Surface 6: Container image (every registry, anonymous pull, one digest) ──
   container-image:
-    name: "Surface 6 — App container image is publicly pullable"
+    name: "Surface 6 — App container image is pullable, identical and signed in every registry"
     needs: config
     if: ${{ needs.config.outputs.container-image == 'true' }}
     runs-on: ubuntu-latest
     steps:
-      # Deliberately UNauthenticated against the registry: the runner's own
-      # GITHUB_TOKEN can always read a package this repository wrote, which is
-      # exactly why `docker-stable` goes green on an image nobody else can
-      # pull. A self-hoster has no token, so neither does this check.
-      - name: Verify the latest release's image tag resolves anonymously
+      - name: Checkout (the registry list and the verifier scripts)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: |
+            .github/workflows/verify-release-live.surfaces.json
+            .github/scripts/verify-image-registries.sh
+            scripts/release/verify-image.sh
+          sparse-checkout-cone-mode: false
+
+      # Same pin as release.yml's docker-stable job, so the signature is
+      # verified by the cosign that made it.
+      - name: Install cosign
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with:
+          cosign-release: 'v3.0.6'
+
+      # Deliberately UNauthenticated against every registry: no docker login
+      # step exists in this job. The runner's own GITHUB_TOKEN can always read a
+      # package this repository wrote, which is exactly why `docker-stable` goes
+      # green on an image nobody else can pull. A self-hoster has no token, so
+      # neither does this check. GH_TOKEN below is for `gh release list` and
+      # `gh attestation verify`'s GitHub API session only; it is never sent to a
+      # registry (`--bundle-from-oci` reads the attestation from the registry
+      # under test, through its anonymous pull, not through this token).
+      - name: Verify the latest release's image in every listed registry
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION_OVERRIDE: ${{ inputs.container_version_override }}
         run: |
           set -euo pipefail
           REPO="$GITHUB_REPOSITORY"
-          SUMMARY="${GITHUB_STEP_SUMMARY:-/dev/null}"
 
           if [ -n "$VERSION_OVERRIDE" ]; then
             VERSION="$VERSION_OVERRIDE"
@@ -833,56 +862,8 @@ jobs:
             VERSION="${LATEST_V#v}"
           fi
 
-          # Computed the way release.yml's docker-stable job computes it
-          # (lowercase fold of the repository).
-          IMAGE_PATH="${REPO,,}"
-          REF="ghcr.io/${IMAGE_PATH}:${VERSION}"
-
-          {
-            echo "### Surface 6 — Container image \`$REF\` (anonymous pull)"
-            echo
-          } >> "$SUMMARY"
-          broken() {
-            echo "::error::SURFACE BROKEN: container image — $1"
-            echo "❌ $1" >> "$SUMMARY"
-            exit 1
-          }
-
-          # GHCR's token endpoint answers an anonymous pull scope with a token
-          # only for a public package. Its error code says which other case
-          # this is, and the two need different fixes:
-          #   UNAUTHORIZED — the package exists and is private (an operator
-          #                  setting; nothing in this repository can change it)
-          #   DENIED       — no package by that name exists at all (nothing was
-          #                  ever published there; a release problem)
-          TOKEN_RESP=$(curl -sS "https://ghcr.io/token?service=ghcr.io&scope=repository:${IMAGE_PATH}:pull") \
-            || broken "could not reach the ghcr.io token endpoint for ${IMAGE_PATH}"
-          TOKEN=$(jq -r '.token // empty' <<<"$TOKEN_RESP" 2>/dev/null || true)
-          if [ -z "$TOKEN" ]; then
-            CODE=$(jq -r '.errors[0].code // empty' <<<"$TOKEN_RESP" 2>/dev/null || true)
-            case "$CODE" in
-              UNAUTHORIZED)
-                broken "the package ghcr.io/${IMAGE_PATH} exists but is PRIVATE, so self-hosters cannot pull $VERSION. Operator action: make the package public (package settings → Change visibility → Public). GHCR creates every new package private." ;;
-              DENIED)
-                broken "no package ghcr.io/${IMAGE_PATH} exists — release.yml's docker-stable job never published one. Check that job's run for v$VERSION." ;;
-              *)
-                broken "ghcr.io refused an anonymous pull token for ${IMAGE_PATH} with an unrecognised answer (code '${CODE:-none}')" ;;
-            esac
-          fi
-
-          ACCEPT='application/vnd.oci.image.index.v1+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.docker.distribution.manifest.v2+json'
-          HTTP=$(curl -sS -o /dev/null -w '%{http_code}' -I \
-            -H "Authorization: Bearer $TOKEN" -H "Accept: $ACCEPT" \
-            "https://ghcr.io/v2/${IMAGE_PATH}/manifests/${VERSION}") || HTTP="000"
-          case "$HTTP" in
-            200)
-              echo "OK: $REF resolves anonymously"
-              echo "✅ \`$REF\` resolves anonymously" >> "$SUMMARY" ;;
-            404)
-              broken "ghcr.io/${IMAGE_PATH} is public but has no tag $VERSION: docker-stable did not publish this release, so anyone pulling stays on an older version." ;;
-            *)
-              broken "$REF answered HTTP $HTTP to an anonymous manifest request" ;;
-          esac
+          mapfile -t REGISTRIES < <(jq -r '.surfaces["container-image"].registries[]' .github/workflows/verify-release-live.surfaces.json)
+          LLAMENOS_REPO="$REPO" .github/scripts/verify-image-registries.sh "$VERSION" "${REGISTRIES[@]}"
 
   # ─── Aggregate: name exactly which surface broke ─────────────────
   report:

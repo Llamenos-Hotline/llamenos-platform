@@ -36,25 +36,35 @@ export const siteConfig = {
     issuesUrl: `${GITHUB_URL}/issues`,
   },
 
-  // Where self-hosters `docker pull` the app image from. It is derived the
-  // same way release.yml's `docker-stable` job derives the address it
-  // publishes to: `ghcr.io/${{ github.repository }}`, folded to lowercase
-  // because registries reject mixed-case paths and GitHub renders the
-  // owner in display casing. It is derived, not written out, because a
-  // second literal is exactly what went stale here: a repository transfer
-  // does not move its container packages. After the org move this file kept
-  // advertising `ghcr.io/rhonda-rodododo/llamenos-platform` (its last tag is
-  // 0.19.18) while every release from 0.19.19 on went to the org's own
-  // namespace, so anyone following the docs stayed on an old version.
+  // Where self-hosters `docker pull` the app image from: a LIST of image
+  // addresses, GHCR first. GHCR is the signing source and the default. It is
+  // derived the same way release.yml's `docker-stable` job derives the address
+  // it publishes to: `ghcr.io/${{ github.repository }}`, folded to lowercase
+  // because registries reject mixed-case paths and GitHub renders the owner in
+  // display casing. It is derived, not written out, because a second literal is
+  // exactly what went stale here: a repository transfer does not move its
+  // container packages. After the org move this file kept advertising
+  // `ghcr.io/rhonda-rodododo/llamenos-platform` (its last tag is 0.19.18) while
+  // every release from 0.19.19 on went to the org's own namespace, so anyone
+  // following the docs stayed on an old version.
   //
-  // tests/orchestrator/release-ghcr-publish.test.ts fails if this stops
-  // matching what `docker-stable` pushes, or if any deploy doc names another
-  // owner. verify-release-live.yml (surface 6) checks that the address can be
-  // pulled anonymously. GHCR creates packages private, so an operator has to
-  // make the package public once; until that is done, surface 6 stays red.
-  registry: {
-    app: `ghcr.io/${GITHUB_ORG.toLowerCase()}/${GITHUB_REPO}`,
-  },
+  // Every address after the first is a digest-identical MIRROR of the GHCR
+  // image: scripts/release/mirror-image.sh copies the release digest together
+  // with its signature and build-provenance referrers, so the same
+  // `cosign verify` and `gh attestation verify` pass against it, and a
+  // deployment that pins `@sha256` is served the same signed bytes whichever
+  // registry it pulls from. The project's own mirror is published operator-side
+  // (no push credential for it is held in CI), so it is added here, as a
+  // literal, only once the operator has mirrored a release to it.
+  //
+  // tests/orchestrator/release-ghcr-publish.test.ts fails if the first entry
+  // stops matching what `docker-stable` pushes, if any deploy doc names another
+  // GHCR owner, or if this list drifts from the one verify-release-live.yml's
+  // surface 6 checks (verify-release-live.surfaces.json). That surface pulls
+  // every listed address anonymously, requires the one digest in all of them,
+  // and runs cosign verify against each. GHCR creates packages private, so an
+  // operator has to make the package public once; until then surface 6 is red.
+  registry: [`ghcr.io/${GITHUB_ORG.toLowerCase()}/${GITHUB_REPO}`],
 
   license: 'AGPL-3.0',
 

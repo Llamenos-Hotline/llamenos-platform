@@ -62,7 +62,7 @@ v2::seal_tier.summary_180b_recipients_1	1825822
 v2::seal_tier.summary_180b_recipients_4	7001082
 v2::seal_tier.summary_180b_recipients_8	13945573
 v2::thread_adopt.gen_2	5667639
-v2::thread_check_reader_set.gen_2	349851
+v2::thread_check_reader_set.gen_2	361832
 v2::thread_check_signer_reads.gen_2	148041261
 v2::thread_mint.gen_2	6898253
 v2::thread_mint_generation_1.server	4712627

@@ -162,17 +162,22 @@ describe('verify-release-live: a malformed credential is UNVERIFIED, never "brok
   })
 })
 
-describe('verify-release-live container-image surface: one address, and private told apart from missing', () => {
+describe('verify-release-live container-image surface: one list of addresses, and private told apart from missing', () => {
   const run = job('container-image').steps.map((s) => s.run ?? '').join('\n')
+  const checker = readFileSync(join(process.cwd(), '.github', 'scripts', 'verify-image-registries.sh'), 'utf8')
 
-  it('probes the address docker-stable publishes to, computed from the repository — not a second copy read from the site', () => {
-    expect(run).toContain('IMAGE_PATH="${REPO,,}"')
+  // The list is surfaces.json's; that it equals what the site advertises, and
+  // that its first entry is what docker-stable pushes to, is asserted in
+  // release-ghcr-publish.test.ts. Reading the site's config from here instead
+  // would be a second copy of the address.
+  it('probes the registries surfaces.json lists — not a second copy read from the site', () => {
+    expect(run).toContain('.surfaces["container-image"].registries[]')
     expect(run).not.toContain('site/src/config.ts')
   })
 
   it('names "private" and "never published" as different causes', () => {
-    expect(run).toMatch(/UNAUTHORIZED\)[\s\S]*PRIVATE/)
-    expect(run).toMatch(/DENIED\)[\s\S]*never published/)
+    expect(checker).toMatch(/UNAUTHORIZED\)[\s\S]*PRIVATE/)
+    expect(checker).toMatch(/DENIED\)[\s\S]*never published/)
   })
 })
 
