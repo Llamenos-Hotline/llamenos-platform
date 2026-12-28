@@ -41,7 +41,7 @@ import { createSettingsDomain, type SettingsDomainServices } from '../../service
 import { IdentityService } from '../../services/identity'
 import { AuditService } from '../../services/audit'
 import { ErasureService } from '../../services/erasure'
-import { HubShredService } from '../../services/hub-shred'
+import { HubShredService, type BlobMirrorStore } from '../../services/hub-shred'
 import { ProviderRecordingsService, type ProviderMediaEraser } from '../../services/provider-recordings'
 import { CallRecordingsService } from '../../services/call-recordings'
 import { IncidentService } from '../../services/incidents'
@@ -179,7 +179,7 @@ export interface FreshHubDb extends SettingsDomainServices {
   /** What `HubShredService.execute` deletes provider-held audio through; resolves the adapter set by useTelephonyAdapter. */
   providerMedia: ProviderMediaEraser
   /** Attach a blob store after construction, before use. */
-  useBlobStorage(blob: { delete(key: string): Promise<void> }): void
+  useBlobStorage(blob: BlobMirrorStore | undefined): void
   /** The adapter every hub's provider-held recordings are deleted through (default: none configured). */
   useTelephonyAdapter(adapter: Pick<TelephonyAdapter, 'deleteRecording' | 'providerAccountId'> | null): void
   setup(): Promise<void>
@@ -193,7 +193,7 @@ export interface FreshHubDb extends SettingsDomainServices {
 export function freshHubDb(name: string): FreshHubDb {
   const DB_NAME = `${name}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
   let sql: ReturnType<typeof postgres> | undefined
-  let blobStorage: { delete(key: string): Promise<void> } | undefined
+  let blobStorage: BlobMirrorStore | undefined
   let telephonyAdapter: Pick<TelephonyAdapter, 'deleteRecording' | 'providerAccountId'> | null = null
   // The server's sealed call-recording copies (#2309) live in an in-memory
   // store; a deletion is also forwarded to whatever store a test attached, so

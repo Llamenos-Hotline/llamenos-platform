@@ -28,14 +28,23 @@ const format2Schema = z.number().int().min(2).max(2)
 const idSchema = z.string().regex(/^(?:[0-9a-z][0-9a-z-]{0,63}|[0-9a-f]{1,128})$/, 'Outside the identifier profile')
 
 /** The crate's closed tier enum (§2.1), as the client op surface names it. */
-export const sealedTierNameSchema = z.enum(['summary', 'fields', 'pii', 'hub', 'thread-key', 'message', 'export'])
+export const sealedTierNameSchema = z.enum(['summary', 'fields', 'pii', 'hub', 'thread-key', 'message', 'export', 'file'])
 export type SealedTierName = z.infer<typeof sealedTierNameSchema>
 /**
  * The tiers the `openTier` op returns to a host. A thread key's secret never
  * leaves the crate: `openTier` refuses `thread-key` (`thread_key_not_host_readable`)
- * and a generation is opened only by `adoptThread`.
+ * and a generation is opened only by `adoptThread`. A `file` tier's plaintext is
+ * the file's content key, which never leaves the crate either: `openTier`
+ * refuses it (`file_key_not_host_readable`) and a file is opened only by the
+ * crate's file operations (#3245).
  */
-export type HostOpenableTierName = Exclude<SealedTierName, 'thread-key'>
+export type HostOpenableTierName = Exclude<SealedTierName, 'thread-key' | 'file'>
+/**
+ * The tiers a host seals through `sealTier` (and the server through `sealFor`).
+ * A file's content key is drawn inside the crate, never chosen by a host:
+ * tier `file` is refused (`file_key_not_host_sealable`, #3245).
+ */
+export type HostSealableTierName = Exclude<SealedTierName, 'file'>
 
 /** The tier numbers the database and headers carry. */
 export const SEALED_TIER_NUMBER = {
@@ -46,6 +55,8 @@ export const SEALED_TIER_NUMBER = {
   'thread-key': 5,
   message: 6,
   export: 7,
+  // Spec #3007 calls this "tier 7"; 7 was already `export`, so the file tier is 8 (#3245).
+  file: 8,
 } as const satisfies Record<SealedTierName, number>
 
 /** `(hub, typeRef, doc, schemaVersion)`: what a content AAD binds besides the tier. */
@@ -65,7 +76,7 @@ export type DocRef = z.infer<typeof docRefSchema>
  * `rkind` (device, PUK, escrow).
  */
 export const sealedHeaderSchema = z.object({
-  tier: z.number().int().min(1).max(7),
+  tier: z.number().int().min(1).max(8),
   hk: z.number().int().min(1).max(2),
   rid: hex16Schema,
   epoch: z.number().int().min(1),
@@ -150,7 +161,7 @@ export const PADDING_BUCKET_CODE = 'padding_bucket'
  * its own type to its own bound ({@link sealedBlobWithin}).
  */
 export const sealedTierSchema = z.object({
-  tier: z.number().int().min(1).max(7),
+  tier: z.number().int().min(1).max(8),
   blob: hexBytesBetween(MIN_SEALED_BLOB_BYTES, sealedBlobBytesFor(SEALED_PLAINTEXT_MAX_BYTES.message))
     .refine(blob => isPaddedBlobBytes(blob.length / 2), PADDING_BUCKET_CODE),
   headers: z.array(sealedHeaderSchema).min(1).max(MAX_SEALED_HEADERS),
@@ -583,7 +594,7 @@ export interface MintedGeneration1 {
 export interface V2ServerSealForRequest {
   chain: HubChainInput
   doc: DocRef
-  tier: SealedTierName
+  tier: HostSealableTierName
   groups?: GroupRef[]
   threads?: ThreadGenerationRecord[]
   /**
@@ -774,14 +785,14 @@ export interface V2Rotation {
  * `sealTier` on a host (desktop `v2_seal_tier`, mobile `mobileV2SealTier`): the
  * record content is the command's own byte argument, never hex inside this JSON,
  * so no copy of it lives in a string the crate cannot zeroize (#3247). The
- * answer is the {@link SealedTier}.
+ * answer is the {@link SealedTier}. A file tier is refused (`file_key_not_host_sealable`).
  */
-export interface V2SealTierRequest { doc: DocRef; tier: SealedTierName; groups?: GroupRef[]; threads?: ThreadGenerationRecord[] }
+export interface V2SealTierRequest { doc: DocRef; tier: HostSealableTierName; groups?: GroupRef[]; threads?: ThreadGenerationRecord[] }
 
 /**
  * `openTier` on a host (desktop `v2_open_tier`, mobile `mobileV2OpenTier`): the
  * answer is the record content as bytes. A thread-key tier is refused
- * (`thread_key_not_host_readable`).
+ * (`thread_key_not_host_readable`), and a file tier (`file_key_not_host_readable`).
  */
 export interface V2OpenTierRequest { format: number; doc: DocRef; tier: HostOpenableTierName; blob: string; headers: SealedHeader[] }
 

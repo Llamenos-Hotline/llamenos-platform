@@ -30,6 +30,7 @@ import type {
   MintedGeneration1,
   SealedHeader,
   SealedTier,
+  HostSealableTierName,
   SealedTierName,
   ThreadGeneration,
   ThreadGenerationRecord,
@@ -259,6 +260,18 @@ export class GroupKeysService {
   }
 
   // --- Headers and the write guard (§2.7) ---
+
+  /** Whether `user` is a member of one of the groups `readers` names, at the epochs the chain gives them now. */
+  async isReader(hubId: string, user: string, readers: GroupRef[], db: Reader = this.db): Promise<boolean> {
+    const view = await this.chainView(hubId, db)
+    return readers.some(ref => resolveGroup(view.groups, ref)?.members.includes(user) === true)
+  }
+
+  /** The groups `user` is a member of at their current epochs, per the chain: the ids a group header (`hk` 1) of theirs names. */
+  async memberGroupIds(hubId: string, user: string, db: Reader = this.db): Promise<Set<string>> {
+    const view = await this.chainView(hubId, db)
+    return new Set(view.groups.filter(g => g.members.includes(user)).map(g => g.group))
+  }
 
   /**
    * Refuse a write whose headers do not cover every declared group at its
@@ -688,7 +701,7 @@ export class GroupKeysService {
    * generation of `threads`. The plaintext never leaves this call except
    * sealed; the server holds no secret that opens the result.
    */
-  async sealFor(hubId: string, doc: DocRef, tier: SealedTierName, plaintext: Uint8Array, readers: { groups?: GroupRef[]; threads?: ThreadGenerationRecord[] }, db: Reader = this.db, view?: ChainView, inbound = false): Promise<SealedTier> {
+  async sealFor(hubId: string, doc: DocRef, tier: HostSealableTierName, plaintext: Uint8Array, readers: { groups?: GroupRef[]; threads?: ThreadGenerationRecord[] }, db: Reader = this.db, view?: ChainView, inbound = false): Promise<SealedTier> {
     const chain = view?.chain ?? await this.chainInput(db, hubId)
     // Nothing is sealed to an epoch the grant index leaves unheld (#3729).
     const existing = view?.existing ?? await this.grantIndex(hubId, db)
@@ -823,15 +836,15 @@ export class GroupKeysService {
    * With `refusePending` (a message no carrier transmits), not while a reader
    * group awaits a removal rotation either.
    */
-  async assertSealedToFreshThread(hubId: string, threadId: string, sealed: SealedTier, readers: GroupRef[], db: Reader, { refusePending }: PendingRule): Promise<void> {
-    if (sealed.tier !== SEALED_TIER_NUMBER.message) throw new V2RejectedError('tier_mismatch', 'A message is the message tier')
+  async assertSealedToFreshThread(hubId: string, threadId: string, sealed: SealedTier, readers: GroupRef[], db: Reader, { refusePending }: PendingRule, tier: SealedTierName = 'message'): Promise<void> {
+    if (sealed.tier !== SEALED_TIER_NUMBER[tier]) throw new V2RejectedError('tier_mismatch', `This write is the ${tier} tier`)
     const view = await this.chainView(hubId, db)
     const fresh = await this.freshGeneration(view, threadId, readers, db)
     if (!fresh) throw new V2RejectedError('thread_stale', 'The thread has no fresh generation: mint the next one, then seal to it')
     const { rid } = crate(() => v2ServerCall('threadRid', { hub: hubId, thread: threadId }))
     const gen = fresh.record.gen
-    const ok = sealed.headers.length === 1 && sealed.headers.every(h => h.hk === 2 && h.rid === rid && h.epoch === gen && h.tier === SEALED_TIER_NUMBER.message)
-    if (!ok) throw new V2RejectedError('thread_stale', `A message is sealed to the thread's current generation ${gen} and nothing else`)
+    const ok = sealed.headers.length === 1 && sealed.headers.every(h => h.hk === 2 && h.rid === rid && h.epoch === gen && h.tier === SEALED_TIER_NUMBER[tier])
+    if (!ok) throw new V2RejectedError('thread_stale', `A ${tier} tier is sealed to the thread's current generation ${gen} and nothing else`)
     // "Fresh" compares epochs, and between a removal and its rotation the
     // current epoch is still the one the departed member holds.
     if (refusePending) this.refuseRotationPending(view, fresh.groups)

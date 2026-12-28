@@ -69,8 +69,9 @@ function refuseDeletionOf(hubId: string, callIds: string[]): () => void {
     async delete(key) {
       if (keys.includes(key)) throw new Error('object store unavailable')
     },
+    list: async () => ({ objects: [] }),
   })
-  return () => fresh.useBlobStorage({ delete: async () => {} })
+  return () => fresh.useBlobStorage({ delete: async () => {}, list: async () => ({ objects: [] }) })
 }
 
 describe('HubService.deleteHub — sealed call recordings', () => {

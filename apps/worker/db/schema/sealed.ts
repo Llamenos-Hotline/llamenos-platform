@@ -94,7 +94,7 @@ export const sealedDocumentHeaders = pgTable(
     primaryKey({ columns: [table.hubId, table.typeRef, table.docId, table.tier, table.hk, table.rid] }),
     cryptoFormatCheck('sealed_document_headers', table.cryptoFormat),
     check('sealed_document_headers_hk_known', sql`${table.hk} IN (1, 2)`),
-    check('sealed_document_headers_tier_known', sql`${table.tier} BETWEEN 1 AND 7`),
+    check('sealed_document_headers_tier_known', sql`${table.tier} BETWEEN 1 AND 8`),
     /** The re-wrap job walks every header of a (group, epoch). */
     index('sealed_document_headers_recipient_idx').on(table.hubId, table.rid, table.epoch),
   ],

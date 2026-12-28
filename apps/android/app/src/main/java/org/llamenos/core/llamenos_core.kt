@@ -1382,10 +1382,10 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_llamenos_core_checksum_func_mobile_v2() != 3879.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_llamenos_core_checksum_func_mobile_v2_open_tier() != 43843.toShort()) {
+    if (lib.uniffi_llamenos_core_checksum_func_mobile_v2_open_tier() != 13548.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_llamenos_core_checksum_func_mobile_v2_seal_tier() != 54446.toShort()) {
+    if (lib.uniffi_llamenos_core_checksum_func_mobile_v2_seal_tier() != 25049.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_llamenos_core_checksum_func_mobile_verify_auth_token() != 22646.toShort()) {
@@ -5274,7 +5274,8 @@ public object FfiConverterSequenceTypeSigchainVerifiedState: FfiConverterRustBuf
          * Open one tier of a document with this device's keyring (`openTier`):
          * `request_json` is `{format, doc, tier, blob, headers}`; the answer is the
          * record content as bytes (#3247). A thread-key tier is refused
-         * (`thread_key_not_host_readable`).
+         * (`thread_key_not_host_readable`), and a file tier
+         * (`file_key_not_host_readable`): a file's content key stays in the crate.
          */
     @Throws(CryptoException::class) fun `mobileV2OpenTier`(`requestJson`: kotlin.String): kotlin.ByteArray {
             return FfiConverterByteArray.lift(
@@ -5291,7 +5292,8 @@ public object FfiConverterSequenceTypeSigchainVerifiedState: FfiConverterRustBuf
          * Seal one tier of a document with this device's keyring (`sealTier`):
          * `request_json` is `{doc, tier, groups, threads}` and `plaintext` the record
          * content, as bytes — never hex inside the JSON (#3247). Zeroized here once
-         * sealed. Returns the sealed tier as JSON.
+         * sealed. Returns the sealed tier as JSON. A file tier is refused
+         * (`file_key_not_host_sealable`): a file's content key is drawn in the crate.
          */
     @Throws(CryptoException::class) fun `mobileV2SealTier`(`requestJson`: kotlin.String, `plaintext`: kotlin.ByteArray): kotlin.String {
             return FfiConverterString.lift(

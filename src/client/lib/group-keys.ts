@@ -41,6 +41,7 @@ import {
   type SealedHeader,
   type SealedTier,
   type HostOpenableTierName,
+  type HostSealableTierName,
   type SealedTierName,
   type V2KeyAlert,
   type V2Rotation,
@@ -428,7 +429,7 @@ export async function openHubValueOrNull<T>(hubId: string, typeRef: string, docI
  * Seal any tier to the given groups' current epochs. The crate refuses a group
  * awaiting a removal rotation (`rotation_pending`) until it is rotated.
  */
-export async function sealTier(doc: DocRef, tier: SealedTierName, plaintext: Uint8Array, groups: { kind: string; subject: string }[]): Promise<SealedTier> {
+export async function sealTier(doc: DocRef, tier: HostSealableTierName, plaintext: Uint8Array, groups: { kind: string; subject: string }[]): Promise<SealedTier> {
   return sealFormat2({ doc, tier, groups: groups.map(g => ({ kind: g.kind as 'purpose' | 'user', subject: g.subject })) }, plaintext)
 }
 
@@ -449,7 +450,7 @@ export async function openNotesExport(file: NotesExportFile): Promise<Uint8Array
   return openTier(file.doc, 'export', file.sealed)
 }
 
-/** Open any host-openable tier (never `thread-key`) with whichever epoch or thread secret this device holds. */
+/** Open any host-openable tier (never `thread-key` or `file`) with whichever epoch or thread secret this device holds. */
 export async function openTier(doc: DocRef, tier: HostOpenableTierName, sealed: { format: number; blob: string; headers: SealedHeader[] }): Promise<Uint8Array> {
   user() // a locked keyring refuses here (KeyLockedError), before any IPC
   const request = { format: sealed.format, doc, tier, blob: sealed.blob, headers: sealed.headers }

@@ -6,6 +6,7 @@
  */
 import type { Database } from '../db'
 import type { BlastsService } from './blasts'
+import type { SealedFilesService } from './sealed-files'
 import type { TtlCleanupService } from './ttl-cleanup'
 import type { RateLimitService } from './rate-limits'
 import type { PlatformSettingsService } from './platform-settings'
@@ -119,6 +120,7 @@ export type SchedulerWorkerName = (typeof SCHEDULER_WORKER_NAMES)[number]
 export type TaskSchedulerServiceDeps = {
   blastsService: BlastsService
   ttlCleanupService: TtlCleanupService
+  sealedFilesService: SealedFilesService
   rateLimitService: RateLimitService
   platformSettingsService: PlatformSettingsService
   messagingConfigService: MessagingConfigService
@@ -244,6 +246,7 @@ export class TaskScheduler {
       identityService: deps.identityService,
       ttlCleanupService: deps.ttlCleanupService,
       rateLimitService: deps.rateLimitService,
+      sealedFilesService: deps.sealedFilesService,
     })
     started.push('periodic-cleanup')
 

@@ -14,6 +14,7 @@ import { AuditService } from './audit'
 import { ShiftsService } from './shifts'
 import { CallsService } from './calls'
 import { ConversationsService } from './conversations'
+import { SealedFilesService, type SealedFilesOpts } from './sealed-files'
 import { BlastsService } from './blasts'
 import { MessagingSuppressionService } from './messaging-suppression'
 import { ContactsService } from './contacts'
@@ -62,6 +63,8 @@ export interface Services extends SettingsDomainServices {
   shifts: ShiftsService
   calls: CallsService
   conversations: ConversationsService
+  /** v2 files: STREAM-sealed segments under the parent's readers (#3245). */
+  sealedFiles: SealedFilesService
   blasts: BlastsService
   /** Messaging opt-outs: every outbound adapter and the subscriber importer consult it. */
   messagingSuppression: MessagingSuppressionService
@@ -118,7 +121,7 @@ export interface Services extends SettingsDomainServices {
   incidents: IncidentService
 }
 
-export interface ServicesOpts {
+export interface ServicesOpts extends SealedFilesOpts {
   /** Hashing key only (HMAC_SECRET): never encrypts anything. */
   hmacSecret?: string
   /** Key-encryption key (SERVER_KEK) for server-readable data: provider credentials, reply addresses, queued sends. */
@@ -188,6 +191,7 @@ export function createServices(db: Database, opts?: ServicesOpts): Services {
 
   const cryptoKeys = new CryptoKeysService(db)
   const groupKeys = new GroupKeysService(db)
+  const sealedFiles = new SealedFilesService(db, groupKeys, opts?.blobStorage, { format2Files: opts?.format2Files })
   const hubChain = new HubChainService(db, groupKeys)
 
   const services: Services = {
@@ -204,6 +208,7 @@ export function createServices(db: Database, opts?: ServicesOpts): Services {
         (await settingsDomain.callSettings.getCallSettings(hubId)).queueTimeoutSeconds,
     }),
     conversations,
+    sealedFiles,
     blasts: new BlastsService(db, opts?.hmacSecret, opts?.serverKek, opts?.messagingHashKey, messagingSuppression),
     messagingSuppression,
     contacts: new ContactsService(db),
@@ -310,6 +315,7 @@ export function schedulerServiceDeps(services: Services): TaskSchedulerServiceDe
     callsService: services.calls,
     activeShiftsService: services.activeShifts,
     incidents: services.incidents,
+    sealedFilesService: services.sealedFiles,
   }
 }
 

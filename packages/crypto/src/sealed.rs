@@ -101,10 +101,15 @@ pub enum Tier {
     /// A personal export (the notes export, #2961 stage 2 decision 2), sealed
     /// to the exporting user's own user group.
     Export = 7,
+    /// A file's content DEK, sealed to its parent's readers (files spec #3007
+    /// §2, #3245). The content is segments in blob storage (`crate::file`),
+    /// never a blob in a tier. Spec text calls this "tier 7"; 7 was already
+    /// `Export`, so the next free number is 8 and it is a permanent identity.
+    File = 8,
 }
 
 impl Tier {
-    pub const ALL: [Tier; 7] = [
+    pub const ALL: [Tier; 8] = [
         Tier::Summary,
         Tier::Fields,
         Tier::Pii,
@@ -112,6 +117,7 @@ impl Tier {
         Tier::ThreadKey,
         Tier::Message,
         Tier::Export,
+        Tier::File,
     ];
 
     pub fn from_u8(v: u8) -> Result<Self, CryptoError> {

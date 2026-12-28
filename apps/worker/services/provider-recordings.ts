@@ -109,7 +109,9 @@ export interface ProviderMediaEraser {
   /**
    * Retry provider deletions still outstanding after `olderThanMs`, in every
    * hub: voicemails, and call recordings (copied into our storage first if
-   * that had not yet succeeded).
+   * that had not yet succeeded). Then delete our own stored copies that an
+   * emergency shred had to leave; those are not part of the result, which
+   * counts what the providers hold.
    */
   retryPending(olderThanMs: number): Promise<ProviderDeletionResult>
 }
@@ -312,6 +314,7 @@ export class ProviderRecordingsService {
           total.deleted += result.deleted
           total.failed.push(...result.failed)
         }
+        await this.callRecordings.retryShreddedHubs()
         return total
       },
     }

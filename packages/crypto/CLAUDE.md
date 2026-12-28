@@ -37,6 +37,7 @@ There is no WASM build: the Playwright test build aliases the Tauri IPC layer to
 | `ban_digest` | Ban digests — RFC 9497 OPRF (ristretto255-SHA512): clients blind a typed number, the server evaluates it blindly and matches inbound callers with `evaluate` (#2759) |
 | `provisioning` | X25519 ECDH device provisioning with signed claim and 6-digit SAS (the only SAS-code implementation in the crate) |
 | `sas` | 10-emoji SAS over two Ed25519 keys + nonce (`LABEL_SAS_DERIVE`) — a separate ceremony from the provisioning SAS |
+| `file` | v2 file segments (#3245): STREAM-sealed 1 MiB segments (AES-256-GCM, HKDF segment key, `prefix‖index‖last` nonce, AAD binding hub/file/index/last/count), Padmé layout, Merkle root over segment hashes, uploader signature, keyring-backed `file` tier ops, and the server's key-less `server_call` (`ffi_file`); vectors in `tests/fixtures/v2/file.json` |
 | `sframe` | SFrame voice E2EE key derivation |
 | `padding` | Power-of-2 payload padding (traffic analysis mitigation) |
 | `ffi`, `ffi_v3` | UniFFI bindings for iOS/Android (`ffi`: stateless hex-boundary wrappers; `ffi_v3`: the stateful mobile session) |

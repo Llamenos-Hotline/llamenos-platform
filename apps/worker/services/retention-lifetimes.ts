@@ -53,6 +53,13 @@ export const TABLE_LIFETIMES: Record<string, Lifetime> = {
   messages: child('conversations'),
   contact_identifiers: child('conversations'),
   files: child('conversations', 'case_records'),
+  // v2 files (#3245): the row goes with the parent it names — an entity-field
+  // file has no parent row and goes with the hub, whose cascade reaches it —
+  // and the segment hashes go with the row. A `pending` upload is also collected
+  // 24h after it was started (SealedFilesService.collect), which shortens this
+  // lifetime, never extends it.
+  sealed_files: child('conversations', 'case_records'),
+  sealed_file_segments: child('sealed_files'),
   signal_message_queue: ttl('signal queue drain: expires undelivered messages (#1845)'),
   // No foreign key to its conversation: `ConversationsService.delete` and the
   // messages purge delete them by name; a hub purge cascades them from `hubs`.
@@ -130,6 +137,11 @@ export const TABLE_LIFETIMES: Record<string, Lifetime> = {
   event_outbox: ttl('event outbox: published rows are pruned (lib/event-outbox.ts)'),
   mls_pending_messages: ttl('crypto-keys service: fetch-and-delete on delivery'),
   recovery_liveness_challenges: ttl('recovery-group service: challenge expiry'),
+  // Written by the `sealed_files_tombstone` trigger on EVERY delete of a file
+  // row, the hub row's cascade included: it names the object-storage prefix a
+  // cascade cannot delete. It has no foreign key on purpose — it outlives the
+  // hub until the collector has deleted the prefix and listed it empty (F7).
+  sealed_file_tombstones: ttl('sealed-files collector (SealedFilesService.collect): deletes the tombstoned prefix, lists it empty, then removes the row'),
 
   // --- owned: configuration and key material --------------------------------
   hubs: owned('hub'),

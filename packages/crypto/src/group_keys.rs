@@ -2114,6 +2114,15 @@ impl Keyring {
 /// One mock-client step: `{device: {signingSeed, encryptionSeed, kemSeed},
 /// user, snapshot, request}` → `{answer}` or `{error, code}`, with the keyring
 /// after the step either way.
+///
+/// Besides the [`call`] ops, a mock client mints a file the way a client does,
+/// through the crate's file operation (a host's `sealTier` refuses the `file`
+/// tier, `file_key_not_host_sealable`): `fileSealStream` `{hub, file,
+/// plaintextSize, groups?, threads?}` → `{file: SealedTier, prefix, paddedSize,
+/// segments}`. It runs [`crate::file::keyring_file_seal_stream`], so the DEK is
+/// drawn and sealed in the crate and never answered. A caller-carried keyring
+/// has nowhere to keep the stateful sealer, so it is dropped (and the DEK with
+/// it): what a test uploads as segments is opaque to the key-less server.
 fn mock_client_call(request: Value) -> Result<Value, CryptoError> {
     #[derive(Deserialize)]
     #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -2158,7 +2167,11 @@ fn mock_client_call(request: Value) -> Result<Value, CryptoError> {
             ))
         }
     };
-    let result = call(&mut kr, &device, &r.user, &op, rest);
+    let result = if op == "fileSealStream" {
+        mock_file_seal_stream(&kr, rest)
+    } else {
+        call(&mut kr, &device, &r.user, &op, rest)
+    };
     let snapshot = serde_json::to_value(kr.to_snapshot())?;
     Ok(match result {
         Ok(answer) => json!({"answer": answer, "snapshot": snapshot}),
@@ -2166,6 +2179,37 @@ fn mock_client_call(request: Value) -> Result<Value, CryptoError> {
             json!({"error": format!("{}: {e}", e.code()), "code": e.code(), "snapshot": snapshot})
         }
     })
+}
+
+/// The mock client's `fileSealStream` ([`mock_client_call`]).
+fn mock_file_seal_stream(keyring: &Keyring, request: Value) -> Result<Value, CryptoError> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase", deny_unknown_fields)]
+    struct R {
+        hub: String,
+        file: String,
+        plaintext_size: u64,
+        #[serde(default)]
+        groups: Vec<GroupRef>,
+        #[serde(default)]
+        threads: Vec<GenerationRecord>,
+    }
+    let r: R = parse(request, "fileSealStream")?;
+    let minted = crate::file::keyring_file_seal_stream(
+        keyring,
+        &r.hub,
+        &r.file,
+        r.plaintext_size,
+        &r.groups,
+        &r.threads,
+    )?;
+    let layout = minted.sealer.layout();
+    Ok(json!({
+        "file": minted.tier,
+        "prefix": hex::encode(minted.sealer.prefix()),
+        "paddedSize": layout.padded_size,
+        "segments": layout.segments,
+    }))
 }
 
 // ── JSON surface (clients) ──
@@ -2217,8 +2261,8 @@ struct OpenReq {
 /// | `heldEpochs` | `{hub}` | `{held: [{group, epoch}], forked}` |
 /// | `markForked` | `{hub}` | `{forked: true}` — the host's own fork verdict; sealing stops until a `loadHub` that extends the trusted head |
 /// | `rotationPending` | `{hub, existing?}` | `{pending}` — [`RotationPending`]; with the server's grant index `existing`, the keyring first judges which current epochs it leaves unheld ([`unheld_epochs`], #3729) and keeps that: each is listed (reason `restore` unless the chain derives a cause) and sealed to by nothing (`epoch_unheld`) |
-/// | `sealTier` | `{doc, tier, groups, threads}` + the plaintext bytes | [`SealedTier`] — `rotation_pending` for a group awaiting a rotation; no header for a group whose current epoch is memberless (`epoch_memberless` if that leaves no reader). Hosts reach it only through [`seal_tier_json`] |
-/// | `openTier` | `{format, doc, tier, blob, headers}` | the plaintext bytes; tier `thread-key` is refused (`thread_key_not_host_readable`) — the secret stays in the crate. Hosts reach it only through [`open_tier_json`] |
+/// | `sealTier` | `{doc, tier, groups, threads}` + the plaintext bytes | [`SealedTier`] — `rotation_pending` for a group awaiting a rotation; no header for a group whose current epoch is memberless (`epoch_memberless` if that leaves no reader); tier `file` is refused (`file_key_not_host_sealable`) — a file's key is drawn in the crate. Hosts reach it only through [`seal_tier_json`] |
+/// | `openTier` | `{format, doc, tier, blob, headers}` | the plaintext bytes; tier `thread-key` is refused (`thread_key_not_host_readable`) and tier `file` (`file_key_not_host_readable`) — those secrets stay in the crate. Hosts reach it only through [`open_tier_json`] |
 ///
 /// `sealTier` and `openTier` are not on [`call_json`]: record content crosses the
 /// host boundary only as bytes ([`seal_tier_json`], [`open_tier_json`]). In this
@@ -2474,12 +2518,31 @@ pub fn call_json(
     )?)?)
 }
 
+/// A file's content key never crosses a host boundary (files spec #3007, F1 of
+/// the #4110 crypto review): the `file` tier's plaintext IS the DEK. The crate
+/// draws it, seals it and opens it only inside its stateful file operations
+/// ([`crate::file::keyring_file_seal_stream`],
+/// [`crate::file::keyring_file_open_stream`]), so a host can neither read a
+/// file's key through `openTier` nor choose one through `sealTier` / `sealFor`.
+fn refuse_file_tier(tier: Tier, code: &'static str, op: &str) -> Result<(), CryptoError> {
+    if tier == Tier::File {
+        return Err(rej(
+            code,
+            format!(
+                "a file tier holds the file's content key: it is sealed and opened only inside the crate's file operations, never by {op}"
+            ),
+        ));
+    }
+    Ok(())
+}
+
 fn seal_tier(
     keyring: &Keyring,
     request: Value,
     plaintext: &[u8],
 ) -> Result<SealedTier, CryptoError> {
     let r: SealReq = parse(request, "sealTier")?;
+    refuse_file_tier(r.tier, "file_key_not_host_sealable", "sealTier")?;
     keyring.seal_tier(&r.doc, r.tier, plaintext, &r.groups, &r.threads)
 }
 
@@ -2494,6 +2557,7 @@ fn open_tier(keyring: &Keyring, request: Value) -> Result<Zeroizing<Vec<u8>>, Cr
             "a thread-key tier is opened only inside the crate (adoptThread), never returned to the host",
         ));
     }
+    refuse_file_tier(r.tier, "file_key_not_host_readable", "openTier")?;
     keyring.open_tier(r.format, &r.doc, r.tier, &r.blob, &r.headers)
 }
 
@@ -2883,6 +2947,9 @@ pub fn server_call(op: &str, request: Value) -> Result<Value, CryptoError> {
 /// The plaintext is its own byte argument, never a field of the JSON request:
 /// it then never becomes a hex string on either side of the FFI (a JS string
 /// cannot be wiped), and the crate reads it in place and seals it (#3247).
+///
+/// A `file` tier is refused (`file_key_not_host_sealable`): a file's content
+/// key is drawn by the uploading device's crate, never chosen by the server.
 pub fn server_seal_for(request: Value, plaintext: &[u8]) -> Result<SealedTier, CryptoError> {
     #[derive(Deserialize)]
     #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -2903,6 +2970,7 @@ pub fn server_seal_for(request: Value, plaintext: &[u8]) -> Result<SealedTier, C
         existing: Option<Vec<GrantIndex>>,
     }
     let r: R = parse(request, "sealFor")?;
+    refuse_file_tier(r.tier, "file_key_not_host_sealable", "sealFor")?;
     let ctx = indexed_context(&r.chain, r.existing.as_deref())?;
     if r.doc.hub != ctx.hub() {
         return Err(rej("wrong_hub", "the document names another hub"));

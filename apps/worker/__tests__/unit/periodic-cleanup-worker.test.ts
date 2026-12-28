@@ -1,6 +1,7 @@
 import { describe, it, expect, vi } from 'vitest'
 import { runPeriodicCleanup } from '../../lib/periodic-cleanup-worker'
 import type { IdentityService } from '../../services/identity'
+import type { SealedFilesService } from '@worker/services/sealed-files'
 import type { TtlCleanupService } from '../../services/ttl-cleanup'
 import type { RateLimitService } from '../../services/rate-limits'
 
@@ -30,11 +31,16 @@ function setup() {
   const rateLimitService = {
     clearExpiredApiRateLimits: vi.fn(async () => undefined),
   }
+  const sealedFilesService = {
+    collect: vi.fn(async () => ({ stale: 0, resumed: 0, orphaned: 0 })),
+  }
   return {
     identityService,
     ttlCleanupService,
     rateLimitService,
+    sealedFilesService,
     opts: {
+      sealedFilesService: sealedFilesService as unknown as SealedFilesService,
       identityService: identityService as unknown as IdentityService,
       ttlCleanupService: ttlCleanupService as unknown as TtlCleanupService,
       rateLimitService: rateLimitService as unknown as RateLimitService,
@@ -51,6 +57,16 @@ describe('runPeriodicCleanup', () => {
     expect(identityService.cleanup).toHaveBeenCalledTimes(1)
     expect(ttlCleanupService.runCleanup).toHaveBeenCalledTimes(1)
     expect(rateLimitService.clearExpiredApiRateLimits).toHaveBeenCalledTimes(1)
+  })
+
+  it('collects stale file uploads, and a failing collection does not skip the rate-limit purge', async () => {
+    const { opts, sealedFilesService, rateLimitService } = setup()
+    await runPeriodicCleanup(opts)
+    expect(sealedFilesService.collect).toHaveBeenCalledTimes(1)
+
+    sealedFilesService.collect.mockRejectedValueOnce(new Error('bucket down'))
+    await expect(runPeriodicCleanup(opts)).resolves.toBeUndefined()
+    expect(rateLimitService.clearExpiredApiRateLimits).toHaveBeenCalledTimes(2)
   })
 
   it('still runs settings cleanup and the rate-limit purge when identity cleanup fails', async () => {

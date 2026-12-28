@@ -31,6 +31,11 @@ export interface DatabaseOptions {
 
 let db: Database | null = null
 
+/** PG_POOL_SIZE when it is not set. */
+export const DEFAULT_PG_POOL_SIZE = 10
+/** PG_POOL_ACQUIRE_TIMEOUT_MS when it is not set. */
+export const DEFAULT_PG_POOL_ACQUIRE_TIMEOUT_MS = 10_000
+
 function positiveInt(name: string, raw: string | undefined, fallback: number): number {
   if (raw === undefined || raw.trim() === '') return fallback
   const value = Number(raw)
@@ -87,11 +92,11 @@ function defaultIdleTimeout(environment: string | undefined): number {
 export function databaseOptionsFromEnv(): DatabaseOptions {
   return {
     name: 'main',
-    max: positiveInt('PG_POOL_SIZE', process.env.PG_POOL_SIZE, 10),
+    max: positiveInt('PG_POOL_SIZE', process.env.PG_POOL_SIZE, DEFAULT_PG_POOL_SIZE),
     // PG_IDLE_TIMEOUT=0 keeps idle connections for the pool lifetime; unset takes
     // the per-environment default above.
     idleTimeout: nonNegativeInt('PG_IDLE_TIMEOUT', process.env.PG_IDLE_TIMEOUT, defaultIdleTimeout(process.env.ENVIRONMENT)),
-    acquireTimeoutMs: positiveInt('PG_POOL_ACQUIRE_TIMEOUT_MS', process.env.PG_POOL_ACQUIRE_TIMEOUT_MS, 10_000),
+    acquireTimeoutMs: positiveInt('PG_POOL_ACQUIRE_TIMEOUT_MS', process.env.PG_POOL_ACQUIRE_TIMEOUT_MS, DEFAULT_PG_POOL_ACQUIRE_TIMEOUT_MS),
   }
 }
 

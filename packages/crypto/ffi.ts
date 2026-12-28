@@ -182,6 +182,13 @@ const lib = dlopen(LIB_PATH, {
     ],
     returns: FFIType.i32,
   },
+  ffi_file: {
+    args: [
+      FFIType.ptr, FFIType.u64, // request JSON ({op, ...})
+      FFIType.ptr, FFIType.u64, // out (answer JSON)
+    ],
+    returns: FFIType.i32,
+  },
   ffi_v2_seal_for: {
     args: [
       FFIType.ptr, FFIType.u64, // request JSON ({chain, doc, tier, groups, threads})
@@ -727,6 +734,42 @@ export function v2ServerCallJson(requestJson: string): string {
   }
   if (written < 0) checkResult(written)
   return new TextDecoder().decode(out.subarray(0, written))
+}
+
+/** The server's file operations (`file::server_call`): what it can check without a key. */
+export interface FileServerOps {
+  /** Refuses a padded size that is not a Padmé length or a count that does not cover it (`layout_mismatch`). */
+  layout: {
+    request: { paddedSize: number; segments: number }
+    answer: { ciphertextLens: [number, number]; segmentSize: number }
+  }
+  /** The ciphertext Merkle root over the segment hashes the server stored. */
+  merkleRoot: { request: { segmentHashes: string[] }; answer: { root: string } }
+  /** The uploader's signature; a failure throws `signature_invalid`. */
+  verifySignature: {
+    request: { pubkey: string; hub: string; file: string; root: string; summaryHash: string; signature: string }
+    answer: { ok: true }
+  }
+  /** SHA-256 of the sealed summary blob, the value the signature commits to. */
+  summaryBlobHash: { request: { summaryBlob: string }; answer: { summaryHash: string } }
+}
+
+export function fileServerCall<Op extends keyof FileServerOps>(
+  op: Op,
+  request: FileServerOps[Op]['request'],
+): FileServerOps[Op]['answer'] {
+  const input = new TextEncoder().encode(JSON.stringify({ op, ...request }))
+  let out = new Uint8Array(input.length * 2 + 65536)
+  let written = lib.symbols.ffi_file(ptr(input), input.length, ptr(out), out.length)
+  if (written === OUTPUT_TOO_SMALL) {
+    const message = getLastError()
+    const need = /need (\d+)/.exec(message)
+    if (!need) throw new CryptoError(written, message)
+    out = new Uint8Array(Number(need[1]))
+    written = lib.symbols.ffi_file(ptr(input), input.length, ptr(out), out.length)
+  }
+  if (written < 0) checkResult(written)
+  return JSON.parse(new TextDecoder().decode(out.subarray(0, written))) as FileServerOps[Op]['answer']
 }
 
 export function ed25519PubkeyFromSeed(seed: Uint8Array): Uint8Array {

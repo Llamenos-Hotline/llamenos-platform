@@ -75,6 +75,8 @@ pub mod id_profile;
 pub mod shape;
 
 #[cfg(test)]
+mod file_vectors;
+#[cfg(test)]
 mod hub_chain_vectors;
 #[cfg(test)]
 mod v2_vectors;
@@ -104,6 +106,7 @@ pub mod crypto_format;
 
 pub mod kem;
 
+pub mod file;
 pub mod sealed;
 
 pub mod hub_context;
