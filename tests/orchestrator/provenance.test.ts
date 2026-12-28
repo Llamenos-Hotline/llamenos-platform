@@ -167,6 +167,15 @@ describe('checkoutProvenance (gatherer, real git repos)', () => {
     expect(withFetch.behindBy).toBe(1)
   })
 
+  it('does not fetch while another process holds the checkout fetch lock', () => {
+    const f = makeFixture()
+    const commonDir = git(f.runtime, ['rev-parse', '--path-format=absolute', '--git-common-dir']).trim()
+    writeFileSync(join(commonDir, 'llamenos-fetch.lock'), String(process.pid))
+
+    const p = checkoutProvenance(f.runtime, { fetchLockWaitMs: 50 })
+    expect(p.fetchOk).toBe(false)
+  })
+
   it('a detached HEAD is reported detached (never silently "on main")', () => {
     const f = makeFixture()
     const head = git(f.runtime, ['rev-parse', 'HEAD']).trim()

@@ -1,5 +1,7 @@
 import { execFileSync } from 'node:child_process'
+import { join } from 'node:path'
 import { gitFactsFor } from './dependency.js'
+import { acquirePidLock, LOCK_WAIT_MS } from './pid-lock.js'
 
 /**
  * Issue #1801 — fleet-runtime provenance.
@@ -89,6 +91,8 @@ export interface ProvenanceOptions {
   fetch?: boolean
   /** Bound on the fetch so a network partition cannot hang doctor. */
   fetchTimeoutMs?: number
+  /** Bound on waiting for another fetch of this checkout's refs. */
+  fetchLockWaitMs?: number
 }
 
 /** Mirrors dependency.ts's `tryGit`: one guarded git call, `undefined` on
@@ -110,6 +114,18 @@ const FETCH_TIMEOUT_MS = 15_000
 /** A drifted-file list longer than this stops being something an operator
  *  reads; the count is still exact in the message either way. */
 const DRIFT_FILE_LIST_MAX = 8
+
+function fetchUpstream(dir: string, remote: string, refspec: string, opts: ProvenanceOptions): boolean {
+  const commonDir = tryGit(dir, ['rev-parse', '--path-format=absolute', '--git-common-dir'])?.trim()
+  if (!commonDir) return false
+  const lock = acquirePidLock(join(commonDir, 'llamenos-fetch.lock'), opts.fetchLockWaitMs ?? LOCK_WAIT_MS)
+  if (typeof lock !== 'function') return false
+  try {
+    return tryGit(dir, ['fetch', remote, refspec], opts.fetchTimeoutMs ?? FETCH_TIMEOUT_MS) !== undefined
+  } finally {
+    lock()
+  }
+}
 
 /**
  * Reads everything checkable about a checkout's relationship to its
@@ -156,7 +172,7 @@ export function checkoutProvenance(dir: string, opts: ProvenanceOptions = {}): C
     const [remote, ...branchParts] = upstream.split('/')
     const remoteBranch = branchParts.join('/')
     base.fetchOk = remote !== undefined && remoteBranch.length > 0 &&
-      tryGit(dir, ['fetch', remote, `+${remoteBranch}:refs/remotes/${upstream}`], opts.fetchTimeoutMs ?? FETCH_TIMEOUT_MS) !== undefined
+      fetchUpstream(dir, remote, `+${remoteBranch}:refs/remotes/${upstream}`, opts)
   } else {
     base.fetchOk = true // caller opted out of fetching — last-known refs are the best available
   }

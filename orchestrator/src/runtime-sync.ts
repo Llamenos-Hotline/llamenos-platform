@@ -1,10 +1,10 @@
 import { execFileSync } from 'node:child_process'
 import {
-  appendFileSync, closeSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync,
-  writeFileSync, writeSync,
+  appendFileSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync,
 } from 'node:fs'
 import { join } from 'node:path'
 import { FLEET_DIR } from './paths.js'
+import { acquirePidLock, LOCK_WAIT_MS } from './pid-lock.js'
 import { checkoutProvenance, type CheckoutProvenance } from './provenance.js'
 
 /**
@@ -20,9 +20,9 @@ import { checkoutProvenance, type CheckoutProvenance } from './provenance.js'
  * could swap files under another run that was still in flight.
  *
  * The mover now lives in the wrapper, BEFORE it execs the orchestrator, as
- * this one standalone step — which is why it imports nothing from the rest of
- * the orchestrator but `paths` and `provenance`: a revision whose `cli.ts`
- * cannot even load must still be able to adopt the commit that fixes it.
+ * this one standalone step — which is why it imports only the small `paths`,
+ * `provenance`, and `pid-lock` modules: a revision whose `cli.ts` cannot even
+ * load must still be able to adopt the commit that fixes it.
  *
  * ## Ordering — why no run ever sees a half-swapped tree
  *
@@ -52,12 +52,6 @@ import { checkoutProvenance, type CheckoutProvenance } from './provenance.js'
  *   fixed. It is reported (fleet log, stderr, the sync record `doctor` reads)
  *   and the run proceeds on the code it has.
  */
-
-/** Why the lock is waited for this long: it is only ever held across a git
- *  fetch + ff, so a holder alive past this is wedged, and the step refuses
- *  (exit 3) rather than racing it. */
-const LOCK_WAIT_MS = 120_000
-const LOCK_POLL_MS = 100
 
 export type SyncBlockReason =
   | 'dirty' | 'detached' | 'not-on-main' | 'diverged' | 'fetch-failed' | 'unverifiable' | 'not-a-repo'
@@ -149,42 +143,6 @@ export function liveRunPids(stateDir: string = FLEET_DIR, exclude?: number): num
 
 // ── the update lock ─────────────────────────────────────────────────────────
 
-function sleepSync(ms: number): void {
-  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
-}
-
-function readPid(file: string): number {
-  try { return Number.parseInt(readFileSync(file, 'utf8').trim(), 10) } catch { return Number.NaN }
-}
-
-/** O_EXCL pidfile with a liveness probe — the same discipline as lock.ts, but
- *  WAITING, because contention here is two wrappers starting together, not a
- *  second pass that should simply decline to run. Returns a release function,
- *  or the pid of the live holder it gave up on. */
-function acquireSyncLock(stateDir: string, waitMs: number): (() => void) | { heldByPid: number } {
-  mkdirSync(stateDir, { recursive: true })
-  const file = join(stateDir, 'runtime-sync.lock')
-  const deadline = Date.now() + waitMs
-  for (;;) {
-    try {
-      const fd = openSync(file, 'wx')
-      writeSync(fd, String(process.pid))
-      closeSync(fd)
-      return () => { if (readPid(file) === process.pid) rmSync(file, { force: true }) }
-    } catch (e) {
-      if (!(e instanceof Error && 'code' in e && (e as NodeJS.ErrnoException).code === 'EEXIST')) throw e
-    }
-    const holder = readPid(file)
-    if (!Number.isFinite(holder) || !pidAlive(holder)) {
-      // Reap via rename so two reapers cannot each delete the OTHER's fresh lock.
-      try { renameSync(file, `${file}.stale.${process.pid}`); rmSync(`${file}.stale.${process.pid}`, { force: true }) } catch { /* lost the race — retry */ }
-      continue
-    }
-    if (Date.now() >= deadline) return { heldByPid: holder }
-    sleepSync(LOCK_POLL_MS)
-  }
-}
-
 // ── the step itself ─────────────────────────────────────────────────────────
 
 function blockReason(p: CheckoutProvenance): { reason: SyncBlockReason; detail: string } | undefined {
@@ -221,7 +179,7 @@ export function describeSyncOutcome(o: SyncOutcome): string {
 export function syncRuntime(root: string, opts: SyncOptions = {}): SyncOutcome {
   const stateDir = opts.stateDir ?? FLEET_DIR
   const now = opts.now ?? (() => new Date())
-  const lock = acquireSyncLock(stateDir, opts.lockWaitMs ?? LOCK_WAIT_MS)
+  const lock = acquirePidLock(join(stateDir, 'runtime-sync.lock'), opts.lockWaitMs ?? LOCK_WAIT_MS)
   if (typeof lock !== 'function') {
     const outcome: SyncOutcome = { kind: 'lock-timeout', heldByPid: lock.heldByPid }
     record(stateDir, root, outcome, now, opts.log)
