@@ -127,3 +127,22 @@
         src: "{{ playbook_dir }}/../templates/compose/prometheus.j2"
         dest: "{{ env_check_dest_dir }}/llamenos-check-compose-prometheus{{ env_check_suffix | default('') }}.yml"
         mode: "0600"
+
+    # Healthcheck poller. Its ntfy bearer token must reach curl through a 0400 file
+    # (`curl -H @file`) and never through the script text or curl's argv (#3699).
+    # `healthcheck_ntfy_token` is the canary the full scenario plants.
+    - name: Load the healthcheck role defaults the templates read
+      ansible.builtin.include_vars:
+        file: "{{ playbook_dir }}/../roles/llamenos-healthcheck/defaults/main.yml"
+
+    - name: Render the healthcheck script (roles/llamenos-healthcheck/templates/healthcheck.sh.j2)
+      ansible.builtin.template:
+        src: "{{ playbook_dir }}/../roles/llamenos-healthcheck/templates/healthcheck.sh.j2"
+        dest: "{{ env_check_dest_dir }}/llamenos-check-healthcheck-sh{{ env_check_suffix | default('') }}.sh"
+        mode: "0600"
+
+    - name: Render the healthcheck compose template (templates/compose/healthcheck.j2)
+      ansible.builtin.template:
+        src: "{{ playbook_dir }}/../templates/compose/healthcheck.j2"
+        dest: "{{ env_check_dest_dir }}/llamenos-check-compose-healthcheck{{ env_check_suffix | default('') }}.yml"
+        mode: "0600"

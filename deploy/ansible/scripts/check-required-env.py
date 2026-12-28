@@ -779,6 +779,77 @@ def check_private_file_delivery(
     return failures
 
 
+def check_healthcheck_token_off_argv(
+    repo_root: Path,
+    script: Path,
+    compose: Path,
+    canary: str,
+) -> list[str]:
+    """The healthcheck poller's ntfy token never reaches curl's command line (#3699).
+
+    curl's argv is /proc/<pid>/cmdline, readable by every account on the host while an
+    alert is being sent. So the token lives in its own 0400 file holding one ready-made
+    `Authorization: Bearer ...` line, mounted into the container and read with
+    `curl -H @file`. The rendered script must therefore hold neither the token nor an
+    `Authorization` header of its own, and every curl that authenticates must name the
+    file. `canary` is the fixture value the full scenario plants; it is only ever
+    tested for presence, and no message below carries a value.
+    """
+    failures: list[str] = []
+    tasks = _role_tasks(repo_root, "llamenos-healthcheck")
+    task = next((t for t in tasks if t.get("name") == "Write the ntfy auth header"), None)
+    if task is None:
+        failures.append("roles/llamenos-healthcheck: no `Write the ntfy auth header` task")
+    else:
+        mode = str(task["ansible.builtin.copy"].get("mode"))
+        if mode not in PRIVATE_FILE_MODES:
+            failures.append(
+                f"roles/llamenos-healthcheck: the ntfy-auth-header task is mode {mode!r}, not one of "
+                f"{sorted(PRIVATE_FILE_MODES)}: the token would be readable by other accounts"
+            )
+        if task.get("no_log") is not True:
+            failures.append(
+                "roles/llamenos-healthcheck: the ntfy-auth-header task lacks `no_log: true`, so the "
+                "token would print in the play's diff output"
+            )
+
+    if not canary:
+        failures.append(
+            "scripts/full-scenario.extra-vars.json must set healthcheck_ntfy_token, or the "
+            "healthcheck checks below prove nothing"
+        )
+        return failures
+    for label, path in (("healthcheck script", script), ("healthcheck compose", compose)):
+        if not path.is_file():
+            failures.append(f"{label}: rendered file {path} does not exist")
+        elif canary in path.read_text():
+            failures.append(
+                f"{label}: the ntfy token is written into {path}; it belongs in the 0400 "
+                "ntfy-auth-header file only, read by curl with `-H @file` (#3699)"
+            )
+    if script.is_file():
+        code = "\n".join(l for l in script.read_text().splitlines() if not l.lstrip().startswith("#"))
+        if re.search(r"authorization", code, re.I):
+            failures.append(
+                f"healthcheck script: an Authorization header is spelled out in {script}, which "
+                "puts the token on curl's command line; the header line belongs in the "
+                "ntfy-auth-header file, read with `-H @file`"
+            )
+        if not re.search(r'^NTFY_AUTH_HEADER="/ntfy-auth-header"$', code, re.M) or not re.search(
+            r'-H "@\$\{NTFY_AUTH_HEADER\}"', code
+        ):
+            failures.append(
+                f"healthcheck script: no curl reads its auth header from /ntfy-auth-header with "
+                f"`-H \"@${{NTFY_AUTH_HEADER}}\"` in {script}"
+            )
+    if compose.is_file() and "./ntfy-auth-header:/ntfy-auth-header:ro" not in compose.read_text():
+        failures.append(
+            f"healthcheck compose: ntfy-auth-header is not bind-mounted read-only at "
+            f"/ntfy-auth-header in {compose}, so the script's `-H @file` has no file to read"
+        )
+    return failures
+
+
 # The ranges a TURN relay must never send to (#2136). A volunteer holds working
 # credentials and coturn runs on the host network, so each of these is a way to
 # reach the docker bridges, the host or the cloud metadata service through a
@@ -1088,6 +1159,8 @@ RENDER_FILES = {
     "coturn_conf_calling": "llamenos-check-coturn-conf-calling.conf",
     "prometheus_yml_full": "llamenos-check-prometheus-full.yml",
     "prometheus_compose_full": "llamenos-check-compose-prometheus-full.yml",
+    "healthcheck_sh_full": "llamenos-check-healthcheck-sh-full.sh",
+    "healthcheck_compose_full": "llamenos-check-compose-healthcheck-full.yml",
     "compose_app_full": "llamenos-check-compose-app-full.yml",
     "compose_monolithic_full": "llamenos-check-compose-monolithic-full.yml",
     "compose_monolithic_base": "llamenos-check-compose-monolithic.yml",
@@ -1440,6 +1513,23 @@ def run_checks(repo_root: Path, renders: SimpleNamespace) -> int:
         print(
             "[check-required-env] OK   neither secret is in a world-readable file or on a "
             "command line, and each secret file is installed 0400/0600"
+        )
+
+    print(
+        "\n[check-required-env] Healthcheck ntfy token (#3699): it reaches curl through a 0400 "
+        "file read with `-H @file`, never its command line:"
+    )
+    healthcheck_failures = check_healthcheck_token_off_argv(
+        repo_root,
+        script=renders.healthcheck_sh_full,
+        compose=renders.healthcheck_compose_full,
+        canary=str(json.loads((repo_root / "deploy/ansible/scripts/full-scenario.extra-vars.json").read_text()).get("healthcheck_ntfy_token", "")),
+    )
+    failures.extend(healthcheck_failures)
+    if not healthcheck_failures:
+        print(
+            "[check-required-env] OK   the token is in neither the script nor its compose file, "
+            "and every authenticated curl reads its header from the mounted 0400 file"
         )
 
     print(
