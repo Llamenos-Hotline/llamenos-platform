@@ -46,3 +46,9 @@ Feature: A2P/10DLC Compliance Registration
     Given I am an a2p registration volunteer
     When I POST to submit A2P brand registration
     Then the a2p registration response is 403
+
+  Scenario: A hub's A2P admin cannot act on another hub's registration
+    Given the A2P admins of two hubs, the second hub having an approved brand
+    When the first hub's A2P admin requests the status of that registration and submits a campaign for it
+    Then every one of those A2P requests is refused with 403
+    And the second hub's A2P admin can read its status and submit its campaign

@@ -43,6 +43,7 @@ function makeApp() {
     verifyCode: vi.fn().mockResolvedValue(registration),
     unregister: vi.fn().mockResolvedValue(undefined),
     getRegistrationForHub: vi.fn().mockResolvedValue(registration),
+    getRegistrationHubId: vi.fn().mockResolvedValue(HUB),
   }
 
   const app = new Hono<AppEnv>()

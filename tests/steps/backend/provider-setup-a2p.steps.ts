@@ -12,6 +12,7 @@ import {
   apiGet,
   apiPost,
   devPost,
+  createHubViaApi,
   createUserViaApi,
   uniqueName,
 } from '../../api-helpers'
@@ -24,6 +25,14 @@ interface A2pRegState {
   lastStatus: number
   lastData: unknown
   registrationId?: string
+  /** Hub admins of two different hubs; the registration belongs to the second. */
+  hubAdmins?: { first: HubAdmin; second: HubAdmin }
+  refusals?: number[]
+}
+
+interface HubAdmin {
+  hubId: string
+  seed: string
 }
 
 const KEY = 'a2pReg'
@@ -110,6 +119,29 @@ Given('an A2P brand is in approved state', async ({ request, world, workerHub })
   setState(world, KEY, state)
 })
 
+Given('the A2P admins of two hubs, the second hub having an approved brand', async ({ request, world, workerHub }) => {
+  const hubAdmin = async (hubId: string): Promise<HubAdmin> => {
+    const admin = await createUserViaApi(request, { name: uniqueName('a2p-hub-admin'), roleIds: ['role-hub-admin'], hubId })
+    return { hubId, seed: admin.seedHex }
+  }
+  const first = await hubAdmin(workerHub)
+  const second = await hubAdmin(await createHubViaApi(request, uniqueName('a2p-other-hub')))
+
+  const { status, data } = await apiPost<{ id: string }>(
+    request,
+    `/hubs/${second.hubId}/provider-setup/a2p/brand`,
+    { providerType: 'twilio', brandInfo: MOCK_BRAND_INFO, hubId: second.hubId },
+    second.seed,
+  )
+  expect(status).toBe(200)
+  expect((await devPost(request, '/test-a2p-approve-brand', { registrationId: data.id })).status).toBe(200)
+
+  const state = getA2P(world)
+  state.hubAdmins = { first, second }
+  state.registrationId = data.id
+  setState(world, KEY, state)
+})
+
 // ── When steps ─────────────────────────────────────────────────────────────
 
 When('I POST to submit A2P brand registration', async ({ request, world, workerHub }) => {
@@ -191,6 +223,17 @@ When('I POST to skip A2P registration', async ({ request, world, workerHub }) =>
   setState(world, KEY, state)
 })
 
+When("the first hub's A2P admin requests the status of that registration and submits a campaign for it", async ({ request, world }) => {
+  const a2p = getA2P(world)
+  const { hubId, seed } = a2p.hubAdmins!.first
+  const base = `/hubs/${hubId}/provider-setup/a2p`
+  a2p.refusals = [
+    (await apiGet(request, `${base}/status?registrationId=${a2p.registrationId}`, seed)).status,
+    (await apiPost(request, `${base}/campaign`, { registrationId: a2p.registrationId, campaignInfo: MOCK_CAMPAIGN_INFO }, seed)).status,
+  ]
+  setState(world, KEY, a2p)
+})
+
 // ── Then steps ─────────────────────────────────────────────────────────────
 
 Then('the a2p registration response is {int}', ({ world }, expected: number) => {
@@ -205,4 +248,21 @@ Then('the brand status is {string}', ({ world }, expectedStatus: string) => {
 Then('the campaign status is {string}', ({ world }, expectedStatus: string) => {
   const data = getA2P(world).lastData as Record<string, unknown>
   expect(data.campaignStatus).toBe(expectedStatus)
+})
+
+Then('every one of those A2P requests is refused with {int}', ({ world }, expected: number) => {
+  expect(getA2P(world).refusals).toEqual([expected, expected])
+})
+
+Then("the second hub's A2P admin can read its status and submit its campaign", async ({ request, world }) => {
+  const a2p = getA2P(world)
+  const { hubId, seed } = a2p.hubAdmins!.second
+  const base = `/hubs/${hubId}/provider-setup/a2p`
+
+  // Not yet submitted: the refused campaign submission changed nothing.
+  const status = await apiGet<{ campaignStatus: string }>(request, `${base}/status?registrationId=${a2p.registrationId}`, seed)
+  expect(status.status).toBe(200)
+  expect(status.data.campaignStatus).toBe('not_submitted')
+  const campaign = await apiPost(request, `${base}/campaign`, { registrationId: a2p.registrationId, campaignInfo: MOCK_CAMPAIGN_INFO }, seed)
+  expect(campaign.status).toBe(200)
 })

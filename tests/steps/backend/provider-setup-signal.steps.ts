@@ -12,6 +12,7 @@ import {
   apiGet,
   apiPost,
   apiDelete,
+  createHubViaApi,
   createUserViaApi,
   uniqueName,
 } from '../../api-helpers'
@@ -23,6 +24,14 @@ interface SignalRegState {
   lastStatus: number
   lastData: unknown
   registrationId?: string
+  /** Hub admins of two different hubs; the registration belongs to the second. */
+  hubAdmins?: { first: HubAdmin; second: HubAdmin }
+  refusals?: number[]
+}
+
+interface HubAdmin {
+  hubId: string
+  seed: string
 }
 
 const KEY = 'signalReg'
@@ -75,6 +84,28 @@ Given('a Signal registration is in progress', async ({ request, world, workerHub
   if (status === 200 && data && typeof data === 'object' && 'id' in data) {
     state.registrationId = (data as Record<string, string>).id
   }
+  setState(world, KEY, state)
+})
+
+Given('the Signal admins of two hubs, the second hub having a Signal registration', async ({ request, world, workerHub }) => {
+  const hubAdmin = async (hubId: string): Promise<HubAdmin> => {
+    const admin = await createUserViaApi(request, { name: uniqueName('sig-hub-admin'), roleIds: ['role-hub-admin'], hubId })
+    return { hubId, seed: admin.seedHex }
+  }
+  const first = await hubAdmin(workerHub)
+  const second = await hubAdmin(await createHubViaApi(request, uniqueName('sig-other-hub')))
+
+  const { status, data } = await apiPost<{ id: string }>(
+    request,
+    `/hubs/${second.hubId}/provider-setup/signal/register`,
+    { bridgeUrl: MOCK_BRIDGE_URL, phoneNumber: MOCK_PHONE, method: 'voice', hubId: second.hubId },
+    second.seed,
+  )
+  expect(status).toBe(200)
+
+  const state = getSR(world)
+  state.hubAdmins = { first, second }
+  state.registrationId = data.id
   setState(world, KEY, state)
 })
 
@@ -214,6 +245,20 @@ When('I DELETE to unregister Signal', async ({ request, world }) => {
   setState(world, KEY, sr)
 })
 
+When("the first hub's Signal admin requests status, account details, verification and unregistration of that registration", async ({ request, world }) => {
+  const sr = getSR(world)
+  const { hubId, seed } = sr.hubAdmins!.first
+  const base = `/hubs/${hubId}/provider-setup/signal`
+  const query = `registrationId=${sr.registrationId}`
+  sr.refusals = [
+    (await apiGet(request, `${base}/status?${query}`, seed)).status,
+    (await apiGet(request, `${base}/account?${query}`, seed)).status,
+    (await apiPost(request, `${base}/verify`, { registrationId: sr.registrationId, code: '123456' }, seed)).status,
+    (await apiDelete(request, `${base}/unregister?${query}`, seed)).status,
+  ]
+  setState(world, KEY, sr)
+})
+
 // ── Then steps ─────────────────────────────────────────────────────────────
 
 Then('the signal registration response is {int}', ({ world }, expected: number) => {
@@ -233,4 +278,22 @@ Then('the registration has a masked phone number', ({ world }) => {
   expect(masked).toMatch(/^\*{4}\d{4}$/)
   // Raw phone number must NOT appear
   expect(masked).not.toContain('+15005550001')
+})
+
+Then('every one of those Signal requests is refused with {int}', ({ world }, expected: number) => {
+  expect(getSR(world).refusals).toEqual([expected, expected, expected, expected])
+})
+
+Then("the second hub's Signal admin can read its status and account details and unregister it", async ({ request, world }) => {
+  const sr = getSR(world)
+  const { hubId, seed } = sr.hubAdmins!.second
+  const base = `/hubs/${hubId}/provider-setup/signal`
+  const query = `registrationId=${sr.registrationId}`
+
+  // Still pending: the refused verification and unregistration changed nothing.
+  const status = await apiGet<{ status: string }>(request, `${base}/status?${query}`, seed)
+  expect(status.status).toBe(200)
+  expect(status.data.status).toBe('pending')
+  expect((await apiGet(request, `${base}/account?${query}`, seed)).status).toBe(200)
+  expect((await apiDelete(request, `${base}/unregister?${query}`, seed)).status).toBe(200)
 })

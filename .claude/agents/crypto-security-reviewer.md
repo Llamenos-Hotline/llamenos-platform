@@ -1,6 +1,6 @@
 ---
 name: crypto-security-reviewer
-description: Reviews cryptographic code changes for security issues specific to the Llamenos crypto architecture. Use when modifying packages/crypto/, E2EE note/message/hub-key handling, sigchain/PUK/device-provisioning code, or any code touching HPKE/Ed25519/X25519/sigchain operations. Default model Opus; routing upgrades ONE final pass per PR to Fable within the weekly ledger (#3866).
+description: Reviews cryptographic code changes for security issues specific to the Llamenos crypto architecture. Use when modifying packages/crypto/, E2EE note/message/hub-key handling, sigchain/PUK/device-provisioning code, or any code touching HPKE/Ed25519/X25519/sigchain operations. Pinned to Opus; run by release engineering's gate review when the PR lists the `crypto` review class.
 model: opus
 tools: Read, Grep, Glob
 ---
