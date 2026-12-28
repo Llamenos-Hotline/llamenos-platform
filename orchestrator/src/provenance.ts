@@ -74,8 +74,8 @@ export interface CheckoutProvenance {
   behindBy?: number
   /** Files under the drift prefix that differ between the merge base and
    *  upstream (`git diff HEAD...upstream`) — "35 behind" does not tell an
-   *  operator that review-requesting is off; naming
-   *  `orchestrator/src/review-request.ts` does. */
+   *  operator that queue re-arming is off; naming
+   *  `orchestrator/src/automerge.ts` does. */
   driftedFiles: string[]
 }
 

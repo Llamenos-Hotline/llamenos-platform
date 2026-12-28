@@ -173,12 +173,12 @@ const allUnitsHealthy: UnitProbe = () => healthy()
 describe('doctor — dormancy is visible', () => {
   it('a runtime checkout BEHIND origin/main FAILS, saying by how much and naming the drifted file', async () => {
     const f = runtimeFixture()
-    pushUpstream(f, 'review-request')
+    pushUpstream(f, 'automerge')
     pushUpstream(f, 'queue-feed')
     const { out, code } = await runDoctor({ runtimeRoot: f.runtime, stateDir: f.state, probe: allUnitsHealthy })
     expect(out).toMatch(/FAIL\s+fleet runtime current with origin\/main/)
     expect(out).toMatch(/2 commit\(s\) behind origin\/main — merged fixes are NOT running/)
-    expect(out).toContain('orchestrator/src/review-request.ts')
+    expect(out).toContain('orchestrator/src/automerge.ts')
     expect(code).toBe(1)
   })
 

@@ -10,7 +10,7 @@
  *
  * The derivation is appended to the reviewer's text as the internal
  * `VERDICT:` line the rest of the pipeline already reads (`parseVerdict`,
- * `verdictSummary`, chunk composition, salvage). That line is DERIVED here
+ * chunk composition, salvage). That line is DERIVED here
  * from the labels — never asked of the model — so the model writes findings
  * only, and every downstream consumer keeps one verdict grammar.
  */

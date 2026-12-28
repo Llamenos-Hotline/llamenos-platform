@@ -13,7 +13,7 @@ afterAll(cleanupTmpDirs)
  *
  * WHY THE HELPER IS A FILE. #2482 fixed a single-shot PR lookup that ejected
  * two merge groups, by writing `lookup_retryable` and `gh_read` inline in
- * fleet-review.yml's queue arm. fleet-verify.yml had the same single-shot read
+ * the (since removed) Fleet Review workflow's queue arm. fleet-verify.yml had the same single-shot read
  * (#2483), so the policy moved here and fleet-verify.yml sources it. The queue
  * arm — the other copy — is deleted (#3868 round 3, F5), so this file is now
  * the policy's only home and there is no lockstep to keep.

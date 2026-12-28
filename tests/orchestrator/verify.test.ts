@@ -321,7 +321,7 @@ describe('verifyMechanical', () => {
     expect(report.reasons).toEqual([])
     expect(report.supplyChainReview).toEqual({
       files: ['deploy/docker/x.yml'],
-      reason: expect.stringContaining('supply-chain-reviewer (Opus) on the requested head'),
+      reason: expect.stringContaining("code owner's approval of the head"),
     })
     expect(report.reviewLanes).toEqual([{ lane: 'infra', files: ['deploy/docker/x.yml'] }])
   })

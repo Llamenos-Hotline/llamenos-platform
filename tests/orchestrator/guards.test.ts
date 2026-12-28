@@ -1536,7 +1536,7 @@ describe("rail: a PR's changes decide which ci.yml platform jobs run (#664)", ()
       // fleet's own tests run in backend-unit and nowhere else.
       "PR #1284's shape (orchestrator/, tests/orchestrator/, one non-ci.yml workflow, a doc)",
       [
-        '.github/workflows/fleet-review.yml',
+        '.github/workflows/fleet-verify.yml',
         'docs/superpowers/specs/2026-09-11-llamenos-fleet-orchestrator-design.md',
         'orchestrator/src/ci.ts',
         'orchestrator/src/cli.ts',

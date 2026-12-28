@@ -45,9 +45,9 @@ export interface VerifyInput {
    */
   allLanes?: Lane[]
   /**
-   * Scope and impact only — used by the fleet review's CI job, where
-   * `fleet/verify` is the job that runs the diff-targeted tests and running
-   * them a second time buys no extra signal. A report produced this way has
+   * Scope and impact only — used by `fleet/verify`'s trusted first phase
+   * (`runVerifyCi`), which runs no code from the commit under judgement; the
+   * diff-targeted tests run in its second phase. A report produced this way has
    * `testsRun: []` and `testsPassed: undefined`, so it can never be mistaken
    * for one whose tests passed: `buildGateTrace` renders it `tests=none`.
    */
@@ -1324,8 +1324,8 @@ export async function verifyMechanical(input: VerifyInput): Promise<VerifyReport
   const annotations = {
     ...(supplyChain.length === 0 ? {} : { supplyChainReview: {
       files: supplyChain,
-      reason: 'CI, deploy, scanner and dependency files decide what builds and ships the app, so the fleet review ' +
-        'runs the supply-chain-reviewer (Opus) on the requested head, and approves only on its PASS',
+      reason: 'CI, deploy, scanner and dependency files decide what builds and ships the app, so the code ' +
+        "owner's approval of the head is what admits them — review these files before approving",
     } }),
     ...(fragmentRules.laneScopeDelta === undefined ? {} : { laneScopeDelta: fragmentRules.laneScopeDelta }),
     ...(fragmentRules.validation === undefined ? {} : { fragmentValidation: fragmentRules.validation }),

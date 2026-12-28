@@ -277,285 +277,41 @@ Eight, each a file, each asserted by a test rather than promised by a comment.
    the scope breaker nothing to compare against. Asserted in a test that refuses
    to let such a lane be `live`.
 
-#### Switching the review engine provider (historical) / the #812 move to a self-hosted claude session
+#### Review gating today (#4145)
 
-Through 2026-09-15, `fleet/review`'s non-author reviewer (rail 1, above) ran
-on `opencode`, driven entirely by two repo variables —
-`vars.FLEET_REVIEW_PROVIDER` (default `kimi-for-coding`) and
-`vars.FLEET_REVIEW_MODEL` (default `kimi-for-coding/k3-256k`) — plus the
-`FLEET_REVIEW_API_KEY` secret written into `~/.local/share/opencode/
-auth.json`. That design is what unblocked the fleet on 2026-09-15 itself: the
-Moonshot Kimi subscription backing the hardcoded `kimi-for-coding` provider
-had exhausted its weekly quota, so every `fleet/review` smoke test failed and
-the required check was red repo-wide, with no way to recover short of
-waiting out the week. Fail-closed on a real outage is correct; being
-un-switchable to a different provider was not.
+**The merge is gated by GitHub alone: CODEOWNERS plus the `main` ruleset's
+required code-owner approval on the last push, plus the required checks.**
+GitHub requests the code owners CODEOWNERS names when a PR opens; a push after
+an approval needs a fresh approval of the new head. Nothing in CI reviews,
+approves or comments on a PR, and there is no `fleet/review` check or status.
+`llamenos-fleet pr-why` names the owned paths still owed an approval and their
+owners.
 
-**#812 retired `opencode`/Kimi as the reviewer engine entirely.** Operator
-decision: coding-agent SESSIONS review better than a thin API call. Most of
-the `opencode` engine's failures were infrastructure (UNREADABLE from
-turn-budget exhaustion, smoke-test failures, provider quota exhausted
-mid-week) rather than the reviewer actually missing something, and its
-2-3-turn cap could not even be enforced on `opencode`'s own CLI (no
-equivalent flag existed). `fleet/review` now runs a `claude` session on a
-dedicated self-hosted runner (`llamenos-review-box`, labels
-`self-hosted,Linux,X64,fleet-review`), authenticated under the operator's own
-account and the operator's own Max subscription — not a metered,
-weekly-quota'd key.
+Rail 1's second opinion is the **local review loop** the tick runs on a
+worker's PR (`runReviewLoop` → `secondOpinion`, `orchestrator/src/review.ts`):
+a different engine reads the diff, its findings are posted as a PR comment,
+and a `FAIL` re-briefs the worker. It is advisory — it can hold the fleet's
+own arming, never the merge — and it never approves or posts a GitHub review
+(`guards.test.ts` pins that nothing in `orchestrator/` does). Any Fable model
+id it is handed runs on Opus (the budget guard, `FABLE_GUARD_MODEL`).
 
-What this changes structurally:
+#### History: the CI review (#812 – #3868, removed in #4145)
 
-- `runs-on: [self-hosted, fleet-review]`, never a GitHub-hosted runner — the
-  only label combination that reaches that box.
-- A MANDATORY fork guard is the job's literal first step: a self-hosted
-  runner must never process a fork PR
-  (`github.event.pull_request.head.repo.full_name != github.repository`
-  fails the job before anything else runs — a `workflow_dispatch` run has no
-  `pull_request` payload at all and is exempt by construction).
-- `vars.FLEET_REVIEW_PROVIDER` is gone — there is exactly one provider now.
-  `vars.FLEET_REVIEW_MODEL` (default `sonnet`) remains, read identically by
-  the smoke-test step and by `review.ts`'s `REVIEWER_MODEL`, so raising the
-  reviewer's tier (e.g. to `opus`) is still one repo variable, never a code
-  change.
-- The "Install the non-author review engine" and "Authenticate the review
-  engine" steps are gone — `claude` is pre-installed and pre-authenticated
-  on the runner itself, so there is nothing left to fetch or configure.
-  `FLEET_REVIEW_API_KEY` stays a required repo secret, but is no longer
-  forwarded into the reviewer's own environment; it now serves only as (1)
-  the operator's explicit "review is enabled" toggle and (2) what keeps
-  CodeQL's cache-poisoning query treating this job as privileged (see
-  `REVIEW_KEY_ENV`'s doc comment in `orchestrator/src/ci.ts`).
-- The budget widened from the thin-API-call sizing (`DEFAULT_MAX_TURNS = 2`
-  / `HIGH_IMPACT_MAX_TURNS = 3`, 5/8-minute wall clock) to a full session's
-  budget (`DEFAULT_MAX_TURNS = 10` / `HIGH_IMPACT_MAX_TURNS = 20`,
-  10/20-minute wall clock) — see the constants and their doc comments in
-  `orchestrator/src/review.ts`. The job's own `timeout-minutes: 30` stays
-  above the 20-minute high-impact ceiling.
+From 2026-09 to 2026-12 a `fleet/review` CI job ran the non-author review on
+a dedicated self-hosted runner and, from #3868, posted a GitHub pull-request
+review when one was requested from the fleet's reviewer identity. It ended in
+`startup_failure` on every run after #3868 (2026-12-21) and was removed in
+#4145 along with everything that served only it: the `review-ci` CLI, the
+reviewer-profile table and its `review:*` labels, the Fable pass ledger, the
+review payload, request-a-review-at-open, the Dependabot and knope review
+requests, and the review runner's label. Operator-side, its environment, its
+token and its runner can be retired.
 
-**The honest cost, stated plainly:** the fleet's workers author with
-`claude`, and the reviewer is now ALSO `claude` — a different session on a
-different machine with no shared context, but no longer an independent
-VENDOR the way `opencode` (Kimi) was. A model does not review its own blind
-spots as well as a different model would. Recommended mitigation, not yet
-applied: run the reviewer on a different MODEL TIER than the lanes use
-(`FLEET_REVIEW_MODEL` is the dial) once budget allows. See `verifierFor`'s
-doc comment in `orchestrator/src/review.ts` for the full accounting.
-
-**Availability**, honestly stated: if `llamenos-review-box` is offline, this
-job QUEUES rather than fails outright — GitHub Actions holds a job for a
-runner matching its labels — and a PR waiting on `fleet/review` simply
-cannot merge until the box comes back. This is the intended fail-closed
-behaviour, not a bug: the same posture this file has had since #848, just
-with a different reason the job might not be running yet.
-
-The smoke-test step also now names *why* the engine call failed, on one line,
-before it fails the job — it never turns a bad call into a pass. Five
-causes: `engine-quota` (weekly/usage-limit language from the provider, on
-stderr or on stdout with exit 0), `engine-auth` (401 / invalid or missing
-key), `engine-misconfigured` (a `--model` id `claude` itself refuses
-outright — see `classifyEngineFailure` in `orchestrator/src/review.ts`),
-`engine-unavailable` (the engine could not be run at all — a missing binary,
-a crash, a network error), or `engine-unreadable` (#1508: the engine ran and
-ANSWERED, but `parseVerdict` could not read a verdict from the answer). The
-last two used to share `engine-unavailable`, whose detail says "could not be
-run" — false for an engine that answered, and it sent readers after quota and
-runner health that were fine. An unreadable answer is retried once (it is
-transient in practice); the retry must earn a parsed PASS, and a second
-unreadable answer fails closed. Only the job log carries an excerpt of what
-the engine said — scrubbed and capped; the check title carries the token. See the comment above "Smoke-test the
-review engine" in `.github/workflows/fleet-review.yml` for the exact
-classification, which is a best-effort heuristic over the engine's own error
-text, not a structured error code `claude` exposes.
-
-This is also where #891's fail-loud lesson (determinism invariant #9, §11 —
-the Kimi subscription's weekly quota exhausting silently on 2026-09-15, with
-a stale `kimi-for-coding` fallback masking the real cause) carries forward:
-there is no `|| 'literal-default'` for anything that can go silently stale.
-`FLEET_REVIEW_MODEL` still defaults to `'sonnet'` when unset, but that is not
-the same failure shape #891 fixed — `'sonnet'` is a live, always-valid model
-tier, not a provider id that can be retired out from under the job, and a bad
-value is still caught loudly by the smoke test's `engine-misconfigured`
-classification before the real review ever runs. There is no
-`FLEET_REVIEW_PROVIDER` any more for #891's original fix to apply to: `claude`
-is the only reviewer engine (`reviewerBinaryFor` hard-fails for anything
-else), so the class of bug #891 fixed — an unconfigured, swappable provider
-silently guessed at — has no remaining surface to reintroduce it on.
-
-**`fleet/review` now lives in its own workflow file, `fleet-review.yml`, not
-`ci.yml`.** `ci.yml` also triggers on `pull_request`, so a job living there
-and merely `if:`-gated to skip on that event was still *instantiated* on
-every PR — determinism invariant #1 (§11), in the flesh: #844 merged with
-`fleet/review` reporting "skipping" and no model review ever run.
-
-`fleet-review.yml`'s first version (#848) triggered on `workflow_dispatch` +
-`merge_group` only, so an ordinary PR produced no `fleet/review` context at
-all — MISSING, which blocks a merge exactly like a failing check does. That
-fixed the fail-open bug, but exposed a second one, found on #848 itself:
-`workflow_dispatch` is a repository-level event with no PR of its own to
-attach a check run to, so a dispatched run's result — even a correct,
-passing one — never counts toward a PR's required contexts. `gh pr view 848
---json statusCheckRollup` never listed it, and `gh pr merge` was refused with
-"the base branch policy prohibits the merge", despite the dispatched run
-having succeeded against the PR's own head SHA.
-
-The fix: `fleet-review.yml` triggers on `pull_request`, scoped to
-`types: [review_requested]` (#1158). **Requesting — or re-requesting — a
-review from `llamenos-auto` is the trigger**, and `rhonda-rodododo` counts on
-the `release` PR. A `pull_request`-triggered run's check result attaches to
-the PR's head SHA automatically, the same mechanism `fleet/verify` relies on.
-
-**`synchronize` was added alongside it at #1284, and it starts nothing.**
-That trigger was forbidden outright until then, for a reason that was true
-when it was written: every run was a model call, so running one per push is
-the provider-quota burn #812 fixed. What changed is that the check run
-attaches to a *commit*. `fleet/review` is required under
-`strict_required_status_checks_policy`, so a rebase moved the head, stranded
-the earned verdict on the old SHA, and left the new head with no
-`fleet/review` at all — a permanent block nothing could clear but removing
-and re-adding the reviewer by hand, ten times in one morning. **"The check
-must EXIST on this head" and "a review is WARRANTED" are two different
-questions, and a rebase changes only the first.**
-
-#1158's verdict cache is what makes answering the first one free: it is keyed
-on the DIFF HASH, so a rebase whose diff is unchanged is a `cache-hit` —
-the stored verdict republished on the new head, with no engine call. A push
-that *did* change the diff has nothing cached and concludes `not-requested`:
-a red check saying so, still no engine call. `run-engine` is unreachable on a
-push, and structurally so rather than incidentally:
-`isRepublishOnlyEvent` (`orchestrator/src/ci.ts`) is passed to
-`decideReviewGate` as `republishOnly`, which refuses `run-engine` outright
-instead of resting on a `synchronize` payload happening to carry no
-`requested_reviewer`. `opened`, `labeled` and `push` remain forbidden.
-
-The republish arm also does not run on `llamenos-review-box`. It cannot reach
-the engine, so it must not queue in front of the reviews that can (one
-machine, `cancel-in-progress: false`), and it must not add PR-triggered runs
-to the host holding the operator's logged-in `claude` session. `runs-on`
-picks the hosted runner from `github.event.action` alone, so it resolves
-before the job starts.
-
-That trigger was `types: [labeled]` until #1158, on the `review` label. Two
-things were wrong with it. Requesting a review is a real, human-meaningful
-act that already means "look at this now"; a label never meant that. And a
-required context producible *only* by a label event has no path forward
-whenever labelling fails — the release PR was never labelled by anything, so
-it could never satisfy the gate at all, while showing no red check (#1114).
-
-#848's own first fix reintroduced the same bug class: it narrowed the
-`labeled` trigger back down with a job-level `if:`. GitHub cannot filter a
-`pull_request` trigger by label *value* — nor by *who* a review was requested
-from — only by `types:`, so any other label still instantiated the job, which
-the `if:` then skipped. `fleet/review`'s own verdict caught this on #848
-itself, before #848 merged.
-
-The job therefore carries **no job-level `if:` at all** — it always runs and
-always reaches a real conclusion. What used to be the job's `if:` is the
-**"Decide whether to run the review engine" step** — the `review-gate` CLI
-subcommand (`orchestrator/src/cli.ts`), wrapping `decideReviewGate`
-(`orchestrator/src/ci.ts`) — whose exit code and `outcome` output gate every
-step after it:
-
-- **`review-set-unresolved`** — checked first: the PR's labels could not be
-  read, or a review it asks for does not resolve to a known agent. The step
-  **fails**. "We could not work out what to review" never becomes "nothing
-  needed reviewing".
-- **`cache-hit`** — a prior *substantive* verdict is cached for this exact
-  diff content *and* this exact review set (`reviewSetTag`,
-  `review-cache.ts`). No model call either way: a cached PASS exits 0 and the
-  job concludes **SUCCESS**; a cached FAIL exits 1 with the original verdict
-  restated. This is what makes a second review request on an
-  already-reviewed PR cheap.
-
-  Caching only the PASS was measurably expensive (#1158): in one 12-hour
-  window there were 60 Fleet Review runs, 10 on one PR and 8 on another —
-  the two that were *failing*. Every branch-freshness rebase re-fired the
-  gate and the identical diff was reviewed again to reach the identical
-  conclusion. The diff hash is the natural bound: the moment the author
-  pushes anything, the cache is bypassed, which is exactly when a re-review
-  is warranted. **An UNREADABLE is never cached** — a parsed `VERDICT: FAIL`
-  means the reviewer looked and decided, an UNREADABLE means it could not
-  look at all, and pinning an outage to a diff hash would hold the PR red
-  until someone pushed a commit for a reason that had already gone away.
-  One UNREADABLE anywhere in the set suppresses the whole record.
-- **`low-tier`** — the review set is the general reviewer alone, and
-  `tierFor` (`impact.ts`) classifies every changed file Tier 0/1. Exits 0,
-  same as a cached PASS, so a docs-only PR never sits red waiting for a
-  review it will never need. Any *profile* in the set overrides this,
-  whichever input put it there: a tier heuristic does not get to drop a
-  named reviewer without a word.
-- **`not-requested`** — Tier 2, no cached PASS, and this review request was
-  not for us (a human colleague, a team, or not a review-request event). The
-  step **fails** with "request a review from `llamenos-auto`". No model call,
-  no skip.
-- **`run-engine`** — the real review, carrying the resolved review set.
-
-**One check, N reviews (#1158).** The general non-author review always runs.
-Reviewer *profiles* run **concurrently with it, inside the same job**, and
-`fleet/review` is the only check any of them produce. The set is decided from
-two inputs, by `decideReviewSet` (`ci.ts`):
-
-1. the PR's **labels** — a label ending `-reviewer` names an agent in
-   `.claude/agents/`, resolved against the trusted BASE checkout;
-2. the **PR itself** — `requiredAdditionalReviewers` (`review.ts`) puts the
-   crypto reviewer on any crypto diff, by changed path or by the PR's own
-   prose, so a crypto change gets that review whether or not anyone
-   remembered the label.
-
-Labels are a hint and an override, never the only input. The set is decided
-in BASE code, from a live read of the PR, in both the gate step and the
-review step independently — never handed between them through the workflow
-file, which on a `pull_request` event is the PR's own copy and could
-therefore shrink its own review set. Composition is **any FAIL fails**, and
-an UNREADABLE is a FAIL.
-
-**The findings are posted on the PR.** A separate GitHub-hosted job — the
-only one here with write access — posts each reviewer's full text as a PR
-comment, on a FAIL as well as a PASS, and only *then* removes the
-`-reviewer` labels whose review passed. A comment, never a GitHub *review*:
-an approving review from the fleet is one GitHub counts, which is one
-ruleset edit from being an approval the fleet grants itself. Comments carry
-a marker keyed to `(reviewer, diff hash)`, so re-requesting a review on an
-unchanged diff re-posts nothing.
-
-This was a real gap, not a nicety: two `run-engine` reviews ran on #1117 and
-left `pulls/1117/reviews` and `issues/1117/comments` both empty. Both
-substantive findings existed only inside Actions logs, readable via
-`gh run view --log`, while anyone opening the PR saw a red check with no
-reason on it. Leaving actual reviews is also the premise label removal
-depends on — a worklist that clears with no visible trace is worse than one
-that never clears.
-
-A FAIL clears nothing, deliberately: the label is what makes the next request
-re-run that reviewer.
-
-This replaces #1092's per-specialist design, which gave each specialist its
-own job and its own `fleet/review/<agent>` check: N jobs and N
-required-looking contexts for one decision, and a coupling that left #1086
-unmergeable behind `fleet/review/crypto-security-reviewer has no PASS for
-this diff` with no way forward. Those checks are deleted; the ruleset's
-required contexts (`ci-status`, `gitleaks`, `CodeQL`, `fleet/verify`,
-`fleet/review`) never included them, so no ruleset change was needed.
-
-**Adding a reviewer profile** takes an agent definition whose frontmatter
-`name:` equals the profile name and ends `-reviewer`, merged to `main` first
-(the registry is read from the PR's base), plus a label of the same name if
-you want to request it by hand. No workflow change.
-
-A step failing mid-job still reaches a real job conclusion (failure) — unlike
-a job-level `if:`, which can make the whole job report "skipped" and pass
-branch protection regardless (invariant #1, §11). `tests/orchestrator/guards.test.ts`
-pins that no job-level `if:` exists on this job again.
-
-With no review ever requested, no `review_requested` event fires. A push may
-still instantiate the job (above), but with nothing cached it concludes
-`not-requested` — red, fail closed — and on a PR that has never been pushed
-since it opened the `fleet/review` context stays ABSENT, which blocks a merge
-exactly as a red check does.
-`workflow_dispatch` remains a manual escape hatch but cannot satisfy a
-required context on its own. `merge_group` is dropped as a trigger entirely:
-this repo's GitHub merge queue is unavailable today (owner type `User` — the
-ruleset's `merge_queue` rule is rejected outright), and re-adding it later
-needs its own request-detection arm and its own rail.
+The lessons it paid for stay in §11 as invariants: a skipped required check
+counts as satisfied (#1), quota exhaustion is not task failure (#9), a check
+attaches to a commit so "the check must exist on this head" and "a review is
+warranted" are separate questions (#2), and an absent required context is
+not a passing one (#20).
 
 ### 5.6 Agent-to-agent messaging
 
@@ -648,9 +404,10 @@ read by nothing that briefs a worker, so every run starts from zero.
 The axis is **how expensive it is to be wrong**, never how confident the agent
 sounds.
 
-**Merges on green CI + a non-author review from a different engine:** ordinary
-code, tests, docs, BDD step definitions, scoped refactors, dependency bumps that
-CI covers.
+**Merges on green CI + a code owner's approval of the last push** (CODEOWNERS
+and the ruleset; §5.5): ordinary code, tests, docs, BDD step definitions, scoped
+refactors, dependency bumps that CI covers. The fleet's own non-author review
+(rail 1) runs before that approval and is advisory.
 
 **Always waits for a human:** `packages/crypto/`, `packages/protocol/schemas/`,
 `crypto-labels.json`, auth / session / WebAuthn / sigchain, database migrations,
@@ -828,10 +585,10 @@ via `.claude/agents/fragments/_worker-rules.md`.
 17. `UNMERGEABLE` is not a verdict. It is a merge-QUEUE entry state (`MergeQueueEntryState`, alongside `QUEUED`/`AWAITING_CHECKS`/`MERGEABLE`/`LOCKED`) — not a `mergeStateStatus` value at all — and it is equally what GitHub reports for "not computed yet" and for "no merge group was ever built", observed with `headCommit: null`. Read the PR's own `mergeable` (`CONFLICTING`, paired with `mergeStateStatus=DIRTY`, is the real answer) and the group's head commit before concluding anything; a merge-order rule inferred from `UNMERGEABLE` alone was written and retracted the same session.
 18. `mergeStateStatus` is computed LAZILY, so a cold read is a non-answer rather than a state. One `gh pr list --json mergeable,mergeStateStatus` over the open PRs returned `UNKNOWN/UNKNOWN` for all but the two most recently touched; the identical query seconds later returned a real value for every one (3 of 15 `CONFLICTING/DIRTY`). Read it immediately before enqueueing and re-read while it says `UNKNOWN` — the enqueue is refused on a stale read. `board.ts` already classifies `UNKNOWN` as WAITING; nothing else may treat it as an answer.
 19. `reviewDecision` is always the empty string on this repo and carries no information. The `main` ruleset sets `required_approving_review_count: 0` (approval authority comes from `require_code_owner_review`), so every PR reads `""` — unapproved, approved, or bypassed alike: 40 of 40 sampled, including merged PRs whose `reviews` contain `APPROVED`. Tooling keyed on it is reading a constant; `mergeStateStatus` is the only field that moves.
-20. `gh pr checks --required` reports only contexts that are PRESENT, so a required context that never reported scores as *not failing*. On #1574 `fleet/review` is required, never ran, and is simply absent from the output — no row, no mention. Readiness is the ruleset's required-context list MINUS what the head's rollup carries; compute that difference instead of reading the printed rows (a sweep that read the rows called 39 of 60 PRs ready where 12 were). And all-present-and-green still is not ready: #1553/#1554/#1555 show all five required checks passing while `mergeStateStatus` is `BLOCKED` on the missing code-owner approval.
+20. `gh pr checks --required` reports only contexts that are PRESENT, so a required context that never reported scores as *not failing*. On #1574 `fleet/review` (then required; removed in #4145) never ran, and is simply absent from the output — no row, no mention. Readiness is the ruleset's required-context list MINUS what the head's rollup carries; compute that difference instead of reading the printed rows (a sweep that read the rows called 39 of 60 PRs ready where 12 were). And all-present-and-green still is not ready: #1553/#1554/#1555 show all five required checks passing while `mergeStateStatus` is `BLOCKED` on the missing code-owner approval.
 
 **Review triggering**
-21. `review_requested` is the only event that starts the fleet review (#3868), and WHO was requested decides whether it fires. `reviewTriggerLogins` (`orchestrator/src/ci.ts`) is the one statement of the rule: `llamenos-auto` on every PR it did not write, and `rhonda-rodododo` on a PR `llamenos-auto` authored — GitHub refuses (422) to request a review from a PR's own author. Requesting the wrong identity returns success, emits no event, and starts nothing.
+21. WHO is requested decides whether a review request does anything. GitHub refuses (422) to request a review from a PR's own author, and requesting an identity that acts on nothing returns success, emits no event, and starts nothing. The request is confirmed by the `review_requested` event, never by the POST's exit status. (Learned on the CI review, which only a `review_requested` for its identity started — #3868; removed in #4145. Today the merge needs a code owner's approval, and GitHub requests the code owners itself.)
 22. Re-requesting an already-requested reviewer is a silent no-op. GitHub sends no fresh `review_requested` for a login that is still requested, so the recovery is remove-then-re-add — and the only proof it worked is a new `review_requested` on the **events** endpoint, never an exit status. That endpoint paginates: an empty first page is not absence. When the reviewer is a CODEOWNER of a path the PR touches, GitHub re-adds the request within seconds of the DELETE, so no event fires at all and the PR has no route back to green (#1471; measured again on #1546, tracked as #1637).
 23. A push cannot start a review, so it cannot clear a rejection. A `REQUEST_CHANGES` stands until the same identity approves on a later requested review.
 

@@ -6,7 +6,7 @@ import {
   type ReviewDiffPlan,
 } from '../../orchestrator/src/review-diff.js'
 import {
-  buildReviewPrompt, buildVerdictReaskPrompt, combineChunkRuns, invokeVerifierEngine, outOfScopeFindings, parseVerdict, toSecondOpinion,
+  FABLE_GUARD_MODEL, buildReviewPrompt, buildVerdictReaskPrompt, combineChunkRuns, invokeVerifierEngine, outOfScopeFindings, parseVerdict, toSecondOpinion,
   type EngineRun,
 } from '../../orchestrator/src/review.js'
 import { FINDINGS_HEADING, normalizeFindingsVerdict, parseFindings } from '../../orchestrator/src/review-findings.js'
@@ -169,7 +169,6 @@ describe('combineChunkRuns — a chunk that stops early is a hold, never a FAIL'
 
 describe('combineChunkRuns — every chunk\'s findings reach the one review (#3896)', () => {
   const plans = planOf(70)
-  const diff = diffOfParts(70)
   const block = (n: number, deco: string, subject: string, path: string) =>
     `F${n} issue (${deco}): ${subject}\n- path: ${path}\n- problem: ${subject} is wrong\n- fix: repair ${subject}`
   /** A chunk session's text as `withDiffCoverage` leaves it: verdict derived. */
@@ -181,7 +180,7 @@ describe('combineChunkRuns — every chunk\'s findings reach the one review (#38
     return { verdict, findings: parseFindings(text) ?? [] }
   }
 
-  it('merges the findings of all chunks under unique IDs, each blocking one with its inline comment', () => {
+  it('merges the findings of all chunks under unique IDs', () => {
     const run = combineChunkRuns([
       chunk(`${block(1, 'blocking', 'alpha', 'apps/worker/f1.ts:1')}\n\n${block(2, 'non-blocking', 'beta', 'apps/worker/f2.ts:1')}`),
       chunk('None.'),
@@ -472,8 +471,8 @@ describe('an unhonoured model pin announces itself', () => {
     if (v === undefined) delete process.env[k]; else process.env[k] = v
   }
   // A non-Fable pin: these rails are about the PIN mechanism (honoured on
-  // claude, announced on kimi), not the Fable budget guard, which downgrades
-  // an unreserved Fable id to Opus (review-budget.test.ts).
+  // claude, announced on kimi). The Fable budget guard, which runs any Fable
+  // id on Opus, has its own rails at the end of this block.
   const PIN = 'claude-opus-4-5'
 
   beforeEach(() => {
@@ -492,7 +491,6 @@ describe('an unhonoured model pin announces itself', () => {
     setEnv('PATH', `${binDir}${delimiter}${process.env['PATH'] ?? ''}`)
     setEnv('HOME', join(scratch, 'home'))
     setEnv('FLEET_HOME', join(scratch, 'fleet-home'))
-    setEnv('FLEET_REVIEW_BUDGET_SHARED', '1')
     setEnv('FLEET_REVIEW_FALLBACK', 'on')
   })
 
@@ -573,6 +571,25 @@ describe('an unhonoured model pin announces itself', () => {
     expect(run.reached, run.diagnostics).toBe(true)
     expect(logged).not.toContain('not honoured')
     expect(toSecondOpinion(run).text).not.toContain('not honoured')
+  })
+
+  it('the budget guard: a Fable pin runs on Opus, and the log and the review text say so', async () => {
+    const { run, logged } = await pinnedReview('claude', 'claude-fable-5-2')
+    expect(run.engine).toBe('claude')
+    expect(run.reached, run.diagnostics).toBe(true)
+    const argv = JSON.parse(readFileSync(join(binDir, 'claude-argv'), 'utf8')) as string[]
+    expect(argv[argv.indexOf('--model') + 1]).toBe(FABLE_GUARD_MODEL)
+    expect(argv).not.toContain('claude-fable-5-2')
+    expect(logged).toContain('budget guard ran this review on')
+    expect(toSecondOpinion(run).text).toContain('budget guard ran this review on')
+  })
+
+  it('the budget guard: the FLEET_REVIEW_MODEL dial naming Fable is guarded too', async () => {
+    setEnv('FLEET_REVIEW_MODEL', 'fable')
+    const { run } = await pinnedReview('claude', undefined)
+    const argv = JSON.parse(readFileSync(join(binDir, 'claude-argv'), 'utf8')) as string[]
+    expect(argv[argv.indexOf('--model') + 1]).toBe(FABLE_GUARD_MODEL)
+    expect(toSecondOpinion(run).text).toContain('budget guard ran this review on')
   })
 
   it('claude exiting before it reads its brief is an engine failure, not a crash', async () => {

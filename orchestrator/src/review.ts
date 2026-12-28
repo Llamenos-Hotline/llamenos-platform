@@ -50,9 +50,8 @@ export class VerifierTamperedWorktreeError extends Error {
 }
 
 /**
- * The read-only half of every reviewer's contract — the generalist's
- * (`VERIFIER_BRIEF`) and every label-driven specialist's (specialist.ts).
- * One copy, so the two can never disagree about what a reviewer may do.
+ * The read-only half of the reviewer's contract (`VERIFIER_BRIEF`). One
+ * copy, so no prompt can disagree about what a reviewer may do.
  */
 export const READ_ONLY_CONTRACT = `You are READ-ONLY. You are a reader, not an editor: do not modify any file, \
 do not run any command that writes to the repository or to any external \
@@ -269,8 +268,8 @@ export function verifierFor(authorEngine: EngineId): ReviewRunEngine {
  * the default must never be defeated by a typo, and the smoke step's
  * `reviewerInvocationFor` import resolves through this exact function, so
  * the smoke test and the real review can never disagree about the order.
- * The dial does not reach a reviewer that requires an engine of its own
- * (`profileEngineInputs`, specialist.ts).
+ * The dial does not reach a run that names an engine of its own
+ * (`requiredEngine`, `invokeVerifierEngine`).
  */
 export function reviewPrimaryEngine(): ReviewRunEngine {
   return process.env['FLEET_REVIEW_PRIMARY'] === 'claude' ? 'claude' : 'kimi'
@@ -279,8 +278,8 @@ export function reviewPrimaryEngine(): ReviewRunEngine {
 /**
  * The reviewer's last non-empty line, with trailing whitespace removed, or
  * `undefined` for output with no visible text. This is the ONLY line a verdict
- * may come from — `parseVerdict` and `verdictSummary` (ci.ts) both select it
- * here, so the verdict and the printed summary cannot name different lines.
+ * may come from — `parseVerdict` selects it here, so every reader of a
+ * verdict names the same line.
  */
 export function finalLine(output: string): string | undefined {
   const lines = output.split('\n').map((l) => l.trimEnd()).filter((l) => l.length > 0)
@@ -525,9 +524,8 @@ export function classifyEngineFailure(text: string): EngineFailureKind {
  * direction, the same one the whole review gate uses — an unrecognised
  * value must never silently turn the required non-author review into "no
  * fallback exists", the way an unrecognised value turning it ON would at
- * worst spend one extra engine call. The workflow's job env pins the
- * default explicitly (`vars.FLEET_REVIEW_FALLBACK || 'on'`), so the repo
- * variable is the operator's dial exactly as `FLEET_REVIEW_PRIMARY` is.
+ * worst spend one extra engine call. It is the operator's dial exactly as
+ * `FLEET_REVIEW_PRIMARY` is.
  */
 export const KIMI_REVIEWER_ENGINE = 'kimi'
 
@@ -731,8 +729,7 @@ export function kimiBinaryOnPath(pathEnv: string | undefined): string | undefine
  * the engine's own documentation, so the brief's "you have exactly three
  * tools" claim stays TRUE on the kimi path, and `Bash` is not merely
  * denied but absent. `tests/orchestrator/guards.test.ts` pins the
- * profile's tool list equal to `REVIEWER_TOOLS` and the workflow's smoke
- * step references this exact file.
+ * profile's tool list equal to `REVIEWER_TOOLS`.
  *
  * Resolved from this module's own URL (never cwd) so the CI path — where
  * this code runs from the BASE checkout — finds the BASE copy, the same
@@ -1169,9 +1166,8 @@ export const REVIEW_FILES_HEADING = '## Files at the PR head'
 
 /**
  * The "what changed, and where to read it" section of a reviewer prompt —
- * shared by `buildReviewPrompt` (the generalist) and `buildSpecialistPrompt`
- * (specialist.ts), so both hand the engine the export path the same way:
- * as data in the prompt, never as its working directory.
+ * used by `buildReviewPrompt`, which hands the engine the export path as
+ * data in the prompt, never as its working directory.
  */
 export function reviewFilesSection(
   changedFiles: readonly string[], exportDir: string, baseDir?: string,
@@ -1253,11 +1249,11 @@ export function reviewFilesSection(
  *
  * `VERIFIER_BRIEF` asks the reviewer "does the diff do what the PR claims,
  * and nothing else?" and the `## Pull request` section used to carry the PR
- * NUMBER and nothing else (`FLEET_CI_PR`, ci.ts), so that question had no
+ * NUMBER and nothing else, so that question had no
  * answerable form: the claim was never in the prompt (#1696). The pipeline
  * already read the title and body — and then discarded them before any prompt
- * was built. (Prose no longer selects profiles, #3866; the claim is shown to
- * the reviewers, not scanned for keywords.)
+ * was built. (The claim is shown to the reviewer, never scanned for
+ * keywords, #3866.)
  *
  * Optional everywhere it travels. A caller with no PR (the pre-PR review
  * loop, `runReviewLoop`) or an unreadable PR read passes nothing and gets
@@ -1392,18 +1388,15 @@ function renderClaim(claim: PrClaim | undefined): { title: string; body: string;
 }
 
 /**
- * The `## Pull request` section of every reviewer prompt — the generalist's
- * (`buildReviewPrompt`) and every profile's (`buildProfileReviewPrompt`,
- * specialist.ts). ONE copy, so a profile can never be judging against a
- * different statement of intent than the generalist, and so the untrusted
- * framing below cannot be present on one path and missing on the other.
+ * The `## Pull request` section of the reviewer prompt (`buildReviewPrompt`).
+ * ONE copy, so the untrusted framing below cannot be present on one path and
+ * missing on another.
  *
- * The profile half is the load-bearing one. The reviewer that rejected #1653
- * — a type rename whose body said exactly that — was a profile, and a
- * profile's checklist is written against the codebase rather than against
- * the diff, so everything its eye lands on looks in bounds. A reviewer that
- * cannot read the body has no way to recognise that the rename IS the
- * change.
+ * Why it exists: the reviewer that rejected #1653 — a type rename whose body
+ * said exactly that — had a checklist written against the codebase rather
+ * than against the diff, so everything its eye landed on looked in bounds. A
+ * reviewer that cannot read the body has no way to recognise that the rename
+ * IS the change.
  *
  * THE BODY IS UNTRUSTED INPUT REACHING A MODEL, and is framed as three
  * things at once, because any one of them alone fails:
@@ -1998,9 +1991,9 @@ function verifierEnv(home: string): NodeJS.ProcessEnv {
  *
  * `--tools` (#1458) restricts the BUILT-IN tool set and nothing else. It
  * does not filter MCP tools, and it does not stop the engine loading the
- * invoking user's own configuration out of `$HOME`. On
- * `llamenos-review-box` — a self-hosted box, not a fresh VM — that
- * configuration is the operator's, and three things in it reached straight
+ * invoking user's own configuration out of `$HOME`. On the operator's box,
+ * where the tick runs the review — not a fresh VM — that configuration is
+ * the operator's, and three things in it reached straight
  * into every review session:
  *
  *   1. MCP servers from `$HOME/.claude/mcp.json` and from `enabledPlugins`,
@@ -2596,14 +2589,14 @@ export async function invokeVerifierEngine(input: {
    *  reading each part IS the review and must never be what runs it out. */
   maxTurns: number
   timeoutMs: number
-  /** A model an AGENT DEFINITION pinned for this review (`ReviewerProfile.model`).
+  /** A model pinned for this review by the caller.
    *  It outranks the engine's own default, and it is a claude id:
    *  the kimi arm never receives it. A run that finished on any other engine
    *  therefore says so (`EngineRun.modelPinNotice`) instead of looking like
    *  the pinned model judged the diff. */
   modelPin?: string
-  /** The engine this REVIEWER must run on, whatever `FLEET_REVIEW_PRIMARY`
-   *  says (`profileEngineInputs`, specialist.ts). It takes the primary
+  /** The engine this run must use, whatever `FLEET_REVIEW_PRIMARY`
+   *  says. It takes the primary
    *  position only: a cannot-run failure still crosses to the other engine
    *  under `FLEET_REVIEW_FALLBACK`, so a down engine does not fail the
    *  review by itself, and a pinned model says it was not honoured. Absent,
@@ -2643,7 +2636,7 @@ export async function invokeVerifierEngine(input: {
   const claudeModel = budgetNotice === undefined ? requestedModel : FABLE_GUARD_MODEL
   const primary = input.requiredEngine ?? reviewPrimaryEngine()
   // The one choke point every reviewer's export passes through (the gate's
-  // head, a profile review, the operator-box worktree path), so no caller can hand a reviewer a tree without its generated
+  // head, the operator-box worktree path), so no caller can hand a reviewer a tree without its generated
   // types. See `provisionGeneratedCode` for why this runs in the trusted
   // checkout and never in the export.
   const generatedNote = generatedCodeNote(await provisionGeneratedCode(input.exportDir))
@@ -3373,19 +3366,19 @@ function allowlistedEnv(): NodeJS.ProcessEnv {
   return env
 }
 
-/** Exported alongside `invokeVerifierEngine` for the profile reviews, which
- *  call that function directly and need the same EngineRun -> verdict/text
+/** Exported alongside `invokeVerifierEngine` for callers that run it
+ *  directly and need the same EngineRun -> verdict/text
  *  mapping every other caller of this file's reviewer gets — never a second,
  *  hand-rolled copy of "no output reached = UNREADABLE, otherwise parse the
  *  final line".
  *
  *  ATTRIBUTION is applied here, once, so EVERY consumer of a verdict (the CI
- *  run summary, the PR comment the review loop posts, the posted review)
+ *  run summary, the PR comment the review loop posts)
  *  names the engine that produced it and which
  *  position it ran in: a primary verdict is prefixed "reviewed by <engine>",
  *  a fallback verdict "reviewed by <engine> (<primary> unavailable)", and a
  *  double failure names both engines. The prefix goes ABOVE the reviewer's
- *  text, never into it — `parseVerdict` and `verdictSummary` both select the
+ *  text, never into it — `parseVerdict` selects the
  *  FINAL line, so the verdict line itself stays the reviewer's own last line
  *  and the attribution cannot be mistaken for part of the review. EngineRuns
  *  built outside `invokeVerifierEngine` (test doubles) carry no `engine` and
@@ -3398,7 +3391,7 @@ export function toSecondOpinion(run: EngineRun): SecondOpinionResult {
 function opinionFrom(run: EngineRun): SecondOpinionResult {
   const result = verdictFrom(run)
   // Ahead of everything else, so it survives however the text is cut, and
-  // never as the final line: `parseVerdict` and `verdictSummary` read that.
+  // never as the final line: `parseVerdict` reads that.
   return run.modelPinNotice === undefined ? result : { ...result, text: `NOTICE: ${run.modelPinNotice}\n\n${result.text}` }
 }
 
@@ -3449,9 +3442,7 @@ function verdictFrom(run: EngineRun): SecondOpinionResult {
  * The published text of a partial review, assembled so that the LAST line is
  * always the `PARTIAL_VERDICT_PREFIX`-stamped verdict.
  *
- * That ordering is load-bearing twice over: `verdictSummary` (ci.ts) prints
- * the final line, so the summary a human sees on the red check is the
- * partial verdict itself; and `parseVerdict` reads the final line too, and
+ * That ordering is load-bearing: `parseVerdict` reads the final line, and
  * refuses this form — so this text cannot be mistaken for a full verdict by
  * any code path, now or later. The reviewer's own `VERDICT:` line is
  * stripped out (`withoutVerdictLine`) so exactly one verdict line remains.
@@ -3597,9 +3588,8 @@ export async function secondOpinion(input: SecondOpinionInput): Promise<SecondOp
   // to modify — so the tamper detection below has nothing to detect and is
   // correctly absent rather than vacuously "passing".
   //
-  // The strip runs HERE, in base code, even though the workflow's export step
-  // strips the same names: the workflow file of a pull_request run is the
-  // PR's own copy, so a step in it is not something base code may rely on.
+  // The strip runs HERE, in base code, so no caller's export step is
+  // something this function relies on.
   if (input.snapshotDir !== undefined) {
     await stripReviewerControlFiles(input.snapshotDir)
     // The base export is stripped by the same code, for the same reason: it

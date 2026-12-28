@@ -2,6 +2,9 @@
 
 Status: **Addendum to** `docs/superpowers/specs/2026-09-11-llamenos-fleet-orchestrator-design.md`
 Date: 2026-09-13
+
+Superseded in part (#4145): the `fleet/review` CI job this addendum names was removed; the merge is
+now gated by CODEOWNERS plus the ruleset's required code-owner approval on the last push.
 Scope: `orchestrator/`, `tests/orchestrator/`, `orchestrator/systemd/`, the
 `fleet-verify` / `fleet-review` jobs in `.github/workflows/ci.yml`.
 

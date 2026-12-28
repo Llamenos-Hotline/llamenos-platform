@@ -1429,7 +1429,7 @@ describe('reviewFilesSection: how the reviewer is told to reach the export', () 
 
 // ---------------------------------------------------------------------------
 // The kimi fallback (see the doc comments above `verifierFor` and
-// `invokeVerifierEngine` in review.ts, and fleet-review.yml's file header):
+// `invokeVerifierEngine` in review.ts):
 // claude first, kimi only when claude CANNOT RUN; every fallback verdict
 // labelled; a substantive FAIL never retried.
 // ---------------------------------------------------------------------------
