@@ -838,6 +838,11 @@ export interface V2ClientOps {
     /** Append `link` WITH `grants` (`appendHubChainLinkBodySchema`): the epoch is then never held by this keyring alone. */
     answer: V2Rotation
   }
+  /**
+   * The next `grant_report` link this device appends (#3609 ruling), shaped as a rotation with no grants, or `null`:
+   * one per member-signed current epoch whose grant to this device did not open. Append `link` as a rotation's.
+   */
+  grantReport: { request: { hub: string; signerUserHead: { seq: number; hash: string } }; answer: V2Rotation | null }
   pendingGrants: { request: { hub: string; existing: GroupGrantIndex[] }; answer: { grants: GroupGrant[]; unreachable: V2Unreachable[] } }
   mintThread: { request: { hub: string; thread: string; gen: number; readers: GroupRef[] }; answer: ThreadGeneration }
   adoptThread: { request: { hub: string; generation: ThreadGeneration }; answer: { gen: number } }

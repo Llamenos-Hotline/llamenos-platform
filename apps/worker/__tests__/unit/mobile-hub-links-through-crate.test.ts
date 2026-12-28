@@ -30,7 +30,7 @@ const GENERATED = [/^apps\/ios\/Sources\/Generated\//, /\/org\/llamenos\/core\/l
 export const FORBIDDEN_LITERALS = new Set([
   'prevHash', 'prev_hash', 'entryHash', 'entry_hash', 'signerDevice', 'permsHash', 'payloadJson',
   'role_grant', 'role_revoke', 'group_epoch', 'escrow_set', 'connector_enroll', 'connector_revoke',
-  'recovery_group', 'checkpoint',
+  'recovery_group', 'checkpoint', 'grant_report',
   'signingMessage', 'assemble',
 ])
 

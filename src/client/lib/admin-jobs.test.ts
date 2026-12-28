@@ -59,6 +59,7 @@ vi.mock('./group-keys', () => ({
   rewrapStaleHeaders: vi.fn(async (hub: string, opts?: { adminOnly?: string }) => { mocks.ran.push(opts?.adminOnly ? `rewrap-admin-add:${opts.adminOnly}:${hub}` : `rewrap:${hub}`); return { replaced: 0, pending: 0 } }),
   nextGroupEpochLink: vi.fn(async () => { mocks.ran.push('nextGroupEpochLink'); return null }),
   nextMemberRemovalEpochLink: vi.fn(async () => { mocks.ran.push('nextMemberRemovalEpochLink'); return null }),
+  nextGrantReportLink: vi.fn(async () => { mocks.ran.push('nextGrantReportLink'); return null }),
   nextOwnUserGroupLink: vi.fn(async () => { mocks.ran.push('nextOwnUserGroupLink'); return null }),
   missingRotationPolicies: vi.fn(() => [{ type: 'rotationPolicy', group: 'c'.repeat(32), periodDays: 7 }]),
   noteErasureRevoked: vi.fn(async (hub: string, user: string) => { mocks.noticed.push(`${hub}:${user}`) }),
@@ -100,7 +101,7 @@ async function decideAndSign(decide: (v: { state: HubChainState }) => LinkIntent
   return signed
 }
 
-const { ADMIN_JOBS, adoptCatalog, approvePendingMember, completeFounding, maintainOwnUserGroup, grantPendingEpochsJob, maintainGroups, reviewPendingMembers, rotateAfterRemoval, rewrapStaleHeadersJob, revokeErasedMembers, runAdminJobs: runAll, adminJobsSettled, requestAdminJobs, startAdminJobScheduler } = await import('./admin-jobs')
+const { ADMIN_JOBS, adoptCatalog, approvePendingMember, completeFounding, maintainOwnUserGroup, grantPendingEpochsJob, maintainGroups, reviewPendingMembers, reportUnopenableGrant, rotateAfterRemoval, rewrapStaleHeadersJob, revokeErasedMembers, runAdminJobs: runAll, adminJobsSettled, requestAdminJobs, startAdminJobScheduler } = await import('./admin-jobs')
 const { ApiError, NetworkError, NoSessionError } = await import('./api/client')
 
 let codes = 0
@@ -304,7 +305,7 @@ describe('the stage-2 jobs (#2961)', () => {
 
   it('run in production order: founding and catalog, removals, groups, grants, then re-wrap', () => {
     expect(ADMIN_JOBS.map(j => j.id)).toEqual([
-      completeFounding.id, adoptCatalog.id, revokeErasedMembers.id, maintainGroups.id, rotateAfterRemoval.id, maintainOwnUserGroup.id, grantPendingEpochsJob.id, rewrapStaleHeadersJob.id,
+      completeFounding.id, adoptCatalog.id, revokeErasedMembers.id, maintainGroups.id, rotateAfterRemoval.id, reportUnopenableGrant.id, maintainOwnUserGroup.id, grantPendingEpochsJob.id, rewrapStaleHeadersJob.id,
     ])
   })
 
@@ -320,7 +321,7 @@ describe('the stage-2 jobs (#2961)', () => {
     await runAll(['hub-1'], MEMBER, ADMIN_JOBS)
     // It also looks for a removal rotation that is its to sign as a member of
     // the group (#3609): the crate names those, and signs no other.
-    expect(mocks.ran).toEqual(['nextMemberRemovalEpochLink', 'nextOwnUserGroupLink', 'grant:hub-1'])
+    expect(mocks.ran).toEqual(['nextMemberRemovalEpochLink', 'nextGrantReportLink', 'nextOwnUserGroupLink', 'grant:hub-1'])
     expect(mocks.decided).toEqual([])
   })
 
@@ -331,6 +332,16 @@ describe('the stage-2 jobs (#2961)', () => {
     mocks.ran.length = 0
     mocks.state = stateFor([], false)
     await runAll(['hub-1'], MEMBER, [rotateAfterRemoval])
+    expect(mocks.ran).toEqual([])
+  })
+
+  it('any member looks for a grant of theirs that did not open, to report it (#3609 ruling)', async () => {
+    mocks.state = stateFor(['calls:answer'])
+    await runAll(['hub-1'], MEMBER, [reportUnopenableGrant])
+    expect(mocks.ran).toEqual(['nextGrantReportLink'])
+    mocks.ran.length = 0
+    mocks.state = stateFor([], false)
+    await runAll(['hub-1'], MEMBER, [reportUnopenableGrant])
     expect(mocks.ran).toEqual([])
   })
 

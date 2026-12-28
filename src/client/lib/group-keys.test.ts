@@ -196,6 +196,27 @@ describe('nextGroupEpochLink', () => {
     expect(mocks.calls.at(-1)).toEqual({ op: 'rotateGroup', request: { hub: 'hub-1', signerUserHead: HEAD, target: { group: GROUP }, reason: 'restore' } })
   })
 
+  it('a member signs only the removal rotation the crate marks as theirs, citing nothing of its own (#3609)', async () => {
+    const adminsOnly = { group: '7'.repeat(32), kind: 'purpose', subject: 'admin', epoch: 1, departed: ['e'.repeat(64)], firstMembers: [], reason: 'removal' as const, trigger: 6 }
+    const theirs = { group: GROUP, kind: 'purpose', subject: 'members', epoch: 1, departed: ['e'.repeat(64)], firstMembers: [], reason: 'removal' as const, trigger: 6, memberSignable: true }
+    mocks.answers.rotationPending = { pending: [adminsOnly, theirs] }
+    mocks.answers.rotateGroup = { seq: 9 }
+    expect(await gk.nextMemberRemovalEpochLink('hub-1', HEAD)).toEqual({ seq: 9 })
+    expect(mocks.calls.at(-1)).toEqual({ op: 'rotateGroup', request: { hub: 'hub-1', signerUserHead: HEAD, target: { group: GROUP }, reason: 'removal' } })
+    mocks.answers.rotationPending = { pending: [adminsOnly] }
+    expect(await gk.nextMemberRemovalEpochLink('hub-1', HEAD)).toBeNull()
+    expect(mocks.calls.at(-1)?.op).toBe('rotationPending')
+  })
+
+  it('asks the crate for the next grant report and appends what it answers (#3609 ruling)', async () => {
+    mocks.answers.grantReport = null
+    expect(await gk.nextGrantReportLink('hub-1', HEAD)).toBeNull()
+    expect(mocks.calls.at(-1)).toEqual({ op: 'grantReport', request: { hub: 'hub-1', signerUserHead: HEAD } })
+    const report = { link: { seq: 9 }, grants: [], unreachable: [] }
+    mocks.answers.grantReport = report
+    expect(await gk.nextGrantReportLink('hub-1', HEAD)).toEqual(report)
+  })
+
   it('answers null once every group exists and none is pending rotation', async () => {
     mocks.answers.rotationPending = { pending: [] }
     const have = state({ groups: PURPOSE_GROUPS.map((g, i) => purpose(g.subject, String(i).repeat(32))) })

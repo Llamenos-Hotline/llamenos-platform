@@ -569,6 +569,18 @@ export async function nextMemberRemovalEpochLink(hubId: string, signerUserHead: 
     : null
 }
 
+/**
+ * The next `grant_report` link this device appends, or `null` (#3609 ruling).
+ * When this device's grant of a group's current epoch — an epoch a mere member
+ * of the group signed — does not open, the crate treats that epoch as unheld
+ * on this device and builds a report the chain verifies, so a role manager's
+ * device learns the epoch is unheld and rotates it, whether or not they are in
+ * the group. The crate decides when one is due; it carries no grants.
+ */
+export async function nextGrantReportLink(hubId: string, signerUserHead: ChainHead): Promise<V2Rotation | null> {
+  return v2Call(user(), 'grantReport', { hub: hubId, signerUserHead })
+}
+
 /** Where a device records when it first saw a group epoch: what the schedule is measured from. */
 export interface EpochClock {
   getItem(key: string): string | null

@@ -27,7 +27,7 @@ import type { HubPendingMember } from '@protocol/schemas/invites'
 import { getErasedMembers, getPendingMembers } from './api'
 import { isDeferredRequest } from './api/client'
 import { appendIntents, appendKeyringLinks, catalogPlanIntents, catalogUpgradePending, chainPermissionsFor, completeUnfinishedFounding, foundingIsShippedWork, hubRestoreHeld, loadHubChain, managesRoles, queuedHubChainWork, ROLE_MANAGEMENT_PERMISSION, shippedCatalogPlan, signMemberIn, verifyInviteRecords, type CatalogBundleStep } from './hub-chain'
-import { grantPendingEpochs, missingRotationPolicies, nextGroupEpochLink, nextMemberRemovalEpochLink, nextOwnUserGroupLink, noteErasureRevoked, rewrapStaleHeaders } from './group-keys'
+import { grantPendingEpochs, missingRotationPolicies, nextGrantReportLink, nextGroupEpochLink, nextMemberRemovalEpochLink, nextOwnUserGroupLink, noteErasureRevoked, rewrapStaleHeaders } from './group-keys'
 import { ADMINS_GROUP, HEADER_WORK_PERMISSIONS } from '@protocol/schemas/sealed'
 import { permissionGranted } from '@shared/permissions'
 import vocabulary from '../../../packages/protocol/hub-chain-permissions.json'
@@ -247,6 +247,22 @@ export const rotateAfterRemoval: AdminJob = {
 }
 
 /**
+ * Report a grant that does not open (#3609 ruling). When this device's grant
+ * of a group's current epoch, signed by a mere member of the group, does not
+ * open, the device treats the epoch as unheld (a role manager's device then
+ * rotates it in {@link maintainGroups}) and appends a `grant_report` link the
+ * chain verifies, so role managers outside the group learn of it without
+ * waiting for a schedule or another cause. The crate decides when one is due.
+ */
+export const reportUnopenableGrant: AdminJob = {
+  id: 'report-unopenable-grant',
+  applies: isMember,
+  async run(hubId, signer) {
+    await appendKeyringLinks(hubId, signer, (_, head) => nextGrantReportLink(hubId, head))
+  },
+}
+
+/**
  * Create this member's own user group and rotate it when it is due (§5.6: only
  * its subject's device signs its epochs). Every member runs it; it needs no
  * role.
@@ -424,7 +440,7 @@ export const adoptCatalog: AdminJob = {
   },
 }
 
-export const ADMIN_JOBS: readonly AdminJob[] = [completeFounding, adoptCatalog, revokeErasedMembers, maintainGroups, rotateAfterRemoval, maintainOwnUserGroup, grantPendingEpochsJob, rewrapStaleHeadersJob]
+export const ADMIN_JOBS: readonly AdminJob[] = [completeFounding, adoptCatalog, revokeErasedMembers, maintainGroups, rotateAfterRemoval, reportUnopenableGrant, maintainOwnUserGroup, grantPendingEpochsJob, rewrapStaleHeadersJob]
 
 /**
  * Log a failure the next run retries. A request the server never answered

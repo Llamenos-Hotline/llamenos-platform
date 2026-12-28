@@ -36,7 +36,8 @@ final class AdminJobRunner: @unchecked Sendable {
     /// then groups and this member's own user group (an epoch must exist before it is granted), then
     /// grants, then the re-wrap (which needs the new epoch held).
     static let defaultJobs: [Job] = [
-        revokeErasedMembers, maintainGroups, rotateAfterRemoval, maintainOwnUserGroup, grantPendingEpochs, rewrapStaleHeaders,
+        revokeErasedMembers, maintainGroups, rotateAfterRemoval, reportUnopenableGrant, maintainOwnUserGroup, grantPendingEpochs,
+        rewrapStaleHeaders,
     ]
 
     init(hubChain: HubChainService, apiService: APIService, jobs: [Job] = AdminJobRunner.defaultJobs) {
@@ -316,6 +317,23 @@ final class AdminJobRunner: @unchecked Sendable {
             let keys = hubChain.groupKeys
             try await hubChain.appendKeyringLinks(hubId: hubId) { _, head in
                 try await keys.nextMemberRemovalEpochLink(hubId: hubId, signerUserHead: head)
+            }
+        }
+    )
+
+    /// Report a grant that does not open (#3609 ruling) — desktop's `report-unopenable-grant`.
+    /// When this device's grant of a group's current epoch, signed by a mere member of the
+    /// group, does not open, the device treats the epoch as unheld (a role manager's device
+    /// then rotates it in ``maintainGroups``) and appends a `grant_report` link the chain
+    /// verifies, so role managers outside the group learn of it without waiting for a schedule
+    /// or another cause. The crate decides when one is due.
+    static let reportUnopenableGrant = Job(
+        id: "report-unopenable-grant",
+        applies: { _, state, signer in isMember(state, signer: signer) },
+        run: { hubChain, _, hubId, _, _ in
+            let keys = hubChain.groupKeys
+            try await hubChain.appendKeyringLinks(hubId: hubId) { _, head in
+                try await keys.nextGrantReportLink(hubId: hubId, signerUserHead: head)
             }
         }
     )

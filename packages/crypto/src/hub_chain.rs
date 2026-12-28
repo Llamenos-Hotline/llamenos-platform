@@ -797,6 +797,9 @@ struct Replay {
     /// Per `(group, epoch)` whose link a mere member of the group signed
     /// (#3609): that member, and whom the epoch was made for.
     member_epochs: BTreeMap<(String, u64), MemberEpoch>,
+    /// Per member-signed `(group, epoch)`, the members who reported their
+    /// grant of it does not open ([`apply_grant_report`]).
+    reports: BTreeMap<(String, u64), BTreeSet<String>>,
 }
 
 /// An epoch a mere member of its group signed (#3609): its signer, and the
@@ -835,6 +838,7 @@ impl Replay {
             windows: BTreeMap::new(),
             device_removals: BTreeMap::new(),
             member_epochs: BTreeMap::new(),
+            reports: BTreeMap::new(),
         }
     }
 
@@ -1671,6 +1675,7 @@ fn apply_link(
                 emergency_floor_hours: floor,
             });
         }
+        "grant_report" => apply_grant_report(st, &body, user, n)?,
         "checkpoint" => {
             require(st, &role_mgmt)?;
             body.only(&["state"])?;
@@ -1696,7 +1701,12 @@ fn apply_link(
     // later is observed until it is listed here).
     if !matches!(
         body.ty,
-        "connector_enroll" | "connector_revoke" | "escrow_set" | "recovery_group" | "checkpoint"
+        "connector_enroll"
+            | "connector_revoke"
+            | "escrow_set"
+            | "recovery_group"
+            | "checkpoint"
+            | "grant_report"
     ) {
         st.observe_membership(user, n);
     }
@@ -1709,6 +1719,71 @@ fn apply_link(
         seq: n,
         hash: link.entry_hash.clone(),
     });
+    Ok(())
+}
+
+/// A `grant_report` (#3609 ruling): a member of a purpose group says, with a
+/// link their own device signs, that their grant of the group's current epoch
+/// does not open to the secret its link names. Only an epoch a mere member of
+/// the group signed is reported — a role manager's own epoch is the role
+/// manager's word — and the report makes it unheld
+/// ([`HubChainVerified::reported`]): nothing is sealed to it and a role manager
+/// rotates it with `restore`. The chain cannot check the claim (a grant is not
+/// on it), so it bounds it: the reporter is in the group at `n − 1` and did not
+/// sign the epoch, it names the group's current epoch, and each member reports
+/// an epoch once. A false report costs one rotation of an epoch a member
+/// signed; it puts no secret anywhere.
+fn apply_grant_report(
+    st: &mut Replay,
+    body: &Body<'_>,
+    signer: &str,
+    n: u64,
+) -> Result<(), CryptoError> {
+    body.only(&["group", "epoch"])?;
+    let group = body.str("group")?;
+    let epoch = body.int("epoch")?;
+    let Some(g) = st.groups.get(group) else {
+        return Err(rej(
+            "chain_invalid_body",
+            format!(
+                "grant_report at seq {n} names group {group}, which the chain does not declare"
+            ),
+        ));
+    };
+    if g.epoch != epoch {
+        return Err(rej(
+            "chain_epoch",
+            format!(
+                "grant_report at seq {n} names epoch {epoch} of group {group}, whose current epoch is {}",
+                g.epoch
+            ),
+        ));
+    }
+    let Some(made) = st.member_epochs.get(&(group.to_string(), epoch)) else {
+        return Err(rej(
+            "chain_invalid_body",
+            format!("epoch {epoch} of group {group} was not signed by a member: nothing to report"),
+        ));
+    };
+    if made.signer == signer || !st.members_of(g).iter().any(|m| m == signer) {
+        return Err(rej(
+            "chain_unauthorised_signer",
+            format!(
+                "a grant_report of epoch {epoch} of group {group} is signed by a member of the group who did not sign the epoch"
+            ),
+        ));
+    }
+    if !st
+        .reports
+        .entry((group.to_string(), epoch))
+        .or_default()
+        .insert(signer.to_string())
+    {
+        return Err(rej(
+            "chain_invalid_body",
+            format!("{signer} has already reported epoch {epoch} of group {group}"),
+        ));
+    }
     Ok(())
 }
 
@@ -2429,6 +2504,10 @@ pub struct HubChainVerified {
     /// [`Self::member_epoch`].
     #[serde(skip)]
     pub(crate) member_epochs: BTreeMap<(String, u64), MemberEpoch>,
+    /// Per member-signed `(group, epoch)`, who reported their grant of it
+    /// does not open: [`Self::reported`].
+    #[serde(skip)]
+    pub(crate) reports: BTreeMap<(String, u64), BTreeSet<String>>,
 }
 
 impl HubChainVerified {
@@ -2524,6 +2603,23 @@ impl HubChainVerified {
     pub fn signed_as_member(&self, group: &str, epoch: u64, user: &str) -> bool {
         self.member_epoch(group, epoch)
             .is_some_and(|m| m.signer == user)
+    }
+
+    /// Whether a member of `g` has reported that their grant of `g`'s current
+    /// epoch does not open ([`apply_grant_report`]; #3609 ruling): that epoch
+    /// is then unheld ([`crate::hub_context::HubContext::unheld`]), so nothing
+    /// is sealed to it and a role manager rotates it.
+    pub fn reported(&self, g: &GroupState) -> bool {
+        self.reports
+            .get(&(g.group.clone(), g.epoch))
+            .is_some_and(|r| !r.is_empty())
+    }
+
+    /// Whether `user` has reported epoch `(group, epoch)`.
+    pub fn reported_by(&self, group: &str, epoch: u64, user: &str) -> bool {
+        self.reports
+            .get(&(group.to_string(), epoch))
+            .is_some_and(|r| r.contains(user))
     }
 
     /// Epoch `(group, epoch)`'s signer and whom it was made for, when a mere
@@ -2688,6 +2784,7 @@ pub(crate) fn verify_hub_chain_under(
         epochs: st.epochs.values().cloned().collect(),
         device_removals: st.device_removals,
         member_epochs: st.member_epochs,
+        reports: st.reports,
         windows: st.windows,
     })
 }

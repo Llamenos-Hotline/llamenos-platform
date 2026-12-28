@@ -600,6 +600,27 @@ final class GroupKeysService: @unchecked Sendable {
         return try rotate(hubId: hubId, signerUserHead: signerUserHead, target: ["group": first.group], reason: first.reason)
     }
 
+    /// The next `grant_report` link this device appends, or nil (#3609 ruling). When this
+    /// device's grant of a group's current epoch — an epoch a mere member of the group signed
+    /// — does not open, the crate treats that epoch as unheld here and builds a report the
+    /// chain verifies, so a role manager's device learns the epoch is unheld and rotates it,
+    /// in the group or not. The crate decides when one is due; it carries no grants.
+    /// Desktop's `nextGrantReportLink`.
+    func nextGrantReportLink(
+        hubId: String,
+        signerUserHead: HubChainService.Head
+    ) async throws -> Any? {
+        let answer = try JSONSerialization.jsonObject(
+            with: try cryptoService.v2Call([
+                "op": "grantReport",
+                "hub": hubId,
+                "signerUserHead": ["seq": signerUserHead.seq, "hash": signerUserHead.hash],
+            ]),
+            options: .fragmentsAllowed
+        )
+        return answer is NSNull ? nil : answer
+    }
+
     /// Every purpose group an admin's app keeps in a hub: each reader purpose the crate's
     /// vocabulary names for the hub chain's catalogue version (`readerPurposes`), sorted, then each channel's responders, which
     /// a waiting conversation's thread key is sealed to (#2961 decision 1, §2.7).

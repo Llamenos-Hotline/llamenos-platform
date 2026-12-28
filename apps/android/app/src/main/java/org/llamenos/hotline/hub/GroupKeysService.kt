@@ -18,6 +18,7 @@ import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -506,6 +507,25 @@ class GroupKeysService @Inject constructor(
         val first = refreshRotationPending(hubId).firstOrNull { it.memberSignable } ?: return null
         return rotate(hubId, signerUserHead, buildJsonObject { put("group", first.group) }, first.reason)
     }
+
+    /**
+     * The next `grant_report` link this device appends, or null (#3609 ruling). When this
+     * device's grant of a group's current epoch — an epoch a mere member of the group signed —
+     * does not open, the crate treats that epoch as unheld here and builds a report the chain
+     * verifies, so a role manager's device learns the epoch is unheld and rotates it, in the
+     * group or not. The crate decides when one is due; it carries no grants. Desktop's
+     * `nextGrantReportLink`.
+     */
+    suspend fun nextGrantReportLink(hubId: String, signerUserHead: ChainHead): JsonElement? =
+        json.parseToJsonElement(
+            cryptoService.v2Call(
+                buildJsonObject {
+                    put("op", "grantReport")
+                    put("hub", hubId)
+                    put("signerUserHead", json.encodeToJsonElement(ChainHead.serializer(), signerUserHead))
+                }.toString(),
+            ),
+        ).takeUnless { it is JsonNull }
 
     /**
      * Every purpose group an admin's app keeps in a hub: each reader purpose the crate's
