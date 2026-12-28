@@ -478,21 +478,33 @@ async function validateWebhook(c: Context<AppEnv>, next: Next) {
   // told apart by Twilio's signed URL (its `round`) and Plivo's signed nonce.
   // Anything unsigned in the key would let a captured request be replayed with
   // that part changed.
-  const isFirst = await checkWebhookReplay(getDb(), 'telephony', await adapter.webhookReplayKey(c.req.raw), 300)
-  if (!isFirst) {
-    logger.info('Telephony webhook replay detected, returning idempotent 200')
-    return c.text('OK', 200)
+  //
+  // Everything from the replay claim onward is post-authentication. A thrown
+  // replay/database error and a 5xx returned by the handler are therefore the
+  // same operational signal, and each request must increment it exactly once.
+  try {
+    const isFirst = await checkWebhookReplay(getDb(), 'telephony', await adapter.webhookReplayKey(c.req.raw), 300)
+    if (!isFirst) {
+      logger.info('Telephony webhook replay detected, returning idempotent 200')
+      return c.text('OK', 200)
+    }
+
+    await next()
+
+    // A handler error that Hono has already turned into a response is counted here;
+    // one that propagates is counted by the catch and rethrown for Hono to answer.
+    if (c.res.status >= 500) recordTelephonyWebhookError()
+  } catch (err) {
+    recordTelephonyWebhookError()
+    throw err
   }
 
-  await next()
-
-  // The request is authenticated from here (the provider's signature checked out), so
-  // a 5xx is OUR fault answered to OUR provider: the provider retries, then gives up.
-  // Counted here rather than from a router-wide wrapper so that nothing an anonymous
-  // sender can do (every refusal above is 403/413) can raise it. A thrown handler error
-  // has already been turned into a 500 by the time `next()` returns. `HighErrorRate`
-  // cannot see this: it is instance-wide, and webhook volume is dwarfed by admin traffic.
-  if (c.res.status >= 500) recordTelephonyWebhookError()
+  // The request is authenticated inside the block above (the provider's signature
+  // checked out), so a 5xx is OUR fault answered to OUR provider: the provider
+  // retries, then gives up. Counted here rather than from a router-wide wrapper so
+  // that nothing an anonymous sender can do (every refusal above is 403/413) can
+  // raise it. `HighErrorRate` cannot see this: it is instance-wide, and webhook
+  // volume is dwarfed by admin traffic.
 }
 
 // --- Step 1: Incoming call -> hub lookup -> ban check -> language menu ---

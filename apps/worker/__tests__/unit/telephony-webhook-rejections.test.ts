@@ -26,6 +26,7 @@ vi.mock('@worker/db', () => ({
   getDb: vi.fn().mockReturnValue({}),
 }))
 import { getTelephonyFromService, getHubTelephonyFromService } from '@worker/lib/service-factories'
+import { checkWebhookReplay } from '@worker/services/webhook-replay'
 import { PROVIDER_AUTH_TRAFFIC_WINDOW_MS, providerAuthMonitor } from '@worker/services/provider-auth'
 
 const PROVIDER_EGRESS = '10.0.0.0/8'
@@ -264,6 +265,21 @@ describe('telephony webhook rejections (#2330)', () => {
   describe('a 5xx to an authenticated webhook is counted (TelephonyWebhookErrors)', () => {
     const errors = () => scrapeValue('llamenos_telephony_webhook_errors_total')
     const rejected = () => scrapeValue('llamenos_telephony_webhook_rejected_total', '{reason="signature_invalid",attribution="unattributed"}')
+
+    it('a validated webhook whose replay claim throws is counted once', async () => {
+      const before = await errors()
+      const adapter = makeAdapter({ signatureValid: true })
+      vi.mocked(checkWebhookReplay).mockRejectedValueOnce(new Error('webhook_nonces unavailable'))
+      const { services } = makeServices()
+      const app = await appFor(adapter, services, {})
+
+      const res = await post(app, '/api/telephony/incoming?hub=hub-1', '10.0.0.1')
+
+      expect(res.status).toBe(500)
+      expect(checkWebhookReplay).toHaveBeenCalledTimes(1)
+      expect(adapter.parseIncomingWebhook).not.toHaveBeenCalled()
+      expect(await errors()).toBe(before + 1)
+    })
 
     it('a validated webhook whose handler throws is counted once', async () => {
       const before = await errors()
