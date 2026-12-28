@@ -3779,8 +3779,8 @@ jobs:
           scripts/lib/git-ancestry.test.ts scripts/ci-run-gate.test.ts scripts/ci/migration-base.test.ts
 
   # WHO authored the PR and every commit on it (#2916). Authorship is an input to
-  # the merge gates (`fleet-review.yml` branches on it; a code-owner approval is
-  # vacuous when the author is the sole owner) yet was an output of ambient local
+  # the merge gates (a code-owner approval is vacuous when the author is the sole
+  # owner) yet was an output of ambient local
   # state that nothing asserted. This is the assertion, as an ALLOWLIST scoped by
   # branch namespace, failing closed: "not in the allowed set" (exit 1) and "could
   # not establish the author" (exit 2) are distinct failures and neither is green.
@@ -4304,9 +4304,9 @@ jobs:
   #   exact commit, and fails closed: a job that does not run leaves the
   #   check missing and the merge blocked.
   #
-  # - The fleet review (`fleet-review.yml`, #3868) is not a check at all. A
-  #   review request runs it and it posts ONE pull-request review; the
-  #   ruleset's required code-owner approval is what gates the merge.
+  # - Review is not a check at all (#4145). The ruleset's required code-owner
+  #   approval on the last push (CODEOWNERS) is what gates the merge, and a
+  #   code owner gives it by hand.
   #
   # `fleet/verify` is not in `ci-status`'s `needs` list: that aggregate is
   # the repo's own CI verdict, this is the fleet's, so a reader can tell

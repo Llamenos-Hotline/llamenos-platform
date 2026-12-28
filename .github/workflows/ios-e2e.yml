@@ -147,8 +147,7 @@ jobs:
     steps:
       # MANDATORY, and must stay the literal first step: this job now runs on
       # a machine the operator owns, so a fork PR's code must never reach it
-      # — before the checkout, before anything else. Same guard, same
-      # reasoning, as the fleet review's own guard (fleet-review.yml).
+      # — before the checkout, before anything else.
       # The repo's fork-PR approval policy (`all_external_contributors`) is
       # the first layer; this is the second, because a policy is a setting
       # someone can change and this is not.

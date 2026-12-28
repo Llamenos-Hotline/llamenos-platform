@@ -408,11 +408,8 @@ export function outOfScopeFindings(text: string): string[] {
  * like `kimiReviewModel`, so a test — or an operator exporting it for one
  * local run — sees it take effect without a process restart; the budget guard
  * (`invokeVerifierEngine`) re-reads it on every review, so a dial naming Fable
- * is guarded on every run, not just the first.
- * `.github/workflows/fleet-review.yml`'s `fleet-review` job sets this from
- * `vars.FLEET_REVIEW_MODEL` with the same default — so raising the
- * reviewer's tier (e.g. to `opus`) is one repo variable, never a code
- * change here.
+ * is guarded on every run, not just the first. Raising the reviewer's tier
+ * (e.g. to `opus`) is one environment variable, never a code change here.
  */
 function reviewerModel(): string {
   return process.env['FLEET_REVIEW_MODEL'] || 'sonnet'
@@ -495,8 +492,7 @@ export type EngineFailureKind =
  * what the bad id looks like (unlike #876's opencode-only, provider/model-
  * shaped check, this has no "well-formed but unknown" precondition to miss).
  * Heuristic, not authoritative: `claude` does not expose a structured error
- * code here, the same caveat the workflow's own smoke-test `classify()`
- * (fleet-review.yml) already carries for quota/auth text.
+ * code here.
  */
 export function classifyEngineFailure(text: string): EngineFailureKind {
   if (/unrecognized_model|isn'?t described by this version'?s model catalog|issue with the selected model/i.test(text)) {
@@ -633,8 +629,7 @@ export function kimiReviewerModelProblem(resolution: KimiModelResolution | undef
 }
 
 /**
- * Auth-failure-shaped text, aligned with the smoke step's `classify()`
- * (fleet-review.yml) — the one family of engine-unavailable failures that
+ * Auth-failure-shaped text — the one family of engine-unavailable failures that
  * must NOT cross to the other engine, on EITHER arm. The reasoning is
  * deliberately conservative, and worth stating because it is the asymmetry
  * in this design:
@@ -875,27 +870,12 @@ export function reviewerBinaryFor(engine: ReviewRunEngine): string {
  * THE single source for what the reviewer actually runs — binary AND model
  * together, so nothing downstream can mix a binary resolved one way with a
  * model resolved another. `invokeVerifierEngine` (the real review) calls
- * this directly, and so does `fleet-review.yml`'s "Smoke-test the review
- * engine" step — via a `bun -e` import of this exact function, the same
- * mechanism that step already used for `parseVerdict`, run from the trusted
- * BASE checkout the real review also runs from (see the file header of
- * fleet-review.yml on why that checkout is the one that matters). One
- * function, imported twice from the same file, cannot resolve two different
- * answers to "what does the reviewer run" the way two independently
- * hardcoded literals could.
+ * this directly, so no second, independently hardcoded literal can resolve a
+ * different answer to "what does the reviewer run".
  *
- * This is the direct structural fix for #866's own failure mode: before it,
- * the smoke step's shell script hardcoded `claude` directly in the workflow
- * YAML, while the real review resolved its engine from `verifierFor` /
- * `VERIFIER_ENGINE` — two independent decisions that happened to agree only
- * because nobody had changed one without the other YET. They diverged the
- * instant one of them changed (this PR's own fix to `verifierFor`) without
- * the other picking it up (the trusted BASE the review job actually runs
- * from, which only sees this PR's fix once it MERGES — see the file header
- * of fleet-review.yml on why the gate always judges from base, never from
- * the commit it judges). "Hardcode the same value in two places" was never
- * a fix, only a coincidence with an expiry date; calling this one function
- * from both places is what removes the expiry date.
+ * This is the direct structural fix for #866's own failure mode, where a
+ * workflow's smoke step hardcoded `claude` while the real review resolved its
+ * engine from `verifierFor`, and the two diverged the instant one changed.
  */
 export function reviewerInvocationFor(authorEngine: EngineId): ReviewerInvocation {
   return reviewerInvocationForEngine(verifierFor(authorEngine))
@@ -1003,9 +983,6 @@ export function otherReviewerEngine(engine: ReviewRunEngine): ReviewRunEngine {
  * `execFileAsync`'s `timeout` option, independent of whatever the turn count
  * does — because a session can still spend a long time on a FEW turns (one
  * slow tool call, one large file) even inside a small turn budget.
- * `fleet-review.yml`'s job-level `timeout-minutes` must stay comfortably
- * above `HIGH_IMPACT_TIMEOUT_MS` so the job itself is never what kills a
- * review that was still within its own budget.
  */
 export const DEFAULT_MAX_TURNS = 20
 export const HIGH_IMPACT_MAX_TURNS = 40
@@ -1893,8 +1870,7 @@ const runTrustedCodegen: RunCodegen = async (trustedRoot) => {
  * The codegen is NOT run inside the export. The export is the PR's tree, and
  * running its `codegen.ts` (or importing its schemas, which are TypeScript)
  * would execute the judged commit's own code inside its own judge — exactly
- * what the gate's first catch (#665) closed and what `fleet-review.yml`'s
- * header rules out. It runs in the TRUSTED checkout this process runs from,
+ * what the gate's first catch (#665) closed. It runs in the TRUSTED checkout this process runs from,
  * and the output is copied across as data. The consequence, stated plainly:
  * the generated files reflect the trusted checkout's schemas (the PR's base),
  * not the PR's — a type a PR's own schema change introduces is in the diff
@@ -1965,12 +1941,9 @@ export function generatedCodeNote(status: GeneratedCodeStatus): string {
  * with the gate-owned directory from `prepareReviewerHome`, which holds the
  * one credential file and nothing else. The entry stays in this allowlist
  * because the replacement still has to be delivered through it. No
- * `FLEET_REVIEW_API_KEY` or `ANTHROPIC_API_KEY` value is forwarded into this
- * env on purpose: setting `ANTHROPIC_API_KEY` here would make `claude`
- * prefer metered per-token billing over the already-authenticated
- * subscription session, which is exactly the cost the self-hosted runner
- * was stood up to avoid (see the "Operator decision" comment in
- * `fleet-review.yml`'s header). `ANTHROPIC_API_KEY` stays in this allowlist
+ * `ANTHROPIC_API_KEY` value is forwarded into this env on purpose: setting it
+ * here would make `claude` prefer metered per-token billing over the
+ * already-authenticated subscription session. `ANTHROPIC_API_KEY` stays in this allowlist
  * only as an escape hatch for a future non-self-hosted reviewer that
  * authenticates that way instead of via `HOME` login state — it is passed
  * through IF the orchestrator process happens to have it set, never
@@ -2108,10 +2081,7 @@ function verifierEnv(home: string): NodeJS.ProcessEnv {
 export const REVIEWER_HOME_PREFIX = '.llamenos-review-home-'
 
 /** Where, relative to the reviewer's gate-owned HOME, the one provisioned
- *  file goes. Carried as a literal in `fleet-review.yml` as well — the
- *  smoke step builds the same HOME in shell and cannot import this across
- *  the head-YAML/base-checkout version boundary (#1464) — and
- *  `tests/orchestrator/guards.test.ts` pins the two equal. */
+ *  file goes. */
 export const REVIEWER_CREDENTIALS_RELPATH = '.claude/.credentials.json'
 
 export interface ReviewerHome {
@@ -2280,9 +2250,8 @@ function summariseStream(events: Record<string, unknown>[]): string {
  * both, and an unlabelled pair would leave a reader guessing which engine
  * the second file came from.
  *
- * `FLEET_REVIEW_REPORT_DIR` is already uploaded wholesale by
- * `fleet-review.yml`'s "Upload review report" step, so dropping a file in it
- * needs no workflow change. Best-effort by design: a reviewer that produced a
+ * `FLEET_REVIEW_REPORT_DIR` is where an operator collects review transcripts;
+ * unset, nothing is written. Best-effort by design: a reviewer that produced a
  * verdict must never fail because its transcript could not be written.
  */
 async function writeSessionTranscript(label: string, stdout: string, stderr: string): Promise<void> {
@@ -2552,8 +2521,7 @@ export function salvageArgs(input: { model: string; maxTurns: number }): string[
  *   or an exhausted turn budget. Both engines failing produces one UNREADABLE
  *   naming both.
  *
- * ONE HONEST DIFFERENCE between the engines' environments, carried in
- * `fleet-review.yml`'s header too: claude runs under a GATE-OWNED HOME
+ * ONE HONEST DIFFERENCE between the engines' environments: claude runs under a GATE-OWNED HOME
  * provisioned with exactly one credential file (`prepareReviewerHome`),
  * which keeps the operator's own claude config — MCP servers, hooks,
  * user-level CLAUDE.md — out of the reviewer session. Kimi's authentication
@@ -3709,10 +3677,9 @@ export async function secondOpinion(input: SecondOpinionInput): Promise<SecondOp
  * REVIEW of any kind.
  *
  * It used to approve or request changes, back when this verdict fed the
- * orchestrator's own merge decision. It no longer does: the review
- * fleet-review.yml posts on the exact head it was requested for is the
- * verdict of record, and this loop's only remaining job is revising the work
- * before the PR is final. An approving review from the fleet would now be a
+ * orchestrator's own merge decision. It no longer does: a code owner's
+ * approval on the last push is the verdict of record (#4145), and this loop's
+ * only remaining job is revising the work before the PR is final. An approving review from the fleet would now be a
  * review GitHub COUNTS — today harmlessly (`required_approving_review_count`
  * is 0), but it is one ruleset edit away from being an approval this advisory
  * loop grants itself. A comment records the same text in the same thread and can
