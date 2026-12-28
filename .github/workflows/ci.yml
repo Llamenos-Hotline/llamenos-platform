@@ -4074,6 +4074,7 @@ jobs:
           HOTLINE_NAME=Llamenos
           ENVIRONMENT=production
           WEBHOOK_BASE_URL=https://smoke.invalid
+          CORS_ALLOWED_ORIGINS=https://app.smoke.invalid
           WEBHOOK_IP_ALLOWLIST=disabled
           BRIDGE_SECRET=$(openssl rand -hex 16)
           TURN_SECRET=$(openssl rand -hex 32)

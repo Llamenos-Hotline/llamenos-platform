@@ -125,6 +125,7 @@ async function bootServer(
     HOTLINE_NAME: 'Boot Test',
     ENVIRONMENT: 'production',
     WEBHOOK_BASE_URL: 'https://boot-test.invalid',
+    CORS_ALLOWED_ORIGINS: 'https://app.boot-test.invalid',
     // Production refuses to boot without an allowlist posture (#1622); these
     // tests are about startup ordering, not the control, so opt out explicitly.
     WEBHOOK_IP_ALLOWLIST: 'disabled',

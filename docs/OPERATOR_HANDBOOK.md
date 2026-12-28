@@ -310,6 +310,17 @@ Settings that are newly required:
 |---|---|---|---|
 | `SIGNAL_NOTIFIER_AT_REST_SECRET` | the `signal` profile is enabled | `openssl rand -hex 32` | first release after 0.21.26 |
 
+**Proxy trust and browser origins (#3584).** Helm production deployments must now set `app.env.CORS_ALLOWED_ORIGINS` to the comma-separated HTTPS origins their browser clients load from (for example `https://app.hotline.example`). The chart refuses to render production without it; this includes upgrades using `--reuse-values`.
+
+Base Compose now sets `TRUST_PROXY_HEADERS=true` because its Caddy container is the only route to the app. If your own override publishes the app port directly, clients can bypass Caddy and supply their own forwarding headers. Set `TRUST_PROXY_HEADERS=false` for `app` in that override file:
+
+```yaml
+services:
+  app:
+    environment:
+      - TRUST_PROXY_HEADERS=false
+```
+
 This affects only a deployment that runs the `signal` profile; one that does not enable it needs nothing. The profile's `secrets-preflight-signal` step refuses to pass while the value is empty, short or a placeholder, and the profile's services wait for it, so the stack does not come up until it is set. Give it its own value; do not reuse `SIGNAL_NOTIFIER_BEARER_TOKEN` or `NOTIFIER_TOKEN_SECRET`. Set it in `.env` (`deploy/docker/.env.example` documents it) before you pull.
 
 Certificates that are no longer trusted (since the first release after 0.22.0):

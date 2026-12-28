@@ -240,6 +240,11 @@ app:
   replicas: 2
   env:
     ENVIRONMENT: production
+    WEBHOOK_BASE_URL: "https://hotline.yourdomain.org"
+    CORS_ALLOWED_ORIGINS: "https://hotline.yourdomain.org"
+    # Explicit signature-only posture for this minimal example. For source-IP
+    # enforcement, leave this empty and configure app.webhookIps instead.
+    WEBHOOK_IP_ALLOWLIST: "disabled"
 
 postgres:
   host: "your-rds-instance.region.rds.amazonaws.com"

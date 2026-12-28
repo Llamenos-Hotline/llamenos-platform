@@ -480,9 +480,10 @@ differs from development:
 |---|---|---|
 | `ENVIRONMENT` | `development`: serves the `/api/test-*` routes that reset the database | `production` (both deployment paths default to it) |
 | `DEV_ROUTES_ENABLED`, `DEV_RESET_SECRET`, `E2E_TEST_SECRET` | set by `bun run dev:server` | unset; the server refuses to start with any of them |
-| `TRUST_PROXY_HEADERS` | `true`, so tests can play the proxy | `true` only behind a reverse proxy you control that sets or overwrites `CF-Connecting-IP`, `X-Forwarded-For` or `X-Real-IP` itself. Otherwise the client writes these headers, and can pick its own rate-limit bucket |
+| `TRUST_PROXY_HEADERS` | `true`, so tests can play the proxy | `true` only behind a reverse proxy you control that sets or overwrites `X-Forwarded-For` or `X-Real-IP` itself (`CF-Connecting-IP` is never read). Ansible, Docker Compose and the Helm chart (`app.trustProxyHeaders`) all set it, because Caddy or your ingress is always in front. Otherwise the client writes these headers, and can pick its own rate-limit bucket. With it off the app uses the connection's own address, which behind a proxy is the proxy's |
 | Secrets and storage credentials | blank ones get public development defaults | a generated value for each |
 | `DOMAIN`, `ACME_EMAIL` | blank | your domain, and a real address at a domain you control |
+| `CORS_ALLOWED_ORIGINS` | unset: localhost origins are allowed | required: the `https://` origins your browser clients load from, with no built-in default. Ansible renders it from your domains, Docker Compose from `DOMAIN` (`APP_DOMAIN` with the production overlay), Helm from `app.env.CORS_ALLOWED_ORIGINS`. The desktop app's origins are always allowed |
 | `WEBHOOK_BASE_URL` | unset | required: the public `https://` URL webhooks are delivered to |
 | Webhook IP allowlist | off | required choice: `<PROVIDER>_WEBHOOK_IPS`, or `WEBHOOK_IP_ALLOWLIST=disabled` |
 

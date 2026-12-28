@@ -1,5 +1,9 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
+import { readFileSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import path from 'node:path'
 import { hashPhone, hashIP, hashAuditEntry, stableJsonStringify, encryptMessageForStorage, encryptCallRecordForStorage, getClientIp } from '@worker/lib/crypto'
+import { bindSocketAddress } from '@worker/lib/client-ip'
 import { bytesToHex } from '@noble/hashes/utils.js'
 import { sha256 } from '@noble/hashes/sha2.js'
 import { utf8ToBytes } from '@noble/ciphers/utils.js'
@@ -139,6 +143,103 @@ describe('getClientIp', () => {
       headers: { 'X-Forwarded-For': '9.9.9.9, 10.0.0.5' },
     })
     expect(getClientIp(req)).toBe('10.0.0.5')
+  })
+
+  // `requestIP` is a method of the Bun server, not of the Request, so the address
+  // has to be recorded by the server's fetch (#3584). Nothing on the request can
+  // supply or change it.
+  describe('socket address (bindSocketAddress)', () => {
+    const server = (address: string | null) => ({ requestIP: () => (address ? { address } : null) })
+
+    it('is the client IP when no proxy headers are trusted, whatever the client sends', () => {
+      const a = new Request('http://localhost/', { headers: { 'User-Agent': 'agent-a' } })
+      const b = new Request('http://localhost/', { headers: { 'User-Agent': 'agent-b', 'X-Forwarded-For': '9.9.9.9' } })
+      bindSocketAddress(a, server('203.0.113.7'))
+      bindSocketAddress(b, server('203.0.113.7'))
+      expect(getClientIp(a)).toBe('203.0.113.7')
+      expect(getClientIp(b)).toBe('203.0.113.7')
+    })
+
+    it('is what a trusted proxy that sent no forwarded header leaves, not a fingerprint', () => {
+      process.env.TRUST_PROXY_HEADERS = 'true'
+      const req = new Request('http://localhost/', { headers: { 'User-Agent': 'agent-a' } })
+      bindSocketAddress(req, server('10.0.0.5'))
+      expect(getClientIp(req)).toBe('10.0.0.5')
+    })
+
+    it('yields to the right-most forwarded address when the proxy is trusted', () => {
+      process.env.TRUST_PROXY_HEADERS = 'true'
+      const req = new Request('http://localhost/', { headers: { 'X-Forwarded-For': '9.9.9.9, 198.51.100.4' } })
+      bindSocketAddress(req, server('10.0.0.5'))
+      expect(getClientIp(req)).toBe('198.51.100.4')
+    })
+
+    it('reads an IPv4-mapped IPv6 peer as IPv4, so it matches the IPv4 webhook CIDRs', () => {
+      const req = new Request('http://localhost/')
+      bindSocketAddress(req, server('::ffff:203.0.113.7'))
+      expect(getClientIp(req)).toBe('203.0.113.7')
+    })
+
+    it('keeps a real IPv6 peer as it is', () => {
+      const req = new Request('http://localhost/')
+      bindSocketAddress(req, server('2001:db8::1'))
+      expect(getClientIp(req)).toBe('2001:db8::1')
+    })
+
+    it('binds one request only', () => {
+      const bound = new Request('http://localhost/')
+      const other = new Request('http://localhost/')
+      bindSocketAddress(bound, server('203.0.113.7'))
+      expect(getClientIp(other)).toMatch(/^fingerprint:/)
+    })
+
+    it('records nothing when the server reports no peer address', () => {
+      const req = new Request('http://localhost/')
+      bindSocketAddress(req, server(null))
+      expect(getClientIp(req)).toMatch(/^fingerprint:/)
+    })
+
+    it('binds the real Bun.serve entry point, so two User-Agents resolve to the socket address', () => {
+      // This tier runs under Node. The child is a real Bun process, while the wiring
+      // assertion makes removing the call from the shipped entry point fail this test.
+      const root = path.resolve(__dirname, '../../../..')
+      const entry = readFileSync(path.join(root, 'src/server/index.ts'), 'utf8')
+      expect(entry).toMatch(/bindSocketAddress\(req, server\)\s*return app\.fetch\(req, server\)/)
+
+      const result = spawnSync('bun', ['--no-env-file', '-e', `
+        import { bindSocketAddress, getClientIp } from './apps/worker/lib/client-ip.ts'
+        const live = Bun.serve({
+          hostname: '127.0.0.1',
+          port: 0,
+          fetch(req, server) {
+            bindSocketAddress(req, server)
+            return new Response(getClientIp(req))
+          },
+        })
+        try {
+          const ips = await Promise.all(['agent-a', 'agent-b'].map(async (agent) => {
+            const response = await fetch(\`http://127.0.0.1:\${live.port}/\`, { headers: { 'User-Agent': agent } })
+            if (!response.ok) throw new Error(\`HTTP \${response.status}\`)
+            return response.text()
+          }))
+          console.log(JSON.stringify(ips))
+        } finally {
+          await live.stop(true)
+        }
+      `], {
+        cwd: root,
+        env: { PATH: process.env.PATH ?? '', HOME: process.env.HOME ?? '', TRUST_PROXY_HEADERS: '' },
+        encoding: 'utf8',
+        timeout: 20_000,
+      })
+      expect(result.status, result.stderr || result.stdout).toBe(0)
+      expect(JSON.parse(result.stdout)).toEqual(['127.0.0.1', '127.0.0.1'])
+    })
+
+    it('ignores a requestIP a client-shaped object might carry', () => {
+      const req = Object.assign(new Request('http://localhost/'), { requestIP: () => ({ address: '1.2.3.4' }) })
+      expect(getClientIp(req)).toMatch(/^fingerprint:/)
+    })
   })
 
   it('falls back to a per-client fingerprint when no headers or socket address are available', () => {

@@ -32,6 +32,7 @@ function productionEnv(extra: Record<string, string> = {}): Record<string, strin
     STORAGE_ACCESS_KEY: 'rustfsadmin',
     STORAGE_SECRET_KEY: 'rustfsadmin',
     WEBHOOK_BASE_URL: 'https://hotline.example.org',
+    CORS_ALLOWED_ORIGINS: 'https://app.hotline.example',
     ...extra,
   }
 }

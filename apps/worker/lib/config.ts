@@ -13,6 +13,7 @@
  */
 
 import fs from 'node:fs'
+import { configuredOrigins } from './allowed-origins'
 
 const HEX_RE = /^[0-9a-f]+$/
 
@@ -331,6 +332,22 @@ export function validateConfig(
       '[llamenos] WEBHOOK_BASE_URL is required in production. ' +
       'Without it, webhook signature validation falls back to the spoofable Host header. ' +
       'Set WEBHOOK_BASE_URL to your public base URL (e.g. https://api.llamenos-hotline.org).'
+    )
+  }
+
+  // The browser origins the API grants credentialed CORS to (#3584). There is no
+  // built-in default (lib/allowed-origins.ts): a default would be one particular
+  // deployment's host, wrong for every other. A production host with none would
+  // answer no browser origin at all, so it must say so. Wildcards are dropped by
+  // buildAllowedOrigins, so a list holding only "*" counts as empty. Tauri's
+  // origins are always allowed and are not listed.
+  if (environment === 'production' && configuredOrigins({ CORS_ALLOWED_ORIGINS: env['CORS_ALLOWED_ORIGINS'] }).length === 0) {
+    throw new Error(
+      '[llamenos] CORS_ALLOWED_ORIGINS is required in production. ' +
+      'Set it to the comma-separated https:// origins your browser clients load from ' +
+      '(e.g. https://app.hotline.example). Docker Compose renders it from DOMAIN (APP_DOMAIN with the production overlay), ' +
+      'Helm from app.env.CORS_ALLOWED_ORIGINS, Ansible from the domain variables. ' +
+      'Wildcards are ignored.'
     )
   }
 

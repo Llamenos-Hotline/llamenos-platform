@@ -27,6 +27,8 @@ This guide covers deploying Llamenos to a Kubernetes cluster using the official 
 helm install llamenos deploy/helm/llamenos/ \
   --set app.image.repository=YOUR_REGISTRY/llamenos \
   --set app.env.WEBHOOK_BASE_URL=https://hotline.yourdomain.com \
+  --set app.env.CORS_ALLOWED_ORIGINS=https://hotline.yourdomain.com \
+  --set app.env.WEBHOOK_IP_ALLOWLIST=disabled \
   --set secrets.postgresPassword=YOUR_PG_PASSWORD \
   --set secrets.hmacSecret=YOUR_HMAC_HEX \
   --set secrets.serverSecret=YOUR_SERVER_SECRET_HEX \
@@ -63,6 +65,10 @@ app:
     HOTLINE_NAME: "Your Hotline"
     ENVIRONMENT: "production"
     WEBHOOK_BASE_URL: "https://hotline.yourdomain.com"
+    CORS_ALLOWED_ORIGINS: "https://hotline.yourdomain.com"
+    # Explicit signature-only posture for this example. To enforce source IPs,
+    # leave this empty and configure app.webhookIps with provider-published CIDRs.
+    WEBHOOK_IP_ALLOWLIST: "disabled"
 
 postgres:
   host: my-rds-instance.region.rds.amazonaws.com
@@ -316,7 +322,7 @@ kubectl logs -l app.kubernetes.io/instance=llamenos -c app -f
 | `app.port` | Application port | `3000` |
 | `app.replicas` | Pod replicas — the chart refuses any value other than `1` | `1` |
 | `app.resources` | CPU/memory requests and limits | `{}` |
-| `app.env` | Extra environment variables (`WEBHOOK_BASE_URL` required when `ENVIRONMENT` is `production`) | `{}` |
+| `app.env` | Extra environment variables (`WEBHOOK_BASE_URL` and `CORS_ALLOWED_ORIGINS` required when `ENVIRONMENT` is `production`) | `{}` |
 
 ### PostgreSQL
 
@@ -508,7 +514,7 @@ kubectl logs -l app.kubernetes.io/instance=llamenos -c app --previous
 kubectl describe pod -l app.kubernetes.io/instance=llamenos
 ```
 
-Common causes: missing secrets (`hmacSecret`, `serverSecret`), missing `app.env.WEBHOOK_BASE_URL`, PostgreSQL unreachable, RustFS not ready.
+Common causes: missing secrets (`hmacSecret`, `serverSecret`), missing `app.env.WEBHOOK_BASE_URL` or `app.env.CORS_ALLOWED_ORIGINS`, PostgreSQL unreachable, RustFS not ready.
 
 ### Database connection errors
 
