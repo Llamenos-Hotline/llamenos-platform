@@ -155,6 +155,17 @@ export async function holdHubForKeyWrite(tx: Pick<Database, 'execute' | 'select'
   if (hub?.status === 'shredded') throw new ServiceError(409, 'Hub is shredded — its keys are destroyed', 'hub_shredded')
 }
 
+/**
+ * Refuse a shredded hub (`hub_shredded`) without taking its lock: for a step that
+ * must store nothing once the hub is gone but is not itself the write the shred
+ * races — an upload's chunk, before it is put in the object store (#3666). The
+ * write that finishes the work still holds the lock ({@link holdHubForKeyWrite}).
+ */
+export async function assertHubNotShredded(db: Pick<Database, 'select'>, hubId: string): Promise<void> {
+  const [hub] = await db.select({ status: hubs.status }).from(hubs).where(eq(hubs.id, hubId))
+  if (hub?.status === 'shredded') throw new ServiceError(409, 'Hub is shredded — its keys are destroyed', 'hub_shredded')
+}
+
 function rowToLink(row: typeof hubChainLinks.$inferSelect): HubChainLink {
   return hubChainLinkSchema.parse(row.linkJson)
 }

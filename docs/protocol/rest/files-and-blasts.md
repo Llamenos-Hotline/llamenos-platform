@@ -12,6 +12,8 @@ Hub-only: files and uploads exist only inside a hub. There is no unscoped `/api/
 
 Applies to `POST /hubs/:hubId/uploads/init`: `recipientEnvelopes` must include a file-key envelope addressed to an admin reader. It is checked before the file row exists and before any chunk is accepted.
 
+**A shredded hub stores nothing more (#3666).** Every step of a hub's upload — init, each chunk, complete — answers `409 { "code": "hub_shredded" }` once the hub is shredded, before it stores a chunk or a mirror. A shred that starts while a complete is running either follows it (the shred deletes the file's mirrors with the rest) or is followed by it: the last step, marking the file complete, holds the hub's lock and is refused, and the route then deletes what the upload stored. If the object store cannot be reached for that, the deletion is queued as the shred's own mirror sweep and recorded on the platform audit chain (`hubShredBlobsRemaining`). The same answer is given to any write of a format-1 envelope (a note, call record, case, contact, subscriber or thread's reply address) that reaches a shredded hub: the tables refuse it themselves, so no route needs to remember to.
+
 ```
 POST /api/uploads/init
 Permission: files:upload

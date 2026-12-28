@@ -138,14 +138,41 @@ describe('files carry a hub and an owner (#2486)', () => {
   })
 
   it('has no trigger or helper function left to supply a missing hub', async () => {
-    const triggers = await rows<{ tgname: string }>(
-      sql`SELECT tgname FROM pg_trigger WHERE tgrelid = 'files'::regclass AND NOT tgisinternal`,
+    // The only trigger allowed on `files` is the hub-shred write guard (#3666),
+    // which may only REFUSE a row. Any other trigger fails here by name, so a
+    // new one is reviewed against this guarantee before it can land.
+    const triggers = await rows<{ tgname: string; proname: string; prosrc: string }>(
+      sql`SELECT t.tgname, p.proname, p.prosrc FROM pg_trigger t JOIN pg_proc p ON p.oid = t.tgfoid
+          WHERE t.tgrelid = 'files'::regclass AND NOT t.tgisinternal ORDER BY t.tgname`,
     )
-    expect(triggers).toEqual([])
+    expect(triggers.map(({ tgname, proname }) => ({ tgname, proname }))).toEqual([
+      { tgname: 'files_hub_shred_write_guard', proname: 'hub_shred_write_guard' },
+    ])
+    for (const { proname, prosrc } of triggers) {
+      // A refusing trigger never writes to the row: no assignment to NEW or
+      // one of its columns, and it hands back the row it was given — never a
+      // rebuilt one (`RETURN jsonb_populate_record(NEW, …)`) or NULL (which
+      // would drop the row silently rather than refuse it).
+      expect({ proname, assignsToNew: /\bNEW\s*(\.\s*("[^"]+"|\w+)\s*)?:=/i.test(prosrc) }).toEqual({ proname, assignsToNew: false })
+      const returns = [...prosrc.matchAll(/\bRETURN\b\s*([^;]*);/gi)].map((m) => m[1]!.trim().toUpperCase())
+      expect(returns.length).toBeGreaterThan(0)
+      expect({ proname, returns: [...new Set(returns)] }).toEqual({ proname, returns: ['NEW'] })
+    }
     const functions = await rows<{ proname: string }>(
       sql`SELECT proname FROM pg_proc WHERE proname = 'files_fill_hub_from_conversation'`,
     )
     expect(functions).toEqual([])
+  })
+
+  it('refuses a hub-less file even when it carries live envelopes, so the shred guard runs and still fills nothing in', async () => {
+    // The guard (#3666) only acts on a row with a live envelope; without one it
+    // returns before reading anything. This row makes it run its whole body.
+    const id = `file-${suffix}-${++n}`
+    expect(await refusal(db.execute(sql`
+      INSERT INTO files (id, hub_id, owner_kind, conversation_id, uploaded_by, recipient_envelopes)
+      VALUES (${id}, ${null}, ${'conversation'}, ${CONVERSATION_A}, ${'pk-uploader'}, ${JSON.stringify([{ pubkey: 'pk-reader' }])}::jsonb)`))).toMatch(
+      /null value in column "hub_id" of relation "files"/,
+    )
   })
 
   it('has validated the evidence.file_id foreign key for rows already stored', async () => {

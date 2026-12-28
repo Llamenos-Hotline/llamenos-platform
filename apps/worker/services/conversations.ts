@@ -25,7 +25,7 @@ import type { MessagingChannelType, FileKeyEnvelope, FileOwner } from '@shared/t
 import type { RecipientEnvelope } from '@shared/types'
 import { encryptContactIdentifier, decryptContactIdentifier } from '../lib/crypto'
 import { GroupKeysService, V2RejectedError } from './group-keys'
-import { holdHubForKeyWrite, lockHubChainShared } from './hub-chain'
+import { assertHubNotShredded, holdHubForKeyWrite, lockHubChainShared } from './hub-chain'
 import { ServiceError } from './service-error'
 import type { HpkeRecipientPubkey } from '../lib/hpke-recipient'
 import { hpkeRecipientPubkey } from '../lib/hpke-recipient'
@@ -1655,17 +1655,35 @@ export class ConversationsService {
       .where(and(eq(files.id, id), eq(files.status, 'assembling')))
   }
 
-  /** Mark an upload complete; returns the completion time it recorded. */
+  /**
+   * Refuse an upload step on a shredded hub (`hub_shredded`) before it stores
+   * anything (#3666). Not a lock: {@link markFileComplete} is the step the shred races.
+   */
+  async assertHubAcceptsUploads(hubId: string): Promise<void> {
+    await assertHubNotShredded(this.db, hubId)
+  }
+
+  /**
+   * Mark an upload complete; returns the completion time it recorded. Takes the
+   * hub's lock first and refuses a shredded hub (`hub_shredded`), so a file whose
+   * mirror was written while a shred ran is either complete before the shred
+   * starts, and cleared by it, or refused here — and the route deletes what it
+   * stored (#3666).
+   */
   async markFileComplete(id: string): Promise<Date> {
     const completedAt = new Date()
-    const [row] = await this.db
-      .update(files)
-      .set({ status: 'complete', completedAt })
-      .where(and(eq(files.id, id), eq(files.status, 'assembling')))
-      .returning({ id: files.id })
+    return this.db.transaction(async (tx) => {
+      const [file] = await tx.select({ hubId: files.hubId }).from(files).where(eq(files.id, id))
+      if (file?.hubId) await holdHubForKeyWrite(tx, file.hubId)
+      const [row] = await tx
+        .update(files)
+        .set({ status: 'complete', completedAt })
+        .where(and(eq(files.id, id), eq(files.status, 'assembling')))
+        .returning({ id: files.id })
 
-    if (!row) throw new ServiceError(404, 'File not found')
-    return completedAt
+      if (!row) throw new ServiceError(404, 'File not found')
+      return completedAt
+    })
   }
 
   async addFileRecipient(

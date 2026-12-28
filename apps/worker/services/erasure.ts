@@ -998,6 +998,15 @@ export class ErasureService {
       .where(eq(erasureRequests.id, requestId))
   }
 
+  /**
+   * Queue the deletion of every file mirror of a hub (the sweep a shred leaves behind
+   * it, finished by the envelope revocation worker): for a mirror written to the object
+   * store after the shred deleted the ones it found, when it cannot be deleted at once.
+   */
+  async queueHubMirrorSweep(hubId: string): Promise<void> {
+    await this.db.insert(envelopeRevocationJobs).values({ scope: 'hub', userId: null, hubId, status: 'queued' })
+  }
+
   async markCompleted(requestId: string): Promise<void> {
     await this.db
       .update(erasureRequests)

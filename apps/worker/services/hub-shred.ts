@@ -12,6 +12,11 @@
  * after it (`holdHubForKeyWrite`): a write racing the shred either commits
  * before the shred starts deleting, and is deleted with the rest, or waits and
  * is refused `hub_shredded`.
+ * A format-1 envelope is not written by a service that could forget that lock:
+ * the tables holding one carry a trigger (`hub_shred_write_guard`, migration
+ * 20261228123013) that takes the same lock shared and refuses a live envelope on
+ * a shredded hub, so a note, file, call record, case or contact written around the
+ * shred is either cleared by it or refused (#3666).
  * The statement set is not written here — it is *derived* from
  * HUB_SHRED_TARGETS, whose HubScope type admits exactly two predicate shapes,
  * both of which bind the hub id. Cross-hub reach is unrepresentable, not
@@ -34,6 +39,7 @@ import { lockHubChainExclusive } from './hub-chain'
 import type { ProviderMediaEraser } from './provider-recordings'
 import { HubNotFoundError, ServiceError } from './service-error'
 import { createLogger } from '../lib/logger'
+import { isDeadlockError } from '../lib/db-errors'
 
 const logger = createLogger('services.hub-shred')
 
@@ -64,6 +70,34 @@ function assertClearValue(value: EnvelopeClearValue): void {
   if (value !== "'[]'::jsonb" && value !== 'NULL') {
     throw new ServiceError(500, `Refusing to shred with unrecognised clear value: ${value}`)
   }
+}
+
+/** The completeness assertion found rows the shred should have cleared; nothing was changed. */
+export class HubShredIncompleteError extends ServiceError {
+  constructor(readonly residue: string[]) {
+    super(500, `Hub shred incomplete — residue remains: ${residue.join(', ')}`)
+    this.name = 'HubShredIncompleteError'
+  }
+}
+
+/**
+ * How often the shred's transaction runs when PostgreSQL picks it as the loser of
+ * a lock cycle. A writer that locked a row before reaching the write guard's
+ * lock, and the shred waiting for that row while holding the lock, are such a
+ * cycle; the loser either is the writer, whose request fails and is refused on
+ * retry, or the shred, which has changed nothing and runs again.
+ */
+const SHRED_DEADLOCK_ATTEMPTS = 3
+
+export interface ShredOptions {
+  /**
+   * A co-approved emergency shred destroys the keys even when the provider
+   * will not delete its recordings: a third party's outage must not keep a
+   * hub readable under the threat the override exists for. What is left at
+   * the provider is recorded on the PLATFORM audit chain, which outlives
+   * the shred, so it is never silently forgotten.
+   */
+  emergencyOverride?: boolean
 }
 
 export class HubShredService {
@@ -104,16 +138,42 @@ export class HubShredService {
     executedBy: string,
     audit: AuditService,
     providerMedia: ProviderMediaEraser,
-    options: {
-      /**
-       * A co-approved emergency shred destroys the keys even when the provider
-       * will not delete its recordings: a third party's outage must not keep a
-       * hub readable under the threat the override exists for. What is left at
-       * the provider is recorded on the PLATFORM audit chain, which outlives
-       * the shred, so it is never silently forgotten.
-       */
-      emergencyOverride?: boolean
-    } = {},
+    options: ShredOptions = {},
+  ): Promise<{ rowsAffected: number }> {
+    try {
+      return await this.run(hubId, executedBy, audit, providerMedia, options)
+    } catch (err) {
+      await this.reportFailure(hubId, executedBy, audit, err)
+      throw err
+    }
+  }
+
+  /**
+   * A shred that did not complete is reported where the operator looks, whatever
+   * stopped it — the completeness assertion above all (#3666). The worker marks the
+   * request `failed`, which opens the erasure-failed incident; this adds the reason,
+   * and the residue the assertion named, to the platform audit chain, which outlives
+   * the hub. The transaction rolled back, so the hub is exactly as it was.
+   */
+  private async reportFailure(hubId: string, executedBy: string, audit: AuditService, err: unknown): Promise<void> {
+    logger.error('Hub shred failed; the hub is unchanged', { hubId, error: err })
+    try {
+      await audit.log('hubShredFailed', executedBy, {
+        hubId,
+        reason: (err instanceof Error ? err.message : String(err)).slice(0, 300),
+        ...(err instanceof HubShredIncompleteError ? { residue: err.residue } : {}),
+      })
+    } catch (auditErr) {
+      logger.error('Could not audit a failed hub shred', { hubId, error: auditErr })
+    }
+  }
+
+  private async run(
+    hubId: string,
+    executedBy: string,
+    audit: AuditService,
+    providerMedia: ProviderMediaEraser,
+    options: ShredOptions,
   ): Promise<{ rowsAffected: number }> {
     const [hub] = await this.db.execute(
       sql`SELECT id, status FROM hubs WHERE id = ${hubId}`,
@@ -153,7 +213,12 @@ export class HubShredService {
     const affected = (result: unknown): number =>
       (result as unknown as { count?: number }).count ?? 0
 
-    await this.db.transaction(async (tx) => {
+    await this.transactionRetryingDeadlocks(hubId, async (tx) => {
+      // A retried attempt starts from nothing: the one that lost changed nothing.
+      fileIds = []
+      sealedFileCount = 0
+      rowsAffected = 0
+      mirrorMarkerId = null
       // From here to commit no key material, header or message of this hub is
       // written: every such write holds this lock shared, and the ones already
       // holding it have committed by the time it is granted.
@@ -252,10 +317,7 @@ export class HubShredService {
       // back. A partially shredded hub is never reported as shredded.
       const verification = await this.verifyShredded(hubId, tx)
       if (!verification.complete) {
-        throw new ServiceError(
-          500,
-          `Hub shred incomplete — residue remains: ${verification.residue.join(', ')}`,
-        )
+        throw new HubShredIncompleteError(verification.residue)
       }
 
       // Recorded on the PLATFORM chain (no hubId) so the shred itself is
@@ -281,6 +343,21 @@ export class HubShredService {
 
     logger.info('Hub shredded', { hubId, rowsAffected, fileMirrors: fileIds.length })
     return { rowsAffected }
+  }
+
+  private async transactionRetryingDeadlocks(
+    hubId: string,
+    work: Parameters<Database['transaction']>[0],
+  ): Promise<void> {
+    for (let attempt = 1; ; attempt++) {
+      try {
+        await this.db.transaction(work)
+        return
+      } catch (err) {
+        if (attempt >= SHRED_DEADLOCK_ATTEMPTS || !isDeadlockError(err)) throw err
+        logger.warn('Hub shred lost a lock cycle; running it again', { hubId, attempt })
+      }
+    }
   }
 
   /**

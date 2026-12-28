@@ -14,11 +14,60 @@ import { isReport, verifyReportAccess } from '../lib/report-access'
 import { incCounter } from './metrics'
 import { createLogger } from '../lib/logger'
 import { assertAdminCanRead } from '../lib/admin-envelopes'
+import { deleteBlobPrefix } from '../lib/blob-prefix'
+import { ServiceError } from '../services/service-error'
+import type { BlobStorage } from '../types'
 
 const logger = createLogger('routes.uploads')
 
 const MAX_UPLOAD_SIZE = 100 * 1024 * 1024  // 100 MB
 const MAX_CHUNK_SIZE = 10 * 1024 * 1024    // 10 MB
+
+/**
+ * Delete what a `complete` that did not finish left in the object store (#3666).
+ *
+ * The file goes back to `uploading`, and the next complete writes its mirrors again
+ * from the row, so the envelope and metadata mirrors this attempt wrote are never
+ * wanted: they are wraps, and the shred may have overtaken the attempt and
+ * deleted the ones it found. When the hub IS shredded, everything the upload stored
+ * goes. When it cannot be told, the mirrors go all the same. A store that cannot be
+ * reached for a shredded hub's upload leaves a queued sweep of the hub's mirrors (the
+ * shred's own, finished by the envelope revocation worker) and an entry on the platform
+ * audit chain, never a silent wrap. (The sweep is queued only for a shredded hub: it
+ * deletes the mirror of every file the hub has.)
+ */
+async function removeUnfinishedUploadBlobs(
+  services: AppEnv['Variables']['services'],
+  blobs: BlobStorage,
+  uploadId: string,
+  hubId: string,
+): Promise<void> {
+  let shredded = false
+  try {
+    await services.conversations.assertHubAcceptsUploads(hubId)
+  } catch (err) {
+    shredded = err instanceof ServiceError && err.code === 'hub_shredded'
+  }
+  try {
+    await blobs.delete(`files/${uploadId}/envelopes`)
+    await blobs.delete(`files/${uploadId}/metadata`)
+    if (shredded) await deleteBlobPrefix(blobs, `files/${uploadId}/`)
+  } catch (err) {
+    logger.error('Could not delete the blobs an unfinished upload stored', { uploadId, hubId, shredded, error: err })
+    if (!shredded) return
+    try {
+      await services.erasure.queueHubMirrorSweep(hubId)
+      await services.audit.log('hubShredBlobsRemaining', 'system', {
+        hubId,
+        fileMirrors: 1,
+        sealedFiles: 0,
+        errors: [(err instanceof Error ? err.message : String(err)).slice(0, 200)],
+      })
+    } catch (recordErr) {
+      logger.error('Could not record the blobs left by an upload to a shredded hub', { uploadId, hubId, error: recordErr })
+    }
+  }
+}
 
 /**
  * Chunked, end-to-end encrypted uploads. Mounted ONLY under /hubs/:hubId
@@ -75,6 +124,10 @@ uploads.post('/init',
     } else if (owner.kind === 'case_record' && !checkPermission(permissions, 'evidence:upload')) {
       return c.json({ error: 'Forbidden', required: 'evidence:upload' }, 403)
     }
+
+    // Nothing is stored for a hub that has been shredded (#3666): refused here,
+    // before a row exists.
+    await services.conversations.assertHubAcceptsUploads(hubId)
 
     // The file key is wrapped only by the uploader, for exactly these recipients,
     // and the chunks that follow are ciphertext under it: a file whose envelopes
@@ -156,6 +209,8 @@ uploads.put('/:id/chunks/:chunkIndex',
     if (fileRecord.status !== 'uploading') {
       return c.json({ error: 'Upload already completed' }, 409)
     }
+    // A chunk of a shredded hub's file is never put in the store (#3666).
+    await services.conversations.assertHubAcceptsUploads(fileRecord.hubId)
     // An index the upload never declared would be stored under a key assembly
     // never reads, yet still be counted toward "all chunks uploaded" (#3004).
     if (chunkIndex >= fileRecord.totalChunks) {
@@ -241,6 +296,11 @@ uploads.post('/:id/complete',
     if (fileRecord.status !== 'uploading') {
       return c.json({ error: 'Upload already completed' }, 409)
     }
+
+    // Before the claim, and before the mirror is written: a shredded hub's file
+    // stores nothing more (#3666). The check that settles a race with a shred in
+    // progress is `markFileComplete`, below.
+    await services.conversations.assertHubAcceptsUploads(fileRecord.hubId)
 
     if (fileRecord.completedChunks < fileRecord.totalChunks) {
       return c.json({
@@ -338,7 +398,15 @@ uploads.post('/:id/complete',
       // An early refusal or a throw alike: the claim must not outlive the
       // request. Left in `assembling` the upload could neither be completed
       // again nor have a bad chunk re-sent.
-      if (!finished) await services.conversations.releaseFileAssembly(uploadId)
+      if (!finished) {
+        try {
+          await services.conversations.releaseFileAssembly(uploadId)
+        } finally {
+          // The mirrors this attempt wrote may not outlive a shred that overtook it:
+          // the last step refuses a shredded hub, and any other failure may have come after.
+          await removeUnfinishedUploadBlobs(services, c.env.BLOB_STORAGE, uploadId, fileRecord.hubId)
+        }
+      }
     }
 
     await audit(services.audit, 'fileUploadCompleted', pubkey, { uploadId }, undefined, fileRecord.hubId)
