@@ -155,7 +155,7 @@ export type WebhookRejectReason = 'no_provider' | 'ip_not_allowed' | 'signature_
 export type WebhookAttribution = 'own_account' | 'unattributed'
 
 /** Why a call that reached the ringing path could not be routed. */
-export type CallUnroutableReason = 'no-volunteers' | 'no-available-volunteers' | 'telephony-failure'
+export type CallUnroutableReason = 'no-volunteers' | 'no-available-volunteers' | 'telephony-failure' | 'ring-error'
 
 export type VoipPushTransport = 'apns' | 'ntfy'
 /** `credentials`: our APNs key / ntfy token was refused. `device`: that device's token is gone. */
@@ -195,6 +195,7 @@ const CALL_UNROUTABLE_REASONS: readonly CallUnroutableReason[] = [
   'no-volunteers',
   'no-available-volunteers',
   'telephony-failure',
+  'ring-error',
 ]
 const VOIP_TRANSPORTS: readonly VoipPushTransport[] = ['apns', 'ntfy']
 const VOIP_FAILURE_REASONS: readonly VoipPushFailureReason[] = ['credentials', 'device', 'other']

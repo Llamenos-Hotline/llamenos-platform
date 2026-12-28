@@ -137,7 +137,7 @@ No data is treated as a failure, never as healthy. While the app cannot be scrap
 
 | Alert | Severity | Fires when |
 |-------|----------|------------|
-| `CallsUnroutable` | critical | A call reached ringing and the telephony provider refused every leg (`reason="telephony-failure"` only) |
+| `CallsUnroutable` | critical | A call reached ringing and the provider refused every leg, or an internal fault stopped ringing before anyone was reached (`telephony-failure` or `ring-error`) |
 | `TelephonyWebhookErrors` | critical | An authenticated provider webhook was answered with a 5xx |
 | `VoipPushCredentialsFailing` | critical | APNs or ntfy refused this deployment's own credentials (`transport` label) |
 | `RelayEventsDropped` | warning | A relay event was dropped by a server-side fault (`reason` label); `rate_limited` is excluded |

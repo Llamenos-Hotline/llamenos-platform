@@ -234,12 +234,13 @@ groups:
       # NOT notified by the app. There are no deploy-time placeholders beyond that
       # receiver, and the windows are tunable in the role defaults.
       - alert: CallsUnroutable
-        # Telephony failure only: a genuine call reached the ringing path and the
-        # provider (or its open circuit) refused every leg. The other two reasons
-        # are deliberately not alerted here. A shift that covers 09:00-17:00 with
-        # no fallback group answering at 03:00 is the SCHEDULE WORKING AS WRITTEN,
-        # and only the hub knows its schedule's intent: the hub-level
-        # `routing/nobody_would_ring` incident does, and the instance cannot.
+        # Telephony failure: a genuine call reached the ringing path and the
+        # provider (or its open circuit) refused every leg. The two schedule
+        # reasons are deliberately not alerted here. A shift that covers
+        # 09:00-17:00 with no fallback group answering at 03:00 is the SCHEDULE
+        # WORKING AS WRITTEN, and only the hub knows its schedule's intent: the
+        # hub-level `routing/nobody_would_ring` incident does, and the instance
+        # cannot. An internal ringing fault is selected by the next rule.
         expr: >-
           sum by (job, instance) (
             increase(llamenos_calls_unroutable_total{job="llamenos-app",reason="telephony-failure"}[{{ prometheus_failure_signal_window }}])
@@ -253,6 +254,26 @@ groups:
             At least one call entered the ringing path and every ring leg failed
             or the provider circuit was open: volunteers are not being phoned.
             Check the telephony provider's status and credentials. See
+            docs/runbooks/hotline-failure-signals.md. Hub members are NOT notified
+            of this by the app.
+
+      - alert: CallsUnroutable
+        # startParallelRinging handles its own faults and resolves, so backgroundTask
+        # cannot see them. Count the fault where it is caught, but only when no
+        # out-of-band volunteer was reached; an anonymous sender cannot drive this.
+        expr: >-
+          sum by (job, instance) (
+            increase(llamenos_calls_unroutable_total{job="llamenos-app",reason="ring-error"}[{{ prometheus_failure_signal_window }}])
+          ) > 0
+        labels:
+          severity: critical
+          reason: ring_error
+        annotations:
+          summary: "Calls reached the app and an internal fault stopped ringing"
+          description: >-
+            At least one call entered the ringing path and a database or code fault
+            stopped it before any volunteer was reached. Check the app logs for
+            "startParallelRinging failed" and the database. See
             docs/runbooks/hotline-failure-signals.md. Hub members are NOT notified
             of this by the app.
 
@@ -322,10 +343,10 @@ groups:
         annotations:
           summary: "A background task started by the server has thrown"
           description: >-
-            A fire-and-forget task (the ring task, call-recording or voicemail
-            processing, ...) rejected after the request had already been answered,
-            so nothing else reported it. Check the app logs for "Background task
-            failed". See docs/runbooks/hotline-failure-signals.md. Hub members are
+            A fire-and-forget task (call-recording or voicemail processing, ...)
+            rejected after the request had already been answered, so nothing else
+            reported it. Check the app logs for "Background task failed". See
+            docs/runbooks/hotline-failure-signals.md. Hub members are
             NOT notified of this by the app.
 
       - alert: RateLimitFailingOpen

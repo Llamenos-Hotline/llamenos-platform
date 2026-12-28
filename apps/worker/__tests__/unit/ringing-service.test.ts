@@ -18,7 +18,7 @@ import { AsteriskAdapter } from '../../telephony/asterisk'
 import { ringIdentityStub } from '../helpers/ring-identity'
 import { scrapeText, scrapeValue } from '../helpers/metrics-scrape'
 
-type UnroutableReason = 'no-volunteers' | 'no-available-volunteers' | 'telephony-failure'
+type UnroutableReason = 'no-volunteers' | 'no-available-volunteers' | 'telephony-failure' | 'ring-error'
 /** The published `llamenos_calls_unroutable_total{reason}` series, read from the scrape. */
 const unroutable = (reason: UnroutableReason) => scrapeValue('llamenos_calls_unroutable_total', `{reason="${reason}"}`)
 let unroutableBefore: Record<UnroutableReason, number>
@@ -27,6 +27,7 @@ beforeEach(async () => {
     'no-volunteers': await unroutable('no-volunteers'),
     'no-available-volunteers': await unroutable('no-available-volunteers'),
     'telephony-failure': await unroutable('telephony-failure'),
+    'ring-error': await unroutable('ring-error'),
   }
 })
 
@@ -719,6 +720,19 @@ describe('startParallelRinging', () => {
     ).resolves.toEqual({ ringing: false, reason: 'error', volunteersNotified: 0 })
     // The record is created before anything that can fail, so the call is still tracked
     expect(services.calls.addCall).toHaveBeenCalledTimes(1)
+    expect(await unroutable('ring-error')).toBe(unroutableBefore['ring-error'] + 1)
+  })
+
+  it('publishes ring-error when addCall rejects before any volunteer can be reached', async () => {
+    const services = makeServices({ onShiftPubkeys: ['pk-1'] })
+    ;(services.calls.addCall as ReturnType<typeof vi.fn>).mockRejectedValue(new Error('database unavailable'))
+
+    const result = await startParallelRinging('CA-add-failed', '+15551234567', 'http://localhost', makeEnv(), services, 'hub-1')
+
+    expect(result).toEqual({ ringing: false, reason: 'error', volunteersNotified: 0 })
+    expect(await unroutable('ring-error')).toBe(unroutableBefore['ring-error'] + 1)
+    expect(await unroutable('telephony-failure')).toBe(unroutableBefore['telephony-failure'])
+    expect(mockAdapter.ringVolunteers).not.toHaveBeenCalled()
   })
 
   it('creates the call record before consulting shifts or users', async () => {
@@ -866,6 +880,7 @@ describe('startParallelRinging — total telephony provider outage (#1136)', () 
 
     expect(result).toEqual({ ringing: true, reason: 'error', volunteersNotified: 1 })
     expect(await unroutable('telephony-failure')).toBe(unroutableBefore['telephony-failure'])
+    expect(await unroutable('ring-error')).toBe(unroutableBefore['ring-error'])
   })
 
   it('reports nobody reached when a non-outage ring error hits a phone-only call', async () => {
@@ -880,6 +895,7 @@ describe('startParallelRinging — total telephony provider outage (#1136)', () 
     const result = await promise
 
     expect(result).toEqual({ ringing: false, reason: 'error', volunteersNotified: 0 })
+    expect(await unroutable('ring-error')).toBe(unroutableBefore['ring-error'] + 1)
   })
 })
 

@@ -596,6 +596,7 @@ export async function startParallelRinging(
         // and VoIP push above already went out, so those volunteers were notified and
         // may still answer — do not report nobody was reached.
         logger.error('startParallelRinging failed', err)
+        if (notifiedOutOfBand === 0) recordCallUnroutable('ring-error')
         return {
           ringing: notifiedOutOfBand > 0,
           reason: 'error',
@@ -606,6 +607,7 @@ export async function startParallelRinging(
     return { ringing: true, volunteersNotified: available.length }
   } catch (err) {
     logger.error('startParallelRinging failed', err)
+    recordCallUnroutable('ring-error')
     return { ringing: false, reason: 'error', volunteersNotified: 0 }
   }
 }

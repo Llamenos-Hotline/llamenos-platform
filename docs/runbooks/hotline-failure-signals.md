@@ -39,7 +39,7 @@ first appears already at `1`. They are declared in one registry in
 
 | Series | Counts |
 |---|---|
-| `llamenos_calls_unroutable_total{reason}` | A call reached the ringing path and could not be routed: `no-volunteers`, `no-available-volunteers`, `telephony-failure` |
+| `llamenos_calls_unroutable_total{reason}` | A call reached the ringing path and could not be routed: `no-volunteers`, `no-available-volunteers`, `telephony-failure`, `ring-error` |
 | `llamenos_telephony_webhook_errors_total` | An authenticated provider webhook answered with a 5xx |
 | `llamenos_voip_push_sent_total{transport}` / `llamenos_voip_push_failed_total{transport,reason}` | A VoIP push (`apns`, `ntfy`) accepted, or failed as `credentials`, `device` or `other` |
 | `llamenos_relay_events_dropped_total{reason,kindGroup}` | A relay event not delivered: `rate_limited`, `no_hub`, `seal_failed`, `no_connection_manager`, `outbox_enqueue_failed` |
@@ -74,22 +74,34 @@ rule** on:
 
 ## CallsUnroutable
 
-**Means.** A genuine call reached the ringing path and the telephony provider
-refused every ring leg, or its circuit breaker was already open. Volunteers are
-not being phoned. `reason: telephony_failure`, critical.
+**Means.** A genuine call reached the ringing path and one of two server-side
+faults left nobody rung. `reason: telephony_failure` means the provider refused
+every ring leg or its circuit breaker was already open. `reason: ring_error`
+means a database or code fault was caught inside `startParallelRinging`, including
+a failure to create the call record or resolve the ring set. Both are critical.
+
+The ring task catches these faults and resolves normally, so
+`BackgroundTaskFailing` cannot see them; `ring-error` is recorded at the catch.
+If relay/VoIP volunteers were already notified, an inner dial error is not counted
+as unroutable because somebody may still answer.
 
 **Likely causes.** Provider outage; revoked or rotated provider credentials (an
 auth failure on the outbound dial); a PBX that is down (self-hosted PBX
-providers); an exhausted provider account balance.
+providers); an exhausted provider account balance. For `ring_error`, database
+unavailability or migration, or an application fault in call creation, roster
+resolution, token creation or ring-leg persistence.
 
 **First checks.**
 
-1. The provider's status page, and your account balance.
-2. App logs for `All ring legs failed to dial` and `Telephony ringVolunteers circuit opened`.
-3. Whether `WebhookAuthOutage` is also firing (a rotated secret shows up there first).
+1. App logs for `startParallelRinging failed`, `All ring legs failed to dial` and
+   `Telephony ringVolunteers circuit opened`.
+2. For `telephony_failure`, the provider's status page and your account balance;
+   whether `WebhookAuthOutage` is also firing (a rotated secret shows up there first).
+3. For `ring_error`, `/api/health/ready`, the database and whether the alert began
+   at a deploy.
 
 ```promql
-increase(llamenos_calls_unroutable_total[15m])
+increase(llamenos_calls_unroutable_total{reason=~"telephony-failure|ring-error"}[15m])
 llamenos_circuit_breakers_open{name="telephony:ringVolunteers"}
 ```
 
@@ -165,9 +177,10 @@ increase(llamenos_relay_events_dropped_total{reason!="rate_limited"}[15m])
 
 ## BackgroundTaskFailing
 
-**Means.** A task the server started after answering the request (the ring task,
-call-recording or voicemail processing, ...) rejected. Nothing else reports it:
-the provider was already answered. Warning.
+**Means.** A task the server started after answering the request (call-recording
+or voicemail processing, ...) rejected. Nothing else reports it: the provider was
+already answered. Warning. Ringing faults are handled inside the ring task and
+page through `CallsUnroutable` with `reason: ring_error`.
 
 **First checks.** App logs for `Background task failed`. The line carries the
 error class and message, with any query parameters removed.

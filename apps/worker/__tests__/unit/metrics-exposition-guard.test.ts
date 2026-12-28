@@ -34,7 +34,7 @@ const CLOSED: Record<string, readonly string[]> = {
     // webhook rejected
     'no_provider', 'ip_not_allowed', 'signature_invalid',
     // calls unroutable
-    'no-volunteers', 'no-available-volunteers', 'telephony-failure',
+    'no-volunteers', 'no-available-volunteers', 'telephony-failure', 'ring-error',
     // voip push failed
     'credentials', 'device', 'other',
     // relay dropped
@@ -71,7 +71,7 @@ describe('exposition guard', () => {
     // Every recorder, with each of its closed values.
     recordWebhookRejected('no_provider', 'unattributed')
     recordWebhookRejected('signature_invalid', 'own_account')
-    for (const reason of ['no-volunteers', 'no-available-volunteers', 'telephony-failure'] as const) recordCallUnroutable(reason)
+    for (const reason of ['no-volunteers', 'no-available-volunteers', 'telephony-failure', 'ring-error'] as const) recordCallUnroutable(reason)
     recordTelephonyWebhookError()
     recordVoipPush('apns', 'sent')
     recordVoipPush('ntfy', 'credentials')
@@ -172,6 +172,7 @@ describe('alerting counters are zero from boot', () => {
     const declared = new Set(ALERTING_COUNTER_SERIES)
     for (const series of [
       'llamenos_calls_unroutable_total{reason="telephony-failure"}',
+      'llamenos_calls_unroutable_total{reason="ring-error"}',
       'llamenos_telephony_webhook_errors_total',
       'llamenos_voip_push_failed_total{transport="apns",reason="credentials"}',
       'llamenos_voip_push_failed_total{transport="ntfy",reason="credentials"}',

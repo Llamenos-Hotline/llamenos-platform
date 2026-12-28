@@ -24,8 +24,8 @@ function safeFailure(err: unknown): { errorName: string; errorMessage: string } 
  * The caller has already answered by the time the task runs, so a rejection has
  * nobody to throw to. It is logged at error level and counted
  * (`llamenos_background_task_failures_total`, read by `BackgroundTaskFailing`) on
- * BOTH paths: a throw inside the ring task, call-recording processing or voicemail
- * processing must not vanish.
+ * BOTH paths: a rejection escaping call-recording or voicemail processing must not
+ * vanish. The ring task handles its own faults and records `ring-error` instead.
  */
 export function backgroundTask(c: Context, task: Promise<unknown>): void {
   const guarded = task.catch((err: unknown) => {

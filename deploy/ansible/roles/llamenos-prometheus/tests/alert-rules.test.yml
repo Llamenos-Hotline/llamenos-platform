@@ -405,6 +405,8 @@ tests:
         values: '1x60'
       - series: 'llamenos_calls_unroutable_total{reason="telephony-failure",job="llamenos-app",instance="app-under-test"}'
         values: '0x20 1x40'
+      - series: 'llamenos_calls_unroutable_total{reason="ring-error",job="llamenos-app",instance="app-under-test"}'
+        values: '0x60'
       - series: 'llamenos_calls_unroutable_total{reason="no-available-volunteers",job="llamenos-app",instance="app-under-test"}'
         values: '0x60'
       - series: 'llamenos_calls_unroutable_total{reason="no-volunteers",job="llamenos-app",instance="app-under-test"}'
@@ -428,12 +430,48 @@ tests:
         alertname: CallsUnroutable
         exp_alerts: []
 
+  # ── CallsUnroutable: ONE internal ring-error fires ─────────────────────────
+  # This is the addCall/database-fault path: the ring task catches and resolves,
+  # so BackgroundTaskFailing cannot see it. The dedicated series must page.
+  - interval: 1m
+    input_series:
+      - series: 'up{job="llamenos-app",instance="app-under-test"}'
+        values: '1x60'
+      - series: 'llamenos_calls_unroutable_total{reason="telephony-failure",job="llamenos-app",instance="app-under-test"}'
+        values: '0x60'
+      - series: 'llamenos_calls_unroutable_total{reason="ring-error",job="llamenos-app",instance="app-under-test"}'
+        values: '0x20 1x40'
+      - series: 'llamenos_calls_unroutable_total{reason="no-available-volunteers",job="llamenos-app",instance="app-under-test"}'
+        values: '0x60'
+      - series: 'llamenos_calls_unroutable_total{reason="no-volunteers",job="llamenos-app",instance="app-under-test"}'
+        values: '0x60'
+    alert_rule_test:
+      - eval_time: 19m
+        alertname: CallsUnroutable
+        exp_alerts: []
+      - eval_time: 25m
+        alertname: CallsUnroutable
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              reason: ring_error
+              job: llamenos-app
+              instance: app-under-test
+            exp_annotations:
+              summary: "Calls reached the app and an internal fault stopped ringing"
+              description: "At least one call entered the ringing path and a database or code fault stopped it before any volunteer was reached. Check the app logs for \"startParallelRinging failed\" and the database. See docs/runbooks/hotline-failure-signals.md. Hub members are NOT notified of this by the app."
+      - eval_time: 45m
+        alertname: CallsUnroutable
+        exp_alerts: []
+
   # ── CallsUnroutable: 50 `no-available-volunteers` is the schedule, SILENT ──
   - interval: 1m
     input_series:
       - series: 'up{job="llamenos-app",instance="app-under-test"}'
         values: '1x60'
       - series: 'llamenos_calls_unroutable_total{reason="telephony-failure",job="llamenos-app",instance="app-under-test"}'
+        values: '0x60'
+      - series: 'llamenos_calls_unroutable_total{reason="ring-error",job="llamenos-app",instance="app-under-test"}'
         values: '0x60'
       - series: 'llamenos_calls_unroutable_total{reason="no-available-volunteers",job="llamenos-app",instance="app-under-test"}'
         values: '0x20 50x40'
@@ -580,7 +618,7 @@ tests:
               instance: app-under-test
             exp_annotations:
               summary: "A background task started by the server has thrown"
-              description: "A fire-and-forget task (the ring task, call-recording or voicemail processing, ...) rejected after the request had already been answered, so nothing else reported it. Check the app logs for \"Background task failed\". See docs/runbooks/hotline-failure-signals.md. Hub members are NOT notified of this by the app."
+              description: "A fire-and-forget task (call-recording or voicemail processing, ...) rejected after the request had already been answered, so nothing else reported it. Check the app logs for \"Background task failed\". See docs/runbooks/hotline-failure-signals.md. Hub members are NOT notified of this by the app."
 
   - interval: 1m
     input_series:
