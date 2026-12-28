@@ -57,7 +57,7 @@ describe('HUB_SHRED_TARGETS', () => {
     // Spec §4 "What shred must NOT touch". Adding a table here is cheap;
     // forgetting one is how a volunteer in two hubs loses both.
     expect([...CROSS_HUB_TABLES].sort()).toEqual([
-      'audit_user_keys', 'devices', 'entity_type_templates',
+      'audit_user_keys', 'devices', 'entity_type_templates', 'erased_actors',
       'messaging_suppression_identifiers',
       'provision_rooms', 'puk_envelopes',
       'roles', 'sessions', 'sigchain_links', 'user_role_envelopes',

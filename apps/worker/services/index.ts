@@ -153,7 +153,7 @@ export function createServices(db: Database, opts?: ServicesOpts): Services {
   const callRecordings = new CallRecordingsService(db, opts?.blobStorage, opts?.serverKek)
   const erasure = new ErasureService(db, {
     deleteEnvelopeMirrors: (fileIds) => hubShred.deleteBlobEnvelopeMirrors(fileIds),
-  })
+  }, opts?.hmacSecret)
 
   // The X25519 recipients for hub-less server-sealed envelope sets (call records,
   // audit keys): ADMIN_DECRYPTION_PUBKEY. Super-admins are never readers (D1,

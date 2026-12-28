@@ -183,6 +183,7 @@ missing from this section, so a new table cannot ship without being classified h
 | `audit_log` | category:audit_log | V | **R** action, actor pubkey, `details` (plain JSON), hash chain |
 | `audit_chain_heads` | child | n | **R** one row per chain: its key (hub id or `:platform`), last seq and tip hash (#3363). The purge never deletes the tip, so the head stays true. No person, no content |
 | `audit_user_keys` | owned:user | V | **E** per-user audit key, sealed |
+| `erased_actors` | owned:platform | V | **D** keyed digest (`HMAC_SECRET`) of the pubkey of an account whose erasure deleted its `users` row. Kept so the erased check still answers "erased" and the pubkey is never given a new audit key (#3672). Not reversible, and it holds no name or content |
 
 ### Records (cases, events, contacts)
 

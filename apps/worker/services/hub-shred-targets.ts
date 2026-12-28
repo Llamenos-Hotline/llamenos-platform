@@ -71,6 +71,7 @@ export const CROSS_HUB_TABLES = [
   'audit_user_keys',
   'devices',
   'entity_type_templates',
+  'erased_actors',
   'messaging_suppression_identifiers',
   'provision_rooms',
   'puk_envelopes',

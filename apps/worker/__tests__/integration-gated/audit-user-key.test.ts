@@ -42,6 +42,7 @@ import { LABEL_AUDIT_DETAILS } from '@shared/crypto-labels'
 import * as schema from '../../db/schema'
 import { AuditService, computeEntryHash } from '../../services/audit'
 import { auditKeyLockKey, ErasureService } from '../../services/erasure'
+import { erasedActorMarker } from '../../lib/crypto'
 import { freshHubDb, reader } from './hub-shred-helpers'
 
 vi.mock('@llamenos/crypto/ffi', async () => await import('../mocks/llamenos-crypto-ffi'))
@@ -52,12 +53,23 @@ beforeAll(fresh.setup, 180_000)
 afterAll(fresh.teardown, 60_000)
 
 const SERVER_SECRET_HEX = 'ef'.repeat(32)
+/** HMAC_SECRET: keys the erased-actor marker. */
+const HMAC_SECRET_HEX = '1a'.repeat(32)
+
+/** The actors the tests below log as: real users, because an append for an unknown actor is refused (#3672). */
+const SEEDED_ACTORS = ['aa', 'bb', 'cd', 'cc', 'dd', 'ee', 'b1', 'ff'].map((b) => b.repeat(32))
+beforeAll(async () => {
+  await fresh.db
+    .insert(schema.users)
+    .values(SEEDED_ACTORS.map((pubkey) => ({ pubkey })))
+    .onConflictDoNothing()
+}, 60_000)
 
 /** The audit-details ciphertext marker written into the JSONB details column. */
 const MARKER = '$encrypted'
 
 function wiredAudit(adminPubkeys: string[]) {
-  const erasure = new ErasureService(fresh.db)
+  const erasure = new ErasureService(fresh.db, undefined, HMAC_SECRET_HEX)
   return new AuditService(fresh.db, {
     serverSecret: hexToBytes(SERVER_SECRET_HEX),
     resolveAdminRecipients: async () => adminPubkeys,
@@ -251,7 +263,7 @@ describe('per-user audit key — wired', () => {
     const audit = new AuditService(fresh.db, {
       serverSecret: hexToBytes(SERVER_SECRET_HEX),
       resolveAdminRecipients: async () => recipients,
-      keyStore: new ErasureService(fresh.db),
+      keyStore: new ErasureService(fresh.db, undefined, HMAC_SECRET_HEX),
     })
 
     // First entry predates any admin recipient: key stored with no envelopes.
@@ -306,7 +318,7 @@ describe('per-user audit key — wired', () => {
     })
 
     const services = createServices(fresh.db, {
-      hmacSecret: 'b'.repeat(64),
+      hmacSecret: HMAC_SECRET_HEX,
       serverKek: 'c'.repeat(64),
       env: {
         ENVIRONMENT: 'test',
@@ -339,7 +351,7 @@ describe('per-user audit key — wired', () => {
     // ErasureService.executeErasure is the production path; it needs a full
     // request row. The key deletion itself is a single statement inside that
     // transaction — drive it through the real service method that owns it.
-    const erasure = new ErasureService(fresh.db)
+    const erasure = new ErasureService(fresh.db, undefined, HMAC_SECRET_HEX)
     await erasure.destroyAuditUserKey(user)
 
     expect(await keyRow(user)).toBeUndefined()
@@ -354,9 +366,10 @@ describe('per-user audit key — wired', () => {
   it('a write after executeErasure mints no new key and is stored anonymised', async () => {
     const admin = reader()
     const audit = wiredAudit([admin.pubkey])
-    const erasure = new ErasureService(fresh.db)
+    const erasure = new ErasureService(fresh.db, undefined, HMAC_SECRET_HEX)
     const user = 'ac'.repeat(32)
     const hub = 'hub-ak-8'
+    await fresh.db.insert(schema.users).values({ pubkey: admin.pubkey })
 
     await fresh.db.insert(schema.users).values({ pubkey: user })
     await audit.log('noteCreated', user, { noteId: 'n-pre-erasure-9' }, hub)
@@ -386,8 +399,109 @@ describe('per-user audit key — wired', () => {
     expect(verify.checkedEntries).toBe(2)
   })
 
+  describe('an erased actor is remembered after the user row is gone (#3672)', () => {
+    async function erasedMarkers() {
+      return await fresh.db.select().from(schema.erasedActors)
+    }
+
+    it('delete-mode erasure leaves a keyed marker, and a later append mints no key and starts no chain', async () => {
+      const admin = reader()
+      const audit = wiredAudit([admin.pubkey])
+      const erasure = new ErasureService(fresh.db, undefined, HMAC_SECRET_HEX)
+      const user = '5a'.repeat(32)
+      const hub = 'hub-ak-3672-delete'
+
+      await fresh.db.insert(schema.users).values({ pubkey: admin.pubkey })
+      await fresh.db.insert(schema.users).values({ pubkey: user })
+      await audit.log('noteCreated', user, { noteId: 'n-before-delete' }, hub)
+      expect(await keyRow(user)).toBeTruthy()
+
+      await erasure.executeErasure(user, admin.pubkey, 'admin delete', audit, 'delete')
+
+      // The row is gone — the state in which the erased check used to answer "no".
+      expect(await fresh.db.select().from(schema.users).where(eq(schema.users.pubkey, user))).toHaveLength(0)
+      expect(await keyRow(user)).toBeUndefined()
+
+      // In its place: the keyed hash, never the pubkey the erasure removed.
+      const markers = await erasedMarkers()
+      expect(markers.map((m) => m.actorHash)).toContain(erasedActorMarker(user, HMAC_SECRET_HEX))
+      expect(JSON.stringify(markers)).not.toContain(user)
+
+      // An in-flight write naming the deleted account: no key, no entry that names them.
+      const late = await audit.log('noteCreated', user, { noteId: 'n-after-delete' }, hub)
+
+      expect(await keyRow(user)).toBeUndefined()
+      expect(late.actorPubkey).toBe('[erased]')
+      expect(late.details).toBeNull()
+      const stored = await rawEntry(late.id)
+      expect(stored!.actorPubkey).toBe('[erased]')
+      expect(stored!.details).toBeNull()
+      expect(stored!.erasedAt).toBeTruthy()
+      expect(await fresh.db.select().from(schema.auditLog).where(eq(schema.auditLog.actorPubkey, user))).toHaveLength(0)
+      expect((await audit.verifyFullChain(hub)).valid).toBe(true)
+    })
+
+    it('an actor that never existed is refused with a named error, and nothing is created for it', async () => {
+      const audit = wiredAudit([reader().pubkey])
+      const ghost = '5b'.repeat(32)
+      const hub = 'hub-ak-3672-ghost'
+
+      await expect(audit.log('noteCreated', ghost, { noteId: 'n-ghost' }, hub)).rejects.toMatchObject({
+        name: 'UnknownAuditActorError',
+        status: 403,
+      })
+
+      expect(await keyRow(ghost)).toBeUndefined()
+      expect(await fresh.db.select().from(schema.auditLog).where(eq(schema.auditLog.hubId, hub))).toHaveLength(0)
+      expect(await erasedMarkers()).not.toContainEqual(expect.objectContaining({ actorHash: erasedActorMarker(ghost, HMAC_SECRET_HEX) }))
+    })
+
+    it('ensureAuditUserKey refuses an unknown actor and never calls the key factory', async () => {
+      const erasure = new ErasureService(fresh.db, undefined, HMAC_SECRET_HEX)
+      const ghost = '5c'.repeat(32)
+      const create = vi.fn(async () => ({ encryptedKey: 'unused', adminEnvelopes: [] }))
+
+      await expect(erasure.ensureAuditUserKey(ghost, create)).rejects.toMatchObject({ name: 'UnknownAuditActorError' })
+      expect(create).not.toHaveBeenCalled()
+      expect(await keyRow(ghost)).toBeUndefined()
+    })
+
+    it('system appends need no user row and are unaffected', async () => {
+      const audit = wiredAudit([reader().pubkey])
+      const entry = await audit.log('callMissed', 'system', { topic: 'sys-3672' }, 'hub-ak-3672-system')
+      expect(entry.actorPubkey).toBe('system')
+      expect(entry.details).toEqual({ topic: 'sys-3672' })
+    })
+
+    it('a registered non-user actor (a firehose agent) still logs, with a key of its own', async () => {
+      const audit = wiredAudit([reader().pubkey])
+      const agent = '5d'.repeat(32)
+      const hub = 'hub-ak-3672-agent'
+      await fresh.db.insert(schema.hubs).values({ id: hub, name: hub, slug: hub, createdBy: 'seed' }).onConflictDoNothing()
+      await fresh.db.insert(schema.firehoseConnections).values({
+        id: 'fh-3672',
+        hubId: hub,
+        reportTypeId: 'rt',
+        agentPubkey: agent,
+        sealedAgentKey: 'sealed',
+      })
+
+      const entry = await audit.log('firehoseReportExtracted', agent, { clusterId: 'c' }, hub)
+
+      expect(entry.actorPubkey).toBe(agent)
+      expect(await keyRow(agent)).toBeTruthy()
+    })
+
+    it('without HMAC_SECRET the standing of a row-less actor is an error, not a guess', async () => {
+      const erasure = new ErasureService(fresh.db)
+      await expect(
+        fresh.db.transaction((tx) => erasure.auditActorStanding(tx, '5e'.repeat(32))),
+      ).rejects.toThrow(/HMAC_SECRET/)
+    })
+  })
+
   it('ensureAuditUserKey refuses to re-create a shredded key for an erased user', async () => {
-    const erasure = new ErasureService(fresh.db)
+    const erasure = new ErasureService(fresh.db, undefined, HMAC_SECRET_HEX)
     const user = 'ad'.repeat(32)
     await fresh.db.insert(schema.users).values({ pubkey: user, status: 'erased' })
 
@@ -400,9 +514,10 @@ describe('per-user audit key — wired', () => {
   it('an append holding the audit-key lock commits before the erasure shreds, and the erasure rewrites it', async () => {
     const admin = reader()
     const audit = wiredAudit([admin.pubkey])
-    const erasure = new ErasureService(fresh.db)
+    const erasure = new ErasureService(fresh.db, undefined, HMAC_SECRET_HEX)
     const user = 'ae'.repeat(32)
     const hub = 'hub-ak-9'
+    await fresh.db.insert(schema.users).values({ pubkey: admin.pubkey })
 
     await fresh.db.insert(schema.users).values({ pubkey: user })
     await audit.log('login', user, {}, hub)
@@ -414,10 +529,10 @@ describe('per-user audit key — wired', () => {
     const gate = new Promise<void>((resolve) => { release = resolve })
     let held!: () => void
     const holding = new Promise<void>((resolve) => { held = resolve })
-    let sawErased: boolean | undefined
+    let sawStanding: string | undefined
     const racingId = crypto.randomUUID()
     const append = fresh.db.transaction(async (tx) => {
-      sawErased = (await erasure.lockAuditActor(user, tx)).erased
+      sawStanding = (await erasure.lockAuditActor(user, tx)).standing
       await tx.insert(schema.auditLog).values({
         id: racingId,
         hubId: hub,
@@ -438,7 +553,7 @@ describe('per-user audit key — wired', () => {
       // test is about. Started together, the erasure can take the lock first on
       // a slow round trip, and the test would be about the other ordering (#3241).
       await Promise.race([holding, append])
-      expect(sawErased).toBe(false)
+      expect(sawStanding).toBe('active')
 
       erasing = erasure
         .executeErasure(user, admin.pubkey, 'race', audit)
@@ -484,7 +599,7 @@ describe('per-user audit key — wired', () => {
   it('an admin erasing their own account completes, with the erasure entry anonymised', async () => {
     const admin = reader()
     const audit = wiredAudit([admin.pubkey])
-    const erasure = new ErasureService(fresh.db)
+    const erasure = new ErasureService(fresh.db, undefined, HMAC_SECRET_HEX)
     const self = 'af'.repeat(32)
 
     await fresh.db.insert(schema.users).values({ pubkey: self })
