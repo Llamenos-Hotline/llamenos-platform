@@ -27,6 +27,7 @@ import org.llamenos.hotline.crypto.PinLockoutState
 import org.llamenos.hotline.logging.AppLog
 import org.llamenos.hotline.model.InviteCodeParser
 import org.llamenos.hotline.service.DeviceRegistrationManager
+import org.llamenos.hotline.service.OfflineQueue
 import org.llamenos.hotline.service.PushRegistrationManager
 import java.io.IOException
 import javax.inject.Inject
@@ -199,6 +200,7 @@ class AuthViewModel @Inject constructor(
     private val deviceRegistrationManager: DeviceRegistrationManager,
     private val pushRegistrationManager: PushRegistrationManager,
     private val webSocketService: WebSocketService,
+    private val offlineQueue: OfflineQueue,
 ) : ViewModel() {
 
     private val json = Json { ignoreUnknownKeys = true }
@@ -651,6 +653,9 @@ class AuthViewModel @Inject constructor(
 
     private fun clearLocalIdentity() {
         webSocketService.disconnect()
+        // The writes this identity queued go before the store does: a queue left standing would
+        // write itself back to disk on its next change and replay under the next identity (#3695).
+        offlineQueue.clear()
         // The store is cleared (synchronously) before the lock: a lock whose native clear fails
         // ends the process (#4065). lock() also clears the server event keys. A clear that did
         // not reach the disk is not reported here as done: the store's own notice

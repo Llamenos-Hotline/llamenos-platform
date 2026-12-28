@@ -96,6 +96,7 @@ class AuthViewModelTest {
             deviceRegistrationManager,
             pushRegistrationManager,
             webSocketService,
+            mockk(relaxed = true),
         )
     }
 
@@ -605,6 +606,7 @@ class AuthViewModelTest {
             deviceRegistrationManager,
             pushRegistrationManager,
             webSocketService,
+            mockk(relaxed = true),
         )
 
         vm.unlockWithPin("123456")
@@ -632,6 +634,7 @@ class AuthViewModelTest {
         val vm = AuthViewModel(
             mockCrypto, keyValueStore, biometricKeyStore, inviteRepository,
             deviceRegistrationManager, pushRegistrationManager, webSocketService,
+            mockk(relaxed = true),
         )
 
         vm.restoreFromBackup("{backup}", "RECOVERY-KEY", true, "13572468")
@@ -660,6 +663,7 @@ class AuthViewModelTest {
         val vm = AuthViewModel(
             mockCrypto, keyValueStore, biometricKeyStore, inviteRepository,
             deviceRegistrationManager, pushRegistrationManager, webSocketService,
+            mockk(relaxed = true),
         )
 
         vm.restoreFromBackup("{backup}", "13572468", false, "13572468")
@@ -694,6 +698,7 @@ class AuthViewModelTest {
         val vm = AuthViewModel(
             cryptoService, ks, biometricKeyStore, inviteRepository,
             deviceRegistrationManager, pushRegistrationManager, webSocketService,
+            mockk(relaxed = true),
         )
 
         vm.unlockWithPin("123456")
@@ -721,6 +726,7 @@ class AuthViewModelTest {
         val vm = AuthViewModel(
             mockCrypto, ks, biometricKeyStore, inviteRepository,
             deviceRegistrationManager, pushRegistrationManager, webSocketService,
+            mockk(relaxed = true),
         )
 
         vm.unlockWithPin("000000")
@@ -755,6 +761,7 @@ class AuthViewModelTest {
             deviceRegistrationManager,
             pushRegistrationManager,
             webSocketService,
+            mockk(relaxed = true),
         )
 
         vm.unlockWithPin("000000")

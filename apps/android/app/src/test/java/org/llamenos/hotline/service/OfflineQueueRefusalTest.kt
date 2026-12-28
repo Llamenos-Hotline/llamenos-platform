@@ -14,6 +14,7 @@ import org.junit.Test
 import org.llamenos.hotline.InMemoryKeyValueStore
 import org.llamenos.hotline.ScriptedBackend
 import org.llamenos.hotline.ScriptedBackend.Answer
+import org.llamenos.hotline.signedInAs
 import org.llamenos.hotline.api.NetworkMonitor
 
 /**
@@ -33,7 +34,7 @@ class OfflineQueueRefusalTest {
     }
 
     private fun queueAgainst(backend: ScriptedBackend) =
-        OfflineQueue(store, networkMonitor).also { it.apiService = backend.apiService }
+        OfflineQueue(store, networkMonitor, signedInAs("identity-a")).also { it.apiService = backend.apiService }
 
     @Test
     fun `a queued write refused with a code stays in the queue`() = runTest {

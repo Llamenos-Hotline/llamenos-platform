@@ -20,6 +20,7 @@ import org.junit.runner.RunWith
 import org.llamenos.hotline.api.WipeTestRelay
 import org.llamenos.hotline.crypto.KeystoreService
 import org.llamenos.hotline.screenshots.ScreenshotTestApp
+import org.llamenos.hotline.service.OfflineQueue
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
@@ -43,10 +44,11 @@ class DeviceWipeEffectTest {
     fun `relay events do not wipe the device and a verified wipe does`() {
         WipeTestRelay().use { relay ->
             val keystore = mockk<KeystoreService>(relaxed = true)
+            val queue = mockk<OfflineQueue>(relaxed = true)
             every { keystore.wipeAll() } returns true
             var wipedReason: String? = null
             composeRule.setContent {
-                DeviceWipeEffect(relay.service, keystore, relay.crypto) { wipedReason = it }
+                DeviceWipeEffect(relay.service, keystore, relay.crypto, queue) { wipedReason = it }
             }
             composeRule.waitForIdle()
 
@@ -76,6 +78,12 @@ class DeviceWipeEffectTest {
                 keystore.wipeAll()
                 relay.crypto.lock()
             }
+            // The queued writes go before the store is wiped (#3695): a queue left standing
+            // would write itself back to disk and replay under the next identity.
+            verifyOrder {
+                queue.clear()
+                keystore.wipeAll()
+            }
         }
     }
 
@@ -84,10 +92,11 @@ class DeviceWipeEffectTest {
         WipeTestRelay().use { relay ->
             // The store's own notice tells the user the keys remain (KeystoreServiceWipeFailureTest).
             val keystore = mockk<KeystoreService>(relaxed = true)
+            val queue = mockk<OfflineQueue>(relaxed = true)
             every { keystore.wipeAll() } returns false
             var wipedReason: String? = null
             composeRule.setContent {
-                DeviceWipeEffect(relay.service, keystore, relay.crypto) { wipedReason = it }
+                DeviceWipeEffect(relay.service, keystore, relay.crypto, queue) { wipedReason = it }
             }
             composeRule.waitForIdle()
 
@@ -101,6 +110,7 @@ class DeviceWipeEffectTest {
             composeRule.waitForIdle()
 
             verify(exactly = 1) { keystore.wipeAll() }
+            verify(exactly = 1) { queue.clear() }
             assertNull("no wipe receipt: the keys are still on the device", wipedReason)
         }
     }

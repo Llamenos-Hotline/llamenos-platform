@@ -474,6 +474,7 @@ fun LlamenosNavigation(
         webSocketService = webSocketService,
         keystoreService = keystoreService,
         cryptoService = cryptoService,
+        offlineQueue = offlineQueue,
         onWiped = { reason ->
             isDeviceWiped = true
             deviceWipeReason = reason
