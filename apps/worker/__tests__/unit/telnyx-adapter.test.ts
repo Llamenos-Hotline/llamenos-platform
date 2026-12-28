@@ -105,7 +105,7 @@ describe('TelnyxAdapter (TeXML)', () => {
       expect(res.body).toContain('<Say voice="AWS.Polly.Joanna-Neural"')
       expect(res.body).toContain('<Enqueue ')
       expect(res.body).toContain('>v3:call-1</Enqueue>')
-      expect(untagged(attr(res.body, 'Enqueue', 'waitUrl'))).toBe(`${BASE}/api/telephony/wait-music?lang=en&hub=hub-1`)
+      expect(untagged(attr(res.body, 'Enqueue', 'waitUrl'))).toBe(`${BASE}/api/telephony/wait-music?callSid=v3%3Acall-1&lang=en&hub=hub-1`)
       expect(untagged(attr(res.body, 'Enqueue', 'action'))).toBe(`${BASE}/api/telephony/queue-exit?callSid=v3%3Acall-1&lang=en&hub=hub-1`)
       expect(fetchSpy).not.toHaveBeenCalled()
     })
