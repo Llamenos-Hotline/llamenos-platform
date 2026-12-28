@@ -1,4 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
+import { readFileSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import path from 'node:path'
 import { hashPhone, hashIP, hashAuditEntry, stableJsonStringify, encryptMessageForStorage, encryptCallRecordForStorage, getClientIp } from '@worker/lib/crypto'
 import { bindSocketAddress } from '@worker/lib/client-ip'
 import { bytesToHex } from '@noble/hashes/utils.js'
@@ -194,6 +197,43 @@ describe('getClientIp', () => {
       const req = new Request('http://localhost/')
       bindSocketAddress(req, server(null))
       expect(getClientIp(req)).toMatch(/^fingerprint:/)
+    })
+
+    it('binds the real Bun.serve entry point, so two User-Agents resolve to the socket address', () => {
+      // This tier runs under Node. The child is a real Bun process, while the wiring
+      // assertion makes removing the call from the shipped entry point fail this test.
+      const root = path.resolve(__dirname, '../../../..')
+      const entry = readFileSync(path.join(root, 'src/server/index.ts'), 'utf8')
+      expect(entry).toMatch(/bindSocketAddress\(req, server\)\s*return app\.fetch\(req, server\)/)
+
+      const result = spawnSync('bun', ['--no-env-file', '-e', `
+        import { bindSocketAddress, getClientIp } from './apps/worker/lib/client-ip.ts'
+        const live = Bun.serve({
+          hostname: '127.0.0.1',
+          port: 0,
+          fetch(req, server) {
+            bindSocketAddress(req, server)
+            return new Response(getClientIp(req))
+          },
+        })
+        try {
+          const ips = await Promise.all(['agent-a', 'agent-b'].map(async (agent) => {
+            const response = await fetch(\`http://127.0.0.1:\${live.port}/\`, { headers: { 'User-Agent': agent } })
+            if (!response.ok) throw new Error(\`HTTP \${response.status}\`)
+            return response.text()
+          }))
+          console.log(JSON.stringify(ips))
+        } finally {
+          await live.stop(true)
+        }
+      `], {
+        cwd: root,
+        env: { PATH: process.env.PATH ?? '', HOME: process.env.HOME ?? '', TRUST_PROXY_HEADERS: '' },
+        encoding: 'utf8',
+        timeout: 20_000,
+      })
+      expect(result.status, result.stderr || result.stdout).toBe(0)
+      expect(JSON.parse(result.stdout)).toEqual(['127.0.0.1', '127.0.0.1'])
     })
 
     it('ignores a requestIP a client-shaped object might carry', () => {

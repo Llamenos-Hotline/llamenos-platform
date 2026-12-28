@@ -192,6 +192,11 @@ jobs:
         run: |
           helm template llamenos-ci "$CHART" -f "$CHART/ci-values.yaml" > /tmp/proxy-on.yaml
           grep -A1 'name: TRUST_PROXY_HEADERS' /tmp/proxy-on.yaml | grep -q 'value: "true"'
+          # Null deletes the key, exactly as --reuse-values from a chart that never
+          # had it does. The chart default must apply, not Helm's falsy zero value.
+          helm template llamenos-ci "$CHART" -f "$CHART/ci-values.yaml" \
+            --set app.trustProxyHeaders=null > /tmp/proxy-reused.yaml
+          grep -A1 'name: TRUST_PROXY_HEADERS' /tmp/proxy-reused.yaml | grep -q 'value: "true"'
           helm template llamenos-ci "$CHART" -f "$CHART/ci-values.yaml" \
             --set app.trustProxyHeaders=false > /tmp/proxy-off.yaml
           grep -A1 'name: TRUST_PROXY_HEADERS' /tmp/proxy-off.yaml | grep -q 'value: "false"'

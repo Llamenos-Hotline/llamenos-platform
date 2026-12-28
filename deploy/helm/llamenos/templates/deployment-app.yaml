@@ -185,7 +185,7 @@ spec:
                    rate limits, the audit-log address and the webhook IP allowlist on the
                    TCP peer address, which behind an ingress is the ingress pod's. */}}
             - name: TRUST_PROXY_HEADERS
-              value: {{ .Values.app.trustProxyHeaders | default false | quote }}
+              value: {{ if kindIs "bool" .Values.app.trustProxyHeaders }}{{ .Values.app.trustProxyHeaders | quote }}{{ else }}{{ "true" | quote }}{{ end }}
             {{- /* The browser origins the API answers with credentialed CORS headers. No
                    built-in default; the app refuses to boot in production without one
                    (#3584). Fail at render rather than in a crash-looping pod. */}}

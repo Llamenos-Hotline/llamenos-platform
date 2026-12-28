@@ -116,8 +116,8 @@ const OPTIONS: Option[] = [
   { name: 'ansible', trustProxyHeaders: ansibleValue('TRUST_PROXY_HEADERS'), corsAllowedOrigins: ansibleValue('CORS_ALLOWED_ORIGINS') },
   {
     name: 'helm (default values)',
-    // The template renders `.Values.app.trustProxyHeaders` as the variable's value.
-    trustProxyHeaders: /name: TRUST_PROXY_HEADERS\s+value: \{\{ \.Values\.app\.trustProxyHeaders /.test(helmTemplate)
+    // The template preserves an explicit boolean false; absent or null uses the chart default.
+    trustProxyHeaders: /name: TRUST_PROXY_HEADERS\s+value: \{\{ if kindIs "bool" \.Values\.app\.trustProxyHeaders \}\}\{\{ \.Values\.app\.trustProxyHeaders \| quote \}\}\{\{ else \}\}\{\{ "true" \| quote \}\}\{\{ end \}\}/.test(helmTemplate)
       ? String(helmValues.app.trustProxyHeaders)
       : undefined,
     corsAllowedOrigins: /name: CORS_ALLOWED_ORIGINS/.test(helmTemplate) ? 'https://app.hotline.example' : undefined,
@@ -179,6 +179,12 @@ describe('docker compose origins', () => {
     expect(composeAppEnv(['deploy/docker/docker-compose.yml'], vars).CORS_ALLOWED_ORIGINS).toBe(vars.CORS_ALLOWED_ORIGINS)
     expect(composeAppEnv(['deploy/docker/docker-compose.yml', 'deploy/docker/docker-compose.production.yml'], vars).CORS_ALLOWED_ORIGINS)
       .toBe(vars.CORS_ALLOWED_ORIGINS)
+  })
+
+  it('production Caddy proxies preflights so Hono applies the same configured origins', () => {
+    const caddyfile = read('deploy/docker/Caddyfile.production')
+    expect(caddyfile).not.toContain('@cors-preflight')
+    expect(caddyfile).toContain('# Everything else, including OPTIONS → Hono backend')
   })
 
   it('the production overlay still refuses to render without APP_DOMAIN', () => {

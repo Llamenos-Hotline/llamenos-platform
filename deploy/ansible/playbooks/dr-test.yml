@@ -269,8 +269,12 @@
                     STORAGE_BUCKET: llamenos-files
                     HOTLINE_NAME: DR drill
                     # Required in production; the scratch network has no route, so
-                    # nothing can ever call this.
+                    # nothing can ever call this or load a browser client from it.
                     WEBHOOK_BASE_URL: https://dr-drill.invalid
+                    CORS_ALLOWED_ORIGINS: https://app.dr-drill.invalid
+                    # The drill never receives provider webhooks on its isolated network;
+                    # make the signature-only posture explicit so production can boot.
+                    WEBHOOK_IP_ALLOWLIST: disabled
                   secrets:
                     - ban-hash-key
                     - messaging-hash-key

@@ -30,12 +30,13 @@ app:
     limits:
       cpu: "1"
       memory: 512Mi
-  # Believe the client address in X-Forwarded-For / X-Real-IP (#3584). Keep this true
-  # while an ingress controller is the only path to the app (the NetworkPolicy below
-  # enforces that): it sets the header itself. Without it every per-client rate limit,
-  # the audit-log address and the webhook IP allowlist see the ingress pod's address.
-  # Set false only if the app port is reachable WITHOUT passing through a proxy that
-  # sets the header, because a client could then choose its own address.
+  # Believe the client address in X-Forwarded-For / X-Real-IP (#3584). The ingress
+  # must itself see the real client address, and the NetworkPolicy below must be
+  # enforced so the ingress is the only path to the app. Keep this true only under
+  # both conditions: the ingress sets the header itself. Without it every per-client
+  # rate limit, the audit-log address and the webhook IP allowlist see the ingress
+  # pod's address. Set false if the app port is reachable WITHOUT passing through a
+  # proxy that sets the header, because a client could then choose its own address.
   trustProxyHeaders: true
   env:
     HOTLINE_NAME: "Hotline"

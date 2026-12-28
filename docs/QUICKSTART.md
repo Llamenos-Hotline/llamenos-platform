@@ -340,6 +340,7 @@ Edit `.env` and fill in the values only you know. Leave the generated secrets as
 ADMIN_PUBKEY=            # Set in step 5 (bootstrap) -- Ed25519 identity
 ADMIN_DECRYPTION_PUBKEY= # Set in step 5 too -- the X25519 key printed alongside it
 WEBHOOK_BASE_URL=https://hotline.yourorg.org
+CORS_ALLOWED_ORIGINS=https://hotline.yourorg.org
 DOMAIN=hotline.yourorg.org
 ACME_EMAIL=admin@yourorg.org
 
