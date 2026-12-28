@@ -10,28 +10,36 @@
  * silently stopped being analysed. The PR side never ran the staged job, so no
  * PR saw it fail. This guard makes the relationship a checked invariant instead
  * of a silent red X, and closes the detection gap: it runs both in the staged
- * job (to decide skip-vs-analyse) and in ci.yml's `docs-guard` (so a Kotlin bump
+ * job (to decide which Kotlin the build uses) and in ci.yml's `docs-guard` (so a Kotlin bump
  * or a CodeQL-workflow change exercises the check before merge).
  *
  * The contract — exactly one of these must hold, and the guard enforces it:
- *   SUPPORTED   shipped Kotlin < the CodeQL ceiling  → the traced analysis runs,
- *               and NO skip may be recorded (a stale skip is a coverage hole).
- *   GAP         shipped Kotlin >= the ceiling        → the analysis cannot run,
- *               and the gap MUST be explicitly recorded as the named
- *               `CODEQL_KOTLIN_GAP` skip in codeql.yml, naming exactly this
- *               Kotlin version, ceiling and CodeQL version. An unrecorded or
- *               stale gap fails: the next toolchain bump cannot break main
- *               analysis invisibly.
+ *   SUPPORTED   shipped Kotlin < the CodeQL ceiling  → the traced analysis runs
+ *               on the shipped toolchain, and NO gap may be recorded (a stale
+ *               record is a coverage hole).
+ *   GAP         shipped Kotlin >= the ceiling        → the extractor cannot read
+ *               the shipped compiler, so the traced build is run with a
+ *               SUBSTITUTE Kotlin below the ceiling (`analysis=` in the record)
+ *               and the same sources are analysed. The gap MUST be recorded as
+ *               the named `CODEQL_KOTLIN_GAP` in codeql.yml, naming exactly this
+ *               Kotlin version, ceiling, CodeQL version and the substitute. An
+ *               unrecorded or stale gap fails: the next toolchain bump cannot
+ *               break main analysis invisibly.
+ *               The shipped build is never touched: the substitution rewrites
+ *               the catalog in the CI checkout only (`--apply`), so what is
+ *               analysed is the app's source under another compiler, and a
+ *               source that needs the newer compiler fails the build RED
+ *               rather than going unanalysed.
  *
  * The tripwire — "fails again the moment a supporting CodeQL exists": the guard
  * cannot know a NEW CodeQL's Kotlin ceiling offline, so ANY move of the
  * codeql-action pin off the version this ceiling was verified against fails
  * closed and demands re-verification. A supporting CodeQL therefore can never
- * be adopted while the skip silently stays: bumping the action turns this red
+ * be adopted while the substitute silently stays: bumping the action turns this red
  * until a human re-checks the changelog and either restores the analysis (if
  * Kotlin is now supported) or re-records the gap. Updating the documented
- * ceiling to one that supports the shipped Kotlin while a skip is still present
- * also fails ("remove the skip").
+ * ceiling to one that supports the shipped Kotlin while the record is still present
+ * also fails ("remove the record").
  *
  * Offline and self-contained: the ceiling and the version it was verified
  * against are committed below with their sources, not fetched, so CI and a
@@ -56,17 +64,23 @@
  *     workflow  default .github/workflows/codeql.yml
  *     catalog   default apps/android/gradle/libs.versions.toml
  *
- * Writes `skip=true|false` to $GITHUB_OUTPUT (the staged job gates its build on
- * it) and a loud note to $GITHUB_STEP_SUMMARY when the gap is recorded.
+ *   bun scripts/ci/check-codeql-kotlin-support.ts --apply [workflow] [catalog]
+ *     as above, and when the verdict is GAP rewrite `kotlin` in the catalog to
+ *     the recorded substitute (the staged job's CI checkout only), and fail if
+ *     the rewrite did not land. A no-op when Kotlin is supported.
+ *
+ * Writes `analysis-kotlin=<substitute>` (empty when the shipped Kotlin is
+ * analysed as is) to $GITHUB_OUTPUT and a loud note to $GITHUB_STEP_SUMMARY when
+ * the gap is recorded.
  *
  * Exit codes:
- *   0  consistent: SUPPORTED (skip=false) or a correctly recorded GAP (skip=true)
- *   1  a violation: unrecorded/stale gap, stale skip, or a CodeQL pin move that
+ *   0  consistent: SUPPORTED (analysis-kotlin empty) or a correctly recorded GAP (analysis-kotlin=<substitute>)
+ *   1  a violation: unrecorded/stale gap, a stale record, or a CodeQL pin move that
  *      must be re-verified (the tripwire)
  *   2  NO verdict: an input is unreadable or malformed. Never a pass.
  */
 
-import { appendFileSync, readFileSync } from 'node:fs'
+import { appendFileSync, readFileSync, writeFileSync } from 'node:fs'
 
 const DEFAULT_WORKFLOW = '.github/workflows/codeql.yml'
 const DEFAULT_CATALOG = 'apps/android/gradle/libs.versions.toml'
@@ -122,10 +136,12 @@ interface Gap {
   ceiling: string
   codeql: string
   action: string
+  /** The Kotlin the traced build uses instead of the shipped one. */
+  analysis: string
   issue: string
 }
 
-/** The named skip recorded in the staged job's env, or undefined when absent. */
+/** The named gap recorded in the staged job's env, or undefined when absent. */
 function recordedGap(workflow: { jobs?: Record<string, { env?: Record<string, unknown> }> }): Gap | undefined {
   const raw = workflow.jobs?.[STAGED_JOB]?.env?.[GAP_ENV]
   if (raw === undefined) return undefined
@@ -136,17 +152,30 @@ function recordedGap(workflow: { jobs?: Record<string, { env?: Record<string, un
     if (eq === -1) fail(2, `${GAP_ENV} has a malformed entry (expected key=value): ${part}`)
     fields[part.slice(0, eq).trim()] = part.slice(eq + 1).trim()
   }
-  for (const key of ['kotlin', 'ceiling', 'codeql', 'action', 'issue']) {
+  for (const key of ['kotlin', 'ceiling', 'codeql', 'action', 'analysis', 'issue']) {
     if (fields[key] === undefined || fields[key] === '') fail(2, `${GAP_ENV} is missing '${key}'`)
   }
-  return { kotlin: fields.kotlin, ceiling: fields.ceiling, codeql: fields.codeql, action: fields.action, issue: fields.issue }
+  return { kotlin: fields.kotlin, ceiling: fields.ceiling, codeql: fields.codeql, action: fields.action, analysis: fields.analysis, issue: fields.issue }
 }
 
-function setOutput(skip: boolean): void {
+/** `analysisKotlin` is empty when the shipped Kotlin is analysed as it is. */
+function setOutput(analysisKotlin: string): void {
   const out = process.env.GITHUB_OUTPUT
   if (out !== undefined) {
     // Append, never truncate: other steps in the job write here too.
-    appendFileSync(out, `skip=${skip}\n`)
+    appendFileSync(out, `analysis-kotlin=${analysisKotlin}\n`)
+  }
+}
+
+/** Rewrites the catalog's `kotlin` version in place; fails unless exactly one line changed. */
+function applySubstitute(catalogPath: string, catalogText: string, from: string, to: string): void {
+  const line = new RegExp(`^kotlin\\s*=\\s*"${from.replaceAll('.', '\\.')}"`, 'gm')
+  const hits = catalogText.match(line)?.length ?? 0
+  if (hits !== 1) fail(1, `${catalogPath}: expected exactly one 'kotlin = "${from}"' line to substitute, found ${hits}`)
+  const rewritten = catalogText.replace(line, `kotlin = "${to}"`)
+  writeFileSync(catalogPath, rewritten)
+  if (readFileSync(catalogPath, 'utf8').match(new RegExp(`^kotlin\\s*=\\s*"${to.replaceAll('.', '\\.')}"`, 'm')) === null) {
+    fail(1, `${catalogPath}: the Kotlin substitution to ${to} did not land`)
   }
 }
 
@@ -156,8 +185,11 @@ function summary(markdown: string): void {
 }
 
 function main(): void {
-  const workflowPath = process.argv[2] ?? DEFAULT_WORKFLOW
-  const catalogPath = process.argv[3] ?? DEFAULT_CATALOG
+  const args = process.argv.slice(2)
+  const apply = args.includes('--apply')
+  const positional = args.filter((a) => a !== '--apply')
+  const workflowPath = positional[0] ?? DEFAULT_WORKFLOW
+  const catalogPath = positional[1] ?? DEFAULT_CATALOG
 
   let workflowText: string
   let catalogText: string
@@ -178,11 +210,11 @@ function main(): void {
   const gap = recordedGap(workflow)
 
   // The tripwire: a CodeQL pin move off the verified version cannot be certified
-  // offline. Fail closed so a supporting CodeQL is never adopted under a stale skip.
+  // offline. Fail closed so a supporting CodeQL is never adopted under a stale record.
   if (action !== ACTION_VERSION) {
     fail(1,
       `codeql-action is pinned at ${action}, but the Kotlin support ceiling (<${KOTLIN_CEILING}) was verified against ${ACTION_VERSION} (CodeQL ${CODEQL_CLI}). ` +
-      `A newer CodeQL may support Kotlin ${kotlin}. Re-verify against its changelog/release notes: if it supports Kotlin ${kotlin}, remove the ${GAP_ENV} skip and restore the traced analysis; ` +
+      `A newer CodeQL may support Kotlin ${kotlin}. Re-verify against its changelog/release notes: if it supports Kotlin ${kotlin}, remove the ${GAP_ENV} record and analyse the shipped Kotlin; ` +
       `otherwise update the documented ceiling in scripts/ci/check-codeql-kotlin-support.ts and the ${GAP_ENV} marker together (#3911).`)
   }
 
@@ -191,18 +223,18 @@ function main(): void {
   if (supported) {
     if (gap !== undefined) {
       fail(1,
-        `CodeQL ${CODEQL_CLI} supports Kotlin ${kotlin} (< ${KOTLIN_CEILING}), but a ${GAP_ENV} skip is still recorded (kotlin=${gap.kotlin}). ` +
-        `The skip is stale — remove it from codeql.yml and restore the traced java-kotlin analysis (and consider promotion to required).`)
+        `CodeQL ${CODEQL_CLI} supports Kotlin ${kotlin} (< ${KOTLIN_CEILING}), but a ${GAP_ENV} record is still present (kotlin=${gap.kotlin}). ` +
+        `The record is stale — remove it from codeql.yml so the traced java-kotlin analysis runs on the shipped Kotlin (and consider promotion to required).`)
     }
-    setOutput(false)
-    console.log(`Kotlin ${kotlin} is supported by CodeQL ${CODEQL_CLI} (ceiling < ${KOTLIN_CEILING}): the staged java-kotlin analysis runs.`)
+    setOutput('')
+    console.log(`Kotlin ${kotlin} is supported by CodeQL ${CODEQL_CLI} (ceiling < ${KOTLIN_CEILING}): the staged java-kotlin analysis runs on it as shipped.`)
     return
   }
 
   // Unsupported: the gap must be explicitly recorded, naming exactly these versions.
   if (gap === undefined) {
     fail(1,
-      `Kotlin ${kotlin} exceeds CodeQL ${CODEQL_CLI}'s Kotlin support ceiling (< ${KOTLIN_CEILING}), but no ${GAP_ENV} skip is recorded in codeql.yml's ${STAGED_JOB} job. ` +
+      `Kotlin ${kotlin} exceeds CodeQL ${CODEQL_CLI}'s Kotlin support ceiling (< ${KOTLIN_CEILING}), but no ${GAP_ENV} gap is recorded in codeql.yml's ${STAGED_JOB} job. ` +
       `The traced analysis would fail on main. Record the gap explicitly (#3911) or restore a supported Kotlin — never downgrade Kotlin silently for CodeQL's sake.`)
   }
   const stale: string[] = []
@@ -210,19 +242,25 @@ function main(): void {
   if (gap.ceiling !== KOTLIN_CEILING) stale.push(`recorded ceiling=${gap.ceiling} but the verified ceiling is ${KOTLIN_CEILING}`)
   if (gap.codeql !== CODEQL_CLI) stale.push(`recorded codeql=${gap.codeql} but the verified CodeQL is ${CODEQL_CLI}`)
   if (gap.action !== action) stale.push(`recorded action=${gap.action} but the workflow pins ${action}`)
+  if (parseVersion(gap.analysis) === undefined) {
+    stale.push(`recorded analysis=${gap.analysis} is not an exact x.y.z`)
+  } else if (compare(gap.analysis, KOTLIN_CEILING) >= 0) {
+    stale.push(`recorded analysis=${gap.analysis} is not below the ceiling ${KOTLIN_CEILING}, so CodeQL could not read it either`)
+  }
   if (stale.length > 0) {
     fail(1,
       `the recorded ${GAP_ENV} gap is stale: ${stale.join('; ')}. ` +
       `A toolchain bump must re-decide the gap explicitly (#3911): update the marker to the shipped versions, or restore a supported Kotlin.`)
   }
 
-  setOutput(true)
+  setOutput(gap.analysis)
+  if (apply) applySubstitute(catalogPath, catalogText, kotlin, gap.analysis)
   const note =
-    `SKIPPED CodeQL java-kotlin analysis: the app ships Kotlin ${kotlin}, but CodeQL ${CODEQL_CLI} (codeql-action ${action}) extracts Kotlin only below ${KOTLIN_CEILING}. ` +
-    `No released CodeQL supports Kotlin ${kotlin} yet, so the Android app is NOT analysed. Recorded gap: #${gap.issue}. ` +
-    `This skip fails again the moment a supporting CodeQL is adopted (the codeql-action pin moves) — re-verify and restore analysis then.`
-  console.log(`::warning title=CodeQL java-kotlin skipped (Kotlin ${kotlin} > CodeQL ceiling)::${note}`)
-  summary(`### ⚠️ CodeQL java-kotlin analysis SKIPPED\n\n${note}\n\nSources: CodeQL docs "Supported languages and frameworks" (Kotlin 1.8.0–2.4.2x); github/codeql-cli-binaries v${CODEQL_CLI} (latest); extractor diagnostic kotlin-version-too-new ("lower than ${KOTLIN_CEILING}").`)
+    `CodeQL java-kotlin analyses the app's sources under Kotlin ${gap.analysis}, not the shipped ${kotlin}: CodeQL ${CODEQL_CLI} (codeql-action ${action}) extracts Kotlin only below ${KOTLIN_CEILING}. ` +
+    `The shipped build is unchanged; only this job's checkout is rewritten. A source that needs the newer compiler fails this build red. Recorded gap: #${gap.issue}. ` +
+    `This record fails again the moment a supporting CodeQL is adopted (the codeql-action pin moves) — re-verify and analyse the shipped Kotlin then.`
+  console.log(`::warning title=CodeQL java-kotlin analyses Kotlin ${gap.analysis} (shipped ${kotlin} > CodeQL ceiling)::${note}`)
+  summary(`### ⚠️ CodeQL java-kotlin analysis uses a substitute Kotlin\n\n${note}\n\nSources: CodeQL docs "Supported languages and frameworks" (Kotlin 1.8.0–2.4.2x); github/codeql-cli-binaries v${CODEQL_CLI} (latest); extractor diagnostic kotlin-version-too-new ("lower than ${KOTLIN_CEILING}").`)
 }
 
 try {
