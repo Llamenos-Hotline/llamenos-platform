@@ -1308,6 +1308,63 @@ pub(crate) fn generate_hub_chain() -> Value {
         None,
         "chain_trigger_reused",
     );
+    // A trigger past the epoch that names no departure.
+    neg(
+        "member-rotation-citing-no-departure",
+        rotated(
+            &bob,
+            cb.head(),
+            &pk(&bob),
+            answer_epoch(2, &answer_pk2, "removal", Some(removed_at + 1)),
+        ),
+        None,
+        "chain_trigger_unknown",
+    );
+    // A member may not change the index commitment search is keyed to.
+    let mut with_index = answer_epoch(2, &answer_pk2, "removal", Some(removed_at));
+    with_index["index"] = json!({"version": 1, "commit": "cc".repeat(32)});
+    neg(
+        "member-rotation-changing-the-index",
+        rotated(&bob, cb.head(), &pk(&bob), with_index),
+        None,
+        "chain_unauthorised_signer",
+    );
+    // A role manager's rotation cites no trigger.
+    neg(
+        "manager-rotation-citing-a-trigger",
+        rotated(
+            &alice,
+            ca.head(),
+            &pk(&alice),
+            answer_epoch(2, &answer_pk2, "removal", Some(removed_at)),
+        ),
+        None,
+        "chain_invalid_body",
+    );
+    // DL-2: carol's user chain removed a device (user seq 3) and has not
+    // rotated its PUK since, so carol signs no member rotation. The admin
+    // removes bob here, and carol, still in the group, signs the rotation.
+    // Same keys as above: this is another chain, and draws nothing new.
+    let mut dl2 = Builder::new(HUB);
+    dl2.links = withheld.links[..removed_at as usize - 1].to_vec();
+    dl2.push(
+        &alice,
+        ca.head(),
+        json!({"type": "role_revoke", "user": pk(&bob), "bundle": "role-volunteer"}),
+    );
+    let mut u = dl2.unsigned(
+        &carol2,
+        cc.head(),
+        answer_epoch(2, &answer_pk2, "removal", Some(removed_at)),
+    );
+    u.signer_user = pk(&carol);
+    dl2.links.push(sign_hub_link(&carol2, &u).unwrap());
+    neg(
+        "member-rotation-before-rotating-the-puk",
+        dl2.links,
+        None,
+        "chain_puk_not_rotated",
+    );
 
     json!({
         "description": "Hub authority chain (#2963; wire spec 2026-11-24-encryption-v2-wire-format §5, §6.2). Each case is a HubChainInput: links = the first `prefix` links of this file's valid `chain` followed by the case's `append`, its anchor if any, and this file's userChains. A positive expects the head, the derived state, stateHash = SHA-256(canonical(state)) and the advisory alerts; a negative names the closed rejection code. entryHash = SHA-256(canonical(link without entryHash and sig)) under the D10 profile; sig = Ed25519(signerDevice, utf8(L_HUB_CHAIN_SIG) || 0x00 || entryHash); permsHash = SHA-256(lp(L_HUB_BUNDLE_PERMS) || lp(p_1) || ... || lp(p_k)). Until the first bundle policy the founder holds every permission (bootstrap). Format 2 = X-Wing.",
@@ -1781,7 +1838,7 @@ fn hub_chain_vectors_open_through_verify_hub_chain() {
         );
     }
     let negatives = f["negatives"].as_array().unwrap();
-    assert_eq!(negatives.len(), 52);
+    assert_eq!(negatives.len(), 56);
     for n in negatives {
         let err = hub_chain::verify_hub_chain(&hub_case_input(&f, n))
             .expect_err(n["name"].as_str().unwrap());

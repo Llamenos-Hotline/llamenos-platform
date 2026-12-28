@@ -77,7 +77,7 @@ class HubChainVectorTest {
     @Test
     fun hubChainNegativesFailWithTheirCode() {
         val negatives = hubChain.getValue("negatives").jsonArray
-        assertEquals(52, negatives.size)
+        assertEquals(56, negatives.size)
         for (n in negatives.map { it.jsonObject }) {
             assertEquals(
                 n.getValue("name").toString(),
