@@ -304,7 +304,12 @@ fn check_provable_target(
 /// signer has since removed the device it was granted to is still held by
 /// the other members, and sealing to it stays open. The escrow grant is the
 /// one part of that rule kept: an epoch that names an escrow key is unheld
-/// without a grant to it. A memberless epoch, and a
+/// without a grant to it. An epoch a mere member of the group signed (#3609)
+/// is held only by the rule it was appended under: every member it was made
+/// for who is still in the group and has an active device holds a grant
+/// ([`members_left_out_of_member_signed_epoch`]), whichever path its link and
+/// grants arrived by; a member who joined since counts for nothing either
+/// way. A memberless epoch, and a
 /// group none of whose members has an active device of the epoch's format,
 /// is left out: there is nobody to hold it either way, and nothing is sealed
 /// to a memberless one anyway.
@@ -364,7 +369,12 @@ pub fn unheld_epochs(
             .escrow
             .as_ref()
             .is_none_or(|named| granted.iter().any(|i| crate::ct_hex_eq(named, &i.rkey_id)));
-        if (!devices.is_empty() && !held) || !escrowed {
+        // A member-signed epoch is held by the stricter rule it is appended
+        // under (#3609): one member's device is not enough.
+        let ids: BTreeSet<String> = granted.iter().map(|i| i.rkey_id.clone()).collect();
+        let left_out =
+            !members_left_out_of_member_signed_epoch(ctx, &g.group, g.epoch, &ids)?.is_empty();
+        if (!devices.is_empty() && !held) || !escrowed || left_out {
             out.insert((g.group.clone(), g.epoch));
         }
     }
@@ -620,8 +630,18 @@ fn epoch_grants<R: CryptoRng>(
         user: user.to_string(),
         reason: reason.to_string(),
     };
+    // The member who signed a removal rotation grants it only to the members
+    // it was made for (#3609); whoever joined since is a role manager's.
+    let made_for = ctx
+        .verified
+        .member_epoch(group, u64::from(epoch))
+        .filter(|m| m.signer == signer_user && !ctx.verified.may_manage_groups(signer_user))
+        .map(|m| m.made_for.as_slice());
     let mut targets: Vec<GrantRecipient> = Vec::new();
     for user in &g.members {
+        if made_for.is_some_and(|f| !f.iter().any(|m| m == user)) {
+            continue;
+        }
         let st = users_cache
             .entry(user.clone())
             .or_insert_with(|| ctx.user_state(user).ok())
@@ -749,31 +769,44 @@ pub(crate) fn missing_epoch_holders(
             });
         }
     }
+    missing.extend(members_left_out_of_member_signed_epoch(
+        ctx, group, epoch, granted,
+    )?);
     Ok(missing)
 }
 
-/// An epoch a mere member of its group signed (#3609) is granted to every
-/// member who has a device to grant to, in the transaction that appends its
-/// link, not only to its signer and the escrow key as a role manager's is: a
-/// grant is stored once and never replaced, so a member left for later could
-/// be left out by whoever signed. (A recipient whose grant does not open
-/// raises an alert on their own device, `grant_pk_mismatch` or
-/// `decryption_failed`, and a role manager rotates again.) Empty for any other
-/// epoch.
+/// An epoch a mere member of its group signed (#3609) is held only once an
+/// active device of every member it was made for — the group's members at its
+/// link — has a grant, not only its signer and the escrow key as a role
+/// manager's is: a grant is stored once and never replaced, so a member left
+/// out by whoever signed would otherwise stay out. A member who has left the
+/// group since is not counted (the rotation their departure calls for answers
+/// them), nor one with no active device of the epoch's format (nobody can
+/// grant them), nor anyone who joined after the link (a role manager grants
+/// them, as for any epoch; [`crate::grants`]). Empty for any other epoch.
+///
+/// The one rule for such an epoch wherever it is judged: at append
+/// ([`require_epoch_holders`]), in the pending-grant job's audit, and in
+/// [`unheld_epochs`], which the server and every client ask before sealing.
+/// So the path a link arrives by — a new append, a replay, grants uploaded
+/// later — cannot leave it counted as held while a member it was made for has
+/// no grant.
 fn members_left_out_of_member_signed_epoch(
     ctx: &HubContext,
     group: &str,
     epoch: u64,
     granted: &BTreeSet<String>,
 ) -> Result<Vec<MissingHolder>, CryptoError> {
-    let record = ctx.epoch(group, epoch)?;
-    let signer = ctx.link_signer(record.seq)?;
-    if !ctx.verified.signed_as_member(group, epoch, signer) {
+    let Some(made) = ctx.verified.member_epoch(group, epoch) else {
         return Ok(Vec::new());
-    }
+    };
+    let record = ctx.epoch(group, epoch)?;
     let format = u32::try_from(record.format).map_err(|_| rej("unknown_format", "format > u32"))?;
     let mut missing = Vec::new();
-    for member in &ctx.group(group)?.members {
+    for member in &made.made_for {
+        if !ctx.is_member(group, member)? {
+            continue;
+        }
         let ids: Vec<String> = ctx
             .user_state(member)
             .map(|s| s.active_device_keys)
@@ -785,7 +818,7 @@ fn members_left_out_of_member_signed_epoch(
         if !ids.is_empty() && !ids.iter().any(|id| granted.contains(id)) {
             missing.push(MissingHolder {
                 user: member.clone(),
-                part: format!("a grant to an active device of member {member}, as a member-signed epoch is granted to every member"),
+                part: format!("a grant to an active device of member {member}, as a member-signed epoch is granted to every member it was made for"),
             });
         }
     }
@@ -808,10 +841,7 @@ pub(crate) fn require_epoch_holders(
     epoch: u64,
     granted: &BTreeSet<String>,
 ) -> Result<(), CryptoError> {
-    let mut missing = missing_epoch_holders(ctx, group, epoch, granted)?;
-    missing.extend(members_left_out_of_member_signed_epoch(
-        ctx, group, epoch, granted,
-    )?);
+    let missing = missing_epoch_holders(ctx, group, epoch, granted)?;
     if missing.is_empty() {
         return Ok(());
     }
@@ -1166,7 +1196,12 @@ impl Keyring {
         }
         // A removal rotation no role manager's client signed is any member's
         // to sign (#3609); the crate says which, so no client decides.
-        if !ctx.verified.may_manage_groups(user) {
+        // Never one the verifier would refuse this user for: a member whose
+        // user chain removed a device signs only once its PUK has rotated
+        // since (DL-2), so until then the rotation is not theirs to sign.
+        if !ctx.verified.may_manage_groups(user)
+            && ctx.puk_rotated_since_device_removal(user).unwrap_or(false)
+        {
             for p in &mut pending {
                 p.member_signable =
                     p.trigger.is_some() && ctx.is_member(&p.group, user).unwrap_or(false);

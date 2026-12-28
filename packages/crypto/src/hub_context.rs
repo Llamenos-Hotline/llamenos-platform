@@ -179,6 +179,21 @@ impl HubContext {
         Ok(latest > acknowledged)
     }
 
+    /// Whether `user`'s verified user chain, at its head, has rotated the PUK
+    /// since its last device removal (DL-2): what the verifier requires of a
+    /// member who signs a removal rotation (#3609) at the head the link pins,
+    /// asked here of the head a client of `user`'s would pin.
+    pub fn puk_rotated_since_device_removal(&self, user: &str) -> Result<bool, CryptoError> {
+        let head = self.own_user_head(user)?;
+        let chain = self
+            .user_chains
+            .iter()
+            .find(|chain| chain.first().is_some_and(|link| link.signer_pubkey == user))
+            .map(Vec::as_slice)
+            .unwrap_or_default();
+        Ok(crate::hub_chain::puk_follows_device_removal(chain, &head))
+    }
+
     /// `user`'s verified user chain at exactly `head`.
     pub fn user_state_at(
         &self,

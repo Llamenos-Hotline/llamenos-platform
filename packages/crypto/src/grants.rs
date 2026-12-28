@@ -261,30 +261,34 @@ fn check_member(
     }
 }
 
-/// Whether `user` may grant epoch `epoch` of `g` in `state`: a user group's
-/// own subject; for the rest a role manager, or the founder during the
-/// bootstrap, or the member who signed that epoch's removal rotation
-/// (#3609) while the state still lists them in the group: their device made
-/// the secret, so it is theirs to hand on, to nobody it was not made for.
+/// Whether `user` may grant epoch `epoch` of `g` to `owner` (empty for the
+/// escrow key) in `state`: a user group's own subject; for the rest a role
+/// manager, or the founder during the bootstrap, or the member who signed that
+/// epoch's removal rotation (#3609) while the state still lists them in the
+/// group — their device made the secret, so it is theirs to hand on, but only
+/// to the members it was made for (the group's members at its link) and the
+/// escrow key it names. Whoever joins after is a role manager's to grant.
 fn manages_group(
     ctx: &HubContext,
     state: &HubState,
     g: &GroupState,
     epoch: u32,
     user: &str,
+    owner: &str,
 ) -> bool {
     if g.kind == KIND_USER {
         return g.subject == user;
     }
-    if ctx
-        .verified
-        .signed_as_member(&g.group, u64::from(epoch), user)
-        && state
-            .groups
-            .iter()
-            .any(|x| x.group == g.group && x.members.iter().any(|m| m == user))
-    {
-        return true;
+    if let Some(made) = ctx.verified.member_epoch(&g.group, u64::from(epoch)) {
+        if made.signer == user
+            && (owner.is_empty() || made.made_for.iter().any(|m| m == owner))
+            && state
+                .groups
+                .iter()
+                .any(|x| x.group == g.group && x.members.iter().any(|m| m == user))
+        {
+            return true;
+        }
     }
     (state.bootstrap == 1 && state.founder == user)
         || state.members.iter().any(|m| {
@@ -302,10 +306,12 @@ fn manages_group(
 /// before it says nothing about who may grant it. A later removal of the
 /// device or the user does not reach back: grants it signed while entitled
 /// stay openable.
+#[allow(clippy::too_many_arguments)]
 fn check_granter(
     ctx: &HubContext,
     group: &str,
     epoch: u32,
+    owner: &str,
     granter_user: &str,
     granter_device: &str,
     head: &ChainHead,
@@ -320,12 +326,17 @@ fn check_granter(
             head.seq
         )));
     }
-    if manages_group(ctx, &at, ctx.group(group)?, epoch, granter_user) {
+    if manages_group(ctx, &at, ctx.group(group)?, epoch, granter_user, owner) {
         Ok(())
     } else {
         Err(unauth(format!(
-            "{granter_user} may not manage group {group} at seq {}",
-            head.seq
+            "{granter_user} may not manage group {group} at seq {} for {}",
+            head.seq,
+            if owner.is_empty() {
+                "the escrow key"
+            } else {
+                owner
+            }
         )))
     }
 }
@@ -373,6 +384,7 @@ fn verify_inner(ctx: &HubContext, g: &Grant) -> Result<Decoded, CryptoError> {
         ctx,
         &g.group,
         g.epoch,
+        &g.owner_user,
         &g.granter_user,
         &g.granter_device,
         &g.granter_head,
@@ -428,10 +440,17 @@ pub fn verify_grant(ctx: &HubContext, grant: &Grant) -> Result<(), CryptoError> 
         ctx.group(&grant.group)?,
         grant.epoch,
         &grant.granter_user,
+        &grant.owner_user,
     ) {
         format!(
-            "{} no longer manages group {}",
-            grant.granter_user, grant.group
+            "{} no longer manages group {} for {}",
+            grant.granter_user,
+            grant.group,
+            if grant.owner_user.is_empty() {
+                "the escrow key"
+            } else {
+                &grant.owner_user
+            }
         )
     } else {
         return Ok(());
@@ -542,7 +561,16 @@ pub(crate) fn seal_grant_with_rng<R: CryptoRng>(
     let user_head = ctx
         .own_user_head(granter_user)
         .map_err(|e| rej("grant_unauthorised_granter", e.to_string()))?;
-    check_granter(ctx, group, epoch, granter_user, &device, &head, &user_head)?;
+    check_granter(
+        ctx,
+        group,
+        epoch,
+        &to.owner_user,
+        granter_user,
+        &device,
+        &head,
+        &user_head,
+    )?;
     let aad = grant_aad(
         format,
         ctx.hub(),

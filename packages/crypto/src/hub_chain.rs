@@ -795,8 +795,20 @@ struct Replay {
     /// removal, and that removal's user-chain seq ([`HubChainVerified::device_departed`]).
     device_removals: BTreeMap<String, (u64, u64)>,
     /// Per `(group, epoch)` whose link a mere member of the group signed
-    /// (#3609), that member.
-    member_epochs: BTreeMap<(String, u64), String>,
+    /// (#3609): that member, and whom the epoch was made for.
+    member_epochs: BTreeMap<(String, u64), MemberEpoch>,
+}
+
+/// An epoch a mere member of its group signed (#3609): its signer, and the
+/// members of the group at its link, whom it was made for. A member-signed
+/// epoch is held only once an active device of each of those still in the
+/// group has a grant, and its signer grants it to them and nobody else
+/// ([`crate::group_keys`], [`crate::grants`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct MemberEpoch {
+    pub(crate) signer: String,
+    /// Sorted.
+    pub(crate) made_for: Vec<String>,
 }
 
 impl Replay {
@@ -2014,8 +2026,22 @@ fn apply_group_epoch(
     }
     st.epoch_pks.insert(pk_key, (group.to_string(), epoch));
     if member_signed {
-        st.member_epochs
-            .insert((group.to_string(), epoch), signer.to_string());
+        // A member never creates a group (above), so the group is there: the
+        // members at `n − 1` are the members at this link, which changes none.
+        let mut made_for = st
+            .groups
+            .get(group)
+            .map(|prev| st.members_of(prev))
+            .unwrap_or_default();
+        made_for.sort();
+        made_for.dedup();
+        st.member_epochs.insert(
+            (group.to_string(), epoch),
+            MemberEpoch {
+                signer: signer.to_string(),
+                made_for,
+            },
+        );
     }
     st.epochs.insert(
         (group.to_string(), epoch),
@@ -2334,7 +2360,7 @@ fn user_link_types<'c>(
 /// device removal: a `puk_epoch` follows the last `device_remove`, or there is
 /// no removal (DL-2, device-linking spec §7: `device_remove`, then `puk_epoch`,
 /// then any group epoch). Seqs only, never time.
-fn puk_follows_device_removal(chain: &[SigchainLink], head: &ChainHead) -> bool {
+pub(crate) fn puk_follows_device_removal(chain: &[SigchainLink], head: &ChainHead) -> bool {
     let (mut removal, mut puk) = (0, 0);
     for (seq, ty) in user_link_types(chain, head) {
         match ty.as_str() {
@@ -2399,9 +2425,10 @@ pub struct HubChainVerified {
     #[serde(skip)]
     pub(crate) device_removals: BTreeMap<String, (u64, u64)>,
     /// The epochs a mere member of their group signed (#3609), with that
-    /// member: [`Self::signed_as_member`].
+    /// member and whom the epoch was made for: [`Self::signed_as_member`],
+    /// [`Self::member_epoch`].
     #[serde(skip)]
-    pub(crate) member_epochs: BTreeMap<(String, u64), String>,
+    pub(crate) member_epochs: BTreeMap<(String, u64), MemberEpoch>,
 }
 
 impl HubChainVerified {
@@ -2495,9 +2522,14 @@ impl HubChainVerified {
     /// made and may grant it on, as a role manager would
     /// ([`crate::grants`]).
     pub fn signed_as_member(&self, group: &str, epoch: u64, user: &str) -> bool {
-        self.member_epochs
-            .get(&(group.to_string(), epoch))
-            .is_some_and(|m| m == user)
+        self.member_epoch(group, epoch)
+            .is_some_and(|m| m.signer == user)
+    }
+
+    /// Epoch `(group, epoch)`'s signer and whom it was made for, when a mere
+    /// member of the group signed it (#3609); `None` for any other epoch.
+    pub(crate) fn member_epoch(&self, group: &str, epoch: u64) -> Option<&MemberEpoch> {
+        self.member_epochs.get(&(group.to_string(), epoch))
     }
 
     /// The trigger a member's removal rotation of `g` cites (#3609): the seq

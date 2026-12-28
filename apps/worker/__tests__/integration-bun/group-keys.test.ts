@@ -513,6 +513,98 @@ describe('a restore that lost a group_epoch and its grants (#3729 rules 1–3)',
 
 const withRotationGrants = (caller: string, r: V2Rotation) => ({ caller, grants: r.grants })
 
+// After a removal the removing admin's client did not rotate for, any member of
+// the group may sign the rotation (#3609). Such an epoch is held only once an
+// active device of every member the epoch was made for has a grant: judged the
+// same way when the link is appended, when its grants arrive later, and when
+// the server and every client ask whether it is held.
+describe('a member-signed removal rotation (#3609)', () => {
+  /** Admin, `b` and `c` in a hub, `members` granted to all; then the admin removes `c` and goes no further. */
+  async function removalLeftPending() {
+    const admin = await makeClient('admin')
+    const b = await makeClient('b')
+    const c = await makeClient('c')
+    const { hubId } = await hubWithMembers(admin, b)
+    await appendSigned(hubId, admin, { type: 'role_grant', user: c.pubkey, bundle: 'role-volunteer' })
+    await admin.load(hubId)
+    await keys.putGrants(hubId, admin.pubkey, admin.call<{ grants: GroupGrant[] }>('pendingGrants', { hub: hubId, existing: await keys.grantIndex(hubId) }).grants)
+    await appendSigned(hubId, admin, { type: 'role_revoke', user: c.pubkey, bundle: 'role-volunteer' })
+    const members = (await keys.currentEpochs(hubId)).groups.find(g => g.subject === 'members')!.group
+    await b.load(hubId)
+    b.call('adoptGrants', { hub: hubId, grants: await keys.grantsFor(hubId, b.pubkey) })
+    const { pending } = b.call<{ pending: { group: string; reason: string; memberSignable?: boolean }[] }>('rotationPending', { hub: hubId, existing: await keys.grantIndex(hubId) })
+    expect(pending).toEqual([expect.objectContaining({ group: members, reason: 'removal', memberSignable: true })])
+    const rotation = b.call<V2Rotation>('rotateGroup', { hub: hubId, signerUserHead: b.head, target: { group: members }, reason: 'removal' })
+    return { admin, b, c, hubId, members, rotation }
+  }
+
+  it('lands through the append route with a grant for every member, and is refused without one', async () => {
+    const { admin, b, hubId, members, rotation } = await removalLeftPending()
+    expect(new Set(rotation.grants.map(g => g.ownerUser))).toEqual(new Set([admin.pubkey, b.pubkey]))
+    const before = await chain.head(db, hubId)
+    const own = rotation.grants.filter(g => g.ownerUser === b.pubkey)
+    const err = await chain.append(hubId, rotation.link, { caller: b.pubkey, grants: own }).catch(e => e)
+    expect((err as V2RejectedError).reason).toBe('epoch_unheld')
+    expect(await chain.head(db, hubId)).toEqual(before)
+    await chain.append(hubId, rotation.link, withRotationGrants(b.pubkey, rotation))
+    const view = await keys.chainView(hubId)
+    expect([...view.unheld]).toEqual([])
+    expect([...view.pendingRotation]).toEqual([])
+    // The admin opens what the member's epoch seals.
+    await admin.load(hubId)
+    admin.call('adoptGrants', { hub: hubId, grants: await keys.grantsFor(hubId, admin.pubkey) })
+    expect(admin.call<{ held: { group: string; epoch: number }[] }>('heldEpochs', { hub: hubId }).held).toContainEqual({ group: members, epoch: 2 })
+  })
+
+  it('sent down the replay path and topped up with its signer’s own grant, it is unheld until every member holds it', async () => {
+    const { admin, b, hubId, members, rotation } = await removalLeftPending()
+    await chain.append(hubId, rotation.link, { caller: b.pubkey, replay: true })
+    await keys.putGrants(hubId, b.pubkey, rotation.grants.filter(g => g.ownerUser === b.pubkey))
+    expect([...(await keys.chainView(hubId)).unheld]).toEqual([members])
+    // Unheld, so it is due a rotation: a role manager's `restore`.
+    await admin.load(hubId)
+    const { pending } = admin.call<{ pending: { group: string; reason: string }[] }>('rotationPending', { hub: hubId, existing: await keys.grantIndex(hubId) })
+    expect(pending).toEqual([expect.objectContaining({ group: members, reason: 'restore' })])
+    // The rest of its grants, from the member who made it, and it is held.
+    await keys.putGrants(hubId, b.pubkey, rotation.grants.filter(g => g.ownerUser !== b.pubkey))
+    expect([...(await keys.chainView(hubId)).unheld]).toEqual([])
+  })
+
+  it('a member who joins after it was granted leaves it held; a role manager, not the member who made it, grants them it', async () => {
+    const { admin, b, hubId, rotation } = await removalLeftPending()
+    await chain.append(hubId, rotation.link, withRotationGrants(b.pubkey, rotation))
+    const d = await makeClient('d')
+    await appendSigned(hubId, admin, { type: 'role_grant', user: d.pubkey, bundle: 'role-volunteer' })
+    expect([...(await keys.chainView(hubId)).unheld]).toEqual([])
+    // `b` made the epoch for admin and `b`, not for `d`: a role manager grants `d`.
+    await b.load(hubId)
+    const { grants: byB } = b.call<{ grants: GroupGrant[] }>('pendingGrants', { hub: hubId, existing: await keys.grantIndex(hubId) })
+    expect(byB.filter(g => g.ownerUser === d.pubkey)).toEqual([])
+    await admin.load(hubId)
+    admin.call('adoptGrants', { hub: hubId, grants: await keys.grantsFor(hubId, admin.pubkey) })
+    const { grants: byAdmin } = admin.call<{ grants: GroupGrant[] }>('pendingGrants', { hub: hubId, existing: await keys.grantIndex(hubId) })
+    const forD = byAdmin.filter(g => g.ownerUser === d.pubkey)
+    expect(forD.map(g => g.epoch).sort()).toEqual([1, 2])
+    expect(await keys.putGrants(hubId, admin.pubkey, forD)).toBe(2)
+  })
+
+  it('a restore that lost it is replayed by another member and rotated away by a role manager', async () => {
+    const { admin, b, hubId, members, rotation } = await removalLeftPending()
+    const before = (await chain.head(db, hubId))!
+    await chain.append(hubId, rotation.link, withRotationGrants(b.pubkey, rotation))
+    await db.execute(sql`DELETE FROM hub_chain_links WHERE hub_id = ${hubId} AND seq > ${before.seq}`)
+    await db.delete(groupGrants).where(and(eq(groupGrants.hubId, hubId), eq(groupGrants.groupId, members), eq(groupGrants.epoch, 2)))
+    await chain.append(hubId, rotation.link, { caller: admin.pubkey, replay: true })
+    expect([...(await keys.chainView(hubId)).unheld]).toEqual([members])
+    await admin.load(hubId)
+    const { pending } = admin.call<{ pending: { group: string; reason: string }[] }>('rotationPending', { hub: hubId, existing: await keys.grantIndex(hubId) })
+    expect(pending).toEqual([expect.objectContaining({ group: members, reason: 'restore' })])
+    const next = admin.call<V2Rotation>('rotateGroup', { hub: hubId, signerUserHead: admin.head, target: { group: members }, reason: 'restore' })
+    await chain.append(hubId, next.link, withRotationGrants(admin.pubkey, next))
+    expect([...(await keys.chainView(hubId)).unheld]).toEqual([])
+  })
+})
+
 describe('the write guard and the removal gate (§2.7, #2974 stage 2)', () => {
   it('accepts headers at every declared group’s current epoch and refuses a stale one after rotation', async () => {
     const admin = await makeClient('admin')
