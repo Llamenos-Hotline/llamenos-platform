@@ -4670,7 +4670,7 @@ public func mobileUserInitPayload()throws  -> String  {
 /**
  * One format-2 operation on this device's keyring (`group_keys::call`), JSON
  * in and JSON out: `{"op": "loadHub" | "adoptGrants" | "heldEpochs" |
- * "rotationPending" | "rewrap" | "addReader" | "rotateGroup" | "pendingGrants" |
+ * "rotationPending" | "rewrap" | "addReader" | "rotateGroup" | "grantReport" | "pendingGrants" |
  * "mintThread" | "adoptThread" | "threadRid" | "openIndexKey", …}`. Sealing
  * and opening a tier carry record content, so they are their own calls
  * taking and returning bytes ([`mobile_v2_seal_tier`], [`mobile_v2_open_tier`]).
@@ -5025,7 +5025,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_llamenos_core_checksum_func_mobile_user_init_payload() != 55107) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_llamenos_core_checksum_func_mobile_v2() != 3879) {
+    if (uniffi_llamenos_core_checksum_func_mobile_v2() != 58064) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_llamenos_core_checksum_func_mobile_v2_open_tier() != 13548) {
