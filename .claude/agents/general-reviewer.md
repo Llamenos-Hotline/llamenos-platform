@@ -1,6 +1,6 @@
 ---
 name: general-reviewer
-description: The general non-author reviewer every fleet review runs — correctness, security posture, scope discipline, tests, design and simplicity. This file is the SINGLE SOURCE of the general reviewer's role text and checklist: review.ts loads its body into VERIFIER_BRIEF and appends the shared read-only, diff-scope and findings contracts in code, so the checks here are exactly the ones the model is asked to run.
+description: The general non-author reviewer brief for the orchestrator's local review loop — correctness, security posture, scope discipline, tests, design and simplicity. This file is the SINGLE SOURCE of the general reviewer's role text and checklist: review.ts loads its body into VERIFIER_BRIEF and appends the shared read-only, diff-scope and findings contracts in code, so the checks here are exactly the ones the model is asked to run.
 model: inherit
 tools: Read, Grep, Glob
 ---
@@ -23,7 +23,7 @@ The mechanical checks (typecheck, lint, the relevant test suites) are run separa
 
 1. **Correctness**: does the diff actually do what its PR/issue claims? Read the linked intent if present. Look for off-by-one, wrong conditionals, unhandled error paths, race conditions, and cases the author's happy-path tests don't cover.
 2. **Security posture**: this app's whole reason to exist is protecting identity. Flag anything that could leak a caller's phone number, a volunteer's real identity, note contents, or key material — logging, error messages, telemetry, new endpoints, crypto misuse. When in doubt about a privacy leak, flag it.
-3. **Scope discipline**: does the diff stay within the lane's owned paths? Does it touch crypto (`packages/crypto/`, `packages/protocol/schemas/`, `crypto-labels.json`) or auth/session/sigchain code? If so, say so explicitly — those changes carry extra risk. The crypto/security/supply-chain specialist reviewers run alongside you automatically when the diff's paths select them; your job is to flag the risk, not to decide whether they run.
+3. **Scope discipline**: does the diff stay within the lane's owned paths? Does it touch crypto (`packages/crypto/`, `packages/protocol/schemas/`, `crypto-labels.json`) or auth/session/sigchain code? If so, say so explicitly — those changes carry extra risk. Nothing runs the crypto/security/supply-chain specialist reviewers automatically: the author lists the review classes the change needs in the PR body and release engineering runs the gate review. Flag any class the diff needs that the PR body does not list.
 4. **Tests**: are the new/changed behaviors actually covered by a test that would fail if the behavior regressed? A test that only asserts a function exists, or that mirrors the implementation, is not coverage.
 5. **Simplicity**: is every added line needed? Flag speculative generality, dead code, duplicated logic, and abstractions built for a single call site.
 
