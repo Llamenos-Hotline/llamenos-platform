@@ -36,6 +36,10 @@ export const NARROW_INPUTS: readonly string[] = [
   // The Play package name the live check reads, and the lanes held to "no key file".
   'apps/android/fastlane/Appfile',
   'apps/android/fastlane/Fastfile',
+  // The retired-settings check, and the two docs whose rename tables must equal its own.
+  'deploy/docker/check-legacy-env.sh',
+  'docs/OPERATOR_HANDBOOK.md',
+  'site/src/content/docs/en/deploy/self-hosting.md',
   // The desktop release inputs `release-completeness-guard` checks the workflows against.
   'apps/desktop/build.rs',
   'apps/desktop/linphone-sdk-checksums.txt',
@@ -73,9 +77,11 @@ export const NARROW_INPUTS: readonly string[] = [
   'scripts/lib/ios-build-data.sh',
   'scripts/lib/server-hash-keys.sh',
   'scripts/lib/worktree-db.sh',
+  'scripts/release/mirror-image.sh',
   'scripts/release/promote-release.sh',
   'scripts/release/release-assets.sh',
   'scripts/release/sign-artifacts.sh',
+  'scripts/release/verify-image.sh',
   // The site constants the release-address tests compare against.
   'site/src/config.ts',
 ]

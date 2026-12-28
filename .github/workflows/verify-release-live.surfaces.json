@@ -20,7 +20,10 @@
     },
     "container-image": {
       "required": true,
-      "description": "Latest release's app image tag is anonymously pullable from GHCR at the address release.yml publishes to and the address site/src/config.ts advertises"
+      "description": "Latest release's app image tag is anonymously pullable from every registry in .registries, resolves to the same digest in each, and passes cosign verify and gh attestation verify from each. The list must equal registry in site/src/config.ts (a test enforces it); the first entry is the signing source release.yml publishes to, every other one a digest-identical mirror (scripts/release/mirror-image.sh)",
+      "registries": [
+        "ghcr.io/llamenos-hotline/llamenos-platform"
+      ]
     }
   },
   "desktopInstallerPlatforms": {

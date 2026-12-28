@@ -36,7 +36,7 @@ afterAll(cleanupTmpDirs)
  * is ever consulted.
  *
  * That the folded address is also the one advertised to operators
- * (`registry.app` in site/src/config.ts and every deploy doc) is asserted in
+ * (the first `registry` entry in site/src/config.ts and every deploy doc) is asserted in
  * tests/orchestrator/release-ghcr-publish.test.ts. This file only asserts the
  * narrower property: whatever address is computed, it is lowercase and
  * therefore legal for a registry to accept.

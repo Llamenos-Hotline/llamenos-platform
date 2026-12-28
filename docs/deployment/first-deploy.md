@@ -375,11 +375,11 @@ age-keygen --help >/dev/null  # backup encryption key (step 4)
 Found while validating this procedure without a server. They are real and each
 one stops or silently degrades the deploy:
 
-1. **The default app image does not exist.** `llamenos_app_image` defaults to
-   `docker.io/llamenos/llamenos:latest`; that repository does not resolve, and no
-   CI workflow publishes images (they are published from a local machine) — nothing
-   ever pushed a `latest` tag. You **must** set `llamenos_app_image`
-   explicitly — see [Getting the app image onto the server](#getting-the-app-image-onto-the-server).
+1. **There is no default app image.** `llamenos_app_image` has no default (the
+   `docker.io/llamenos/llamenos:latest` it once named never existed). You **must**
+   set `llamenos_app_image` explicitly, to a release image pinned by digest — the
+   release workflow publishes each release's image to GHCR, signed — see
+   [Getting the app image onto the server](#getting-the-app-image-onto-the-server).
 2. **Android pins `llamenos.org` only.** `network_security_config.xml` has a
    single `<domain-config>` for `llamenos.org` (with `includeSubdomains`). If the
    production domain becomes `llamenos-hotline.org`, that file (and the
@@ -590,9 +590,21 @@ Use a bare `llamenos:<version>` tag. It resolves to Docker Hub's reserved
 for a tag that is not actually published, because the role runs a `pull: always`
 (errors ignored) before starting and would fetch whatever that namespace serves.
 
-**B. Publish to a registry.** Build and push `<user>/llamenos:<version>` from
-your own machine (CI never publishes images). Then pin by digest:
-`llamenos_app_image: docker.io/<user>/llamenos:<version>@sha256:…`.
+**B. Pull the signed release image, and pin it by digest.** CI builds, gates, signs
+and attests each release's app image and publishes it to GHCR
+(`ghcr.io/<owner>/llamenos-platform:<version>`). Resolve your version to a digest,
+verify it ([Verify a container image](../REPRODUCIBLE_BUILDS.md#verify-a-container-image)),
+and pin it: `llamenos_app_image: ghcr.io/<owner>/llamenos-platform:<version>@sha256:…`.
+The digest, not the tag, is what you trust.
+
+**C. Serve it from a registry of your own.** If you would rather not pull from GHCR,
+copy the release digest, with its signature and provenance, to a registry you run
+with `scripts/release/mirror-image.sh <version> <your-registry>/<path>/llamenos-platform`
+(same verify page). The copy has the same digest, so you pin
+`llamenos_app_image: <your-registry>/<path>/llamenos-platform:<version>@sha256:…` and
+the verification above passes against your registry alone. Pushing an image you
+built yourself to a registry is also fine, but nothing signs it: it carries no
+provenance for anyone else to check.
 
 ### Pin the host keys (before the first Ansible run)
 

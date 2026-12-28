@@ -98,6 +98,54 @@ diff local-checksums.txt release-checksums.txt
 # No output = match. Any output = mismatch (investigate).
 ```
 
+
+### Verify a container image
+
+Each release publishes the app image to GHCR (`ghcr.io/<owner>/llamenos-platform`, the owner lowercased) from the `docker-stable` job of `release.yml`. That job builds the image once, gates that digest, signs it keylessly with cosign and attaches a SLSA build-provenance attestation to it. Both are stored in the registry beside the image as OCI referrers. The signature and the attestation both name the **digest**, not a tag.
+
+Verify before you deploy, and pin the deployment by digest. A tag can be moved; a digest cannot.
+
+```bash
+# 1. Resolve the release tag to a digest (any OCI client works; `docker buildx` is one).
+docker buildx imagetools inspect ghcr.io/<owner>/llamenos-platform:<version> --format '{{.Manifest.Digest}}'
+
+# 2. Verify the signature. The identity is the release workflow of this repository.
+cosign verify \
+  --certificate-identity https://github.com/<owner>/<repo>/.github/workflows/release.yml@refs/heads/main \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  ghcr.io/<owner>/llamenos-platform@sha256:<digest>
+
+# 3. Verify the build-provenance attestation (needs `gh auth login`).
+gh attestation verify oci://ghcr.io/<owner>/llamenos-platform@sha256:<digest> \
+  --repo <owner>/<repo> --signer-workflow <owner>/<repo>/.github/workflows/release.yml
+```
+
+`scripts/release/verify-image.sh <image>@sha256:<digest>` runs the second and third step, and does it with `--bundle-from-oci`, so the attestation is read from the registry you name rather than from GitHub. Set `LLAMENOS_REPO=<owner>/<repo>` (or pass `--repo`) if you run your own fork's release workflow.
+
+A failure means the image was not built and signed by that workflow. Do not run it.
+
+A pass means that workflow built and signed those bytes. It does not say *which release* they are: a tag moved to an older image the same workflow also signed would still verify. So take the digest from a source you trust for that release, not from the tag alone, and pin it.
+
+#### Pulling from a mirror
+
+The registry that serves an image decides whether you can fetch it, never whether you can trust it. A mirror is a digest-identical copy of the GHCR image **with its referrers**, so the same checks pass against the mirror and need nothing from GHCR:
+
+```bash
+cosign verify  <same flags as above>  <your-registry>/<path>/llamenos-platform@sha256:<digest>
+gh attestation verify oci://<your-registry>/<path>/llamenos-platform@sha256:<digest> \
+  --repo <owner>/<repo> --signer-workflow <owner>/<repo>/.github/workflows/release.yml --bundle-from-oci
+```
+
+To run a mirror of your own, any registry that implements the OCI 1.1 distribution spec will do (or one that stores referrers under the fallback tag schema). Log in to it, then:
+
+```bash
+scripts/release/mirror-image.sh <version> <your-registry>/<path>/llamenos-platform
+```
+
+It resolves the version to a digest, verifies the GHCR image at that digest, copies the digest and every referrer with `oras cp --recursive`, checks that your tag resolves to the same digest, verifies the copy from your registry alone, and prints the `@sha256` reference to put in `llamenos_app_image`. If you already hold the release's digest, pass `--digest sha256:<digest>` and it refuses to copy anything else. It needs `oras`, `cosign` and `gh` on `PATH`. Copy with a tool that moves referrers; `docker pull` / `docker push`, `skopeo copy` and `crane copy` copy the image only, and the copy then fails `cosign verify` with `no signatures found`.
+
+The project's own mirror, where there is one, is published operator-side after each release.
+
 ---
 
 ## 4. Trust Anchor
