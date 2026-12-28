@@ -7,6 +7,7 @@ import { rateLimit } from '../middleware/rate-limit'
 import { publicErrors, authErrors } from '../openapi/helpers'
 import { ServiceError } from '../services/service-error'
 import { createLogger } from '../lib/logger'
+import { recordRateLimitFailOpen } from './metrics'
 import { okResponseSchema } from '@protocol/schemas/common'
 import { createRoomBodySchema, roomPayloadBodySchema, provisionRoomResponseSchema, provisionRoomStatusResponseSchema } from '@protocol/schemas/provisioning'
 
@@ -104,6 +105,7 @@ provisioning.get('/rooms/:id',
       }
     } catch (err) {
       log.error('Per-room rate limit peek failed, allowing request', { error: String(err) })
+      recordRateLimitFailOpen('provisioning_room')
     }
 
     try {
@@ -121,7 +123,9 @@ provisioning.get('/rooms/:id',
             PROVISION_ROOM_WINDOW_MS,
           )
         } catch (limitErr) {
+          // The brute-force budget was NOT spent for this wrong token: that is a fail-open too.
           log.error('Per-room failure counter increment failed', { error: String(limitErr) })
+          recordRateLimitFailOpen('provisioning_room')
         }
       }
       throw err

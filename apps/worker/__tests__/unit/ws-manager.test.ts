@@ -6,11 +6,10 @@ import {
 } from '../../lib/ws-manager'
 import type { ConnectionState } from '../../lib/ws-manager'
 import { KIND_CALL_RING, KIND_CALL_UPDATE, KIND_CALL_VOICEMAIL, KIND_MESSAGE_NEW } from '@shared/event-kinds'
-import { incCounter } from '../../routes/metrics'
+import { scrapeValue } from '../helpers/metrics-scrape'
 
-vi.mock('../../routes/metrics', () => ({
-  incCounter: vi.fn(),
-}))
+const DROPPED = 'llamenos_relay_events_dropped_total'
+const dropped = (reason: string, kindGroup: string) => scrapeValue(DROPPED, `{reason="${reason}",kindGroup="${kindGroup}"}`)
 
 // Mock server key (32 bytes)
 const SERVER_KEY = new Uint8Array(32).fill(1)
@@ -409,11 +408,12 @@ describe('ConnectionManager.publishToHub — call event rate limiting (#1136)', 
     manager = new ConnectionManager(SERVER_KEY)
   })
 
-  it('never rate-limits call:ring events even far above the old 100/min "calls" cap', () => {
+  it('never rate-limits call:ring events even far above the old 100/min "calls" cap', async () => {
+    const before = await dropped('rate_limited', 'calls')
     for (let i = 0; i < 250; i++) {
       expect(manager.publishToHub('hub-1', KIND_CALL_RING, 'payload', 0)).toBe(true)
     }
-    expect(incCounter).not.toHaveBeenCalled()
+    expect(await dropped('rate_limited', 'calls')).toBe(before)
   })
 
   it('never rate-limits call:update or call:voicemail events either', () => {
@@ -423,13 +423,14 @@ describe('ConnectionManager.publishToHub — call event rate limiting (#1136)', 
     }
   })
 
-  it('still rate-limits a non-call kind group (messages) and returns false on drop', () => {
+  it('still rate-limits a non-call kind group (messages), returns false on drop and counts it', async () => {
+    const before = await dropped('rate_limited', 'messages')
     let lastResult = true
     for (let i = 0; i < 201; i++) {
       lastResult = manager.publishToHub('hub-1', KIND_MESSAGE_NEW, 'payload', 0)
     }
     expect(lastResult).toBe(false)
-    expect(incCounter).toHaveBeenCalledWith('llamenos_relay_events_dropped_total', { reason: 'rate_limited', kindGroup: 'messages' })
+    expect(await dropped('rate_limited', 'messages')).toBe(before + 1)
   })
 
   it('returns true for a normal, non-rate-limited publish', () => {

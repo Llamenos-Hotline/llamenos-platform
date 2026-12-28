@@ -110,6 +110,17 @@ groups:
       #   llamenos_calls_inbound_total       calls that entered the ringing queue
       #   llamenos_calls_answered_total      calls a volunteer answered
       #
+      # and, below, the failure counters of the rest of the caller -> volunteer
+      # path (apps/worker/routes/metrics.ts, one declared registry, every series
+      # published at 0 from boot so the first event is visible to increase()):
+      #
+      #   llamenos_calls_unroutable_total{reason}        a call that could not be routed
+      #   llamenos_telephony_webhook_errors_total        a 5xx to an authenticated provider webhook
+      #   llamenos_voip_push_failed_total{transport,reason}  a VoIP push that failed
+      #   llamenos_relay_events_dropped_total{reason,kindGroup}  a relay event never delivered
+      #   llamenos_background_task_failures_total        a fire-and-forget task that threw
+      #   llamenos_rate_limit_fail_open_total{tier}      a request admitted because the limiter failed
+      #
       # There is deliberately NO rule on the raw rejection count. A refusal
       # happens before authentication, so anyone on the internet can cause one:
       # a threshold on it is a way to wake the operator at will, and a way to
@@ -207,6 +218,155 @@ groups:
             any hub. Check the shift schedules and fallback groups, the
             telephony provider, and that volunteers' apps are receiving calls.
             Hub members are NOT notified of this by the app.
+
+      # ── Hotline failure signals (#2330): the rest of the caller -> volunteer path ──
+      #
+      # Each rule below reads a counter that only a SERVER-SIDE fault, or a fault
+      # in our own credentials with a third party, can raise. Nothing an anonymous
+      # sender can cause is alertable: a rule on a count the internet can drive is
+      # a way to wake the operator at will and to bury a real outage under noise.
+      # That is why there is NO rule on the raw webhook rejection count, on
+      # `rate_limited` relay drops, on push `device` failures, or on the
+      # `no-volunteers` / `no-available-volunteers` unroutable reasons.
+      #
+      # Every annotation names docs/runbooks/hotline-failure-signals.md. They reach
+      # the operator through the existing Alertmanager receiver; hub members are
+      # NOT notified by the app. There are no deploy-time placeholders beyond that
+      # receiver, and the windows are tunable in the role defaults.
+      - alert: CallsUnroutable
+        # Telephony failure: a genuine call reached the ringing path and the
+        # provider (or its open circuit) refused every leg. The two schedule
+        # reasons are deliberately not alerted here. A shift that covers
+        # 09:00-17:00 with no fallback group answering at 03:00 is the SCHEDULE
+        # WORKING AS WRITTEN, and only the hub knows its schedule's intent: the
+        # hub-level `routing/nobody_would_ring` incident does, and the instance
+        # cannot. An internal ringing fault is selected by the next rule.
+        expr: >-
+          sum by (job, instance) (
+            increase(llamenos_calls_unroutable_total{job="llamenos-app",reason="telephony-failure"}[{{ prometheus_failure_signal_window }}])
+          ) > 0
+        labels:
+          severity: critical
+          reason: telephony_failure
+        annotations:
+          summary: "Calls reached the app and the telephony provider could not ring anyone"
+          description: >-
+            At least one call entered the ringing path and every ring leg failed
+            or the provider circuit was open: volunteers are not being phoned.
+            Check the telephony provider's status and credentials. See
+            docs/runbooks/hotline-failure-signals.md. Hub members are NOT notified
+            of this by the app.
+
+      - alert: CallsUnroutable
+        # startParallelRinging handles its own faults and resolves, so backgroundTask
+        # cannot see them. Count the fault where it is caught, but only when no
+        # out-of-band volunteer was reached; an anonymous sender cannot drive this.
+        expr: >-
+          sum by (job, instance) (
+            increase(llamenos_calls_unroutable_total{job="llamenos-app",reason="ring-error"}[{{ prometheus_failure_signal_window }}])
+          ) > 0
+        labels:
+          severity: critical
+          reason: ring_error
+        annotations:
+          summary: "Calls reached the app and an internal fault stopped ringing"
+          description: >-
+            At least one call entered the ringing path and a database or code fault
+            stopped it before any volunteer was reached. Check the app logs for
+            "startParallelRinging failed" and the database. See
+            docs/runbooks/hotline-failure-signals.md. Hub members are NOT notified
+            of this by the app.
+
+      - alert: TelephonyWebhookErrors
+        # Counted only AFTER validateWebhook has passed: an unauthenticated
+        # request is answered 403/413 first and cannot raise it.
+        expr: >-
+          sum by (job, instance) (
+            increase(llamenos_telephony_webhook_errors_total{job="llamenos-app"}[{{ prometheus_failure_signal_window }}])
+          ) > 0
+        labels:
+          severity: critical
+        annotations:
+          summary: "The app answered a genuine provider webhook with a server error"
+          description: >-
+            An authenticated telephony provider webhook was answered with a 5xx.
+            The provider retries and then gives up, so the call is lost. This is
+            the post-authentication counterpart of the WebhookAuthOutage rules and
+            is too small a share of all requests for HighErrorRate to see. Check
+            the app logs. See docs/runbooks/hotline-failure-signals.md. Hub
+            members are NOT notified of this by the app.
+
+      - alert: VoipPushCredentialsFailing
+        # Our own APNs key / ntfy token refused. `device` failures (an app that was
+        # uninstalled) never page: they are ordinary and a stale token can be
+        # created by anyone who owns a device.
+        expr: >-
+          sum by (job, instance, transport) (
+            increase(llamenos_voip_push_failed_total{job="llamenos-app",reason="credentials"}[{{ prometheus_failure_signal_window }}])
+          ) > 0
+        labels:
+          severity: critical
+        annotations:
+          summary: "VoIP push credentials are being refused"
+          description: >-
+            The push transport named in the `transport` label (apns or ntfy)
+            refused this deployment's own credentials. No in-app volunteer is being
+            woken for an incoming call until they are renewed. See
+            docs/runbooks/hotline-failure-signals.md. Hub members are NOT notified
+            of this by the app.
+
+      - alert: RelayEventsDropped
+        # The four server-side reasons only. `rate_limited` is excluded: a client
+        # flooding a hub can cause it.
+        expr: >-
+          sum by (job, instance, reason) (
+            increase(llamenos_relay_events_dropped_total{job="llamenos-app",reason=~"no_hub|seal_failed|no_connection_manager|outbox_enqueue_failed"}[{{ prometheus_failure_signal_window }}])
+          ) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "Relay events are being dropped by a server-side fault"
+          description: >-
+            Realtime events (incoming-call rings, message and record updates) were
+            not delivered because of the fault named in the `reason` label. Clients
+            catch up on reconnect, but a ring that is dropped is a missed call. See
+            docs/runbooks/hotline-failure-signals.md. Hub members are NOT notified
+            of this by the app.
+
+      - alert: BackgroundTaskFailing
+        expr: >-
+          sum by (job, instance) (
+            increase(llamenos_background_task_failures_total{job="llamenos-app"}[{{ prometheus_failure_signal_window }}])
+          ) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "A background task started by the server has thrown"
+          description: >-
+            A fire-and-forget task (call-recording or voicemail processing, ...)
+            rejected after the request had already been answered, so nothing else
+            reported it. Check the app logs for "Background task failed". See
+            docs/runbooks/hotline-failure-signals.md. Hub members are
+            NOT notified of this by the app.
+
+      - alert: RateLimitFailingOpen
+        # The request is still served (fail-open is deliberate: refusing callers is
+        # worse than an unthrottled endpoint), so this is a warning, and it waits
+        # out a single blip: still failing after `for`.
+        expr: >-
+          sum by (job, instance, tier) (
+            increase(llamenos_rate_limit_fail_open_total{job="llamenos-app"}[5m])
+          ) > 0
+        for: {{ prometheus_rate_limit_fail_open_for }}
+        labels:
+          severity: warning
+        annotations:
+          summary: "The rate limiter is failing open"
+          description: >-
+            The rate-limit store has been failing for the tier named in the `tier`
+            label, so requests are being admitted without a throttle. Check the
+            database. See docs/runbooks/hotline-failure-signals.md. Hub members are
+            NOT notified of this by the app.
 
       - alert: HighMemoryUsage
         expr: (node_memory_MemTotal_bytes - node_memory_MemAvailable_bytes) / node_memory_MemTotal_bytes * 100 > 85

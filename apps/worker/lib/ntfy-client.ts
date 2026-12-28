@@ -23,6 +23,19 @@ export interface NtfySendOptions {
   priority: 'high' | 'default'
 }
 
+/** ntfy answered a publish with a non-success status that is not a gone endpoint. */
+export class NtfyPublishError extends Error {
+  readonly status: number
+  readonly authorizationSent: boolean
+
+  constructor(status: number, authorizationSent = false) {
+    super(`ntfy publish failed: ${status}`)
+    this.name = 'NtfyPublishError'
+    this.status = status
+    this.authorizationSent = authorizationSent
+  }
+}
+
 export class NtfyClient {
   private baseUrl: string
   private authToken: string | undefined
@@ -69,7 +82,8 @@ export class NtfyClient {
     }
 
     // Bearer token only goes to our own broker, never to an additional approved relay
-    if (this.authToken && verdict === 'own') {
+    const authorizationSent = !!this.authToken && verdict === 'own'
+    if (authorizationSent) {
       headers['Authorization'] = `Bearer ${this.authToken}`
     }
 
@@ -94,9 +108,9 @@ export class NtfyClient {
       const body = await response.text().catch(() => '')
       logger.error(`ntfy publish failed: ${response.status} ${body.slice(0, 200)}`)
       // Transient error — don't mark endpoint as stale
-      throw new Error(`ntfy publish failed: ${response.status}`)
+      throw new NtfyPublishError(response.status, authorizationSent)
     } catch (error) {
-      if (error instanceof Error && error.message.startsWith('ntfy publish failed:')) {
+      if (error instanceof NtfyPublishError) {
         throw error
       }
       // Network error — transient, retry later

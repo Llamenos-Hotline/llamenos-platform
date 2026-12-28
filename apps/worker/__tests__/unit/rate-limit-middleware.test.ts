@@ -11,17 +11,25 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { Hono } from 'hono'
 import type { AppEnv } from '@worker/types/infra'
-import { rateLimit } from '@worker/middleware/rate-limit'
+import '@worker/__tests__/mocks/llamenos-crypto-ffi'
+import { rateLimit, type RateLimitTier } from '@worker/middleware/rate-limit'
+import { scrapeValue } from '../helpers/metrics-scrape'
 
-function makeApp(checkApiRateLimit: ReturnType<typeof vi.fn>, env: Record<string, string> = {}) {
+function makeApp(
+  checkApiRateLimit: ReturnType<typeof vi.fn>,
+  env: Record<string, string> = {},
+  tier: RateLimitTier = 'strict',
+  pubkey?: string,
+) {
   const app = new Hono<AppEnv>()
   const services = { rateLimits: { checkApiRateLimit } }
 
   app.use('*', async (c, next) => {
     c.set('services', services as never)
+    if (pubkey) c.set('pubkey', pubkey)
     await next()
   })
-  app.use('*', rateLimit('strict'))
+  app.use('*', rateLimit(tier))
   app.get('/test', (c) => c.json({ ok: true }))
 
   return { app, env: { ENVIRONMENT: 'production', ...env } as unknown as Record<string, string> }
@@ -110,12 +118,39 @@ describe('rate-limit middleware — client IP trust', () => {
     expect(res.headers.get('Retry-After')).toBe('42')
   })
 
-  it('fails open when the rate-limit check itself errors', async () => {
+  it('fails open when the rate-limit check itself errors: the request is served and the failure is counted', async () => {
+    const before = await scrapeValue('llamenos_rate_limit_fail_open_total', '{tier="strict"}')
     checkApiRateLimit.mockRejectedValue(new Error('db down'))
     const { app, env } = makeApp(checkApiRateLimit)
 
     const res = await app.request('/test', {}, env as never)
 
     expect(res.status).toBe(200)
+    expect(await res.json()).toEqual({ ok: true }) // the handler ran, body passed through
+    // Asserted on the published series, not a logger spy (#2927).
+    expect(await scrapeValue('llamenos_rate_limit_fail_open_total', '{tier="strict"}')).toBe(before + 1)
+  })
+
+  it('counts a fail-open under the tier that failed (write, keyed by the authenticated pubkey)', async () => {
+    const write = () => scrapeValue('llamenos_rate_limit_fail_open_total', '{tier="write"}')
+    const strict = () => scrapeValue('llamenos_rate_limit_fail_open_total', '{tier="strict"}')
+    const [writeBefore, strictBefore] = [await write(), await strict()]
+    checkApiRateLimit.mockRejectedValue(new Error('db down'))
+    const { app, env } = makeApp(checkApiRateLimit, {}, 'write', 'a'.repeat(64))
+
+    const res = await app.request('/test', {}, env as never)
+
+    expect(res.status).toBe(200)
+    expect(await write()).toBe(writeBefore + 1)
+    expect(await strict()).toBe(strictBefore)
+  })
+
+  it('a healthy limiter counts nothing, and a limited request is a 429, not a fail-open', async () => {
+    const before = await scrapeValue('llamenos_rate_limit_fail_open_total', '{tier="strict"}')
+    const { app, env } = makeApp(checkApiRateLimit)
+    await app.request('/test', {}, env as never)
+    checkApiRateLimit.mockResolvedValue({ limited: true, retryAfterSeconds: 5 })
+    expect((await app.request('/test', {}, env as never)).status).toBe(429)
+    expect(await scrapeValue('llamenos_rate_limit_fail_open_total', '{tier="strict"}')).toBe(before)
   })
 })

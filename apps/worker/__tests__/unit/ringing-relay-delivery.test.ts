@@ -31,7 +31,8 @@ vi.mock('../../lib/voip-push', () => ({
   dispatchVoipPushFromService: vi.fn().mockResolvedValue(undefined),
 }))
 
-vi.mock('../../routes/metrics', () => ({
+vi.mock('../../routes/metrics', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../routes/metrics')>()),
   incCounter: vi.fn(),
 }))
 

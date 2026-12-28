@@ -8,11 +8,13 @@
 import type { MiddlewareHandler } from 'hono'
 import type { AppEnv } from '../types'
 import { createLogger } from '../lib/logger'
-// Import from client-ip directly, not lib/crypto — crypto.ts pulls in
-// @llamenos/crypto/ffi (bun:ffi) at module load, which a non-Bun test
-// harness importing this middleware cannot resolve (issue #1127).
+// Import from client-ip directly so caller-IP handling adds no crypto dependency.
+// The alerting recorder below is not leaf-free: routes/metrics reaches
+// @llamenos/crypto/ffi through middleware/auth, and non-Bun unit harnesses use the
+// existing ffi test alias (#1127).
 import { getClientIp } from '../lib/client-ip'
 import { devSurfaceRequestAuthorized } from '../lib/dev-surfaces'
+import { recordRateLimitFailOpen } from '../routes/metrics'
 
 const log = createLogger('rate-limit')
 
@@ -114,8 +116,13 @@ export function rateLimit(tier: RateLimitTier): MiddlewareHandler<AppEnv> {
         )
       }
     } catch (err) {
-      // Fail open — rate limiting is defense-in-depth, not primary auth
+      // Fail open — rate limiting is defense-in-depth, not primary auth.
+      // Still a failure: counted (`llamenos_rate_limit_fail_open_total`, read by the
+      // `RateLimitFailingOpen` alert) so a limiter that is silently off is visible.
+      // Readiness is deliberately NOT degraded: that would refuse the callers the
+      // fail-open exists to admit.
       log.error('Rate limit check failed, allowing request', { tier, error: String(err) })
+      recordRateLimitFailOpen(tier)
     }
 
     return next()

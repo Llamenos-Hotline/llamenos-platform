@@ -19,7 +19,7 @@ import { processVoicemailRecording } from '../services/voicemail'
 import { publishEvent } from '../lib/ws-events'
 import { KIND_CALL_UPDATE, KIND_CALL_VOICEMAIL, KIND_PRESENCE_UPDATE } from '@shared/event-kinds'
 import { createLogger } from '../lib/logger'
-import { incCounter } from './metrics'
+import { incCounter, recordRateLimitFailOpen, recordTelephonyWebhookError } from './metrics'
 import { backgroundTask } from '../lib/hono-compat'
 import { checkWebhookReplay } from '../services/webhook-replay'
 import { getDb } from '../db'
@@ -478,13 +478,33 @@ async function validateWebhook(c: Context<AppEnv>, next: Next) {
   // told apart by Twilio's signed URL (its `round`) and Plivo's signed nonce.
   // Anything unsigned in the key would let a captured request be replayed with
   // that part changed.
-  const isFirst = await checkWebhookReplay(getDb(), 'telephony', await adapter.webhookReplayKey(c.req.raw), 300)
-  if (!isFirst) {
-    logger.info('Telephony webhook replay detected, returning idempotent 200')
-    return c.text('OK', 200)
+  //
+  // Everything from the replay claim onward is post-authentication. A thrown
+  // replay/database error and a 5xx returned by the handler are therefore the
+  // same operational signal, and each request must increment it exactly once.
+  try {
+    const isFirst = await checkWebhookReplay(getDb(), 'telephony', await adapter.webhookReplayKey(c.req.raw), 300)
+    if (!isFirst) {
+      logger.info('Telephony webhook replay detected, returning idempotent 200')
+      return c.text('OK', 200)
+    }
+
+    await next()
+
+    // A handler error that Hono has already turned into a response is counted here;
+    // one that propagates is counted by the catch and rethrown for Hono to answer.
+    if (c.res.status >= 500) recordTelephonyWebhookError()
+  } catch (err) {
+    recordTelephonyWebhookError()
+    throw err
   }
 
-  await next()
+  // The request is authenticated inside the block above (the provider's signature
+  // checked out), so a 5xx is OUR fault answered to OUR provider: the provider
+  // retries, then gives up. Counted here rather than from a router-wide wrapper so
+  // that nothing an anonymous sender can do (every refusal above is 403/413) can
+  // raise it. `HighErrorRate` cannot see this: it is instance-wide, and webhook
+  // volume is dwarfed by admin traffic.
 }
 
 // --- Step 1: Incoming call -> hub lookup -> ban check -> language menu ---
@@ -622,11 +642,20 @@ telephony.post('/language-selected',
 
   let rateLimited = false
   if (spamSettings.rateLimitEnabled) {
-    const rlResult = await services.rateLimits.checkRateLimit({
-      key: `phone:${hubId}:${callerRateLimitDigest(callerNumber)}`,
-      maxPerMinute: spamSettings.maxCallsPerMinute,
-    })
-    rateLimited = rlResult.limited
+    // Fails OPEN, like the tier middleware: the per-caller limit is spam
+    // mitigation, and a rate-limit store that throws must not turn into a 500 that
+    // drops a caller who may be in crisis. The failure is counted and alerted on
+    // (`RateLimitFailingOpen`), never swallowed silently (#3511).
+    try {
+      const rlResult = await services.rateLimits.checkRateLimit({
+        key: `phone:${hubId}:${callerRateLimitDigest(callerNumber)}`,
+        maxPerMinute: spamSettings.maxCallsPerMinute,
+      })
+      rateLimited = rlResult.limited
+    } catch (err) {
+      logger.error('Per-caller rate limit check failed, admitting the caller', err, { callSid, hubId })
+      recordRateLimitFailOpen('webhook')
+    }
   }
 
   // Over the per-number limit: the hub's over-limit action, and an incident

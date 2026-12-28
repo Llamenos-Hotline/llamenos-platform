@@ -161,6 +161,35 @@ describe('GET /prometheus', () => {
     expect(text).toContain('llamenos_uptime_seconds')
   })
 
+  it.each([
+    ['a wrong token of the same length', 'secret-tokeX'],
+    ['a wrong token of a different length', 'secret-token-and-more'],
+    ['a prefix of the token', 'secret'],
+    ['an empty token', ''],
+  ])('rejects %s with 401', async (_label, presented) => {
+    const { app } = makeApp({ env: { METRICS_SCRAPE_TOKEN: 'secret-token' } })
+
+    const res = await app.request('/prometheus', {
+      headers: { Authorization: `Bearer ${presented}` },
+    })
+    expect(res.status).toBe(401)
+    expect(await res.text()).not.toContain('llamenos_uptime_seconds')
+  })
+
+  it('compares the scrape token through the constant-time digest helper, not ===', async () => {
+    const timing = await import('@worker/lib/timing-safe')
+    const spy = vi.spyOn(timing, 'timingSafeCompareDigest')
+    try {
+      const { app } = makeApp({ env: { METRICS_SCRAPE_TOKEN: 'secret-token' } })
+      await app.request('/prometheus', { headers: { Authorization: 'Bearer wrong' } })
+      await app.request('/prometheus', { headers: { Authorization: 'Bearer secret-token' } })
+      expect(spy).toHaveBeenCalledTimes(2)
+      expect(spy).toHaveBeenNthCalledWith(1, 'wrong', 'secret-token')
+    } finally {
+      spy.mockRestore()
+    }
+  })
+
   it('returns 401 when no scrape token configured and no pubkey', async () => {
     // Override to simulate missing auth context
     const app2 = new Hono<AppEnv>()
@@ -198,7 +227,7 @@ describe('GET /prometheus', () => {
   it('includes circuit breaker metrics when available', async () => {
     const { getAllCircuitBreakerMetrics } = await import('@worker/lib/circuit-breaker')
     vi.mocked(getAllCircuitBreakerMetrics).mockReturnValueOnce([
-      { name: 'twilio', state: 'open', totalRequests: 50, totalSuccesses: 40, totalFailures: 10, totalRejections: 5, recentFailures: 3, failureThreshold: 5, resetTimeoutMs: 60000, lastStateChangeTime: Date.now(), uptimeSinceLastChange: 1000 },
+      { name: 'twilio', metricsName: 'twilio', state: 'open', totalRequests: 50, totalSuccesses: 40, totalFailures: 10, totalRejections: 5, recentFailures: 3, failureThreshold: 5, resetTimeoutMs: 60000, lastStateChangeTime: Date.now(), uptimeSinceLastChange: 1000 },
     ])
 
     const { app } = makeApp({ env: {}, permissions: ['*'] })

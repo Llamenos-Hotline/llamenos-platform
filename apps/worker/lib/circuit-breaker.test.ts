@@ -221,6 +221,23 @@ describe('getCircuitBreaker / getAllCircuitBreakerMetrics', () => {
     expect(names).toContain('metrics-b')
   })
 
+  it('exports under metricsName, defaulting to the registry name, without losing per-key isolation', async () => {
+    const plain = getCircuitBreaker({ name: 'plain-breaker' })
+    expect(plain.getMetrics().metricsName).toBe('plain-breaker')
+
+    const a = getCircuitBreaker({ name: 'grouped:hub-a', metricsName: 'grouped', failureThreshold: 1, resetTimeoutMs: 999_999 })
+    const b = getCircuitBreaker({ name: 'grouped:hub-b', metricsName: 'grouped', failureThreshold: 1, resetTimeoutMs: 999_999 })
+    expect(a).not.toBe(b)
+    expect(a.getMetrics().metricsName).toBe('grouped')
+    expect(a.getMetrics().name).toBe('grouped:hub-a')
+
+    await a.execute(() => Promise.reject(new Error('hub A provider down'))).catch(() => {})
+    expect(a.getState()).toBe('open')
+    // Opening hub A's breaker leaves hub B's working: grouping is an export concern only.
+    await expect(b.execute(async () => 'ok')).resolves.toBe('ok')
+    expect(b.getState()).toBe('closed')
+  })
+
   it('resetAllCircuitBreakers sets all to closed', async () => {
     const cb = getCircuitBreaker({ name: 'reset-test', failureThreshold: 1, resetTimeoutMs: 999_999 })
     await cb.execute(() => Promise.reject(new Error('x'))).catch(() => {})

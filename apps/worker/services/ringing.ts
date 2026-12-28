@@ -8,7 +8,7 @@ import { KIND_CALL_RING } from '@shared/event-kinds'
 import { createLogger } from '../lib/logger'
 import { withRetry, isRetryableError } from '../lib/retry'
 import { getCircuitBreaker, CircuitOpenError } from '../lib/circuit-breaker'
-import { incCounter } from '../routes/metrics'
+import { incCounter, recordCallUnroutable } from '../routes/metrics'
 import { sealCallerNumber } from '../lib/crypto'
 import { resolveHubPermissions } from '@shared/permissions'
 import { listReachableVolunteerEndpoints, volunteerRingEndpoint, volunteerSipUsername } from '../telephony/registrar'
@@ -42,7 +42,7 @@ function reportUnroutableCall(
   detail: string,
 ): void {
   logger.error(`${detail} — caller will get no answer`, { callSid, hubId, reason })
-  incCounter('llamenos_calls_unroutable_total', { reason })
+  recordCallUnroutable(reason)
 }
 
 type RingableUser = RingCandidate
@@ -479,9 +479,13 @@ export async function startParallelRinging(
       // One breaker per hub: each hub has its own provider account, so one hub's broken
       // credentials or outage (which now count as failures — #1136) must not open the
       // circuit for every other hub's calls.
+      //
+      // Keyed per hub, EXPORTED once: `metricsName` groups every hub's breaker into one
+      // series (worst state, open count), so a hub id never reaches a metric label.
       const breakerName = `telephony:ringVolunteers:${hubId}`
       const breaker = getCircuitBreaker({
         name: breakerName,
+        metricsName: 'telephony:ringVolunteers',
         failureThreshold: 5,
         resetTimeoutMs: 30_000,
         // getCircuitBreaker is a singleton keyed by name, so this only takes effect the
@@ -578,7 +582,7 @@ export async function startParallelRinging(
             err,
             { callSid, hubId, attempted: volunteersWithTokens.length + appTargetsWithTokens.length },
           )
-          incCounter('llamenos_calls_unroutable_total', { reason: 'telephony-failure' })
+          recordCallUnroutable('telephony-failure')
           // browserVoip volunteers, if any, were already notified over the relay/VoIP
           // push above and may still answer — only report total failure when nobody was
           // reached by any channel.
@@ -592,6 +596,7 @@ export async function startParallelRinging(
         // and VoIP push above already went out, so those volunteers were notified and
         // may still answer — do not report nobody was reached.
         logger.error('startParallelRinging failed', err)
+        if (notifiedOutOfBand === 0) recordCallUnroutable('ring-error')
         return {
           ringing: notifiedOutOfBand > 0,
           reason: 'error',
@@ -602,6 +607,7 @@ export async function startParallelRinging(
     return { ringing: true, volunteersNotified: available.length }
   } catch (err) {
     logger.error('startParallelRinging failed', err)
+    recordCallUnroutable('ring-error')
     return { ringing: false, reason: 'error', volunteersNotified: 0 }
   }
 }
