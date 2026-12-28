@@ -287,6 +287,7 @@ export const SCENARIOS: Readonly<Record<string, Record<string, unknown>>> = {
     observability_enabled: true,
     kamailio_enabled: true,
     llamenos_ntfy_enabled: true,
+    healthcheck_ntfy_token: 'example-healthcheck-ntfy-token',
     llamenos_coturn_enabled: true,
     turn_listening_ip: '192.0.2.10',
     turn_relay_ip: '192.0.2.11',
