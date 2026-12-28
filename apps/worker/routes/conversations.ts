@@ -22,6 +22,7 @@ import { incCounter } from './metrics'
 import type { Services } from '../services'
 import { createLogger } from '../lib/logger'
 import { resourceInPathHub } from '../lib/hub-scope'
+import { conversationVisibility, mayReadConversation, type ConversationCaller } from '../lib/conversation-access'
 import { devSurfacesEnabled } from '../lib/dev-surfaces'
 import { ServiceError } from '../services/service-error'
 import { V2RejectedError } from '../services/group-keys'
@@ -59,6 +60,11 @@ const conversationInPathHub = resourceInPathHub({
 })
 conversations.use('/:id/*', conversationInPathHub)
 
+/** The request's caller, as the access rule (`lib/conversation-access`) reads it. */
+function callerOf(c: Context<AppEnv>): ConversationCaller {
+  return { pubkey: c.get('pubkey'), permissions: c.get('permissions'), user: c.get('user') }
+}
+
 /** Dispatch push notification to a specific user (Epic 86) */
 function dispatchPushToUser(
   env: AppEnv['Bindings'],
@@ -75,21 +81,6 @@ function dispatchPushToUser(
   } catch (e) {
     logger.error('Push dispatch setup failed', e)
   }
-}
-
-/**
- * The channels whose waiting queue a member without `conversations:read-all`
- * may see: those their hub permissions let them claim, narrowed to their own
- * configured channels when they have set any, and none at all when messaging
- * is off for them. The same three gates `POST /:id/claim` applies, so the list
- * never offers a conversation the claim would refuse. Empty means NO waiting
- * conversation — never "unfiltered".
- */
-function visibleWaitingChannels(permissions: string[], user: AppEnv['Variables']['user']): string[] {
-  if (user.messagingEnabled === false) return []
-  const claimable = getClaimableChannels(permissions)
-  const own = user.supportedMessagingChannels
-  return own && own.length > 0 ? claimable.filter(ch => (own as readonly string[]).includes(ch)) : claimable
 }
 
 /**
@@ -120,7 +111,6 @@ conversations.get('/',
   validator('query', listConversationsQuerySchema),
   async (c) => {
     const services = c.get('services')
-    const permissions = c.get('permissions')
     const query = c.req.valid('query')
 
     const result = await services.conversations.list({
@@ -131,9 +121,7 @@ conversations.get('/',
       // Never reports: those are listed by /reports under the reports permissions.
       type: 'conversation',
       contactHash: query.contactHash,
-      visibleTo: checkPermission(permissions, 'conversations:read-all')
-        ? undefined
-        : { pubkey: c.get('pubkey'), waitingChannels: visibleWaitingChannels(permissions, c.get('user')) },
+      visibleTo: conversationVisibility(callerOf(c)),
       limit: query.limit,
       offset: (query.page - 1) * query.limit,
     })
@@ -222,33 +210,13 @@ conversations.get('/:id',
   async (c) => {
     const services = c.get('services')
     const id = c.req.param('id')
-    const pubkey = c.get('pubkey')
-    const permissions = c.get('permissions')
-    const canReadAll = checkPermission(permissions, 'conversations:read-all')
 
     const conv = await services.conversations.getByIdForHub(id, requireHubId(c))
-
-    // Non-admins can only view their assigned or waiting conversations
-    if (!canReadAll && conv.assignedTo !== pubkey && conv.status !== 'waiting') {
-      return c.json({ error: 'Forbidden' }, 403)
-    }
+    if (!mayReadConversation(callerOf(c), conv)) return c.json({ error: 'Forbidden' }, 403)
 
     return c.json(toConversationResponse(conv))
   },
 )
-
-/**
- * Whether the caller may read a conversation: `conversations:read-all`, its
- * assignee, or — while it waits — a responder on its channel. The same set the
- * thread key is sealed to (`threadReadersFor`), so the route never serves a
- * thread its own keys would not open for the caller.
- */
-function mayReadConversation(c: Context<AppEnv>, conv: { assignedTo: string | null; status: string; channelType: string }): boolean {
-  const permissions = c.get('permissions')
-  if (checkPermission(permissions, 'conversations:read-all')) return true
-  if (conv.assignedTo === c.get('pubkey')) return true
-  return conv.status === 'waiting' && visibleWaitingChannels(permissions, c.get('user')).includes(conv.channelType)
-}
 
 /**
  * GET /conversations/:id/thread-keys — every thread-key generation (wire §2.7).
@@ -269,7 +237,7 @@ conversations.get('/:id/thread-keys',
     const services = c.get('services')
     const id = c.req.param('id')
     const conv = await services.conversations.getByIdForHub(id, requireHubId(c))
-    if (!mayReadConversation(c, conv)) return c.json({ error: 'Forbidden' }, 403)
+    if (!mayReadConversation(callerOf(c), conv)) return c.json({ error: 'Forbidden' }, 403)
     return c.json({ generations: await services.conversations.threadGenerations(id) } satisfies ThreadGenerationsResponse)
   },
 )
@@ -296,7 +264,7 @@ conversations.post('/:id/thread-keys',
     const services = c.get('services')
     const id = c.req.param('id')
     const conv = await services.conversations.getByIdForHub(id, requireHubId(c))
-    if (!mayReadConversation(c, conv)) return c.json({ error: 'Forbidden' }, 403)
+    if (!mayReadConversation(callerOf(c), conv)) return c.json({ error: 'Forbidden' }, 403)
     const { generation } = c.req.valid('json')
     await services.conversations.putThreadGeneration(id, c.get('pubkey'), generation)
     // Open threads re-read their keys now, not on their next refresh. The
@@ -338,7 +306,7 @@ conversations.get('/:id/messages',
 
     // Verify access
     const conv = await services.conversations.getByIdForHub(id, requireHubId(c))
-    if (!mayReadConversation(c, conv)) {
+    if (!mayReadConversation(callerOf(c), conv)) {
       return c.json({ error: 'Forbidden' }, 403)
     }
 

@@ -407,11 +407,28 @@ describe('conversations route', () => {
       expect(res.status).toBe(403)
     })
 
-    it('allows viewing waiting conversations without assignment', async () => {
+    it('allows viewing a waiting conversation on a channel the caller may claim', async () => {
       const getSpy = vi.fn().mockResolvedValue(convRow({
         id: 'conv-1',
         assignedTo: null,
         status: 'waiting',
+        channelType: 'sms',
+      }))
+      const app = createTestApp({
+        permissions: ['conversations:read-assigned', 'conversations:claim', 'conversations:claim-sms'],
+        services: { conversations: { getById: getSpy } },
+      })
+
+      const res = await app.request('/conv-1')
+      expect(res.status).toBe(200)
+    })
+
+    it('refuses a waiting conversation without the permission for its channel (#3726)', async () => {
+      const getSpy = vi.fn().mockResolvedValue(convRow({
+        id: 'conv-1',
+        assignedTo: null,
+        status: 'waiting',
+        channelType: 'sms',
       }))
       const app = createTestApp({
         permissions: ['conversations:read-assigned'],
@@ -419,7 +436,7 @@ describe('conversations route', () => {
       })
 
       const res = await app.request('/conv-1')
-      expect(res.status).toBe(200)
+      expect(res.status).toBe(403)
     })
 
     it('allows admin to view any conversation', async () => {
