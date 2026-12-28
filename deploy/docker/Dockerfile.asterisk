@@ -21,7 +21,7 @@
 ARG ASTERISK_VERSION=22.10.1
 
 # ── Build the resolver module ────────────────────────────────────────────────
-FROM debian:trixie@sha256:3cda3ca472ce45507a5109c6a3907093e24d9ae67d55954c9a07a45665dafba2 AS resolver-builder
+FROM debian:trixie@sha256:db311a288aef4e4e0a3c2c1de9a948150774c7a16ac449fc117c899faff8902c AS resolver-builder
 ARG ASTERISK_VERSION
 ARG ASTERISK_SHA256=0953564c44fa49827f3c9d70ca6e80db83828c9848440852c6be44c961855353
 ARG DEBIAN_FRONTEND=noninteractive
@@ -82,7 +82,7 @@ RUN menuselect/menuselect --disable-category MENUSELECT_RES menuselect.makeopts 
 #
 # 8 kHz mono 16-bit PCM is the one WAV layout Asterisk's format_wav reads
 # (16 kHz needs the `.wav16` extension).
-FROM debian:trixie@sha256:3cda3ca472ce45507a5109c6a3907093e24d9ae67d55954c9a07a45665dafba2 AS pbx-audio
+FROM debian:trixie@sha256:db311a288aef4e4e0a3c2c1de9a948150774c7a16ac449fc117c899faff8902c AS pbx-audio
 ARG DEBIAN_FRONTEND=noninteractive
 RUN apt-get update \
     && apt-get install -y --no-install-recommends python3-minimal \
