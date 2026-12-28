@@ -95,6 +95,41 @@ provider's status, and that volunteers' apps are receiving calls. One caller who
 hung up before pickup is enough on a quiet line; raise the minimum if that is
 your normal.
 
+## A signed webhook that names the wrong hub
+
+A mid-call webhook names its hub in `?hub=`, which whoever sends it chooses,
+and two hubs on one provider account verify with the same secret. So the app
+records the hub it accepted each call for at `/incoming` (`call_hubs`, kept
+about an hour, then the call's own rows carry it) and refuses every later
+webhook about that call that names another hub, or none. A webhook about a call
+it never accepted is refused too. `/incoming` is not affected: it takes the hub
+from the number dialled.
+
+These webhooks **passed** their signature check, so they are not in the
+rejection counter above and neither alert there fires for them. The caller, if
+there is one, is hung up; `/voicemail-recording` gets a 403. Every refusal reads
+the same to the sender.
+
+| Where | What |
+|---|---|
+| `llamenos_telephony_call_hub_refused_total{route, reason}` | `reason` is `other_hub` (the call is recorded for another hub), `unknown_call` (no hub recorded for it) or `no_hub` (the URL names none) |
+| Incident | `provider-auth`, kind `call_hub_mismatch`: on the hub the call is recorded for, or on the platform when no hub is |
+| App log | `does not match the hub its call is recorded for`, with the route and reason |
+
+A healthy deployment counts none. When it does count:
+
+1. **`other_hub` or `no_hub` on real calls.** A callback URL at the provider
+   (console, application or SIP bridge configuration) carries another hub's
+   `?hub=`, or none. Re-run that hub's provider setup so it registers its own.
+2. **`unknown_call` on real calls.** `/incoming` is not reaching the app for
+   these calls, or the provider names the call differently on later webhooks.
+3. **No matching call at the provider.** Someone holding a provider account's
+   signing secret is sending requests. Rotate it.
+
+A completed voicemail recording for a call nothing records is deleted at the
+provider (`llamenos_orphan_call_recording_total`); one for a recorded call is
+left for that hub's own callback.
+
 ## Placeholders: the complete list
 
 A fresh checkout gets working alerts after filling **only** these. Nothing else
