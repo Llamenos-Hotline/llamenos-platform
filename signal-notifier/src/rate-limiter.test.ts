@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'vitest'
+import { describe, expect, test, vi } from 'vitest'
 import { RateLimiter } from './rate-limiter'
 
 describe('RateLimiter', () => {
@@ -77,5 +77,33 @@ describe('RateLimiter', () => {
     // After eviction + re-insert there is exactly 1 fresh entry (not the old one)
     const stored = (limiter as any).windows.get('evict-me') as number[]
     expect(stored).toHaveLength(1)
+  })
+
+  test('the store stays bounded: keys past maxKeys share one bucket', () => {
+    const limiter = new RateLimiter(2, 60_000, 3)
+    for (const k of ['a', 'b', 'c']) expect(limiter.check(k)).toBe(true)
+    // Store is full of live keys: a flood of distinct keys cannot grow it...
+    for (let i = 0; i < 50; i++) limiter.check(`flood-${i}`)
+    expect((limiter as any).windows.size).toBeLessThanOrEqual(4)
+    // ...and cannot buy a fresh allowance: the overflow bucket is exhausted.
+    expect(limiter.check('another-new-key')).toBe(false)
+    // Existing keys keep their own bucket.
+    expect(limiter.check('a')).toBe(true)
+    expect(limiter.check('a')).toBe(false)
+  })
+
+  test('a full store sweeps expired keys before overflowing', async () => {
+    vi.useFakeTimers()
+    try {
+      const limiter = new RateLimiter(1, 100, 2)
+      limiter.check('a')
+      limiter.check('b')
+      vi.advanceTimersByTime(2_000)
+      expect(limiter.check('c')).toBe(true)
+      expect(limiter.check('c')).toBe(false)
+      expect((limiter as any).windows.size).toBe(1)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

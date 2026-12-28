@@ -1,3 +1,5 @@
+import { parseTrustedProxies, TrustedProxies } from './client-address'
+
 /**
  * One name end to end (#3340). The previous names are NOT read — no fallback, no
  * default — so a deployment still setting one gets nothing from it. Silence is the
@@ -42,6 +44,12 @@ export interface NotifierConfig {
   bridgeUrl: string
   bridgeApiKey: string
   registeredNumber: string
+  /**
+   * Peers (IPs or CIDR ranges) whose X-Forwarded-For / X-Real-IP the rate limiter may
+   * believe. Empty by default: the sidecar is not behind a proxy in a supported
+   * deployment, so the transport peer address is the client (#3555).
+   */
+  trustedProxies: string[]
 }
 
 export class ConfigError extends Error {}
@@ -82,6 +90,12 @@ export function loadConfig(env: Record<string, string | undefined>): NotifierCon
     throw new ConfigError('SIGNAL_NOTIFIER_AT_REST_SECRET_PREVIOUS must differ from SIGNAL_NOTIFIER_AT_REST_SECRET')
   }
   if (!databaseUrl) throw new ConfigError('DATABASE_URL is required')
+  const trustedProxies = parseTrustedProxies(env.SIGNAL_NOTIFIER_TRUSTED_PROXIES)
+  try {
+    new TrustedProxies(trustedProxies)
+  } catch (err) {
+    throw new ConfigError(`SIGNAL_NOTIFIER_TRUSTED_PROXIES: ${err instanceof Error ? err.message : 'invalid'}`)
+  }
 
   return {
     port: Number(env.PORT ?? 3100),
@@ -94,5 +108,6 @@ export function loadConfig(env: Record<string, string | undefined>): NotifierCon
     bridgeUrl: env.SIGNAL_BRIDGE_URL ?? 'http://signal-cli-rest-api:8080',
     bridgeApiKey: env.SIGNAL_BRIDGE_API_KEY ?? '',
     registeredNumber: env.SIGNAL_REGISTERED_NUMBER ?? '',
+    trustedProxies,
   }
 }

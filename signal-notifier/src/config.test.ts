@@ -90,4 +90,21 @@ describe('loadConfig', () => {
     const { SIGNAL_NOTIFIER_BEARER_TOKEN: _omit, ...env } = VALID
     expect(() => loadConfig({ ...env, NOTIFIER_API_KEY: 'x' })).toThrow(/rename it to SIGNAL_NOTIFIER_BEARER_TOKEN/)
   })
+
+  test('trusts no proxy by default', () => {
+    expect(loadConfig(VALID).trustedProxies).toEqual([])
+  })
+
+  test('reads SIGNAL_NOTIFIER_TRUSTED_PROXIES as addresses and CIDR ranges', () => {
+    expect(loadConfig({ ...VALID, SIGNAL_NOTIFIER_TRUSTED_PROXIES: '10.0.0.2, 172.16.0.0/12' }).trustedProxies).toEqual([
+      '10.0.0.2',
+      '172.16.0.0/12',
+    ])
+  })
+
+  test('refuses an unparseable trusted proxy rather than trusting nothing silently', () => {
+    expect(() => loadConfig({ ...VALID, SIGNAL_NOTIFIER_TRUSTED_PROXIES: 'caddy' })).toThrow(
+      /SIGNAL_NOTIFIER_TRUSTED_PROXIES: 'caddy' is not an IP address or CIDR range/,
+    )
+  })
 })

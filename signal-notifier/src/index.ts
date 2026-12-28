@@ -5,6 +5,7 @@ import { AuditLogger } from './audit'
 import { createConnection } from './db/connection'
 import { signalIdentifiers } from './db/schema'
 import type { BridgeConfig } from './signal-client'
+import { TrustedProxies } from './client-address'
 import { buildHealthRoute } from './health'
 import { legacyNamesNotice, legacyNamesSet, loadConfig, type NotifierConfig } from './config'
 import { sql } from 'drizzle-orm'
@@ -84,7 +85,7 @@ const app = new Hono()
 app.route('/', buildHealthRoute(() => db.select({ n: sql<number>`1` }).from(signalIdentifiers).limit(0)))
 
 // Notifier endpoints
-const notifierRoutes = buildRoutes(authConfig, tokenSecret, store, bridgeCfg, audit)
+const notifierRoutes = buildRoutes(authConfig, tokenSecret, store, bridgeCfg, audit, undefined, new TrustedProxies(config.trustedProxies))
 app.route('/api', notifierRoutes)
 
 /** Max time to wait for in-flight requests before closing their connections anyway. */

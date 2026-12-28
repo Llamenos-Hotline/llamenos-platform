@@ -1054,6 +1054,9 @@ services:
       # new one, and the sidecar re-encrypts the store at boot.
       - "SIGNAL_NOTIFIER_AT_REST_SECRET=${SIGNAL_NOTIFIER_AT_REST_SECRET:-}"
       - SIGNAL_NOTIFIER_AT_REST_SECRET_PREVIOUS=${SIGNAL_NOTIFIER_AT_REST_SECRET_PREVIOUS:-}
+      # Peers whose X-Forwarded-For / X-Real-IP the rate limiter may believe (IPs or
+      # CIDRs). Empty = trust none: it keys on the connection's peer address (#3555).
+      - SIGNAL_NOTIFIER_TRUSTED_PROXIES=${SIGNAL_NOTIFIER_TRUSTED_PROXIES:-}
       # Its OWN database role (#2147), not the owner the app uses: llamenos_notifier
       # owns the signal_notifier schema and nothing else, so a compromised sidecar
       # — the one service that holds decryptable volunteer Signal identifiers —

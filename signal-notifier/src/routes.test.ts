@@ -4,6 +4,7 @@ import { buildRoutes, type AuthConfig } from './routes'
 import { IdentifierStore } from './store'
 import { AuditLogger } from './audit'
 import { RateLimiter } from './rate-limiter'
+import { TrustedProxies } from './client-address'
 import { createTestDb } from './test-helpers'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
@@ -220,6 +221,41 @@ describe('notifier routes (PostgreSQL)', () => {
     expect((await app.fetch(makeReq())).status).toBe(200)
     expect((await app.fetch(makeReq())).status).toBe(200)
     expect((await app.fetch(makeReq())).status).toBe(429)
+  })
+
+  describe('rate-limit key (#3555)', () => {
+    const peerEnv = (address: string) => ({ requestIP: () => ({ address }) })
+    const checkFrom = (app: ReturnType<typeof createApp>, address: string, headers: Record<string, string> = {}) =>
+      app.fetch(
+        new Request('http://localhost/check/any-hash', { headers: { authorization: `Bearer ${API_KEY}`, ...headers } }),
+        peerEnv(address),
+      )
+
+    test('varying X-Forwarded-For / X-Real-IP does not buy a fresh bucket', async () => {
+      const app = createApp(undefined, { check: new RateLimiter(2, 60_000) } as any)
+      expect((await checkFrom(app, '203.0.113.5', { 'x-forwarded-for': '1.1.1.1' })).status).toBe(200)
+      expect((await checkFrom(app, '203.0.113.5', { 'x-forwarded-for': '2.2.2.2', 'x-real-ip': '3.3.3.3' })).status).toBe(200)
+      expect((await checkFrom(app, '203.0.113.5', { 'x-forwarded-for': '4.4.4.4' })).status).toBe(429)
+    })
+
+    test('different peers still have independent buckets', async () => {
+      const app = createApp(undefined, { check: new RateLimiter(1, 60_000) } as any)
+      expect((await checkFrom(app, '203.0.113.5')).status).toBe(200)
+      expect((await checkFrom(app, '203.0.113.6')).status).toBe(200)
+      expect((await checkFrom(app, '203.0.113.5')).status).toBe(429)
+    })
+
+    test('a configured trusted proxy’s forwarded client address is the key', async () => {
+      const app = buildRoutes(
+        auth, TOKEN_SECRET, store,
+        { bridgeUrl: 'http://signal-bridge:8080', bridgeApiKey: 'bridge-key', registeredNumber: '+15550000000' },
+        audit, { check: new RateLimiter(1, 60_000) }, new TrustedProxies(['10.0.0.2']),
+      )
+      const via = (client: string) => checkFrom(app as any, '10.0.0.2', { 'x-forwarded-for': client })
+      expect((await via('198.51.100.1')).status).toBe(200)
+      expect((await via('198.51.100.2')).status).toBe(200)
+      expect((await via('198.51.100.1')).status).toBe(429)
+    })
   })
 
   test('rate limiting on /unregister/:hash', async () => {

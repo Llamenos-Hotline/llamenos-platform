@@ -6,6 +6,7 @@ import type { BridgeConfig } from './signal-client'
 import { ExpirationTracker, sendSignalMessage } from './signal-client'
 import { RateLimiter } from './rate-limiter'
 import type { AuditLogger } from './audit'
+import { clientKey, TrustedProxies } from './client-address'
 
 const RegisterClientSchema = z.object({
   token: z.string().min(1),
@@ -91,7 +92,8 @@ export function buildRoutes(
   store: IdentifierStore,
   bridgeCfg: BridgeConfig,
   audit: AuditLogger,
-  rateLimiter?: Partial<RateLimiters>
+  rateLimiter?: Partial<RateLimiters>,
+  trustedProxies: TrustedProxies = new TrustedProxies()
 ): Hono {
   const app = new Hono()
   const registerLimiter = rateLimiter?.register ?? new RateLimiter(10, 60_000)
@@ -101,7 +103,7 @@ export function buildRoutes(
   const expirations = new ExpirationTracker()
 
   app.post('/register-client', async (c) => {
-    const clientIp = c.req.header('x-forwarded-for') ?? c.req.header('x-real-ip') ?? 'unknown'
+    const clientIp = clientKey(c, trustedProxies)
 
     if (!registerLimiter.check(clientIp)) {
       await audit.log({ action: 'rate_limited', success: false, route: 'register' })
@@ -135,7 +137,7 @@ export function buildRoutes(
   })
 
   app.get('/check/:hash', async (c) => {
-    const clientIp = c.req.header('x-forwarded-for') ?? c.req.header('x-real-ip') ?? 'unknown'
+    const clientIp = clientKey(c, trustedProxies)
 
     if (!checkLimiter.check(clientIp)) {
       await audit.log({ action: 'rate_limited', success: false, route: 'check' })
@@ -148,7 +150,7 @@ export function buildRoutes(
   })
 
   app.delete('/unregister/:hash', async (c) => {
-    const clientIp = c.req.header('x-forwarded-for') ?? c.req.header('x-real-ip') ?? 'unknown'
+    const clientIp = clientKey(c, trustedProxies)
 
     if (!unregisterLimiter.check(clientIp)) {
       await audit.log({ action: 'rate_limited', success: false, route: 'unregister' })
@@ -162,7 +164,7 @@ export function buildRoutes(
   })
 
   app.post('/notify', async (c) => {
-    const clientIp = c.req.header('x-forwarded-for') ?? c.req.header('x-real-ip') ?? 'unknown'
+    const clientIp = clientKey(c, trustedProxies)
 
     if (!notifyLimiter.check(clientIp)) {
       await audit.log({ action: 'rate_limited', success: false, route: 'notify' })
