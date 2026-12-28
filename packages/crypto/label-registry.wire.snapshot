@@ -153,3 +153,10 @@
 134	llamenos:v2-file-segment-key:v1
 135	llamenos:v2-file-segment:v1
 136	llamenos:v2-file-sig:v1
+137	llamenos:conversation-contact-seal:v1
+138	llamenos:blast-subscriber-seal:v1
+139	llamenos:signal-queue-recipient-seal:v1
+140	llamenos:signal-queue-body-seal:v1
+141	llamenos:provider-credential-seal:v1
+142	llamenos:messaging-secrets-seal:v1
+143	llamenos:provider-registration-seal:v1
