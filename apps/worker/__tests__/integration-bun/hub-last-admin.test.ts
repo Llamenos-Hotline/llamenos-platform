@@ -44,7 +44,7 @@ const DATABASE_URL = requireDatabaseUrl()
 const db = createDatabase(DATABASE_URL)
 const identity = new IdentityService(db)
 const settings = createSettingsDomain(db)
-const erasure = new ErasureService(db)
+const erasure = new ErasureService(db, undefined, '1a'.repeat(32))
 const audit = new AuditService(db)
 
 const suite = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`

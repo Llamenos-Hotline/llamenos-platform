@@ -70,7 +70,9 @@ const sealed = (tag: string) => ({
 
 let services: Services
 
-beforeAll(() => {
+beforeAll(async () => {
+  // The acting admin is a real account: an audit append for an actor with no user row is refused (#3672).
+  await fresh.db.insert(schema.users).values([{ pubkey: ADMIN }, { pubkey: VOLUNTEER }]).onConflictDoNothing()
   services = createServices(fresh.db, {
     hmacSecret: HMAC_SECRET,
     serverKek: SERVER_KEK,

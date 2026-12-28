@@ -65,7 +65,7 @@ const actor = (): string => {
 
 /** Services wired the way services/index.ts wires them, on `db`. */
 function servicesOn(db: Database) {
-  const erasure = new ErasureService(db)
+  const erasure = new ErasureService(db, undefined, '1a'.repeat(32))
   const audit = new AuditService(db, {
     serverSecret: randomBytes(32),
     resolveAdminRecipients: async () => [],

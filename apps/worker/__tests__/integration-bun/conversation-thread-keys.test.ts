@@ -1065,7 +1065,7 @@ describe('erasure of a responder (#2961 Model 3)', () => {
     const conv = first.conversationId
     await claimAndMint(hubId, conv, vol1)
 
-    await new ErasureService(db).executeErasure(vol1.pubkey, admin.pubkey, 'erasure requested', new AuditService(db))
+    await new ErasureService(db, undefined, '1a'.repeat(32)).executeErasure(vol1.pubkey, admin.pubkey, 'erasure requested', new AuditService(db))
 
     // At once, before any admin device acts: nobody is assigned, it waits again,
     // and no header of what arrives names the erased member's own user group,

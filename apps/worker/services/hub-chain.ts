@@ -24,7 +24,7 @@
  * check in the integration suite fails on a path that forgets to cache.
  * Nothing reconciles the cache at runtime: drift is for tests to surface.
  */
-import { and, asc, desc, eq, gte, inArray, or, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, gte, inArray, ne, or, sql } from 'drizzle-orm'
 import { CryptoError, hubChainCall, type HubChainInput, type SigchainLink } from '@llamenos/crypto/ffi'
 import type { ChainHead, HubChainLink, HubChainState, HubChainVerified, SignedHubInvite } from '@protocol/schemas/hub-chain'
 import { signedHubInviteSchema } from '@protocol/schemas/hub-chain'
@@ -421,12 +421,16 @@ export class HubChainService {
     const departedAccounts = departed.length === 0 ? [] : await tx
       .select({ pubkey: users.pubkey, status: users.status, active: users.active })
       .from(users)
-      .where(and(inArray(users.pubkey, departed), or(eq(users.status, 'erased'), eq(users.active, false))))
+      .where(inArray(users.pubkey, departed))
       .orderBy(asc(users.pubkey))
+    const accountOf = new Map(departedAccounts.map(a => [a.pubkey, a]))
+    // A departed member with no user row was erased: an erasure that deleted the account
+    // removes it, and nothing else does (#3672). Absent is not "an admin's own decision".
+    const erased = (user: string) => { const a = accountOf.get(user); return !a || a.status === 'erased' }
     return {
       head: verified.head,
       departed,
-      departedErased: departedAccounts.filter(a => a.status === 'erased').map(a => a.pubkey),
+      departedErased: departed.filter(erased).sort(),
       departedDeactivated: departedAccounts.filter(a => a.status !== 'erased' && !a.active).map(a => a.pubkey),
       joined: [...isMember].filter(u => !wasMember.has(u)),
       admitted,
@@ -477,12 +481,14 @@ export class HubChainService {
   async departedAccountMembers(hubId: string): Promise<string[]> {
     const members = (await this.state(hubId))?.members.map(m => m.user) ?? []
     if (members.length === 0) return []
-    const rows = await this.db
+    const live = new Set((await this.db
       .select({ pubkey: users.pubkey })
       .from(users)
-      .where(and(inArray(users.pubkey, members), or(eq(users.status, 'erased'), eq(users.active, false))))
-      .orderBy(asc(users.pubkey))
-    return rows.map(r => r.pubkey)
+      .where(and(inArray(users.pubkey, members), ne(users.status, 'erased'), eq(users.active, true))))
+      .map(r => r.pubkey))
+    // A member with no user row is in the queue too: an erasure that deleted the account
+    // leaves none, and the epochs they hold must still be rotated away (#3672).
+    return members.filter(m => !live.has(m)).sort()
   }
 
   // --- Pending members (#3133) ---
