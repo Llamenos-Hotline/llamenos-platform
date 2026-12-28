@@ -1,4 +1,3 @@
-import { isKnopeReleasePr } from './roles/release.js'
 import { laneIdFromBranch, QUEUE_CLEARED_LABEL } from './ci.js'
 import { decideHold, recordHold, MergeHeldError, type QueueHistory } from './merge-hold.js'
 import { normalizePrReference } from './gh.js'
@@ -30,18 +29,6 @@ import { normalizePrReference } from './gh.js'
  * normal PR a human can merge by hand; it is armed later by whichever of the
  * two paths reaches it first (tests/orchestrator/automerge.test.ts pins both).
  */
-
-/**
- * A branch this automation is entitled to touch at all: one of this fleet's
- * own dispatched branches (`fleet/<lane>/<item>` — `laneIdFromBranch`,
- * ci.ts) or the knope release branch. Everything else — a human's own
- * feature branch, an ad hoc worker branch dispatched outside this
- * orchestrator entirely — is out of scope for fleet-initiated writes at PR
- * open (`requestReviewAtOpen`, review-request.ts).
- */
-export function isFleetOwnedBranch(headRefName: string): boolean {
-  return laneIdFromBranch(headRefName) !== undefined || isKnopeReleasePr({ headRefName })
-}
 
 export interface ArmAutoMergeDeps {
   /** The PR's head branch and current labels, read fresh from GitHub. */

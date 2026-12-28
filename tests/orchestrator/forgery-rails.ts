@@ -1,5 +1,5 @@
 import { existsSync, readFileSync, readdirSync, realpathSync } from 'node:fs'
-import { join, relative, resolve, sep } from 'node:path'
+import { join, relative, resolve } from 'node:path'
 import ts from 'typescript'
 
 /**
@@ -17,8 +17,8 @@ import ts from 'typescript'
  *  - `statusesViolations` bans `/statuses/` outright, at the same scanning
  *    depth (raw text AND cooked literal text): a commit status accepts a PAT
  *    and satisfies a required context (#1483, #1867).
- *  - `approveEventViolations` confines the APPROVE review event to the two
- *    places the review flow decides and posts it (#3868).
+ *  - `approveEventViolations` refuses any APPROVE review event and any review
+ *    POST: the fleet posts no PR review at all (#4145).
  */
 
 export const SRC = join(process.cwd(), 'orchestrator', 'src')
@@ -196,31 +196,28 @@ export function statusesViolations(sources: { file: string; text: string }[]): s
   return out
 }
 // ---------------------------------------------------------------------------
-// Where an APPROVE review may be decided and posted (#3868).
+// The fleet approves nothing and posts no PR review (#4145).
 // ---------------------------------------------------------------------------
 
 /**
- * The fleet posts its review in ONE place: the `post` job of
- * `.github/workflows/fleet-review.yml`, which sends the event the review
- * payload carries in a single `POST /pulls/{n}/reviews`. The event itself is
- * decided in ONE file, `review-findings.ts` (`REVIEW_EVENTS`, and the ternary
- * in `buildReviewPayload`). Any other APPROVE site — a quoted `'APPROVE'`
- * literal, `event: 'APPROVE'`, `event=APPROVE` — is a violation, and these are
- * refused everywhere, the two files included: the `--approve` flag,
- * `gh pr review ... -a`, an `.approve(` call, and a second review POST.
+ * Merging needs a code owner's approval on the last push (CODEOWNERS plus the
+ * ruleset), and a code owner gives it by hand. The fleet's own CI review that
+ * once posted a review from one workflow job was removed (#4145), so no file
+ * under orchestrator/, scripts/ or .github/ may name an APPROVE review event
+ * (a quoted `'APPROVE'` literal, `event: 'APPROVE'`, `event=APPROVE`), take an
+ * approval shortcut (the `--approve` flag, `gh pr review ... -a`, an
+ * `.approve(` call, `createReview`), or POST a review.
  *
  * Drift detection over source text, like every rail in this file: it catches
  * an accidental or careless new approval site in review. It is not a boundary.
  */
-export const REVIEW_FINDINGS_FILE = join(SRC, 'review-findings.ts')
-export const REVIEW_WORKFLOW = join('.github', 'workflows', 'fleet-review.yml')
 
-/** The APPROVE forms admitted only in the two named files. */
+/** The APPROVE forms refused everywhere. */
 const APPROVE_LITERALS: RegExp[] = [
   /\bevent\s*[:=]\s*['"`]?APPROVE\b/g,
   /['"`]APPROVE['"`]/g,
 ]
-/** The forms refused everywhere. */
+/** The shortcuts refused everywhere. */
 const APPROVE_SHORTCUTS: RegExp[] = [
   /--approve\b/g,
   /\bpr\s+review\b[^\n]*\s-a(?:\s|$)/g,
@@ -234,32 +231,22 @@ const COMMENT_LINE = /^\s*(?:#|\/\/|\*|\/\*)/
 
 export interface ApprovalSource { file: string; text: string }
 
-const posix = (file: string): string => file.split(sep).join('/')
-const isWorkflow = (file: string): boolean => posix(file).endsWith(posix(REVIEW_WORKFLOW))
-
-/** Every approving-review site outside the two named ones, and every review
- *  POST but the workflow's one. One message per violation; empty means
- *  admitted. */
+/** Every approving-review site and every review POST. One message per
+ *  violation; empty means admitted. */
 export function approveEventViolations(sources: readonly ApprovalSource[]): string[] {
   const out: string[] = []
-  let posts = 0
   for (const { file, text } of sources) {
-    const admitted = sameFile(file, REVIEW_FINDINGS_FILE) || isWorkflow(file)
     const code = text.split('\n').map((l) => COMMENT_LINE.test(l) ? '' : l).join('\n')
-    if (!admitted) {
-      for (const form of APPROVE_LITERALS) {
-        for (const m of code.matchAll(form)) out.push(`${rel(file)}: names an APPROVE review (${m[0].trim()}) outside review-findings.ts and fleet-review.yml`)
-      }
+    for (const form of APPROVE_LITERALS) {
+      for (const m of code.matchAll(form)) out.push(`${rel(file)}: names an APPROVE review (${m[0].trim()}) — the fleet approves nothing`)
     }
     for (const form of APPROVE_SHORTCUTS) {
-      for (const m of code.matchAll(form)) out.push(`${rel(file)}: approves by a shortcut (${m[0].trim()}) — the fleet's one review is fleet-review.yml's POST`)
+      for (const m of code.matchAll(form)) out.push(`${rel(file)}: approves by a shortcut (${m[0].trim()}) — the fleet approves nothing`)
     }
     for (const m of code.matchAll(REVIEW_POST)) {
-      if (isWorkflow(file)) { posts += 1; continue }
-      out.push(`${rel(file)}: POSTs a review (${m[0].trim()}) — only fleet-review.yml posts one`)
+      out.push(`${rel(file)}: POSTs a review (${m[0].trim()}) — the fleet posts no PR review`)
     }
   }
-  if (sources.some((s) => isWorkflow(s.file)) && posts !== 1) out.push(`${REVIEW_WORKFLOW}: expected exactly one review POST, found ${posts}`)
   return out
 }
 

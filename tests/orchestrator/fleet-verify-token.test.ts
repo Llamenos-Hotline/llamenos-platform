@@ -2,10 +2,9 @@ import { describe, it, expect, vi } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { parse as parseYaml } from 'yaml'
-import { runVerifyCi, decideReviewSet, type VerifyCiDeps } from '../../orchestrator/src/ci.js'
+import { runVerifyCi, type VerifyCiDeps } from '../../orchestrator/src/ci.js'
 import { NEVER_WRITE_PATHS, supplyChainFiles, type Lane } from '../../orchestrator/src/config.js'
 import { classifyImpact, tierFor } from '../../orchestrator/src/impact.js'
-import { resolveReviewerLabel, AGENT_REGISTRY_DIR } from '../../orchestrator/src/specialist.js'
 import { checkScope } from '../../orchestrator/src/scope.js'
 import { reviewLanesFor } from '../../orchestrator/src/route.js'
 import type { VerifyInput, VerifyReport } from '../../orchestrator/src/verify.js'
@@ -226,7 +225,7 @@ describe('rail: every fleet-verify step that reaches gh has the workflow token',
 })
 
 /**
- * Behaviour rails: with the PR read FAILED, neither fleet gate can go green
+ * Behaviour rails: with the PR read FAILED, `fleet/verify` cannot go green
  * on a high-impact diff it should not pass.
  *
  * This PR was opened on the premise that `fleet/verify` fails OPEN on a
@@ -241,17 +240,14 @@ describe('rail: every fleet-verify step that reaches gh has the workflow token',
  *     high-impact, and this PR's own run 36359884331, whose label read
  *     SUCCEEDED. The label read fed `scope:<lane>` grants and nothing else
  *     (the grants, and so the read, were removed in #3056).
- *   - The review half is the fleet review, which reads the PR itself and
- *     refuses to decide a review set from an unreadable read
- *     (`decideReviewSet`), so no review is posted at all.
  *
- * The misleading part was the log line: `readPrFacts` printed the REVIEW
- * path's consequence from inside `verify-ci`. It now states each caller's
- * own. These rails pin each gate's closed direction, wired as cli.ts wires
- * them, and each was break-tested by reintroducing the fail-open in the
- * gate's own source (PR #1258's body carries the outputs).
+ * The misleading part was the log line: `readPrFacts` printed the review
+ * path's consequence from inside `verify-ci`. These rails pin the gate's
+ * closed direction, wired as cli.ts wires it, and were break-tested by
+ * reintroducing the fail-open in the gate's own source (PR #1258's body
+ * carries the outputs).
  */
-describe('behaviour: an unreadable PR read never turns either fleet gate green', () => {
+describe('behaviour: an unreadable PR read never turns fleet/verify green', () => {
   const laneOf = (id: string, owned: string[]): Lane => ({
     id, mode: 'off', cap: 1, engine: 'claude',
     requireLabel: 'agent-dispatchable', vetoLabels: ['needs-human'],
@@ -259,7 +255,7 @@ describe('behaviour: an unreadable PR read never turns either fleet gate green',
   })
   const OWN = laneOf('orch', ['orchestrator/'])
   const GRANTABLE = laneOf('backend', ['apps/worker/'])
-  /** High-impact for `fleet/verify`, Tier 2 for `fleet/review`. */
+  /** High-impact for `fleet/verify`. */
   const HIGH_IMPACT = 'orchestrator/src/ci.ts'
   /** Outside `OWN`, inside `GRANTABLE`, and not grant-excluded. */
   const NEEDS_GRANT = 'apps/worker/routes/notes.ts'
@@ -267,31 +263,7 @@ describe('behaviour: an unreadable PR read never turns either fleet gate green',
   it('precondition: the fixture diff is what the rails below claim it is', () => {
     expect(classifyImpact([HIGH_IMPACT], 1).impact).toBe('high')
     expect(tierFor([HIGH_IMPACT]).tier).toBe(2)
-    // The diff selects the supply-chain profile by path (#3866), and that
-    // profile RESOLVES against the real registry — so the review rail below
-    // cannot pass on an unresolvable profile instead of the unreadable-labels
-    // branch deciding it.
     expect(supplyChainFiles([HIGH_IMPACT, NEEDS_GRANT])).toContain(HIGH_IMPACT)
-  })
-
-  describe('the fleet review — no review set from an unreadable read', () => {
-    // Wired exactly as `reviewCiDeps` (cli.ts) wires it: `facts?.labels`,
-    // where `facts` is `readPrFacts`'s result — `undefined` when the read
-    // failed. Profiles resolve against the real registry, as in CI.
-    const setWith = (labels: string[] | undefined) => decideReviewSet({
-      labels, changedFiles: [HIGH_IMPACT],
-      resolve: (name) => resolveReviewerLabel(name, join(process.cwd(), AGENT_REGISTRY_DIR)),
-    })
-
-    it('unreadable labels on a high-impact diff decide no review set, so nothing is reviewed or posted', async () => {
-      expect((await setWith(undefined)).ok).toBe(false)
-    })
-
-    it('the same diff with its labels READ decides a set — the failed read alone decides the rail above', async () => {
-      const r = await setWith([])
-      expect(r.ok).toBe(true)
-      expect(r.ok && r.profiles).toContain('supply-chain-reviewer')
-    })
   })
 
   describe('fleet/verify — scope, impact and tests; no review stage', () => {

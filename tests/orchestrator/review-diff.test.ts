@@ -8,8 +8,6 @@ import {
 } from '../../orchestrator/src/review-diff.js'
 import { buildReviewPrompt, invokeVerifierEngine, toSecondOpinion } from '../../orchestrator/src/review.js'
 import { readableLineCount } from '../../orchestrator/src/brief-coverage.js'
-import { composeReviewSet } from '../../orchestrator/src/ci.js'
-import { buildReviewPayload } from '../../orchestrator/src/review-findings.js'
 import type { VerifyReport } from '../../orchestrator/src/verify.js'
 import { tmpDir, cleanupTmpDirs } from '../helpers/tmp.js'
 
@@ -230,14 +228,8 @@ describe('invokeVerifierEngine — coverage is measured on the parts, and incomp
     expect(run.diagnostics).toMatch(/kimi did not read the whole diff: read \d+ of \d+ diff parts in full/)
     expect(run.diagnostics).toMatch(mode === 'skip-last' ? /never opened/ : /never returned/)
     const result = toSecondOpinion(run)
+    // #2725: an incomplete review is never a verdict.
     expect(result.verdict).toBe('UNREADABLE')
-    // #2725: whatever produces the check, an incomplete review is a failure.
-    const composed = composeReviewSet(['general'], [{ status: 'fulfilled', value: result }])
-    expect(composed.ok).toBe(false)
-    expect(composed.verdict).toBe('UNREADABLE')
-    expect(composed.summary).toMatch(/did not read the whole diff/)
-    // …and an unreadable review posts nothing: a re-request retries it.
-    expect(buildReviewPayload([{ reviewer: 'general', verdict: composed.verdict, text: composed.summary }], '')).toBeUndefined()
   })
 })
 

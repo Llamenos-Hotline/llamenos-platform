@@ -2,7 +2,6 @@ import { describe, it, expect } from 'vitest'
 import { readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import {
-  isFleetOwnedBranch,
   armAutoMergeWithQueueClearance,
   type ArmAutoMergeDeps,
 } from '../../orchestrator/src/automerge.js'
@@ -22,19 +21,6 @@ function orchestratorSources(): { file: string; text: string }[] {
   walk(src)
   return out
 }
-
-describe('isFleetOwnedBranch — scope fence for fleet-initiated writes at PR open', () => {
-  it('admits a fleet-dispatched branch', () => {
-    expect(isFleetOwnedBranch('fleet/backend/123')).toBe(true)
-  })
-  it('admits the knope release branch', () => {
-    expect(isFleetOwnedBranch(KNOPE_RELEASE_BRANCH)).toBe(true)
-  })
-  it('refuses a human or ad hoc worker branch', () => {
-    expect(isFleetOwnedBranch('my-personal-feature')).toBe(false)
-    expect(isFleetOwnedBranch('ll-auto-merge-standard')).toBe(false)
-  })
-})
 
 /**
  * #2732. Arming at PR open was removed: it armed every fleet PR the instant it
@@ -62,9 +48,8 @@ describe('RAIL: nothing arms auto-merge at PR open (#2732)', () => {
     const body = functionBody(cli.text, 'realDispatch')
     expect(body).not.toMatch(/AutoMerge/)
     expect(body).not.toContain('--auto')
-    // The live PR-open writes it DOES make are still there: guards against the
+    // The live PR-open write it DOES make is still there: guards against the
     // slice above silently being the wrong function.
-    expect(body).toContain('requestReviewAtOpen(')
     expect(body).toContain('ensureIssueLinkWith(')
   })
 

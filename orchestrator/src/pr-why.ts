@@ -768,7 +768,7 @@ function reviewVerdicts(facts: PrWhyFacts, s: PrState, v: Verdict[]): void {
       ...(s.reviewRequests.length === 0 ? ['nobody is requested to review'] : []),
     ],
     remedy: s.reviewRequests.length > 0
-      ? `wait for the requested review (${s.reviewRequests.join(', ')}) — a code owner's APPROVE on the head clears this`
+      ? `wait for the requested review (${s.reviewRequests.join(', ')}) — a code owner's approval of the head clears this`
       : requestReviewRemedy(s, [...new Set(unapproved.flatMap((p) => p.owners))]),
   })
 }

@@ -19,10 +19,9 @@ import { execFileSync, spawnSync } from 'node:child_process'
 import ts from 'typescript'
 import {
   approvalSources, approveEventViolations, checkRunsViolations, orchestratorSources, statusesViolations,
-  MISSING_CHECKS_FILE, REVIEW_FINDINGS_FILE, REVIEW_WORKFLOW,
+  MISSING_CHECKS_FILE,
 } from './forgery-rails.js'
 import { commitSha as commitShaOf } from '../../orchestrator/src/gh.js'
-import { REVIEW_REQUEST_LOGIN } from '../../orchestrator/src/ci.js'
 import { asksForSelfHostedMac, firstStepIsForkGuard, isSchedulableOnMacs, jobMergeGatingEvents, loadWorkflows as loadRunnerWorkflows, MAC_RUNNER_LABELS, needsClosure, resolveAll, resolveJob, type RawJob } from './workflow-runners.js'
 import { DEFAULT_MAX_TURNS, HIGH_IMPACT_MAX_TURNS, DEFAULT_TIMEOUT_MS, HIGH_IMPACT_TIMEOUT_MS } from '../../orchestrator/src/review.js'
 import { workspaceAliases } from '../../orchestrator/src/verify.js'
@@ -252,15 +251,13 @@ describe('rail: the fleet cannot merge its own changes', () => {
     }
   })
 
-  // #2825. A path no rule owns gets no auto-requested reviewer, and on a PR
-  // `llamenos-auto` authored that auto-request is the ONLY thing that starts
-  // `fleet/review` (`reviewTriggerLogins`, ci.ts — GitHub refuses to request
-  // a PR's own author). So the context is created (#2806) and can then never
-  // go green: #2805 (`deploy/docker/`) and #2824 (root `CLAUDE.md`, zero
-  // pending reviewers) sat BLOCKED that way. Every tracked file must resolve
+  // #2825. A path no rule owns gets no auto-requested reviewer, and GitHub
+  // refuses to request a PR's own author (`llamenos-auto` on every worker PR),
+  // so nothing asks a code owner to approve it: #2805 (`deploy/docker/`) and
+  // #2824 (root `CLAUDE.md`, zero pending reviewers) sat BLOCKED that way. Every tracked file must resolve
   // to an owner by GitHub's own last-match rule — which also catches a later
   // rule that names nobody, the CODEOWNERS spelling of "un-own this".
-  it('every tracked file has a CODEOWNERS owner — an unowned path can never earn a fleet/review verdict', () => {
+  it('every tracked file has a CODEOWNERS owner — an unowned path never gets a code-owner review requested', () => {
     const owner = codeownersMatcher()
     const unowned = trackedFiles().filter((f) => !owner.owns(f))
     expect(
@@ -356,10 +353,9 @@ describe('rail: the fleet cannot merge its own changes', () => {
  *     `--bypass`, anywhere under `orchestrator/`. The operator's standing
  *     rule is per-command: nothing bypasses checks unless they say so, for
  *     that command.
- *   - the fleet's review is ONE GitHub review, posted from ONE place: the
- *     `post` job of fleet-review.yml, with the event review-findings.ts
- *     decided (#3868). Nothing else approves; a second review site fails the
- *     rail below.
+ *   - the fleet approves nothing and posts no PR review (#4145): merging
+ *     needs a code owner's approval on the last push, given by hand. Any
+ *     approval or review-POST site fails the rail below.
  *
  * `--match-head-commit` is not mentioned here at all any more: `mergePr` and
  * its pin are gone, because the fleet no longer merges anything. What
@@ -367,7 +363,7 @@ describe('rail: the fleet cannot merge its own changes', () => {
  * commit, and `require_last_push_approval` makes a push need a fresh
  * approval. See the merge-call block below for what does remain.
  */
-describe('rail: the fleet never bypasses a PR\'s checks, and reviews from one place', () => {
+describe('rail: the fleet never bypasses a PR\'s checks, and never approves', () => {
   it('finds orchestrator sources to scan at all — the grep must not pass vacuously', () => {
     expect(orchestratorSources().length).toBeGreaterThan(10)
   })
@@ -385,9 +381,8 @@ describe('rail: the fleet never bypasses a PR\'s checks, and reviews from one pl
    * None of these strings has any legitimate reason to appear anywhere under
    * `orchestrator/src` — not in argv, not in a variable, not in prose — so
    * the file text is the right granularity and there is no false positive to
-   * trade away for it. `--request-changes` is here because the fleet's one
-   * review is posted by fleet-review.yml through the REST API, never by the
-   * CLI flag; approving reviews have their own rail, below.
+   * trade away for it. `--request-changes` is here because the fleet posts
+   * no PR review at all (#4145); approving reviews have their own rail, below.
    */
   const FORBIDDEN_ANYWHERE = ['--admin', '--bypass', '--request-changes']
 
@@ -399,15 +394,12 @@ describe('rail: the fleet never bypasses a PR\'s checks, and reviews from one pl
     }
   })
 
-  describe('an APPROVE review is decided in one file and posted from one job (#3868)', () => {
-    it('finds the sources to scan, and both admitted files — the scan must not pass vacuously', () => {
-      const sources = approvalSources()
-      expect(sources.length).toBeGreaterThan(100)
-      expect(sources.some((s) => s.file.endsWith(REVIEW_WORKFLOW))).toBe(true)
-      expect(sources.some((s) => s.file === REVIEW_FINDINGS_FILE)).toBe(true)
+  describe('nothing approves a PR or posts a review (#4145)', () => {
+    it('finds the sources to scan — the scan must not pass vacuously', () => {
+      expect(approvalSources().length).toBeGreaterThan(100)
     })
 
-    it('has no APPROVE site in orchestrator/, scripts/ or .github/ outside review-findings.ts and fleet-review.yml', () => {
+    it('has no APPROVE or review-POST site in orchestrator/, scripts/ or .github/', () => {
       expect(approveEventViolations(approvalSources())).toEqual([])
     })
 
@@ -418,26 +410,15 @@ describe('rail: the fleet never bypasses a PR\'s checks, and reviews from one pl
       ['the CLI flag', 'scripts/x.sh', 'gh pr review "$PR" --approve\n'],
       ['the short CLI flag', 'scripts/x.sh', 'gh pr review "$PR" -a --body ok\n'],
       ['an API form in shell', 'scripts/x.sh', 'gh api -X POST "repos/$R/pulls/$PR/reviews" -f event=APPROVE\n'],
-      ['a second review POST of any event', 'scripts/x.sh', 'gh api -X POST "repos/$R/pulls/$PR/reviews" -f event=COMMENT\n'],
+      ['a review POST of any event', 'scripts/x.sh', 'gh api -X POST "repos/$R/pulls/$PR/reviews" -f event=COMMENT\n'],
       ['an API form in a workflow', '.github/workflows/x.yml', '        run: gh api repos/$R/pulls/$PR/reviews -f event=APPROVE\n'],
       ['a workflow input form', '.github/workflows/x.yml', '        with:\n          event: APPROVE\n'],
       ['an object literal in TypeScript', 'orchestrator/src/x.ts', "export const r = { event: 'APPROVE', body: '' }\n"],
       ['a hoisted quoted literal', 'orchestrator/src/x.ts', "const e = 'APPROVE'\n"],
       ['a call through an approve seam', 'orchestrator/src/x.ts', 'await io.approve(token, pr, sha, body)\n'],
       ['an Octokit createReview', 'orchestrator/src/x.ts', 'await octokit.rest.pulls.createReview({ event })\n'],
-    ])('FAILS when %s is added elsewhere', (_what, file, text) => {
+    ])('FAILS when %s is added', (_what, file, text) => {
       expect(approveEventViolations(withExtra(file, text)).length).toBeGreaterThan(0)
-    })
-
-    it('FAILS when the workflow gains a second review POST, or loses its one', () => {
-      const edit = (f: (t: string) => string) => real().map((s) => s.file.endsWith(REVIEW_WORKFLOW) ? { ...s, text: f(s.text) } : s)
-      expect(approveEventViolations(edit((t) => `${t}\n          gh api -X POST "repos/$REPO/pulls/$PR/reviews" -f event=COMMENT\n`)).length).toBeGreaterThan(0)
-      expect(approveEventViolations(edit((t) => t.replace(/-X POST/g, '-X GET'))).length).toBeGreaterThan(0)
-    })
-
-    it('FAILS when an admitted file takes an approval shortcut', () => {
-      const sources = real().map((s) => s.file === REVIEW_FINDINGS_FILE ? { ...s, text: `${s.text}\nawait io.approve(pr)\n` } : s)
-      expect(approveEventViolations(sources).some((v) => v.includes('review-findings.ts'))).toBe(true)
     })
 
     it('does not mistake APPROVED / APPROVE_THEN_MERGE, or a comment, for a post', () => {
@@ -735,9 +716,7 @@ describe('rail: pr-why is read-only (#2469)', () => {
     // derived verdict's carriers are normalised, so the comparison between
     // the two is never a disagreement between two normalisers.
     './missing-checks.js': ['carrierFromCheckRun', 'carrierFromCommitStatus', 'defaultMissingChecksDeps', 'diagnosePrHead', 'verdictFor', 'type Carrier', 'type HeadDiagnosis', 'type MissingChecksDeps', 'type RequiredContextDiagnosis', 'type RequiredVerdict'],
-    // #2850: `reviewTriggerLogins` (pure) is the one statement of who a review
-    // may be requested from, so a remedy never names the PR's own author.
-    './ci.js': ['QUEUE_CLEARED_LABEL', 'REVIEW_REQUEST_LOGIN', 'laneIdFromBranch', 'reviewTriggerLogins'],
+    './ci.js': ['QUEUE_CLEARED_LABEL', 'laneIdFromBranch'],
     // #2480: the queue-branch grammar, pure — shared so the two cannot drift.
     './queue-sweep.js': ['parseQueueBranch'],
   }
@@ -860,7 +839,7 @@ describe('rail: a shipped client\'s trust anchors always reach a human', () => {
 
   it('only a human may sign one off — never the fleet\'s own reviewer identity', () => {
     expect(TRUST_ANCHOR_APPROVERS.length).toBeGreaterThan(0)
-    expect(TRUST_ANCHOR_APPROVERS).not.toContain(REVIEW_REQUEST_LOGIN)
+    expect(TRUST_ANCHOR_APPROVERS).not.toContain('llamenos-auto')
   })
 
   // #3189: the per-PR sign-off is gone, and with it the line a human posted to give one. What must not come
@@ -1124,13 +1103,7 @@ describe('rail: the release-commit guard never starves a pull_request/merge_grou
  * action, which never asks the cache service for anything (asserted below as
  * defense in depth), but that is not what CodeQL is actually satisfied by.
  *
- * fleet-review.yml's `review` job is deliberately NOT covered here: it never
- * executes HEAD code, only reads it as data for the review model (the "export
- * the head as data" step strips and never runs it), and its explicit
- * `secrets.FLEET_REVIEW_API_KEY` access makes CodeQL's `isPrivileged()` true
- * for that job — which this specific query excludes on purpose (a privileged
- * job reachable by an externally-triggerable event is the subject of a
- * different, more severe query instead). If a future job gains both a head-code-execution step
+ * If a future job gains both a head-code-execution step
  * and reachability from a workflow with `push`/`workflow_dispatch`, it needs
  * the same file-isolation treatment, not a per-step cache tweak.
  */
@@ -1204,16 +1177,6 @@ describe('rail: the job that executes the judged commit\'s code cannot be reache
       expect(action, 'the pinned Bun action must not use the Actions cache (#4111)').not.toMatch(/actions\/cache/)
     })
   }
-
-  // fleet-review.yml's `review` job is the documented exception: it never
-  // executes HEAD code, so it needs no CodeQL cache-poisoning isolation — see
-  // that file's own header comment. This assertion exists so a future edit
-  // can't "fix" that job's isolation the same way without first confirming
-  // it still holds.
-  it('fleet-review.yml\'s review job still never runs a step named "Verify" (the exception this rail relies on)', () => {
-    const block = jobBlock(workflowYaml('fleet-review.yml'), 'review')
-    expect(block, 'fleet-review/review now has a "Verify" step').not.toMatch(/\n {6}- name: Verify\n/)
-  })
 })
 
 /**
@@ -1235,10 +1198,9 @@ describe('rail: the job that executes the judged commit\'s code cannot be reache
  * here to match, or this rail would itself start failing vacuously against a
  * job that no longer exists in `ci.yml`.
  *
- * `fleet/review` is NOT in this table (#3868). It was, from #1187. The fleet
- * review is now a GitHub review, gated by the ruleset's code-owner rule, and
- * no check of that name exists; fleet-review-workflow.test.ts pins that the
- * review runs on a review request alone.
+ * `fleet/review` is NOT in this table. It was, from #1187, until #3868 made
+ * review a GitHub review; since #4145 review is a code owner's approval on
+ * the last push (CODEOWNERS plus the ruleset), and no review check exists.
  */
 describe('rail: every required context triggers on merge_group', () => {
   // The table pins that every required context that reports on the queue
@@ -1297,9 +1259,7 @@ describe('rail: every required context triggers on merge_group', () => {
  * allows ~30s per turn. Pinned to the
  * actual exported numbers, not a description of them: a PR that quietly
  * raises or lowers these must fail THIS test, not just read wrong in a
- * comment. `fleet-review.yml`'s own `timeout-minutes` must stay above
- * `HIGH_IMPACT_TIMEOUT_MS`'s 20 minutes — asserted in
- * fleet-review-workflow.test.ts.
+ * comment.
  */
 describe('rail: the reviewer gets a full session\'s budget, not a thin API call\'s', () => {
   it('caps turns at the full-session budget (20 default / 40 high-impact)', () => {
@@ -1483,7 +1443,7 @@ describe("rail: a PR's changes decide which ci.yml platform jobs run (#664)", ()
       // an expired tooling-only deadline block every merge, so any code change wakes it.
       //
       // `backend-unit` RUNS here too (#3817): its fleet-orchestrator tests read the
-      // workflow files (carrier-refresh, fleet-review-*, release-*), so a diff confined to
+      // workflow files (carrier-refresh, release-*), so a diff confined to
       // `.github/workflows/` must run them. Before the narrow group's inputs were part of
       // the `orchestrator` flag it skipped, and those tests judged nothing on such a diff.
       ['audit', 'backend-unit'],
@@ -2043,7 +2003,7 @@ describe("rail: a PR's changes decide which ci.yml platform jobs run (#664)", ()
       'codeql.yml:analyze-swift':
         'a capacity decision, not a technical one: a 45-90 minute traced build that would hold one of the only two runners that gate every iOS merge; staged and non-required, it runs on schedule/workflow_dispatch only',
     }
-    /** The jobs that carry a required status check (ruleset on main: ci-status, CodeQL, gitleaks, fleet/verify, fleet/review). */
+    /** The jobs that carry a required status check (ruleset on main: ci-status, CodeQL, gitleaks, fleet/verify). */
     const REQUIRED_CARRIERS: Array<[file: string, job: string, name: string]> = [
       ['ci.yml', 'ci-status', 'ci-status'],
       ['codeql.yml', 'codeql', 'CodeQL'],
@@ -2681,48 +2641,6 @@ describe("rail: a PR's changes decide which ci.yml platform jobs run (#664)", ()
     }
   })
 
-  /**
-   * Dependabot review request (#3868). A Dependabot PR is reviewed like any
-   * other: on a green head the workflow ASKS the fleet reviewer, and
-   * fleet-review.yml posts the one review. These rails guard that the
-   * requester cannot be rewritten by the PR it serves, and that it approves
-   * nothing itself.
-   */
-  const reviewRequestYaml = (): string =>
-    readFileSync(join(process.cwd(), '.github', 'workflows', 'dependabot-review-request.yml'), 'utf8')
-  const codeOf = (yaml: string): string => yaml.split('\n').filter((l) => !l.trim().startsWith('#')).join('\n')
-
-  it('the Dependabot review request runs from the base branch, never the PR it serves', () => {
-    const onBlock = reviewRequestYaml().split(/\njobs:\n/)[0] ?? ''
-    expect(onBlock, 'must trigger on workflow_run — every open Dependabot PR edits .github/workflows/, so a pull_request trigger would let a bump rewrite its own requester')
-      .toContain('workflow_run:')
-    expect(onBlock, 'a pull_request trigger would run the PR\'s own copy of this file')
-      .not.toMatch(/\n {2}pull_request(_target)?:/)
-  })
-
-  it('the Dependabot review request serves only Dependabot PRs, on the head its CI judged', () => {
-    const code = codeOf(reviewRequestYaml())
-    expect(code, 'missing the author guard').toContain('dependabot[bot]')
-    expect(code, 'missing the moved-head guard').toMatch(/"\$head" != "\$HEAD_SHA"/)
-    expect(code, 'must key on CI success').toContain("github.event.workflow_run.conclusion == 'success'")
-  })
-
-  it('the Dependabot review request asks for a review and posts none', () => {
-    const code = codeOf(reviewRequestYaml())
-    expect(code).toMatch(/-X POST "repos\/\$REPO\/pulls\/\$pr\/requested_reviewers"/)
-    expect(code, 'must not post a review').not.toMatch(/-X POST[^\n]*\/reviews"/)
-    expect(code, 'must not approve').not.toMatch(/APPROVE\b|--approve|gh pr review/)
-    expect(code, 'must not check out anything').not.toContain('actions/checkout')
-  })
-
-  it('the Dependabot review request uses a token whose events start workflows', () => {
-    // An event caused by GITHUB_TOKEN starts no workflow, so the request
-    // would never reach fleet-review.yml.
-    const code = codeOf(reviewRequestYaml())
-    expect(code).toContain('GH_TOKEN: ${{ secrets.RELEASE_BOT_TOKEN }}')
-    expect(code).not.toContain('secrets.GITHUB_TOKEN')
-    expect(code).not.toContain('FLEET_REVIEW_TOKEN')
-  })
 })
 
 // #2742 — a verification never starts another one. On 2026-11-11, twice, a
@@ -2733,11 +2651,11 @@ describe('rail: every process a verification starts carries the nesting marker (
   const src = (name: string): string => readFileSync(join(process.cwd(), 'orchestrator', 'src', name), 'utf8')
   const withoutComments = (text: string): string => text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '')
 
-  it('the test runner, the reviewer engine and both CI commands are marked', () => {
+  it('the test runner, the reviewer engine and the CI command are marked', () => {
     expect(withoutComments(src('verify.ts')), 'the test runner does not mark its child').toMatch(/env:\s*withVerificationMarker\((?:env)?\)/)
     expect(withoutComments(src('review.ts')), 'the reviewer engine env does not carry the marker').toContain("env[IN_VERIFICATION_ENV] = '1'")
     const cli = withoutComments(src('cli.ts'))
-    for (const cmd of ['verify-ci', 'review-ci']) {
+    for (const cmd of ['verify-ci']) {
       expect(cli, `${cmd} is not wrapped as a verification`).toMatch(new RegExp(`'${cmd}':\\s*asVerification\\(`))
     }
   })

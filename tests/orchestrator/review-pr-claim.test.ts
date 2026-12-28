@@ -5,7 +5,6 @@ import {
   PR_CLAIM_BODY_MAX_CHARS, PR_CLAIM_TITLE_MAX_CHARS,
   type PrClaim,
 } from '../../orchestrator/src/review.js'
-import { buildProfileReviewPrompt } from '../../orchestrator/src/specialist.js'
 import type { VerifyReport } from '../../orchestrator/src/verify.js'
 
 /**
@@ -51,17 +50,12 @@ const claim: PrClaim = {
   body: 'A pure type rename. No behaviour changes; every call site is updated mechanically.',
 }
 
-/** Both prompt builders, as one table — every property below must hold on
- *  BOTH, because a claim present on the generalist and absent on the profile
- *  would fix the half of #1696 that was not broken (the reviewer that
- *  rejected #1653 was a profile). */
+/** The prompt builder, as a table so every property below is stated per
+ *  builder. */
 const builders: readonly [string, (c?: PrClaim) => string][] = [
   // Each is what the reviewer is SHOWN: the brief plus the diff parts it is
   // told to read (#2726 — the diff is a set of files now, not inlined).
   ['buildReviewPrompt', (c) => buildReviewPrompt('1653', PLAN, report, '/export', undefined, c) + partsText(PLAN)],
-  ['buildProfileReviewPrompt', (c) => buildProfileReviewPrompt(
-    { agent: 'crypto-security-reviewer', instructions: 'EXPERTISE' }, '1653', PLAN, report.changedFiles, '/export', c,
-  ) + partsText(PLAN)],
 ]
 
 describe('every reviewer prompt carries the PR\'s stated claim (#1696)', () => {
@@ -213,7 +207,7 @@ describe('every reviewer prompt carries the PR\'s stated claim (#1696)', () => {
     expect(section).toContain('TRUNCATED')
   })
 
-  it('is ONE shared section, so a profile and the generalist cannot be framed differently', () => {
+  it('is ONE shared section, so every prompt frames the claim the same way', () => {
     const section = prClaimSection('1653', claim)
     for (const [, build] of builders) expect(build(claim)).toContain(section)
   })

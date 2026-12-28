@@ -2,23 +2,20 @@ import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest'
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { ciChangedFiles, decideReviewSet, type CiContext } from '../../orchestrator/src/ci.js'
+import { ciChangedFiles, type CiContext } from '../../orchestrator/src/ci.js'
 import { supplyChainFiles } from '../../orchestrator/src/config.js'
 import { defaultQueueFeedDeps } from '../../orchestrator/src/queue-feed.js'
 import { ghJson } from '../../orchestrator/src/gh.js'
-import type { ReviewerResolution } from '../../orchestrator/src/specialist.js'
 import { tmpDir, cleanupTmpDirs } from '../helpers/tmp.js'
 
 afterAll(cleanupTmpDirs)
 
 /**
  * #3868 — a `git mv` OUT of a supply-chain path (a workflow into `docs/`)
- * must not hide the old path from the review gate. Git's rename detection
- * lists only the destination, so a file list read without `--no-renames`
- * (or a REST/GraphQL listing read without `previous_filename`) shows a
- * Tier 0 docs diff: `decideReviewSet` never adds the supply-chain reviewer,
- * while `fleet/verify` (which pins `--no-renames`) sees the deletion and
- * passes too.
+ * must not hide the old path from the gate. Git's rename detection lists
+ * only the destination, so a file list read without `--no-renames` (or a
+ * REST/GraphQL listing read without `previous_filename`) shows a Tier 0
+ * docs diff, and nothing names the supply-chain path the change left.
  *
  * The rails below run a REAL `git mv` in a scratch repo — the changed file
  * list is read by the production `ciChangedFiles`, never stubbed. The
@@ -43,13 +40,9 @@ function put(dir: string, rel: string, body: string): void {
   writeFileSync(join(dir, rel), body)
 }
 
-const resolveOk = (name: string): Promise<ReviewerResolution> =>
-  Promise.resolve({ ok: true as const, profile: { agent: name, instructions: `you are ${name}` } })
-
 let repo: string
 let base: string
 let head: string
-let docsHead: string
 
 beforeAll(() => {
   repo = tmpDir('rename-supply-chain-')
@@ -64,13 +57,6 @@ beforeAll(() => {
   git(repo, 'mv', OLD_PATH, NEW_PATH)
   git(repo, 'commit', '-qm', 'move the workflow into docs/')
   head = git(repo, 'rev-parse', 'HEAD')
-  // Control: an ordinary docs-only branch off the same base.
-  git(repo, 'checkout', '-q', '-b', 'docs-only', base)
-  put(repo, 'docs/notes.md', 'just prose\n')
-  git(repo, 'add', '-A')
-  git(repo, 'commit', '-qm', 'docs only')
-  docsHead = git(repo, 'rev-parse', 'HEAD')
-  git(repo, 'checkout', '-q', 'main')
 })
 afterAll(() => rmSync(repo, { recursive: true, force: true }))
 
@@ -79,28 +65,12 @@ const ctx = (headSha: string): CiContext => ({
   baseSha: base, headSha, pr: '9',
 })
 
-/** The review set, decided over the REAL file list — only the profile
- *  resolver is stood in. */
-const reviewSetAt = async (headSha: string) => decideReviewSet({
-  labels: [], changedFiles: await ciChangedFiles(ctx(headSha)), resolve: resolveOk,
-})
-
 describe('a real git mv out of .github/workflows/ (#3868)', () => {
   it('ciChangedFiles lists BOTH the old and the new path', async () => {
     const files = await ciChangedFiles(ctx(head))
     expect(files).toContain(OLD_PATH)
     expect(files).toContain(NEW_PATH)
     expect(supplyChainFiles(files)).toContain(OLD_PATH)
-  })
-
-  it('the review set includes the supply-chain reviewer — a renamed workflow is not a docs diff', async () => {
-    const set = await reviewSetAt(head)
-    expect(set.ok && set.profiles).toEqual(['general-reviewer', 'supply-chain-reviewer'])
-  })
-
-  it('an ordinary docs-only diff asks for no specialist — the heuristic is not disabled', async () => {
-    const set = await reviewSetAt(docsHead)
-    expect(set.ok && set.profiles).toEqual(['general-reviewer'])
   })
 })
 

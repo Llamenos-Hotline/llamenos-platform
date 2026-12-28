@@ -19,9 +19,15 @@ import {
   type DiffCoverage, type ReviewDiffInput, type ReviewDiffPlan,
 } from './review-diff.js'
 import { sessionInputDigests, type ReviewSession } from './review-provenance.js'
-import { isFableModel, type FablePassSlot } from './review-budget.js'
-import { FABLE_GUARD_MODEL } from './review-profiles.js'
 import { chunkProse, FINDINGS_CONTRACT, mergeChunkFindings, normalizeFindingsVerdict } from './review-findings.js'
+
+/** The model the budget guard runs a review on when a Fable id is requested
+ *  (`invokeVerifierEngine`): the fleet's review never spends Fable (#3866). */
+export const FABLE_GUARD_MODEL = 'opus'
+
+export function isFableModel(model: string): boolean {
+  return model.toLowerCase().includes('fable')
+}
 
 const execFileAsync = promisify(execFile)
 
@@ -2647,13 +2653,6 @@ export async function invokeVerifierEngine(input: {
    *  list to. */
   pr?: string
   changedFiles?: readonly string[]
-  /** The weekly ledger slot reserved for this Fable PASS (review-budget.ts,
-   *  ci.ts). Present only when the run that would otherwise approve reserved
-   *  one. The budget guard below honours a Fable model id only with a slot:
-   *  without one, ANY Fable id — a definition's pin or the operator's dial —
-   *  runs on Opus, so no config can bypass the ledger. Every process of the
-   *  pass (chunks, salvage, verdict re-ask) rides this one reservation. */
-  fableSlot?: FablePassSlot
 }): Promise<EngineRun> {
   // `reviewerInvocationForEngine` — never a literal engine/model pair
   // inlined here, and never a value borrowed from the OTHER engine's
@@ -2664,13 +2663,14 @@ export async function invokeVerifierEngine(input: {
   // come from `reviewPrimaryEngine()` (the same source `verifierFor`
   // resolves) — except for a reviewer that names its own (`requiredEngine`).
   const requestedModel = input.modelPin ?? reviewerInvocationForEngine('claude').model
-  // THE BUDGET GUARD (#3866): a Fable id without a reserved weekly slot runs
-  // on Opus. This is the one choke point every claude session passes through,
-  // so neither a definition's `model:` line nor `FLEET_REVIEW_MODEL` can
-  // spend the scarce model outside the ledger.
-  const budgetNotice = isFableModel(requestedModel) && input.fableSlot === undefined
-    ? `Fable model id "${requestedModel}" arrived without a reserved weekly slot — the budget guard ran this review on ` +
-      `${FABLE_GUARD_MODEL} instead; no dial or definition may bypass the Fable ledger`
+  // THE BUDGET GUARD (#3866): a Fable id runs on Opus. This is the one choke
+  // point every claude session passes through, so neither a pin nor
+  // `FLEET_REVIEW_MODEL` can spend the scarce model here. The weekly ledger
+  // that could grant a Fable pass served only the removed Fable final pass of
+  // the CI review (#4145).
+  const budgetNotice = isFableModel(requestedModel)
+    ? `Fable model id "${requestedModel}" is not spent by the fleet's review — the budget guard ran this review on ` +
+      `${FABLE_GUARD_MODEL} instead; no dial or pin may bypass it`
     : undefined
   const claudeModel = budgetNotice === undefined ? requestedModel : FABLE_GUARD_MODEL
   const primary = input.requiredEngine ?? reviewPrimaryEngine()
@@ -2704,7 +2704,7 @@ export async function invokeVerifierEngine(input: {
 
 /**
  * The notice an unhonoured model pin leaves on the run (see `modelPin`), and
- * the budget guard's downgrade notice (see `fableSlot`).
+ * the budget guard's downgrade notice (`FABLE_GUARD_MODEL`).
  *
  * A pin is a claude model id, so it is honoured exactly where claude ran. When
  * any session of the run was answered by another engine, the review was NOT
