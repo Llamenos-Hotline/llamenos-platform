@@ -62,10 +62,14 @@ export function resolveLimits(
   row: PlatformLimitRow | undefined,
 ): RetentionLimits {
   const start = RETENTION_STARTING_LIMITS[category]
+  // The hard floor lifts the whole range with it, so a row written before the
+  // floor existed (a default or maximum below it) still resolves ordered.
+  const floorDays = Math.max(row?.minRetentionDays ?? start.floorDays, RETENTION_HARD_FLOORS[category] ?? 0)
+  const defaultDays = Math.max(row?.defaultRetentionDays ?? start.defaultDays, floorDays)
   return {
-    floorDays: Math.max(row?.minRetentionDays ?? start.floorDays, RETENTION_HARD_FLOORS[category] ?? 0),
-    defaultDays: row?.defaultRetentionDays ?? start.defaultDays,
-    maxDays: row?.maxRetentionDays ?? start.maxDays,
+    floorDays,
+    defaultDays,
+    maxDays: Math.max(row?.maxRetentionDays ?? start.maxDays, defaultDays),
   }
 }
 

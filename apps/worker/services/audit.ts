@@ -782,6 +782,38 @@ export class AuditService {
 
     const totalEntries = Number(total)
 
+    // The head `log()` last recorded for this chain. An empty chain, or a tip
+    // older than it, is a chain that lost its end (#3363), and every entry that
+    // remains would still verify. Retention never deletes the tip, so this can
+    // only be tampering. A tip newer than the head is fine: a previous release's
+    // append does not write the head.
+    const [head] = await this.db
+      .select({ seq: auditChainHeads.seq, entryHash: auditChainHeads.entryHash })
+      .from(auditChainHeads)
+      .where(eq(auditChainHeads.chainKey, chainKey(hubId)))
+    if (head) {
+      const [tip] = await this.db
+        .select({ id: auditLog.id, seq: auditLog.seq, entryHash: auditLog.entryHash })
+        .from(auditLog)
+        .where(condition)
+        .orderBy(desc(auditLog.seq))
+        .limit(1)
+      if (!tip || tip.seq < head.seq || (tip.seq === head.seq && tip.entryHash !== head.entryHash)) {
+        return {
+          valid: false,
+          totalEntries,
+          checkedEntries: 0,
+          firstBrokenEntry: {
+            id: tip?.id ?? '',
+            seqIndex: totalEntries,
+            expected: head.entryHash,
+            actual: tip?.entryHash ?? null,
+            reason: 'chain tip does not match the last entry ever appended',
+          },
+        }
+      }
+    }
+
     if (totalEntries === 0) {
       return { valid: true, totalEntries: 0, checkedEntries: 0 }
     }
@@ -925,10 +957,14 @@ export class AuditService {
    * Hub ids that have an audit chain, plus `null` for the platform chain.
    */
   async listChainHubIds(): Promise<Array<string | null>> {
-    const rows = await this.db
-      .selectDistinct({ hubId: auditLog.hubId })
-      .from(auditLog)
-    return rows.map((r) => r.hubId)
+    const [rows, heads] = await Promise.all([
+      this.db.selectDistinct({ hubId: auditLog.hubId }).from(auditLog),
+      this.db.select({ chainKey: auditChainHeads.chainKey }).from(auditChainHeads),
+    ])
+    // A chain that lost every row still has a head, and must still be verified.
+    const ids = new Set<string | null>(rows.map((r) => r.hubId))
+    for (const h of heads) ids.add(h.chainKey === 'platform' ? null : h.chainKey)
+    return [...ids]
   }
 
   /**

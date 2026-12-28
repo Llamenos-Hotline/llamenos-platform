@@ -58,11 +58,18 @@ Feature: Data Retention Policies
     Then the response status should be 200
     And the response should contain a floors list
 
-  Scenario: Super admin sets platform retention floor
+  Scenario: Super admin sets the audit log's platform retention floor
+    Given a super admin user
+    When the admin PATCHes "/retention/platform-floors" with audit_log minimum 730 days
+    Then the response status should be 200
+    And the floors should show audit_log with minRetentionDays 730
+
+  Scenario: The audit log's retention floor cannot be set below 730 days
     Given a super admin user
     When the admin PATCHes "/retention/platform-floors" with audit_log minimum 90 days
-    Then the response status should be 200
-    And the floors should show audit_log with minRetentionDays 90
+    Then the response status should be 400
+    When the retention admin GETs "/retention/platform-floors"
+    Then the floors should show audit_log with minRetentionDays 730
 
   Scenario: Super admin reads the floor, default and maximum of every category
     Given a super admin user
