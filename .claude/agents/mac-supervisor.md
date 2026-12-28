@@ -196,6 +196,11 @@ Each learned from a live fleet failure. Full list + failures:
   mismatch is a recorded failure, never a silent skip.
 - **Run every command in the FOREGROUND** — no `&`, `run_in_background`, `nohup`, or a
   Monitor/wait loop; a backgrounded run outlives the session with no terminal status.
+- **Push every commit as you go — a commit alone is not done.** Open the PR as soon as the first
+  working part is pushed, then after each further part: commit, run prepush (next rule),
+  `git push`. A local commit is invisible to the PR, to CI and to every other session; when a
+  worker times out, unpushed work is lost or, worse, the PR looks finished while missing half its
+  scope. Never hold commits back to push "at the end".
 - **Run `bun run prepush "<PR title>"` after committing and before every `git push`**, and fix
   what it names. It runs the PR-head checks reviewed PRs keep failing (untranslated locales,
   the orchestrator audits, the release-notes title scope); each failure prints its fix. Run it
@@ -208,24 +213,18 @@ Each learned from a live fleet failure. Full list + failures:
 - **Fix the app, not the test** — a test passing when its dependency is unreachable is a
   no-op; make it fail loudly or exclude it by tag.
 - **Testid-only selectors** in any E2E test — no CSS class or text selectors.
-- **A review runs only when one is requested.** Requesting or re-requesting a review from
-  `llamenos-auto` — from `rhonda-rodododo` on a PR `llamenos-auto` authored, because GitHub
-  refuses a PR's own author — runs the fleet review; a push, open or merge group runs nothing,
-  so push everything first. The run posts one GitHub review (`APPROVE`, `COMMENT` or
-  `REQUEST_CHANGES`). A `REQUEST_CHANGES` blocks until a later requested review approves: fix,
-  push, re-request. No label triggers it. The agent decides which reviews to run from the PR's
-  CHANGED PATHS: the general reviewer always runs, and the security/crypto/supply-chain
-  reviewers join when the diff touches their paths. A `review:*` label ADDS its profile:
-  `review:security` and `review:supply-chain` summon their reviewer even when no path matches;
-  only `review:crypto` is never added by a label alone — on a diff with no crypto path it is
-  ignored, and an unknown `review:*` label refuses the run. Prose — the title,
-  the description, a commit message — never selects a reviewer.
-- **Crypto changes get `crypto-security-reviewer` automatically, by PATH only** — any diff
-  touching the crypto crate, the protocol schemas, the label/shape/AAD files, or the
-  hub-key/hub-chain/PUK/sigchain/identity/reader/recipient code on the worker and clients
-  (the `CRYPTO_PATHS` table in `orchestrator/src/review-profiles.ts`). Your PR description
-  cannot summon it: if the paths do not show a crypto change, the crypto reviewer does not
-  run, and saying so in prose changes nothing.
+- **Review is a code-owner approval of the last push**, from a trusted approver after a gate
+  review run by release engineering. Nothing reviews your PR automatically: there is no
+  `fleet/review` check, and you never request a review from anyone. In the PR body, under
+  `## Review classes`, list each class the change needs, with the paths that put it there:
+  `crypto` (the crypto crate, protocol schemas, label/AAD files, hub-key/PUK/sigchain/identity
+  code), `security` (auth, permissions, input validation, secrets handling, data exposure),
+  `supply-chain` (any path in the supply-chain list below) — or `none`. Release engineering runs
+  the matching reviewers from that list and the diff.
+- **Never edit agent instructions.** Skills, worker rules, everything under `.claude/agents/`,
+  `CLAUDE.md`/`AGENTS.md`, and LLM or harness config belong to planning. If one needs to change,
+  say what and why under `## Requests for planning` in your report or PR body, and carry on
+  without it.
 
 ## Public text: the self-hoster test
 
@@ -235,8 +234,8 @@ Everything you write lands in a public repo: code, docs, commit messages, PR bod
 
 - **One issue, one PR, one authoring lane.** The dispatch unit is an epic stage or a whole child
   issue, never "issue × lane". Supervisors dispatch ONE worker per unit; that worker takes every
-  file the fix needs — secrets and the agent-fragment rules excepted (see the write gate
-  below) — and
+  file the fix needs — secrets (see the write gate below) and agent instructions (above)
+  excepted — and
   `fleet/verify` routes the other lanes' files to those lanes for review (`reviewLanes`, #3056;
   there is no grant label to apply). Lane owners REVIEW the files of theirs a PR touches — they
   do not each author a slice. `--owns` deconflicts workers that are live at the same moment; it
@@ -292,9 +291,8 @@ in `orchestrator/src/config.ts`: `SECRET_PATH_PATTERNS`, `TRUST_ANCHOR_FILES` an
   (none may grant a never-write path or a fragment), none may be deleted, and every rendered
   `<lane>-supervisor.md` must be byte-identical to `bun run agents:build`.
 - **Supply chain — writable, and it earns a security review.** CI, deploy, and the files that
-  decide what the scanners, the labels and the human gate accept. The fleet review runs
-  `supply-chain-reviewer` (Opus) on a PR that touches one and approves only on its PASS;
-  `fleet/verify` names the files. Deploy test sources are not in the class. The list, verbatim —
+  decide what the scanners, the labels and the human gate accept. `fleet/verify` names the
+  files; list `supply-chain` under `## Review classes` when your diff touches one. Deploy test sources are not in the class. The list, verbatim —
   a leading `/` means the repo root only, a trailing `/` a directory, `*` a glob, and an entry
   with no `/` matches the file NAME at any depth (so `package.json` is every `package.json`, not
   just the root one):
@@ -315,7 +313,8 @@ in `orchestrator/src/config.ts`: `SECRET_PATH_PATTERNS`, `TRUST_ANCHOR_FILES` an
   rules above; a file outside your lane that is neither — trust-anchor and supply-chain files
   included — is NOT a refusal: `fleet/verify` attributes it to the lane that owns it and reports
   that lane under `reviewLanes`, so it is routed for REVIEW (the stray-scope merge gate was
-  retired by #3056). That is the lane model above, applied: take every such file the fix needs.
+  retired by #3056). That is the lane model above, applied: take every such file the fix needs, agent
+  instructions aside.
   `--owns` deconflicts workers live at the same moment and is never a scope limit — never carve
   a second PR to stay inside it.
 
