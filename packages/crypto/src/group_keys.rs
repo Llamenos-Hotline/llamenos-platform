@@ -752,6 +752,46 @@ pub(crate) fn missing_epoch_holders(
     Ok(missing)
 }
 
+/// An epoch a mere member of its group signed (#3609) is granted to every
+/// member who has a device to grant to, in the transaction that appends its
+/// link, not only to its signer and the escrow key as a role manager's is: a
+/// grant is stored once and never replaced, so a member left for later could
+/// be left out by whoever signed. (A recipient whose grant does not open
+/// raises an alert on their own device, `grant_pk_mismatch` or
+/// `decryption_failed`, and a role manager rotates again.) Empty for any other
+/// epoch.
+fn members_left_out_of_member_signed_epoch(
+    ctx: &HubContext,
+    group: &str,
+    epoch: u64,
+    granted: &BTreeSet<String>,
+) -> Result<Vec<MissingHolder>, CryptoError> {
+    let record = ctx.epoch(group, epoch)?;
+    let signer = ctx.link_signer(record.seq)?;
+    if !ctx.verified.signed_as_member(group, epoch, signer) {
+        return Ok(Vec::new());
+    }
+    let format = u32::try_from(record.format).map_err(|_| rej("unknown_format", "format > u32"))?;
+    let mut missing = Vec::new();
+    for member in &ctx.group(group)?.members {
+        let ids: Vec<String> = ctx
+            .user_state(member)
+            .map(|s| s.active_device_keys)
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|k| u32::from(k.format) == format)
+            .filter_map(|k| grants::rkey_id(format, &k.encryption_pubkey).ok())
+            .collect();
+        if !ids.is_empty() && !ids.iter().any(|id| granted.contains(id)) {
+            missing.push(MissingHolder {
+                user: member.clone(),
+                part: format!("a grant to an active device of member {member}, as a member-signed epoch is granted to every member"),
+            });
+        }
+    }
+    Ok(missing)
+}
+
 /// A party [`missing_epoch_holders`] found an epoch not granted to.
 pub(crate) struct MissingHolder {
     /// The signer; empty for the escrow key, as on a [`Grant`].
@@ -768,7 +808,10 @@ pub(crate) fn require_epoch_holders(
     epoch: u64,
     granted: &BTreeSet<String>,
 ) -> Result<(), CryptoError> {
-    let missing = missing_epoch_holders(ctx, group, epoch, granted)?;
+    let mut missing = missing_epoch_holders(ctx, group, epoch, granted)?;
+    missing.extend(members_left_out_of_member_signed_epoch(
+        ctx, group, epoch, granted,
+    )?);
     if missing.is_empty() {
         return Ok(());
     }
@@ -1701,6 +1744,14 @@ impl Keyring {
                     )
                 })?;
             body["trigger"] = json!(trigger);
+            // The commitment in force, whatever the caller passed (a member
+            // may not change it).
+            if let Some(b) = body.as_object_mut() {
+                b.remove("index");
+            }
+            if let Some(ix) = ctx.verified.group(&group).and_then(|g| g.index.clone()) {
+                body["index"] = serde_json::to_value(ix)?;
+            }
         }
         let head = ctx.head().clone();
         let unsigned = UnsignedHubLink {
@@ -6424,6 +6475,22 @@ mod tests {
             json!({"chain": chain, "group": members, "epoch": 2, "grants": rotation.grants}),
         )
         .unwrap();
+        // A member-signed epoch is granted to every member in that same
+        // request, not only to its signer: the admin's grant cannot be left out.
+        let own: Vec<&Grant> = rotation
+            .grants
+            .iter()
+            .filter(|g| g.owner_user == bp)
+            .collect();
+        assert_eq!(
+            server_call(
+                "verifyRotationGrants",
+                json!({"chain": chain, "group": members, "epoch": 2, "grants": own}),
+            )
+            .unwrap_err()
+            .code(),
+            "epoch_unheld"
+        );
         w.b.links.push(rotation.link.clone());
         for kr in [&mut kr_a, &mut kr_b, &mut kr_c] {
             kr.load_hub(&w.input()).unwrap();

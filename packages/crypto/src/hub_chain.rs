@@ -1955,7 +1955,7 @@ fn apply_group_epoch(
                 ));
             }
             if member_signed {
-                check_member_rotation(st, prev, signer, reason, trigger, puk_rotated)?;
+                check_member_rotation(st, prev, signer, reason, trigger, puk_rotated, &index)?;
             }
             // The reason names the cause the chain derives for this rotation
             // (#3725): an audit trail whose reasons nobody checks says nothing.
@@ -2063,7 +2063,9 @@ fn apply_group_epoch(
 ///   trigger an epoch has cited belongs to no later window: each is cited
 ///   once;
 /// - the signer's own user chain has rotated its PUK since its last device
-///   removal (DL-2).
+///   removal (DL-2);
+/// - it carries the group's index commitment already in force, so a member
+///   cannot swap the key search is committed to.
 fn check_member_rotation(
     st: &Replay,
     prev: &GroupState,
@@ -2071,6 +2073,7 @@ fn check_member_rotation(
     reason: &str,
     trigger: Option<u64>,
     puk_rotated: bool,
+    index: &Option<IndexCommit>,
 ) -> Result<(), CryptoError> {
     let unauth = |detail: String| rej("chain_unauthorised_signer", detail);
     if !st.members_of(prev).iter().any(|m| m == signer) {
@@ -2082,6 +2085,14 @@ fn check_member_rotation(
     if reason != "removal" {
         return Err(unauth(format!(
             "a member signs only a removal rotation, not {reason}"
+        )));
+    }
+    // The group's index key commitment (§2.9) is a role manager's to change:
+    // a member's rotation carries the one in force, never another.
+    if *index != prev.index {
+        return Err(unauth(format!(
+            "a member's rotation of group {} carries the index commitment already in force",
+            prev.group
         )));
     }
     let Some(trigger) = trigger else {
@@ -4987,6 +4998,16 @@ pub(crate) mod tests {
             h.with(&h.b, h.rotation(2, "removal", None, 4)).err(),
             Some("chain_invalid_body".into())
         );
+        // A member carries the group's index commitment in force, never a new one.
+        let mut indexed = h.rotation(2, "removal", Some(REMOVED_AT), 4);
+        indexed["index"] = serde_json::json!({"version": 1, "commit": "ab".repeat(32)});
+        assert_eq!(
+            h.with(&h.b, indexed.clone()).err(),
+            Some("chain_unauthorised_signer".into())
+        );
+        // A role manager may, and cites no trigger.
+        indexed.as_object_mut().unwrap().remove("trigger");
+        assert!(h.with(&h.a, indexed).is_ok());
         // A role manager cites no trigger.
         assert_eq!(
             h.with(&h.a, h.rotation(2, "removal", Some(REMOVED_AT), 4))

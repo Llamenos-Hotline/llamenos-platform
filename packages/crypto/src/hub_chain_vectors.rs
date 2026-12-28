@@ -1184,6 +1184,131 @@ pub(crate) fn generate_hub_chain() -> Value {
         "expect": {"head": v.head, "stateHash": v.state_hash, "state": v.state, "alerts": v.alerts},
     }));
 
+    // #3609: the admin removes carol and the rotation the removal calls for
+    // is withheld; bob, a plain member of the group, signs it, citing the
+    // removal (seq 7) as its trigger. Fresh keys are drawn after every other
+    // draw, so no existing vector's bytes move.
+    let answer_group = "0b".repeat(16);
+    let (answer_pk1, answer_pk2, answer_pk3) =
+        (xwing_pk(&mut r), xwing_pk(&mut r), xwing_pk(&mut r));
+    let answer_epoch = |epoch: u64, pk: &str, reason: &str, trigger: Option<u64>| {
+        let mut body = json!({"type": "group_epoch", "group": answer_group, "kind": "purpose",
+            "subject": "perm:calls:answer", "epoch": epoch, "format": 2, "pk": pk, "reason": reason});
+        if let Some(t) = trigger {
+            body["trigger"] = json!(t);
+        }
+        body
+    };
+    let mut removal = Builder::new(HUB);
+    removal
+        .push(&alice, ca.head(), pinned_genesis(&pk(&alice)))
+        .push(
+            &alice,
+            ca.head(),
+            bundle_body("role-hub-admin", ADMIN_PERMS),
+        )
+        .push(
+            &alice,
+            ca.head(),
+            bundle_body("role-volunteer", &["calls:answer"]),
+        );
+    for member in [&bob, &carol] {
+        removal.push(
+            &alice,
+            ca.head(),
+            json!({"type": "role_grant", "user": pk(member), "bundle": "role-volunteer"}),
+        );
+    }
+    removal
+        .push(
+            &alice,
+            ca.head(),
+            answer_epoch(1, &answer_pk1, "create", None),
+        )
+        .push(
+            &alice,
+            ca.head(),
+            json!({"type": "role_revoke", "user": pk(&carol), "bundle": "role-volunteer"}),
+        );
+    let removed_at = removal.links.len() as u64;
+    let withheld = Builder {
+        hub: HUB.into(),
+        links: removal.links.clone(),
+    };
+    let rotated = |signer: &DeviceSecrets, head: ChainHead, signer_user: &str, body: Value| {
+        let mut b = Builder {
+            hub: HUB.into(),
+            links: withheld.links.clone(),
+        };
+        let mut u = b.unsigned(signer, head, body);
+        u.signer_user = signer_user.to_string();
+        b.links.push(sign_hub_link(signer, &u).unwrap());
+        b.links
+    };
+    let member_rotation = rotated(
+        &bob,
+        cb.head(),
+        &pk(&bob),
+        answer_epoch(2, &answer_pk2, "removal", Some(removed_at)),
+    );
+    let v = verify(&member_rotation, &users, None).unwrap();
+    assert_eq!(v.group(&answer_group).unwrap().epoch, 2);
+    assert!(v.signed_as_member(&answer_group, 2, &pk(&bob)));
+    positives.push(json!({
+        "name": "member-signed-removal-rotation",
+        "prefix": 0,
+        "append": member_rotation,
+        "expect": {"head": v.head, "stateHash": v.state_hash, "state": v.state, "alerts": v.alerts},
+    }));
+    neg(
+        "member-rotation-signed-by-the-removed-member",
+        rotated(
+            &carol2,
+            cc.head(),
+            &pk(&carol),
+            answer_epoch(2, &answer_pk2, "removal", Some(removed_at)),
+        ),
+        None,
+        "chain_unauthorised_signer",
+    );
+    neg(
+        "member-rotation-with-schedule-reason",
+        rotated(
+            &bob,
+            cb.head(),
+            &pk(&bob),
+            answer_epoch(2, &answer_pk2, "schedule", Some(removed_at)),
+        ),
+        None,
+        "chain_unauthorised_signer",
+    );
+    neg(
+        "member-rotation-without-trigger",
+        rotated(
+            &bob,
+            cb.head(),
+            &pk(&bob),
+            answer_epoch(2, &answer_pk2, "removal", None),
+        ),
+        None,
+        "chain_invalid_body",
+    );
+    let mut again = Builder {
+        hub: HUB.into(),
+        links: member_rotation,
+    };
+    again.push(
+        &bob,
+        cb.head(),
+        answer_epoch(3, &answer_pk3, "removal", Some(removed_at)),
+    );
+    neg(
+        "member-rotation-citing-a-trigger-already-answered",
+        again.links,
+        None,
+        "chain_trigger_reused",
+    );
+
     json!({
         "description": "Hub authority chain (#2963; wire spec 2026-11-24-encryption-v2-wire-format §5, §6.2). Each case is a HubChainInput: links = the first `prefix` links of this file's valid `chain` followed by the case's `append`, its anchor if any, and this file's userChains. A positive expects the head, the derived state, stateHash = SHA-256(canonical(state)) and the advisory alerts; a negative names the closed rejection code. entryHash = SHA-256(canonical(link without entryHash and sig)) under the D10 profile; sig = Ed25519(signerDevice, utf8(L_HUB_CHAIN_SIG) || 0x00 || entryHash); permsHash = SHA-256(lp(L_HUB_BUNDLE_PERMS) || lp(p_1) || ... || lp(p_k)). Until the first bundle policy the founder holds every permission (bootstrap). Format 2 = X-Wing.",
         "format": 2,
@@ -1627,7 +1752,7 @@ fn hub_case_input(f: &Value, case: &Value) -> HubChainInput {
 fn hub_chain_vectors_open_through_verify_hub_chain() {
     let f = load(HUB_CHAIN_PATH);
     let positives = f["positives"].as_array().unwrap();
-    assert_eq!(positives.len(), 31);
+    assert_eq!(positives.len(), 32);
     for p in positives {
         let v = hub_chain::verify_hub_chain(&hub_case_input(&f, p)).unwrap();
         assert_eq!(
@@ -1656,7 +1781,7 @@ fn hub_chain_vectors_open_through_verify_hub_chain() {
         );
     }
     let negatives = f["negatives"].as_array().unwrap();
-    assert_eq!(negatives.len(), 48);
+    assert_eq!(negatives.len(), 52);
     for n in negatives {
         let err = hub_chain::verify_hub_chain(&hub_case_input(&f, n))
             .expect_err(n["name"].as_str().unwrap());

@@ -39,7 +39,7 @@ final class HubChainVectorTests: XCTestCase {
     func testHubChainPositivesYieldTheCratesHeadAndState() throws {
         let f = try load("hub-chain.json")
         let positives = try XCTUnwrap(f["positives"] as? [[String: Any]])
-        XCTAssertEqual(positives.count, 31)
+        XCTAssertEqual(positives.count, 32)
         for p in positives {
             let answer = try CryptoService().hubChainCall(requestJson: try verifyRequest(f, p))
             let verified = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(answer.utf8)) as? [String: Any])
@@ -56,7 +56,7 @@ final class HubChainVectorTests: XCTestCase {
     func testHubChainNegativesFailWithTheirCode() throws {
         let f = try load("hub-chain.json")
         let negatives = try XCTUnwrap(f["negatives"] as? [[String: Any]])
-        XCTAssertEqual(negatives.count, 48)
+        XCTAssertEqual(negatives.count, 52)
         for n in negatives {
             let request = try verifyRequest(f, n)
             XCTAssertEqual(
