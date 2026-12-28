@@ -17,7 +17,7 @@ import { randomBytes } from 'node:crypto'
 import { eq, inArray, sql } from 'drizzle-orm'
 import '../../db/pg-array-patch'
 import { createDatabase } from '../../db'
-import { hubs, users, securityEvents, userSignalContacts, auditLog, erasureRequests, envelopeRevocationJobs } from '../../db/schema'
+import { hubs, users, securityEvents, userSignalContacts, auditChainHeads, auditLog, erasureRequests, envelopeRevocationJobs } from '../../db/schema'
 import { IdentityService } from '../../services/identity'
 import { createSettingsDomain } from '../../services/settings-domain'
 import { ErasureService } from '../../services/erasure'
@@ -69,6 +69,7 @@ afterAll(async () => {
   await db.delete(securityEvents).where(inArray(securityEvents.userPubkey, createdUsers))
   await db.delete(securityEvents).where(sql`${securityEvents.metadata}->>'pubkey' IN (${sql.join(createdUsers.map(u => sql`${u}`), sql`, `)})`)
   await db.delete(auditLog).where(inArray(auditLog.hubId, createdHubs))
+  await db.delete(auditChainHeads).where(inArray(auditChainHeads.chainKey, createdHubs))
   await db.delete(erasureRequests).where(inArray(erasureRequests.userId, createdUsers))
   await db.delete(envelopeRevocationJobs).where(inArray(envelopeRevocationJobs.userId, createdUsers))
   if (createdHubs.length > 0) await db.delete(hubs).where(inArray(hubs.id, createdHubs))

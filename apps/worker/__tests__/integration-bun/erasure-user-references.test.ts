@@ -21,7 +21,7 @@ import { getTableConfig } from 'drizzle-orm/pg-core'
 import '../../db/pg-array-patch'
 import { createDatabase } from '../../db'
 import {
-  auditLog, devices, envelopeRevocationJobs, erasureRequests, hubPendingInvites, hubPendingMembers, hubs, inviteCodes,
+  auditChainHeads, auditLog, devices, envelopeRevocationJobs, erasureRequests, hubPendingInvites, hubPendingMembers, hubs, inviteCodes,
   pukEnvelopes, roles, securityEvents, sessions, setupProgress, sigchainLinks, teamMembers, teams, userRoleEnvelopes,
   userSecurityPrefs, userSignalContacts, users, webauthnCredentials,
 } from '../../db/schema'
@@ -120,6 +120,7 @@ const SEEDS: Record<string, Seeder> = {
 afterAll(async () => {
   await db.delete(inviteCodes).where(inArray(inviteCodes.hubId, createdHubs))
   await db.delete(auditLog).where(inArray(auditLog.hubId, createdHubs))
+  await db.delete(auditChainHeads).where(inArray(auditChainHeads.chainKey, createdHubs))
   await db.delete(erasureRequests).where(inArray(erasureRequests.userId, createdUsers))
   await db.delete(envelopeRevocationJobs).where(inArray(envelopeRevocationJobs.userId, createdUsers))
   if (createdTeams.length > 0) await db.delete(teams).where(inArray(teams.id, createdTeams))

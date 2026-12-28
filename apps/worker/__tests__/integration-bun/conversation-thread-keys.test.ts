@@ -39,7 +39,7 @@ import { ml_kem768_x25519 } from '@noble/post-quantum/hybrid.js'
 import { bytesToHex, hexToBytes, randomBytes } from '@noble/hashes/utils.js'
 import '../../db/pg-array-patch'
 import { createDatabase } from '../../db'
-import { auditLog, conversations, devices, envelopeRevocationJobs, groupGrants, hubs, messages, provisionalAdminHeaders, sealedDocumentHeaders, sigchainLinks, threadKeyGenerations, users } from '../../db/schema'
+import { auditChainHeads, auditLog, conversations, devices, envelopeRevocationJobs, groupGrants, hubs, messages, provisionalAdminHeaders, sealedDocumentHeaders, sigchainLinks, threadKeyGenerations, users } from '../../db/schema'
 import { AuditService } from '../../services/audit'
 import { ErasureService } from '../../services/erasure'
 import { createSettingsDomain } from '../../services/settings-domain'
@@ -72,6 +72,7 @@ afterAll(async () => {
   if (createdUsers.length > 0) await db.delete(envelopeRevocationJobs).where(inArray(envelopeRevocationJobs.userId, createdUsers))
   if (createdHubs.length > 0) {
     await db.delete(auditLog).where(inArray(auditLog.hubId, createdHubs))
+    await db.delete(auditChainHeads).where(inArray(auditChainHeads.chainKey, createdHubs))
     await db.delete(hubs).where(inArray(hubs.id, createdHubs))
   }
   if (createdUsers.length > 0) {

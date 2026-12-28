@@ -207,6 +207,7 @@ afterAll(async () => {
   await db.delete(inviteCodes).where(inArray(inviteCodes.hubId, [HUB]))
   await db.execute(sql`DELETE FROM devices WHERE pubkey = ${VOLUNTEER}`)
   await db.execute(sql`DELETE FROM audit_log WHERE hub_id = ${HUB}`).catch(() => undefined)
+  await db.execute(sql`DELETE FROM audit_chain_heads WHERE chain_key = ${HUB}`).catch(() => undefined)
   await db.delete(users).where(inArray(users.pubkey, [SUPER, VOLUNTEER, OUTSIDER]))
   await db.delete(hubChainLinks).where(inArray(hubChainLinks.hubId, [HUB]))
   await db.delete(hubs).where(inArray(hubs.id, [HUB]))

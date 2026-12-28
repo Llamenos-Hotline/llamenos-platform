@@ -23,7 +23,7 @@ import { bytesToHex, randomBytes } from '@noble/hashes/utils.js'
 import '../../db/pg-array-patch'
 import { createDatabase } from '../../db'
 import {
-  auditLog, envelopeRevocationJobs, erasureRequests, hubPendingInvites, hubPendingMembers, hubs, inviteCodes,
+  auditChainHeads, auditLog, envelopeRevocationJobs, erasureRequests, hubPendingInvites, hubPendingMembers, hubs, inviteCodes,
   securityEvents, sessions, sigchainLinks, users,
 } from '../../db/schema'
 import { ErasureService, type ErasureMode } from '../../services/erasure'
@@ -59,6 +59,7 @@ afterAll(async () => {
   if (createdHubs.length > 0) {
     await db.delete(inviteCodes).where(inArray(inviteCodes.hubId, createdHubs))
     await db.delete(auditLog).where(inArray(auditLog.hubId, createdHubs))
+    await db.delete(auditChainHeads).where(inArray(auditChainHeads.chainKey, createdHubs))
     await db.delete(hubs).where(inArray(hubs.id, createdHubs))
   }
   if (createdUsers.length > 0) {

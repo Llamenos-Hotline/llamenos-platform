@@ -180,6 +180,16 @@ describe('a chain that lost its end is refused, never restarted at seq 1 (#3363)
     await expect(fresh.audit.log('three', ACTOR, {}, hubId)).rejects.toMatchObject({ status: 500 })
   })
 
+  it('refuses to append when the tip was replaced by an entry with another hash', async () => {
+    const hubId = await createHub()
+    await fresh.audit.log('one', ACTOR, {}, hubId)
+    const two = await fresh.audit.log('two', ACTOR, {}, hubId)
+    await fresh.raw`UPDATE audit_log SET entry_hash = ${'0'.repeat(64)} WHERE id = ${two.id}`
+
+    await expect(fresh.audit.log('three', ACTOR, {}, hubId)).rejects.toMatchObject({ status: 500 })
+    expect((await fresh.audit.verifyChain(hubId)).valid).toBe(false)
+  })
+
   it('verifyChain reports a chain whose tip is gone, including an empty one', async () => {
     const hubId = await createHub()
     await fresh.audit.log('one', ACTOR, {}, hubId)

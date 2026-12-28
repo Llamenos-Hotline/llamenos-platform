@@ -261,6 +261,25 @@ async function nextSeq(
   return Number(rows[0].seq)
 }
 
+/**
+ * Whether a chain's tip is consistent with the head `log()` last recorded for it
+ * (#3363): null when it is, the reason when it is not. An empty chain or a tip
+ * older than the head lost its end; a tip AT the head with another hash was
+ * replaced. A tip newer than the head is fine: a previous release's append does
+ * not write the head, and a purge may have removed the older row the head names.
+ * One check for `log()` and `verifyChain`, so the two cannot disagree.
+ */
+function tipFault(
+  head: { seq: number; entryHash: string } | undefined,
+  tip: { seq: number; entryHash: string } | undefined,
+): string | null {
+  if (!head) return null
+  if (!tip) return 'chain is empty but has had entries'
+  if (tip.seq < head.seq) return 'chain tip is older than the last entry ever appended'
+  if (tip.seq === head.seq && tip.entryHash !== head.entryHash) return 'chain tip was replaced'
+  return null
+}
+
 /** Rows of one chain: a hub's, or the platform chain when `hubId` is undefined. */
 function chainCondition(hubId: string | null | undefined) {
   return hubId ? eq(auditLog.hubId, hubId) : sql`${auditLog.hubId} IS NULL`
@@ -516,12 +535,14 @@ export class AuditService {
       // the head, is a chain that lost its end; appending would start it again
       // at seq 1 with no predecessor, which reads as a new chain (#3363).
       const [head] = await tx
-        .select({ seq: auditChainHeads.seq })
+        .select({ seq: auditChainHeads.seq, entryHash: auditChainHeads.entryHash })
         .from(auditChainHeads)
         .where(eq(auditChainHeads.chainKey, chainKey(hubId)))
-      if (head && (!latest || latest.seq < head.seq)) {
+      const fault = tipFault(head, latest)
+      if (fault) {
         logger.error('audit chain lost its tip; refusing to append', {
           chain: chainKey(hubId),
+          fault,
           headSeq: head.seq,
           tipSeq: latest?.seq ?? null,
         })
@@ -798,7 +819,8 @@ export class AuditService {
         .where(condition)
         .orderBy(desc(auditLog.seq))
         .limit(1)
-      if (!tip || tip.seq < head.seq || (tip.seq === head.seq && tip.entryHash !== head.entryHash)) {
+      const fault = tipFault(head, tip)
+      if (fault) {
         return {
           valid: false,
           totalEntries,
@@ -808,7 +830,7 @@ export class AuditService {
             seqIndex: totalEntries,
             expected: head.entryHash,
             actual: tip?.entryHash ?? null,
-            reason: 'chain tip does not match the last entry ever appended',
+            reason: fault,
           },
         }
       }
