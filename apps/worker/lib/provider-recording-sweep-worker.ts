@@ -9,6 +9,9 @@
  * be made — the recording stays tracked in `provider_recordings` with its
  * error, and this worker tries again (copy first, then delete) until the
  * provider confirms.
+ *
+ * The same run deletes our own stored copies that an emergency hub shred left
+ * because the object store would not delete them (#4110).
  */
 import type { ProviderMediaEraser } from '../services/provider-recordings'
 import { createLogger } from './logger'

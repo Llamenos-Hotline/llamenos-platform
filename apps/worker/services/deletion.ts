@@ -28,6 +28,7 @@ import { and, eq, inArray, sql } from 'drizzle-orm'
 import type { Database } from '../db'
 import { deletionPending, files } from '../db/schema'
 import type { BlobListPage, BlobStorage } from '../types'
+import { BlobStoreTimeoutError } from '../lib/blob-deadline'
 import { ServiceError } from './service-error'
 import type { SealedRecordingEraser } from './call-recordings'
 import type { IncidentService } from './incidents'
@@ -147,12 +148,14 @@ export class DeletionService {
       return [...fileIds]
     }
     const failed: string[] = []
-    for (const id of fileIds) {
+    for (const [i, id] of fileIds.entries()) {
       try {
         await this.deletePrefix(blobs, `files/${id}/`)
       } catch (err) {
         logger.error('Could not delete a file blob', { error: err })
         failed.push(id)
+        // A store that stopped answering is not asked once per file.
+        if (err instanceof BlobStoreTimeoutError) return [...failed, ...fileIds.slice(i + 1)]
       }
     }
     return failed

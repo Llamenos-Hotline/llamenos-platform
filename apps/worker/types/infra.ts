@@ -30,7 +30,11 @@ export interface BlobListPage {
 
 /** Blob storage interface (RustFS/S3-compatible). */
 export interface BlobStorage {
-  put(key: string, body: ReadableStream | ArrayBuffer | Uint8Array | string): Promise<void>
+  /**
+   * `signal` aborts the request: a caller that has given up on a write closes its
+   * connection, so the store does not go on to finish it after the caller's deadline.
+   */
+  put(key: string, body: ReadableStream | ArrayBuffer | Uint8Array | string, opts?: { signal?: AbortSignal }): Promise<void>
   get(key: string): Promise<{ body: ReadableStream; size: number; arrayBuffer(): Promise<ArrayBuffer> } | null>
   delete(key: string): Promise<void>
   /**

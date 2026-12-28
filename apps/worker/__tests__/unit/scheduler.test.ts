@@ -124,6 +124,7 @@ function serviceDeps(): TaskSchedulerServiceDeps {
     blastsService: { __svc: 'blasts' } as never,
     ttlCleanupService: { __svc: 'ttlCleanup' } as never,
     rateLimitService: { __svc: 'rateLimits' } as never,
+    sealedFilesService: { __svc: 'sealedFiles' } as never,
     platformSettingsService: { __svc: 'platformSettings' } as never,
     messagingConfigService: { __svc: 'messagingConfig' } as never,
     retentionService: { __svc: 'retention' } as never,
@@ -266,6 +267,7 @@ describe('TaskScheduler', () => {
         identityService: d.identityService,
         ttlCleanupService: d.ttlCleanupService,
         rateLimitService: d.rateLimitService,
+        sealedFilesService: d.sealedFilesService,
       })
     })
 

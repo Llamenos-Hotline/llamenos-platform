@@ -158,6 +158,12 @@ export const HUB_SHRED_TARGETS: readonly HubShredTarget[] = [
     kind: 'clear-envelopes', table: 'files', scope: BY_HUB,
     columns: { recipient_envelopes: "'[]'::jsonb", encrypted_metadata: "'[]'::jsonb" },
   },
+  // v2 files (#3245): the row, and through its cascade the segment hashes. The
+  // segment BLOBS are not rows: deleting the row leaves a tombstone naming them,
+  // and once the shred has committed the executor deletes everything under
+  // `hubs/<hub>/files/`, or leaves it to the tombstones' collector (F7). The
+  // file's headers are in `sealed_document_headers`, a key-material table above.
+  { kind: 'delete-rows', table: 'sealed_files', scope: BY_HUB },
   // Sealed with a server HMAC secret rather than a reader envelope, so
   // clearing the column is the only way to destroy it.
   {

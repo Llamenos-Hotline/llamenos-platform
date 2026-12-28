@@ -16,6 +16,20 @@ import { getCircuitBreaker, resetAllCircuitBreakers } from '../../lib/circuit-br
 import { AllDialsFailedError } from '../../telephony/adapter'
 import { AsteriskAdapter } from '../../telephony/asterisk'
 import { ringIdentityStub } from '../helpers/ring-identity'
+import { scrapeText, scrapeValue } from '../helpers/metrics-scrape'
+
+type UnroutableReason = 'no-volunteers' | 'no-available-volunteers' | 'telephony-failure' | 'ring-error'
+/** The published `llamenos_calls_unroutable_total{reason}` series, read from the scrape. */
+const unroutable = (reason: UnroutableReason) => scrapeValue('llamenos_calls_unroutable_total', `{reason="${reason}"}`)
+let unroutableBefore: Record<UnroutableReason, number>
+beforeEach(async () => {
+  unroutableBefore = {
+    'no-volunteers': await unroutable('no-volunteers'),
+    'no-available-volunteers': await unroutable('no-available-volunteers'),
+    'telephony-failure': await unroutable('telephony-failure'),
+    'ring-error': await unroutable('ring-error'),
+  }
+})
 
 const TEST_HMAC_SECRET = 'a'.repeat(64)
 const TEST_KEK = 'c'.repeat(64)
@@ -54,7 +68,10 @@ vi.mock('../../lib/logger', () => ({
   }),
 }))
 
-vi.mock('../../routes/metrics', () => ({
+// The unroutable counter is the REAL one, read back from the scrape: a recorder that is
+// called but publishes under another name or label set is the defect it must catch.
+vi.mock('../../routes/metrics', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../routes/metrics')>()),
   incCounter: vi.fn(),
 }))
 
@@ -189,7 +206,7 @@ describe('startParallelRinging', () => {
     expect(mockAdapter.ringVolunteers).not.toHaveBeenCalled()
     expect(publishEvent).not.toHaveBeenCalled()
     // ...and the operational emergency is counted for alerting
-    expect(incCounter).toHaveBeenCalledWith('llamenos_calls_unroutable_total', { reason: 'no-volunteers' })
+    expect(await unroutable('no-volunteers')).toBe(unroutableBefore['no-volunteers'] + 1)
   })
 
   it('uses fallback group when no one is on shift', async () => {
@@ -242,7 +259,7 @@ describe('startParallelRinging', () => {
       expect(result).toEqual({ ringing: false, reason: 'no-available-volunteers', volunteersNotified: 0 })
       // The call record exists before ringing is attempted (#1043) — nobody is rung for it
       expect(services.calls.addCall).toHaveBeenCalledTimes(1)
-      expect(incCounter).toHaveBeenCalledWith('llamenos_calls_unroutable_total', { reason: 'no-available-volunteers' })
+      expect(await unroutable('no-available-volunteers')).toBe(unroutableBefore['no-available-volunteers'] + 1)
       expect(mockAdapter.ringVolunteers).not.toHaveBeenCalled()
     })
 
@@ -308,7 +325,7 @@ describe('startParallelRinging', () => {
     // The call record still exists so a voicemail has somewhere to land (#1043)
     expect(services.calls.addCall).toHaveBeenCalledTimes(1)
     expect(mockAdapter.ringVolunteers).not.toHaveBeenCalled()
-    expect(incCounter).toHaveBeenCalledWith('llamenos_calls_unroutable_total', { reason: 'no-available-volunteers' })
+    expect(await unroutable('no-available-volunteers')).toBe(unroutableBefore['no-available-volunteers'] + 1)
   })
 
   /**
@@ -703,6 +720,19 @@ describe('startParallelRinging', () => {
     ).resolves.toEqual({ ringing: false, reason: 'error', volunteersNotified: 0 })
     // The record is created before anything that can fail, so the call is still tracked
     expect(services.calls.addCall).toHaveBeenCalledTimes(1)
+    expect(await unroutable('ring-error')).toBe(unroutableBefore['ring-error'] + 1)
+  })
+
+  it('publishes ring-error when addCall rejects before any volunteer can be reached', async () => {
+    const services = makeServices({ onShiftPubkeys: ['pk-1'] })
+    ;(services.calls.addCall as ReturnType<typeof vi.fn>).mockRejectedValue(new Error('database unavailable'))
+
+    const result = await startParallelRinging('CA-add-failed', '+15551234567', 'http://localhost', makeEnv(), services, 'hub-1')
+
+    expect(result).toEqual({ ringing: false, reason: 'error', volunteersNotified: 0 })
+    expect(await unroutable('ring-error')).toBe(unroutableBefore['ring-error'] + 1)
+    expect(await unroutable('telephony-failure')).toBe(unroutableBefore['telephony-failure'])
+    expect(mockAdapter.ringVolunteers).not.toHaveBeenCalled()
   })
 
   it('creates the call record before consulting shifts or users', async () => {
@@ -762,7 +792,8 @@ describe('startParallelRinging — total telephony provider outage (#1136)', () 
     }
 
     expect(lastResult).toEqual({ ringing: false, reason: 'telephony-failure', volunteersNotified: 0 })
-    expect(incCounter).toHaveBeenCalledWith('llamenos_calls_unroutable_total', { reason: 'telephony-failure' })
+    // One count per failed call: the five dials, the last of them rejected by the open circuit.
+    expect(await unroutable('telephony-failure')).toBe(unroutableBefore['telephony-failure'] + 5)
 
     const breaker = getCircuitBreaker({ name: 'telephony:ringVolunteers:hub-1' })
     expect(breaker.getState()).toBe('open')
@@ -790,6 +821,15 @@ describe('startParallelRinging — total telephony provider outage (#1136)', () 
 
     expect(result).toEqual({ ringing: true, volunteersNotified: 1 })
     expect(getCircuitBreaker({ name: 'telephony:ringVolunteers:hub-b' }).getState()).toBe('closed')
+
+    // Per-hub isolation is a property of the registry; the SCRAPE carries one grouped series
+    // and no hub id (a metric label must never carry a per-entity value).
+    const scrape = await scrapeText()
+    expect(scrape).toContain('llamenos_circuit_breaker_state{name="telephony:ringVolunteers"} 1')
+    expect(scrape).toContain('llamenos_circuit_breakers_open{name="telephony:ringVolunteers"} 1')
+    expect(scrape).not.toMatch(/telephony:ringVolunteers:/)
+    expect(scrape).not.toContain('hub-a')
+    expect(scrape).not.toContain('hub-b')
   })
 
   it('still reports ringing:true for a partial failure — some legs succeeding is not a provider outage', async () => {
@@ -802,7 +842,7 @@ describe('startParallelRinging — total telephony provider outage (#1136)', () 
     const result = await startParallelRinging('CA-partial', '+15551234567', 'http://localhost', makeEnv(), services, 'hub-1')
 
     expect(result).toEqual({ ringing: true, volunteersNotified: 2 })
-    expect(incCounter).not.toHaveBeenCalledWith('llamenos_calls_unroutable_total', expect.objectContaining({ reason: 'telephony-failure' }))
+    expect(await unroutable('telephony-failure')).toBe(unroutableBefore['telephony-failure'])
   })
 
   it('reports ringing:true (reduced count) when phone legs totally fail but browser/VoIP volunteers were already notified', async () => {
@@ -839,7 +879,8 @@ describe('startParallelRinging — total telephony provider outage (#1136)', () 
     const result = await promise
 
     expect(result).toEqual({ ringing: true, reason: 'error', volunteersNotified: 1 })
-    expect(incCounter).not.toHaveBeenCalledWith('llamenos_calls_unroutable_total', { reason: 'telephony-failure' })
+    expect(await unroutable('telephony-failure')).toBe(unroutableBefore['telephony-failure'])
+    expect(await unroutable('ring-error')).toBe(unroutableBefore['ring-error'])
   })
 
   it('reports nobody reached when a non-outage ring error hits a phone-only call', async () => {
@@ -854,6 +895,7 @@ describe('startParallelRinging — total telephony provider outage (#1136)', () 
     const result = await promise
 
     expect(result).toEqual({ ringing: false, reason: 'error', volunteersNotified: 0 })
+    expect(await unroutable('ring-error')).toBe(unroutableBefore['ring-error'] + 1)
   })
 })
 
@@ -895,7 +937,7 @@ describe('startParallelRinging — total PBX outage through the real sip-bridge 
     const result = await promise
 
     expect(result).toEqual({ ringing: false, reason: 'telephony-failure', volunteersNotified: 0 })
-    expect(incCounter).toHaveBeenCalledWith('llamenos_calls_unroutable_total', { reason: 'telephony-failure' })
+    expect(await unroutable('telephony-failure')).toBe(unroutableBefore['telephony-failure'] + 1)
   })
 
   it('keeps counting browser volunteers that were already notified', async () => {

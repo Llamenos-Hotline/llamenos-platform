@@ -98,6 +98,17 @@ describe('NtfyClient', () => {
     expect(mockFetch.mock.calls[1][1].headers['Authorization']).toBeUndefined()
   })
 
+  it('records whether authorization was sent on a refused publish', async () => {
+    mockFetch.mockResolvedValue({ ok: false, status: 403, text: () => Promise.resolve('forbidden') })
+    const policy = buildNtfyOriginPolicy({ baseUrl, allowedOrigins: 'https://relay.example.net' })
+    const client = new NtfyClient(baseUrl, 'my-secret-token', policy)
+
+    await expect(client.send({ endpoint: `${baseUrl}/up-own`, data: 'd', priority: 'high' }))
+      .rejects.toMatchObject({ status: 403, authorizationSent: true })
+    await expect(client.send({ endpoint: 'https://relay.example.net/up-relay', data: 'd', priority: 'high' }))
+      .rejects.toMatchObject({ status: 403, authorizationSent: false })
+  })
+
   it('returns false on 404 (endpoint gone)', async () => {
     mockFetch.mockResolvedValue({ ok: false, status: 404, text: () => Promise.resolve('not found') })
 

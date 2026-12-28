@@ -145,6 +145,24 @@ export const PURGE_HUB_NO_FK_TABLES = [
 ] as const
 
 /**
+ * Hub-scoped tables whose rows MUST outlive the hub row, so `purgeHub` leaves them
+ * for the worker that drains them — the opposite of {@link PURGE_HUB_NO_FK_TABLES},
+ * and the reason `hub-purge-coverage.test.ts` accepts them uncovered.
+ *
+ * `sealed_file_tombstones` (#3245, F7) is the queue the `sealed_files_tombstone`
+ * trigger writes on every delete of a `sealed_files` row, the hub row's cascade
+ * among them. A cascade cannot delete the object-storage prefix the row described,
+ * so the tombstone is what still names it after the hub is gone:
+ * `SealedFilesService.collect` deletes that prefix, lists it empty and only then
+ * removes the tombstone. Deleting it here would leave blobs nothing names.
+ *
+ * Every entry must declare a `ttl` lifetime in `retention-lifetimes.ts` naming its
+ * drainer, which the coverage test checks — an entry is a promise that something
+ * else empties the table, not an exemption from having an answer.
+ */
+export const PURGE_HUB_OUTLIVES_HUB_TABLES = ['sealed_file_tombstones'] as const
+
+/**
  * The hub registry (`hubs`): listing, creation with its first admin, lifecycle (archive, delete,
  * purge) and lookup by phone number.
  */

@@ -4690,7 +4690,8 @@ public func mobileV2(user: String, requestJson: String)throws  -> String  {
  * Open one tier of a document with this device's keyring (`openTier`):
  * `request_json` is `{format, doc, tier, blob, headers}`; the answer is the
  * record content as bytes (#3247). A thread-key tier is refused
- * (`thread_key_not_host_readable`).
+ * (`thread_key_not_host_readable`), and a file tier
+ * (`file_key_not_host_readable`): a file's content key stays in the crate.
  */
 public func mobileV2OpenTier(requestJson: String)throws  -> Data  {
     return try  FfiConverterData.lift(try rustCallWithError(FfiConverterTypeCryptoError_lift) {
@@ -4703,7 +4704,8 @@ public func mobileV2OpenTier(requestJson: String)throws  -> Data  {
  * Seal one tier of a document with this device's keyring (`sealTier`):
  * `request_json` is `{doc, tier, groups, threads}` and `plaintext` the record
  * content, as bytes — never hex inside the JSON (#3247). Zeroized here once
- * sealed. Returns the sealed tier as JSON.
+ * sealed. Returns the sealed tier as JSON. A file tier is refused
+ * (`file_key_not_host_sealable`): a file's content key is drawn in the crate.
  */
 public func mobileV2SealTier(requestJson: String, plaintext: Data)throws  -> String  {
     return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeCryptoError_lift) {
@@ -5026,10 +5028,10 @@ private let initializationResult: InitializationResult = {
     if (uniffi_llamenos_core_checksum_func_mobile_v2() != 3879) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_llamenos_core_checksum_func_mobile_v2_open_tier() != 43843) {
+    if (uniffi_llamenos_core_checksum_func_mobile_v2_open_tier() != 13548) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_llamenos_core_checksum_func_mobile_v2_seal_tier() != 54446) {
+    if (uniffi_llamenos_core_checksum_func_mobile_v2_seal_tier() != 25049) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_llamenos_core_checksum_func_mobile_verify_auth_token() != 22646) {

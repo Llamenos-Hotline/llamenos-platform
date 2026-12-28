@@ -17,7 +17,8 @@
 
 import type { Env } from '../types'
 import type { IdentityService } from '../services/identity'
-import { NtfyClient } from './ntfy-client'
+import { NtfyClient, NtfyPublishError } from './ntfy-client'
+import { recordVoipPush, type VoipPushFailureReason } from '../routes/metrics'
 import { ntfyOriginPolicyFromEnv } from './ntfy-origin'
 import { createLogger } from './logger'
 import { getApnsVoipTopic } from './apns-topic'
@@ -75,6 +76,55 @@ export async function dispatchVoipPushFromService(
 }
 
 /**
+ * APNs rejection reasons that mean OUR provider token (signing key, key id, team id)
+ * is refused. Every device would fail the same way: no in-app volunteer is woken.
+ */
+const APNS_CREDENTIAL_REASONS: ReadonlySet<string> = new Set([
+  'InvalidProviderToken',
+  'ExpiredProviderToken',
+  'MissingProviderToken',
+])
+
+/** APNs rejection reasons that mean THAT device's token is no longer valid (uninstalled app, new topic). */
+const APNS_DEVICE_REASONS: ReadonlySet<string> = new Set([
+  'BadDeviceToken',
+  'Unregistered',
+  'DeviceTokenNotForTopic',
+])
+
+const APNS_KEY_IMPORT_ERRORS: ReadonlySet<string> = new Set(['DataError', 'OperationError', 'SyntaxError'])
+
+/**
+ * Classify a failed APNs send. `ApnsError` (from `@fivesheepco/cloudflare-apns2`) carries
+ * the HTTP `statusCode` and APNs' `reason`. The library imports and uses the private key
+ * inside `send()` before calling fetch; WebCrypto reports malformed or unusable key material
+ * as a DOMException, which is a deployment-wide credentials failure. Network and other
+ * errors remain `other`.
+ */
+export function classifyApnsFailure(err: unknown): VoipPushFailureReason {
+  const status = typeof err === 'object' && err !== null && 'statusCode' in err ? Number(err.statusCode) : NaN
+  const reason = typeof err === 'object' && err !== null && 'reason' in err ? String(err.reason) : ''
+  if (APNS_CREDENTIAL_REASONS.has(reason) || status === 403) return 'credentials'
+  if (APNS_DEVICE_REASONS.has(reason) || status === 410) return 'device'
+  if (err instanceof DOMException && APNS_KEY_IMPORT_ERRORS.has(err.name)) return 'credentials'
+  return 'other'
+}
+
+/**
+ * Classify a failed ntfy send: 401/403 after sending our token is a credentials
+ * failure. Additional approved relays receive no token, so their refusal is not
+ * evidence that this deployment's credentials failed. 404/410 is that endpoint
+ * gone. A thrown non-HTTP error is `other`.
+ */
+export function classifyNtfyFailure(err: unknown): VoipPushFailureReason {
+  if (err instanceof NtfyPublishError) {
+    if ((err.status === 401 || err.status === 403) && err.authorizationSent) return 'credentials'
+    if (err.status === 404 || err.status === 410) return 'device'
+  }
+  return 'other'
+}
+
+/**
  * Send APNs VoIP push via PushKit.
  * Uses the .voip topic — separate from regular notification topic.
  * Linphone SDK handles the push natively and reports to CallKit.
@@ -106,8 +156,14 @@ async function sendApnsVoipPush(
     })
 
     await client.send(notification)
+    recordVoipPush('apns', 'sent')
   } catch (err) {
-    logger.error(`APNs VoIP push failed for ${deviceToken.slice(0, 8)}...`, { error: err })
+    // The failure is classified and counted: an expired APNs key means NO in-app volunteer
+    // is ever woken, and a log line alone is how that stayed invisible. No fragment of the
+    // device token is logged: it identifies a device.
+    const reason = classifyApnsFailure(err)
+    recordVoipPush('apns', reason)
+    logger.error('APNs VoIP push failed', { reason, error: err })
   }
 }
 
@@ -128,12 +184,17 @@ async function sendNtfyVoipPush(
 
     const payload = JSON.stringify(voipPushPayload(pushRef, hubId))
 
-    await ntfyClient.send({
+    // `send` returns false (instead of throwing) for an endpoint that is gone (404/410) or
+    // outside the configured ntfy origin: both are that DEVICE's token, never our credentials.
+    const delivered = await ntfyClient.send({
       endpoint: pushEndpoint,
       data: payload,
       priority: 'high',
     })
+    recordVoipPush('ntfy', delivered ? 'sent' : 'device')
   } catch (err) {
-    logger.error('ntfy VoIP push failed', { error: err })
+    const reason = classifyNtfyFailure(err)
+    recordVoipPush('ntfy', reason)
+    logger.error('ntfy VoIP push failed', { reason, error: err })
   }
 }

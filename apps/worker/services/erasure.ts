@@ -125,7 +125,7 @@ function hasEnvelopeFor(column: SQL, pubkey: string): SQL {
 /**
  * Blob-envelope-mirror deletion, injected by the service registry. The hub
  * shred leaves queued scope='hub' marker jobs in envelope_revocation_jobs when a
- * crash lands between the database commit and the object-store deletion; the
+ * crash or a store failure follows the database commit; the
  * retry path here finishes those rather than losing the mirrors silently.
  */
 export interface BlobMirrorDeleter {
@@ -1177,22 +1177,20 @@ export class ErasureService {
 
     // Scope='hub' rows are blob-envelope-mirror markers left by the hub shred,
     // not per-user envelope strips. The file rows survive a shred (only their
-    // envelopes go), so the ids are re-derivable here and a crash between the
-    // shred commit and the mirror deletion is retried, not lost.
+    // envelopes go), so the ids are re-derivable here and a crash or a store
+    // failure between the shred commit and the mirror deletion is retried, not lost.
     if (job.scope === 'hub') {
-      if (this.blobMirrors) {
-        const fileRows = await this.db.execute<{ id: string }>(sql`
-          SELECT f.id FROM files f WHERE f.hub_id = ${job.hubId}
-        `)
-        const fileIds = fileRows.map(r => r.id)
-        if (fileIds.length > 0) {
-          await this.blobMirrors.deleteEnvelopeMirrors(fileIds)
-        }
-      } else {
-        logger.error('Hub mirror marker queued but no blob mirror deleter injected', {
-          jobId: job.id,
-          hubId: job.hubId,
-        })
+      // Throwing leaves the job queued: it is the only record that the mirrors
+      // remain, so it is completed only once they are deleted.
+      if (!this.blobMirrors) {
+        throw new ServiceError(500, 'Hub mirror marker queued but no blob mirror deleter injected')
+      }
+      const fileRows = await this.db.execute<{ id: string }>(sql`
+        SELECT f.id FROM files f WHERE f.hub_id = ${job.hubId}
+      `)
+      const fileIds = fileRows.map(r => r.id)
+      if (fileIds.length > 0) {
+        await this.blobMirrors.deleteEnvelopeMirrors(fileIds)
       }
       await this.db
         .update(envelopeRevocationJobs)

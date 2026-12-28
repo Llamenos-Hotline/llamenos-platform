@@ -17,7 +17,8 @@ import {
 import { WS_PROTOCOL_VERSION } from '@protocol/schemas/ws-messages'
 import type { WsEventMessage } from '@protocol/schemas/ws-messages'
 import { createLogger } from './logger'
-import { incCounter } from '../routes/metrics'
+import { recordRelayDrop } from '../routes/metrics'
+import { kindGroup } from './relay-kind-group'
 
 const log = createLogger('ws-manager')
 
@@ -58,14 +59,6 @@ const RATE_LIMITS: Record<string, number> = {
 
 /** Max replay requests per connection per 10 seconds */
 const REPLAY_RATE_LIMIT_INTERVAL_MS = 10_000
-
-function kindGroup(kind: number): string | null {
-  if (kind >= 1000 && kind <= 1002) return 'calls'
-  if (kind >= 1010 && kind <= 1012) return 'messages'
-  if (kind >= 1020 && kind <= 1023) return 'records'
-  if (kind >= 1030 && kind <= 1032) return 'blast'
-  return null // ephemeral events — no rate limit
-}
 
 function isCallEvent(kind: number): boolean {
   return kind === KIND_CALL_RING || kind === KIND_CALL_UPDATE
@@ -232,7 +225,7 @@ export class ConnectionManager {
     // Rate limit check
     if (!this.checkRateLimit(hubId, kind)) {
       log.warn('Rate limit exceeded — event dropped', { hubId, kind })
-      incCounter('llamenos_relay_events_dropped_total', { reason: 'rate_limited', kindGroup: kindGroup(kind) ?? 'unknown' })
+      recordRelayDrop('rate_limited', kindGroup(kind) ?? 'unknown')
       return false
     }
 

@@ -156,3 +156,10 @@ forged webhooks with healthy traffic (silent), one `own_account` rejection
 (fires), attacker noise during a real outage (still fires), noise on a quiet
 hotline (silent), and unanswered inbound calls (fires) versus answered ones
 (silent).
+
+## See also
+
+- [Hotline failure signals](hotline-failure-signals.md): the rest of the caller
+  to volunteer path. `TelephonyWebhookErrors` is the post-authentication
+  counterpart of the 403 rules here: it fires when a webhook that **passed** its
+  signature check is answered with a 5xx.

@@ -21,7 +21,7 @@ import {
 import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'fs'
 import { join, resolve, dirname } from 'path'
 import { fileURLToPath } from 'url'
-import { getSchemaRegistry } from './schema-registry'
+import { getSchemaRegistry, unifyArrayBounds } from './schema-registry'
 import {
   ADMINS_GROUP,
   CARRIERLESS_CHANNELS,
@@ -1656,7 +1656,7 @@ async function main() {
   console.log(`Found ${registry.length} schemas from Zod registry`)
 
   // Convert registry entries to JSON strings for quicktype
-  const strippedSchemas = registry.map(({ name, jsonSchema }) => ({
+  const strippedSchemas = unifyArrayBounds(registry).map(({ name, jsonSchema }) => ({
     name,
     schema: JSON.stringify(stripAdditionalProperties(jsonSchema)),
   }))

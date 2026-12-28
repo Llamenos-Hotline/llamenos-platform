@@ -27,6 +27,7 @@ import messagingRoutes from './messaging/router'
 import conversationsRoutes from './routes/conversations'
 import uploadsRoutes from './routes/uploads'
 import filesRoutes from './routes/files'
+import sealedFilesRoutes from './routes/sealed-files'
 import reportsRoutes from './routes/reports'
 import setupRoutes from './routes/setup'
 import provisioningRoutes from './routes/provisioning'
@@ -75,7 +76,7 @@ import tagsRoutes from './routes/tags'
 import { hubContext } from './middleware/hub'
 import { requestId } from './middleware/request-id'
 import { requestLogger } from './middleware/request-logger'
-import { recordHttpRequest } from './routes/metrics'
+import { httpMetrics } from './middleware/http-metrics'
 import { openAPIRouteHandler } from 'hono-openapi'
 import { Scalar } from '@scalar/hono-api-reference'
 import { openAPIConfig } from './openapi/config'
@@ -111,19 +112,8 @@ api.use('*', requestLogger)
 // the schema the mobile clients are generated from. See openapi/declared-responses.ts.
 api.use('*', enforceDeclaredResponses())
 
-// HTTP metrics middleware — records request duration and counts for Prometheus
-api.use('*', async (c, next) => {
-  const t0 = performance.now()
-  await next()
-  const durationSec = (performance.now() - t0) / 1000
-  const method = c.req.method
-  // Normalize path: strip query params and collapse IDs for cardinality control
-  // A generated-speech path names its own text (one per CAPTCHA), so it is one route.
-  const path = c.req.path
-    .replace(/\/ivr-speech\/.*$/, '/ivr-speech/:clip')
-    .replace(/\/[0-9a-f-]{8,}(\/|$)/gi, '/:id$1')
-  recordHttpRequest(method, path, c.res.status, durationSec)
-})
+// HTTP metrics middleware — duration and counts per route PATTERN (never the concrete path)
+api.use('*', httpMetrics)
 
 // Health check — before CORS middleware (internal probes only, no external access needed)
 api.route('/health', healthRoutes)
@@ -328,6 +318,7 @@ hubScoped.route('/calls', callsRoutes)
 hubScoped.route('/audit', auditRoutes)
 hubScoped.route('/conversations', conversationsRoutes)
 hubScoped.route('/uploads', uploadsRoutes)
+hubScoped.route('/files', sealedFilesRoutes)
 hubScoped.route('/files', filesRoutes)
 hubScoped.route('/reports', reportsRoutes)
 hubScoped.route('/blasts', blastsRoutes)

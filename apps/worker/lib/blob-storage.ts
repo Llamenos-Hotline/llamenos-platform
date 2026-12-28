@@ -12,6 +12,10 @@ import {
   ListObjectsV2Command,
 } from '@aws-sdk/client-s3'
 import type { BlobListPage, BlobStorage } from '../types'
+import { DEFAULT_BLOB_STORE_LIMITS, transferMs, withinDeadline, type BlobStoreLimits } from './blob-deadline'
+
+/** The time a body gets when the store states no length: that of the largest object the server writes (a 100 MiB upload). */
+const UNSTATED_LENGTH_BYTES = 100 * 1024 * 1024
 
 export function createBlobStorage(opts?: {
   endpoint?: string
@@ -19,7 +23,10 @@ export function createBlobStorage(opts?: {
   secretAccessKey?: string
   bucket?: string
   region?: string
+  /** How long an operation may take before it fails with `BlobStoreTimeoutError`. */
+  limits?: BlobStoreLimits
 }): BlobStorage {
+  const limits = opts?.limits ?? DEFAULT_BLOB_STORE_LIMITS
   const endpoint = opts?.endpoint || process.env.STORAGE_ENDPOINT || 'http://localhost:9000'
   const accessKeyId = opts?.accessKeyId || process.env.STORAGE_ACCESS_KEY
   const secretAccessKey = opts?.secretAccessKey || process.env.STORAGE_SECRET_KEY
@@ -29,6 +36,10 @@ export function createBlobStorage(opts?: {
   const bucket = opts?.bucket || process.env.STORAGE_BUCKET || 'llamenos-files'
   const region = opts?.region || 'us-east-1'
 
+  // The SDK sets no timeout of its own: `requestTimeout`, `connectionTimeout` and
+  // `socketTimeout` all default to 0, and `requestTimeout` only logs a warning
+  // unless `throwOnRequestTimeout` is set. Every operation below therefore runs
+  // under one deadline that covers all of its requests and the SDK's retries.
   const client = new S3Client({
     endpoint,
     region,
@@ -38,23 +49,24 @@ export function createBlobStorage(opts?: {
 
   // Ensure bucket exists (runs once, idempotent)
   let bucketChecked = false
-  async function ensureBucket(): Promise<void> {
+  async function ensureBucket(abortSignal: AbortSignal): Promise<void> {
     if (bucketChecked) return
     try {
-      await client.send(new HeadBucketCommand({ Bucket: bucket }))
+      await client.send(new HeadBucketCommand({ Bucket: bucket }), { abortSignal })
     } catch {
       try {
-        await client.send(new CreateBucketCommand({ Bucket: bucket }))
+        await client.send(new CreateBucketCommand({ Bucket: bucket }), { abortSignal })
       } catch {
         // Bucket may have been created concurrently
       }
     }
+    // A store that never answered has not been checked.
+    abortSignal.throwIfAborted()
     bucketChecked = true
   }
 
   return {
-    async put(key: string, body: ReadableStream | ArrayBuffer | Uint8Array | string): Promise<void> {
-      await ensureBucket()
+    async put(key: string, body: ReadableStream | ArrayBuffer | Uint8Array | string, putOpts?: { signal?: AbortSignal }): Promise<void> {
       let bodyBytes: Uint8Array | string
       if (body instanceof ArrayBuffer) {
         bodyBytes = new Uint8Array(body)
@@ -80,25 +92,35 @@ export function createBlobStorage(opts?: {
         }
       }
 
-      await client.send(new PutObjectCommand({
-        Bucket: bucket,
-        Key: key,
-        Body: bodyBytes,
-      }))
+      const size = typeof bodyBytes === 'string' ? Buffer.byteLength(bodyBytes) : bodyBytes.byteLength
+      await withinDeadline('put', transferMs(limits, size), async (deadline) => {
+        // The caller's deadline, when it has one, ends the request as this one does.
+        const abortSignal = putOpts?.signal ? AbortSignal.any([deadline, putOpts.signal]) : deadline
+        await ensureBucket(abortSignal)
+        await client.send(new PutObjectCommand({
+          Bucket: bucket,
+          Key: key,
+          Body: bodyBytes,
+        }), { abortSignal })
+      })
     },
 
     async get(key: string): Promise<{ body: ReadableStream; size: number; arrayBuffer(): Promise<ArrayBuffer> } | null> {
       try {
-        const result = await client.send(new GetObjectCommand({
-          Bucket: bucket,
-          Key: key,
-        }))
+        const object = await withinDeadline('get', limits.respondMs, async (abortSignal, restart) => {
+          const result = await client.send(new GetObjectCommand({
+            Bucket: bucket,
+            Key: key,
+          }), { abortSignal })
+          if (!result.Body) return null
+          // The store has answered: the body gets the time its size needs.
+          restart(transferMs(limits, result.ContentLength ?? UNSTATED_LENGTH_BYTES))
+          return { size: result.ContentLength ?? 0, bodyBytes: await result.Body.transformToByteArray() }
+        })
+        if (!object) return null
 
-        if (!result.Body) return null
-
-        const size = result.ContentLength ?? 0
         // Convert the SDK stream to a web ReadableStream
-        const bodyBytes = await result.Body.transformToByteArray()
+        const { size, bodyBytes } = object
 
         return {
           body: new ReadableStream({
@@ -122,20 +144,22 @@ export function createBlobStorage(opts?: {
     },
 
     async delete(key: string): Promise<void> {
-      await client.send(new DeleteObjectCommand({
+      await withinDeadline('delete', limits.respondMs, abortSignal => client.send(new DeleteObjectCommand({
         Bucket: bucket,
         Key: key,
-      }))
+      }), { abortSignal }))
     },
 
     async list(prefix: string, listOpts?: { cursor?: string; limit?: number }): Promise<BlobListPage> {
-      await ensureBucket()
-      const result = await client.send(new ListObjectsV2Command({
-        Bucket: bucket,
-        Prefix: prefix,
-        ContinuationToken: listOpts?.cursor,
-        MaxKeys: Math.min(listOpts?.limit ?? 1000, 1000),
-      }))
+      const result = await withinDeadline('list', limits.respondMs, async (abortSignal) => {
+        await ensureBucket(abortSignal)
+        return client.send(new ListObjectsV2Command({
+          Bucket: bucket,
+          Prefix: prefix,
+          ContinuationToken: listOpts?.cursor,
+          MaxKeys: Math.min(listOpts?.limit ?? 1000, 1000),
+        }), { abortSignal })
+      })
       return {
         objects: (result.Contents ?? []).flatMap((o) =>
           o.Key ? [{ key: o.Key, size: o.Size ?? 0, lastModified: o.LastModified ?? new Date(0) }] : [],

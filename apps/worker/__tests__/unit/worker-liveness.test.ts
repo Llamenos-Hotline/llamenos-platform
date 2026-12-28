@@ -106,6 +106,7 @@ const DRIVERS: Record<SchedulerWorkerName, { start: () => void; stop: () => void
         rateLimitService: {
           clearExpiredApiRateLimits: async () => undefined,
         } as never,
+        sealedFilesService: { collect: async () => ({ stale: 0, resumed: 0, orphaned: 0 }) } as never,
       }),
     stop: stopPeriodicCleanupWorker,
   },

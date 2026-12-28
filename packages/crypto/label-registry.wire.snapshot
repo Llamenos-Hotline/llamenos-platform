@@ -150,3 +150,6 @@
 131	llamenos:v2-index-wrap:v1
 132	llamenos:ban-key-fingerprint:v1
 133	llamenos:member-key-fingerprint:v1
+134	llamenos:v2-file-segment-key:v1
+135	llamenos:v2-file-segment:v1
+136	llamenos:v2-file-sig:v1

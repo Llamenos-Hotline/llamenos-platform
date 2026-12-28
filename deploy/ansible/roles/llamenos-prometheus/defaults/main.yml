@@ -28,3 +28,22 @@ prometheus_routing_traffic_window: 30m
 # InboundButNoAnswers fires when at least this many calls entered the queue in
 # the window and none was answered.
 prometheus_routing_no_answer_min_inbound: 1
+
+# ── Hotline failure signals (#2330) ──────────────────────────────────────────
+# Generic defaults, tune to your volume. Prometheus durations. No receiver, host
+# or address belongs here: alerts reach the operator through the existing
+# Alertmanager receiver (llamenos-alertmanager role), filled in at deploy time.
+#
+# CallsUnroutable, TelephonyWebhookErrors, VoipPushCredentialsFailing,
+# RelayEventsDropped, BackgroundTaskFailing: each fires when its counter rose at
+# all in this window, and stays firing until the window has passed. Long enough
+# to be seen by a person who is not watching, short enough to clear on its own
+# once the fault is fixed.
+prometheus_failure_signal_window: 15m
+# RateLimitFailingOpen: how long the rate-limit store must keep failing before
+# it warns. One blip (a database failover) does not page; a limiter that is off
+# for this long does. The expression examines a fixed trailing 5m range, so keep
+# this at 5m or longer: a shorter value would let one blip page. On a quiet tier,
+# failures more than 5m apart may never satisfy the pending period even when every
+# request fails; tune the rule's range and this duration together for that volume.
+prometheus_rate_limit_fail_open_for: 5m

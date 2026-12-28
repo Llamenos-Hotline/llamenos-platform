@@ -15,6 +15,8 @@ import type { TelephonyAdapter } from '@worker/telephony/adapter'
 import type { Services } from '@worker/services'
 import { HubNotFoundError, ServiceError } from '@worker/services/service-error'
 import '@worker/__tests__/mocks/llamenos-crypto-ffi'
+import { scrapeValue } from '@worker/__tests__/helpers/metrics-scrape'
+import { resetWebhookRejectionDamping } from '@worker/telephony/webhook-rejection'
 
 vi.mock('@worker/lib/service-factories')
 vi.mock('@worker/services/webhook-replay', () => ({
@@ -24,6 +26,7 @@ vi.mock('@worker/db', () => ({
   getDb: vi.fn().mockReturnValue({}),
 }))
 import { getTelephonyFromService, getHubTelephonyFromService } from '@worker/lib/service-factories'
+import { checkWebhookReplay } from '@worker/services/webhook-replay'
 import { PROVIDER_AUTH_TRAFFIC_WINDOW_MS, providerAuthMonitor } from '@worker/services/provider-auth'
 
 const PROVIDER_EGRESS = '10.0.0.0/8'
@@ -256,6 +259,77 @@ describe('telephony webhook rejections (#2330)', () => {
         ['hub-1', 'provider-auth', 'signature_invalid'],
         ['hub-1', 'provider-auth', 'traffic_stopped'],
       ])
+    })
+  })
+
+  describe('a 5xx to an authenticated webhook is counted (TelephonyWebhookErrors)', () => {
+    const errors = () => scrapeValue('llamenos_telephony_webhook_errors_total')
+    const rejected = () => scrapeValue('llamenos_telephony_webhook_rejected_total', '{reason="signature_invalid",attribution="unattributed"}')
+
+    it('a validated webhook whose replay claim throws is counted once', async () => {
+      const before = await errors()
+      const adapter = makeAdapter({ signatureValid: true })
+      vi.mocked(checkWebhookReplay).mockRejectedValueOnce(new Error('webhook_nonces unavailable'))
+      const { services } = makeServices()
+      const app = await appFor(adapter, services, {})
+
+      const res = await post(app, '/api/telephony/incoming?hub=hub-1', '10.0.0.1')
+
+      expect(res.status).toBe(500)
+      expect(checkWebhookReplay).toHaveBeenCalledTimes(1)
+      expect(adapter.parseIncomingWebhook).not.toHaveBeenCalled()
+      expect(await errors()).toBe(before + 1)
+    })
+
+    it('a validated webhook whose handler throws is counted once', async () => {
+      const before = await errors()
+      const adapter = makeAdapter({ signatureValid: true })
+      vi.mocked(adapter.parseIncomingWebhook).mockRejectedValue(new Error('database unavailable'))
+      const { services } = makeServices()
+      const app = await appFor(adapter, services, {})
+
+      const res = await post(app, '/api/telephony/incoming?hub=hub-1', '10.0.0.1')
+
+      expect(res.status).toBe(500)
+      expect(await errors()).toBe(before + 1)
+    })
+
+    it('an unauthenticated 403 is not counted, and counts as a rejection instead', async () => {
+      resetWebhookRejectionDamping() // the rejection counter damps a source /24 to one a minute
+      const [errorsBefore, rejectedBefore] = [await errors(), await rejected()]
+      const adapter = makeAdapter({ signatureValid: false })
+      const { services } = makeServices()
+      const app = await appFor(adapter, services, {})
+
+      const res = await post(app, '/api/telephony/incoming?hub=hub-1', '10.0.0.1')
+
+      expect(res.status).toBe(403)
+      expect(await errors()).toBe(errorsBefore)
+      expect(await rejected()).toBe(rejectedBefore + 1)
+    })
+
+    it('a 5xx while resolving the adapter (before the signature is checked) is not counted: nobody has authenticated yet', async () => {
+      const before = await errors()
+      const adapter = makeAdapter({ signatureValid: true })
+      vi.mocked(getHubTelephonyFromService).mockRejectedValue(new Error('provider config unreadable'))
+      const { services } = makeServices()
+      const app = await appFor(adapter, services, {})
+      vi.mocked(getHubTelephonyFromService).mockRejectedValue(new Error('provider config unreadable'))
+
+      const res = await post(app, '/api/telephony/incoming?hub=hub-1', '10.0.0.1')
+
+      expect(res.status).toBe(500)
+      expect(await errors()).toBe(before)
+    })
+
+    it('a successful webhook counts nothing', async () => {
+      const before = await errors()
+      const adapter = makeAdapter({ signatureValid: true })
+      const { services } = makeServices()
+      const app = await appFor(adapter, services, {})
+      const res = await app.request('/api/telephony/wait-music?hub=hub-1', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: 'CallSid=CA-9' })
+      expect(res.status).toBe(200)
+      expect(await errors()).toBe(before)
     })
   })
 })

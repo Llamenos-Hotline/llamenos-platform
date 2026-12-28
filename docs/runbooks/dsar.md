@@ -169,6 +169,9 @@ missing from this section, so a new table cannot ship without being classified h
 | `messages` | child | V, C | **R** direction, author pubkey, status, timestamps; **E** body |
 | `contact_identifiers` | child | C | **K** the reply address (the caller's number or handle) |
 | `files` | child | V, C | **R** sizes, status, uploader; **E** metadata and key envelopes; blobs in object storage are **E** |
+| `sealed_files` | child | V, C | **R** layout (segment count, padded size, status, nonce prefix), uploader pubkey and device, `summary_hash` and Merkle root; **E** the two sealed tiers, and the segment blobs in object storage |
+| `sealed_file_segments` | child | n | **R** which segment of which file, its size and the SHA-256 of its ciphertext. No person, no plaintext |
+| `sealed_file_tombstones` | ttl | n | **R** the id and hub of a deleted file, kept until the collector has deleted its object-storage prefix and listed it empty. No person, no content |
 | `signal_message_queue` | ttl | C | **K** destination and body; **D** recipient digest; **R** status |
 | `thread_key_generations` | child | V | **E** a conversation's thread key, sealed to its readers; **R** public key and the signing member's public key |
 | `provisional_admin_headers` | child | n | **R** which thread tier's `admin` header was added without `hubs:manage-members`: message or thread id, generation, group id, epoch. No person, no content |

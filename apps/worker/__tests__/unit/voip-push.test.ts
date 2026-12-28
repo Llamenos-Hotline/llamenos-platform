@@ -16,7 +16,8 @@ vi.mock('@fivesheepco/cloudflare-apns2', () => ({
   Priority: { immediate: 10 },
 }))
 
-vi.mock('@worker/lib/ntfy-client', () => ({
+vi.mock('@worker/lib/ntfy-client', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@worker/lib/ntfy-client')>()),
   NtfyClient: vi.fn().mockImplementation(() => ({
     send: vi.fn().mockResolvedValue(true),
   })),

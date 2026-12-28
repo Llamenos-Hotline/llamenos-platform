@@ -11,6 +11,7 @@
  * issue #1127.
  */
 import type { IdentityService } from '../services/identity'
+import type { SealedFilesService } from '../services/sealed-files'
 import type { TtlCleanupService } from '../services/ttl-cleanup'
 import type { RateLimitService } from '../services/rate-limits'
 import { createLogger } from './logger'
@@ -28,6 +29,8 @@ export interface PeriodicCleanupWorkerOpts {
   identityService: IdentityService
   ttlCleanupService: TtlCleanupService
   rateLimitService: RateLimitService
+  /** Collects stale uploads and finishes half-done file deletions (#3245). */
+  sealedFilesService: Pick<SealedFilesService, 'collect'>
 }
 
 let intervalId: ReturnType<typeof setInterval> | null = null
@@ -54,6 +57,13 @@ export async function runPeriodicCleanup(opts: PeriodicCleanupWorkerOpts): Promi
     })
   } catch (err) {
     logger.error('Settings cleanup pass failed', { error: err })
+  }
+
+  try {
+    const result = await opts.sealedFilesService.collect()
+    if (result.stale + result.resumed + result.orphaned > 0) logger.info('Sealed file collection pass complete', result)
+  } catch (err) {
+    logger.error('Sealed file collection failed', { error: err })
   }
 
   try {

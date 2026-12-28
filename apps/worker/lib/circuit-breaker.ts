@@ -20,8 +20,15 @@ const logger = createLogger('circuit-breaker')
 export type CircuitState = 'closed' | 'open' | 'half_open'
 
 export interface CircuitBreakerOptions {
-  /** Name for this breaker (used in metrics and logging) */
+  /** Name for this breaker (the registry key, and what logging names) */
   name: string
+  /**
+   * Name this breaker is EXPORTED under. Defaults to `name`. A breaker keyed per
+   * entity (one per hub, so one hub's outage cannot open another's circuit) sets
+   * this to the shared group name: the scrape then carries one series per group
+   * and no per-entity id ever reaches a metric label.
+   */
+  metricsName?: string
   /** Number of failures before opening the circuit. Default: 5 */
   failureThreshold?: number
   /** Time in ms before transitioning from OPEN to HALF_OPEN. Default: 30000 (30s) */
@@ -47,6 +54,7 @@ export class CircuitOpenError extends Error {
 
 export class CircuitBreaker {
   readonly name: string
+  readonly metricsName: string
   private state: CircuitState = 'closed'
   private failures: number[] = [] // timestamps of failures within the window
   private lastFailureTime = 0
@@ -64,6 +72,7 @@ export class CircuitBreaker {
 
   constructor(options: CircuitBreakerOptions) {
     this.name = options.name
+    this.metricsName = options.metricsName ?? options.name
     this.failureThreshold = options.failureThreshold ?? 5
     this.resetTimeoutMs = options.resetTimeoutMs ?? 30_000
     this.failureWindowMs = options.failureWindowMs ?? 60_000
@@ -160,6 +169,7 @@ export class CircuitBreaker {
   getMetrics(): CircuitBreakerMetrics {
     return {
       name: this.name,
+      metricsName: this.metricsName,
       state: this.getState(),
       totalRequests: this.totalRequests,
       totalSuccesses: this.totalSuccesses,
@@ -184,6 +194,8 @@ export class CircuitBreaker {
 
 export interface CircuitBreakerMetrics {
   name: string
+  /** The name the breaker is exported under; shared by every breaker of one group. */
+  metricsName: string
   state: CircuitState
   totalRequests: number
   totalSuccesses: number
