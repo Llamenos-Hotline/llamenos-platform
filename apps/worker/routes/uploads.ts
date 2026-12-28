@@ -16,7 +16,6 @@ import { createLogger } from '../lib/logger'
 import { assertAdminCanRead } from '../lib/admin-envelopes'
 import { deleteBlobPrefix } from '../lib/blob-prefix'
 import { ServiceError } from '../services/service-error'
-import type { AuditService } from '../services/audit'
 import type { BlobStorage } from '../types'
 
 const logger = createLogger('routes.uploads')
@@ -25,27 +24,40 @@ const MAX_UPLOAD_SIZE = 100 * 1024 * 1024  // 100 MB
 const MAX_CHUNK_SIZE = 10 * 1024 * 1024    // 10 MB
 
 /**
- * Delete everything an upload stored, after its hub turned out to be shredded
- * (#3666). A store that cannot be reached leaves the wraps the shred exists to
- * destroy, so that is recorded where `hubShredBlobsRemaining` is, never swallowed.
+ * Delete everything an upload stored, if its hub has been shredded since the checks it
+ * passed (#3666): the shred deleted the mirrors it found, and one written after that
+ * would be a wrap the shred exists to destroy. A store that cannot be reached leaves
+ * a queued sweep of the hub's mirrors (the shred's own, finished by the envelope
+ * revocation worker) and an entry on the platform audit chain, never a silent wrap.
  */
-async function removeUploadBlobs(
+async function removeUploadBlobsOfShreddedHub(
+  services: AppEnv['Variables']['services'],
   blobs: BlobStorage,
-  auditService: AuditService,
   uploadId: string,
   hubId: string,
-  actor: string,
 ): Promise<void> {
+  try {
+    await services.conversations.assertHubAcceptsUploads(hubId)
+    return
+  } catch (err) {
+    // Not shredded, or not answerable now: the failure being handled is the one reported.
+    if (!(err instanceof ServiceError && err.code === 'hub_shredded')) return
+  }
   try {
     await deleteBlobPrefix(blobs, `files/${uploadId}/`)
   } catch (err) {
     logger.error('Could not delete the blobs of an upload to a shredded hub', { uploadId, hubId, error: err })
-    await auditService.log('hubShredBlobsRemaining', actor, {
-      hubId,
-      fileMirrors: 1,
-      sealedFiles: 0,
-      errors: [(err instanceof Error ? err.message : String(err)).slice(0, 200)],
-    })
+    try {
+      await services.erasure.queueHubMirrorSweep(hubId)
+      await services.audit.log('hubShredBlobsRemaining', 'system', {
+        hubId,
+        fileMirrors: 1,
+        sealedFiles: 0,
+        errors: [(err instanceof Error ? err.message : String(err)).slice(0, 200)],
+      })
+    } catch (recordErr) {
+      logger.error('Could not record the blobs left by an upload to a shredded hub', { uploadId, hubId, error: recordErr })
+    }
   }
 }
 
@@ -372,22 +384,18 @@ uploads.post('/:id/complete',
         await c.env.BLOB_STORAGE.delete(blobKey)
       }
 
-      try {
-        completedAt = await services.conversations.markFileComplete(uploadId)
-      } catch (err) {
-        // The hub was shredded after the checks above: the shred deleted the file's
-        // mirrors, or will not find the ones just written. Either way none stays.
-        if (err instanceof ServiceError && err.code === 'hub_shredded') {
-          await removeUploadBlobs(c.env.BLOB_STORAGE, services.audit, uploadId, fileRecord.hubId, pubkey)
-        }
-        throw err
-      }
+      completedAt = await services.conversations.markFileComplete(uploadId)
       finished = true
     } finally {
       // An early refusal or a throw alike: the claim must not outlive the
       // request. Left in `assembling` the upload could neither be completed
       // again nor have a bad chunk re-sent.
-      if (!finished) await services.conversations.releaseFileAssembly(uploadId)
+      if (!finished) {
+        await services.conversations.releaseFileAssembly(uploadId)
+        // And nothing it stored may outlive a shred that overtook it: the last
+        // step refuses a shredded hub, and any other failure may have come after.
+        await removeUploadBlobsOfShreddedHub(services, c.env.BLOB_STORAGE, uploadId, fileRecord.hubId)
+      }
     }
 
     await audit(services.audit, 'fileUploadCompleted', pubkey, { uploadId }, undefined, fileRecord.hubId)
