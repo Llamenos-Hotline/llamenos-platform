@@ -24,29 +24,37 @@ const MAX_UPLOAD_SIZE = 100 * 1024 * 1024  // 100 MB
 const MAX_CHUNK_SIZE = 10 * 1024 * 1024    // 10 MB
 
 /**
- * Delete everything an upload stored, if its hub has been shredded since the checks it
- * passed (#3666): the shred deleted the mirrors it found, and one written after that
- * would be a wrap the shred exists to destroy. A store that cannot be reached leaves
- * a queued sweep of the hub's mirrors (the shred's own, finished by the envelope
- * revocation worker) and an entry on the platform audit chain, never a silent wrap.
+ * Delete what a `complete` that did not finish left in the object store (#3666).
+ *
+ * The file goes back to `uploading`, and the next complete writes its mirrors again
+ * from the row, so the envelope and metadata mirrors this attempt wrote are never
+ * wanted: they are wraps, and the shred may have overtaken the attempt and
+ * deleted the ones it found. When the hub IS shredded, everything the upload stored
+ * goes. When it cannot be told, the mirrors go all the same. A store that cannot be
+ * reached for a shredded hub's upload leaves a queued sweep of the hub's mirrors (the
+ * shred's own, finished by the envelope revocation worker) and an entry on the platform
+ * audit chain, never a silent wrap. (The sweep is queued only for a shredded hub: it
+ * deletes the mirror of every file the hub has.)
  */
-async function removeUploadBlobsOfShreddedHub(
+async function removeUnfinishedUploadBlobs(
   services: AppEnv['Variables']['services'],
   blobs: BlobStorage,
   uploadId: string,
   hubId: string,
 ): Promise<void> {
+  let shredded = false
   try {
     await services.conversations.assertHubAcceptsUploads(hubId)
-    return
   } catch (err) {
-    // Not shredded, or not answerable now: the failure being handled is the one reported.
-    if (!(err instanceof ServiceError && err.code === 'hub_shredded')) return
+    shredded = err instanceof ServiceError && err.code === 'hub_shredded'
   }
   try {
-    await deleteBlobPrefix(blobs, `files/${uploadId}/`)
+    await blobs.delete(`files/${uploadId}/envelopes`)
+    await blobs.delete(`files/${uploadId}/metadata`)
+    if (shredded) await deleteBlobPrefix(blobs, `files/${uploadId}/`)
   } catch (err) {
-    logger.error('Could not delete the blobs of an upload to a shredded hub', { uploadId, hubId, error: err })
+    logger.error('Could not delete the blobs an unfinished upload stored', { uploadId, hubId, shredded, error: err })
+    if (!shredded) return
     try {
       await services.erasure.queueHubMirrorSweep(hubId)
       await services.audit.log('hubShredBlobsRemaining', 'system', {
@@ -391,10 +399,13 @@ uploads.post('/:id/complete',
       // request. Left in `assembling` the upload could neither be completed
       // again nor have a bad chunk re-sent.
       if (!finished) {
-        await services.conversations.releaseFileAssembly(uploadId)
-        // And nothing it stored may outlive a shred that overtook it: the last
-        // step refuses a shredded hub, and any other failure may have come after.
-        await removeUploadBlobsOfShreddedHub(services, c.env.BLOB_STORAGE, uploadId, fileRecord.hubId)
+        try {
+          await services.conversations.releaseFileAssembly(uploadId)
+        } finally {
+          // The mirrors this attempt wrote may not outlive a shred that overtook it:
+          // the last step refuses a shredded hub, and any other failure may have come after.
+          await removeUnfinishedUploadBlobs(services, c.env.BLOB_STORAGE, uploadId, fileRecord.hubId)
+        }
       }
     }
 

@@ -831,14 +831,27 @@ describe('an upload to a shredded hub', () => {
     expect(mockErasure.queueHubMirrorSweep).toHaveBeenCalledWith(HUB)
   })
 
-  it('deletes nothing when it failed for another reason and the hub is not shredded', async () => {
+  it('deletes only the mirrors it wrote when it failed for another reason and the hub is not shredded', async () => {
     BLOB_STUB.get.mockResolvedValueOnce({ arrayBuffer: () => Promise.resolve(new Uint8Array([1, 2]).buffer) })
     const { request, mockConversations } = makeApp({ fileRecord: COMPLETE_READY })
     mockConversations.markFileComplete.mockRejectedValueOnce(new Error('connection reset'))
 
     expect((await request('/upload-1/complete', { method: 'POST' })).status).toBe(500)
     expect(mockConversations.releaseFileAssembly).toHaveBeenCalledWith('upload-1')
+    expect(BLOB_STUB.delete.mock.calls.map(c => c[0]).filter(key => !key.includes('/chunk-')).sort()).toEqual(['files/upload-1/envelopes', 'files/upload-1/metadata'])
     expect(BLOB_STUB.list).not.toHaveBeenCalled()
+  })
+
+  it('still deletes the mirrors when handing the claim back fails, or the hub cannot be asked', async () => {
+    BLOB_STUB.get.mockResolvedValueOnce({ arrayBuffer: () => Promise.resolve(new Uint8Array([1, 2]).buffer) })
+    const { request, mockConversations, mockErasure } = makeApp({ fileRecord: COMPLETE_READY })
+    mockConversations.markFileComplete.mockRejectedValueOnce(new Error('connection reset'))
+    mockConversations.releaseFileAssembly.mockRejectedValueOnce(new Error('connection reset'))
+    mockConversations.assertHubAcceptsUploads.mockResolvedValueOnce(undefined).mockRejectedValue(new Error('connection reset'))
+
+    expect((await request('/upload-1/complete', { method: 'POST' })).status).toBe(500)
+    expect(BLOB_STUB.delete.mock.calls.map(c => c[0]).filter(key => !key.includes('/chunk-')).sort()).toEqual(['files/upload-1/envelopes', 'files/upload-1/metadata'])
+    expect(mockErasure.queueHubMirrorSweep).not.toHaveBeenCalled()
   })
 })
 
