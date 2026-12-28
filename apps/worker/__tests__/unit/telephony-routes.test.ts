@@ -801,6 +801,13 @@ describe('Telephony routes', () => {
       expect(services.providerRecordings.track).not.toHaveBeenCalled()
     })
 
+    it('keeps the audio of a recorded call whose callback URL was altered to name no call', async () => {
+      await expectRefused('/voicemail-recording', await send(MID_CALL['/voicemail-recording']!('CA-unknown', 'hub-1'), 'CA-a'))
+      expect(adapter.deleteRecording).not.toHaveBeenCalled()
+      expect(services.incidents.signal).toHaveBeenCalledExactlyOnceWith('hub-1', 'provider-auth', 'call_hub_mismatch', 1)
+      expect(services.incidents.signalPlatform).not.toHaveBeenCalled()
+    })
+
     it('still refuses when the incident cannot be recorded', async () => {
       services.incidents.signal = vi.fn().mockRejectedValue(new Error('db down'))
       await expectRefused('/captcha', await send(MID_CALL['/captcha']!('CA-a', 'hub-2'), 'CA-a'))

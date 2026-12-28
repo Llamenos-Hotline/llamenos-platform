@@ -276,18 +276,23 @@ async function webhookHub(
     : undefined
   const callSid = inUrl ?? inBody ?? ''
   const recordedHub = await services.calls.getHubIdForCall(callSid)
-  const contradicted = !!inBody && inBody !== callSid && (await services.calls.getHubIdForCall(inBody)) !== null
-  if (hubId && recordedHub === hubId && !contradicted) return { hubId, callSid, adapter }
+  // A body naming another recorded call contradicts the URL's.
+  const bodyHub = inBody && inBody !== callSid ? await services.calls.getHubIdForCall(inBody) : null
+  if (hubId && recordedHub === hubId && !bodyHub) return { hubId, callSid, adapter }
 
-  const reason: CallHubRefusal = !hubId ? 'no_hub' : !recordedHub ? 'unknown_call' : 'other_hub'
+  // The call is unknown only when no call the request names is recorded: a
+  // query a provider leaves unsigned must not turn a real call into an unknown
+  // one (#2627).
+  const knownHub = recordedHub ?? bodyHub
+  const reason: CallHubRefusal = !hubId ? 'no_hub' : !knownHub ? 'unknown_call' : 'other_hub'
   logger.error(`Telephony webhook ${route} does not match the hub its call is recorded for — refused (#3362)`, { reason, callSid })
   incCounter('llamenos_telephony_call_hub_refused_total', { route, reason })
-  await signalCallHubMismatch(services, recordedHub)
+  await signalCallHubMismatch(services, knownHub)
 
   if (route !== '/voicemail-recording') return { refused: telephonyResponse(adapter.hangupResponse()) }
   // Audio of a call nobody accepted has no hub to be tracked in: it is not left
   // at the provider. A recorded call's audio is left to that hub's own callback.
-  if (!recordedHub) await deleteOrphanRecording(c, adapter, callSid)
+  if (!knownHub) await deleteOrphanRecording(c, adapter, callSid)
   return { refused: forbidden(c) }
 }
 
