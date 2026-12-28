@@ -9,15 +9,19 @@
 
 const VAULT_PREFIX = '__TEST_MOCK_VAULT__:'
 
-/** The record the vault keeps the passphrase-encrypted device key under. */
+/**
+ * Where the passphrase-encrypted device key blob sits (`DEVICE_KEYS_RECORD` in
+ * vault.rs). Only the mock's own command handlers reach it, as only Rust does:
+ * it is not one of {@link MOCK_VAULT_RECORDS}. A test reads or writes this key
+ * as the disk.
+ */
 export const MOCK_VAULT_DEVICE_KEYS_STORAGE_KEY = `${VAULT_PREFIX}llamenos-encrypted-device-keys`
 
 /**
- * The records the real vault accepts (`ALLOWED_RECORDS` in vault.rs), and
- * nothing else: src/client/lib/vault-records.test.ts pins the two lists equal.
+ * The records the webview may read and write (`ALLOWED_RECORDS` in vault.rs),
+ * and nothing else: src/client/lib/vault-records.test.ts pins the two lists equal.
  */
 export const MOCK_VAULT_RECORDS = [
-  'llamenos-encrypted-device-keys',
   'llamenos-verified-sigchain-head',
   'llamenos-verified-hub-chain-anchors',
   'llamenos-verified-hub-chain-links',

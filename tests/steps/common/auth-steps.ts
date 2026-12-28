@@ -54,16 +54,14 @@ Given('an identity exists with PIN {string}', async ({ page }, pin: string) => {
   // Wait for __TEST_PLATFORM to be loaded (set asynchronously in main.tsx)
   await page.waitForFunction(() => !!(window as unknown as Record<string, unknown>).__TEST_PLATFORM, undefined, { timeout: Timeouts.AUTH })
 
-  // Import key via test platform shim: persists encrypted keys then locks — leaving the
+  // Import key via test platform shim: stores the encrypted keys, then locks — leaving the
   // app in the "locked, PIN required" state that these scenarios test.
   await page.evaluate(async ({ secretHex, pin }) => {
     const platform = (window as unknown as Record<string, unknown>).__TEST_PLATFORM as {
       deviceImportAndLoad: (secretHex: string, pin: string, deviceId: string) => Promise<unknown>
-      persistAndUnlockDeviceKeys: (encrypted: unknown, pin: string) => Promise<unknown>
       lockCrypto: () => Promise<void>
     }
-    const encrypted = await platform.deviceImportAndLoad(secretHex, pin, crypto.randomUUID())
-    await platform.persistAndUnlockDeviceKeys(encrypted, pin)
+    await platform.deviceImportAndLoad(secretHex, pin, crypto.randomUUID())
     await platform.lockCrypto()
   }, { secretHex, pin })
 })
@@ -132,11 +130,9 @@ Given('I have a stored identity with PIN {string}', async ({ page }, pin: string
   await page.evaluate(async ({ secretHex, pin }) => {
     const platform = (window as unknown as Record<string, unknown>).__TEST_PLATFORM as {
       deviceImportAndLoad: (secretHex: string, pin: string, deviceId: string) => Promise<unknown>
-      persistAndUnlockDeviceKeys: (encrypted: unknown, pin: string) => Promise<unknown>
       lockCrypto: () => Promise<void>
     }
-    const encrypted = await platform.deviceImportAndLoad(secretHex, pin, crypto.randomUUID())
-    await platform.persistAndUnlockDeviceKeys(encrypted, pin)
+    await platform.deviceImportAndLoad(secretHex, pin, crypto.randomUUID())
     await platform.lockCrypto()
   }, { secretHex, pin })
 })

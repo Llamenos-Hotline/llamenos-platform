@@ -4111,6 +4111,7 @@
   "lock": {
     "app": "Serlêdanê Kilît Bike",
     "keyWiped": "Ji ber gelek hewldanên têkçûyî mifte hate jêbirin",
+    "wipeFailed": "Gelek hewldanên têkçûyî çêbûn, lê mifteyên te nehatin jêbirin. Dibe ku hîn jî li ser vê amûrê bin.",
     "wrongPin": "PIN şaş e"
   },
   "schema": {

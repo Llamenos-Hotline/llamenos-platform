@@ -19,6 +19,7 @@ import { readFileSync, readdirSync, statSync } from 'node:fs'
 import path from 'node:path'
 import vm from 'node:vm'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { MOCK_VAULT_DEVICE_KEYS_STORAGE_KEY } from '../../../tests/mocks/vault-storage'
 
 const ROOT = path.resolve(__dirname, '../../..')
 const read = (rel: string) => readFileSync(path.join(ROOT, rel), 'utf8')
@@ -493,5 +494,66 @@ describe('no command hands a private key to the webview (#1231)', () => {
   it('the frontend has no call that asks Rust to mint a key for someone else', () => {
     expect(invokedCommands().has('generate_ephemeral_ed25519')).toBe(false)
     expect(registeredCommands().has('generate_ephemeral_ed25519')).toBe(false)
+  })
+})
+
+/**
+ * #3613: the PIN attempt limit bounds a guess only if the PIN-encrypted device
+ * key blob never reaches the webview. Rust writes it, Rust reads it, and the
+ * general secure-store commands refuse its name.
+ */
+describe('the device key record stays in Rust (#3613)', () => {
+  const RECORD = 'llamenos-encrypted-device-keys'
+  const vaultRs = () => read('apps/desktop/src/vault.rs')
+
+  it('is not a record the Rust allowlist lets the webview name', () => {
+    const rs = vaultRs()
+    expect(rs).toContain(`pub const DEVICE_KEYS_RECORD: &str = "${RECORD}";`)
+    const allowed = rs.match(/pub const ALLOWED_RECORDS: \[&str; \d+\] = \[([\s\S]*?)\];/)?.[1]
+    expect(allowed, 'ALLOWED_RECORDS not found in apps/desktop/src/vault.rs').toBeDefined()
+    expect(allowed).not.toContain('DEVICE_KEYS_RECORD')
+    expect(allowed).not.toContain(RECORD)
+  })
+
+  it('has no way past that allowlist in the three secure-store commands', () => {
+    for (const op of ['get', 'set', 'delete']) {
+      const command = vaultRs().match(new RegExp(`pub fn secure_store_${op}\\([\\s\\S]*?\\n\\}`))?.[0]
+      expect(command, `secure_store_${op} not found`).toContain(`vault.${op}(&name`)
+      const method = vaultRs().match(new RegExp(`pub fn ${op}\\(&self[\\s\\S]*?\\n    \\}`))?.[0]
+      expect(method, `Vault::${op} not found`).toContain('check_record_name(name)?')
+    }
+  })
+
+  it('is refused by secure_store_get, _set and _delete in the IPC mock', async () => {
+    vi.stubEnv('PLAYWRIGHT_TEST', 'true')
+    localStorage.clear()
+    const { invoke } = await import('../../../tests/mocks/tauri-core')
+    await invoke('device_generate_and_load', { pin: '12345678', deviceId: 'boundary' })
+    expect(await invoke('has_device_keys')).toBe(true)
+
+    const stored = localStorage.getItem(MOCK_VAULT_DEVICE_KEYS_STORAGE_KEY)
+    for (const [cmd, args] of [
+      ['secure_store_get', { name: RECORD }],
+      ['secure_store_set', { name: RECORD, value: {} }],
+      ['secure_store_delete', { name: RECORD }],
+    ] as const) {
+      await expect(invoke(cmd, args), cmd).rejects.toThrow('is not a record this vault keeps')
+    }
+    expect(localStorage.getItem(MOCK_VAULT_DEVICE_KEYS_STORAGE_KEY)).toBe(stored)
+    localStorage.clear()
+    vi.unstubAllEnvs()
+  })
+
+  it('no command that produces a device key returns the blob', () => {
+    const crypto = read('apps/desktop/src/crypto.rs')
+    for (const name of [
+      'device_generate_and_load',
+      'device_import_and_load',
+      'restore_backup_and_load',
+      'provision_decrypt_and_import',
+    ]) {
+      const signature = crypto.match(new RegExp(`pub fn ${name}\\(([\\s\\S]*?)\\{`))?.[0]
+      expect(signature, `${name} not found`).toContain('-> Result<device_keys::DeviceKeyState, String>')
+    }
   })
 })

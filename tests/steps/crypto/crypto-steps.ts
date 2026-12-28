@@ -54,6 +54,7 @@ import { generateAdminKeys } from '../../../scripts/bootstrap-admin'
 import { x25519 } from '@noble/curves/ed25519.js'
 import { randomBytes } from '@noble/hashes/utils.js'
 import { encryptBundleForProvisioning, type ProvisioningOffer } from '../../mocks/provisioning-mock'
+import { MOCK_VAULT_DEVICE_KEYS_STORAGE_KEY } from '../../mocks/vault-storage'
 
 const __dirname_ = dirname(fileURLToPath(import.meta.url))
 const CRYPTO_LABELS_JSON = resolve(__dirname_, '../../../packages/protocol/crypto-labels.json')
@@ -80,11 +81,10 @@ async function ensureAppLoaded(page: Page) {
 async function generateDevice(page: Page): Promise<EncryptedDeviceKeys['state']> {
   return page.evaluate(async () => {
     const p = (window as unknown as Record<string, unknown>).__TEST_PLATFORM as {
-      deviceGenerateAndLoad(pin: string, deviceId: string): Promise<EncryptedDeviceKeys>
+      deviceGenerateAndLoad(pin: string, deviceId: string): Promise<EncryptedDeviceKeys['state']>
     }
-    const res = await p.deviceGenerateAndLoad('12345678', crypto.randomUUID())
-    return res.state
-  }) as Promise<EncryptedDeviceKeys['state']>
+    return p.deviceGenerateAndLoad('12345678', crypto.randomUUID())
+  })
 }
 
 When('I generate a device keypair', async ({ page, cryptoWorld }) => {
@@ -164,9 +164,9 @@ When('I import a signing seed issued by the admin bootstrap script', async ({ pa
   const issued = generateAdminKeys()
   const state = await page.evaluate(async (seedHex) => {
     const p = (window as unknown as Record<string, unknown>).__TEST_PLATFORM as {
-      deviceImportAndLoad(s: string, pin: string, d: string): Promise<EncryptedDeviceKeys>
+      deviceImportAndLoad(s: string, pin: string, d: string): Promise<EncryptedDeviceKeys['state']>
     }
-    return (await p.deviceImportAndLoad(seedHex, '12345678', crypto.randomUUID())).state
+    return p.deviceImportAndLoad(seedHex, '12345678', crypto.randomUUID())
   }, issued.seedHex)
   // The seed is kept only so the next step can import it a second time; it is
   // never asserted on, logged, or printed.
@@ -183,9 +183,9 @@ When('I import the same seed into a fresh device under a different PIN', async (
   expect(seedHex, 'the import step must record the issued seed').toBeTruthy()
   const state = await page.evaluate(async (seed) => {
     const p = (window as unknown as Record<string, unknown>).__TEST_PLATFORM as {
-      deviceImportAndLoad(s: string, pin: string, d: string): Promise<EncryptedDeviceKeys>
+      deviceImportAndLoad(s: string, pin: string, d: string): Promise<EncryptedDeviceKeys['state']>
     }
-    return (await p.deviceImportAndLoad(seed, '87654321', crypto.randomUUID())).state
+    return p.deviceImportAndLoad(seed, '87654321', crypto.randomUUID())
   }, seedHex as string)
   cryptoWorld.deviceReimported = state
 })
@@ -260,7 +260,7 @@ Given('I have an unlocked device', async ({ page, cryptoWorld }) => {
   const state = await page.evaluate(async () => {
     const p = (window as unknown as Record<string, unknown>).__TEST_PLATFORM as {
       getDevicePubkeys(): Promise<EncryptedDeviceKeys['state'] | null>
-      deviceGenerateAndLoad(pin: string, deviceId: string): Promise<EncryptedDeviceKeys>
+      deviceGenerateAndLoad(pin: string, deviceId: string): Promise<EncryptedDeviceKeys['state']>
       isCryptoUnlocked(): Promise<boolean>
     }
     if (!(await p.isCryptoUnlocked())) {
@@ -767,7 +767,7 @@ Given('I have a loaded keypair with known pubkey', async ({ page, cryptoWorld })
   const state = await page.evaluate(async () => {
     const p = (window as unknown as Record<string, unknown>).__TEST_PLATFORM as {
       isCryptoUnlocked(): Promise<boolean>
-      deviceGenerateAndLoad(pin: string, deviceId: string): Promise<EncryptedDeviceKeys>
+      deviceGenerateAndLoad(pin: string, deviceId: string): Promise<EncryptedDeviceKeys['state']>
       getDevicePubkeys(): Promise<EncryptedDeviceKeys['state']>
     }
     if (!(await p.isCryptoUnlocked())) {
@@ -887,22 +887,19 @@ Given('I have a loaded keypair', async ({ page }) => {
 })
 
 When('I encrypt the key with PIN {string}', async ({ page, cryptoWorld }, pin: string) => {
-  // Keep the whole EncryptedDeviceKeys record: the structural assertions below
-  // inspect this object directly. The previous version read a localStorage key
-  // ('llamenos:llamenos-encrypted-key') that does not exist — the real one is
-  // 'llamenos-encrypted-device-keys' — and then bailed out with `if (!data)
-  // return`, so every assertion in those scenarios was silently skipped.
-  const encrypted = await page.evaluate(async (p) => {
+  // Keep the whole stored record: the structural assertions below inspect it.
+  // Only Rust reads it in the app, so the test reads it off the mock's disk.
+  const stored = await page.evaluate(async ({ p, storageKey }) => {
     const platform = (window as unknown as Record<string, unknown>).__TEST_PLATFORM as {
-      deviceGenerateAndLoad(pin: string, deviceId: string): Promise<EncryptedDeviceKeys>
-      persistAndUnlockDeviceKeys(encrypted: unknown, pin: string): Promise<unknown>
+      deviceGenerateAndLoad(pin: string, deviceId: string): Promise<EncryptedDeviceKeys['state']>
     }
-    const enc = await platform.deviceGenerateAndLoad(p, crypto.randomUUID())
-    await platform.persistAndUnlockDeviceKeys(enc, p)
-    return enc
-  }, pin)
-  cryptoWorld.encrypted = encrypted
-  cryptoWorld.device = encrypted.state
+    await platform.deviceGenerateAndLoad(p, crypto.randomUUID())
+    const raw = localStorage.getItem(storageKey)
+    return raw === null ? null : (JSON.parse(raw) as unknown)
+  }, { p: pin, storageKey: MOCK_VAULT_DEVICE_KEYS_STORAGE_KEY })
+  expect(stored, 'generating a key must store it').not.toBeNull()
+  cryptoWorld.encrypted = stored as EncryptedDeviceKeys
+  cryptoWorld.device = cryptoWorld.encrypted.state
 })
 
 When('I lock the crypto service', async ({ page }) => {
@@ -921,27 +918,26 @@ When('I lock the crypto service', async ({ page }) => {
   expect(unlocked, 'lockCrypto() must actually lock the service').toBe(false)
 })
 
-async function attemptUnlock(page: Page, encrypted: unknown, pin: string) {
-  return page.evaluate(async ({ enc, p }) => {
+async function attemptUnlock(page: Page, pin: string) {
+  return page.evaluate(async (p) => {
     const platform = (window as unknown as Record<string, unknown>).__TEST_PLATFORM as {
-      persistAndUnlockDeviceKeys(data: unknown, pin: string): Promise<unknown | null>
+      unlockWithPin(pin: string): Promise<unknown | null>
     }
     try {
-      // Rust unlocks from the vault, so the key is sealed there first, as enrolment does.
-      const state = await platform.persistAndUnlockDeviceKeys(enc, p)
+      const state = await platform.unlockWithPin(p)
       return { ok: state !== null, error: null as string | null }
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : String(err) }
     }
-  }, { enc: encrypted, p: pin })
+  }, pin)
 }
 
 When('I decrypt with PIN {string}', async ({ page, cryptoWorld }, pin: string) => {
-  cryptoWorld.unlock = await attemptUnlock(page, cryptoWorld.encrypted, pin)
+  cryptoWorld.unlock = await attemptUnlock(page, pin)
 })
 
 When('I attempt to decrypt with PIN {string}', async ({ page, cryptoWorld }, pin: string) => {
-  cryptoWorld.unlock = await attemptUnlock(page, cryptoWorld.encrypted, pin)
+  cryptoWorld.unlock = await attemptUnlock(page, pin)
 })
 
 Then('the crypto service should be unlocked', async ({ page }) => {

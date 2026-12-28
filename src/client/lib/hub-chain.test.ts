@@ -297,7 +297,7 @@ await import('@tauri-apps/api/core')
 const { appendIntents, appendKeyringLinks, assertHubSealable, completeFounding, foundHub, signGenesis, HubChainResubmitStalledError, HubChainUncheckedError, HubChainWriteIncompleteError, HubSealingStoppedError, hubChainsSettled, hubChainStatus, hubRestoreHeld, liftRestoreHold, loadHubChain, resubmitHeldLinks, setMemberBundles, signMemberIn, ensureBundlesDefined, createAnchoredInvite, verifyInviteRecords } = await import('./hub-chain')
 const { ApiError } = await import('./api/client')
 mocks.ApiError = ApiError
-const { clearStoredKey, getHubChainAnchor, getHubChainHeld, setHubChainAnchor, setHubChainHeld, v2Call, v2SealTier, wipeVaultFile } = await import('./platform')
+const { getHubChainAnchor, getHubChainHeld, setHubChainAnchor, setHubChainHeld, v2Call, v2SealTier, wipeVaultFile } = await import('./platform')
 const { mockVaultStorageKey } = await import('../../../tests/mocks/vault-storage')
 const { createHub, getHubChainPage, getHubFounding, getMyGrants } = await import('./api')
 const { erasureRevocations, grantPendingEpochs, groupKeyAlerts, groupKeysPendingWork, heldEpochs, nextRemovalEpochLink, refreshRotationPending, sealHubValue, sealNotesExport, sealTier } = await import('./group-keys')
@@ -1939,23 +1939,13 @@ describe('a server restored from a backup is behind, not forked (#3717)', () => 
     expect(mocks.server.get(hub)).toEqual(chain)
   })
 
-  it('clearing the stored key removes every hub\'s held chain with the anchors: the links name members and their roles', async () => {
-    const hub = newHub()
-    crateAnswers(hub)
-    await deviceVerified(hub, 3)
-    expect(localStorage.getItem(mockVaultStorageKey('llamenos-verified-hub-chain-links'))).not.toBeNull()
-    await clearStoredKey()
-    expect(await getHubChainHeld(hub)).toBeNull()
-    expect(await getHubChainAnchor(hub)).toBeNull()
-    expect(localStorage.getItem(mockVaultStorageKey('llamenos-verified-hub-chain-links'))).toBeNull()
-  })
-
-  it('wiping the vault removes the held chains', async () => {
+  it('wiping the vault removes the held chains with the anchors: the links name members and their roles', async () => {
     const hub = newHub()
     crateAnswers(hub)
     await deviceVerified(hub, 2)
     await wipeVaultFile()
     expect(await getHubChainHeld(hub)).toBeNull()
+    expect(await getHubChainAnchor(hub)).toBeNull()
     expect(localStorage.getItem(mockVaultStorageKey('llamenos-verified-hub-chain-links'))).toBeNull()
   })
 

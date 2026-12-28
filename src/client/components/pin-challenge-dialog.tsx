@@ -15,7 +15,7 @@ import { ShieldCheck } from 'lucide-react'
 interface PinChallengeDialogProps {
   open: boolean
   error: boolean
-  /** Lockout message from Rust-side enforcement (e.g. "Locked out. Try again in 30 seconds"). */
+  /** Why Rust refused the attempt: a lockout or a failed wipe. */
   lockoutMessage?: string | null
   onComplete: (pin: string) => Promise<void>
   onCancel: () => void

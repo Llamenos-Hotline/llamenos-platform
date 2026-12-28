@@ -4571,6 +4571,7 @@
   "lock": {
     "app": "Uygulamayı Kilitle",
     "keyWiped": "Çok fazla başarısız deneme nedeniyle anahtar silindi",
+    "wipeFailed": "Çok fazla başarısız deneme yapıldı, ancak anahtarlarınız silinemedi. Hâlâ bu cihazda olabilirler.",
     "wrongPin": "Yanlış PIN"
   },
   "verificationCodeLabel": "Doğrulama Kodu",

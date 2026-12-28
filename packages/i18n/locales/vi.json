@@ -2630,6 +2630,7 @@
   "lock": {
     "app": "Lock App",
     "keyWiped": "Khóa đã bị xóa do quá nhiều lần thử không thành công",
+    "wipeFailed": "Quá nhiều lần thử không thành công, nhưng không thể xóa khóa của bạn. Chúng có thể vẫn còn trên thiết bị này.",
     "wrongPin": "Sai mã PIN"
   },
   "login": {

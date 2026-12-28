@@ -2630,6 +2630,7 @@
   "lock": {
     "app": "Lock App",
     "keyWiped": "Yo efase kle a paske te gen twòp tantativ ki echwe",
+    "wipeFailed": "Twòp tantativ echwe, men nou pa t ka efase kle ou yo. Yo ka toujou sou aparèy sa a.",
     "wrongPin": "PIN pa kòrèk"
   },
   "login": {

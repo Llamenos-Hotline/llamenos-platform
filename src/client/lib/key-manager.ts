@@ -15,7 +15,6 @@ import {
   lockCrypto,
   deviceImportAndLoad,
   restoreBackupAndLoad,
-  persistAndUnlockDeviceKeys,
   wipeVaultFile,
   isValidSeedHex,
 } from './platform'
@@ -146,16 +145,13 @@ export async function lockAndWait(): Promise<void> {
 }
 
 /**
- * Import an Ed25519 seed (hex): encrypt with PIN, store, and load into CryptoState.
+ * Import an Ed25519 seed (hex): Rust stores it under the PIN and loads it.
  */
 export async function importKey(seedHex: string, pin: string): Promise<string> {
   if (!isValidSeedHex(seedHex)) throw new Error('Invalid seed hex')
 
   const deviceId = crypto.randomUUID()
-  const encrypted = await deviceImportAndLoad(seedHex, pin, deviceId)
-  await persistAndUnlockDeviceKeys(encrypted, pin)
-
-  const pubkeyHex = encrypted.state.signingPubkeyHex
+  const { signingPubkeyHex: pubkeyHex } = await deviceImportAndLoad(seedHex, pin, deviceId)
   publicKey = pubkeyHex
   unlocked = true
   resetIdleTimer()
@@ -166,9 +162,8 @@ export async function importKey(seedHex: string, pin: string): Promise<string> {
 /**
  * Restore a device key from an encrypted backup file under a new PIN.
  *
- * Rust opens the backup, loads the recovered seed into CryptoState and hands
- * back only the re-encrypted blob — the seed never enters the webview, unlike
- * the pre-#1709 flow which round-tripped it through React state.
+ * Rust opens the backup, stores the recovered key and loads it into CryptoState:
+ * neither the seed nor the encrypted blob enters the webview.
  *
  * Throws if the credential does not open the backup.
  */
@@ -179,10 +174,9 @@ export async function restoreFromBackup(
   newPin: string,
 ): Promise<string> {
   const deviceId = crypto.randomUUID()
-  const encrypted = await restoreBackupAndLoad(backupJson, credential, isRecoveryKey, newPin, deviceId)
-  await persistAndUnlockDeviceKeys(encrypted, newPin)
-
-  const pubkeyHex = encrypted.state.signingPubkeyHex
+  const { signingPubkeyHex: pubkeyHex } = await restoreBackupAndLoad(
+    backupJson, credential, isRecoveryKey, newPin, deviceId,
+  )
   publicKey = pubkeyHex
   unlocked = true
   resetIdleTimer()

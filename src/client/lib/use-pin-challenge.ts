@@ -13,7 +13,9 @@
  */
 
 import { useState, useCallback, useRef } from 'react'
+import { useTranslation } from 'react-i18next'
 import * as keyManager from './key-manager'
+import { KeyWipeFailedError } from './platform'
 
 interface PinChallengeState {
   isOpen: boolean
@@ -28,7 +30,7 @@ interface PinChallengeReturn {
   isOpen: boolean
   /** Whether the last attempt was wrong */
   error: boolean
-  /** Lockout message from Rust (e.g. "Locked out. Try again in 30 seconds") */
+  /** Why Rust refused the attempt: a lockout ("Locked out. Try again in 30 seconds") or a failed wipe */
   lockoutMessage: string | null
   /** Handle PIN completion (called by dialog component) */
   handleComplete: (pin: string) => Promise<void>
@@ -37,6 +39,7 @@ interface PinChallengeReturn {
 }
 
 export function usePinChallenge(): PinChallengeReturn {
+  const { t } = useTranslation()
   const [state, setState] = useState<PinChallengeState>({
     isOpen: false,
     error: false,
@@ -68,21 +71,21 @@ export function usePinChallenge(): PinChallengeReturn {
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err)
 
-      if (msg.includes('wiped') || msg.includes('Wiped')) {
+      if (err instanceof KeyWipeFailedError) {
+        keyManager.lock()
+        setState(prev => ({ ...prev, error: false, lockoutMessage: t('lock.wipeFailed') }))
+      } else if (msg.includes('Keys wiped')) {
         // Rust wiped keys after too many failures — lock JS state and close dialog
         keyManager.lock()
         setState({ isOpen: false, error: false, lockoutMessage: null })
         resolveRef.current?.(false)
         resolveRef.current = null
-      } else if (msg.includes('Locked out') || msg.includes('locked')) {
-        // Rust-enforced time-based lockout — display message, keep dialog open
-        setState(prev => ({ ...prev, error: false, lockoutMessage: msg }))
       } else {
-        // Unexpected error — treat as wrong PIN
-        setState(prev => ({ ...prev, error: true, lockoutMessage: null }))
+        // A lockout or any other refusal: show it, never as a wrong PIN
+        setState(prev => ({ ...prev, error: false, lockoutMessage: msg }))
       }
     }
-  }, [])
+  }, [t])
 
   const handleCancel = useCallback(() => {
     setState({ isOpen: false, error: false, lockoutMessage: null })

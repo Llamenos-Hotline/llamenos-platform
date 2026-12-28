@@ -4620,6 +4620,7 @@
   "lock": {
     "app": "Bloquear App",
     "keyWiped": "Key has been wiped due to too many failed attempts",
+    "wipeFailed": "Too many failed attempts, but your keys could not be deleted. They may still be on this device.",
     "wrongPin": "Wrong PIN"
   },
   "inviteStatusActive": "Activo",

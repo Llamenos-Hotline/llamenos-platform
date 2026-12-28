@@ -80,8 +80,8 @@ async function createGroup(page: import('@playwright/test').Page): Promise<{ me:
     const device = (await invoke('device_generate_and_load', {
       pin: '12345678',
       deviceId: crypto.randomUUID(),
-    })) as { state: { encryptionPubkeyHex: string } }
-    const me = device.state.encryptionPubkeyHex
+    })) as { encryptionPubkeyHex: string }
+    const me = device.encryptionPubkeyHex
     const group = (await invoke('recovery_group_create', {
       total: 3,
       threshold: 2,

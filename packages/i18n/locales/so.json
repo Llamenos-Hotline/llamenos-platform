@@ -3713,6 +3713,7 @@
   "lock": {
     "app": "Xir Abka",
     "keyWiped": "Furaha waa la tirtiray sababta oo ah isku daygii fashilmay ayaa aad u badnaa",
+    "wipeFailed": "Isku dayo fashilmay oo aad u badan, laakiin furayaashaada lama tirtiri karin. Weli way ku jiri karaan qalabkan.",
     "wrongPin": "PIN khaldan"
   },
   "login": {
