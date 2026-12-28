@@ -3383,6 +3383,720 @@
       "expect": "chain_puk_not_rotated",
       "name": "member-rotation-before-rotating-the-puk",
       "prefix": 3
+    },
+    {
+      "append": [
+        {
+          "body": {
+            "bundle": "role-volunteer",
+            "type": "role_grant",
+            "user": "10b0ce08d77318135e20090a816214ff616abca14217f6234a6458f76309c5f5"
+          },
+          "entryHash": "d24e105692aeff5d952af0472209cfa56a29bf68909ab1bfbe0c3082974c4c72",
+          "hub": "4f1c2b8e-6a3d-4e5f-9b7a-1c2d3e4f5a6b",
+          "prevHash": "79852ad4018a9e75d426c34eb34f52eb0a88b89546ba1592e1a7d91040e12aaf",
+          "seq": 4,
+          "sig": "e1e6cc93c059812eeba0355ea4ba1ea87dc3919b53513b2a0e29bdacf69dfeb24056729070255a47b63929647ddb3ef05583894a15e69ebc599a4cba98b0ab08",
+          "signerDevice": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
+          "signerUser": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
+          "signerUserHead": {
+            "hash": "cc7991cd1d0c9ee48f385fec613d935ca6ffe363b8877ca6a4e99e24b8677ace",
+            "seq": 1
+          }
+        },
+        {
+          "body": {
+            "bundle": "role-volunteer",
+            "type": "role_grant",
+            "user": "1cea7dceb4ac7d17d4be3ed62f318c128e2bcb421beae49fde966867b8ef0d28"
+          },
+          "entryHash": "cb7e52474766fde43915cf3823d272441f6ad9b74f8040ec239a6bae714da8e1",
+          "hub": "4f1c2b8e-6a3d-4e5f-9b7a-1c2d3e4f5a6b",
+          "prevHash": "d24e105692aeff5d952af0472209cfa56a29bf68909ab1bfbe0c3082974c4c72",
+          "seq": 5,
+          "sig": "deb81d4008ac257abc2f36b33a3248305c1c27368450b8a61d141a5b9033477fa423112271d449ba71a373d276a20c82b68ee396dcadf8908d469d6251cbbc0e",
+          "signerDevice": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
+          "signerUser": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
+          "signerUserHead": {
+            "hash": "cc7991cd1d0c9ee48f385fec613d935ca6ffe363b8877ca6a4e99e24b8677ace",
+            "seq": 1
+          }
+        },
+        {
+          "body": {
+            "bundle": "role-volunteer",
+            "type": "role_grant",
+            "user": "96143126f0abae08208dce8e677de0287762377391fb218a41a3c0a5f530bc4f"
+          },
+          "entryHash": "59217b9469ae42fa9c30deb04b3604b7d61b5110245fdc49e408ddbb238fa084",
+          "hub": "4f1c2b8e-6a3d-4e5f-9b7a-1c2d3e4f5a6b",
+          "prevHash": "cb7e52474766fde43915cf3823d272441f6ad9b74f8040ec239a6bae714da8e1",
+          "seq": 6,
+          "sig": "098869c845e9e0d27f3e8ad35f123421e62cb1a575ed901cc7e426c990c454194e314e9b40d356cbe1a6fdcdaf28d136469a84d4d3b41107607508b255f59a0a",
+          "signerDevice": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
+          "signerUser": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
+          "signerUserHead": {
+            "hash": "cc7991cd1d0c9ee48f385fec613d935ca6ffe363b8877ca6a4e99e24b8677ace",
+            "seq": 1
+          }
+        },
+        {
+          "body": {
+            "epoch": 1,
+            "format": 2,
+            "group": "0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b",
+            "kind": "purpose",
+            "pk": "b53bb364887bb6e914735b007f386111b489c013853c4a025f2693df868048d781b403c83a35a45d20befcf18559866dd267331007841f851b0aa0178ff69c29ab7c61e86bc9e4590355bffca06bbaf1a3cea0650780c9c7fa433d091b91ca71f3bb69f6e894b448322f4bb9c745cca223c8f83985e0c20b1ab985e6f4777f7b4214893852466e10496c3ecc1a0ff9add7e37a1cac0f95f78b9037382e8572e950057881a5d468b679e60ce0969e255619e944999ae73b62f726f50c2e7ab2ce8625a02df702eef87fdbe89b019cb86f31a760936bd58994f2ab180f3a50cbaa0401049117bac789d1391c54cd465463a389bfa0158d97f6cc887bcd1dca4dd39a6fd8948687834d33275a29c60b35ac1abbd18d60b099429215b4a907d8e467b080619f8685b4d350d2b788dd4838633cc90099a6d3fa4fc2d6af86087af285cffab01d1b556bbe74513b2a110f340b0e86739fb97949e608079c133c6565e122bdff9c111cd6b40bb90d01e040550bb89328744e1c7fe88c8e172c672f11b0a856a9d5e7c6748a211465b3736b29e93b82e5b12c9357c9867c0fee49452d0195fcd802973a8f4ad99ca6030b4b061a31b1c63f3b5ea297c31083924211a6b38835812345fd233a84691447b75df364cb400118755957555ca63f7a19ce990fbbb9a82367c96df41baba0945b472db981167950699fd4448515328c978da9551a892a5bcf69520079b26cb95ebfaa8d4cab614166c1f7d6a59b0b4a2b1a366eb550a452c885c92d1762c58e2c0997144e996ba1f0cabbcb2cbced115d09c4082a93bd49b6328c77c4c794290665762a32bfa832422d937216c8781db7b79a2123565286c4758dcd605ca0f87c152a8f95d81350c38e9bc253e9136cb2cc56d722819ac485f7a872b9551d276b949e525d6a8842d372a4fc969daf214c5221880bd9ce9a719c6934ba571317f4ac19bcb677eaf398d892067dbc2d457a7dc3a42edc5a0d51e906117c545c10313433a8fbb51eb6133cf0678d64370c94931b5263c68d12add81aaf33e473c7475d8a91624fc4c2388c44a45a6bfc74332b01b3b5ecaa28d88351b4a1044ac2c09040fea13977f7402ea51d7335706d432d127098d0c28fd5db32928a79f9b8574a8780f9e67332042f1131990eb3a3eea64a978771c2cc88d8b12f73e61abe313fdbe08dbfe65163162151501b2b64497db1264e1a8d38e1367891489852379b632a31f95fe7b6cff761349b2b5af0d21601aa87c476ce5e8261be510526b0210a794f27a62fefe291008b7ec40775dab5aef1c8873622b112f48f6a999670e4c3cd6bbe6391aac64b528f2c23f84c23bb0cc0c6f37ddf1c75137297f8102b67e1a104a66556f92a7f21963c50c141a17892667db6365becca4ea4269384330e31399f728352c5200ac55365479a8d9768371897111b400f3b45a85b4713d5c05255dc3fb94b6c2e45c6dc56517562b5bca75691f76c7474920ab903a33109f329c41f939977471fba1ca8857c0f519a1531ca360231096d6ac1aa2116bd177801e3696288216d3c0b40b90e8af84cbf64566be44ea5c1020fa72563e9a3056271272c1e15b845561a17a41bc1eb51cd7dcb91067cdedb1430b9d177d63e84f138bbc945ce028e05e082209395829e9cbeadd779e7b932d3f6a1a53dd29af0154059292dd7a7dab5c180bd40d8f1686d8c5268",
+            "reason": "create",
+            "subject": "perm:calls:answer",
+            "type": "group_epoch"
+          },
+          "entryHash": "3710668e04dfa5ad3313b46e296896dc8eb66f73cbacaebbbacf53eb35a58b35",
+          "hub": "4f1c2b8e-6a3d-4e5f-9b7a-1c2d3e4f5a6b",
+          "prevHash": "59217b9469ae42fa9c30deb04b3604b7d61b5110245fdc49e408ddbb238fa084",
+          "seq": 7,
+          "sig": "120935959b01eee16f1d53832cea176ceb7c992ffc924a4de857676756613aea0ba2e90dde4a8fe18e0d3a795a0994ebe2295c901b1992133d363a00cc911600",
+          "signerDevice": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
+          "signerUser": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
+          "signerUserHead": {
+            "hash": "cc7991cd1d0c9ee48f385fec613d935ca6ffe363b8877ca6a4e99e24b8677ace",
+            "seq": 1
+          }
+        },
+        {
+          "body": {
+            "bundle": "role-volunteer",
+            "type": "role_revoke",
+            "user": "1cea7dceb4ac7d17d4be3ed62f318c128e2bcb421beae49fde966867b8ef0d28"
+          },
+          "entryHash": "dbe583d3869d6a6d66db1b99e82338a3142ac7709bcf9740da574af5c2507ad2",
+          "hub": "4f1c2b8e-6a3d-4e5f-9b7a-1c2d3e4f5a6b",
+          "prevHash": "3710668e04dfa5ad3313b46e296896dc8eb66f73cbacaebbbacf53eb35a58b35",
+          "seq": 8,
+          "sig": "80e6b18514571fa5242e9174e6c048e97b85e0beca872a95225a3df11d4545c8e4d197dcc8fce7d1786eff98a61193c3cd19fe4979be62ddaa9c3297ace03004",
+          "signerDevice": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
+          "signerUser": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
+          "signerUserHead": {
+            "hash": "cc7991cd1d0c9ee48f385fec613d935ca6ffe363b8877ca6a4e99e24b8677ace",
+            "seq": 1
+          }
+        },
+        {
+          "body": {
+            "epoch": 2,
+            "format": 2,
+            "group": "0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b",
+            "kind": "purpose",
+            "pk": "8cd1bb21074ce7b310404b3c657a072fd369a8c31941e91109e72ae5b35f452a5acf3a3c706310b8f19df51c1f8202c312da1a70f74edd6c7385cb346b9912fbd383dd5823e6355235247a9ee5bd1d93732877b6e6345ddd067d3508a951a19a8b0244cb789fd701934cf3323ac116e84ac17ef98c42b5a7f2e3be6aca95be24c3c67a9812c67dd0212d26d74b1645170a1bcd4b094d45e49791d29aa6f53276b997b61ca3aaab0bf2e300a7c36465abc238345c779c3ea007417f901787143301345ff8e49902980cf5641c3c9229e686aae6d40cf58b4a6ef588e612a8e13254871b233dfb755ffc5eed716164571640fc7eea8591c9dc5d6e549d2e6c4f610a13f1355bc2d77191924e3ea488da18caf3544ec5ab49d0d796356156437bc0b14936fcc742353194463bbff8b001474583ce50147f00142a87500dc27a20e38c4279be69958ce73a378ff692f516584835b7297c39a1508349199555837af334a85b98b06361b676f8539cd10a9f913db2123efc846033c77d3aa7c3cc1c62e561baa1c9b0931c2c1a4616933a9e9408082d4662b49b339418608b423ec327a15dd21ec54bb5a39a6265e24642f3bfa5793f3ccb530708942c2369ab58c0f22b3790e9cc86f37673f04021724a1735753a632a17a944c74b8a21d578bdf906eb4951d4dc89d370cc20626a6ad9c47e562b8385661e730f6a1966b4a11d9a2086b6c80e426938ec597198d17342a85787f0b79f01542055b81be018ffeb5c4fb2b161d51dfe5450efa49c5d78531a322a42f44c0c199d7307299d33aaa6ebc97d595b4d121a5ac08b419c9f81cca76542a7c172b5f23c98ab10528e35807915cc8cc40a3e4ab3810c19418b8b6bfab7f8a0c03b068f82013ce5d8cb5022ad2053a06ec5988ee80712b77588931bd8bb6379414129a9355f02a8f4baa859092810294183f419a6424e8ec54356265730e7660e79b23f6cce4a92b5d8467d0d9c98bc1353197821f734133975128695508519570994ca679ccd3e63b9dad07918bb526da0608200a864c70687857f93e21b1ce84711f6680925546098324413acf48b2ecd17a6069c60808222b4673553c5826f7b990c3147199a1bf4da8efadc0af39a0fe8d058db7613f6946884f3639351c0054a2849c40a884768f4a05e40264e3c8201c53b226b6970b4405a58e1050cc4879dd69c0a43c303bb90fd6c73177a9b492b010456a5bba083cba937a2b80ad54a08688795872a39f67c797b22c82aeb84acf8260b00a1f7e44d5395945d0093da927dcf442bcc4995e28517b691af0ba40002ec5911668386b532b5daad97ea1dfac53afdaacc5171ceb74073037bc9464a4a914975b891253e321966308825501a9ae807104294d39a61541b16ffb86c7bb484f2ca66def86264114e2b0a0d48772e3e1555809778de535d566b21fb57adc33c07a85a232c528b5cab9e41d74e43984894299c63bac536f2ce8d24723b2c2214a999f4e8356fc815887c4dec0735bd7c9f1186b8bb409edfc7206cba45c0d4a6b6c2c545411c0fa5a265320580c899c859ad5e9b615d4c57d0c64534460e52d79a7b8003881c8c48829d45140a00367a86dbbafd44a823861d5e6207a1d073cc8091d2b7bbde8883f46f07d5db5ea8957c53002a0aa02488223352bc4ea4fb2c0f6445d645fd45a8e66a7aca4ae27f5c71e8cb632fd4dbdd0b",
+            "reason": "removal",
+            "subject": "perm:calls:answer",
+            "trigger": 8,
+            "type": "group_epoch"
+          },
+          "entryHash": "2efdf9bc5a31cd22e235fca42ec089e14fae66836afd64e490c5d6b37a0e6d6b",
+          "hub": "4f1c2b8e-6a3d-4e5f-9b7a-1c2d3e4f5a6b",
+          "prevHash": "dbe583d3869d6a6d66db1b99e82338a3142ac7709bcf9740da574af5c2507ad2",
+          "seq": 9,
+          "sig": "bc4642aede6ee5f6c0b25cf12df2448ad9aea2941776230d35765ed421a4d1a6caf3f40c1bb81f1d1167db250fee84144c866df73402c7f45993399b99d0580a",
+          "signerDevice": "10b0ce08d77318135e20090a816214ff616abca14217f6234a6458f76309c5f5",
+          "signerUser": "10b0ce08d77318135e20090a816214ff616abca14217f6234a6458f76309c5f5",
+          "signerUserHead": {
+            "hash": "89d5ddec03934e20a173d90160cd6d2a22c88c1edd39b8a92e4a87e1eb418e16",
+            "seq": 1
+          }
+        },
+        {
+          "body": {
+            "epoch": 2,
+            "group": "0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b",
+            "type": "grant_report"
+          },
+          "entryHash": "8d748f0cfc963b3f91d901b2765d9d895f9155bdf68211bc773038cae90eb79b",
+          "hub": "4f1c2b8e-6a3d-4e5f-9b7a-1c2d3e4f5a6b",
+          "prevHash": "2efdf9bc5a31cd22e235fca42ec089e14fae66836afd64e490c5d6b37a0e6d6b",
+          "seq": 10,
+          "sig": "dc1cf50888f55ec382fefecb30f7e9d622a403532b155938e3b30a1ce0fe6777b77ad40f6456c2ae9284f1a92bc8702846be2bb9091ad05f5d386276d0393507",
+          "signerDevice": "10b0ce08d77318135e20090a816214ff616abca14217f6234a6458f76309c5f5",
+          "signerUser": "10b0ce08d77318135e20090a816214ff616abca14217f6234a6458f76309c5f5",
+          "signerUserHead": {
+            "hash": "89d5ddec03934e20a173d90160cd6d2a22c88c1edd39b8a92e4a87e1eb418e16",
+            "seq": 1
+          }
+        }
+      ],
+      "expect": "chain_unauthorised_signer",
+      "name": "grant-report-by-the-epochs-signer",
+      "prefix": 3
+    },
+    {
+      "append": [
+        {
+          "body": {
+            "bundle": "role-volunteer",
+            "type": "role_grant",
+            "user": "10b0ce08d77318135e20090a816214ff616abca14217f6234a6458f76309c5f5"
+          },
+          "entryHash": "d24e105692aeff5d952af0472209cfa56a29bf68909ab1bfbe0c3082974c4c72",
+          "hub": "4f1c2b8e-6a3d-4e5f-9b7a-1c2d3e4f5a6b",
+          "prevHash": "79852ad4018a9e75d426c34eb34f52eb0a88b89546ba1592e1a7d91040e12aaf",
+          "seq": 4,
+          "sig": "e1e6cc93c059812eeba0355ea4ba1ea87dc3919b53513b2a0e29bdacf69dfeb24056729070255a47b63929647ddb3ef05583894a15e69ebc599a4cba98b0ab08",
+          "signerDevice": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
+          "signerUser": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
+          "signerUserHead": {
+            "hash": "cc7991cd1d0c9ee48f385fec613d935ca6ffe363b8877ca6a4e99e24b8677ace",
+            "seq": 1
+          }
+        },
+        {
+          "body": {
+            "bundle": "role-volunteer",
+            "type": "role_grant",
+            "user": "1cea7dceb4ac7d17d4be3ed62f318c128e2bcb421beae49fde966867b8ef0d28"
+          },
+          "entryHash": "cb7e52474766fde43915cf3823d272441f6ad9b74f8040ec239a6bae714da8e1",
+          "hub": "4f1c2b8e-6a3d-4e5f-9b7a-1c2d3e4f5a6b",
+          "prevHash": "d24e105692aeff5d952af0472209cfa56a29bf68909ab1bfbe0c3082974c4c72",
+          "seq": 5,
+          "sig": "deb81d4008ac257abc2f36b33a3248305c1c27368450b8a61d141a5b9033477fa423112271d449ba71a373d276a20c82b68ee396dcadf8908d469d6251cbbc0e",
+          "signerDevice": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
+          "signerUser": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
+          "signerUserHead": {
+            "hash": "cc7991cd1d0c9ee48f385fec613d935ca6ffe363b8877ca6a4e99e24b8677ace",
+            "seq": 1
+          }
+        },
+        {
+          "body": {
+            "bundle": "role-volunteer",
+            "type": "role_grant",
+            "user": "96143126f0abae08208dce8e677de0287762377391fb218a41a3c0a5f530bc4f"
+          },
+          "entryHash": "59217b9469ae42fa9c30deb04b3604b7d61b5110245fdc49e408ddbb238fa084",
+          "hub": "4f1c2b8e-6a3d-4e5f-9b7a-1c2d3e4f5a6b",
+          "prevHash": "cb7e52474766fde43915cf3823d272441f6ad9b74f8040ec239a6bae714da8e1",
+          "seq": 6,
+          "sig": "098869c845e9e0d27f3e8ad35f123421e62cb1a575ed901cc7e426c990c454194e314e9b40d356cbe1a6fdcdaf28d136469a84d4d3b41107607508b255f59a0a",
+          "signerDevice": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
+          "signerUser": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
+          "signerUserHead": {
+            "hash": "cc7991cd1d0c9ee48f385fec613d935ca6ffe363b8877ca6a4e99e24b8677ace",
+            "seq": 1
+          }
+        },
+        {
+          "body": {
+            "epoch": 1,
+            "format": 2,
+            "group": "0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b",
+            "kind": "purpose",
+            "pk": "b53bb364887bb6e914735b007f386111b489c013853c4a025f2693df868048d781b403c83a35a45d20befcf18559866dd267331007841f851b0aa0178ff69c29ab7c61e86bc9e4590355bffca06bbaf1a3cea0650780c9c7fa433d091b91ca71f3bb69f6e894b448322f4bb9c745cca223c8f83985e0c20b1ab985e6f4777f7b4214893852466e10496c3ecc1a0ff9add7e37a1cac0f95f78b9037382e8572e950057881a5d468b679e60ce0969e255619e944999ae73b62f726f50c2e7ab2ce8625a02df702eef87fdbe89b019cb86f31a760936bd58994f2ab180f3a50cbaa0401049117bac789d1391c54cd465463a389bfa0158d97f6cc887bcd1dca4dd39a6fd8948687834d33275a29c60b35ac1abbd18d60b099429215b4a907d8e467b080619f8685b4d350d2b788dd4838633cc90099a6d3fa4fc2d6af86087af285cffab01d1b556bbe74513b2a110f340b0e86739fb97949e608079c133c6565e122bdff9c111cd6b40bb90d01e040550bb89328744e1c7fe88c8e172c672f11b0a856a9d5e7c6748a211465b3736b29e93b82e5b12c9357c9867c0fee49452d0195fcd802973a8f4ad99ca6030b4b061a31b1c63f3b5ea297c31083924211a6b38835812345fd233a84691447b75df364cb400118755957555ca63f7a19ce990fbbb9a82367c96df41baba0945b472db981167950699fd4448515328c978da9551a892a5bcf69520079b26cb95ebfaa8d4cab614166c1f7d6a59b0b4a2b1a366eb550a452c885c92d1762c58e2c0997144e996ba1f0cabbcb2cbced115d09c4082a93bd49b6328c77c4c794290665762a32bfa832422d937216c8781db7b79a2123565286c4758dcd605ca0f87c152a8f95d81350c38e9bc253e9136cb2cc56d722819ac485f7a872b9551d276b949e525d6a8842d372a4fc969daf214c5221880bd9ce9a719c6934ba571317f4ac19bcb677eaf398d892067dbc2d457a7dc3a42edc5a0d51e906117c545c10313433a8fbb51eb6133cf0678d64370c94931b5263c68d12add81aaf33e473c7475d8a91624fc4c2388c44a45a6bfc74332b01b3b5ecaa28d88351b4a1044ac2c09040fea13977f7402ea51d7335706d432d127098d0c28fd5db32928a79f9b8574a8780f9e67332042f1131990eb3a3eea64a978771c2cc88d8b12f73e61abe313fdbe08dbfe65163162151501b2b64497db1264e1a8d38e1367891489852379b632a31f95fe7b6cff761349b2b5af0d21601aa87c476ce5e8261be510526b0210a794f27a62fefe291008b7ec40775dab5aef1c8873622b112f48f6a999670e4c3cd6bbe6391aac64b528f2c23f84c23bb0cc0c6f37ddf1c75137297f8102b67e1a104a66556f92a7f21963c50c141a17892667db6365becca4ea4269384330e31399f728352c5200ac55365479a8d9768371897111b400f3b45a85b4713d5c05255dc3fb94b6c2e45c6dc56517562b5bca75691f76c7474920ab903a33109f329c41f939977471fba1ca8857c0f519a1531ca360231096d6ac1aa2116bd177801e3696288216d3c0b40b90e8af84cbf64566be44ea5c1020fa72563e9a3056271272c1e15b845561a17a41bc1eb51cd7dcb91067cdedb1430b9d177d63e84f138bbc945ce028e05e082209395829e9cbeadd779e7b932d3f6a1a53dd29af0154059292dd7a7dab5c180bd40d8f1686d8c5268",
+            "reason": "create",
+            "subject": "perm:calls:answer",
+            "type": "group_epoch"
+          },
+          "entryHash": "3710668e04dfa5ad3313b46e296896dc8eb66f73cbacaebbbacf53eb35a58b35",
+          "hub": "4f1c2b8e-6a3d-4e5f-9b7a-1c2d3e4f5a6b",
+          "prevHash": "59217b9469ae42fa9c30deb04b3604b7d61b5110245fdc49e408ddbb238fa084",
+          "seq": 7,
+          "sig": "120935959b01eee16f1d53832cea176ceb7c992ffc924a4de857676756613aea0ba2e90dde4a8fe18e0d3a795a0994ebe2295c901b1992133d363a00cc911600",
+          "signerDevice": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
+          "signerUser": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
+          "signerUserHead": {
+            "hash": "cc7991cd1d0c9ee48f385fec613d935ca6ffe363b8877ca6a4e99e24b8677ace",
+            "seq": 1
+          }
+        },
+        {
+          "body": {
+            "bundle": "role-volunteer",
+            "type": "role_revoke",
+            "user": "1cea7dceb4ac7d17d4be3ed62f318c128e2bcb421beae49fde966867b8ef0d28"
+          },
+          "entryHash": "dbe583d3869d6a6d66db1b99e82338a3142ac7709bcf9740da574af5c2507ad2",
+          "hub": "4f1c2b8e-6a3d-4e5f-9b7a-1c2d3e4f5a6b",
+          "prevHash": "3710668e04dfa5ad3313b46e296896dc8eb66f73cbacaebbbacf53eb35a58b35",
+          "seq": 8,
+          "sig": "80e6b18514571fa5242e9174e6c048e97b85e0beca872a95225a3df11d4545c8e4d197dcc8fce7d1786eff98a61193c3cd19fe4979be62ddaa9c3297ace03004",
+          "signerDevice": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
+          "signerUser": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
+          "signerUserHead": {
+            "hash": "cc7991cd1d0c9ee48f385fec613d935ca6ffe363b8877ca6a4e99e24b8677ace",
+            "seq": 1
+          }
+        },
+        {
+          "body": {
+            "epoch": 2,
+            "format": 2,
+            "group": "0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b",
+            "kind": "purpose",
+            "pk": "8cd1bb21074ce7b310404b3c657a072fd369a8c31941e91109e72ae5b35f452a5acf3a3c706310b8f19df51c1f8202c312da1a70f74edd6c7385cb346b9912fbd383dd5823e6355235247a9ee5bd1d93732877b6e6345ddd067d3508a951a19a8b0244cb789fd701934cf3323ac116e84ac17ef98c42b5a7f2e3be6aca95be24c3c67a9812c67dd0212d26d74b1645170a1bcd4b094d45e49791d29aa6f53276b997b61ca3aaab0bf2e300a7c36465abc238345c779c3ea007417f901787143301345ff8e49902980cf5641c3c9229e686aae6d40cf58b4a6ef588e612a8e13254871b233dfb755ffc5eed716164571640fc7eea8591c9dc5d6e549d2e6c4f610a13f1355bc2d77191924e3ea488da18caf3544ec5ab49d0d796356156437bc0b14936fcc742353194463bbff8b001474583ce50147f00142a87500dc27a20e38c4279be69958ce73a378ff692f516584835b7297c39a1508349199555837af334a85b98b06361b676f8539cd10a9f913db2123efc846033c77d3aa7c3cc1c62e561baa1c9b0931c2c1a4616933a9e9408082d4662b49b339418608b423ec327a15dd21ec54bb5a39a6265e24642f3bfa5793f3ccb530708942c2369ab58c0f22b3790e9cc86f37673f04021724a1735753a632a17a944c74b8a21d578bdf906eb4951d4dc89d370cc20626a6ad9c47e562b8385661e730f6a1966b4a11d9a2086b6c80e426938ec597198d17342a85787f0b79f01542055b81be018ffeb5c4fb2b161d51dfe5450efa49c5d78531a322a42f44c0c199d7307299d33aaa6ebc97d595b4d121a5ac08b419c9f81cca76542a7c172b5f23c98ab10528e35807915cc8cc40a3e4ab3810c19418b8b6bfab7f8a0c03b068f82013ce5d8cb5022ad2053a06ec5988ee80712b77588931bd8bb6379414129a9355f02a8f4baa859092810294183f419a6424e8ec54356265730e7660e79b23f6cce4a92b5d8467d0d9c98bc1353197821f734133975128695508519570994ca679ccd3e63b9dad07918bb526da0608200a864c70687857f93e21b1ce84711f6680925546098324413acf48b2ecd17a6069c60808222b4673553c5826f7b990c3147199a1bf4da8efadc0af39a0fe8d058db7613f6946884f3639351c0054a2849c40a884768f4a05e40264e3c8201c53b226b6970b4405a58e1050cc4879dd69c0a43c303bb90fd6c73177a9b492b010456a5bba083cba937a2b80ad54a08688795872a39f67c797b22c82aeb84acf8260b00a1f7e44d5395945d0093da927dcf442bcc4995e28517b691af0ba40002ec5911668386b532b5daad97ea1dfac53afdaacc5171ceb74073037bc9464a4a914975b891253e321966308825501a9ae807104294d39a61541b16ffb86c7bb484f2ca66def86264114e2b0a0d48772e3e1555809778de535d566b21fb57adc33c07a85a232c528b5cab9e41d74e43984894299c63bac536f2ce8d24723b2c2214a999f4e8356fc815887c4dec0735bd7c9f1186b8bb409edfc7206cba45c0d4a6b6c2c545411c0fa5a265320580c899c859ad5e9b615d4c57d0c64534460e52d79a7b8003881c8c48829d45140a00367a86dbbafd44a823861d5e6207a1d073cc8091d2b7bbde8883f46f07d5db5ea8957c53002a0aa02488223352bc4ea4fb2c0f6445d645fd45a8e66a7aca4ae27f5c71e8cb632fd4dbdd0b",
+            "reason": "removal",
+            "subject": "perm:calls:answer",
+            "trigger": 8,
+            "type": "group_epoch"
+          },
+          "entryHash": "2efdf9bc5a31cd22e235fca42ec089e14fae66836afd64e490c5d6b37a0e6d6b",
+          "hub": "4f1c2b8e-6a3d-4e5f-9b7a-1c2d3e4f5a6b",
+          "prevHash": "dbe583d3869d6a6d66db1b99e82338a3142ac7709bcf9740da574af5c2507ad2",
+          "seq": 9,
+          "sig": "bc4642aede6ee5f6c0b25cf12df2448ad9aea2941776230d35765ed421a4d1a6caf3f40c1bb81f1d1167db250fee84144c866df73402c7f45993399b99d0580a",
+          "signerDevice": "10b0ce08d77318135e20090a816214ff616abca14217f6234a6458f76309c5f5",
+          "signerUser": "10b0ce08d77318135e20090a816214ff616abca14217f6234a6458f76309c5f5",
+          "signerUserHead": {
+            "hash": "89d5ddec03934e20a173d90160cd6d2a22c88c1edd39b8a92e4a87e1eb418e16",
+            "seq": 1
+          }
+        },
+        {
+          "body": {
+            "epoch": 2,
+            "group": "0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b",
+            "type": "grant_report"
+          },
+          "entryHash": "5ef8965080678617a8078fc18a8ca33fa76c146cc5ebb4e818b5c94e238964d2",
+          "hub": "4f1c2b8e-6a3d-4e5f-9b7a-1c2d3e4f5a6b",
+          "prevHash": "2efdf9bc5a31cd22e235fca42ec089e14fae66836afd64e490c5d6b37a0e6d6b",
+          "seq": 10,
+          "sig": "d58d7151a81518fd1bfb3ea5eb08d11455c49a2152c4e0aa0f6bda1da44df91c79ed317ef7fb24912e94040344eef6bfb75225c39c88882de186b2ae97d4c606",
+          "signerDevice": "a5c02c09a41268d09478ddd86fa22a9bc346e2df17e05013ea388e375c5f2868",
+          "signerUser": "1cea7dceb4ac7d17d4be3ed62f318c128e2bcb421beae49fde966867b8ef0d28",
+          "signerUserHead": {
+            "hash": "4437bcef6da5d0364b9e89d0fb2a9f01e2b2f7598f24244d0fb5cd5b1f40ce7b",
+            "seq": 3
+          }
+        }
+      ],
+      "expect": "chain_unauthorised_signer",
+      "name": "grant-report-by-a-removed-member",
+      "prefix": 3
+    },
+    {
+      "append": [
+        {
+          "body": {
+            "bundle": "role-volunteer",
+            "type": "role_grant",
+            "user": "10b0ce08d77318135e20090a816214ff616abca14217f6234a6458f76309c5f5"
+          },
+          "entryHash": "d24e105692aeff5d952af0472209cfa56a29bf68909ab1bfbe0c3082974c4c72",
+          "hub": "4f1c2b8e-6a3d-4e5f-9b7a-1c2d3e4f5a6b",
+          "prevHash": "79852ad4018a9e75d426c34eb34f52eb0a88b89546ba1592e1a7d91040e12aaf",
+          "seq": 4,
+          "sig": "e1e6cc93c059812eeba0355ea4ba1ea87dc3919b53513b2a0e29bdacf69dfeb24056729070255a47b63929647ddb3ef05583894a15e69ebc599a4cba98b0ab08",
+          "signerDevice": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
+          "signerUser": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
+          "signerUserHead": {
+            "hash": "cc7991cd1d0c9ee48f385fec613d935ca6ffe363b8877ca6a4e99e24b8677ace",
+            "seq": 1
+          }
+        },
+        {
+          "body": {
+            "bundle": "role-volunteer",
+            "type": "role_grant",
+            "user": "1cea7dceb4ac7d17d4be3ed62f318c128e2bcb421beae49fde966867b8ef0d28"
+          },
+          "entryHash": "cb7e52474766fde43915cf3823d272441f6ad9b74f8040ec239a6bae714da8e1",
+          "hub": "4f1c2b8e-6a3d-4e5f-9b7a-1c2d3e4f5a6b",
+          "prevHash": "d24e105692aeff5d952af0472209cfa56a29bf68909ab1bfbe0c3082974c4c72",
+          "seq": 5,
+          "sig": "deb81d4008ac257abc2f36b33a3248305c1c27368450b8a61d141a5b9033477fa423112271d449ba71a373d276a20c82b68ee396dcadf8908d469d6251cbbc0e",
+          "signerDevice": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
+          "signerUser": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
+          "signerUserHead": {
+            "hash": "cc7991cd1d0c9ee48f385fec613d935ca6ffe363b8877ca6a4e99e24b8677ace",
+            "seq": 1
+          }
+        },
+        {
+          "body": {
+            "bundle": "role-volunteer",
+            "type": "role_grant",
+            "user": "96143126f0abae08208dce8e677de0287762377391fb218a41a3c0a5f530bc4f"
+          },
+          "entryHash": "59217b9469ae42fa9c30deb04b3604b7d61b5110245fdc49e408ddbb238fa084",
+          "hub": "4f1c2b8e-6a3d-4e5f-9b7a-1c2d3e4f5a6b",
+          "prevHash": "cb7e52474766fde43915cf3823d272441f6ad9b74f8040ec239a6bae714da8e1",
+          "seq": 6,
+          "sig": "098869c845e9e0d27f3e8ad35f123421e62cb1a575ed901cc7e426c990c454194e314e9b40d356cbe1a6fdcdaf28d136469a84d4d3b41107607508b255f59a0a",
+          "signerDevice": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
+          "signerUser": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
+          "signerUserHead": {
+            "hash": "cc7991cd1d0c9ee48f385fec613d935ca6ffe363b8877ca6a4e99e24b8677ace",
+            "seq": 1
+          }
+        },
+        {
+          "body": {
+            "epoch": 1,
+            "format": 2,
+            "group": "0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b",
+            "kind": "purpose",
+            "pk": "b53bb364887bb6e914735b007f386111b489c013853c4a025f2693df868048d781b403c83a35a45d20befcf18559866dd267331007841f851b0aa0178ff69c29ab7c61e86bc9e4590355bffca06bbaf1a3cea0650780c9c7fa433d091b91ca71f3bb69f6e894b448322f4bb9c745cca223c8f83985e0c20b1ab985e6f4777f7b4214893852466e10496c3ecc1a0ff9add7e37a1cac0f95f78b9037382e8572e950057881a5d468b679e60ce0969e255619e944999ae73b62f726f50c2e7ab2ce8625a02df702eef87fdbe89b019cb86f31a760936bd58994f2ab180f3a50cbaa0401049117bac789d1391c54cd465463a389bfa0158d97f6cc887bcd1dca4dd39a6fd8948687834d33275a29c60b35ac1abbd18d60b099429215b4a907d8e467b080619f8685b4d350d2b788dd4838633cc90099a6d3fa4fc2d6af86087af285cffab01d1b556bbe74513b2a110f340b0e86739fb97949e608079c133c6565e122bdff9c111cd6b40bb90d01e040550bb89328744e1c7fe88c8e172c672f11b0a856a9d5e7c6748a211465b3736b29e93b82e5b12c9357c9867c0fee49452d0195fcd802973a8f4ad99ca6030b4b061a31b1c63f3b5ea297c31083924211a6b38835812345fd233a84691447b75df364cb400118755957555ca63f7a19ce990fbbb9a82367c96df41baba0945b472db981167950699fd4448515328c978da9551a892a5bcf69520079b26cb95ebfaa8d4cab614166c1f7d6a59b0b4a2b1a366eb550a452c885c92d1762c58e2c0997144e996ba1f0cabbcb2cbced115d09c4082a93bd49b6328c77c4c794290665762a32bfa832422d937216c8781db7b79a2123565286c4758dcd605ca0f87c152a8f95d81350c38e9bc253e9136cb2cc56d722819ac485f7a872b9551d276b949e525d6a8842d372a4fc969daf214c5221880bd9ce9a719c6934ba571317f4ac19bcb677eaf398d892067dbc2d457a7dc3a42edc5a0d51e906117c545c10313433a8fbb51eb6133cf0678d64370c94931b5263c68d12add81aaf33e473c7475d8a91624fc4c2388c44a45a6bfc74332b01b3b5ecaa28d88351b4a1044ac2c09040fea13977f7402ea51d7335706d432d127098d0c28fd5db32928a79f9b8574a8780f9e67332042f1131990eb3a3eea64a978771c2cc88d8b12f73e61abe313fdbe08dbfe65163162151501b2b64497db1264e1a8d38e1367891489852379b632a31f95fe7b6cff761349b2b5af0d21601aa87c476ce5e8261be510526b0210a794f27a62fefe291008b7ec40775dab5aef1c8873622b112f48f6a999670e4c3cd6bbe6391aac64b528f2c23f84c23bb0cc0c6f37ddf1c75137297f8102b67e1a104a66556f92a7f21963c50c141a17892667db6365becca4ea4269384330e31399f728352c5200ac55365479a8d9768371897111b400f3b45a85b4713d5c05255dc3fb94b6c2e45c6dc56517562b5bca75691f76c7474920ab903a33109f329c41f939977471fba1ca8857c0f519a1531ca360231096d6ac1aa2116bd177801e3696288216d3c0b40b90e8af84cbf64566be44ea5c1020fa72563e9a3056271272c1e15b845561a17a41bc1eb51cd7dcb91067cdedb1430b9d177d63e84f138bbc945ce028e05e082209395829e9cbeadd779e7b932d3f6a1a53dd29af0154059292dd7a7dab5c180bd40d8f1686d8c5268",
+            "reason": "create",
+            "subject": "perm:calls:answer",
+            "type": "group_epoch"
+          },
+          "entryHash": "3710668e04dfa5ad3313b46e296896dc8eb66f73cbacaebbbacf53eb35a58b35",
+          "hub": "4f1c2b8e-6a3d-4e5f-9b7a-1c2d3e4f5a6b",
+          "prevHash": "59217b9469ae42fa9c30deb04b3604b7d61b5110245fdc49e408ddbb238fa084",
+          "seq": 7,
+          "sig": "120935959b01eee16f1d53832cea176ceb7c992ffc924a4de857676756613aea0ba2e90dde4a8fe18e0d3a795a0994ebe2295c901b1992133d363a00cc911600",
+          "signerDevice": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
+          "signerUser": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
+          "signerUserHead": {
+            "hash": "cc7991cd1d0c9ee48f385fec613d935ca6ffe363b8877ca6a4e99e24b8677ace",
+            "seq": 1
+          }
+        },
+        {
+          "body": {
+            "bundle": "role-volunteer",
+            "type": "role_revoke",
+            "user": "1cea7dceb4ac7d17d4be3ed62f318c128e2bcb421beae49fde966867b8ef0d28"
+          },
+          "entryHash": "dbe583d3869d6a6d66db1b99e82338a3142ac7709bcf9740da574af5c2507ad2",
+          "hub": "4f1c2b8e-6a3d-4e5f-9b7a-1c2d3e4f5a6b",
+          "prevHash": "3710668e04dfa5ad3313b46e296896dc8eb66f73cbacaebbbacf53eb35a58b35",
+          "seq": 8,
+          "sig": "80e6b18514571fa5242e9174e6c048e97b85e0beca872a95225a3df11d4545c8e4d197dcc8fce7d1786eff98a61193c3cd19fe4979be62ddaa9c3297ace03004",
+          "signerDevice": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
+          "signerUser": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
+          "signerUserHead": {
+            "hash": "cc7991cd1d0c9ee48f385fec613d935ca6ffe363b8877ca6a4e99e24b8677ace",
+            "seq": 1
+          }
+        },
+        {
+          "body": {
+            "epoch": 1,
+            "group": "0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b",
+            "type": "grant_report"
+          },
+          "entryHash": "765237afb1859916741dc153ed4d0a7edd24399993df0d207dc4eae9cf718c66",
+          "hub": "4f1c2b8e-6a3d-4e5f-9b7a-1c2d3e4f5a6b",
+          "prevHash": "dbe583d3869d6a6d66db1b99e82338a3142ac7709bcf9740da574af5c2507ad2",
+          "seq": 9,
+          "sig": "4ece48dc5827de229a0dee143725209127c0609e2d8ea4fdebae6c98d67bd49937b3f2eb8781e0458143aa272e03e98067fb3057d3a57dab85051d640cac7b0a",
+          "signerDevice": "96143126f0abae08208dce8e677de0287762377391fb218a41a3c0a5f530bc4f",
+          "signerUser": "96143126f0abae08208dce8e677de0287762377391fb218a41a3c0a5f530bc4f",
+          "signerUserHead": {
+            "hash": "422efda169dd4a04941174c8e61af6518ce01ce426451bc5e4f828f9ae0521f1",
+            "seq": 1
+          }
+        }
+      ],
+      "expect": "chain_invalid_body",
+      "name": "grant-report-of-a-managers-epoch",
+      "prefix": 3
+    },
+    {
+      "append": [
+        {
+          "body": {
+            "bundle": "role-volunteer",
+            "type": "role_grant",
+            "user": "10b0ce08d77318135e20090a816214ff616abca14217f6234a6458f76309c5f5"
+          },
+          "entryHash": "d24e105692aeff5d952af0472209cfa56a29bf68909ab1bfbe0c3082974c4c72",
+          "hub": "4f1c2b8e-6a3d-4e5f-9b7a-1c2d3e4f5a6b",
+          "prevHash": "79852ad4018a9e75d426c34eb34f52eb0a88b89546ba1592e1a7d91040e12aaf",
+          "seq": 4,
+          "sig": "e1e6cc93c059812eeba0355ea4ba1ea87dc3919b53513b2a0e29bdacf69dfeb24056729070255a47b63929647ddb3ef05583894a15e69ebc599a4cba98b0ab08",
+          "signerDevice": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
+          "signerUser": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
+          "signerUserHead": {
+            "hash": "cc7991cd1d0c9ee48f385fec613d935ca6ffe363b8877ca6a4e99e24b8677ace",
+            "seq": 1
+          }
+        },
+        {
+          "body": {
+            "bundle": "role-volunteer",
+            "type": "role_grant",
+            "user": "1cea7dceb4ac7d17d4be3ed62f318c128e2bcb421beae49fde966867b8ef0d28"
+          },
+          "entryHash": "cb7e52474766fde43915cf3823d272441f6ad9b74f8040ec239a6bae714da8e1",
+          "hub": "4f1c2b8e-6a3d-4e5f-9b7a-1c2d3e4f5a6b",
+          "prevHash": "d24e105692aeff5d952af0472209cfa56a29bf68909ab1bfbe0c3082974c4c72",
+          "seq": 5,
+          "sig": "deb81d4008ac257abc2f36b33a3248305c1c27368450b8a61d141a5b9033477fa423112271d449ba71a373d276a20c82b68ee396dcadf8908d469d6251cbbc0e",
+          "signerDevice": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
+          "signerUser": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
+          "signerUserHead": {
+            "hash": "cc7991cd1d0c9ee48f385fec613d935ca6ffe363b8877ca6a4e99e24b8677ace",
+            "seq": 1
+          }
+        },
+        {
+          "body": {
+            "bundle": "role-volunteer",
+            "type": "role_grant",
+            "user": "96143126f0abae08208dce8e677de0287762377391fb218a41a3c0a5f530bc4f"
+          },
+          "entryHash": "59217b9469ae42fa9c30deb04b3604b7d61b5110245fdc49e408ddbb238fa084",
+          "hub": "4f1c2b8e-6a3d-4e5f-9b7a-1c2d3e4f5a6b",
+          "prevHash": "cb7e52474766fde43915cf3823d272441f6ad9b74f8040ec239a6bae714da8e1",
+          "seq": 6,
+          "sig": "098869c845e9e0d27f3e8ad35f123421e62cb1a575ed901cc7e426c990c454194e314e9b40d356cbe1a6fdcdaf28d136469a84d4d3b41107607508b255f59a0a",
+          "signerDevice": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
+          "signerUser": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
+          "signerUserHead": {
+            "hash": "cc7991cd1d0c9ee48f385fec613d935ca6ffe363b8877ca6a4e99e24b8677ace",
+            "seq": 1
+          }
+        },
+        {
+          "body": {
+            "epoch": 1,
+            "format": 2,
+            "group": "0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b",
+            "kind": "purpose",
+            "pk": "b53bb364887bb6e914735b007f386111b489c013853c4a025f2693df868048d781b403c83a35a45d20befcf18559866dd267331007841f851b0aa0178ff69c29ab7c61e86bc9e4590355bffca06bbaf1a3cea0650780c9c7fa433d091b91ca71f3bb69f6e894b448322f4bb9c745cca223c8f83985e0c20b1ab985e6f4777f7b4214893852466e10496c3ecc1a0ff9add7e37a1cac0f95f78b9037382e8572e950057881a5d468b679e60ce0969e255619e944999ae73b62f726f50c2e7ab2ce8625a02df702eef87fdbe89b019cb86f31a760936bd58994f2ab180f3a50cbaa0401049117bac789d1391c54cd465463a389bfa0158d97f6cc887bcd1dca4dd39a6fd8948687834d33275a29c60b35ac1abbd18d60b099429215b4a907d8e467b080619f8685b4d350d2b788dd4838633cc90099a6d3fa4fc2d6af86087af285cffab01d1b556bbe74513b2a110f340b0e86739fb97949e608079c133c6565e122bdff9c111cd6b40bb90d01e040550bb89328744e1c7fe88c8e172c672f11b0a856a9d5e7c6748a211465b3736b29e93b82e5b12c9357c9867c0fee49452d0195fcd802973a8f4ad99ca6030b4b061a31b1c63f3b5ea297c31083924211a6b38835812345fd233a84691447b75df364cb400118755957555ca63f7a19ce990fbbb9a82367c96df41baba0945b472db981167950699fd4448515328c978da9551a892a5bcf69520079b26cb95ebfaa8d4cab614166c1f7d6a59b0b4a2b1a366eb550a452c885c92d1762c58e2c0997144e996ba1f0cabbcb2cbced115d09c4082a93bd49b6328c77c4c794290665762a32bfa832422d937216c8781db7b79a2123565286c4758dcd605ca0f87c152a8f95d81350c38e9bc253e9136cb2cc56d722819ac485f7a872b9551d276b949e525d6a8842d372a4fc969daf214c5221880bd9ce9a719c6934ba571317f4ac19bcb677eaf398d892067dbc2d457a7dc3a42edc5a0d51e906117c545c10313433a8fbb51eb6133cf0678d64370c94931b5263c68d12add81aaf33e473c7475d8a91624fc4c2388c44a45a6bfc74332b01b3b5ecaa28d88351b4a1044ac2c09040fea13977f7402ea51d7335706d432d127098d0c28fd5db32928a79f9b8574a8780f9e67332042f1131990eb3a3eea64a978771c2cc88d8b12f73e61abe313fdbe08dbfe65163162151501b2b64497db1264e1a8d38e1367891489852379b632a31f95fe7b6cff761349b2b5af0d21601aa87c476ce5e8261be510526b0210a794f27a62fefe291008b7ec40775dab5aef1c8873622b112f48f6a999670e4c3cd6bbe6391aac64b528f2c23f84c23bb0cc0c6f37ddf1c75137297f8102b67e1a104a66556f92a7f21963c50c141a17892667db6365becca4ea4269384330e31399f728352c5200ac55365479a8d9768371897111b400f3b45a85b4713d5c05255dc3fb94b6c2e45c6dc56517562b5bca75691f76c7474920ab903a33109f329c41f939977471fba1ca8857c0f519a1531ca360231096d6ac1aa2116bd177801e3696288216d3c0b40b90e8af84cbf64566be44ea5c1020fa72563e9a3056271272c1e15b845561a17a41bc1eb51cd7dcb91067cdedb1430b9d177d63e84f138bbc945ce028e05e082209395829e9cbeadd779e7b932d3f6a1a53dd29af0154059292dd7a7dab5c180bd40d8f1686d8c5268",
+            "reason": "create",
+            "subject": "perm:calls:answer",
+            "type": "group_epoch"
+          },
+          "entryHash": "3710668e04dfa5ad3313b46e296896dc8eb66f73cbacaebbbacf53eb35a58b35",
+          "hub": "4f1c2b8e-6a3d-4e5f-9b7a-1c2d3e4f5a6b",
+          "prevHash": "59217b9469ae42fa9c30deb04b3604b7d61b5110245fdc49e408ddbb238fa084",
+          "seq": 7,
+          "sig": "120935959b01eee16f1d53832cea176ceb7c992ffc924a4de857676756613aea0ba2e90dde4a8fe18e0d3a795a0994ebe2295c901b1992133d363a00cc911600",
+          "signerDevice": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
+          "signerUser": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
+          "signerUserHead": {
+            "hash": "cc7991cd1d0c9ee48f385fec613d935ca6ffe363b8877ca6a4e99e24b8677ace",
+            "seq": 1
+          }
+        },
+        {
+          "body": {
+            "bundle": "role-volunteer",
+            "type": "role_revoke",
+            "user": "1cea7dceb4ac7d17d4be3ed62f318c128e2bcb421beae49fde966867b8ef0d28"
+          },
+          "entryHash": "dbe583d3869d6a6d66db1b99e82338a3142ac7709bcf9740da574af5c2507ad2",
+          "hub": "4f1c2b8e-6a3d-4e5f-9b7a-1c2d3e4f5a6b",
+          "prevHash": "3710668e04dfa5ad3313b46e296896dc8eb66f73cbacaebbbacf53eb35a58b35",
+          "seq": 8,
+          "sig": "80e6b18514571fa5242e9174e6c048e97b85e0beca872a95225a3df11d4545c8e4d197dcc8fce7d1786eff98a61193c3cd19fe4979be62ddaa9c3297ace03004",
+          "signerDevice": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
+          "signerUser": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
+          "signerUserHead": {
+            "hash": "cc7991cd1d0c9ee48f385fec613d935ca6ffe363b8877ca6a4e99e24b8677ace",
+            "seq": 1
+          }
+        },
+        {
+          "body": {
+            "epoch": 2,
+            "format": 2,
+            "group": "0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b",
+            "kind": "purpose",
+            "pk": "8cd1bb21074ce7b310404b3c657a072fd369a8c31941e91109e72ae5b35f452a5acf3a3c706310b8f19df51c1f8202c312da1a70f74edd6c7385cb346b9912fbd383dd5823e6355235247a9ee5bd1d93732877b6e6345ddd067d3508a951a19a8b0244cb789fd701934cf3323ac116e84ac17ef98c42b5a7f2e3be6aca95be24c3c67a9812c67dd0212d26d74b1645170a1bcd4b094d45e49791d29aa6f53276b997b61ca3aaab0bf2e300a7c36465abc238345c779c3ea007417f901787143301345ff8e49902980cf5641c3c9229e686aae6d40cf58b4a6ef588e612a8e13254871b233dfb755ffc5eed716164571640fc7eea8591c9dc5d6e549d2e6c4f610a13f1355bc2d77191924e3ea488da18caf3544ec5ab49d0d796356156437bc0b14936fcc742353194463bbff8b001474583ce50147f00142a87500dc27a20e38c4279be69958ce73a378ff692f516584835b7297c39a1508349199555837af334a85b98b06361b676f8539cd10a9f913db2123efc846033c77d3aa7c3cc1c62e561baa1c9b0931c2c1a4616933a9e9408082d4662b49b339418608b423ec327a15dd21ec54bb5a39a6265e24642f3bfa5793f3ccb530708942c2369ab58c0f22b3790e9cc86f37673f04021724a1735753a632a17a944c74b8a21d578bdf906eb4951d4dc89d370cc20626a6ad9c47e562b8385661e730f6a1966b4a11d9a2086b6c80e426938ec597198d17342a85787f0b79f01542055b81be018ffeb5c4fb2b161d51dfe5450efa49c5d78531a322a42f44c0c199d7307299d33aaa6ebc97d595b4d121a5ac08b419c9f81cca76542a7c172b5f23c98ab10528e35807915cc8cc40a3e4ab3810c19418b8b6bfab7f8a0c03b068f82013ce5d8cb5022ad2053a06ec5988ee80712b77588931bd8bb6379414129a9355f02a8f4baa859092810294183f419a6424e8ec54356265730e7660e79b23f6cce4a92b5d8467d0d9c98bc1353197821f734133975128695508519570994ca679ccd3e63b9dad07918bb526da0608200a864c70687857f93e21b1ce84711f6680925546098324413acf48b2ecd17a6069c60808222b4673553c5826f7b990c3147199a1bf4da8efadc0af39a0fe8d058db7613f6946884f3639351c0054a2849c40a884768f4a05e40264e3c8201c53b226b6970b4405a58e1050cc4879dd69c0a43c303bb90fd6c73177a9b492b010456a5bba083cba937a2b80ad54a08688795872a39f67c797b22c82aeb84acf8260b00a1f7e44d5395945d0093da927dcf442bcc4995e28517b691af0ba40002ec5911668386b532b5daad97ea1dfac53afdaacc5171ceb74073037bc9464a4a914975b891253e321966308825501a9ae807104294d39a61541b16ffb86c7bb484f2ca66def86264114e2b0a0d48772e3e1555809778de535d566b21fb57adc33c07a85a232c528b5cab9e41d74e43984894299c63bac536f2ce8d24723b2c2214a999f4e8356fc815887c4dec0735bd7c9f1186b8bb409edfc7206cba45c0d4a6b6c2c545411c0fa5a265320580c899c859ad5e9b615d4c57d0c64534460e52d79a7b8003881c8c48829d45140a00367a86dbbafd44a823861d5e6207a1d073cc8091d2b7bbde8883f46f07d5db5ea8957c53002a0aa02488223352bc4ea4fb2c0f6445d645fd45a8e66a7aca4ae27f5c71e8cb632fd4dbdd0b",
+            "reason": "removal",
+            "subject": "perm:calls:answer",
+            "trigger": 8,
+            "type": "group_epoch"
+          },
+          "entryHash": "2efdf9bc5a31cd22e235fca42ec089e14fae66836afd64e490c5d6b37a0e6d6b",
+          "hub": "4f1c2b8e-6a3d-4e5f-9b7a-1c2d3e4f5a6b",
+          "prevHash": "dbe583d3869d6a6d66db1b99e82338a3142ac7709bcf9740da574af5c2507ad2",
+          "seq": 9,
+          "sig": "bc4642aede6ee5f6c0b25cf12df2448ad9aea2941776230d35765ed421a4d1a6caf3f40c1bb81f1d1167db250fee84144c866df73402c7f45993399b99d0580a",
+          "signerDevice": "10b0ce08d77318135e20090a816214ff616abca14217f6234a6458f76309c5f5",
+          "signerUser": "10b0ce08d77318135e20090a816214ff616abca14217f6234a6458f76309c5f5",
+          "signerUserHead": {
+            "hash": "89d5ddec03934e20a173d90160cd6d2a22c88c1edd39b8a92e4a87e1eb418e16",
+            "seq": 1
+          }
+        },
+        {
+          "body": {
+            "epoch": 1,
+            "group": "0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b",
+            "type": "grant_report"
+          },
+          "entryHash": "420358027b9eef1481827c6355060527ad17062e4f8269c2c87cf9fb288724c3",
+          "hub": "4f1c2b8e-6a3d-4e5f-9b7a-1c2d3e4f5a6b",
+          "prevHash": "2efdf9bc5a31cd22e235fca42ec089e14fae66836afd64e490c5d6b37a0e6d6b",
+          "seq": 10,
+          "sig": "7f6f9f060f0a61137d29b4a4b2592dafd7bb73419a3cdd38e6e93fcfc240c0da0b7b346903523952bd14f92ea3244fb9cf5a0be4bc69cffbe16f4d97547bbf07",
+          "signerDevice": "96143126f0abae08208dce8e677de0287762377391fb218a41a3c0a5f530bc4f",
+          "signerUser": "96143126f0abae08208dce8e677de0287762377391fb218a41a3c0a5f530bc4f",
+          "signerUserHead": {
+            "hash": "422efda169dd4a04941174c8e61af6518ce01ce426451bc5e4f828f9ae0521f1",
+            "seq": 1
+          }
+        }
+      ],
+      "expect": "chain_epoch",
+      "name": "grant-report-of-an-earlier-epoch",
+      "prefix": 3
+    },
+    {
+      "append": [
+        {
+          "body": {
+            "bundle": "role-volunteer",
+            "type": "role_grant",
+            "user": "10b0ce08d77318135e20090a816214ff616abca14217f6234a6458f76309c5f5"
+          },
+          "entryHash": "d24e105692aeff5d952af0472209cfa56a29bf68909ab1bfbe0c3082974c4c72",
+          "hub": "4f1c2b8e-6a3d-4e5f-9b7a-1c2d3e4f5a6b",
+          "prevHash": "79852ad4018a9e75d426c34eb34f52eb0a88b89546ba1592e1a7d91040e12aaf",
+          "seq": 4,
+          "sig": "e1e6cc93c059812eeba0355ea4ba1ea87dc3919b53513b2a0e29bdacf69dfeb24056729070255a47b63929647ddb3ef05583894a15e69ebc599a4cba98b0ab08",
+          "signerDevice": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
+          "signerUser": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
+          "signerUserHead": {
+            "hash": "cc7991cd1d0c9ee48f385fec613d935ca6ffe363b8877ca6a4e99e24b8677ace",
+            "seq": 1
+          }
+        },
+        {
+          "body": {
+            "bundle": "role-volunteer",
+            "type": "role_grant",
+            "user": "1cea7dceb4ac7d17d4be3ed62f318c128e2bcb421beae49fde966867b8ef0d28"
+          },
+          "entryHash": "cb7e52474766fde43915cf3823d272441f6ad9b74f8040ec239a6bae714da8e1",
+          "hub": "4f1c2b8e-6a3d-4e5f-9b7a-1c2d3e4f5a6b",
+          "prevHash": "d24e105692aeff5d952af0472209cfa56a29bf68909ab1bfbe0c3082974c4c72",
+          "seq": 5,
+          "sig": "deb81d4008ac257abc2f36b33a3248305c1c27368450b8a61d141a5b9033477fa423112271d449ba71a373d276a20c82b68ee396dcadf8908d469d6251cbbc0e",
+          "signerDevice": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
+          "signerUser": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
+          "signerUserHead": {
+            "hash": "cc7991cd1d0c9ee48f385fec613d935ca6ffe363b8877ca6a4e99e24b8677ace",
+            "seq": 1
+          }
+        },
+        {
+          "body": {
+            "bundle": "role-volunteer",
+            "type": "role_grant",
+            "user": "96143126f0abae08208dce8e677de0287762377391fb218a41a3c0a5f530bc4f"
+          },
+          "entryHash": "59217b9469ae42fa9c30deb04b3604b7d61b5110245fdc49e408ddbb238fa084",
+          "hub": "4f1c2b8e-6a3d-4e5f-9b7a-1c2d3e4f5a6b",
+          "prevHash": "cb7e52474766fde43915cf3823d272441f6ad9b74f8040ec239a6bae714da8e1",
+          "seq": 6,
+          "sig": "098869c845e9e0d27f3e8ad35f123421e62cb1a575ed901cc7e426c990c454194e314e9b40d356cbe1a6fdcdaf28d136469a84d4d3b41107607508b255f59a0a",
+          "signerDevice": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
+          "signerUser": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
+          "signerUserHead": {
+            "hash": "cc7991cd1d0c9ee48f385fec613d935ca6ffe363b8877ca6a4e99e24b8677ace",
+            "seq": 1
+          }
+        },
+        {
+          "body": {
+            "epoch": 1,
+            "format": 2,
+            "group": "0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b",
+            "kind": "purpose",
+            "pk": "b53bb364887bb6e914735b007f386111b489c013853c4a025f2693df868048d781b403c83a35a45d20befcf18559866dd267331007841f851b0aa0178ff69c29ab7c61e86bc9e4590355bffca06bbaf1a3cea0650780c9c7fa433d091b91ca71f3bb69f6e894b448322f4bb9c745cca223c8f83985e0c20b1ab985e6f4777f7b4214893852466e10496c3ecc1a0ff9add7e37a1cac0f95f78b9037382e8572e950057881a5d468b679e60ce0969e255619e944999ae73b62f726f50c2e7ab2ce8625a02df702eef87fdbe89b019cb86f31a760936bd58994f2ab180f3a50cbaa0401049117bac789d1391c54cd465463a389bfa0158d97f6cc887bcd1dca4dd39a6fd8948687834d33275a29c60b35ac1abbd18d60b099429215b4a907d8e467b080619f8685b4d350d2b788dd4838633cc90099a6d3fa4fc2d6af86087af285cffab01d1b556bbe74513b2a110f340b0e86739fb97949e608079c133c6565e122bdff9c111cd6b40bb90d01e040550bb89328744e1c7fe88c8e172c672f11b0a856a9d5e7c6748a211465b3736b29e93b82e5b12c9357c9867c0fee49452d0195fcd802973a8f4ad99ca6030b4b061a31b1c63f3b5ea297c31083924211a6b38835812345fd233a84691447b75df364cb400118755957555ca63f7a19ce990fbbb9a82367c96df41baba0945b472db981167950699fd4448515328c978da9551a892a5bcf69520079b26cb95ebfaa8d4cab614166c1f7d6a59b0b4a2b1a366eb550a452c885c92d1762c58e2c0997144e996ba1f0cabbcb2cbced115d09c4082a93bd49b6328c77c4c794290665762a32bfa832422d937216c8781db7b79a2123565286c4758dcd605ca0f87c152a8f95d81350c38e9bc253e9136cb2cc56d722819ac485f7a872b9551d276b949e525d6a8842d372a4fc969daf214c5221880bd9ce9a719c6934ba571317f4ac19bcb677eaf398d892067dbc2d457a7dc3a42edc5a0d51e906117c545c10313433a8fbb51eb6133cf0678d64370c94931b5263c68d12add81aaf33e473c7475d8a91624fc4c2388c44a45a6bfc74332b01b3b5ecaa28d88351b4a1044ac2c09040fea13977f7402ea51d7335706d432d127098d0c28fd5db32928a79f9b8574a8780f9e67332042f1131990eb3a3eea64a978771c2cc88d8b12f73e61abe313fdbe08dbfe65163162151501b2b64497db1264e1a8d38e1367891489852379b632a31f95fe7b6cff761349b2b5af0d21601aa87c476ce5e8261be510526b0210a794f27a62fefe291008b7ec40775dab5aef1c8873622b112f48f6a999670e4c3cd6bbe6391aac64b528f2c23f84c23bb0cc0c6f37ddf1c75137297f8102b67e1a104a66556f92a7f21963c50c141a17892667db6365becca4ea4269384330e31399f728352c5200ac55365479a8d9768371897111b400f3b45a85b4713d5c05255dc3fb94b6c2e45c6dc56517562b5bca75691f76c7474920ab903a33109f329c41f939977471fba1ca8857c0f519a1531ca360231096d6ac1aa2116bd177801e3696288216d3c0b40b90e8af84cbf64566be44ea5c1020fa72563e9a3056271272c1e15b845561a17a41bc1eb51cd7dcb91067cdedb1430b9d177d63e84f138bbc945ce028e05e082209395829e9cbeadd779e7b932d3f6a1a53dd29af0154059292dd7a7dab5c180bd40d8f1686d8c5268",
+            "reason": "create",
+            "subject": "perm:calls:answer",
+            "type": "group_epoch"
+          },
+          "entryHash": "3710668e04dfa5ad3313b46e296896dc8eb66f73cbacaebbbacf53eb35a58b35",
+          "hub": "4f1c2b8e-6a3d-4e5f-9b7a-1c2d3e4f5a6b",
+          "prevHash": "59217b9469ae42fa9c30deb04b3604b7d61b5110245fdc49e408ddbb238fa084",
+          "seq": 7,
+          "sig": "120935959b01eee16f1d53832cea176ceb7c992ffc924a4de857676756613aea0ba2e90dde4a8fe18e0d3a795a0994ebe2295c901b1992133d363a00cc911600",
+          "signerDevice": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
+          "signerUser": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
+          "signerUserHead": {
+            "hash": "cc7991cd1d0c9ee48f385fec613d935ca6ffe363b8877ca6a4e99e24b8677ace",
+            "seq": 1
+          }
+        },
+        {
+          "body": {
+            "bundle": "role-volunteer",
+            "type": "role_revoke",
+            "user": "1cea7dceb4ac7d17d4be3ed62f318c128e2bcb421beae49fde966867b8ef0d28"
+          },
+          "entryHash": "dbe583d3869d6a6d66db1b99e82338a3142ac7709bcf9740da574af5c2507ad2",
+          "hub": "4f1c2b8e-6a3d-4e5f-9b7a-1c2d3e4f5a6b",
+          "prevHash": "3710668e04dfa5ad3313b46e296896dc8eb66f73cbacaebbbacf53eb35a58b35",
+          "seq": 8,
+          "sig": "80e6b18514571fa5242e9174e6c048e97b85e0beca872a95225a3df11d4545c8e4d197dcc8fce7d1786eff98a61193c3cd19fe4979be62ddaa9c3297ace03004",
+          "signerDevice": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
+          "signerUser": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
+          "signerUserHead": {
+            "hash": "cc7991cd1d0c9ee48f385fec613d935ca6ffe363b8877ca6a4e99e24b8677ace",
+            "seq": 1
+          }
+        },
+        {
+          "body": {
+            "epoch": 2,
+            "format": 2,
+            "group": "0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b",
+            "kind": "purpose",
+            "pk": "8cd1bb21074ce7b310404b3c657a072fd369a8c31941e91109e72ae5b35f452a5acf3a3c706310b8f19df51c1f8202c312da1a70f74edd6c7385cb346b9912fbd383dd5823e6355235247a9ee5bd1d93732877b6e6345ddd067d3508a951a19a8b0244cb789fd701934cf3323ac116e84ac17ef98c42b5a7f2e3be6aca95be24c3c67a9812c67dd0212d26d74b1645170a1bcd4b094d45e49791d29aa6f53276b997b61ca3aaab0bf2e300a7c36465abc238345c779c3ea007417f901787143301345ff8e49902980cf5641c3c9229e686aae6d40cf58b4a6ef588e612a8e13254871b233dfb755ffc5eed716164571640fc7eea8591c9dc5d6e549d2e6c4f610a13f1355bc2d77191924e3ea488da18caf3544ec5ab49d0d796356156437bc0b14936fcc742353194463bbff8b001474583ce50147f00142a87500dc27a20e38c4279be69958ce73a378ff692f516584835b7297c39a1508349199555837af334a85b98b06361b676f8539cd10a9f913db2123efc846033c77d3aa7c3cc1c62e561baa1c9b0931c2c1a4616933a9e9408082d4662b49b339418608b423ec327a15dd21ec54bb5a39a6265e24642f3bfa5793f3ccb530708942c2369ab58c0f22b3790e9cc86f37673f04021724a1735753a632a17a944c74b8a21d578bdf906eb4951d4dc89d370cc20626a6ad9c47e562b8385661e730f6a1966b4a11d9a2086b6c80e426938ec597198d17342a85787f0b79f01542055b81be018ffeb5c4fb2b161d51dfe5450efa49c5d78531a322a42f44c0c199d7307299d33aaa6ebc97d595b4d121a5ac08b419c9f81cca76542a7c172b5f23c98ab10528e35807915cc8cc40a3e4ab3810c19418b8b6bfab7f8a0c03b068f82013ce5d8cb5022ad2053a06ec5988ee80712b77588931bd8bb6379414129a9355f02a8f4baa859092810294183f419a6424e8ec54356265730e7660e79b23f6cce4a92b5d8467d0d9c98bc1353197821f734133975128695508519570994ca679ccd3e63b9dad07918bb526da0608200a864c70687857f93e21b1ce84711f6680925546098324413acf48b2ecd17a6069c60808222b4673553c5826f7b990c3147199a1bf4da8efadc0af39a0fe8d058db7613f6946884f3639351c0054a2849c40a884768f4a05e40264e3c8201c53b226b6970b4405a58e1050cc4879dd69c0a43c303bb90fd6c73177a9b492b010456a5bba083cba937a2b80ad54a08688795872a39f67c797b22c82aeb84acf8260b00a1f7e44d5395945d0093da927dcf442bcc4995e28517b691af0ba40002ec5911668386b532b5daad97ea1dfac53afdaacc5171ceb74073037bc9464a4a914975b891253e321966308825501a9ae807104294d39a61541b16ffb86c7bb484f2ca66def86264114e2b0a0d48772e3e1555809778de535d566b21fb57adc33c07a85a232c528b5cab9e41d74e43984894299c63bac536f2ce8d24723b2c2214a999f4e8356fc815887c4dec0735bd7c9f1186b8bb409edfc7206cba45c0d4a6b6c2c545411c0fa5a265320580c899c859ad5e9b615d4c57d0c64534460e52d79a7b8003881c8c48829d45140a00367a86dbbafd44a823861d5e6207a1d073cc8091d2b7bbde8883f46f07d5db5ea8957c53002a0aa02488223352bc4ea4fb2c0f6445d645fd45a8e66a7aca4ae27f5c71e8cb632fd4dbdd0b",
+            "reason": "removal",
+            "subject": "perm:calls:answer",
+            "trigger": 8,
+            "type": "group_epoch"
+          },
+          "entryHash": "2efdf9bc5a31cd22e235fca42ec089e14fae66836afd64e490c5d6b37a0e6d6b",
+          "hub": "4f1c2b8e-6a3d-4e5f-9b7a-1c2d3e4f5a6b",
+          "prevHash": "dbe583d3869d6a6d66db1b99e82338a3142ac7709bcf9740da574af5c2507ad2",
+          "seq": 9,
+          "sig": "bc4642aede6ee5f6c0b25cf12df2448ad9aea2941776230d35765ed421a4d1a6caf3f40c1bb81f1d1167db250fee84144c866df73402c7f45993399b99d0580a",
+          "signerDevice": "10b0ce08d77318135e20090a816214ff616abca14217f6234a6458f76309c5f5",
+          "signerUser": "10b0ce08d77318135e20090a816214ff616abca14217f6234a6458f76309c5f5",
+          "signerUserHead": {
+            "hash": "89d5ddec03934e20a173d90160cd6d2a22c88c1edd39b8a92e4a87e1eb418e16",
+            "seq": 1
+          }
+        },
+        {
+          "body": {
+            "epoch": 2,
+            "group": "0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b",
+            "type": "grant_report"
+          },
+          "entryHash": "5bd5afb645c9c11fe479c535d5f69c2134d62d8a8605423a50f3d73a850d38e0",
+          "hub": "4f1c2b8e-6a3d-4e5f-9b7a-1c2d3e4f5a6b",
+          "prevHash": "2efdf9bc5a31cd22e235fca42ec089e14fae66836afd64e490c5d6b37a0e6d6b",
+          "seq": 10,
+          "sig": "8234c9fbfec6c2b310a6f2ee620ef6878c573f36b4bebd720f29afc2b03b9021927aad9a898cda7e477d15e6a0bda0b28d91f7cfc34deccd9a5f6e45fca09602",
+          "signerDevice": "96143126f0abae08208dce8e677de0287762377391fb218a41a3c0a5f530bc4f",
+          "signerUser": "96143126f0abae08208dce8e677de0287762377391fb218a41a3c0a5f530bc4f",
+          "signerUserHead": {
+            "hash": "422efda169dd4a04941174c8e61af6518ce01ce426451bc5e4f828f9ae0521f1",
+            "seq": 1
+          }
+        },
+        {
+          "body": {
+            "epoch": 2,
+            "group": "0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b",
+            "type": "grant_report"
+          },
+          "entryHash": "816b5f7788fe1a1751266cf53abf78cffc877b494e792268957debd42c032417",
+          "hub": "4f1c2b8e-6a3d-4e5f-9b7a-1c2d3e4f5a6b",
+          "prevHash": "5bd5afb645c9c11fe479c535d5f69c2134d62d8a8605423a50f3d73a850d38e0",
+          "seq": 11,
+          "sig": "a5227309ba583bb7b5512a159f5bd9c59d8d76e9a5ee15fab2befe3dc3c4c09d091b8737b728376c5421940c312422b019d8e7cf821863e109274b966b8c1406",
+          "signerDevice": "96143126f0abae08208dce8e677de0287762377391fb218a41a3c0a5f530bc4f",
+          "signerUser": "96143126f0abae08208dce8e677de0287762377391fb218a41a3c0a5f530bc4f",
+          "signerUserHead": {
+            "hash": "422efda169dd4a04941174c8e61af6518ce01ce426451bc5e4f828f9ae0521f1",
+            "seq": 1
+          }
+        }
+      ],
+      "expect": "chain_invalid_body",
+      "name": "grant-report-made-twice",
+      "prefix": 3
     }
   ],
   "positives": [
@@ -8574,6 +9288,334 @@
       },
       "name": "member-signed-removal-rotation",
       "prefix": 0
+    },
+    {
+      "append": [
+        {
+          "body": {
+            "catalog": 2,
+            "founder": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
+            "members": [
+              {
+                "bundles": [
+                  "role-hub-admin"
+                ],
+                "user": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31"
+              }
+            ],
+            "migration": 0,
+            "type": "genesis"
+          },
+          "entryHash": "e7ade11f3b294cf3a6f25c5f2f7923ead9d37bc7052ec67514d02c9e47a3da79",
+          "hub": "4f1c2b8e-6a3d-4e5f-9b7a-1c2d3e4f5a6b",
+          "prevHash": null,
+          "seq": 1,
+          "sig": "93f4add27b65ef8752c8277c51f3795f4758b1186a4a53e5ce2e60744f0c47e1c6bd0f15e102e752d2a639cc7c6688e992876789c306f0280cd93bfc2fbe3601",
+          "signerDevice": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
+          "signerUser": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
+          "signerUserHead": {
+            "hash": "cc7991cd1d0c9ee48f385fec613d935ca6ffe363b8877ca6a4e99e24b8677ace",
+            "seq": 1
+          }
+        },
+        {
+          "body": {
+            "bundle": "role-hub-admin",
+            "kind": "bundle",
+            "permissions": [
+              "calls:read-history",
+              "hubs:manage-members",
+              "notes:read-all",
+              "settings:manage",
+              "shifts:manage-overrides",
+              "shifts:read-availability"
+            ],
+            "permsHash": "2151896817d4c73cbcde02c9074593d190148f7fa94563df46bd7451565ecddc",
+            "type": "policy"
+          },
+          "entryHash": "0bf55a5c752126b788a10554dad688fa824a450fabfe3a0f62260f4c01280cf1",
+          "hub": "4f1c2b8e-6a3d-4e5f-9b7a-1c2d3e4f5a6b",
+          "prevHash": "e7ade11f3b294cf3a6f25c5f2f7923ead9d37bc7052ec67514d02c9e47a3da79",
+          "seq": 2,
+          "sig": "108fe06301927bf2a2d57cb394dd0ff7d963a5fdd65adb2125113be1bcd950100b7b4c54b9ee90e2a66009ddabf95bab7224d2c2dd4c984ef1a4fcf99e1e520b",
+          "signerDevice": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
+          "signerUser": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
+          "signerUserHead": {
+            "hash": "cc7991cd1d0c9ee48f385fec613d935ca6ffe363b8877ca6a4e99e24b8677ace",
+            "seq": 1
+          }
+        },
+        {
+          "body": {
+            "bundle": "role-volunteer",
+            "kind": "bundle",
+            "permissions": [
+              "calls:answer"
+            ],
+            "permsHash": "d6be896bc79d5702feeb6ddac8bd7457bfae5126c1f0197f5073c79ce61dd750",
+            "type": "policy"
+          },
+          "entryHash": "79852ad4018a9e75d426c34eb34f52eb0a88b89546ba1592e1a7d91040e12aaf",
+          "hub": "4f1c2b8e-6a3d-4e5f-9b7a-1c2d3e4f5a6b",
+          "prevHash": "0bf55a5c752126b788a10554dad688fa824a450fabfe3a0f62260f4c01280cf1",
+          "seq": 3,
+          "sig": "4b6bcca542c490e0b56593b29d64c679c61050a04cb97da5c709b0bcf31efd9c8143edca76591318475bfca4d392a949dafec13ac84be6f3f6c978ba65e8a40b",
+          "signerDevice": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
+          "signerUser": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
+          "signerUserHead": {
+            "hash": "cc7991cd1d0c9ee48f385fec613d935ca6ffe363b8877ca6a4e99e24b8677ace",
+            "seq": 1
+          }
+        },
+        {
+          "body": {
+            "bundle": "role-volunteer",
+            "type": "role_grant",
+            "user": "10b0ce08d77318135e20090a816214ff616abca14217f6234a6458f76309c5f5"
+          },
+          "entryHash": "d24e105692aeff5d952af0472209cfa56a29bf68909ab1bfbe0c3082974c4c72",
+          "hub": "4f1c2b8e-6a3d-4e5f-9b7a-1c2d3e4f5a6b",
+          "prevHash": "79852ad4018a9e75d426c34eb34f52eb0a88b89546ba1592e1a7d91040e12aaf",
+          "seq": 4,
+          "sig": "e1e6cc93c059812eeba0355ea4ba1ea87dc3919b53513b2a0e29bdacf69dfeb24056729070255a47b63929647ddb3ef05583894a15e69ebc599a4cba98b0ab08",
+          "signerDevice": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
+          "signerUser": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
+          "signerUserHead": {
+            "hash": "cc7991cd1d0c9ee48f385fec613d935ca6ffe363b8877ca6a4e99e24b8677ace",
+            "seq": 1
+          }
+        },
+        {
+          "body": {
+            "bundle": "role-volunteer",
+            "type": "role_grant",
+            "user": "1cea7dceb4ac7d17d4be3ed62f318c128e2bcb421beae49fde966867b8ef0d28"
+          },
+          "entryHash": "cb7e52474766fde43915cf3823d272441f6ad9b74f8040ec239a6bae714da8e1",
+          "hub": "4f1c2b8e-6a3d-4e5f-9b7a-1c2d3e4f5a6b",
+          "prevHash": "d24e105692aeff5d952af0472209cfa56a29bf68909ab1bfbe0c3082974c4c72",
+          "seq": 5,
+          "sig": "deb81d4008ac257abc2f36b33a3248305c1c27368450b8a61d141a5b9033477fa423112271d449ba71a373d276a20c82b68ee396dcadf8908d469d6251cbbc0e",
+          "signerDevice": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
+          "signerUser": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
+          "signerUserHead": {
+            "hash": "cc7991cd1d0c9ee48f385fec613d935ca6ffe363b8877ca6a4e99e24b8677ace",
+            "seq": 1
+          }
+        },
+        {
+          "body": {
+            "bundle": "role-volunteer",
+            "type": "role_grant",
+            "user": "96143126f0abae08208dce8e677de0287762377391fb218a41a3c0a5f530bc4f"
+          },
+          "entryHash": "59217b9469ae42fa9c30deb04b3604b7d61b5110245fdc49e408ddbb238fa084",
+          "hub": "4f1c2b8e-6a3d-4e5f-9b7a-1c2d3e4f5a6b",
+          "prevHash": "cb7e52474766fde43915cf3823d272441f6ad9b74f8040ec239a6bae714da8e1",
+          "seq": 6,
+          "sig": "098869c845e9e0d27f3e8ad35f123421e62cb1a575ed901cc7e426c990c454194e314e9b40d356cbe1a6fdcdaf28d136469a84d4d3b41107607508b255f59a0a",
+          "signerDevice": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
+          "signerUser": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
+          "signerUserHead": {
+            "hash": "cc7991cd1d0c9ee48f385fec613d935ca6ffe363b8877ca6a4e99e24b8677ace",
+            "seq": 1
+          }
+        },
+        {
+          "body": {
+            "epoch": 1,
+            "format": 2,
+            "group": "0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b",
+            "kind": "purpose",
+            "pk": "b53bb364887bb6e914735b007f386111b489c013853c4a025f2693df868048d781b403c83a35a45d20befcf18559866dd267331007841f851b0aa0178ff69c29ab7c61e86bc9e4590355bffca06bbaf1a3cea0650780c9c7fa433d091b91ca71f3bb69f6e894b448322f4bb9c745cca223c8f83985e0c20b1ab985e6f4777f7b4214893852466e10496c3ecc1a0ff9add7e37a1cac0f95f78b9037382e8572e950057881a5d468b679e60ce0969e255619e944999ae73b62f726f50c2e7ab2ce8625a02df702eef87fdbe89b019cb86f31a760936bd58994f2ab180f3a50cbaa0401049117bac789d1391c54cd465463a389bfa0158d97f6cc887bcd1dca4dd39a6fd8948687834d33275a29c60b35ac1abbd18d60b099429215b4a907d8e467b080619f8685b4d350d2b788dd4838633cc90099a6d3fa4fc2d6af86087af285cffab01d1b556bbe74513b2a110f340b0e86739fb97949e608079c133c6565e122bdff9c111cd6b40bb90d01e040550bb89328744e1c7fe88c8e172c672f11b0a856a9d5e7c6748a211465b3736b29e93b82e5b12c9357c9867c0fee49452d0195fcd802973a8f4ad99ca6030b4b061a31b1c63f3b5ea297c31083924211a6b38835812345fd233a84691447b75df364cb400118755957555ca63f7a19ce990fbbb9a82367c96df41baba0945b472db981167950699fd4448515328c978da9551a892a5bcf69520079b26cb95ebfaa8d4cab614166c1f7d6a59b0b4a2b1a366eb550a452c885c92d1762c58e2c0997144e996ba1f0cabbcb2cbced115d09c4082a93bd49b6328c77c4c794290665762a32bfa832422d937216c8781db7b79a2123565286c4758dcd605ca0f87c152a8f95d81350c38e9bc253e9136cb2cc56d722819ac485f7a872b9551d276b949e525d6a8842d372a4fc969daf214c5221880bd9ce9a719c6934ba571317f4ac19bcb677eaf398d892067dbc2d457a7dc3a42edc5a0d51e906117c545c10313433a8fbb51eb6133cf0678d64370c94931b5263c68d12add81aaf33e473c7475d8a91624fc4c2388c44a45a6bfc74332b01b3b5ecaa28d88351b4a1044ac2c09040fea13977f7402ea51d7335706d432d127098d0c28fd5db32928a79f9b8574a8780f9e67332042f1131990eb3a3eea64a978771c2cc88d8b12f73e61abe313fdbe08dbfe65163162151501b2b64497db1264e1a8d38e1367891489852379b632a31f95fe7b6cff761349b2b5af0d21601aa87c476ce5e8261be510526b0210a794f27a62fefe291008b7ec40775dab5aef1c8873622b112f48f6a999670e4c3cd6bbe6391aac64b528f2c23f84c23bb0cc0c6f37ddf1c75137297f8102b67e1a104a66556f92a7f21963c50c141a17892667db6365becca4ea4269384330e31399f728352c5200ac55365479a8d9768371897111b400f3b45a85b4713d5c05255dc3fb94b6c2e45c6dc56517562b5bca75691f76c7474920ab903a33109f329c41f939977471fba1ca8857c0f519a1531ca360231096d6ac1aa2116bd177801e3696288216d3c0b40b90e8af84cbf64566be44ea5c1020fa72563e9a3056271272c1e15b845561a17a41bc1eb51cd7dcb91067cdedb1430b9d177d63e84f138bbc945ce028e05e082209395829e9cbeadd779e7b932d3f6a1a53dd29af0154059292dd7a7dab5c180bd40d8f1686d8c5268",
+            "reason": "create",
+            "subject": "perm:calls:answer",
+            "type": "group_epoch"
+          },
+          "entryHash": "3710668e04dfa5ad3313b46e296896dc8eb66f73cbacaebbbacf53eb35a58b35",
+          "hub": "4f1c2b8e-6a3d-4e5f-9b7a-1c2d3e4f5a6b",
+          "prevHash": "59217b9469ae42fa9c30deb04b3604b7d61b5110245fdc49e408ddbb238fa084",
+          "seq": 7,
+          "sig": "120935959b01eee16f1d53832cea176ceb7c992ffc924a4de857676756613aea0ba2e90dde4a8fe18e0d3a795a0994ebe2295c901b1992133d363a00cc911600",
+          "signerDevice": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
+          "signerUser": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
+          "signerUserHead": {
+            "hash": "cc7991cd1d0c9ee48f385fec613d935ca6ffe363b8877ca6a4e99e24b8677ace",
+            "seq": 1
+          }
+        },
+        {
+          "body": {
+            "bundle": "role-volunteer",
+            "type": "role_revoke",
+            "user": "1cea7dceb4ac7d17d4be3ed62f318c128e2bcb421beae49fde966867b8ef0d28"
+          },
+          "entryHash": "dbe583d3869d6a6d66db1b99e82338a3142ac7709bcf9740da574af5c2507ad2",
+          "hub": "4f1c2b8e-6a3d-4e5f-9b7a-1c2d3e4f5a6b",
+          "prevHash": "3710668e04dfa5ad3313b46e296896dc8eb66f73cbacaebbbacf53eb35a58b35",
+          "seq": 8,
+          "sig": "80e6b18514571fa5242e9174e6c048e97b85e0beca872a95225a3df11d4545c8e4d197dcc8fce7d1786eff98a61193c3cd19fe4979be62ddaa9c3297ace03004",
+          "signerDevice": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
+          "signerUser": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
+          "signerUserHead": {
+            "hash": "cc7991cd1d0c9ee48f385fec613d935ca6ffe363b8877ca6a4e99e24b8677ace",
+            "seq": 1
+          }
+        },
+        {
+          "body": {
+            "epoch": 2,
+            "format": 2,
+            "group": "0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b",
+            "kind": "purpose",
+            "pk": "8cd1bb21074ce7b310404b3c657a072fd369a8c31941e91109e72ae5b35f452a5acf3a3c706310b8f19df51c1f8202c312da1a70f74edd6c7385cb346b9912fbd383dd5823e6355235247a9ee5bd1d93732877b6e6345ddd067d3508a951a19a8b0244cb789fd701934cf3323ac116e84ac17ef98c42b5a7f2e3be6aca95be24c3c67a9812c67dd0212d26d74b1645170a1bcd4b094d45e49791d29aa6f53276b997b61ca3aaab0bf2e300a7c36465abc238345c779c3ea007417f901787143301345ff8e49902980cf5641c3c9229e686aae6d40cf58b4a6ef588e612a8e13254871b233dfb755ffc5eed716164571640fc7eea8591c9dc5d6e549d2e6c4f610a13f1355bc2d77191924e3ea488da18caf3544ec5ab49d0d796356156437bc0b14936fcc742353194463bbff8b001474583ce50147f00142a87500dc27a20e38c4279be69958ce73a378ff692f516584835b7297c39a1508349199555837af334a85b98b06361b676f8539cd10a9f913db2123efc846033c77d3aa7c3cc1c62e561baa1c9b0931c2c1a4616933a9e9408082d4662b49b339418608b423ec327a15dd21ec54bb5a39a6265e24642f3bfa5793f3ccb530708942c2369ab58c0f22b3790e9cc86f37673f04021724a1735753a632a17a944c74b8a21d578bdf906eb4951d4dc89d370cc20626a6ad9c47e562b8385661e730f6a1966b4a11d9a2086b6c80e426938ec597198d17342a85787f0b79f01542055b81be018ffeb5c4fb2b161d51dfe5450efa49c5d78531a322a42f44c0c199d7307299d33aaa6ebc97d595b4d121a5ac08b419c9f81cca76542a7c172b5f23c98ab10528e35807915cc8cc40a3e4ab3810c19418b8b6bfab7f8a0c03b068f82013ce5d8cb5022ad2053a06ec5988ee80712b77588931bd8bb6379414129a9355f02a8f4baa859092810294183f419a6424e8ec54356265730e7660e79b23f6cce4a92b5d8467d0d9c98bc1353197821f734133975128695508519570994ca679ccd3e63b9dad07918bb526da0608200a864c70687857f93e21b1ce84711f6680925546098324413acf48b2ecd17a6069c60808222b4673553c5826f7b990c3147199a1bf4da8efadc0af39a0fe8d058db7613f6946884f3639351c0054a2849c40a884768f4a05e40264e3c8201c53b226b6970b4405a58e1050cc4879dd69c0a43c303bb90fd6c73177a9b492b010456a5bba083cba937a2b80ad54a08688795872a39f67c797b22c82aeb84acf8260b00a1f7e44d5395945d0093da927dcf442bcc4995e28517b691af0ba40002ec5911668386b532b5daad97ea1dfac53afdaacc5171ceb74073037bc9464a4a914975b891253e321966308825501a9ae807104294d39a61541b16ffb86c7bb484f2ca66def86264114e2b0a0d48772e3e1555809778de535d566b21fb57adc33c07a85a232c528b5cab9e41d74e43984894299c63bac536f2ce8d24723b2c2214a999f4e8356fc815887c4dec0735bd7c9f1186b8bb409edfc7206cba45c0d4a6b6c2c545411c0fa5a265320580c899c859ad5e9b615d4c57d0c64534460e52d79a7b8003881c8c48829d45140a00367a86dbbafd44a823861d5e6207a1d073cc8091d2b7bbde8883f46f07d5db5ea8957c53002a0aa02488223352bc4ea4fb2c0f6445d645fd45a8e66a7aca4ae27f5c71e8cb632fd4dbdd0b",
+            "reason": "removal",
+            "subject": "perm:calls:answer",
+            "trigger": 8,
+            "type": "group_epoch"
+          },
+          "entryHash": "2efdf9bc5a31cd22e235fca42ec089e14fae66836afd64e490c5d6b37a0e6d6b",
+          "hub": "4f1c2b8e-6a3d-4e5f-9b7a-1c2d3e4f5a6b",
+          "prevHash": "dbe583d3869d6a6d66db1b99e82338a3142ac7709bcf9740da574af5c2507ad2",
+          "seq": 9,
+          "sig": "bc4642aede6ee5f6c0b25cf12df2448ad9aea2941776230d35765ed421a4d1a6caf3f40c1bb81f1d1167db250fee84144c866df73402c7f45993399b99d0580a",
+          "signerDevice": "10b0ce08d77318135e20090a816214ff616abca14217f6234a6458f76309c5f5",
+          "signerUser": "10b0ce08d77318135e20090a816214ff616abca14217f6234a6458f76309c5f5",
+          "signerUserHead": {
+            "hash": "89d5ddec03934e20a173d90160cd6d2a22c88c1edd39b8a92e4a87e1eb418e16",
+            "seq": 1
+          }
+        },
+        {
+          "body": {
+            "epoch": 2,
+            "group": "0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b",
+            "type": "grant_report"
+          },
+          "entryHash": "5bd5afb645c9c11fe479c535d5f69c2134d62d8a8605423a50f3d73a850d38e0",
+          "hub": "4f1c2b8e-6a3d-4e5f-9b7a-1c2d3e4f5a6b",
+          "prevHash": "2efdf9bc5a31cd22e235fca42ec089e14fae66836afd64e490c5d6b37a0e6d6b",
+          "seq": 10,
+          "sig": "8234c9fbfec6c2b310a6f2ee620ef6878c573f36b4bebd720f29afc2b03b9021927aad9a898cda7e477d15e6a0bda0b28d91f7cfc34deccd9a5f6e45fca09602",
+          "signerDevice": "96143126f0abae08208dce8e677de0287762377391fb218a41a3c0a5f530bc4f",
+          "signerUser": "96143126f0abae08208dce8e677de0287762377391fb218a41a3c0a5f530bc4f",
+          "signerUserHead": {
+            "hash": "422efda169dd4a04941174c8e61af6518ce01ce426451bc5e4f828f9ae0521f1",
+            "seq": 1
+          }
+        }
+      ],
+      "expect": {
+        "alerts": [],
+        "head": {
+          "hash": "5bd5afb645c9c11fe479c535d5f69c2134d62d8a8605423a50f3d73a850d38e0",
+          "seq": 10
+        },
+        "state": {
+          "bootstrap": 0,
+          "bundles": [
+            {
+              "bundle": "role-hub-admin",
+              "catalogVersion": 2,
+              "permissions": [
+                "calls:read-history",
+                "hubs:manage-members",
+                "notes:read-all",
+                "settings:manage",
+                "shifts:manage-overrides",
+                "shifts:read-availability"
+              ],
+              "permsHash": "2151896817d4c73cbcde02c9074593d190148f7fa94563df46bd7451565ecddc"
+            },
+            {
+              "bundle": "role-volunteer",
+              "catalogVersion": 2,
+              "permissions": [
+                "calls:answer"
+              ],
+              "permsHash": "d6be896bc79d5702feeb6ddac8bd7457bfae5126c1f0197f5073c79ce61dd750"
+            }
+          ],
+          "catalogVersion": 2,
+          "connectors": [],
+          "founder": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31",
+          "groups": [
+            {
+              "epoch": 2,
+              "format": 2,
+              "group": "0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b",
+              "kind": "purpose",
+              "members": [
+                "10b0ce08d77318135e20090a816214ff616abca14217f6234a6458f76309c5f5",
+                "96143126f0abae08208dce8e677de0287762377391fb218a41a3c0a5f530bc4f"
+              ],
+              "pk": "8cd1bb21074ce7b310404b3c657a072fd369a8c31941e91109e72ae5b35f452a5acf3a3c706310b8f19df51c1f8202c312da1a70f74edd6c7385cb346b9912fbd383dd5823e6355235247a9ee5bd1d93732877b6e6345ddd067d3508a951a19a8b0244cb789fd701934cf3323ac116e84ac17ef98c42b5a7f2e3be6aca95be24c3c67a9812c67dd0212d26d74b1645170a1bcd4b094d45e49791d29aa6f53276b997b61ca3aaab0bf2e300a7c36465abc238345c779c3ea007417f901787143301345ff8e49902980cf5641c3c9229e686aae6d40cf58b4a6ef588e612a8e13254871b233dfb755ffc5eed716164571640fc7eea8591c9dc5d6e549d2e6c4f610a13f1355bc2d77191924e3ea488da18caf3544ec5ab49d0d796356156437bc0b14936fcc742353194463bbff8b001474583ce50147f00142a87500dc27a20e38c4279be69958ce73a378ff692f516584835b7297c39a1508349199555837af334a85b98b06361b676f8539cd10a9f913db2123efc846033c77d3aa7c3cc1c62e561baa1c9b0931c2c1a4616933a9e9408082d4662b49b339418608b423ec327a15dd21ec54bb5a39a6265e24642f3bfa5793f3ccb530708942c2369ab58c0f22b3790e9cc86f37673f04021724a1735753a632a17a944c74b8a21d578bdf906eb4951d4dc89d370cc20626a6ad9c47e562b8385661e730f6a1966b4a11d9a2086b6c80e426938ec597198d17342a85787f0b79f01542055b81be018ffeb5c4fb2b161d51dfe5450efa49c5d78531a322a42f44c0c199d7307299d33aaa6ebc97d595b4d121a5ac08b419c9f81cca76542a7c172b5f23c98ab10528e35807915cc8cc40a3e4ab3810c19418b8b6bfab7f8a0c03b068f82013ce5d8cb5022ad2053a06ec5988ee80712b77588931bd8bb6379414129a9355f02a8f4baa859092810294183f419a6424e8ec54356265730e7660e79b23f6cce4a92b5d8467d0d9c98bc1353197821f734133975128695508519570994ca679ccd3e63b9dad07918bb526da0608200a864c70687857f93e21b1ce84711f6680925546098324413acf48b2ecd17a6069c60808222b4673553c5826f7b990c3147199a1bf4da8efadc0af39a0fe8d058db7613f6946884f3639351c0054a2849c40a884768f4a05e40264e3c8201c53b226b6970b4405a58e1050cc4879dd69c0a43c303bb90fd6c73177a9b492b010456a5bba083cba937a2b80ad54a08688795872a39f67c797b22c82aeb84acf8260b00a1f7e44d5395945d0093da927dcf442bcc4995e28517b691af0ba40002ec5911668386b532b5daad97ea1dfac53afdaacc5171ceb74073037bc9464a4a914975b891253e321966308825501a9ae807104294d39a61541b16ffb86c7bb484f2ca66def86264114e2b0a0d48772e3e1555809778de535d566b21fb57adc33c07a85a232c528b5cab9e41d74e43984894299c63bac536f2ce8d24723b2c2214a999f4e8356fc815887c4dec0735bd7c9f1186b8bb409edfc7206cba45c0d4a6b6c2c545411c0fa5a265320580c899c859ad5e9b615d4c57d0c64534460e52d79a7b8003881c8c48829d45140a00367a86dbbafd44a823861d5e6207a1d073cc8091d2b7bbde8883f46f07d5db5ea8957c53002a0aa02488223352bc4ea4fb2c0f6445d645fd45a8e66a7aca4ae27f5c71e8cb632fd4dbdd0b",
+              "reason": "removal",
+              "subject": "perm:calls:answer"
+            }
+          ],
+          "head": {
+            "hash": "5bd5afb645c9c11fe479c535d5f69c2134d62d8a8605423a50f3d73a850d38e0",
+            "seq": 10
+          },
+          "hub": "4f1c2b8e-6a3d-4e5f-9b7a-1c2d3e4f5a6b",
+          "members": [
+            {
+              "bundles": [
+                "role-volunteer"
+              ],
+              "permissions": [
+                "calls:answer"
+              ],
+              "user": "10b0ce08d77318135e20090a816214ff616abca14217f6234a6458f76309c5f5"
+            },
+            {
+              "bundles": [
+                "role-volunteer"
+              ],
+              "permissions": [
+                "calls:answer"
+              ],
+              "user": "96143126f0abae08208dce8e677de0287762377391fb218a41a3c0a5f530bc4f"
+            },
+            {
+              "bundles": [
+                "role-hub-admin"
+              ],
+              "permissions": [
+                "calls:read-history",
+                "hubs:manage-members",
+                "notes:read-all",
+                "settings:manage",
+                "shifts:manage-overrides",
+                "shifts:read-availability"
+              ],
+              "user": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31"
+            }
+          ],
+          "rotations": [],
+          "userHeads": [
+            {
+              "hash": "89d5ddec03934e20a173d90160cd6d2a22c88c1edd39b8a92e4a87e1eb418e16",
+              "seq": 1,
+              "user": "10b0ce08d77318135e20090a816214ff616abca14217f6234a6458f76309c5f5"
+            },
+            {
+              "hash": "422efda169dd4a04941174c8e61af6518ce01ce426451bc5e4f828f9ae0521f1",
+              "seq": 1,
+              "user": "96143126f0abae08208dce8e677de0287762377391fb218a41a3c0a5f530bc4f"
+            },
+            {
+              "hash": "cc7991cd1d0c9ee48f385fec613d935ca6ffe363b8877ca6a4e99e24b8677ace",
+              "seq": 1,
+              "user": "c9f3efa751ac79b4abae5e95a2c2e08d0799bbcfada614381cc3dc262ed97b31"
+            }
+          ]
+        },
+        "stateHash": "5b97ef3f8b120a394ad29866c780c4217f8c8eb8659e19b0aeaf6bce0777154f"
+      },
+      "name": "member-reports-a-grant-that-does-not-open",
+      "prefix": 0
     }
   ],
   "userChains": [
@@ -8636,6 +9678,19 @@
         "signerDeviceId": "carol-2",
         "signerPubkey": "a5c02c09a41268d09478ddd86fa22a9bc346e2df17e05013ea388e375c5f2868",
         "timestamp": "2026-11-28T00:03:00Z"
+      }
+    ],
+    [
+      {
+        "entryHash": "422efda169dd4a04941174c8e61af6518ce01ce426451bc5e4f828f9ae0521f1",
+        "id": "dave-1-1",
+        "payloadJson": "{\"deviceEncryptionPubkey\":\"ff3a8031d72c79e10c2f5d89844897e3996c0cf07e4299caa1febee06e75816d\",\"deviceId\":\"dave-1\",\"devicePubkey\":\"96143126f0abae08208dce8e677de0287762377391fb218a41a3c0a5f530bc4f\",\"encryptionPubkey\":\"e0213d9c444ea221c0d396bf22b06abc10376429652c476e5531271ef2bee26991e88c215973787ab083486727e53a72dca29001c60bd8f4cd5d9a51ba8782fbb833ed8655ddd45e8eeac574199aeae60c52022de8b7349ed74e2652c689ca1e4692bf80d1461f10c80f9333b48330ac52017b41987eaaa6a76181e9008e2acb706a3b72ce3917e5e3a0aee65e292a53bff42633033cb1019aaef58925a9124d22ca0a23c223744d37bcb84d28a134829bb78b7d4e4598dce6b2065390f772c2486b2efaa92efcf0880b988bce2ca9dcb05376e15ddaa86f26895bb2e686cb07457482ceafa0c44fbb977c9629aec7879e6c9829a63059d53e72f5613e5c2f01419edff30bcedb2dab034ef56832a32a295405a5bbb5b306abcfebbc6aab82719f7b59a4d6571d63197d30976f9344318b440061756bfa7f23662e748b1d5c137910c04f7d9ba6ad2173c521027ea933bdca730422a483ea681c757554458aabf4247c198c16d4cf77809f4962767ae84eb9ba83b91c4190d9b532f9319cc93b2aba380c6b166a07269e077a1ad4a67b31083207be4d32b2d2c27574a6b8d5c116bcb66f8fa9610520987170a6bfbcbe5e87241aa9a353b51b94519999b2c56bcc3857d76aeb79bac1038416cb366fc3740a09c6d724ca1f23ab2c976f64215e8600c433c27f2ec38959838d81f965f2252a9f7c4787d761ac8816d8133d44b1ad67b44138733e45f4b93ebb52ce094b4a4b62b3c2bc3a9b84d574c580278395f2b6766ac144665cc30c81c005b985f47e92f8498736449e975db738bc29860b11455cd17cb6b552432645427d073eaf870e81eb804de5041dcb8ee7919e5de027d0594d30b08792036b7a9a0cb70276986441b97c28c1a62c65d9cc73906fa0c54826b184cb01090fb47773d73abbd41d1647bf01d9bbeaa0195d359b2424626ff38569794986285402816b7c263449599bade53cf90c3a7509ad4cb93564f33fec9798ba944d92cb5efe5918052a9d7d4536b2032ba7d4ca36d85435646706baad6da2ac31b29b63181c8e7b2877092f22fa4d2d42aa27906e72fa775fd09615a76b915cb52f9921010a9f9ca5b7b1333ba8dcaefc59c59596aec773842e4b1d17136db59534aa170208ab42e437b2df7b5f6b8bad501968fc2c8ac5da725b5c5762175b4425c986653b91907f86a5941ae9c66f0857d4561856e0ced782416483bc7587a726c314b3565b95f3bb60dc6374b561618681be1908f3877868cbb3221949bcb49ee55789ecd5279ee76cdb358762b77864b17a532b1d03f32edb72146c04169894281f25cf126cbb89a45511a81492a9535e54b8a2f178dfe8a1e5bb94e839378d89811e0651556ba8b4c48eff2b0abca97c41e27f6cf806af78629fecbb18d7cafee4b764e580796ca5980447803acc7f0b9826c48d01ba0983709bbbc06868ca0a9bba9cc7c6c4a839ced1a487d5d55330f09838d7cc6b61a813fa2946b4804845b2a433c40107b5d67650e74829c9f4b52f75990e31329abbcd65138d4b04b9cc27714d811a21882e5c99223db5b97f4889ded14494b93097697978ec9242467a39c280d9fabfe5c0536835c3cf6a4f7322a8a663423b863f14f47e9aaaf672529089c3ecab57f7c050d1da601931e8ff4dd951a0e2022fa52ebd754c98d6b60ff1cf8e4da2ba968d049f97a39398b029eaa219f93a6d6a41\",\"format\":2,\"pop\":\"0aa39adb107e7d7d6326a1e602b826721fd31d27f177fc9d0397b1f5441951df6e7a7ace6aa23db4b2c61fec66ce6487249ac5439095d464054e698774b6f609\",\"type\":\"user_init\"}",
+        "prevHash": null,
+        "seq": 1,
+        "signature": "2d17314113d03f95fe9877c006e860c550da117d49a9e86f1b8fa599ca08ef02e5aa3f97fcee00f28e30363c0322b97b1780b4644f0d183b36c20374c20e0603",
+        "signerDeviceId": "dave-1",
+        "signerPubkey": "96143126f0abae08208dce8e677de0287762377391fb218a41a3c0a5f530bc4f",
+        "timestamp": "2026-11-28T00:00:00Z"
       }
     ]
   ]

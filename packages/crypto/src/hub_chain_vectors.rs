@@ -1366,12 +1366,115 @@ pub(crate) fn generate_hub_chain() -> Value {
         "chain_puk_not_rotated",
     );
 
+    // #3609 ruling: a member whose grant of a member-signed epoch does not
+    // open reports it with a `grant_report` link. Dave, a third volunteer, is
+    // drawn after every other draw and his user chain is appended to the
+    // file's, so no existing byte moves.
+    let dave = dev(&mut r);
+    let cd = UserChain::init(&dave, "dave-1");
+    let mut users_all = users.clone();
+    users_all.push(cd.0.clone());
+    let mut rep = Builder::new(HUB);
+    rep.push(&alice, ca.head(), pinned_genesis(&pk(&alice)))
+        .push(
+            &alice,
+            ca.head(),
+            bundle_body("role-hub-admin", ADMIN_PERMS),
+        )
+        .push(
+            &alice,
+            ca.head(),
+            bundle_body("role-volunteer", &["calls:answer"]),
+        );
+    for member in [&bob, &carol, &dave] {
+        rep.push(
+            &alice,
+            ca.head(),
+            json!({"type": "role_grant", "user": pk(member), "bundle": "role-volunteer"}),
+        );
+    }
+    rep.push(
+        &alice,
+        ca.head(),
+        answer_epoch(1, &answer_pk1, "create", None),
+    )
+    .push(
+        &alice,
+        ca.head(),
+        json!({"type": "role_revoke", "user": pk(&carol), "bundle": "role-volunteer"}),
+    );
+    let carol_left = rep.links.len() as u64;
+    let before_rotation = rep.links.clone();
+    rep.push(
+        &bob,
+        cb.head(),
+        answer_epoch(2, &answer_pk2, "removal", Some(carol_left)),
+    );
+    let rotated_by_bob = rep.links.clone();
+    let report = |epoch: u64| json!({"type": "grant_report", "group": answer_group, "epoch": epoch});
+    let then = |links: &[HubChainLink], signer: &DeviceSecrets, head: ChainHead, user: &str, body: Value| {
+        let mut b = Builder {
+            hub: HUB.into(),
+            links: links.to_vec(),
+        };
+        let mut u = b.unsigned(signer, head, body);
+        u.signer_user = user.to_string();
+        b.links.push(sign_hub_link(signer, &u).unwrap());
+        b.links
+    };
+    let reported = then(&rotated_by_bob, &dave, cd.head(), &pk(&dave), report(2));
+    let v = verify(&reported, &users_all, None).unwrap();
+    assert!(v.reported(v.group(&answer_group).unwrap()));
+    positives.push(json!({
+        "name": "member-reports-a-grant-that-does-not-open",
+        "prefix": 0,
+        "append": reported,
+        "expect": {"head": v.head, "stateHash": v.state_hash, "state": v.state, "alerts": v.alerts},
+    }));
+    let mut report_neg = |name: &str, links: Vec<HubChainLink>, code: &str| {
+        let got = verify(&links, &users_all, None)
+            .map(|_| "ok".to_string())
+            .unwrap_or_else(|e| e.code().to_string());
+        assert_eq!(got, code, "{name}");
+        let prefix = links
+            .iter()
+            .zip(valid_for_cases.iter())
+            .take_while(|(a, b)| a == b)
+            .count();
+        negatives.push(json!({"name": name, "prefix": prefix, "append": links[prefix..].to_vec(), "expect": code}));
+    };
+    report_neg(
+        "grant-report-by-the-epochs-signer",
+        then(&rotated_by_bob, &bob, cb.head(), &pk(&bob), report(2)),
+        "chain_unauthorised_signer",
+    );
+    report_neg(
+        "grant-report-by-a-removed-member",
+        then(&rotated_by_bob, &carol2, cc.head(), &pk(&carol), report(2)),
+        "chain_unauthorised_signer",
+    );
+    report_neg(
+        "grant-report-of-a-managers-epoch",
+        then(&before_rotation, &dave, cd.head(), &pk(&dave), report(1)),
+        "chain_invalid_body",
+    );
+    report_neg(
+        "grant-report-of-an-earlier-epoch",
+        then(&rotated_by_bob, &dave, cd.head(), &pk(&dave), report(1)),
+        "chain_epoch",
+    );
+    report_neg(
+        "grant-report-made-twice",
+        then(&reported, &dave, cd.head(), &pk(&dave), report(2)),
+        "chain_invalid_body",
+    );
+
     json!({
         "description": "Hub authority chain (#2963; wire spec 2026-11-24-encryption-v2-wire-format §5, §6.2). Each case is a HubChainInput: links = the first `prefix` links of this file's valid `chain` followed by the case's `append`, its anchor if any, and this file's userChains. A positive expects the head, the derived state, stateHash = SHA-256(canonical(state)) and the advisory alerts; a negative names the closed rejection code. entryHash = SHA-256(canonical(link without entryHash and sig)) under the D10 profile; sig = Ed25519(signerDevice, utf8(L_HUB_CHAIN_SIG) || 0x00 || entryHash); permsHash = SHA-256(lp(L_HUB_BUNDLE_PERMS) || lp(p_1) || ... || lp(p_k)). Until the first bundle policy the founder holds every permission (bootstrap). Format 2 = X-Wing.",
         "format": 2,
         "generator": "packages/crypto/src/hub_chain_vectors.rs (seeded ChaCha20; LLAMENOS_WRITE_VECTORS=1 cargo test --lib vectors)",
         "hub": HUB,
-        "userChains": users,
+        "userChains": users_all,
         "chain": valid_for_cases,
         "positives": positives,
         "negatives": negatives,
@@ -1809,7 +1912,7 @@ fn hub_case_input(f: &Value, case: &Value) -> HubChainInput {
 fn hub_chain_vectors_open_through_verify_hub_chain() {
     let f = load(HUB_CHAIN_PATH);
     let positives = f["positives"].as_array().unwrap();
-    assert_eq!(positives.len(), 32);
+    assert_eq!(positives.len(), 33);
     for p in positives {
         let v = hub_chain::verify_hub_chain(&hub_case_input(&f, p)).unwrap();
         assert_eq!(
@@ -1838,7 +1941,7 @@ fn hub_chain_vectors_open_through_verify_hub_chain() {
         );
     }
     let negatives = f["negatives"].as_array().unwrap();
-    assert_eq!(negatives.len(), 56);
+    assert_eq!(negatives.len(), 61);
     for n in negatives {
         let err = hub_chain::verify_hub_chain(&hub_case_input(&f, n))
             .expect_err(n["name"].as_str().unwrap());
