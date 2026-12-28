@@ -1,7 +1,24 @@
 default_platform(:android)
 
+# Lanes authenticate with Application Default Credentials and need no key file:
+# see docs/runbooks/android-release.md. Paths are relative to apps/android.
 platform :android do
-  desc "Upload metadata and screenshots to Google Play (no binary)"
+  desc "Check publishing access: open an edit, have Play validate it, delete it"
+  lane :dry_run do
+    require "supply"
+    require "supply/options"
+    Supply.config = FastlaneCore::Configuration.create(Supply::Options.available_options, {})
+    client = Supply::Client.make_from_config
+    client.begin_edit(package_name: Supply.config[:package_name])
+    begin
+      client.validate_current_edit!
+    ensure
+      client.abort_current_edit
+    end
+    UI.success("Play validated an edit of #{Supply.config[:package_name]}; it was deleted, nothing was published")
+  end
+
+  desc "Upload metadata and screenshots (no binary); needs SUPPLY_VERSION_CODE for the changelog"
   lane :metadata do
     upload_to_play_store(
       track: "internal",
@@ -18,7 +35,7 @@ platform :android do
   lane :internal do
     upload_to_play_store(
       track: "internal",
-      aab: "../app/build/outputs/bundle/release/app-release.aab"
+      aab: "app/build/outputs/bundle/release/app-release.aab"
     )
   end
 
@@ -28,7 +45,12 @@ platform :android do
       track: "internal",
       track_promote_to: "production",
       skip_upload_apk: true,
-      skip_upload_aab: true
+      skip_upload_aab: true,
+      # The promoted release carries its release notes; `metadata` uploads the listing.
+      skip_upload_metadata: true,
+      skip_upload_changelogs: true,
+      skip_upload_images: true,
+      skip_upload_screenshots: true
     )
   end
 end

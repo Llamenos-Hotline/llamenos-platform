@@ -24,8 +24,9 @@
  *   3. Hub isolation survives it — the same user, member of hub A and hub B
  *      with one PUK across both, still reads hub B byte for byte.
  *
- * Requires postgres at DATABASE_URL. Creates and drops its own database, so it
- * never touches the shared development database. Run against an isolated
+ * Requires postgres at DATABASE_URL. Creates and drops its own database (through
+ * `freshHubDb`, which opens it with the app's own factory behind the pool gate), so
+ * it never touches the shared development database. Run against an isolated
  * worktree database (`bun scripts/worktree-db.ts use-isolated`).
  */
 
@@ -37,12 +38,9 @@ import '../../db/pg-array-patch'
 import '../mocks/llamenos-crypto-ffi'
 
 import { readFileSync } from 'node:fs'
-import { spawnSync } from 'node:child_process'
 import path from 'node:path'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { insertHubFounder } from '../helpers/hub-founder'
-import postgres from 'postgres'
-import { drizzle } from 'drizzle-orm/postgres-js'
 import { eq, sql } from 'drizzle-orm'
 import type { Database } from '../../db'
 import * as schema from '../../db/schema'
@@ -58,24 +56,17 @@ import {
   openEnvelope,
   reader,
   seedReadableNote,
+  freshHubDb,
 } from './hub-shred-helpers'
-import { requireDatabaseUrl } from '../helpers/database-url'
 
 const REPO_ROOT = path.resolve(__dirname, '../../../..')
 const ENTRYPOINT = path.join(REPO_ROOT, 'src/server/index.ts')
-const DATABASE_URL = requireDatabaseUrl()
 
-const DB_NAME = `hub_shred_wiring_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
 const HMAC_SECRET = 'a'.repeat(64)
 const EXECUTOR = 'ab'.repeat(32)
 
-function urlFor(name: string): string {
-  const url = new URL(DATABASE_URL)
-  url.pathname = `/${name}`
-  return url.toString()
-}
-
-let sql_: ReturnType<typeof postgres>
+// The database is the helper's: opened by the app's own factory, behind the pool gate (#3667).
+const fresh = freshHubDb('hub_shred_wiring')
 let db: Database
 let services: Services
 
@@ -215,30 +206,8 @@ async function expectNoteUnreadable(noteId: string, secret: Uint8Array): Promise
 }
 
 beforeAll(async () => {
-  const admin = postgres(DATABASE_URL, { max: 1 })
-  try {
-    await admin.unsafe(`CREATE DATABASE ${DB_NAME}`)
-  } finally {
-    await admin.end()
-  }
-
-  const migrate = spawnSync('bun', ['--no-env-file', 'scripts/run-migrations.ts'], {
-    cwd: REPO_ROOT,
-    env: { PATH: process.env.PATH, HOME: process.env.HOME, DATABASE_URL: urlFor(DB_NAME) },
-    encoding: 'utf-8',
-    timeout: 120_000,
-  })
-  if (migrate.status !== 0) {
-    throw new Error(`migrations failed:\n${migrate.stdout}\n${migrate.stderr}`)
-  }
-
-  sql_ = postgres(urlFor(DB_NAME), { max: 4 })
-  db = drizzle(sql_, { schema }) as unknown as Database
-  // See hub-shred-helpers: re-register a JSONB serializer after drizzle().
-  const serializers = (sql_ as unknown as {
-    options: { serializers: Record<string, (v: unknown) => unknown> }
-  }).options.serializers
-  serializers['3802'] = (v: unknown) => (typeof v === 'string' ? v : JSON.stringify(v))
+  await fresh.setup()
+  db = fresh.db
 
   // THE point of this suite: the production service registry, built exactly as
   // src/server/index.ts builds it. Nothing below constructs a service.
@@ -246,15 +215,7 @@ beforeAll(async () => {
   await services.settingsBootstrap.ensureInit()
 }, 180_000)
 
-afterAll(async () => {
-  await sql_?.end()
-  const admin = postgres(DATABASE_URL, { max: 1 })
-  try {
-    await admin.unsafe(`DROP DATABASE IF EXISTS ${DB_NAME} WITH (FORCE)`)
-  } finally {
-    await admin.end()
-  }
-}, 60_000)
+afterAll(() => fresh.teardown(), 60_000)
 
 describe('the server entrypoint supplies the scheduler its services', () => {
   /** The `{ … }` passed to `services.scheduler.start(`, balanced-brace extracted. */

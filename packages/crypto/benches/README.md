@@ -167,7 +167,11 @@ A re-record would only swap one set of sub-0.1% differences for another.
 
 One run of the whole target takes about 10 minutes alone; the gate's 3 repeats (the CI's
 `BENCH_GATE_REPEAT`) took about 27 minutes here (warm build cache), against the job's 45-minute limit (which
-also pays for checkout, toolchain and valgrind installs). The limit is unchanged.
+also pays for checkout, toolchain and valgrind installs). The limit is unchanged. Those three runs are
+the only measurements the job makes: the `measured-instructions-snapshot` artifact's `run-1.snapshot` and
+`run-2.snapshot` are what gate runs 1 and 2 measured (`check --measured=<file>` writes the same bytes
+`update` would), not two more `update` runs. Five measurements ran the job to 47-48 minutes and a
+CANCELLED check after the gate had passed (#4104).
 
 ### `hub_chain_verify` against the #3247 snapshot (+1.06%)
 
@@ -194,6 +198,29 @@ the delta disappears; with the per-epoch cause derivation (`rotation_reason`) re
 stays. The rule (a reason that names the derived cause, #3725) is intended; the repeated
 parse is not inherent to it. **Not accepted as the final cost**: #4064 tracks it, and the
 snapshot moves back down in that fix. Until then the row sits at its #4055 figure.
+
+### `hub_chain_verify`: the reused-epoch-key check keys on bytes, not hex (#3634)
+
+#3247's `chain_key_reused` check keyed its map on `hex::encode` of each epoch's decoded
+public key (about 1.2 KB of key, 2.4 KB of `String`) on every `group_epoch` link. It now keys
+on the decoded bytes `kem_pk` already returns: the same strictness (any repeated key is
+refused; keys one byte apart are both accepted, `an_epoch_key_one_byte_from_a_named_one_is_a_new_key`),
+no per-link encode or string allocation. A SHA-256 digest key was tried first and measured
+worse under callgrind (+0.2%: the software hash costs more instructions than the hex encode
+it replaces), so it was not taken.
+
+Same image as the gate (`ubuntu:24.04` bench image, valgrind 3.22.0, rustc 1.99.1), same
+fixture, the tree before and after, run back to back (this host, not the runner):
+
+| Row | Hex key (before) | Byte key (after) | Change |
+|---|---|---|---|
+| `links_100` | 373,612,078 | 367,832,110 | -1.55% |
+| `links_470` | 1,757,432,609 | 1,730,790,170 | -1.52% |
+| `links_1000` | 3,740,299,997 | 3,684,030,665 | -1.50% |
+
+The committed snapshot is not rewritten here: it is recorded from the runner (see above),
+and the change is inside the 2% tolerance (about -1.5% from it). Re-record it from the PR's
+own gate run when convenient.
 
 ### Wall clock
 

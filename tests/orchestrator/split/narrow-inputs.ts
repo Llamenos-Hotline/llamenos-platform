@@ -33,6 +33,9 @@ export const NARROW_INPUTS: readonly string[] = [
   'deploy/docker/docker-compose.yml',
   'deploy/docker/docker-compose.dev.yml',
   'deploy/docker/docker-compose.test.yml',
+  // The Play package name the live check reads, and the lanes held to "no key file".
+  'apps/android/fastlane/Appfile',
+  'apps/android/fastlane/Fastfile',
   // The desktop release inputs `release-completeness-guard` checks the workflows against.
   'apps/desktop/build.rs',
   'apps/desktop/linphone-sdk-checksums.txt',

@@ -20,8 +20,8 @@
  *
  * Deliberately takes no arguments: the floor must hold for the one invocation
  * CI and `scripts/test-worker.sh` make (`bun run test:worker:integration` is this
- * file). To work on a single file run `bunx vitest --config
- * vitest.integration.config.ts <file>` directly, with DATABASE_URL set to a
+ * file). To work on a single file run `bun --bun node_modules/vitest/vitest.mjs run
+ * --config vitest.integration.config.ts <file>` directly (`--bun`: see the run below), with DATABASE_URL set to a
  * database you own — the test files refuse to run without one (#2704).
  */
 import { spawnSync } from 'node:child_process'
@@ -29,7 +29,14 @@ import { mkdirSync, readFileSync, readdirSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 
 const REPO_ROOT = resolve(import.meta.dir, '..')
-const INTEGRATION_DIR = join(REPO_ROOT, 'apps/worker/__tests__/integration')
+/**
+ * Both vitest projects of vitest.integration.config.ts: `integration/` (an ungated
+ * postgres-js handle, the legacy set) and `integration-gated/` (the app's own
+ * database factory behind the pool gate, #3667). A file in neither is not collected.
+ */
+const INTEGRATION_DIRS = ['apps/worker/__tests__/integration', 'apps/worker/__tests__/integration-gated'].map((d) =>
+  join(REPO_ROOT, d),
+)
 const REPORT = join(REPO_ROOT, 'test-results/worker-integration.json')
 
 /**
@@ -88,10 +95,12 @@ function testFilesUnder(dir: string): string[] {
     .map((e) => join(e.parentPath ?? dir, e.name))
 }
 
-const onDisk = testFilesUnder(INTEGRATION_DIR)
-if (onDisk.length === 0) {
-  console.error(`FATAL: no *.test.ts files under ${INTEGRATION_DIR} — the suite has no subject.`)
-  process.exit(1)
+const onDisk = INTEGRATION_DIRS.flatMap(testFilesUnder)
+for (const dir of INTEGRATION_DIRS) {
+  if (testFilesUnder(dir).length === 0) {
+    console.error(`FATAL: no *.test.ts files under ${dir} — the suite has no subject.`)
+    process.exit(1)
+  }
 }
 
 mkdirSync(dirname(REPORT), { recursive: true })
@@ -135,10 +144,13 @@ if (migrate.status !== 0) {
   process.exit(1)
 }
 
+// `bun --bun`: the gated project opens its database through the app's own factory, which
+// is Bun's SQL driver (`bun:sql`) and does not exist under Node. `bunx vitest` runs vitest
+// on Node, by the script's shebang.
 const run = spawnSync(
-  'bunx',
+  'bun',
   [
-    'vitest', 'run',
+    '--bun', 'node_modules/vitest/vitest.mjs', 'run',
     '--config', 'vitest.integration.config.ts',
     '--reporter=default',
     '--reporter=json',
@@ -183,7 +195,7 @@ console.log('──────────────────────�
 let floorFailed = false
 if (missed.length > 0) {
   console.error(
-    `\nFLOOR BREACHED: ${missed.length} file(s) exist under ${INTEGRATION_DIR.replace(`${REPO_ROOT}/`, '')} ` +
+    `\nFLOOR BREACHED: ${missed.length} file(s) exist under ${INTEGRATION_DIRS.map((d) => d.replace(`${REPO_ROOT}/`, '')).join(' / ')} ` +
     "but were not collected. The include glob in vitest.integration.config.ts no longer covers the suite.",
   )
   floorFailed = true

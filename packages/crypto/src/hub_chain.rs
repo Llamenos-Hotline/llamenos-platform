@@ -776,12 +776,12 @@ struct Replay {
     rotations: BTreeMap<String, u64>,
     recovery_group: Option<RecoveryGroupState>,
     epochs: BTreeMap<(String, u64), EpochRecord>,
-    /// Every epoch public key the chain has named (lowercase hex of the
-    /// decoded key) → the `(group, epoch)` that named it. An epoch key is
-    /// named once, ever, in any group: a "rotation" that re-publishes an
-    /// earlier key re-keys nothing (`chain_key_reused`, as the user chain
-    /// refuses a key named for two devices).
-    epoch_pks: BTreeMap<String, (String, u64)>,
+    /// Every epoch public key the chain has named (the decoded key bytes, not
+    /// a hex string built per link: #3634) → the `(group, epoch)` that named
+    /// it. An epoch key is named once, ever, in any group: a "rotation" that
+    /// re-publishes an earlier key re-keys nothing (`chain_key_reused`, as the
+    /// user chain refuses a key named for two devices).
+    epoch_pks: BTreeMap<Vec<u8>, (String, u64)>,
     /// Per group, since its current epoch.
     windows: BTreeMap<String, EpochWindow>,
     /// Per user, the hub seq whose link first pinned their latest device
@@ -1807,7 +1807,7 @@ fn apply_group_epoch(
     let epoch = body.int("epoch")?;
     let format = body.int("format")?;
     let pk = body.str("pk")?;
-    let pk_key = hex::encode(kem_pk(pk, format)?);
+    let pk_key = kem_pk(pk, format)?;
     // A new epoch is a new key. An epoch `pk` named before — by an earlier
     // epoch of this group or by any other group — is refused, so a removal
     // or scheduled rotation that re-publishes the key the departed member

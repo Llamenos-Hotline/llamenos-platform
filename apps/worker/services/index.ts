@@ -294,7 +294,7 @@ export function createServices(db: Database, opts?: ServicesOpts): Services {
  * builds. This is the ONE place the background workers are given their
  * services, so a test can hand `TaskScheduler.start()` exactly what
  * `src/server/index.ts` hands it (see
- * apps/worker/__tests__/integration/hub-shred-wiring.test.ts) instead of a
+ * apps/worker/__tests__/integration-gated/hub-shred-wiring.test.ts) instead of a
  * hand-assembled object that can agree with nothing.
  *
  * The return type is required in every field, so dropping a service here is a

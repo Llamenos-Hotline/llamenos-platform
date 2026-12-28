@@ -8,7 +8,7 @@
  * query behind it, is ever reachable from `erasure-expiry`.
  *
  * The check's behaviour against real PostgreSQL (and with the erasure worker
- * never started) is in __tests__/integration/erasure-deadline.test.ts.
+ * never started) is in __tests__/integration-gated/erasure-deadline.test.ts.
  */
 import { readdirSync, readFileSync } from 'node:fs'
 import path from 'node:path'
