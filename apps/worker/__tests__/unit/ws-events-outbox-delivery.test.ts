@@ -16,15 +16,18 @@
  * verified to run cleanly alongside the rest of the unit suite.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { KIND_CALL_RING } from '@shared/event-kinds'
+import { KIND_CALL_RING, KIND_MESSAGE_NEW, KIND_CALL_UPDATE } from '@shared/event-kinds'
+import '@worker/__tests__/mocks/llamenos-crypto-ffi'
 import type { Env } from '../../types'
 
 const mockConnectionManager = {
   publishToHub: vi.fn<(hubId: string, kind: number, payload: string, epoch: number) => boolean>(),
 }
+/** Flip to null to model a process that never initialised its connection manager. */
+const manager = vi.hoisted(() => ({ current: 'present' as 'present' | 'absent' }))
 
 vi.mock('../../lib/ws-manager', () => ({
-  getConnectionManager: () => mockConnectionManager,
+  getConnectionManager: () => (manager.current === 'present' ? mockConnectionManager : null),
 }))
 
 function makeOutbox() {
@@ -113,5 +116,94 @@ describe('drainOutbox — redrive tracking (#1136)', () => {
     expect(delivered).toBe(0)
     expect(outbox.markDelivered).not.toHaveBeenCalled()
     expect(outbox.markFailed).toHaveBeenCalledWith(8, expect.stringContaining('rate limited'))
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Server-side drops are COUNTED, per reason (#2330): the log line alone is what
+// made a relay that delivers nothing invisible.
+// ---------------------------------------------------------------------------
+
+describe('publishEvent — server-side drops are counted (#2330)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    vi.resetModules()
+    manager.current = 'present'
+    mockConnectionManager.publishToHub.mockReturnValue(true)
+  })
+
+  /** Read the series from the SAME module instance publishEvent was loaded with (resetModules above). */
+  async function loadWithDropReader() {
+    const events = await import('../../lib/ws-events')
+    const metrics = await import('../../routes/metrics')
+    const read = async (reason: string, kindGroup: string): Promise<number> => {
+      const res = await metrics.default.request('/prometheus', { headers: { Authorization: 'Bearer t' } }, { METRICS_SCRAPE_TOKEN: 't' })
+      const key = `llamenos_relay_events_dropped_total{reason="${reason}",kindGroup="${kindGroup}"}`
+      const line = (await res.text()).split('\n').find((l) => l.startsWith(`${key} `))
+      return line ? Number(line.slice(key.length + 1)) : NaN
+    }
+    return { ...events, read }
+  }
+
+  it('an event with no hub is counted as no_hub, under its kind group, and never carries the hub', async () => {
+    const { publishEvent, read } = await loadWithDropReader()
+    expect(await read('no_hub', 'calls')).toBe(0)
+    publishEvent(makeEnv(), KIND_CALL_RING, { type: 'call:ring' }, '')
+    expect(await read('no_hub', 'calls')).toBe(1)
+  })
+
+  it('a frame that cannot be sealed is counted as seal_failed: no secret, and a secret the crate rejects', async () => {
+    const { publishEvent, read } = await loadWithDropReader()
+    publishEvent({} as Env, KIND_MESSAGE_NEW, { type: 'message:new' }, 'hub-1')
+    publishEvent({ SERVER_SECRET: 'not-hex' } as Env, KIND_MESSAGE_NEW, { type: 'message:new' }, 'hub-1')
+    expect(await read('seal_failed', 'messages')).toBe(2)
+    expect(mockConnectionManager.publishToHub).not.toHaveBeenCalled()
+  })
+
+  it('a missing connection manager is counted as no_connection_manager on the direct path (ephemeral kind: its own group is unknown)', async () => {
+    manager.current = 'absent'
+    const { publishEvent, read } = await loadWithDropReader()
+    publishEvent(makeEnv(), 20001, { type: 'typing' }, 'hub-1')
+    expect(await read('no_connection_manager', 'unknown')).toBe(1)
+  })
+
+  it('a missing connection manager is counted on the outbox path too, and the row stays pending for redrive', async () => {
+    manager.current = 'absent'
+    const { publishEvent, setEventOutbox, read } = await loadWithDropReader()
+    const outbox = makeOutbox()
+    setEventOutbox(outbox as never)
+
+    publishEvent(makeEnv(), KIND_CALL_UPDATE, { type: 'call:update' }, 'hub-1')
+    await new Promise((r) => setTimeout(r, 0))
+
+    expect(await read('no_connection_manager', 'calls')).toBe(1)
+    expect(outbox.markFailed).toHaveBeenCalledWith(1, expect.stringContaining('no connection manager'))
+  })
+
+  it('a failed outbox enqueue is counted as outbox_enqueue_failed, and the in-memory fan-out still happens', async () => {
+    const { publishEvent, setEventOutbox, read } = await loadWithDropReader()
+    const outbox = makeOutbox()
+    outbox.enqueue.mockRejectedValue(new Error('outbox write failed'))
+    setEventOutbox(outbox as never)
+
+    publishEvent(makeEnv(), KIND_CALL_RING, { type: 'call:ring' }, 'hub-1')
+    await new Promise((r) => setTimeout(r, 0))
+
+    expect(await read('outbox_enqueue_failed', 'calls')).toBe(1)
+    expect(mockConnectionManager.publishToHub).toHaveBeenCalledTimes(1)
+  })
+
+  it('a rate-limited publish (the manager returned false) counts under none of the four server-side reasons', async () => {
+    mockConnectionManager.publishToHub.mockReturnValue(false)
+    const { publishEvent, setEventOutbox, read } = await loadWithDropReader()
+    setEventOutbox(makeOutbox() as never)
+
+    publishEvent(makeEnv(), KIND_MESSAGE_NEW, { type: 'message:new' }, 'hub-1')
+    await new Promise((r) => setTimeout(r, 0))
+
+    for (const reason of ['no_hub', 'seal_failed', 'no_connection_manager', 'outbox_enqueue_failed']) {
+      expect(await read(reason, 'messages')).toBe(0)
+    }
+    // (The manager counts its own rate_limited drop: see ws-manager.test.ts.)
   })
 })

@@ -17,6 +17,7 @@ vi.mock('@worker/middleware/rate-limit', () => ({
 import provisioningRoutes from '@worker/routes/provisioning'
 import { ServiceError } from '@worker/services/service-error'
 import { settingsDomainMock } from '../../helpers/settings-domain-mock'
+import { scrapeValue } from '../../helpers/metrics-scrape'
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -276,6 +277,58 @@ describe('provisioning routes', () => {
       const res = await app.request('/provision/rooms/room-gone?token=tok-abc')
       expect(res.status).toBe(404)
       expect(checkApiRateLimit).not.toHaveBeenCalled()
+    })
+
+    describe('fail-open is counted (#2927)', () => {
+      const FAIL_OPEN = 'llamenos_rate_limit_fail_open_total'
+      const provisioningRoom = () => scrapeValue(FAIL_OPEN, '{tier="provisioning_room"}')
+
+      it('a failing per-room peek still serves the request and is counted', async () => {
+        const before = await provisioningRoom()
+        const peekApiRateLimit = vi.fn().mockRejectedValue(new Error('rate-limit store down'))
+        const getProvisionRoomSpy = vi.fn().mockResolvedValue({ status: 'waiting' })
+        const { app } = createTestApp({
+          serviceMock: {
+            identity: { getProvisionRoom: getProvisionRoomSpy },
+            ...settingsDomainMock(makeSettingsMock({ peekApiRateLimit })),
+          },
+        })
+
+        const res = await app.request('/provision/rooms/room-1?token=tok-abc')
+
+        expect(res.status).toBe(200) // fail-open: the request is served exactly as before
+        expect(getProvisionRoomSpy).toHaveBeenCalled()
+        expect(await provisioningRoom()).toBe(before + 1)
+      })
+
+      it('a wrong token whose failure counter cannot be incremented is counted: the budget was not spent', async () => {
+        const before = await provisioningRoom()
+        const checkApiRateLimit = vi.fn().mockRejectedValue(new Error('rate-limit store down'))
+        const getProvisionRoomSpy = vi.fn().mockRejectedValue(new ServiceError(403, 'Invalid token'))
+        const { app } = createTestApp({
+          serviceMock: {
+            identity: { getProvisionRoom: getProvisionRoomSpy },
+            ...settingsDomainMock(makeSettingsMock({ checkApiRateLimit })),
+          },
+        })
+
+        const res = await app.request('/provision/rooms/room-1?token=wrong-token')
+
+        expect(res.status).toBe(403) // the caller still gets the real answer
+        expect(await provisioningRoom()).toBe(before + 1)
+      })
+
+      it('a healthy store counts nothing', async () => {
+        const before = await provisioningRoom()
+        const { app } = createTestApp({
+          serviceMock: {
+            identity: { getProvisionRoom: vi.fn().mockResolvedValue({ status: 'waiting' }) },
+            ...settingsDomainMock(makeSettingsMock()),
+          },
+        })
+        await app.request('/provision/rooms/room-1?token=tok-abc')
+        expect(await provisioningRoom()).toBe(before)
+      })
     })
 
     it('returns ready status with encrypted nsec when payload is delivered', async () => {

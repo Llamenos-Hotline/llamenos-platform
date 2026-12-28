@@ -115,7 +115,7 @@ export function rateLimit(tier: RateLimitTier): MiddlewareHandler<AppEnv> {
         )
       }
     } catch (err) {
-      // Fail open — rate limiting is defense-in-depth, not primary auth
+      // Fail open — rate limiting is defense-in-depth, not primary auth.
       // Still a failure: counted (`llamenos_rate_limit_fail_open_total`, read by the
       // `RateLimitFailingOpen` alert) so a limiter that is silently off is visible.
       // Readiness is deliberately NOT degraded: that would refuse the callers the

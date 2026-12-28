@@ -13,7 +13,8 @@
  */
 import { sealServerEvent } from '@llamenos/crypto/ffi'
 import { hexToBytes } from '@shared/encoding'
-import { getConnectionManager, kindGroup } from './ws-manager'
+import { getConnectionManager } from './ws-manager'
+import { kindGroup } from './relay-kind-group'
 import { recordRelayDrop } from '../routes/metrics'
 import type { EventOutbox } from './event-outbox'
 import type { Env } from '../types/infra'

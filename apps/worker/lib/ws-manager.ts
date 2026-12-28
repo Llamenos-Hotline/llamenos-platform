@@ -17,7 +17,8 @@ import {
 import { WS_PROTOCOL_VERSION } from '@protocol/schemas/ws-messages'
 import type { WsEventMessage } from '@protocol/schemas/ws-messages'
 import { createLogger } from './logger'
-import { recordRelayDrop, type RelayKindGroup } from '../routes/metrics'
+import { recordRelayDrop } from '../routes/metrics'
+import { kindGroup } from './relay-kind-group'
 
 const log = createLogger('ws-manager')
 
@@ -58,15 +59,6 @@ const RATE_LIMITS: Record<string, number> = {
 
 /** Max replay requests per connection per 10 seconds */
 const REPLAY_RATE_LIMIT_INTERVAL_MS = 10_000
-
-/** The rate-limited kind group of an event kind, or null for an ephemeral kind. */
-export function kindGroup(kind: number): Exclude<RelayKindGroup, 'unknown'> | null {
-  if (kind >= 1000 && kind <= 1002) return 'calls'
-  if (kind >= 1010 && kind <= 1012) return 'messages'
-  if (kind >= 1020 && kind <= 1023) return 'records'
-  if (kind >= 1030 && kind <= 1032) return 'blast'
-  return null // ephemeral events — no rate limit
-}
 
 function isCallEvent(kind: number): boolean {
   return kind === KIND_CALL_RING || kind === KIND_CALL_UPDATE

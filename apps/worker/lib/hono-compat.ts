@@ -5,6 +5,17 @@ import { recordBackgroundTaskFailure } from '../routes/metrics'
 const logger = createLogger('background-task')
 
 /**
+ * What may be logged about a failed task. The task is arbitrary (call recording,
+ * voicemail, ringing), so its error can be a database error whose message embeds the
+ * query's `params:` (sealed call content, numbers). Only the error class and the
+ * message up to any `params:` marker, bounded, are kept.
+ */
+function safeFailure(err: unknown): { errorName: string; errorMessage: string } {
+  if (!(err instanceof Error)) return { errorName: 'NonError', errorMessage: '' }
+  return { errorName: err.name, errorMessage: err.message.split(/\bparams:/)[0].slice(0, 300) }
+}
+
+/**
  * Fire-and-forget a background task.
  *
  * Uses `c.executionCtx.waitUntil()` when available (Cloudflare Workers)
@@ -18,7 +29,7 @@ const logger = createLogger('background-task')
  */
 export function backgroundTask(c: Context, task: Promise<unknown>): void {
   const guarded = task.catch((err: unknown) => {
-    logger.error('Background task failed', err)
+    logger.error('Background task failed', safeFailure(err))
     recordBackgroundTaskFailure()
   })
   try {

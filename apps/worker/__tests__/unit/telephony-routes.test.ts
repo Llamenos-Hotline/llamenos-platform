@@ -8,6 +8,7 @@ import { ServiceError } from '@worker/services/service-error'
 import { getIvrVoiceCatalogForProvider } from '@worker/telephony/ivr-voice-catalogs'
 import { GENERATED_SPEECH_LOCALES } from '@worker/services/ivr-speech'
 import { ringIdentityStub } from '@worker/__tests__/helpers/ring-identity'
+import { scrapeValue } from '@worker/__tests__/helpers/metrics-scrape'
 import { LANGUAGE_CODES } from '@shared/languages'
 // Ensure the crypto FFI mock is loaded before any code that imports @llamenos/crypto/ffi.
 // The real ffi.ts uses bun:ffi to load a native .so — unavailable in the Vitest environment.
@@ -805,6 +806,34 @@ describe('Telephony routes', () => {
         it('falls past a pressed digit whose language has no voice', async () => {
           expect(await callerLanguageFor(provider, '', '2', ['en', 'tl'])).toBe('en')
         })
+      })
+    })
+
+    // #3511: the per-caller limit is spam mitigation. A store that throws must not drop a caller.
+    describe('when the per-caller rate-limit store throws', () => {
+      it('admits the caller, plays the greeting, and counts the fail-open', async () => {
+        const before = await scrapeValue('llamenos_rate_limit_fail_open_total', '{tier="webhook"}')
+        services.rateLimits.checkRateLimit = vi.fn().mockRejectedValue(new Error('rate-limit store down'))
+        services.spamSettings.getSpamSettings = vi.fn().mockResolvedValue({
+          voiceCaptchaEnabled: false,
+          rateLimitEnabled: true,
+          maxCallsPerMinute: 5,
+          blockDurationMinutes: 30,
+          overLimitAction: 'reject',
+        })
+        const app = await createTestApp(adapter, services)
+
+        const res = await app.request('/api/telephony/language-selected?hub=hub-1', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+          body: 'CallSid=CA-lang&From=%2B15551111111&Digits=2',
+        })
+
+        expect(res.status).toBe(200)
+        expect(adapter.handleIncomingCall).toHaveBeenCalledTimes(1) // the greeting, not a refusal
+        expect(adapter.rejectCall).not.toHaveBeenCalled()
+        expect(services.incidents.signal).not.toHaveBeenCalledWith('hub-1', 'spam', expect.anything())
+        expect(await scrapeValue('llamenos_rate_limit_fail_open_total', '{tier="webhook"}')).toBe(before + 1)
       })
     })
 

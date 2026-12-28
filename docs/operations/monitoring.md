@@ -131,6 +131,23 @@ No data is treated as a failure, never as healthy. While the app cannot be scrap
 
 **Testing the rules:** `deploy/ansible/roles/llamenos-prometheus/tests/check-alert-rules.sh` renders the template and runs `promtool check rules` and `promtool test rules`, using the Prometheus image the role deploys. CI runs it in `ansible-validate`.
 
+## Hotline Failure Signals
+
+`AppDown` only covers a process that cannot be scraped. These alerts cover the caller to volunteer path while the app is healthy (#2330). Each reads an instance-wide counter that only a server-side fault, or a fault in our own credentials with a third party, can raise. They reach whoever operates the deployment through the Alertmanager receiver; they do **not** tell hub members.
+
+| Alert | Severity | Fires when |
+|-------|----------|------------|
+| `CallsUnroutable` | critical | A call reached ringing and the telephony provider refused every leg (`reason="telephony-failure"` only) |
+| `TelephonyWebhookErrors` | critical | An authenticated provider webhook was answered with a 5xx |
+| `VoipPushCredentialsFailing` | critical | APNs or ntfy refused this deployment's own credentials (`transport` label) |
+| `RelayEventsDropped` | warning | A relay event was dropped by a server-side fault (`reason` label); `rate_limited` is excluded |
+| `BackgroundTaskFailing` | warning | A fire-and-forget task rejected after the request was answered |
+| `RateLimitFailingOpen` | warning | The rate-limit store has kept failing (`tier` label), so requests are admitted unthrottled |
+
+Triage, PromQL and what each is deliberately blind to are in [`docs/runbooks/hotline-failure-signals.md`](../runbooks/hotline-failure-signals.md). The windows (`prometheus_failure_signal_window`, `prometheus_rate_limit_fail_open_for`) are generic defaults in the Prometheus role; there are no new deploy-time placeholders beyond the Alertmanager receiver.
+
+**The `path` label is the route pattern.** `llamenos_http_request_duration_seconds{path}` carries the pattern that answered (`/api/hubs/:hubId/calls/:callId`), never the concrete path, and an unmatched request is `/api/*`. A dashboard or query keyed on a path containing an id (the old `/:id` rewrite) needs the pattern instead. Nothing in this repository, including `deploy/ansible/files/grafana/overview.json`, uses `path`.
+
 ## Lightweight Mode (Healthcheck-Only)
 
 For minimal deployments where a full Prometheus/Grafana stack is too heavy:
