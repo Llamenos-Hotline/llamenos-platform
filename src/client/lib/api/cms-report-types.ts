@@ -1,4 +1,4 @@
-import { request, hp } from './client'
+import { request, hp, activeHubPath } from './client'
 import type { ReportTypeDefinition } from '@protocol/schemas/report-types'
 import type {  } from '@shared/types'
 import type { CmsReportTypeListResponse, CreateCmsReportTypeBody, OkResponse, UpdateCmsReportTypeBody } from '@protocol/schemas'
@@ -7,8 +7,9 @@ export type { ReportTypeDefinition }
 
 // --- CMS Report Type Definitions (Epic 343) ---
 
+// A hub's own rows: the list names the active hub or is not sent (#3683).
 export async function listCmsReportTypes() {
-  return request<CmsReportTypeListResponse>(hp('/settings/cms/report-types'))
+  return request<CmsReportTypeListResponse>(activeHubPath('/settings/cms/report-types'))
 }
 
 export async function getCmsReportType(id: string) {

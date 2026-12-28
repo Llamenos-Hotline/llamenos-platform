@@ -73,9 +73,9 @@ Given('a record exists with blindIndexes containing {string} for field {string}'
   },
 )
 
-Given('the builtin template {string} has been applied', async ({ request, world }, templateId: string) => {
+Given('the builtin template {string} has been applied', async ({ request, world, workerHub }, templateId: string) => {
   const state = getState_(world)
-  const res = await apiPost<{ entityTypeId: string }>(request, '/settings/cms/templates/apply', { templateId })
+  const res = await apiPost<{ entityTypeId: string }>(request, `/hubs/${workerHub}/settings/cms/templates/apply`, { templateId })
   expect(res.status).toBe(201)
   state.appliedEntityTypeId = res.data.entityTypeId
   state.appliedTemplateIds.push(templateId)
@@ -216,8 +216,8 @@ When('I request GET {string}', async ({ request, world }, path: string) => {
   }
 })
 
-When('I apply the builtin template {string}', async ({ request, world }, templateId: string) => {
-  const res = await apiPost<{ entityTypeId: string }>(request, '/settings/cms/templates/apply', { templateId })
+When('I apply the builtin template {string}', async ({ request, world, workerHub }, templateId: string) => {
+  const res = await apiPost<{ entityTypeId: string }>(request, `/hubs/${workerHub}/settings/cms/templates/apply`, { templateId })
   expect(res.status).toBe(201)
   const state = getState_(world)
   state.appliedEntityTypeId = res.data.entityTypeId
@@ -322,19 +322,19 @@ Then('the template list should include a template with category {string}',
   },
 )
 
-Then('an entity type with category {string} should be created', async ({ request, world }, category: string) => {
+Then('an entity type with category {string} should be created', async ({ request, world, workerHub }, category: string) => {
   const state = getState_(world)
-  const res = await apiGet<{ category: string }>(request, `/settings/cms/entity-types/${state.appliedEntityTypeId}`)
+  const res = await apiGet<{ category: string }>(request, `/hubs/${workerHub}/settings/cms/entity-types/${state.appliedEntityTypeId}`)
   expect(res.status).toBe(200)
   expect(res.data.category).toBe(category)
 })
 
 Then('that entity type should have a field named {string} with indexType {string}',
-  async ({ request, world }, fieldName: string, indexType: string) => {
+  async ({ request, world, workerHub }, fieldName: string, indexType: string) => {
     const state = getState_(world)
     const res = await apiGet<{ fields: Array<{ name: string; indexType: string }> }>(
       request,
-      `/settings/cms/entity-types/${state.appliedEntityTypeId}`,
+      `/hubs/${workerHub}/settings/cms/entity-types/${state.appliedEntityTypeId}`,
     )
     expect(res.status).toBe(200)
     const field = res.data.fields.find(f => f.name === fieldName)
@@ -344,8 +344,8 @@ Then('that entity type should have a field named {string} with indexType {string
 )
 
 Then('only one entity type with templateId {string} should exist',
-  async ({ request }, templateId: string) => {
-    const res = await apiGet<{ entityTypes: Array<{ templateId?: string }> }>(request, '/settings/cms/entity-types')
+  async ({ request, workerHub }, templateId: string) => {
+    const res = await apiGet<{ entityTypes: Array<{ templateId?: string }> }>(request, `/hubs/${workerHub}/settings/cms/entity-types`)
     expect(res.status).toBe(200)
     const matching = res.data.entityTypes.filter(et => et.templateId === templateId)
     expect(matching).toHaveLength(1)
