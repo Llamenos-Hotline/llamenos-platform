@@ -98,7 +98,7 @@ function validateIdentifier(name: string): void {
 }
 
 /**
- * AES-256-GCM open for the worker's `symmetricEncrypt` layout
+ * AES-256-GCM open for the crate's server-seal layout
  * (iv(12) || ciphertext || tag(16)). Deliberately NOT the worker's own
  * `lib/crypto.ts`: that is `bun:ffi` and cannot load under Playwright's Node,
  * and re-deriving it from node:crypto makes this verifier an independent

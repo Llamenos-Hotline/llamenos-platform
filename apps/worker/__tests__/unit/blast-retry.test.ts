@@ -6,8 +6,8 @@ import { blasts, blastDeliveries } from '../../db/schema'
 vi.mock('@worker/lib/crypto', () => ({
   hashPhone: vi.fn().mockReturnValue('hashed-phone'),
   hashIP: vi.fn().mockReturnValue('hashed-ip'),
-  encryptContactIdentifier: vi.fn().mockReturnValue('encrypted'),
-  decryptContactIdentifier: vi.fn().mockReturnValue('+1234567890'),
+  sealBlastSubscriber: vi.fn().mockReturnValue('encrypted'),
+  openBlastSubscriber: vi.fn().mockReturnValue('+1234567890'),
 }))
 
 vi.mock('drizzle-orm', async (importOriginal) => {
