@@ -266,6 +266,11 @@ describe('BandwidthAdapter', () => {
       expect(result.body).toContain('<Redirect')
     })
 
+    it('loops back to wait-music naming the call and its hub, or the route refuses it (#3362)', async () => {
+      const result = await adapter.handleWaitMusic('en', HOLD, 30, 90, undefined, { callSid: 'c-1', hubId: 'hub-42' })
+      expect(result.body).toContain('<Redirect redirectUrl="/api/telephony/wait-music?lang=en&amp;callSid=c-1&amp;hub=hub-42"/>')
+    })
+
     it('returns Hangup when queueTime exceeds timeout', async () => {
       const result = await adapter.handleWaitMusic('en', undefined, 95, 90)
       expect(result.contentType).toBe('application/xml')

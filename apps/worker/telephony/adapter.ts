@@ -128,6 +128,8 @@ export interface TelephonyAdapter {
   /**
    * Generate hold music / wait message for callers in queue.
    * When queueTime exceeds threshold, returns <Leave/> to trigger voicemail.
+   * `call` is for a provider whose hold loop redirects back to the wait-music
+   * route: the URL must name the call and its hub, or it is refused (#3362).
    */
   handleWaitMusic(
     lang: string,
@@ -135,6 +137,7 @@ export interface TelephonyAdapter {
     queueTime?: number,
     queueTimeout?: number,
     speechUrl?: SpeechUrlBuilder,
+    call?: { callSid: string; hubId: string },
   ): Promise<TelephonyResponse>
 
   /**

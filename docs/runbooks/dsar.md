@@ -271,6 +271,7 @@ missing from this section, so a new table cannot ship without being classified h
 | `rate_limits` | ttl | n | **R** rate-limit windows |
 | `api_rate_limits` | ttl | n | **R** rate-limit windows |
 | `captchas` | ttl | n | **R** voice-bot challenge |
+| `call_hubs` | ttl | n | **R** the hub an inbound call was accepted for, keyed by the provider's call id; deleted within about an hour |
 | `firehose_message_buffer` | ttl | C | **E** buffered inbound group messages and sender info, sealed under a window key; deleted after `buffer_ttl_days` |
 | `event_outbox` | ttl | n | **R** relay events awaiting publication |
 | `mls_pending_messages` | ttl | n | **E** pending relay payloads |

@@ -133,6 +133,7 @@ export const TABLE_LIFETIMES: Record<string, Lifetime> = {
   rate_limits: ttl('ttl-cleanup service: rate-limit window'),
   api_rate_limits: ttl('rate-limits service: window expiry'),
   captchas: ttl('ttl-cleanup service: captcha challenge TTL'),
+  call_hubs: ttl('stale-call reaper worker: CallsService.purgeExpiredCallHubs'),
   firehose_message_buffer: ttl('firehose service: buffer_ttl_days (default 7)'),
   event_outbox: ttl('event outbox: published rows are pruned (lib/event-outbox.ts)'),
   mls_pending_messages: ttl('crypto-keys service: fetch-and-delete on delivery'),

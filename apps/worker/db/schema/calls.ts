@@ -1,6 +1,7 @@
 /**
- * Calls domain tables: active calls, encrypted call history records,
- * and single-use call tokens for secure telephony callback resolution.
+ * Calls domain tables: the hub each inbound call was accepted for, active calls,
+ * encrypted call history records, and single-use call tokens for secure
+ * telephony callback resolution.
  */
 import {
   boolean,
@@ -14,6 +15,31 @@ import {
 import { sql } from 'drizzle-orm'
 import { jsonb } from '../bun-jsonb'
 import { cryptoFormatCheck, cryptoFormatColumn, CRYPTO_FORMAT_V1 } from '../crypto-format'
+import { hubs } from './settings'
+
+// ---------------------------------------------------------------------------
+// call_hubs
+// ---------------------------------------------------------------------------
+
+/**
+ * The hub an inbound call was accepted for, written by `/incoming` (#3362).
+ *
+ * A call has no `active_calls` row until it rings, so the language menu and the
+ * CAPTCHA would otherwise have no record to check a webhook's `?hub=` against.
+ * Short-lived: once a call rings it is on `active_calls` / `call_records`, and
+ * the stale-call reaper deletes these rows. No caller data.
+ */
+export const callHubs = pgTable(
+  'call_hubs',
+  {
+    callId: text('call_id').primaryKey(),
+    hubId: text('hub_id')
+      .notNull()
+      .references(() => hubs.id, { onDelete: 'cascade' }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [index('call_hubs_created_at_idx').on(table.createdAt)],
+)
 
 // ---------------------------------------------------------------------------
 // active_calls

@@ -27,6 +27,7 @@ import { getTelephonyFromService, getHubTelephonyFromService } from '@worker/lib
 import { checkWebhookReplay } from '@worker/services/webhook-replay'
 import metricsRoutes from '@worker/routes/metrics'
 import { resetWebhookRejectionDamping } from '@worker/telephony/webhook-rejection'
+import { providerAuthMonitor } from '@worker/services/provider-auth'
 import { _setLoggerConfigForTests } from '@worker/lib/logger'
 
 // Mock webhook replay protection — unit tests have no database
@@ -56,7 +57,16 @@ function makeMockAdapter(overrides?: Partial<TelephonyAdapter>): TelephonyAdapte
     webhookReplayKey: vi.fn(async (req: Request) => `${req.url}\n${await req.clone().text()}`),
     getCallRecording: vi.fn().mockResolvedValue(null),
     getRecordingAudio: vi.fn().mockResolvedValue(null),
-    parseIncomingWebhook: vi.fn().mockResolvedValue({ callSid: 'CA-incoming', callerNumber: '+15551111111', calledNumber: '+15551234567' }),
+    // The call id is the body's own, as every adapter reads it: a mid-call
+    // webhook is checked against the call it names (#3362).
+    parseIncomingWebhook: vi.fn(async (req: Request) => {
+      const named = new URLSearchParams(await req.clone().text()).get('CallSid')
+      return {
+        callSid: named ?? (new URL(req.url).pathname.endsWith('/incoming') ? 'CA-incoming' : ''),
+        callerNumber: '+15551111111',
+        calledNumber: '+15551234567',
+      }
+    }),
     parseLanguageWebhook: vi.fn().mockResolvedValue({ callSid: 'CA-lang', callerNumber: '+15551111111', digits: '1' }),
     parseCaptchaWebhook: vi.fn().mockResolvedValue({ digits: '1234', callerNumber: '+15551111111' }),
     parseCallStatusWebhook: vi.fn().mockResolvedValue({ status: 'completed' }),
@@ -109,6 +119,7 @@ function makeServices(): Services {
     },
     incidents: {
       signal: vi.fn().mockResolvedValue(undefined),
+      signalPlatform: vi.fn().mockResolvedValue(undefined),
     },
     calls: {
       resolveCallToken: vi.fn().mockResolvedValue(null),
@@ -120,6 +131,7 @@ function makeServices(): Services {
       markVoicemail: vi.fn().mockResolvedValue(undefined),
       markLeftQueue: vi.fn().mockResolvedValue(true),
       addCall: vi.fn().mockResolvedValue({ callId: 'CA-test' }),
+      recordCallHub: vi.fn().mockResolvedValue(undefined),
       createCallToken: vi.fn().mockResolvedValue('token-abc'),
       takeRingLegs: vi.fn().mockResolvedValue([]),
     },
@@ -420,6 +432,27 @@ describe('Telephony routes', () => {
   })
 
   describe('POST /incoming', () => {
+    it('records the hub the call was accepted for, before the caller can answer anything (#3362)', async () => {
+      const app = await createTestApp(adapter, services)
+      await app.request('/api/telephony/incoming', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: 'CallSid=CA-recorded',
+      })
+      expect(services.calls.recordCallHub).toHaveBeenCalledExactlyOnceWith('hub-1', 'CA-recorded')
+    })
+
+    it('records no hub for a call it refuses', async () => {
+      services.records.checkBan = vi.fn().mockResolvedValue(true)
+      const app = await createTestApp(adapter, services)
+      await app.request('/api/telephony/incoming', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: 'CallSid=CA-banned',
+      })
+      expect(services.calls.recordCallHub).not.toHaveBeenCalled()
+    })
+
     it('returns XML language menu for non-banned caller', async () => {
       const app = await createTestApp(adapter, services)
       const res = await app.request('/api/telephony/incoming', {
@@ -433,7 +466,7 @@ describe('Telephony routes', () => {
       expect(adapter.parseIncomingWebhook).toHaveBeenCalled()
       expect(adapter.handleLanguageMenu).toHaveBeenCalledWith(
         expect.objectContaining({
-          callSid: 'CA-incoming',
+          callSid: 'CA123',
           callerNumber: '+15551111111',
           hotlineName: 'Test Hotline',
           enabledLanguages: ['en', 'es'],
@@ -625,7 +658,6 @@ describe('Telephony routes', () => {
       '/wait-music',
       '/queue-exit?callSid=CA-x',
       '/voicemail-complete',
-      '/voicemail-recording?callSid=CA-x',
     ])('%s without ?hub= hangs the leg up and serves nothing', async (path) => {
       const app = await createTestApp(adapter, services)
       const res = await app.request(`/api/telephony${path}`, {
@@ -643,6 +675,143 @@ describe('Telephony routes', () => {
       expect(services.calls.markVoicemail).not.toHaveBeenCalled()
       expect(services.providerRecordings.track).not.toHaveBeenCalled()
       expect(services.captcha.submitCaptcha).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('a mid-call webhook must name the hub its call is recorded for (#3362)', () => {
+    /** Call CA-a was accepted for hub-1; CA-b for hub-2. Nothing records any other. */
+    const RECORDED: Record<string, string> = { 'CA-a': 'hub-1', 'CA-b': 'hub-2' }
+
+    /**
+     * Every mid-call route, with a callback about `callSid` naming `hub`. The
+     * language menu's URL names no call; the body does.
+     */
+    const MID_CALL: Record<string, (callSid: string, hub: string) => string> = {
+      '/language-selected': (_callSid, hub) => `/language-selected?hub=${hub}`,
+      '/captcha': (callSid, hub) => `/captcha?callSid=${callSid}&lang=en&round=0&hub=${hub}`,
+      '/wait-music': (callSid, hub) => `/wait-music?callSid=${callSid}&lang=en&hub=${hub}`,
+      '/queue-exit': (callSid, hub) => `/queue-exit?callSid=${callSid}&lang=en&hub=${hub}`,
+      '/voicemail-complete': (callSid, hub) => `/voicemail-complete?callSid=${callSid}&lang=en&hub=${hub}`,
+      '/voicemail-recording': (callSid, hub) => `/voicemail-recording?callSid=${callSid}&hub=${hub}`,
+    }
+    /** Routes that take their call and hub from the server's records, never `?hub=`, or decide the hub themselves. */
+    const NOT_HUB_NAMED = ['/incoming', '/user-answer', '/call-status', '/call-recording']
+
+    beforeEach(() => {
+      providerAuthMonitor.reset()
+      services.calls.getHubIdForCall = vi.fn(async (callSid: string) => RECORDED[callSid] ?? null)
+      adapter.deleteRecording = vi.fn().mockResolvedValue(undefined)
+    })
+
+    async function send(path: string, bodyCallSid: string) {
+      const app = await createTestApp(adapter, services)
+      return app.request(`/api/telephony${path}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: `CallSid=${bodyCallSid}&From=%2B15551111111&Digits=1`,
+      })
+    }
+
+    /** The one refusal each route gives, whatever was wrong. */
+    async function expectRefused(route: string, res: Response) {
+      if (route === '/voicemail-recording') {
+        expect(res.status).toBe(403)
+        expect(await res.json()).toEqual({ error: 'Forbidden' })
+      } else {
+        expect(res.status).toBe(200)
+        expect(await res.text()).toBe('<Response><Hangup/></Response>')
+      }
+    }
+
+    function expectNothingActedOn() {
+      for (const fn of [
+        adapter.handleIncomingCall, adapter.handleCaptchaResponse, adapter.handleVoicemail,
+        adapter.handleWaitMusic, adapter.handleVoicemailComplete, adapter.cancelRinging,
+        services.calls.addCall, services.calls.endCall, services.calls.markLeftQueue,
+        services.calls.markVoicemail, services.calls.takeRingLegs,
+        services.captcha.storeCaptcha, services.captcha.submitCaptcha,
+        services.providerRecordings.track, services.providerRecordings.trackUnaddressable,
+        services.rateLimits.checkRateLimit, services.records.checkBan,
+      ]) expect(fn).not.toHaveBeenCalled()
+    }
+
+    async function refusedCount(route: string, reason: string): Promise<number> {
+      const res = await metricsRoutes.request('/prometheus', { headers: { Authorization: 'Bearer t' } }, { METRICS_SCRAPE_TOKEN: 't' })
+      const series = `llamenos_telephony_call_hub_refused_total{route="${route}",reason="${reason}"} `
+      const line = (await res.text()).split('\n').find(l => l.startsWith(series))
+      return line ? Number(line.slice(series.length)) : 0
+    }
+
+    describe.each(Object.entries(MID_CALL))('%s', (route, path) => {
+      it('a call recorded for hub A, named as hub B, is refused and raised on hub A', async () => {
+        const before = await refusedCount(route, 'other_hub')
+        await expectRefused(route, await send(path('CA-a', 'hub-2'), 'CA-a'))
+        expectNothingActedOn()
+        expect(adapter.deleteRecording).not.toHaveBeenCalled()
+        expect(services.incidents.signal).toHaveBeenCalledExactlyOnceWith('hub-1', 'provider-auth', 'call_hub_mismatch', 1)
+        expect(services.incidents.signalPlatform).not.toHaveBeenCalled()
+        expect(await refusedCount(route, 'other_hub')).toBe(before + 1)
+      })
+
+      it('a call nothing records is refused the same way and raised on the platform', async () => {
+        const before = await refusedCount(route, 'unknown_call')
+        await expectRefused(route, await send(path('CA-unknown', 'hub-1'), 'CA-unknown'))
+        expectNothingActedOn()
+        expect(services.incidents.signalPlatform).toHaveBeenCalledExactlyOnceWith('provider-auth', 'call_hub_mismatch', 1)
+        expect(services.incidents.signal).not.toHaveBeenCalled()
+        expect(await refusedCount(route, 'unknown_call')).toBe(before + 1)
+      })
+
+      it('is still served when it names the hub the call is recorded for', async () => {
+        const res = await send(path('CA-a', 'hub-1'), 'CA-a')
+        expect(res.status).toBe(200)
+        expect(await res.text()).not.toBe('<Response><Hangup/></Response>')
+        expect(services.incidents.signal).not.toHaveBeenCalledWith(expect.anything(), 'provider-auth', expect.anything(), expect.anything())
+      })
+    })
+
+    it('guard: every mid-call route the router declares is bound to the call\'s hub', async () => {
+      const { default: telephony } = await import('@worker/routes/telephony')
+      const declared = new Set(telephony.routes.map(r => r.path).filter(p => p !== '/*' && !NOT_HUB_NAMED.includes(p)))
+      // A new route fails here until it has a callback above, and there it must refuse.
+      expect([...declared].sort()).toEqual(Object.keys(MID_CALL).sort())
+      for (const route of declared) {
+        providerAuthMonitor.reset()
+        await expectRefused(route, await send(MID_CALL[route]!('CA-a', 'hub-2'), 'CA-a'))
+      }
+      expectNothingActedOn()
+    })
+
+    it('a body naming another hub\'s call contradicts an altered URL, which some providers do not sign (#2627)', async () => {
+      // Hub A's callback, its query rewritten to hub B and hub B's call.
+      await expectRefused('/captcha', await send(MID_CALL['/captcha']!('CA-b', 'hub-2'), 'CA-a'))
+      expectNothingActedOn()
+    })
+
+    it('a body id the server does not know is another namespace, not a contradiction', async () => {
+      // Vonage's recording callback names the conversation, not the call leg.
+      const res = await send(MID_CALL['/voicemail-recording']!('CA-a', 'hub-1'), 'CON-conversation')
+      expect(res.status).toBe(200)
+      expect(services.calls.markVoicemail).toHaveBeenCalledWith('hub-1', 'CA-a')
+    })
+
+    it('deletes at the provider the audio of a recording whose call nothing records', async () => {
+      await send(MID_CALL['/voicemail-recording']!('CA-unknown', 'hub-1'), 'CA-unknown')
+      expect(adapter.deleteRecording).toHaveBeenCalledExactlyOnceWith('RE123')
+      expect(services.providerRecordings.track).not.toHaveBeenCalled()
+    })
+
+    it('keeps the audio of a recorded call whose callback URL was altered to name no call', async () => {
+      await expectRefused('/voicemail-recording', await send(MID_CALL['/voicemail-recording']!('CA-unknown', 'hub-1'), 'CA-a'))
+      expect(adapter.deleteRecording).not.toHaveBeenCalled()
+      expect(services.incidents.signal).toHaveBeenCalledExactlyOnceWith('hub-1', 'provider-auth', 'call_hub_mismatch', 1)
+      expect(services.incidents.signalPlatform).not.toHaveBeenCalled()
+    })
+
+    it('still refuses when the incident cannot be recorded', async () => {
+      services.incidents.signal = vi.fn().mockRejectedValue(new Error('db down'))
+      await expectRefused('/captcha', await send(MID_CALL['/captcha']!('CA-a', 'hub-2'), 'CA-a'))
+      expectNothingActedOn()
     })
   })
 
@@ -1396,7 +1565,7 @@ describe('Telephony routes', () => {
   describe('ALL /wait-music', () => {
     it('returns wait music XML on POST', async () => {
       const app = await createTestApp(adapter, services)
-      const res = await app.request('/api/telephony/wait-music?hub=hub-1&lang=en', {
+      const res = await app.request('/api/telephony/wait-music?hub=hub-1&callSid=CA-wait&lang=en', {
         method: 'POST',
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
         body: 'QueueTime=30',
@@ -1404,16 +1573,16 @@ describe('Telephony routes', () => {
       expect(res.status).toBe(200)
       expect(res.headers.get('Content-Type')).toContain('xml')
       // A cloud provider speaks prompts itself: no generated-speech builder.
-      expect(adapter.handleWaitMusic).toHaveBeenCalledWith('en', expect.any(Object), 30, 90, undefined)
+      expect(adapter.handleWaitMusic).toHaveBeenCalledWith('en', expect.any(Object), 30, 90, undefined, { callSid: 'CA-wait', hubId: 'hub-1' })
     })
 
     it('returns wait music XML on GET with queueTime 0', async () => {
       const app = await createTestApp(adapter, services)
-      const res = await app.request('/api/telephony/wait-music?hub=hub-1&lang=es', {
+      const res = await app.request('/api/telephony/wait-music?hub=hub-1&callSid=CA-wait&lang=es', {
         method: 'GET',
       })
       expect(res.status).toBe(200)
-      expect(adapter.handleWaitMusic).toHaveBeenCalledWith('es', expect.any(Object), 0, 90, undefined)
+      expect(adapter.handleWaitMusic).toHaveBeenCalledWith('es', expect.any(Object), 0, 90, undefined, { callSid: 'CA-wait', hubId: 'hub-1' })
     })
   })
 
@@ -1521,7 +1690,7 @@ describe('Telephony routes', () => {
   describe('POST /voicemail-complete', () => {
     it('returns thank you and hangup', async () => {
       const app = await createTestApp(adapter, services)
-      const res = await app.request('/api/telephony/voicemail-complete?hub=hub-1&lang=en', {
+      const res = await app.request('/api/telephony/voicemail-complete?hub=hub-1&callSid=CA-vm&lang=en', {
         method: 'POST',
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
         body: '',
@@ -1541,7 +1710,7 @@ describe('Telephony routes', () => {
       const urlBuilder = vi.fn().mockResolvedValue(builder)
       const withSpeech = { ...services, ivrSpeech: { urlBuilder } } as unknown as Services
       const app = await createTestApp(pbx, withSpeech)
-      const res = await app.request('http://app:3000/api/telephony/voicemail-complete?hub=hub-1&lang=fr', {
+      const res = await app.request('http://app:3000/api/telephony/voicemail-complete?hub=hub-1&callSid=CA-vm&lang=fr', {
         method: 'POST',
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
         body: '',

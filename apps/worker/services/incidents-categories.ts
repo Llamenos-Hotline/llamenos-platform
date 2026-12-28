@@ -145,6 +145,10 @@ export const INCIDENT_CATEGORIES = {
       // secret produces that signature, so the allowlist is out of date. The
       // request is still refused; this only names the cause.
       provider_allowlist_stale: 'notify',
+      // A correctly signed mid-call webhook naming a hub the call is not
+      // recorded for, or a call nobody accepted (#3362). Refused. Only the
+      // holder of provider credentials produces one.
+      call_hub_mismatch: 'notify',
       // Unattributed rejections while this hub's accepted webhooks have
       // stopped after flowing in the previous window — either the signing
       // secret or the provider IP allowlist; the evidence cannot say which.

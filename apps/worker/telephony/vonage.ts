@@ -197,7 +197,7 @@ export class VonageAdapter implements TelephonyAdapter {
         name: params.callSid,
         startOnEnter: false,
         endOnExit: false,
-        musicOnHoldUrl: ['/api/telephony/wait-music?lang=' + lang + hp],
+        musicOnHoldUrl: [`/api/telephony/wait-music?callSid=${params.callSid}&lang=${lang}${hp}`],
       },
     ])
   }
@@ -214,7 +214,7 @@ export class VonageAdapter implements TelephonyAdapter {
           name: params.callSid,
           startOnEnter: false,
           endOnExit: false,
-          musicOnHoldUrl: ['/api/telephony/wait-music?lang=' + lang + hp],
+          musicOnHoldUrl: [`/api/telephony/wait-music?callSid=${params.callSid}&lang=${lang}${hp}`],
         },
       ])
     }

@@ -242,10 +242,10 @@ export class FreeSwitchAdapter extends SipBridgeAdapter {
   }
 
   async handleVoicemail(params: VoicemailParams): Promise<TelephonyResponse> {
-    const { callerLanguage: lang, audioUrls, speechUrl, maxRecordingSeconds, hubId } = params
+    const { callerLanguage: lang, audioUrls, speechUrl, maxRecordingSeconds, callSid, hubId } = params
     const maxSeconds = maxRecordingSeconds || 120
     const speakXml = this.fsPrompt('voicemailPrompt', lang, audioUrls, speechUrl)
-    const callbackUrl = this.buildCallbackUrl('/api/telephony/voicemail-recording', hubId)
+    const callbackUrl = this.buildCallbackUrl(`/api/telephony/voicemail-recording?callSid=${encodeURIComponent(callSid)}`, hubId)
     const recordXml = `\n    <record name="voicemail_${Date.now()}.wav" error-file="silence_stream://250" beep-file="tone_stream://%(250,0,800)" limit="${maxSeconds}" action="${escapeXml(callbackUrl)}"/>`
     return this.xmlResponse(this.doc(speakXml + recordXml))
   }

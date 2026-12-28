@@ -20,6 +20,7 @@ describe('stale call reaper tick', () => {
     const resolver = vi.fn(async () => null)
     const calls = {
       reapStaleCalls: vi.fn(async () => { order.push('reap'); return 0 }),
+      purgeExpiredCallHubs: vi.fn(async () => {}),
       reconcileInProgressCalls: vi.fn(async (r: unknown) => {
         order.push('reconcile')
         expect(r).toBe(resolver)
@@ -38,6 +39,7 @@ describe('stale call reaper tick', () => {
       .mockResolvedValue({ settled: 0, live: 0, unsupported: 0, unanswered: 0 })
     const calls = {
       reapStaleCalls: vi.fn(async () => 0),
+      purgeExpiredCallHubs: vi.fn(async () => {}),
       reconcileInProgressCalls: reconcile,
     } as unknown as CallsService
 
