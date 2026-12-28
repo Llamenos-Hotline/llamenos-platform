@@ -564,10 +564,9 @@ For automated releases from CI, store these as GitHub Secrets:
 | `ANDROID_KEYSTORE_PASSWORD` | Keystore password |
 | `ANDROID_KEY_ALIAS` | Key alias (e.g., `upload`) |
 | `ANDROID_KEY_PASSWORD` | Key password |
-| `PLAY_SERVICE_ACCOUNT` | Google Play API service account credentials |
 
-The service account JSON is created in Google Cloud Console and linked to your
-Play Console account for automated publishing.
+Publishing and the live Play check need no service-account key: see
+[section 14 of the Play Console checklist](play-console-checklist.md#section-14-service-accounts-for-play-no-key-files).
 
 ### 6.5 Release tracks
 
@@ -623,7 +622,9 @@ credentials are only required for the marketing site (`site/`) deployment via
 | `ANDROID_KEYSTORE_PASSWORD` | Android Play Store release | [Section 6](#6-google-play-store-future----mobile) | When mobile ships |
 | `ANDROID_KEY_ALIAS` | Android Play Store release | [Section 6](#6-google-play-store-future----mobile) | When mobile ships |
 | `ANDROID_KEY_PASSWORD` | Android Play Store release | [Section 6](#6-google-play-store-future----mobile) | When mobile ships |
-| `PLAY_SERVICE_ACCOUNT` | Android Play Store API | [Section 6](#6-google-play-store-future----mobile) | When mobile ships |
+
+The live Play check also needs two repository **variables**, `PLAY_WIF_PROVIDER` and
+`PLAY_SERVICE_ACCOUNT_EMAIL` ([how to set them](play-console-checklist.md#let-github-actions-act-as-the-checker)).
 
 ### Verification command
 

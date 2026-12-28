@@ -397,41 +397,91 @@ This must be configured before creating the first release.
 
 ---
 
-## Section 14: Service account for Fastlane (Supply / Deliver)
+## Section 14: Service accounts for Play (no key files)
 
-These steps set up automated deployment via `fastlane supply` so future releases can be uploaded from CI without manual Play Console interaction.
+Nothing here uses a downloaded service-account key. You publish from your own machine by impersonating one service
+account, and GitHub Actions checks the live track as another through Workload Identity Federation. CI never
+uploads to Play.
 
-### Create the service account
+| Service account | Play Console access | Who can act as it |
+|---|---|---|
+| `<publisher>` | Release to testing tracks and production, manage store presence | Your Google account |
+| `<checker>` | View app information (read-only) | This repository's GitHub Actions |
 
-1. Go to [Google Play Console](https://play.google.com/console) → **Setup** → **API access**
-2. Click **Link to a Google Cloud project** (or create a new one if needed)
-3. In the linked Google Cloud Console, navigate to **IAM & Admin** → **Service Accounts**
-4. Click **+ Create Service Account**
-   - **Name:** `llamenos-fastlane`
-   - **Description:** `Fastlane Supply — automated Android release uploads`
-   - Click **Create and continue**
-5. **Grant roles:** Skip role assignment at the project level (Play Console uses its own permission system)
-6. Click **Done**
-7. Click the new service account → **Keys** tab → **Add Key** → **Create new key** → **JSON**
-8. Download the JSON key file. Keep it secure — it grants release access.
+One account can do both, but then CI holds release access. Two keep publishing off CI.
 
-### Grant access in Play Console
+### Create the accounts
 
-1. Return to Play Console → **Setup** → **API access**
-2. Under **Service accounts**, find `llamenos-fastlane` → click **Grant access**
-3. **Account permissions:** Select **Release manager** (or **Release to production, exclude devices, and use app signing by Google Play** if you want more granular control)
-4. Click **Apply**
+```bash
+gcloud services enable androidpublisher.googleapis.com iamcredentials.googleapis.com sts.googleapis.com \
+  --project=<project-id>
+gcloud iam service-accounts create <publisher> --project=<project-id>
+gcloud iam service-accounts create <checker> --project=<project-id>
+```
 
-### Set the GitHub Secret
+Give neither account a role on the Google Cloud project, and create no keys for them. Play Console has its own
+permissions: in **Users and permissions → Invite new users**, invite each account's email address and grant the
+app permissions in the table.
 
-CI never uploads to Play (store submission is local, with `fastlane supply` and the key file on your machine). The one thing CI does with this secret is read-only: `verify-release-live.yml` ("Surface 3 — Play internal track versionCode") signs in as the service account and asks Play which `versionCode` is live on the internal track.
+### Let yourself act as the publisher
 
-1. In the GitHub repo → **Settings** → **Secrets and variables** → **Actions** → **New repository secret**
-   - **Name:** `PLAY_SERVICE_ACCOUNT`
-   - **Value:** the **contents of the downloaded `.json` key file, verbatim** — paste the JSON itself (starting `{"type": "service_account", ...}`), **not** a base64-encoded copy and not a file path. The verifier reads it with `json.loads` and refuses any other shape, naming it ("it is the key file BASE64-ENCODED") rather than guessing.
-2. Click **Add secret**
+```bash
+gcloud iam service-accounts add-iam-policy-binding <publisher>@<project-id>.iam.gserviceaccount.com \
+  --project=<project-id> \
+  --member="user:<your-google-account>" \
+  --role="roles/iam.serviceAccountTokenCreator"
+```
 
-To check what you stored without printing it: `gh secret list | grep PLAY_SERVICE_ACCOUNT` shows it exists; the next **Verify Release Live** run tells you if its shape is wrong. A secret that holds base64 fails Surface 3 with `UNVERIFIED (credential)`, which says nothing about the release.
+Then sign in and test as in [android-release.md](runbooks/android-release.md#sign-in-to-publish-no-key-file).
+
+### Let GitHub Actions act as the checker
+
+"Surface 3 — Play internal track versionCode" in `verify-release-live.yml` asks Play which `versionCode` is live on
+the internal track. It reads the track and changes nothing.
+
+```bash
+gcloud iam workload-identity-pools create <pool> --project=<project-id> --location=global
+
+gcloud iam workload-identity-pools providers create-oidc <provider> \
+  --project=<project-id> --location=global --workload-identity-pool=<pool> \
+  --issuer-uri="https://token.actions.githubusercontent.com" \
+  --attribute-mapping="google.subject=assertion.sub,attribute.repository=assertion.repository" \
+  --attribute-condition="assertion.repository == '<owner>/<repo>'"
+
+gcloud iam service-accounts add-iam-policy-binding <checker>@<project-id>.iam.gserviceaccount.com \
+  --project=<project-id> \
+  --role="roles/iam.workloadIdentityUser" \
+  --member="principalSet://iam.googleapis.com/projects/<project-number>/locations/global/workloadIdentityPools/<pool>/attribute.repository/<owner>/<repo>"
+```
+
+Set two repository **variables** (Settings → Secrets and variables → Actions → Variables). Neither is a secret, and
+both appear in run logs; the provider's attribute condition is what protects the account.
+
+| Variable | Value |
+|---|---|
+| `PLAY_WIF_PROVIDER` | `projects/<project-number>/locations/global/workloadIdentityPools/<pool>/providers/<provider>` |
+| `PLAY_SERVICE_ACCOUNT_EMAIL` | `<checker>@<project-id>.iam.gserviceaccount.com` |
+
+Run **Verify Release Live** to test them. `UNVERIFIED (credential)` on Surface 3 names what to fix and says nothing
+about the release.
+
+Once it passes on your default branch, narrow the provider to that one workflow:
+
+```bash
+gcloud iam workload-identity-pools providers update-oidc <provider> \
+  --project=<project-id> --location=global --workload-identity-pool=<pool> \
+  --attribute-condition="assertion.repository == '<owner>/<repo>' && assertion.job_workflow_ref == '<owner>/<repo>/.github/workflows/verify-release-live.yml@refs/heads/<default-branch>'"
+```
+
+### Replacing a key file
+
+If an earlier setup stored a key, delete the `PLAY_SERVICE_ACCOUNT` repository secret, any key file on disk, and
+the account's keys:
+
+```bash
+gcloud iam service-accounts keys list --iam-account=<service-account-email> --managed-by=user
+gcloud iam service-accounts keys delete <key-id> --iam-account=<service-account-email>
+```
 
 ---
 
@@ -449,7 +499,7 @@ Before submitting for review (when moving from internal to closed/open track or 
 - [ ] Target audience set to 18+
 - [ ] Internal test track has at least one release uploaded
 - [ ] Play App Signing configured with Google-managed signing key
-- [ ] Service account created and `PLAY_SERVICE_ACCOUNT` secret set in GitHub as the raw key-file JSON (not base64)
+- [ ] Play service accounts set up with no key files (Section 14); `fastlane android dry_run` passes
 - [ ] Contact email `support@llamenos-platform.com` is a monitored inbox
 - [ ] Review export compliance: HPKE/AES-256-GCM qualifies for EAR encryption exemption (ENC unrestricted) — confirm before submitting for production
 - [ ] Confirm no advertising SDKs in `apps/android/app/build.gradle.kts`
@@ -470,5 +520,5 @@ Before submitting for review (when moving from internal to closed/open track or 
 **Testers can't find the app in Play Store**
 → Testers must click the internal testing opt-in link before the app appears. Share the link from the Internal testing → Testers tab.
 
-**Fastlane `supply` fails with 401**
-→ The key file may be malformed. Validate it locally: `python3 -m json.tool llamenos-fastlane-key.json`. (For the `PLAY_SERVICE_ACCOUNT` GitHub secret, the value must be that same JSON verbatim, not base64 — see "Set the GitHub Secret".)
+**Fastlane `supply` cannot authenticate**
+→ See the troubleshooting table in [android-release.md](runbooks/android-release.md#troubleshooting).

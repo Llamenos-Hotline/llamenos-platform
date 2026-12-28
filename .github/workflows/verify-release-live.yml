@@ -84,11 +84,7 @@ on:
         required: false
         type: string
       play_api_base_url:
-        description: "Override the Android Publisher API base URL (testing only, points at a local fixture server)"
-        required: false
-        type: string
-      play_service_account_json:
-        description: "Override the Play service account JSON contents (testing only — production uses secrets.PLAY_SERVICE_ACCOUNT)"
+        description: "Override the Android Publisher API base URL (testing only, points at a local fixture server; no Google token is requested or sent)"
         required: false
         type: string
       expected_versioncode_override:
@@ -96,19 +92,7 @@ on:
         required: false
         type: string
       appstoreconnect_api_base_url:
-        description: "Override the App Store Connect API base URL (testing only, points at a local fixture server)"
-        required: false
-        type: string
-      apple_api_key_base64:
-        description: "Override the base64 App Store Connect P8 key (testing only — production uses secrets.APPLE_API_KEY_BASE64)"
-        required: false
-        type: string
-      apple_api_key_id:
-        description: "Override the App Store Connect key id (testing only — production uses secrets.APPLE_API_KEY_ID)"
-        required: false
-        type: string
-      apple_api_issuer_id:
-        description: "Override the App Store Connect issuer id (testing only — production uses secrets.APPLE_API_ISSUER_ID)"
+        description: "Override the App Store Connect API base URL (testing only, points at a local fixture server; signs with a throwaway key, never the real one)"
         required: false
         type: string
       container_version_override:
@@ -429,9 +413,15 @@ jobs:
     needs: config
     if: ${{ needs.config.outputs.play-track == 'true' }}
     runs-on: ubuntu-latest
+    # id-token: this job alone exchanges GitHub's OIDC token for a Google access
+    # token that lasts about an hour (Workload Identity Federation). No key is
+    # stored anywhere. Setup: docs/play-console-checklist.md section 14.
+    permissions:
+      contents: read
+      id-token: write
     # `credential` when the check could not run because the Play credential is
-    # malformed or refused — the Summary reports that as UNVERIFIED, not as a
-    # broken release. Unset (or `release`) for every other failure.
+    # missing or refused — the Summary reports that as UNVERIFIED, not as a
+    # broken release. Unset for every other failure.
     outputs:
       failure-class: ${{ steps.query.outputs.failure-class }}
     steps:
@@ -457,33 +447,17 @@ jobs:
 
 
           class Handler(http.server.BaseHTTPRequestHandler):
-              def _send(self, obj, code=200):
-                  body = json.dumps(obj).encode()
-                  self.send_response(code)
+              def do_GET(self):
+                  found = self.path.endswith("/tracks/internal/releases")
+                  body = json.dumps(
+                      {"releases": [{"activeArtifacts": [{"versionCode": VERSION_CODE}]}]}
+                      if found else {"error": {"message": "not found"}}
+                  ).encode()
+                  self.send_response(200 if found else 404)
                   self.send_header("Content-Type", "application/json")
                   self.send_header("Content-Length", str(len(body)))
                   self.end_headers()
                   self.wfile.write(body)
-
-              def do_POST(self):
-                  if self.path == "/token":
-                      self._send({"access_token": "fixture", "token_type": "Bearer", "expires_in": 3600})
-                  elif self.path.endswith("/edits"):
-                      self._send({"id": "fixture-edit", "expiryTimeSeconds": "3600"})
-                  else:
-                      self._send({"error": "not found"}, 404)
-
-              def do_GET(self):
-                  if self.path.endswith("/tracks/internal"):
-                      self._send({"track": "internal", "releases": [
-                          {"status": "completed", "versionCodes": [VERSION_CODE]},
-                      ]})
-                  else:
-                      self._send({"error": "not found"}, 404)
-
-              def do_DELETE(self):
-                  self.send_response(204)
-                  self.end_headers()
 
               def log_message(self, *args):
                   pass
@@ -493,7 +467,7 @@ jobs:
           PYEOF
           nohup python3 /tmp/mock_play.py >/tmp/mock-play.log 2>&1 &
           for _ in $(seq 1 20); do
-            curl -sf -X POST http://127.0.0.1:8933/token -o /dev/null && break
+            curl -s http://127.0.0.1:8933/ -o /dev/null && break
             sleep 0.25
           done
 
@@ -529,30 +503,54 @@ jobs:
           echo "version_code=$VC" >> "$GITHUB_OUTPUT"
           echo "Latest release $TAG targeted versionCode $VC"
 
+      # Skipped for a testing override, so a real token is only ever sent to
+      # Google. A refusal is reported by the next step, as UNVERIFIED.
+      - name: Get a Play access token through Workload Identity Federation
+        id: auth
+        if: ${{ inputs.play_api_base_url == '' && vars.PLAY_WIF_PROVIDER != '' && vars.PLAY_SERVICE_ACCOUNT_EMAIL != '' }}
+        continue-on-error: true
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
+        with:
+          workload_identity_provider: ${{ vars.PLAY_WIF_PROVIDER }}
+          service_account: ${{ vars.PLAY_SERVICE_ACCOUNT_EMAIL }}
+          token_format: access_token
+          access_token_scopes: https://www.googleapis.com/auth/androidpublisher
+          create_credentials_file: false
+          export_environment_variables: false
+
       - name: Query live Play Console internal track and compare
         id: query
         env:
           PLAY_API_BASE: ${{ inputs.play_api_base_url || 'https://androidpublisher.googleapis.com' }}
-          PLAY_SERVICE_ACCOUNT_JSON: ${{ inputs.play_service_account_json || secrets.PLAY_SERVICE_ACCOUNT }}
+          PLAY_ACCESS_TOKEN: ${{ inputs.play_api_base_url != '' && 'fixture-token' || steps.auth.outputs.access_token }}
+          PLAY_WIF_PROVIDER: ${{ vars.PLAY_WIF_PROVIDER }}
+          PLAY_SERVICE_ACCOUNT_EMAIL: ${{ vars.PLAY_SERVICE_ACCOUNT_EMAIL }}
           EXPECTED_VC: ${{ steps.expected.outputs.version_code }}
           EXPECTED_TAG: ${{ steps.expected.outputs.tag }}
         run: |
           set -euo pipefail
           # Two different failures, kept apart on purpose:
-          #   UNVERIFIED (credential) — the check could not ask Play at all:
-          #     the secret is missing, malformed, or refused. Says nothing about
-          #     the release; the fix is the secret's value, an operator action.
+          #   UNVERIFIED (credential) — the check could not ask Play at all: no
+          #     token was issued, or Play refused it. Says nothing about the
+          #     release; the fix is the instance's Google Cloud or Play Console
+          #     setup, an operator action.
           #   SURFACE BROKEN — Play answered, and the internal track does not
           #     carry what the latest release built.
-          # Both fail the job. Only the label differs, so a bad secret is never
-          # read as a broken release, nor a broken release as a bad secret.
+          # Both fail the job. Only the label differs, so a bad credential is
+          # never read as a broken release, nor the other way round.
           unverified() {
             echo "failure-class=credential" >> "$GITHUB_OUTPUT"
             echo "::error::UNVERIFIED (credential): Play internal track — $1. This is NOT evidence about the release; the check could not run."
             exit 1
           }
-          if [ -z "${PLAY_SERVICE_ACCOUNT_JSON:-}" ]; then
-            unverified "secrets.PLAY_SERVICE_ACCOUNT is unset; refusing to report green without checking"
+          failed() {
+            echo "::error::CHECK FAILED: Play internal track — $1"
+            exit 1
+          }
+          if [ -z "$PLAY_ACCESS_TOKEN" ]; then
+            [ -n "$PLAY_WIF_PROVIDER" ] || unverified "the repository variable PLAY_WIF_PROVIDER is unset; set it to your workload identity provider's full resource name"
+            [ -n "$PLAY_SERVICE_ACCOUNT_EMAIL" ] || unverified "the repository variable PLAY_SERVICE_ACCOUNT_EMAIL is unset; set it to your service account's email"
+            unverified "Google issued no access token (its error is in the token step above): check that PLAY_WIF_PROVIDER and PLAY_SERVICE_ACCOUNT_EMAIL name existing resources, that the provider's attribute condition admits this repository and ref, that the service account grants this repository roles/iam.workloadIdentityUser, and that the IAM Service Account Credentials API is enabled"
           fi
 
           PKG=$(grep -oE 'package_name\("[^"]+"\)' apps/android/fastlane/Appfile | sed -E 's/package_name\("([^"]+)"\)/\1/')
@@ -562,122 +560,26 @@ jobs:
           fi
           echo "Package: $PKG"
 
-          printf '%s' "$PLAY_SERVICE_ACCOUNT_JSON" > /tmp/play-sa.json
-          # --break-system-packages: ubuntu-latest runners ship a
-          # PEP 668 "externally-managed-environment" system Python; this
-          # is a throwaway CI container, not a managed system, so a
-          # global pip install here is safe.
-          pip install --quiet --disable-pip-version-check --break-system-packages google-auth requests
-
-          cat > /tmp/play_check.py << 'PYEOF'
-          import base64
-          import binascii
-          import json
-          import sys
-
-          from google.auth.exceptions import GoogleAuthError, RefreshError
-          from google.auth.transport.requests import AuthorizedSession
-          from google.oauth2 import service_account
-
-          # Exit codes the shell step maps to a verdict.
-          CREDENTIAL = 3  # the secret is malformed or refused: check did not run
-          EMPTY_TRACK = 4  # Play answered: nothing on the internal track
-          REQUIRED_KEYS = ("type", "client_email", "private_key", "token_uri")
-
-          pkg, api_base = sys.argv[1], sys.argv[2]
-
-
-          def credential(msg):
-              print(msg, file=sys.stderr)
-              sys.exit(CREDENTIAL)
-
-
-          def describe_non_json(raw):
-              """Name the shape of a secret that is not JSON, without echoing it."""
-              text = raw.strip()
-              if not text:
-                  return "it is whitespace only"
-              try:
-                  decoded = json.loads(base64.b64decode(text, validate=True))
-              except (binascii.Error, ValueError, UnicodeDecodeError):
-                  decoded = None
-              if isinstance(decoded, dict):
-                  return ("it is the key file BASE64-ENCODED; store the decoded JSON "
-                          "(the contents of the downloaded .json file) instead")
-              if "{" not in text and text.endswith(".json"):
-                  return "it looks like a file path; store the file's contents, not its name"
-              return f"it is {len(text)} characters that parse as neither JSON nor base64-encoded JSON"
-
-
-          raw = open("/tmp/play-sa.json", encoding="utf-8", errors="replace").read()
-          try:
-              info = json.loads(raw)
-          except json.JSONDecodeError:
-              credential("secrets.PLAY_SERVICE_ACCOUNT is not a JSON document: "
-                         + describe_non_json(raw)
-                         + ". It must hold the service-account key file verbatim")
-          if not isinstance(info, dict):
-              credential(f"secrets.PLAY_SERVICE_ACCOUNT is JSON but a {type(info).__name__}, not a key-file object")
-          missing = [k for k in REQUIRED_KEYS if k not in info]
-          if missing or info.get("type") != "service_account":
-              credential("secrets.PLAY_SERVICE_ACCOUNT is JSON but not a service-account key file "
-                         f"(type={info.get('type')!r}, missing keys: {', '.join(missing) or 'none'})")
-          try:
-              creds = service_account.Credentials.from_service_account_info(
-                  info, scopes=["https://www.googleapis.com/auth/androidpublisher"]
-              )
-          except (ValueError, GoogleAuthError) as e:
-              credential(f"secrets.PLAY_SERVICE_ACCOUNT is a key file Google cannot load ({type(e).__name__})")
-
-          session = AuthorizedSession(creds)
-          base = f"{api_base}/androidpublisher/v3/applications/{pkg}"
-
-
-          def call(method, url):
-              try:
-                  resp = session.request(method, url, timeout=20)
-              except RefreshError as e:
-                  credential("Google refused to issue a token for secrets.PLAY_SERVICE_ACCOUNT "
-                             f"(key revoked, account disabled or deleted): {e.args[0] if e.args else type(e).__name__}")
-              if resp.status_code in (401, 403):
-                  # Not naming client_email: Actions masks the whole secret, not
-                  # its fields, and this log is public.
-                  credential("the configured service account authenticated but Play answered "
-                             f"HTTP {resp.status_code} for {pkg}: it has no Play Console access to this app")
-              resp.raise_for_status()
-              return resp
-
-
-          edit_id = call("POST", f"{base}/edits").json()["id"]
-          releases = call("GET", f"{base}/edits/{edit_id}/tracks/internal").json().get("releases", [])
-
-          try:
-              session.delete(f"{base}/edits/{edit_id}", timeout=20)
-          except Exception:
-              pass  # best-effort cleanup; unpublished edits auto-expire
-
-          codes = [int(v) for rel in releases for v in rel.get("versionCodes", [])]
-          if not codes:
-              print("no releases/versionCodes on the internal track", file=sys.stderr)
-              sys.exit(EMPTY_TRACK)
-          print(max(codes))
-          PYEOF
-
-          set +e
-          ACTUAL_VC=$(python3 /tmp/play_check.py "$PKG" "$PLAY_API_BASE" 2>/tmp/play_check.err)
-          RC=$?
-          set -e
-          REASON=$(tail -1 /tmp/play_check.err)
-          case "$RC" in
-            0) ;;
-            3) unverified "$REASON" ;;
-            4)
-              echo "::error::SURFACE BROKEN: Play internal track — $REASON (expected versionCode $EXPECTED_VC from release $EXPECTED_TAG)"
-              exit 1 ;;
-            *)
-              echo "::error::CHECK FAILED: Play internal track — could not query the Play Console API ($REASON)"
-              exit 1 ;;
+          # releases.list reads the track without opening an edit, so the check
+          # changes nothing in Play.
+          BODY=$(mktemp)
+          STATUS=$(printf 'Authorization: Bearer %s\n' "$PLAY_ACCESS_TOKEN" \
+            | curl -sS --max-time 20 -H @- -o "$BODY" -w '%{http_code}' \
+              "${PLAY_API_BASE}/androidpublisher/v3/applications/${PKG}/tracks/internal/releases") \
+            || failed "could not reach the Play Developer API"
+          DETAIL=$(jq -r '.error.message // empty' "$BODY" 2>/dev/null || true)
+          case "$STATUS" in
+            200) ;;
+            401|403) unverified "Play answered HTTP $STATUS for $PKG (${DETAIL:-no detail}): give the service account view access to this app in Play Console, and enable the Google Play Android Developer API in its Google Cloud project" ;;
+            *) failed "the Play Developer API answered HTTP $STATUS (${DETAIL:-no detail})" ;;
           esac
+
+          ACTUAL_VC=$(jq -r '[.releases[]?.activeArtifacts[]?.versionCode | tonumber] | max // empty' "$BODY") \
+            || failed "the Play Developer API answered something that is not a release list"
+          if [ -z "$ACTUAL_VC" ]; then
+            echo "::error::SURFACE BROKEN: Play internal track — no releases/versionCodes on the internal track (expected versionCode $EXPECTED_VC from release $EXPECTED_TAG)"
+            exit 1
+          fi
 
           echo "Live internal track versionCode: $ACTUAL_VC (expected $EXPECTED_VC from release $EXPECTED_TAG)"
           if [ "$ACTUAL_VC" != "$EXPECTED_VC" ]; then
@@ -784,13 +686,20 @@ jobs:
       - name: Query live TestFlight build and compare
         env:
           ASC_API_BASE: ${{ inputs.appstoreconnect_api_base_url || 'https://api.appstoreconnect.apple.com' }}
-          APPLE_API_KEY_BASE64: ${{ inputs.apple_api_key_base64 || secrets.APPLE_API_KEY_BASE64 }}
-          APPLE_API_KEY_ID: ${{ inputs.apple_api_key_id || secrets.APPLE_API_KEY_ID }}
-          APPLE_API_ISSUER_ID: ${{ inputs.apple_api_issuer_id || secrets.APPLE_API_ISSUER_ID }}
+          # A testing override gets a throwaway key: a token signed with the
+          # real one is only ever sent to Apple.
+          FIXTURE: ${{ inputs.appstoreconnect_api_base_url != '' }}
+          APPLE_API_KEY_BASE64: ${{ inputs.appstoreconnect_api_base_url == '' && secrets.APPLE_API_KEY_BASE64 || '' }}
+          APPLE_API_KEY_ID: ${{ inputs.appstoreconnect_api_base_url == '' && secrets.APPLE_API_KEY_ID || '' }}
+          APPLE_API_ISSUER_ID: ${{ inputs.appstoreconnect_api_base_url == '' && secrets.APPLE_API_ISSUER_ID || '' }}
           EXPECTED_BN: ${{ steps.expected.outputs.build_number }}
           EXPECTED_TAG: ${{ steps.expected.outputs.tag }}
         run: |
           set -euo pipefail
+          if [ "$FIXTURE" = "true" ]; then
+            APPLE_API_KEY_ID=fixture APPLE_API_ISSUER_ID=fixture
+            APPLE_API_KEY_BASE64=$(openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 | base64 -w0)
+          fi
           if [ -z "${APPLE_API_KEY_BASE64:-}" ] || [ -z "${APPLE_API_KEY_ID:-}" ] || [ -z "${APPLE_API_ISSUER_ID:-}" ]; then
             echo "::error::SURFACE BROKEN: TestFlight — no App Store Connect API credential is fully configured (secrets.APPLE_API_KEY_BASE64 / APPLE_API_KEY_ID / APPLE_API_ISSUER_ID); refusing to report green without checking"
             exit 1
@@ -1031,11 +940,11 @@ jobs:
                 VERIFIED+=("$ID")
                 echo "| $ID | yes | ✅ verified live |" >> "$SUMMARY"
               elif [ "$RESULT" = "failure" ] && [ "$(jq -r --arg id "$ID" '.[$id].outputs["failure-class"] // empty' <<< "$NEEDS_JSON")" = "credential" ]; then
-                # The check could not run (credential malformed or refused).
+                # The check could not run (credential missing or refused).
                 # Still fails the aggregate — an unchecked surface is never
                 # green — but it is not reported as a broken release.
                 UNVERIFIED+=("$ID")
-                echo "| $ID | yes | ⚠️ UNVERIFIED — credential malformed or refused (operator: fix the secret; see the job log) |" >> "$SUMMARY"
+                echo "| $ID | yes | ⚠️ UNVERIFIED — credential missing or refused (operator: the job log names what to fix) |" >> "$SUMMARY"
               else
                 BROKEN+=("$ID=$RESULT")
                 echo "| $ID | yes | ❌ $RESULT |" >> "$SUMMARY"
@@ -1058,7 +967,7 @@ jobs:
           fi
 
           if [ "${#UNVERIFIED[@]}" -gt 0 ]; then
-            echo "::error::Internal Availability NOT VERIFIED (credential malformed or refused, the check could not run): ${UNVERIFIED[*]}"
+            echo "::error::Internal Availability NOT VERIFIED (credential missing or refused, the check could not run): ${UNVERIFIED[*]}"
           fi
           if [ "${#BROKEN[@]}" -gt 0 ]; then
             echo "::error::Internal Availability BROKEN: ${BROKEN[*]}"
