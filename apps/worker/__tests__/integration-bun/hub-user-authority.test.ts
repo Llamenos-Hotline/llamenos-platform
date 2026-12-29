@@ -57,10 +57,10 @@ const DATABASE_URL = requireDatabaseUrl()
 const db = createDatabase(DATABASE_URL)
 const audit = new AuditService(db)
 const KEK = 'a'.repeat(64)
-const identity = new IdentityService(db, undefined, KEK)
+const identity = new IdentityService(db, undefined, KEK, '1a'.repeat(32))
 const svc = {
   identity,
-  ...createSettingsDomain(db),
+  ...createSettingsDomain(db, undefined, '1a'.repeat(32)),
   audit,
   cases: new CasesService(db),
 }

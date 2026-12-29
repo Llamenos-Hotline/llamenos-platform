@@ -20,8 +20,6 @@ import {
   authHeaders,
   createUserViaApi,
   listPlatformAuditLogViaApi,
-  deleteUserViaApi,
-  apiPost,
   readJsonResponse,
   simulatedClientIp,
   updateUserViaApi,
@@ -338,11 +336,8 @@ When('another member asks to register a passkey', async ({ request, world }) => 
   getS(world).otherRegistration = await registrationOptions(request, world, await createUserViaApi(request))
 })
 
-When("the member's account is removed and created again with the same public key", async ({ request, world }) => {
-  const { pubkey, name, phone } = memberOf(world)
-  await deleteUserViaApi(request, pubkey)
-  const { status } = await apiPost(request, '/users', { pubkey, name, phone, roleIds: ['role-volunteer'] })
-  expect(status).toBe(201)
+When("the member's stored user handle is cleared", async ({ world }) => {
+  await TestDB.clearWebAuthnUserHandle(memberOf(world).pubkey)
 })
 
 Then("the member's two registrations carry the same {int}-byte user handle", async ({ world }, length: number) => {

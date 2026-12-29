@@ -183,7 +183,28 @@ missing from this section, so a new table cannot ship without being classified h
 | `audit_log` | category:audit_log | V | **R** action, actor pubkey, `details` (plain JSON), hash chain |
 | `audit_chain_heads` | child | n | **R** one row per chain: its key (hub id or `:platform`), last seq and tip hash (#3363). The purge never deletes the tip, so the head stays true. No person, no content |
 | `audit_user_keys` | owned:user | V | **E** per-user audit key, sealed |
-| `erased_actors` | owned:platform | V | **D** keyed digest (`HMAC_SECRET`) of the pubkey of an account whose erasure deleted its `users` row. Kept so the erased check still answers "erased" and the pubkey is never given a new audit key (#3672). Not reversible, and it holds no name or content |
+| `erased_actors` | owned:platform | V | **D** keyed digest (`HMAC_SECRET`) of the pubkey of an identity whose account was erased or removed (#3672, #4185). Kept so the erased check still answers "erased" and the key is never given a new audit key, a new user row or a new audit chain: every path that creates a user refuses it with "this identity was erased; enrol with a new key". Written in the transaction that ends the account, whichever path ends it (see "Paths that end or begin a user row"). Not reversible, and it holds no name or content |
+
+#### Paths that end or begin a user row
+
+Erasure is final for a key (#4185). Whatever ends a `users` row leaves the `erased_actors` marker in the same
+transaction, and whatever creates one refuses a key that carries it. `apps/worker/__tests__/unit/user-lifecycle-guard.test.ts`
+fails when a path deletes a `users` row outside `removeUserRow` (which writes the marker), or inserts one without
+refusing an erased key first.
+
+| Path | Ends or begins | Marker |
+|---|---|---|
+| `ErasureService.executeErasure`, delete mode | ends: row deleted (kept and shredded when the user has a sigchain) | written by `removeUserRow` |
+| `ErasureService.executeErasure`, anonymise mode | ends: row shredded in place | written by `markErasedActor` |
+| `HubService.purgeHub` | ends: deletes the users that belonged only to the purged hub | written by `removeUserRow`, in the purge's transaction |
+| `IdentityService.deleteUser` (the dev surface only) | ends: row deleted | written by `removeUserRow` |
+| `IdentityService.reset`, `IdentityService.testSkipAdminSeed` (the secret-gated dev resets only) | ends: all rows bulk-cleared | deliberately unmarked: a fixture reset is not an account erasure; the reset surface clears its fixture markers separately |
+| `createUser` (admin add), `redeemInvite`, `bootstrapAdmin` | begins | refused |
+| `ensureInit`, `ensurePlatformAdmin`, `ensureSampleAccounts` (the reset, startup and sample seeder) | begins | refused; a startup `ADMIN_PUBKEY` that was erased is logged and not created |
+
+A person who comes back enrols through a normal invite, which generates a new identity key. The secret-gated dev
+surface forgets the markers of its own fixture accounts (the reset's admin, the sample cast) when it tears them down;
+no route a user reaches does.
 
 ### Records (cases, events, contacts)
 

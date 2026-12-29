@@ -51,14 +51,14 @@ export interface SettingsDomainServices {
   platformSettings: PlatformSettingsService
 }
 
-export function createSettingsDomain(db: Database, serverKek?: string): SettingsDomainServices {
+export function createSettingsDomain(db: Database, serverKek?: string, hmacSecret?: string): SettingsDomainServices {
   const hubSettings = new HubSettingsService(db)
   const providerConfig = new ProviderConfigService(db, serverKek)
   return {
     // Audits only as 'system', whose details need no per-user audit key.
     settingsBootstrap: new SettingsBootstrapService(db, new AuditService(db)),
     hubSettings,
-    hubs: new HubService(db),
+    hubs: new HubService(db, hmacSecret),
     hubStorage: new HubStorageService(db),
     roles: new RolesService(db, new GroupKeysService(db)),
     spamSettings: new SpamSettingsService(db, hubSettings),

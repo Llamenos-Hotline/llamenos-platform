@@ -41,10 +41,10 @@ import { CATALOG_VERSION, DEFAULT_ROLES, expandPermissions } from '@shared/permi
 import { requireDatabaseUrl } from '../helpers/database-url'
 
 const db = createDatabase(requireDatabaseUrl())
-const settings = createSettingsDomain(db)
+const settings = createSettingsDomain(db, undefined, '1a'.repeat(32))
 const chain = new HubChainService(db, new GroupKeysService(db))
 const KEK = 'a'.repeat(64)
-const identity = new IdentityService(db, undefined, KEK)
+const identity = new IdentityService(db, undefined, KEK, '1a'.repeat(32))
 const erasure = new ErasureService(db, undefined, '1a'.repeat(32))
 const audit = new AuditService(db)
 

@@ -208,6 +208,9 @@ dev.post('/test-reset-no-admin', async (c) => {
   // Delete the admin volunteer that the reset's ensureInit() already created
   if (c.env.ADMIN_PUBKEY) {
     await services.identity.deleteUser(c.env.ADMIN_PUBKEY).catch(() => {})
+    // Removing a user leaves the marker every creation path refuses (#4185); this is the reset's
+    // own admin, which the next reset puts back, not a person who was erased.
+    await services.erasure.forgetFixtureMarkers([c.env.ADMIN_PUBKEY])
   }
   return c.json({ ok: true })
 })
@@ -746,10 +749,15 @@ dev.delete('/test-seed-sample', async (c) => {
   const denied = devRouteDenied(c)
   if (denied) return denied
   const services = c.get('services')
-  await services.hubs.purgeHub(SAMPLE_HUB.id, services.hubBlobs)
-  for (const account of sampleIdentities(c.env)) {
-    await services.identity.deleteUser(account.pubkey).catch(() => {})
+  const cast = sampleIdentities(c.env).map(account => account.pubkey)
+  await services.hubs.purgeHub(SAMPLE_HUB.id, services.hubBlobs, { keepUsers: cast })
+  for (const pubkey of cast) {
+    await services.identity.deleteUser(pubkey).catch(() => {})
   }
+  // Removing a user leaves the marker every creation path refuses (#4185). The cast's keys live
+  // for this process only and are meant to be seeded again; forgetting their markers is
+  // teardown of the fixtures, not a way back for an erased person.
+  await services.erasure.forgetFixtureMarkers(cast)
   return c.json({ ok: true })
 })
 

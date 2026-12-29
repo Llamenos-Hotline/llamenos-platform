@@ -57,6 +57,9 @@ import { requireDatabaseUrl } from '../helpers/database-url'
  * under test must still come from the real factory, so it is loaded as
  * `importActual` rather than imported.
  */
+/** HMAC_SECRET of the services `freshHubDb` builds: the key of every erased-actor marker they write (#4185). */
+export const HMAC_SECRET = '1a'.repeat(32)
+
 const database = () => vi.importActual<typeof import('../../db')>('../../db')
 
 const REPO_ROOT = path.resolve(__dirname, '../../../..')
@@ -254,15 +257,15 @@ export function freshHubDb(name: string): FreshHubDb {
       sql = postgres(urlFor(DB_NAME), { max: 2, types: { temporalAsText } })
       const { openDatabase } = await database()
       const db = openDatabase(urlFor(DB_NAME), { name: `shred-test:${name}`, max: 4, idleTimeout: 0, acquireTimeoutMs: 10_000 })
-      const identity = new IdentityService(db, undefined, 'a'.repeat(64))
+      const identity = new IdentityService(db, undefined, 'a'.repeat(64), HMAC_SECRET)
       const audit = new AuditService(db)
       const erasure = new ErasureService(db, {
         deleteEnvelopeMirrors: (fileIds) =>
           new HubShredService(db, blobStorage).deleteBlobEnvelopeMirrors(fileIds),
-      }, '1a'.repeat(32))
+      }, HMAC_SECRET)
       dbRef.db = db
       dbRef.raw = sql
-      Object.assign(dbRef, createSettingsDomain(db))
+      Object.assign(dbRef, createSettingsDomain(db, undefined, HMAC_SECRET))
       dbRef.identity = identity
       dbRef.audit = audit
       dbRef.erasure = erasure

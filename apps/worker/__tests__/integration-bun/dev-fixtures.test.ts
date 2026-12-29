@@ -24,7 +24,7 @@
  *   bun run test:worker:integration-bun -- dev-fixtures
  * Requires DATABASE_URL with migrations applied (#2912).
  */
-import { afterAll, describe, expect, it } from 'bun:test'
+import { afterAll, afterEach, describe, expect, it } from 'bun:test'
 import { and, eq, inArray } from 'drizzle-orm'
 import { Hono } from 'hono'
 import { ed25519, x25519 } from '@noble/curves/ed25519.js'
@@ -69,6 +69,13 @@ const services = createServices(db, {
 
 const createdUsers: string[] = []
 const createdHubs: string[] = []
+
+// A purge of the sample hub deletes the cast members that belong to it alone, and a deleted user is
+// marked erased for good (#4185). The cast's keys are this process's fixtures and the next test seeds
+// them again, so their markers go with the test, as the dev teardown route forgets them.
+afterEach(async () => {
+  await services.erasure.forgetFixtureMarkers(sampleIdentities(ENV).map(a => a.pubkey))
+})
 
 afterAll(async () => {
   if (createdHubs.length > 0) await db.delete(hubs).where(inArray(hubs.id, createdHubs))
