@@ -12,21 +12,23 @@
  * after it (`holdHubForKeyWrite`): a write racing the shred either commits
  * before the shred starts deleting, and is deleted with the rest, or waits and
  * is refused `hub_shredded`.
- * A format-1 envelope is not written by a service that could forget that lock:
- * the tables holding one carry a trigger (`hub_shred_write_guard`, migration
- * 20261228123013) that takes the same lock shared and refuses a live envelope on
- * a shredded hub, so a note, file, call record, case or contact written around the
- * shred is either cleared by it or refused (#3666).
+ * No write path has to remember that lock: every table the shred clears or deletes
+ * carries a trigger (migration 20261229011658) that takes it shared and then reads
+ * the hub's status. A live format-1 envelope is refused on a shredded hub
+ * (`hub_shred_write_guard`), so a note, file, call record, case or contact written
+ * around the shred is either cleared by it or refused (#3666). A new row of a table
+ * the shred deletes is refused while the shred is pending and after it
+ * (`hub_shred_row_guard`, #4150), so no credential, recovery path or bearer secret
+ * is put back.
  * The statement set is not written here — it is *derived* from
  * HUB_SHRED_TARGETS, whose HubScope type admits exactly two predicate shapes,
  * both of which bind the hub id. Cross-hub reach is unrepresentable, not
  * merely tested against.
  */
-import { and, eq, inArray, sql } from 'drizzle-orm'
+import { and, eq, inArray, sql, type SQL } from 'drizzle-orm'
 import type { Database } from '../db'
 import { activeCalls, callRecords, envelopeRevocationJobs } from '../db/schema'
 import {
-  HUB_KEY_MATERIAL_TABLES,
   HUB_SHRED_TARGETS,
   type EnvelopeClearValue,
   type HubScope,
@@ -39,7 +41,7 @@ import { lockHubChainExclusive } from './hub-chain'
 import type { ProviderMediaEraser } from './provider-recordings'
 import { HubNotFoundError, ServiceError } from './service-error'
 import { createLogger } from '../lib/logger'
-import { isDeadlockError } from '../lib/db-errors'
+import { retryingDeadlocks } from '../lib/retry'
 
 const logger = createLogger('services.hub-shred')
 
@@ -79,15 +81,6 @@ export class HubShredIncompleteError extends ServiceError {
     this.name = 'HubShredIncompleteError'
   }
 }
-
-/**
- * How often the shred's transaction runs when PostgreSQL picks it as the loser of
- * a lock cycle. A writer that locked a row before reaching the write guard's
- * lock, and the shred waiting for that row while holding the lock, are such a
- * cycle; the loser either is the writer, whose request fails and is refused on
- * retry, or the shred, which has changed nothing and runs again.
- */
-const SHRED_DEADLOCK_ATTEMPTS = 3
 
 export interface ShredOptions {
   /**
@@ -213,7 +206,7 @@ export class HubShredService {
     const affected = (result: unknown): number =>
       (result as unknown as { count?: number }).count ?? 0
 
-    await this.transactionRetryingDeadlocks(hubId, async (tx) => {
+    await retryingDeadlocks(() => this.db.transaction(async (tx) => {
       // A retried attempt starts from nothing: the one that lost changed nothing.
       fileIds = []
       sealedFileCount = 0
@@ -224,8 +217,8 @@ export class HubShredService {
       // holding it have committed by the time it is granted.
       await lockHubChainExclusive(tx, hubId)
 
-      // Collect the file ids under the lock, because routes/uploads.ts mirrors
-      // every file's envelopes into object storage and the mirror outlives the
+      // Collect the file ids under the lock: routes/uploads.ts used to mirror every
+      // file's envelopes into object storage, and such a mirror outlives the
       // database column.
       const fileRows = await tx.execute<{ id: string }>(sql`
         SELECT f.id FROM files f WHERE f.hub_id = ${hubId}
@@ -337,27 +330,12 @@ export class HubShredService {
           .returning({ id: envelopeRevocationJobs.id })
         mirrorMarkerId = marker?.id ?? null
       }
-    })
+    }), (attempt) => logger.warn('Hub shred lost a lock cycle; running it again', { hubId, attempt }))
 
     await this.deleteBlobsAfterCommit(hubId, executedBy, audit, fileIds, mirrorMarkerId, sealedFileCount)
 
     logger.info('Hub shredded', { hubId, rowsAffected, fileMirrors: fileIds.length })
     return { rowsAffected }
-  }
-
-  private async transactionRetryingDeadlocks(
-    hubId: string,
-    work: Parameters<Database['transaction']>[0],
-  ): Promise<void> {
-    for (let attempt = 1; ; attempt++) {
-      try {
-        await this.db.transaction(work)
-        return
-      } catch (err) {
-        if (attempt >= SHRED_DEADLOCK_ATTEMPTS || !isDeadlockError(err)) throw err
-        logger.warn('Hub shred lost a lock cycle; running it again', { hubId, attempt })
-      }
-    }
   }
 
   /**
@@ -416,9 +394,9 @@ export class HubShredService {
   }
 
   /**
-   * routes/uploads.ts mirrors every file's envelopes into object storage. The
-   * database column is not the only copy: clearing it alone leaves a fully
-   * usable wrap in RustFS, so the shred would be a lie.
+   * A store written before #4151 holds a mirror of every file's envelopes (nothing
+   * writes or reads them now). Clearing the column alone would leave a fully usable
+   * wrap in the object store, so the shred would be a lie.
    */
   async deleteBlobEnvelopeMirrors(fileIds: string[]): Promise<void> {
     if (!this.blobStorage) {
@@ -431,11 +409,9 @@ export class HubShredService {
   }
 
   /**
-   * Completeness assertion: zero in-scope rows of any `clear-envelopes` target
-   * in HUB_SHRED_TARGETS may retain a value, and no row of
-   * HUB_KEY_MATERIAL_TABLES may remain for the hub. (The other `delete-rows`
-   * targets are not re-counted here.) Returns the surviving tables and
-   * table.column entries.
+   * Completeness assertion, over HUB_SHRED_TARGETS: no in-scope row of a
+   * `delete-rows` target may remain, and no `clear-envelopes` column may hold a
+   * value. Returns the surviving tables and table.column entries.
    */
   async verifyShredded(
     hubId: string,
@@ -443,37 +419,23 @@ export class HubShredService {
   ): Promise<{ complete: true } | { complete: false; residue: string[] }> {
     const db = tx ?? this.db
     const residue: string[] = []
-
-    for (const table of HUB_KEY_MATERIAL_TABLES) {
-      const keyRows = await db.execute(sql`
-        SELECT COUNT(*) AS cnt FROM ${sql.identifier(table)} WHERE hub_id = ${hubId}
-      `)
-      if (Number((keyRows[0] as { cnt: string }).cnt) > 0) residue.push(table)
+    const remains = async (table: string, predicate: SQL): Promise<boolean> => {
+      const [row] = await db.execute<{ cnt: string }>(sql`SELECT COUNT(*) AS cnt FROM ${sql.identifier(table)} WHERE ${predicate}`)
+      return Number(row.cnt) > 0
     }
 
     for (const target of HUB_SHRED_TARGETS) {
-      if (target.kind !== 'clear-envelopes') continue
+      if (target.kind === 'audit-shred') continue
       const predicate = scopePredicate(target.scope, hubId)
+      if (target.kind === 'delete-rows') {
+        if (await remains(target.table, predicate)) residue.push(target.table)
+        continue
+      }
       for (const [column, value] of Object.entries(target.columns)) {
-        if (value === 'NULL') {
-          const rows = await db.execute(sql`
-            SELECT COUNT(*) AS cnt FROM ${sql.identifier(target.table)}
-            WHERE ${predicate} AND ${sql.identifier(column)} IS NOT NULL
-          `)
-          if (Number((rows[0] as { cnt: string }).cnt) > 0) {
-            residue.push(`${target.table}.${column}`)
-          }
-        } else {
-          const rows = await db.execute(sql`
-            SELECT COUNT(*) AS cnt FROM ${sql.identifier(target.table)}
-            WHERE ${predicate}
-              AND ${sql.identifier(column)} IS NOT NULL
-              AND ${sql.identifier(column)}::text NOT IN ('[]', 'null')
-          `)
-          if (Number((rows[0] as { cnt: string }).cnt) > 0) {
-            residue.push(`${target.table}.${column}`)
-          }
-        }
+        const live = value === 'NULL'
+          ? sql`${sql.identifier(column)} IS NOT NULL`
+          : sql`${sql.identifier(column)} IS NOT NULL AND ${sql.identifier(column)}::text NOT IN ('[]', 'null')`
+        if (await remains(target.table, sql`${predicate} AND ${live}`)) residue.push(`${target.table}.${column}`)
       }
     }
 
