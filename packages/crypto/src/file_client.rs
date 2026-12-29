@@ -420,6 +420,12 @@ pub struct VerifyReport {
     pub failed_step: Option<&'static str>,
     pub steps: Vec<VerifyStep>,
     pub uploader_kind: String,
+    /// The device key the signature was checked against (the sealed summary's
+    /// `uploader_device`). Whether it was an active device of the uploader's user
+    /// chain when it signed is a sigchain question this crate cannot answer from
+    /// a file row: the host asks it of the verified chain, and a UI that says
+    /// "verified" must not drop that question.
+    pub uploader_device: String,
 }
 
 /// Verifies a stored file end to end, tolerating a bad segment so that the
@@ -501,14 +507,24 @@ impl VerifySession {
                 }
             })
         });
-        let signature = if served.uploader_kind.as_deref() == Some("server") {
-            VerifyStep {
-                step: STEP_SIGNATURE,
-                status: "skipped",
-                code: Some("uploader_is_server".to_string()),
+        // The row's `uploaderKind` is served, not signed, so it never selects a
+        // skip by itself: a server-sealed file carries no signature and no
+        // device, and a row that says "server" yet carries either is refused.
+        let kind = served.uploader_kind.as_deref().unwrap_or("device");
+        let signature = match kind {
+            "server" if served.signature.is_none() && served.uploader_device.is_none() => {
+                VerifyStep {
+                    step: STEP_SIGNATURE,
+                    status: "skipped",
+                    code: Some("uploader_is_server".to_string()),
+                }
             }
-        } else {
-            step(STEP_SIGNATURE, {
+            "server" => VerifyStep {
+                step: STEP_SIGNATURE,
+                status: "fail",
+                code: Some("uploader_kind_mismatch".to_string()),
+            },
+            "device" => step(STEP_SIGNATURE, {
                 (|| -> Result<(), String> {
                     let sig = served
                         .signature
@@ -518,6 +534,12 @@ impl VerifySession {
                         .uploader_device
                         .as_deref()
                         .ok_or_else(|| "signature_missing".to_string())?;
+                    // The key that verifies the signature is the one the SEALED
+                    // summary names, never only the one the row serves: a row
+                    // re-pointed at another key (and re-signed by it) is refused.
+                    if device != self.open.summary.uploader_device {
+                        return Err("uploader_device_mismatch".to_string());
+                    }
                     let root_hex = served
                         .merkle_root
                         .as_deref()
@@ -541,7 +563,12 @@ impl VerifySession {
                     )
                     .map_err(code_of)
                 })()
-            })
+            }),
+            _ => VerifyStep {
+                step: STEP_SIGNATURE,
+                status: "fail",
+                code: Some("uploader_kind_unknown".to_string()),
+            },
         };
         let aead = step(
             STEP_AEAD,
@@ -567,10 +594,8 @@ impl VerifySession {
             verified,
             failed_step,
             steps,
-            uploader_kind: served
-                .uploader_kind
-                .clone()
-                .unwrap_or_else(|| "device".to_string()),
+            uploader_kind: kind.to_string(),
+            uploader_device: self.open.summary.uploader_device.clone(),
         }
     }
 }
@@ -692,10 +717,37 @@ mod tests {
         let mut other = row.clone();
         other["uploaderDevice"] = serde_json::json!(pk(&device(9)));
         assert_eq!(verify(&other, &cts).failed_step, Some(STEP_SIGNATURE));
+        // The row re-pointed at another device that re-signed the same root:
+        // the signature is valid, but not by the device the sealed summary names.
+        let other_seed = device(9).signing_seed;
+        let mut repointed = row.clone();
+        let root = hex32("root", row["merkleRoot"].as_str().unwrap()).unwrap();
+        let sh = hex32("summaryHash", row["summaryHash"].as_str().unwrap()).unwrap();
+        repointed["uploaderDevice"] = serde_json::json!(pk(&device(9)));
+        repointed["signature"] = serde_json::json!(hex::encode(
+            sign_file(&other_seed, HUB, FILE, &root, &sh).unwrap()
+        ));
+        let r = verify(&repointed, &cts);
+        assert_eq!(r.steps[2].code.as_deref(), Some("uploader_device_mismatch"));
+        assert_eq!(r.failed_step, Some(STEP_SIGNATURE));
+        // A row that says "server" yet carries a signature, and an unknown kind.
+        let mut liar = row.clone();
+        liar["uploaderKind"] = serde_json::json!("server");
+        assert_eq!(
+            verify(&liar, &cts).steps[2].code.as_deref(),
+            Some("uploader_kind_mismatch")
+        );
+        let mut odd = row.clone();
+        odd["uploaderKind"] = serde_json::json!("robot");
+        assert_eq!(
+            verify(&odd, &cts).steps[2].code.as_deref(),
+            Some("uploader_kind_unknown")
+        );
         // A server-sealed file is reported honestly, never as verified by a device.
         let mut server = row.clone();
         server["uploaderKind"] = serde_json::json!("server");
         server["signature"] = serde_json::Value::Null;
+        server["uploaderDevice"] = serde_json::Value::Null;
         let r = verify(&server, &cts);
         assert!(!r.verified);
         assert_eq!(r.failed_step, None);
