@@ -430,3 +430,187 @@ describe.skipIf(knopeVersion !== `knope ${KNOPE_PIN}`)(`prepare-release with kno
     expect(notes.match(/^- /gm)).toHaveLength(DESCRIPTIONS.length + 1) // + the 0.1.0 bullet
   })
 })
+
+/**
+ * knope-release-pr.yml prepares the release on the newest release-ready commit, which is often
+ * older than main. It used to run THAT commit's copy of the release tooling, so #4194's fix to
+ * the notes did nothing in the workflow: every run still checked out 35ae413b7, whose
+ * notes-scope.ts predates it, and failed on `feat: #3729 rules 1–3 …` (#4193, second round).
+ *
+ * These run the workflow's own `run:` blocks, in its order, on a repository where the tested
+ * commit S carries the tooling as it was before #4194 and main (T, after S) carries today's:
+ * record the tooling commit on main, check out S, take main's tooling, then the steps that use it.
+ */
+describe("the release is prepared with main's tooling, not the tested commit's (#4193)", () => {
+  const PREPARE_YML = join(ROOT, '.github/workflows/knope-release-pr.yml')
+  const steps = (Bun.YAML.parse(readFileSync(PREPARE_YML, 'utf8')) as {
+    jobs: Record<string, { steps: { name?: string; run?: string }[] }>
+  }).jobs['prepare-release'].steps
+  const stepScript = (name: string): string => {
+    const run = steps.find((s) => s.name === name)?.run
+    if (!run) throw new Error(`knope-release-pr.yml has no "${name}" step with a run: block`)
+    return run
+  }
+  const SUBJECT = 'feat: #3729 rules 1–3 — replay path (part of #3729) (#4037)'
+
+  /** notes-scope.ts as it was before #4194: a description's leading `#` is written as is. */
+  const preFixTooling = (): string => {
+    const current = readFileSync(join(ROOT, 'scripts/release/notes-scope.ts'), 'utf8')
+    const fix = /return text\.startsWith\('#'\) \? .+ : text\n/
+    if (!fix.test(current)) throw new Error("changelogText no longer escapes a leading '#' the way this fixture expects")
+    return current.replace(fix, 'return text\n')
+  }
+
+  /** The real extra sections, and the real prepare-release steps short of the commit, push and PR. */
+  const knopeToml = (retitled = ''): string => {
+    const real = readFileSync(join(ROOT, 'knope.toml'), 'utf8')
+    const sections = real.slice(real.indexOf('extra_changelog_sections'), real.indexOf(']\n', real.indexOf('extra_changelog_sections')) + 2)
+    return (
+      `[package]\nversioned_files = ["package.json"]\nchangelog = "CHANGELOG.md"\n${sections}\n${retitled}\n[changes]\nignore_conventional_commits = true\n\n` +
+      ['git switch -c release', 'bun scripts/release/notes-scope.ts changesets', null, 'bun scripts/release/notes-scope.ts verify']
+        .map((command, i) => (i === 0 ? '[[workflows]]\nname = "prepare-release"\n\n' : '') + `[[workflows.steps]]\ntype = ${command === null ? '"PrepareRelease"' : `"Command"\ncommand = "${command}"`}\n`)
+        .join('\n')
+    )
+  }
+
+  interface Prepared {
+    dir: string
+    tested: string
+    /** Runs one workflow step's `run:` block as the runner does (`bash -e {0}`), from the checkout. */
+    step: (name: string, env?: Record<string, string>) => { passed: boolean; output: string }
+    git: (...args: string[]) => string
+  }
+
+  /**
+   * Base (tagged v0.1.0) → S, the tested commit: `mainCommits[0]` on pre-#4194 tooling → T, main:
+   * today's tooling and `mainToml(S)` as knope.toml. Leaves the checkout where the workflow has it
+   * after the second actions/checkout: on S, with T recorded as the tooling commit; then takes
+   * main's tooling unless `takeMainTooling` is false (the workflow before this fix).
+   */
+  function prepare(tested: { subject: string; paths: string[] }, mainToml: (s: string) => string, takeMainTooling = true): Prepared {
+    const dir = tmpDir('notes-tooling-')
+    repos.push(dir)
+    const temp = join(dir, '.runner-temp')
+    const run = (cmd: string[], env: Record<string, string> = {}) => {
+      const r = Bun.spawnSync(cmd, { cwd: dir, env: { ...ENV, ...env }, stderr: 'pipe' })
+      return { passed: r.exitCode === 0, stdout: r.stdout.toString().trim(), output: r.stdout.toString() + r.stderr.toString() }
+    }
+    const git = (...args: string[]): string => {
+      const r = run(['git', '-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', '-c', 'tag.gpgsign=false', ...args])
+      if (!r.passed) throw new Error(`git ${args.join(' ')}: ${r.output}`)
+      return r.stdout
+    }
+    const write = (path: string, content: string): void => {
+      mkdirSync(dirname(join(dir, path)), { recursive: true })
+      writeFileSync(join(dir, path), content)
+    }
+    const step = (name: string, env: Record<string, string> = {}) => {
+      mkdirSync(temp, { recursive: true })
+      const file = join(temp, 'step.sh')
+      writeFileSync(file, stepScript(name))
+      const r = run(['bash', '-e', file], { RUNNER_TEMP: temp, ...env })
+      return { passed: r.passed, output: r.output }
+    }
+
+    git('init', '-q', '-b', 'main')
+    // The runner's temp directory is outside the checkout; here it is ignored instead.
+    write('.git/info/exclude', '.runner-temp/\n')
+    write('scripts/release/notes-scope.ts', preFixTooling())
+    write('knope.toml', knopeToml())
+    write('package.json', '{"name":"x","version":"0.1.0"}\n')
+    write('CHANGELOG.md', '# Changelog\n\n## 0.1.0\n\n- init\n')
+    git('add', '.')
+    git('commit', '-q', '-m', 'chore: base')
+    git('tag', 'v0.1.0')
+    for (const path of tested.paths) write(path, 'changed\n')
+    git('add', '.')
+    git('commit', '-q', '-m', tested.subject)
+    const s = git('rev-parse', 'HEAD')
+    write('scripts/release/notes-scope.ts', readFileSync(join(ROOT, 'scripts/release/notes-scope.ts'), 'utf8'))
+    write('knope.toml', mainToml(s))
+    git('add', '.')
+    git('commit', '-q', '-m', "chore(release): a description starting with '#' survives knope into the notes (#4194)")
+
+    // On main, as the first checkout leaves it.
+    const output = join(temp, 'output')
+    mkdirSync(temp, { recursive: true })
+    writeFileSync(output, '')
+    const recorded = step('Record the release tooling commit', { GITHUB_OUTPUT: output })
+    if (!recorded.passed) throw new Error(recorded.output)
+    const tooling = /^sha=(.*)$/m.exec(readFileSync(output, 'utf8'))?.[1] ?? ''
+    expect(tooling).toBe(git('rev-parse', 'HEAD'))
+    git('-c', 'advice.detachedHead=false', 'checkout', '-q', s)
+    if (takeMainTooling) {
+      const taken = step("Run main's release tooling on the tested commit", { TOOLING_SHA: tooling })
+      if (!taken.passed) throw new Error(taken.output)
+    }
+    return { dir, tested: s, step, git }
+  }
+
+  const changeset = (dir: string): string => {
+    const r = Bun.spawnSync(['bun', 'scripts/release/notes-scope.ts', 'changesets'], { cwd: dir, env: ENV, stderr: 'pipe' })
+    if (r.exitCode !== 0) throw new Error(r.stderr.toString())
+    const out = r.stdout.toString()
+    const file = /→ (\S+\.md)$/m.exec(out)?.[1]
+    if (!file) throw new Error(`no changeset written: ${out}`)
+    return readFileSync(file, 'utf8')
+  }
+
+  test('a description starting with `#` reaches the changeset escaped, as main writes it', () => {
+    const fixed = prepare({ subject: SUBJECT, paths: ['apps/worker/f.ts'] }, () => knopeToml())
+    expect(changeset(fixed.dir)).toContain('\n# \\#3729 rules 1–3 — replay path (part of #3729) (#4037)\n')
+
+    // The tested commit's own copy writes the `#` that knope then drops: what every run did.
+    const before = prepare({ subject: SUBJECT, paths: ['apps/worker/f.ts'] }, () => knopeToml(), false)
+    expect(changeset(before.dir)).toContain('\n# #3729 rules 1–3 — replay path (part of #3729) (#4037)\n')
+  })
+
+  test('main\'s tooling never enters the index, so the release commit cannot carry it', () => {
+    const p = prepare({ subject: SUBJECT, paths: ['apps/worker/f.ts'] }, () => knopeToml())
+    expect(p.git('diff', '--cached', '--name-only')).toBe('')
+    expect(p.git('diff', '--name-only').split('\n').sort()).toEqual(['scripts/release/notes-scope.ts'])
+    expect(p.git('rev-parse', 'HEAD')).toBe(p.tested)
+  })
+
+  test('a retitle added on main clears `check` for an older tested commit, as its error message promises', () => {
+    const subject = 'chore(worker): add a retry to the call router'
+    const retitled = (s: string) => `[package.retitled_commits]\n"${s.slice(0, 12)}" = "fix(worker)"\n`
+    const fixed = prepare({ subject, paths: ['apps/worker/lib/call-router.ts'] }, (s) => knopeToml(retitled(s)))
+    const passed = fixed.step('No commit type drops a shipped change', { LAST_TAG: 'v0.1.0' })
+    expect(passed.output).toContain('No commit in v0.1.0..HEAD would drop a shipped change')
+    expect(passed.passed).toBe(true)
+
+    const before = prepare({ subject, paths: ['apps/worker/lib/call-router.ts'] }, (s) => knopeToml(retitled(s)), false)
+    const refused = before.step('No commit type drops a shipped change', { LAST_TAG: 'v0.1.0' })
+    expect(refused.passed).toBe(false)
+    expect(refused.output).toContain('`apps/worker/lib/call-router.ts`')
+  })
+
+  test('an unrecorded tooling commit stops the job instead of preparing with the tested commit\'s tooling', () => {
+    const p = prepare({ subject: SUBJECT, paths: ['apps/worker/f.ts'] }, () => knopeToml(), false)
+    const r = p.step("Run main's release tooling on the tested commit", { TOOLING_SHA: '' })
+    expect(r.passed).toBe(false)
+    expect(r.output).toContain('No release tooling commit was recorded')
+  })
+
+  // The whole of it, with the pinned knope: the workflow's "Prepare release PR" step runs
+  // `knope prepare-release` (changesets → PrepareRelease → verify) on the tested commit.
+  describe.skipIf(knopeVersion !== `knope ${KNOPE_PIN}`)(`with knope ${KNOPE_PIN}`, () => {
+    test('the Prepare release PR step passes verify, and the bullet keeps its `#`', () => {
+      const p = prepare({ subject: SUBJECT, paths: ['apps/worker/f.ts'] }, () => knopeToml())
+      const prepared = p.step('Prepare release PR', { GITHUB_TOKEN: 'unused' })
+      expect(prepared.output).toContain('All 1 release-note entry is in CHANGELOG.md exactly as expected')
+      expect(prepared.passed).toBe(true)
+      expect(readFileSync(join(p.dir, 'CHANGELOG.md'), 'utf8')).toContain('\n- \\#3729 rules 1–3 — replay path (part of #3729) (#4037)\n')
+      // knope staged only what PrepareRelease rewrote; the tooling stays a working-tree change.
+      expect(p.git('diff', '--cached', '--name-only').split('\n').filter(Boolean).sort()).toEqual(['CHANGELOG.md', 'package.json'])
+    })
+
+    test('without main\'s tooling the same step fails exactly as run 52468997563 did', () => {
+      const p = prepare({ subject: SUBJECT, paths: ['apps/worker/f.ts'] }, () => knopeToml(), false)
+      const prepared = p.step('Prepare release PR', { GITHUB_TOKEN: 'unused' })
+      expect(prepared.passed).toBe(false)
+      expect(prepared.output).toContain('"#3729 rules 1–3 — replay path (part of #3729) (#4037)" appears 0× under "### Features"')
+    })
+  })
+})
