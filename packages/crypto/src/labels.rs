@@ -595,6 +595,10 @@ pub const LABEL_V2_INDEX_COMMIT: &str = "llamenos:v2-index-commit:v1";
 /// Index-key wrap to an epoch public key: HPKE `info` and AAD prefix (wire spec §2.9, D7).
 pub const LABEL_V2_INDEX_WRAP: &str = "llamenos:v2-index-wrap:v1";
 
+/// HKDF salt of a tier's key commitment: what every header of the tier must
+/// open to (#3674, wire spec §2.2).
+pub const LABEL_V2_DEK_COMMIT: &str = "llamenos:v2-dek-commit:v1";
+
 // =============================================================================
 // LABEL REGISTRY — every label string at a fixed index (u8).
 //
@@ -822,6 +826,8 @@ pub const LABEL_REGISTRY: &[&str] = &[
     LABEL_V2_FILE_SEGMENT, // 135
     // 136: Uploader signature over a file (#3245, files spec §5)
     LABEL_V2_FILE_SIG, // 136
+    // 137: A tier's key commitment (#3674, wire spec §2.2)
+    LABEL_V2_DEK_COMMIT, // 137
 ];
 
 /// Look up a label string by its registry index.

@@ -5,7 +5,8 @@
 //! AES-256-GCM-sealed with the **content AAD**:
 //!
 //! ```text
-//! blob        = u16be(format) ‖ nonce(12) ‖ AES-256-GCM(DEK, pad(pt), content_aad)
+//! commit      = HKDF-SHA256(salt = L_V2_DEK_COMMIT, ikm = DEK, info = content_aad)   // 32 B
+//! blob        = u16be(format) ‖ commit ‖ nonce(12) ‖ AES-256-GCM(DEK, pad(pt), content_aad ‖ commit)
 //! content_aad = lp(L_V2_CONTENT) ‖ u16be(format) ‖ lp(hub) ‖ lp(type_ref) ‖ lp(doc)
 //!             ‖ u8(tier) ‖ u32be(schema_version)
 //! ```
@@ -26,9 +27,19 @@
 //! A **re-wrap** ([`rewrap_header`]) keeps the DEK and the blob and replaces one
 //! header (#2961 A4, D5): revocation, definition changes and the #2947
 //! reconciliation all run through it, one compare-and-set row at a time.
+//!
+//! **Key commitment (#3674).** The server holds no key, so it cannot tell a
+//! header that wraps the tier's DEK from one that wraps another: readers do.
+//! The seal writes `commit` into the blob, where the blob's AEAD binds it, and
+//! every DEK a header opens to is checked against it — before the content is
+//! opened and before the key is wrapped again. A header for another key is
+//! `header_key_mismatch`.
 
+use hkdf::Hkdf;
 use hpke::rand_core::CryptoRng;
 use serde::{Deserialize, Serialize};
+use sha2::Sha256;
+use subtle::ConstantTimeEq;
 use zeroize::Zeroizing;
 
 use crate::crypto_format::{suite, CRYPTO_FORMAT_V2};
@@ -38,7 +49,7 @@ use crate::hpke_envelope::{decode_hex_exact, decode_hex_min, HpkeEnvelope};
 use crate::hub_chain::ChainHead;
 use crate::id_profile::check_id;
 use crate::kem;
-use crate::labels::{LABEL_V2_CONTENT, LABEL_V2_DEK_WRAP, LABEL_V2_HEADER};
+use crate::labels::{LABEL_V2_CONTENT, LABEL_V2_DEK_COMMIT, LABEL_V2_DEK_WRAP, LABEL_V2_HEADER};
 
 pub(crate) fn rej(code: &'static str, detail: impl Into<String>) -> CryptoError {
     CryptoError::V2Rejected {
@@ -214,7 +225,7 @@ pub struct Header {
 #[serde(deny_unknown_fields)]
 pub struct SealedTier {
     pub tier: u8,
-    /// `hex(u16be(format) ‖ nonce ‖ ct ‖ tag)`.
+    /// `hex(u16be(format) ‖ commit ‖ nonce ‖ ct ‖ tag)`.
     pub blob: String,
     pub headers: Vec<Header>,
 }
@@ -255,6 +266,28 @@ pub(crate) fn header_aad(
     a.extend_from_slice(&head.seq.to_be_bytes());
     a.extend_from_slice(&head_hash);
     Ok(a)
+}
+
+// ── Key commitment (#3674) ──
+
+/// Bytes of a tier's key commitment.
+pub const COMMIT_LEN: usize = 32;
+
+/// `HKDF-SHA256(salt = L_V2_DEK_COMMIT, ikm = DEK, info = content_aad)`. The
+/// content AAD binds the document and the tier, so a commitment is of one key
+/// for one tier.
+fn dek_commit(dek: &[u8; 32], caad: &[u8]) -> Result<[u8; COMMIT_LEN], CryptoError> {
+    let mut commit = [0u8; COMMIT_LEN];
+    Hkdf::<Sha256>::new(Some(LABEL_V2_DEK_COMMIT.as_bytes()), dek)
+        .expand(caad, &mut commit)
+        .map_err(|_| CryptoError::EncryptionFailed("key commitment derivation failed".into()))?;
+    Ok(commit)
+}
+
+/// The blob's AEAD AAD: the content AAD, then the commitment the blob carries,
+/// so neither can be swapped.
+fn blob_aad(caad: &[u8], commit: &[u8; COMMIT_LEN]) -> Vec<u8> {
+    [caad, commit].concat()
 }
 
 fn check_recipient_format(row_format: u32, r: &Recipient) -> Result<(), CryptoError> {
@@ -352,9 +385,11 @@ pub(crate) fn seal_tier_with_rng<R: CryptoRng>(
     })?);
     let mut nonce = [0u8; 12];
     rng.fill_bytes(&mut nonce);
-    let packed = aes256gcm_encrypt_with_nonce(&dek, &nonce, &padded, &caad)?;
-    let mut blob = Vec::with_capacity(2 + packed.len());
+    let commit = dek_commit(&dek, &caad)?;
+    let packed = aes256gcm_encrypt_with_nonce(&dek, &nonce, &padded, &blob_aad(&caad, &commit))?;
+    let mut blob = Vec::with_capacity(2 + COMMIT_LEN + packed.len());
     blob.extend_from_slice(&format_u16(format)?.to_be_bytes());
+    blob.extend_from_slice(&commit);
     blob.extend_from_slice(&packed);
     let headers = recipients
         .iter()
@@ -381,11 +416,14 @@ fn check_header_shape(tier: Tier, header: &Header) -> Result<(), CryptoError> {
     Ok(())
 }
 
-/// Open a header's DEK.
+/// Open a header's DEK, and check it is the key `commit` names: the only way
+/// the crate takes a DEK out of a header, so no open and no re-wrap skips the
+/// check (#3674).
 fn open_dek(
     format: u32,
     doc: &DocRef,
     tier: Tier,
+    commit: &[u8; COMMIT_LEN],
     header: &Header,
     secret: &ReaderSecret<'_>,
 ) -> Result<(Vec<u8>, Zeroizing<[u8; 32]>), CryptoError> {
@@ -410,14 +448,23 @@ fn open_dek(
         ct: header.ct.clone(),
     };
     let dek = kem::open_key(format, secret.sk, LABEL_V2_DEK_WRAP, &haad, &env)?;
+    if !bool::from(dek_commit(&dek, &caad)?.ct_eq(commit)) {
+        return Err(rej(
+            "header_key_mismatch",
+            format!(
+                "the header to hk {} rid {} epoch {} wraps a key that is not the key of tier {} of {}/{}",
+                header.hk, header.rid, header.epoch, header.tier, doc.type_ref, doc.doc
+            ),
+        ));
+    }
     Ok((caad, dek))
 }
 
 /// Bytes a blob carries besides its padded plaintext: the format prefix, the
-/// nonce and the GCM tag.
-const BLOB_OVERHEAD: usize = 2 + 12 + 16;
+/// key commitment, the nonce and the GCM tag.
+pub const BLOB_OVERHEAD: usize = 2 + COMMIT_LEN + 12 + 16;
 
-/// Whether `len` is the byte length of a padded blob: `2 + 12 + 2^k + 16`
+/// Whether `len` is the byte length of a padded blob: `2 + 32 + 12 + 2^k + 16`
 /// with `k ≥ 9` (§1.3, §2.6). Every blob [`seal_tier`] writes has one, so a
 /// stored length never says more than the bucket the plaintext fell in.
 pub fn is_padded_blob_len(len: usize) -> bool {
@@ -425,16 +472,22 @@ pub fn is_padded_blob_len(len: usize) -> bool {
         .is_some_and(|b| b >= crate::padding::MIN_BUCKET && b.is_power_of_two())
 }
 
-/// Split a blob into its format prefix and AES-GCM part, refusing a length
-/// that is not a padding bucket (`padding_bucket`) and a prefix that differs
-/// from the row's column (`format_mismatch`).
-fn blob_body(format: u32, blob_hex: &str) -> Result<Vec<u8>, CryptoError> {
+/// A blob, split: its key commitment and its AES-GCM part.
+struct Blob {
+    commit: [u8; COMMIT_LEN],
+    body: Vec<u8>,
+}
+
+/// Split a blob, refusing a length that is not a padding bucket
+/// (`padding_bucket`) and a format prefix that differs from the row's column
+/// (`format_mismatch`).
+fn parse_blob(format: u32, blob_hex: &str) -> Result<Blob, CryptoError> {
     let blob = decode_hex_min("blob", blob_hex, BLOB_OVERHEAD)?;
     if !is_padded_blob_len(blob.len()) {
         return Err(rej(
             "padding_bucket",
             format!(
-                "a {}-byte blob is not 2 + 12 + 2^k + 16 bytes with k >= 9",
+                "a {}-byte blob is not 2 + 32 + 12 + 2^k + 16 bytes with k >= 9",
                 blob.len()
             ),
         ));
@@ -446,7 +499,18 @@ fn blob_body(format: u32, blob_hex: &str) -> Result<Vec<u8>, CryptoError> {
             format!("the blob says format {prefix}, the row says {format}"),
         ));
     }
-    Ok(blob[2..].to_vec())
+    let mut commit = [0u8; COMMIT_LEN];
+    commit.copy_from_slice(&blob[2..2 + COMMIT_LEN]);
+    Ok(Blob {
+        commit,
+        body: blob[2 + COMMIT_LEN..].to_vec(),
+    })
+}
+
+/// The key commitment a blob carries, hex: what a re-wrap or an added reader
+/// of its tier is checked against.
+pub fn blob_commit(format: u32, blob_hex: &str) -> Result<String, CryptoError> {
+    Ok(hex::encode(parse_blob(format, blob_hex)?.commit))
 }
 
 /// Open one tier with the secret of one of its headers' recipients.
@@ -458,9 +522,13 @@ pub fn open_tier(
     header: &Header,
     secret: &ReaderSecret<'_>,
 ) -> Result<Zeroizing<Vec<u8>>, CryptoError> {
-    let body = blob_body(format, blob_hex)?;
-    let (caad, dek) = open_dek(format, doc, tier, header, secret)?;
-    let padded = Zeroizing::new(aes256gcm_decrypt(&dek, &body, &caad)?);
+    let blob = parse_blob(format, blob_hex)?;
+    let (caad, dek) = open_dek(format, doc, tier, &blob.commit, header, secret)?;
+    let padded = Zeroizing::new(aes256gcm_decrypt(
+        &dek,
+        &blob.body,
+        &blob_aad(&caad, &blob.commit),
+    )?);
     // Past the AEAD every fault is the one opaque `decryption_failed`: a padding
     // fault in authenticated bytes must not be told apart from a wrong key.
     let plaintext = crate::padding::unpad(&padded).map_err(|_| CryptoError::DecryptionFailed)?;
@@ -468,18 +536,22 @@ pub fn open_tier(
 }
 
 /// Re-wrap: open `header`'s DEK with `secret` and wrap the SAME DEK to
-/// `to`, binding `head`. The blob is untouched (#2961 A4, D5).
+/// `to`, binding `head`. The blob is untouched (#2961 A4, D5). `commit` is the
+/// tier's ([`blob_commit`]): a `header` wrapping another key is
+/// `header_key_mismatch`, so the new header never carries it on (#3674).
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn rewrap_header(
     format: u32,
     doc: &DocRef,
     tier: Tier,
+    commit: &str,
     header: &Header,
     secret: &ReaderSecret<'_>,
     to: &Recipient,
     head: &ChainHead,
 ) -> Result<Header, CryptoError> {
     crate::rng::with_os_rng(|rng| {
-        rewrap_header_with_rng(format, doc, tier, header, secret, to, head, rng)
+        rewrap_header_with_rng(format, doc, tier, commit, header, secret, to, head, rng)
     })
 }
 
@@ -488,6 +560,7 @@ pub(crate) fn rewrap_header_with_rng<R: CryptoRng>(
     format: u32,
     doc: &DocRef,
     tier: Tier,
+    commit: &str,
     header: &Header,
     secret: &ReaderSecret<'_>,
     to: &Recipient,
@@ -495,7 +568,8 @@ pub(crate) fn rewrap_header_with_rng<R: CryptoRng>(
     rng: &mut R,
 ) -> Result<Header, CryptoError> {
     check_head(head)?;
-    let (caad, dek) = open_dek(format, doc, tier, header, secret)?;
+    let commit = hash32("commit", commit)?;
+    let (caad, dek) = open_dek(format, doc, tier, &commit, header, secret)?;
     wrap_dek(format, &caad, tier, &dek, to, head, rng)
 }
 
@@ -542,8 +616,8 @@ pub(crate) mod tests {
         let (ska, a) = group(&"11".repeat(16), 1);
         let (skb, b) = group(&"22".repeat(16), 3);
         let t = seal_tier(2, &doc(), Tier::Hub, b"tag names", &[a, b], &head()).unwrap();
-        // 2 + 12 + 512 + 16 bytes
-        assert_eq!(t.blob.len(), 2 * (2 + 12 + 512 + 16));
+        // 2 + 32 + 12 + 512 + 16 bytes
+        assert_eq!(t.blob.len(), 2 * (2 + 32 + 12 + 512 + 16));
         assert_eq!(&t.blob[..4], "0002");
         for (h, sk) in t.headers.iter().zip([&ska, &skb]) {
             let s = ReaderSecret { format: 2, sk };
@@ -594,15 +668,17 @@ pub(crate) mod tests {
         let (sk, a) = group(&"11".repeat(16), 1);
         let t = seal_tier(2, &doc(), Tier::Hub, b"x", &[a], &head()).unwrap();
         let s = ReaderSecret { format: 2, sk: &sk };
-        let (caad, dek) = open_dek(2, &doc(), Tier::Hub, &t.headers[0], &s).unwrap();
+        let commit = parse_blob(2, &t.blob).unwrap().commit;
+        let (caad, dek) = open_dek(2, &doc(), Tier::Hub, &commit, &t.headers[0], &s).unwrap();
         // A determined nonce, derived from the AAD so the source holds no constant
         // for one; it is not the seal's random nonce, and need not be.
         let digest = <sha2::Sha256 as sha2::Digest>::digest(&caad);
         let nonce: [u8; 12] = digest[..12].try_into().unwrap();
         // A bucket-sized body whose length prefix overruns it: the blob passes
         // the bucket rule and fails only once authenticated.
-        let packed = aes256gcm_encrypt_with_nonce(&dek, &nonce, &[0xffu8; 512], &caad).unwrap();
-        let unpadded = format!("0002{}", hex::encode(packed));
+        let aad = blob_aad(&caad, &commit);
+        let packed = aes256gcm_encrypt_with_nonce(&dek, &nonce, &[0xffu8; 512], &aad).unwrap();
+        let unpadded = format!("0002{}{}", hex::encode(commit), hex::encode(packed));
         assert!(matches!(
             open_tier(2, &doc(), Tier::Hub, &unpadded, &t.headers[0], &s),
             Err(CryptoError::DecryptionFailed)
@@ -611,15 +687,23 @@ pub(crate) mod tests {
 
     #[test]
     fn a_blob_whose_length_is_not_a_padding_bucket_is_refused_before_any_key() {
-        // §1.3, §2.6 (#3370 item 1): `2 + 12 + 2^k + 16`, k >= 9, and nothing else.
-        assert!(is_padded_blob_len(542));
-        assert!(is_padded_blob_len(2 + 12 + 4096 + 16));
-        for len in [0, 30, 541, 543, 2 + 12 + 256 + 16, 2 + 12 + 768 + 16, 1053] {
+        // §1.3, §2.6 (#3370 item 1): `2 + 32 + 12 + 2^k + 16`, k >= 9, and nothing else.
+        assert!(is_padded_blob_len(574));
+        assert!(is_padded_blob_len(BLOB_OVERHEAD + 4096));
+        for len in [
+            0,
+            62,
+            542,
+            573,
+            575,
+            BLOB_OVERHEAD + 256,
+            BLOB_OVERHEAD + 768,
+        ] {
             assert!(!is_padded_blob_len(len), "{len}");
         }
         let (sk, a) = group(&"11".repeat(16), 1);
         let t = seal_tier(2, &doc(), Tier::Hub, b"x", &[a], &head()).unwrap();
-        assert_eq!(t.blob.len(), 2 * 542);
+        assert_eq!(t.blob.len(), 2 * 574);
         let s = ReaderSecret { format: 2, sk: &sk };
         let short = &t.blob[..t.blob.len() - 2];
         let long = format!("{}00", t.blob);
@@ -656,6 +740,7 @@ pub(crate) mod tests {
         // The blob prefix differs from the column.
         let s = ReaderSecret { format: 2, sk: &sk };
         let relabelled = format!("0001{}", &t.blob[4..]);
+        assert_eq!(relabelled.len(), t.blob.len());
         assert_eq!(
             open_tier(2, &doc(), Tier::Hub, &relabelled, &t.headers[0], &s)
                 .unwrap_err()
@@ -693,7 +778,18 @@ pub(crate) mod tests {
         };
         let mut new_head = head();
         new_head.seq = 9;
-        let h = rewrap_header(2, &doc(), Tier::Pii, &t1.headers[0], &s, &b, &new_head).unwrap();
+        let commit = blob_commit(2, &t1.blob).unwrap();
+        let h = rewrap_header(
+            2,
+            &doc(),
+            Tier::Pii,
+            &commit,
+            &t1.headers[0],
+            &s,
+            &b,
+            &new_head,
+        )
+        .unwrap();
         assert_eq!(h.epoch, 2);
         let sb = ReaderSecret {
             format: 2,
@@ -703,6 +799,57 @@ pub(crate) mod tests {
             &*open_tier(2, &doc(), Tier::Pii, &t1.blob, &h, &sb).unwrap(),
             b"same"
         );
+    }
+
+    /// #3674: a header that wraps another key than the tier's — what only a
+    /// reader can tell — is refused by an open and by a re-wrap alike.
+    #[test]
+    fn a_header_for_another_key_is_refused_on_open_and_rewrap() {
+        let (sk, a) = group(&"11".repeat(16), 1);
+        let (_, b) = group(&"11".repeat(16), 2);
+        let seal = |pt: &[u8]| {
+            seal_tier(2, &doc(), Tier::Pii, pt, std::slice::from_ref(&a), &head()).unwrap()
+        };
+        let (tier, other) = (seal(b"content"), seal(b"content"));
+        // The other write's header: the same document, tier, reader, epoch and
+        // head, so it opens — to another DEK.
+        let wrong = &other.headers[0];
+        let s = ReaderSecret { format: 2, sk: &sk };
+        let commit = blob_commit(2, &tier.blob).unwrap();
+        assert_ne!(commit, blob_commit(2, &other.blob).unwrap());
+        assert_eq!(
+            open_tier(2, &doc(), Tier::Pii, &tier.blob, wrong, &s)
+                .unwrap_err()
+                .code(),
+            "header_key_mismatch"
+        );
+        let rewrap = |h: &Header| rewrap_header(2, &doc(), Tier::Pii, &commit, h, &s, &b, &head());
+        assert_eq!(rewrap(wrong).unwrap_err().code(), "header_key_mismatch");
+        rewrap(&tier.headers[0]).unwrap();
+        // The commitment is bound into the blob's AAD: swapped for the other
+        // key's, the header that matches it still opens nothing.
+        let swapped = format!(
+            "{}{}{}",
+            &tier.blob[..4],
+            blob_commit(2, &other.blob).unwrap(),
+            &tier.blob[4 + 2 * COMMIT_LEN..]
+        );
+        assert!(matches!(
+            open_tier(2, &doc(), Tier::Pii, &swapped, wrong, &s),
+            Err(CryptoError::DecryptionFailed)
+        ));
+    }
+
+    /// The commitment is `HKDF(DEK, label, content AAD)`, and the content AAD
+    /// names the tier: one key commits differently under another tier.
+    #[test]
+    fn the_commitment_binds_the_key_and_the_tier() {
+        let dek = [7u8; 32];
+        let summary = content_aad(2, &doc(), Tier::Summary).unwrap();
+        let fields = content_aad(2, &doc(), Tier::Fields).unwrap();
+        let c = dek_commit(&dek, &summary).unwrap();
+        assert_ne!(c, dek_commit(&dek, &fields).unwrap());
+        assert_ne!(c, dek_commit(&[8u8; 32], &summary).unwrap());
     }
 
     #[test]

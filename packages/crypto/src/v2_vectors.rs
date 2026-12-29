@@ -363,6 +363,32 @@ pub(crate) fn generate_sealed_document() -> Value {
     }
     let (tier, pt, t) = sealed_tiers[0].clone();
     let h0 = t.headers[0].clone();
+    let commit = sealed::blob_commit(2, &t.blob).unwrap();
+    // The same plaintext sealed again to the same readers: its headers bind
+    // the same header AAD and wrap another DEK (#3674). Its own seeded
+    // stream, so no step's randomness moves.
+    let mut r_other = rng("llamenos v2 vectors: sealed-document other key");
+    let other =
+        f.kr.seal_tier_with_rng(&d, tier, &pt, &groups, &[], &mut r_other)
+            .unwrap();
+    let h_other = other.headers[0].clone();
+    steps.push(bad(
+        "a header wrapping another DEK than the blob commits to",
+        "openTier",
+        open_step(2, &d, tier, &t.blob, std::slice::from_ref(&h_other)),
+        "header_key_mismatch",
+    ));
+    let swapped = format!(
+        "0002{}{}",
+        sealed::blob_commit(2, &other.blob).unwrap(),
+        &t.blob[4 + 2 * sealed::COMMIT_LEN..]
+    );
+    steps.push(bad(
+        "the blob's commitment swapped for another DEK's",
+        "openTier",
+        open_step(2, &d, tier, &swapped, std::slice::from_ref(&h0)),
+        "header_key_mismatch",
+    ));
 
     // Each bound field swapped in turn.
     let swap_doc = |f: &dyn Fn(&mut DocRef)| {
@@ -449,21 +475,21 @@ pub(crate) fn generate_sealed_document() -> Value {
         open_step(2, &d, tier, &t.blob, std::slice::from_ref(&hx)),
         "invalid_format",
     ));
-    // §1.3, §2.6 (#3370 item 1): a blob is `2 + 12 + 2^k + 16` bytes with
+    // §1.3, §2.6 (#3370 item 1): a blob is `2 + 32 + 12 + 2^k + 16` bytes with
     // k >= 9, refused as `padding_bucket` before any key is tried.
-    assert_eq!(t.blob.len(), 2 * 542);
+    assert_eq!(t.blob.len(), 2 * 574);
     steps.push(named(
         ok(
             "openTier",
             open_step(2, &d, tier, &t.blob, std::slice::from_ref(&h0)),
             json!({"plaintextHex": hex::encode(&pt)}),
         ),
-        "a 542-byte blob: the 512-byte bucket exactly",
+        "a 574-byte blob: the 512-byte bucket exactly",
     ));
     steps.push(bad(
-        "a 541-byte blob: one byte short of the 512-byte bucket",
+        "a 573-byte blob: one byte short of the 512-byte bucket",
         "openTier",
-        open_step(2, &d, tier, &t.blob[..2 * 541], std::slice::from_ref(&h0)),
+        open_step(2, &d, tier, &t.blob[..2 * 573], std::slice::from_ref(&h0)),
         "padding_bucket",
     ));
     // §2.1 (#3370 item 2): the header kind is `hk`. A header naming it `rk`,
@@ -478,7 +504,7 @@ pub(crate) fn generate_sealed_document() -> Value {
         "invalid_format",
     ));
     steps.push(bad(
-        "a 543-byte blob: one byte past the 512-byte bucket",
+        "a 575-byte blob: one byte past the 512-byte bucket",
         "openTier",
         open_step(
             2,
@@ -559,6 +585,7 @@ pub(crate) fn generate_sealed_document() -> Value {
         2,
         &d,
         tier,
+        &commit,
         &h0,
         &sealed::ReaderSecret {
             format: 2,
@@ -604,9 +631,15 @@ pub(crate) fn generate_sealed_document() -> Value {
     ));
 
     steps.push(bad(
+        "a re-wrap from a header wrapping another DEK than the blob commits to",
+        "rewrap",
+        json!({"format": 2, "doc": d, "tier": tier, "commit": commit, "header": h_other, "to": {"kind": "purpose", "subject": "admin"}}),
+        "header_key_mismatch",
+    ));
+    steps.push(bad(
         "a header re-wrapped to another group, which would be a new reader",
         "rewrap",
-        json!({"format": 2, "doc": d, "tier": tier, "header": rewrapped, "to": {"kind": "purpose", "subject": "members"}}),
+        json!({"format": 2, "doc": d, "tier": tier, "commit": commit, "header": rewrapped, "to": {"kind": "purpose", "subject": "members"}}),
         "rewrap_new_reader",
     ));
     // #3716 ruling 2 (#4035): without `via`, a re-wrap opens the tier only
@@ -622,13 +655,13 @@ pub(crate) fn generate_sealed_document() -> Value {
     steps.push(bad(
         "a re-wrap of a header this device cannot open, on a thread tier whose admin header it holds",
         "rewrap",
-        json!({"format": 2, "doc": message, "tier": "message", "header": fabricated, "to": {"kind": "purpose", "subject": "members"}}),
+        json!({"format": 2, "doc": message, "tier": "message", "commit": commit, "header": fabricated, "to": {"kind": "purpose", "subject": "members"}}),
         "no_held_epoch",
     ));
     steps.push(bad(
         "a re-wrap through another header (`via`) to a group no signed reader set proves",
         "rewrap",
-        json!({"format": 2, "doc": message, "tier": "message", "header": fabricated, "via": rewrapped, "to": {"kind": "purpose", "subject": "members"}}),
+        json!({"format": 2, "doc": message, "tier": "message", "commit": commit, "header": fabricated, "via": rewrapped, "to": {"kind": "purpose", "subject": "members"}}),
         "reader_not_declared",
     ));
     // #3716 ruling 3, deferred (#4034 review round 4, F1): moving a message to
@@ -638,7 +671,7 @@ pub(crate) fn generate_sealed_document() -> Value {
     steps.push(bad(
         "a re-wrap moving a message to a later thread generation (`toThread`), which the op no longer takes",
         "rewrap",
-        json!({"format": 2, "doc": message, "tier": "message", "header": rewrapped, "to": {"kind": "purpose", "subject": "admin"}, "toThread": {"thread": "conv-1", "gen": 3}}),
+        json!({"format": 2, "doc": message, "tier": "message", "commit": commit, "header": rewrapped, "to": {"kind": "purpose", "subject": "admin"}, "toThread": {"thread": "conv-1", "gen": 3}}),
         "invalid_format",
     ));
 
@@ -698,7 +731,7 @@ pub(crate) fn generate_sealed_document() -> Value {
     steps.push(bad(
         "a header re-wrapped to a memberless epoch",
         "rewrap",
-        json!({"format": 2, "doc": d, "tier": tier, "header": rewrapped, "to": to_empty}),
+        json!({"format": 2, "doc": d, "tier": tier, "commit": commit, "header": rewrapped, "to": to_empty}),
         "epoch_memberless",
     ));
     let mut server = vec![bad(
@@ -768,7 +801,7 @@ pub(crate) fn generate_sealed_document() -> Value {
     steps.push(bad(
         "a header re-wrapped to an unheld epoch",
         "rewrap",
-        json!({"format": 2, "doc": d, "tier": tier, "header": rewrapped, "to": {"group": members}}),
+        json!({"format": 2, "doc": d, "tier": tier, "commit": commit, "header": rewrapped, "to": {"group": members}}),
         "epoch_unheld",
     ));
     server.push(bad(
@@ -870,7 +903,7 @@ pub(crate) fn generate_sealed_document() -> Value {
     out["chain2"] = serde_json::to_value(chain2).unwrap();
     out["chain3"] = serde_json::to_value(f2.input()).unwrap();
     out["chain4"] = serde_json::to_value(chain4).unwrap();
-    out["description"] = json!("Format-2 sealed documents (wire spec §2.2-§2.7): tiers padded to their buckets under a fresh DEK, headers to two groups, every AAD field bound, format_mismatch / unknown_format / invalid_format refusals, a header re-wrap that keeps the DEK and names no new reader (rewrap_new_reader), no header to a memberless epoch (epoch_memberless), no seal at all while the admin group's current epoch is memberless ($chain4, a second hub), an epoch the grant index (`existing`) leaves unheld listed rotation pending with reason restore and sealed to by nothing (epoch_unheld, #3729), a blob whose length is not 2 + 12 + 2^k + 16 with k >= 9 refused as padding_bucket, and a file tier (its plaintext is the file's content key) neither opened by a host's openTier (file_key_not_host_readable) nor sealed by a host's sealTier or the server's sealFor (file_key_not_host_sealable). Replay `steps` through the client v2 op surface with `device`, and `serverSteps` through the server surface (a `sealFor` step's `plaintextHex` is passed as server_seal_for's separate plaintext bytes, never inside the JSON); a request field \"$chain\" / \"$chain2\" / \"$chain3\" / \"$chain4\" names the fixture's top-level chain of that name. The hub binding is covered where a second hub is loaded: a client asked for a document of a hub it has not loaded answers hub_not_loaded.");
+    out["description"] = json!("Format-2 sealed documents (wire spec §2.2-§2.7): tiers padded to their buckets under a fresh DEK, headers to two groups, every AAD field bound, format_mismatch / unknown_format / invalid_format refusals, a header re-wrap that keeps the DEK and names no new reader (rewrap_new_reader), no header to a memberless epoch (epoch_memberless), no seal at all while the admin group's current epoch is memberless ($chain4, a second hub), an epoch the grant index (`existing`) leaves unheld listed rotation pending with reason restore and sealed to by nothing (epoch_unheld, #3729), a blob whose length is not 2 + 32 + 12 + 2^k + 16 with k >= 9 refused as padding_bucket, a header that opens to another DEK than the blob's commitment (or a swapped commitment) refused as header_key_mismatch on openTier and rewrap (#3674), and a file tier (its plaintext is the file's content key) neither opened by a host's openTier (file_key_not_host_readable) nor sealed by a host's sealTier or the server's sealFor (file_key_not_host_sealable). Replay `steps` through the client v2 op surface with `device`, and `serverSteps` through the server surface (a `sealFor` step's `plaintextHex` is passed as server_seal_for's separate plaintext bytes, never inside the JSON); a request field \"$chain\" / \"$chain2\" / \"$chain3\" / \"$chain4\" names the fixture's top-level chain of that name. The hub binding is covered where a second hub is loaded: a client asked for a document of a hub it has not loaded answers hub_not_loaded.");
     out["steps"] = Value::Array(steps);
     out["serverSteps"] = Value::Array(server);
     out
@@ -1531,7 +1564,7 @@ pub(crate) fn generate_thread_key() -> Value {
     steps.push(bad(
         "a provisional admin header that does not wrap the generation's secret, re-wrapped through itself under the generation",
         "rewrap",
-        json!({"format": 2, "doc": thread_key::generation_doc(HUB, &gen3.record), "tier": "thread-key", "header": junk_admin, "to": {"kind": "purpose", "subject": "admin"}, "generation": with_junk}),
+        json!({"format": 2, "doc": thread_key::generation_doc(HUB, &gen3.record), "tier": "thread-key", "commit": sealed::blob_commit(2, &gen3.sealed.blob).unwrap(), "header": junk_admin, "to": {"kind": "purpose", "subject": "admin"}, "generation": with_junk}),
         "decryption_failed",
     ));
     steps.push(named(

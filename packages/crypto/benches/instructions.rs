@@ -611,7 +611,7 @@ fn pending_grants(input: (Keyring, V2Hub)) -> usize {
     black_box(granted.len() + unreachable.len())
 }
 
-fn rewrap_setup() -> (Keyring, DocRef, Header, GroupRef) {
+fn rewrap_setup() -> (Keyring, DocRef, String, Header, GroupRef) {
     assert_production_kdf();
     let hub = small_hub();
     let kr = working_keyring(&hub);
@@ -625,20 +625,30 @@ fn rewrap_setup() -> (Keyring, DocRef, Header, GroupRef) {
             &[],
         )
         .expect("seal fixture");
+    let commit = sealed::blob_commit(FORMAT, &sealed.blob).expect("commit");
     let header = sealed.headers[0].clone();
     let to = hub.purpose(SUBJECT_ADMIN);
-    (kr, doc, header, to)
+    (kr, doc, commit, header, to)
 }
 
 // One decapsulation and one encapsulation: a header moved to its group's
 // current epoch.
 #[library_benchmark]
 #[bench::one(setup = rewrap_setup)]
-fn rewrap_header(input: (Keyring, DocRef, Header, GroupRef)) -> Header {
-    let (kr, doc, header, to) = input;
+fn rewrap_header(input: (Keyring, DocRef, String, Header, GroupRef)) -> Header {
+    let (kr, doc, commit, header, to) = input;
     black_box(
-        kr.rewrap(FORMAT, &doc, Tier::Summary, &header, &to, None, None)
-            .expect("rewrap"),
+        kr.rewrap(
+            FORMAT,
+            &doc,
+            Tier::Summary,
+            &commit,
+            &header,
+            &to,
+            None,
+            None,
+        )
+        .expect("rewrap"),
     )
 }
 

@@ -370,12 +370,14 @@ fn v2_tiers(c: &mut Criterion) {
     let one = kr
         .seal_tier(&doc, Tier::Summary, &pt, std::slice::from_ref(&admin), &[])
         .expect("seal");
+    let commit = sealed::blob_commit(FORMAT, &one.blob).expect("commit");
     c.bench_function("v2_rewrap_header_one", |b| {
         b.iter(|| {
             kr.rewrap(
                 FORMAT,
                 &doc,
                 Tier::Summary,
+                &commit,
                 &one.headers[0],
                 &admin,
                 None,

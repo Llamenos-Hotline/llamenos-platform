@@ -166,6 +166,7 @@ fn a_header_is_re_wrapped_to_its_own_groups_current_epoch() {
             FORMAT,
             &doc,
             Tier::Summary,
+            &llamenos_core::sealed::blob_commit(FORMAT, &sealed.blob).unwrap(),
             &sealed.headers[0],
             &admin,
             None,

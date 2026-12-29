@@ -1331,7 +1331,8 @@ impl Keyring {
         ctx.current_recipient(&st.group)
     }
 
-    /// Wrap the tier's key, opened through `opener`, to `r`, after
+    /// Wrap the tier's key, opened through `opener` and checked against the
+    /// tier's `commit` (`header_key_mismatch`, #3674), to `r`, after
     /// [`check_provable_target`] — the single place a client keyring wraps
     /// existing content, so a re-wrap and an added reader meet one rule.
     /// `signed` is the tier's signed reader set as [`generation_proof`]
@@ -1342,13 +1343,14 @@ impl Keyring {
         format: u32,
         doc: &DocRef,
         tier: Tier,
+        commit: &str,
         opener: &Header,
         secret: &ReaderSecret<'_>,
         r: &Recipient,
         signed: Option<&[String]>,
     ) -> Result<Header, CryptoError> {
         check_provable_target(ctx, opener, r, signed)?;
-        sealed::rewrap_header(format, doc, tier, opener, secret, r, ctx.head())
+        sealed::rewrap_header(format, doc, tier, commit, opener, secret, r, ctx.head())
     }
 
     /// Re-wrap one header to its own group's current epoch, keeping the DEK
@@ -1356,6 +1358,11 @@ impl Keyring {
     /// for any other), so a re-wrap moves a reader to a newer epoch and never
     /// adds one. A thread-key generation's tier is re-wrapped like any other,
     /// so its secret reaches the group's current members and escrow.
+    ///
+    /// `commit` is the tier's key commitment, from its blob
+    /// ([`sealed::blob_commit`]): a header the DEK is opened through that wraps
+    /// another key is `header_key_mismatch`, and nothing is written from it
+    /// (#3674). Repairing such a header is a re-wrap with `via`.
     ///
     /// Without `via`, the DEK is opened through `header` itself: holding its
     /// secret is what proves its group read the tier ([`check_provable_target`]).
@@ -1384,6 +1391,7 @@ impl Keyring {
         format: u32,
         doc: &DocRef,
         tier: Tier,
+        commit: &str,
         header: &Header,
         to: &GroupRef,
         via: Option<&Header>,
@@ -1425,6 +1433,7 @@ impl Keyring {
             format,
             doc,
             tier,
+            commit,
             opener,
             &secret,
             &r,
@@ -1446,11 +1455,13 @@ impl Keyring {
     /// a tier sealed to a thread key (its readers come through the
     /// generation), and as every seal is while the `admin` group's epoch is
     /// memberless, or `to` awaits a rotation.
+    #[allow(clippy::too_many_arguments)]
     pub fn add_reader(
         &mut self,
         format: u32,
         doc: &DocRef,
         tier: Tier,
+        commit: &str,
         headers: &[Header],
         to: &GroupRef,
         generation: Option<&Generation>,
@@ -1506,6 +1517,7 @@ impl Keyring {
             format,
             doc,
             tier,
+            commit,
             opener,
             &secret,
             &r,
@@ -2262,15 +2274,15 @@ struct OpenReq {
 /// | `markForked` | `{hub}` | `{forked: true}` — the host's own fork verdict; sealing stops until a `loadHub` that extends the trusted head |
 /// | `rotationPending` | `{hub, existing?}` | `{pending}` — [`RotationPending`]; with the server's grant index `existing`, the keyring first judges which current epochs it leaves unheld ([`unheld_epochs`], #3729) and keeps that: each is listed (reason `restore` unless the chain derives a cause) and sealed to by nothing (`epoch_unheld`) |
 /// | `sealTier` | `{doc, tier, groups, threads}` + the plaintext bytes | [`SealedTier`] — `rotation_pending` for a group awaiting a rotation; no header for a group whose current epoch is memberless (`epoch_memberless` if that leaves no reader); tier `file` is refused (`file_key_not_host_sealable`) — a file's key is drawn in the crate. Hosts reach it only through [`seal_tier_json`] |
-/// | `openTier` | `{format, doc, tier, blob, headers}` | the plaintext bytes; tier `thread-key` is refused (`thread_key_not_host_readable`) and tier `file` (`file_key_not_host_readable`) — those secrets stay in the crate. Hosts reach it only through [`open_tier_json`] |
+/// | `openTier` | `{format, doc, tier, blob, headers}` | the plaintext bytes; `header_key_mismatch` when the header it opens through wraps a key other than the one the blob commits to (#3674); tier `thread-key` is refused (`thread_key_not_host_readable`) and tier `file` (`file_key_not_host_readable`) — those secrets stay in the crate. Hosts reach it only through [`open_tier_json`] |
 ///
 /// `sealTier` and `openTier` are not on [`call_json`]: record content crosses the
 /// host boundary only as bytes ([`seal_tier_json`], [`open_tier_json`]). In this
 /// function's [`Value`] form (the crate's own tests, the vectors and the desktop
 /// test build's mock, `mockClientCall`) a `sealTier` request carries `plaintextHex`
 /// and an `openTier` answer is `{plaintextHex}`, as the vectors record them.
-/// | `rewrap` | `{format, doc, tier, header, to, via?, generation?}` | [`Header`] — `to` is the header's own group (`rewrap_new_reader`); opened through `header`, or with `via` through that other header of the tier (#3716 ruling 2), which reaches `to` only when it is `admin` or `generation` (`{record, sealed}`, the generation whose `thread_key` tier this is) verifies, `via` opens its blob, its secret commits to the record (`decryption_failed` otherwise, as on adoption) and its signed reader set names `to` (`reader_not_declared` otherwise, and for `via` on a tier that is not thread content; `thread_readers_mismatch` for a served header outside the set, #4035); a `toThread` (a message moved to a later generation, #3716 ruling 3) is refused `invalid_format`; `epoch_memberless` / `rotation_pending` as the server's route |
-/// | `addReader` | `{format, doc, tier, headers, to, generation?}` | [`Header`] — a header for `to`, a group none of `headers` names (`reader_present`), opened through the first held of `headers`; `to` is the `admin` group, or a group the signed reader set of `generation` (`{record, sealed}`) names when the tier is that generation's own and the secret the opener opens commits to the record (`decryption_failed` otherwise, #3716 ruling 4, #4035); `reader_not_declared` for any other |
+/// | `rewrap` | `{format, doc, tier, commit, header, to, via?, generation?}` | [`Header`] — `commit` is the tier's key commitment, from its blob: a header opened through that wraps another key is `header_key_mismatch` (#3674); `to` is the header's own group (`rewrap_new_reader`); opened through `header`, or with `via` through that other header of the tier (#3716 ruling 2), which reaches `to` only when it is `admin` or `generation` (`{record, sealed}`, the generation whose `thread_key` tier this is) verifies, `via` opens its blob, its secret commits to the record (`decryption_failed` otherwise, as on adoption) and its signed reader set names `to` (`reader_not_declared` otherwise, and for `via` on a tier that is not thread content; `thread_readers_mismatch` for a served header outside the set, #4035); a `toThread` (a message moved to a later generation, #3716 ruling 3) is refused `invalid_format`; `epoch_memberless` / `rotation_pending` as the server's route |
+/// | `addReader` | `{format, doc, tier, commit, headers, to, generation?}` | [`Header`] (`header_key_mismatch` as for `rewrap`) — a header for `to`, a group none of `headers` names (`reader_present`), opened through the first held of `headers`; `to` is the `admin` group, or a group the signed reader set of `generation` (`{record, sealed}`) names when the tier is that generation's own and the secret the opener opens commits to the record (`decryption_failed` otherwise, #3716 ruling 4, #4035); `reader_not_declared` for any other |
 /// | `rotateGroup` | `{hub, signerUserHead, target, reason}` | [`Rotation`]: `{link, grants, unreachable}` — append `link` WITH `grants` |
 /// | `pendingGrants` | `{hub, existing}` | `{grants, unreachable}` |
 /// | `mintThread` | `{hub, thread, gen, readers}` | [`Generation`] |
@@ -2365,6 +2377,7 @@ pub fn call(
                 format: u32,
                 doc: DocRef,
                 tier: Tier,
+                commit: String,
                 header: Header,
                 to: GroupRef,
                 #[serde(default)]
@@ -2377,6 +2390,7 @@ pub fn call(
                 r.format,
                 &r.doc,
                 r.tier,
+                &r.commit,
                 &r.header,
                 &r.to,
                 r.via.as_ref(),
@@ -2390,6 +2404,7 @@ pub fn call(
                 format: u32,
                 doc: DocRef,
                 tier: Tier,
+                commit: String,
                 headers: Vec<Header>,
                 to: GroupRef,
                 #[serde(default)]
@@ -2400,6 +2415,7 @@ pub fn call(
                 r.format,
                 &r.doc,
                 r.tier,
+                &r.commit,
                 &r.headers,
                 &r.to,
                 r.generation.as_ref(),
@@ -3076,6 +3092,12 @@ mod tests {
 
     const HUB: &str = "0b7c5a1e-2d4f-4c8a-9e1b-3f6d2a7c9e0f";
 
+    /// The commitment a tier's blob carries, as the server serves it with a
+    /// re-wrap work item (#3674).
+    fn commit_of(tier: &SealedTier) -> String {
+        sealed::blob_commit(2, &tier.blob).unwrap()
+    }
+
     fn with_second_device(first: &DeviceSecrets, second: &DeviceSecrets) -> Vec<SigchainLink> {
         let mut chain = user_chain(first);
         let user = pk(first);
@@ -3707,7 +3729,16 @@ mod tests {
                 subject: None,
             };
             let moved = kr
-                .rewrap(2, &gdoc, Tier::ThreadKey, h, &own, None, None)
+                .rewrap(
+                    2,
+                    &gdoc,
+                    Tier::ThreadKey,
+                    &commit_of(&gen2.sealed),
+                    h,
+                    &own,
+                    None,
+                    None,
+                )
                 .unwrap();
             assert_eq!((&moved.rid, moved.hk), (&h.rid, h.hk));
             // In place: adoption checks the generation's whole reader set (#4033).
@@ -6395,7 +6426,18 @@ mod tests {
         kr.load_hub(&w.input()).unwrap();
 
         let header = &old.headers[0];
-        let rewrap = |to: &GroupRef| kr.rewrap(2, &doc("t"), Tier::Hub, header, to, None, None);
+        let rewrap = |to: &GroupRef| {
+            kr.rewrap(
+                2,
+                &doc("t"),
+                Tier::Hub,
+                &commit_of(&old),
+                header,
+                to,
+                None,
+                None,
+            )
+        };
         for other in [purpose("members"), {
             let ctx = kr.ctx(HUB).unwrap();
             let g = ctx.group_for("purpose", "members").unwrap();
@@ -6487,6 +6529,7 @@ mod tests {
                 2,
                 &doc("before"),
                 Tier::Summary,
+                &commit_of(&before),
                 &before.headers[0],
                 &by_id(&empty),
                 None,
@@ -7208,7 +7251,7 @@ mod tests {
 
         // --- addReader: `admin` only ---
         let add = |kr: &mut Keyring, tier: Tier, d: &DocRef, t: &SealedTier, to: &str| {
-            kr.add_reader(2, d, tier, &t.headers, &by_id(to), None)
+            kr.add_reader(2, d, tier, &commit_of(t), &t.headers, &by_id(to), None)
         };
         let gdoc = |gen: u32| DocRef {
             hub: HUB.into(),
@@ -7241,6 +7284,7 @@ mod tests {
                 2,
                 &gdoc(2),
                 Tier::ThreadKey,
+                &commit_of(&gen2.sealed),
                 &gen2.sealed.headers,
                 &by_id(to),
                 Some(g),
@@ -7358,6 +7402,7 @@ mod tests {
                 2,
                 &gdoc(2),
                 Tier::ThreadKey,
+                &commit_of(&g.sealed),
                 provisional,
                 &by_id(&admins),
                 None,
@@ -7532,6 +7577,7 @@ mod tests {
                 2,
                 &message_doc("m-waiting"),
                 Tier::Message,
+                &commit_of(&waiting),
                 &waiting.headers,
                 &by_id(&sms),
                 Some(&gen2)
@@ -7575,6 +7621,24 @@ mod tests {
             .unwrap_err()
             .code(),
             "reader_present"
+        );
+        // A header from another seal of the same message wraps another DEK
+        // than this blob commits to: nothing is wrapped from it (#3674).
+        let other_dek = SealedTier {
+            headers: seal(&w, "m-no-admin", &[by_id(&sms)]).headers,
+            ..responders_only.clone()
+        };
+        assert_eq!(
+            add(
+                &mut kr_r,
+                Tier::Message,
+                &message_doc("m-no-admin"),
+                &other_dek,
+                &admins
+            )
+            .unwrap_err()
+            .code(),
+            "header_key_mismatch"
         );
         // A server rewriting the opener header's head (to another real link,
         // so the fork check passes) gets nothing wrapped: the head is in the
@@ -7629,9 +7693,18 @@ mod tests {
         ] {
             for rid in [&sms, &user_x, &user_r] {
                 assert_eq!(
-                    kr_a.rewrap(2, &d, tier, &fabricate(t, rid), &by_id(rid), None, None)
-                        .unwrap_err()
-                        .code(),
+                    kr_a.rewrap(
+                        2,
+                        &d,
+                        tier,
+                        &commit_of(t),
+                        &fabricate(t, rid),
+                        &by_id(rid),
+                        None,
+                        None,
+                    )
+                    .unwrap_err()
+                    .code(),
                     "no_held_epoch",
                     "a re-wrap to {rid} needs that header's own secret"
                 );
@@ -7643,11 +7716,12 @@ mod tests {
         let via = |kr: &Keyring,
                    d: &DocRef,
                    tier: Tier,
+                   t: &SealedTier,
                    h: &Header,
                    to: &str,
                    v: &Header,
                    g: Option<&Generation>| {
-            kr.rewrap(2, d, tier, h, &by_id(to), Some(v), g)
+            kr.rewrap(2, d, tier, &commit_of(t), h, &by_id(to), Some(v), g)
         };
         // The admin re-wraps generation 2's stale responders header through its
         // admin header: the generation's verified signed set names the group.
@@ -7656,6 +7730,7 @@ mod tests {
             &kr_a,
             &gdoc(2),
             Tier::ThreadKey,
+            &gen2.sealed,
             &stale_sms,
             &sms,
             admin_h,
@@ -7673,6 +7748,7 @@ mod tests {
                     &kr_a,
                     &gdoc(2),
                     Tier::ThreadKey,
+                    &gen2.sealed,
                     &fabricate(&gen2.sealed, rid),
                     rid,
                     admin_h,
@@ -7690,6 +7766,7 @@ mod tests {
                 &kr_a,
                 &gdoc(2),
                 Tier::ThreadKey,
+                &gen2.sealed,
                 &fabricate(&gen2.sealed, &user_x),
                 &user_x,
                 admin_h,
@@ -7706,6 +7783,7 @@ mod tests {
                 &kr_a,
                 &gdoc(2),
                 Tier::ThreadKey,
+                &gen2.sealed,
                 &stale_sms,
                 &sms,
                 admin_h,
@@ -7722,6 +7800,7 @@ mod tests {
                     &kr_a,
                     &message_doc("m-waiting"),
                     Tier::Message,
+                    &waiting,
                     &fabricate(&waiting, &sms),
                     &sms,
                     w_admin,
@@ -7749,6 +7828,7 @@ mod tests {
             &kr_r,
             &message_doc("m-both"),
             Tier::Message,
+            &both,
             &stale_admin,
             &admins,
             b_sms,
@@ -7780,6 +7860,7 @@ mod tests {
                 &kr_x,
                 &doc("own-hub"),
                 Tier::Hub,
+                &own_doc,
                 &fake_admin,
                 &admins,
                 &own_doc.headers[0],
@@ -7795,6 +7876,7 @@ mod tests {
                 &kr_r,
                 &message_doc("m-both"),
                 Tier::Message,
+                &both,
                 b_sms,
                 &sms,
                 b_sms,
@@ -7815,6 +7897,7 @@ mod tests {
                 2,
                 &doc("own"),
                 Tier::Hub,
+                &commit_of(&to_x),
                 &to_x.headers[0],
                 &by_id(&user_x),
                 None,
@@ -7853,8 +7936,8 @@ mod tests {
         // Moving the message to it would wrap its key to the accomplice: the
         // op takes no `toThread`, with or without `to`, so nothing is wrapped.
         for req in [
-            json!({"format": 2, "doc": mdoc, "tier": "message", "header": msg.headers[0], "toThread": gen3.record}),
-            json!({"format": 2, "doc": mdoc, "tier": "message", "header": msg.headers[0], "to": by_id(&admins), "toThread": gen3.record}),
+            json!({"format": 2, "doc": mdoc, "tier": "message", "commit": commit_of(&msg), "header": msg.headers[0], "toThread": gen3.record}),
+            json!({"format": 2, "doc": mdoc, "tier": "message", "commit": commit_of(&msg), "header": msg.headers[0], "to": by_id(&admins), "toThread": gen3.record}),
         ] {
             assert_eq!(
                 call(&mut kr_a, &admin, &a, "rewrap", req)
