@@ -651,7 +651,7 @@ tests:
               instance: app-under-test
             exp_annotations:
               summary: "Retention purge could not record its audit entry"
-              description: "A retention purge deleted or held expired rows but its audit append was refused. Other purge jobs continued. Follow the audit-chain recovery procedure in docs/runbooks/hotline-failure-signals.md; do not resume appends until the chain is verified."
+              description: "A retention audit entry was refused, or the audit-log purge skipped a faulted chain. Other purge jobs continued. Follow the audit-chain recovery procedure in docs/runbooks/hotline-failure-signals.md; do not resume appends until the chain is verified."
 
   - interval: 1m
     input_series:
