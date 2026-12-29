@@ -110,7 +110,11 @@ describe.each(ENDINGS)('a key whose account ended with its %s', (how) => {
     // Refusing to boot would take every volunteer's hotline down over one setting.
     await expect(new IdentityService(fresh.db, pubkey, KEK, HMAC_SECRET).ensurePlatformAdmin()).resolves.toBeUndefined()
     expect(await usersNamed(pubkey)).toEqual(before)
-    expect(await fresh.identity.hasAdmin(), 'no admin was recorded for the erased key').toEqual({ hasAdmin: false })
+    // Booting went on, and the instance is still claimed: first-admin bootstrap is not open to a stranger.
+    const stranger = freshKey()
+    await expect(fresh.identity.bootstrapAdmin(stranger)).rejects.toMatchObject({ status: 403, message: 'Admin already exists' })
+    expect(await usersNamed(stranger)).toEqual([])
+    await fresh.raw`UPDATE system_settings SET first_admin_claimed_at = NULL`
   })
 })
 

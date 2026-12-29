@@ -867,7 +867,7 @@ export class IdentityService {
    *
    * An ADMIN_PUBKEY whose identity was erased is not created again (#4185), and the boot goes on:
    * refusing to start would take every volunteer's hotline down over one setting. The operator is
-   * told, loudly, to replace it.
+   * told, loudly, to replace it, and first-admin bootstrap stays closed.
    */
   async ensurePlatformAdmin(): Promise<void> {
     if (!this.adminPubkey) return
@@ -886,6 +886,10 @@ export class IdentityService {
       })
     } catch (err) {
       if (!(err instanceof ErasedIdentityError)) throw err
+      // A configured admin key claims the instance on every boot; an erased one still must, or
+      // first-admin bootstrap would be open to whoever calls it first. A replacement key gets its
+      // row from this method on the next boot regardless of the record.
+      await this.recordFirstAdmin(this.db)
       log.error('ADMIN_PUBKEY names an identity that was erased, so no platform admin account was created for it. Replace ADMIN_PUBKEY with a new key.')
       return
     }
