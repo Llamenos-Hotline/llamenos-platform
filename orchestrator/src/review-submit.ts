@@ -38,17 +38,19 @@ export type ReviewVerdict = 'PASS' | 'FAIL' | 'UNREADABLE'
  *    comment-only review;
  *  - FAIL → REQUEST_CHANGES;
  *  - UNREADABLE → COMMENT (no independent review happened, and it says so).
- * `selfAuthored` is GitHub's own rule: the reviewer identity cannot approve or
- * request changes on a PR it authored, so such a review is comment-only.
+ * `holds` are the reasons a PASS may not approve: a review class, or
+ * `head-moved` (the PR was pushed to after the review read it). `selfAuthored`
+ * is GitHub's own rule: the reviewer identity cannot approve or request
+ * changes on a PR it authored, so such a review is comment-only.
  */
 export function reviewEventFor(
   verdict: ReviewVerdict,
-  classes: readonly ReviewClass[],
+  holds: readonly string[],
   selfAuthored = false,
 ) {
   if (selfAuthored) return 'COMMENT'
   switch (verdict) {
-    case 'PASS': return classes.length === 0 ? 'APPROVE' : 'COMMENT'
+    case 'PASS': return holds.length === 0 ? 'APPROVE' : 'COMMENT'
     case 'FAIL': return 'REQUEST_CHANGES'
     case 'UNREADABLE': return 'COMMENT'
   }
@@ -178,12 +180,20 @@ function unavailableBody(reason: string): string {
  * same review; one that cannot be placed on a diff line says so and stays in
  * the body alone. Nothing is posted anywhere else.
  */
+export interface ReviewFacts {
+  /** The reviewer identity authored the PR. */
+  selfAuthored?: boolean
+  /** The PR's head is no longer the reviewed commit. */
+  headMoved?: boolean
+}
+
 export function buildReviewPayload(
   input: PostReviewInput,
   classes: readonly ReviewClass[],
-  selfAuthored = false,
+  facts: ReviewFacts = {},
 ): ReviewPayload {
-  const event = reviewEventFor(input.verdict, classes, selfAuthored)
+  const holds = [...classes, ...(facts.headMoved === true ? ['head-moved'] : [])]
+  const event = reviewEventFor(input.verdict, holds, facts.selfAuthored)
   const head = `<!-- fleet-advisory-review head=${input.headSha} -->`
   const classNote = classes.length === 0 ? 'none' : classes.join(', ')
 
@@ -216,9 +226,11 @@ export function buildReviewPayload(
     ? `**Changes requested** — ${blocking > 0 ? `${blocking} blocking finding${blocking === 1 ? '' : 's'}` : 'the reviewer rejected the diff'}. Fix them, push, and the next pass reviews the new head.`
     : classes.length > 0
       ? `**No blocking findings, comment only** — this change is in review class ${classNote}, so the release-engineering gate review approves it, not this advisory loop.`
-      : selfAuthored
-        ? '**No blocking findings** — comment only, because GitHub does not let the reviewer identity approve its own PR.'
-        : '**Approved** — no blocking findings.'
+      : facts.headMoved === true
+        ? '**No blocking findings, comment only** — the PR was pushed to after this review read it, so it does not approve the new head.'
+        : facts.selfAuthored === true
+          ? '**No blocking findings, comment only** — GitHub does not let the reviewer identity approve its own PR.'
+          : '**Approved** — no blocking findings.'
 
   const body = truncateBody([
     head,
@@ -252,7 +264,7 @@ export interface ReviewerSession {
 
 export interface ReviewIo {
   /** The PR's body and author, read at post time. */
-  readPr(pr: string): Promise<{ body: string; author: string }>
+  readPr(pr: string): Promise<{ body: string; author: string; head: string }>
   /** Resolve and VERIFY the reviewer identity; throws when it cannot. */
   reviewerSession(): Promise<ReviewerSession>
 }
@@ -275,7 +287,12 @@ export async function submitReview(input: PostReviewInput, io: ReviewIo = realRe
 
   const [facts, session] = await Promise.all([io.readPr(pr), io.reviewerSession()])
   const classes = reviewClasses(input.changedFiles, facts.body)
-  const payload = buildReviewPayload({ ...input, pr, headSha }, classes, sameLogin(facts.author, session.login))
+  const payload = buildReviewPayload({ ...input, pr, headSha }, classes, {
+    selfAuthored: sameLogin(facts.author, session.login),
+    // The review is pinned to `headSha` either way; a head that has since moved
+    // is a commit this review never read, so it is never approved.
+    headMoved: facts.head !== headSha,
+  })
 
   try {
     await session.post(pr, payload)
@@ -340,8 +357,10 @@ export async function realReviewerSession(resolve: LoginResolver = ghLoginResolv
 
 const realReviewIo: ReviewIo = {
   async readPr(pr) {
-    const out = JSON.parse(await gh(['pr', 'view', pr, '--json', 'body,author'])) as { body?: string; author?: { login?: string } }
-    return { body: out.body ?? '', author: out.author?.login ?? '' }
+    const out = JSON.parse(await gh(['pr', 'view', pr, '--json', 'body,author,headRefOid'])) as {
+      body?: string; author?: { login?: string }; headRefOid?: string
+    }
+    return { body: out.body ?? '', author: out.author?.login ?? '', head: out.headRefOid ?? '' }
   },
   reviewerSession: () => realReviewerSession(),
 }

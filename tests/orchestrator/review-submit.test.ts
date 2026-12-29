@@ -5,7 +5,7 @@ import {
   type PostReviewInput, type ReviewIo, type ReviewPayload, type ReviewerSession, type ReviewVerdict,
 } from '../../orchestrator/src/review-submit.js'
 import { classesFromBody, classesFromFiles, reviewClasses } from '../../orchestrator/src/review-classes.js'
-import { TRUST_ANCHOR_APPROVERS } from '../../orchestrator/src/config.js'
+import { TRUST_ANCHOR_APPROVERS, TRUST_ANCHOR_FILES } from '../../orchestrator/src/config.js'
 import { fakeOperatorPat } from './fake-credentials.js'
 
 vi.mock('node:child_process', async (importOriginal) => {
@@ -81,6 +81,11 @@ describe('review classes', () => {
     ['packages/protocol/schemas/note.ts', 'crypto'],
     ['apps/worker/lib/hub-key-manager.ts', 'crypto'],
     ['apps/worker/lib/auth.ts', 'security'],
+    ['apps/worker/routes/records.ts', 'security'],
+    ['apps/worker/services/roles.ts', 'security'],
+    ['apps/worker/lib/some-new-file.ts', 'security'],
+    ['src/client/lib/permission-check.ts', 'security'],
+    ['packages/protocol/trust.snapshot.json', 'security'],
     ['sip-bridge/src/index.ts', 'security'],
     ['.github/workflows/ci.yml', 'supply-chain'],
     ['deploy/docker/docker-compose.yml', 'supply-chain'],
@@ -93,6 +98,12 @@ describe('review classes', () => {
     'apps/ios/Sources/App/Foo.swift', 'docs/runbooks/review-large-diffs.md', 'src/client/components/Banner.tsx',
   ])('%s is in no class', (file) => {
     expect(classesFromFiles([file])).toEqual([])
+  })
+
+  it('puts every trust-anchor file in a class, so a fleet PASS on one is never an approval', () => {
+    for (const { path } of TRUST_ANCHOR_FILES) {
+      expect(classesFromFiles([path]).length, path).toBeGreaterThan(0)
+    }
   })
 
   it('reads the classes the PR body names, and a PR body can only ADD one', () => {
@@ -173,10 +184,10 @@ describe('buildReviewPayload', () => {
   })
 })
 
-function fakeIo(over: { body?: string; author?: string; post?: ReviewerSession['post'] } = {}): { io: ReviewIo; posts: { pr: string; payload: ReviewPayload }[] } {
+function fakeIo(over: { body?: string; author?: string; head?: string; post?: ReviewerSession['post'] } = {}): { io: ReviewIo; posts: { pr: string; payload: ReviewPayload }[] } {
   const posts: { pr: string; payload: ReviewPayload }[] = []
   const io: ReviewIo = {
-    readPr: async () => ({ body: over.body ?? '', author: over.author ?? 'llamenos-auto' }),
+    readPr: async () => ({ body: over.body ?? '', author: over.author ?? 'llamenos-auto', head: over.head ?? SHA }),
     reviewerSession: async () => ({
       login: CODE_OWNER,
       post: over.post ?? (async (pr, payload) => { posts.push({ pr, payload: structuredClone(payload) }) }),
@@ -212,6 +223,17 @@ describe('submitReview', () => {
     expect(claimsNone.posts[0]?.payload.event).toBe('COMMENT')
   })
 
+  it('never approves a head the review did not read: a moved head makes a PASS a comment, and a FAIL still rejects', async () => {
+    const moved = fakeIo({ head: 'b'.repeat(40) })
+    await submitReview(input(), moved.io)
+    expect(moved.posts[0]?.payload).toMatchObject({ event: 'COMMENT', commit_id: SHA })
+    expect(moved.posts[0]?.payload.body).toContain('pushed to after this review read it')
+
+    const failed = fakeIo({ head: 'b'.repeat(40) })
+    await submitReview(input({ verdict: 'FAIL', text: FINDINGS }), failed.io)
+    expect(failed.posts[0]?.payload).toMatchObject({ event: 'REQUEST_CHANGES', commit_id: SHA })
+  })
+
   it('submits a PR the code owner authored as a comment — GitHub refuses it an approval', async () => {
     const { io, posts } = fakeIo({ author: CODE_OWNER.toUpperCase() })
     await submitReview(input(), io)
@@ -244,7 +266,7 @@ describe('submitReview', () => {
   })
 
   it('posts nothing when the reviewer identity cannot be established', async () => {
-    const readPr = vi.fn(async () => ({ body: '', author: 'llamenos-auto' }))
+    const readPr = vi.fn(async () => ({ body: '', author: 'llamenos-auto', head: SHA }))
     const io: ReviewIo = { readPr, reviewerSession: async () => { throw new Error('no stored gh login') } }
     await expect(submitReview(input(), io)).rejects.toThrow('no stored gh login')
   })

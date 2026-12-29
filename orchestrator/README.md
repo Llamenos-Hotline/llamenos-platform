@@ -501,7 +501,7 @@ ships in the follow-on plan. Until then:
 - **`shadow` is the only mode with real content today.** `off` does nothing;
   `live` is refused.
 
-## Review (#1158, #3868, #4145)
+## Review (#1158, #3868, #4145, #4171)
 
 **The merge is gated by GitHub alone.** CODEOWNERS names the code owners, and
 the `main` ruleset requires a code owner's approval of the LAST push, plus the
@@ -516,9 +516,42 @@ The CI review (the Fleet Review workflow, the `review-ci` CLI, the
 reviewer profiles and the Fable pass ledger) was removed in #4145: it had not
 started since #3868. What remains is the **local review loop** the tick runs on
 a worker's PR (`runReviewLoop` → `secondOpinion` → `postReview`,
-`src/review.ts`). It is advisory: it posts its findings as a PR comment and
-re-briefs the worker on a `FAIL`; it never approves and never posts a review
-(the approve rail in `guards.test.ts` pins that).
+`src/review.ts`). **Every pass ends in exactly one submitted GitHub review** —
+never a comment detached from a review, never a `fleet/*` status check — and a
+`FAIL` also re-briefs the worker (#4171):
+
+| Verdict | Review event |
+| --- | --- |
+| `PASS` | `APPROVE` — `COMMENT` instead when the PR is in the `crypto`, `security` or `supply-chain` class, or its head moved after the review read it |
+| `FAIL` | `REQUEST_CHANGES` |
+| `UNREADABLE` (no reviewer, tamper halt) | `COMMENT`, whose body says plainly that no independent review happened |
+
+The review is submitted as the **code-owner reviewer** (`TRUST_ANCHOR_APPROVERS`
+in `src/config.ts`), not as the PR's author — GitHub does not let an author
+approve or request changes on their own PR, and the fleet bot authors every
+fleet PR. No new account exists for it. Its credential is the host's own stored
+`gh` login for that account, read at post time (`gh auth token --user <login>`)
+and proved by asking GitHub whose token it is; it lives in one closure, reaches
+the one `gh` child through that child's environment (never argv), and is
+scrubbed from every error. It is not a variable of the tick, and nothing hands
+it to a worker session. The host's `gh` keyring is readable by anything running
+as the same OS user, so this is a code-path property, not a sandbox: keep worker
+sessions off the operator's account. A missing or wrong credential posts
+nothing and is logged (`review loop: failed to submit the review on PR <n>`);
+the PR keeps waiting for the code owner by hand.
+
+The review is pinned to the head SHA that was reviewed (`commit_id`, from the
+mechanical report's `verifiedCommit`), so a later push never inherits it. The
+classes come from the paths changed at that head (`src/review-classes.ts`); a
+`## Review classes` section in the PR body can only add one, never remove one,
+because the author controls the body. The summary and every numbered finding go
+in the review body; each finding that names a line the diff changes also rides
+on the same review as an inline comment (one GitHub refuses with a 422 is
+retried once with the findings in the body alone, which creates no second
+review). `src/review-submit.ts` holds the table, the payload and the one
+submission site; `guards.test.ts` admits exactly that site and refuses every
+other review event, APPROVE, `gh pr review`, review POST or endpoint in
+`orchestrator/`, `scripts/` and `.github/`, and `--admin` / `--bypass` anywhere.
 
 **A findings section is read whole or not at all (#3896).** It runs to the next
 heading of its own level, outside code blocks; sub-headings and rules inside it
@@ -551,7 +584,8 @@ replaced by placeholders) and a sha256 of its diff parts
 (`src/review-provenance.ts`). Hashes only.
 
 Code: `src/review.ts` (the loop, the engines and the guard),
-`src/review-findings.ts` (the findings contract and chunk merge),
+`src/review-submit.ts` (the one submission site), `src/review-classes.ts`
+(the review classes), `src/review-findings.ts` (the findings contract and chunk merge),
 `src/review-diff.ts` (diff chunking).
 
 ## The lane model (#2979): lanes route review, not PR boundaries

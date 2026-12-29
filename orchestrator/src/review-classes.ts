@@ -1,5 +1,6 @@
 import { supplyChainFiles } from './config.js'
 import { matchesPath } from './fragments.js'
+import { trustAnchorFinding } from './write-gate.js'
 
 /**
  * The review classes a PR needs (#4171): `crypto`, `security`, `supply-chain`.
@@ -19,8 +20,33 @@ export type ReviewClass = (typeof REVIEW_CLASSES)[number]
  * Security: authn/authz, permission checks, input validation, injection,
  * secrets handling, data exposure. The auth, session and WebAuthn paths are
  * application security, not encryption-critical code.
+ *
+ * This list decides whether the fleet may APPROVE, not which specialist runs,
+ * so an omission is the unsafe direction: a named-file list goes stale the day
+ * a file is added. It is therefore directory and basename FAMILIES — the whole
+ * worker server tree, and any file named for auth, permissions, sessions,
+ * invites, secrets or tokens at any depth — plus the named files and client
+ * code below. The trust-anchor files and the trust snapshot are here too.
  */
 const SECURITY_PATHS: readonly string[] = [
+  // The worker's whole server tree: every route, service and lib decides who may
+  // see or change what, and validates what the network sends it.
+  'apps/worker/routes/',
+  'apps/worker/services/',
+  'apps/worker/lib/',
+  'apps/worker/db/',
+  'apps/worker/telephony/',
+  'apps/worker/messaging/',
+  // Basename families, at any depth.
+  '*auth*',
+  '*permission*',
+  '*webauthn*',
+  '*session*',
+  '*invite*',
+  '*secret*',
+  '*token*',
+  '*password*',
+  'trust.snapshot.json',
   'apps/worker/middleware/',
   'apps/worker/lib/auth.ts',
   'apps/worker/lib/auth.test.ts',
@@ -157,7 +183,8 @@ const matched = (files: readonly string[], paths: readonly string[], excludes: r
 export function classesFromFiles(changedFiles: readonly string[]): ReviewClass[] {
   return REVIEW_CLASSES.filter((c) =>
     c === 'crypto' ? matched(changedFiles, CRYPTO_PATHS, CRYPTO_EXCLUDES)
-    : c === 'security' ? matched(changedFiles, SECURITY_PATHS)
+    // A trust-anchor file is what a shipped client trusts: never fleet-approved.
+    : c === 'security' ? matched(changedFiles, SECURITY_PATHS) || changedFiles.some((f) => trustAnchorFinding(f) !== undefined)
     : supplyChainFiles(changedFiles).length > 0)
 }
 
