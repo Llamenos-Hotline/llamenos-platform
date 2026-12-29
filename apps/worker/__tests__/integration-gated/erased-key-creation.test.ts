@@ -104,11 +104,13 @@ describe.each(ENDINGS)('a key whose account ended with its %s', (how) => {
     expect(await usersNamed(pubkey)).toEqual(before)
   })
 
-  it('the startup\'s configured platform admin (ensurePlatformAdmin) is refused', async () => {
+  it('the startup\'s configured platform admin (ensurePlatformAdmin) is not created, and the boot goes on', async () => {
     const pubkey = await erasedUser(how)
     const before = await usersNamed(pubkey)
-    await refused(new IdentityService(fresh.db, pubkey, KEK, HMAC_SECRET).ensurePlatformAdmin())
+    // Refusing to boot would take every volunteer's hotline down over one setting.
+    await expect(new IdentityService(fresh.db, pubkey, KEK, HMAC_SECRET).ensurePlatformAdmin()).resolves.toBeUndefined()
     expect(await usersNamed(pubkey)).toEqual(before)
+    expect(await fresh.identity.hasAdmin(), 'no admin was recorded for the erased key').toEqual({ hasAdmin: false })
   })
 })
 

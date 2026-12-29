@@ -46,7 +46,7 @@ import type {
   ServerSession,
   DeviceRecord,
 } from '../types'
-import { ServiceError } from './service-error'
+import { ErasedIdentityError, ServiceError } from './service-error'
 import { cacheChainRolesOfRegistrant } from './hub-chain'
 import { releaseAssignedConversations, removeUserRow } from './erasure-user-references'
 import { assertKeyNotErased } from './erased-actors'
@@ -864,21 +864,31 @@ export class IdentityService {
    * `enforceAdminRoles` invariant — appending role-super-admin if the row lacks
    * it, keeping any other roles. `active` is left alone, so an admin who
    * deliberately deactivated the configured admin is not overruled by a restart.
+   *
+   * An ADMIN_PUBKEY whose identity was erased is not created again (#4185), and the boot goes on:
+   * refusing to start would take every volunteer's hotline down over one setting. The operator is
+   * told, loudly, to replace it.
    */
   async ensurePlatformAdmin(): Promise<void> {
     if (!this.adminPubkey) return
     const adminPubkey = this.adminPubkey
-    await this.db.transaction(async (tx) => {
-      await this.refuseErasedKey(tx, adminPubkey)
-      await tx.insert(users).values(platformAdminRow(adminPubkey, this.sealName(adminPubkey, DEFAULT_ADMIN_NAME))).onConflictDoUpdate({
-        target: users.pubkey,
-        set: {
-          roles: sql`array_append(${users.roles}, 'role-super-admin')`,
-          updatedAt: new Date(),
-        },
-        setWhere: sql`NOT (${users.roles} @> ARRAY['role-super-admin']::text[])`,
+    try {
+      await this.db.transaction(async (tx) => {
+        await this.refuseErasedKey(tx, adminPubkey)
+        await tx.insert(users).values(platformAdminRow(adminPubkey, this.sealName(adminPubkey, DEFAULT_ADMIN_NAME))).onConflictDoUpdate({
+          target: users.pubkey,
+          set: {
+            roles: sql`array_append(${users.roles}, 'role-super-admin')`,
+            updatedAt: new Date(),
+          },
+          setWhere: sql`NOT (${users.roles} @> ARRAY['role-super-admin']::text[])`,
+        })
       })
-    })
+    } catch (err) {
+      if (!(err instanceof ErasedIdentityError)) throw err
+      log.error('ADMIN_PUBKEY names an identity that was erased, so no platform admin account was created for it. Replace ADMIN_PUBKEY with a new key.')
+      return
+    }
     await this.recordFirstAdmin(this.db)
   }
 
