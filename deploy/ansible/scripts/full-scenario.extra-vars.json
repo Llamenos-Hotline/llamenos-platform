@@ -32,6 +32,9 @@
   "healthcheck_ntfy_url": "https://ntfy.example.org",
   "healthcheck_ntfy_topic": "check-required-env-fixture-topic",
   "healthcheck_ntfy_token": "check-required-env-fixture-healthcheck-token",
+  "_comment_4146": "Added with #4146: the cron alerting script's tokens. check-required-env.py asserts each reaches curl through a 0400 file (`-H @file`) and neither is in the rendered script. Dummy non-secret placeholders, as above.",
+  "llamenos_ntfy_token": "check-required-env-fixture-alerting-ntfy-token",
+  "llamenos_gotify_token": "check-required-env-fixture-alerting-gotify-token",
   "webhook_ip_allowlists": {
     "twilio": ["203.0.113.0/24"]
   }
