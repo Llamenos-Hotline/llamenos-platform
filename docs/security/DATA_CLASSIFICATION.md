@@ -418,7 +418,7 @@ Data stored in PostgreSQL (migrated from SQLite for durability and column encryp
 |------|---------------|-----------|-------|
 | Contact identifiers | Hashed (HMAC) | Session only | Zero-knowledge: HMAC-hashed contact resolution |
 | Plaintext phone numbers | **Never stored** | Never | Sidecar never stores plaintext phone numbers |
-| Audit log (`signal_audit_log`) | Plaintext | Configurable | Actions: register, unregister, notify, rate_limited; indexed by `created_at` and `identifier_hash` |
+| Audit log (`signal_audit_log`) | Plaintext | 30 days, fixed (`AUDIT_RETENTION_MS` in `signal-notifier/src/audit.ts`; hourly sweep, no setting) | Actions: register, unregister, notify, rate_limited; indexed by `created_at` and `identifier_hash` |
 | Rate limit state | In-memory | Request window | Sliding window per-IP: /register-client 10/60s, /notify 30/60s |
 
 #### Transcription (Client-Side WASM Whisper)
