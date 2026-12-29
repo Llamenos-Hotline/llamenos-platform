@@ -63,7 +63,8 @@ export interface ErasureFailureRecord {
   /**
    * Whether anything outside the rolled-back transaction may have changed:
    * recordings the provider already deleted, or an account already erased.
-   * `false` means the hub or account is exactly as it was.
+   * `false` means the hub or account is exactly as it was; an error from no
+   * known stage reports `true`, because nothing says it did not.
    */
   dataChanged: boolean
   /** The error's message, truncated. */
@@ -81,12 +82,23 @@ export interface ErasureFailureRecord {
 const DETAIL_LIMIT = 300
 
 /**
- * An error's message as an audit entry may hold it: truncated, and with any
- * 64-hex run (a pubkey a database error quotes back) replaced, so a failed
- * account erasure never writes the subject's key into the platform chain.
+ * The message of the error that actually stopped the operation: a query wrapper
+ * ("Failed query: <sql> params: …") says what was run, and the error under it
+ * says why it failed.
+ */
+function rootMessage(err: unknown): string {
+  let current: unknown = err
+  while (current instanceof Error && current.cause instanceof Error) current = current.cause
+  return current instanceof Error ? current.message : String(current)
+}
+
+/**
+ * An error's message as an audit entry may hold it: the root cause's, truncated,
+ * and with any 64-hex run (a pubkey a database error quotes back) replaced, so a
+ * failed account erasure never writes the subject's key into the platform chain.
  */
 export function failureDetail(err: unknown): string {
-  return (err instanceof Error ? err.message : String(err)).replace(/\b[0-9a-f]{64}\b/gi, '[hex]').slice(0, DETAIL_LIMIT)
+  return rootMessage(err).replace(/\b[0-9a-f]{64}\b/gi, '[hex]').slice(0, DETAIL_LIMIT)
 }
 
 /**
@@ -125,5 +137,8 @@ export function stageFailure(
 export function describeFailure(err: unknown, fallbackStage: ErasureStage): ErasureFailureRecord {
   if (err instanceof ErasureStageError) return err.failure
   const guard = err instanceof ServiceError && err.status < 500
-  return stageFailure(fallbackStage, guard ? 'refused-by-guard' : 'statement-failed', failureDetail(err))
+  // An error from no known stage cannot be said to have changed nothing.
+  return stageFailure(fallbackStage, guard ? 'refused-by-guard' : 'statement-failed', failureDetail(err), {
+    dataChanged: fallbackStage === 'unknown',
+  })
 }

@@ -20,7 +20,7 @@ import type { AuditService } from '../services/audit'
 import type { HubShredService } from '../services/hub-shred'
 import type { ProviderMediaEraser } from '../services/provider-recordings'
 import type { IncidentService } from '../services/incidents'
-import { describeFailure, ErasureStageError, stageFailure } from '../services/erasure-failure'
+import { describeFailure, ErasureStageError, failureDetail, stageFailure } from '../services/erasure-failure'
 import { getConnectionManager } from './ws-manager'
 import { createLogger } from './logger'
 import { trackWorkerTick, WORKER_TICK_INTERVAL_MS } from '../metrics/worker-liveness'
@@ -92,7 +92,16 @@ export async function processExpiredRequest(
       emergencyOverride: request.emergencyOverride === true,
       request: { id: request.id, attempt: request.attempts + 1 },
     })
-    await opts.erasureService.markCompleted(request.id)
+    try {
+      await opts.erasureService.markCompleted(request.id)
+    } catch (err) {
+      // The shred has committed: whatever stops the request being recorded as
+      // done, the report must not say the hub is unchanged.
+      throw new ErasureStageError(
+        stageFailure('record', 'statement-failed', failureDetail(err), { dataChanged: true }),
+        err,
+      )
+    }
 
     logger.info('Hub shred executed', { requestId: request.id, hubId: request.hubId })
     return

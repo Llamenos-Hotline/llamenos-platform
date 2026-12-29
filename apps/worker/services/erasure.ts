@@ -55,6 +55,17 @@ export const DEFAULT_HUB_SHRED_DELAY_HOURS = 48
  */
 export const ERASURE_DEADLINE_GRACE_MS = 3 * WORKER_TICK_INTERVAL_MS['erasure-expiry']
 
+type StalledRow = { count: number | string; oldest_age_seconds: number | string | null }
+
+function stalledResult(rows: StalledRow[]): IncidentCheckResult {
+  const row = rows[0]
+  if (!row) throw new Error('revocation_stalled check: aggregate query returned no row')
+  const n = Number(row.count)
+  if (n === 0) return { count: 0, oldestAgeSeconds: null }
+  if (row.oldest_age_seconds === null) throw new Error('revocation_stalled check: matching jobs with no oldest age')
+  return { count: n, oldestAgeSeconds: Number(row.oldest_age_seconds) }
+}
+
 /** Jobs `getQueuedEnvelopeRevocationJobs` returns per tick. */
 export const ENVELOPE_REVOCATION_BATCH = 10
 
@@ -1106,7 +1117,8 @@ export class ErasureService {
             stage: failure.stage,
             reason: failure.reason,
             dataChanged: failure.dataChanged,
-            detail: failure.detail,
+            // A person's erasure names no subject, and an error's message can: stage and reason are the whole story there.
+            ...(request.scope === 'hub' ? { detail: failure.detail } : {}),
             ...(failure.residue ? { residue: failure.residue } : {}),
             ...(failure.providerRecordingsRemaining !== undefined ? { providerRecordingsRemaining: failure.providerRecordingsRemaining } : {}),
             ...(failure.providerRecordingsDeleted !== undefined ? { providerRecordingsDeleted: failure.providerRecordingsDeleted } : {}),
@@ -1331,13 +1343,32 @@ export class ErasureService {
       WHERE hub_id = ${hubId}
         AND status IN ('queued', 'running')
         AND created_at < ${cutoffIso}::timestamptz
-    `)) as unknown as { count: number | string; oldest_age_seconds: number | string | null }[]
-    const row = rows[0]
-    if (!row) throw new Error('revocation_stalled check: aggregate query returned no row')
-    const n = Number(row.count)
-    if (n === 0) return { count: 0, oldestAgeSeconds: null }
-    if (row.oldest_age_seconds === null) throw new Error('revocation_stalled check: matching jobs with no oldest age')
-    return { count: n, oldestAgeSeconds: Number(row.oldest_age_seconds) }
+        AND NOT EXISTS (SELECT 1 FROM hubs h WHERE h.id = envelope_revocation_jobs.hub_id AND h.status = 'shredded')
+    `)) as unknown as StalledRow[]
+    return stalledResult(rows)
+  }
+
+  /**
+   * {@link countStalledEnvelopeRevocationForHub} for the hubs nobody can be
+   * reached in: a shredded hub has no members left, and its mirror-deletion job
+   * is the one record that wraps may remain in the object store. The platform
+   * scope's incident, so the jobs stay visible to someone (#4121).
+   */
+  async countStalledEnvelopeRevocationForShreddedHubs(
+    asOf: Date,
+    graceMs: number = ENVELOPE_REVOCATION_STALL_MS,
+  ): Promise<IncidentCheckResult> {
+    const cutoffIso = new Date(asOf.getTime() - graceMs).toISOString()
+    const rows = (await this.db.execute(sql`
+      SELECT
+        COUNT(*)::int AS count,
+        FLOOR(EXTRACT(EPOCH FROM (${asOf.toISOString()}::timestamptz - MIN(j.created_at))))::int AS oldest_age_seconds
+      FROM envelope_revocation_jobs j
+      JOIN hubs h ON h.id = j.hub_id AND h.status = 'shredded'
+      WHERE j.status IN ('queued', 'running')
+        AND j.created_at < ${cutoffIso}::timestamptz
+    `)) as unknown as StalledRow[]
+    return stalledResult(rows)
   }
 
   async updateEnvelopeRevocationJobProgress(
@@ -1710,16 +1741,18 @@ export function erasureFailedCheck(
  * jobs that stay unfinished. The worker retries every queued job in turn, so a job
  * that is still here an hour on is one that keeps failing — which, with the
  * departed member's wraps still served, is a promise not kept. Same category, so
- * it reaches the `erasure:admin` holders of the job's hub; jobs always have a hub,
- * so there is no platform variant.
+ * it reaches the `erasure:admin` holders of the job's hub. A shredded hub has no
+ * holders left, so its jobs (the mirror-deletion marker) are counted in the
+ * platform scope instead.
  */
 export function envelopeRevocationStalledCheck(
-  erasure: Pick<ErasureService, 'countStalledEnvelopeRevocationForHub'>,
+  erasure: Pick<ErasureService, 'countStalledEnvelopeRevocationForHub' | 'countStalledEnvelopeRevocationForShreddedHubs'>,
 ): IncidentCheck {
   return {
     category: 'erasure-deadline',
     kind: 'revocation_stalled',
     name: 'envelope-revocation-stalled',
     check: (hubId, now) => erasure.countStalledEnvelopeRevocationForHub(hubId, now),
+    platform: (now) => erasure.countStalledEnvelopeRevocationForShreddedHubs(now),
   }
 }
