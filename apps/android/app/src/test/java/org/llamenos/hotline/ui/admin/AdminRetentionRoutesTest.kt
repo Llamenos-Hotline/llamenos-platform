@@ -123,6 +123,22 @@ class AdminRetentionRoutesTest {
     }
 
     @Test
+    fun `browsing another hub drops the first hub's rows and reads the second's`() = runTest(UnconfinedTestDispatcher()) {
+        val vm = viewModel()
+        vm.selectAdminSection("retention")
+        advanceUntilIdle()
+        assertEquals(2, vm.uiState.value.retentionCategories.size)
+
+        stored.clear()
+        stored["bans"] = 30
+        server.hubFlow.value = "hub-b"
+        advanceUntilIdle()
+
+        assertTrue("expected GET /api/hubs/hub-b/retention, saw ${routes.seen()}", "GET /api/hubs/hub-b/retention" in routes.seen())
+        assertEquals(listOf("bans" to 30), vm.uiState.value.retentionCategories.map { it.category to it.retentionDays })
+    }
+
+    @Test
     fun `a rejected load is an error, not an empty list`() = runTest(UnconfinedTestDispatcher()) {
         routes = MountedRoutes(Route("GET", "/api/hubs/:hubId/retention") { json("""{"error":"Hub context required"}""", 400) })
         server.shutdown()

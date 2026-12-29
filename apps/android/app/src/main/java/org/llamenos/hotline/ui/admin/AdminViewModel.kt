@@ -383,6 +383,10 @@ class AdminViewModel @Inject constructor(
      */
     private var browsingEpoch = 0
 
+    /** The retention screen holds one hub's rows: a hub change cancels its load and its save (#3507). */
+    private var retentionLoadJob: Job? = null
+    private var retentionSaveJob: Job? = null
+
     init {
         val section = savedStateHandle.get<String>(SECTION_ARG)
         if (section != null) selectAdminSection(section) else loadVolunteers()
@@ -400,8 +404,14 @@ class AdminViewModel @Inject constructor(
         // The save belongs to the hub it was made for: its outcome must not land on the next one.
         browsingEpoch++
         fallbackSaveJob?.cancel()
+        retentionLoadJob?.cancel()
+        retentionSaveJob?.cancel()
         _uiState.update {
             it.copy(
+                retentionCategories = emptyList(),
+                isLoadingRetention = false,
+                isSavingRetention = false,
+                retentionError = null,
                 adminShifts = emptyList(),
                 isLoadingAdminShifts = false,
                 adminShiftsError = null,
@@ -415,6 +425,7 @@ class AdminViewModel @Inject constructor(
             )
         }
         if (_uiState.value.selectedTab == AdminTab.SHIFTS) loadShiftsTab()
+        if (_uiState.value.selectedAdminSection == "retention") loadRetentionSettings()
     }
 
     /**
@@ -1735,7 +1746,8 @@ class AdminViewModel @Inject constructor(
     }
 
     fun loadRetentionSettings() {
-        viewModelScope.launch {
+        retentionLoadJob?.cancel()
+        retentionLoadJob = viewModelScope.launch {
             _uiState.update { it.copy(isLoadingRetention = true, retentionError = null) }
             try {
                 val response = apiService.request<RetentionSettingsResponse>(
@@ -1744,6 +1756,9 @@ class AdminViewModel @Inject constructor(
                 _uiState.update {
                     it.copy(isLoadingRetention = false, retentionCategories = response.toEntries())
                 }
+            } catch (e: CancellationException) {
+                // Only a hub change cancels this, and it has already reset the screen for the next hub.
+                throw e
             } catch (e: Exception) {
                 _uiState.update {
                     it.copy(
@@ -1766,7 +1781,8 @@ class AdminViewModel @Inject constructor(
     }
 
     fun saveRetentionSettings() {
-        viewModelScope.launch {
+        retentionSaveJob?.cancel()
+        retentionSaveJob = viewModelScope.launch {
             _uiState.update { it.copy(isSavingRetention = true, retentionError = null) }
             try {
                 val body = UpdateRetentionBody(
@@ -1788,6 +1804,9 @@ class AdminViewModel @Inject constructor(
                         retentionCategories = saved.toEntries(),
                     )
                 }
+            } catch (e: CancellationException) {
+                // Only a hub change cancels this, and it has already reset the screen for the next hub.
+                throw e
             } catch (e: Exception) {
                 _uiState.update {
                     it.copy(
