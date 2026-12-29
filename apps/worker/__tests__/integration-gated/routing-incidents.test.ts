@@ -42,6 +42,7 @@ import { createServices, type Services } from '../../services'
 import { getHubTelephonyFromService, getTelephonyFromService } from '../../lib/service-factories'
 import { providerAuthMonitor } from '../../services/provider-auth'
 import { ROUTING_NO_ANSWER_MIN_INBOUND } from '../../services/routing-readiness'
+import { fromProxy, trustTestProxy } from '../helpers/trusted-proxy'
 
 const fresh = freshHubDb('routing_incidents')
 
@@ -367,7 +368,7 @@ async function incoming(
 ) {
   const form = new URLSearchParams({ CallSid: 'CA9876543210', From: opts.from, To: opts.to })
   if (opts.accountSid) form.set('AccountSid', opts.accountSid)
-  const res = await app.request('/api/telephony/incoming', {
+  const res = await app.request(fromProxy(new Request('http://localhost/api/telephony/incoming', {
     method: 'POST',
     headers: {
       'Content-Type': 'application/x-www-form-urlencoded',
@@ -375,19 +376,16 @@ async function incoming(
       'X-Test-Signature': opts.signature ?? 'forged',
     },
     body: form.toString(),
-  }, { ENVIRONMENT: 'test', TELEPHONY_WEBHOOK_IPS: PROVIDER_EGRESS })
+  })), undefined, { ENVIRONMENT: 'test', TELEPHONY_WEBHOOK_IPS: PROVIDER_EGRESS })
   return res.status
 }
 
 describe('provider-auth: refused webhooks (#2330)', () => {
-  const prevTrust = process.env.TRUST_PROXY_HEADERS
+  let restoreProxyTrust: () => void
   beforeAll(() => {
-    process.env.TRUST_PROXY_HEADERS = 'true'
+    restoreProxyTrust = trustTestProxy()
   })
-  afterAll(() => {
-    if (prevTrust === undefined) delete process.env.TRUST_PROXY_HEADERS
-    else process.env.TRUST_PROXY_HEADERS = prevTrust
-  })
+  afterAll(() => restoreProxyTrust())
 
   const CALLER = '+15559998877'
   const interruptsFor = (hubId: string) => sent.filter((s) => s.hubId === hubId && s.channel === 'interrupt')

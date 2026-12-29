@@ -42,6 +42,7 @@ import { createSettingsDomain } from '../../services/settings-domain'
 import { IdentityService } from '../../services/identity'
 import type { AppEnv } from '../../types'
 import { requireDatabaseUrl } from '../helpers/database-url'
+import { fromProxy, trustTestProxy } from '../helpers/trusted-proxy'
 import { createSchemaTables } from '../helpers/schema-ddl'
 
 const DATABASE_URL = requireDatabaseUrl()
@@ -64,6 +65,7 @@ const JSONB_TYPE = {
 let adminSql: ReturnType<typeof postgres>
 let testSql: ReturnType<typeof postgres>
 let app: Hono<AppEnv>
+let restoreProxyTrust: () => void
 
 beforeAll(async () => {
   adminSql = postgres(DATABASE_URL, { max: 1 })
@@ -99,12 +101,13 @@ beforeAll(async () => {
   app.route('/provision', provisioningRoutes)
 
   // Honor X-Forwarded-For so both simulated devices can explicitly present
-  // the same source IP, as they would behind one NAT.
-  process.env.TRUST_PROXY_HEADERS = 'true'
+  // the same source IP, as they would behind one NAT. The proxy is the peer
+  // every request below is bound to (fromProxy).
+  restoreProxyTrust = trustTestProxy()
 })
 
 afterAll(async () => {
-  delete process.env.TRUST_PROXY_HEADERS
+  restoreProxyTrust()
   await adminSql`DROP SCHEMA IF EXISTS ${adminSql(TEST_SCHEMA)} CASCADE`
   await adminSql.end()
   await testSql.end()
@@ -121,7 +124,7 @@ beforeEach(async () => {
 function req(path: string, init: RequestInit = {}) {
   const headers = { 'X-Forwarded-For': '203.0.113.9', ...(init.headers ?? {}) }
   return app.fetch(
-    new Request(`http://local.test${path}`, { ...init, headers }),
+    fromProxy(new Request(`http://local.test${path}`, { ...init, headers })),
     { ENVIRONMENT: 'production' },
   )
 }
