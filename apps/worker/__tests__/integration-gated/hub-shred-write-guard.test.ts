@@ -1,13 +1,12 @@
 /**
- * A write racing a hub shred, against real PostgreSQL (#3666).
+ * A write racing a hub shred, against real PostgreSQL (#3666, #4150).
  *
- * Rows sealed in the original per-row envelope format (format 1) are written by
- * about fifteen services, and none of them took the lock the shred holds. A write
- * that landed between the shred's clear and its assertion made the shred fail
- * without a word; one that landed after it kept its envelopes on a shredded hub.
- * The precondition now sits on the tables (migration 20261228123013): a trigger
- * on every table a `clear-envelopes` target names takes the shred's lock shared
- * and refuses a live envelope once the hub reads `shredded`.
+ * The precondition sits on the tables, so no write path can forget it:
+ *  - a `clear-envelopes` target carries `hub_shred_write_guard`: a row with a live
+ *    envelope is refused once the hub reads `shredded`;
+ *  - a `delete-rows` target carries `hub_shred_row_guard`: a new row is refused once
+ *    the hub reads `shred_pending` or `shredded`.
+ * Both take the shred's lock shared and read the hub's status after it.
  *
  * Every race here is held by the database, never timed: the shred is parked at
  * the statement that marks the hub shredded by a lock this test holds on the hub's
@@ -16,16 +15,19 @@
  * there without a write and a trigger here fails the inventory test.
  */
 import { and, eq, isNull, sql } from 'drizzle-orm'
+import { Hono } from 'hono'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { insertHubFounder } from '../helpers/hub-founder'
 import * as schema from '../../db/schema'
 import type { Database } from '../../db'
+import type { AppEnv } from '../../types'
 import { HUB_SHRED_TARGETS } from '../../services/hub-shred-targets'
 import { HubShredIncompleteError } from '../../services/hub-shred'
 import { ConversationsService } from '../../services/conversations'
 import { RecordsService } from '../../services/records'
 import { processExpiredRequest } from '../../lib/erasure-expiry-worker'
-import { isDeadlockError, isHubShreddedWriteError } from '../../lib/db-errors'
+import { hubShredWriteRefusal, isDeadlockError } from '../../lib/db-errors'
+import { MessagingSuppressionService } from '../../services/messaging-suppression'
 import { ServiceError } from '../../services/service-error'
 
 // The native FFI cannot load under vitest; the mock matches the Rust wire format.
@@ -119,11 +121,6 @@ const WRITE_PATHS: Record<string, WritePath> = {
     write: (db, hubId) => db.insert(schema.files).values({ hubId, ownerKind: 'entity_field', uploadedBy: 'p', recipientEnvelopes: ENV }),
     read: (hubId) => fresh.db.select().from(schema.files).where(eq(schema.files.hubId, hubId)),
   },
-  contact_identifiers: {
-    prepare: async (hubId) => ({ conversationId: await conversation(hubId) }),
-    write: (db, _hubId, ctx) => db.insert(schema.contactIdentifiers).values({ conversationId: ctx.conversationId!, encryptedIdentifier: 'sealed' }),
-    read: (hubId) => fresh.db.select().from(schema.contactIdentifiers).where(sql`${schema.contactIdentifiers.conversationId} IN (SELECT id FROM conversations WHERE hub_id = ${hubId})`),
-  },
   case_records: {
     write: (db, hubId) => db.insert(schema.caseRecords).values({ hubId, createdBy: 'p', summaryEnvelopes: ENV }),
     read: (hubId) => fresh.db.select().from(schema.caseRecords).where(eq(schema.caseRecords.hubId, hubId)),
@@ -171,20 +168,11 @@ const WRITE_PATHS: Record<string, WritePath> = {
   },
 }
 
-/**
- * The tables a shred clears or deletes that a late write would leave sealed content in,
- * from the target list itself — the inventory, from code.
- */
-const GUARDED = HUB_SHRED_TARGETS.flatMap((t) => {
-  if (t.kind === 'clear-envelopes' && t.table !== 'messaging_suppressions') {
-    return [{ table: t.table, scope: t.scope, columns: Object.keys(t.columns) }]
-  }
-  // Deleted, not cleared, because its column is NOT NULL; sealed under the server's key.
-  if (t.kind === 'delete-rows' && t.table === 'contact_identifiers') {
-    return [{ table: t.table, scope: t.scope, columns: ['encrypted_identifier'] }]
-  }
-  return []
-})
+/** The tables a shred clears, from the target list itself — the inventory, from code. */
+const GUARDED = HUB_SHRED_TARGETS.flatMap(t =>
+  t.kind === 'clear-envelopes' && t.table !== 'messaging_suppressions'
+    ? [{ table: t.table, scope: t.scope, columns: Object.keys(t.columns) }]
+    : [])
 const TABLES = GUARDED.map(t => t.table)
 
 const camel = (column: string) => column.replace(/_([a-z])/g, (_, c: string) => c.toUpperCase())
@@ -196,6 +184,195 @@ function hasNoLiveEnvelope(table: string, rows: unknown[]): boolean {
     const value = (row as Record<string, unknown>)[column]
     return value == null || (Array.isArray(value) && value.length === 0)
   }))
+}
+
+// ---------------------------------------------------------------------------
+// One new row per table a shred deletes
+// ---------------------------------------------------------------------------
+
+type Ctx = Record<string, string>
+
+interface RowPath {
+  /** Parent rows the write needs, made before the shred is scheduled. */
+  prepare?: (hubId: string) => Promise<Ctx>
+  write: (db: Tx, hubId: string, ctx: Ctx) => Promise<unknown>
+  /** The column and value that pick out this hub's rows. */
+  owned: (hubId: string, ctx: Ctx) => [string, string]
+  /**
+   * The shred deletes the parent too, so a write after it finds no hub to ask and
+   * is refused by the foreign key instead. (One that starts while the shred runs
+   * still sees the parent, waits for the shred and is refused by the guard.)
+   */
+  parentDeleted?: true
+}
+
+const byHub = (hubId: string): [string, string] => ['hub_id', hubId]
+const later = () => new Date(Date.now() + 3_600_000)
+
+const firehoseConnection = async (hubId: string) => ({
+  connectionId: (await fresh.db.insert(schema.firehoseConnections).values({
+    id: uid('fh'), hubId, reportTypeId: 'r', agentPubkey: 'p', sealedAgentKey: 'k',
+  }).returning())[0]!.id,
+})
+
+const recoveryGroup = async (hubId: string) => {
+  await fresh.db.insert(schema.hubRecoveryGroups).values({
+    hubId, groupPublicKey: 'g', threshold: 2, totalShares: 3, shareCommitments: [], sigchainLinkHash: 'h',
+  })
+  return {}
+}
+
+const ROW_PATHS: Record<string, RowPath> = {
+  sealed_document_headers: {
+    write: (db, hubId) => db.insert(schema.sealedDocumentHeaders).values({
+      hubId, docId: uid('doc'), typeRef: 'file', schemaVersion: 1, tier: 1, hk: 1, rid: 'r', epoch: 1, headSeq: 0, headHash: 'h', enc: 'e', ct: 'c',
+    }),
+    owned: byHub,
+  },
+  group_grants: {
+    write: (db, hubId) => db.insert(schema.groupGrants).values({
+      hubId, groupId: uid('group'), epoch: 1, rkind: 1, rkeyId: 'k', ownerUser: 'u', enc: 'e', ct: 'c',
+      granterUser: 'u', granterDevice: 'd', granterHeadSeq: 0, granterHeadHash: 'h', granterUserHeadSeq: 0, granterUserHeadHash: 'h', sig: 's',
+    }),
+    owned: byHub,
+  },
+  index_key_wraps: {
+    write: (db, hubId) => db.insert(schema.indexKeyWraps).values({ hubId, groupId: uid('group'), version: 1, epoch: 1, enc: 'e', ct: 'c' }),
+    owned: byHub,
+  },
+  thread_key_generations: {
+    write: (db, hubId) => db.insert(schema.threadKeyGenerations).values({ hubId, threadId: uid('thread'), gen: 1, pk: 'p', sealed: {} }),
+    owned: byHub,
+  },
+  provisional_admin_headers: {
+    prepare: async (hubId) => ({ threadId: await conversation(hubId) }),
+    write: (db, hubId, ctx) => db.insert(schema.provisionalAdminHeaders).values({
+      hubId, source: 'generation', docId: uid('doc'), gen: 1, rid: 'r', epoch: 1, threadId: ctx.threadId!,
+    }),
+    owned: byHub,
+  },
+  sealed_files: {
+    write: (db, hubId) => db.insert(schema.sealedFiles).values({
+      id: uid('sealed'), hubId, ownerKind: 'entity_field', uploadedBy: 'p', segments: 1, paddedSize: 1, prefix: 'p', summaryBlob: 's', fileBlob: 'f', summaryHash: 'h',
+    }),
+    owned: byHub,
+  },
+  contact_identifiers: {
+    prepare: async (hubId) => ({ conversationId: await conversation(hubId) }),
+    write: (db, _hubId, ctx) => db.insert(schema.contactIdentifiers).values({ conversationId: ctx.conversationId!, encryptedIdentifier: 'sealed' }),
+    owned: (_hubId, ctx) => ['conversation_id', ctx.conversationId!],
+  },
+  hub_storage_credentials: {
+    write: (db, hubId) => db.insert(schema.hubStorageCredentials).values({ hubId, accessKeyId: 'a', encryptedSecretKey: 's', policyName: 'p', userName: 'u' }),
+    owned: byHub,
+  },
+  provider_configs: {
+    write: (db, hubId) => db.insert(schema.providerConfigs).values({ id: uid('provider'), hubId, providerType: 'twilio' }),
+    owned: byHub,
+  },
+  signal_registrations: {
+    write: (db, hubId) => db.insert(schema.signalRegistrations).values({ id: uid('signal'), hubId, phoneNumber: '+15550100', method: 'sms', expiresAt: later() }),
+    owned: byHub,
+  },
+  a2p_registrations: {
+    write: (db, hubId) => db.insert(schema.a2pRegistrations).values({ id: uid('a2p'), hubId, providerType: 'twilio' }),
+    owned: byHub,
+  },
+  firehose_connections: {
+    write: (db, hubId) => db.insert(schema.firehoseConnections).values({ id: uid('fh'), hubId, reportTypeId: 'r', agentPubkey: 'p', sealedAgentKey: 'k' }),
+    owned: byHub,
+  },
+  firehose_message_buffer: {
+    prepare: firehoseConnection,
+    write: (db, _hubId, ctx) => db.insert(schema.firehoseMessageBuffer).values({
+      id: uid('msg'), connectionId: ctx.connectionId!, signalTimestamp: new Date(), encryptedContent: 'c', encryptedSenderInfo: 's', expiresAt: later(),
+    }),
+    owned: (_hubId, ctx) => ['connection_id', ctx.connectionId!],
+    parentDeleted: true,
+  },
+  firehose_window_keys: {
+    prepare: firehoseConnection,
+    write: (db, _hubId, ctx) => db.insert(schema.firehoseWindowKeys).values({
+      id: uid('window'), connectionId: ctx.connectionId!, sealedKey: 'k', windowStart: new Date(), windowEnd: later(),
+    }),
+    owned: (_hubId, ctx) => ['connection_id', ctx.connectionId!],
+    parentDeleted: true,
+  },
+  recovery_liveness_challenges: {
+    prepare: async (hubId) => {
+      await recoveryGroup(hubId)
+      await fresh.db.insert(schema.hubRecoveryGroupShares).values({ hubId, holderPubkey: 'holder', shareEnvelope: 'e' })
+      return {}
+    },
+    write: (db, hubId) => db.insert(schema.recoveryLivenessChallenges).values({ hubId, holderPubkey: 'holder', challenge: 'c', expiresAt: later() }),
+    owned: byHub,
+  },
+  hub_recovery_group_shares: {
+    prepare: recoveryGroup,
+    write: (db, hubId) => db.insert(schema.hubRecoveryGroupShares).values({ hubId, holderPubkey: uid('holder'), shareEnvelope: 'e' }),
+    owned: byHub,
+  },
+  hub_recovery_groups: {
+    write: (db, hubId) => db.insert(schema.hubRecoveryGroups).values({
+      hubId, groupPublicKey: 'g', threshold: 2, totalShares: 3, shareCommitments: [], sigchainLinkHash: 'h',
+    }),
+    owned: byHub,
+  },
+  user_recovery_envelopes: {
+    write: (db, hubId) => db.insert(schema.userRecoveryEnvelopes).values({ userPubkey: uid('user'), hubId, envelope: 'e' }),
+    owned: byHub,
+  },
+  recovery_session_contributions: {
+    prepare: async (hubId) => ({
+      sessionId: (await fresh.db.insert(schema.recoverySessions).values({ hubId, userPubkey: 'u', newDevicePubkey: 'd', expiresAt: later() }).returning())[0]!.sessionId,
+    }),
+    write: (db, _hubId, ctx) => db.insert(schema.recoverySessionContributions).values({
+      sessionId: ctx.sessionId!, contributorPubkey: 'p', encryptedShare: 'e', contributorSignature: 's',
+    }),
+    owned: (_hubId, ctx) => ['session_id', ctx.sessionId!],
+    parentDeleted: true,
+  },
+  recovery_sessions: {
+    write: (db, hubId) => db.insert(schema.recoverySessions).values({ hubId, userPubkey: 'u', newDevicePubkey: 'd', expiresAt: later() }),
+    owned: byHub,
+  },
+  mls_pending_messages: {
+    write: (db, hubId) => db.insert(schema.mlsPendingMessages).values({ hubId, recipientDeviceId: 'd', messageType: 'welcome', payload: {} }),
+    owned: byHub,
+  },
+  call_tokens: {
+    write: (db, hubId) => db.insert(schema.callTokens).values({ token: uid('token'), callSid: 'c', volunteerPubkey: 'p', hubId }),
+    owned: byHub,
+  },
+  invite_codes: {
+    write: (db, hubId) => db.insert(schema.inviteCodes).values({ code: uid('invite'), hubId, expiresAt: later() }),
+    owned: byHub,
+  },
+}
+
+/**
+ * The one delete-rows target that is not refused. A row is the only handle this
+ * server has on caller audio a telephony provider still holds, and no key material
+ * or secret: refusing it would leave that audio at the provider with nothing left
+ * to delete it by.
+ */
+const UNGUARDED = ['provider_recordings']
+
+const DELETED = HUB_SHRED_TARGETS.flatMap(t => (t.kind === 'delete-rows' ? [t] : []))
+const ROW_TABLES = DELETED.map(t => t.table).filter(table => !UNGUARDED.includes(table))
+
+async function rowCount(table: string, [column, value]: [string, string]): Promise<number> {
+  const [row] = await fresh.raw.unsafe<{ n: number }[]>(`SELECT count(*)::int AS n FROM ${table} WHERE ${column} = $1`, [value])
+  return row!.n
+}
+
+const failureOf = (work: PromiseLike<unknown>) => Promise.resolve(work).then(() => null, (error: unknown) => error)
+
+/** Every message on the way down an error's cause chain. */
+function causes(error: unknown): string {
+  const messages: string[] = []
+  for (let e = error; e instanceof Error; e = e.cause) messages.push(e.message)
+  return messages.join(' | ')
 }
 
 /** A shred parked at the statement that marks the hub shredded, with its transaction open. */
@@ -242,7 +419,7 @@ describe('the inventory is the shred target list', () => {
     }
   })
 
-  it('has a guard trigger on every one of them, over exactly the columns the shred clears', async () => {
+  it('has a guard trigger on every one of them, over the columns the shred clears and the one naming the hub', async () => {
     const rows = await fresh.raw<{ table: string; columns: string[]; args: string }[]>`
       SELECT c.relname AS table,
              array(SELECT a.attname::text FROM unnest(t.tgattr) k JOIN pg_attribute a ON a.attrelid = t.tgrelid AND a.attnum = k ORDER BY 1) AS columns,
@@ -254,13 +431,36 @@ describe('the inventory is the shred target list', () => {
     for (const target of GUARDED) {
       const columns = target.columns
       const trigger = byTable.get(target.table)!
-      expect(trigger.columns, target.table).toEqual([...columns].sort())
       const scope = target.scope.via === 'hub-id'
         ? ['hub', target.scope.column ?? 'hub_id']
         : [target.scope.parentTable, target.scope.fk]
+      expect(trigger.columns, target.table).toEqual([scope[1]!, ...columns].sort())
       // A parent the trigger function cannot resolve is refused when it runs; the
       // writes below prove each of these, so this pins the arguments themselves.
       expect(trigger.args.replace(/\\000$/, '').split('\\000'), target.table).toEqual([...scope, ...columns])
+    }
+  })
+
+  it('has a new row for every table a shred deletes, bar the ones named unguarded', () => {
+    expect([...Object.keys(ROW_PATHS), ...UNGUARDED].sort()).toEqual(DELETED.map(t => t.table).sort())
+  })
+
+  it('has an enabled row guard on every one of them, over the column that names its hub', async () => {
+    const rows = await fresh.raw<{ table: string; columns: string[]; args: string; enabled: string }[]>`
+      SELECT c.relname AS table, t.tgenabled AS enabled,
+             array(SELECT a.attname::text FROM unnest(t.tgattr) k JOIN pg_attribute a ON a.attrelid = t.tgrelid AND a.attnum = k ORDER BY 1) AS columns,
+             encode(t.tgargs, 'escape') AS args
+      FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid
+      WHERE t.tgname LIKE '%\\_hub\\_shred\\_row\\_guard' AND NOT t.tgisinternal`
+    const byTable = new Map(rows.map(r => [r.table, r]))
+    expect([...byTable.keys()].sort()).toEqual([...ROW_TABLES].sort())
+    for (const target of DELETED.filter(t => ROW_TABLES.includes(t.table))) {
+      const trigger = byTable.get(target.table)!
+      const scope = target.scope.via === 'hub-id'
+        ? ['hub', target.scope.column ?? 'hub_id']
+        : [target.scope.parentTable, target.scope.fk]
+      expect([trigger.enabled, trigger.columns], target.table).toEqual(['O', [scope[1]]])
+      expect(trigger.args.replace(/\\000$/, '').split('\\000'), target.table).toEqual(scope)
     }
   })
 })
@@ -283,7 +483,7 @@ describe('a write that starts while the shred runs', () => {
 
     expect(await shred.finish(), 'the shred completes').toBeNull()
     const refused = await writing
-    expect(isHubShreddedWriteError(refused), String(refused)).toBe(true)
+    expect(hubShredWriteRefusal(refused), causes(refused)).toBe('hub_shredded')
     expect(hasNoLiveEnvelope(table, await path.read(hubId))).toBe(true)
     expect(await fresh.shred.verifyShredded(hubId)).toEqual({ complete: true })
     expect(await hubStatus(hubId)).toBe('shredded')
@@ -317,10 +517,7 @@ describe('a write already under way when the shred starts', () => {
     await writing
     expect(await shredding, 'the shred completes').toBeNull()
     expect(hasNoLiveEnvelope(table, await path.read(hubId))).toBe(true)
-    // A table the shred clears keeps its rows, without their wraps; the one it deletes keeps none.
-    const rows = (await path.read(hubId)).length
-    if (table === 'contact_identifiers') expect(rows, 'the reply address is deleted').toBe(0)
-    else expect(rows, 'the row is kept, its wraps are not').toBeGreaterThan(0)
+    expect((await path.read(hubId)).length, 'the row is kept, its wraps are not').toBeGreaterThan(0)
     expect(await fresh.shred.verifyShredded(hubId)).toEqual({ complete: true })
   })
 })
@@ -333,7 +530,7 @@ describe('a write after the shred', () => {
     expect(await fresh.shred.execute(hubId, EXECUTOR, fresh.audit, fresh.providerMedia)).toBeDefined()
 
     const refused = await path.write(fresh.db, hubId, ctx).then(() => null, (error: unknown) => error)
-    expect(isHubShreddedWriteError(refused), String(refused)).toBe(true)
+    expect(hubShredWriteRefusal(refused), causes(refused)).toBe('hub_shredded')
     expect(hasNoLiveEnvelope(table, await path.read(hubId))).toBe(true)
   })
 
@@ -352,7 +549,7 @@ describe('a write after the shred', () => {
     const refused = await records.createNote({
       hubId, authorPubkey: 'p', encryptedContent: 'x', authorEnvelope: ENV[0], adminEnvelopes: ENV,
     } as Parameters<RecordsService['createNote']>[0]).then(() => null, (error: unknown) => error)
-    expect(isHubShreddedWriteError(refused)).toBe(true)
+    expect(hubShredWriteRefusal(refused)).toBe('hub_shredded')
   })
 
   it('records an opt-out received through the hub without the hub it came through', async () => {
@@ -517,8 +714,206 @@ describe('a writer holding a row the shred needs', () => {
     proceed.resolve()
     expect(await shredding, 'the shred completes').toBeNull()
     const outcome = await writer
-    if (outcome !== null) expect(isDeadlockError(outcome) || isHubShreddedWriteError(outcome), String(outcome)).toBe(true)
+    if (outcome !== null) expect(isDeadlockError(outcome) || hubShredWriteRefusal(outcome) === 'hub_shredded', causes(outcome)).toBe(true)
     expect(hasNoLiveEnvelope('notes', await WRITE_PATHS.notes!.read(hubId))).toBe(true)
     expect(await fresh.shred.verifyShredded(hubId)).toEqual({ complete: true })
+  })
+})
+
+describe('a new row of a table the shred deletes', () => {
+  const start = async (table: string) => {
+    const path = ROW_PATHS[table]!
+    const hubId = await createHub()
+    const ctx = await path.prepare?.(hubId) ?? {}
+    return { path, hubId, ctx, count: () => rowCount(table, path.owned(hubId, ctx)) }
+  }
+
+  it.each(ROW_TABLES)('%s: written while the shred runs, is refused hub_shredded', async (table) => {
+    const { path, hubId, ctx, count } = await start(table)
+    const shred = await parkedShred(hubId)
+
+    let writeSettled = false
+    const writing = failureOf(path.write(fresh.db, hubId, ctx)).finally(() => { writeSettled = true })
+    await untilBlockedOr(() => writeSettled || shred.isSettled(), 2)
+    expect(writeSettled, 'the write waits for the shred').toBe(false)
+
+    expect(await shred.finish(), 'the shred completes').toBeNull()
+    const refused = await writing
+    expect(hubShredWriteRefusal(refused), causes(refused)).toBe('hub_shredded')
+    expect(await count()).toBe(0)
+  })
+
+  it.each(ROW_TABLES)('%s: already under way when the shred starts, commits first and is deleted', async (table) => {
+    const { path, hubId, ctx, count } = await start(table)
+
+    const written = Promise.withResolvers<void>()
+    const commit = Promise.withResolvers<void>()
+    const writing = fresh.db.transaction(async (tx) => {
+      await path.write(tx, hubId, ctx)
+      written.resolve()
+      await commit.promise
+    })
+    await Promise.race([written.promise, writing])
+
+    let settled = false
+    const shredding = failureOf(fresh.shred.execute(hubId, EXECUTOR, fresh.audit, fresh.providerMedia))
+      .finally(() => { settled = true })
+    await untilBlockedOr(() => settled)
+    expect(settled, 'the shred waits for the write').toBe(false)
+
+    commit.resolve()
+    await writing
+    expect(await shredding, 'the shred completes').toBeNull()
+    expect(await count()).toBe(0)
+    expect(await fresh.shred.verifyShredded(hubId)).toEqual({ complete: true })
+  })
+
+  it.each(ROW_TABLES)('%s: written after the shred, is refused', async (table) => {
+    const { path, hubId, ctx, count } = await start(table)
+    await fresh.shred.execute(hubId, EXECUTOR, fresh.audit, fresh.providerMedia)
+
+    const refused = await failureOf(path.write(fresh.db, hubId, ctx))
+    if (path.parentDeleted) expect(causes(refused)).toContain('violates foreign key constraint')
+    else expect(hubShredWriteRefusal(refused), causes(refused)).toBe('hub_shredded')
+    expect(await count()).toBe(0)
+  })
+
+  it.each(ROW_TABLES)('%s: is refused while a shred is pending, and written once it is cancelled', async (table) => {
+    const { path, hubId, ctx, count } = await start(table)
+    const before = await count()
+    await fresh.erasure.createHubShredRequest(hubId, EXECUTOR)
+
+    const refused = await failureOf(path.write(fresh.db, hubId, ctx))
+    expect(hubShredWriteRefusal(refused), causes(refused)).toBe('hub_shred_pending')
+    expect(await count()).toBe(before)
+
+    await fresh.erasure.cancelHubShredRequest(hubId)
+    await path.write(fresh.db, hubId, ctx)
+    expect(await count()).toBe(before + 1)
+  })
+
+  it('keeps taking the handle of provider-held audio, which the shred then deletes', async () => {
+    const hubId = await createHub()
+    await fresh.erasure.createHubShredRequest(hubId, EXECUTOR)
+    await fresh.db.insert(schema.providerRecordings).values({ hubId, callId: uid('call'), providerAccount: 'a', kind: 'call' })
+    expect(await rowCount('provider_recordings', byHub(hubId))).toBe(1)
+  })
+
+  it('that names no hub is not refused', async () => {
+    await fresh.db.insert(schema.inviteCodes).values({ code: uid('invite'), expiresAt: later() })
+    await fresh.db.insert(schema.providerConfigs).values({ id: uid('provider'), providerType: 'twilio' })
+  })
+
+  it.each(['invite_codes', 'contact_identifiers'])('%s: left behind is named by the completeness assertion', async (table) => {
+    const { path, hubId, ctx } = await start(table)
+    await fresh.shred.execute(hubId, EXECUTOR, fresh.audit, fresh.providerMedia)
+    await fresh.raw.unsafe(`ALTER TABLE ${table} DISABLE TRIGGER ${table}_hub_shred_row_guard`)
+    try {
+      await path.write(fresh.db, hubId, ctx)
+      expect(await fresh.shred.verifyShredded(hubId)).toEqual({ complete: false, residue: [table] })
+    } finally {
+      await fresh.raw.unsafe(`ALTER TABLE ${table} ENABLE TRIGGER ${table}_hub_shred_row_guard`)
+    }
+  })
+})
+
+describe('a row moved into a shredded hub', () => {
+  async function shreddedHub() {
+    const hubId = await createHub()
+    const [note] = await fresh.db.insert(schema.notes).values({ hubId, authorPubkey: 'p', encryptedContent: 'x' }).returning()
+    await fresh.shred.execute(hubId, EXECUTOR, fresh.audit, fresh.providerMedia)
+    return { hubId, noteId: note!.id }
+  }
+
+  it('with a live envelope is refused, by its hub column', async () => {
+    const target = await shreddedHub()
+    const [note] = await fresh.db.insert(schema.notes).values({ hubId: await createHub(), authorPubkey: 'p', encryptedContent: 'x', adminEnvelopes: ENV }).returning()
+    const refused = await failureOf(fresh.db.update(schema.notes).set({ hubId: target.hubId }).where(eq(schema.notes.id, note!.id)))
+    expect(hubShredWriteRefusal(refused), causes(refused)).toBe('hub_shredded')
+  })
+
+  it('with a live envelope is refused, by its parent', async () => {
+    const target = await shreddedHub()
+    const [note] = await fresh.db.insert(schema.notes).values({ hubId: await createHub(), authorPubkey: 'p', encryptedContent: 'x' }).returning()
+    const [reply] = await fresh.db.insert(schema.noteReplies).values({ noteId: note!.id, authorPubkey: 'p', encryptedContent: 'x', readerEnvelopes: ENV }).returning()
+    const refused = await failureOf(fresh.db.update(schema.noteReplies).set({ noteId: target.noteId }).where(eq(schema.noteReplies.id, reply!.id)))
+    expect(hubShredWriteRefusal(refused), causes(refused)).toBe('hub_shredded')
+  })
+
+  it('that the shred would have deleted is refused', async () => {
+    const target = await shreddedHub()
+    const code = uid('invite')
+    await fresh.db.insert(schema.inviteCodes).values({ code, hubId: await createHub(), expiresAt: later() })
+    const refused = await failureOf(fresh.db.update(schema.inviteCodes).set({ hubId: target.hubId }).where(eq(schema.inviteCodes.code, code)))
+    expect(hubShredWriteRefusal(refused), causes(refused)).toBe('hub_shredded')
+  })
+})
+
+describe('the guards under another isolation level', () => {
+  /** A repeatable-read writer that waited for the shred would still read the old status. */
+  const repeatableRead = (work: (tx: Tx) => Promise<unknown>) => failureOf(fresh.db.transaction(async (tx) => {
+    await tx.execute(sql`SET TRANSACTION ISOLATION LEVEL REPEATABLE READ`)
+    await work(tx)
+  }))
+
+  it.each([
+    ['notes', WRITE_PATHS.notes!.write],
+    ['invite_codes', (tx: Tx, hubId: string) => ROW_PATHS.invite_codes!.write(tx, hubId, {})],
+  ] as const)('%s: refuses the write rather than trust a stale status', async (_table, write) => {
+    const hubId = await createHub()
+    const refused = await repeatableRead(tx => write(tx, hubId, {}))
+    expect(causes(refused)).toContain('READ COMMITTED')
+  })
+
+  it('records an opt-out without the hub rather than refuse it', async () => {
+    const hubId = await createHub()
+    expect(await repeatableRead(tx => tx.insert(schema.messagingSuppressions)
+      .values({ channel: 'sms', sourceHubId: hubId, sourceExternalId: 'SM3' }))).toBeNull()
+    expect(await rowCount('messaging_suppressions', ['source_external_id', 'SM3'])).toBe(0)
+  })
+})
+
+describe('an opt-out that loses a lock cycle', () => {
+  it('is recorded on the retry, so a STOP is never answered with a failure', async () => {
+    // The first insert is ended by PostgreSQL's own deadlock code, once.
+    await fresh.raw.unsafe(`
+      CREATE SEQUENCE lose_once;
+      CREATE FUNCTION lose_once() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN
+        IF nextval('lose_once') = 1 THEN RAISE EXCEPTION 'deadlock detected' USING ERRCODE = '40P01'; END IF;
+        RETURN NEW;
+      END $$;
+      CREATE TRIGGER lose_once BEFORE INSERT ON messaging_suppressions FOR EACH ROW EXECUTE FUNCTION lose_once();`)
+    try {
+      const suppression = new MessagingSuppressionService(fresh.db, 'cd'.repeat(32))
+      await suppression.suppress({ channel: 'sms', identifiers: ['+15550123'] })
+      expect(await suppression.isSuppressed('sms', ['+15550123'])).toBe(true)
+    } finally {
+      await fresh.raw.unsafe('DROP TRIGGER lose_once ON messaging_suppressions; DROP FUNCTION lose_once(); DROP SEQUENCE lose_once')
+    }
+  })
+})
+
+describe('the answer the app gives a refused write', () => {
+  it.each([
+    ['shredded', 'hub_shredded'],
+    ['shred_pending', 'hub_shred_pending'],
+  ])('is 409 for a %s hub, from the database error itself', async (status, code) => {
+    const hubId = await createHub()
+    await fresh.db.update(schema.hubs).set({ status }).where(eq(schema.hubs.id, hubId))
+    const { default: workerApp } = await import('../../app')
+    const app = new Hono<AppEnv>()
+    // A public route whose service writes a guarded table and lets the error through.
+    app.use('*', async (c, next) => {
+      c.set('services', {
+        blasts: { validatePreferenceToken: () => fresh.db.insert(schema.inviteCodes).values({ code: uid('invite'), hubId, expiresAt: later() }) },
+      } as unknown as AppEnv['Variables']['services'])
+      await next()
+    })
+    app.route('/', workerApp as unknown as Hono<AppEnv>)
+
+    const response = await app.request('/api/messaging/preferences?token=t', {}, { ENVIRONMENT: 'development' })
+    expect(response.status).toBe(409)
+    expect(await response.json()).toMatchObject({ code })
   })
 })

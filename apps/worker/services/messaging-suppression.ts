@@ -18,6 +18,7 @@ import { and, eq, inArray, sql } from 'drizzle-orm'
 import type { Database } from '../db'
 import { messagingSuppressions, messagingSuppressionIdentifiers } from '../db/schema'
 import { suppressionHashes } from '../lib/messaging-contact-hash'
+import { retryingDeadlocks } from '../lib/retry'
 import { createLogger } from '../lib/logger'
 import { ServiceError } from './service-error'
 
@@ -68,7 +69,9 @@ export class MessagingSuppressionService {
     const hashes = this.hashes(input.channel, input.identifiers)
     if (hashes.length === 0) throw new ServiceError(400, 'An opt-out needs an identifier')
 
-    return this.db.transaction(async (tx) => {
+    // A STOP must not be answered with a failure because it lost a lock cycle to a
+    // hub shred, and wait for the provider to send it again.
+    return retryingDeadlocks(() => this.db.transaction(async (tx) => {
       await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${SUPPRESSION_LOCK_KEY}))`)
 
       const [existing] = await tx
@@ -99,7 +102,7 @@ export class MessagingSuppressionService {
         .onConflictDoNothing()
 
       return suppressionId
-    })
+    }), (attempt) => logger.warn('Opt-out write lost a lock cycle; running it again', { attempt }))
   }
 
   /** Whether any of these identifiers is suppressed. */
