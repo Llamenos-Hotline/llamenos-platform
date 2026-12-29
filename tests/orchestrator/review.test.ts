@@ -895,6 +895,10 @@ describe('secondOpinion', () => {
       authorEngine, pr: '1', worktree, diff: 'diff', report: passedReport,
     })
     expect(result.verdict).toBe('PASS')
+    // The commit whose tree was exported, read from the worktree itself: the
+    // submission compares it with the commit whose diff was read (#4171).
+    expect(result.reviewedCommit).toMatch(/^[0-9a-f]{40}$/)
+    expect(result.reviewedCommit).toBe(execSync('git rev-parse HEAD', { cwd: worktree, encoding: 'utf8' }).trim())
     expect(mockExecFile).toHaveBeenCalledTimes(1)
     const [binary] = mockExecFile.mock.calls[0] as [string, ...unknown[]]
     expect(binary).toBe('kimi')
@@ -1208,23 +1212,6 @@ describe('secondOpinion', () => {
     expect(existsSync(capturedCwd ?? '')).toBe(false)
   })
 
-})
-
-describe('postReview', () => {
-  // The verdict of record is `fleet/review`, a commit status posted by CI.
-  // This one is advisory, so it must never be a GitHub REVIEW: an --approve
-  // from the fleet is a review GitHub counts, and is one ruleset edit away
-  // from being an approval this advisory loop grants itself.
-  it.each(['PASS', 'FAIL', 'UNREADABLE'] as const)('posts %s as a comment, never a review', async (verdict) => {
-    mockExecFileResolves('')
-    const { postReview } = await import('../../orchestrator/src/review.js')
-    await postReview('123', verdict, 'body text')
-    const args = mockExecFile.mock.calls[0]?.[1] as string[]
-    expect(args.slice(0, 3)).toEqual(['pr', 'comment', '123'])
-    expect(args).not.toContain('--approve')
-    expect(args).not.toContain('--request-changes')
-    expect(args.join(' ')).toContain(verdict)
-  })
 })
 
 describe('decodeEngineOutput: the engine envelope', () => {

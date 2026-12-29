@@ -27,12 +27,15 @@ const failingReport = (): VerifyReport => ({
 })
 
 function deps(over: Partial<ReviewLoopDeps> = {}): ReviewLoopDeps {
+  let n = 0
   return {
     verifyMechanical: vi.fn(async () => passingReport()),
-    prDiff: vi.fn(async () => 'diff'),
-    secondOpinion: vi.fn(async (): Promise<SecondOpinionResult> => ({ verdict: 'PASS', text: 'VERDICT: PASS' })),
+    // Each read is a new head, as after a worker's push; a test about a head that
+    // does not move overrides this.
+    prChange: vi.fn(async () => ({ commit: (n++ === 0 ? 'deadbeef' : `deadbeef${n}`), base: 'main', diff: n === 1 ? 'diff' : `diff${n}`, files: ['src/new.ts', 'src/old.ts'], complete: true })),
+    waitForNewHead: vi.fn(async () => true),
+    secondOpinion: vi.fn(async (): Promise<SecondOpinionResult> => ({ verdict: 'PASS', text: 'VERDICT: PASS', reviewedCommit: 'tree' })),
     postReview: vi.fn(async () => {}),
-    commentOnPr: vi.fn(async () => {}),
     reviseWithWorker: vi.fn(async () => {}),
     haltFleet: vi.fn(),
     log: () => {},
@@ -86,19 +89,32 @@ describe('runReviewLoop', () => {
   })
 
   it('a PASS on round one runs no second round', async () => {
-    const d = deps()
+    const report = { ...passingReport(), changedFiles: ['src/new.ts'] }
+    const d = deps({ verifyMechanical: vi.fn(async () => report) })
     const result = await runReviewLoop(input, d)
 
     expect(result).toEqual({
-      finalVerdict: 'PASS', rounds: 1, needsHuman: false, lastReport: passingReport(), lastVerdictText: 'VERDICT: PASS',
+      finalVerdict: 'PASS', rounds: 1, needsHuman: false, lastReport: report, lastVerdictText: 'VERDICT: PASS',
     })
     expect(d.verifyMechanical).toHaveBeenCalledTimes(1)
     expect(d.secondOpinion).toHaveBeenCalledTimes(1)
     expect(d.postReview).toHaveBeenCalledTimes(1)
-    expect(d.postReview).toHaveBeenCalledWith('42', 'PASS', expect.any(String))
+    // ONE review per pass, about the commit whose diff was read, carrying the two
+    // other commits it must equal and the files its classes come from: GitHub's
+    // list for that commit together with the local one.
+    expect(d.postReview).toHaveBeenCalledWith({
+      pr: '42', headSha: 'deadbeef', verifiedSha: 'deadbeef', treeSha: 'tree', verdict: 'PASS', text: 'VERDICT: PASS',
+      baseRef: 'main', diff: 'diff', diffComplete: true, changedFiles: ['src/new.ts', 'src/old.ts'],
+    })
     expect(d.reviseWithWorker).not.toHaveBeenCalled()
-    // A PASS is a real review — no "review unavailable" comment is needed.
-    expect(d.commentOnPr).not.toHaveBeenCalled()
+  })
+
+  it('a file the gates judged that GitHub\'s change lacks makes the diff incomplete, and still counts for the classes', async () => {
+    const d = deps({ verifyMechanical: vi.fn(async () => ({ ...passingReport(), changedFiles: ['apps/worker/lib/auth.ts'] })) })
+    await runReviewLoop(input, d)
+    expect(d.postReview).toHaveBeenCalledWith(expect.objectContaining({
+      diffComplete: false, changedFiles: ['src/new.ts', 'src/old.ts', 'apps/worker/lib/auth.ts'],
+    }))
   })
 
   it('a FAIL then a PASS reports two rounds', async () => {
@@ -116,6 +132,68 @@ describe('runReviewLoop', () => {
     expect(secondOpinion).toHaveBeenCalledTimes(2)
     expect(d.reviseWithWorker).toHaveBeenCalledTimes(1)
     expect(d.reviseWithWorker).toHaveBeenCalledWith({ verdictText: 'VERDICT: FAIL — nope' })
+  })
+
+  // F1 of the #4187 gate review: a round is about a commit, and a rejected commit
+  // is not read twice in the hope of a different answer.
+  describe('a rejected commit is never reviewed again', () => {
+    const failThenPass = () => vi.fn<ReviewLoopDeps['secondOpinion']>()
+      .mockResolvedValueOnce({ verdict: 'FAIL', text: 'VERDICT: FAIL — nope' })
+      .mockResolvedValue({ verdict: 'PASS', text: 'VERDICT: PASS' })
+    const sameHead = vi.fn(async () => ({ commit: 'deadbeef', base: 'main', diff: 'diff', files: [], complete: true }))
+
+    it('ends with the FAIL standing, and no second review, when no new commit is pushed in time', async () => {
+      const waitForNewHead = vi.fn(async () => false)
+      const log = vi.fn()
+      const d = deps({ secondOpinion: failThenPass(), prChange: sameHead, waitForNewHead, log })
+      const result = await runReviewLoop(input, d)
+
+      expect(result).toMatchObject({ finalVerdict: 'FAIL', rounds: 1, needsHuman: true, lastVerdictText: 'VERDICT: FAIL — nope' })
+      expect(waitForNewHead).toHaveBeenCalledWith('42', 'deadbeef')
+      expect(d.secondOpinion).toHaveBeenCalledTimes(1)
+      expect(d.postReview).toHaveBeenCalledTimes(1)
+      expect(d.postReview).toHaveBeenCalledWith(expect.objectContaining({ verdict: 'FAIL', headSha: 'deadbeef' }))
+      expect(log).toHaveBeenCalledWith(expect.stringContaining('no new commit was pushed'))
+    })
+
+    it('waits for the new head before anything of round two is read', async () => {
+      const order: string[] = []
+      const d = deps({
+        secondOpinion: failThenPass(),
+        waitForNewHead: vi.fn(async () => { order.push('wait'); return true }),
+        verifyMechanical: vi.fn(async () => { order.push('verify'); return passingReport() }),
+      })
+      const result = await runReviewLoop(input, d)
+      expect(order).toEqual(['verify', 'wait', 'verify'])
+      expect(result).toMatchObject({ finalVerdict: 'PASS', rounds: 2 })
+    })
+
+    it('posts no second review when the PR is back on the rejected commit after a push', async () => {
+      const d = deps({ secondOpinion: failThenPass(), prChange: sameHead })
+      const result = await runReviewLoop(input, d)
+      expect(result).toMatchObject({ finalVerdict: 'FAIL', needsHuman: true })
+      expect(d.secondOpinion).toHaveBeenCalledTimes(1)
+      expect(d.postReview).toHaveBeenCalledTimes(1)
+    })
+
+    it('posts no second review when a new commit carries the same rejected change', async () => {
+      let n = 0
+      const prChange = vi.fn(async () => ({ commit: `deadbeef${n++}`, base: 'main', diff: 'diff', files: [], complete: true }))
+      const d = deps({ secondOpinion: failThenPass(), prChange })
+      const result = await runReviewLoop(input, d)
+      expect(result).toMatchObject({ finalVerdict: 'FAIL', needsHuman: true })
+      expect(d.postReview).toHaveBeenCalledTimes(1)
+    })
+
+    it('an UNREADABLE round rejected nothing, so the same commit may be read again without a push', async () => {
+      const secondOpinion = vi.fn<ReviewLoopDeps['secondOpinion']>()
+        .mockResolvedValueOnce({ verdict: 'UNREADABLE', text: 'no engine' })
+        .mockResolvedValue({ verdict: 'PASS', text: 'VERDICT: PASS' })
+      const d = deps({ secondOpinion, prChange: sameHead, waitForNewHead: vi.fn(async () => false) })
+      const result = await runReviewLoop(input, d)
+      expect(result).toMatchObject({ finalVerdict: 'PASS', rounds: 2 })
+      expect(d.waitForNewHead).not.toHaveBeenCalled()
+    })
   })
 
   it('two FAILs stop the loop and hand the item to a human', async () => {
@@ -185,11 +263,13 @@ describe('runReviewLoop', () => {
     expect(haltFleet).toHaveBeenCalledTimes(1)
     expect(haltFleet.mock.calls[0]?.[0]).toContain('42')
     // Not retried: exactly one attempt, no revision, no second mechanical
-    // verify, and no review posted for a verdict that cannot be trusted.
+    // verify, and no PASS or FAIL review posted for a verdict that cannot be
+    // trusted — only the comment-only UNREADABLE review saying so.
     expect(secondOpinion).toHaveBeenCalledTimes(1)
     expect(d.reviseWithWorker).not.toHaveBeenCalled()
     expect(d.verifyMechanical).toHaveBeenCalledTimes(1)
-    expect(d.postReview).not.toHaveBeenCalled()
+    expect(d.postReview).toHaveBeenCalledTimes(1)
+    expect(d.postReview).toHaveBeenCalledWith(expect.objectContaining({ verdict: 'UNREADABLE' }))
   })
 
   it('propagates an ordinary (non-tamper) error from secondOpinion rather than swallowing it', async () => {
@@ -200,11 +280,12 @@ describe('runReviewLoop', () => {
     expect(d.haltFleet).not.toHaveBeenCalled()
   })
 
-  // G3: the fix for issue #660/PR #662's silent gap — a human reading an
+  // The fix for issue #660/PR #662's silent gap — a human reading an
   // UNREADABLE-reviewed PR must be told explicitly that they are the only
-  // review it has had, not left to infer it from a terse review body.
-  describe('G3: "review unavailable" comment', () => {
-    it('posts an explicit comment on an UNREADABLE verdict from secondOpinion, in addition to the review', async () => {
+  // review it has had. That notice is the body of the one submitted review
+  // (#4171), never a separate comment.
+  describe('an UNREADABLE pass is still one submitted review', () => {
+    it('submits the UNREADABLE verdict once, with the reviewer\'s reason as its text', async () => {
       const secondOpinion = vi.fn<ReviewLoopDeps['secondOpinion']>()
         .mockResolvedValue({ verdict: 'UNREADABLE', text: '(reviewer engine was unreachable)' })
       const d = deps({ secondOpinion })
@@ -213,44 +294,35 @@ describe('runReviewLoop', () => {
 
       expect(result.finalVerdict).toBe('UNREADABLE')
       expect(result.lastVerdictText).toBe('(reviewer engine was unreachable)')
-      expect(d.postReview).toHaveBeenCalledWith('42', 'UNREADABLE', expect.any(String))
-      expect(d.commentOnPr).toHaveBeenCalledWith('42', expect.stringContaining('(reviewer engine was unreachable)'))
-      expect(d.commentOnPr).toHaveBeenCalledWith('42', expect.stringContaining('only review'))
+      expect(d.postReview).toHaveBeenCalledWith(expect.objectContaining({
+        pr: '42', verdict: 'UNREADABLE', text: '(reviewer engine was unreachable)', headSha: 'deadbeef',
+      }))
     })
 
-    it('posts the comment on a tamper-halted loop even though postReview was never reached', async () => {
+    it('submits an UNREADABLE review on a tamper-halted loop even though no reviewer verdict exists', async () => {
       const secondOpinion = vi.fn(async () => { throw new VerifierTamperedWorktreeError('HEAD moved during review') })
       const d = deps({ secondOpinion })
 
       const result = await runReviewLoop(input, d)
 
       expect(result.finalVerdict).toBe('UNREADABLE')
-      expect(d.postReview).not.toHaveBeenCalled()
-      expect(d.commentOnPr).toHaveBeenCalledTimes(1)
-      expect(d.commentOnPr).toHaveBeenCalledWith('42', expect.stringContaining('tampered'))
+      expect(d.postReview).toHaveBeenCalledTimes(1)
+      expect(d.postReview).toHaveBeenCalledWith(expect.objectContaining({
+        pr: '42', verdict: 'UNREADABLE', text: expect.stringContaining('tampered'), headSha: 'deadbeef',
+      }))
     })
 
-    it('does NOT post the comment for an ordinary FAIL — a real review already happened', async () => {
-      const secondOpinion = vi.fn<ReviewLoopDeps['secondOpinion']>()
-        .mockResolvedValue({ verdict: 'FAIL', text: 'VERDICT: FAIL — nope' })
-      const d = deps({ secondOpinion })
-
-      await runReviewLoop(input, d)
-
-      expect(d.commentOnPr).not.toHaveBeenCalled()
-    })
-
-    it('a comment failure is logged and swallowed — it must not overwrite the already-decided verdict', async () => {
+    it('a submission failure is logged and swallowed — it must not overwrite the already-decided verdict', async () => {
       const secondOpinion = vi.fn<ReviewLoopDeps['secondOpinion']>()
         .mockResolvedValue({ verdict: 'UNREADABLE', text: 'garbled output' })
-      const commentOnPr = vi.fn(async () => { throw new Error('gh: rate limited') })
+      const postReview = vi.fn(async () => { throw new Error('gh: rate limited') })
       const log = vi.fn()
-      const d = deps({ secondOpinion, commentOnPr, log })
+      const d = deps({ secondOpinion, postReview, log })
 
       const result = await runReviewLoop(input, d)
 
       expect(result.finalVerdict).toBe('UNREADABLE')
-      expect(log).toHaveBeenCalledWith(expect.stringContaining('failed to post the "review unavailable" comment'))
+      expect(log).toHaveBeenCalledWith(expect.stringContaining('failed to submit the review on PR 42: gh: rate limited'))
     })
   })
 

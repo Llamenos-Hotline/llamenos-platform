@@ -289,11 +289,20 @@ owners.
 
 Rail 1's second opinion is the **local review loop** the tick runs on a
 worker's PR (`runReviewLoop` → `secondOpinion`, `orchestrator/src/review.ts`):
-a different engine reads the diff, its findings are posted as a PR comment,
-and a `FAIL` re-briefs the worker. It is advisory — it can hold the fleet's
-own arming, never the merge — and it never approves or posts a GitHub review
-(`guards.test.ts` pins that nothing in `orchestrator/` does). Any Fable model
-id it is handed runs on Opus (the budget guard, `FABLE_GUARD_MODEL`).
+a different engine reads the diff, and every pass ends in ONE submitted GitHub
+review, pinned to the reviewed head (#4171). It is submitted through an
+operator-side approver command (`FLEET_REVIEW_APPROVER_COMMAND`); the loop never
+reads the code owner's credential. Without that command, which the tick leaves
+unset until workers run as a separate OS user, the fleet's own account posts a
+`COMMENT` review whose body carries the verdict. With it, `PASS` approves (comment-only in a crypto, security or supply-chain
+class, on a commit already rejected, or when the diff read, the tree given and the
+commit verified are not one commit), `FAIL` requests changes and re-briefs the
+worker, `UNREADABLE` is a comment-only review saying no independent review happened. Findings ride on that
+review as body text and inline comments; nothing is posted as a separate comment
+and nothing as a `fleet/*` status. The approval that merges is still the code
+owner's on the last push; the one submission site is `review-submit.ts`, the
+only one `guards.test.ts` admits. Any Fable model id the loop is handed runs on
+Opus (the budget guard, `FABLE_GUARD_MODEL`).
 
 #### History: the CI review (#812 – #3868, removed in #4145)
 

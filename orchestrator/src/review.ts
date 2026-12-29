@@ -9,7 +9,8 @@ import { delimiter, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { EngineId, Lane } from './config.js'
 import type { VerifyInput, VerifyReport } from './verify.js'
-import { gh } from './gh.js'
+import { submitReview, type PostReviewInput } from './review-submit.js'
+import type { PrChange } from './pr-change.js'
 import { IN_VERIFICATION_ENV } from './verification-guards.js'
 import { fleetRuntimeRoot } from './provenance.js'
 import { briefReadCoverage, describeIncompleteRead } from './brief-coverage.js'
@@ -3546,6 +3547,10 @@ export interface SecondOpinionResult {
   partial?: PartialReview
   /** What produced this outcome (`EngineRun.sessions`, #3575). */
   sessions?: readonly ReviewSession[]
+  /** The commit whose exported tree the reviewer was given, when this process
+   *  exported it. `undefined` for an export made elsewhere: nothing here can say
+   *  which commit that was, so a review of it never approves (#4171). */
+  reviewedCommit?: string
 }
 
 /**
@@ -3654,7 +3659,7 @@ export async function secondOpinion(input: SecondOpinionInput): Promise<SecondOp
       )
     }
 
-    return toSecondOpinion(result)
+    return { ...toSecondOpinion(result), reviewedCommit: before.head }
   } finally {
     await snapshot.cleanup()
     if (baseSnapshot !== undefined) await baseSnapshot.cleanup()
@@ -3662,50 +3667,17 @@ export async function secondOpinion(input: SecondOpinionInput): Promise<SecondOp
 }
 
 /**
- * Posts the loop's verdict to the PR as a plain COMMENT, never as a GitHub
- * REVIEW of any kind.
- *
- * It used to approve or request changes, back when this verdict fed the
- * orchestrator's own merge decision. It no longer does: a code owner's
- * approval on the last push is the verdict of record (#4145), and this loop's
- * only remaining job is revising the work before the PR is final. An approving review from the fleet would now be a
- * review GitHub COUNTS — today harmlessly (`required_approving_review_count`
- * is 0), but it is one ruleset edit away from being an approval this advisory
- * loop grants itself. A comment records the same text in the same thread and can
- * never be that. The flags are deliberately not written anywhere under
- * `orchestrator/` — see the rail in tests/orchestrator/guards.test.ts.
+ * Submits the loop's verdict as ONE GitHub review, pinned to the head commit that
+ * was reviewed (#4171). Through the configured approver command, PASS approves
+ * (a comment-only review in a crypto, security or supply-chain class) and FAIL
+ * requests changes. Without one, the fleet's own account posts a comment-only
+ * review whose body carries the verdict. UNREADABLE is always a comment-only
+ * review that says no independent review happened. The summary and every
+ * finding ride on that one review; nothing is posted as a separate comment. The
+ * whole decision and the one submission site live in `review-submit.ts`.
  */
-export async function postReview(pr: string, verdict: 'PASS' | 'FAIL' | 'UNREADABLE', body: string): Promise<void> {
-  await gh(['pr', 'comment', pr, '--body', `Non-author review (advisory, pre-PR loop) — ${verdict}\n\n${body}`])
-}
-
-/**
- * G3: an UNREADABLE verdict is already recorded on the PR (same as FAIL,
- * above) — but that comment's body is either the reviewer's own raw,
- * incoherent output or the terse `(reviewer engine was unreachable)`
- * placeholder, which reads to a human as "the reviewer found a problem",
- * not "there was no reviewer". Root-caused live
- * against issue #660/PR #662: this box has no opencode/`ZHIPU_API_KEY`
- * configured, so `invokeVerifierEngine` could not even start the non-author
- * engine — the fail-safe worked (UNREADABLE is never a pass), but nothing told the human reviewing the PR that they were
- * the ONLY review it had gotten. This is that explicit comment, posted in
- * ADDITION to the review above, in plain language a human skimming the PR
- * will actually notice.
- */
-export function buildReviewUnavailableComment(reasonText: string): string {
-  const reason = reasonText.trim().length > 0 ? reasonText.trim() : 'no reason was recorded'
-  return [
-    '**Non-author review was unavailable for this PR.**',
-    '',
-    'Every PR the fleet opens is meant to get an independent review from a DIFFERENT engine ' +
-      'than the one that wrote the diff, before it can auto-merge. That review could not be ' +
-      'completed here:',
-    '',
-    `> ${reason}`,
-    '',
-    'This PR has NOT received that second opinion. If you are reviewing it, you are currently ' +
-      'the only review it has had — please treat it accordingly.',
-  ].join('\n')
+export async function postReview(input: PostReviewInput): Promise<void> {
+  await submitReview(input)
 }
 
 // ---------------------------------------------------------------------------
@@ -3743,30 +3715,34 @@ export interface ReviewLoopDeps {
    *  mechanical failure ends the loop outright rather than consuming a
    *  round waiting on a reviewer that will never be asked. */
   verifyMechanical(input: VerifyInput): Promise<VerifyReport>
-  prDiff(pr: string): Promise<string>
+  /** The PR's change at its live head, with the commit it belongs to. */
+  prChange(pr: string): Promise<PrChange>
   secondOpinion(input: SecondOpinionInput): Promise<SecondOpinionResult>
-  postReview(pr: string, verdict: SecondOpinionResult['verdict'], body: string): Promise<void>
   /**
-   * G3: posts `buildReviewUnavailableComment`'s explicit "you are the only
-   * review this PR has had" comment. Called whenever the loop ends with
-   * UNREADABLE — both when `secondOpinion` itself returned it (a review WAS
-   * posted via `postReview`, just an unhelpful one) and when a tamper
-   * detection ends the loop before `postReview` is ever reached (zero
-   * reviews posted at all). Best-effort from the caller's point of view: a
-   * failure here must never be allowed to overwrite an already-decided
-   * verdict or trip the kill switch a second time, so `runReviewLoop` itself
-   * catches and logs rather than propagates a failure of this call.
+   * Submits ONE review for a pass (`postReview`): the summary and every finding
+   * on that review, through the approver command when one is configured. An
+   * UNREADABLE verdict is submitted too — as a comment-only review whose body
+   * says plainly that no independent review happened — including when a
+   * tamper detection ends the loop before any reviewer verdict exists.
    */
-  commentOnPr(pr: string, body: string): Promise<void>
+  postReview(input: PostReviewInput): Promise<void>
   /**
    * Sends the reviewer's verdict text back to the SAME worker session, its
    * worktree left intact (see engines.ts's `dispatch` — it deliberately
    * never tears the session or worktree down on return, exactly so this
-   * call is possible), and resolves once the worker has finished revising.
+   * call is possible), and resolves once the message is SENT — not once the
+   * worker has pushed anything; `waitForNewHead` is what waits for that.
    * Never called after the final round — there would be nothing left to
    * re-verify.
    */
   reviseWithWorker(input: { verdictText: string }): Promise<void>
+  /**
+   * Resolves true once the PR's head is a commit other than `rejected`, false
+   * when a bounded wait runs out. Called only after a FAIL: the next round must
+   * read a different commit, or its PASS would replace a change request with
+   * nothing fixed (#4171).
+   */
+  waitForNewHead(pr: string, rejected: string): Promise<boolean>
   /**
    * Trips the kill switch fleet-wide. Called ONLY when `secondOpinion`
    * throws `VerifierTamperedWorktreeError` — a trust failure in the
@@ -3816,6 +3792,10 @@ export interface ReviewLoopResult {
  * `commentOnIssue` path — unchanged from before this loop existed — is
  * what tells the worker what went wrong).
  *
+ * A FAIL is about one commit, and that commit is never reviewed again: round two
+ * starts only once the PR's head is a different one. If none is pushed in time
+ * the loop ends with the FAIL standing.
+ *
  * `secondOpinion` throwing `VerifierTamperedWorktreeError` is NOT retried,
  * under any circumstance, at any round: it means the review verdict itself
  * cannot be trusted, so revising against it and reviewing it again would
@@ -3827,17 +3807,20 @@ export async function runReviewLoop(input: ReviewLoopInput, deps: ReviewLoopDeps
   let lastVerdict: SecondOpinionResult['verdict'] | undefined
   let lastVerdictText: string | undefined
   let rounds = 0
+  // Commits and their diffs: an empty or reworded commit is a new SHA for the
+  // same rejected change.
+  const rejected = new Set<string>()
 
-  // G3: best-effort — a comment failing here must never overwrite a verdict
+  // Best-effort: a review failing to post must never overwrite a verdict
   // already decided above it, nor look like the tamper/kill-switch path
   // itself failed. Logged and swallowed, same reasoning as every other
   // best-effort post in this fleet (see settle()'s own per-step try/catch).
-  const safeCommentOnPr = async (reasonText: string): Promise<void> => {
+  const safePostReview = async (post: PostReviewInput): Promise<void> => {
     try {
-      await deps.commentOnPr(input.pr, buildReviewUnavailableComment(reasonText))
+      await deps.postReview(post)
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e)
-      deps.log(`review loop: failed to post the "review unavailable" comment on PR ${input.pr}: ${msg}`)
+      deps.log(`review loop: failed to submit the review on PR ${input.pr}: ${msg}`)
     }
   }
 
@@ -3866,31 +3849,39 @@ export async function runReviewLoop(input: ReviewLoopInput, deps: ReviewLoopDeps
       return { finalVerdict: 'FAIL', rounds, needsHuman: true, lastReport }
     }
 
-    const diff = await deps.prDiff(input.pr)
+    const change = await deps.prChange(input.pr)
+    if (rejected.has(change.commit) || rejected.has(change.diff)) {
+      deps.log(`review loop: PR ${input.pr} at ${change.commit} is the same change an earlier round rejected — ending the loop, that rejection stands`)
+      return { finalVerdict: 'FAIL', rounds, needsHuman: true, lastReport, lastVerdictText }
+    }
+    // What every review of this round is about, whatever its verdict.
+    const reviewed = {
+      pr: input.pr, headSha: change.commit, verifiedSha: report.verifiedCommit, baseRef: change.base, diff: change.diff,
+      // A file the gates judged that GitHub's change lacks is one nobody was shown:
+      // the two were taken against different bases.
+      diffComplete: change.complete && report.changedFiles.every((f) => change.files.includes(f)),
+      changedFiles: [...new Set([...change.files, ...report.changedFiles])],
+    }
     let secondOp: SecondOpinionResult
     try {
-      secondOp = await deps.secondOpinion({ authorEngine: input.authorEngine, pr: input.pr, worktree: input.worktree, diff, report })
+      secondOp = await deps.secondOpinion({ authorEngine: input.authorEngine, pr: input.pr, worktree: input.worktree, diff: change.diff, report })
     } catch (e) {
       if (e instanceof VerifierTamperedWorktreeError) {
         deps.haltFleet(`non-author verifier tampered with the author's own worktree during review of PR ${input.pr}: ${e.message}`)
         deps.log(`review loop: verifier tamper detected on PR ${input.pr} on round ${round} — kill switch tripped, NOT retrying`)
-        // No `postReview` was ever reached on this round — the PR has ZERO
-        // reviews at this point, not even an UNREADABLE one, so the "you are
-        // the only review" comment matters more here than anywhere else.
+        // No reviewer verdict exists on this round — the PR has ZERO reviews at
+        // this point, so the comment-only "no independent review happened"
+        // review matters more here than anywhere else.
         const tamperText = `the non-author verifier appears to have tampered with the worktree during review (${e.message}) — the fleet has halted, and this verdict cannot be trusted`
-        await safeCommentOnPr(tamperText)
+        await safePostReview({ ...reviewed, treeSha: undefined, verdict: 'UNREADABLE', text: tamperText })
         return { finalVerdict: 'UNREADABLE', rounds, needsHuman: true, lastReport, lastVerdictText: tamperText }
       }
       throw e
     }
 
-    await deps.postReview(input.pr, secondOp.verdict, secondOp.text)
+    await safePostReview({ ...reviewed, treeSha: secondOp.reviewedCommit, verdict: secondOp.verdict, text: secondOp.text })
     lastVerdict = secondOp.verdict
     lastVerdictText = secondOp.text
-
-    if (secondOp.verdict === 'UNREADABLE') {
-      await safeCommentOnPr(secondOp.text)
-    }
 
     if (secondOp.verdict === 'PASS') {
       return { finalVerdict: 'PASS', rounds, needsHuman: false, lastReport, lastVerdictText }
@@ -3923,6 +3914,14 @@ export async function runReviewLoop(input: ReviewLoopInput, deps: ReviewLoopDeps
           '— ending the loop with the current verdict rather than treating this as a task failure',
         )
         return { finalVerdict: lastVerdict ?? 'FAIL', rounds, needsHuman: true, lastReport, lastVerdictText }
+      }
+      // An UNREADABLE round rejected nothing, so the same commit may be read again.
+      if (secondOp.verdict === 'FAIL') {
+        rejected.add(change.commit).add(change.diff)
+        if (!await deps.waitForNewHead(input.pr, change.commit)) {
+          deps.log(`review loop: no new commit was pushed to PR ${input.pr} after round ${round} rejected ${change.commit} — ending the loop, that rejection stands`)
+          return { finalVerdict: 'FAIL', rounds, needsHuman: true, lastReport, lastVerdictText }
+        }
       }
     }
   }
