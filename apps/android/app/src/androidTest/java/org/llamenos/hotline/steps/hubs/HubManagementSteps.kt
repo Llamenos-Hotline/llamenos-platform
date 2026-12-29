@@ -63,11 +63,10 @@ class HubManagementSteps : BaseSteps() {
         awaitLoadedHubList()
         val card = scenarioHubCard(hubName)
         scrollToScenarioHub(hubName)
-        try {
-            composeRule.onAllNodes(card, useUnmergedTree = true)[0].assertIsDisplayed()
-        } catch (e: IndexOutOfBoundsException) {
-            throw AssertionError("The hub list has no card for the scenario hub '$hubName'. On screen: ${tagsOnScreen()}", e)
+        if (composeRule.onAllNodes(card, useUnmergedTree = true).fetchSemanticsNodes().isEmpty()) {
+            throw AssertionError("The hub list has no card for the scenario hub '$hubName'. On screen: ${tagsOnScreen()}")
         }
+        composeRule.onAllNodes(card, useUnmergedTree = true)[0].assertIsDisplayed()
     }
 
     @Then("the scenario hub should have the active indicator")

@@ -10,7 +10,7 @@ Feature: Hub Management (Mobile)
     When I navigate to hub management
     Then I should see the hubs screen
 
-  Scenario: Hub list shows the hub's card
+  Scenario: Hub list shows hub cards
     When I navigate to hub management
     Then I should see the scenario hub in the hub list
 
