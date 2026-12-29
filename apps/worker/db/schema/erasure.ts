@@ -63,6 +63,21 @@ export const erasureRequests = pgTable(
     abandonedAt: timestamp('abandoned_at', { withTimezone: true }),
     abandonedBy: text('abandoned_by'),
     abandonJustification: text('abandon_justification'),
+    /**
+     * How many times a worker has claimed this request (`markExecuting`). A
+     * retried request is claimed again, so attempt N's outcome entry in the
+     * audit chain names N, and a retry's result is told apart from the first
+     * attempt's (#3669).
+     */
+    attempts: integer('attempts').notNull().default(0),
+    /**
+     * The audit entry (`audit_log.id`) that records why the request is `failed`:
+     * written on its own transaction after the attempt rolled back, and set in
+     * the same one that marks the request failed, so a failed request names an
+     * entry that exists. Cleared when the request is retried (#3669). No foreign
+     * key: retention may purge an old entry, and that must not block the purge.
+     */
+    failureAuditEntryId: text('failure_audit_entry_id'),
   },
   (table) => [
     index('erasure_requests_user_id_idx').on(table.userId),
@@ -134,6 +149,13 @@ export const envelopeRevocationJobs = pgTable(
     createdAt: timestamp('created_at', { withTimezone: true })
       .notNull()
       .defaultNow(),
+    /**
+     * When a worker last picked this job up, and how often. The queue is taken
+     * least-recently-attempted first, so a job that keeps failing goes to the
+     * back instead of holding a batch slot every tick (#4121).
+     */
+    lastAttemptedAt: timestamp('last_attempted_at', { withTimezone: true }),
+    attempts: integer('attempts').notNull().default(0),
   },
   (table) => [
     index('envelope_revocation_jobs_user_id_idx').on(table.userId),

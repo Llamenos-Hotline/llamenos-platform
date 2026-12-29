@@ -23,6 +23,7 @@ import type { Database } from '../../db'
 import type { AppEnv } from '../../types'
 import { HUB_SHRED_TARGETS } from '../../services/hub-shred-targets'
 import { HubShredIncompleteError } from '../../services/hub-shred'
+import { ErasureStageError } from '../../services/erasure-failure'
 import { ConversationsService } from '../../services/conversations'
 import { RecordsService } from '../../services/records'
 import { processExpiredRequest } from '../../lib/erasure-expiry-worker'
@@ -689,10 +690,12 @@ describe('a shred that does not complete', () => {
       release.resolve()
       await holding
       const failure = await processing
-      expect(failure).toBeInstanceOf(HubShredIncompleteError)
-      expect((failure as HubShredIncompleteError).residue).toContain('notes.admin_envelopes')
-      // What the worker does with a throw: the job is visibly failed.
-      await fresh.erasure.markFailed(request!.id)
+      expect(failure).toBeInstanceOf(ErasureStageError)
+      expect((failure as ErasureStageError).cause).toBeInstanceOf(HubShredIncompleteError)
+      expect((failure as ErasureStageError).failure).toMatchObject({ stage: 'verify', reason: 'residue-remains', dataChanged: false })
+      expect((failure as ErasureStageError).failure.residue).toContain('notes.admin_envelopes')
+      // What the worker does with a throw: the job is visibly failed, with the report.
+      await fresh.erasure.markFailed(request!.id, (failure as ErasureStageError).failure, fresh.audit)
     })
 
     expect(await hubStatus(hubId)).toBe('shred_pending')
@@ -700,19 +703,16 @@ describe('a shred that does not complete', () => {
       isNull(schema.auditLog.hubId), eq(schema.auditLog.action, 'hubShredFailed'), sql`${schema.auditLog.details}->>'hubId' = ${hubId}`,
     ))
     expect(entries).toHaveLength(1)
-    expect(entries[0]!.details).toMatchObject({ hubId, residue: ['notes.admin_envelopes'] })
+    expect(entries[0]!.details).toMatchObject({ hubId, stage: 'verify', reason: 'residue-remains', dataChanged: false, residue: ['notes.admin_envelopes'] })
     const [request] = await fresh.db.select().from(schema.erasureRequests).where(eq(schema.erasureRequests.hubId, hubId))
     expect(request!.status).toBe('failed')
   })
 
-  it('is reported when it fails for any other reason', async () => {
+  it('names the stage and reason when it fails for any other reason', async () => {
     const missing = uid('no-such-hub')
     const refused = await fresh.shred.execute(missing, EXECUTOR, fresh.audit, fresh.providerMedia).then(() => null, (error: unknown) => error)
     expect((refused as ServiceError).status).toBe(404)
-    const entries = await fresh.db.select().from(schema.auditLog).where(and(
-      isNull(schema.auditLog.hubId), eq(schema.auditLog.action, 'hubShredFailed'), sql`${schema.auditLog.details}->>'hubId' = ${missing}`,
-    ))
-    expect(entries).toHaveLength(1)
+    expect((refused as ErasureStageError).failure).toMatchObject({ stage: 'lookup', reason: 'hub-not-found', dataChanged: false, refused: false })
   })
 })
 

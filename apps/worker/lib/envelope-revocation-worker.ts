@@ -35,6 +35,8 @@ export function startEnvelopeRevocationWorker(opts: EnvelopeRevocationWorkerOpts
 
       for (const job of jobs) {
         try {
+          // Stamped before it runs: a job that fails goes behind the others next tick.
+          await opts.erasureService.recordEnvelopeRevocationAttempt(job.id)
           await opts.erasureService.processEnvelopeRevocationJob(job.id)
           logger.info('Envelope revocation job complete', {
             jobId: job.id,
@@ -44,6 +46,7 @@ export function startEnvelopeRevocationWorker(opts: EnvelopeRevocationWorkerOpts
         } catch (err) {
           logger.error('Envelope revocation job failed', {
             jobId: job.id,
+            attempts: job.attempts + 1,
             error: err,
           })
         }
