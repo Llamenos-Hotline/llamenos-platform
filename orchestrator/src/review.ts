@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url'
 import type { EngineId, Lane } from './config.js'
 import type { VerifyInput, VerifyReport } from './verify.js'
 import { submitReview, type PostReviewInput } from './review-submit.js'
+import type { PrChange } from './pr-change.js'
 import { IN_VERIFICATION_ENV } from './verification-guards.js'
 import { fleetRuntimeRoot } from './provenance.js'
 import { briefReadCoverage, describeIncompleteRead } from './brief-coverage.js'
@@ -3547,6 +3548,10 @@ export interface SecondOpinionResult {
   partial?: PartialReview
   /** What produced this outcome (`EngineRun.sessions`, #3575). */
   sessions?: readonly ReviewSession[]
+  /** The commit whose exported tree the reviewer was given, when this process
+   *  exported it. `undefined` for an export made elsewhere: nothing here can say
+   *  which commit that was, so a review of it never approves (#4171). */
+  reviewedCommit?: string
 }
 
 /**
@@ -3655,7 +3660,7 @@ export async function secondOpinion(input: SecondOpinionInput): Promise<SecondOp
       )
     }
 
-    return toSecondOpinion(result)
+    return { ...toSecondOpinion(result), reviewedCommit: before.head }
   } finally {
     await snapshot.cleanup()
     if (baseSnapshot !== undefined) await baseSnapshot.cleanup()
@@ -3710,7 +3715,8 @@ export interface ReviewLoopDeps {
    *  mechanical failure ends the loop outright rather than consuming a
    *  round waiting on a reviewer that will never be asked. */
   verifyMechanical(input: VerifyInput): Promise<VerifyReport>
-  prDiff(pr: string): Promise<string>
+  /** The PR's change at its live head, with the commit it belongs to. */
+  prChange(pr: string): Promise<PrChange>
   secondOpinion(input: SecondOpinionInput): Promise<SecondOpinionResult>
   /**
    * Submits ONE review for a pass (`postReview`): the verdict's status, the
@@ -3724,11 +3730,19 @@ export interface ReviewLoopDeps {
    * Sends the reviewer's verdict text back to the SAME worker session, its
    * worktree left intact (see engines.ts's `dispatch` — it deliberately
    * never tears the session or worktree down on return, exactly so this
-   * call is possible), and resolves once the worker has finished revising.
+   * call is possible), and resolves once the message is SENT — not once the
+   * worker has pushed anything; `waitForNewHead` is what waits for that.
    * Never called after the final round — there would be nothing left to
    * re-verify.
    */
   reviseWithWorker(input: { verdictText: string }): Promise<void>
+  /**
+   * Resolves true once the PR's head is a commit other than `rejected`, false
+   * when a bounded wait runs out. Called only after a FAIL: the next round must
+   * read a different commit, or its PASS would replace a change request with
+   * nothing fixed (#4171).
+   */
+  waitForNewHead(pr: string, rejected: string): Promise<boolean>
   /**
    * Trips the kill switch fleet-wide. Called ONLY when `secondOpinion`
    * throws `VerifierTamperedWorktreeError` — a trust failure in the
@@ -3778,6 +3792,10 @@ export interface ReviewLoopResult {
  * `commentOnIssue` path — unchanged from before this loop existed — is
  * what tells the worker what went wrong).
  *
+ * A FAIL is about one commit, and that commit is never reviewed again: round two
+ * starts only once the PR's head is a different one. If none is pushed in time
+ * the loop ends with the FAIL standing.
+ *
  * `secondOpinion` throwing `VerifierTamperedWorktreeError` is NOT retried,
  * under any circumstance, at any round: it means the review verdict itself
  * cannot be trusted, so revising against it and reviewing it again would
@@ -3789,6 +3807,7 @@ export async function runReviewLoop(input: ReviewLoopInput, deps: ReviewLoopDeps
   let lastVerdict: SecondOpinionResult['verdict'] | undefined
   let lastVerdictText: string | undefined
   let rounds = 0
+  const rejected = new Set<string>()
 
   // Best-effort: a review failing to post must never overwrite a verdict
   // already decided above it, nor look like the tamper/kill-switch path
@@ -3828,10 +3847,19 @@ export async function runReviewLoop(input: ReviewLoopInput, deps: ReviewLoopDeps
       return { finalVerdict: 'FAIL', rounds, needsHuman: true, lastReport }
     }
 
-    const diff = await deps.prDiff(input.pr)
+    const change = await deps.prChange(input.pr)
+    if (rejected.has(change.commit)) {
+      deps.log(`review loop: PR ${input.pr} is back on ${change.commit}, which an earlier round rejected — ending the loop, that rejection stands`)
+      return { finalVerdict: 'FAIL', rounds, needsHuman: true, lastReport, lastVerdictText }
+    }
+    // What every review of this round is about, whatever its verdict.
+    const reviewed = {
+      pr: input.pr, headSha: change.commit, verifiedSha: report.verifiedCommit, diff: change.diff, diffComplete: change.complete,
+      changedFiles: [...new Set([...change.files, ...report.changedFiles])],
+    }
     let secondOp: SecondOpinionResult
     try {
-      secondOp = await deps.secondOpinion({ authorEngine: input.authorEngine, pr: input.pr, worktree: input.worktree, diff, report })
+      secondOp = await deps.secondOpinion({ authorEngine: input.authorEngine, pr: input.pr, worktree: input.worktree, diff: change.diff, report })
     } catch (e) {
       if (e instanceof VerifierTamperedWorktreeError) {
         deps.haltFleet(`non-author verifier tampered with the author's own worktree during review of PR ${input.pr}: ${e.message}`)
@@ -3840,16 +3868,13 @@ export async function runReviewLoop(input: ReviewLoopInput, deps: ReviewLoopDeps
         // this point, so the comment-only "no independent review happened"
         // review matters more here than anywhere else.
         const tamperText = `the non-author verifier appears to have tampered with the worktree during review (${e.message}) — the fleet has halted, and this verdict cannot be trusted`
-        await safePostReview({ pr: input.pr, headSha: report.verifiedCommit ?? '', verdict: 'UNREADABLE', text: tamperText, diff, changedFiles: report.changedFiles })
+        await safePostReview({ ...reviewed, treeSha: undefined, verdict: 'UNREADABLE', text: tamperText })
         return { finalVerdict: 'UNREADABLE', rounds, needsHuman: true, lastReport, lastVerdictText: tamperText }
       }
       throw e
     }
 
-    await safePostReview({
-      pr: input.pr, headSha: report.verifiedCommit ?? '', verdict: secondOp.verdict, text: secondOp.text, diff,
-      changedFiles: report.changedFiles,
-    })
+    await safePostReview({ ...reviewed, treeSha: secondOp.reviewedCommit, verdict: secondOp.verdict, text: secondOp.text })
     lastVerdict = secondOp.verdict
     lastVerdictText = secondOp.text
 
@@ -3884,6 +3909,14 @@ export async function runReviewLoop(input: ReviewLoopInput, deps: ReviewLoopDeps
           '— ending the loop with the current verdict rather than treating this as a task failure',
         )
         return { finalVerdict: lastVerdict ?? 'FAIL', rounds, needsHuman: true, lastReport, lastVerdictText }
+      }
+      // An UNREADABLE round rejected nothing, so the same commit may be read again.
+      if (secondOp.verdict === 'FAIL') {
+        rejected.add(change.commit)
+        if (!await deps.waitForNewHead(input.pr, change.commit)) {
+          deps.log(`review loop: no new commit was pushed to PR ${input.pr} after round ${round} rejected ${change.commit} — ending the loop, that rejection stands`)
+          return { finalVerdict: 'FAIL', rounds, needsHuman: true, lastReport, lastVerdictText }
+        }
       }
     }
   }

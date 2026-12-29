@@ -1,5 +1,6 @@
 import { supplyChainFiles } from './config.js'
 import { matchesPath } from './fragments.js'
+import { HIGH_IMPACT_PATHS } from './impact.js'
 import { trustAnchorFinding } from './write-gate.js'
 
 /**
@@ -24,9 +25,12 @@ export type ReviewClass = (typeof REVIEW_CLASSES)[number]
  * This list decides whether the fleet may APPROVE, not which specialist runs,
  * so an omission is the unsafe direction: a named-file list goes stale the day
  * a file is added. It is therefore directory and basename FAMILIES — the whole
- * worker server tree, and any file named for auth, permissions, sessions,
- * invites, secrets or tokens at any depth — plus the named files and client
- * code below. The trust-anchor files and the trust snapshot are here too.
+ * worker server tree, the clients' service layers, and any file named for auth,
+ * permissions, sessions, invites, secrets or tokens at any depth — plus the
+ * named files and client code below. `SENSITIVE_WORDS` adds the key, chain,
+ * pinning, transport-trust, wipe and lock families in every spelling. The
+ * trust-anchor files, the trust snapshot and every `HIGH_IMPACT_PATHS` file are
+ * here too. guards.test.ts holds all of it to the real tree (`git ls-files`).
  */
 const SECURITY_PATHS: readonly string[] = [
   // The worker's whole server tree, root files included: every route, service
@@ -35,10 +39,48 @@ const SECURITY_PATHS: readonly string[] = [
   // certificate pinning.
   'apps/worker/',
   'apps/desktop/',
+  'drizzle/',
+  // Types, permissions and encodings every side trusts, and the codegen that
+  // writes the crypto labels and wire types into all three clients.
+  'packages/shared/',
+  'packages/protocol/tools/',
+  // Hashes the contact the Signal sidecar resolves.
+  'signal-notification',
   // The gate scripts and the orchestrator's own tests: a PR that weakens the
   // check judging it must never be approved by the loop it feeds.
   'scripts/',
   'tests/orchestrator/',
+  '.github/',
+  // The root configs the test runners, linters, type checker and bundler load:
+  // what they include or skip decides what a green check means.
+  '/lefthook.', '/vitest.', '/vite.config.', '/playwright.', '/eslint.config.', '/tsconfig', '/drizzle.config.',
+  // The clients' service layers, whole: key custody, chains, pinning, the
+  // transport, wipe and the offline stores live here, often in files named for
+  // something else (`ApiService.kt` builds the certificate pinner).
+  'src/client/lib/',
+  'src/client/main.tsx',
+  'src/client/routes/__root.tsx',
+  'apps/ios/Sources/App/',
+  'apps/ios/Sources/Services/',
+  'apps/ios/Sources/ViewModels/',
+  'apps/ios/Sources/Models/',
+  'apps/ios/NotificationService/',
+  'apps/ios/project.yml',
+  'apps/android/app/src/main/java/org/llamenos/core/',
+  'apps/android/app/src/main/java/org/llamenos/hotline/*.kt',
+  'apps/android/app/src/main/java/org/llamenos/hotline/api/',
+  'apps/android/app/src/main/java/org/llamenos/hotline/di/',
+  'apps/android/app/src/main/java/org/llamenos/hotline/hub/',
+  'apps/android/app/src/main/java/org/llamenos/hotline/logging/',
+  'apps/android/app/src/main/java/org/llamenos/hotline/model/',
+  'apps/android/app/src/main/java/org/llamenos/hotline/service/',
+  'apps/android/app/src/main/java/org/llamenos/hotline/ui/*.kt',
+  '*ViewModel*',
+  // The screens that run key rotations and admit members to a hub's chain.
+  'admin-job-runner', 'pending-members', 'PendingMembers',
+  // Platform trust and permission declarations, in every source set.
+  'AndroidManifest.xml', 'network_security_config', 'proguard-rules',
+  '*.plist', '*.entitlements',
   // Basename families, at any depth. `matchesPath` is case-sensitive, so the
   // PascalCase spellings Swift and Kotlin use are separate patterns.
   '*auth*', '*Auth*',
@@ -178,17 +220,78 @@ const CRYPTO_EXCLUDES: readonly string[] = [
   'hub-chain-banner',
 ]
 
+/**
+ * Families matched by WORD, in any path segment and any spelling: a name is
+ * split at separators and case changes, so `group-keys.ts`, `GroupKeysService.kt`
+ * and `group_keys.rs` all carry the word `keys`. Whole words, because the short
+ * ones hide inside ordinary names (`pin` in `mapping`, `lock` in `block`,
+ * `key` in `keyboard`).
+ *
+ * A match puts the file in the security class unless it is already in crypto:
+ * either one withholds the approval.
+ */
+const SENSITIVE_WORDS: readonly RegExp[] = [
+  // Keys and the chains that authorise them.
+  /^(?:re|un)?key(?:s|ed|ing|ring|rings|chain|store|pair|pairs)?$/,
+  /^passkeys?$/,
+  /^(?:sig)?chains?$/,
+  /^(?:en|de)?crypt(?:o|s|ed|or|ion|ing)?$/,
+  /^(?:un)?seal(?:s|ed|ing)?$/,
+  /^(?:sign|signer|signing|signature|signatures|signed)$/,
+  /^(?:fingerprints?|nonces?|vaults?|backups?|recovery|readers?|recipients?|puk|hpke|sframe|shamir)$/,
+  // Pinning and transport trust.
+  /^pin(?:s|ned|ner|ning)?$/,
+  /^cert(?:s|ificate|ificates)?$/,
+  /^(?:tls|ssl|dtls|srtp|trust|trusted|relay|deeplink)$/,
+  // Wipe, erasure and local access.
+  /^wip(?:e|es|ed|er|ing)$/,
+  /^eras(?:e|er|ure)$/,
+  /^(?:panic|duress|emergency|biometrics?|keyguard)$/,
+  /^(?:un|auto)?lock(?:s|ed|er|out|down)?$/,
+  /^(?:login|logout|signin|signout)$/,
+  /^(?:security|privacy|clipboard|sanitize|sanitizer|redact|redacted)$/,
+  // Who may do what, and from which device.
+  /^(?:access|roles?|devices?|revoke[ds]?|revocations?|settings)$/,
+]
+
+/** The words of one path, lower case: split at separators and at case changes
+ *  (`PINUnlockView` is pin, unlock, view). */
+export function pathWords(file: string): string[] {
+  return file
+    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+    .replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2')
+    .split(/[^A-Za-z0-9]+/)
+    .filter((w) => w.length > 0)
+    .map((w) => w.toLowerCase())
+}
+
+const hasSensitiveWord = (file: string): boolean =>
+  pathWords(file).some((w) => SENSITIVE_WORDS.some((r) => r.test(w)))
+
+/** The same match `classifyImpact` uses: a rooted prefix, or the path nested anywhere. */
+const isHighImpact = (file: string): boolean =>
+  HIGH_IMPACT_PATHS.some((p) => file.startsWith(p) || file.includes(`/${p}`))
+
 const matched = (files: readonly string[], paths: readonly string[], excludes: readonly string[] = []): boolean =>
   files.some((f) => paths.some((p) => matchesPath(f, p)) && !excludes.some((p) => matchesPath(f, p)))
 
 /** The classes the changed FILES put the PR in. Pure, and the only source of a class that
  *  can be trusted: the author controls everything else. */
 export function classesFromFiles(changedFiles: readonly string[]): ReviewClass[] {
-  return REVIEW_CLASSES.filter((c) =>
-    c === 'crypto' ? matched(changedFiles, CRYPTO_PATHS, CRYPTO_EXCLUDES)
-    // A trust-anchor file is what a shipped client trusts: never fleet-approved.
-    : c === 'security' ? matched(changedFiles, SECURITY_PATHS) || changedFiles.some((f) => trustAnchorFinding(f) !== undefined)
-    : supplyChainFiles(changedFiles).length > 0)
+  const classes = new Set(changedFiles.flatMap(classesOfFile))
+  return REVIEW_CLASSES.filter((c) => classes.has(c))
+}
+
+function classesOfFile(file: string): ReviewClass[] {
+  const out: ReviewClass[] = []
+  if (matched([file], CRYPTO_PATHS, CRYPTO_EXCLUDES)) out.push('crypto')
+  // A trust-anchor file is what a shipped client trusts: never fleet-approved.
+  if (matched([file], SECURITY_PATHS) || trustAnchorFinding(file) !== undefined) out.push('security')
+  if (supplyChainFiles([file]).length > 0) out.push('supply-chain')
+  // The two catch-alls only ever turn "no class" into one: a file that already
+  // has a class is already withheld from approval.
+  if (out.length === 0 && (hasSensitiveWord(file) || isHighImpact(file))) out.push('security')
+  return out
 }
 
 /**

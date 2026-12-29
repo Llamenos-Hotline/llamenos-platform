@@ -110,7 +110,7 @@ function deps(over: Partial<TickDeps> = {}): TickDeps {
     verifyOpenPrHead: vi.fn(async () => passing),
     claimReentry: vi.fn(() => ({ ok: true as const, release: () => {} })),
     dispatch: vi.fn(async () => ({ outcome: 'SUCCESS' as const })),
-    verifyMechanical: vi.fn(), prDiff: vi.fn(), secondOpinion: vi.fn(), postReview: vi.fn(), reviseWithWorker: vi.fn(),
+    verifyMechanical: vi.fn(), prChange: vi.fn(), waitForNewHead: vi.fn(), secondOpinion: vi.fn(), postReview: vi.fn(), reviseWithWorker: vi.fn(),
     haltFleet: vi.fn(), enableAutoMerge: vi.fn(async () => {}), disableAutoMerge: vi.fn(async () => {}),
     commentOnIssue: vi.fn(async () => {}), commentOnPr: vi.fn(async () => {}),
     settle: vi.fn(async () => {}), record: vi.fn(), log: () => {},

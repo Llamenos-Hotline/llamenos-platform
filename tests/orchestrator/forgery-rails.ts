@@ -1,6 +1,7 @@
 import { existsSync, readFileSync, readdirSync, realpathSync } from 'node:fs'
 import { join, relative, resolve } from 'node:path'
 import ts from 'typescript'
+import { trackedFiles } from './codeowners.js'
 
 /**
  * Drift and accident detection for the orchestrator's use of the GitHub API
@@ -209,16 +210,23 @@ export function statusesViolations(sources: { file: string; text: string }[]): s
  * inside it the rail pins the shape of the site:
  *
  *  - exactly one `'APPROVE'` literal, in `reviewEventFor`, the one verdict-to-
- *    event table;
- *  - exactly one review endpoint, so exactly one POST;
- *  - every `event` that reaches a payload is a variable whose declaration is a
- *    call to `reviewEventFor` — never a parameter, a property of the PR or the
- *    engine's output, or a literal.
+ *    event table, which returns nothing but the three event literals;
+ *  - exactly one review endpoint, in one `gh api --method POST … --input <file>`
+ *    argv, so exactly one POST and no event on the command line;
+ *  - `<file>` is written once, with the direct result of `reviewRequest`;
+ *  - `reviewRequest` serialises one object literal (no spread, no computed key)
+ *    whose `event` resolves to a `const` initialised by calling `reviewEventFor`;
+ *  - the name `event` appears nowhere else in the file: not as a parameter, a
+ *    destructured binding, a property read or write, or a string.
+ *
+ * So there is no path from the PR or the engine's output to the posted event.
  *
  * Everywhere else a review site is refused: an APPROVE or any review-event
  * literal, the `--approve` / `--request-changes` flags, `gh pr review`, an
- * `.approve(` call, `createReview`, and a review POST or endpoint — in
- * `.github/` and `scripts/` too. Reading reviews (`?per_page=…`) is fine.
+ * `.approve(` call, `createReview`, a GraphQL review mutation, and a review POST
+ * or endpoint — in `.github/` and `scripts/` too, on one line, wrapped with a
+ * backslash, or as an argv array. A demonstrable read is fine: a `gh api` call
+ * with no field, body or method, or an endpoint with a query (`?per_page=…`).
  *
  * Drift detection over source text, like every rail in this file: it catches
  * an accidental or careless new review site in review. It is not a boundary.
@@ -240,73 +248,202 @@ const APPROVE_SHORTCUTS: RegExp[] = [
   /\[\s*['"]pr['"]\s*,\s*['"]review['"]/g,
   /\.approve\s*\(/g,
   /\bcreateReview\b/g,
+  // GraphQL's review mutations carry the event in a variable, so the mutation
+  // name is what there is to see.
+  /\b(?:add|submit|update|dismiss|delete)PullRequestReview\w*/g,
 ]
 /** A request that POSTs a review, in shell or workflow text. */
-const REVIEW_POST = /(?:-X|--method)\s+POST\b[^\n]*\/reviews\b/g
-/** A pulls/<n>/reviews path that is not a read (no query, no sub-resource). */
-const REVIEW_ENDPOINT = /\/pulls\/[^\s'"`]*\/reviews\b(?![?/\w])/g
+const REVIEW_POST = /(?:-X|--method)[\s=]*['"]?POST\b[^\n]*\/reviews\b/gi
+/** A `gh api` call to a review endpoint, to the end of its (joined) line. `gh api`
+ *  POSTs by default as soon as it carries a field or a body, so no `-X POST` is
+ *  needed for one to be a post. */
+const REVIEW_API_CALL = /\bgh\s+api\b[^\n]*\/reviews(?![\w-])[^\n]*/g
+/** A flag that gives a `gh api` call a method, a field or a body. */
+const REQUEST_FLAG = /(?:^|\s)['"]?(?:-X|--method|-f|-F|--field|--raw-field|--input)|\bevent\s*=/
+const EXPLICIT_GET = /(?:-X|--method)[\s=]*['"]?GET\b/i
+/** A pulls/<n>/reviews path with no query, or one that submits a pending review. */
+const REVIEW_ENDPOINT = /\/pulls\/[^\s'"`]*\/reviews(?:\b(?![?/\w])|\/[^\s'"`/]+\/events\b)/g
+const NAMES_REVIEWS = /\/pulls\/[^\s'"`]*\/reviews(?![\w-])/
 /** A line that is only a comment cannot post anything. */
 const COMMENT_LINE = /^\s*(?:#|\/\/|\*|\/\*)/
 
 export interface ApprovalSource { file: string; text: string }
 
-const stripComments = (text: string): string => text.split('\n').map((l) => COMMENT_LINE.test(l) ? '' : l).join('\n')
+/** Backslash-continued lines as the one line the shell reads. */
+const joinContinuations = (text: string): string => text.replace(/\\\r?\n[ \t]*/g, ' ')
 
-/** The name of the function-like declaration enclosing a node ('' when none). */
-function enclosingFunction(n: ts.Node): string {
-  for (let p: ts.Node | undefined = n.parent; p; p = p.parent) {
-    if ((ts.isFunctionDeclaration(p) || ts.isMethodDeclaration(p)) && p.name) return p.name.getText()
-  }
-  return ''
+/** One finding per review call in shell, workflow or script text. A call that
+ *  only reads is removed from what the endpoint rule then sees. */
+function shellReviewPosts(code: string): { posts: string[]; rest: string } {
+  const posts = [...code.matchAll(REVIEW_POST)].map((m) => m[0])
+  const rest = code.replace(REVIEW_API_CALL, (call) => {
+    if (EXPLICIT_GET.test(call)) return ''
+    if (!REQUEST_FLAG.test(call)) return ''
+    posts.push(call)
+    return call
+  })
+  return { posts, rest }
+}
+
+const SCRIPT_EXT = /\.(?:ts|tsx|js|mjs|cjs)$/
+
+/** The cooked text of a string or template, each `${…}` as one placeholder. */
+function literalText(n: ts.Node): string | undefined {
+  if (ts.isStringLiteral(n) || ts.isNoSubstitutionTemplateLiteral(n)) return n.text
+  if (ts.isTemplateExpression(n)) return n.head.text + n.templateSpans.map((s) => `X${s.literal.text}`).join('')
+  return undefined
 }
 
 /**
- * The structure of the one submission site. `text` is the file's source; the
- * result is one message per violation, empty meaning the site is the admitted
- * shape. Read from the AST, so a literal in a comment or a doc string counts
- * for nothing and a reformatted one still counts.
+ * The review endpoints a script names that are not demonstrably reads. Read from
+ * the AST, so an argv array counts as one call however many lines it takes.
+ */
+function scriptReviewPosts(file: string, text: string): string[] {
+  // Without the word, or an escape that could spell it, there is nothing to parse for.
+  if (!/reviews|\\[ux]/.test(text)) return []
+  const out: string[] = []
+  const visit = (n: ts.Node): void => {
+    const lit = literalText(n)
+    if (lit !== undefined && NAMES_REVIEWS.test(lit) && !readsReviews(n, lit)) out.push(n.getText())
+    ts.forEachChild(n, visit)
+  }
+  visit(parse(file, text))
+  return out
+}
+
+function readsReviews(n: ts.Node, lit: string): boolean {
+  // A whole shell command inside one literal is the shell rule's to judge.
+  if (/\bgh\s+api\b/.test(lit)) return true
+  const hasQuery = /\/reviews\?/.test(lit)
+  if (ts.isArrayLiteralExpression(n.parent)) {
+    const argv = n.parent.elements
+    const words = argv.map((e) => literalText(e))
+    const flags = words.filter((w) => w !== undefined).join(' ')
+    if (EXPLICIT_GET.test(flags)) return true
+    // An element that is not a plain value could be any flag at all.
+    if (argv.some((e) => ts.isSpreadElement(e))) return false
+    return !REQUEST_FLAG.test(flags) && (hasQuery || words.includes('api'))
+  }
+  for (let p: ts.Node | undefined = n.parent; p; p = p.parent) {
+    if (ts.isCallExpression(p)) return hasQuery && !/['"`]POST['"`]|\bbody\s*:/.test(p.getText())
+    if (ts.isStatement(p)) break
+  }
+  return hasQuery
+}
+
+const stripComments = (text: string): string => text.split('\n').map((l) => COMMENT_LINE.test(l) ? '' : l).join('\n')
+
+/** The top-level function `name` of a source file. */
+const functionNamed = (sf: ts.SourceFile, name: string): ts.FunctionDeclaration | undefined => {
+  const found = sf.statements.filter((s): s is ts.FunctionDeclaration => ts.isFunctionDeclaration(s) && s.name?.text === name)
+  return found.length === 1 ? found[0] : undefined
+}
+
+const nodesIn = (root: ts.Node): ts.Node[] => {
+  const out: ts.Node[] = []
+  const visit = (n: ts.Node): void => { out.push(n); ts.forEachChild(n, visit) }
+  visit(root)
+  return out
+}
+
+/** The flags that would put an event, a body or a method on the command line. */
+const ARGV_REQUEST_FLAG = /^(?:-X|--method|-f|-F|--field|--raw-field|--input)/
+const EVENTS: readonly string[] = ['APPROVE', 'REQUEST_CHANGES', 'COMMENT']
+const REQUEST_KEYS = 'body,comments,commit_id,event'
+
+/**
+ * The structure of the one submission site, followed from the bytes GitHub
+ * receives back to `reviewEventFor`. `text` is the file's source; the result is
+ * one message per violation, empty meaning the site is the admitted shape. Names
+ * are resolved to their declarations, so a shadowed or destructured one is not
+ * mistaken for the real thing. Read from the AST, so a comment counts for nothing
+ * and a reformatted literal still counts.
  */
 export function submissionSiteViolations(file: string, text: string): string[] {
   const out: string[] = []
-  const sf = parse(file, text)
-  const approve: ts.Node[] = []
-  const endpoints: ts.Node[] = []
-  const eventProps: { node: ts.Node; ok: boolean }[] = []
-  const eventDecls: { node: ts.Node; ok: boolean }[] = []
-  const callsFn = (e: ts.Expression | undefined, name: string): boolean =>
-    e !== undefined && ts.isCallExpression(e) && ts.isIdentifier(e.expression) && e.expression.text === name
-  const visit = (n: ts.Node): void => {
-    if (isLiteralToken(n)) {
-      if (n.text === 'APPROVE') approve.push(n)
-      if (n.text.includes('/reviews')) endpoints.push(n)
-    }
-    if (ts.isShorthandPropertyAssignment(n) && n.name.text === 'event') eventProps.push({ node: n, ok: true })
-    if (ts.isPropertyAssignment(n) && (ts.isIdentifier(n.name) || ts.isStringLiteral(n.name)) && n.name.text === 'event') {
-      eventProps.push({ node: n, ok: ts.isIdentifier(n.initializer) && n.initializer.text === 'event' })
-    }
-    if (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name) && n.name.text === 'event') {
-      eventDecls.push({ node: n, ok: callsFn(n.initializer, 'reviewEventFor') })
-    }
-    if (ts.isBinaryExpression(n) && n.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
-      ts.isPropertyAccessExpression(n.left) && n.left.name.text === 'event') {
-      eventProps.push({ node: n, ok: false })
-    }
-    ts.forEachChild(n, visit)
-  }
-  visit(sf)
+  const { sf, checker } = checkerFor(file, text)
   const where = (n: ts.Node): string => `${rel(file)}:${sf.getLineAndCharacterOfPosition(n.getStart(sf)).line + 1}`
+  const declOf = (id: ts.Identifier): ts.Declaration | undefined => {
+    const sym = ts.isShorthandPropertyAssignment(id.parent)
+      ? checker.getShorthandAssignmentValueSymbol(id.parent) : checker.getSymbolAtLocation(id)
+    return sym?.declarations?.length === 1 ? sym.declarations[0] : undefined
+  }
+  const callsTo = (e: ts.Expression | undefined, fn: ts.FunctionDeclaration | undefined): boolean =>
+    fn !== undefined && e !== undefined && ts.isCallExpression(e) && ts.isIdentifier(e.expression) && declOf(e.expression) === fn
 
+  const all = nodesIn(sf)
+  const table = functionNamed(sf, 'reviewEventFor')
+  const request = functionNamed(sf, 'reviewRequest')
+  if (table === undefined) out.push(`${rel(file)}: no single reviewEventFor — the one place an event is decided`)
+  if (request === undefined) out.push(`${rel(file)}: no single reviewRequest — the one place the posted bytes are made`)
+
+  // One APPROVE, in the table, and a table that can only answer with an event literal.
+  const approve = all.filter((n) => isLiteralToken(n) && n.text === 'APPROVE')
   if (approve.length !== 1) out.push(`${rel(file)}: names ${approve.length} APPROVE literals — exactly one, in reviewEventFor, is admitted`)
-  for (const n of approve) {
-    if (enclosingFunction(n) !== 'reviewEventFor') out.push(`${where(n)}: an APPROVE literal outside reviewEventFor`)
+  const inTable = new Set(table === undefined ? [] : nodesIn(table))
+  for (const n of approve) if (!inTable.has(n)) out.push(`${where(n)}: an APPROVE literal outside reviewEventFor`)
+  const isEvent = (e: ts.Expression | undefined): boolean => e !== undefined && (
+    ts.isConditionalExpression(e) ? isEvent(e.whenTrue) && isEvent(e.whenFalse) : ts.isStringLiteral(e) && EVENTS.includes(e.text))
+  for (const n of inTable) {
+    if (ts.isReturnStatement(n) && !isEvent(n.expression)) out.push(`${where(n)}: reviewEventFor returns something other than an event literal`)
   }
+
+  // The bytes: one object literal, its event a const that is reviewEventFor's result.
+  const admitted = new Set<ts.Node>()
+  if (request !== undefined) {
+    const returns = nodesIn(request).filter(ts.isReturnStatement)
+    const call = returns.length === 1 ? returns[0]?.expression : undefined
+    const obj = call !== undefined && ts.isCallExpression(call) && call.expression.getText(sf) === 'JSON.stringify' &&
+      call.arguments.length === 1 && call.arguments[0] !== undefined && ts.isObjectLiteralExpression(call.arguments[0])
+      ? call.arguments[0] : undefined
+    const keys = obj?.properties.map((p) =>
+      (ts.isPropertyAssignment(p) || ts.isShorthandPropertyAssignment(p)) && ts.isIdentifier(p.name) ? p.name.text : '(spread or computed)')
+    if (keys === undefined || [...keys].sort().join() !== REQUEST_KEYS) {
+      out.push(`${where(request)}: reviewRequest must return JSON.stringify of one object literal with exactly ${REQUEST_KEYS}`)
+    }
+    for (const p of obj?.properties ?? []) {
+      if (p.name === undefined || !ts.isIdentifier(p.name) || p.name.text !== 'event') continue
+      const value = ts.isShorthandPropertyAssignment(p) ? p.name : ts.isPropertyAssignment(p) && ts.isIdentifier(p.initializer) ? p.initializer : undefined
+      const decl = value === undefined ? undefined : declOf(value)
+      if (decl !== undefined && ts.isVariableDeclaration(decl) && ts.isIdentifier(decl.name) &&
+        (ts.getCombinedNodeFlags(decl) & ts.NodeFlags.Const) !== 0 && callsTo(decl.initializer, table)) {
+        admitted.add(p.name).add(decl.name)
+        if (value !== undefined) admitted.add(value)
+      } else {
+        out.push(`${where(p)}: the posted event is not a const holding the result of reviewEventFor`)
+      }
+    }
+  }
+  for (const n of all) {
+    const named = (ts.isIdentifier(n) && n.text === 'event') || (isLiteralToken(n) && /^event$|\bevent["']?\s*[=:]/.test(n.text))
+    if (named && !admitted.has(n)) out.push(`${where(n)}: names \`event\` outside reviewRequest — a review event must never come from PR or engine input`)
+    if (ts.isIdentifier(n) && n.text === 'JSON' && declOf(n) !== undefined && declOf(n)?.getSourceFile() === sf) {
+      out.push(`${where(n)}: JSON is redeclared, so what reviewRequest serialises is not what it reads`)
+    }
+  }
+
+  // The post: one endpoint, in one argv, fed one file, written once by reviewRequest.
+  const endpoints = all.filter((n) => isLiteralToken(n) && n.text.includes('/reviews'))
   if (endpoints.length !== 1) out.push(`${rel(file)}: names ${endpoints.length} review endpoints — exactly one submission site is admitted`)
-  for (const { node, ok } of eventProps) {
-    if (!ok) out.push(`${where(node)}: an event that does not come from the \`event\` variable — it must be decided by reviewEventFor alone`)
+  const argvs = all.filter(ts.isArrayLiteralExpression).filter((a) => a.elements.some((e) => literalText(e)?.includes('/reviews') === true))
+  const argv = argvs.length === 1 ? argvs[0]?.elements : undefined
+  const fed = argv?.[5]
+  const shape = argv?.map((e, i) => i === 3 || i === 5 ? '·' : literalText(e) ?? '?').join(' ')
+  if (shape !== 'api --method POST · --input ·' || fed === undefined || !ts.isIdentifier(fed)) {
+    out.push(`${rel(file)}: the review POST is not \`gh api --method POST <endpoint> --input <file>\``)
   }
-  if (eventDecls.length === 0) out.push(`${rel(file)}: no \`const event = reviewEventFor(…)\` — the event must be decided by reviewEventFor`)
-  for (const { node, ok } of eventDecls) {
-    if (!ok) out.push(`${where(node)}: \`event\` is not the result of reviewEventFor — a review event must never come from PR or engine input`)
+  for (const n of all) {
+    if (isLiteralToken(n) && ARGV_REQUEST_FLAG.test(n.text) && !(argv?.some((e) => e === n) ?? false)) {
+      out.push(`${where(n)}: ${n.text} outside the one review POST`)
+    }
+  }
+  const writes = all.filter((n): n is ts.Identifier => ts.isIdentifier(n) && /^(?:writeFile|appendFile|createWriteStream|copyFile|rename|open)(?:Sync)?$/.test(n.text) &&
+    !ts.isImportSpecifier(n.parent))
+  const write = writes.length === 1 ? writes[0]?.parent : undefined
+  const target = write !== undefined && ts.isCallExpression(write) ? write.arguments[0] : undefined
+  if (write === undefined || !ts.isCallExpression(write) || !callsTo(write.arguments[1], request) ||
+    target === undefined || !ts.isIdentifier(target) || fed === undefined || !ts.isIdentifier(fed) || declOf(target) !== declOf(fed) || declOf(fed) === undefined) {
+    out.push(`${rel(file)}: the posted file must be written exactly once, with the direct result of reviewRequest`)
   }
   return out
 }
@@ -318,7 +455,7 @@ export function approveEventViolations(
 ): string[] {
   const out: string[] = []
   for (const { file, text } of sources) {
-    const code = stripComments(text)
+    const code = joinContinuations(stripComments(text))
     const isSite = sameFile(file, site)
     for (const form of APPROVE_SHORTCUTS) {
       for (const m of code.matchAll(form)) out.push(`${rel(file)}: submits a review by a shortcut (${m[0].trim()}) — only review-submit.ts submits one`)
@@ -330,28 +467,34 @@ export function approveEventViolations(
     for (const form of REVIEW_EVENT_LITERALS) {
       for (const m of code.matchAll(form)) out.push(`${rel(file)}: names a review event (${m[0].trim()}) — only review-submit.ts submits a review`)
     }
-    for (const m of code.matchAll(REVIEW_POST)) {
-      out.push(`${rel(file)}: POSTs a review (${m[0].trim()}) — only review-submit.ts submits a review`)
-    }
-    for (const m of code.matchAll(REVIEW_ENDPOINT)) {
+    const { posts, rest } = shellReviewPosts(code)
+    if (SCRIPT_EXT.test(file)) posts.push(...scriptReviewPosts(file, text))
+    for (const m of new Set(posts)) out.push(`${rel(file)}: POSTs a review (${m.trim()}) — only review-submit.ts submits a review`)
+    // A script's endpoints were judged call by call from its AST, above.
+    if (SCRIPT_EXT.test(file)) continue
+    for (const m of rest.matchAll(REVIEW_ENDPOINT)) {
       out.push(`${rel(file)}: names the review-submission endpoint (${m[0].trim()}) — only review-submit.ts submits a review`)
     }
   }
   return out
 }
 
-/** The bypass flags, refused in every orchestrator source. */
+/** The bypass flags, refused in every tracked code or config file. */
 export const BYPASS_FLAGS = ['--admin', '--bypass'] as const
 export function bypassViolations(sources: readonly ApprovalSource[]): string[] {
   const out: string[] = []
   for (const { file, text } of sources) {
-    for (const flag of BYPASS_FLAGS) if (text.includes(flag)) out.push(`${rel(file)}: contains ${flag}`)
+    // The orchestrator's own source may not even mention one; elsewhere a comment
+    // saying a flag is not used is not a use.
+    const code = rel(file).startsWith('orchestrator/src/') ? text : stripComments(text)
+    for (const flag of BYPASS_FLAGS) if (code.includes(flag)) out.push(`${rel(file)}: contains ${flag}`)
   }
   return out
 }
 
 const APPROVAL_SCAN_DIRS = ['orchestrator', 'scripts', '.github']
-const APPROVAL_SCAN_EXT = /\.(?:ts|tsx|js|mjs|cjs|sh|bash|yml|yaml|py|json)$/
+/** Code and config by extension, plus files with none: `orchestrator/bin/` holds shell scripts. */
+const APPROVAL_SCAN_EXT = /(?:\.(?:ts|tsx|js|mjs|cjs|sh|bash|yml|yaml|py|json|service)|(?:^|\/)[^./]+)$/
 
 /** Every code/config file under orchestrator/, scripts/ and .github/. */
 export function approvalSources(): ApprovalSource[] {
@@ -367,4 +510,12 @@ export function approvalSources(): ApprovalSource[] {
   }
   for (const d of APPROVAL_SCAN_DIRS) walk(join(process.cwd(), d))
   return out
+}
+
+/** Every tracked code/config file in the repository, for the bypass rail. The
+ *  orchestrator's own tests are left out: they spell the flags to refuse them. */
+export function trackedCodeSources(): ApprovalSource[] {
+  return trackedFiles()
+    .filter((f) => APPROVAL_SCAN_EXT.test(f) && !f.startsWith('tests/orchestrator/') && existsSync(f))
+    .map((f) => ({ file: join(process.cwd(), f), text: readFileSync(f, 'utf8') }))
 }

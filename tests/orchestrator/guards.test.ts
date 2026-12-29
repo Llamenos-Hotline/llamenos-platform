@@ -6,6 +6,7 @@ import {
 import { matchesSecretPath, TEMPLATED_SECRET_PATTERNS } from '../../orchestrator/src/fragments.js'
 import { throwawayPrivateKeyPem } from './pem-fixtures.js'
 import { classifyImpact, HIGH_IMPACT_PATHS } from '../../orchestrator/src/impact.js'
+import { classesFromFiles, pathWords } from '../../orchestrator/src/review-classes.js'
 import { checkScope } from '../../orchestrator/src/scope.js'
 import { haltedOnGitHubFrom } from '../../orchestrator/src/killswitch.js'
 import {
@@ -19,7 +20,7 @@ import { execFileSync, spawnSync } from 'node:child_process'
 import ts from 'typescript'
 import {
   approvalSources, approveEventViolations, bypassViolations, checkRunsViolations, orchestratorSources, REVIEW_SUBMIT_FILE,
-  statusesViolations, submissionSiteViolations,
+  statusesViolations, submissionSiteViolations, trackedCodeSources,
   MISSING_CHECKS_FILE,
 } from './forgery-rails.js'
 import { commitSha as commitShaOf } from '../../orchestrator/src/gh.js'
@@ -365,6 +366,52 @@ describe('rail: the fleet cannot merge its own changes', () => {
  * commit, and `require_last_push_approval` makes a push need a fresh
  * approval. See the merge-call block below for what does remain.
  */
+/**
+ * F3 of the #4187 gate review. A passing advisory review approves a PR whose
+ * files are in no review class, so a sensitive file in none is an approval no
+ * one decided to allow. Three independent questions of every tracked file, none
+ * of which reads the class table: is it high impact, does its NAME say it
+ * belongs to a family, and does its CODE do the thing whatever it is called?
+ * A file that fails one belongs in review-classes.ts, not in an exception here.
+ */
+describe('rail: a sensitive file always has a review class (#4171)', () => {
+  const files = trackedFiles()
+  const unclassed = files.filter((f) => classesFromFiles([f]).length === 0)
+  const CODE = /\.(?:ts|tsx|js|mjs|cjs|swift|kt|kts|rs|py|sh|sql|xml|plist|entitlements|pro|ya?ml|toml)$/
+
+  it('leaves ordinary files unclassed — the rail must not pass because everything is held', () => {
+    expect(files.length).toBeGreaterThan(5000)
+    expect(unclassed.length).toBeGreaterThan(1000)
+    expect(unclassed.some((f) => f.startsWith('src/client/components/'))).toBe(true)
+  })
+
+  it('classes every file under a HIGH_IMPACT_PATH', () => {
+    const high = HIGH_IMPACT_PATHS.flatMap((p) => trackedFilesUnder(p, files))
+    expect(high.length).toBeGreaterThan(100)
+    expect(high.filter((f) => classesFromFiles([f]).length === 0)).toEqual([])
+  })
+
+  it('classes every file whose name puts it in a family', () => {
+    const FAMILY = new Set(['key', 'keys', 'keyring', 'keychain', 'keystore', 'rekeying', 'chain', 'sigchain', 'crypto', 'envelope', 'envelopes',
+      'pinning', 'pinner', 'pins', 'certificate', 'cert', 'tls', 'trust', 'wipe', 'lock', 'unlock', 'biometric', 'auth', 'permission', 'permissions'])
+    const inFamily = files.filter((f) => CODE.test(f) && pathWords(posix.basename(f)).some((w) => FAMILY.has(w)))
+    expect(inFamily.length).toBeGreaterThan(200)
+    expect(inFamily.filter((f) => classesFromFiles([f]).length === 0)).toEqual([])
+  })
+
+  it('classes every shipped file whose code handles keys, chains, pinning, transport trust or wipe, whatever its name', () => {
+    const PLATFORM_API = /\b(?:SecItem\w+|SecTrust\w*|SecKey\w*|SecCertificate\w*|kSec\w+|LAContext|URLAuthenticationChallenge|import CryptoKit|NSPinnedDomains|NSAppTransportSecurity|KeyStore|KeyGenParameterSpec|CertificatePinner|X509\w+|TrustManager\w*|SSLContext|HostnameVerifier|BiometricPrompt|EncryptedSharedPreferences|loadLibrary)\b|javax\.crypto|pin-set|usesCleartextTraffic|crypto\.subtle|@noble\/|bun:ffi|rejectUnauthorized/
+    const DECLARES = /\b(?:func|fun|fn|function|class|object|struct|interface|enum|protocol|actor)\s+\w*(?:wipe|sigchain|userChain|hubChain|pinn(?:er|ing)|keyring|keychain|keystore|(?:hub|group|thread|device|epoch|note)Keys?(?![a-z])|unwrap|unseal|biometric)\w*/i
+    const shipped = files.filter((f) => CODE.test(f) && /^(?:apps|packages|src|sip-bridge|signal-notifier)\//.test(f) && !/test|spec/i.test(f))
+    const handles = shipped.filter((f) => {
+      const text = readFileSync(f, 'utf8')
+      return PLATFORM_API.test(text) || DECLARES.test(text)
+    })
+    expect(handles.length).toBeGreaterThan(50)
+    expect(handles.filter((f) => classesFromFiles([f]).length === 0)).toEqual([])
+  })
+})
+
 describe('rail: the fleet never bypasses a PR\'s checks, and submits a review from one site only', () => {
   it('finds orchestrator sources to scan at all — the grep must not pass vacuously', () => {
     expect(orchestratorSources().length).toBeGreaterThan(10)
@@ -380,22 +427,37 @@ describe('rail: the fleet never bypasses a PR\'s checks, and submits a review fr
    *     const args = ['pr', 'merge', pr, '--admin']
    *     await gh(args)
    *
-   * Neither flag has any legitimate reason to appear anywhere under
-   * `orchestrator/src` — not in argv, not in a variable, not in prose — so
-   * the file text is the right granularity and there is no false positive to
-   * trade away for it. `--request-changes` is refused with the other review
+   * Neither flag has any legitimate reason to appear in any tracked code or
+   * config file — not in argv, not in a variable, and under `orchestrator/src`
+   * not in prose either — so the file text is the right granularity and there
+   * is no false positive to trade away for it. `--request-changes` is refused with the other review
    * shortcuts below: the one review site sends its event through the API.
    */
   it('contains no bypass flag anywhere, however the argv is built', () => {
-    expect(bypassViolations(orchestratorSources())).toEqual([])
+    const tracked = trackedCodeSources()
+    expect(tracked.length).toBeGreaterThan(1000)
+    // The orchestrator's tree is also walked, so a file git does not know yet counts.
+    expect(bypassViolations([...orchestratorSources(), ...tracked])).toEqual([])
   })
 
   it.each([
-    ['--admin in an argv array', "const args = ['pr', 'merge', pr, '--admin']\n"],
-    ['--bypass in a variable', "const flag = '--bypass'\n"],
-  ])('FAILS when %s is added', (_what, text) => {
-    expect(bypassViolations([...orchestratorSources(), { file: join(process.cwd(), 'orchestrator', 'src', 'x.ts'), text }]).length).toBeGreaterThan(0)
+    ['--admin in an argv array', 'orchestrator/src/x.ts', "const args = ['pr', 'merge', pr, '--admin']\n"],
+    ['--bypass in a variable', 'orchestrator/src/x.ts', "const flag = '--bypass'\n"],
+    ['--admin in a script', 'scripts/x.sh', 'gh pr merge "$PR" --admin\n'],
+    ['--admin in a workflow', '.github/workflows/x.yml', '        run: gh pr merge "$PR" --squash --admin\n'],
+    ['--admin in an orchestrator bin script', 'orchestrator/bin/x', 'gh pr merge "$PR" --admin\n'],
+    ['--admin outside those trees', 'deploy/scripts/x.sh', 'gh pr merge "$PR" --admin\n'],
+  ])('FAILS when %s is added', (_what, file, text) => {
+    expect(bypassViolations([{ file: join(process.cwd(), file), text }]).length).toBeGreaterThan(0)
   })
+
+  it.each(['scripts/x.sh', '.github/workflows/x.yml', 'orchestrator/bin/x', 'lefthook.yml', 'package.json', 'deploy/scripts/x.sh'])(
+    'the scan reaches files like %s', (file) => {
+      const dir = dirname(file)
+      const extension = /\.[^.]+$/.exec(file)?.[0] ?? ''
+      expect(trackedCodeSources().map((s) => relative(process.cwd(), s.file))
+        .some((f) => (dir === '.' ? f === file : f.startsWith(`${dir}/`) && (extension === '' ? !/\.[^/]+$/.test(f) : f.endsWith(extension))))).toBe(true)
+    })
 
   describe('one review-submission site (#4171)', () => {
     it('finds the sources to scan — the scan must not pass vacuously', () => {
@@ -437,6 +499,22 @@ describe('rail: the fleet never bypasses a PR\'s checks, and submits a review fr
       ['a hoisted quoted literal', 'orchestrator/src/x.ts', "const e = 'APPROVE'\n"],
       ['a request-changes literal', 'orchestrator/src/x.ts', "const e = 'REQUEST_CHANGES'\n"],
       ['a second endpoint in another orchestrator file', 'orchestrator/src/x.ts', 'const url = `repos/${REPO}/pulls/${pr}/reviews`\n'],
+      // Kept from #4174.
+      ['an implicit POST (a -f field, no -X)', 'scripts/x.sh', 'gh api "repos/$R/pulls/$PR/reviews" -f event=COMMENT -f body=hi\n'],
+      ['an implicit POST with --raw-field', 'scripts/x.sh', 'gh api repos/$R/pulls/$PR/reviews --raw-field body=hi\n'],
+      ['an implicit POST with --input', 'scripts/x.sh', 'gh api repos/$R/pulls/$PR/reviews --input review.json\n'],
+      // F4 of the #4187 gate review, with F1 of #4174's.
+      ['a POST wrapped with a backslash', 'scripts/x.sh', 'gh api \\\n  "repos/$R/pulls/$PR/reviews" \\\n  --input r.json\n'],
+      ['an explicit POST wrapped with a backslash', '.github/workflows/x.yml', '        run: |\n          gh api -X POST \\\n            repos/$R/pulls/$PR/reviews\n'],
+      ['an argv array with --input', 'orchestrator/src/x.ts', "await gh(['api', `repos/${REPO}/pulls/${n}/reviews`, '--input', file])\n"],
+      ['an argv array over several lines, with a query', 'orchestrator/src/x.ts', "await gh([\n  'api',\n  `repos/${REPO}/pulls/${n}/reviews?x=1`,\n  '-f',\n  `event=${e}`,\n])\n"],
+      ['an argv array with --method POST', 'scripts/x.mjs', "run('gh', ['api', '--method', 'POST', `repos/x/pulls/${n}/reviews`])\n"],
+      ['an argv array with a spread', 'orchestrator/src/x.ts', "await gh(['api', `repos/${REPO}/pulls/${n}/reviews`, ...extra])\n"],
+      ['a fetch with a method', 'orchestrator/src/x.ts', "await fetch(`https://api.github.com/repos/x/pulls/${n}/reviews?x=1`, { method: 'POST', body: b })\n"],
+      ['a pending review submitted', 'scripts/x.sh', 'gh api "repos/$R/pulls/$PR/reviews/$ID/events" -f event="$E"\n'],
+      ['a GraphQL review mutation with its event in a variable', 'orchestrator/src/x.ts', 'const q = `mutation($e: PullRequestReviewEvent!) { addPullRequestReview(input: { event: $e }) { clientMutationId } }`\n'],
+      ['a GraphQL submit mutation in shell', 'scripts/x.sh', "gh api graphql -f query='mutation { submitPullRequestReview(input: $i) { clientMutationId } }'\n"],
+      ['a review POST in an orchestrator bin script', 'orchestrator/bin/x', 'gh api "repos/$R/pulls/$PR/reviews" --input r.json\n'],
       ['a call through an approve seam', 'orchestrator/src/x.ts', 'await io.approve(token, pr, sha, body)\n'],
       ['an Octokit createReview', 'orchestrator/src/x.ts', 'await octokit.rest.pulls.createReview({ event })\n'],
     ])('FAILS when %s is added', (_what, file, text) => {
@@ -447,19 +525,48 @@ describe('rail: the fleet never bypasses a PR\'s checks, and submits a review fr
       ['a second review endpoint', (t: string) => `${t}\nexport const second = (pr: string) => \`repos/x/pulls/\${pr}/reviews\`\n`],
       ['a second APPROVE literal', (t: string) => `${t}\nexport const again = 'APPROVE'\n`],
       ['an APPROVE outside reviewEventFor', (t: string) => `${t}\nexport function sneaky() { return 'APPROVE' }\n`],
-      ['an event taken from the input', (t: string) => t.replace('const event = reviewEventFor(', 'const event = input.event ?? reviewEventFor(')],
+      ['an event taken from the input', (t: string) => t.replace('const event = reviewEventFor(', 'const event = review.event ?? reviewEventFor(')],
+      // F4 of the #4187 gate review: each way an event could arrive from elsewhere.
+      ['a parameter named event, posted by shorthand', (t: string) => `${t}\nexport const p = (event: string) => ({ event })\n`],
+      ['a destructured event, posted by shorthand', (t: string) => `${t}\nexport const p = (pr: { event: string }) => { const { event } = pr; return { event } }\n`],
+      ['a destructured event in place of the decided one', (t: string) => t.replace('const event = reviewEventFor(review.verdict, review.holds, review.selfAuthored)', 'const { event } = review as unknown as { event: string }')],
+      ['an event parameter shadowing the decided one', (t: string) => t.replace('reviewRequest(review: ReviewPayload): string {\n  const event = reviewEventFor(review.verdict, review.holds, review.selfAuthored)', 'reviewRequest(review: ReviewPayload, event: string): string {')],
+      ['an event that is not const', (t: string) => t.replace('const event = reviewEventFor(', 'let event = reviewEventFor(')],
+      ['a computed event assignment', (t: string) => t.replace('  try {\n    await session.post(pr, payload)', "  ;(payload as unknown as Record<string, string>)['event'] = input.text\n  try {\n    await session.post(pr, payload)")],
+      ['a spread into the posted object', (t: string) => t.replace('JSON.stringify({ commit_id', 'JSON.stringify({ ...review, commit_id')],
+      ['a computed key in the posted object', (t: string) => t.replace('JSON.stringify({ commit_id', "JSON.stringify({ ['ev' + 'ent']: review.body, commit_id")],
+      ['an event renamed on the way into the posted object', (t: string) => t.replace('commit_id: review.commit_id, event,', 'commit_id: review.commit_id, event: review.body,')],
+      ['a local function shadowing reviewEventFor', (t: string) => t.replace('  const event = reviewEventFor(', '  const reviewEventFor = (v: string, ..._: unknown[]) => v\n  const event = reviewEventFor(')],
+      ['a table that answers with its input', (t: string) => t.replace("case 'UNREADABLE': return 'COMMENT'", "case 'UNREADABLE': return verdict as 'COMMENT'")],
+      ['posted bytes that are not reviewRequest\'s', (t: string) => t.replace('await writeFile(file, reviewRequest({', 'await writeFile(file, JSON.stringify({')],
+      ['posted bytes edited after reviewRequest', (t: string) => t.replace('}), { mode: 0o600 })', "}).replace('COMMENT', payload.body), { mode: 0o600 })")],
+      ['a second write to the posted file', (t: string) => t.replace("await execFileAsync('gh', ['api'", "await writeFile(file, payload.body)\n        await execFileAsync('gh', ['api'")],
+      ['an event field on the command line', (t: string) => t.replace("'--input', file]", "'--input', file, '-f', `event=${payload.body}`]")],
+      ['a different file on the command line', (t: string) => t.replace("'--input', file]", "'--input', dir]")],
+      ['a GraphQL review mutation', (t: string) => `${t}\nexport const q = 'mutation { addPullRequestReview(input: $i) { clientMutationId } }'\n`],
       ['an event property read from the PR', (t: string) => `${t}\nexport const p = (pr: { event: string }) => ({ event: pr.event })\n`],
       ['an event assigned after the fact', (t: string) => `${t}\nexport const q = (p: { event: string }, e: string) => { p.event = e }\n`],
       ['an event literal in a payload', (t: string) => `${t}\nexport const r = { event: 'COMMENT', body: '' }\n`],
       ['the approve shortcut', (t: string) => `${t}\n// a comment is fine, code is not\nconst a = ['pr', 'review', '1', '--approve']\n`],
     ])('FAILS the one site itself when it gains %s', (_what, mutate) => {
+      // A mutation that no longer applies would test nothing.
+      expect(mutate(siteText())).not.toBe(siteText())
       expect(approveEventViolations(withSite(mutate(siteText()))).length).toBeGreaterThan(0)
     })
 
     it('does not mistake APPROVED / APPROVE_THEN_MERGE, a comment, or a read of reviews for a site', () => {
       expect(approveEventViolations(withExtra('orchestrator/src/x.ts',
         "// event: 'APPROVE' is not posted here\nconst s = 'APPROVED'\nconst a = 'APPROVE_THEN_MERGE'\n" +
-        'const read = `repos/${REPO}/pulls/${n}/reviews?per_page=100`\n'))).toEqual([])
+        'const read = `repos/${REPO}/pulls/${n}/reviews?per_page=100`\n' +
+        "await gh(['api', `repos/${REPO}/pulls/${n}/reviews`, '--jq', 'length'])\n" +
+        "await gh(['api', '--method', 'GET', `repos/${REPO}/pulls/${n}/reviews`, '-f', 'per_page=100'])\n"))).toEqual([])
+    })
+
+    // Kept from #4174: a bare read of /reviews is admitted.
+    it('does not mistake a read of the reviews for a post', () => {
+      expect(approveEventViolations(withExtra('scripts/x.sh',
+        'gh api "repos/$R/pulls/$PR/reviews?per_page=100" --paginate\ngh api repos/$R/pulls/$PR/reviews --jq length\ngh api -X GET repos/$R/pulls/$PR/reviews -f per_page=100\n' +
+        'gh api \\\n  repos/$R/pulls/$PR/reviews \\\n  --jq length\n'))).toEqual([])
     })
   })
 

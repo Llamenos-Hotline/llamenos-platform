@@ -24,8 +24,8 @@ const execFileAsync = promisify(execFile)
  *
  * THIS FILE IS THE ONE SUBMISSION SITE. The rail in tests/orchestrator/
  * guards.test.ts admits exactly one review POST, exactly one APPROVE literal
- * (in `reviewEventFor`) and an event that reaches the POST only through
- * `reviewEventFor`, and refuses every other review site in `orchestrator/`,
+ * (in `reviewEventFor`) and one set of posted bytes (`reviewRequest`), whose
+ * event is `reviewEventFor`'s result and nothing else, and refuses every other review site in `orchestrator/`,
  * `scripts/` and `.github/`. Keep it that way: add no second site here.
  */
 
@@ -38,10 +38,8 @@ export type ReviewVerdict = 'PASS' | 'FAIL' | 'UNREADABLE'
  *    comment-only review;
  *  - FAIL → REQUEST_CHANGES;
  *  - UNREADABLE → COMMENT (no independent review happened, and it says so).
- * `holds` are the reasons a PASS may not approve: a review class,
- * `head-moved` (the PR was pushed to after the review read it) or
- * `unshown-findings` (the review cannot show what it checked). `selfAuthored`
- * is GitHub's own rule: the reviewer identity cannot approve or request
+ * `holds` are the reasons a PASS may not approve: a review class or a `Hold`.
+ * `selfAuthored` is GitHub's own rule: the reviewer identity cannot approve or request
  * changes on a PR it authored, so such a review is comment-only.
  */
 export function reviewEventFor(
@@ -57,8 +55,6 @@ export function reviewEventFor(
   }
 }
 
-export type ReviewEvent = ReturnType<typeof reviewEventFor>
-
 export interface ReviewInlineComment {
   path: string
   line: number
@@ -66,25 +62,60 @@ export interface ReviewInlineComment {
   body: string
 }
 
+/** Why a PASS outside every review class still may not approve, and what the
+ *  review says about it. */
+const HOLD_NOTES = {
+  'already-rejected': 'a review already requested changes on this commit, and a second reading of the same commit does not clear that. Push a fix, or have the reviewer dismiss it.',
+  'commit-mismatch': 'the diff the reviewer read, the tree it was given and the commit that was verified are not all the same commit.',
+  'partial-diff': 'GitHub did not return the whole change, so the reviewer may not have read every changed file.',
+  'head-moved': 'the PR was pushed to after this review read it, so it does not approve the new head.',
+  'unshown-findings': 'the reviewer\'s findings were not readable in the numbered format, or include a question it needed answered, so this review does not sign off on what it cannot show.',
+} as const
+export type Hold = keyof typeof HOLD_NOTES
+
+/**
+ * One composed review. It carries what the event is decided FROM, never an
+ * event: `reviewRequest` decides that as it writes the bytes.
+ */
 export interface ReviewPayload {
   /** The commit the reviewer read. A later push never inherits this review. */
   commit_id: string
-  event: ReviewEvent
+  verdict: ReviewVerdict
+  holds: readonly (ReviewClass | Hold)[]
+  selfAuthored: boolean
   body: string
-  comments: ReviewInlineComment[]
+  comments: readonly ReviewInlineComment[]
+}
+
+/**
+ * The request body GitHub receives, and the only bytes this file ever posts.
+ * The event is decided here, in the same expression that serialises it, so no
+ * field of the PR, the engine's output or the composed review can supply one.
+ * The body is cut to GitHub's limit here too, after everything is scrubbed.
+ */
+export function reviewRequest(review: ReviewPayload): string {
+  const event = reviewEventFor(review.verdict, review.holds, review.selfAuthored)
+  return JSON.stringify({ commit_id: review.commit_id, event, body: truncateBody(review.body), comments: review.comments })
 }
 
 /** What the loop hands over for one review pass. */
 export interface PostReviewInput {
   pr: string
-  /** The head commit that was reviewed (`VerifyReport.verifiedCommit`). */
+  /** The commit whose own diff the reviewer read (`PrChange.commit`). */
   headSha: string
+  /** The commit the mechanical gates judged (`VerifyReport.verifiedCommit`). */
+  verifiedSha: string | undefined
+  /** The commit whose tree the reviewer was given (`SecondOpinionResult.reviewedCommit`). */
+  treeSha: string | undefined
+  /** Whether `diff` is the whole change (`PrChange.complete`). */
+  diffComplete: boolean
   verdict: ReviewVerdict
   /** The reviewer's text, or the reason there was none for UNREADABLE. */
   text: string
   /** The PR diff the reviewer read; inline comments anchor against it. */
   diff: string
-  /** The files changed at `headSha`; the review classes come from these. */
+  /** The files changed at `headSha`, GitHub's list and the local one together;
+   *  the review classes come from these. */
   changedFiles: readonly string[]
 }
 
@@ -141,6 +172,16 @@ export function diffAnchors(diff: string): Set<string> {
   return anchors
 }
 
+/** Every reviewer-written field is scrubbed before it is composed, and before
+ *  anything is cut to length: a secret shortened at a cut no longer looks like
+ *  one. Field by field, so a redaction can never swallow the finding after it. */
+function scrubFinding(f: ReviewFinding): ReviewFinding {
+  const s = (t: string): string => scrubSecrets(t)
+  // A path that carries a secret cannot be an anchor; its finding stays in the body.
+  const path = f.path !== undefined && s(f.path) === f.path ? f.path : undefined
+  return { ...f, subject: s(f.subject), where: s(f.where), path, problem: s(f.problem), fix: s(f.fix), decorations: f.decorations.map(s) }
+}
+
 const findingTitle = (f: ReviewFinding): string => `F${f.n} ${f.label} (${f.decorations.join(', ')}): ${f.subject}`
 
 function renderFinding(f: ReviewFinding, placement: string): string {
@@ -173,6 +214,15 @@ function unavailableBody(reason: string): string {
   ].join('\n')
 }
 
+export interface ReviewFacts {
+  /** The reviewer identity authored the PR. */
+  selfAuthored?: boolean
+  /** The PR's head is no longer the reviewed commit. */
+  headMoved?: boolean
+  /** A review already requested changes on the reviewed commit. */
+  alreadyRejected?: boolean
+}
+
 /**
  * Compose the review. Pure: the same input always yields the same payload.
  *
@@ -181,35 +231,36 @@ function unavailableBody(reason: string): string {
  * same review; one that cannot be placed on a diff line says so and stays in
  * the body alone. Nothing is posted anywhere else.
  */
-export interface ReviewFacts {
-  /** The reviewer identity authored the PR. */
-  selfAuthored?: boolean
-  /** The PR's head is no longer the reviewed commit. */
-  headMoved?: boolean
-}
-
 export function buildReviewPayload(
   input: PostReviewInput,
   classes: readonly ReviewClass[],
   facts: ReviewFacts = {},
 ): ReviewPayload {
-  const findings = input.verdict === 'UNREADABLE' ? undefined : parseFindings(input.text)
+  const text = scrubSecrets(input.text)
+  const findings = input.verdict === 'UNREADABLE' ? undefined : parseFindings(input.text)?.map(scrubFinding)
   // A PASS approves only what it can show: its findings must be readable, and a
   // `question` (also what a chunk that passed without a readable list is merged
   // into) is one the reviewer needed answered before signing off.
   const unshown = input.verdict === 'PASS' && (findings === undefined || findings.some((f) => f.label === 'question'))
-  const holds = [...classes, ...(facts.headMoved === true ? ['head-moved'] : []), ...(unshown ? ['unshown-findings'] : [])]
-  const event = reviewEventFor(input.verdict, holds, facts.selfAuthored)
+  const checks: [Hold, boolean][] = [
+    ['already-rejected', facts.alreadyRejected === true],
+    ['commit-mismatch', input.verifiedSha !== input.headSha || input.treeSha !== input.headSha],
+    ['partial-diff', !input.diffComplete],
+    ['head-moved', facts.headMoved === true],
+    ['unshown-findings', unshown],
+  ]
+  const held = checks.filter(([, on]) => on).map(([hold]) => hold)
+  const decided = {
+    commit_id: input.headSha,
+    verdict: input.verdict,
+    holds: [...classes, ...held],
+    selfAuthored: facts.selfAuthored === true,
+  }
   const head = `<!-- fleet-advisory-review head=${input.headSha} -->`
   const classNote = classes.length === 0 ? 'none' : classes.join(', ')
 
   if (input.verdict === 'UNREADABLE') {
-    return {
-      commit_id: input.headSha,
-      event,
-      body: truncateBody([head, unavailableBody(input.text)].join('\n')),
-      comments: [],
-    }
+    return { ...decided, body: [head, unavailableBody(text)].join('\n'), comments: [] }
   }
 
   const anchors = diffAnchors(input.diff)
@@ -231,15 +282,13 @@ export function buildReviewPayload(
     ? `**Changes requested** — ${blocking > 0 ? `${blocking} blocking finding${blocking === 1 ? '' : 's'}` : 'the reviewer rejected the diff'}. Fix them, push, and the next pass reviews the new head.`
     : classes.length > 0
       ? `**No blocking findings, comment only** — this change is in review class ${classNote}, so the release-engineering gate review approves it, not this advisory loop.`
-      : unshown
-        ? '**No blocking findings, comment only** — the reviewer\'s findings were not readable in the numbered format, or include a question it needed answered, so this review does not sign off on what it cannot show.'
-      : facts.headMoved === true
-        ? '**No blocking findings, comment only** — the PR was pushed to after this review read it, so it does not approve the new head.'
-        : facts.selfAuthored === true
+      : held[0] !== undefined
+        ? `**No blocking findings, comment only** — ${HOLD_NOTES[held[0]]}`
+        : decided.selfAuthored
           ? '**No blocking findings, comment only** — GitHub does not let the reviewer identity approve its own PR.'
           : '**Approved** — no blocking findings.'
 
-  const body = truncateBody([
+  const body = [
     head,
     verdictLine,
     '',
@@ -251,10 +300,10 @@ export function buildReviewPayload(
     ...(findings === undefined
       ? ['The reviewer\'s findings were not in the numbered format; its full text is below.', '']
       : blocks.length === 0 ? ['None.', ''] : blocks.flatMap((b) => [b, ''])),
-    `<details><summary>full review (${input.verdict})</summary>\n\n${input.text.trim()}\n\n</details>`,
-  ].join('\n').trimEnd())
+    `<details><summary>full review (${input.verdict})</summary>\n\n${text.trim()}\n\n</details>`,
+  ].join('\n').trimEnd()
 
-  return { commit_id: input.headSha, event, body, comments }
+  return { ...decided, body, comments }
 }
 
 // ---------------------------------------------------------------------------
@@ -270,8 +319,9 @@ export interface ReviewerSession {
 }
 
 export interface ReviewIo {
-  /** The PR's body and author, read at post time. */
-  readPr(pr: string): Promise<{ body: string; author: string; head: string }>
+  /** The PR's body, author and head, and the commits a standing review
+   *  requested changes on, read at post time. */
+  readPr(pr: string): Promise<{ body: string; author: string; head: string; rejected: readonly string[] }>
   /** Resolve and VERIFY the reviewer identity; throws when it cannot. */
   reviewerSession(): Promise<ReviewerSession>
 }
@@ -299,6 +349,7 @@ export async function submitReview(input: PostReviewInput, io: ReviewIo = realRe
     // The review is pinned to `headSha` either way; a head that has since moved
     // is a commit this review never read, so it is never approved.
     headMoved: facts.head !== headSha,
+    alreadyRejected: facts.rejected.includes(headSha),
   })
 
   try {
@@ -306,8 +357,9 @@ export async function submitReview(input: PostReviewInput, io: ReviewIo = realRe
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e)
     if (payload.comments.length === 0 || !UNANCHORABLE.test(msg)) throw e
-    payload.comments = []
-    await session.post(pr, payload)
+    const bare = { ...payload, comments: [] }
+    await session.post(pr, bare)
+    return bare
   }
   return payload
 }
@@ -334,7 +386,7 @@ export async function realReviewerSession(resolve: LoginResolver = ghLoginResolv
   try {
     token = (await execFileAsync('gh', ['auth', 'token', '--user', login], { env, timeout: 20_000 })).stdout.trim()
   } catch (e) {
-    throw new Error(`no stored gh login for the code-owner reviewer ${login}: ${scrubSecrets(describeGhFailure(e))}`)
+    throw new Error(`no stored gh login for the code-owner reviewer ${login}: ${describeGhFailure(e)}`)
   }
   if (token === '') throw new Error(`the stored gh login for the code-owner reviewer ${login} holds no token`)
   const who = await resolve(token)
@@ -348,13 +400,18 @@ export async function realReviewerSession(resolve: LoginResolver = ghLoginResolv
       const dir = await mkdtemp(join(tmpdir(), 'fleet-review-'))
       try {
         const file = join(dir, 'review.json')
-        await writeFile(file, JSON.stringify(payload), { mode: 0o600 })
+        // The composed text is already scrubbed by shape; this is the one place
+        // that also holds the credential itself, whatever shape it has.
+        const clean = (t: string): string => scrubSecrets(t, [token])
+        await writeFile(file, reviewRequest({
+          ...payload, body: clean(payload.body), comments: payload.comments.map((c) => ({ ...c, body: clean(c.body) })),
+        }), { mode: 0o600 })
         const childEnv: NodeJS.ProcessEnv = { ...process.env, GH_PER_REPO_ACTIVE: '1', GH_TOKEN: token }
         await execFileAsync('gh', ['api', '--method', 'POST', `repos/${REPO}/pulls/${pr}/reviews`, '--input', file], {
           env: childEnv, timeout: 60_000, maxBuffer: 8 * 1024 * 1024,
         })
       } catch (e) {
-        throw new Error(scrubSecrets(describeGhFailure(e), [token]))
+        throw new Error(describeGhFailure(e, [token]))
       } finally {
         await rm(dir, { recursive: true, force: true })
       }
@@ -362,12 +419,18 @@ export async function realReviewerSession(resolve: LoginResolver = ghLoginResolv
   }
 }
 
-const realReviewIo: ReviewIo = {
+export const realReviewIo: ReviewIo = {
   async readPr(pr) {
-    const out = JSON.parse(await gh(['pr', 'view', pr, '--json', 'body,author,headRefOid'])) as {
+    const out = JSON.parse(await gh(['pr', 'view', pr, '--json', 'body,author,headRefOid,reviews'])) as {
       body?: string; author?: { login?: string }; headRefOid?: string
+      reviews?: { state?: string; commit?: { oid?: string } | null }[]
     }
-    return { body: out.body ?? '', author: out.author?.login ?? '', head: out.headRefOid ?? '' }
+    // Without the reviews there is no telling whether this commit was rejected.
+    if (!Array.isArray(out.reviews)) throw new Error(`could not read the reviews of PR ${pr}`)
+    return {
+      body: out.body ?? '', author: out.author?.login ?? '', head: out.headRefOid ?? '',
+      rejected: out.reviews.flatMap((r) => r.state === 'CHANGES_REQUESTED' && r.commit?.oid ? [r.commit.oid] : []),
+    }
   },
   reviewerSession: () => realReviewerSession(),
 }

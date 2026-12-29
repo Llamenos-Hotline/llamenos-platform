@@ -27,10 +27,14 @@ const failingReport = (): VerifyReport => ({
 })
 
 function deps(over: Partial<ReviewLoopDeps> = {}): ReviewLoopDeps {
+  let n = 0
   return {
     verifyMechanical: vi.fn(async () => passingReport()),
-    prDiff: vi.fn(async () => 'diff'),
-    secondOpinion: vi.fn(async (): Promise<SecondOpinionResult> => ({ verdict: 'PASS', text: 'VERDICT: PASS' })),
+    // Each read is a new head, as after a worker's push; a test about a head that
+    // does not move overrides this.
+    prChange: vi.fn(async () => ({ commit: (n++ === 0 ? 'deadbeef' : `deadbeef${n}`), diff: 'diff', files: ['src/new.ts', 'src/old.ts'], complete: true })),
+    waitForNewHead: vi.fn(async () => true),
+    secondOpinion: vi.fn(async (): Promise<SecondOpinionResult> => ({ verdict: 'PASS', text: 'VERDICT: PASS', reviewedCommit: 'tree' })),
     postReview: vi.fn(async () => {}),
     reviseWithWorker: vi.fn(async () => {}),
     haltFleet: vi.fn(),
@@ -85,19 +89,22 @@ describe('runReviewLoop', () => {
   })
 
   it('a PASS on round one runs no second round', async () => {
-    const d = deps()
+    const report = { ...passingReport(), changedFiles: ['src/new.ts', 'apps/worker/lib/auth.ts'] }
+    const d = deps({ verifyMechanical: vi.fn(async () => report) })
     const result = await runReviewLoop(input, d)
 
     expect(result).toEqual({
-      finalVerdict: 'PASS', rounds: 1, needsHuman: false, lastReport: passingReport(), lastVerdictText: 'VERDICT: PASS',
+      finalVerdict: 'PASS', rounds: 1, needsHuman: false, lastReport: report, lastVerdictText: 'VERDICT: PASS',
     })
     expect(d.verifyMechanical).toHaveBeenCalledTimes(1)
     expect(d.secondOpinion).toHaveBeenCalledTimes(1)
     expect(d.postReview).toHaveBeenCalledTimes(1)
-    // ONE review per pass, pinned to the head the mechanical report examined,
-    // carrying the diff and the changed files its classes and anchors come from.
+    // ONE review per pass, about the commit whose diff was read, carrying the two
+    // other commits it must equal and the files its classes come from: GitHub's
+    // list for that commit together with the local one.
     expect(d.postReview).toHaveBeenCalledWith({
-      pr: '42', headSha: 'deadbeef', verdict: 'PASS', text: 'VERDICT: PASS', diff: 'diff', changedFiles: [],
+      pr: '42', headSha: 'deadbeef', verifiedSha: 'deadbeef', treeSha: 'tree', verdict: 'PASS', text: 'VERDICT: PASS',
+      diff: 'diff', diffComplete: true, changedFiles: ['src/new.ts', 'src/old.ts', 'apps/worker/lib/auth.ts'],
     })
     expect(d.reviseWithWorker).not.toHaveBeenCalled()
   })
@@ -117,6 +124,59 @@ describe('runReviewLoop', () => {
     expect(secondOpinion).toHaveBeenCalledTimes(2)
     expect(d.reviseWithWorker).toHaveBeenCalledTimes(1)
     expect(d.reviseWithWorker).toHaveBeenCalledWith({ verdictText: 'VERDICT: FAIL — nope' })
+  })
+
+  // F1 of the #4187 gate review: a round is about a commit, and a rejected commit
+  // is not read twice in the hope of a different answer.
+  describe('a rejected commit is never reviewed again', () => {
+    const failThenPass = () => vi.fn<ReviewLoopDeps['secondOpinion']>()
+      .mockResolvedValueOnce({ verdict: 'FAIL', text: 'VERDICT: FAIL — nope' })
+      .mockResolvedValue({ verdict: 'PASS', text: 'VERDICT: PASS' })
+    const sameHead = vi.fn(async () => ({ commit: 'deadbeef', diff: 'diff', files: [], complete: true }))
+
+    it('ends with the FAIL standing, and no second review, when no new commit is pushed in time', async () => {
+      const waitForNewHead = vi.fn(async () => false)
+      const log = vi.fn()
+      const d = deps({ secondOpinion: failThenPass(), prChange: sameHead, waitForNewHead, log })
+      const result = await runReviewLoop(input, d)
+
+      expect(result).toMatchObject({ finalVerdict: 'FAIL', rounds: 1, needsHuman: true, lastVerdictText: 'VERDICT: FAIL — nope' })
+      expect(waitForNewHead).toHaveBeenCalledWith('42', 'deadbeef')
+      expect(d.secondOpinion).toHaveBeenCalledTimes(1)
+      expect(d.postReview).toHaveBeenCalledTimes(1)
+      expect(d.postReview).toHaveBeenCalledWith(expect.objectContaining({ verdict: 'FAIL', headSha: 'deadbeef' }))
+      expect(log).toHaveBeenCalledWith(expect.stringContaining('no new commit was pushed'))
+    })
+
+    it('waits for the new head before anything of round two is read', async () => {
+      const order: string[] = []
+      const d = deps({
+        secondOpinion: failThenPass(),
+        waitForNewHead: vi.fn(async () => { order.push('wait'); return true }),
+        verifyMechanical: vi.fn(async () => { order.push('verify'); return passingReport() }),
+      })
+      const result = await runReviewLoop(input, d)
+      expect(order).toEqual(['verify', 'wait', 'verify'])
+      expect(result).toMatchObject({ finalVerdict: 'PASS', rounds: 2 })
+    })
+
+    it('posts no second review when the PR is back on the rejected commit after a push', async () => {
+      const d = deps({ secondOpinion: failThenPass(), prChange: sameHead })
+      const result = await runReviewLoop(input, d)
+      expect(result).toMatchObject({ finalVerdict: 'FAIL', needsHuman: true })
+      expect(d.secondOpinion).toHaveBeenCalledTimes(1)
+      expect(d.postReview).toHaveBeenCalledTimes(1)
+    })
+
+    it('an UNREADABLE round rejected nothing, so the same commit may be read again without a push', async () => {
+      const secondOpinion = vi.fn<ReviewLoopDeps['secondOpinion']>()
+        .mockResolvedValueOnce({ verdict: 'UNREADABLE', text: 'no engine' })
+        .mockResolvedValue({ verdict: 'PASS', text: 'VERDICT: PASS' })
+      const d = deps({ secondOpinion, prChange: sameHead, waitForNewHead: vi.fn(async () => false) })
+      const result = await runReviewLoop(input, d)
+      expect(result).toMatchObject({ finalVerdict: 'PASS', rounds: 2 })
+      expect(d.waitForNewHead).not.toHaveBeenCalled()
+    })
   })
 
   it('two FAILs stop the loop and hand the item to a human', async () => {

@@ -292,8 +292,9 @@ worker's PR (`runReviewLoop` → `secondOpinion`, `orchestrator/src/review.ts`):
 a different engine reads the diff, and every pass ends in ONE submitted GitHub
 review as the code-owner reviewer identity, pinned to the reviewed head
 (#4171): `PASS` approves (comment-only in a crypto, security or supply-chain
-class), `FAIL` requests changes and re-briefs the worker, `UNREADABLE` is a
-comment-only review saying no independent review happened. Findings ride on that
+class, on a commit already rejected, or when the diff read, the tree given and the
+commit verified are not one commit), `FAIL` requests changes and re-briefs the
+worker, `UNREADABLE` is a comment-only review saying no independent review happened. Findings ride on that
 review as body text and inline comments; nothing is posted as a separate comment
 and nothing as a `fleet/*` status. The approval that merges is still the code
 owner's on the last push; the one submission site is `review-submit.ts`, the

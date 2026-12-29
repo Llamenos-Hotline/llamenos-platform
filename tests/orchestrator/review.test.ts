@@ -895,6 +895,10 @@ describe('secondOpinion', () => {
       authorEngine, pr: '1', worktree, diff: 'diff', report: passedReport,
     })
     expect(result.verdict).toBe('PASS')
+    // The commit whose tree was exported, read from the worktree itself: the
+    // submission compares it with the commit whose diff was read (#4171).
+    expect(result.reviewedCommit).toMatch(/^[0-9a-f]{40}$/)
+    expect(result.reviewedCommit).toBe(execSync('git rev-parse HEAD', { cwd: worktree, encoding: 'utf8' }).trim())
     expect(mockExecFile).toHaveBeenCalledTimes(1)
     const [binary] = mockExecFile.mock.calls[0] as [string, ...unknown[]]
     expect(binary).toBe('kimi')
