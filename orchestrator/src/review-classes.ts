@@ -29,23 +29,22 @@ export type ReviewClass = (typeof REVIEW_CLASSES)[number]
  * code below. The trust-anchor files and the trust snapshot are here too.
  */
 const SECURITY_PATHS: readonly string[] = [
-  // The worker's whole server tree: every route, service and lib decides who may
-  // see or change what, and validates what the network sends it.
-  'apps/worker/routes/',
-  'apps/worker/services/',
-  'apps/worker/lib/',
-  'apps/worker/db/',
-  'apps/worker/telephony/',
-  'apps/worker/messaging/',
-  // Basename families, at any depth.
-  '*auth*',
-  '*permission*',
-  '*webauthn*',
-  '*session*',
-  '*invite*',
-  '*secret*',
-  '*token*',
-  '*password*',
+  // The worker's whole server tree, root files included: every route, service
+  // and lib decides who may see or change what, and validates what the network
+  // sends it. The desktop shell holds the Tauri capabilities, vault and
+  // certificate pinning.
+  'apps/worker/',
+  'apps/desktop/',
+  // Basename families, at any depth. `matchesPath` is case-sensitive, so the
+  // PascalCase spellings Swift and Kotlin use are separate patterns.
+  '*auth*', '*Auth*',
+  '*permission*', '*Permission*',
+  '*webauthn*', '*WebAuthn*',
+  '*session*', '*Session*',
+  '*invite*', '*Invite*',
+  '*secret*', '*Secret*',
+  '*token*', '*Token*',
+  '*password*', '*Password*',
   'trust.snapshot.json',
   'apps/worker/middleware/',
   'apps/worker/lib/auth.ts',
