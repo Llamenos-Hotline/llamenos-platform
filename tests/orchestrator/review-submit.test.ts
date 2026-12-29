@@ -401,7 +401,7 @@ describe('submitReview', () => {
 
   const OLD = 'b'.repeat(40)
   const prior = (over: Partial<PriorReview> = {}): PriorReview =>
-    ({ author: CODE_OWNER, state: 'CHANGES_REQUESTED', commit: OLD, advisory: true, ...over })
+    ({ author: CODE_OWNER, state: 'CHANGES_REQUESTED', commit: OLD, advisory: true, verdict: 'FAIL', ...over })
 
   it.each([
     ['on this commit', { reviews: [prior({ commit: SHA })] }, 'COMMENT'],
@@ -414,6 +414,22 @@ describe('submitReview', () => {
     await submitReview(input(), io)
     expect(posts[0]?.event).toBe(event)
     if (event === 'COMMENT') expect(posts[0]?.body).toContain('already requested changes on this commit')
+  })
+
+  // A FAIL posted while no approver was configured is a COMMENT; once one is, a
+  // PASS on the same content must not approve over it.
+  const advisory = (over: Partial<PriorReview>): PriorReview =>
+    prior({ author: 'llamenos-auto', state: 'COMMENTED', advisory: true, verdict: 'FAIL', ...over })
+  it.each([
+    ['an advisory FAIL comment on this commit', [advisory({ commit: SHA })], {}, 'COMMENT'],
+    ['an advisory FAIL comment on a commit with the same content', [advisory({})], { [SHA]: 't', [OLD]: 't' }, 'COMMENT'],
+    ['an advisory FAIL comment on an older commit since fixed', [advisory({})], {}, 'APPROVE'],
+    ['an advisory PASS comment on this commit', [advisory({ commit: SHA, verdict: 'PASS' })], {}, 'APPROVE'],
+    ['a FAIL-looking comment that is not advisory', [advisory({ commit: SHA, advisory: false, verdict: undefined })], {}, 'APPROVE'],
+  ] as [string, PriorReview[], Record<string, string>, string][])('a PASS through the approver after %s', async (_what, reviews, trees, event) => {
+    const { io, posts } = fakeIo({ reviews, trees })
+    await submitReview(input(), io)
+    expect(posts[0]?.event).toBe(event)
   })
 
   it('does not approve when the content of a rejected commit cannot be read', async () => {
@@ -645,13 +661,15 @@ describe('realReviewIo.readPr', () => {
   const view = { body: 'b', author: { login: 'llamenos-auto' }, headRefOid: SHA, baseRefName: 'main', reviews: [
     { author: { login: CODE_OWNER }, state: 'CHANGES_REQUESTED', body: 'Security gate: changes requested', commit: { oid: SHA } },
     { author: { login: CODE_OWNER }, state: 'COMMENTED', body: buildReviewPayload(input(), [], VIA).body, commit: null },
+    { author: { login: 'llamenos-auto' }, state: 'COMMENTED', body: buildReviewPayload(input({ verdict: 'FAIL', text: FINDINGS }), []).body, commit: { oid: SHA } },
   ] }
 
   it('reports each prior review, and which ones this loop wrote', async () => {
     mockExecFile.mockResolvedValue({ stdout: JSON.stringify(view), stderr: '' })
     expect(await realReviewIo.readPr('42')).toEqual({ body: 'b', author: 'llamenos-auto', head: SHA, base: 'main', reviews: [
-      { author: CODE_OWNER, state: 'CHANGES_REQUESTED', commit: SHA, advisory: false },
-      { author: CODE_OWNER, state: 'COMMENTED', commit: undefined, advisory: true },
+      { author: CODE_OWNER, state: 'CHANGES_REQUESTED', commit: SHA, advisory: false, verdict: undefined },
+      { author: CODE_OWNER, state: 'COMMENTED', commit: undefined, advisory: true, verdict: 'PASS' },
+      { author: 'llamenos-auto', state: 'COMMENTED', commit: SHA, advisory: true, verdict: 'FAIL' },
     ] })
   })
 
@@ -706,6 +724,32 @@ describe('the real review io — no keyring, no code-owner credential', () => {
     // The approver path asks nobody whose credential anything is.
     expect(resolve).not.toHaveBeenCalled()
     for (const [, args] of mockExecFile.mock.calls as [string, string[]][]) expect(args.slice(0, 2)).not.toEqual(['auth', 'token'])
+  })
+
+  it('scrubs the fleet\'s own token from a failed post\'s stderr, by value, whatever its shape', async () => {
+    const ODD = 'a-fleet-credential-of-no-known-shape'
+    const gh = join(dir, 'gh')
+    writeFileSync(gh, `#!/bin/sh\ncat > /dev/null\necho "bad credentials $GH_TOKEN" >&2\nexit 1\n`)
+    chmodSync(gh, 0o755)
+    process.env['PATH'] = `${dir}:${saved.PATH ?? ''}`
+    process.env['GH_TOKEN'] = ODD
+    mockExecFile.mockResolvedValue({ stdout: JSON.stringify(view), stderr: '' })
+    const io = { ...realReviewIoWith(async () => ({ kind: 'login' as const, login: 'llamenos-auto' })), approver: () => undefined }
+    const err = await rejection(submitReview(input(), io))
+    expect(err.message).toContain('bad credentials')
+    expect(err.message).not.toContain(ODD)
+  })
+
+  it('keeps stderr from its start, so a long one is never reported from mid-secret', async () => {
+    const LEAK = fakeOperatorPat()
+    const noisy = join(dir, 'noisy')
+    writeFileSync(noisy, `#!/bin/sh\ncat > /dev/null\necho "first ${LEAK}" >&2\nhead -c 200000 /dev/zero | tr '\\0' 'y' >&2\nexit 4\n`)
+    chmodSync(noisy, 0o755)
+    mockExecFile.mockResolvedValue({ stdout: JSON.stringify(view), stderr: '' })
+    const io = { ...realReviewIoWith(async () => ({ kind: 'login' as const, login: 'llamenos-auto' })), approver: () => noisy }
+    const err = await rejection(submitReview(input(), io))
+    expect(err.message).toContain('first [redacted]')
+    expect(err.message).not.toContain(LEAK.slice(0, 12))
   })
 
   it('surfaces the real approver\'s exit code and stderr', async () => {

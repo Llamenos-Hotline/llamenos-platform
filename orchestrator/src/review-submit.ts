@@ -78,7 +78,7 @@ export interface ReviewInlineComment {
  *  review says about it. */
 const HOLD_NOTES = {
   'gate-rejected': 'the code owner\'s own review requests changes on this PR, and this advisory loop, which submits as the same account, does not clear it. That review\'s author approves or dismisses it.',
-  'already-rejected': 'a review already requested changes on this commit, or on one with the same content, and a second reading does not clear that. Push a fix, or have the reviewer dismiss it.',
+  'already-rejected': 'a review already requested changes on this commit, or on one with the same content, or an advisory review found it failing, and a second reading does not clear that. Push a fix, or have the reviewer dismiss it.',
   'commit-mismatch': 'the diff the reviewer read, the tree it was given and the commit that was verified are not all the same commit.',
   'partial-diff': 'GitHub did not return the whole change, so the reviewer may not have read every changed file.',
   'base-moved': 'the PR now targets a different branch than the one its diff was read against.',
@@ -329,7 +329,9 @@ export function buildReviewPayload(
     selfAuthored: facts.selfAuthored === true,
     approver: facts.approver,
   }
-  const head = `${ADVISORY_MARKER} head=${input.headSha} -->`
+  // The verdict is machine-readable: a FAIL posted comment-only still holds a later
+  // PASS on this commit (`isRejected`).
+  const head = `${ADVISORY_MARKER} head=${input.headSha} verdict=${input.verdict} -->`
   const classNote = classes.length === 0 ? 'none' : classes.join(', ')
 
   if (input.verdict === 'UNREADABLE') {
@@ -398,6 +400,8 @@ export interface PriorReview {
   commit: string | undefined
   /** This loop submitted it. */
   advisory: boolean
+  /** The verdict an advisory review recorded in its marker. */
+  verdict: ReviewVerdict | undefined
 }
 
 export interface PrFacts {
@@ -456,7 +460,13 @@ const APPROVER_EXITS: Record<number, { what: string; maybeSubmitted: boolean }> 
 }
 
 const STDERR_CHARS = 300
-const stderrLine = (t: string): string => scrubSecrets(t.replace(/\s+/g, ' ').trim()).slice(0, STDERR_CHARS)
+/** The fleet's own credentials, scrubbed by value from anything reported, whatever their shape. */
+const fleetSecrets = (): string[] => FLEET_CREDENTIAL_VARS.flatMap((v) => {
+  const t = process.env[v]
+  return t !== undefined && t.length >= 8 ? [t] : []
+})
+/** Scrubbed BEFORE it is cut: a secret shortened at a cut no longer looks like one. */
+const stderrLine = (t: string): string => scrubSecrets(t.replace(/\s+/g, ' ').trim(), fleetSecrets()).slice(0, STDERR_CHARS)
 
 function submitFailure(out: RunResult, via: ReviewRequest['via'], pr: string): ReviewSubmitError {
   const detail = stderrLine(out.stderr)
@@ -535,13 +545,25 @@ export async function submitReview(input: PostReviewInput, io: ReviewIo = realRe
 }
 
 /** Whether any undismissed review requested changes on this commit or on one with
- *  the same content, such as the commit an empty or reworded one replaced. */
+ *  the same content, such as the commit an empty or reworded one replaced. An
+ *  advisory FAIL counts too: without an approver command it is posted
+ *  comment-only, and a later PASS through one must not approve over it. Any
+ *  author's counts, since a review that only holds an approval cannot grant one. */
 async function isRejected(headSha: string, reviews: readonly PriorReview[], io: ReviewIo): Promise<boolean> {
-  const rejected = new Set(reviews.flatMap((r) => r.state === 'CHANGES_REQUESTED' && r.commit !== undefined ? [r.commit] : []))
+  const rejects = (r: PriorReview): boolean =>
+    r.state === 'CHANGES_REQUESTED' || (r.advisory && r.verdict === 'FAIL' && r.state !== 'DISMISSED')
+  const rejected = new Set(reviews.flatMap((r) => rejects(r) && r.commit !== undefined ? [r.commit] : []))
   if (rejected.size === 0) return false
   if (rejected.has(headSha)) return true
   const [tree, ...others] = await Promise.all([headSha, ...rejected].map((c) => io.treeOf(c)))
   return others.some((t) => t === tree)
+}
+
+/** The verdict an advisory review's marker records, if it is one. */
+function advisoryVerdict(body: string | undefined): ReviewVerdict | undefined {
+  const m = /^<!-- fleet-advisory-review head=[0-9a-f]{40} verdict=(PASS|FAIL|UNREADABLE) -->/.exec(body ?? '')
+  const v = m?.[1]
+  return v === 'PASS' || v === 'FAIL' || v === 'UNREADABLE' ? v : undefined
 }
 
 /** The code owner's login — the one `CODEOWNERS` names and the ruleset requires.
@@ -603,6 +625,7 @@ function fleetEnv(): NodeJS.ProcessEnv {
 }
 
 const RUN_TIMEOUT_MS = 120_000
+const STDERR_CAP = 64 * 1024
 
 export function realReviewIoWith(resolve: LoginResolver = ghLoginResolver()): ReviewIo {
   return {
@@ -618,6 +641,7 @@ export function realReviewIoWith(resolve: LoginResolver = ghLoginResolver()): Re
         reviews: out.reviews.map((r) => ({
           author: r.author?.login ?? '', state: r.state ?? '', commit: r.commit?.oid || undefined,
           advisory: r.body?.startsWith(ADVISORY_MARKER) === true,
+        verdict: advisoryVerdict(r.body),
         })),
       }
     },
@@ -632,9 +656,19 @@ export function realReviewIoWith(resolve: LoginResolver = ghLoginResolver()): Re
     run: (request) => new Promise<RunResult>((done) => {
       const env = request.via === 'fleet' ? fleetEnv() : { ...process.env }
       if (request.via === 'approver') for (const v of FLEET_CREDENTIAL_VARS) delete env[v]
+      // Kept from the front and never trimmed there, so nothing reported starts
+      // mid-secret; past the cap the partial last word is dropped and nothing more kept.
       let stderr = ''
+      let full = false
       const child = spawn(request.command, [...request.args], { env, stdio: ['pipe', 'ignore', 'pipe'], timeout: RUN_TIMEOUT_MS })
-      child.stderr.setEncoding('utf8').on('data', (d: string) => { stderr = (stderr + d).slice(-8192) })
+      child.stderr.setEncoding('utf8').on('data', (d: string) => {
+        if (full) return
+        stderr += d
+        if (stderr.length > STDERR_CAP) {
+          stderr = stderr.slice(0, STDERR_CAP).replace(/\S*$/, '')
+          full = true
+        }
+      })
       child.on('error', (e) => done({ started: child.pid !== undefined, code: null, signal: null, stderr: `${stderr} ${e.message}` }))
       child.on('close', (code, signal) => done({ started: true, code, signal, stderr }))
       // A program that exits before reading all of stdin says how by its exit code.
