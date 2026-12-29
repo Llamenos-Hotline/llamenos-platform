@@ -67,7 +67,7 @@ describe('tick: live dispatch pipeline (task 7)', () => {
     expect(d.enableAutoMerge).toHaveBeenCalledWith('42')
     expect(d.verifyMechanical).toHaveBeenCalledWith({ worktree: '/wt/ios-1', branch: 'fleet/ios/1', lane: lane(), allLanes: [lane()] })
     expect(d.secondOpinion).toHaveBeenCalledTimes(1)
-    expect(d.postReview).toHaveBeenCalledWith('42', 'PASS', expect.any(String))
+    expect(d.postReview).toHaveBeenCalledWith(expect.objectContaining({ pr: '42', verdict: 'PASS' }))
     expect(d.record).toHaveBeenCalledWith(expect.objectContaining({ outcome: 'SUCCESS', pr: '42', branch: 'fleet/ios/1' }))
     expect(r.attempted).toBe(1)
   })
@@ -1031,6 +1031,7 @@ describe('tick: an auxiliary write can never change the recorded outcome (#3044)
       ...over,
       record: vi.fn((r: RunRecord) => { recorded.push(r); order.push(`record:${r.outcome}`) }),
       commentOnPr: write('comment-pr'),
+      postReview: write('review'),
       commentOnIssue: write('comment-issue'),
       log: (m: string) => { lines.push(m) },
     })
@@ -1051,7 +1052,8 @@ describe('tick: an auxiliary write can never change the recorded outcome (#3044)
       expect(vi.mocked(broken.d.settle).mock.calls).toEqual(vi.mocked(ok.d.settle).mock.calls)
       expect(broken.d.settle).toHaveBeenCalledTimes(1)
 
-      const tried = vi.mocked(broken.d.commentOnPr).mock.calls.length + vi.mocked(broken.d.commentOnIssue).mock.calls.length
+      const tried = vi.mocked(broken.d.commentOnPr).mock.calls.length + vi.mocked(broken.d.commentOnIssue).mock.calls.length +
+        vi.mocked(broken.d.postReview).mock.calls.length
       if (want.comments) {
         expect(tried).toBeGreaterThan(0)
         // Never silent: each failed write says so in fleet.log.

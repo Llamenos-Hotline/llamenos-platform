@@ -17,8 +17,9 @@ import ts from 'typescript'
  *  - `statusesViolations` bans `/statuses/` outright, at the same scanning
  *    depth (raw text AND cooked literal text): a commit status accepts a PAT
  *    and satisfies a required context (#1483, #1867).
- *  - `approveEventViolations` refuses any APPROVE review event and any review
- *    POST: the fleet posts no PR review at all (#4145).
+ *  - `approveEventViolations` admits exactly one review-submission site,
+ *    `review-submit.ts`, and refuses every other review event, APPROVE,
+ *    shortcut and review POST (#4171).
  */
 
 export const SRC = join(process.cwd(), 'orchestrator', 'src')
@@ -196,56 +197,155 @@ export function statusesViolations(sources: { file: string; text: string }[]): s
   return out
 }
 // ---------------------------------------------------------------------------
-// The fleet approves nothing and posts no PR review (#4145).
+// One review-submission site, and no other (#4171, narrowing #4145).
 // ---------------------------------------------------------------------------
 
 /**
  * Merging needs a code owner's approval on the last push (CODEOWNERS plus the
- * ruleset), and a code owner gives it by hand. The fleet's own CI review that
- * once posted a review from one workflow job was removed (#4145), so no file
- * under orchestrator/, scripts/ or .github/ may name an APPROVE review event
- * (a quoted `'APPROVE'` literal, `event: 'APPROVE'`, `event=APPROVE`), take an
- * approval shortcut (the `--approve` flag, `gh pr review ... -a`, an
- * `.approve(` call, `createReview`), or POST a review.
+ * ruleset). The advisory review loop submits ONE review per pass as the
+ * code-owner reviewer identity, from ONE file: `orchestrator/src/review-submit.ts`.
+ * It is the only file under orchestrator/, scripts/ or .github/ that may name
+ * a review event, an APPROVE literal, a review endpoint or a review POST, and
+ * inside it the rail pins the shape of the site:
+ *
+ *  - exactly one `'APPROVE'` literal, in `reviewEventFor`, the one verdict-to-
+ *    event table;
+ *  - exactly one review endpoint, so exactly one POST;
+ *  - every `event` that reaches a payload is a variable whose declaration is a
+ *    call to `reviewEventFor` — never a parameter, a property of the PR or the
+ *    engine's output, or a literal.
+ *
+ * Everywhere else a review site is refused: an APPROVE or any review-event
+ * literal, the `--approve` / `--request-changes` flags, `gh pr review`, an
+ * `.approve(` call, `createReview`, and a review POST or endpoint — in
+ * `.github/` and `scripts/` too. Reading reviews (`?per_page=…`) is fine.
  *
  * Drift detection over source text, like every rail in this file: it catches
- * an accidental or careless new approval site in review. It is not a boundary.
+ * an accidental or careless new review site in review. It is not a boundary.
  */
+export const REVIEW_SUBMIT_FILE = join(SRC, 'review-submit.ts')
 
-/** The APPROVE forms refused everywhere. */
-const APPROVE_LITERALS: RegExp[] = [
-  /\bevent\s*[:=]\s*['"`]?APPROVE\b/g,
+/** A review event named as a value, anywhere but the one site. */
+const REVIEW_EVENT_LITERALS: RegExp[] = [
+  /\bevent\s*[:=]\s*['"`]?(?:APPROVE|COMMENT|REQUEST_CHANGES)\b/g,
   /['"`]APPROVE['"`]/g,
+  /['"`]REQUEST_CHANGES['"`]/g,
 ]
-/** The shortcuts refused everywhere. */
+/** The shortcuts refused everywhere, the one site included. */
 const APPROVE_SHORTCUTS: RegExp[] = [
   /--approve\b/g,
+  /--request-changes\b/g,
   /\bpr\s+review\b[^\n]*\s-a(?:\s|$)/g,
+  /\bgh\s+pr\s+review\b/g,
+  /\[\s*['"]pr['"]\s*,\s*['"]review['"]/g,
   /\.approve\s*\(/g,
   /\bcreateReview\b/g,
 ]
-/** A request that POSTs a review. */
+/** A request that POSTs a review, in shell or workflow text. */
 const REVIEW_POST = /(?:-X|--method)\s+POST\b[^\n]*\/reviews\b/g
+/** A pulls/<n>/reviews path that is not a read (no query, no sub-resource). */
+const REVIEW_ENDPOINT = /\/pulls\/[^\s'"`]*\/reviews\b(?![?/\w])/g
 /** A line that is only a comment cannot post anything. */
 const COMMENT_LINE = /^\s*(?:#|\/\/|\*|\/\*)/
 
 export interface ApprovalSource { file: string; text: string }
 
-/** Every approving-review site and every review POST. One message per
- *  violation; empty means admitted. */
-export function approveEventViolations(sources: readonly ApprovalSource[]): string[] {
+const stripComments = (text: string): string => text.split('\n').map((l) => COMMENT_LINE.test(l) ? '' : l).join('\n')
+
+/** The name of the function-like declaration enclosing a node ('' when none). */
+function enclosingFunction(n: ts.Node): string {
+  for (let p: ts.Node | undefined = n.parent; p; p = p.parent) {
+    if ((ts.isFunctionDeclaration(p) || ts.isMethodDeclaration(p)) && p.name) return p.name.getText()
+  }
+  return ''
+}
+
+/**
+ * The structure of the one submission site. `text` is the file's source; the
+ * result is one message per violation, empty meaning the site is the admitted
+ * shape. Read from the AST, so a literal in a comment or a doc string counts
+ * for nothing and a reformatted one still counts.
+ */
+export function submissionSiteViolations(file: string, text: string): string[] {
+  const out: string[] = []
+  const sf = parse(file, text)
+  const approve: ts.Node[] = []
+  const endpoints: ts.Node[] = []
+  const eventProps: { node: ts.Node; ok: boolean }[] = []
+  const eventDecls: { node: ts.Node; ok: boolean }[] = []
+  const callsFn = (e: ts.Expression | undefined, name: string): boolean =>
+    e !== undefined && ts.isCallExpression(e) && ts.isIdentifier(e.expression) && e.expression.text === name
+  const visit = (n: ts.Node): void => {
+    if (isLiteralToken(n)) {
+      if (n.text === 'APPROVE') approve.push(n)
+      if (n.text.includes('/reviews')) endpoints.push(n)
+    }
+    if (ts.isShorthandPropertyAssignment(n) && n.name.text === 'event') eventProps.push({ node: n, ok: true })
+    if (ts.isPropertyAssignment(n) && (ts.isIdentifier(n.name) || ts.isStringLiteral(n.name)) && n.name.text === 'event') {
+      eventProps.push({ node: n, ok: ts.isIdentifier(n.initializer) && n.initializer.text === 'event' })
+    }
+    if (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name) && n.name.text === 'event') {
+      eventDecls.push({ node: n, ok: callsFn(n.initializer, 'reviewEventFor') })
+    }
+    if (ts.isBinaryExpression(n) && n.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+      ts.isPropertyAccessExpression(n.left) && n.left.name.text === 'event') {
+      eventProps.push({ node: n, ok: false })
+    }
+    ts.forEachChild(n, visit)
+  }
+  visit(sf)
+  const where = (n: ts.Node): string => `${rel(file)}:${sf.getLineAndCharacterOfPosition(n.getStart(sf)).line + 1}`
+
+  if (approve.length !== 1) out.push(`${rel(file)}: names ${approve.length} APPROVE literals — exactly one, in reviewEventFor, is admitted`)
+  for (const n of approve) {
+    if (enclosingFunction(n) !== 'reviewEventFor') out.push(`${where(n)}: an APPROVE literal outside reviewEventFor`)
+  }
+  if (endpoints.length !== 1) out.push(`${rel(file)}: names ${endpoints.length} review endpoints — exactly one submission site is admitted`)
+  for (const { node, ok } of eventProps) {
+    if (!ok) out.push(`${where(node)}: an event that does not come from the \`event\` variable — it must be decided by reviewEventFor alone`)
+  }
+  if (eventDecls.length === 0) out.push(`${rel(file)}: no \`const event = reviewEventFor(…)\` — the event must be decided by reviewEventFor`)
+  for (const { node, ok } of eventDecls) {
+    if (!ok) out.push(`${where(node)}: \`event\` is not the result of reviewEventFor — a review event must never come from PR or engine input`)
+  }
+  return out
+}
+
+/** Every review site outside the one submission site, and the shape of that site. */
+export function approveEventViolations(
+  sources: readonly ApprovalSource[],
+  site: string = REVIEW_SUBMIT_FILE,
+): string[] {
   const out: string[] = []
   for (const { file, text } of sources) {
-    const code = text.split('\n').map((l) => COMMENT_LINE.test(l) ? '' : l).join('\n')
-    for (const form of APPROVE_LITERALS) {
-      for (const m of code.matchAll(form)) out.push(`${rel(file)}: names an APPROVE review (${m[0].trim()}) — the fleet approves nothing`)
-    }
+    const code = stripComments(text)
+    const isSite = sameFile(file, site)
     for (const form of APPROVE_SHORTCUTS) {
-      for (const m of code.matchAll(form)) out.push(`${rel(file)}: approves by a shortcut (${m[0].trim()}) — the fleet approves nothing`)
+      for (const m of code.matchAll(form)) out.push(`${rel(file)}: submits a review by a shortcut (${m[0].trim()}) — only review-submit.ts submits one`)
+    }
+    if (isSite) {
+      out.push(...submissionSiteViolations(file, text))
+      continue
+    }
+    for (const form of REVIEW_EVENT_LITERALS) {
+      for (const m of code.matchAll(form)) out.push(`${rel(file)}: names a review event (${m[0].trim()}) — only review-submit.ts submits a review`)
     }
     for (const m of code.matchAll(REVIEW_POST)) {
-      out.push(`${rel(file)}: POSTs a review (${m[0].trim()}) — the fleet posts no PR review`)
+      out.push(`${rel(file)}: POSTs a review (${m[0].trim()}) — only review-submit.ts submits a review`)
     }
+    for (const m of code.matchAll(REVIEW_ENDPOINT)) {
+      out.push(`${rel(file)}: names the review-submission endpoint (${m[0].trim()}) — only review-submit.ts submits a review`)
+    }
+  }
+  return out
+}
+
+/** The bypass flags, refused in every orchestrator source. */
+export const BYPASS_FLAGS = ['--admin', '--bypass'] as const
+export function bypassViolations(sources: readonly ApprovalSource[]): string[] {
+  const out: string[] = []
+  for (const { file, text } of sources) {
+    for (const flag of BYPASS_FLAGS) if (text.includes(flag)) out.push(`${rel(file)}: contains ${flag}`)
   }
   return out
 }

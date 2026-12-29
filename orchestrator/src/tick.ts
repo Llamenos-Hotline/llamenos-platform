@@ -3,6 +3,7 @@ import { LIMITS, MAX_ATTEMPTS_PER_ITEM, type Lane } from './config.js'
 import { providerOf } from './engines.js'
 import { failedAttemptsIn, type Outcome, type RunRecord } from './ledger.js'
 import { runReviewLoop, type ReviewLoopDeps, type SecondOpinionInput, type SecondOpinionResult } from './review.js'
+import type { PostReviewInput } from './review-submit.js'
 import { judge, selectForLane, LANE_LABEL_PREFIX, type Rejection } from './select.js'
 import type { ListResult, WorkItem } from './source.js'
 import { buildGateTrace } from './trace.js'
@@ -223,7 +224,7 @@ export interface TickDeps {
   /** The non-author engine's verdict. Only ever called after `verifyMechanical`
    *  has passed — never to rescue a mechanical failure. */
   secondOpinion(input: SecondOpinionInput): Promise<SecondOpinionResult>
-  postReview(pr: string, verdict: SecondOpinionResult['verdict'], body: string): Promise<void>
+  postReview(input: PostReviewInput): Promise<void>
   /**
    * Sends a FAIL/UNREADABLE verdict back to the SAME worker session that
    * opened the PR, its worktree left intact, and resolves once it has
@@ -263,10 +264,8 @@ export interface TickDeps {
    */
   disableAutoMerge(pr: string): Promise<void>
   commentOnIssue(itemId: string, body: string): Promise<void>
-  /** G3: posts the "non-author review was unavailable" comment on the PR
-   *  itself (not the issue) when the review loop ends UNREADABLE — see
-   *  `runReviewLoop`'s own `commentOnPr` dep in review.ts, which this is
-   *  threaded straight through to. */
+  /** Posts a PR comment: verification and re-entry notices. Review output is
+   *  never one — it goes out as the one submitted review (`postReview`). */
   commentOnPr(pr: string, body: string): Promise<void>
   settle(input: SettleInput): Promise<void>
   record(r: RunRecord): void
@@ -581,7 +580,6 @@ async function runLiveDispatch(
       prDiff: deps.prDiff,
       secondOpinion: deps.secondOpinion,
       postReview: deps.postReview,
-      commentOnPr: deps.commentOnPr,
       reviseWithWorker: ({ verdictText }) => deps.reviseWithWorker(item, lane, verdictText),
       haltFleet: deps.haltFleet,
       log: deps.log,

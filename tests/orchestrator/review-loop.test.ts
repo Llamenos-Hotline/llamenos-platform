@@ -32,7 +32,6 @@ function deps(over: Partial<ReviewLoopDeps> = {}): ReviewLoopDeps {
     prDiff: vi.fn(async () => 'diff'),
     secondOpinion: vi.fn(async (): Promise<SecondOpinionResult> => ({ verdict: 'PASS', text: 'VERDICT: PASS' })),
     postReview: vi.fn(async () => {}),
-    commentOnPr: vi.fn(async () => {}),
     reviseWithWorker: vi.fn(async () => {}),
     haltFleet: vi.fn(),
     log: () => {},
@@ -95,10 +94,12 @@ describe('runReviewLoop', () => {
     expect(d.verifyMechanical).toHaveBeenCalledTimes(1)
     expect(d.secondOpinion).toHaveBeenCalledTimes(1)
     expect(d.postReview).toHaveBeenCalledTimes(1)
-    expect(d.postReview).toHaveBeenCalledWith('42', 'PASS', expect.any(String))
+    // ONE review per pass, pinned to the head the mechanical report examined,
+    // carrying the diff and the changed files its classes and anchors come from.
+    expect(d.postReview).toHaveBeenCalledWith({
+      pr: '42', headSha: 'deadbeef', verdict: 'PASS', text: 'VERDICT: PASS', diff: 'diff', changedFiles: [],
+    })
     expect(d.reviseWithWorker).not.toHaveBeenCalled()
-    // A PASS is a real review — no "review unavailable" comment is needed.
-    expect(d.commentOnPr).not.toHaveBeenCalled()
   })
 
   it('a FAIL then a PASS reports two rounds', async () => {
@@ -185,11 +186,13 @@ describe('runReviewLoop', () => {
     expect(haltFleet).toHaveBeenCalledTimes(1)
     expect(haltFleet.mock.calls[0]?.[0]).toContain('42')
     // Not retried: exactly one attempt, no revision, no second mechanical
-    // verify, and no review posted for a verdict that cannot be trusted.
+    // verify, and no PASS or FAIL review posted for a verdict that cannot be
+    // trusted — only the comment-only UNREADABLE review saying so.
     expect(secondOpinion).toHaveBeenCalledTimes(1)
     expect(d.reviseWithWorker).not.toHaveBeenCalled()
     expect(d.verifyMechanical).toHaveBeenCalledTimes(1)
-    expect(d.postReview).not.toHaveBeenCalled()
+    expect(d.postReview).toHaveBeenCalledTimes(1)
+    expect(d.postReview).toHaveBeenCalledWith(expect.objectContaining({ verdict: 'UNREADABLE' }))
   })
 
   it('propagates an ordinary (non-tamper) error from secondOpinion rather than swallowing it', async () => {
@@ -200,11 +203,12 @@ describe('runReviewLoop', () => {
     expect(d.haltFleet).not.toHaveBeenCalled()
   })
 
-  // G3: the fix for issue #660/PR #662's silent gap — a human reading an
+  // The fix for issue #660/PR #662's silent gap — a human reading an
   // UNREADABLE-reviewed PR must be told explicitly that they are the only
-  // review it has had, not left to infer it from a terse review body.
-  describe('G3: "review unavailable" comment', () => {
-    it('posts an explicit comment on an UNREADABLE verdict from secondOpinion, in addition to the review', async () => {
+  // review it has had. That notice is the body of the one submitted review
+  // (#4171), never a separate comment.
+  describe('an UNREADABLE pass is still one submitted review', () => {
+    it('submits the UNREADABLE verdict once, with the reviewer\'s reason as its text', async () => {
       const secondOpinion = vi.fn<ReviewLoopDeps['secondOpinion']>()
         .mockResolvedValue({ verdict: 'UNREADABLE', text: '(reviewer engine was unreachable)' })
       const d = deps({ secondOpinion })
@@ -213,44 +217,35 @@ describe('runReviewLoop', () => {
 
       expect(result.finalVerdict).toBe('UNREADABLE')
       expect(result.lastVerdictText).toBe('(reviewer engine was unreachable)')
-      expect(d.postReview).toHaveBeenCalledWith('42', 'UNREADABLE', expect.any(String))
-      expect(d.commentOnPr).toHaveBeenCalledWith('42', expect.stringContaining('(reviewer engine was unreachable)'))
-      expect(d.commentOnPr).toHaveBeenCalledWith('42', expect.stringContaining('only review'))
+      expect(d.postReview).toHaveBeenCalledWith(expect.objectContaining({
+        pr: '42', verdict: 'UNREADABLE', text: '(reviewer engine was unreachable)', headSha: 'deadbeef',
+      }))
     })
 
-    it('posts the comment on a tamper-halted loop even though postReview was never reached', async () => {
+    it('submits an UNREADABLE review on a tamper-halted loop even though no reviewer verdict exists', async () => {
       const secondOpinion = vi.fn(async () => { throw new VerifierTamperedWorktreeError('HEAD moved during review') })
       const d = deps({ secondOpinion })
 
       const result = await runReviewLoop(input, d)
 
       expect(result.finalVerdict).toBe('UNREADABLE')
-      expect(d.postReview).not.toHaveBeenCalled()
-      expect(d.commentOnPr).toHaveBeenCalledTimes(1)
-      expect(d.commentOnPr).toHaveBeenCalledWith('42', expect.stringContaining('tampered'))
+      expect(d.postReview).toHaveBeenCalledTimes(1)
+      expect(d.postReview).toHaveBeenCalledWith(expect.objectContaining({
+        pr: '42', verdict: 'UNREADABLE', text: expect.stringContaining('tampered'), headSha: 'deadbeef',
+      }))
     })
 
-    it('does NOT post the comment for an ordinary FAIL — a real review already happened', async () => {
-      const secondOpinion = vi.fn<ReviewLoopDeps['secondOpinion']>()
-        .mockResolvedValue({ verdict: 'FAIL', text: 'VERDICT: FAIL — nope' })
-      const d = deps({ secondOpinion })
-
-      await runReviewLoop(input, d)
-
-      expect(d.commentOnPr).not.toHaveBeenCalled()
-    })
-
-    it('a comment failure is logged and swallowed — it must not overwrite the already-decided verdict', async () => {
+    it('a submission failure is logged and swallowed — it must not overwrite the already-decided verdict', async () => {
       const secondOpinion = vi.fn<ReviewLoopDeps['secondOpinion']>()
         .mockResolvedValue({ verdict: 'UNREADABLE', text: 'garbled output' })
-      const commentOnPr = vi.fn(async () => { throw new Error('gh: rate limited') })
+      const postReview = vi.fn(async () => { throw new Error('gh: rate limited') })
       const log = vi.fn()
-      const d = deps({ secondOpinion, commentOnPr, log })
+      const d = deps({ secondOpinion, postReview, log })
 
       const result = await runReviewLoop(input, d)
 
       expect(result.finalVerdict).toBe('UNREADABLE')
-      expect(log).toHaveBeenCalledWith(expect.stringContaining('failed to post the "review unavailable" comment'))
+      expect(log).toHaveBeenCalledWith(expect.stringContaining('failed to submit the review on PR 42: gh: rate limited'))
     })
   })
 
