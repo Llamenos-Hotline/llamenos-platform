@@ -465,21 +465,21 @@ Separate from provisioning SAS, the emoji verification flow is used to confirm t
      ikm    = min(pk_a, pk_b) ∥ max(pk_a, pk_b) ∥ nonce,
      salt   = <empty>,
      info   = LABEL_SAS_DERIVE,
-     length = 7 bytes
+     length = 10 bytes
    )
    ```
-3. Each byte maps to an index 0-63, selecting an emoji from the 64-entry table (animals, plants, celestial objects)
+3. Each byte maps directly to an index 0-255, selecting an emoji from the 256-entry table (animals, plants, food, objects, transport, symbols, and more). There is no modular bias: the table is exactly 256 entries
 4. Both parties display the same 10-emoji sequence; user visually confirms they match
 
 ### Security Properties
 
 - **Canonical ordering**: `min(pk) ∥ max(pk)` prevents role-confusion attacks — both parties produce the same input regardless of which initiated the session
-- **64-entry table**: 7 indices from 64 emoji = 42 bits of entropy (264 trillion possible sequences)
+- **256-entry table**: 10 indices from 256 emoji = 80 bits of entropy (256^10 ≈ 1.2 × 10^24 possible sequences)
 - **Out-of-band**: Comparison must happen over a trusted channel (in-person, video call) — the protocol cannot verify itself
 
 ### Emoji Table
 
-The 64-entry table is defined as a constant in `packages/crypto/src/sas.rs` (`SAS_EMOJI_TABLE`). The table uses unambiguous emoji with distinct appearances (no lookalikes). Generated constants are available in all platforms via codegen.
+The 256-entry table is defined as a constant in `packages/crypto/src/sas.rs` (`SAS_EMOJI_TABLE`). The table uses unambiguous emoji with distinct appearances (no lookalikes). Generated constants are available in all platforms via codegen.
 
 ---
 

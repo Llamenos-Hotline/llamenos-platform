@@ -19,7 +19,7 @@ Llámenos was designed from the start to protect callers and volunteers against 
 
 **PIN-encrypted key storage** — Device private keys are encrypted with an Argon2id-derived key (64 MB, 3 iterations) and AES-256-GCM before storage. The raw key lives only in an in-memory closure, zeroed on lock. It never touches sessionStorage, IndexedDB, or disk in plaintext.
 
-**Platform-native secure storage** — Desktop: Tauri Stronghold encrypted vault. iOS: iOS Keychain. Android: Android Keystore via EncryptedSharedPreferences.
+**Platform-native secure storage** — Desktop: a vault file in the app data directory holding the device key blob, sealed under your passphrase with Argon2id (no OS keychain). iOS: iOS Keychain. Android: Android Keystore via EncryptedSharedPreferences.
 
 **Server-side transcription** — Transcripts of recorded calls and voicemails are produced on the server by a speech-to-text service. The server can read the recording and the transcript text; the stored transcript is then encrypted.
 
@@ -136,7 +136,7 @@ Most platforms ship a web app with a thin native wrapper. Llámenos ships three 
 ### Desktop (Tauri v2)
 
 - Windows, macOS, Linux native binaries
-- Tauri Stronghold encrypted vault for key storage
+- Device keys stored sealed under your passphrase (Argon2id) in a permission-restricted vault file; ten failed unlocks wipe it
 - Native system tray with incoming call indicator
 - Auto-updates via Tauri updater
 - Single-instance enforcement
