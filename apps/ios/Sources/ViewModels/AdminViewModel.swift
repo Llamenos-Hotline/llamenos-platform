@@ -1378,12 +1378,14 @@ final class AdminViewModel {
         errorMessage = nil
 
         do {
-            let response: AppRetentionSettingsResponse = try await apiService.request(
+            let response: RetentionSettingsResponse = try await apiService.request(
                 method: "GET",
-                path: "/api/retention"
+                path: apiService.activeHubPath("/api/retention")
             )
-            retentionSettings = response.categories
+            retentionSettings = AppRetentionCategory.rows(response)
         } catch {
+            // A failed read leaves no rows: the screen must not offer to save another hub's.
+            retentionSettings = []
             errorMessage = error.localizedDescription
         }
 
@@ -1397,12 +1399,18 @@ final class AdminViewModel {
         successMessage = nil
 
         do {
-            let body = UpdateRetentionRequest(categories: retentionSettings)
-            try await apiService.request(
+            let body = UpdateRetentionBody(settings: retentionSettings.compactMap { row in
+                guard let days = row.retentionDays,
+                      let category = SharedRetentionFloorsResponseCategory(rawValue: row.category)
+                else { return nil }
+                return UpdateRetentionBodySetting(category: category, retentionDays: days)
+            })
+            let saved: RetentionSettingsResponse = try await apiService.request(
                 method: "PATCH",
-                path: "/api/retention",
-                body: body
+                path: apiService.activeHubPath("/api/retention"),
+                wireBody: body
             )
+            retentionSettings = AppRetentionCategory.rows(saved)
 
             let generator = UINotificationFeedbackGenerator()
             generator.notificationOccurred(.success)
@@ -1614,11 +1622,18 @@ struct ImmediateErasureRequest: Codable, Sendable {
 
 // MARK: - Retention Models
 
-struct AppRetentionCategory: Codable, Identifiable, Sendable {
+struct AppRetentionCategory: Identifiable, Sendable {
     var id: String { category }
     let category: String
     var retentionDays: Int?
     let minRetentionDays: Int?
+
+    /// The screen's rows for what a hub holds: the server's `settings`, one row per category.
+    static func rows(_ response: RetentionSettingsResponse) -> [AppRetentionCategory] {
+        response.settings.map {
+            AppRetentionCategory(category: $0.category.rawValue, retentionDays: $0.retentionDays, minRetentionDays: nil)
+        }
+    }
 
     var categoryDisplay: String {
         switch category {
@@ -1629,12 +1644,4 @@ struct AppRetentionCategory: Codable, Identifiable, Sendable {
         default: return category
         }
     }
-}
-
-struct AppRetentionSettingsResponse: Codable, Sendable {
-    let categories: [AppRetentionCategory]
-}
-
-struct UpdateRetentionRequest: Codable, Sendable {
-    let categories: [AppRetentionCategory]
 }
