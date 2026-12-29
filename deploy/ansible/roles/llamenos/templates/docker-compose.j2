@@ -181,7 +181,10 @@ services:
       - DOMAIN={{ domain }}
       - ACME_EMAIL={{ acme_email }}
     networks:
-      - web
+      web:
+        # Pinned: the app believes X-Forwarded-For only from this address
+        # (TRUSTED_PROXY_ADDRESSES, #4148).
+        ipv4_address: "{{ caddy_web_ip }}"
     depends_on:
       app:
         condition: service_healthy
@@ -243,6 +246,10 @@ volumes:
 networks:
   web:
     driver: bridge
+    ipam:
+      config:
+        - subnet: "{{ llamenos_web_subnet }}"
+          ip_range: "{{ llamenos_web_ip_range }}"
   internal:
     driver: bridge
     internal: true

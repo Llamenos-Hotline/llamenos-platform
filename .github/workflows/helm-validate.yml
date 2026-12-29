@@ -188,13 +188,16 @@ jobs:
       # Client address and CORS (#3584). The app keys per-client rate limits, the
       # audit-log address and the webhook IP allowlist on X-Forwarded-For only while
       # TRUST_PROXY_HEADERS is true, and the ingress controller is always in front
-      # of it, so the chart defaults it on. CORS_ALLOWED_ORIGINS has no built-in
-      # default in the app, so production must name it and the chart refuses to
-      # render without it.
+      # of it, so the chart defaults it on. It believes the header only from the peers
+      # in TRUSTED_PROXY_ADDRESSES (#4148), which the chart requires while trust is on.
+      # CORS_ALLOWED_ORIGINS has no built-in default in the app, so production must
+      # name it and the chart refuses to render without it.
       - name: Verify the chart trusts the ingress's forwarded address by default, and can be switched off
         run: |
           helm template llamenos-ci "$CHART" -f "$CHART/ci-values.yaml" > /tmp/proxy-on.yaml
           grep -A1 'name: TRUST_PROXY_HEADERS' /tmp/proxy-on.yaml | grep -q 'value: "true"'
+          # The header is believed only from the listed proxy addresses.
+          grep -A1 'name: TRUSTED_PROXY_ADDRESSES' /tmp/proxy-on.yaml | grep -q 'value: "192.0.2.0/24"'
           # Null deletes the key, exactly as --reuse-values from a chart that never
           # had it does. The chart default must apply, not Helm's falsy zero value.
           helm template llamenos-ci "$CHART" -f "$CHART/ci-values.yaml" \
@@ -203,6 +206,35 @@ jobs:
           helm template llamenos-ci "$CHART" -f "$CHART/ci-values.yaml" \
             --set app.trustProxyHeaders=false > /tmp/proxy-off.yaml
           grep -A1 'name: TRUST_PROXY_HEADERS' /tmp/proxy-off.yaml | grep -q 'value: "false"'
+          # Off, there is no proxy to name.
+          ! grep -q 'name: TRUSTED_PROXY_ADDRESSES' /tmp/proxy-off.yaml
+
+      # A string is not a boolean: Helm reads "false" as truthy, so --set-string or a
+      # quoted value would turn proxy trust ON while the operator meant off (#4148).
+      # Every non-boolean, non-null value must fail the render.
+      - name: Verify the chart refuses a non-boolean app.trustProxyHeaders
+        run: |
+          for bad in '--set-string app.trustProxyHeaders=false' '--set-string app.trustProxyHeaders=true' '--set app.trustProxyHeaders=0' '--set app.trustProxyHeaders=yes' '--set-string app.trustProxyHeaders='; do
+            # shellcheck disable=SC2086
+            if helm template llamenos-ci "$CHART" -f "$CHART/ci-values.yaml" $bad \
+              > /tmp/should-have-failed-trust.yaml 2>/tmp/should-have-failed-trust.log; then
+              echo "::error::helm template accepted '$bad' for app.trustProxyHeaders — a non-boolean must be refused (#4148)."
+              exit 1
+            fi
+            grep -q "app.trustProxyHeaders must be a boolean" /tmp/should-have-failed-trust.log
+          done
+
+      - name: Verify the chart requires the proxy addresses while it trusts the proxy header
+        run: |
+          if helm template llamenos-ci "$CHART" -f "$CHART/ci-values.yaml" \
+            --set app.trustedProxyAddresses=null > /tmp/should-have-failed-proxies.yaml 2>/tmp/should-have-failed-proxies.log; then
+            echo "::error::helm template succeeded with proxy trust on and no app.trustedProxyAddresses — the app refuses to boot that way (#4148)."
+            exit 1
+          fi
+          grep -q "app.trustedProxyAddresses is required" /tmp/should-have-failed-proxies.log
+          # Trust off needs no list.
+          helm template llamenos-ci "$CHART" -f "$CHART/ci-values.yaml" \
+            --set app.trustProxyHeaders=false --set app.trustedProxyAddresses=null > /dev/null
 
       - name: Verify the chart renders CORS_ALLOWED_ORIGINS and refuses production without it
         run: |

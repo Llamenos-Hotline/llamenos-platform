@@ -9,6 +9,7 @@ import { getIvrVoiceCatalogForProvider } from '@worker/telephony/ivr-voice-catal
 import { GENERATED_SPEECH_LOCALES } from '@worker/services/ivr-speech'
 import { ringIdentityStub } from '@worker/__tests__/helpers/ring-identity'
 import { scrapeValue } from '@worker/__tests__/helpers/metrics-scrape'
+import { fromProxy, trustTestProxy } from '@worker/__tests__/helpers/trusted-proxy'
 import { LANGUAGE_CODES } from '@shared/languages'
 // Ensure the crypto FFI mock is loaded before any code that imports @llamenos/crypto/ffi.
 // The real ffi.ts uses bun:ffi to load a native .so — unavailable in the Vitest environment.
@@ -262,16 +263,19 @@ describe('Telephony routes', () => {
         return out
       }
       const post = (app: Awaited<ReturnType<typeof createTestApp>>, ip: string) =>
-        app.request('/api/telephony/incoming', {
+        app.request(fromProxy(new Request('http://localhost/api/telephony/incoming', {
           method: 'POST',
           headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'X-Forwarded-For': ip },
           body: 'CallSid=CA123',
-        })
+        })))
 
+      let restoreProxyTrust: () => void
       beforeEach(() => {
         resetWebhookRejectionDamping()
-        process.env.TRUST_PROXY_HEADERS = 'true'
+        restoreProxyTrust = trustTestProxy()
       })
+
+      afterEach(() => restoreProxyTrust())
 
       it('counts a failed signature, and nothing for an accepted webhook', async () => {
         const before = await counts()
@@ -311,11 +315,11 @@ describe('Telephony routes', () => {
         const before = await counts()
         adapter.webhookNamesOwnAccount = vi.fn().mockResolvedValue(true)
         const app = await createTestApp(adapter, services, { TELEPHONY_WEBHOOK_IPS: '198.51.100.0/24' })
-        const res = await app.request('/api/telephony/incoming', {
+        const res = await app.request(fromProxy(new Request('http://localhost/api/telephony/incoming', {
           method: 'POST',
           headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'X-Forwarded-For': '198.51.100.6' },
           body: `AccountSid=ACown&pad=${'x'.repeat(128 * 1024)}`,
-        })
+        })))
         expect(res.status).toBe(403)
         expect(adapter.webhookNamesOwnAccount).not.toHaveBeenCalled()
         const after = await counts()

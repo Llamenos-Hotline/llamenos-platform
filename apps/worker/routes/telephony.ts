@@ -23,7 +23,7 @@ import { incCounter, recordRateLimitFailOpen, recordTelephonyWebhookError } from
 import { backgroundTask } from '../lib/hono-compat'
 import { checkWebhookReplay } from '../services/webhook-replay'
 import { getDb } from '../db'
-import { isIpInCidrs } from '../middleware/webhook-ip-allowlist'
+import { isIpInCidrs } from '../lib/ip-cidr'
 import { webhookAuth } from '../middleware/webhook-auth'
 import type { IncidentKind } from '../services/incidents-categories'
 import type { OverLimitAction } from '@protocol/schemas/settings'

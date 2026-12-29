@@ -83,7 +83,9 @@ export interface Env {
   /** https URL the invite page offers for installing the client (a store listing or download page). Omitted: the page offers no link. Must not name the organisation. */
   APP_DOWNLOAD_URL?: string
   WEBHOOK_BASE_URL?: string        // Public base URL used for webhook signature verification (prevents Host header spoofing)
-  CORS_ALLOWED_ORIGINS?: string   // Comma-separated allowed browser origins; no built-in default, required in production
+  CORS_ALLOWED_ORIGINS?: string   // Comma-separated allowed browser origins (plain http(s) origins; no wildcard or "null"); no built-in default, required in production
+  TRUST_PROXY_HEADERS?: string    // 'true' when a reverse proxy sits in front of the app; honoured only for peers in TRUSTED_PROXY_ADDRESSES
+  TRUSTED_PROXY_ADDRESSES?: string // Comma-separated IPs/CIDRs (IPv4 or IPv6) the reverse proxy connects from; required in production while TRUST_PROXY_HEADERS=true
   /** Hashing key ONLY (phone/IP hashes, signed URLs). Encrypts nothing. */
   HMAC_SECRET: string
   /**

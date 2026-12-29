@@ -30,15 +30,42 @@ export interface OriginEnv {
 }
 
 /**
- * The origins named in CORS_ALLOWED_ORIGINS (comma-separated), trimmed.
- * Wildcard entries are silently dropped — a wildcard bypasses the
- * same-origin policy and must never reach either call site.
+ * True when `entry` is a browser origin the API may grant credentialed CORS to:
+ * exactly `http(s)://host[:port]`, canonical, with no path, query or fragment.
+ * This refuses the literal `null` origin (sandboxed iframes, `file://` and
+ * `data:` documents all send it, so allowing it would grant credentialed CORS
+ * to any page an attacker can sandbox), `*`, and any other scheme (#4148).
  */
-export function configuredOrigins(env: Pick<OriginEnv, 'CORS_ALLOWED_ORIGINS'>): string[] {
+export function isValidOrigin(entry: string): boolean {
+  try {
+    const parsed = new URL(entry)
+    return (parsed.protocol === 'https:' || parsed.protocol === 'http:') && parsed.origin === entry
+  } catch {
+    return false
+  }
+}
+
+/** Every non-empty entry of CORS_ALLOWED_ORIGINS (comma-separated), trimmed. */
+function listedOrigins(env: Pick<OriginEnv, 'CORS_ALLOWED_ORIGINS'>): string[] {
   return (env.CORS_ALLOWED_ORIGINS ?? '')
     .split(',')
     .map((origin) => origin.trim())
-    .filter((origin) => origin !== '' && origin !== '*')
+    .filter((origin) => origin !== '')
+}
+
+/**
+ * The valid origins named in CORS_ALLOWED_ORIGINS. Anything that is not a plain
+ * http(s) origin — wildcards, `null`, other schemes, paths — is dropped: it
+ * bypasses or widens the same-origin policy and must never reach either call
+ * site. `validateConfig` refuses to boot a production server that lists one.
+ */
+export function configuredOrigins(env: Pick<OriginEnv, 'CORS_ALLOWED_ORIGINS'>): string[] {
+  return listedOrigins(env).filter(isValidOrigin)
+}
+
+/** The entries of CORS_ALLOWED_ORIGINS that are not valid origins (see isValidOrigin). */
+export function invalidConfiguredOrigins(env: Pick<OriginEnv, 'CORS_ALLOWED_ORIGINS'>): string[] {
+  return listedOrigins(env).filter((origin) => !isValidOrigin(origin))
 }
 
 /** The allowed-origins set: the configured origins plus Tauri's, which are always allowed. */

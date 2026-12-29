@@ -11,6 +11,7 @@ import { utf8ToBytes } from '@noble/ciphers/utils.js'
 import { hashPhone } from '../../lib/crypto'
 import { AuditService, audit } from '../../services/audit'
 import { auditChainHeads, auditLog } from '../../db/schema'
+import { fromProxy, trustTestProxy } from '../helpers/trusted-proxy'
 
 // ---------------------------------------------------------------------------
 // Shared HMAC secret for tests
@@ -199,19 +200,17 @@ describe('audit() metadata', () => {
 
   it('still stores hashed IP alongside the hashed UA', async () => {
     const { svc, rows } = makeAuditService()
-    const req = new Request('https://example.com/', {
+    const req = fromProxy(new Request('https://example.com/', {
       headers: { 'X-Forwarded-For': '203.0.113.5', 'User-Agent': 'test/1.0' },
-    })
-    // getClientIp only honors forwarded-for headers behind a declared trusted
-    // proxy (#1606); without this the audit entry records no address at all,
-    // and `toBeDefined()` would pass on a null.
-    const originalTrust = process.env.TRUST_PROXY_HEADERS
-    process.env.TRUST_PROXY_HEADERS = 'true'
+    }))
+    // getClientIp only honors forwarded-for headers from a declared trusted
+    // proxy (#1606, #4148); without this the audit entry records no address at
+    // all, and `toBeDefined()` would pass on a null.
+    const restore = trustTestProxy()
     try {
       await audit(svc, 'login', 'system', {}, { request: req, hmacSecret: TEST_HMAC_SECRET }, null)
     } finally {
-      if (originalTrust === undefined) delete process.env.TRUST_PROXY_HEADERS
-      else process.env.TRUST_PROXY_HEADERS = originalTrust
+      restore()
     }
     const details = rows[0].details as Record<string, unknown>
     expect(typeof details.ip).toBe('string')
