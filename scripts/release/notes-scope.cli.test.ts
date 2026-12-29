@@ -361,3 +361,72 @@ describe('the checker comes from the base, never from the branch it judges', () 
     expect(v.output).toContain('`apps/worker/lib/call-router.ts`')
   })
 })
+
+// #4193: knope drops every leading `#` of a changeset's summary, so a description such as
+// `#3729 rules 1–3 …` reached CHANGELOG.md as `3729 rules …` and `verify` stopped the
+// release. This runs the real `prepare-release` steps (changesets → PrepareRelease → verify)
+// on a throwaway repository, so it is knope's own output that is checked, not a model of it.
+// Skipped where the pinned knope is not installed: CI's repo-tests tier does not install it.
+const KNOPE_PIN = '0.22.4'
+const knopeVersion = ((): string | null => {
+  try {
+    const r = Bun.spawnSync(['knope', '--version'], { env: ENV })
+    return r.exitCode === 0 ? r.stdout.toString().trim() : null
+  } catch {
+    return null
+  }
+})()
+
+describe.skipIf(knopeVersion !== `knope ${KNOPE_PIN}`)(`prepare-release with knope ${KNOPE_PIN} (#4193)`, () => {
+  const DESCRIPTIONS = [
+    '#3729 rules 1–3 — replay path (part of #3729) (#4037)', '## two hashes', '# hash space',
+    '- dash', '* star', '1. numbered', '> quote', '`code` first', '| pipe', '[link](x) first', '<tag> first', '--- rule', '\\backslash first',
+    'plain, with a # inside',
+  ]
+
+  test('every description reaches CHANGELOG.md as the bullet verify expects, none lost or doubled', () => {
+    const dir = tmpDir('notes-knope-')
+    repos.push(dir)
+    const run = (cmd: string[]) => {
+      const r = Bun.spawnSync(cmd, { cwd: dir, env: ENV, stderr: 'pipe' })
+      return { passed: r.exitCode === 0, output: r.stdout.toString() + r.stderr.toString() }
+    }
+    const git = (...args: string[]): void => {
+      const r = run(['git', '-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', '-c', 'tag.gpgsign=false', ...args])
+      if (!r.passed) throw new Error(`git ${args.join(' ')}: ${r.output}`)
+    }
+    mkdirSync(join(dir, 'scripts/release'), { recursive: true })
+    copyFileSync(join(ROOT, 'scripts/release/notes-scope.ts'), join(dir, 'scripts/release/notes-scope.ts'))
+    // The real extra sections and workflow steps, with this fixture's one versioned file.
+    const real = readFileSync(join(ROOT, 'knope.toml'), 'utf8')
+    const sections = real.slice(real.indexOf('extra_changelog_sections'), real.indexOf(']\n', real.indexOf('extra_changelog_sections')) + 2)
+    writeFileSync(
+      join(dir, 'knope.toml'),
+      `[package]\nversioned_files = ["package.json"]\nchangelog = "CHANGELOG.md"\n${sections}\n[changes]\nignore_conventional_commits = true\n\n` +
+        ['git switch -c release', 'bun scripts/release/notes-scope.ts changesets', null, 'bun scripts/release/notes-scope.ts verify']
+          .map((command, i) => (i === 0 ? '[[workflows]]\nname = "prepare-release"\n\n' : '') + `[[workflows.steps]]\ntype = ${command === null ? '"PrepareRelease"' : `"Command"\ncommand = "${command}"`}\n`)
+          .join('\n'),
+    )
+    writeFileSync(join(dir, 'package.json'), '{"name":"x","version":"0.1.0"}\n')
+    writeFileSync(join(dir, 'CHANGELOG.md'), '# Changelog\n\n## 0.1.0\n\n- init\n')
+    git('init', '-q', '-b', 'main')
+    git('add', '.')
+    git('commit', '-q', '-m', 'chore: base')
+    git('tag', 'v0.1.0')
+    DESCRIPTIONS.forEach((description, i) => {
+      mkdirSync(join(dir, 'apps/worker'), { recursive: true })
+      writeFileSync(join(dir, `apps/worker/f${i}.ts`), 'changed\n')
+      git('add', '.')
+      git('commit', '-q', '-m', `feat: ${description}`)
+    })
+    const prepared = run(['knope', 'prepare-release'])
+    expect(prepared.output).not.toContain('missing or duplicated')
+    expect(prepared.output).toContain(`All ${DESCRIPTIONS.length} release-note entries are in CHANGELOG.md exactly as expected`)
+    expect(prepared.passed).toBe(true)
+    const notes = readFileSync(join(dir, 'CHANGELOG.md'), 'utf8')
+    expect(notes).toContain('- \\#3729 rules 1–3 — replay path (part of #3729) (#4037)')
+    expect(notes).toContain('- \\## two hashes')
+    expect(notes).toContain('- - dash')
+    expect(notes.match(/^- /gm)).toHaveLength(DESCRIPTIONS.length + 1) // + the 0.1.0 bullet
+  })
+})
