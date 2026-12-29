@@ -6,7 +6,7 @@
  * revokes future access through the server and cannot invalidate a wrap the
  * user already copied.
  */
-import type { ErasureService } from '../services/erasure'
+import { ENVELOPE_REVOCATION_BATCH, type ErasureService } from '../services/erasure'
 import { createLogger } from './logger'
 import { trackWorkerTick, WORKER_TICK_INTERVAL_MS } from '../metrics/worker-liveness'
 
@@ -18,28 +18,21 @@ const CHECK_INTERVAL_MS = WORKER_TICK_INTERVAL_MS['envelope-revocation']
 let intervalId: ReturnType<typeof setInterval> | null = null
 
 interface EnvelopeRevocationWorkerOpts {
-  erasureService: Pick<
-    ErasureService,
-    'getQueuedEnvelopeRevocationJobs' | 'recordEnvelopeRevocationAttempt' | 'processEnvelopeRevocationJob'
-  >
+  erasureService: Pick<ErasureService, 'claimEnvelopeRevocationJob' | 'processEnvelopeRevocationJob'>
 }
 
 /**
- * One tick: the next batch of queued jobs, each attempted in turn. The batch is
- * the least recently attempted jobs first (`getQueuedEnvelopeRevocationJobs`), and
- * each is stamped before it runs, so jobs that keep failing queue behind the rest
- * rather than taking every slot (#4121).
+ * One tick: up to a batch of queued jobs, each claimed immediately before it runs
+ * (`claimEnvelopeRevocationJob`), so another instance's tick takes different jobs
+ * and a claim only has to outlast the one job it covers (#4207).
  */
 export function envelopeRevocationTick(opts: EnvelopeRevocationWorkerOpts): Promise<void> {
   return trackWorkerTick('envelope-revocation', async () => {
-    const jobs = await opts.erasureService.getQueuedEnvelopeRevocationJobs()
-    if (jobs.length === 0) return
+    for (let taken = 0; taken < ENVELOPE_REVOCATION_BATCH; taken++) {
+      const job = await opts.erasureService.claimEnvelopeRevocationJob()
+      if (!job) return
 
-    logger.info('Processing envelope revocation jobs', { count: jobs.length })
-
-    for (const job of jobs) {
       try {
-        await opts.erasureService.recordEnvelopeRevocationAttempt(job.id)
         await opts.erasureService.processEnvelopeRevocationJob(job.id)
         logger.info('Envelope revocation job complete', {
           jobId: job.id,
@@ -49,7 +42,7 @@ export function envelopeRevocationTick(opts: EnvelopeRevocationWorkerOpts): Prom
       } catch (err) {
         logger.error('Envelope revocation job failed', {
           jobId: job.id,
-          attempts: job.attempts + 1,
+          attempts: job.attempts,
           error: err,
         })
       }

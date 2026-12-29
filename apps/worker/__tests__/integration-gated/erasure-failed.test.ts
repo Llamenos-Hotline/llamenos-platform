@@ -44,7 +44,7 @@ import type { IncidentNotifier } from '../../services/incidents'
 import type { HubShredService } from '../../services/hub-shred'
 import { erasureExpiryTick } from '../../lib/erasure-expiry-worker'
 import { envelopeRevocationTick } from '../../lib/envelope-revocation-worker'
-import { ENVELOPE_REVOCATION_BATCH } from '../../services/erasure'
+import { ENVELOPE_REVOCATION_BATCH, ENVELOPE_REVOCATION_CLAIM_MS } from '../../services/erasure'
 
 const fresh = freshHubDb('erasure_failed')
 
@@ -610,19 +610,44 @@ describe('the envelope-revocation queue is worked in turn, and a job stuck too l
     for (const id of stuck) expect((await jobRow(id)).attempts, `job ${id} was attempted`).toBeGreaterThanOrEqual(1)
   })
 
-  it('takes the least recently attempted job first, then the oldest', async () => {
+  it('two ticks running at once process each job exactly once (#4207)', async () => {
+    const hubId = await createHub()
+    // Both kinds: jobs that complete, and jobs that stay queued after their attempt.
+    const jobIds: string[] = []
+    for (let i = 0; i < 3; i++) jobIds.push(await queuedJob(hubId, { userId: await user([hubId]), ageSeconds: 600 - i }))
+    for (let i = 0; i < 3; i++) jobIds.push(await queuedJob(hubId, { ageSeconds: 300 - i }))
+    const processed = vi.spyOn(services.erasure, 'processEnvelopeRevocationJob')
+    try {
+      await Promise.all([tickRevocation(), tickRevocation()])
+      expect(processed.mock.calls.map(([id]) => id).sort()).toEqual([...jobIds].sort())
+    } finally {
+      processed.mockRestore()
+    }
+    for (const id of jobIds) expect((await jobRow(id)).attempts, `job ${id}`).toBe(1)
+  })
+
+  it('claims the least recently attempted job first, then the oldest, and none twice while its claim holds', async () => {
     const hubId = await createHub()
     const oldest = await queuedJob(hubId, { ageSeconds: 900 })
     const middle = await queuedJob(hubId, { ageSeconds: 600 })
     const newest = await queuedJob(hubId, { ageSeconds: 300 })
-    expect((await services.erasure.getQueuedEnvelopeRevocationJobs()).map((j) => j.id)).toEqual([oldest, middle, newest])
-
-    // The oldest is attempted: it goes behind the two that have not been.
-    await services.erasure.recordEnvelopeRevocationAttempt(oldest)
-    expect((await services.erasure.getQueuedEnvelopeRevocationJobs()).map((j) => j.id)).toEqual([middle, newest, oldest])
+    const claim = async () => (await services.erasure.claimEnvelopeRevocationJob())?.id ?? null
+    expect([await claim(), await claim(), await claim()]).toEqual([oldest, middle, newest])
+    expect(await claim(), 'every job is claimed').toBeNull()
     const attempted = await jobRow(oldest)
     expect(attempted.attempts).toBe(1)
     expect(attempted.lastAttemptedAt).toBeInstanceOf(Date)
+
+    // Two claims lapse (a failed attempt, or a dead worker): the longest-unattempted is taken first.
+    const lapse = (id: string, extraMs: number) =>
+      fresh.db
+        .update(schema.envelopeRevocationJobs)
+        .set({ lastAttemptedAt: sql`NOW() - make_interval(secs => ${(ENVELOPE_REVOCATION_CLAIM_MS + extraMs) / 1000})` })
+        .where(eq(schema.envelopeRevocationJobs.id, id))
+    await lapse(oldest, 1_000)
+    await lapse(newest, 60_000)
+    expect([await claim(), await claim(), await claim()]).toEqual([newest, oldest, null])
+    expect((await jobRow(newest)).attempts).toBe(2)
   })
 
   it('a job queued past the threshold opens an incident for the hub\'s erasure admins, and only they are told', async () => {

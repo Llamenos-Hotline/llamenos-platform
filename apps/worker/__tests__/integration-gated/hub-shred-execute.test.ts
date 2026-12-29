@@ -20,6 +20,7 @@ import { encryptCallRecordForStorage, encryptMessageForStorage } from '../../lib
 // Rust wire format. Unwrap-after-shred throwing is meaningful either way.
 vi.mock('@llamenos/crypto/ffi', async () => await import('../mocks/llamenos-crypto-ffi'))
 import { erasureExpiryTick } from '../../lib/erasure-expiry-worker'
+import { envelopeRevocationTick } from '../../lib/envelope-revocation-worker'
 import { ErasureService } from '../../services/erasure'
 import { GroupKeysService } from '../../services/group-keys'
 import { SealedFilesService } from '../../services/sealed-files'
@@ -405,7 +406,7 @@ describe('HubShredService.execute', () => {
 
         // Back up: the envelope-revocation worker's job takes the mirrors...
         blob.state.up = true
-        for (const job of await fresh.erasure.getQueuedEnvelopeRevocationJobs()) await fresh.erasure.processEnvelopeRevocationJob(job.id)
+        await envelopeRevocationTick({ erasureService: fresh.erasure })
         expect((await markers(hubId))[0]!.status).toBe('completed')
         expect(mirrors.some(k => blob.objects.has(k))).toBe(false)
         // ...and the periodic cleanup's collector the segments, with the hub row,
