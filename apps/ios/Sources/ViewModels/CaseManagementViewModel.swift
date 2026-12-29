@@ -267,7 +267,14 @@ final class CaseManagementViewModel {
             guard isCurrentInitialLoad(epoch) else { return }
             // No hub to browse is an empty list, not a failure to load one (#2405, #2461);
             // a hub list that could not be read is the failure to report (#2478, #2565).
-            loadState = APIError.isNoHub(error) ? .ready : .failed(error.localizedDescription)
+            guard APIError.isNoHub(error) else {
+                loadState = .failed(error.localizedDescription)
+                return
+            }
+            // The rows on screen belong to a hub that is no longer active: `loadRecords()`
+            // asks nothing with no hub and clears them (#2478).
+            loadState = .ready
+            await loadRecords()
             return
         }
 

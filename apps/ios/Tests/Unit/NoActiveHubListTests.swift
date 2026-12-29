@@ -501,6 +501,65 @@ private final class HubACaseSchemaStubURLProtocol: URLProtocol {
     override func stopLoading() {}
 }
 
+/// Hub A's events and cases on screen when the hub is lost (#2478, #4183): the reload asks
+/// nothing, and the rows it was showing are another hub's — they must go.
+@MainActor
+final class CaseSchemaRowsClearTests: XCTestCase {
+
+    override func tearDown() {
+        UserDefaults.standard.removeObject(forKey: "activeHubId")
+        super.tearDown()
+    }
+
+    private func makeAPI() throws -> (APIService, HubContext) {
+        UserDefaults.standard.removeObject(forKey: "activeHubId")
+        HubACaseSchemaStubURLProtocol.reset()
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [HubACaseSchemaStubURLProtocol.self]
+        let hubContext = HubContext()
+        hubContext.setActiveHub("hub-A")
+        let api = APIService(
+            cryptoService: CryptoService(),
+            hubContext: hubContext,
+            sessionConfiguration: configuration
+        )
+        try api.configure(hubURLString: "https://\(HubACaseSchemaStubURLProtocol.host)")
+        return (api, hubContext)
+    }
+
+    func testEventTypesAndEventsOfHubAAreGoneOnceTheHubIsCleared() async throws {
+        let (api, hubContext) = try makeAPI()
+        let viewModel = EventsViewModel(apiService: api, cryptoService: CryptoService())
+        await viewModel.loadInitial()
+        XCTAssertEqual(viewModel.eventEntityTypes.map(\.id), ["et-event"], "precondition: hub A's types are loaded")
+
+        hubContext.clearActiveHub()
+        HubACaseSchemaStubURLProtocol.reset()
+        await viewModel.loadInitial()
+
+        XCTAssertEqual(viewModel.loadState, .ready)
+        XCTAssertTrue(viewModel.eventEntityTypes.isEmpty)
+        XCTAssertTrue(viewModel.events.isEmpty)
+        XCTAssertEqual(HubACaseSchemaStubURLProtocol.requests(), [])
+    }
+
+    func testCaseTypesOfHubAAreGoneOnceTheHubIsCleared() async throws {
+        let (api, hubContext) = try makeAPI()
+        let viewModel = CaseManagementViewModel(apiService: api, cryptoService: CryptoService())
+        await viewModel.loadInitial()
+        XCTAssertFalse(viewModel.entityTypes.isEmpty, "precondition: hub A's types are loaded")
+
+        hubContext.clearActiveHub()
+        HubACaseSchemaStubURLProtocol.reset()
+        await viewModel.loadInitial()
+
+        XCTAssertEqual(viewModel.loadState, .ready)
+        XCTAssertTrue(viewModel.entityTypes.isEmpty)
+        XCTAssertTrue(viewModel.records.isEmpty)
+        XCTAssertEqual(HubACaseSchemaStubURLProtocol.requests(), [])
+    }
+}
+
 /// With a hub active, every case-schema list is that hub's (#4183): the screens still list
 /// the hub's types, and nothing asks the unscoped route that answers every hub's.
 @MainActor

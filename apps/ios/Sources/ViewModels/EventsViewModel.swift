@@ -131,7 +131,14 @@ final class EventsViewModel {
             guard !Task.isCancelled else { return }
             // No hub to browse is an empty list, not a failure to load one (#2405, #2461);
             // a hub list that could not be read is the failure to report (#2478, #2565).
-            loadState = APIError.isNoHub(error) ? .ready : .failed(error.localizedDescription)
+            guard APIError.isNoHub(error) else {
+                loadState = .failed(error.localizedDescription)
+                return
+            }
+            // Whatever is on screen belongs to a hub that is no longer active (#2478).
+            events = []
+            totalEvents = 0
+            loadState = .ready
             return
         }
 
