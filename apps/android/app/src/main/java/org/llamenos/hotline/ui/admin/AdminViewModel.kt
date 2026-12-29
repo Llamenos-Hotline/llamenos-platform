@@ -38,6 +38,10 @@ import org.llamenos.hotline.model.IvrLanguages
 import org.llamenos.hotline.model.ShiftResponse
 import org.llamenos.hotline.model.ShiftsListResponse
 import org.llamenos.protocol.CreateInviteBody
+import org.llamenos.protocol.RetentionSettingsResponse
+import org.llamenos.protocol.SharedRetentionFloorsResponseCategory
+import org.llamenos.protocol.UpdateRetentionBody
+import org.llamenos.protocol.UpdateRetentionBodySetting
 import org.llamenos.protocol.CreateShiftBody
 import org.llamenos.protocol.FallbackGroup
 import org.llamenos.protocol.UpdateShiftBody
@@ -106,6 +110,9 @@ data class RetentionCategoryEntry(
     var retentionDays: Int?,
     val minRetentionDays: Int? = null,
 )
+
+private fun RetentionSettingsResponse.toEntries(): List<RetentionCategoryEntry> =
+    settings.map { RetentionCategoryEntry(category = it.category.value, retentionDays = it.retentionDays) }
 
 /**
  * Defaults and ranges for the settings the server really has, mirroring the
@@ -1731,19 +1738,11 @@ class AdminViewModel @Inject constructor(
         viewModelScope.launch {
             _uiState.update { it.copy(isLoadingRetention = true, retentionError = null) }
             try {
-                val response = apiService.request<Map<String, Any?>>(
-                    "GET", "/api/retention",
+                val response = apiService.request<RetentionSettingsResponse>(
+                    "GET", apiService.activeHubPath("/api/retention"),
                 )
-                val categories = (response["categories"] as? List<*>)?.mapNotNull { rawEntry ->
-                    val entry = rawEntry as? Map<*, *> ?: return@mapNotNull null
-                    RetentionCategoryEntry(
-                        category = entry["category"] as? String ?: "",
-                        retentionDays = (entry["retentionDays"] as? Number)?.toInt(),
-                        minRetentionDays = (entry["minRetentionDays"] as? Number)?.toInt(),
-                    )
-                } ?: emptyList()
                 _uiState.update {
-                    it.copy(isLoadingRetention = false, retentionCategories = categories)
+                    it.copy(isLoadingRetention = false, retentionCategories = response.toEntries())
                 }
             } catch (e: Exception) {
                 _uiState.update {
@@ -1770,9 +1769,25 @@ class AdminViewModel @Inject constructor(
         viewModelScope.launch {
             _uiState.update { it.copy(isSavingRetention = true, retentionError = null) }
             try {
-                val body = mapOf("categories" to _uiState.value.retentionCategories)
-                apiService.requestNoContent("PATCH", "/api/retention", body)
-                _uiState.update { it.copy(isSavingRetention = false) }
+                val body = UpdateRetentionBody(
+                    settings = _uiState.value.retentionCategories.mapNotNull { entry ->
+                        entry.retentionDays?.let { days ->
+                            UpdateRetentionBodySetting(
+                                category = SharedRetentionFloorsResponseCategory.entries.first { it.value == entry.category },
+                                retentionDays = days,
+                            )
+                        }
+                    },
+                )
+                val saved = apiService.request<RetentionSettingsResponse>(
+                    "PATCH", apiService.activeHubPath("/api/retention"), body,
+                )
+                _uiState.update {
+                    it.copy(
+                        isSavingRetention = false,
+                        retentionCategories = saved.toEntries(),
+                    )
+                }
             } catch (e: Exception) {
                 _uiState.update {
                     it.copy(
