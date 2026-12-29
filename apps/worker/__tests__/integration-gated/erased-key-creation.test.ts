@@ -16,14 +16,16 @@
  */
 import '../../db/pg-array-patch'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
-import { eq, inArray } from 'drizzle-orm'
+import { eq, inArray, sql } from 'drizzle-orm'
 import * as schema from '../../db/schema'
 import { erasedActorMarker } from '../../lib/crypto'
 import { sampleIdentities } from '../../lib/sample-identities'
 import { hexToBytes } from '@shared/encoding'
 import { AuditService } from '../../services/audit'
 import { IdentityService } from '../../services/identity'
-import { ErasedIdentityError } from '../../services/service-error'
+import { ErasedIdentityError, ServiceError } from '../../services/service-error'
+import { auditKeyLockKey } from '../../services/erased-actors'
+import { hubRolesCacheLockKey } from '../../services/hub-chain'
 import { storedInvite } from '../helpers/signed-invite'
 import { insertHubFounder } from '../helpers/hub-founder'
 
@@ -58,6 +60,26 @@ const usersNamed = (...pubkeys: string[]) =>
   fresh.db.select().from(schema.users).where(inArray(schema.users.pubkey, pubkeys))
 
 const markerRows = () => fresh.db.select().from(schema.erasedActors)
+
+async function advisoryWaiters(key: string, mode: 'ExclusiveLock' | 'ShareLock' = 'ExclusiveLock'): Promise<number> {
+  const [row] = await fresh.raw<{ waiting: number }[]>`
+    SELECT count(*)::int AS waiting FROM pg_locks
+    WHERE locktype = 'advisory' AND NOT granted AND mode = ${mode}
+      AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
+      AND objsubid = 1
+      AND classid::bigint = ((hashtext(${key})::bigint >> 32) & 4294967295)
+      AND objid::bigint = (hashtext(${key})::bigint & 4294967295)`
+  return row?.waiting ?? 0
+}
+
+async function until(probe: () => Promise<boolean>, timeoutMs = 15_000): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs
+  while (Date.now() < deadline) {
+    if (await probe()) return true
+    await new Promise(resolve => setTimeout(resolve, 20))
+  }
+  return false
+}
 
 async function refused(promise: Promise<unknown>): Promise<void> {
   await expect(promise).rejects.toBeInstanceOf(ErasedIdentityError)
@@ -232,6 +254,141 @@ describe('a hub purge marks the users it deletes as erased (#4185)', () => {
 
     expect(await usersNamed(stays)).toHaveLength(1)
   })
+
+  it('keeps an account that is pending in another hub, and leaves that pending membership', async () => {
+    const purged = await createHub()
+    const joined = await createHub()
+    const pending = await memberOnly(purged)
+    await fresh.db.insert(schema.hubPendingMembers).values({
+      hubId: joined,
+      pubkey: pending,
+      bundles: ['role-volunteer'],
+      anchorSeq: 1,
+      anchorHash: 'a'.repeat(64),
+    })
+
+    await fresh.hubs.purgeHub(purged, noRecordings)
+
+    const [survivor] = await usersNamed(pending)
+    expect(survivor.status).toBe('active')
+    expect(survivor.hubRoles).toEqual([])
+    expect((await markerRows()).map(m => m.actorHash)).not.toContain(erasedActorMarker(pending, HMAC_SECRET))
+    expect(await fresh.db.select().from(schema.hubPendingMembers).where(eq(schema.hubPendingMembers.pubkey, pending))).toHaveLength(1)
+  })
+
+  it('keeps an account with a global role other than super-admin', async () => {
+    const hub = await createHub()
+    const reviewer = await memberOnly(hub, { roles: ['role-reviewer'] })
+
+    await fresh.hubs.purgeHub(hub, noRecordings)
+
+    const [survivor] = await usersNamed(reviewer)
+    expect(survivor.roles).toEqual(['role-reviewer'])
+    expect(survivor.hubRoles).toEqual([])
+    expect((await markerRows()).map(m => m.actorHash)).not.toContain(erasedActorMarker(reviewer, HMAC_SECRET))
+  })
+
+  it('sees an other-hub grant that was already in flight when the purge began', async () => {
+    const purged = await createHub()
+    const joined = await createHub()
+    const pubkey = await memberOnly(purged)
+    const cacheKey = hubRolesCacheLockKey(pubkey)
+    let release!: () => void
+    const gate = new Promise<void>(resolve => { release = resolve })
+    let locked!: () => void
+    const holding = new Promise<void>(resolve => { locked = resolve })
+
+    const grant = fresh.raw.begin(async (tx) => {
+      await tx`SELECT pg_advisory_xact_lock(hashtext(${cacheKey}))`
+      locked()
+      await gate
+      await tx`SELECT pubkey FROM users WHERE pubkey = ${pubkey} FOR UPDATE`
+      await tx`
+        UPDATE users
+        SET hub_roles = hub_roles || ${tx.json([{ hubId: joined, roleIds: ['role-volunteer'] }])}::jsonb
+        WHERE pubkey = ${pubkey}`
+    })
+    await holding
+
+    let purgeSettled = false
+    const purge = fresh.hubs.purgeHub(purged, noRecordings).then(() => { purgeSettled = true })
+    const parked = await until(async () => purgeSettled || await advisoryWaiters(cacheKey) === 1)
+    release()
+
+    const [granted, completed] = await Promise.allSettled([grant, purge])
+    expect(granted.status).toBe('fulfilled')
+    expect(completed.status).toBe('fulfilled')
+    expect(parked, 'the purge reached the cache lock before the grant was released').toBe(true)
+    expect(purgeSettled).toBe(true)
+    const [survivor] = await usersNamed(pubkey)
+    expect(survivor.hubRoles).toEqual([{ hubId: joined, roleIds: ['role-volunteer'] }])
+    expect((await markerRows()).map(m => m.actorHash)).not.toContain(erasedActorMarker(pubkey, HMAC_SECRET))
+  })
+})
+
+describe('erasure and account creation take the identity lock before the user row', () => {
+  it('a second-hub invite redemption and an erasure of the same account both complete', async () => {
+    const pubkey = freshKey()
+    await fresh.db.insert(schema.users).values({ pubkey })
+    const code = await invite(await createHub())
+    const identityKey = auditKeyLockKey(pubkey)
+    let release!: () => void
+    const gate = new Promise<void>(resolve => { release = resolve })
+    let locked!: () => void
+    const holding = new Promise<void>(resolve => { locked = resolve })
+    const holder = fresh.raw.begin(async (tx) => {
+      await tx`SELECT pg_advisory_xact_lock(hashtext(${identityKey}))`
+      locked()
+      await gate
+    })
+    await holding
+
+    let redeemSettled = false
+    const redeeming = fresh.identity.redeemInvite({ code, pubkey }).then(() => { redeemSettled = true })
+    const redeemParked = await until(async () => redeemSettled || await advisoryWaiters(identityKey, 'ShareLock') === 1)
+
+    let erasureSettled = false
+    const erasing = fresh.erasure.executeErasure(pubkey, 'system', 'race', fresh.audit).then(() => { erasureSettled = true })
+    const erasureParked = await until(async () => erasureSettled || await advisoryWaiters(identityKey) === 1)
+    release()
+
+    const [held, redeemed, erased] = await Promise.allSettled([holder, redeeming, erasing])
+    expect(held.status).toBe('fulfilled')
+    expect(redeemParked, 'the redemption queued for the identity lock first').toBe(true)
+    expect(erasureParked, 'the erasure queued for the identity lock second').toBe(true)
+    expect(redeemed.status, redeemed.status === 'rejected' ? String(redeemed.reason) : 'redeemed').toBe('fulfilled')
+    expect(erased.status, erased.status === 'rejected' ? String(erased.reason) : 'erased').toBe('fulfilled')
+    expect(erasureSettled).toBe(true)
+  })
+})
+
+describe('erasing a key that never had an account', () => {
+  it('is refused and leaves no marker', async () => {
+    const ghost = freshKey()
+    const refusal = fresh.erasure.executeErasure(ghost, 'system', 'mistyped key', fresh.audit)
+
+    await expect(refusal).rejects.toBeInstanceOf(ServiceError)
+    await expect(refusal).rejects.toMatchObject({ status: 404 })
+    expect((await markerRows()).map(m => m.actorHash)).not.toContain(erasedActorMarker(ghost, HMAC_SECRET))
+    expect(JSON.stringify(await fresh.db.select().from(schema.auditLog).where(eq(schema.auditLog.action, 'userErasureExecuted')))).not.toContain(ghost)
+  })
+
+  it('still completes a real executing request whose subject a hub purge already removed', async () => {
+    const hub = await createHub()
+    const pubkey = freshKey()
+    await fresh.db.insert(schema.users).values({ pubkey, hubRoles: [{ hubId: hub, roleIds: ['role-volunteer'] }] as never })
+    const [request] = await fresh.db.insert(schema.erasureRequests).values({
+      scope: 'user', userId: pubkey, requestedBy: pubkey, executeAt: new Date(), status: 'executing', attempts: 1,
+    }).returning()
+    await fresh.hubs.purgeHub(hub, { eraseForHub: async () => {} })
+
+    await expect(fresh.erasure.executeErasure(
+      pubkey, 'system', 'queued before the purge', fresh.audit, 'anonymize', { id: request.id, attempt: 1 },
+    )).resolves.toEqual({ envelopeRevocationJobIds: [] })
+
+    const [after] = await fresh.db.select().from(schema.erasureRequests).where(eq(schema.erasureRequests.id, request.id))
+    expect(after.status).toBe('completed')
+  })
 })
 
 describe('erasure outcome entries name the request and the marker, never the account (#4206)', () => {
@@ -267,7 +424,8 @@ describe('erasure outcome entries name the request and the marker, never the acc
 
     const [after] = await fresh.db.select().from(schema.erasureRequests).where(eq(schema.erasureRequests.id, row.id))
     const [logged] = await fresh.db.select().from(schema.auditLog).where(eq(schema.auditLog.id, after.failureAuditEntryId!))
-    expect(logged.details).toMatchObject({ requestId: row.id, erasedActor: erasedActorMarker(pubkey, HMAC_SECRET) })
+    expect(logged.details).toMatchObject({ requestId: row.id, subjectMarker: erasedActorMarker(pubkey, HMAC_SECRET) })
+    expect(logged.details).not.toHaveProperty('erasedActor')
     expect(JSON.stringify(logged)).not.toContain(pubkey)
     expect((await fresh.audit.verifyFullChain(undefined)).valid).toBe(true)
   })

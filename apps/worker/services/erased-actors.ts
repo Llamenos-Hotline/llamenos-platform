@@ -20,6 +20,13 @@ export function auditKeyLockKey(userPubkey: string): string {
   return `auditkey:${userPubkey}`
 }
 
+export async function lockIdentityForErasure(
+  tx: Pick<Database, 'execute'>,
+  pubkey: string,
+): Promise<void> {
+  await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${auditKeyLockKey(pubkey)}))`)
+}
+
 /**
  * Record that the identity behind `pubkey` was erased: the keyed marker the erased check reads
  * once the account is gone, and the one every creation path refuses (#4185). Written in the same

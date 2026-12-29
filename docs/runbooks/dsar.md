@@ -198,6 +198,7 @@ refusing an erased key first.
 | `ErasureService.executeErasure`, anonymise mode | ends: row shredded in place | written by `markErasedActor` |
 | `HubService.purgeHub` | ends: deletes the users that belonged only to the purged hub | written by `removeUserRow`, in the purge's transaction |
 | `IdentityService.deleteUser` (the dev surface only) | ends: row deleted | written by `removeUserRow` |
+| `IdentityService.reset`, `IdentityService.testSkipAdminSeed` (the secret-gated dev resets only) | ends: all rows bulk-cleared | deliberately unmarked: a fixture reset is not an account erasure; the reset surface clears its fixture markers separately |
 | `createUser` (admin add), `redeemInvite`, `bootstrapAdmin` | begins | refused |
 | `ensureInit`, `ensurePlatformAdmin`, `ensureSampleAccounts` (the reset, startup and sample seeder) | begins | refused; a startup `ADMIN_PUBKEY` that was erased is logged and not created |
 

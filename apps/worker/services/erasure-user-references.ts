@@ -34,7 +34,7 @@
 import { and, eq, isNull, sql, type SQL } from 'drizzle-orm'
 import type { PgColumn, PgTable } from 'drizzle-orm/pg-core'
 import type { Database } from '../db'
-import { auditKeyLockKey, markErasedActor } from './erased-actors'
+import { lockIdentityForErasure, markErasedActor } from './erased-actors'
 import { ERASED_ACTOR } from './audit'
 import {
   conversations,
@@ -307,7 +307,7 @@ export async function removeUserRow(
 ): Promise<'deleted' | 'kept'> {
   // Exclusive, held to commit: a creation of this key (`assertKeyNotErased`, shared) either
   // commits first, and finds its row removed here, or waits and finds the marker.
-  await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${auditKeyLockKey(userPubkey)}))`)
+  await lockIdentityForErasure(tx, userPubkey)
   await markErasedActor(tx, userPubkey, markerSecret)
   const [link] = await tx
     .select({ id: sigchainLinks.id })

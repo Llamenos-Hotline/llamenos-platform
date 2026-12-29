@@ -23,8 +23,8 @@ const REPO_ROOT = resolve(import.meta.dirname, '../../../..')
 const ROOTS = ['apps/worker', 'src/server']
 const SKIPPED_DIRS = new Set(['node_modules', '__tests__', 'generated'])
 
-type Kind = 'users-delete' | 'users-insert' | 'users-raw-sql'
-interface Site { file: string; fn: string; kind: Kind; hasMarker: boolean; hasLock: boolean; hasRefusal: boolean }
+type Kind = 'users-delete' | 'users-insert' | 'users-raw-sql' | 'users-clear'
+interface Site { file: string; fn: string; kind: Kind; hasMarker: boolean; hasLock: boolean; hasRefusal: boolean; hasPriorRefusal: boolean }
 
 function enclosingFunction(node: ts.Node): ts.Node {
   for (let n: ts.Node | undefined = node.parent; n; n = n.parent) {
@@ -41,14 +41,15 @@ function nameOf(fn: ts.Node): string {
   return (ts.isFunctionDeclaration(fn) || ts.isMethodDeclaration(fn)) && fn.name ? fn.name.getText() : '<module>'
 }
 
-function callsOf(fn: ts.Node): Set<string> {
-  const calls = new Set<string>()
+function callsOf(fn: ts.Node): Map<string, number[]> {
+  const calls = new Map<string, number[]>()
+  const add = (name: string, at: number) => calls.set(name, [...(calls.get(name) ?? []), at])
   const visit = (n: ts.Node) => {
     if (ts.isCallExpression(n)) {
-      calls.add(ts.isPropertyAccessExpression(n.expression) ? n.expression.name.text : n.expression.getText())
+      add(ts.isPropertyAccessExpression(n.expression) ? n.expression.name.text : n.expression.getText(), n.getStart())
     }
     const text = ts.isStringLiteral(n) || ts.isNoSubstitutionTemplateLiteral(n) ? n.text : ts.isTemplateExpression(n) ? n.head.text : undefined
-    if (text && /pg_advisory_xact_lock\(/.test(text)) calls.add('pg_advisory_xact_lock')
+    if (text && /pg_advisory_xact_lock\(/.test(text)) add('pg_advisory_xact_lock', n.getStart())
     ts.forEachChild(n, visit)
   }
   visit(fn)
@@ -61,13 +62,15 @@ export function scanSource(file: string, source: string): Site[] {
   const add = (node: ts.Node, kind: Kind) => {
     const fn = enclosingFunction(node)
     const calls = callsOf(fn)
+    const refusals = [...(calls.get('refuseErasedKey') ?? []), ...(calls.get('assertKeyNotErased') ?? [])]
     sites.push({
       file,
       fn: nameOf(fn),
       kind,
       hasMarker: calls.has('markErasedActor'),
-      hasLock: calls.has('pg_advisory_xact_lock'),
-      hasRefusal: calls.has('refuseErasedKey') || calls.has('assertKeyNotErased'),
+      hasLock: calls.has('pg_advisory_xact_lock') || calls.has('lockIdentityForErasure'),
+      hasRefusal: refusals.length > 0,
+      hasPriorRefusal: refusals.some(at => at < node.getStart()),
     })
   }
   const visit = (node: ts.Node) => {
@@ -76,8 +79,18 @@ export function scanSource(file: string, source: string): Site[] {
       if (table === 'users' && node.expression.name.text === 'delete') add(node, 'users-delete')
       if (table === 'users' && node.expression.name.text === 'insert') add(node, 'users-insert')
     }
-    const sql = ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node) ? node.text : ts.isTemplateExpression(node) ? node.head.text + node.templateSpans.map(s => s.literal.text).join(' ') : undefined
-    if (sql !== undefined && /\b(DELETE\s+FROM|INSERT\s+INTO)\s+"?users"?\b/i.test(sql)) add(node, 'users-raw-sql')
+    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === 'clearTables') {
+      if (node.arguments.some(arg => /(^|[^\w$])(?:schema\.)?users(?![\w$])/.test(arg.getText()))) add(node, 'users-clear')
+    }
+    const sql = ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)
+      ? node.text
+      : ts.isTemplateExpression(node)
+        ? node.head.text + node.templateSpans.map(s => `\${${s.expression.getText()}}${s.literal.text}`).join('')
+        : undefined
+    if (sql !== undefined && (
+      /\b(DELETE\s+FROM|INSERT\s+INTO)\s+"?users"?\b/i.test(sql)
+      || /\b(DELETE\s+FROM|INSERT\s+INTO)\s+\$\{\s*(?:schema\.)?users\s*\}/i.test(sql)
+    )) add(node, 'users-raw-sql')
     ts.forEachChild(node, visit)
   }
   visit(sf)
@@ -113,9 +126,22 @@ describe('the scan itself', () => {
       async function removeUserRow(tx) { await tx.execute(sql\`SELECT pg_advisory_xact_lock(1)\`); await markErasedActor(tx); await tx.delete(users) }
       async function add(db) { await db.transaction(async (tx) => { await this.refuseErasedKey(tx, p); await tx.insert(users).values({}) }) }
     `)
-    expect(good.map(s => [s.fn, s.hasMarker, s.hasLock, s.hasRefusal])).toEqual([
+    expect(good.map(s => [s.fn, s.hasMarker, s.hasLock, s.hasPriorRefusal])).toEqual([
       ['removeUserRow', true, true, false],
       ['add', false, false, true],
+    ])
+  })
+
+  it('finds a bulk clear, an interpolated users table, and a refusal written after the insert', () => {
+    const bad = scanSource('x.ts', `
+      async function reset(tx) { await clearTables(tx, [devices, users]) }
+      async function raw(tx) { await tx.execute(sql\`DELETE FROM \${users}\`) }
+      async function add(tx) { await tx.insert(users).values({}); await assertKeyNotErased(tx, p) }
+    `)
+    expect(bad.map(s => [s.fn, s.kind, s.hasPriorRefusal])).toEqual([
+      ['reset', 'users-clear', false],
+      ['raw', 'users-raw-sql', false],
+      ['add', 'users-insert', false],
     ])
   })
 })
@@ -136,8 +162,18 @@ describe('every path that ends or begins a user row is guarded (#4185)', () => {
   })
 
   it('inserts a users row only after refusing an erased key', () => {
-    const unguarded = allSites.filter(s => s.kind === 'users-insert' && !s.hasRefusal).map(s => `${s.file}:${s.fn}`)
+    const unguarded = allSites.filter(s => s.kind === 'users-insert' && !s.hasPriorRefusal).map(s => `${s.file}:${s.fn}`)
     expect(unguarded).toEqual([])
+  })
+
+  it('bulk-clears users only at the two listed dev resets', () => {
+    const allowed = new Set([
+      'apps/worker/services/identity.ts:reset',
+      'apps/worker/services/identity.ts:testSkipAdminSeed',
+    ])
+    const clears = allSites.filter(s => s.kind === 'users-clear')
+    expect(clears.length).toBe(2)
+    expect(clears.filter(s => !allowed.has(`${s.file}:${s.fn}`)).map(s => `${s.file}:${s.fn}`)).toEqual([])
   })
 
   it('writes no users row through raw SQL', () => {

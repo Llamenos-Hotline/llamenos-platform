@@ -49,7 +49,7 @@ import type {
 import { ErasedIdentityError, ServiceError } from './service-error'
 import { cacheChainRolesOfRegistrant } from './hub-chain'
 import { releaseAssignedConversations, removeUserRow } from './erasure-user-references'
-import { assertKeyNotErased } from './erased-actors'
+import { assertKeyNotErased, lockIdentityForErasure } from './erased-actors'
 import { chainDeviceEncryptionKeys, claimDeviceKeys, DeviceKeyReusedError, DeviceNotInChainError, DEVICE_ADDING_LINKS, namesDevice, revokeDeviceKeys, revokedDeviceKeysAmong, type DeviceKeyClaim } from '../lib/device-key-claims'
 import type { SampleIdentity } from '../lib/sample-identities'
 import { destructiveResetRefusal, type DevSurfacesEnv } from '../lib/dev-surfaces'
@@ -1373,6 +1373,7 @@ export class IdentityService {
    */
   async deleteUser(pubkey: string): Promise<void> {
     await this.db.transaction(async (tx) => {
+      await lockIdentityForErasure(tx, pubkey)
       const [current] = await tx.select().from(users).where(eq(users.pubkey, pubkey)).for('update').limit(1)
       if (!current) return
       await assertInstanceKeepsSuperAdmin(tx, pubkey, 'delete this user')
