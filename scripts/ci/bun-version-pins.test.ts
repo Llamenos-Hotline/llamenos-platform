@@ -206,6 +206,7 @@ describe('one Bun version everywhere (#3865)', () => {
       if (parsed.has(file)) continue // judged by the image test above
       if (file.startsWith('docs/')) continue // historical planning prose, not pins
       if (file === 'scripts/ci/bun-version-pins.test.ts') continue // the guard itself
+      if (file === 'CHANGELOG.md') continue // knope's generated history: a commit subject may name an image (#4216)
       read(file).split('\n').forEach((line, i) => {
         if (line.includes('oven/bun:') && !isComment(line)) unaccounted.push(`${file}:${i + 1}: ${line.trim()}`)
       })
