@@ -20,7 +20,6 @@ import {
   authHeaders,
   createUserViaApi,
   listPlatformAuditLogViaApi,
-  apiPost,
   readJsonResponse,
   simulatedClientIp,
   updateUserViaApi,
