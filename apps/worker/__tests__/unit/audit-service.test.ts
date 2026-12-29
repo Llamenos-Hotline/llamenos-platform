@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest'
-import { AuditService, audit, computeEntryHash } from '@worker/services/audit'
+import { AuditService, EVENT_CATEGORIES, audit, computeEntryHash } from '@worker/services/audit'
 import { ServiceError } from '@worker/services/service-error'
 import { createMockDb } from './mock-db'
 
@@ -656,5 +656,21 @@ describe('AuditService.listForEvidence', () => {
 
     await service.listForEvidence('ev-1', 'hub-1')
     expect(db.select).toHaveBeenCalled()
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Category filter covers every erasure outcome (#4205)
+// ---------------------------------------------------------------------------
+
+describe('EVENT_CATEGORIES', () => {
+  // `ErasureService.markFailed` writes `${hubShred|userErasure}${Refused|Failed}`.
+  const erasureOutcomes = ['hubShred', 'userErasure'].flatMap((subject) =>
+    ['Failed', 'Refused'].map((outcome) => `${subject}${outcome}`),
+  )
+
+  it.each(erasureOutcomes)('%s is returned by a category filter', (action) => {
+    const categories = Object.entries(EVENT_CATEGORIES).filter(([, actions]) => actions.includes(action))
+    expect(categories.map(([name]) => name)).toEqual(['settings'])
   })
 })

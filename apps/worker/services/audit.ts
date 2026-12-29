@@ -83,7 +83,11 @@ export interface AuditCryptoDeps {
 // Event type category mapping (for filtered queries)
 // ---------------------------------------------------------------------------
 
-const EVENT_CATEGORIES: Record<string, string[]> = {
+/**
+ * Exported so a test can hold every action a service writes against it: an action in no
+ * category is invisible when an admin filters the log (#4205).
+ */
+export const EVENT_CATEGORIES: Record<string, string[]> = {
   authentication: [
     'login', 'logout', 'sessionCreated', 'sessionExpired',
     'passkeyRegistered', 'deviceLinked',
@@ -106,7 +110,7 @@ const EVENT_CATEGORIES: Record<string, string[]> = {
     'ivrUpdated', 'customFieldsUpdated', 'spamSettingsUpdated',
     'callSettingsUpdated', 'callHistoryAccessUpdated', 'mockTelephonyToggled',
     'providerRecordingPostureEnforced', 'sipTrunkProvisioned',
-    'hubShredFailed', 'hubChainLinkAppended', 'hubRestoreHoldLifted', 'groupGrantsStored', 'sealedHeaderRewrapped', 'sealedHeadersPruned', 'seededRoleReset',
+    'hubShredFailed', 'hubShredRefused', 'userErasureFailed', 'userErasureRefused', 'hubChainLinkAppended', 'hubRestoreHoldLifted', 'groupGrantsStored', 'sealedHeaderRewrapped', 'sealedHeadersPruned', 'seededRoleReset',
   ],
   shifts: [
     'shiftCreated', 'shiftUpdated', 'shiftDeleted',
