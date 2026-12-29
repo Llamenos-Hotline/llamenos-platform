@@ -2,21 +2,6 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { homedir, tmpdir, userInfo } from 'node:os'
 import { join, resolve } from 'node:path'
 
-/*
- * The single resolution point every fleet STATE path below derives from.
- * `FLEET_HOME` overrides `homedir()` — deliberately not a per-path override,
- * because this box runs both the real fleet and this test suite: a path that
- * resolved its own `homedir()` independently would silently escape the
- * override the moment someone added a new state file and forgot to route it
- * through here, and an isolation that some paths honour and others don't is
- * worse than no isolation at all (it looks safe while leaking). The test
- * suite points `FLEET_HOME` at a throwaway temp directory (see
- * `vitest.orchestrator.config.ts`) so nothing it does — including the
- * breaker-halt tests, which write the real halt file by design — can ever
- * touch `$HOME/.llamenos-fleet-disabled` on a box that is also running a
- * live fleet. Unset in production, this resolves to the real `homedir()`
- * exactly as before.
- */
 /** True when this process is a test run (vitest sets `VITEST`, and both vitest
  *  and `bun test` set `NODE_ENV=test`), whichever runner started it. */
 export function isTestProcess(env: NodeJS.ProcessEnv): boolean {
@@ -24,22 +9,32 @@ export function isTestProcess(env: NodeJS.ProcessEnv): boolean {
 }
 
 /**
+ * The single resolution point every fleet STATE path below derives from:
  * `FLEET_HOME`, else the real home directory — except in a test process, which
  * can never resolve fleet state to the real home directory (#4162).
  *
- * `vitest.orchestrator.config.ts` sets `FLEET_HOME` for the orchestrator suite,
- * but that is one runner's configuration: `bun test`, a bare `vitest`, or any
- * other config that reaches a file importing this module resolves it to the real
- * home, and `killswitch.test.ts` deletes `resumed-at`, `halt-reason.txt` and the
- * halt file in its setup. A guard that relies on the right runner being used is
- * the same gap as a path that forgets to go through `FLEET_HOME_DIR`, so it lives
- * here, at the one resolution point:
+ * `FLEET_HOME` is deliberately not a per-path override, because this box runs
+ * both the real fleet and this test suite: a path that resolved its own
+ * `homedir()` independently would silently escape the override the moment
+ * someone added a new state file and forgot to route it through here, and an
+ * isolation that some paths honour and others don't is worse than no isolation
+ * at all (it looks safe while leaking).
+ *
+ * `vitest.orchestrator.config.ts` points `FLEET_HOME` at a throwaway temp
+ * directory, so nothing the orchestrator suite does — including the breaker-halt
+ * tests, which write the real halt file by design — touches the live fleet's
+ * `.llamenos-fleet-disabled`. That is one runner's configuration, though:
+ * `bun test`, a bare `vitest`, or any other config that reaches a file importing
+ * this module would resolve it to the real home, and `killswitch.test.ts` deletes
+ * `resumed-at`, `halt-reason.txt` and the halt file in its setup. A guard that
+ * relies on the right runner being used is the same gap as a path that forgets to
+ * go through `FLEET_HOME_DIR`, so it lives here:
  *   - no `FLEET_HOME` in a test process: state goes to a throwaway directory
  *     (`mkdtemp`, never the real home), so a suite that merely imports this
  *     module through `config.ts` keeps working and nothing it does is shared;
  *   - `FLEET_HOME` set to the real home directory in a test process: throws,
  *     because that is a deliberate pointing of the suite at live state.
- * Outside a test process this is `FLEET_HOME ?? home`, exactly as before.
+ * Outside a test process this is `FLEET_HOME ?? home`.
  */
 export function resolveFleetHome(
   env: NodeJS.ProcessEnv,

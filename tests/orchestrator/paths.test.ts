@@ -22,7 +22,10 @@ afterAll(cleanupTmpDirs)
  * pointing it at a SECOND, different temp dir here and re-evaluating the
  * module fresh.
  */
-const HOMES = { home: '/home/fleet', realHome: '/home/fleet' }
+// `resolveFleetHome` compares only what it is handed, so the account home here is a
+// stand-in: it is "the real home" because it is passed as `realHome`.
+const ACCOUNT_HOME = '/srv/accounts/fleet'
+const HOMES = { home: ACCOUNT_HOME, realHome: ACCOUNT_HOME }
 
 describe('FLEET_HOME — single resolution point for fleet state paths', () => {
   const originalFleetHome = process.env['FLEET_HOME']
@@ -80,7 +83,7 @@ describe('FLEET_HOME — single resolution point for fleet state paths', () => {
   // behaviour, unchanged). Inside one it must never be: `resumed-at`, the halt file
   // and the ledger there are the live fleet's.
   it('outside a test process, an unset FLEET_HOME falls back to the real home directory', () => {
-    expect(resolveFleetHome({}, HOMES, () => { throw new Error('no scratch dir expected') })).toBe('/home/fleet')
+    expect(resolveFleetHome({}, HOMES, () => { throw new Error('no scratch dir expected') })).toBe(ACCOUNT_HOME)
     expect(resolveFleetHome({ FLEET_HOME: '/srv/f' }, HOMES, () => '/unused')).toBe('/srv/f')
   })
 
@@ -98,14 +101,14 @@ describe('FLEET_HOME — single resolution point for fleet state paths', () => {
     ['vitest', { VITEST: 'true' }],
     ['bun test', { NODE_ENV: 'test' }],
   ])('a %s process whose FLEET_HOME is the real home directory is refused', (_runner, env) => {
-    expect(() => resolveFleetHome({ ...env, FLEET_HOME: '/home/fleet/' }, HOMES, () => '/tmp/x'))
+    expect(() => resolveFleetHome({ ...env, FLEET_HOME: `${ACCOUNT_HOME}/` }, HOMES, () => '/tmp/x'))
       .toThrow(/real home directory/)
   })
 
   // The runtime-sync suite runs the wrapper with HOME and FLEET_HOME both set to one
   // throwaway directory; that is isolation, not a leak, and must not trip the guard.
   it('a test process whose HOME was moved to a throwaway FLEET_HOME is accepted', () => {
-    expect(resolveFleetHome({ VITEST: 'true', FLEET_HOME: '/tmp/state' }, { home: '/tmp/state', realHome: '/home/fleet' }, () => '/tmp/x'))
+    expect(resolveFleetHome({ VITEST: 'true', FLEET_HOME: '/tmp/state' }, { home: '/tmp/state', realHome: ACCOUNT_HOME }, () => '/tmp/x'))
       .toBe('/tmp/state')
   })
 
