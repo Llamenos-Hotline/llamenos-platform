@@ -22,6 +22,7 @@ import {
   retentionPlatformFloors,
   securityEvents,
 } from '../db/schema'
+import { auditKeyLockKey, forgetErasedActors, markErasedActor } from './erased-actors'
 import { anonymiseUserRow, deleteErasedUserRows, removeUserRow, scrubErasedUserFromOtherRows } from './erasure-user-references'
 import { HubNotFoundError, ServiceError, UnknownAuditActorError } from './service-error'
 import { adminStateOf, assertHubsKeepEffectiveAuthority, assertInstanceKeepsSuperAdmin, listAdminPubkeys, type HubRoleAssignment } from '../lib/hub-admin'
@@ -157,11 +158,6 @@ export interface BlobMirrorDeleter {
   deleteEnvelopeMirrors(fileIds: string[]): Promise<void>
 }
 
-/** Advisory-lock key text guarding one user's audit key (creation, appends, shred). */
-export function auditKeyLockKey(userPubkey: string): string {
-  return `auditkey:${userPubkey}`
-}
-
 /**
  * What the server can say about the actor of an audit append.
  *
@@ -196,6 +192,15 @@ export class ErasureService {
      */
     private readonly markerSecret?: string,
   ) {}
+
+  /**
+   * Forget the erased-actor markers of fixture accounts. For the secret-gated dev surface only: its
+   * teardown removes a sample cast whose keys live for one process, so the next seed can ask for
+   * the same keys. Nothing a real route reaches calls it.
+   */
+  async forgetFixtureMarkers(pubkeys: readonly string[]): Promise<void> {
+    await forgetErasedActors(this.db, pubkeys, this.markerSecret)
+  }
 
   private markerOf(pubkey: string): string {
     if (!this.markerSecret) {
@@ -808,6 +813,9 @@ export class ErasureService {
         // would let it be read as a person goes. The guard above already proved no hub
         // depends on this account as an admin, so emptying hub_roles cannot orphan one.
         await anonymiseUserRow(tx, userId)
+        // The row stays, but the identity is erased: leave the marker every creation path refuses,
+        // as removing the row does, so an erased key reads the same whichever way it ended (#4185).
+        await markErasedActor(tx, userId, this.markerSecret)
       }
 
       await this.scrubSecurityEvents(tx, userId)
@@ -827,14 +835,10 @@ export class ErasureService {
         // A user who has a sigchain is NOT deleted (#3278): the chain is append-only and
         // hub-chain verification takes it as input, so the row stays as the shredded,
         // pubkey-only identity an anonymising erasure leaves. Only a user with no chain goes.
-        if (await removeUserRow(tx, userId) === 'deleted') {
-          // The row was the only record that this pubkey was ever erased. Leave the
-          // keyed marker the erased check reads in its place, in this transaction (#3672).
-          await tx
-            .insert(erasedActors)
-            .values({ actorHash: this.markerOf(userId) })
-            .onConflictDoNothing({ target: erasedActors.actorHash })
-        }
+        //
+        // `removeUserRow` leaves the keyed marker the erased check reads, in this transaction
+        // (#3672): once the row is gone it is the only record that this pubkey was erased.
+        await removeUserRow(tx, userId, this.markerSecret)
       }
 
       // Phase 3: Crypto-shredding
@@ -899,8 +903,11 @@ export class ErasureService {
     // lock this transaction holds until the callback returns. After commit,
     // that self-erasure entry is written with the actor anonymised.
     try {
+      // Names the erased account only by its keyed marker (#4206): the entry stays in an
+      // append-only chain for good, and neither the account id nor the pubkey may be
+      // readable from it. The request id and the marker let an operator tie the two together.
       await auditService.log('userErasureExecuted', executedBy, {
-        targetUserId: userId,
+        erasedActor: this.markerOf(userId),
         justification,
         ...(request ? { requestId: request.id, attempt: request.attempt } : {}),
       })
@@ -1117,8 +1124,9 @@ export class ErasureService {
             stage: failure.stage,
             reason: failure.reason,
             dataChanged: failure.dataChanged,
-            // A person's erasure names no subject, and an error's message can: stage and reason are the whole story there.
-            ...(request.scope === 'hub' ? { detail: failure.detail } : {}),
+            // A person's erasure names its subject only by the keyed marker (#4206), and an
+            // error's message can name more: stage and reason are the whole story there.
+            ...(request.scope === 'hub' ? { detail: failure.detail } : request.userId ? { erasedActor: this.markerOf(request.userId) } : {}),
             ...(failure.residue ? { residue: failure.residue } : {}),
             ...(failure.providerRecordingsRemaining !== undefined ? { providerRecordingsRemaining: failure.providerRecordingsRemaining } : {}),
             ...(failure.providerRecordingsDeleted !== undefined ? { providerRecordingsDeleted: failure.providerRecordingsDeleted } : {}),

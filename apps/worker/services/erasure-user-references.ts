@@ -34,6 +34,7 @@
 import { and, eq, isNull, sql, type SQL } from 'drizzle-orm'
 import type { PgColumn, PgTable } from 'drizzle-orm/pg-core'
 import type { Database } from '../db'
+import { auditKeyLockKey, markErasedActor } from './erased-actors'
 import { ERASED_ACTOR } from './audit'
 import {
   conversations,
@@ -292,12 +293,22 @@ export async function anonymiseUserRow(tx: Pick<Database, 'update'>, userPubkey:
  * rows their foreign-key cascades would have removed are deleted by hand.
  * Nothing is written into the chain and no link is re-anchored or re-signed.
  *
+ * Whichever way the row ends, the identity behind it is gone, so the keyed erased-actor marker
+ * is written in the same transaction (#4185): the row was the only record that this key had
+ * ever existed, and every path that creates a user refuses a marked key. The marker takes the
+ * secret as a required argument, so a caller cannot remove a user without leaving it.
+ *
  * Returns whether the row went (`deleted`) or was kept for the chain (`kept`).
  */
 export async function removeUserRow(
-  tx: Pick<Database, 'select' | 'delete' | 'update'>,
+  tx: Pick<Database, 'select' | 'delete' | 'update' | 'insert' | 'execute'>,
   userPubkey: string,
+  markerSecret: string | undefined,
 ): Promise<'deleted' | 'kept'> {
+  // Exclusive, held to commit: a creation of this key (`assertKeyNotErased`, shared) either
+  // commits first, and finds its row removed here, or waits and finds the marker.
+  await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${auditKeyLockKey(userPubkey)}))`)
+  await markErasedActor(tx, userPubkey, markerSecret)
   const [link] = await tx
     .select({ id: sigchainLinks.id })
     .from(sigchainLinks)

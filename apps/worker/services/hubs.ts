@@ -169,7 +169,15 @@ export const PURGE_HUB_OUTLIVES_HUB_TABLES = ['sealed_file_tombstones'] as const
  * purge) and lookup by phone number.
  */
 export class HubService {
-  constructor(protected db: Database) {}
+  constructor(
+    protected db: Database,
+    /**
+     * HMAC_SECRET: keys the erased-actor marker `purgeHub` leaves for every user it deletes
+     * (#4185). A purge that would delete one without it throws rather than leave the user
+     * reading as one who never existed.
+     */
+    private readonly markerSecret?: string,
+  ) {}
 
   /** When `hubId`'s restore hold lapses, or `null` when it is not held now (#3729 rule 7). */
   async restoreHoldUntil(hubId: string): Promise<Date | null> {
@@ -496,7 +504,18 @@ export class HubService {
    * them the audio could never be found again (#2338). If a recording cannot be
    * deleted this throws and nothing has been removed.
    */
-  async purgeHub(id: string, recordings: SealedRecordingEraser): Promise<{ ok: true }> {
+  async purgeHub(
+    id: string,
+    recordings: SealedRecordingEraser,
+    options: {
+      /**
+       * Accounts that are NOT deleted although they belonged only to this hub. For a caller that
+       * replaces the hub's contents and puts the same accounts back (the sample seeder): a
+       * deleted user is marked erased, and an erased key is never created again (#4185).
+       */
+      keepUsers?: readonly string[]
+    } = {},
+  ): Promise<{ ok: true }> {
     await recordings.eraseForHub(id)
     await this.db.transaction(async (tx) => {
       // 0. Removing a hub changes the set of active hubs: wait for any creation,
@@ -520,8 +539,15 @@ export class HubService {
           WHERE hr->>'hubId' != ${id}
         ) = 0
         AND NOT ('role-super-admin' = ANY(roles))
+        ORDER BY pubkey
       `) as unknown as { pubkey: string }[]
-      for (const { pubkey } of exclusive) await removeUserRow(tx, pubkey)
+      // Removing a user leaves the erased-actor marker in this transaction (#4185): a user the
+      // purge deletes reads as erased afterwards, never as one who did not exist. In pubkey
+      // order, so two purges removing overlapping users take their identity locks in one order.
+      const kept = new Set(options.keepUsers ?? [])
+      for (const { pubkey } of exclusive) {
+        if (!kept.has(pubkey)) await removeUserRow(tx, pubkey, this.markerSecret)
+      }
 
       // 2. Remove this hub from remaining users' hubRoles
       await tx.execute(sql`

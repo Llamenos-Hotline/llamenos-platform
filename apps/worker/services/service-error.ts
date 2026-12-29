@@ -41,3 +41,15 @@ export class UnknownAuditActorError extends ServiceError {
     this.name = 'UnknownAuditActorError'
   }
 }
+
+/**
+ * The key belongs to an identity that was erased, so nothing may be created for it (#4185).
+ * Erasure is final for a key: a person who comes back enrols through a new invite, which
+ * generates a new identity key. There is no override.
+ */
+export class ErasedIdentityError extends ServiceError {
+  constructor() {
+    super(403, 'This identity was erased; enrol with a new key')
+    this.name = 'ErasedIdentityError'
+  }
+}

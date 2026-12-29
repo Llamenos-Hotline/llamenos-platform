@@ -146,9 +146,9 @@ export function createServices(db: Database, opts?: ServicesOpts): Services {
   // Register provider implementations once during service initialization (not at module import)
   registerAllProviders()
 
-  const settingsDomain = createSettingsDomain(db, opts?.serverKek)
+  const settingsDomain = createSettingsDomain(db, opts?.serverKek, opts?.hmacSecret)
   const { hubSettings, roles, customFields } = settingsDomain
-  const identity = new IdentityService(db, opts?.env?.ADMIN_PUBKEY, opts?.serverKek)
+  const identity = new IdentityService(db, opts?.env?.ADMIN_PUBKEY, opts?.serverKek, opts?.hmacSecret)
   const hubShred = new HubShredService(db, opts?.blobStorage)
   const callRecordings = new CallRecordingsService(db, opts?.blobStorage, opts?.serverKek)
   const erasure = new ErasureService(db, {

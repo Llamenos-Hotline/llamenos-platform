@@ -49,6 +49,7 @@ import type {
 import { ServiceError } from './service-error'
 import { cacheChainRolesOfRegistrant } from './hub-chain'
 import { releaseAssignedConversations, removeUserRow } from './erasure-user-references'
+import { assertKeyNotErased } from './erased-actors'
 import { chainDeviceEncryptionKeys, claimDeviceKeys, DeviceKeyReusedError, DeviceNotInChainError, DEVICE_ADDING_LINKS, namesDevice, revokeDeviceKeys, revokedDeviceKeysAmong, type DeviceKeyClaim } from '../lib/device-key-claims'
 import type { SampleIdentity } from '../lib/sample-identities'
 import { destructiveResetRefusal, type DevSurfacesEnv } from '../lib/dev-surfaces'
@@ -422,7 +423,22 @@ export class IdentityService {
    *   the clients that show them). Without it nothing can be sealed or opened, and
    *   a write or read that needs it is refused, never stored or returned in the clear.
    */
-  constructor(protected db: Database, protected adminPubkey?: string, protected serverKek?: string) {}
+  constructor(
+    protected db: Database,
+    protected adminPubkey?: string,
+    protected serverKek?: string,
+    /**
+     * HMAC_SECRET: reads the erased-actor marker. Every path that creates a user refuses a key
+     * whose identity was erased (#4185), and a deployment without the secret cannot tell, so
+     * those paths refuse rather than create.
+     */
+    protected markerSecret?: string,
+  ) {}
+
+  /** Refuse to create a user for an identity key that was erased (#4185). On the creating transaction. */
+  private refuseErasedKey(tx: Pick<Database, 'execute' | 'select'>, pubkey: string): Promise<void> {
+    return assertKeyNotErased(tx, pubkey, this.markerSecret)
+  }
 
   private kekFor(what: string): string {
     if (!this.serverKek) throw new ServiceError(500, `SERVER_KEK is not configured: cannot handle ${what}`)
@@ -716,6 +732,7 @@ export class IdentityService {
    */
   async bootstrapAdmin(pubkey: string): Promise<void> {
     await this.db.transaction(async (tx) => {
+      await this.refuseErasedKey(tx, pubkey)
       // Recording comes first: it takes the settings row, so keys claiming a new
       // instance at the same moment take turns and only one of them records it.
       const first = await this.recordFirstAdmin(tx)
@@ -759,12 +776,15 @@ export class IdentityService {
     // A race condition in test-add-hub-member can create the admin user
     // with role-volunteer; this corrects that on the next ensureInit call
     // (e.g., during test-reset).
-    await this.db.insert(users).values(platformAdminRow(adminPubkey, this.sealName(adminPubkey, DEFAULT_ADMIN_NAME))).onConflictDoUpdate({
-      target: users.pubkey,
-      set: {
-        roles: ['role-super-admin'],
-        active: true,
-      },
+    await this.db.transaction(async (tx) => {
+      await this.refuseErasedKey(tx, adminPubkey)
+      await tx.insert(users).values(platformAdminRow(adminPubkey, this.sealName(adminPubkey, DEFAULT_ADMIN_NAME))).onConflictDoUpdate({
+        target: users.pubkey,
+        set: {
+          roles: ['role-super-admin'],
+          active: true,
+        },
+      })
     })
     await this.recordFirstAdmin(this.db)
   }
@@ -788,45 +808,50 @@ export class IdentityService {
   async ensureSampleAccounts(identities: readonly SampleIdentity[]): Promise<void> {
     const excluded = (column: { name: string }) => sql`excluded.${sql.identifier(column.name)}`
     for (const account of identities) {
-      await this.db.insert(users).values({
-        pubkey: account.pubkey,
-        nameSealed: this.sealName(account.pubkey, account.name),
-        phoneSealed: this.sealPhone(account.pubkey, account.phone),
-        roles: account.roleIds,
-        active: account.name !== 'Fatima Al-Rashid',
-        encryptedSecretKey: '',
-        transcriptionEnabled: true,
-        spokenLanguages: account.spokenLanguages,
-        uiLanguage: 'en',
-        profileCompleted: true,
-        onBreak: false,
-        callPreference: 'phone',
-      }).onConflictDoUpdate({
-        target: users.pubkey,
-        set: {
-          roles: excluded(users.roles),
-          nameSealed: excluded(users.nameSealed),
-          phoneSealed: excluded(users.phoneSealed),
-          webauthnUserHandle: excluded(users.webauthnUserHandle),
-          status: excluded(users.status),
-          availability: excluded(users.availability),
-          onBreak: excluded(users.onBreak),
-          callPreference: excluded(users.callPreference),
-          spokenLanguages: excluded(users.spokenLanguages),
-          uiLanguage: excluded(users.uiLanguage),
-          transcriptionEnabled: excluded(users.transcriptionEnabled),
-          profileCompleted: excluded(users.profileCompleted),
-          active: excluded(users.active),
+      await this.db.transaction(async (tx) => {
+        // The marker is refused; a row left erased and unmarked is the one the dev teardown
+        // keeps for a chain and puts back (below).
+        await assertKeyNotErased(tx, account.pubkey, this.markerSecret, { allowErasedRow: true })
+        await tx.insert(users).values({
+          pubkey: account.pubkey,
+          nameSealed: this.sealName(account.pubkey, account.name),
+          phoneSealed: this.sealPhone(account.pubkey, account.phone),
+          roles: account.roleIds,
+          active: account.name !== 'Fatima Al-Rashid',
           encryptedSecretKey: '',
-          supportedMessagingChannels: excluded(users.supportedMessagingChannels),
-          messagingEnabled: excluded(users.messagingEnabled),
-          specializations: excluded(users.specializations),
-          maxCaseAssignments: excluded(users.maxCaseAssignments),
-          teamId: excluded(users.teamId),
-          supervisorPubkey: excluded(users.supervisorPubkey),
-          updatedAt: new Date(),
-        },
-        setWhere: eq(users.status, 'erased'),
+          transcriptionEnabled: true,
+          spokenLanguages: account.spokenLanguages,
+          uiLanguage: 'en',
+          profileCompleted: true,
+          onBreak: false,
+          callPreference: 'phone',
+        }).onConflictDoUpdate({
+          target: users.pubkey,
+          set: {
+            roles: excluded(users.roles),
+            nameSealed: excluded(users.nameSealed),
+            phoneSealed: excluded(users.phoneSealed),
+            webauthnUserHandle: excluded(users.webauthnUserHandle),
+            status: excluded(users.status),
+            availability: excluded(users.availability),
+            onBreak: excluded(users.onBreak),
+            callPreference: excluded(users.callPreference),
+            spokenLanguages: excluded(users.spokenLanguages),
+            uiLanguage: excluded(users.uiLanguage),
+            transcriptionEnabled: excluded(users.transcriptionEnabled),
+            profileCompleted: excluded(users.profileCompleted),
+            active: excluded(users.active),
+            encryptedSecretKey: '',
+            supportedMessagingChannels: excluded(users.supportedMessagingChannels),
+            messagingEnabled: excluded(users.messagingEnabled),
+            specializations: excluded(users.specializations),
+            maxCaseAssignments: excluded(users.maxCaseAssignments),
+            teamId: excluded(users.teamId),
+            supervisorPubkey: excluded(users.supervisorPubkey),
+            updatedAt: new Date(),
+          },
+          setWhere: eq(users.status, 'erased'),
+        })
       })
       if (account.roleIds.includes('role-super-admin')) await this.recordFirstAdmin(this.db)
     }
@@ -842,13 +867,17 @@ export class IdentityService {
    */
   async ensurePlatformAdmin(): Promise<void> {
     if (!this.adminPubkey) return
-    await this.db.insert(users).values(platformAdminRow(this.adminPubkey, this.sealName(this.adminPubkey, DEFAULT_ADMIN_NAME))).onConflictDoUpdate({
-      target: users.pubkey,
-      set: {
-        roles: sql`array_append(${users.roles}, 'role-super-admin')`,
-        updatedAt: new Date(),
-      },
-      setWhere: sql`NOT (${users.roles} @> ARRAY['role-super-admin']::text[])`,
+    const adminPubkey = this.adminPubkey
+    await this.db.transaction(async (tx) => {
+      await this.refuseErasedKey(tx, adminPubkey)
+      await tx.insert(users).values(platformAdminRow(adminPubkey, this.sealName(adminPubkey, DEFAULT_ADMIN_NAME))).onConflictDoUpdate({
+        target: users.pubkey,
+        set: {
+          roles: sql`array_append(${users.roles}, 'role-super-admin')`,
+          updatedAt: new Date(),
+        },
+        setWhere: sql`NOT (${users.roles} @> ARRAY['role-super-admin']::text[])`,
+      })
     })
     await this.recordFirstAdmin(this.db)
   }
@@ -1190,6 +1219,7 @@ export class IdentityService {
     // past Drizzle into app.ts's catch-all handler as an opaque 500 instead of a
     // clean, catchable error (#1197).
     const row = await this.db.transaction(async (tx) => {
+      await this.refuseErasedKey(tx, data.pubkey)
       const [inserted] = await tx.insert(users).values({
         pubkey: data.pubkey,
         nameSealed: this.sealName(data.pubkey, data.name),
@@ -1333,7 +1363,7 @@ export class IdentityService {
       if (!current) return
       await assertInstanceKeepsSuperAdmin(tx, pubkey, 'delete this user')
       await assertHubsKeepEffectiveAuthority(tx, pubkey, adminStateOf(current), null, 'delete this user')
-      await removeUserRow(tx, pubkey)
+      await removeUserRow(tx, pubkey, this.markerSecret)
     })
   }
 
@@ -1490,6 +1520,10 @@ export class IdentityService {
         throw new ServiceError(409, 'This invite carries no inviter signature — ask for a new invite')
       }
       const admission = { hubId, roleIds: grantedRoleIds, invitedBy: invite.createdBy }
+
+      // An erased identity is not admitted, whether its row is gone or shredded in place:
+      // the invite redeems under a new key (#4185). Rolls back the claim above.
+      await this.refuseErasedKey(tx, data.pubkey)
 
       // An already-registered pubkey is a person being invited into a SECOND
       // hub, not an error. Their identity is left alone: an invite admits
