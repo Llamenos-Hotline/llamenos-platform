@@ -4,6 +4,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.isDisplayed
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithTag
@@ -105,9 +106,8 @@ class CaseStatusSteps : BaseSteps() {
             // A refused change leaves the pill where it was, and the screen has to say why. An
             // error that is composed but has no room to be drawn reads as "none" to a volunteer
             // (#3684), so it only counts when it is displayed.
-            val visible = shown.isNotEmpty() && runCatching {
-                onNodeWithTag("case-detail-action-error").assertIsDisplayed()
-            }.isSuccess
+            val visible = shown.isNotEmpty() &&
+                composeRule.onAllNodesWithTag("case-detail-action-error").onFirst().isDisplayed()
             val error = when {
                 shown.isEmpty() -> "none"
                 visible -> "'$shown'"
