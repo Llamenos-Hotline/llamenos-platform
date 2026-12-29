@@ -152,7 +152,8 @@ export const envelopeRevocationJobs = pgTable(
     /**
      * When a worker last picked this job up, and how often. The queue is taken
      * least-recently-attempted first, so a job that keeps failing goes to the
-     * back instead of holding a batch slot every tick (#4121).
+     * back instead of holding a batch slot every tick (#4121). `lastAttemptedAt`
+     * is also the claim that keeps other instances off the job (#4207).
      */
     lastAttemptedAt: timestamp('last_attempted_at', { withTimezone: true }),
     attempts: integer('attempts').notNull().default(0),
