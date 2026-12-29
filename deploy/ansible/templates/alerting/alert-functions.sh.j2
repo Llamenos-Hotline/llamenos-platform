@@ -31,7 +31,10 @@ EMAIL_TO="{{ llamenos_alerting_email_to | default('') }}"
 EMAIL_FROM="{{ llamenos_alerting_email_from | default('alerts@llamenos.local') }}"
 
 # ── Webhook ─────────────────────────────────────────────────────────
-WEBHOOK_URL="{{ llamenos_alerting_webhook_url | default('') }}"
+# The URL can itself be the secret (chat incoming-webhook URLs), so, like the tokens
+# above, it never appears here or on curl's command line: roles/alerting writes it as
+# a `url = "..."` line in a 0400 curl config file, read with `curl --config`.
+WEBHOOK_URL_FILE="{{ app_dir ~ '/alerting/webhook-url' if (llamenos_alerting_webhook_url | default('')) | length > 0 else '' }}"
 
 # ── Tags ────────────────────────────────────────────────────────────
 ALERTING_TAGS="{{ llamenos_alerting_tags | default('llamenos') }}"
@@ -96,9 +99,9 @@ send_alert() {
       ;;
 
     webhook)
-      if [ -n "${WEBHOOK_URL}" ]; then
+      if [ -n "${WEBHOOK_URL_FILE}" ]; then
         curl -sf --max-time 10 \
-          -X POST "${WEBHOOK_URL}" \
+          -X POST --config "${WEBHOOK_URL_FILE}" \
           -H "Content-Type: application/json" \
           -d "{\"hostname\": \"${HOSTNAME_LABEL}\", \"title\": \"${title}\", \"message\": \"${message}\", \"priority\": \"${priority}\", \"tags\": \"${tags}\", \"timestamp\": \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\"}" \
           >/dev/null 2>&1 || true
