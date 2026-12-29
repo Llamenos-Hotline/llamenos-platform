@@ -120,30 +120,12 @@ final class EventsViewModel {
         eventEntityTypes = []
         eventsLoadError = nil
 
-        // The hub path is resolved before either request starts, so with no hub active
-        // nothing is sent — the unscoped entity-types route answers every hub's types
-        // (#4183) — and the failure is the reason there is no hub, not a server refusal.
-        // `fetchEntityTypes()` resolves the same hub itself, so it never sends either.
-        let enabledPath: String
-        do {
-            enabledPath = try apiService.activeHubPath("/api/settings/cms/case-management")
-        } catch {
-            guard !Task.isCancelled else { return }
-            // No hub to browse is an empty list, not a failure to load one (#2405, #2461);
-            // a hub list that could not be read is the failure to report (#2478, #2565).
-            guard APIError.isNoHub(error) else {
-                loadState = .failed(error.localizedDescription)
-                return
-            }
-            // Whatever is on screen belongs to a hub that is no longer active (#2478).
-            events = []
-            totalEvents = 0
-            loadState = .ready
-            return
-        }
-
+        // Each request resolves its hub path as its own argument, so with no hub active
+        // neither sends anything (#4183): `activeHubPath` throws before `request` is
+        // called, and `fetchEntityTypes()` throws the same way. The unscoped entity-types
+        // route, which answers every hub's types, is never asked.
         async let enabledRequest: CaseManagementEnabledResponse = apiService.request(
-            method: "GET", path: enabledPath
+            method: "GET", path: try apiService.activeHubPath("/api/settings/cms/case-management")
         )
         async let typesRequest: EntityTypeListResponse = apiService.fetchEntityTypes()
 
@@ -154,6 +136,16 @@ final class EventsViewModel {
             // A superseded load must not overwrite the state its replacement is
             // establishing.
             guard !Task.isCancelled else { return }
+            // No hub to browse is an empty list, not a failure to load one (#2405, #2461);
+            // a hub list that could not be read is the failure to report (#2478, #2565).
+            // Only `noActiveHub` is "no hub": `request` also throws `noBaseURL`, a failure.
+            if case .noActiveHub? = error as? APIError {
+                // Whatever is on screen belongs to a hub that is no longer active (#2478).
+                events = []
+                totalEvents = 0
+                loadState = .ready
+                return
+            }
             loadState = .failed(error.localizedDescription)
             return
         }

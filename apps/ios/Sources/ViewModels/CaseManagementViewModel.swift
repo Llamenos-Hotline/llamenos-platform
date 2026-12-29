@@ -256,30 +256,12 @@ final class CaseManagementViewModel {
         entityTypes = []
         recordsLoadError = nil
 
-        // The hub path is resolved before either request starts, so with no hub active
-        // nothing is sent — the unscoped entity-types route answers every hub's types
-        // (#4183) — and the failure is the reason there is no hub, not a server refusal.
-        // `fetchEntityTypes()` resolves the same hub itself, so it never sends either.
-        let enabledPath: String
-        do {
-            enabledPath = try apiService.activeHubPath("/api/settings/cms/case-management")
-        } catch {
-            guard isCurrentInitialLoad(epoch) else { return }
-            // No hub to browse is an empty list, not a failure to load one (#2405, #2461);
-            // a hub list that could not be read is the failure to report (#2478, #2565).
-            guard APIError.isNoHub(error) else {
-                loadState = .failed(error.localizedDescription)
-                return
-            }
-            // The rows on screen belong to a hub that is no longer active: `loadRecords()`
-            // asks nothing with no hub and clears them (#2478).
-            loadState = .ready
-            await loadRecords()
-            return
-        }
-
+        // Each request resolves its hub path as its own argument, so with no hub active
+        // neither sends anything (#4183): `activeHubPath` throws before `request` is
+        // called, and `fetchEntityTypes()` throws the same way. The unscoped entity-types
+        // route, which answers every hub's types, is never asked.
         async let enabledRequest: CaseManagementEnabledResponse = apiService.request(
-            method: "GET", path: enabledPath
+            method: "GET", path: try apiService.activeHubPath("/api/settings/cms/case-management")
         )
         async let typesRequest: EntityTypeListResponse = apiService.fetchEntityTypes()
 
@@ -290,6 +272,16 @@ final class CaseManagementViewModel {
             // A superseded load (the hub changed and `.task(id:)` restarted it) must not
             // overwrite the state its replacement is establishing.
             guard isCurrentInitialLoad(epoch) else { return }
+            // No hub to browse is an empty list, not a failure to load one (#2405, #2461);
+            // a hub list that could not be read is the failure to report (#2478, #2565).
+            // Only `noActiveHub` is "no hub": `request` also throws `noBaseURL`, a failure.
+            if case .noActiveHub? = error as? APIError {
+                // The rows on screen belong to a hub that is no longer active: `loadRecords()`
+                // asks nothing with no hub and clears them (#2478).
+                loadState = .ready
+                await loadRecords()
+                return
+            }
             loadState = .failed(error.localizedDescription)
             return
         }
