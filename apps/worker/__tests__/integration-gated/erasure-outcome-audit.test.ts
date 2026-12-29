@@ -110,6 +110,9 @@ async function expectReported(requestId: string, action: string, expected: {
   expect(logged.action).toBe(action)
   expect(logged.hubId, 'the platform chain, which outlives a shredded hub').toBeNull()
   expect(logged.erasedAt).toBeNull()
+  // An admin filtering the log by category must be able to find it (#4205).
+  const { entries } = await fresh.audit.list(null, { eventType: 'settings', limit: 200 })
+  expect(entries.map((e) => e.id), 'the entry is returned by its category filter').toContain(logged.id)
   expect(logged.details).toMatchObject({
     requestId,
     attempt: expected.attempt ?? 1,
