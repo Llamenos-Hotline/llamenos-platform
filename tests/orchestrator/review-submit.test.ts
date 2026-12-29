@@ -354,16 +354,28 @@ describe('submitReview', () => {
 
   // The loop submits as the account the gate reviewer uses, so its APPROVE would
   // replace that reviewer's change request.
-  it('never clears a change request the code owner wrote, on any commit, until they do', async () => {
-    const gate = prior({ advisory: false })
-    const standing = fakeIo({ reviews: [gate, prior({ state: 'COMMENTED', advisory: true })] })
-    await submitReview(input(), standing.io)
-    expect(eventOf(standing.posts[0]?.payload)).toBe('COMMENT')
-    expect(standing.posts[0]?.payload.body).toContain('does not clear it')
+  const gate = (over: Partial<PriorReview> = {}): PriorReview => prior({ advisory: false, ...over })
+  it.each([
+    ['nothing else', []],
+    ['a comment from this loop', [prior({ state: 'COMMENTED' })]],
+    ['this loop\'s own change request', [prior()]],
+    ['this loop\'s own change request, dismissed', [prior({ state: 'DISMISSED' })]],
+    ['this loop\'s own approval', [prior({ state: 'APPROVED' })]],
+    ['a later gate review, dismissed', [gate({ state: 'DISMISSED' })]],
+  ] as [string, PriorReview[]][])('never clears a change request the code owner wrote, when it is followed by %s', async (_what, later) => {
+    const { io, posts } = fakeIo({ reviews: [gate(), ...later] })
+    await submitReview(input(), io)
+    expect(eventOf(posts[0]?.payload)).toBe('COMMENT')
+    expect(posts[0]?.payload.body).toContain('does not clear it')
+  })
 
-    const cleared = fakeIo({ reviews: [gate, prior({ state: 'APPROVED', advisory: false })] })
-    await submitReview(input(), cleared.io)
-    expect(eventOf(cleared.posts[0]?.payload)).toBe('APPROVE')
+  it.each([
+    ['approved since', [gate(), gate({ state: 'APPROVED' })]],
+    ['dismissed', [gate({ state: 'DISMISSED' })]],
+  ] as [string, PriorReview[]][])('approves once the code owner\'s change request is %s', async (_what, reviews) => {
+    const { io, posts } = fakeIo({ reviews })
+    await submitReview(input(), io)
+    expect(eventOf(posts[0]?.payload)).toBe('APPROVE')
   })
 
   it('does not approve a PR retargeted to another base since its diff was read', async () => {

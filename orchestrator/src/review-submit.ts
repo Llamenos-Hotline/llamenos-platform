@@ -230,8 +230,7 @@ export interface ReviewFacts {
   baseMoved?: boolean
   /** A review already requested changes on the reviewed commit, or its content. */
   alreadyRejected?: boolean
-  /** The reviewer identity's standing review requests changes, and this loop did
-   *  not write it. */
+  /** The reviewer identity's latest review not written by this loop requests changes. */
   gateRejected?: boolean
 }
 
@@ -377,8 +376,11 @@ export async function submitReview(input: PostReviewInput, io: ReviewIo = realRe
 
   const [facts, session] = await Promise.all([io.readPr(pr), io.reviewerSession()])
   const classes = reviewClasses(input.changedFiles, facts.body)
-  // What the reviewer identity's latest status review says; a comment sets none.
-  const standing = facts.reviews.filter((r) => sameLogin(r.author, session.login) && r.state !== 'COMMENTED').at(-1)
+  // Where the gate reviewer stands: their own latest approval or change request.
+  // This loop's reviews are left out, so nothing it posts can cover theirs, and so
+  // are dismissed ones, which say nothing about the review before them.
+  const gate = facts.reviews.filter((r) =>
+    sameLogin(r.author, session.login) && !r.advisory && (r.state === 'APPROVED' || r.state === 'CHANGES_REQUESTED')).at(-1)
   const payload = buildReviewPayload({ ...input, pr, headSha }, classes, {
     selfAuthored: sameLogin(facts.author, session.login),
     // The review is pinned to `headSha` either way; a head that has since moved
@@ -386,7 +388,7 @@ export async function submitReview(input: PostReviewInput, io: ReviewIo = realRe
     headMoved: facts.head !== headSha,
     baseMoved: facts.base !== input.baseRef,
     alreadyRejected: input.verdict === 'PASS' && await isRejected(headSha, facts.reviews, io),
-    gateRejected: standing?.state === 'CHANGES_REQUESTED' && !standing.advisory,
+    gateRejected: gate?.state === 'CHANGES_REQUESTED',
   })
 
   try {
