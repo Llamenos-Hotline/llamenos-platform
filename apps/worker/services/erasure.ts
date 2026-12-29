@@ -779,16 +779,15 @@ export class ErasureService {
       // been purged after the request was queued.
       const accountExists = await this.assertErasureKeepsHubAdmins(tx, userId, mode)
       if (!accountExists) {
-        const queued = request ? await tx
+        const queued = await tx
           .select({ id: erasureRequests.id })
           .from(erasureRequests)
           .where(and(
-            eq(erasureRequests.id, request.id),
             eq(erasureRequests.userId, userId),
             eq(erasureRequests.scope, 'user'),
-            eq(erasureRequests.status, 'executing'),
+            or(eq(erasureRequests.status, 'pending'), eq(erasureRequests.status, 'executing')),
           ))
-          .limit(1) : []
+          .limit(1)
         if (queued.length === 0) throw new ServiceError(404, 'User not found')
       }
 
