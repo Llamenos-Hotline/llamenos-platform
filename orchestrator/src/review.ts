@@ -3134,9 +3134,8 @@ async function recoverMissingVerdict(run: EngineRun, ctx: SalvageContext): Promi
  *
  * Returns the assistant text, or `''` when the engine failed. Engine failures
  * are swallowed on purpose. The claude model here is the one
- * `invokeVerifierEngine` already resolved — budget guard included — so a
- * salvage call inside a Fable pass rides that pass's one reservation and no
- * second ledger entry is ever made for it.
+ * `invokeVerifierEngine` already resolved — budget guard included — so the
+ * salvage call runs on the same model as the review it salvages.
  */
 async function runSalvageOnce(input: {
   engine: ReviewRunEngine

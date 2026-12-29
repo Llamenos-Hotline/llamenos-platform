@@ -8,6 +8,7 @@ import org.llamenos.hotline.api.DeviceWipeCommand
 import org.llamenos.hotline.api.WebSocketService
 import org.llamenos.hotline.crypto.CryptoService
 import org.llamenos.hotline.crypto.KeystoreService
+import org.llamenos.hotline.service.OfflineQueue
 import org.llamenos.hotline.ui.components.SensitiveClipboard
 
 /**
@@ -28,6 +29,7 @@ fun DeviceWipeEffect(
     webSocketService: WebSocketService,
     keystoreService: KeystoreService,
     cryptoService: CryptoService,
+    offlineQueue: OfflineQueue,
     onWiped: (reason: String) -> Unit,
 ) {
     val context = LocalContext.current
@@ -36,7 +38,7 @@ fun DeviceWipeEffect(
             // The relay goes first, as on logout: nothing it delivers after this point may
             // act for the identity being destroyed.
             webSocketService.disconnect()
-            if (wipeLocalState(context, keystoreService, cryptoService)) onWiped(command.reason)
+            if (wipeLocalState(context, keystoreService, cryptoService, offlineQueue)) onWiped(command.reason)
         }
     }
 }
@@ -46,9 +48,13 @@ private fun wipeLocalState(
     context: Context,
     keystoreService: KeystoreService,
     cryptoService: CryptoService,
+    offlineQueue: OfflineQueue,
 ): Boolean {
     // A note, key or invite the user copied must not outlive the wipe (#3169)
     SensitiveClipboard.of(context).clearHeld()
+    // The writes this identity queued go before the store does: a queue left standing would
+    // write itself back to disk on its next change and replay under the next identity (#3695).
+    offlineQueue.clear()
     // Clear ALL encrypted storage and AndroidKeyStore keys. The rest runs even if it did not
     // reach the disk: each step still removes something.
     val wiped = keystoreService.wipeAll()

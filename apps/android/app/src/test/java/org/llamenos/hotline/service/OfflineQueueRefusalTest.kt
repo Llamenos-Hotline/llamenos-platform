@@ -14,6 +14,7 @@ import org.junit.Test
 import org.llamenos.hotline.InMemoryKeyValueStore
 import org.llamenos.hotline.ScriptedBackend
 import org.llamenos.hotline.ScriptedBackend.Answer
+import org.llamenos.hotline.signedInAs
 import org.llamenos.hotline.api.NetworkMonitor
 
 /**
@@ -33,7 +34,7 @@ class OfflineQueueRefusalTest {
     }
 
     private fun queueAgainst(backend: ScriptedBackend) =
-        OfflineQueue(store, networkMonitor).also { it.apiService = backend.apiService }
+        OfflineQueue(store, networkMonitor, signedInAs("identity-a")).also { it.apiService = backend.apiService }
 
     @Test
     fun `a queued write refused with a code stays in the queue`() = runTest {
@@ -134,11 +135,11 @@ class OfflineQueueRefusalTest {
         // queued ahead of a note — which must survive the unknown type and still be sent.
         val chainOp = buildJsonObject {
             put("id", "stored-chain"); put("type", "ROLE_CHANGE"); put("path", chainPath); put("method", "POST")
-            put("body", link); put("queuedAt", "2026-12-01T00:00:00Z")
+            put("body", link); put("queuedAt", "2026-12-01T00:00:00Z"); put("identity", "identity-a")
         }
         val note = QueuedOperation(
             id = "stored-note", type = QueuedOperationType.NOTE_CREATE, path = notePath, method = "POST",
-            body = queuedNote, queuedAt = "2026-12-01T00:00:01Z",
+            body = queuedNote, queuedAt = "2026-12-01T00:00:01Z", identity = "identity-a",
         )
         store.store("offline-queue", JsonArray(listOf(chainOp, Json.encodeToJsonElement(note))).toString())
         val queue = queueAgainst(backend)

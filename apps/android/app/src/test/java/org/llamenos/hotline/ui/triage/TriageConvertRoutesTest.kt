@@ -51,7 +51,7 @@ class TriageConvertRoutesTest {
                     |"metadata":{"type":"report","reportTitle":"Checkpoint"}}],"total":1}""".trimMargin(),
                 )
             },
-            Route("GET", "/api/settings/cms/report-types") { json("""{"reportTypes":[]}""") },
+            Route("GET", "/api/hubs/:hubId/settings/cms/report-types") { json("""{"reportTypes":[]}""") },
             Route("GET", "/api/hubs/:hubId/settings/cms/entity-types") {
                 json(
                     """{"entityTypes":[

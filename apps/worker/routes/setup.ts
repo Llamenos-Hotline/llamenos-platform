@@ -8,6 +8,7 @@ import type { Services } from '../services'
 import type { SetupQuickSettings } from '@protocol/schemas/settings'
 import { requirePermission } from '../middleware/permission-guard'
 import { audit } from '../services/audit'
+import { redactMessagingConfig } from '../services/messaging-secrets'
 import { validateExternalUrlWithDns } from '../lib/ssrf-guard'
 import { setupProgressBodySchema, setupCompleteBodySchema, SETUP_STEP_IDS } from '@protocol/schemas/settings'
 import type { SetupStateResponse } from '@protocol/schemas/setup'
@@ -47,16 +48,26 @@ function slugFromName(name: string): string {
  * hub the wizard founded; conversation limits, the first-contact reply and the
  * report categories are instance-wide. A group the admin was never asked for
  * (its channel was not selected) is absent and left as it is.
+ *
+ * Each group put in force is audited as the route that normally writes it audits
+ * it (`callSettingsUpdated` on the hub, `messagingConfigUpdated` through
+ * `redactMessagingConfig`), so the trail shows what setup changed.
  */
 async function applyQuickSettings(
   services: Services,
   quick: SetupQuickSettings,
   hubId: string | undefined,
+  pubkey: string,
 ): Promise<void> {
   const { queueTimeoutSeconds, voicemailMaxSeconds, inactivityTimeout, maxConcurrentPerUser, autoResponse, reportCategories } = quick
 
   if (hubId && (queueTimeoutSeconds !== undefined || voicemailMaxSeconds !== undefined)) {
-    await services.callSettings.updateCallSettings({ queueTimeoutSeconds, voicemailMaxSeconds }, hubId)
+    const callPatch = {
+      ...(queueTimeoutSeconds !== undefined ? { queueTimeoutSeconds } : {}),
+      ...(voicemailMaxSeconds !== undefined ? { voicemailMaxSeconds } : {}),
+    }
+    await services.callSettings.updateCallSettings(callPatch, hubId)
+    await audit(services.audit, 'callSettingsUpdated', pubkey, callPatch, undefined, hubId)
   }
 
   if (inactivityTimeout !== undefined || maxConcurrentPerUser !== undefined || autoResponse !== undefined) {
@@ -73,6 +84,14 @@ async function applyQuickSettings(
       if (current.telegram) patch.telegram = { ...current.telegram, autoResponse }
     }
     await services.messagingConfig.updateMessagingConfig(patch)
+    await audit(
+      services.audit,
+      'messagingConfigUpdated',
+      pubkey,
+      redactMessagingConfig(patch as Record<string, unknown>),
+      undefined,
+      null,
+    )
   }
 
   if (reportCategories !== undefined) {
@@ -301,7 +320,7 @@ setup.post('/complete', requirePermission('settings:manage-setup'),
       quickSettingsHubId = defaultHub.id
     }
 
-    if (quick) await applyQuickSettings(services, quick, quickSettingsHubId)
+    if (quick) await applyQuickSettings(services, quick, quickSettingsHubId, pubkey)
 
     // The wizard is done: every admin's answers are spent with it.
     await services.setupState.completeSetup({
