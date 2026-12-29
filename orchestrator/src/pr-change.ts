@@ -14,6 +14,8 @@ import { commitSha, gh, ghJson, REPO } from './gh.js'
 export interface PrChange {
   /** The commit `diff` and `files` belong to: the PR's head when it was read. */
   commit: string
+  /** The branch the change was compared against: the PR's base when it was read. */
+  base: string
   diff: string
   /** Every path the change touches, a renamed file's old path included. */
   files: string[]
@@ -45,10 +47,13 @@ export async function readPrChange(pr: string, run: RunGh = gh): Promise<PrChang
   ])
   const entries = JSON.parse(listed) as { filename: string; previous_filename?: string | null }[]
   // Only a file header starts a line with `diff --git`: content lines carry a
-  // ' ', '+' or '-' first.
-  const inDiff = diff.match(/^diff --git /gm)?.length ?? 0
+  // ' ', '+' or '-' first. Split on '\n' alone, as git writes it: a regex `^`
+  // also matches after a carriage return or a Unicode line separator, which file
+  // content can carry, and would count a header that is not one.
+  const inDiff = diff.split('\n').filter((l) => l.startsWith('diff --git ')).length
   return {
     commit,
+    base: view.baseRefName,
     diff,
     files: [...new Set(entries.flatMap((e) => e.previous_filename ? [e.filename, e.previous_filename] : [e.filename]))],
     complete: entries.length < COMPARE_FILE_CAP && inDiff === entries.length,

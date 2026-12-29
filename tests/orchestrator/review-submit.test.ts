@@ -3,7 +3,7 @@ import { execFile } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import {
   buildReviewPayload, diffAnchors, realReviewerSession, realReviewIo, reviewEventFor, reviewRequest, submitReview,
-  type PostReviewInput, type ReviewIo, type ReviewPayload, type ReviewerSession, type ReviewVerdict,
+  type PostReviewInput, type PriorReview, type ReviewIo, type ReviewPayload, type ReviewerSession, type ReviewVerdict,
 } from '../../orchestrator/src/review-submit.js'
 import { classesFromBody, classesFromFiles, reviewClasses } from '../../orchestrator/src/review-classes.js'
 import { TRUST_ANCHOR_APPROVERS, TRUST_ANCHOR_FILES } from '../../orchestrator/src/config.js'
@@ -51,7 +51,7 @@ const FINDINGS = [
 const NONE = 'Reviewed the change.\n\n## Findings\n\nNone.'
 
 const input = (over: Partial<PostReviewInput> = {}): PostReviewInput => ({
-  pr: '42', headSha: SHA, verifiedSha: SHA, treeSha: SHA, diffComplete: true, verdict: 'PASS', text: NONE, diff: DIFF, changedFiles: ['apps/ios/Sources/Views/Foo.swift'], ...over,
+  pr: '42', headSha: SHA, verifiedSha: SHA, treeSha: SHA, baseRef: 'main', diffComplete: true, verdict: 'PASS', text: NONE, diff: DIFF, changedFiles: ['apps/ios/Sources/Views/Foo.swift'], ...over,
 })
 
 /** What GitHub is asked to record: the event in the bytes that would be posted. */
@@ -248,10 +248,11 @@ describe('buildReviewPayload', () => {
   })
 })
 
-function fakeIo(over: { body?: string; author?: string; head?: string; rejected?: string[]; post?: ReviewerSession['post'] } = {}): { io: ReviewIo; posts: { pr: string; payload: ReviewPayload }[] } {
+function fakeIo(over: { body?: string; author?: string; head?: string; base?: string; reviews?: PriorReview[]; trees?: Record<string, string>; post?: ReviewerSession['post'] } = {}): { io: ReviewIo; posts: { pr: string; payload: ReviewPayload }[] } {
   const posts: { pr: string; payload: ReviewPayload }[] = []
   const io: ReviewIo = {
-    readPr: async () => ({ body: over.body ?? '', author: over.author ?? 'llamenos-auto', head: over.head ?? SHA, rejected: over.rejected ?? [] }),
+    readPr: async () => ({ body: over.body ?? '', author: over.author ?? 'llamenos-auto', head: over.head ?? SHA, base: over.base ?? 'main', reviews: over.reviews ?? [] }),
+    treeOf: async (commit) => over.trees?.[commit] ?? `tree of ${commit}`,
     reviewerSession: async () => ({
       login: CODE_OWNER,
       post: over.post ?? (async (pr, payload) => { posts.push({ pr, payload: structuredClone(payload) }) }),
@@ -328,15 +329,48 @@ describe('submitReview', () => {
     expect(eventOf(fail.posts[0]?.payload)).toBe('REQUEST_CHANGES')
   })
 
-  it('never approves a commit a review already requested changes on', async () => {
-    const { io, posts } = fakeIo({ rejected: [SHA] })
+  const OLD = 'b'.repeat(40)
+  const prior = (over: Partial<PriorReview> = {}): PriorReview =>
+    ({ author: CODE_OWNER, state: 'CHANGES_REQUESTED', commit: OLD, advisory: true, ...over })
+
+  it.each([
+    ['on this commit', { reviews: [prior({ commit: SHA })] }, 'COMMENT'],
+    ['on this commit, by someone else', { reviews: [prior({ commit: SHA, author: 'someone' })] }, 'COMMENT'],
+    ['on a commit with the same content', { reviews: [prior()], trees: { [SHA]: 't', [OLD]: 't' } }, 'COMMENT'],
+    ['on an older commit since fixed', { reviews: [prior()] }, 'APPROVE'],
+    ['on this commit, since dismissed', { reviews: [prior({ commit: SHA, state: 'DISMISSED' })] }, 'APPROVE'],
+  ] as [string, Parameters<typeof fakeIo>[0], string][])('a PASS after this loop requested changes %s', async (_what, over, event) => {
+    const { io, posts } = fakeIo(over)
+    await submitReview(input(), io)
+    expect(eventOf(posts[0]?.payload)).toBe(event)
+    if (event === 'COMMENT') expect(posts[0]?.payload.body).toContain('already requested changes on this commit')
+  })
+
+  it('does not approve when the content of a rejected commit cannot be read', async () => {
+    const { io, posts } = fakeIo({ reviews: [prior()] })
+    await expect(submitReview(input(), { ...io, treeOf: async () => { throw new Error('HTTP 502') } })).rejects.toThrow('502')
+    expect(posts).toEqual([])
+  })
+
+  // The loop submits as the account the gate reviewer uses, so its APPROVE would
+  // replace that reviewer's change request.
+  it('never clears a change request the code owner wrote, on any commit, until they do', async () => {
+    const gate = prior({ advisory: false })
+    const standing = fakeIo({ reviews: [gate, prior({ state: 'COMMENTED', advisory: true })] })
+    await submitReview(input(), standing.io)
+    expect(eventOf(standing.posts[0]?.payload)).toBe('COMMENT')
+    expect(standing.posts[0]?.payload.body).toContain('does not clear it')
+
+    const cleared = fakeIo({ reviews: [gate, prior({ state: 'APPROVED', advisory: false })] })
+    await submitReview(input(), cleared.io)
+    expect(eventOf(cleared.posts[0]?.payload)).toBe('APPROVE')
+  })
+
+  it('does not approve a PR retargeted to another base since its diff was read', async () => {
+    const { io, posts } = fakeIo({ base: 'release' })
     await submitReview(input(), io)
     expect(eventOf(posts[0]?.payload)).toBe('COMMENT')
-    expect(posts[0]?.payload.body).toContain('already requested changes on this commit')
-
-    const older = fakeIo({ rejected: ['b'.repeat(40)] })
-    await submitReview(input(), older.io)
-    expect(eventOf(older.posts[0]?.payload)).toBe('APPROVE')
+    expect(posts[0]?.payload.body).toContain('different branch')
   })
 
   it('submits a PR the code owner authored as a comment — GitHub refuses it an approval', async () => {
@@ -371,8 +405,8 @@ describe('submitReview', () => {
   })
 
   it('posts nothing when the reviewer identity cannot be established', async () => {
-    const readPr = vi.fn(async () => ({ body: '', author: 'llamenos-auto', head: SHA, rejected: [] }))
-    const io: ReviewIo = { readPr, reviewerSession: async () => { throw new Error('no stored gh login') } }
+    const readPr = vi.fn(async () => ({ body: '', author: 'llamenos-auto', head: SHA, base: 'main', reviews: [] }))
+    const io: ReviewIo = { readPr, treeOf: async (c) => c, reviewerSession: async () => { throw new Error('no stored gh login') } }
     await expect(submitReview(input(), io)).rejects.toThrow('no stored gh login')
   })
 
@@ -427,17 +461,20 @@ describe('nothing secret-shaped is published', () => {
 describe('realReviewIo.readPr', () => {
   beforeEach(() => { mockExecFile.mockReset() })
   // The shape `gh pr view --json reviews` returns (gh 2.108.0, read from PR 4187).
-  const view = { body: 'b', author: { login: 'llamenos-auto' }, headRefOid: SHA, reviews: [
-    { state: 'CHANGES_REQUESTED', commit: { oid: SHA } }, { state: 'APPROVED', commit: { oid: 'c'.repeat(40) } },
-    { state: 'DISMISSED', commit: { oid: 'd'.repeat(40) } }, { state: 'CHANGES_REQUESTED', commit: null },
+  const view = { body: 'b', author: { login: 'llamenos-auto' }, headRefOid: SHA, baseRefName: 'main', reviews: [
+    { author: { login: CODE_OWNER }, state: 'CHANGES_REQUESTED', body: 'Security gate: changes requested', commit: { oid: SHA } },
+    { author: { login: CODE_OWNER }, state: 'COMMENTED', body: buildReviewPayload(input(), []).body, commit: null },
   ] }
 
-  it('reports the commits a standing review requested changes on', async () => {
+  it('reports each prior review, and which ones this loop wrote', async () => {
     mockExecFile.mockResolvedValue({ stdout: JSON.stringify(view), stderr: '' })
-    expect(await realReviewIo.readPr('42')).toEqual({ body: 'b', author: 'llamenos-auto', head: SHA, rejected: [SHA] })
+    expect(await realReviewIo.readPr('42')).toEqual({ body: 'b', author: 'llamenos-auto', head: SHA, base: 'main', reviews: [
+      { author: CODE_OWNER, state: 'CHANGES_REQUESTED', commit: SHA, advisory: false },
+      { author: CODE_OWNER, state: 'COMMENTED', commit: undefined, advisory: true },
+    ] })
   })
 
-  it('refuses to answer without the reviews, rather than reporting no rejection', async () => {
+  it('refuses to answer without the reviews, rather than reporting none', async () => {
     mockExecFile.mockResolvedValue({ stdout: JSON.stringify({ ...view, reviews: undefined }), stderr: '' })
     await expect(realReviewIo.readPr('42')).rejects.toThrow(/could not read the reviews/)
   })

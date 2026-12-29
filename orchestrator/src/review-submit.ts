@@ -65,9 +65,11 @@ export interface ReviewInlineComment {
 /** Why a PASS outside every review class still may not approve, and what the
  *  review says about it. */
 const HOLD_NOTES = {
-  'already-rejected': 'a review already requested changes on this commit, and a second reading of the same commit does not clear that. Push a fix, or have the reviewer dismiss it.',
+  'gate-rejected': 'the code owner\'s own review requests changes on this PR, and this advisory loop, which submits as the same account, does not clear it. That review\'s author approves or dismisses it.',
+  'already-rejected': 'a review already requested changes on this commit, or on one with the same content, and a second reading does not clear that. Push a fix, or have the reviewer dismiss it.',
   'commit-mismatch': 'the diff the reviewer read, the tree it was given and the commit that was verified are not all the same commit.',
   'partial-diff': 'GitHub did not return the whole change, so the reviewer may not have read every changed file.',
+  'base-moved': 'the PR now targets a different branch than the one its diff was read against.',
   'head-moved': 'the PR was pushed to after this review read it, so it does not approve the new head.',
   'unshown-findings': 'the reviewer\'s findings were not readable in the numbered format, or include a question it needed answered, so this review does not sign off on what it cannot show.',
 } as const
@@ -112,6 +114,8 @@ export interface PostReviewInput {
   verdict: ReviewVerdict
   /** The reviewer's text, or the reason there was none for UNREADABLE. */
   text: string
+  /** The base branch `diff` was read against (`PrChange.base`). */
+  baseRef: string
   /** The PR diff the reviewer read; inline comments anchor against it. */
   diff: string
   /** The files changed at `headSha`, GitHub's list and the local one together;
@@ -121,6 +125,9 @@ export interface PostReviewInput {
 
 /** GitHub caps a review body at 65,536 characters; stay under it. */
 const REVIEW_BODY_LIMIT = 60_000
+/** Opens every body this loop submits. The loop shares its account with the gate
+ *  reviewer, so this is what tells their reviews apart. */
+const ADVISORY_MARKER = '<!-- fleet-advisory-review'
 /** Findings beyond this many stay in the body only. */
 const MAX_INLINE_COMMENTS = 50
 
@@ -219,8 +226,13 @@ export interface ReviewFacts {
   selfAuthored?: boolean
   /** The PR's head is no longer the reviewed commit. */
   headMoved?: boolean
-  /** A review already requested changes on the reviewed commit. */
+  /** The PR's base is no longer the branch the diff was read against. */
+  baseMoved?: boolean
+  /** A review already requested changes on the reviewed commit, or its content. */
   alreadyRejected?: boolean
+  /** The reviewer identity's standing review requests changes, and this loop did
+   *  not write it. */
+  gateRejected?: boolean
 }
 
 /**
@@ -243,9 +255,11 @@ export function buildReviewPayload(
   // into) is one the reviewer needed answered before signing off.
   const unshown = input.verdict === 'PASS' && (findings === undefined || findings.some((f) => f.label === 'question'))
   const checks: [Hold, boolean][] = [
+    ['gate-rejected', facts.gateRejected === true],
     ['already-rejected', facts.alreadyRejected === true],
     ['commit-mismatch', input.verifiedSha !== input.headSha || input.treeSha !== input.headSha],
     ['partial-diff', !input.diffComplete],
+    ['base-moved', facts.baseMoved === true],
     ['head-moved', facts.headMoved === true],
     ['unshown-findings', unshown],
   ]
@@ -256,7 +270,7 @@ export function buildReviewPayload(
     holds: [...classes, ...held],
     selfAuthored: facts.selfAuthored === true,
   }
-  const head = `<!-- fleet-advisory-review head=${input.headSha} -->`
+  const head = `${ADVISORY_MARKER} head=${input.headSha} -->`
   const classNote = classes.length === 0 ? 'none' : classes.join(', ')
 
   if (input.verdict === 'UNREADABLE') {
@@ -318,10 +332,29 @@ export interface ReviewerSession {
   post(pr: string, payload: ReviewPayload): Promise<void>
 }
 
+/** One review already on the PR. */
+export interface PriorReview {
+  author: string
+  state: string
+  commit: string | undefined
+  /** This loop submitted it. */
+  advisory: boolean
+}
+
+export interface PrFacts {
+  body: string
+  author: string
+  head: string
+  base: string
+  /** Oldest first. A dismissed review has the state DISMISSED. */
+  reviews: readonly PriorReview[]
+}
+
 export interface ReviewIo {
-  /** The PR's body, author and head, and the commits a standing review
-   *  requested changes on, read at post time. */
-  readPr(pr: string): Promise<{ body: string; author: string; head: string; rejected: readonly string[] }>
+  /** Read at post time. */
+  readPr(pr: string): Promise<PrFacts>
+  /** The tree a commit holds: two commits with one tree have the same content. */
+  treeOf(commit: string): Promise<string>
   /** Resolve and VERIFY the reviewer identity; throws when it cannot. */
   reviewerSession(): Promise<ReviewerSession>
 }
@@ -344,12 +377,16 @@ export async function submitReview(input: PostReviewInput, io: ReviewIo = realRe
 
   const [facts, session] = await Promise.all([io.readPr(pr), io.reviewerSession()])
   const classes = reviewClasses(input.changedFiles, facts.body)
+  // What the reviewer identity's latest status review says; a comment sets none.
+  const standing = facts.reviews.filter((r) => sameLogin(r.author, session.login) && r.state !== 'COMMENTED').at(-1)
   const payload = buildReviewPayload({ ...input, pr, headSha }, classes, {
     selfAuthored: sameLogin(facts.author, session.login),
     // The review is pinned to `headSha` either way; a head that has since moved
     // is a commit this review never read, so it is never approved.
     headMoved: facts.head !== headSha,
-    alreadyRejected: facts.rejected.includes(headSha),
+    baseMoved: facts.base !== input.baseRef,
+    alreadyRejected: input.verdict === 'PASS' && await isRejected(headSha, facts.reviews, io),
+    gateRejected: standing?.state === 'CHANGES_REQUESTED' && !standing.advisory,
   })
 
   try {
@@ -362,6 +399,16 @@ export async function submitReview(input: PostReviewInput, io: ReviewIo = realRe
     return bare
   }
   return payload
+}
+
+/** Whether any undismissed review requested changes on this commit or on one with
+ *  the same content, such as the commit an empty or reworded one replaced. */
+async function isRejected(headSha: string, reviews: readonly PriorReview[], io: ReviewIo): Promise<boolean> {
+  const rejected = new Set(reviews.flatMap((r) => r.state === 'CHANGES_REQUESTED' && r.commit !== undefined ? [r.commit] : []))
+  if (rejected.size === 0) return false
+  if (rejected.has(headSha)) return true
+  const [tree, ...others] = await Promise.all([headSha, ...rejected].map((c) => io.treeOf(c)))
+  return others.some((t) => t === tree)
 }
 
 /** The code owner's login — the one `CODEOWNERS` names and the ruleset requires. */
@@ -421,16 +468,20 @@ export async function realReviewerSession(resolve: LoginResolver = ghLoginResolv
 
 export const realReviewIo: ReviewIo = {
   async readPr(pr) {
-    const out = JSON.parse(await gh(['pr', 'view', pr, '--json', 'body,author,headRefOid,reviews'])) as {
-      body?: string; author?: { login?: string }; headRefOid?: string
-      reviews?: { state?: string; commit?: { oid?: string } | null }[]
+    const out = JSON.parse(await gh(['pr', 'view', pr, '--json', 'body,author,headRefOid,baseRefName,reviews'])) as {
+      body?: string; author?: { login?: string }; headRefOid?: string; baseRefName?: string
+      reviews?: { author?: { login?: string } | null; state?: string; body?: string; commit?: { oid?: string } | null }[]
     }
     // Without the reviews there is no telling whether this commit was rejected.
     if (!Array.isArray(out.reviews)) throw new Error(`could not read the reviews of PR ${pr}`)
     return {
-      body: out.body ?? '', author: out.author?.login ?? '', head: out.headRefOid ?? '',
-      rejected: out.reviews.flatMap((r) => r.state === 'CHANGES_REQUESTED' && r.commit?.oid ? [r.commit.oid] : []),
+      body: out.body ?? '', author: out.author?.login ?? '', head: out.headRefOid ?? '', base: out.baseRefName ?? '',
+      reviews: out.reviews.map((r) => ({
+        author: r.author?.login ?? '', state: r.state ?? '', commit: r.commit?.oid || undefined,
+        advisory: r.body?.startsWith(ADVISORY_MARKER) === true,
+      })),
     }
   },
+  treeOf: async (commit) => commitSha((await gh(['api', `repos/${REPO}/git/commits/${commitSha(commit)}`, '--jq', '.tree.sha'])).trim()),
   reviewerSession: () => realReviewerSession(),
 }

@@ -529,18 +529,21 @@ never a comment detached from a review, never a `fleet/*` status check — and a
 A `PASS` is held to a comment when:
 
 - the PR is in the `crypto`, `security` or `supply-chain` class;
-- a review already requested changes on this commit (any reviewer's, unless dismissed);
+- a review already requested changes on this commit, or on one with the same content
+  (any reviewer's, unless dismissed);
+- the code owner's own latest review requests changes, on any commit: the loop
+  submits as the same account and never clears a review it did not write;
 - the commit whose diff was read, the commit whose tree the reviewer was given and
   the commit the mechanical gates verified are not all the same one;
 - GitHub did not return the whole change (fewer files in the diff than in its file
-  list, or a list at its 300-file cap);
-- the PR's head moved after the review read it;
+  list, a list at its 300-file cap, or a locally changed file missing from it);
+- the PR's head moved, or its base branch changed, after the review read it;
 - the findings are not readable in the numbered format, or include a `question`.
 
 **A rejected commit is not reviewed again.** After a `FAIL` the loop re-briefs the
 worker and waits up to 20 minutes (`REVISION_WAIT_MS`, `src/pr-change.ts`) for the
-PR's head to become a different commit. If none is pushed, the loop ends with the
-`FAIL` standing.
+PR's head to become a different commit. If none is pushed, or the new one carries
+the same diff, the loop ends with the `FAIL` standing.
 
 The review is submitted as the **code-owner reviewer** (`TRUST_ANCHOR_APPROVERS`
 in `src/config.ts`), not as the PR's author — GitHub does not let an author

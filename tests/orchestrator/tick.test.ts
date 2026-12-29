@@ -40,7 +40,7 @@ function deps(over: Partial<TickDeps> = {}): TickDeps {
       passed: true, reasons: [], changedFiles: [], addedLines: 0,
       impact: 'low' as const, impactReasons: [], testsPassed: true, verifiedCommit: 'deadbeef',
     })),
-    prChange: vi.fn(async () => ({ commit: 'c0ffee', diff: '', files: [], complete: true })),
+    prChange: vi.fn(async () => ({ commit: 'c0ffee', base: 'main', diff: '', files: [], complete: true })),
     waitForNewHead: vi.fn(async () => true),
     secondOpinion: vi.fn(async () => ({ verdict: 'PASS' as const, text: 'VERDICT: PASS' })),
     postReview: vi.fn(async () => {}),

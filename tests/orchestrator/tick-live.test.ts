@@ -43,7 +43,7 @@ function baseDeps(over: Partial<TickDeps> = {}): TickDeps {
     dispatch: vi.fn(async (): Promise<DispatchOutcome> =>
       ({ outcome: 'SUCCESS', branch: 'fleet/ios/1', pr: '42', worktree: '/wt/ios-1' })),
     verifyMechanical: vi.fn(async () => passingVerify),
-    prChange: vi.fn(async () => ({ commit: 'c0ffee', diff: 'diff --git a/x b/x', files: [], complete: true })),
+    prChange: vi.fn(async () => ({ commit: 'c0ffee', base: 'main', diff: 'diff --git a/x b/x', files: [], complete: true })),
     waitForNewHead: vi.fn(async () => true),
     secondOpinion: vi.fn(async () => ({ verdict: 'PASS' as const, text: 'VERDICT: PASS' })),
     postReview: vi.fn(async () => {}),

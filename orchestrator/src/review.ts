@@ -3807,6 +3807,8 @@ export async function runReviewLoop(input: ReviewLoopInput, deps: ReviewLoopDeps
   let lastVerdict: SecondOpinionResult['verdict'] | undefined
   let lastVerdictText: string | undefined
   let rounds = 0
+  // Commits and their diffs: an empty or reworded commit is a new SHA for the
+  // same rejected change.
   const rejected = new Set<string>()
 
   // Best-effort: a review failing to post must never overwrite a verdict
@@ -3848,13 +3850,16 @@ export async function runReviewLoop(input: ReviewLoopInput, deps: ReviewLoopDeps
     }
 
     const change = await deps.prChange(input.pr)
-    if (rejected.has(change.commit)) {
-      deps.log(`review loop: PR ${input.pr} is back on ${change.commit}, which an earlier round rejected — ending the loop, that rejection stands`)
+    if (rejected.has(change.commit) || rejected.has(change.diff)) {
+      deps.log(`review loop: PR ${input.pr} at ${change.commit} is the same change an earlier round rejected — ending the loop, that rejection stands`)
       return { finalVerdict: 'FAIL', rounds, needsHuman: true, lastReport, lastVerdictText }
     }
     // What every review of this round is about, whatever its verdict.
     const reviewed = {
-      pr: input.pr, headSha: change.commit, verifiedSha: report.verifiedCommit, diff: change.diff, diffComplete: change.complete,
+      pr: input.pr, headSha: change.commit, verifiedSha: report.verifiedCommit, baseRef: change.base, diff: change.diff,
+      // A file the gates judged that GitHub's change lacks is one nobody was shown:
+      // the two were taken against different bases.
+      diffComplete: change.complete && report.changedFiles.every((f) => change.files.includes(f)),
       changedFiles: [...new Set([...change.files, ...report.changedFiles])],
     }
     let secondOp: SecondOpinionResult
@@ -3912,7 +3917,7 @@ export async function runReviewLoop(input: ReviewLoopInput, deps: ReviewLoopDeps
       }
       // An UNREADABLE round rejected nothing, so the same commit may be read again.
       if (secondOp.verdict === 'FAIL') {
-        rejected.add(change.commit)
+        rejected.add(change.commit).add(change.diff)
         if (!await deps.waitForNewHead(input.pr, change.commit)) {
           deps.log(`review loop: no new commit was pushed to PR ${input.pr} after round ${round} rejected ${change.commit} — ending the loop, that rejection stands`)
           return { finalVerdict: 'FAIL', rounds, needsHuman: true, lastReport, lastVerdictText }

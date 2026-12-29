@@ -19,7 +19,7 @@ describe('readPrChange', () => {
   it('reads the diff and the file list for one commit, and names it', async () => {
     const run = fakeGh()
     const change = await readPrChange('42', run)
-    expect(change).toMatchObject({ commit: HEAD, files: ['src/a.ts', 'src/b.ts'], complete: true })
+    expect(change).toMatchObject({ commit: HEAD, base: 'main', files: ['src/a.ts', 'src/b.ts'], complete: true })
     // The head is read once; both content reads are pinned to it, never to "the PR".
     const [view, ...reads] = run.mock.calls.map(([args]) => args)
     expect(view?.slice(0, 3)).toEqual(['pr', 'view', '42'])
@@ -40,6 +40,11 @@ describe('readPrChange', () => {
 
   it('is not complete when the diff lacks a listed file, or the list is at GitHub\'s cap', async () => {
     expect((await readPrChange('42', fakeGh({ diff: header('src/a.ts') }))).complete).toBe(false)
+    // Content that would read as a header to a regex `^` stands in for the missing file.
+    for (const sep of ['\r', '\u2028', '\u2029']) {
+      const diff = `${header('src/a.ts')}+x${sep}diff --git a/src/b.ts b/src/b.ts\n`
+      expect((await readPrChange('42', fakeGh({ diff }))).complete, JSON.stringify(sep)).toBe(false)
+    }
     const files = Array.from({ length: 300 }, (_, i) => ({ filename: `f${i}.ts` }))
     expect((await readPrChange('42', fakeGh({ files }))).complete).toBe(false)
   })
