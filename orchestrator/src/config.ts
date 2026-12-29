@@ -560,8 +560,7 @@ export const TRUST_ANCHOR_FILES: readonly TrustAnchorFile[] = [
 ]
 
 /**
- * The codeowner's login — the account `CODEOWNERS` names and
- * `RELEASE_REVIEW_REQUEST_LOGIN` (ci.ts) means, and the one `assert-identity`
+ * The codeowner's login — the account `CODEOWNERS` names, and the one `assert-identity`
  * refuses to open a fleet PR as (identity.ts). No longer read by the per-PR
  * gate (#3189: a trust-anchor change is not held on a PR). It mirrors
  * `TRUST_SIGNOFF_APPROVERS` in packages/protocol/tools/trust-snapshot.ts, the

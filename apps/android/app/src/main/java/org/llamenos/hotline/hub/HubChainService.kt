@@ -165,7 +165,9 @@ class HubChainService @Inject constructor(
     val verified: StateFlow<Map<String, HubChainVerified>> = _verified.asStateFlow()
 
     private fun record(hubId: String, status: Status): Status {
-        _statuses.value = _statuses.value + (hubId to status)
+        // Atomic: hubs verify in parallel (the queue serialises one hub only), and a plain
+        // read-modify-write here can restore another hub's stale entry over a fresh one.
+        _statuses.update { it + (hubId to status) }
         return status
     }
 
@@ -519,7 +521,7 @@ class HubChainService @Inject constructor(
             // is refused: nothing is stored, the anchor does not move (#3729).
             if (known.diverged.isNotEmpty()) return record(hubId, Status.Refused("chain_user_diverged", divergedDetail(known.diverged)))
             rememberVerified(hubId, links, verified.head, known.chains)
-            _verified.value = _verified.value + (hubId to verified)
+            _verified.update { it + (hubId to verified) }
             // The keyring follows every verification: a new epoch is adopted on the chain
             // event, not at the next unlock (#2831). A key failure is logged and retried on
             // the next verification. It never turns a verified chain into a refused one.

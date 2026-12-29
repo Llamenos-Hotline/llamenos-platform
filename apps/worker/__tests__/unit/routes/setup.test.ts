@@ -460,6 +460,45 @@ describe('POST /setup/complete', () => {
       expect(mockSettings.updateReportCategories).toHaveBeenCalledWith({ categories: ['Incident', 'Other'] })
     })
 
+    it('audits the quick settings as the routes that normally write them do, with the same redaction', async () => {
+      const { app, mockSettings, auditLog } = makeApp()
+      mockSettings.getHubs.mockResolvedValue({ hubs: [] })
+      mockSettings.getMessagingConfig.mockResolvedValue({
+        sms: { enabled: true }, telegram: { enabled: true, botToken: 'bot-secret', webhookSecret: 'hook-secret' },
+      })
+
+      const res = await post(app, {
+        settings: { queueTimeoutSeconds: 60, inactivityTimeout: 30, autoResponse: 'We got your message' },
+      })
+
+      expect(res.status).toBe(200)
+      expect(auditLog).toHaveBeenCalledWith('callSettingsUpdated', 'a'.repeat(64), { queueTimeoutSeconds: 60 }, VALID_HUB_FOUNDING.id)
+      expect(auditLog).toHaveBeenCalledWith(
+        'messagingConfigUpdated',
+        'a'.repeat(64),
+        {
+          inactivityTimeout: 30,
+          sms: { enabled: true, autoResponse: 'We got your message' },
+          telegram: {
+            enabled: true, autoResponse: 'We got your message', botTokenSet: true, webhookSecretSet: true,
+          },
+        },
+        null,
+      )
+      expect(JSON.stringify(auditLog.mock.calls)).not.toContain('bot-secret')
+      expect(JSON.stringify(auditLog.mock.calls)).not.toContain('hook-secret')
+    })
+
+    it('audits no settings event for a group the wizard did not ask about', async () => {
+      const { app, mockSettings, auditLog } = makeApp()
+      mockSettings.getHubs.mockResolvedValue({ hubs: [] })
+
+      await post(app, { settings: { reportCategories: ['Incident'] } })
+
+      const events = auditLog.mock.calls.map((call) => call[0])
+      expect(events).toEqual(['setupCompleted'])
+    })
+
     it('leaves alone a group of settings the wizard did not ask about', async () => {
       const { app, mockSettings } = makeApp()
       mockSettings.getHubs.mockResolvedValue({ hubs: [] })

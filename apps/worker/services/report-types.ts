@@ -239,18 +239,15 @@ export class ReportTypesService {
   }
 
   /**
-   * Report type definitions for one hub, or — when `hubId` is `undefined` —
-   * every hub's. The parameter is required rather than optional on purpose:
-   * omitting it silently widened the triage queue's conversion filter to every
-   * hub's configuration (#1591), so each caller has to state its scope and the
-   * type checker catches any that does not.
+   * Report type definitions of one hub. `hubId` is required and a string: each
+   * caller has to state its scope, and "no hub" does not mean "every hub" — that
+   * widened the triage queue's conversion filter (#1591) and answered an unscoped
+   * list with every hub's report types (#3683).
    */
-  async getCmsReportTypes(hubId: string | undefined): Promise<{
+  async getCmsReportTypes(hubId: string): Promise<{
     reportTypes: ReportTypeDefinition[]
   }> {
-    const rows = hubId !== undefined
-      ? await this.db.select().from(reportTypeDefinitions).where(eq(reportTypeDefinitions.hubId, hubId))
-      : await this.db.select().from(reportTypeDefinitions)
+    const rows = await this.db.select().from(reportTypeDefinitions).where(eq(reportTypeDefinitions.hubId, hubId))
     return {
       reportTypes: rows.map((r) => this.rowToReportTypeDefinition(r)),
     }

@@ -67,6 +67,8 @@ jobs:
       - name: helm template (every optional component enabled)
         run: helm template llamenos-ci "$CHART" -f "$CHART/ci-values.yaml" > /dev/null
 
+      # Proxy trust is on by default, and the chart refuses to render it without a
+      # trusted-proxy list (#4148), so this invocation names one (RFC 5737 range).
       - name: helm template (defaults only — rustfs/whisper/metrics stay disabled)
         run: |
           helm template llamenos-ci "$CHART" \
@@ -83,6 +85,7 @@ jobs:
             --set rustfs.credentials.accessKey=ci-placeholder \
             --set rustfs.credentials.secretKey=ci-placeholder \
             --set 'networkPolicy.ingressControllerLabels.app\.kubernetes\.io/name=traefik' \
+            --set 'app.trustedProxyAddresses={192.0.2.0/24}' \
             > /dev/null
 
       # The app runs as the numeric user the IMAGE pins (#3637). A Pod's

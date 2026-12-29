@@ -94,6 +94,9 @@ export const HUB_KEY_MATERIAL_TABLES = [
 /**
  * Order matters for deletes: children before parents, so no statement is
  * refused by a foreign key that a later statement would have cleared.
+ *
+ * Every target also takes a guard trigger in a migration, so a write that races
+ * the shred cannot undo it; `hub-shred-write-guard.test.ts` fails without one.
  */
 export const HUB_SHRED_TARGETS: readonly HubShredTarget[] = [
   // --- Class A: the hub's format-2 key material (#2961) -------------------
@@ -148,8 +151,8 @@ export const HUB_SHRED_TARGETS: readonly HubShredTarget[] = [
     columns: { reader_envelopes: "'[]'::jsonb", headers: "'[]'::jsonb" },
   },
   // The executor also deletes files/<id>/envelopes and files/<id>/metadata
-  // from blob storage: routes/uploads.ts mirrors these columns there, so
-  // clearing the database alone leaves a fully usable wrap in RustFS.
+  // from blob storage: stores written before #4151 hold a copy of these columns
+  // there, so clearing the database alone would leave a fully usable wrap.
   //
   // BY_HUB, not via a parent: a file's own hub_id names its hub whatever its
   // parent is (#2462). Reached through conversations, the shred missed every

@@ -92,19 +92,40 @@ describe('loadConfig', () => {
   })
 
   test('trusts no proxy by default', () => {
-    expect(loadConfig(VALID).trustedProxies).toEqual([])
+    const config = loadConfig(VALID)
+    expect(config.trustedProxies).toEqual([])
+    expect(config.trustedProxyHeader).toBeUndefined()
   })
 
-  test('reads SIGNAL_NOTIFIER_TRUSTED_PROXIES as addresses and CIDR ranges', () => {
-    expect(loadConfig({ ...VALID, SIGNAL_NOTIFIER_TRUSTED_PROXIES: '10.0.0.2, 172.16.0.0/12' }).trustedProxies).toEqual([
-      '10.0.0.2',
-      '172.16.0.0/12',
-    ])
+  test('reads SIGNAL_NOTIFIER_TRUSTED_PROXIES as addresses and CIDR ranges, with the one header they overwrite', () => {
+    const config = loadConfig({
+      ...VALID,
+      SIGNAL_NOTIFIER_TRUSTED_PROXIES: '10.0.0.2, 172.16.0.0/12',
+      SIGNAL_NOTIFIER_TRUSTED_PROXY_HEADER: ' X-Real-IP ',
+    })
+    expect(config.trustedProxies).toEqual(['10.0.0.2', '172.16.0.0/12'])
+    expect(config.trustedProxyHeader).toBe('x-real-ip')
+  })
+
+  test('refuses trusted proxies with no header named rather than guessing which one they overwrite', () => {
+    expect(() => loadConfig({ ...VALID, SIGNAL_NOTIFIER_TRUSTED_PROXIES: '10.0.0.2' })).toThrow(
+      /SIGNAL_NOTIFIER_TRUSTED_PROXY_HEADER is required with SIGNAL_NOTIFIER_TRUSTED_PROXIES/,
+    )
+  })
+
+  test('refuses a header that is not one of the two it can read', () => {
+    expect(() =>
+      loadConfig({ ...VALID, SIGNAL_NOTIFIER_TRUSTED_PROXIES: '10.0.0.2', SIGNAL_NOTIFIER_TRUSTED_PROXY_HEADER: 'forwarded' }),
+    ).toThrow(/SIGNAL_NOTIFIER_TRUSTED_PROXY_HEADER: 'forwarded' is not one of x-forwarded-for, x-real-ip/)
   })
 
   test('refuses an unparseable trusted proxy rather than trusting nothing silently', () => {
-    expect(() => loadConfig({ ...VALID, SIGNAL_NOTIFIER_TRUSTED_PROXIES: 'caddy' })).toThrow(
-      /SIGNAL_NOTIFIER_TRUSTED_PROXIES: 'caddy' is not an IP address or CIDR range/,
-    )
+    expect(() =>
+      loadConfig({ ...VALID, SIGNAL_NOTIFIER_TRUSTED_PROXIES: 'caddy', SIGNAL_NOTIFIER_TRUSTED_PROXY_HEADER: 'x-real-ip' }),
+    ).toThrow(/SIGNAL_NOTIFIER_TRUSTED_PROXIES: 'caddy' is not an IP address or CIDR range/)
+  })
+
+  test('a header named with no proxies listed is ignored: nothing is trusted', () => {
+    expect(loadConfig({ ...VALID, SIGNAL_NOTIFIER_TRUSTED_PROXY_HEADER: 'x-real-ip' }).trustedProxyHeader).toBeUndefined()
   })
 })

@@ -1339,7 +1339,7 @@
     {
       "functionName": "listCmsReportTypes",
       "file": "src/client/lib/api/cms-report-types.ts",
-      "line": 10,
+      "line": 11,
       "method": "GET",
       "pathPattern": "/settings/cms/report-types",
       "serverPath": "/api/hubs/:hubId/settings/cms/report-types",
@@ -1356,7 +1356,7 @@
     {
       "functionName": "getCmsReportType",
       "file": "src/client/lib/api/cms-report-types.ts",
-      "line": 14,
+      "line": 15,
       "method": "GET",
       "pathPattern": "/settings/cms/report-types/:param",
       "serverPath": "/api/hubs/:hubId/settings/cms/report-types/:id",
@@ -1373,7 +1373,7 @@
     {
       "functionName": "createCmsReportType",
       "file": "src/client/lib/api/cms-report-types.ts",
-      "line": 18,
+      "line": 19,
       "method": "POST",
       "pathPattern": "/settings/cms/report-types",
       "serverPath": "/api/hubs/:hubId/settings/cms/report-types",
@@ -1393,7 +1393,7 @@
     {
       "functionName": "updateCmsReportType",
       "file": "src/client/lib/api/cms-report-types.ts",
-      "line": 25,
+      "line": 26,
       "method": "PATCH",
       "pathPattern": "/settings/cms/report-types/:param",
       "serverPath": "/api/hubs/:hubId/settings/cms/report-types/:id",
@@ -1413,7 +1413,7 @@
     {
       "functionName": "deleteCmsReportType",
       "file": "src/client/lib/api/cms-report-types.ts",
-      "line": 32,
+      "line": 33,
       "method": "DELETE",
       "pathPattern": "/settings/cms/report-types/:param",
       "serverPath": "/api/hubs/:hubId/settings/cms/report-types/:id",
@@ -1468,7 +1468,7 @@
     {
       "functionName": "listEntityTypes",
       "file": "src/client/lib/api/cms.ts",
-      "line": 23,
+      "line": 25,
       "method": "GET",
       "pathPattern": "/settings/cms/entity-types",
       "serverPath": "/api/hubs/:hubId/settings/cms/entity-types",
@@ -1485,7 +1485,7 @@
     {
       "functionName": "createEntityType",
       "file": "src/client/lib/api/cms.ts",
-      "line": 27,
+      "line": 29,
       "method": "POST",
       "pathPattern": "/settings/cms/entity-types",
       "serverPath": "/api/hubs/:hubId/settings/cms/entity-types",
@@ -1505,7 +1505,7 @@
     {
       "functionName": "updateEntityType",
       "file": "src/client/lib/api/cms.ts",
-      "line": 34,
+      "line": 36,
       "method": "PATCH",
       "pathPattern": "/settings/cms/entity-types/:param",
       "serverPath": "/api/hubs/:hubId/settings/cms/entity-types/:id",
@@ -1525,7 +1525,7 @@
     {
       "functionName": "customizeEntityType",
       "file": "src/client/lib/api/cms.ts",
-      "line": 41,
+      "line": 43,
       "method": "PATCH",
       "pathPattern": "/settings/cms/entity-types/:param/customize",
       "serverPath": "/api/hubs/:hubId/settings/cms/entity-types/:id/customize",
@@ -1545,7 +1545,7 @@
     {
       "functionName": "deleteEntityType",
       "file": "src/client/lib/api/cms.ts",
-      "line": 51,
+      "line": 53,
       "method": "DELETE",
       "pathPattern": "/settings/cms/entity-types/:param",
       "serverPath": "/api/hubs/:hubId/settings/cms/entity-types/:id",
@@ -1562,7 +1562,7 @@
     {
       "functionName": "listTemplates",
       "file": "src/client/lib/api/cms.ts",
-      "line": 57,
+      "line": 59,
       "method": "GET",
       "pathPattern": "/settings/cms/templates",
       "serverPath": "/api/hubs/:hubId/settings/cms/templates",
@@ -1579,7 +1579,7 @@
     {
       "functionName": "applyTemplate",
       "file": "src/client/lib/api/cms.ts",
-      "line": 61,
+      "line": 65,
       "method": "POST",
       "pathPattern": "/settings/cms/templates/apply",
       "serverPath": "/api/hubs/:hubId/settings/cms/templates/apply",
@@ -1599,7 +1599,7 @@
     {
       "functionName": "getTemplateDetails",
       "file": "src/client/lib/api/cms.ts",
-      "line": 69,
+      "line": 73,
       "method": "GET",
       "pathPattern": "/settings/cms/templates/:param",
       "serverPath": "/api/hubs/:hubId/settings/cms/templates/:id",
@@ -1609,43 +1609,6 @@
       "response": {
         "verdict": "N/A"
       }
-    },
-    {
-      "functionName": "listEntityTemplates",
-      "file": "src/client/lib/api/cms.ts",
-      "line": 87,
-      "method": "GET",
-      "pathPattern": "/settings/cms/templates",
-      "serverPath": "/api/settings/cms/templates",
-      "body": {
-        "verdict": "N/A"
-      },
-      "response": {
-        "verdict": "BOUND",
-        "clientType": "TemplateListResponse",
-        "schemaIdent": "templateListResponseSchema",
-        "schemaTypeAlias": "TemplateListResponse"
-      }
-    },
-    {
-      "functionName": "applyEntityTemplate",
-      "file": "src/client/lib/api/cms.ts",
-      "line": 91,
-      "method": "POST",
-      "pathPattern": "/settings/cms/templates/apply",
-      "serverPath": "/api/settings/cms/templates/apply",
-      "body": {
-        "verdict": "UNRESOLVED",
-        "schemaIdent": "z.object({ templateId: z.string() })",
-        "note": "server validates/returns a schema here but no client type could be statically determined"
-      },
-      "response": {
-        "verdict": "BOUND",
-        "clientType": "TemplateApplyResponse",
-        "schemaIdent": "templateApplyResponseSchema",
-        "schemaTypeAlias": "TemplateApplyResponse"
-      },
-      "unresolvedReason": "body is constructed from an inline object literal or non-identifier expression — no single declared body type"
     },
     {
       "functionName": "listContacts",

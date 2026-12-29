@@ -41,7 +41,9 @@ class SchemaBrowserViewModel @Inject constructor(
     }
 
     /**
-     * Fetch entity type definitions from GET /api/settings/cms/entity-types.
+     * Fetch the active hub's entity type definitions from
+     * GET /api/hubs/{hubId}/settings/cms/entity-types. The unscoped route has no hub to
+     * filter by and is refused (#3683); it used to list every hub's types.
      */
     fun loadEntityTypes() {
         viewModelScope.launch {
@@ -49,7 +51,7 @@ class SchemaBrowserViewModel @Inject constructor(
             try {
                 val response = apiService.request<EntityTypesResponse>(
                     "GET",
-                    "/api/settings/cms/entity-types",
+                    apiService.activeHubPath("/api/settings/cms/entity-types"),
                 )
                 _uiState.update {
                     it.copy(

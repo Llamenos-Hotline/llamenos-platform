@@ -32,6 +32,9 @@ vi.mock('@worker/db', () => ({
 }))
 
 import app from '@worker/app'
+import { Hono } from 'hono'
+import type { AppEnv } from '@worker/types'
+import entitySchemaRoutes from '@worker/routes/entity-schema'
 
 const HUB = '/api/hubs/:hubId/settings'
 const PLATFORM = '/api/settings'
@@ -185,5 +188,87 @@ describe('settings reachable under /api/hubs/:hubId/settings (#2367)', () => {
   it.each(HUB_ONLY)('%s exists only under a hub — there is no platform value of it', (row) => {
     expect(routes.has(at(HUB, row))).toBe(true)
     expect(routes.has(at(PLATFORM, row))).toBe(false)
+  })
+})
+
+/**
+ * #3683 — what an UNSCOPED read of a per-hub setting answers.
+ *
+ * Every GET in HUB_REACHABLE is mounted unscoped as well, and the unscoped mount
+ * has no hub in its path. There are exactly three answers, and each read is in
+ * exactly one list, so a new read cannot ship without the author deciding:
+ *
+ *   - ROWS_OF_A_HUB: the rows belong to a hub. With no hub named the request is
+ *     REFUSED (400) before any data is read. It used to drop the hub filter and
+ *     answer with every hub's rows — one hub's member read the others' case schemas.
+ *   - PLATFORM_DEFAULT: one deployment value a hub may override. Unscoped is the
+ *     default itself — a single row, so no hub's data — and a hub's own value is
+ *     read through the hub path.
+ *   - NO_HUB_DATA: bundled content or a lookup by id; nothing is listed from a
+ *     hub's rows, and a by-id read is bound to the hub the caller names.
+ */
+const ROWS_OF_A_HUB = [
+  'GET /cms/entity-types',
+  'GET /cms/relationship-types',
+  'GET /cms/report-types',
+]
+
+const PLATFORM_DEFAULT = [
+  'GET /call',
+  'GET /call-history-access',
+  'GET /cms/auto-assignment',
+  'GET /cms/case-management',
+  'GET /custom-fields',
+  'GET /ivr-audio',
+  'GET /ivr-languages',
+  'GET /spam',
+  'GET /telephony-provider',
+  'GET /telephony-provider/recording-posture',
+]
+
+const NO_HUB_DATA = [
+  'GET /cms/entity-types/:id',
+  'GET /cms/report-types/:id',
+  'GET /cms/templates',
+  'GET /cms/templates/:id',
+  'GET /cms/templates/updates',
+  'GET /ivr-audio/:promptType/:language',
+]
+
+describe('an unscoped read of a per-hub setting names its hub or is refused (#3683)', () => {
+  it('classifies every per-hub read, each exactly once', () => {
+    const gets = HUB_REACHABLE.filter(r => r.startsWith('GET '))
+    const classified = [...ROWS_OF_A_HUB, ...PLATFORM_DEFAULT, ...NO_HUB_DATA]
+    expect([...classified].sort()).toEqual([...gets].sort())
+    expect(new Set(classified).size).toBe(classified.length)
+  })
+
+  it.each(ROWS_OF_A_HUB)('%s is mounted unscoped and under a hub', (row) => {
+    expect(routes.has(at(PLATFORM, row))).toBe(true)
+    expect(routes.has(at(HUB, row))).toBe(true)
+  })
+
+  /**
+   * The real router, mounted as `app.ts` mounts it unscoped, for a caller who holds every
+   * permission. The services are a trap: a handler that reads anything before it has a hub
+   * fails the test, so the refusal is proven to come before any row is selected.
+   */
+  const untouchedServices = new Proxy({}, {
+    get: (_t, name) => { throw new Error(`unscoped list reached services.${String(name)}`) },
+  })
+  const unscopedApp = new Hono<AppEnv>()
+  unscopedApp.use('*', async (c, next) => {
+    c.set('pubkey', 'a'.repeat(64))
+    c.set('permissions', ['*'])
+    c.set('allRoles', [])
+    c.set('user', { pubkey: 'a'.repeat(64), roles: ['role-super-admin'], hubRoles: [] } as unknown as AppEnv['Variables']['user'])
+    c.set('services', untouchedServices as AppEnv['Variables']['services'])
+    await next()
+  })
+  unscopedApp.route('/api/settings/cms', entitySchemaRoutes)
+
+  it.each(ROWS_OF_A_HUB)('%s with no hub is refused with 400, before any row is read', async (row) => {
+    const res = await unscopedApp.request(at(PLATFORM, row).split(' ')[1])
+    expect(res.status).toBe(400)
   })
 })

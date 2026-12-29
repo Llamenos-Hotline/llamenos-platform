@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useToast } from '@/lib/toast'
-import { listEntityTemplates, applyEntityTemplate } from '@/lib/api'
+import { listTemplates, applyTemplate } from '@/lib/api'
 import type { TemplateSummary } from '@protocol/schemas/entity-schema'
 import { SettingsSection } from '@/components/settings-section'
 import { Button } from '@/components/ui/button'
@@ -24,7 +24,7 @@ export function EntityTemplatesSection({ expanded, onToggle, statusSummary }: Pr
 
   const loadTemplates = useCallback(() => {
     setLoading(true)
-    listEntityTemplates()
+    listTemplates()
       .then(({ templates: tlist, appliedTemplateIds }) => {
         setTemplates(tlist)
         setAppliedIds(appliedTemplateIds ?? [])
@@ -40,7 +40,7 @@ export function EntityTemplatesSection({ expanded, onToggle, statusSummary }: Pr
   const handleApply = useCallback(async (templateId: string) => {
     setApplying(templateId)
     try {
-      const result = await applyEntityTemplate(templateId)
+      const result = await applyTemplate(templateId)
       if (result.applied) {
         setAppliedIds(prev => [...prev, templateId])
         toast(t('entityTemplates.applySuccess', { defaultValue: 'Template applied successfully' }), 'success')
