@@ -154,11 +154,22 @@ export interface OpenedSealedFile {
  * reads to the end has read exactly what was uploaded.
  */
 export async function openSealedFile(hubId: string, fileId: string): Promise<OpenedSealedFile> {
-  const row = await getSealedFile(hubId, fileId)
-  return openServedFile(hubId, row)
+  return openServedFile(hubId, await getSealedFile(hubId, fileId), fileId)
 }
 
-export async function openServedFile(hubId: string, row: SealedFileResponse): Promise<OpenedSealedFile> {
+/**
+ * A row the server answers with must be the one asked for. The sealed tiers bind
+ * the hub and file id they carry, so a genuine row of ANOTHER file the reader
+ * can open would otherwise open cleanly and be shown as this one.
+ */
+function requireRowFor(hubId: string, fileId: string | undefined, row: SealedFileResponse): void {
+  if (row.hubId !== hubId || (fileId !== undefined && row.id !== fileId)) {
+    throw new Error('The server answered with a different file than the one requested')
+  }
+}
+
+export async function openServedFile(hubId: string, row: SealedFileResponse, fileId?: string): Promise<OpenedSealedFile> {
+  requireRowFor(hubId, fileId, row)
   const { handle, summary, layout } = await fileDownloadBegin(row)
   return {
     summary,
@@ -203,6 +214,7 @@ export async function readSealedFileAsBlob(hubId: string, fileId: string, maxByt
  */
 export async function verifySealedFile(hubId: string, fileId: string, signal?: AbortSignal): Promise<FileVerifyReport> {
   const row = await getSealedFile(hubId, fileId)
+  requireRowFor(hubId, fileId, row)
   const { handle, layout } = await fileVerifyBegin(row)
   try {
     for (let i = 0; i < layout.segments; i++) {

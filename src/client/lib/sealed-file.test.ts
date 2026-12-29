@@ -10,6 +10,7 @@ const calls: string[] = []
 const sealedWith: number[] = []
 let next = 0
 let stored: Record<number, Uint8Array> = {}
+let servedAs: string | undefined
 let failPutAt: number | null = null
 
 vi.mock('./platform', () => ({
@@ -56,7 +57,7 @@ vi.mock('./api/sealed-files', () => ({
   }),
   completeSealedFile: vi.fn(async (hub: string, _f: string, body: { signature: string }) => { calls.push(`complete:${hub}:${body.signature.length}`); return { id: 'f' } }),
   deleteSealedFile: vi.fn(async (hub: string) => { calls.push(`delete:${hub}`) }),
-  getSealedFile: vi.fn(async () => ({ id: 'f1' })),
+  getSealedFile: vi.fn(async (hub: string, file: string) => ({ id: servedAs ?? file, hubId: hub })),
   getSealedSegment: vi.fn(async (_h: string, _f: string, i: number) => stored[i] ?? new Uint8Array([9, 9])),
 }))
 
@@ -124,6 +125,17 @@ describe('uploadSealedFile', () => {
 })
 
 describe('reading', () => {
+  it('refuses a row that is not the file asked for, before any segment is fetched', async () => {
+    servedAs = 'f2'
+    try {
+      await expect(openSealedFile('hub-B', 'f1')).rejects.toThrow('different file')
+      await expect(verifySealedFile('hub-B', 'f1')).rejects.toThrow('different file')
+    } finally {
+      servedAs = undefined
+    }
+    expect(calls).not.toContain('feed')
+  })
+
   it('opens segments in order and ends the read, which is what checks the plaintext hash', async () => {
     stored = { 0: Uint8Array.from([0xfe, 0xfd, 0xfc, 0xfb]), 1: Uint8Array.from([0xfa, 0xf9, 0xf8, 0xf7]), 2: Uint8Array.from([0xf6, 0xf5]) }
     const opened = await openSealedFile('hub-B', 'f1')
@@ -135,12 +147,12 @@ describe('reading', () => {
   })
 
   it('refuses to hold a file over the preview limit, before fetching any segment', async () => {
-    await expect(readSealedFileAsBlob('h', 'f1', 5)).rejects.toThrow(RangeError)
+    await expect(readSealedFileAsBlob('hub-B', 'f1', 5)).rejects.toThrow(RangeError)
     expect(calls).not.toContain('download-finish')
   })
 
   it('verifies by feeding every stored segment, then asking for the report', async () => {
-    const report = await verifySealedFile('h', 'f1')
+    const report = await verifySealedFile('hub-B', 'f1')
     expect(calls.filter(c => c === 'feed')).toHaveLength(3)
     expect(report.failedStep).toBe('download')
   })
