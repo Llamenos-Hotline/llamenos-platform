@@ -5,7 +5,7 @@
  * admin immediate erasure, cryptographic cascade execution,
  * and envelope revocation job queuing.
  */
-import { eq, and, or, ne, sql, asc, desc, count, type SQL } from 'drizzle-orm'
+import { eq, and, or, ne, sql, asc, desc, count, isNull, type SQL } from 'drizzle-orm'
 import type { Database } from '../db'
 import {
   erasureRequests,
@@ -66,8 +66,16 @@ function stalledResult(rows: StalledRow[]): IncidentCheckResult {
   return { count: n, oldestAgeSeconds: Number(row.oldest_age_seconds) }
 }
 
-/** Jobs `getQueuedEnvelopeRevocationJobs` returns per tick. */
+/** Jobs one envelope-revocation tick claims at most. */
 export const ENVELOPE_REVOCATION_BATCH = 10
+
+/**
+ * How long a claim on an envelope-revocation job holds. No worker takes a claimed
+ * job again for this long; one still queued after that (its attempt failed, or its
+ * worker died) is claimed again. Far longer than one job runs, and short enough
+ * that a failing job is retried several times before it counts as stalled.
+ */
+export const ENVELOPE_REVOCATION_CLAIM_MS = 10 * 60_000
 
 /**
  * How long an envelope-revocation job may stay unfinished before the
@@ -1290,36 +1298,41 @@ export class ErasureService {
   }
 
   /**
-   * The next batch of queued jobs: least recently attempted first (never
-   * attempted before any), then oldest. A job that keeps failing is stamped on
-   * every attempt, so it goes to the back of the queue and the jobs behind it
-   * are reached: with Q queued jobs and a batch of B, every one is attempted
-   * within ceil(Q / B) ticks (#4121). The order is total (`id` last), so a
-   * batch is never a matter of whichever rows the planner met first.
+   * Take the next queued job for this worker, or `null` when none is free. One
+   * statement selects and stamps it, so two instances never take the same job:
+   * `SKIP LOCKED` covers claims in flight, and the stamp keeps the job theirs for
+   * {@link ENVELOPE_REVOCATION_CLAIM_MS}. The stamp is taken before the job runs,
+   * so one that throws — or takes the process down — is behind the rest next time.
+   *
+   * Least recently attempted first (never attempted before any), then oldest: with
+   * Q queued jobs and B claimed per tick, every one is attempted within
+   * ceil(Q / B) ticks (#4121). The order is total (`id` last).
    */
-  async getQueuedEnvelopeRevocationJobs(): Promise<(typeof envelopeRevocationJobs.$inferSelect)[]> {
-    return this.db
-      .select()
+  async claimEnvelopeRevocationJob(): Promise<typeof envelopeRevocationJobs.$inferSelect | null> {
+    const next = this.db
+      .select({ id: envelopeRevocationJobs.id })
       .from(envelopeRevocationJobs)
-      .where(eq(envelopeRevocationJobs.status, 'queued'))
+      .where(and(
+        eq(envelopeRevocationJobs.status, 'queued'),
+        or(
+          isNull(envelopeRevocationJobs.lastAttemptedAt),
+          sql`${envelopeRevocationJobs.lastAttemptedAt} < NOW() - make_interval(secs => ${ENVELOPE_REVOCATION_CLAIM_MS / 1000})`,
+        ),
+      ))
       .orderBy(
         sql`${envelopeRevocationJobs.lastAttemptedAt} ASC NULLS FIRST`,
         asc(envelopeRevocationJobs.createdAt),
         asc(envelopeRevocationJobs.id),
       )
-      .limit(ENVELOPE_REVOCATION_BATCH)
-  }
-
-  /**
-   * Stamp a job as attempted now. Called when a worker picks a job up, before it
-   * runs, so a job that throws — or takes the process down — is behind the rest
-   * the next time, not in front of them.
-   */
-  async recordEnvelopeRevocationAttempt(jobId: string): Promise<void> {
-    await this.db
+      .limit(1)
+      .for('update', { skipLocked: true })
+    // `= (subquery)`, not `IN`: a scalar subquery runs once, so the LIMIT holds.
+    const [job] = await this.db
       .update(envelopeRevocationJobs)
       .set({ lastAttemptedAt: sql`NOW()`, attempts: sql`${envelopeRevocationJobs.attempts} + 1` })
-      .where(eq(envelopeRevocationJobs.id, jobId))
+      .where(eq(envelopeRevocationJobs.id, next))
+      .returning()
+    return job ?? null
   }
 
   /**
