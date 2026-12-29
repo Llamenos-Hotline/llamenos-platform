@@ -378,7 +378,7 @@ Verify the Nginx config routes `/WebSocket` to the relay container on port 7777.
 
 ## Next steps
 
-- [Admin Guide](/docs/guides/?audience=operator) — configure the hotline
+- [Admin Guide](/docs/admin-guide) — configure the hotline
 - [Self-Hosting Overview](/docs/deploy/self-hosting) — compare deployment options
 - [Docker Compose deployment](/docs/deploy/docker) — alternative single-server deployment
 - [Recipe repository](https://github.com/rhonda-rodododo/llamenos-template) — Co-op Cloud recipe source

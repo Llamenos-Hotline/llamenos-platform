@@ -35,7 +35,7 @@ This directory contains security documentation for Llamenos, a crisis response h
 
 ### Cryptographic Foundation
 
-All cryptographic operations are implemented once in `packages/crypto/` (Rust), compiled to native (Tauri desktop), WASM (browser testing), and UniFFI (iOS/Android). There is no separate JS crypto implementation for production use.
+All cryptographic operations are implemented once in `packages/crypto/` (Rust), compiled to native (Tauri desktop), UniFFI (iOS/Android) and a C-ABI `server` cdylib loaded by the Bun backend via `bun:ffi`. There is no WASM build. There is no separate JS crypto implementation for production use.
 
 | Primitive | Usage |
 |-----------|-------|
@@ -86,7 +86,7 @@ The server **cannot read** these, even under legal compulsion:
 - **Reader groups** — per-hub groups with rotating KEM epochs, signed into the hub chain and rotated on departure (the per-hub hub key is retired)
 - **Hub event epoch rotation** — server event key rotates every 24 hours for forward secrecy
 - **SFrame** — voice E2EE key derivation (media frame encryption planned — see [Security Gaps](SECURITY_GAPS_AND_ROADMAP.md#13-sframe-voice-e2ee-low))
-- **SAS emoji verification** (EP02) — out-of-band device identity confirmation (HKDF-derived 7-emoji sequence)
+- **SAS emoji verification** (EP02) — out-of-band device identity confirmation (HKDF-derived 10-emoji sequence)
 - **Recovery groups** (EP09) — Shamir K-of-N key escrow with sigchain-anchored pubkey transparency
 - **Account erasure cascade** (EP08) — 4-phase cryptographic erasure with active re-encryption
 - **PBAC permission system** (EP01) — granular permission catalog with multi-role union model

@@ -21,8 +21,8 @@ This guide walks you through deploying Llamenos with Docker Compose on a single 
 
 ```bash
 git clone https://github.com/Llamenos-Hotline/llamenos-platform.git
-cd llamenos-platform
-./scripts/docker-setup.sh
+cd llamenos-platform/deploy/docker
+bash first-run.sh
 ```
 
 Visit **http://localhost:8000** and follow the setup wizard.
@@ -30,14 +30,17 @@ Visit **http://localhost:8000** and follow the setup wizard.
 ## Production deployment
 
 ```bash
-./scripts/docker-setup.sh --domain hotline.yourorg.com --email admin@yourorg.com
+cd llamenos-platform/deploy/docker
+bash first-run.sh --secrets-only
+# Edit .env: set DOMAIN, ACME_EMAIL, WEBHOOK_BASE_URL, ADMIN_PUBKEY and ADMIN_DECRYPTION_PUBKEY
+docker compose -f docker-compose.yml -f docker-compose.production.yml up -d
 ```
 
-The setup script:
-1. Generates strong random secrets (database password, HMAC key, storage credentials, WebSocket relay secret)
-2. Writes them to `deploy/docker/.env`
-3. Builds and starts all services using the production overlay
-4. Waits for the app to become healthy
+`first-run.sh`:
+1. Generates a fresh random value for every secret the Compose files require (database password, `HMAC_SECRET`, `SERVER_KEK`, `SERVER_SECRET`, storage credentials, and each profile's secrets)
+2. Writes them to `deploy/docker/.env` (mode 0600)
+3. Creates `secrets/ban-hash-key` and `secrets/messaging-hash-key`, which are deliberately not in `.env` — keep an offline copy of both
+4. Without `--secrets-only`, starts the base stack (no production overlay) and waits for the app to become healthy
 
 The production overlay (`docker-compose.production.yml`) adds:
 - **TLS termination** via Let's Encrypt (Caddy)
@@ -57,7 +60,7 @@ cp .env.example .env
 Edit `.env` and fill in the required secrets:
 
 ```bash
-# Hex secrets (HMAC_SECRET, SERVER_SECRET):
+# Hex secrets (HMAC_SECRET, SERVER_KEK, SERVER_SECRET — three different values):
 openssl rand -hex 32
 
 # Passwords (PG_PASSWORD, STORAGE_ACCESS_KEY, STORAGE_SECRET_KEY):
@@ -105,13 +108,19 @@ Start optional services with `--profile`:
 # Signal messaging sidecar
 docker compose -f docker-compose.yml -f docker-compose.production.yml --profile signal up -d
 
-# Asterisk/FreeSWITCH/Kamailio SIP bridge (PBX_TYPE selects backend)
+# Asterisk PBX + SIP bridge
+docker compose -f docker-compose.yml -f docker-compose.production.yml --profile asterisk up -d
+
+# Kamailio SIP edge + CoTURN relay (with Asterisk)
 docker compose -f docker-compose.yml -f docker-compose.production.yml --profile telephony up -d
 
-# Ollama/vLLM inference for message extraction
-docker compose -f docker-compose.yml -f docker-compose.production.yml --profile inference up -d
+# Self-hosted ntfy push broker (Android UnifiedPush)
+docker compose -f docker-compose.yml -f docker-compose.production.yml --profile push up -d
 
-# Prometheus + Grafana monitoring
+# Server-side Whisper transcription
+docker compose -f docker-compose.yml -f docker-compose.production.yml --profile transcription up -d
+
+# GlitchTip error tracking
 docker compose -f docker-compose.yml -f docker-compose.production.yml --profile monitoring up -d
 ```
 

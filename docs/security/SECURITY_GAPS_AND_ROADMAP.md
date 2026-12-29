@@ -142,7 +142,7 @@ These are cases where the documentation claims something that the implementation
 
 ### 2.2 MLS Client-Side Integration (LOW)
 
-**Status:** MLS is fully implemented in `packages/crypto/src/mls.rs` (OpenMLS 0.8) and backend routes exist (`apps/worker/routes/mls.ts`). However, **actual client-side MLS integration** (automatic group creation on hub create, key package upload) is not fully visible in the audited code.
+**Status:** RETIRED — MLS was replaced by the reader-group model (#2961) and its crate code (`packages/crypto/src/mls.rs`) removed (#3203). The relay routes in `apps/worker/routes/mls.ts` are still mounted. The original finding follows. However, **actual client-side MLS integration** (automatic group creation on hub create, key package upload) is not fully visible in the audited code.
 
 **Impact:** MLS infrastructure exists but may not be actively used for hub state management.
 
@@ -212,12 +212,9 @@ These are cases where the documentation claims something that the implementation
 **Files with `#if DEBUG` in security paths:**
 - `apps/ios/Sources/Services/CryptoService.swift`
 - `apps/ios/Sources/Services/WebSocketService.swift`
-- `apps/ios/Sources/Views/Auth/AuthView.swift`
-- `apps/ios/Sources/Views/Auth/PanicWipeView.swift`
 - `apps/ios/Sources/Views/Components/OfflineBanner.swift`
-- `apps/ios/Sources/Views/Components/PINPadView.swift`
 - `apps/ios/Sources/Views/Components/UpdateBanner.swift`
-- `apps/ios/Sources/Views/Components/BiometricPromptView.swift`
+- `apps/ios/Sources/Views/Auth/BiometricPrompt.swift`
 - `apps/ios/Sources/Views/Auth/PINUnlockView.swift`
 - `apps/ios/Sources/Views/Auth/PINSetView.swift`
 - `apps/ios/Sources/Views/Auth/LoginView.swift`
@@ -311,7 +308,7 @@ These findings were identified during the core-layer security audit of `packages
 
 ### 9.4 Plaintext Phone Numbers in Ban List Records (HIGH)
 
-**Location:** `apps/worker/routes/ban-list.ts`
+**Location:** `apps/worker/routes/bans.ts`
 
 **Issue:** Ban list contacts store phone numbers as cleartext in the database, contradicting the zero-knowledge server claim.
 

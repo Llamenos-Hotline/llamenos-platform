@@ -10,7 +10,7 @@ apps/worker/        Bun HTTP server (Hono + PostgreSQL)
 apps/ios/           Native SwiftUI iOS client
 apps/android/       Native Kotlin/Compose Android client
 sip-bridge/         Protocol-agnostic SIP bridge (PBX_TYPE selects the PBX: asterisk/freeswitch/kamailio; the bridge speaks ARI/ESL/JSONRPC to it)
-packages/crypto/    Shared Rust crypto crate (native + WASM + UniFFI)
+packages/crypto/    Shared Rust crypto crate (native + UniFFI + C-ABI server cdylib)
 packages/protocol/  JSON Schema definitions + codegen (TS/Swift/Kotlin)
 packages/shared/    Cross-boundary TypeScript types and config
 packages/i18n/      Localization files + iOS/Android string codegen
@@ -50,12 +50,12 @@ WebSocket Relay (own Hono server)     RustFS (encrypted file storage)
 
 | Data | Encrypted by | Decryptable by | Scheme |
 |------|-------------|----------------|--------|
-| Call notes | Author's client | Author + admins | HPKE per-note key (legacy: ECIES) |
-| Messages | Volunteer client | Assigned volunteer + admins | HPKE per-message key (legacy: ECIES) |
-| Call records | Server | Admins only | HPKE per-record key (legacy: ECIES) |
+| Call notes | Author's client | Author + admins | HPKE per-note key |
+| Messages | Volunteer client | Assigned volunteer + admins | HPKE per-message key |
+| Call records | Server | Admins only | HPKE per-record key |
 | Drafts | Client | Same client only | HKDF-derived key |
-| PIN-protected device keys | Client | Same device | PBKDF2 + AES-256-GCM |
-| Hub events | Server | All members | Hub key (shared secret) via XChaCha20-Poly1305 |
+| PIN-protected device keys | Client | Same device | Argon2id + AES-256-GCM |
+| Hub events | Server | Members of that hub | Per-(hub, day) key HKDF-derived from `SERVER_SECRET`, AES-256-GCM (`packages/crypto/src/events.rs`) |
 
 ### Key storage per platform
 
@@ -69,16 +69,17 @@ WebSocket Relay (own Hono server)     RustFS (encrypted file storage)
 ### Cryptographic primitives
 
 - **Envelope encryption**: HPKE RFC 9180 (X25519 + HKDF-SHA256 + AES-256-GCM) — current
-- **Legacy envelope**: secp256k1 ECIES (ECDH + XChaCha20-Poly1305) — for existing data
-- **Symmetric**: XChaCha20-Poly1305 (24-byte nonce, 16-byte tag) for hub events
-- **KDF**: HKDF-SHA-256, PBKDF2-SHA-256 600K iterations (PINs)
-- **Signing**: Ed25519 (device auth, sigchain) + BIP-340 Schnorr (legacy Nostr identity)
+- **Symmetric**: AES-256-GCM (12-byte nonce, 16-byte tag)
+- **KDF**: HKDF-SHA-256; Argon2id (64 MB, 3 iterations, 4 lanes) for PINs
+- **Signing**: Ed25519 (device auth, sigchain)
 - **Domain separation**: All labeled contexts defined in `packages/protocol/crypto-labels.json` (source of truth; see file for current count)
 
 All crypto is implemented once in Rust (`packages/crypto/`), compiled to:
 - Native library (Tauri desktop, path dep from `apps/desktop/Cargo.toml`)
 - UniFFI XCFramework (iOS) and JNI `.so` (Android)
-- WASM (browser test builds)
+- C-ABI `cdylib` (`--features server`), loaded by the Bun backend via `bun:ffi`
+
+There is no WASM build.
 
 ## Backend Services
 
@@ -108,5 +109,5 @@ WebSocket relay (own Hono server) with encrypted ephemeral events:
 | Transport | HTTPS (CSP enforced) | HTTPS (App Transport Security) | HTTPS (network security config) |
 | IPC isolation | Tauri isolation pattern + capabilities | N/A (native) | N/A (native) |
 | Key protection | CryptoState in Rust (zeroize on drop) | Keychain + CryptoService singleton | EncryptedSharedPreferences + CryptoService |
-| Auth | Ed25519 device signatures (legacy: Schnorr) | Ed25519 device signatures | Ed25519 device signatures |
+| Auth | Ed25519 device signatures | Ed25519 device signatures | Ed25519 device signatures |
 | Forward secrecy | HPKE ephemeral encapsulation per envelope | HPKE ephemeral encapsulation | HPKE ephemeral encapsulation |
