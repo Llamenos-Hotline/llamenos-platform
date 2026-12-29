@@ -789,7 +789,8 @@ public protocol FileUploadProtocol: AnyObject, Sendable {
     /**
      * Sign the finished file: the `POST …/complete` body as JSON. Refused while
      * a segment is unsealed (`file_truncated`) or when the bytes sealed are not
-     * the ones the summary's hash committed to (`plaintext_changed`).
+     * the ones the summary's hash committed to (`plaintext_changed`). The
+     * handle is spent either way.
      */
     func finish() throws  -> String
     
@@ -801,12 +802,12 @@ public protocol FileUploadProtocol: AnyObject, Sendable {
     /**
      * How many plaintext bytes the next segment takes.
      */
-    func nextDataLen()  -> UInt64
+    func nextDataLen() throws  -> UInt64
     
     /**
      * The index of the next segment: the `i` of its `PUT`.
      */
-    func nextIndex()  -> UInt32
+    func nextIndex() throws  -> UInt32
     
     /**
      * Seal the next segment from exactly `next_data_len` bytes; the answer is
@@ -874,7 +875,8 @@ open class FileUpload: FileUploadProtocol, @unchecked Sendable {
     /**
      * Sign the finished file: the `POST …/complete` body as JSON. Refused while
      * a segment is unsealed (`file_truncated`) or when the bytes sealed are not
-     * the ones the summary's hash committed to (`plaintext_changed`).
+     * the ones the summary's hash committed to (`plaintext_changed`). The
+     * handle is spent either way.
      */
 open func finish()throws  -> String  {
     return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeCryptoError_lift) {
@@ -898,8 +900,8 @@ open func initJson() -> String  {
     /**
      * How many plaintext bytes the next segment takes.
      */
-open func nextDataLen() -> UInt64  {
-    return try!  FfiConverterUInt64.lift(try! rustCall() {
+open func nextDataLen()throws  -> UInt64  {
+    return try  FfiConverterUInt64.lift(try rustCallWithError(FfiConverterTypeCryptoError_lift) {
     uniffi_llamenos_core_fn_method_fileupload_next_data_len(
             self.uniffiCloneHandle(),$0
     )
@@ -909,8 +911,8 @@ open func nextDataLen() -> UInt64  {
     /**
      * The index of the next segment: the `i` of its `PUT`.
      */
-open func nextIndex() -> UInt32  {
-    return try!  FfiConverterUInt32.lift(try! rustCall() {
+open func nextIndex()throws  -> UInt32  {
+    return try  FfiConverterUInt32.lift(try rustCallWithError(FfiConverterTypeCryptoError_lift) {
     uniffi_llamenos_core_fn_method_fileupload_next_index(
             self.uniffiCloneHandle(),$0
     )
@@ -996,7 +998,8 @@ public protocol FileVerifyProtocol: AnyObject, Sendable {
     func feed(ciphertext: Data) throws 
     
     /**
-     * The report as JSON: `{verified, failedStep, steps, uploaderKind, uploaderDevice}`.
+     * The report as JSON: `{verified, failedStep, steps, uploaderKind,
+     * uploaderDevice}`. The handle is spent.
      */
     func finish() throws  -> String
     
@@ -1083,7 +1086,8 @@ open func feed(ciphertext: Data)throws   {try rustCallWithError(FfiConverterType
 }
     
     /**
-     * The report as JSON: `{verified, failedStep, steps, uploaderKind, uploaderDevice}`.
+     * The report as JSON: `{verified, failedStep, steps, uploaderKind,
+     * uploaderDevice}`. The handle is spent.
      */
 open func finish()throws  -> String  {
     return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeCryptoError_lift) {
@@ -5692,16 +5696,16 @@ private let initializationResult: InitializationResult = {
     if (uniffi_llamenos_core_checksum_method_filedownload_summary_json() != 58199) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_llamenos_core_checksum_method_fileupload_finish() != 41206) {
+    if (uniffi_llamenos_core_checksum_method_fileupload_finish() != 23219) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_llamenos_core_checksum_method_fileupload_init_json() != 35820) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_llamenos_core_checksum_method_fileupload_next_data_len() != 18858) {
+    if (uniffi_llamenos_core_checksum_method_fileupload_next_data_len() != 7080) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_llamenos_core_checksum_method_fileupload_next_index() != 47267) {
+    if (uniffi_llamenos_core_checksum_method_fileupload_next_index() != 56453) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_llamenos_core_checksum_method_fileupload_seal_next() != 23000) {
@@ -5713,7 +5717,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_llamenos_core_checksum_method_fileverify_feed() != 24211) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_llamenos_core_checksum_method_fileverify_finish() != 35728) {
+    if (uniffi_llamenos_core_checksum_method_fileverify_finish() != 43817) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_llamenos_core_checksum_method_fileverify_segments() != 47319) {

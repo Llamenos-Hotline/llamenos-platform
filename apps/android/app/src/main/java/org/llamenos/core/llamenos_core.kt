@@ -1514,16 +1514,16 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_llamenos_core_checksum_method_filedownload_summary_json() != 58199.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_llamenos_core_checksum_method_fileupload_finish() != 41206.toShort()) {
+    if (lib.uniffi_llamenos_core_checksum_method_fileupload_finish() != 23219.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_llamenos_core_checksum_method_fileupload_init_json() != 35820.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_llamenos_core_checksum_method_fileupload_next_data_len() != 18858.toShort()) {
+    if (lib.uniffi_llamenos_core_checksum_method_fileupload_next_data_len() != 7080.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_llamenos_core_checksum_method_fileupload_next_index() != 47267.toShort()) {
+    if (lib.uniffi_llamenos_core_checksum_method_fileupload_next_index() != 56453.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_llamenos_core_checksum_method_fileupload_seal_next() != 23000.toShort()) {
@@ -1535,7 +1535,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_llamenos_core_checksum_method_fileverify_feed() != 24211.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_llamenos_core_checksum_method_fileverify_finish() != 35728.toShort()) {
+    if (lib.uniffi_llamenos_core_checksum_method_fileverify_finish() != 43817.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_llamenos_core_checksum_method_fileverify_segments() != 47319.toShort()) {
@@ -2369,7 +2369,8 @@ public interface FileUploadInterface {
     /**
      * Sign the finished file: the `POST …/complete` body as JSON. Refused while
      * a segment is unsealed (`file_truncated`) or when the bytes sealed are not
-     * the ones the summary's hash committed to (`plaintext_changed`).
+     * the ones the summary's hash committed to (`plaintext_changed`). The
+     * handle is spent either way.
      */
     fun `finish`(): kotlin.String
     
@@ -2500,7 +2501,8 @@ open class FileUpload: Disposable, AutoCloseable, FileUploadInterface
     /**
      * Sign the finished file: the `POST …/complete` body as JSON. Refused while
      * a segment is unsealed (`file_truncated`) or when the bytes sealed are not
-     * the ones the summary's hash committed to (`plaintext_changed`).
+     * the ones the summary's hash committed to (`plaintext_changed`). The
+     * handle is spent either way.
      */
     @Throws(CryptoException::class)override fun `finish`(): kotlin.String {
             return FfiConverterString.lift(
@@ -2534,10 +2536,11 @@ open class FileUpload: Disposable, AutoCloseable, FileUploadInterface
     
     /**
      * How many plaintext bytes the next segment takes.
-     */override fun `nextDataLen`(): kotlin.ULong {
+     */
+    @Throws(CryptoException::class)override fun `nextDataLen`(): kotlin.ULong {
             return FfiConverterULong.lift(
     callWithHandle {
-    uniffiRustCall() { _status ->
+    uniffiRustCallWithError(CryptoException) { _status ->
     UniffiLib.uniffi_llamenos_core_fn_method_fileupload_next_data_len(
         it,
         _status)
@@ -2550,10 +2553,11 @@ open class FileUpload: Disposable, AutoCloseable, FileUploadInterface
     
     /**
      * The index of the next segment: the `i` of its `PUT`.
-     */override fun `nextIndex`(): kotlin.UInt {
+     */
+    @Throws(CryptoException::class)override fun `nextIndex`(): kotlin.UInt {
             return FfiConverterUInt.lift(
     callWithHandle {
-    uniffiRustCall() { _status ->
+    uniffiRustCallWithError(CryptoException) { _status ->
     UniffiLib.uniffi_llamenos_core_fn_method_fileupload_next_index(
         it,
         _status)
@@ -2731,7 +2735,8 @@ public interface FileVerifyInterface {
     fun `feed`(`ciphertext`: kotlin.ByteArray)
     
     /**
-     * The report as JSON: `{verified, failedStep, steps, uploaderKind, uploaderDevice}`.
+     * The report as JSON: `{verified, failedStep, steps, uploaderKind,
+     * uploaderDevice}`. The handle is spent.
      */
     fun `finish`(): kotlin.String
     
@@ -2874,7 +2879,8 @@ open class FileVerify: Disposable, AutoCloseable, FileVerifyInterface
 
     
     /**
-     * The report as JSON: `{verified, failedStep, steps, uploaderKind, uploaderDevice}`.
+     * The report as JSON: `{verified, failedStep, steps, uploaderKind,
+     * uploaderDevice}`. The handle is spent.
      */
     @Throws(CryptoException::class)override fun `finish`(): kotlin.String {
             return FfiConverterString.lift(
