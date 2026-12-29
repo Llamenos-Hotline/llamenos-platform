@@ -463,6 +463,35 @@ describe('the inventory is the shred target list', () => {
       expect(trigger.args.replace(/\\000$/, '').split('\\000'), target.table).toEqual(scope)
     }
   })
+  it('pins the search path of every guard function, so a caller\'s path cannot redirect what they read', async () => {
+    const rows = await fresh.raw<{ name: string; config: string[] | null }[]>`
+      SELECT p.proname AS name, p.proconfig AS config
+      FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+      WHERE n.nspname = 'public'
+        AND (p.proname LIKE '%hub\_shred\_%'
+             OR p.oid IN (SELECT tgfoid FROM pg_trigger WHERE tgname LIKE '%\_hub\_shred\_%' AND NOT tgisinternal))`
+    expect(rows.map(r => r.name).sort()).toEqual([
+      'hub_shred_refuse', 'hub_shred_row_guard', 'hub_shred_row_hub', 'hub_shred_write_guard', 'messaging_suppression_hub_shred_scrub',
+    ])
+    for (const row of rows) expect(row.config, row.name).toEqual(['search_path=pg_catalog, public, pg_temp'])
+  })
+
+  it('has a trigger on a change of the hub of every table the guards reach a row through', async () => {
+    const parents = new Set(HUB_SHRED_TARGETS.flatMap(t =>
+      t.kind !== 'audit-shred' && t.scope.via === 'parent' ? [t.scope.parentTable] : []))
+    expect([...parents].sort()).toEqual(['case_records', 'conversations', 'firehose_connections', 'notes', 'recovery_sessions'])
+    const rows = await fresh.raw<{ table: string; args: string }[]>`
+      SELECT c.relname AS table, encode(t.tgargs, 'escape') AS args
+      FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid
+      WHERE NOT t.tgisinternal AND t.tgenabled = 'O'
+        AND t.tgfoid = 'hub_shred_row_guard'::regproc
+        AND (t.tgtype & 16) = 16
+        AND EXISTS (SELECT 1 FROM unnest(t.tgattr) k JOIN pg_attribute a ON a.attrelid = t.tgrelid AND a.attnum = k WHERE a.attname = 'hub_id')`
+    const guarded = new Map(rows.map(r => [r.table, r.args]))
+    for (const parent of parents) {
+      expect(guarded.get(parent)?.replace(/\\000$/, '').split('\\000'), `${parent} has no trigger on a change of its hub_id`).toEqual(['hub', 'hub_id'])
+    }
+  })
 })
 
 describe('a write that starts while the shred runs', () => {
@@ -915,5 +944,171 @@ describe('the answer the app gives a refused write', () => {
     const response = await app.request('/api/messaging/preferences?token=t', {}, { ENVIRONMENT: 'development' })
     expect(response.status).toBe(409)
     expect(await response.json()).toMatchObject({ code })
+  })
+})
+
+describe('a parent moved into a hub that may not take it', () => {
+  interface Parent {
+    /** A row of the parent in `hubId` that holds no envelope itself, with a child that holds a live one. */
+    make: (hubId: string) => Promise<string>
+    idColumn: string
+  }
+  const PARENTS: Record<string, Parent> = {
+    notes: {
+      idColumn: 'id',
+      make: async (hubId) => {
+        const [note] = await fresh.db.insert(schema.notes).values({ hubId, authorPubkey: 'p', encryptedContent: 'x' }).returning()
+        await fresh.db.insert(schema.noteReplies).values({ noteId: note!.id, authorPubkey: 'p', encryptedContent: 'x', readerEnvelopes: ENV })
+        return note!.id
+      },
+    },
+    conversations: {
+      idColumn: 'id',
+      make: async (hubId) => {
+        const id = await conversation(hubId)
+        await fresh.db.insert(schema.messages).values({ conversationId: id, direction: 'inbound', encryptedContent: 'x', readerEnvelopes: ENV })
+        await fresh.db.insert(schema.contactIdentifiers).values({ conversationId: id, encryptedIdentifier: 'sealed' })
+        return id
+      },
+    },
+    case_records: {
+      idColumn: 'id',
+      make: async (hubId) => {
+        const id = await caseRecord(hubId)
+        await fresh.db.insert(schema.caseInteractions).values({ caseId: id, interactionType: 'note', authorPubkey: 'p', interactionTypeHash: 'h', contentEnvelopes: ENV })
+        return id
+      },
+    },
+    firehose_connections: {
+      idColumn: 'id',
+      make: async (hubId) => (await firehoseConnection(hubId)).connectionId,
+    },
+    recovery_sessions: {
+      idColumn: 'session_id',
+      make: async (hubId) =>
+        (await fresh.db.insert(schema.recoverySessions).values({ hubId, userPubkey: 'u', newDevicePubkey: 'd', expiresAt: later() }).returning())[0]!.sessionId,
+    },
+  }
+
+  const move = (table: string, id: string, hubId: string) =>
+    failureOf(fresh.db.execute(sql`UPDATE ${sql.raw(table)} SET hub_id = ${hubId} WHERE ${sql.raw(PARENTS[table]!.idColumn)} = ${id}`))
+  const hubOf = async (table: string, id: string) =>
+    (await fresh.raw.unsafe<{ hub_id: string }[]>(`SELECT hub_id FROM ${table} WHERE ${PARENTS[table]!.idColumn} = $1`, [id]))[0]!.hub_id
+
+  it('covers every table the guards reach a row through', () => {
+    const parents = HUB_SHRED_TARGETS.flatMap(t => (t.kind !== 'audit-shred' && t.scope.via === 'parent' ? [t.scope.parentTable] : []))
+    expect(Object.keys(PARENTS).sort()).toEqual([...new Set(parents)].sort())
+  })
+
+  it.each(Object.keys(PARENTS).flatMap(table => [
+    [table, 'shredded', 'hub_shredded'],
+    [table, 'shred_pending', 'hub_shred_pending'],
+  ]))('%s: is refused into a %s hub, whatever the parent itself holds, and stays where it was', async (table, status, code) => {
+    const from = await createHub()
+    const to = await createHub()
+    await fresh.db.update(schema.hubs).set({ status }).where(eq(schema.hubs.id, to))
+    const id = await PARENTS[table]!.make(from)
+    const refused = await move(table, id, to)
+    expect(hubShredWriteRefusal(refused), causes(refused)).toBe(code)
+    expect(await hubOf(table, id)).toBe(from)
+  })
+
+  it.each(Object.keys(PARENTS))('%s: still moves between hubs that may take it', async (table) => {
+    const from = await createHub()
+    const to = await createHub()
+    const id = await PARENTS[table]!.make(from)
+    expect(await move(table, id, to)).toBeNull()
+    expect(await hubOf(table, id)).toBe(to)
+  })
+
+  // The move guard of these three fires on a change of hub, not on every statement that
+  // names the column: the envelope guard they already carry judges the rest.
+  it.each(['notes', 'conversations', 'case_records'])('%s: is not refused for an update that leaves its hub as it was', async (table) => {
+    const hubId = await createHub()
+    const id = await PARENTS[table]!.make(hubId)
+    await fresh.db.update(schema.hubs).set({ status: 'shredded' }).where(eq(schema.hubs.id, hubId))
+    expect(await move(table, id, hubId)).toBeNull()
+  })
+})
+
+describe('the guards under a caller whose search path puts another schema first', () => {
+  const failureCode = (error: unknown) => (error as { code?: string } | null)?.code ?? null
+
+  beforeAll(async () => {
+    // A `hubs` table that calls every hub active, and a `hashtext` that is another lock.
+    await fresh.raw.unsafe(`
+      CREATE SCHEMA shadow;
+      CREATE TABLE shadow.hubs (id text PRIMARY KEY, status text NOT NULL);
+      CREATE FUNCTION shadow.hashtext(text) RETURNS integer LANGUAGE sql AS 'SELECT 0';`)
+  })
+  afterAll(async () => { await fresh.raw.unsafe('DROP SCHEMA shadow CASCADE') })
+
+  /** `work` on one connection, in a transaction whose search path puts `shadow` first, as a session or role default would. */
+  const shadowed = (hubId: string, work: (sql: typeof fresh.raw) => Promise<unknown>) =>
+    failureOf(fresh.raw.begin(async (tx) => {
+      await tx.unsafe('INSERT INTO shadow.hubs (id, status) VALUES ($1, \'active\') ON CONFLICT (id) DO NOTHING', [hubId])
+      await tx.unsafe('SET LOCAL search_path = shadow, pg_catalog, public')
+      await work(tx as unknown as typeof fresh.raw)
+    }))
+
+  it('refuses an envelope write to a shredded hub, as the envelope guard does under the default path', async () => {
+    const hubId = await createHub()
+    await fresh.db.update(schema.hubs).set({ status: 'shredded' }).where(eq(schema.hubs.id, hubId))
+    const refused = await shadowed(hubId, tx => tx.unsafe(
+      'INSERT INTO public.notes (hub_id, author_pubkey, encrypted_content, admin_envelopes) VALUES ($1, \'p\', \'x\', $2::jsonb)', [hubId, JSON.stringify(ENV)]))
+    expect(failureCode(refused), causes(refused)).toBe('LH409')
+  })
+
+  it('refuses a write whose session has made a temporary `hubs` and `conversations`, which an unnamed pg_temp would search first', async () => {
+    const hubId = await createHub()
+    const from = await createHub()
+    const id = await conversation(from)
+    await fresh.db.update(schema.hubs).set({ status: 'shredded' }).where(eq(schema.hubs.id, hubId))
+    const refused = await failureOf(fresh.raw.begin(async (tx) => {
+      await tx.unsafe('CREATE TEMP TABLE hubs (id text, status text) ON COMMIT DROP')
+      await tx.unsafe('INSERT INTO pg_temp.hubs VALUES ($1, \'active\')', [hubId])
+      await tx.unsafe('INSERT INTO public.invite_codes (code, hub_id, expires_at) VALUES ($1, $2, now() + interval \'1 hour\')', [uid('invite'), hubId])
+    }))
+    expect(failureCode(refused), causes(refused)).toBe('LH409')
+    const moved = await failureOf(fresh.raw.begin(async (tx) => {
+      await tx.unsafe('CREATE TEMP TABLE conversations (id text, hub_id text) ON COMMIT DROP')
+      await tx.unsafe('INSERT INTO pg_temp.conversations VALUES ($1, $2)', [id, 'a-hub-that-takes-anything'])
+      await tx.unsafe('INSERT INTO public.contact_identifiers (conversation_id, encrypted_identifier) VALUES ($1, \'sealed\')', [id])
+      await tx.unsafe('UPDATE public.conversations SET hub_id = $1 WHERE id = $2', [hubId, id])
+    }))
+    expect(failureCode(moved), causes(moved)).toBe('LH409')
+  })
+
+  it('refuses a new row of a table the shred deletes, shredded or pending', async () => {
+    for (const [status, code] of [['shredded', 'LH409'], ['shred_pending', 'LH423']] as const) {
+      const hubId = await createHub()
+      await fresh.db.update(schema.hubs).set({ status }).where(eq(schema.hubs.id, hubId))
+      const refused = await shadowed(hubId, tx => tx.unsafe(
+        'INSERT INTO public.invite_codes (code, hub_id, expires_at) VALUES ($1, $2, now() + interval \'1 hour\')', [uid('invite'), hubId]))
+      expect(failureCode(refused), `${status}: ${causes(refused)}`).toBe(code)
+    }
+  })
+
+  it('refuses a conversation moved into a shredded hub, and a child of one', async () => {
+    const hubId = await createHub()
+    const from = await createHub()
+    const id = await conversation(from)
+    await fresh.db.update(schema.hubs).set({ status: 'shredded' }).where(eq(schema.hubs.id, hubId))
+    const refused = await shadowed(hubId, tx => tx.unsafe('UPDATE public.conversations SET hub_id = $1 WHERE id = $2', [hubId, id]))
+    expect(failureCode(refused), causes(refused)).toBe('LH409')
+    const child = await shadowed(hubId, tx => tx.unsafe(
+      'INSERT INTO public.contact_identifiers (conversation_id, encrypted_identifier) VALUES ($1, \'sealed\')', [id]))
+    expect(child, 'a child of a conversation in an active hub is not refused').toBeNull()
+  })
+
+  it('records an opt-out received through a shredded hub without the hub', async () => {
+    const hubId = await createHub()
+    await fresh.db.update(schema.hubs).set({ status: 'shredded' }).where(eq(schema.hubs.id, hubId))
+    let row: { source_hub_id: string | null } | undefined
+    const failed = await shadowed(hubId, async (tx) => {
+      ;[row] = await tx.unsafe('INSERT INTO public.messaging_suppressions (id, channel, source_hub_id, source_external_id) VALUES ($1, \'sms\', $2, \'SM9\') RETURNING source_hub_id', [uid('supp'), hubId]) as unknown as { source_hub_id: string | null }[]
+    })
+    expect(failed).toBeNull()
+    expect(row!.source_hub_id).toBeNull()
   })
 })
