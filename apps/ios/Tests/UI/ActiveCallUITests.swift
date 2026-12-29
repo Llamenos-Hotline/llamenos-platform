@@ -287,6 +287,9 @@ final class ActiveCallUITests: BaseUITest {
             XCTAssertTrue(find("incoming-call-card").waitForExistence(timeout: Self.eventBackstop))
         }
         when("another volunteer answers it") {
+            // The answer is audited under the volunteer, and the server's audit log vouches only
+            // for a user (#3672): the other volunteer is a registered account.
+            TestAdminAPI.send("POST", "/api/users", ["pubkey": someoneElse, "name": "Someone Else"], baseURL: testHubURL)
             XCTAssertEqual(simulateAnswerCall(callId: callId, pubkey: someoneElse), "in-progress")
         }
         then("the ring leaves my dashboard and no call card replaces it") {

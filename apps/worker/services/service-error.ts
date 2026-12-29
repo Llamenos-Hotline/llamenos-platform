@@ -33,3 +33,11 @@ export class HubNotFoundError extends ServiceError {
 export function serviceErrorBody(err: ServiceError): ErrorResponse {
   return err.code === undefined ? { error: err.message } : { error: err.message, code: err.code }
 }
+
+/** The actor was never a user and is no registered non-user actor: an audit entry naming it is refused (#3672). */
+export class UnknownAuditActorError extends ServiceError {
+  constructor() {
+    super(403, 'Audit append refused: the actor is not a known user or registered non-user actor')
+    this.name = 'UnknownAuditActorError'
+  }
+}

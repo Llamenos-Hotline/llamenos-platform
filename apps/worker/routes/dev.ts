@@ -891,6 +891,13 @@ dev.post('/test-simulate/answer-call', async (c) => {
   const call = await services.calls.getActiveCallByCallId(body.callId)
   // Every call is created in a hub (#2460); a row without one is not a call.
   if (!call?.hubId) return c.json({ error: 'Call not found' }, 404)
+  // The pickup is audited under the volunteer who made it, and the audit log vouches
+  // only for a user or a registered non-user actor (#3672): a pubkey that is neither
+  // would be refused AFTER the call was marked answered, leaving a call answered by
+  // nobody. Refuse it first, as real routing never rings a call for an unknown user.
+  if (!(await services.identity.getUserInternal(body.pubkey))) {
+    return c.json({ error: 'No user has this pubkey' }, 404)
+  }
   try {
     await services.calls.answerCall(call.hubId, body.callId, body.pubkey)
   } catch (err) {

@@ -463,7 +463,7 @@ describe('HubShredService.execute', () => {
       expect(marker!.status).toBe('queued')
       expect(await tombstones(hubId)).toHaveLength(1)
       // A retry with nothing to delete through must not call the mirrors deleted.
-      await expect(new ErasureService(fresh.db).processEnvelopeRevocationJob(marker!.id)).rejects.toThrow(/mirror/)
+      await expect(new ErasureService(fresh.db, undefined, '1a'.repeat(32)).processEnvelopeRevocationJob(marker!.id)).rejects.toThrow(/mirror/)
       expect((await markers(hubId))[0]!.status).toBe('queued')
 
       fresh.useBlobStorage(blob)

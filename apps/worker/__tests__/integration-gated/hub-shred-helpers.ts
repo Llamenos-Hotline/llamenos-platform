@@ -259,7 +259,7 @@ export function freshHubDb(name: string): FreshHubDb {
       const erasure = new ErasureService(db, {
         deleteEnvelopeMirrors: (fileIds) =>
           new HubShredService(db, blobStorage).deleteBlobEnvelopeMirrors(fileIds),
-      })
+      }, '1a'.repeat(32))
       dbRef.db = db
       dbRef.raw = sql
       Object.assign(dbRef, createSettingsDomain(db))

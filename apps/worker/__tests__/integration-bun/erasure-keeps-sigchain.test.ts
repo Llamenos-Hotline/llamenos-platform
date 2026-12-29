@@ -45,7 +45,7 @@ const settings = createSettingsDomain(db)
 const chain = new HubChainService(db, new GroupKeysService(db))
 const KEK = 'a'.repeat(64)
 const identity = new IdentityService(db, undefined, KEK)
-const erasure = new ErasureService(db)
+const erasure = new ErasureService(db, undefined, '1a'.repeat(32))
 const audit = new AuditService(db)
 
 const createdUsers: string[] = []

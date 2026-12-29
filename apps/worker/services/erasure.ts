@@ -12,6 +12,8 @@ import {
   erasureConfig,
   envelopeRevocationJobs,
   auditUserKeys,
+  erasedActors,
+  firehoseConnections,
   users,
   auditLog,
   provisionRooms,
@@ -21,9 +23,10 @@ import {
   securityEvents,
 } from '../db/schema'
 import { anonymiseUserRow, deleteErasedUserRows, removeUserRow, scrubErasedUserFromOtherRows } from './erasure-user-references'
-import { HubNotFoundError, ServiceError } from './service-error'
+import { HubNotFoundError, ServiceError, UnknownAuditActorError } from './service-error'
 import { adminStateOf, assertHubsKeepEffectiveAuthority, assertInstanceKeepsSuperAdmin, listAdminPubkeys, type HubRoleAssignment } from '../lib/hub-admin'
 import { createLogger } from '../lib/logger'
+import { erasedActorMarker } from '../lib/crypto'
 import { ERASED_ACTOR, type AuditService } from './audit'
 import { SIP_REVOCATION_EVENT } from '../telephony/registrar'
 import { ed25519Verify } from '@llamenos/crypto/ffi'
@@ -137,15 +140,20 @@ export function auditKeyLockKey(userPubkey: string): string {
   return `auditkey:${userPubkey}`
 }
 
-/** True when the user row exists and is erased. Actors with no user row (e.g. an env-configured admin) are not erased. */
-async function isErasedUser(tx: Pick<Database, 'select'>, userPubkey: string): Promise<boolean> {
-  const [row] = await tx
-    .select({ status: users.status })
-    .from(users)
-    .where(eq(users.pubkey, userPubkey))
-    .limit(1)
-  return row?.status === 'erased'
-}
+/**
+ * What the server can say about the actor of an audit append.
+ *
+ *  - `active`:   a user row that is not erased.
+ *  - `erased`:   a user row that is erased, or no row but the durable marker an
+ *                account-deleting erasure leaves (`erased_actors`).
+ *  - `non-user`: a registered actor that is not a person: the pubkey of a firehose
+ *                agent connection. Erasure never applies to it.
+ *  - `unknown`:  no row, no marker, not registered. NOT "fine": a missing row is no
+ *                evidence the actor never existed (#3672), so the append is refused.
+ *
+ * `'system'` is not here: it is no pubkey, and the audit service never asks.
+ */
+export type AuditActorStanding = 'active' | 'erased' | 'non-user' | 'unknown'
 
 /**
  * How the cascade ends. `anonymize` keeps the pubkey as an anonymised row other
@@ -159,7 +167,51 @@ export class ErasureService {
   constructor(
     protected db: Database,
     private readonly blobMirrors?: BlobMirrorDeleter,
+    /**
+     * HMAC_SECRET: keys the `erased_actors` marker. Needed to delete an account and to
+     * decide the standing of an actor that has no user row; absent, those throw rather
+     * than guess.
+     */
+    private readonly markerSecret?: string,
   ) {}
+
+  private markerOf(pubkey: string): string {
+    if (!this.markerSecret) {
+      throw new Error('ErasureService needs HMAC_SECRET to mark or look up an erased account')
+    }
+    return erasedActorMarker(pubkey, this.markerSecret)
+  }
+
+  /**
+   * Who `pubkey` is to the audit log, read on `tx`. A user row decides first; with none
+   * left, the erasure marker; then the registered non-user actors. Anything else is
+   * `unknown`, which callers refuse.
+   */
+  async auditActorStanding(
+    tx: Pick<Database, 'select'>,
+    pubkey: string,
+  ): Promise<AuditActorStanding> {
+    const [row] = await tx
+      .select({ status: users.status })
+      .from(users)
+      .where(eq(users.pubkey, pubkey))
+      .limit(1)
+    if (row) return row.status === 'erased' ? 'erased' : 'active'
+
+    const [marker] = await tx
+      .select({ actorHash: erasedActors.actorHash })
+      .from(erasedActors)
+      .where(eq(erasedActors.actorHash, this.markerOf(pubkey)))
+      .limit(1)
+    if (marker) return 'erased'
+
+    const [agent] = await tx
+      .select({ id: firehoseConnections.id })
+      .from(firehoseConnections)
+      .where(eq(firehoseConnections.agentPubkey, pubkey))
+      .limit(1)
+    return agent ? 'non-user' : 'unknown'
+  }
 
   // ---------------------------------------------------------------------------
   // Erasure Config (per-hub)
@@ -751,7 +803,14 @@ export class ErasureService {
         // A user who has a sigchain is NOT deleted (#3278): the chain is append-only and
         // hub-chain verification takes it as input, so the row stays as the shredded,
         // pubkey-only identity an anonymising erasure leaves. Only a user with no chain goes.
-        await removeUserRow(tx, userId)
+        if (await removeUserRow(tx, userId) === 'deleted') {
+          // The row was the only record that this pubkey was ever erased. Leave the
+          // keyed marker the erased check reads in its place, in this transaction (#3672).
+          await tx
+            .insert(erasedActors)
+            .values({ actorHash: this.markerOf(userId) })
+            .onConflictDoNothing({ target: erasedActors.actorHash })
+        }
       }
 
       // Phase 3: Crypto-shredding
@@ -1384,7 +1443,9 @@ export class ErasureService {
       // "destroyed", not "not yet made" — and a row made here before the
       // erasure took the lock is committed by then, and deleted by it.
       await tx.execute(sql`SELECT pg_advisory_xact_lock_shared(hashtext(${auditKeyLockKey(userPubkey)}))`)
-      if (await isErasedUser(tx, userPubkey)) return null
+      const standing = await this.auditActorStanding(tx, userPubkey)
+      if (standing === 'erased') return null
+      if (standing === 'unknown') throw new UnknownAuditActorError()
 
       const value = await create()
       const [inserted] = await tx
@@ -1437,17 +1498,17 @@ export class ErasureService {
 
   /**
    * Hold the user's audit-key lock (shared) for the rest of `tx` and report
-   * whether the user is erased. AuditService.log calls this inside its append
+   * the actor's standing. AuditService.log calls this inside its append
    * transaction: shared holders run concurrently, but executeErasure's
    * exclusive hold cannot interleave — an append either commits before the
-   * erasure (and is anonymised by it) or observes the erased status after.
+   * erasure (and is anonymised by it) or observes the erased standing after.
    */
   async lockAuditActor(
     userPubkey: string,
     tx: Pick<Database, 'execute' | 'select'>,
-  ): Promise<{ erased: boolean }> {
+  ): Promise<{ standing: AuditActorStanding }> {
     await tx.execute(sql`SELECT pg_advisory_xact_lock_shared(hashtext(${auditKeyLockKey(userPubkey)}))`)
-    return { erased: await isErasedUser(tx, userPubkey) }
+    return { standing: await this.auditActorStanding(tx, userPubkey) }
   }
 
   /**

@@ -14,6 +14,7 @@ import { getScenarioState } from './common.steps'
 import {
   apiGet,
   apiPatch,
+  apiPost,
   apiPut,
   createHubViaApi,
   createVolunteerViaApi,
@@ -340,6 +341,13 @@ Then('a call ID should be returned', async ({ world }) => {
 
 When('the volunteer with pubkey {string} answers the call', async ({ request, world }, pubkey: string) => {
   expect(getCallSimState(world).callId).toBeDefined()
+  // The pickup is audited under the volunteer, and the audit log vouches only for a
+  // user (#3672): the pubkey the scenario names is a volunteer's account, so it has one.
+  // An account that already exists (a retry) is the same volunteer.
+  const { status } = await apiPost(request, '/users', {
+    name: uniqueName('Pubkey Vol'), roleIds: ['role-volunteer'], pubkey,
+  })
+  expect([200, 201, 409]).toContain(status)
   const result = await simulateAnswerCall(request, getCallSimState(world).callId!, pubkey)
   getCallSimState(world).callStatus = result.status
   getScenarioState(world).callStatus = result.status

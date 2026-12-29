@@ -154,3 +154,25 @@ export const auditUserKeys = pgTable('audit_user_keys', {
     .defaultNow(),
   cryptoFormat: cryptoFormatColumn(CRYPTO_FORMAT_V1),
 }, (table) => [cryptoFormatCheck('audit_user_keys', table.cryptoFormat)])
+
+// ---------------------------------------------------------------------------
+// erased_actors (what outlives a deleted user row)
+// ---------------------------------------------------------------------------
+
+/**
+ * One row per account whose erasure removed the `users` row (delete mode): the
+ * keyed hash of its pubkey (`erasedActorMarker`, HMAC_SECRET), never the pubkey.
+ *
+ * "Is this actor erased?" used to be answered from the user row alone, so once
+ * the row was deleted the person read as one who had never existed, and the next
+ * audit append naming their pubkey minted them a new audit key and a new chain
+ * of entries (#3672). The marker is what the erased check reads when no row is
+ * left, so a missing row is "erased" or "unknown" and never "fine".
+ * Written in the erasure's own transaction; never expires and never leaves.
+ */
+export const erasedActors = pgTable('erased_actors', {
+  actorHash: text('actor_hash').primaryKey(),
+  erasedAt: timestamp('erased_at', { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [
+  check('erased_actors_actor_hash_check', sql`${table.actorHash} ~ '^[0-9a-f]{64}$'`),
+])

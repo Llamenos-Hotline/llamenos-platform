@@ -25,7 +25,7 @@
  * Requires DATABASE_URL with migrations applied (#2912).
  */
 import { afterAll, describe, expect, it } from 'bun:test'
-import { eq, inArray } from 'drizzle-orm'
+import { and, eq, inArray } from 'drizzle-orm'
 import { Hono } from 'hono'
 import { ed25519, x25519 } from '@noble/curves/ed25519.js'
 import { ml_kem768_x25519 } from '@noble/post-quantum/hybrid.js'
@@ -37,7 +37,7 @@ import { appendValidatedSigchainLink } from '../../services/crypto-keys'
 import { createSigchainLinkMock, userInitPayloadMock } from '../../../../tests/mocks/sigchain-mock'
 import '../../db/pg-array-patch'
 import { createDatabase } from '../../db'
-import { hubs, sigchainLinks, users } from '../../db/schema'
+import { activeCalls, auditLog, hubs, sigchainLinks, users } from '../../db/schema'
 import { createServices } from '../../services'
 import { openUserName, openUserPhone, sealUserName } from '../../lib/crypto'
 import { seedSampleDataset } from '../../services/sample-seeder'
@@ -55,6 +55,9 @@ const ENV = {
   DEV_ROUTES_ENABLED: 'true',
   DEV_RESET_SECRET: SECRET,
   MESSAGING_HASH_KEY: 'ab'.repeat(32),
+  BAN_HASH_KEY: '12'.repeat(32),
+  // Keys the audit log's per-user path: without it the log vouches for no actor.
+  SERVER_SECRET: '34'.repeat(32),
   SERVER_KEK: 'ef'.repeat(32),
 }
 const services = createServices(db, {
@@ -312,6 +315,47 @@ describe('the dev surface', () => {
       method: 'POST', headers, body: JSON.stringify({ pubkey: 'ab'.repeat(32), hubId: crypto.randomUUID() }),
     }, ENV)
     expect(res.status).toBe(404)
+  })
+})
+
+describe('POST /test-simulate/answer-call (#4160)', () => {
+  const post = (path: string, body: Record<string, unknown>) => devApp().request(`/test-simulate/${path}`, {
+    method: 'POST', headers, body: JSON.stringify(body),
+  }, ENV)
+
+  async function ringingCall(name: string) {
+    const founder = await makeIdentity(`${name}-admin`)
+    const hub = hubRow(name)
+    await services.devFixtures.foundHub(hub, founder.seedHex)
+    const res = await post('incoming-call', { callerNumber: '+15551234567', hubId: hub.id })
+    expect(res.status).toBe(200)
+    const { callId } = await res.json() as { callId: string }
+    return { hubId: hub.id, callId }
+  }
+
+  const callRow = async (callId: string) =>
+    (await db.select().from(activeCalls).where(eq(activeCalls.callId, callId)))[0]
+  const answeredEntries = (hubId: string, actor: string) =>
+    db.select().from(auditLog).where(and(eq(auditLog.hubId, hubId), eq(auditLog.action, 'callAnswered'), eq(auditLog.actorPubkey, actor)))
+
+  it('answers as a registered user and audits the answer under that user', async () => {
+    const { hubId, callId } = await ringingCall('fixture-answer-known')
+    const volunteer = await makeIdentity('fixture-answer-volunteer')
+    const res = await post('answer-call', { callId, pubkey: volunteer.pubkey })
+    expect(res.status).toBe(200)
+    expect((await callRow(callId)).status).toBe('in-progress')
+    expect(await answeredEntries(hubId, volunteer.pubkey)).toHaveLength(1)
+  })
+
+  it('refuses a pubkey that is no user before it touches the call: the call keeps ringing and nothing is audited', async () => {
+    const { hubId, callId } = await ringingCall('fixture-answer-unknown')
+    const stranger = bytesToHex(ed25519.getPublicKey(randomBytes(32)))
+    const res = await post('answer-call', { callId, pubkey: stranger })
+    expect(res.status).toBe(404)
+    const row = await callRow(callId)
+    expect(row.status).toBe('ringing')
+    expect(row.answeredBy).toBeNull()
+    expect(await answeredEntries(hubId, stranger)).toHaveLength(0)
   })
 })
 

@@ -95,8 +95,9 @@ class CallSimulationSteps : BaseSteps() {
     @When("the volunteer answers the call")
     fun theVolunteerAnswersTheCall() {
         val callId = requireNotNull(lastCallId) { "No active call — use 'Given an incoming call from ...' first" }
-        // Use a test pubkey — in a full E2E flow this would come from the authenticated volunteer
-        val testPubkey = "0000000000000000000000000000000000000000000000000000000000000001"
+        // The answer is audited under the volunteer, and the server's audit log vouches only
+        // for a user (#3672): answer as a volunteer of the scenario hub, not a made-up key.
+        val testPubkey = SimulationClient.createVolunteer("Answering Volunteer", ScenarioHooks.currentHubId)
         Log.d(TAG, "Simulating answer for callId=$callId with pubkey=$testPubkey")
         val response = SimulationClient.simulateAnswerCall(callId, testPubkey)
         lastCallResponse = response
@@ -111,6 +112,9 @@ class CallSimulationSteps : BaseSteps() {
     @When("the volunteer with pubkey {string} answers the call")
     fun theVolunteerWithPubkeyAnswersTheCall(pubkey: String) {
         val callId = requireNotNull(lastCallId) { "No active call — use 'Given an incoming call from ...' first" }
+        // The pubkey the scenario names is a volunteer's account, and the server's audit log
+        // vouches only for a user (#3672): register it before it answers.
+        SimulationClient.addUserToHub(pubkey, "Named Volunteer", ScenarioHooks.currentHubId, listOf("role-volunteer"))
         Log.d(TAG, "Simulating answer for callId=$callId with pubkey=$pubkey")
         val response = SimulationClient.simulateAnswerCall(callId, pubkey)
         lastCallResponse = response

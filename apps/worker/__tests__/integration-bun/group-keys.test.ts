@@ -45,7 +45,7 @@ const db = createDatabase(requireDatabaseUrl())
 const settings = createSettingsDomain(db)
 const keys = new GroupKeysService(db)
 const chain = new HubChainService(db, keys)
-const erasure = new ErasureService(db)
+const erasure = new ErasureService(db, undefined, '1a'.repeat(32))
 const audit = new AuditService(db)
 
 const createdUsers: string[] = []

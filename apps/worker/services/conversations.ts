@@ -514,10 +514,11 @@ export class ConversationsService {
     // caller's transaction to commit: an assignment racing an erasure either
     // reads the status it commits, or is released by the erasure that waits.
     const [account] = await db.select({ status: users.status, active: users.active }).from(users).where(eq(users.pubkey, assignee)).for('share')
-    if (account?.status === 'erased') {
+    // No row is not "fine": an erasure that deleted the account leaves none (#3672).
+    if (!account || account.status === 'erased') {
       throw new ServiceError(409, 'The assignee\'s account has been erased', 'assignee_erased')
     }
-    if (account && !account.active) {
+    if (!account.active) {
       throw new ServiceError(409, 'The assignee\'s account is deactivated', 'assignee_deactivated')
     }
     const status = await this.keys.threadAssignee(hubId, assignee, db)
@@ -542,11 +543,13 @@ export class ConversationsService {
    */
   async threadHolders(hubId: string, channelType: string, candidates: readonly string[]): Promise<string[]> {
     if (candidates.length === 0) return []
-    const unavailable = new Set(
+    // A candidate with no user row is unavailable too: an account deleted by an erasure has none (#3672).
+    const available = new Set(
       (await this.db.select({ pubkey: users.pubkey }).from(users)
-        .where(and(inArray(users.pubkey, [...candidates]), or(eq(users.status, 'erased'), eq(users.active, false)))))
+        .where(and(inArray(users.pubkey, [...candidates]), ne(users.status, 'erased'), eq(users.active, true))))
         .map(r => r.pubkey),
     )
+    const unavailable = new Set(candidates.filter(c => !available.has(c)))
     const statuses = await this.keys.threadAssignees(hubId, candidates.filter(c => !unavailable.has(c)))
     const ready = candidates.filter(c => statuses.get(c) === 'ready')
     if (hasRespondersGroup(channelType) || ready.length === 0) return ready
