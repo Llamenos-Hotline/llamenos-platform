@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { startParallelRinging, cancelLosingLegs, canAnswerInApp } from '../../services/ringing'
 import { openCallerNumber } from '../../lib/crypto'
@@ -33,6 +34,47 @@ beforeEach(async () => {
 
 const TEST_HMAC_SECRET = 'a'.repeat(64)
 const TEST_KEK = 'c'.repeat(64)
+
+/**
+ * Every way a call row could carry a caller number (#2262, #4131), checked
+ * without searching random ciphertext for short digit runs.
+ *
+ * `callerNumberSealed` is random-nonce ciphertext in lowercase hex, and hex holds
+ * decimal digit runs, so a digit-substring check on it fails by chance. The row is
+ * therefore split: the sealed field is opaque and is checked for what a real leak
+ * would put there (the number's bytes or a hash of it, at lengths chance cannot
+ * produce), and every OTHER field is checked for any plaintext fragment of the
+ * number. Returns the leaks found, empty when the row is clean.
+ */
+function callerNumberLeaks(row: Record<string, unknown>, phone: string): string[] {
+  const { callerNumberSealed, ...rest } = row
+  const digits = phone.replace(/\D/g, '')
+  const leaks: string[] = []
+
+  // Plaintext fragments in any field other than the sealed blob.
+  const plain = JSON.stringify(rest)
+  for (const fragment of [phone, digits, digits.slice(-4), digits.slice(-7)]) {
+    if (plain.includes(fragment)) leaks.push(`plaintext fragment ${fragment} in a non-sealed field`)
+  }
+  for (const key of Object.keys(rest)) {
+    if (/last4|phone|number|digits|caller/i.test(key)) leaks.push(`field named ${key}`)
+  }
+
+  // The sealed field: the number's bytes in the clear (hex of its UTF-8) or a hash of it.
+  const sealed = String(callerNumberSealed ?? '').toLowerCase()
+  const hexOf = (v: string) => Buffer.from(v, 'utf8').toString('hex')
+  const sha256 = (v: string) => createHash('sha256').update(v).digest('hex')
+  for (const form of [phone, digits]) {
+    if (sealed.includes(hexOf(form))) leaks.push(`plaintext bytes of ${form} in the sealed field`)
+    if (sealed.includes(sha256(form))) leaks.push(`sha256 of ${form} in the sealed field`)
+    if (sealed === form) leaks.push('sealed field is the plaintext number')
+  }
+  // A hash or digest sitting in any other field.
+  for (const form of [phone, digits]) {
+    if (plain.includes(sha256(form))) leaks.push(`sha256 of ${form} in a non-sealed field`)
+  }
+  return leaks
+}
 
 const mockAdapter = (serviceFactories as unknown as { __mockAdapter: { ringVolunteers: ReturnType<typeof vi.fn>; cancelRinging: ReturnType<typeof vi.fn> } }).__mockAdapter
 
@@ -649,8 +691,8 @@ describe('startParallelRinging', () => {
       status: 'ringing',
     })
     const { callerNumberSealed } = (services.calls.addCall as ReturnType<typeof vi.fn>).mock.calls[0][1]
-    // Sealed under SERVER_KEK and bound to this call: it opens only for 'CA-6', and shows no digits.
-    expect(callerNumberSealed).not.toContain('9876543')
+    // Sealed under SERVER_KEK and bound to this call: it opens only for 'CA-6'.
+    expect(callerNumberLeaks({ callId: 'CA-6', callerNumberSealed, status: 'ringing' }, rawPhone)).toEqual([])
     expect(openCallerNumber(callerNumberSealed, 'CA-6', TEST_KEK)).toBe(rawPhone)
     expect(() => openCallerNumber(callerNumberSealed, 'CA-other', TEST_KEK)).toThrow()
   })
@@ -664,8 +706,28 @@ describe('startParallelRinging', () => {
     await startParallelRinging('CA-7', '+13035551234', 'http://localhost', makeEnv(), services, 'hub-1')
 
     const addCallArgs = (services.calls.addCall as ReturnType<typeof vi.fn>).mock.calls[0][1]
-    expect(JSON.stringify(addCallArgs)).not.toContain('1234')
-    expect(Object.keys(addCallArgs).filter((k) => /last4/i.test(k))).toEqual([])
+    expect(callerNumberLeaks(addCallArgs, '+13035551234')).toEqual([])
+    expect(Object.keys(addCallArgs).sort()).toEqual(['callId', 'callerNumberSealed', 'status'])
+  })
+
+  it('the leak check catches a real leak in the call row (#4131)', () => {
+    const phone = '+13035551234'
+    const sealed = 'ab'.repeat(40)
+    const sha = (v: string) => createHash('sha256').update(v).digest('hex')
+    const row = { callId: 'CA-x', callerNumberSealed: sealed, status: 'ringing' }
+    expect(callerNumberLeaks(row, phone)).toEqual([])
+    expect(callerNumberLeaks({ ...row, callerLast4: '1234' }, phone)).not.toEqual([])
+    expect(callerNumberLeaks({ ...row, status: 'ringing 1234' }, phone)).not.toEqual([])
+    expect(callerNumberLeaks({ ...row, note: phone }, phone)).not.toEqual([])
+    expect(callerNumberLeaks({ ...row, callerHash: sha(phone) }, phone)).not.toEqual([])
+    expect(callerNumberLeaks({ ...row, callerNumberSealed: sha(phone) }, phone)).not.toEqual([])
+    expect(callerNumberLeaks({ ...row, callerNumberSealed: Buffer.from(phone).toString('hex') }, phone)).not.toEqual([])
+    expect(callerNumberLeaks({ ...row, callerNumberSealed: phone }, phone)).not.toEqual([])
+  })
+
+  it('a sealed value whose ciphertext happens to spell digits is not a leak (#4131)', () => {
+    const row = { callId: 'CA-x', callerNumberSealed: 'af9a0f9661234cdd3' + '00'.repeat(30), status: 'ringing' }
+    expect(callerNumberLeaks(row, '+13035551234')).toEqual([])
   })
 
   it('publishes call:ring to the hub that owns the call (#1013)', async () => {
