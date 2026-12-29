@@ -404,8 +404,12 @@ describe('HubShredService.execute', () => {
         expect(await tombstones(hubId)).toHaveLength(1)
         expect((await markers(hubId))[0]!.status).toBe(marker!.status)
 
-        // Back up: the envelope-revocation worker's job takes the mirrors...
+        // Back up: once the shred's claim on the job lapses, the worker takes the mirrors...
         blob.state.up = true
+        await fresh.db
+          .update(schema.envelopeRevocationJobs)
+          .set({ lastAttemptedAt: null })
+          .where(eq(schema.envelopeRevocationJobs.id, marker!.id))
         await envelopeRevocationTick({ erasureService: fresh.erasure })
         expect((await markers(hubId))[0]!.status).toBe('completed')
         expect(mirrors.some(k => blob.objects.has(k))).toBe(false)
@@ -418,6 +422,27 @@ describe('HubShredService.execute', () => {
         expect(await tombstones(hubId)).toEqual([])
       },
     )
+
+    it('the shred holds the claim on its mirror job while it deletes, so no worker runs it too (#4221)', async () => {
+      const blob = fakeBlobStore()
+      const { hubId } = await hubWithBlobs(blob)
+      // Only this shred's job is on the queue, so a claim below can only be of it.
+      await fresh.db.delete(schema.envelopeRevocationJobs)
+      const takenByAWorker: unknown[] = []
+      fresh.useBlobStorage({
+        delete: async (key) => {
+          if ((await hubStatus(hubId)) === 'shredded') takenByAWorker.push(await fresh.erasure.claimEnvelopeRevocationJob())
+          await blob.delete(key)
+        },
+        list: (prefix) => blob.list(prefix),
+      })
+
+      await fresh.shred.execute(hubId, EXECUTOR, fresh.audit, fresh.providerMedia)
+
+      expect(takenByAWorker.length).toBeGreaterThan(0)
+      expect(takenByAWorker.every(job => job === null)).toBe(true)
+      expect((await markers(hubId))[0]!.status).toBe('completed')
+    })
 
     it('a store that goes down only once the shred has committed does not make it a failed one', async () => {
       const blob = fakeBlobStore()

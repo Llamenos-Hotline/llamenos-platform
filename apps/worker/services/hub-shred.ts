@@ -38,6 +38,7 @@ import type { BlobStorage } from '../types'
 import { hubPrefix } from '@protocol/schemas/sealed-files'
 import type { AuditService } from './audit'
 import { lockHubChainExclusive } from './hub-chain'
+import { holdingRevocationClaim } from './erasure'
 import type { ProviderMediaEraser } from './provider-recordings'
 import { HubNotFoundError, ServiceError } from './service-error'
 import { describeFailure, ErasureStageError, failureDetail, stageFailure, type ErasureStage } from './erasure-failure'
@@ -134,7 +135,8 @@ export class HubShredService {
    * What the store still has to lose is recorded by the transaction itself, so
    * a crash or an outage after the commit forgets nothing:
    *  - format-1 envelope mirrors: a queued `scope = 'hub'` row in
-   *    `envelope_revocation_jobs`, finished by the envelope-revocation worker;
+   *    `envelope_revocation_jobs`, claimed by this shred, which deletes them next,
+   *    and finished by the envelope-revocation worker if it does not;
    *  - format-2 segments: one `sealed_file_tombstones` row per file, written by
    *    the trigger on `sealed_files` and finished by `SealedFilesService.collect`
    *    in the periodic cleanup. It names the blobs without the file or hub row.
@@ -369,13 +371,14 @@ export class HubShredService {
       // Marker for the blob-mirror deletion that must happen after commit.
       // A crash or a store failure after the commit leaves this queued, and the
       // envelope revocation worker's retry path re-derives the file ids and finishes
-      // the job rather than losing the mirrors silently.
+      // the job rather than losing the mirrors silently. It is inserted claimed, so
+      // no worker tick runs the deletion this shred is about to run itself.
       if (fileIds.length > 0) {
         const [marker] = await tx
           .insert(envelopeRevocationJobs)
-          .values({ scope: 'hub', userId: null, hubId, status: 'queued' })
+          .values({ scope: 'hub', userId: null, hubId, status: 'queued', lastAttemptedAt: sql`NOW()`, attempts: 1 })
           .returning({ id: envelopeRevocationJobs.id })
-        mirrorMarkerId = marker?.id ?? null
+        mirrorMarkerId = marker.id
       }
     }), (attempt) => logger.warn('Hub shred lost a lock cycle; running it again', { hubId, attempt }))
 
@@ -411,13 +414,14 @@ export class HubShredService {
       }
     }
 
-    const mirrorsGone = fileIds.length === 0 || await attempt(async () => {
-      await this.deleteBlobEnvelopeMirrors(fileIds)
-      await this.db.execute(sql`
-        UPDATE envelope_revocation_jobs SET status = 'completed', completed_at = NOW()
-        WHERE id = ${mirrorMarkerId}
-      `)
-    })
+    const mirrorsGone = mirrorMarkerId === null || await attempt(() =>
+      holdingRevocationClaim(this.db, mirrorMarkerId, async () => {
+        await this.deleteBlobEnvelopeMirrors(fileIds)
+        await this.db.execute(sql`
+          UPDATE envelope_revocation_jobs SET status = 'completed', completed_at = NOW()
+          WHERE id = ${mirrorMarkerId}
+        `)
+      }))
     // The tombstones stay even on success: the collector removes each one once
     // it has listed that file's prefix empty.
     const segmentsGone = sealedFileCount === 0 || await attempt(async () => {

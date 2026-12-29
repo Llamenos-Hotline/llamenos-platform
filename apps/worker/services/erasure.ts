@@ -5,7 +5,7 @@
  * admin immediate erasure, cryptographic cascade execution,
  * and envelope revocation job queuing.
  */
-import { eq, and, or, ne, sql, asc, desc, count, isNull, type SQL } from 'drizzle-orm'
+import { eq, and, or, ne, sql, asc, desc, count, inArray, isNull, type SQL } from 'drizzle-orm'
 import type { Database } from '../db'
 import {
   erasureRequests,
@@ -71,12 +71,16 @@ function stalledResult(rows: StalledRow[]): IncidentCheckResult {
 export const ENVELOPE_REVOCATION_BATCH = 10
 
 /**
- * How long a claim on an envelope-revocation job holds. No worker takes a claimed
- * job again for this long; one still queued after that (its attempt failed, or its
- * worker died) is claimed again. Far longer than one job runs, and short enough
- * that a failing job is retried several times before it counts as stalled.
+ * How long a claim on an envelope-revocation job holds without being renewed. A
+ * worker renews it for as long as the job runs ({@link holdingRevocationClaim});
+ * one still unfinished this long after the last renewal (its attempt failed, or
+ * its worker died) is claimed again. Short enough that a failing job is retried
+ * several times before it counts as stalled.
  */
 export const ENVELOPE_REVOCATION_CLAIM_MS = 10 * 60_000
+
+/** How often a running job's claim is renewed: several renewals may fail before it lapses. */
+const ENVELOPE_REVOCATION_CLAIM_RENEW_MS = ENVELOPE_REVOCATION_CLAIM_MS / 5
 
 /**
  * How long an envelope-revocation job may stay unfinished before the
@@ -167,6 +171,29 @@ export interface BlobMirrorDeleter {
 }
 
 /**
+ * Run `work` on an envelope-revocation job, renewing its claim until it settles,
+ * so no other worker takes the job however long it runs (#4221).
+ */
+export async function holdingRevocationClaim<T>(
+  db: Database,
+  jobId: string,
+  work: () => Promise<T>,
+  renewMs: number = ENVELOPE_REVOCATION_CLAIM_RENEW_MS,
+): Promise<T> {
+  const renewal = setInterval(() => {
+    db.update(envelopeRevocationJobs)
+      .set({ lastAttemptedAt: sql`NOW()` })
+      .where(eq(envelopeRevocationJobs.id, jobId))
+      .catch((err) => logger.error('Could not renew an envelope revocation claim', { jobId, error: err }))
+  }, renewMs)
+  try {
+    return await work()
+  } finally {
+    clearInterval(renewal)
+  }
+}
+
+/**
  * What the server can say about the actor of an audit append.
  *
  *  - `active`:   a user row that is not erased.
@@ -199,6 +226,7 @@ export class ErasureService {
      * than guess.
      */
     private readonly markerSecret?: string,
+    private readonly claimRenewMs?: number,
   ) {}
 
   /**
@@ -1322,11 +1350,13 @@ export class ErasureService {
   }
 
   /**
-   * Take the next queued job for this worker, or `null` when none is free. One
+   * Take the next unfinished job for this worker, or `null` when none is free. One
    * statement selects and stamps it, so two instances never take the same job:
    * `SKIP LOCKED` covers claims in flight, and the stamp keeps the job theirs for
    * {@link ENVELOPE_REVOCATION_CLAIM_MS}. The stamp is taken before the job runs,
    * so one that throws — or takes the process down — is behind the rest next time.
+   * A job left `running` by such a worker is unfinished too, and taken again once
+   * its claim lapses: every step of it is safe to repeat.
    *
    * Least recently attempted first (never attempted before any), then oldest: with
    * Q queued jobs and B claimed per tick, every one is attempted within
@@ -1337,7 +1367,7 @@ export class ErasureService {
       .select({ id: envelopeRevocationJobs.id })
       .from(envelopeRevocationJobs)
       .where(and(
-        eq(envelopeRevocationJobs.status, 'queued'),
+        inArray(envelopeRevocationJobs.status, ['queued', 'running']),
         or(
           isNull(envelopeRevocationJobs.lastAttemptedAt),
           sql`${envelopeRevocationJobs.lastAttemptedAt} < NOW() - make_interval(secs => ${ENVELOPE_REVOCATION_CLAIM_MS / 1000})`,
@@ -1363,7 +1393,7 @@ export class ErasureService {
    * The L1 `erasure-deadline` / `revocation_stalled` check's query (#4121): jobs
    * of `hubId` that are not finished more than `graceMs` after they were queued.
    * `running` counts as well as `queued`: a job that failed part-way is left
-   * `running`, which the worker does not pick up again, and nothing else shows it.
+   * `running` while it is retried.
    * Counts only — never a job id or a subject.
    */
   async countStalledEnvelopeRevocationForHub(
@@ -1440,6 +1470,11 @@ export class ErasureService {
       .limit(1)
 
     if (!job || job.status === 'completed') return
+    await holdingRevocationClaim(this.db, job.id, () => this.runEnvelopeRevocationJob(job), this.claimRenewMs)
+  }
+
+  private async runEnvelopeRevocationJob(job: typeof envelopeRevocationJobs.$inferSelect): Promise<void> {
+    const jobId = job.id
 
     // Scope='hub' rows are blob-envelope-mirror markers left by the hub shred,
     // not per-user envelope strips. The file rows survive a shred (only their
@@ -1481,13 +1516,9 @@ export class ErasureService {
     // A user-scope job with no user is unprocessable: every predicate below
     // would compare against NULL, match nothing, and the job would report
     // completion having stripped no envelopes — the exact silent success this
-    // whole path is being fixed for. Leave it queued and say so.
+    // whole path is being fixed for. Fail it: it stays queued, and counts as stalled.
     if (job.userId === null) {
-      logger.error('User-scope envelope revocation job has no user — not processing', {
-        jobId: job.id,
-        hubId: job.hubId,
-      })
-      return
+      throw new ServiceError(500, `User-scope envelope revocation job of hub ${job.hubId} has no user`)
     }
 
     const userPubkey = job.userId
