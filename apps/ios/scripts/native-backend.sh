@@ -448,6 +448,8 @@ cmd_start() {
     export DEV_RESET_SECRET=test-reset-secret
     export TOKEN_MAX_AGE_MS=3600000
     export TRUST_PROXY_HEADERS=true
+    # The suite connects from this machine, so loopback stands in for the proxy (#4148).
+    export TRUSTED_PROXY_ADDRESSES=127.0.0.0/8,::1
     HMAC_SECRET="$(openssl rand -hex 32)"
     export HMAC_SECRET
     SERVER_KEK="$(openssl rand -hex 32)"

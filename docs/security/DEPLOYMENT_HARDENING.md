@@ -238,6 +238,10 @@ RustFS pod:
 # values.yaml — minimum for production
 app:
   replicas: 2
+  # Forwarded headers are believed only from these peers: your ingress controller's pod
+  # addresses or CIDR. Set trustProxyHeaders: false if the app port is reachable without
+  # passing through that ingress.
+  trustedProxyAddresses: ["10.42.0.0/16"]
   env:
     ENVIRONMENT: production
     WEBHOOK_BASE_URL: "https://hotline.yourdomain.org"

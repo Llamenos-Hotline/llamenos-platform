@@ -130,11 +130,17 @@ services:
       # on Caddy's container address (#3584). Do not publish the app port to turn it on
       # for a stack that has no proxy in front.
       - TRUST_PROXY_HEADERS=true
+      # ...and the header is believed only from Caddy's own address (#4148), which the
+      # `web` network below pins. Any other container on `web` (or a host that reaches the
+      # app port some other way) cannot choose its own client address.
+      - TRUSTED_PROXY_ADDRESSES=${CADDY_WEB_IP:-172.30.254.2}
       # The browser origins the API answers with credentialed CORS headers (#3584). There
       # is no built-in default and the app refuses to boot in production without one. The
-      # base stack's Caddy serves the one DOMAIN; the production overlay renders the SPA's
-      # APP_DOMAIN instead. Set CORS_ALLOWED_ORIGINS (comma-separated) to name others.
-      - CORS_ALLOWED_ORIGINS=${CORS_ALLOWED_ORIGINS:-https://${DOMAIN:-localhost}}
+      # base stack's Caddy serves the one DOMAIN, so with DOMAIN set the origin is
+      # https://$DOMAIN and with it unset the value is empty and a production app refuses
+      # to boot (#4148) rather than allow https://localhost. The production overlay renders
+      # the SPA's APP_DOMAIN instead. Set CORS_ALLOWED_ORIGINS (comma-separated) to name others.
+      - CORS_ALLOWED_ORIGINS=${CORS_ALLOWED_ORIGINS:-${DOMAIN:+https://${DOMAIN}}}
       # Required by the app whenever ENVIRONMENT is production (the default above).
       # validateConfig() throws without it rather than fall back to the spoofable
       # Host header for webhook signature validation — so the container would
@@ -353,7 +359,10 @@ services:
       # Let's Encrypt. Caddy needs SOME address here: `email` with none does not parse.
       - ACME_EMAIL=${ACME_EMAIL:-admin@localhost}
     networks:
-      - web
+      web:
+        # Pinned: the app believes X-Forwarded-For only from this address
+        # (TRUSTED_PROXY_ADDRESSES, #4148).
+        ipv4_address: ${CADDY_WEB_IP:-172.30.254.2}
     # Caddy's admin API listens on the loopback only, and answers once the config
     # is loaded.
     healthcheck:
@@ -1229,8 +1238,15 @@ volumes:
   ntfy-data:
 
 networks:
+  # Caddy's address on it is pinned (CADDY_WEB_IP, in WEB_NETWORK_SUBNET) because the
+  # app trusts forwarded headers from exactly that address (#4148). Change both
+  # variables together (the address must sit inside the subnet), and give each
+  # compose project on one host its own pair: two projects cannot share a subnet.
   web:
     driver: bridge
+    ipam:
+      config:
+        - subnet: ${WEB_NETWORK_SUBNET:-172.30.254.0/24}
   internal:
     driver: bridge
     internal: true

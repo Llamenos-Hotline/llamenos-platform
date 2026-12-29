@@ -2,7 +2,7 @@ import { createMiddleware } from 'hono/factory'
 import type { AppEnv } from '../types'
 import { createLogger } from '../lib/logger'
 import { checkWebhookReplay } from '../services/webhook-replay'
-import { isIpInCidrs } from './webhook-ip-allowlist'
+import { isIpInCidrs } from '../lib/ip-cidr'
 import { getDb } from '../db'
 import { getClientIp } from '../lib/client-ip'
 

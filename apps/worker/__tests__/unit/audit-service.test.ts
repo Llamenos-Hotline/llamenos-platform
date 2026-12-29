@@ -2,6 +2,7 @@ import { describe, it, expect, vi } from 'vitest'
 import { AuditService, audit, computeEntryHash } from '@worker/services/audit'
 import { ServiceError } from '@worker/services/service-error'
 import { createMockDb } from './mock-db'
+import { fromProxy, trustTestProxy } from '../helpers/trusted-proxy'
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -413,19 +414,17 @@ describe('audit() helper', () => {
   it('hashes IP from the forwarded-for header when ctx provided', async () => {
     const auditService = { log: vi.fn().mockResolvedValue(undefined) } as any
     const pubkey = 'a'.repeat(64)
-    const request = new Request('https://example.com', {
+    const request = fromProxy(new Request('https://example.com', {
       headers: { 'X-Forwarded-For': '1.2.3.4' },
-    })
+    }))
 
     // The address only reaches the audit log through getClientIp, which honors
-    // forwarded-for headers only behind a declared trusted proxy (#1606).
-    const originalTrust = process.env.TRUST_PROXY_HEADERS
-    process.env.TRUST_PROXY_HEADERS = 'true'
+    // forwarded-for headers only from a declared trusted proxy (#1606, #4148).
+    const restore = trustTestProxy()
     try {
       await audit(auditService, 'login', pubkey, {}, { request, hmacSecret: TEST_HMAC_SECRET }, null)
     } finally {
-      if (originalTrust === undefined) delete process.env.TRUST_PROXY_HEADERS
-      else process.env.TRUST_PROXY_HEADERS = originalTrust
+      restore()
     }
 
     const callDetails = auditService.log.mock.calls[0][2]

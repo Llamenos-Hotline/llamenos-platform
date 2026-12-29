@@ -12,6 +12,9 @@
 # their templates.
 
 app:
+  # Documentation range (RFC 5737); a real install lists its ingress controller's pod addresses.
+  trustedProxyAddresses:
+    - "192.0.2.0/24"
   image:
     repository: example.invalid/llamenos
     tag: "ci-test"

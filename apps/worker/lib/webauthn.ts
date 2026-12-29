@@ -10,6 +10,7 @@ import {
 } from '@simplewebauthn/server'
 import type { WebAuthnCredential } from '../types'
 import { uint8ArrayToBase64URL } from './helpers'
+import { proxyHeadersTrusted } from './client-ip'
 
 /**
  * The origin the browser was on, which it signs into `clientDataJSON`.
@@ -21,7 +22,7 @@ import { uint8ArrayToBase64URL } from './helpers'
  */
 export function webauthnOrigin(request: Request): string {
   const url = new URL(request.url)
-  const forwardedProto = process.env.TRUST_PROXY_HEADERS === 'true' ? request.headers.get('X-Forwarded-Proto') : null
+  const forwardedProto = proxyHeadersTrusted(request) ? request.headers.get('X-Forwarded-Proto') : null
   return forwardedProto === 'https' ? `https://${url.host}` : url.origin
 }
 

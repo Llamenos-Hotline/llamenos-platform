@@ -28,6 +28,7 @@ helm install llamenos deploy/helm/llamenos/ \
   --set app.image.repository=YOUR_REGISTRY/llamenos \
   --set app.env.WEBHOOK_BASE_URL=https://hotline.yourdomain.com \
   --set app.env.CORS_ALLOWED_ORIGINS=https://hotline.yourdomain.com \
+  --set 'app.trustedProxyAddresses={YOUR_INGRESS_POD_CIDR}' \
   --set app.env.WEBHOOK_IP_ALLOWLIST=disabled \
   --set secrets.postgresPassword=YOUR_PG_PASSWORD \
   --set secrets.hmacSecret=YOUR_HMAC_HEX \
@@ -53,6 +54,10 @@ app:
     repository: YOUR_REGISTRY/llamenos   # required — no default, see above
     tag: "1.0.0"
     pullPolicy: IfNotPresent
+  # The addresses or CIDRs your ingress controller's pods connect from. X-Forwarded-For is
+  # believed only from these peers (the chart refuses to render without them).
+  trustedProxyAddresses:
+    - YOUR_INGRESS_POD_CIDR   # e.g. 10.42.0.0/16
   replicas: 1   # the only supported value — see the single-replica note above
   resources:
     requests:
@@ -322,7 +327,9 @@ kubectl logs -l app.kubernetes.io/instance=llamenos -c app -f
 | `app.port` | Application port | `3000` |
 | `app.replicas` | Pod replicas — the chart refuses any value other than `1` | `1` |
 | `app.resources` | CPU/memory requests and limits | `{}` |
-| `app.env` | Extra environment variables (`WEBHOOK_BASE_URL` and `CORS_ALLOWED_ORIGINS` required when `ENVIRONMENT` is `production`) | `{}` |
+| `app.env` | Extra environment variables (`WEBHOOK_BASE_URL` and `CORS_ALLOWED_ORIGINS` required when `ENVIRONMENT` is `production`; `CORS_ALLOWED_ORIGINS` takes plain `https://host` origins: no wildcard, `null`, path or trailing slash) | `{}` |
+| `app.trustProxyHeaders` | Believe `X-Forwarded-For` for the client address. A boolean only: the chart refuses a string such as `"false"`, which Helm would read as true | `true` |
+| `app.trustedProxyAddresses` | Required while `app.trustProxyHeaders` is true: the addresses or CIDRs your ingress controller's pods connect from. The header is believed only from these peers | `[]` |
 
 ### PostgreSQL
 
