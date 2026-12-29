@@ -16,7 +16,7 @@
  */
 import '../../db/pg-array-patch'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
-import { eq, inArray, sql } from 'drizzle-orm'
+import { eq, inArray } from 'drizzle-orm'
 import * as schema from '../../db/schema'
 import { erasedActorMarker } from '../../lib/crypto'
 import { sampleIdentities } from '../../lib/sample-identities'
