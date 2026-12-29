@@ -35,9 +35,9 @@ use zeroize::Zeroizing;
 use crate::crypto_format::CRYPTO_FORMAT_V2;
 use crate::errors::CryptoError;
 use crate::file::{
-    check_root, file_doc, keyring_file_open_stream, keyring_file_seal_stream, merkle_root,
-    segment_hash, sign_file, summary_blob_hash, verify_file, FileLayout, SegmentOpener,
-    SegmentSealer, SEGMENT_SIZE,
+    check_root, file_doc, keyring_file_open_stream, merkle_root, segment_hash, sign_file,
+    summary_blob_hash, verify_file, FileLayout, SegmentOpener, SegmentSealer, PREFIX_LEN,
+    SEGMENT_SIZE,
 };
 use crate::group_keys::{GroupRef, Keyring};
 use crate::hpke_envelope::decode_hex_exact;
@@ -146,14 +146,41 @@ impl UploadSession {
     /// Mint a file. `uploader_signing_seed` is the device's signing seed: it
     /// names `uploader_device` in the summary, and the session signs with it at
     /// [`UploadSession::finish`] (the host passes it again there, so the session
-    /// holds no key).
+    /// holds no key). The content key and nonce prefix are drawn here, from the
+    /// OS RNG, and never leave the crate.
     pub fn begin(
         keyring: &Keyring,
         uploader_signing_seed: &[u8; 32],
         req: UploadBeginReq,
     ) -> Result<(Self, UploadInit), CryptoError> {
+        let dek: Zeroizing<[u8; 32]> = Zeroizing::new(crate::rng::array()?);
+        let prefix: [u8; PREFIX_LEN] = crate::rng::array()?;
+        crate::rng::with_os_rng(|rng| {
+            Self::begin_with(
+                keyring,
+                uploader_signing_seed,
+                req.clone(),
+                &dek,
+                prefix,
+                rng,
+            )
+        })
+    }
+
+    /// [`Self::begin`] with the randomness supplied: the vectors' seeded
+    /// generator and nothing else.
+    pub(crate) fn begin_with<R: hpke::rand_core::CryptoRng>(
+        keyring: &Keyring,
+        uploader_signing_seed: &[u8; 32],
+        req: UploadBeginReq,
+        dek: &[u8; 32],
+        prefix: [u8; PREFIX_LEN],
+        rng: &mut R,
+    ) -> Result<(Self, UploadInit), CryptoError> {
         let committed = hex32("plaintextSha256", &req.plaintext_sha256)?;
-        let layout = FileLayout::of(req.plaintext_size)?;
+        let sealer =
+            SegmentSealer::from_dek(dek, &req.hub, &req.file_id, prefix, req.plaintext_size)?;
+        let layout = sealer.layout();
         let uploader_device = hex::encode(
             SigningKey::from_bytes(uploader_signing_seed)
                 .verifying_key()
@@ -170,21 +197,23 @@ impl UploadSession {
             caption: req.caption,
         };
         summary.check_lengths()?;
-        let minted = keyring_file_seal_stream(
-            keyring,
-            &req.hub,
-            &req.file_id,
-            req.plaintext_size,
+        let doc = file_doc(&req.hub, &req.file_id);
+        let file_tier = keyring.seal_tier_with_rng(
+            &doc,
+            Tier::File,
+            &dek[..],
             &req.groups,
             &req.threads,
+            rng,
         )?;
         let summary_bytes = Zeroizing::new(serde_json::to_vec(&summary)?);
-        let summary_tier = keyring.seal_tier(
-            &file_doc(&req.hub, &req.file_id),
+        let summary_tier = keyring.seal_tier_with_rng(
+            &doc,
             Tier::Summary,
             &summary_bytes,
             &req.groups,
             &req.threads,
+            rng,
         )?;
         let summary_hash = summary_blob_hash(&summary_tier.blob)?;
         let init = UploadInit {
@@ -192,16 +221,16 @@ impl UploadSession {
             crypto_format: CRYPTO_FORMAT_V2,
             segments: layout.segments,
             padded_size: layout.padded_size,
-            prefix: hex::encode(minted.sealer.prefix()),
+            prefix: hex::encode(prefix),
             summary: summary_tier,
-            file: minted.tier,
+            file: file_tier,
             summary_hash: hex::encode(summary_hash),
         };
         Ok((
             Self {
                 hub: req.hub,
                 file: req.file_id,
-                sealer: minted.sealer,
+                sealer,
                 hashes: Vec::with_capacity(layout.segments as usize),
                 summary_hash,
                 committed,

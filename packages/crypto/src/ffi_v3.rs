@@ -1663,6 +1663,82 @@ impl FileVerify {
 
 #[cfg(test)]
 mod tests {
+    /// file-client.json (#3245) through the mobile handles, the production reader
+    /// iOS and Android call: the literal plaintext and summary, and every
+    /// negative's closed code and the evidence step it fails at.
+    #[test]
+    fn file_client_vector_through_the_mobile_handles() {
+        let f: serde_json::Value =
+            serde_json::from_str(include_str!("../tests/fixtures/v2/file-client.json")).unwrap();
+        let seed = |k: &str| -> [u8; 32] {
+            hex::decode(f["device"][k].as_str().unwrap())
+                .unwrap()
+                .try_into()
+                .unwrap()
+        };
+        mobile_lock();
+        lock_state().secrets = Some(DeviceSecrets {
+            signing_seed: seed("signingSeed"),
+            encryption_seed: seed("encryptionSeed"),
+            kem_seed: seed("kemSeed"),
+        });
+        let user = f["user"].as_str().unwrap().to_string();
+        for step in f["steps"].as_array().unwrap() {
+            let mut req = step["request"].as_object().unwrap().clone();
+            req.insert("op".into(), step["op"].clone());
+            if req.get("chain").is_some() {
+                req.insert("chain".into(), f["chain"].clone());
+            }
+            mobile_v2(user.clone(), serde_json::Value::Object(req).to_string()).unwrap();
+        }
+        let code = |e: &CryptoError| e.code().to_string();
+        let cases: Vec<&serde_json::Value> = std::iter::once(&f["positive"])
+            .chain(f["negatives"].as_array().unwrap())
+            .collect();
+        assert!(cases.len() > 8);
+        for case in cases {
+            let name = case["name"].as_str().unwrap();
+            let served = case["served"].to_string();
+            let segments: Vec<Vec<u8>> = case["segments"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|s| hex::decode(s.as_str().unwrap()).unwrap())
+                .collect();
+            let open = (|| -> serde_json::Value {
+                let d = match mobile_file_download_begin(served.clone()) {
+                    Ok(d) => d,
+                    Err(e) => return serde_json::json!({"code": code(&e), "at": "begin"}),
+                };
+                let mut data = Vec::new();
+                for (i, s) in segments.iter().enumerate() {
+                    match d.open_next(s.clone()) {
+                        Ok(x) => data.extend(x),
+                        Err(e) => {
+                            return serde_json::json!({"code": code(&e), "at": format!("segment {i}")})
+                        }
+                    }
+                }
+                match d.finish() {
+                    Ok(()) => serde_json::json!({"code": null, "plaintextHex": hex::encode(data)}),
+                    Err(e) => serde_json::json!({"code": code(&e), "at": "finish"}),
+                }
+            })();
+            assert_eq!(open, case["expect"]["open"], "{name}: open");
+            let verify = match mobile_file_verify_begin(served) {
+                Err(e) => serde_json::json!({"beginCode": code(&e)}),
+                Ok(v) => {
+                    for s in &segments {
+                        v.feed(s.clone()).unwrap();
+                    }
+                    serde_json::from_str(&v.finish().unwrap()).unwrap()
+                }
+            };
+            assert_eq!(verify, case["expect"]["verify"], "{name}: verify");
+        }
+        mobile_lock();
+    }
+
     /// A v2 file through the mobile handles end to end, and the handles' lifetime:
     /// a lock empties every live one, so no content key outlives the unlock it
     /// was opened under (#3245).

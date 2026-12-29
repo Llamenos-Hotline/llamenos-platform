@@ -930,6 +930,10 @@ fn vectors_are_generated_by_this_crate() {
         crate::file_vectors::FILE_PATH,
         &crate::file_vectors::generate_file(),
     );
+    check_or_write(
+        crate::v2_vectors::FILE_CLIENT_PATH,
+        &crate::v2_vectors::generate_file_client(),
+    );
     // Production Argon2id only (see generate_fixture_reader_devices).
     if !cfg!(feature = "test-kdf") {
         check_or_write(FIXTURE_DEVICES_PATH, &generate_fixture_reader_devices());
