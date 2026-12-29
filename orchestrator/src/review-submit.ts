@@ -38,8 +38,9 @@ export type ReviewVerdict = 'PASS' | 'FAIL' | 'UNREADABLE'
  *    comment-only review;
  *  - FAIL → REQUEST_CHANGES;
  *  - UNREADABLE → COMMENT (no independent review happened, and it says so).
- * `holds` are the reasons a PASS may not approve: a review class, or
- * `head-moved` (the PR was pushed to after the review read it). `selfAuthored`
+ * `holds` are the reasons a PASS may not approve: a review class,
+ * `head-moved` (the PR was pushed to after the review read it) or
+ * `unshown-findings` (the review cannot show what it checked). `selfAuthored`
  * is GitHub's own rule: the reviewer identity cannot approve or request
  * changes on a PR it authored, so such a review is comment-only.
  */
@@ -192,7 +193,12 @@ export function buildReviewPayload(
   classes: readonly ReviewClass[],
   facts: ReviewFacts = {},
 ): ReviewPayload {
-  const holds = [...classes, ...(facts.headMoved === true ? ['head-moved'] : [])]
+  const findings = input.verdict === 'UNREADABLE' ? undefined : parseFindings(input.text)
+  // A PASS approves only what it can show: its findings must be readable, and a
+  // `question` (also what a chunk that passed without a readable list is merged
+  // into) is one the reviewer needed answered before signing off.
+  const unshown = input.verdict === 'PASS' && (findings === undefined || findings.some((f) => f.label === 'question'))
+  const holds = [...classes, ...(facts.headMoved === true ? ['head-moved'] : []), ...(unshown ? ['unshown-findings'] : [])]
   const event = reviewEventFor(input.verdict, holds, facts.selfAuthored)
   const head = `<!-- fleet-advisory-review head=${input.headSha} -->`
   const classNote = classes.length === 0 ? 'none' : classes.join(', ')
@@ -206,7 +212,6 @@ export function buildReviewPayload(
     }
   }
 
-  const findings = parseFindings(input.text)
   const anchors = diffAnchors(input.diff)
   const comments: ReviewInlineComment[] = []
   const blocks: string[] = []
@@ -226,6 +231,8 @@ export function buildReviewPayload(
     ? `**Changes requested** — ${blocking > 0 ? `${blocking} blocking finding${blocking === 1 ? '' : 's'}` : 'the reviewer rejected the diff'}. Fix them, push, and the next pass reviews the new head.`
     : classes.length > 0
       ? `**No blocking findings, comment only** — this change is in review class ${classNote}, so the release-engineering gate review approves it, not this advisory loop.`
+      : unshown
+        ? '**No blocking findings, comment only** — the reviewer\'s findings were not readable in the numbered format, or include a question it needed answered, so this review does not sign off on what it cannot show.'
       : facts.headMoved === true
         ? '**No blocking findings, comment only** — the PR was pushed to after this review read it, so it does not approve the new head.'
         : facts.selfAuthored === true

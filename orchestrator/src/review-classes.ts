@@ -35,6 +35,10 @@ const SECURITY_PATHS: readonly string[] = [
   // certificate pinning.
   'apps/worker/',
   'apps/desktop/',
+  // The gate scripts and the orchestrator's own tests: a PR that weakens the
+  // check judging it must never be approved by the loop it feeds.
+  'scripts/',
+  'tests/orchestrator/',
   // Basename families, at any depth. `matchesPath` is case-sensitive, so the
   // PascalCase spellings Swift and Kotlin use are separate patterns.
   '*auth*', '*Auth*',

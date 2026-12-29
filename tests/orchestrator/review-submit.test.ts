@@ -92,6 +92,8 @@ describe('review classes', () => {
     ['apps/android/app/src/main/java/org/llamenos/hotline/api/AuthInterceptor.kt', 'security'],
     ['src/client/lib/permission-check.ts', 'security'],
     ['packages/protocol/trust.snapshot.json', 'security'],
+    ['scripts/check-codegen-drift.ts', 'security'],
+    ['tests/orchestrator/guards.test.ts', 'security'],
     ['sip-bridge/src/index.ts', 'security'],
     ['.github/workflows/ci.yml', 'supply-chain'],
     ['deploy/docker/docker-compose.yml', 'supply-chain'],
@@ -173,6 +175,18 @@ describe('buildReviewPayload', () => {
     expect(p.event).toBe('REQUEST_CHANGES')
     expect(p.comments).toEqual([])
     expect(p.body).toContain('VERDICT: FAIL — nope')
+  })
+
+  it('a PASS that cannot show what it checked is comment-only: bare verdict, or a question it needed answered', () => {
+    const bare = buildReviewPayload(input({ text: 'VERDICT: PASS' }), [])
+    expect(bare.event).toBe('COMMENT')
+    expect(bare.body).toContain('cannot show')
+    const question = [
+      '## Findings', '', 'F1 question (non-blocking): is this intended?', '- path: src/a.ts:2', '- problem: unclear', '- fix: answer it',
+    ].join('\n')
+    expect(buildReviewPayload(input({ text: question }), []).event).toBe('COMMENT')
+    // A FAIL is never softened by this: it still rejects.
+    expect(buildReviewPayload(input({ verdict: 'FAIL', text: 'VERDICT: FAIL — nope' }), []).event).toBe('REQUEST_CHANGES')
   })
 
   it('UNREADABLE is comment-only and says plainly that no independent review happened', () => {

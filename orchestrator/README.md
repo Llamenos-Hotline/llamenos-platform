@@ -522,7 +522,7 @@ never a comment detached from a review, never a `fleet/*` status check — and a
 
 | Verdict | Review event |
 | --- | --- |
-| `PASS` | `APPROVE` — `COMMENT` instead when the PR is in the `crypto`, `security` or `supply-chain` class, or its head moved after the review read it |
+| `PASS` | `APPROVE` — `COMMENT` instead when the PR is in the `crypto`, `security` or `supply-chain` class, its head moved after the review read it, or its findings are not readable in the numbered format / include a `question` |
 | `FAIL` | `REQUEST_CHANGES` |
 | `UNREADABLE` (no reviewer, tamper halt) | `COMMENT`, whose body says plainly that no independent review happened |
 
