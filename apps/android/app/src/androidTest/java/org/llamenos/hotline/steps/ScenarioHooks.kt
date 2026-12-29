@@ -43,6 +43,11 @@ class ScenarioHooks {
         var currentHubId: String = ""
             private set
 
+        /** The name the scenario hub was created with, as the hub list shows it. */
+        @Volatile
+        var currentHubName: String = ""
+            private set
+
         /**
          * The test admin's Ed25519 signing seed, sent as SeedSpec.adminSeed.
          * `POST /api/test-seed` signs the spec's members into the hub's chain with it
@@ -101,6 +106,7 @@ class ScenarioHooks {
                 val response = SimulationClient.createTestHub()
                 if (response.id.isNotEmpty()) {
                     currentHubId = response.id
+                    currentHubName = response.name
                     Log.i(TAG, "Created test hub: ${response.id} (${response.name}) [attempt $attempt]")
 
                     // Create thin API client (uses X-Test-Secret, no admin bootstrap needed)
