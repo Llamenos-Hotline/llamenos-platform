@@ -111,10 +111,11 @@ const composeProduction = composeAppEnv(
 )
 const composeFile = parseYaml(read('deploy/docker/docker-compose.yml')) as {
   services: { caddy: { networks: { web: { ipv4_address: string } } } }
-  networks: { web: { ipam: { config: { subnet: string }[] } } }
+  networks: { web: { ipam: { config: { subnet: string; ip_range: string }[] } } }
 }
 const composeCaddyAddress = interpolate(composeFile.services.caddy.networks.web.ipv4_address, COMPOSE_VARS)
 const composeWebSubnet = interpolate(composeFile.networks.web.ipam.config[0].subnet, COMPOSE_VARS)
+const composeWebRange = interpolate(composeFile.networks.web.ipam.config[0].ip_range, COMPOSE_VARS)
 
 /** The Ansible var file's `name: "value"` assignment. */
 function ansibleVar(file: string, name: string): string {
@@ -233,14 +234,19 @@ describe.each(OPTIONS)('$name', ({ trustProxyHeaders, trustedProxyAddresses, pro
 })
 
 describe('docker compose proxy address', () => {
-  it('pins Caddy to the address the app trusts, inside the web network subnet', () => {
+  it('pins Caddy to the address the app trusts, inside the web subnet and outside the range others draw from', () => {
     expect(compose.TRUSTED_PROXY_ADDRESSES).toBe(composeCaddyAddress)
     expect(isIpInCidrs(composeCaddyAddress, [composeWebSubnet])).toBe(true)
+    // Docker hands unpinned containers the lowest free address; the app starts before
+    // Caddy, so without the range it would take Caddy's.
+    expect(isIpInCidrs(composeCaddyAddress, [composeWebRange])).toBe(false)
+    expect(isIpInCidrs('172.30.254.2', [composeWebRange])).toBe(false)
+    expect(isIpInCidrs('172.30.254.129', [composeWebRange])).toBe(true)
   })
 
   it('lets an operator move both together', () => {
-    const vars = { ...COMPOSE_VARS, CADDY_WEB_IP: '10.99.0.2', WEB_NETWORK_SUBNET: '10.99.0.0/24' }
-    expect(composeAppEnv(['deploy/docker/docker-compose.yml'], vars).TRUSTED_PROXY_ADDRESSES).toBe('10.99.0.2')
+    const vars = { ...COMPOSE_VARS, CADDY_WEB_IP: '10.99.0.10', WEB_NETWORK_SUBNET: '10.99.0.0/24', WEB_NETWORK_IP_RANGE: '10.99.0.128/25' }
+    expect(composeAppEnv(['deploy/docker/docker-compose.yml'], vars).TRUSTED_PROXY_ADDRESSES).toBe('10.99.0.10')
   })
 
   it('the test overlays name the private ranges their runners connect from', () => {

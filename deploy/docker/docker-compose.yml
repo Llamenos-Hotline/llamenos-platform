@@ -133,7 +133,7 @@ services:
       # ...and the header is believed only from Caddy's own address (#4148), which the
       # `web` network below pins. Any other container on `web` (or a host that reaches the
       # app port some other way) cannot choose its own client address.
-      - TRUSTED_PROXY_ADDRESSES=${CADDY_WEB_IP:-172.30.254.2}
+      - TRUSTED_PROXY_ADDRESSES=${CADDY_WEB_IP:-172.30.254.10}
       # The browser origins the API answers with credentialed CORS headers (#3584). There
       # is no built-in default and the app refuses to boot in production without one. The
       # base stack's Caddy serves the one DOMAIN, so with DOMAIN set the origin is
@@ -362,7 +362,7 @@ services:
       web:
         # Pinned: the app believes X-Forwarded-For only from this address
         # (TRUSTED_PROXY_ADDRESSES, #4148).
-        ipv4_address: ${CADDY_WEB_IP:-172.30.254.2}
+        ipv4_address: ${CADDY_WEB_IP:-172.30.254.10}
     # Caddy's admin API listens on the loopback only, and answers once the config
     # is loaded.
     healthcheck:
@@ -1239,14 +1239,18 @@ volumes:
 
 networks:
   # Caddy's address on it is pinned (CADDY_WEB_IP, in WEB_NETWORK_SUBNET) because the
-  # app trusts forwarded headers from exactly that address (#4148). Change both
-  # variables together (the address must sit inside the subnet), and give each
-  # compose project on one host its own pair: two projects cannot share a subnet.
+  # app trusts forwarded headers from exactly that address (#4148). Containers that are
+  # NOT pinned are handed addresses only from WEB_NETWORK_IP_RANGE: without it Docker
+  # gives out the lowest free address, so the app, which starts before Caddy, would take
+  # Caddy's and Caddy would fail to start. Change the three variables together (the
+  # address inside the subnet and OUTSIDE the range), and give each compose project on
+  # one host its own set: two projects cannot share a subnet.
   web:
     driver: bridge
     ipam:
       config:
         - subnet: ${WEB_NETWORK_SUBNET:-172.30.254.0/24}
+          ip_range: ${WEB_NETWORK_IP_RANGE:-172.30.254.128/25}
   internal:
     driver: bridge
     internal: true
