@@ -52,6 +52,8 @@ private func assertNoUnscopedHubOwnedRequest(file: StaticString = #filePath, lin
             "/api/reports", "/api/notes", "/api/contacts", "/api/audit",
             // #2461: the server wrote these into hub "" and read any hub's row by id.
             "/api/records", "/api/events", "/api/evidence", "/api/calls", "/api/shifts", "/api/ring-groups",
+            // #4183: the unscoped case-schema lists answer every hub's rows, or `Hub context required`.
+            "/api/settings/cms",
         ].contains { prefix in
             request.hasSuffix(" \(prefix)") || request.contains(" \(prefix)/")
         }
@@ -153,6 +155,55 @@ final class NoActiveHubListTests: XCTestCase {
         XCTAssertNil(viewModel.errorMessage)
         XCTAssertTrue(viewModel.ringGroups.isEmpty)
         assertNoUnscopedHubOwnedRequest()
+    }
+
+    // MARK: - Case-schema lists (#4183)
+
+    func testEventsSettleEmptyWithoutAnErrorAndAskForNoEntityTypes() async throws {
+        let viewModel = EventsViewModel(apiService: try makeAPI(), cryptoService: CryptoService())
+
+        await viewModel.loadInitial()
+
+        XCTAssertEqual(viewModel.loadState, .ready, "No hub is nothing to load, not a failure")
+        XCTAssertTrue(viewModel.eventEntityTypes.isEmpty)
+        XCTAssertEqual(RecordingStubURLProtocol.requests(), [], "The unscoped entity-types route answers every hub's types")
+        assertNoUnscopedHubOwnedRequest()
+    }
+
+    func testCaseManagementSettlesEmptyWithoutAnErrorAndAsksForNoEntityTypes() async throws {
+        let viewModel = CaseManagementViewModel(apiService: try makeAPI(), cryptoService: CryptoService())
+
+        await viewModel.loadInitial()
+
+        XCTAssertEqual(viewModel.loadState, .ready, "No hub is nothing to load, not a failure")
+        XCTAssertTrue(viewModel.entityTypes.isEmpty)
+        XCTAssertEqual(RecordingStubURLProtocol.requests(), [], "The unscoped entity-types route answers every hub's types")
+        assertNoUnscopedHubOwnedRequest()
+    }
+
+    /// The schema browser and entity-type admin screens read through this one call.
+    func testEntityTypesWithNoHubThrowNoActiveHubAndSendNothing() async throws {
+        let api = try makeAPI()
+
+        do {
+            _ = try await api.fetchEntityTypes()
+            XCTFail("an entity-type list with no hub has no path to ask")
+        } catch {
+            XCTAssertTrue(APIError.isNoHub(error), "got \(error)")
+        }
+        XCTAssertEqual(RecordingStubURLProtocol.requests(), [])
+    }
+
+    func testCmsReportTypesWithNoHubThrowNoActiveHubAndSendNothing() async throws {
+        let api = try makeAPI()
+
+        do {
+            _ = try await api.fetchCmsReportTypes()
+            XCTFail("a report-type list with no hub has no path to ask")
+        } catch {
+            XCTAssertTrue(APIError.isNoHub(error), "got \(error)")
+        }
+        XCTAssertEqual(RecordingStubURLProtocol.requests(), [])
     }
 
     /// A write is different: it had somewhere it needed to go, so it reports why it failed.
@@ -330,6 +381,38 @@ final class MembershipUnavailableListTests: XCTestCase {
         assertNoUnscopedHubOwnedRequest()
     }
 
+    func testEventsReportAnUnreachableHubInsteadOfAnEmptyScreen() async throws {
+        let (api, _) = try makeAPI(membershipFailure: unreachable)
+        let viewModel = EventsViewModel(apiService: api, cryptoService: CryptoService())
+
+        await viewModel.loadInitial()
+
+        XCTAssertEqual(viewModel.loadState, .failed(unreachable.errorDescription ?? ""))
+        XCTAssertEqual(RecordingStubURLProtocol.requests(), [])
+    }
+
+    func testCaseManagementReportsAnUnreachableHubInsteadOfAnEmptyScreen() async throws {
+        let (api, _) = try makeAPI(membershipFailure: unreachable)
+        let viewModel = CaseManagementViewModel(apiService: api, cryptoService: CryptoService())
+
+        await viewModel.loadInitial()
+
+        XCTAssertEqual(viewModel.loadState, .failed(unreachable.errorDescription ?? ""))
+        XCTAssertEqual(RecordingStubURLProtocol.requests(), [])
+    }
+
+    func testEntityTypesReportAnUnreachableHub() async throws {
+        let (api, _) = try makeAPI(membershipFailure: unreachable)
+
+        do {
+            _ = try await api.fetchEntityTypes()
+            XCTFail("an unreachable hub is not an empty list")
+        } catch {
+            XCTAssertEqual(error.localizedDescription, unreachable.errorDescription)
+        }
+        XCTAssertEqual(RecordingStubURLProtocol.requests(), [])
+    }
+
     /// The hub list WAS fetched and names no hub: that is membership of none, and the
     /// schedule is simply empty.
     func testShiftsOfAMemberOfNoHubAreEmptyWithoutAnError() async throws {
@@ -354,5 +437,137 @@ final class MembershipUnavailableListTests: XCTestCase {
 
         XCTAssertNil(hubContext.activeHubId)
         XCTAssertNotEqual(hubContext.browsing, before)
+    }
+}
+
+/// Answers hub A's case schema; 404 for the unscoped routes, which are recorded as tripwires.
+private final class HubACaseSchemaStubURLProtocol: URLProtocol {
+    static let host = "hub-a-case-schema.test"
+    private static let lock = NSLock()
+    private static var seen: [String] = []
+
+    static func reset() {
+        lock.lock()
+        defer { lock.unlock() }
+        seen = []
+    }
+
+    static func requests() -> [String] {
+        lock.lock()
+        defer { lock.unlock() }
+        return seen
+    }
+
+    override class func canInit(with request: URLRequest) -> Bool {
+        request.url?.host == host
+    }
+
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        let path = request.url?.path ?? ""
+        Self.lock.lock()
+        Self.seen.append(path)
+        Self.lock.unlock()
+        let body: String?
+        switch path {
+        case "/api/hubs/hub-A/settings/cms/case-management":
+            body = #"{"enabled":true}"#
+        case "/api/hubs/hub-A/settings/cms/entity-types":
+            body = ProtocolFixtures.entityTypeListJSON([
+                ProtocolFixtures.entityTypeJSON(id: "et-case", name: "case", category: "case"),
+                ProtocolFixtures.entityTypeJSON(id: "et-event", name: "event", category: "event"),
+            ])
+        case "/api/hubs/hub-A/settings/cms/report-types":
+            body = #"{"reportTypes":[]}"#
+        case "/api/hubs/hub-A/records":
+            body = ProtocolFixtures.emptyRecordList
+        case "/api/hubs/hub-A/events":
+            body = ProtocolFixtures.emptyEventList
+        default:
+            body = nil
+        }
+        let response = HTTPURLResponse(
+            url: request.url!,
+            statusCode: body == nil ? 404 : 200,
+            httpVersion: "HTTP/1.1",
+            headerFields: ["Content-Type": "application/json"]
+        )!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data((body ?? #"{"error":"Hub context required"}"#).utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+
+    override func stopLoading() {}
+}
+
+/// With a hub active, every case-schema list is that hub's (#4183): the screens still list
+/// the hub's types, and nothing asks the unscoped route that answers every hub's.
+@MainActor
+final class ActiveHubCaseSchemaListTests: XCTestCase {
+
+    private func makeAPI() throws -> APIService {
+        UserDefaults.standard.removeObject(forKey: "activeHubId")
+        HubACaseSchemaStubURLProtocol.reset()
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [HubACaseSchemaStubURLProtocol.self]
+        let hubContext = HubContext()
+        hubContext.setActiveHub("hub-A")
+        let api = APIService(
+            cryptoService: CryptoService(),
+            hubContext: hubContext,
+            sessionConfiguration: configuration
+        )
+        try api.configure(hubURLString: "https://\(HubACaseSchemaStubURLProtocol.host)")
+        return api
+    }
+
+    override func tearDown() {
+        UserDefaults.standard.removeObject(forKey: "activeHubId")
+        super.tearDown()
+    }
+
+    private func assertEveryRequestNamesTheHub(file: StaticString = #filePath, line: UInt = #line) {
+        let unscoped = HubACaseSchemaStubURLProtocol.requests().filter { !$0.hasPrefix("/api/hubs/hub-A/") }
+        XCTAssertEqual(unscoped, [], "an unscoped case-schema route answers every hub's rows", file: file, line: line)
+    }
+
+    func testEventsListTheHubsEventTypes() async throws {
+        let viewModel = EventsViewModel(apiService: try makeAPI(), cryptoService: CryptoService())
+
+        await viewModel.loadInitial()
+
+        XCTAssertEqual(viewModel.loadState, .ready)
+        XCTAssertEqual(viewModel.eventEntityTypes.map(\.id), ["et-event"])
+        XCTAssertTrue(HubACaseSchemaStubURLProtocol.requests().contains("/api/hubs/hub-A/settings/cms/entity-types"))
+        assertEveryRequestNamesTheHub()
+    }
+
+    func testCaseManagementListsTheHubsEntityTypes() async throws {
+        let viewModel = CaseManagementViewModel(apiService: try makeAPI(), cryptoService: CryptoService())
+
+        await viewModel.loadInitial()
+
+        XCTAssertEqual(viewModel.loadState, .ready)
+        XCTAssertEqual(Set(viewModel.entityTypes.map(\.id)), ["et-case", "et-event"])
+        assertEveryRequestNamesTheHub()
+    }
+
+    /// Schema browser and entity-type admin.
+    func testEntityTypesAreTheHubs() async throws {
+        let api = try makeAPI()
+
+        let response = try await api.fetchEntityTypes()
+
+        XCTAssertEqual(Set(response.entityTypes.map(\.id)), ["et-case", "et-event"])
+        XCTAssertEqual(HubACaseSchemaStubURLProtocol.requests(), ["/api/hubs/hub-A/settings/cms/entity-types"])
+    }
+
+    func testCmsReportTypesAreTheHubs() async throws {
+        let api = try makeAPI()
+
+        _ = try await api.fetchCmsReportTypes()
+
+        XCTAssertEqual(HubACaseSchemaStubURLProtocol.requests(), ["/api/hubs/hub-A/settings/cms/report-types"])
     }
 }

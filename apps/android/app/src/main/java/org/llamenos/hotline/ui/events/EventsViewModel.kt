@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import org.llamenos.core.CasePurpose
 import org.llamenos.hotline.api.ApiService
+import org.llamenos.hotline.api.HubMembershipPendingException
 import org.llamenos.hotline.api.NoActiveHubException
 import org.llamenos.hotline.api.SessionState
 import org.llamenos.hotline.crypto.CryptoService
@@ -168,7 +169,7 @@ class EventsViewModel @Inject constructor(
     }
 
     /**
-     * Load entity type definitions from GET /api/settings/cms/entity-types.
+     * Load entity type definitions from GET /api/hubs/{hubId}/settings/cms/entity-types.
      * After loading, triggers event record loading for event types.
      */
     fun loadEntityTypes() {
@@ -196,8 +197,25 @@ class EventsViewModel @Inject constructor(
         val response = try {
             apiService.request<EntityTypesResponse>(
                 "GET",
-                apiService.hp("/api/settings/cms/entity-types"),
+                apiService.activeHubPath("/api/settings/cms/entity-types"),
             )
+        } catch (_: NoActiveHubException) {
+            // No hub to browse: nothing to load, which is not a failure (#2405, #4183).
+            _uiState.update {
+                it.copy(
+                    entityTypes = emptyList(),
+                    events = emptyList(),
+                    total = 0,
+                    isLoadingEntityTypes = false,
+                    isLoading = false,
+                    isRefreshing = false,
+                )
+            }
+            return
+        } catch (_: HubMembershipPendingException) {
+            // The hub list is still loading: not "no hub" (#2565). The screen reloads when it settles.
+            _uiState.update { it.copy(isLoadingEntityTypes = false, isLoading = true, isRefreshing = false) }
+            return
         } catch (e: Exception) {
             _uiState.update {
                 it.copy(

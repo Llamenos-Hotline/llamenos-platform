@@ -31,6 +31,7 @@ import org.llamenos.hotline.telephony.EndedCallHold
 import org.llamenos.hotline.ui.calls.CallHistoryViewModel
 import org.llamenos.hotline.ui.cases.CaseManagementViewModel
 import org.llamenos.hotline.ui.contacts.ContactsViewModel
+import org.llamenos.hotline.ui.events.EventsViewModel
 import org.llamenos.hotline.ui.notes.NotesViewModel
 import org.llamenos.hotline.ui.reports.ReportsViewModel
 import org.llamenos.hotline.ui.triage.TriageViewModel
@@ -240,6 +241,74 @@ class NoActiveHubListTest {
         assertTrue(state.reports.isEmpty())
         assertFalse(state.isLoading)
         assertNoUnscopedHubOwnedRequest()
+    }
+
+    private fun eventsViewModel(hubId: String?): EventsViewModel {
+        val hubs = activeHubState(hubId)
+        return EventsViewModel(
+            apiService(hubs),
+            hubs,
+            mockk<CryptoService>(relaxed = true),
+            mockk<SessionState>(relaxed = true),
+        )
+    }
+
+    @Test
+    fun `events settle empty without an error when no hub is active`() = runTest(UnconfinedTestDispatcher()) {
+        val vm = eventsViewModel(hubId = null)
+
+        vm.loadEntityTypes()
+
+        val state = vm.uiState.value
+        assertNull("No hub is no events, not a failure", state.error)
+        assertTrue(state.entityTypes.isEmpty())
+        assertFalse(state.isLoading)
+        assertFalse(state.isLoadingEntityTypes)
+        assertEquals("The unscoped route answers every hub's types", emptyList<String>(), entityTypeRequests())
+        assertNoUnscopedHubOwnedRequest()
+    }
+
+    @Test
+    fun `events read the active hub's entity types, never every hub's`() = runTest(UnconfinedTestDispatcher()) {
+        val vm = eventsViewModel(hubId = "hub-1")
+
+        vm.loadEntityTypes()
+
+        val asked = entityTypeRequests()
+        assertTrue("The entity types were never requested", asked.isNotEmpty())
+        assertEquals(
+            "Every request names the hub, because the unscoped route lists the types of all of them",
+            asked.map { "/api/hubs/hub-1/settings/cms/entity-types" },
+            asked,
+        )
+    }
+
+    @Test
+    fun `triage asks for no entity types when no hub is active`() = runTest(UnconfinedTestDispatcher()) {
+        val hubs = activeHubState(null)
+        val vm = TriageViewModel(apiService(hubs), hubs)
+
+        vm.loadTriageQueue()
+
+        assertTrue(vm.uiState.value.entityTypes.isEmpty())
+        assertNull("No hub is nothing to pick from, not a failure", vm.uiState.value.error)
+        assertEquals("The unscoped route answers every hub's types", emptyList<String>(), entityTypeRequests())
+    }
+
+    @Test
+    fun `triage reads the active hub's entity types, never every hub's`() = runTest(UnconfinedTestDispatcher()) {
+        val hubs = activeHubState("hub-1")
+        val vm = TriageViewModel(apiService(hubs), hubs)
+
+        vm.loadTriageQueue()
+
+        val asked = entityTypeRequests()
+        assertTrue("The entity types were never requested", asked.isNotEmpty())
+        assertEquals(
+            "Every request names the hub, because the unscoped route lists the types of all of them",
+            asked.map { "/api/hubs/hub-1/settings/cms/entity-types" },
+            asked,
+        )
     }
 
     @Test

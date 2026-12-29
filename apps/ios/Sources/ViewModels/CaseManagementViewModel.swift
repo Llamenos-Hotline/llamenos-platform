@@ -256,12 +256,25 @@ final class CaseManagementViewModel {
         entityTypes = []
         recordsLoadError = nil
 
+        // The hub path is resolved before either request starts, so with no hub active
+        // nothing is sent — the unscoped entity-types route answers every hub's types
+        // (#4183) — and the failure is the reason there is no hub, not a server refusal.
+        // `fetchEntityTypes()` resolves the same hub itself, so it never sends either.
+        let enabledPath: String
+        do {
+            enabledPath = try apiService.activeHubPath("/api/settings/cms/case-management")
+        } catch {
+            guard isCurrentInitialLoad(epoch) else { return }
+            // No hub to browse is an empty list, not a failure to load one (#2405, #2461);
+            // a hub list that could not be read is the failure to report (#2478, #2565).
+            loadState = APIError.isNoHub(error) ? .ready : .failed(error.localizedDescription)
+            return
+        }
+
         async let enabledRequest: CaseManagementEnabledResponse = apiService.request(
-            method: "GET", path: apiService.hp("/api/settings/cms/case-management")
+            method: "GET", path: enabledPath
         )
-        async let typesRequest: EntityTypeListResponse = apiService.request(
-            method: "GET", path: apiService.hp("/api/settings/cms/entity-types")
-        )
+        async let typesRequest: EntityTypeListResponse = apiService.fetchEntityTypes()
 
         let enabled: Bool
         do {

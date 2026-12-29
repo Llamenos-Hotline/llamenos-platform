@@ -47,9 +47,7 @@ struct EntityTypeAdminView: View {
         loading = true
         loadError = nil
         do {
-            let response: EntityTypeListResponse = try await appState.apiService.request(
-                method: "GET", path: appState.apiService.hp("/api/settings/cms/entity-types")
-            )
+            let response = try await appState.apiService.fetchEntityTypes()
             entityTypes = response.entityTypes.filter { $0.isArchived != true }
         } catch {
             loadError = error.localizedDescription

@@ -150,9 +150,14 @@ class TriageViewModel @Inject constructor(
         try {
             val response = apiService.request<EntityTypesResponse>(
                 "GET",
-                apiService.hp("/api/settings/cms/entity-types"),
+                apiService.activeHubPath("/api/settings/cms/entity-types"),
             )
             _uiState.update { it.copy(entityTypes = response.entityTypes.filterNot { type -> type.isArchived }) }
+        } catch (_: NoActiveHubException) {
+            // The user belongs to no hub: no types to pick from, which is not a failure (#2405, #4183).
+            _uiState.update { it.copy(entityTypes = emptyList()) }
+        } catch (_: HubMembershipPendingException) {
+            // The hub list is still loading: not "no hub" (#2565). This reloads when it settles.
         } catch (e: Exception) {
             _uiState.update { it.copy(error = e.message ?: "Failed to load entity types") }
         }
