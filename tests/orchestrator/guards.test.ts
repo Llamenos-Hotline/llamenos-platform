@@ -411,6 +411,9 @@ describe('rail: the fleet never bypasses a PR\'s checks, and never approves', ()
       ['the short CLI flag', 'scripts/x.sh', 'gh pr review "$PR" -a --body ok\n'],
       ['an API form in shell', 'scripts/x.sh', 'gh api -X POST "repos/$R/pulls/$PR/reviews" -f event=APPROVE\n'],
       ['a review POST of any event', 'scripts/x.sh', 'gh api -X POST "repos/$R/pulls/$PR/reviews" -f event=COMMENT\n'],
+      ['an implicit POST (a -f field, no -X)', 'scripts/x.sh', 'gh api "repos/$R/pulls/$PR/reviews" -f event=COMMENT -f body=hi\n'],
+      ['an implicit POST with --raw-field', 'scripts/x.sh', 'gh api repos/$R/pulls/$PR/reviews --raw-field body=hi\n'],
+      ['an implicit POST with --input', 'scripts/x.sh', 'gh api repos/$R/pulls/$PR/reviews --input review.json\n'],
       ['an API form in a workflow', '.github/workflows/x.yml', '        run: gh api repos/$R/pulls/$PR/reviews -f event=APPROVE\n'],
       ['a workflow input form', '.github/workflows/x.yml', '        with:\n          event: APPROVE\n'],
       ['an object literal in TypeScript', 'orchestrator/src/x.ts', "export const r = { event: 'APPROVE', body: '' }\n"],
@@ -419,6 +422,11 @@ describe('rail: the fleet never bypasses a PR\'s checks, and never approves', ()
       ['an Octokit createReview', 'orchestrator/src/x.ts', 'await octokit.rest.pulls.createReview({ event })\n'],
     ])('FAILS when %s is added', (_what, file, text) => {
       expect(approveEventViolations(withExtra(file, text)).length).toBeGreaterThan(0)
+    })
+
+    it('does not mistake a read of the reviews for a post', () => {
+      expect(approveEventViolations(withExtra('scripts/x.sh',
+        'gh api "repos/$R/pulls/$PR/reviews?per_page=100" --paginate\ngh api repos/$R/pulls/$PR/reviews --jq length\ngh api -X GET repos/$R/pulls/$PR/reviews -f per_page=100\n'))).toEqual([])
     })
 
     it('does not mistake APPROVED / APPROVE_THEN_MERGE, or a comment, for a post', () => {
