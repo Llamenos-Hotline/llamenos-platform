@@ -103,11 +103,12 @@ export const retentionFloorsResponseSchema = z.object({
 export type RetentionFloorsResponse = z.infer<typeof retentionFloorsResponseSchema>
 
 // --- Orphan report (R8) ---
-// Counts and bytes only, never keys. Blobs live under `files/<file id>/` in ONE
-// bucket today (no per-hub prefix until the file-storage rework lands), so the
-// listing is platform-wide, paginated, and an orphan is a blob whose file id no
-// `files` row names. It is an operator action: nothing is deleted from a listing
-// alone, and only blobs older than 7 days are deleted, after confirmation.
+// Counts and bytes only, never keys. File blobs live in ONE bucket under two
+// prefixes, `files/<file id>/` (legacy) and `hubs/<hub>/files/<file id>/`
+// (sealed), so the listing is platform-wide and paginated across both, and an
+// orphan is a blob whose file the database does not name (docs/api/retention.md).
+// It is an operator action: nothing is deleted from a listing alone, and only
+// blobs older than 7 days are deleted, after confirmation.
 
 export const orphanReportQuerySchema = z.object({
   cursor: z.string().optional(),
@@ -115,7 +116,7 @@ export const orphanReportQuerySchema = z.object({
 })
 
 export const orphanReportResponseSchema = z.object({
-  /** Blobs scanned this page that no row references. */
+  /** Blobs scanned this page whose file the database does not name. */
   orphanCount: z.number().int(),
   orphanBytes: z.number().int(),
   /** Of those, how many are old enough (7 days) to be deleted on confirmation. */

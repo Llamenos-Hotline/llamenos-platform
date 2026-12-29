@@ -14,6 +14,7 @@ import * as schema from '../../db/schema'
 vi.mock('@llamenos/crypto/ffi', async () => await import('../mocks/llamenos-crypto-ffi'))
 import { freshHubDb } from './hub-shred-helpers'
 import { RETENTION_CATEGORIES } from '@protocol/schemas/retention'
+import { segmentKey } from '@protocol/schemas/sealed-files'
 import { RetentionService } from '../../services/retention'
 import { DeletionService, HubBlobEraser, DELETION_RETRY_BUDGET, ORPHAN_MIN_AGE_MS } from '../../services/deletion'
 import { ContactsService } from '../../services/contacts'
@@ -56,6 +57,7 @@ class ListableStore implements Pick<BlobStorage, 'put' | 'get' | 'delete' | 'lis
     }
   }
   keysUnder(prefix: string) { return [...this.objects.keys()].filter((k) => k.startsWith(prefix)) }
+  age(key: string, ms: number) { this.objects.get(key)!.lastModified = new Date(Date.now() - ms) }
 }
 
 const noProviderMedia: ProviderMediaEraser = {
@@ -506,6 +508,16 @@ describe('no soft deletes: a deleted contact leaves no row', () => {
   })
 })
 
+/** A v2 file row, as init leaves it; only what names its blobs matters here. */
+async function insertSealedFile(hubId: string): Promise<string> {
+  const id = crypto.randomUUID().replaceAll('-', '')
+  await fresh.db.insert(schema.sealedFiles).values({
+    id, hubId, ownerKind: 'entity_field', uploadedBy: 'x', segments: 1, paddedSize: 10,
+    prefix: '00000000000000', summaryBlob: 'sealed', fileBlob: 'sealed', summaryHash: 'h',
+  })
+  return id
+}
+
 describe('the orphan report (R8)', () => {
   it('reports counts, deletes only confirmed blobs older than 7 days, and never an in-flight upload', async () => {
     const hubId = await createHub()
@@ -515,7 +527,7 @@ describe('the orphan report (R8)', () => {
     await store.put(`files/${live.id}/chunk-000000`, 'live')
     await store.put('files/orphan-old/content', 'x'.repeat(100))
     await store.put('files/orphan-new/content', 'y'.repeat(50))
-    store.objects.get('files/orphan-old/content')!.lastModified = new Date(Date.now() - ORPHAN_MIN_AGE_MS - DAY)
+    store.age('files/orphan-old/content', ORPHAN_MIN_AGE_MS + DAY)
 
     const scan = await deletion.scanOrphans({})
     expect(scan.orphans.map((o) => o.key).sort()).toEqual(['files/orphan-new/content', 'files/orphan-old/content'])
@@ -532,15 +544,62 @@ describe('the orphan report (R8)', () => {
     expect(store.keysUnder('files/').sort()).toEqual([`files/${live.id}/chunk-000000`, 'files/orphan-new/content'].sort())
   })
 
-  it('pages the listing', async () => {
+  it('reports and deletes a sealed blob that neither a row nor a tombstone names', async () => {
+    const hubId = await createHub()
+    const otherHubId = await createHub()
     const store = new ListableStore()
     const { deletion } = build(store)
-    for (let i = 0; i < 5; i++) await store.put(`files/page-orphan-${i}/content`, 'z')
-    const first = await deletion.scanOrphans({ limit: 2 })
-    expect(first.scanned).toBe(2)
-    expect(first.nextCursor).toBeDefined()
-    const second = await deletion.scanOrphans({ limit: 2, cursor: first.nextCursor })
-    expect(second.orphans.map((o) => o.key)).not.toEqual(first.orphans.map((o) => o.key))
+    const live = await insertSealedFile(hubId)
+    const deleted = await insertSealedFile(hubId)
+    await fresh.db.delete(schema.sealedFiles).where(eq(schema.sealedFiles.id, deleted)) // the trigger leaves the tombstone
+    const orphanOld = segmentKey(hubId, 'orphan-old', 0)
+    const orphanYoung = segmentKey(hubId, 'orphan-young', 0)
+    // A file id names a file only within its hub: another hub's row or tombstone does not name these.
+    const liveIdElsewhere = segmentKey(otherHubId, live, 0)
+    const deletedIdElsewhere = segmentKey(otherHubId, deleted, 0)
+    // Not a file's key, so never the report's to delete.
+    const notAFile = `hubs/${hubId}/something-else`
+    const kept = [segmentKey(hubId, live, 0), segmentKey(hubId, deleted, 0), notAFile]
+    const old = [orphanOld, liveIdElsewhere, deletedIdElsewhere, ...kept]
+    for (const key of [...old, orphanYoung]) await store.put(key, 'x'.repeat(10))
+    for (const key of old) store.age(key, ORPHAN_MIN_AGE_MS + DAY)
+
+    const legacy = await deletion.scanOrphans({})
+    expect(legacy.scanned).toBe(0)
+    const sealed = await deletion.scanOrphans({ cursor: legacy.nextCursor })
+    expect(sealed.scanned).toBe(7)
+    expect(sealed.orphans.map((o) => o.key).sort()).toEqual([orphanOld, orphanYoung, liveIdElsewhere, deletedIdElsewhere].sort())
+    expect(sealed.orphanBytes).toBe(40)
+    expect(sealed.deletable.map((o) => o.key).sort()).toEqual([orphanOld, liveIdElsewhere, deletedIdElsewhere].sort())
+    expect(sealed.nextCursor).toBeUndefined()
+
+    await expect(deletion.deleteOrphans({ cursor: legacy.nextCursor, expectedDeletable: 4 })).rejects.toMatchObject({ status: 409 })
+    expect(store.objects.size).toBe(7)
+    expect((await deletion.deleteOrphans({ cursor: legacy.nextCursor, expectedDeletable: 3 })).deleted).toBe(3)
+    expect(store.keysUnder('hubs/').sort()).toEqual([...kept, orphanYoung].sort())
+  })
+
+  it('pages both prefixes, legacy first, and refuses a cursor that names neither', async () => {
+    const hubId = await createHub()
+    const store = new ListableStore()
+    const { deletion } = build(store)
+    const keys = [0, 1, 2].flatMap((i) => [`files/page-orphan-${i}/content`, segmentKey(hubId, `page-orphan-${i}`, 0)])
+    for (const key of keys) await store.put(key, 'z')
+
+    const seen: string[] = []
+    let cursor: string | undefined
+    let pages = 0
+    do {
+      const page = await deletion.scanOrphans({ limit: 2, cursor })
+      expect(page.scanned).toBeLessThanOrEqual(2)
+      seen.push(...page.orphans.map((o) => o.key))
+      cursor = page.nextCursor
+      pages++
+    } while (cursor && pages < 10)
+    expect(pages).toBe(4)
+    expect(seen).toEqual([...keys].sort())
+
+    await expect(deletion.scanOrphans({ cursor: 'files/page-orphan-0/content' })).rejects.toMatchObject({ status: 400 })
   })
 })
 
