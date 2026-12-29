@@ -5,8 +5,10 @@
 --    so they resolved against the CALLER's search path. A session (or role default)
 --    whose path put another schema first could make the guard read a different `hubs`
 --    table, and the refusal stopped being a guarantee. Every guard function now pins
---    `search_path = pg_catalog, public`: the catalog first, then the schema every one
---    of these tables lives in.
+--    `search_path = pg_catalog, public, pg_temp`: the catalog first, then the schema every one
+--    of these tables lives in. `pg_temp` is named, and last, because a path that omits it
+--    searches the session's temporary schema FIRST for relations: a temp `hubs` would shadow
+--    the real one.
 --
 -- 2. A child table is guarded through its parent: its trigger fires on insert or on a
 --    change of the parent-id column and looks the parent's hub up. When the PARENT's own
@@ -23,7 +25,7 @@
 --
 -- Every statement is re-runnable (docs/runbooks/migrations.md).
 
-CREATE OR REPLACE FUNCTION "hub_shred_row_hub"(p_row jsonb, p_scope text, p_key text) RETURNS text LANGUAGE plpgsql SET search_path = pg_catalog, public AS $$
+CREATE OR REPLACE FUNCTION "hub_shred_row_hub"(p_row jsonb, p_scope text, p_key text) RETURNS text LANGUAGE plpgsql SET search_path = pg_catalog, public, pg_temp AS $$
 DECLARE
   v_ref text := p_row ->> p_key;
 BEGIN
@@ -38,7 +40,7 @@ BEGIN
   END CASE;
 END
 $$;--> statement-breakpoint
-CREATE OR REPLACE FUNCTION "hub_shred_refuse"(p_hub text, p_table text, p_refuse_pending boolean) RETURNS void LANGUAGE plpgsql SET search_path = pg_catalog, public AS $$
+CREATE OR REPLACE FUNCTION "hub_shred_refuse"(p_hub text, p_table text, p_refuse_pending boolean) RETURNS void LANGUAGE plpgsql SET search_path = pg_catalog, public, pg_temp AS $$
 DECLARE
   v_status text;
 BEGIN
@@ -58,7 +60,7 @@ BEGIN
   END IF;
 END
 $$;--> statement-breakpoint
-CREATE OR REPLACE FUNCTION "hub_shred_write_guard"() RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog, public AS $$
+CREATE OR REPLACE FUNCTION "hub_shred_write_guard"() RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog, public, pg_temp AS $$
 DECLARE
   v_row jsonb := to_jsonb(NEW);
   v_val jsonb;
@@ -73,13 +75,13 @@ BEGIN
   RETURN NEW;
 END
 $$;--> statement-breakpoint
-CREATE OR REPLACE FUNCTION "hub_shred_row_guard"() RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog, public AS $$
+CREATE OR REPLACE FUNCTION "hub_shred_row_guard"() RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog, public, pg_temp AS $$
 BEGIN
   PERFORM "hub_shred_refuse"("hub_shred_row_hub"(to_jsonb(NEW), TG_ARGV[0], TG_ARGV[1]), TG_TABLE_NAME, true);
   RETURN NEW;
 END
 $$;--> statement-breakpoint
-CREATE OR REPLACE FUNCTION "messaging_suppression_hub_shred_scrub"() RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog, public AS $$
+CREATE OR REPLACE FUNCTION "messaging_suppression_hub_shred_scrub"() RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog, public, pg_temp AS $$
 BEGIN
   IF NEW."source_hub_id" IS NULL THEN RETURN NEW; END IF;
   IF current_setting('transaction_isolation') NOT IN ('repeatable read', 'serializable') THEN

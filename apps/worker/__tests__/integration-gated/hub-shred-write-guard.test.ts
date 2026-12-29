@@ -473,7 +473,7 @@ describe('the inventory is the shred target list', () => {
     expect(rows.map(r => r.name).sort()).toEqual([
       'hub_shred_refuse', 'hub_shred_row_guard', 'hub_shred_row_hub', 'hub_shred_write_guard', 'messaging_suppression_hub_shred_scrub',
     ])
-    for (const row of rows) expect(row.config, row.name).toEqual(['search_path=pg_catalog, public'])
+    for (const row of rows) expect(row.config, row.name).toEqual(['search_path=pg_catalog, public, pg_temp'])
   })
 
   it('has a trigger on a change of the hub of every table the guards reach a row through', async () => {
@@ -1057,6 +1057,26 @@ describe('the guards under a caller whose search path puts another schema first'
     const refused = await shadowed(hubId, tx => tx.unsafe(
       'INSERT INTO public.notes (hub_id, author_pubkey, encrypted_content, admin_envelopes) VALUES ($1, \'p\', \'x\', $2::jsonb)', [hubId, JSON.stringify(ENV)]))
     expect(failureCode(refused), causes(refused)).toBe('LH409')
+  })
+
+  it('refuses a write whose session has made a temporary `hubs` and `conversations`, which an unnamed pg_temp would search first', async () => {
+    const hubId = await createHub()
+    const from = await createHub()
+    const id = await conversation(from)
+    await fresh.db.update(schema.hubs).set({ status: 'shredded' }).where(eq(schema.hubs.id, hubId))
+    const refused = await failureOf(fresh.raw.begin(async (tx) => {
+      await tx.unsafe('CREATE TEMP TABLE hubs (id text, status text) ON COMMIT DROP')
+      await tx.unsafe('INSERT INTO pg_temp.hubs VALUES ($1, \'active\')', [hubId])
+      await tx.unsafe('INSERT INTO public.invite_codes (code, hub_id, expires_at) VALUES ($1, $2, now() + interval \'1 hour\')', [uid('invite'), hubId])
+    }))
+    expect(failureCode(refused), causes(refused)).toBe('LH409')
+    const moved = await failureOf(fresh.raw.begin(async (tx) => {
+      await tx.unsafe('CREATE TEMP TABLE conversations (id text, hub_id text) ON COMMIT DROP')
+      await tx.unsafe('INSERT INTO pg_temp.conversations VALUES ($1, $2)', [id, 'a-hub-that-takes-anything'])
+      await tx.unsafe('INSERT INTO public.contact_identifiers (conversation_id, encrypted_identifier) VALUES ($1, \'sealed\')', [id])
+      await tx.unsafe('UPDATE public.conversations SET hub_id = $1 WHERE id = $2', [hubId, id])
+    }))
+    expect(failureCode(moved), causes(moved)).toBe('LH409')
   })
 
   it('refuses a new row of a table the shred deletes, shredded or pending', async () => {
