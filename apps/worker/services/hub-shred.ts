@@ -40,6 +40,7 @@ import type { AuditService } from './audit'
 import { lockHubChainExclusive } from './hub-chain'
 import type { ProviderMediaEraser } from './provider-recordings'
 import { HubNotFoundError, ServiceError } from './service-error'
+import { describeFailure, ErasureStageError, failureDetail, stageFailure, type ErasureStage } from './erasure-failure'
 import { createLogger } from '../lib/logger'
 import { retryingDeadlocks } from '../lib/retry'
 
@@ -91,6 +92,18 @@ export interface ShredOptions {
    * the shred, so it is never silently forgotten.
    */
   emergencyOverride?: boolean
+  /**
+   * The erasure request this shred executes and which attempt it is, so the
+   * shred's own audit entry names them, as a failure's does (#3669).
+   */
+  request?: { id: string; attempt: number }
+}
+
+/** Where a shred has got to, read by `execute` when it stops: what to report and what it left changed. */
+interface ShredProgress {
+  stage: ErasureStage
+  /** Something outside the shred's transaction has changed: provider recordings already deleted. */
+  dataChanged: boolean
 }
 
 export class HubShredService {
@@ -133,32 +146,36 @@ export class HubShredService {
     providerMedia: ProviderMediaEraser,
     options: ShredOptions = {},
   ): Promise<{ rowsAffected: number }> {
+    const progress: ShredProgress = { stage: 'lookup', dataChanged: false }
     try {
-      return await this.run(hubId, executedBy, audit, providerMedia, options)
+      return await this.run(hubId, executedBy, audit, providerMedia, options, progress)
     } catch (err) {
-      await this.reportFailure(hubId, executedBy, audit, err)
-      throw err
+      logger.error('Hub shred failed', { hubId, stage: progress.stage, dataChanged: progress.dataChanged, error: err })
+      throw this.stoppedAt(progress, err)
     }
   }
 
   /**
-   * A shred that did not complete is reported where the operator looks, whatever
-   * stopped it — the completeness assertion above all (#3666). The worker marks the
-   * request `failed`, which opens the erasure-failed incident; this adds the reason,
-   * and the residue the assertion named, to the platform audit chain, which outlives
-   * the hub. The transaction rolled back, so the hub is exactly as it was.
+   * Say where a shred stopped and what it left. The transaction rolled back, so
+   * the hub is exactly as it was unless provider recordings were already
+   * deleted; the caller (`ErasureService.markFailed`) writes the report to the
+   * platform audit chain, which outlives the hub, on its own transaction, so the
+   * rollback cannot take it along (#3669).
    */
-  private async reportFailure(hubId: string, executedBy: string, audit: AuditService, err: unknown): Promise<void> {
-    logger.error('Hub shred failed; the hub is unchanged', { hubId, error: err })
-    try {
-      await audit.log('hubShredFailed', executedBy, {
-        hubId,
-        reason: (err instanceof Error ? err.message : String(err)).slice(0, 300),
-        ...(err instanceof HubShredIncompleteError ? { residue: err.residue } : {}),
-      })
-    } catch (auditErr) {
-      logger.error('Could not audit a failed hub shred', { hubId, error: auditErr })
+  private stoppedAt(progress: ShredProgress, err: unknown): ErasureStageError {
+    if (err instanceof ErasureStageError) {
+      return new ErasureStageError({ ...err.failure, dataChanged: err.failure.dataChanged || progress.dataChanged }, err.cause)
     }
+    const { stage, reason: classified, detail } = describeFailure(err, progress.stage)
+    let reason = classified
+    let residue: string[] | undefined
+    if (stage === 'lookup' && err instanceof HubNotFoundError) {
+      reason = 'hub-not-found'
+    } else if (err instanceof HubShredIncompleteError) {
+      reason = 'residue-remains'
+      residue = err.residue
+    }
+    return new ErasureStageError(stageFailure(stage, reason, detail, { dataChanged: progress.dataChanged, residue }), err)
   }
 
   private async run(
@@ -167,7 +184,9 @@ export class HubShredService {
     audit: AuditService,
     providerMedia: ProviderMediaEraser,
     options: ShredOptions,
+    progress: ShredProgress,
   ): Promise<{ rowsAffected: number }> {
+    progress.stage = 'lookup'
     const [hub] = await this.db.execute(
       sql`SELECT id, status FROM hubs WHERE id = ${hubId}`,
     )
@@ -178,12 +197,30 @@ export class HubShredService {
     // deleted THERE (#2297). It goes first, because the transaction below
     // deletes provider_configs — after which the hub's provider could no longer
     // be asked. A shred that cannot reach that audio is not reported done.
-    const media = await providerMedia.deleteForHub(hubId)
+    progress.stage = 'provider-media'
+    // A provider that fails part-way has already deleted what it deleted: from
+    // here the hub may be unchanged and still not be what it was.
+    progress.dataChanged = true
+    let media: Awaited<ReturnType<ProviderMediaEraser['deleteForHub']>>
+    try {
+      media = await providerMedia.deleteForHub(hubId)
+    } catch (err) {
+      throw new ErasureStageError(
+        stageFailure('provider-media', 'provider-media-unreachable', failureDetail(err), { dataChanged: true }),
+        err,
+      )
+    }
+    progress.dataChanged = media.deleted > 0
     if (media.failed.length > 0) {
       if (!options.emergencyOverride) {
-        throw new ServiceError(
-          502,
-          `Hub shred refused: the telephony provider still holds ${media.failed.length} recording(s) it did not delete — ${media.failed[0].error}`,
+        const message = `Hub shred refused: the telephony provider still holds ${media.failed.length} recording(s) it did not delete — ${media.failed[0].error}`
+        throw new ErasureStageError(
+          stageFailure('provider-media', 'provider-media-held', message, {
+            dataChanged: media.deleted > 0,
+            providerRecordingsRemaining: media.failed.length,
+            providerRecordingsDeleted: media.deleted,
+          }),
+          new ServiceError(502, message),
         )
       }
       logger.error('Emergency hub shred proceeding with caller audio still held at the provider', {
@@ -215,6 +252,7 @@ export class HubShredService {
       // From here to commit no key material, header or message of this hub is
       // written: every such write holds this lock shared, and the ones already
       // holding it have committed by the time it is granted.
+      progress.stage = 'lock-and-collect'
       await lockHubChainExclusive(tx, hubId)
 
       // Collect the file ids under the lock: routes/uploads.ts used to mirror every
@@ -229,13 +267,18 @@ export class HubShredService {
         // own could ever delete the mirrors, and the database column is not the
         // only copy of the wrap. The override still destroys the keys, and
         // leaves the queues for a process that has a store.
-        throw new ServiceError(500, 'Blob storage unavailable — cannot shred file envelope mirrors')
+        const message = 'Blob storage unavailable — cannot shred file envelope mirrors'
+        throw new ErasureStageError(
+          stageFailure('lock-and-collect', 'blob-store-unavailable', message, { dataChanged: progress.dataChanged }),
+          new ServiceError(500, message),
+        )
       }
 
       // Our copy of a recording may be named only by its provider_recordings row
       // (written, but its call not marked yet), and that row goes below. Mark the
       // call, which stays, so the sweep finds the copy. A mark with no copy behind
       // it costs one delete of a missing object, which clears it.
+      progress.stage = 'destroy-keys'
       const recordingsLeft = [...new Set(media.failed.filter(f => f.kind === 'call').map(f => f.callId))]
       if (recordingsLeft.length > 0) {
         for (const table of [activeCalls, callRecords]) {
@@ -273,6 +316,7 @@ export class HubShredService {
       `)
       sealedFileCount = Number(tombstones.cnt)
 
+      progress.stage = 'scrub-audit'
       // Class E — audit: null the content, keep every hash. Never touch
       // entry_hash or previous_entry_hash: the hash is the commitment.
       await tx.execute(sql`
@@ -281,6 +325,7 @@ export class HubShredService {
         WHERE hub_id = ${hubId} AND erased_at IS NULL
       `)
 
+      progress.stage = 'mark-shredded'
       // Terminal status, in the same transaction that deleted the wraps — so
       // the two can never disagree. The status is what makes a replayed grant
       // or header write fail (`GroupKeysService.chainInput`).
@@ -308,6 +353,7 @@ export class HubShredService {
 
       // Completeness is checked, not assumed: any residue rolls everything
       // back. A partially shredded hub is never reported as shredded.
+      progress.stage = 'verify'
       const verification = await this.verifyShredded(hubId, tx)
       if (!verification.complete) {
         throw new HubShredIncompleteError(verification.residue)
@@ -317,7 +363,8 @@ export class HubShredService {
       // auditable even though the hub chain's content is now gone. On this
       // transaction: the entry commits with the shred or not at all, and an
       // append on the root pool from inside it is refused (#1208).
-      await audit.log('hubShredded', executedBy, { hubId }, undefined, undefined, tx)
+      progress.stage = 'record'
+      await audit.log('hubShredded', executedBy, { hubId, ...(options.request ? { requestId: options.request.id, attempt: options.request.attempt } : {}) }, undefined, undefined, tx)
 
       // Marker for the blob-mirror deletion that must happen after commit.
       // A crash or a store failure after the commit leaves this queued, and the

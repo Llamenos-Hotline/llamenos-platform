@@ -43,6 +43,8 @@ import { createServices, type Services } from '../../services'
 import type { IncidentNotifier } from '../../services/incidents'
 import type { HubShredService } from '../../services/hub-shred'
 import { erasureExpiryTick } from '../../lib/erasure-expiry-worker'
+import { envelopeRevocationTick } from '../../lib/envelope-revocation-worker'
+import { ENVELOPE_REVOCATION_BATCH } from '../../services/erasure'
 
 const fresh = freshHubDb('erasure_failed')
 
@@ -560,5 +562,115 @@ describe('a subject with no hub reaches the platform (#2347 part 2)', () => {
     expect(row).not.toBeNull()
     expect(row!.counts).toHaveProperty('worker_failing')
     expect(row!.counts).not.toHaveProperty('overdue')
+  })
+})
+
+// ---------------------------------------------------------------------------
+// The envelope-revocation queue (#4121)
+// ---------------------------------------------------------------------------
+
+describe('the envelope-revocation queue is worked in turn, and a job stuck too long is raised', () => {
+  /** A queued job of a departed member, `ageSeconds` old. `userId = null` is a job the worker can only leave queued. */
+  async function queuedJob(hubId: string, options: { userId?: string | null; ageSeconds?: number; status?: string } = {}): Promise<string> {
+    const [row] = await fresh.db
+      .insert(schema.envelopeRevocationJobs)
+      .values({
+        scope: 'user',
+        userId: options.userId === undefined ? null : options.userId,
+        hubId,
+        status: options.status ?? 'queued',
+        createdAt: sql`NOW() - make_interval(secs => ${options.ageSeconds ?? 0})` as unknown as Date,
+      })
+      .returning({ id: schema.envelopeRevocationJobs.id })
+    return row!.id
+  }
+  const jobRow = async (id: string) =>
+    (await fresh.db.select().from(schema.envelopeRevocationJobs).where(eq(schema.envelopeRevocationJobs.id, id)))[0]!
+  const tickRevocation = () => envelopeRevocationTick({ erasureService: services.erasure })
+
+  beforeEach(async () => {
+    await fresh.db.delete(schema.envelopeRevocationJobs)
+  })
+
+  it('jobs that keep failing cannot starve one queued behind them: it runs within ceil(queued / batch) ticks', async () => {
+    const hubId = await createHub()
+    // A job with no user is never processed and never completes: it stays queued, tick after tick.
+    const stuck: string[] = []
+    for (let i = 0; i < ENVELOPE_REVOCATION_BATCH + 2; i++) stuck.push(await queuedJob(hubId, { ageSeconds: 600 - i }))
+    // Queued last, for a real member with nothing left to strip: it completes the first time it is attempted.
+    const member = await user([hubId])
+    const fresher = await queuedJob(hubId, { userId: member })
+
+    const queued = stuck.length + 1
+    const bound = Math.ceil(queued / ENVELOPE_REVOCATION_BATCH)
+    for (let tick = 0; tick < bound; tick++) await tickRevocation()
+
+    expect((await jobRow(fresher)).status, `still queued after ${bound} ticks`).toBe('completed')
+    // And nobody was passed over for good: every stuck job was attempted too.
+    for (const id of stuck) expect((await jobRow(id)).attempts, `job ${id} was attempted`).toBeGreaterThanOrEqual(1)
+  })
+
+  it('takes the least recently attempted job first, then the oldest', async () => {
+    const hubId = await createHub()
+    const oldest = await queuedJob(hubId, { ageSeconds: 900 })
+    const middle = await queuedJob(hubId, { ageSeconds: 600 })
+    const newest = await queuedJob(hubId, { ageSeconds: 300 })
+    expect((await services.erasure.getQueuedEnvelopeRevocationJobs()).map((j) => j.id)).toEqual([oldest, middle, newest])
+
+    // The oldest is attempted: it goes behind the two that have not been.
+    await services.erasure.recordEnvelopeRevocationAttempt(oldest)
+    expect((await services.erasure.getQueuedEnvelopeRevocationJobs()).map((j) => j.id)).toEqual([middle, newest, oldest])
+    const attempted = await jobRow(oldest)
+    expect(attempted.attempts).toBe(1)
+    expect(attempted.lastAttemptedAt).toBeInstanceOf(Date)
+  })
+
+  it('a job queued past the threshold opens an incident for the hub\'s erasure admins, and only they are told', async () => {
+    const hubId = await createHub()
+    const otherHub = await createHub()
+    const jobIds = [
+      await queuedJob(hubId, { ageSeconds: 2 * HOUR }),
+      await queuedJob(hubId, { ageSeconds: 2 * HOUR, status: 'running' }),
+      await queuedJob(hubId, { ageSeconds: 60 }),
+      await queuedJob(hubId, { ageSeconds: 2 * HOUR, status: 'completed' }),
+    ]
+
+    await services.incidents.runChecks()
+
+    const row = await openIncident(hubId)
+    expect(row, 'a stalled revocation job must open an incident').not.toBeNull()
+    expect(row!.counts).toEqual({ revocation_stalled: 2 })
+    expect(row!.severity).toBe('notify')
+    expect(await openIncident(otherHub), 'another hub is not told').toBeNull()
+    expect(await openIncident(null), 'the platform scope is not told of a live hub').toBeNull()
+    for (const id of jobIds) expect(JSON.stringify(row), 'counts only: no job id').not.toContain(id)
+
+    const holder = await hubIncidentsAs(erasureDesk(hubId), hubId)
+    expect(holder.body.incidents!.map((i) => [i.category, i.counts])).toEqual([['erasure-deadline', { revocation_stalled: 2 }]])
+    expect((await hubIncidentsAs(volunteer(hubId), hubId)).body.incidents).toEqual([])
+  })
+
+  it('a stalled job of a shredded hub, which has no members left to tell, reaches the platform instead', async () => {
+    const hubId = await createHub()
+    await queuedJob(hubId, { ageSeconds: 2 * HOUR })
+    await fresh.db.update(schema.hubs).set({ status: 'shredded' }).where(eq(schema.hubs.id, hubId))
+
+    await services.incidents.runChecks()
+
+    expect(await openIncident(hubId), 'nobody in a shredded hub could read it').toBeNull()
+    const platform = await openIncident(null)
+    expect(platform!.counts).toEqual({ revocation_stalled: 1 })
+    const operator = await platformIncidentsAs(platformOperator)
+    expect(operator.body.incidents!.map((i) => i.counts)).toContainEqual({ revocation_stalled: 1 })
+  })
+
+  it('a queue that works through its jobs raises nothing', async () => {
+    const hubId = await createHub()
+    const member = await user([hubId])
+    const job = await queuedJob(hubId, { userId: member, ageSeconds: 30 })
+    await tickRevocation()
+    expect((await jobRow(job)).status).toBe('completed')
+    await services.incidents.runChecks()
+    expect(await openIncident(hubId)).toBeNull()
   })
 })
