@@ -224,8 +224,24 @@ const APPROVE_SHORTCUTS: RegExp[] = [
   /\.approve\s*\(/g,
   /\bcreateReview\b/g,
 ]
-/** A request that POSTs a review. */
-const REVIEW_POST = /(?:-X|--method)\s+POST\b[^\n]*\/reviews\b/g
+/** A request that POSTs a review. `gh api` POSTs by default as soon as it carries
+ *  a field (`-f`/`-F`/`--field`/`--raw-field`/`--input`), so an explicit `-X POST` is
+ *  not required: any `gh api` call whose path ends in `/reviews` and that has an
+ *  `event` field or any body is a review POST. A bare read (`gh api .../reviews`,
+ *  `?per_page=100`) or an explicit GET has neither and is not matched. */
+const REVIEW_POST_EXPLICIT = /(?:-X|--method)\s+POST\b[^\n]*\/reviews\b/g
+const REVIEW_API_CALL = /\bgh\s+api\b[^\n]*\/reviews(?![\w/])[^\n]*/g
+const REVIEW_BODY_FLAG = /(?:^|\s)(?:-f|-F|--field|--raw-field|--input)(?:\s|=|\S)|\bevent\s*=/
+const EXPLICIT_GET = /(?:-X|--method)\s+GET\b/
+function reviewPosts(code: string): string[] {
+  const out = [...code.matchAll(REVIEW_POST_EXPLICIT)].map((m) => m[0])
+  for (const m of code.matchAll(REVIEW_API_CALL)) {
+    if (EXPLICIT_GET.test(m[0])) continue
+    // `/reviews` followed by `?query` is a read unless a body flag says otherwise.
+    if (REVIEW_BODY_FLAG.test(m[0])) out.push(m[0])
+  }
+  return out
+}
 /** A line that is only a comment cannot post anything. */
 const COMMENT_LINE = /^\s*(?:#|\/\/|\*|\/\*)/
 
@@ -243,8 +259,8 @@ export function approveEventViolations(sources: readonly ApprovalSource[]): stri
     for (const form of APPROVE_SHORTCUTS) {
       for (const m of code.matchAll(form)) out.push(`${rel(file)}: approves by a shortcut (${m[0].trim()}) — the fleet approves nothing`)
     }
-    for (const m of code.matchAll(REVIEW_POST)) {
-      out.push(`${rel(file)}: POSTs a review (${m[0].trim()}) — the fleet posts no PR review`)
+    for (const m of new Set(reviewPosts(code))) {
+      out.push(`${rel(file)}: POSTs a review (${m.trim()}) — the fleet posts no PR review`)
     }
   }
   return out
