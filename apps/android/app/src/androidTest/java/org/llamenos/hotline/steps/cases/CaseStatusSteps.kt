@@ -102,9 +102,20 @@ class CaseStatusSteps : BaseSteps() {
                 .flatMap { it.config.getOrNull(SemanticsProperties.Text).orEmpty() }
                 .joinToString(" | ") { it.text }
             val pill = mergedTextOf("case-status-pill")
+            // A refused change leaves the pill where it was, and the screen has to say why. An
+            // error that is composed but has no room to be drawn reads as "none" to a volunteer
+            // (#3684), so it only counts when it is displayed.
+            val visible = shown.isNotEmpty() && runCatching {
+                onNodeWithTag("case-detail-action-error").assertIsDisplayed()
+            }.isSuccess
+            val error = when {
+                shown.isEmpty() -> "none"
+                visible -> "'$shown'"
+                else -> "'$shown' (in the tree, but not displayed)"
+            }
             throw AssertionError(
                 "The status pill reads '$pill' but should read '$chosen' (it read '$before' before). " +
-                    "Action error shown: '${shown.ifEmpty { "none" }}'. On screen: ${tagsOnScreen()}",
+                    "Action error shown: $error. On screen: ${tagsOnScreen()}",
                 e,
             )
         }
