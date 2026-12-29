@@ -48,9 +48,10 @@ if ! printf '%s\n' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
 fi
 
 # Every digest-pinned reference in tracked files. docs/ holds historical
-# prose; comment lines are prose, not pins — the pin guard's own rules.
+# prose, and so does the root CHANGELOG.md (knope writes each entry from a merged
+# commit subject, #4216); comment lines are prose, not pins — the pin guard's own rules.
 pin_re="${REPO}:[^@[:space:]]+@sha256:[0-9a-f]{64}"
-hits="$(git grep -I -n -E "$pin_re" -- . ':(exclude)docs' || true)"
+hits="$(git grep -I -n -E "$pin_re" -- . ':(exclude)docs' ':(exclude)CHANGELOG.md' || true)"
 
 stale=()
 checked=0

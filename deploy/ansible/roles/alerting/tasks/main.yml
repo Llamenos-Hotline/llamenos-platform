@@ -30,13 +30,19 @@
       - >-
         (llamenos_alerting_provider | default('ntfy') != 'webhook') or
         (llamenos_alerting_webhook_url | default('')) | length > 0
+      # The URL is written into a curl config file as a quoted `url = "..."` value, so a
+      # quote, a backslash or a line break in it would end the value or add an option.
+      - >-
+        (llamenos_alerting_webhook_url | default('')) | length == 0 or
+        (llamenos_alerting_webhook_url | default('')) is match('^https?://[^\\s"\\\\]+\\Z')
     fail_msg: >-
       llamenos_alerting_enabled is true with llamenos_alerting_provider=
       {{ llamenos_alerting_provider | default('ntfy') }}, but no receiver is
       configured for it. Set llamenos_ntfy_url + llamenos_ntfy_topic (ntfy),
       llamenos_gotify_url + llamenos_gotify_token (gotify),
       llamenos_alerting_email_to (email), or llamenos_alerting_webhook_url
-      (webhook) -- or set llamenos_alerting_enabled: false.
+      (webhook) -- or set llamenos_alerting_enabled: false. A webhook URL must be
+      http(s) with no whitespace, double quote or backslash (percent-encode those).
     quiet: true
 
 - name: Install alerting dependencies
@@ -77,7 +83,9 @@
 
 # One ready-made header line per token, read by the alert script with
 # `curl -H @file` so the token never sits on a command line. no_log keeps the
-# value out of the play's diff output.
+# value out of the play's diff output. The webhook URL is a secret of the same
+# kind (chat incoming-webhook URLs carry it in the path), so it goes the same way:
+# a curl config file with one `url = ...` line, read with `curl --config`.
 - name: Write the ntfy auth header
   ansible.builtin.copy:
     content: "Authorization: Bearer {{ llamenos_ntfy_token }}\n"
@@ -100,6 +108,17 @@
   when: (llamenos_gotify_token | default('')) | length > 0
   notify: Test alerting
 
+- name: Write the webhook URL
+  ansible.builtin.copy:
+    content: 'url = "{{ llamenos_alerting_webhook_url }}"{{ "\n" }}'
+    dest: "{{ app_dir }}/alerting/webhook-url"
+    owner: "{{ deploy_user }}"
+    group: "{{ deploy_group }}"
+    mode: "0400"
+  no_log: true
+  when: (llamenos_alerting_webhook_url | default('')) | length > 0
+  notify: Test alerting
+
 - name: Remove the ntfy auth header when no token is configured
   ansible.builtin.file:
     path: "{{ app_dir }}/alerting/ntfy-auth-header"
@@ -111,6 +130,12 @@
     path: "{{ app_dir }}/alerting/gotify-auth-header"
     state: absent
   when: (llamenos_gotify_token | default('')) | length == 0
+
+- name: Remove the webhook URL file when no webhook URL is configured
+  ansible.builtin.file:
+    path: "{{ app_dir }}/alerting/webhook-url"
+    state: absent
+  when: (llamenos_alerting_webhook_url | default('')) | length == 0
 
 - name: Template alert functions
   ansible.builtin.template:

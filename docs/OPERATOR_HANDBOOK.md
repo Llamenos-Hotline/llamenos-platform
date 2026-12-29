@@ -329,6 +329,14 @@ A private CA installed **only** into a container's distro certificate store (`/e
 
 Instead, mount the CA certificate into the container and set `NODE_EXTRA_CA_CERTS` to its path there, in each of those three services that needs it. The shipped Compose, Ansible and Helm files have no setting for this, so add it as your own override before you pull. A deployment with no private CA needs nothing.
 
+**Rotate your alerting credentials after upgrading (#4146, #4184).** If the Ansible alerting role (`llamenos_alerting_enabled: true`) sent alerts through ntfy, Gotify or a webhook, earlier releases exposed the credential on the host. The ntfy token and the Gotify token were on curl's command line on every alert, and the ntfy token was also written into `alerting/alert-functions.sh`. The webhook URL was on curl's command line, and in that script, on every alert too. Any account that could list processes on the host, or read the script, may hold them, and they stay valid until you change them. After re-running the deploy (which replaces the script and writes each secret to its own 0400 file under `alerting/`):
+
+- **ntfy:** create a new access token on your ntfy server, put it in `llamenos_ntfy_token`, and revoke the old one.
+- **Gotify:** create a new application token, put it in `llamenos_gotify_token`, and delete the old application.
+- **Webhook:** if your receiver puts a secret in the URL (chat incoming webhooks do), generate a new URL at the receiver, put it in `llamenos_alerting_webhook_url`, and revoke the old one. A receiver that authenticates some other way needs nothing.
+
+Run the deploy again after changing a value, then send a test alert with `alerting/test-alerts.sh`. Email alerting holds no such credential and needs nothing. A webhook URL may no longer contain whitespace, a double quote or a backslash (percent-encode them); the deploy refuses it with a message that says so.
+
 ```bash
 cd /opt/llamenos/deploy/docker
 docker compose pull
