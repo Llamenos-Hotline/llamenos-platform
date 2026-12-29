@@ -1370,8 +1370,264 @@ pub fn mobile_clear_wake_key() {
     guard.wake_key_secret = None;
 }
 
+// ── v2 files: streaming upload, download and evidence verification (#3245) ──
+//
+// Three stateful handles over the crate's one implementation
+// (`crate::file_client`). Swift and Kotlin move bytes between the file or the
+// network and these objects, one segment at a time; they compose no key, nonce,
+// AAD, summary or signature message. Requests and answers are JSON text, except
+// the segment bytes, which cross as bytes.
+
+fn locked() -> CryptoError {
+    CryptoError::InvalidInput("Device is locked. Enter PIN to unlock.".into())
+}
+
+fn served_file(json: &str) -> Result<crate::file_client::ServedFile, CryptoError> {
+    serde_json::from_str(json).map_err(|e| CryptoError::InvalidFormat(format!("file row: {e}")))
+}
+
+/// One file being uploaded.
+#[derive(uniffi::Object)]
+pub struct FileUpload {
+    session: Mutex<crate::file_client::UploadSession>,
+    init_json: String,
+}
+
+/// Start an upload: `request_json` is `{hub, fileId, name, mime, caption?,
+/// plaintextSize, plaintextSha256, groups, threads?}`, with `plaintextSha256`
+/// the hash of the whole source (a first pass over it). The file is minted here:
+/// its content key is drawn and sealed in the crate and never crosses to Swift
+/// or Kotlin.
+#[uniffi::export]
+pub fn mobile_file_upload_begin(
+    request_json: String,
+) -> Result<std::sync::Arc<FileUpload>, CryptoError> {
+    let req: crate::file_client::UploadBeginReq = serde_json::from_str(&request_json)
+        .map_err(|e| CryptoError::InvalidFormat(format!("file upload request: {e}")))?;
+    let guard = lock_state();
+    let secrets = guard.secrets.as_ref().ok_or_else(locked)?;
+    let (session, init) =
+        crate::file_client::UploadSession::begin(&guard.keyring, &secrets.signing_seed, req)?;
+    Ok(std::sync::Arc::new(FileUpload {
+        session: Mutex::new(session),
+        init_json: serde_json::to_string(&init)?,
+    }))
+}
+
+impl FileUpload {
+    fn session(&self) -> std::sync::MutexGuard<'_, crate::file_client::UploadSession> {
+        self.session
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+}
+
+#[uniffi::export]
+impl FileUpload {
+    /// The `POST /hubs/:hubId/files` body, but for `parent`.
+    pub fn init_json(&self) -> String {
+        self.init_json.clone()
+    }
+
+    /// The index of the next segment: the `i` of its `PUT`.
+    pub fn next_index(&self) -> u32 {
+        self.session().next_index()
+    }
+
+    /// How many plaintext bytes the next segment takes.
+    pub fn next_data_len(&self) -> u64 {
+        self.session().next_data_len()
+    }
+
+    /// Seal the next segment from exactly `next_data_len` bytes; the answer is
+    /// the ciphertext to `PUT`. Zeroized here once sealed.
+    pub fn seal_next(&self, data: Vec<u8>) -> Result<Vec<u8>, CryptoError> {
+        let data = Zeroizing::new(data);
+        self.session().seal_next(&data)
+    }
+
+    /// Sign the finished file: the `POST …/complete` body as JSON. Refused while
+    /// a segment is unsealed (`file_truncated`) or when the bytes sealed are not
+    /// the ones the summary's hash committed to (`plaintext_changed`).
+    pub fn finish(&self) -> Result<String, CryptoError> {
+        let guard = lock_state();
+        let secrets = guard.secrets.as_ref().ok_or_else(locked)?;
+        let done = self.session().finish(&secrets.signing_seed)?;
+        Ok(serde_json::to_string(&done)?)
+    }
+}
+
+/// One file being downloaded.
+#[derive(uniffi::Object)]
+pub struct FileDownload {
+    session: Mutex<crate::file_client::OpenSession>,
+}
+
+/// Open a served file (`GET /hubs/:hubId/files/:fileId`, passed whole). Refused
+/// when no header is one this device can open, or the row's layout, hub or id is
+/// not the one the sealed summary and content key are bound to.
+#[uniffi::export]
+pub fn mobile_file_download_begin(
+    file_json: String,
+) -> Result<std::sync::Arc<FileDownload>, CryptoError> {
+    let served = served_file(&file_json)?;
+    let guard = lock_state();
+    if guard.secrets.is_none() {
+        return Err(locked());
+    }
+    Ok(std::sync::Arc::new(FileDownload {
+        session: Mutex::new(crate::file_client::OpenSession::begin(
+            &guard.keyring,
+            served,
+        )?),
+    }))
+}
+
+impl FileDownload {
+    fn session(&self) -> std::sync::MutexGuard<'_, crate::file_client::OpenSession> {
+        self.session
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+}
+
+#[uniffi::export]
+impl FileDownload {
+    /// The sealed summary: `{name, mime, plaintext_size, plaintext_sha256, …}`.
+    pub fn summary_json(&self) -> Result<String, CryptoError> {
+        Ok(serde_json::to_string(self.session().summary())?)
+    }
+
+    /// `{plaintextSize, paddedSize, segments}`.
+    pub fn layout_json(&self) -> Result<String, CryptoError> {
+        Ok(serde_json::to_string(&self.session().layout())?)
+    }
+
+    /// The ciphertext length of segment `i`: what its `GET` answers.
+    pub fn ciphertext_len(&self, i: u32) -> Result<u64, CryptoError> {
+        self.session().ciphertext_len(i)
+    }
+
+    /// Open the next segment of an in-order read; the answer is data, no padding.
+    pub fn open_next(&self, ciphertext: Vec<u8>) -> Result<Vec<u8>, CryptoError> {
+        Ok(self.session().open_next(&ciphertext)?.to_vec())
+    }
+
+    /// Open segment `i` on its own (a range read).
+    pub fn open_at(&self, i: u32, ciphertext: Vec<u8>) -> Result<Vec<u8>, CryptoError> {
+        Ok(self.session().open_at(i, &ciphertext)?.to_vec())
+    }
+
+    /// End an in-order read: refuses a stream that stopped early
+    /// (`file_truncated`) or whose plaintext is not the summary's hash
+    /// (`plaintext_hash_mismatch`).
+    pub fn finish(&self) -> Result<(), CryptoError> {
+        self.session().finish()
+    }
+}
+
+/// One file being verified as evidence (spec §5).
+#[derive(uniffi::Object)]
+pub struct FileVerify {
+    session: Mutex<Option<crate::file_client::VerifySession>>,
+}
+
+/// Start verifying a served file. The answer of `finish` names the first of the
+/// five steps that failed.
+#[uniffi::export]
+pub fn mobile_file_verify_begin(
+    file_json: String,
+) -> Result<std::sync::Arc<FileVerify>, CryptoError> {
+    let served = served_file(&file_json)?;
+    let guard = lock_state();
+    if guard.secrets.is_none() {
+        return Err(locked());
+    }
+    Ok(std::sync::Arc::new(FileVerify {
+        session: Mutex::new(Some(crate::file_client::VerifySession::begin(
+            &guard.keyring,
+            served,
+        )?)),
+    }))
+}
+
+impl FileVerify {
+    fn with<T>(
+        &self,
+        f: impl FnOnce(&mut crate::file_client::VerifySession) -> T,
+    ) -> Result<T, CryptoError> {
+        let mut g = self
+            .session
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let s = g
+            .as_mut()
+            .ok_or_else(|| CryptoError::InvalidInput("verification already finished".into()))?;
+        Ok(f(s))
+    }
+}
+
+#[uniffi::export]
+impl FileVerify {
+    pub fn segments(&self) -> Result<u32, CryptoError> {
+        self.with(|s| s.layout().segments)
+    }
+
+    /// The ciphertext length of segment `i`.
+    pub fn ciphertext_len(&self, i: u32) -> Result<u64, CryptoError> {
+        self.with(|s| s.layout().ciphertext_len(i))
+    }
+
+    /// Feed the next segment's stored ciphertext, in order.
+    pub fn feed(&self, ciphertext: Vec<u8>) -> Result<(), CryptoError> {
+        self.with(|s| s.feed(&ciphertext))
+    }
+
+    /// The report as JSON: `{verified, failedStep, steps, uploaderKind, uploaderDevice}`.
+    pub fn finish(&self) -> Result<String, CryptoError> {
+        let s = self
+            .session
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take()
+            .ok_or_else(|| CryptoError::InvalidInput("verification already finished".into()))?;
+        Ok(serde_json::to_string(&s.finish())?)
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    /// A locked device opens, seals and verifies no file: every v2 file entry
+    /// point refuses before it reads a request, and a request that is not the
+    /// documented shape is refused as one.
+    #[test]
+    fn the_file_entry_points_refuse_a_locked_device() {
+        mobile_lock();
+        fn err<T>(r: Result<T, CryptoError>) -> String {
+            match r {
+                Err(e) => e.to_string(),
+                Ok(_) => "accepted".into(),
+            }
+        }
+        let upload = serde_json::json!({
+            "hub": "0b7c5a1e-2d4f-4c8a-9e1b-3f6d2a7c9e0f", "fileId": "5b0e6c1a9d2f4e7a8b3c1d0e9f8a7b6c",
+            "name": "n", "mime": "text/plain", "plaintextSize": 1,
+            "plaintextSha256": "00".repeat(32), "groups": [],
+        })
+        .to_string();
+        assert!(err(mobile_file_upload_begin(upload)).contains("locked"));
+        let row = serde_json::json!({
+            "id": "5b0e6c1a9d2f4e7a8b3c1d0e9f8a7b6c", "hubId": "0b7c5a1e-2d4f-4c8a-9e1b-3f6d2a7c9e0f",
+            "prefix": "00".repeat(7), "paddedSize": 1, "segments": 1,
+            "summary": {"tier": 1, "blob": "00", "headers": []},
+            "file": {"tier": 8, "blob": "00", "headers": []},
+        })
+        .to_string();
+        assert!(err(mobile_file_download_begin(row.clone())).contains("locked"));
+        assert!(err(mobile_file_verify_begin(row)).contains("locked"));
+        assert!(err(mobile_file_download_begin("{}".into())).contains("file row"));
+    }
+
     use super::*;
 
     // ── Stored records: which key opens them ─────────────────────────
