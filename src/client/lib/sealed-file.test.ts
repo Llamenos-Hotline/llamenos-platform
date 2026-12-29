@@ -13,7 +13,8 @@ let stored: Record<number, Uint8Array> = {}
 let servedAs: string | undefined
 let failPutAt: number | null = null
 
-vi.mock('./platform', () => ({
+vi.mock('./platform', async importOriginal => ({
+  ...(await importOriginal<typeof import('./platform')>()),
   fileUploadBegin: vi.fn(async (req: { plaintextSize: number; plaintextSha256: string; groups: unknown }) => {
     calls.push(`begin:${req.plaintextSize}:${req.plaintextSha256.slice(0, 8)}`)
     next = 0
