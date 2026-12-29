@@ -290,8 +290,11 @@ owners.
 Rail 1's second opinion is the **local review loop** the tick runs on a
 worker's PR (`runReviewLoop` → `secondOpinion`, `orchestrator/src/review.ts`):
 a different engine reads the diff, and every pass ends in ONE submitted GitHub
-review as the code-owner reviewer identity, pinned to the reviewed head
-(#4171): `PASS` approves (comment-only in a crypto, security or supply-chain
+review, pinned to the reviewed head (#4171). It is submitted through an
+operator-side approver command (`FLEET_REVIEW_APPROVER_COMMAND`); the loop never
+reads the code owner's credential. Without that command, which the tick leaves
+unset until workers run as a separate OS user, the fleet's own account posts a
+`COMMENT` review whose body carries the verdict. With it, `PASS` approves (comment-only in a crypto, security or supply-chain
 class, on a commit already rejected, or when the diff read, the tree given and the
 commit verified are not one commit), `FAIL` requests changes and re-briefs the
 worker, `UNREADABLE` is a comment-only review saying no independent review happened. Findings ride on that

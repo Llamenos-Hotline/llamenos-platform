@@ -203,21 +203,28 @@ export function statusesViolations(sources: { file: string; text: string }[]): s
 
 /**
  * Merging needs a code owner's approval on the last push (CODEOWNERS plus the
- * ruleset). The advisory review loop submits ONE review per pass as the
- * code-owner reviewer identity, from ONE file: `orchestrator/src/review-submit.ts`.
- * It is the only file under orchestrator/, scripts/ or .github/ that may name
- * a review event, an APPROVE literal, a review endpoint or a review POST, and
+ * ruleset). The advisory review loop submits ONE review per pass from ONE file,
+ * `orchestrator/src/review-submit.ts`: through the operator's approver command
+ * when one is configured, otherwise as the fleet's own account, comment-only. It
+ * is the only file under orchestrator/, scripts/ or .github/ that may name a
+ * review event, an APPROVE literal, a review endpoint or a review POST, and
  * inside it the rail pins the shape of the site:
  *
  *  - exactly one `'APPROVE'` literal, in `reviewEventFor`, the one verdict-to-
  *    event table, which returns nothing but the three event literals;
- *  - exactly one review endpoint, in one `gh api --method POST … --input <file>`
- *    argv, so exactly one POST and no event on the command line;
- *  - `<file>` is written once, with the direct result of `reviewRequest`;
- *  - `reviewRequest` serialises one object literal (no spread, no computed key)
- *    whose `event` resolves to a `const` initialised by calling `reviewEventFor`;
+ *  - `reviewRequest` decides the event as a `const` initialised by calling
+ *    `reviewEventFor`, and returns exactly two object literals with exactly
+ *    `via`, `command`, `args` and `stdin` (no spread, no computed key);
+ *  - exactly one review endpoint, in one `gh api --method POST … --input -`
+ *    argv, whose stdin is `JSON.stringify` of one object literal with exactly
+ *    `commit_id`, `event`, `body` and `comments`;
+ *  - exactly one `--event` flag, in the approver's argv, followed by that const;
  *  - the name `event` appears nowhere else in the file: not as a parameter, a
- *    destructured binding, a property read or write, or a string.
+ *    destructured binding, a property read or write, or a string;
+ *  - a request reaches a process one way: one `.run(...)` call whose argument is
+ *    the direct result of `reviewRequest`, and one `spawn` of that request's own
+ *    `command` and `args`, its stdin ended with that request's own `stdin`. The
+ *    file starts no process any other way.
  *
  * So there is no path from the PR or the engine's output to the posted event.
  *
@@ -349,13 +356,16 @@ const nodesIn = (root: ts.Node): ts.Node[] => {
 /** The flags that would put an event, a body or a method on the command line. */
 const ARGV_REQUEST_FLAG = /^(?:-X|--method|-f|-F|--field|--raw-field|--input)/
 const EVENTS: readonly string[] = ['APPROVE', 'REQUEST_CHANGES', 'COMMENT']
-const REQUEST_KEYS = 'body,comments,commit_id,event'
+const REQUEST_KEYS = 'args,command,stdin,via'
+const GITHUB_KEYS = 'body,comments,commit_id,event'
+/** Ways to start a process other than the one `spawn`. */
+const OTHER_PROCESS = /^(?:exec|execFile|execSync|execFileSync|spawnSync|fork|execa|\$)$/
 
 /**
- * The structure of the one submission site, followed from the bytes GitHub
- * receives back to `reviewEventFor`. `text` is the file's source; the result is
- * one message per violation, empty meaning the site is the admitted shape. Names
- * are resolved to their declarations, so a shadowed or destructured one is not
+ * The structure of the one submission site, followed from the process that is
+ * run back to `reviewEventFor`. `text` is the file's source; the result is one
+ * message per violation, empty meaning the site is the admitted shape. Names are
+ * resolved to their declarations, so a shadowed or destructured one is not
  * mistaken for the real thing. Read from the AST, so a comment counts for nothing
  * and a reformatted literal still counts.
  */
@@ -370,12 +380,17 @@ export function submissionSiteViolations(file: string, text: string): string[] {
   }
   const callsTo = (e: ts.Expression | undefined, fn: ts.FunctionDeclaration | undefined): boolean =>
     fn !== undefined && e !== undefined && ts.isCallExpression(e) && ts.isIdentifier(e.expression) && declOf(e.expression) === fn
+  const keysOf = (o: ts.ObjectLiteralExpression): string => o.properties.map((p) =>
+    (ts.isPropertyAssignment(p) || ts.isShorthandPropertyAssignment(p)) && ts.isIdentifier(p.name) ? p.name.text : '(spread or computed)').sort().join()
+  const prop = (o: ts.ObjectLiteralExpression, name: string): ts.ObjectLiteralElementLike | undefined =>
+    o.properties.find((p) => p.name !== undefined && ts.isIdentifier(p.name) && p.name.text === name)
 
   const all = nodesIn(sf)
   const table = functionNamed(sf, 'reviewEventFor')
   const request = functionNamed(sf, 'reviewRequest')
   if (table === undefined) out.push(`${rel(file)}: no single reviewEventFor — the one place an event is decided`)
-  if (request === undefined) out.push(`${rel(file)}: no single reviewRequest — the one place the posted bytes are made`)
+  if (request === undefined) out.push(`${rel(file)}: no single reviewRequest — the one place a submission is made`)
+  const inRequest = new Set(request === undefined ? [] : nodesIn(request))
 
   // One APPROVE, in the table, and a table that can only answer with an event literal.
   const approve = all.filter((n) => isLiteralToken(n) && n.text === 'APPROVE')
@@ -388,32 +403,49 @@ export function submissionSiteViolations(file: string, text: string): string[] {
     if (ts.isReturnStatement(n) && !isEvent(n.expression)) out.push(`${where(n)}: reviewEventFor returns something other than an event literal`)
   }
 
-  // The bytes: one object literal, its event a const that is reviewEventFor's result.
-  const admitted = new Set<ts.Node>()
-  if (request !== undefined) {
-    const returns = nodesIn(request).filter(ts.isReturnStatement)
-    const call = returns.length === 1 ? returns[0]?.expression : undefined
-    const obj = call !== undefined && ts.isCallExpression(call) && call.expression.getText(sf) === 'JSON.stringify' &&
-      call.arguments.length === 1 && call.arguments[0] !== undefined && ts.isObjectLiteralExpression(call.arguments[0])
-      ? call.arguments[0] : undefined
-    const keys = obj?.properties.map((p) =>
-      (ts.isPropertyAssignment(p) || ts.isShorthandPropertyAssignment(p)) && ts.isIdentifier(p.name) ? p.name.text : '(spread or computed)')
-    if (keys === undefined || [...keys].sort().join() !== REQUEST_KEYS) {
-      out.push(`${where(request)}: reviewRequest must return JSON.stringify of one object literal with exactly ${REQUEST_KEYS}`)
-    }
-    for (const p of obj?.properties ?? []) {
-      if (p.name === undefined || !ts.isIdentifier(p.name) || p.name.text !== 'event') continue
-      const value = ts.isShorthandPropertyAssignment(p) ? p.name : ts.isPropertyAssignment(p) && ts.isIdentifier(p.initializer) ? p.initializer : undefined
-      const decl = value === undefined ? undefined : declOf(value)
-      if (decl !== undefined && ts.isVariableDeclaration(decl) && ts.isIdentifier(decl.name) &&
-        (ts.getCombinedNodeFlags(decl) & ts.NodeFlags.Const) !== 0 && callsTo(decl.initializer, table)) {
-        admitted.add(p.name).add(decl.name)
-        if (value !== undefined) admitted.add(value)
-      } else {
-        out.push(`${where(p)}: the posted event is not a const holding the result of reviewEventFor`)
-      }
-    }
+  // The decided event: one const in reviewRequest, initialised by calling the table.
+  const decided = [...inRequest].filter((n): n is ts.VariableDeclaration =>
+    ts.isVariableDeclaration(n) && ts.isIdentifier(n.name) && n.name.text === 'event')
+  const event = decided.length === 1 && decided[0] !== undefined && (ts.getCombinedNodeFlags(decided[0]) & ts.NodeFlags.Const) !== 0 &&
+    callsTo(decided[0].initializer, table) ? decided[0] : undefined
+  if (request !== undefined && event === undefined) {
+    out.push(`${where(request)}: the event is not one const in reviewRequest holding the result of reviewEventFor`)
   }
+  const isDecided = (e: ts.Node | undefined): boolean => event !== undefined && e !== undefined && ts.isIdentifier(e) && declOf(e) === event
+  const admitted = new Set<ts.Node>()
+  if (event !== undefined) admitted.add(event.name)
+
+  // What reviewRequest returns: two requests, the GitHub one's body carrying the event.
+  const returns = [...inRequest].filter(ts.isReturnStatement)
+  const objects = returns.map((r) => r.expression).filter((e): e is ts.ObjectLiteralExpression => e !== undefined && ts.isObjectLiteralExpression(e))
+  if (request !== undefined && (returns.length !== 2 || objects.length !== 2 || objects.some((o) => keysOf(o) !== REQUEST_KEYS))) {
+    out.push(`${where(request)}: reviewRequest must return exactly two object literals with exactly ${REQUEST_KEYS}`)
+  }
+  for (const o of objects) {
+    const stdin = prop(o, 'stdin')
+    const value = stdin !== undefined && ts.isPropertyAssignment(stdin) ? stdin.initializer : undefined
+    if (value === undefined || !ts.isCallExpression(value) || value.expression.getText(sf) !== 'JSON.stringify') continue
+    const body = value.arguments[0]
+    if (value.arguments.length !== 1 || body === undefined || !ts.isObjectLiteralExpression(body) || keysOf(body) !== GITHUB_KEYS) {
+      out.push(`${where(value)}: GitHub's request body must be JSON.stringify of one object literal with exactly ${GITHUB_KEYS}`)
+      continue
+    }
+    const p = prop(body, 'event')
+    const v = p === undefined ? undefined : ts.isShorthandPropertyAssignment(p) ? p.name : ts.isPropertyAssignment(p) ? p.initializer : undefined
+    if (p !== undefined && p.name !== undefined && isDecided(v)) admitted.add(p.name).add(v as ts.Node)
+    else out.push(`${where(body)}: the posted event is not the const reviewEventFor decided`)
+  }
+
+  // The approver's argv: one --event, followed by the decided const.
+  const eventFlags = all.filter((n) => isLiteralToken(n) && n.text === '--event')
+  if (eventFlags.length !== 1) out.push(`${rel(file)}: names ${eventFlags.length} --event flags — exactly one, in the approver's argv, is admitted`)
+  for (const flag of eventFlags) {
+    const argv = ts.isArrayLiteralExpression(flag.parent) && inRequest.has(flag.parent) ? flag.parent.elements : undefined
+    const next = argv?.[argv.indexOf(flag as ts.Expression) + 1]
+    if (argv !== undefined && isDecided(next)) admitted.add(next as ts.Node)
+    else out.push(`${where(flag)}: --event is not followed by the const reviewEventFor decided, in reviewRequest's argv`)
+  }
+
   for (const n of all) {
     const named = (ts.isIdentifier(n) && n.text === 'event') || (isLiteralToken(n) && /^event$|\bevent["']?\s*[=:]/.test(n.text))
     if (named && !admitted.has(n)) out.push(`${where(n)}: names \`event\` outside reviewRequest — a review event must never come from PR or engine input`)
@@ -422,28 +454,56 @@ export function submissionSiteViolations(file: string, text: string): string[] {
     }
   }
 
-  // The post: one endpoint, in one argv, fed one file, written once by reviewRequest.
+  // The endpoint: one, in one `gh api --method POST <endpoint> --input -` argv in reviewRequest.
   const endpoints = all.filter((n) => isLiteralToken(n) && n.text.includes('/reviews'))
   if (endpoints.length !== 1) out.push(`${rel(file)}: names ${endpoints.length} review endpoints — exactly one submission site is admitted`)
   const argvs = all.filter(ts.isArrayLiteralExpression).filter((a) => a.elements.some((e) => literalText(e)?.includes('/reviews') === true))
-  const argv = argvs.length === 1 ? argvs[0]?.elements : undefined
-  const fed = argv?.[5]
-  const shape = argv?.map((e, i) => i === 3 || i === 5 ? '·' : literalText(e) ?? '?').join(' ')
-  if (shape !== 'api --method POST · --input ·' || fed === undefined || !ts.isIdentifier(fed)) {
-    out.push(`${rel(file)}: the review POST is not \`gh api --method POST <endpoint> --input <file>\``)
+  const argv = argvs.length === 1 && argvs[0] !== undefined && inRequest.has(argvs[0]) ? argvs[0].elements : undefined
+  const shape = argv?.map((e, i) => i === 3 ? '·' : literalText(e) ?? '?').join(' ')
+  if (shape !== 'api --method POST · --input -') {
+    out.push(`${rel(file)}: the review POST is not \`gh api --method POST <endpoint> --input -\` in reviewRequest`)
   }
   for (const n of all) {
     if (isLiteralToken(n) && ARGV_REQUEST_FLAG.test(n.text) && !(argv?.some((e) => e === n) ?? false)) {
       out.push(`${where(n)}: ${n.text} outside the one review POST`)
     }
   }
-  const writes = all.filter((n): n is ts.Identifier => ts.isIdentifier(n) && /^(?:writeFile|appendFile|createWriteStream|copyFile|rename|open)(?:Sync)?$/.test(n.text) &&
-    !ts.isImportSpecifier(n.parent))
-  const write = writes.length === 1 ? writes[0]?.parent : undefined
-  const target = write !== undefined && ts.isCallExpression(write) ? write.arguments[0] : undefined
-  if (write === undefined || !ts.isCallExpression(write) || !callsTo(write.arguments[1], request) ||
-    target === undefined || !ts.isIdentifier(target) || fed === undefined || !ts.isIdentifier(fed) || declOf(target) !== declOf(fed) || declOf(fed) === undefined) {
-    out.push(`${rel(file)}: the posted file must be written exactly once, with the direct result of reviewRequest`)
+
+  // Delivery: one run of reviewRequest's direct result, and one spawn of exactly what it asks.
+  const runs = all.filter((n): n is ts.CallExpression =>
+    ts.isCallExpression(n) && ts.isPropertyAccessExpression(n.expression) && n.expression.name.text === 'run')
+  const run = runs.length === 1 ? runs[0] : undefined
+  if (run === undefined || run.arguments.length !== 1 || !callsTo(run.arguments[0], request)) {
+    out.push(`${rel(file)}: a request must reach a process through exactly one .run(reviewRequest(...)) call`)
+  }
+  const spawns = all.filter((n): n is ts.CallExpression => ts.isCallExpression(n) && ts.isIdentifier(n.expression) && n.expression.text === 'spawn')
+  const spawned = spawns.length === 1 ? spawns[0] : undefined
+  let runner: ts.ParameterDeclaration | undefined
+  for (let p: ts.Node | undefined = spawned; p !== undefined; p = p.parent) {
+    if ((ts.isArrowFunction(p) || ts.isFunctionExpression(p)) && ts.isPropertyAssignment(p.parent) &&
+      ts.isIdentifier(p.parent.name) && p.parent.name.text === 'run' && p.parameters.length === 1) {
+      runner = p.parameters[0]
+      break
+    }
+  }
+  const field = (e: ts.Node | undefined, name: string): boolean => {
+    const x = e !== undefined && ts.isArrayLiteralExpression(e) && e.elements.length === 1 && e.elements[0] !== undefined &&
+      ts.isSpreadElement(e.elements[0]) ? e.elements[0].expression : e
+    return runner !== undefined && x !== undefined && ts.isPropertyAccessExpression(x) && x.name.text === name &&
+      ts.isIdentifier(x.expression) && declOf(x.expression) === runner
+  }
+  if (spawned === undefined || !field(spawned.arguments[0], 'command') || !field(spawned.arguments[1], 'args')) {
+    out.push(`${rel(file)}: the one process started must be spawn(<request>.command, <request>.args) inside the io's run`)
+  }
+  const ends = all.filter((n): n is ts.CallExpression => ts.isCallExpression(n) && ts.isPropertyAccessExpression(n.expression) &&
+    (n.expression.name.text === 'end' || n.expression.name.text === 'write'))
+  if (ends.length !== 1 || ends[0] === undefined || !field(ends[0].arguments[0], 'stdin')) {
+    out.push(`${rel(file)}: the spawned process's stdin must be written once, with <request>.stdin`)
+  }
+  for (const n of all) {
+    if (ts.isIdentifier(n) && OTHER_PROCESS.test(n.text) && !ts.isPropertyAccessExpression(n.parent)) {
+      out.push(`${where(n)}: starts a process another way (${n.text}) — the one site spawns one request`)
+    }
   }
   return out
 }

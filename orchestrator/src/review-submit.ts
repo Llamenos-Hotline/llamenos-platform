@@ -1,32 +1,41 @@
-import { execFile } from 'node:child_process'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { promisify } from 'node:util'
+import { spawn } from 'node:child_process'
+import { realpathSync, statSync } from 'node:fs'
+import { isAbsolute, resolve as resolvePath, sep } from 'node:path'
 import { TRUST_ANCHOR_APPROVERS } from './config.js'
-import { commitSha, describeGhFailure, gh, normalizePrReference, REPO } from './gh.js'
+import { commitSha, gh, normalizePrReference, REPO } from './gh.js'
 import { ghLoginResolver, type LoginResolver } from './identity.js'
 import { reviewClasses, type ReviewClass } from './review-classes.js'
 import { FINDINGS_HEADING, parseFindings, type ReviewFinding } from './review-findings.js'
 import { scrubSecrets } from './scrub-secrets.js'
-
-const execFileAsync = promisify(execFile)
 
 /**
  * The advisory review's output (#4171): every review pass ends in ONE submitted
  * GitHub review with a status — never a comment detached from a review, and
  * never a `fleet/*` status check.
  *
- * It is submitted as the code-owner reviewer identity (the trusted approver,
- * `TRUST_ANCHOR_APPROVERS`), not the PR's author: GitHub does not let an author
- * approve or request changes on their own PR, and the fleet bot authors every
- * fleet PR. No new account exists for it.
+ * Who submits it (the #4171 ruling on F5 of the #4187 gate review): this loop
+ * never reads a `gh` login, a keyring or any credential of the code-owner
+ * reviewer. Those are reachable from every worker session on a shared host user,
+ * so a loop that could read them would hand the approving identity to PR-run
+ * code. Instead:
+ *
+ *  - with an APPROVER COMMAND configured (`APPROVER_COMMAND_ENV`), the review is
+ *    handed to that operator-side program, which holds the code owner's
+ *    credential and submits ONE review pinned to the given SHA. Only it can
+ *    approve or request changes;
+ *  - without one, the review is posted as the fleet's OWN `gh` account, which is
+ *    refused if it turns out to be the code owner, and it is always comment-only:
+ *    the PASS or FAIL verdict is in its body, never in its status.
+ *
+ * The tick leaves the approver command unset until workers run under a separate
+ * OS user from the host that holds it (orchestrator/README.md).
  *
  * THIS FILE IS THE ONE SUBMISSION SITE. The rail in tests/orchestrator/
- * guards.test.ts admits exactly one review POST, exactly one APPROVE literal
- * (in `reviewEventFor`) and one set of posted bytes (`reviewRequest`), whose
- * event is `reviewEventFor`'s result and nothing else, and refuses every other review site in `orchestrator/`,
- * `scripts/` and `.github/`. Keep it that way: add no second site here.
+ * guards.test.ts admits exactly one review endpoint, exactly one APPROVE literal
+ * (in `reviewEventFor`) and one maker of the request (`reviewRequest`), whose
+ * event is `reviewEventFor`'s result and nothing else, and refuses every other
+ * review site in `orchestrator/`, `scripts/` and `.github/`. Keep it that way:
+ * add no second site here.
  */
 
 export type ReviewVerdict = 'PASS' | 'FAIL' | 'UNREADABLE'
@@ -39,15 +48,18 @@ export type ReviewVerdict = 'PASS' | 'FAIL' | 'UNREADABLE'
  *  - FAIL → REQUEST_CHANGES;
  *  - UNREADABLE → COMMENT (no independent review happened, and it says so).
  * `holds` are the reasons a PASS may not approve: a review class or a `Hold`.
+ * `viaApprover` is whether the configured approver command submits it. Without
+ * one nothing approves or requests changes: every review is a comment.
  * `selfAuthored` is GitHub's own rule: the reviewer identity cannot approve or request
  * changes on a PR it authored, so such a review is comment-only.
  */
 export function reviewEventFor(
   verdict: ReviewVerdict,
   holds: readonly string[],
+  viaApprover: boolean,
   selfAuthored = false,
 ) {
-  if (selfAuthored) return 'COMMENT'
+  if (!viaApprover || selfAuthored) return 'COMMENT'
   switch (verdict) {
     case 'PASS': return holds.length === 0 ? 'APPROVE' : 'COMMENT'
     case 'FAIL': return 'REQUEST_CHANGES'
@@ -85,19 +97,59 @@ export interface ReviewPayload {
   verdict: ReviewVerdict
   holds: readonly (ReviewClass | Hold)[]
   selfAuthored: boolean
+  /** The configured approver command that submits this review, or undefined:
+   *  the fleet's own account posts it, comment-only. */
+  approver: string | undefined
   body: string
   comments: readonly ReviewInlineComment[]
 }
 
+/** One review submission: a program, its argv and its stdin. Run without a shell. */
+export interface ReviewRequest {
+  via: 'approver' | 'fleet'
+  command: string
+  args: readonly string[]
+  /** UTF-8 text written to the program's stdin. */
+  stdin: string
+}
+
+/** The approver command's stdin cap (its contract: at most 64 KiB). */
+const APPROVER_STDIN_LIMIT = 64 * 1024
+
 /**
- * The request body GitHub receives, and the only bytes this file ever posts.
- * The event is decided here, in the same expression that serialises it, so no
- * field of the PR, the engine's output or the composed review can supply one.
- * The body is cut to GitHub's limit here too, after everything is scrubbed.
+ * The request that submits one review, and the only thing this file ever runs to
+ * submit one. The event is decided here, in the same function that writes it,
+ * so no field of the PR, the engine's output or the composed review can supply
+ * one. The body is cut to length here too, after everything is scrubbed.
+ *
+ *  - Approver: `<command> --repo OWNER/NAME --pr N --sha <40-hex> --event E
+ *    [--comments-json]`, stdin the body, or `{ body, comments }` when inline
+ *    comments ride along, so the pass stays ONE review. Comments that would push
+ *    stdin past 64 KiB are dropped; their findings are in the body already.
+ *  - Fleet: `gh api --method POST …/reviews --input -`, stdin GitHub's own
+ *    request body. Its event is always COMMENT (`reviewEventFor`).
  */
-export function reviewRequest(review: ReviewPayload): string {
-  const event = reviewEventFor(review.verdict, review.holds, review.selfAuthored)
-  return JSON.stringify({ commit_id: review.commit_id, event, body: truncateBody(review.body), comments: review.comments })
+export function reviewRequest(review: ReviewPayload, pr: string): ReviewRequest {
+  if (!/^\d+$/.test(pr)) throw new Error(`not a pull request number: ${JSON.stringify(pr)}`)
+  const sha = commitSha(review.commit_id)
+  const event = reviewEventFor(review.verdict, review.holds, review.approver !== undefined, review.selfAuthored)
+  const body = truncateBody(review.body)
+  if (review.approver === undefined) {
+    return {
+      via: 'fleet',
+      command: 'gh',
+      args: ['api', '--method', 'POST', `repos/${REPO}/pulls/${pr}/reviews`, '--input', '-'],
+      stdin: JSON.stringify({ commit_id: sha, event, body, comments: review.comments }),
+    }
+  }
+  const withComments = JSON.stringify({ body, comments: review.comments })
+  const inline = review.comments.length > 0 && Buffer.byteLength(withComments, 'utf8') <= APPROVER_STDIN_LIMIT
+  return {
+    via: 'approver',
+    command: review.approver,
+    args: ['--repo', REPO, '--pr', pr, '--sha', sha, '--event', event, ...(inline ? ['--comments-json'] : [])],
+    stdin: inline ? withComments : body,
+  }
 }
 
 /** What the loop hands over for one review pass. */
@@ -123,7 +175,8 @@ export interface PostReviewInput {
   changedFiles: readonly string[]
 }
 
-/** GitHub caps a review body at 65,536 characters; stay under it. */
+/** GitHub caps a review body at 65,536 characters and the approver's stdin at
+ *  64 KiB; a body of at most this many UTF-8 bytes is under both. */
 const REVIEW_BODY_LIMIT = 60_000
 /** Opens every body this loop submits. The loop shares its account with the gate
  *  reviewer, so this is what tells their reviews apart. */
@@ -201,8 +254,11 @@ function renderFinding(f: ReviewFinding, placement: string): string {
 }
 
 function truncateBody(body: string): string {
-  if (body.length <= REVIEW_BODY_LIMIT) return body
-  return `${body.slice(0, REVIEW_BODY_LIMIT)}\n\n… (truncated: GitHub caps a review body at 65,536 characters)`
+  const bytes = Buffer.from(body, 'utf8')
+  if (bytes.length <= REVIEW_BODY_LIMIT) return body
+  // Cut on a character boundary: a split one decodes to U+FFFD, dropped here.
+  const cut = bytes.subarray(0, REVIEW_BODY_LIMIT).toString('utf8').replace(/\uFFFD+$/, '')
+  return `${cut}\n\n… (truncated: a review body is capped at ${REVIEW_BODY_LIMIT} bytes)`
 }
 
 /** The notice an UNREADABLE review carries: no independent review happened. */
@@ -232,6 +288,9 @@ export interface ReviewFacts {
   alreadyRejected?: boolean
   /** The reviewer identity's latest review not written by this loop requests changes. */
   gateRejected?: boolean
+  /** The configured approver command. Absent: the fleet's own account posts the
+   *  review, and it is comment-only whatever the verdict. */
+  approver?: string
 }
 
 /**
@@ -268,6 +327,7 @@ export function buildReviewPayload(
     verdict: input.verdict,
     holds: [...classes, ...held],
     selfAuthored: facts.selfAuthored === true,
+    approver: facts.approver,
   }
   const head = `${ADVISORY_MARKER} head=${input.headSha} -->`
   const classNote = classes.length === 0 ? 'none' : classes.join(', ')
@@ -291,8 +351,16 @@ export function buildReviewPayload(
   }
 
   const blocking = (findings ?? []).filter((f) => f.blocking).length
-  const verdictLine = input.verdict === 'FAIL'
-    ? `**Changes requested** — ${blocking > 0 ? `${blocking} blocking finding${blocking === 1 ? '' : 's'}` : 'the reviewer rejected the diff'}. Fix them, push, and the next pass reviews the new head.`
+  const why = blocking > 0 ? `${blocking} blocking finding${blocking === 1 ? '' : 's'}` : 'the reviewer rejected the diff'
+  // Without an approver command the fleet's own account posts this, and it can
+  // neither approve nor request changes: the verdict is in these words alone.
+  const unapproved = 'no approver command is configured, so this advisory loop posts as the fleet\'s own account and neither approves nor requests changes.'
+  const verdictLine = facts.approver === undefined
+    ? input.verdict === 'FAIL'
+      ? `**Advisory verdict: FAIL, comment only** — ${why}. They block this PR all the same; ${unapproved} Fix them, push, and the next pass reviews the new head.`
+      : `**Advisory verdict: PASS, comment only** — no blocking findings; ${unapproved} The PR still needs the code owner's approval.`
+    : input.verdict === 'FAIL'
+    ? `**Changes requested** — ${why}. Fix them, push, and the next pass reviews the new head.`
     : classes.length > 0
       ? `**No blocking findings, comment only** — this change is in review class ${classNote}, so the release-engineering gate review approves it, not this advisory loop.`
       : held[0] !== undefined
@@ -305,7 +373,7 @@ export function buildReviewPayload(
     head,
     verdictLine,
     '',
-    `Reviewed commit: \`${input.headSha}\` · review classes: ${classNote}`,
+    `Advisory verdict: ${input.verdict} · reviewed commit: \`${input.headSha}\` · review classes: ${classNote}`,
     'Conventional Comments: any `(blocking)` finding requests changes.',
     '',
     FINDINGS_HEADING,
@@ -322,14 +390,6 @@ export function buildReviewPayload(
 // ---------------------------------------------------------------------------
 // Submission
 // ---------------------------------------------------------------------------
-
-/** The reviewer identity once it has proved who it is. It holds the credential
- *  in a closure: nothing else gets the token, and it is passed to the one `gh`
- *  child's ENVIRONMENT, never argv, never a log line. */
-export interface ReviewerSession {
-  login: string
-  post(pr: string, payload: ReviewPayload): Promise<void>
-}
 
 /** One review already on the PR. */
 export interface PriorReview {
@@ -349,13 +409,26 @@ export interface PrFacts {
   reviews: readonly PriorReview[]
 }
 
+/** How one submission ended. `started` is false when the program never ran. */
+export interface RunResult {
+  started: boolean
+  code: number | null
+  signal: string | null
+  stderr: string
+}
+
 export interface ReviewIo {
   /** Read at post time. */
   readPr(pr: string): Promise<PrFacts>
   /** The tree a commit holds: two commits with one tree have the same content. */
   treeOf(commit: string): Promise<string>
-  /** Resolve and VERIFY the reviewer identity; throws when it cannot. */
-  reviewerSession(): Promise<ReviewerSession>
+  /** The configured approver command, checked (`approverCommand`), or undefined
+   *  when none is configured. Throws when one is configured but unusable. */
+  approver(): string | undefined
+  /** The login the fleet's own `gh` acts as. Throws when it cannot be told. */
+  fleetLogin(): Promise<string>
+  /** Runs one submission, never through a shell. */
+  run(request: ReviewRequest): Promise<RunResult>
 }
 
 const sameLogin = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase()
@@ -363,44 +436,102 @@ const sameLogin = (a: string, b: string): boolean => a.toLowerCase() === b.toLow
 /** A failure GitHub answers when an inline comment names a line it will not anchor. */
 const UNANCHORABLE = /\b422\b|Unprocessable|Pull request review thread/i
 
+/** A submission that did not end in exit 0. `maybeSubmitted` says whether a
+ *  review may exist anyway; such a submission must never be retried blindly. */
+export class ReviewSubmitError extends Error {
+  constructor(message: string, readonly exitCode: number | null, readonly maybeSubmitted: boolean) {
+    super(message)
+    this.name = 'ReviewSubmitError'
+  }
+}
+
+/** The approver command's exit codes, from its contract. 0 is submitted. */
+const APPROVER_EXITS: Record<number, { what: string; maybeSubmitted: boolean }> = {
+  2: { what: 'the approver refused the request as invalid; nothing was submitted', maybeSubmitted: false },
+  3: { what: 'the PR\'s head moved off the reviewed commit; nothing was submitted', maybeSubmitted: false },
+  4: { what: 'GitHub refused the review or failed; nothing was submitted', maybeSubmitted: false },
+  5: { what: 'the approver\'s configuration or log failed; nothing was submitted', maybeSubmitted: false },
+  6: { what: 'the result is unknown: the review MAY have been submitted, so it is not retried', maybeSubmitted: true },
+  7: { what: 'the review WAS submitted but the approver could not log it, so it is not retried', maybeSubmitted: true },
+}
+
+const STDERR_CHARS = 300
+const stderrLine = (t: string): string => scrubSecrets(t.replace(/\s+/g, ' ').trim()).slice(0, STDERR_CHARS)
+
+function submitFailure(out: RunResult, via: ReviewRequest['via'], pr: string): ReviewSubmitError {
+  const detail = stderrLine(out.stderr)
+  const tail = detail === '' ? '' : ` (${detail})`
+  if (!out.started) {
+    return new ReviewSubmitError(`could not start the ${via === 'approver' ? 'approver command' : 'gh'} for PR ${pr}; nothing was submitted${tail}`, null, false)
+  }
+  const how = out.code !== null ? `exit ${out.code}` : `killed (${out.signal ?? 'unknown signal'})`
+  if (via === 'approver') {
+    const known = out.code === null ? undefined : APPROVER_EXITS[out.code]
+    const what = known?.what ?? 'an exit the approver contract does not define: the review MAY have been submitted, so it is not retried'
+    return new ReviewSubmitError(`approver command, PR ${pr}: ${how}: ${what}${tail}`, out.code, known?.maybeSubmitted ?? true)
+  }
+  // `gh api` names GitHub's answer; a 4xx created nothing. Anything else (a kill,
+  // a 5xx, a dropped connection) may have, so it is never retried.
+  const refused = /HTTP 4\d\d\b/.test(out.stderr)
+  return new ReviewSubmitError(
+    `gh review POST, PR ${pr}: ${how}${refused ? ': GitHub refused it; nothing was submitted' : ': the review MAY have been submitted, so it is not retried'}${tail}`,
+    out.code, !refused)
+}
+
+/** Whether a failed submission was GitHub refusing an inline anchor, with nothing created. */
+function refusedAnchor(out: RunResult, via: ReviewRequest['via']): boolean {
+  if (!out.started || out.code === null || !UNANCHORABLE.test(out.stderr)) return false
+  return via === 'approver' ? out.code === 4 : /HTTP 422\b/.test(out.stderr)
+}
+
 /**
- * Submit ONE review for one pass. Throws, with nothing posted, when the
- * identity cannot be verified or the PR cannot be read — never falls back to a
- * comment. A refused inline comment (422) is retried once with the findings in
- * the body alone; a refused POST creates no review, so that is still one.
+ * Submit ONE review for one pass. Throws, with nothing posted, when the approver
+ * command is misconfigured, the posting account cannot be told or is the code
+ * owner's, or the PR cannot be read — never falls back to a comment. A non-zero
+ * exit throws `ReviewSubmitError`, which says whether a review may exist. A
+ * refused inline comment is retried once with the findings in the body alone; a
+ * refused submission creates no review, so that is still one.
  */
 export async function submitReview(input: PostReviewInput, io: ReviewIo = realReviewIo): Promise<ReviewPayload> {
   const pr = normalizePrReference(input.pr)
   if (!/^\d+$/.test(pr)) throw new Error(`not a pull request number: ${JSON.stringify(input.pr)}`)
   const headSha = commitSha(input.headSha)
+  const owner = codeOwnerLogin()
+  const approver = io.approver()
 
-  const [facts, session] = await Promise.all([io.readPr(pr), io.reviewerSession()])
+  const [facts, poster] = await Promise.all([io.readPr(pr), approver === undefined ? io.fleetLogin() : undefined])
+  if (poster !== undefined && TRUST_ANCHOR_APPROVERS.some((a) => sameLogin(a, poster))) {
+    throw new ReviewSubmitError(
+      `refusing to post the review on PR ${pr}: the fleet's own gh acts as the code owner "${poster}", and without an approver command this loop never submits as the code owner`,
+      null, false)
+  }
   const classes = reviewClasses(input.changedFiles, facts.body)
   // Where the gate reviewer stands: their own latest approval or change request.
   // This loop's reviews are left out, so nothing it posts can cover theirs, and so
   // are dismissed ones, which say nothing about the review before them.
   const gate = facts.reviews.filter((r) =>
-    sameLogin(r.author, session.login) && !r.advisory && (r.state === 'APPROVED' || r.state === 'CHANGES_REQUESTED')).at(-1)
+    sameLogin(r.author, owner) && !r.advisory && (r.state === 'APPROVED' || r.state === 'CHANGES_REQUESTED')).at(-1)
   const payload = buildReviewPayload({ ...input, pr, headSha }, classes, {
-    selfAuthored: sameLogin(facts.author, session.login),
+    selfAuthored: sameLogin(facts.author, owner),
     // The review is pinned to `headSha` either way; a head that has since moved
     // is a commit this review never read, so it is never approved.
     headMoved: facts.head !== headSha,
     baseMoved: facts.base !== input.baseRef,
     alreadyRejected: input.verdict === 'PASS' && await isRejected(headSha, facts.reviews, io),
     gateRejected: gate?.state === 'CHANGES_REQUESTED',
+    ...(approver === undefined ? {} : { approver }),
   })
 
-  try {
-    await session.post(pr, payload)
-  } catch (e) {
-    const msg = e instanceof Error ? e.message : String(e)
-    if (payload.comments.length === 0 || !UNANCHORABLE.test(msg)) throw e
-    const bare = { ...payload, comments: [] }
-    await session.post(pr, bare)
-    return bare
+  const send = async (review: ReviewPayload): Promise<RunResult> => io.run(reviewRequest(review, pr))
+  const via = approver === undefined ? 'fleet' : 'approver'
+  let sent = payload
+  let out = await send(payload)
+  if (out.code !== 0 && payload.comments.length > 0 && refusedAnchor(out, via)) {
+    sent = { ...payload, comments: [] }
+    out = await send(sent)
   }
-  return payload
+  if (!out.started || out.code !== 0) throw submitFailure(out, via, pr)
+  return sent
 }
 
 /** Whether any undismissed review requested changes on this commit or on one with
@@ -413,77 +544,104 @@ async function isRejected(headSha: string, reviews: readonly PriorReview[], io: 
   return others.some((t) => t === tree)
 }
 
-/** The code owner's login — the one `CODEOWNERS` names and the ruleset requires. */
-function reviewerLogin(): string {
+/** The code owner's login — the one `CODEOWNERS` names and the ruleset requires.
+ *  A login only: this loop holds no credential of it. */
+function codeOwnerLogin(): string {
   const login = TRUST_ANCHOR_APPROVERS[0]
   if (login === undefined) throw new Error('no code-owner login is configured (TRUST_ANCHOR_APPROVERS is empty)')
   return login
 }
 
 /**
- * The reviewer's credential is the host's own stored `gh` login for the
- * code-owner account, read once at post time into this closure. It is not an
- * environment variable of this process, not in any file this repo reads, and
- * not handed to a worker session. The identity is then PROVED by asking GitHub
- * whose token it is: anything but the code owner refuses the post.
+ * The environment variable that names the approver command: an absolute path to
+ * an operator-side program, run with no shell and no arguments of its own. The
+ * tick unit does not set it (orchestrator/systemd/llamenos-fleet-tick.service),
+ * and it stays unset until workers run as a separate OS user.
  */
-export async function realReviewerSession(resolve: LoginResolver = ghLoginResolver()): Promise<ReviewerSession> {
-  const login = reviewerLogin()
-  const env: NodeJS.ProcessEnv = { ...process.env, GH_PER_REPO_ACTIVE: '1' }
-  delete env['GH_TOKEN']
-  let token: string
+export const APPROVER_COMMAND_ENV = 'FLEET_REVIEW_APPROVER_COMMAND'
+
+/** This checkout. Every file in it is one a PR can change. */
+const CHECKOUT = resolvePath(import.meta.dirname, '..', '..')
+
+/**
+ * The configured approver command, or undefined when none is configured. Throws
+ * when one is configured but is not an absolute path to an executable regular
+ * file that its group and others cannot write, or when it lies inside this
+ * checkout, where a PR could replace it.
+ */
+export function approverCommand(env: NodeJS.ProcessEnv = process.env, checkout: string = CHECKOUT): string | undefined {
+  const raw = env[APPROVER_COMMAND_ENV]?.trim() ?? ''
+  if (raw === '') return undefined
+  const bad = (why: string): Error => new Error(`${APPROVER_COMMAND_ENV} is set but unusable: ${why}`)
+  if (!isAbsolute(raw)) throw bad('it must be an absolute path to the approver program')
+  let real: string
+  let root: string
   try {
-    token = (await execFileAsync('gh', ['auth', 'token', '--user', login], { env, timeout: 20_000 })).stdout.trim()
-  } catch (e) {
-    throw new Error(`no stored gh login for the code-owner reviewer ${login}: ${describeGhFailure(e)}`)
+    real = realpathSync(raw)
+    root = realpathSync(checkout)
+  } catch {
+    throw bad(`${raw} does not exist`)
   }
-  if (token === '') throw new Error(`the stored gh login for the code-owner reviewer ${login} holds no token`)
-  const who = await resolve(token)
-  if (who.kind !== 'login') throw new Error(`could not verify whose credential the reviewer token is: ${scrubSecrets(who.reason, [token])}`)
-  if (!sameLogin(who.login, login)) {
-    throw new Error(`refusing to submit the review: the reviewer credential resolves to "${who.login}", not the code owner "${login}"`)
-  }
+  if (real === root || real.startsWith(root + sep)) throw bad(`${raw} lies inside the fleet checkout, which pull requests change`)
+  const st = statSync(real)
+  if (!st.isFile()) throw bad(`${raw} is not a regular file`)
+  if ((st.mode & 0o022) !== 0) throw bad(`${raw} is writable by its group or others`)
+  if ((st.mode & 0o111) === 0) throw bad(`${raw} is not executable`)
+  return real
+}
+
+/** Credentials of the fleet's own account that the approver never needs: it
+ *  submits with its own. */
+const FLEET_CREDENTIAL_VARS = ['GH_TOKEN', 'GITHUB_TOKEN', 'GH_ENTERPRISE_TOKEN', 'GITHUB_ENTERPRISE_TOKEN']
+
+/** The fleet's own `gh` environment: what every other `gh` call of this process
+ *  sees, an empty `GH_TOKEN` removed so it cannot mean two things. */
+function fleetEnv(): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...process.env }
+  if (env['GH_TOKEN'] === '') delete env['GH_TOKEN']
+  return env
+}
+
+const RUN_TIMEOUT_MS = 120_000
+
+export function realReviewIoWith(resolve: LoginResolver = ghLoginResolver()): ReviewIo {
   return {
-    login,
-    async post(pr, payload) {
-      const dir = await mkdtemp(join(tmpdir(), 'fleet-review-'))
-      try {
-        const file = join(dir, 'review.json')
-        // The composed text is already scrubbed by shape; this is the one place
-        // that also holds the credential itself, whatever shape it has.
-        const clean = (t: string): string => scrubSecrets(t, [token])
-        await writeFile(file, reviewRequest({
-          ...payload, body: clean(payload.body), comments: payload.comments.map((c) => ({ ...c, body: clean(c.body) })),
-        }), { mode: 0o600 })
-        const childEnv: NodeJS.ProcessEnv = { ...process.env, GH_PER_REPO_ACTIVE: '1', GH_TOKEN: token }
-        await execFileAsync('gh', ['api', '--method', 'POST', `repos/${REPO}/pulls/${pr}/reviews`, '--input', file], {
-          env: childEnv, timeout: 60_000, maxBuffer: 8 * 1024 * 1024,
-        })
-      } catch (e) {
-        throw new Error(describeGhFailure(e, [token]))
-      } finally {
-        await rm(dir, { recursive: true, force: true })
+    async readPr(pr) {
+      const out = JSON.parse(await gh(['pr', 'view', pr, '--json', 'body,author,headRefOid,baseRefName,reviews'])) as {
+        body?: string; author?: { login?: string }; headRefOid?: string; baseRefName?: string
+        reviews?: { author?: { login?: string } | null; state?: string; body?: string; commit?: { oid?: string } | null }[]
+      }
+      // Without the reviews there is no telling whether this commit was rejected.
+      if (!Array.isArray(out.reviews)) throw new Error(`could not read the reviews of PR ${pr}`)
+      return {
+        body: out.body ?? '', author: out.author?.login ?? '', head: out.headRefOid ?? '', base: out.baseRefName ?? '',
+        reviews: out.reviews.map((r) => ({
+          author: r.author?.login ?? '', state: r.state ?? '', commit: r.commit?.oid || undefined,
+          advisory: r.body?.startsWith(ADVISORY_MARKER) === true,
+        })),
       }
     },
+    treeOf: async (commit) => commitSha((await gh(['api', `repos/${REPO}/git/commits/${commitSha(commit)}`, '--jq', '.tree.sha'])).trim()),
+    approver: () => approverCommand(),
+    async fleetLogin() {
+      // The same environment the post runs with, so the answer is who posts.
+      const who = await resolve(fleetEnv()['GH_TOKEN'])
+      if (who.kind !== 'login') throw new Error(`could not tell which account the fleet's own gh acts as, so the review is not posted: ${who.reason}`)
+      return who.login
+    },
+    run: (request) => new Promise<RunResult>((done) => {
+      const env = request.via === 'fleet' ? fleetEnv() : { ...process.env }
+      if (request.via === 'approver') for (const v of FLEET_CREDENTIAL_VARS) delete env[v]
+      let stderr = ''
+      const child = spawn(request.command, [...request.args], { env, stdio: ['pipe', 'ignore', 'pipe'], timeout: RUN_TIMEOUT_MS })
+      child.stderr.setEncoding('utf8').on('data', (d: string) => { stderr = (stderr + d).slice(-8192) })
+      child.on('error', (e) => done({ started: child.pid !== undefined, code: null, signal: null, stderr: `${stderr} ${e.message}` }))
+      child.on('close', (code, signal) => done({ started: true, code, signal, stderr }))
+      // A program that exits before reading all of stdin says how by its exit code.
+      child.stdin.on('error', () => undefined)
+      child.stdin.end(request.stdin, 'utf8')
+    }),
   }
 }
 
-export const realReviewIo: ReviewIo = {
-  async readPr(pr) {
-    const out = JSON.parse(await gh(['pr', 'view', pr, '--json', 'body,author,headRefOid,baseRefName,reviews'])) as {
-      body?: string; author?: { login?: string }; headRefOid?: string; baseRefName?: string
-      reviews?: { author?: { login?: string } | null; state?: string; body?: string; commit?: { oid?: string } | null }[]
-    }
-    // Without the reviews there is no telling whether this commit was rejected.
-    if (!Array.isArray(out.reviews)) throw new Error(`could not read the reviews of PR ${pr}`)
-    return {
-      body: out.body ?? '', author: out.author?.login ?? '', head: out.headRefOid ?? '', base: out.baseRefName ?? '',
-      reviews: out.reviews.map((r) => ({
-        author: r.author?.login ?? '', state: r.state ?? '', commit: r.commit?.oid || undefined,
-        advisory: r.body?.startsWith(ADVISORY_MARKER) === true,
-      })),
-    }
-  },
-  treeOf: async (commit) => commitSha((await gh(['api', `repos/${REPO}/git/commits/${commitSha(commit)}`, '--jq', '.tree.sha'])).trim()),
-  reviewerSession: () => realReviewerSession(),
-}
+export const realReviewIo: ReviewIo = realReviewIoWith()

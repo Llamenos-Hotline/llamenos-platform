@@ -3667,13 +3667,14 @@ export async function secondOpinion(input: SecondOpinionInput): Promise<SecondOp
 }
 
 /**
- * Submits the loop's verdict as ONE GitHub review, as the code-owner reviewer
- * identity, pinned to the head commit that was reviewed (#4171): PASS approves
- * (a comment-only review in a crypto, security or supply-chain class), FAIL
- * requests changes, and UNREADABLE is a comment-only review that says no
- * independent review happened. The summary and every finding ride on that one
- * review; nothing is posted as a separate comment. The whole decision, the
- * identity and the one submission site live in `review-submit.ts`.
+ * Submits the loop's verdict as ONE GitHub review, pinned to the head commit that
+ * was reviewed (#4171). Through the configured approver command, PASS approves
+ * (a comment-only review in a crypto, security or supply-chain class) and FAIL
+ * requests changes. Without one, the fleet's own account posts a comment-only
+ * review whose body carries the verdict. UNREADABLE is always a comment-only
+ * review that says no independent review happened. The summary and every
+ * finding ride on that one review; nothing is posted as a separate comment. The
+ * whole decision and the one submission site live in `review-submit.ts`.
  */
 export async function postReview(input: PostReviewInput): Promise<void> {
   await submitReview(input)
@@ -3718,8 +3719,8 @@ export interface ReviewLoopDeps {
   prChange(pr: string): Promise<PrChange>
   secondOpinion(input: SecondOpinionInput): Promise<SecondOpinionResult>
   /**
-   * Submits ONE review for a pass (`postReview`): the verdict's status, the
-   * summary and every finding on that review, as the code-owner reviewer. An
+   * Submits ONE review for a pass (`postReview`): the summary and every finding
+   * on that review, through the approver command when one is configured. An
    * UNREADABLE verdict is submitted too — as a comment-only review whose body
    * says plainly that no independent review happened — including when a
    * tamper detection ends the loop before any reviewer verdict exists.

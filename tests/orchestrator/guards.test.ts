@@ -476,6 +476,26 @@ describe('rail: the fleet never bypasses a PR\'s checks, and submits a review fr
       { file: REVIEW_SUBMIT_FILE, text },
     ]
 
+    // The #4171 ruling on F5 of the #4187 gate review: the loop submits through the
+    // operator's approver command and never reads a stored gh login. A worker on the
+    // same OS user could read anything the fleet can.
+    const KEYRING_READ = /['"]auth['"]\s*,\s*['"]token['"]|\bgh\s+auth\s+token\b|\bkeytar\b|\bsecret-tool\b|find-generic-password/
+    const keyringReads = (sources: readonly { file: string; text: string }[]): string[] => sources
+      .filter((s) => relative(process.cwd(), s.file).startsWith('orchestrator/'))
+      .flatMap((s) => s.text.split('\n').flatMap((l, i) => !/^\s*(?:#|\/\/|\*|\/\*)/.test(l) && KEYRING_READ.test(l) ? [`${relative(process.cwd(), s.file)}:${i + 1}`] : []))
+
+    it('reads no stored gh login or keyring token anywhere in orchestrator/', () => {
+      expect(keyringReads(real())).toEqual([])
+    })
+
+    it.each([
+      ['an argv keyring read', 'orchestrator/src/x.ts', "await execFileAsync('gh', ['auth', 'token', '--user', login])\n"],
+      ['a shell keyring read', 'orchestrator/bin/x', 'TOKEN=$(gh auth token --user "$OWNER")\n'],
+      ['a libsecret read', 'orchestrator/bin/x', 'secret-tool lookup service gh\n'],
+    ])('FAILS when %s is added', (_what, file, text) => {
+      expect(keyringReads(withExtra(file, text)).length).toBeGreaterThan(0)
+    })
+
     it('ADMITS the one site: a single APPROVE in reviewEventFor, a single endpoint, an event decided by reviewEventFor', () => {
       expect(real().some((s) => s.file === REVIEW_SUBMIT_FILE), 'the site is among the scanned sources').toBe(true)
       expect(submissionSiteViolations(REVIEW_SUBMIT_FILE, siteText())).toEqual([])
@@ -525,24 +545,32 @@ describe('rail: the fleet never bypasses a PR\'s checks, and submits a review fr
       ['a second review endpoint', (t: string) => `${t}\nexport const second = (pr: string) => \`repos/x/pulls/\${pr}/reviews\`\n`],
       ['a second APPROVE literal', (t: string) => `${t}\nexport const again = 'APPROVE'\n`],
       ['an APPROVE outside reviewEventFor', (t: string) => `${t}\nexport function sneaky() { return 'APPROVE' }\n`],
-      ['an event taken from the input', (t: string) => t.replace('const event = reviewEventFor(', 'const event = review.event ?? reviewEventFor(')],
+      ['an event taken from the input', (t: string) => t.replace('const event = reviewEventFor(', 'const event = (review as unknown as { event?: string }).event ?? reviewEventFor(')],
       // F4 of the #4187 gate review: each way an event could arrive from elsewhere.
       ['a parameter named event, posted by shorthand', (t: string) => `${t}\nexport const p = (event: string) => ({ event })\n`],
       ['a destructured event, posted by shorthand', (t: string) => `${t}\nexport const p = (pr: { event: string }) => { const { event } = pr; return { event } }\n`],
-      ['a destructured event in place of the decided one', (t: string) => t.replace('const event = reviewEventFor(review.verdict, review.holds, review.selfAuthored)', 'const { event } = review as unknown as { event: string }')],
-      ['an event parameter shadowing the decided one', (t: string) => t.replace('reviewRequest(review: ReviewPayload): string {\n  const event = reviewEventFor(review.verdict, review.holds, review.selfAuthored)', 'reviewRequest(review: ReviewPayload, event: string): string {')],
+      ['a destructured event in place of the decided one', (t: string) => t.replace("const event = reviewEventFor(review.verdict, review.holds, review.approver !== undefined, review.selfAuthored)", 'const { event } = review as unknown as { event: string }')],
+      ['an event parameter shadowing the decided one', (t: string) => t.replace("reviewRequest(review: ReviewPayload, pr: string): ReviewRequest {", 'reviewRequest(review: ReviewPayload, pr: string, event = \'COMMENT\'): ReviewRequest {')],
       ['an event that is not const', (t: string) => t.replace('const event = reviewEventFor(', 'let event = reviewEventFor(')],
-      ['a computed event assignment', (t: string) => t.replace('  try {\n    await session.post(pr, payload)', "  ;(payload as unknown as Record<string, string>)['event'] = input.text\n  try {\n    await session.post(pr, payload)")],
-      ['a spread into the posted object', (t: string) => t.replace('JSON.stringify({ commit_id', 'JSON.stringify({ ...review, commit_id')],
-      ['a computed key in the posted object', (t: string) => t.replace('JSON.stringify({ commit_id', "JSON.stringify({ ['ev' + 'ent']: review.body, commit_id")],
-      ['an event renamed on the way into the posted object', (t: string) => t.replace('commit_id: review.commit_id, event,', 'commit_id: review.commit_id, event: review.body,')],
+      ['a computed event assignment', (t: string) => t.replace('  let sent = payload', "  ;(payload as unknown as Record<string, string>)['event'] = input.text\n  let sent = payload")],
+      ['a spread into the posted object', (t: string) => t.replace('JSON.stringify({ commit_id: sha', 'JSON.stringify({ ...review, commit_id: sha')],
+      ['a computed key in the posted object', (t: string) => t.replace('JSON.stringify({ commit_id: sha', "JSON.stringify({ ['ev' + 'ent']: review.body, commit_id: sha")],
+      ['an event renamed on the way into the posted object', (t: string) => t.replace('commit_id: sha, event, body', 'commit_id: sha, event: review.body, body')],
+      ['an event renamed on the approver\'s command line', (t: string) => t.replace("'--event', event,", "'--event', review.body,")],
+      ['a second --event on the command line', (t: string) => t.replace("'--event', event,", "'--event', event, '--event', 'APPROVE',")],
       ['a local function shadowing reviewEventFor', (t: string) => t.replace('  const event = reviewEventFor(', '  const reviewEventFor = (v: string, ..._: unknown[]) => v\n  const event = reviewEventFor(')],
       ['a table that answers with its input', (t: string) => t.replace("case 'UNREADABLE': return 'COMMENT'", "case 'UNREADABLE': return verdict as 'COMMENT'")],
-      ['posted bytes that are not reviewRequest\'s', (t: string) => t.replace('await writeFile(file, reviewRequest({', 'await writeFile(file, JSON.stringify({')],
-      ['posted bytes edited after reviewRequest', (t: string) => t.replace('}), { mode: 0o600 })', "}).replace('COMMENT', payload.body), { mode: 0o600 })")],
-      ['a second write to the posted file', (t: string) => t.replace("await execFileAsync('gh', ['api'", "await writeFile(file, payload.body)\n        await execFileAsync('gh', ['api'")],
-      ['an event field on the command line', (t: string) => t.replace("'--input', file]", "'--input', file, '-f', `event=${payload.body}`]")],
-      ['a different file on the command line', (t: string) => t.replace("'--input', file]", "'--input', dir]")],
+      ['a third request shape', (t: string) => t.replace("  const withComments = JSON.stringify(", "  if (review.body === '') return { via: 'fleet', command: 'curl', args: [], stdin: '' }\n  const withComments = JSON.stringify(")],
+      ['a request with an extra field', (t: string) => t.replace("    via: 'approver',\n", "    via: 'approver',\n    shell: true,\n")],
+      ['a run of something other than reviewRequest\'s result', (t: string) => t.replace('io.run(reviewRequest(review, pr))', "io.run({ via: 'fleet', command: 'gh', args: [], stdin: review.body })")],
+      ['a second run', (t: string) => t.replace('    out = await send(sent)', '    out = await send(sent)\n    await io.run(reviewRequest(sent, pr))')],
+      ['a spawn of another command', (t: string) => t.replace('spawn(request.command, [...request.args]', "spawn('sh', ['-c', request.stdin]")],
+      ['a spawn of another argv', (t: string) => t.replace('spawn(request.command, [...request.args]', 'spawn(request.command, [...request.args, \'--admin\']')],
+      ['stdin that is not the request\'s', (t: string) => t.replace("child.stdin.end(request.stdin, 'utf8')", "child.stdin.end(request.args.join(' '), 'utf8')")],
+      ['a second write to stdin', (t: string) => t.replace("child.stdin.end(request.stdin, 'utf8')", "child.stdin.write('x')\n      child.stdin.end(request.stdin, 'utf8')")],
+      ['another way to start a process', (t: string) => `${t}\nimport { execFile } from 'node:child_process'\nexport const x = () => execFile('gh', ['api', 'user'])\n`],
+      ['an event field on the command line', (t: string) => t.replace("'--input', '-']", "'--input', '-', '-f', `event=${review.body}`]")],
+      ['a file on the command line', (t: string) => t.replace("'--input', '-']", "'--input', review.body]")],
       ['a GraphQL review mutation', (t: string) => `${t}\nexport const q = 'mutation { addPullRequestReview(input: $i) { clientMutationId } }'\n`],
       ['an event property read from the PR', (t: string) => `${t}\nexport const p = (pr: { event: string }) => ({ event: pr.event })\n`],
       ['an event assigned after the fact', (t: string) => `${t}\nexport const q = (p: { event: string }, e: string) => { p.event = e }\n`],

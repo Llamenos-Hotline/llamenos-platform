@@ -1,13 +1,19 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { execFile } from 'node:child_process'
-import { readFileSync } from 'node:fs'
+import { chmodSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
+import { join, resolve } from 'node:path'
 import {
-  buildReviewPayload, diffAnchors, realReviewerSession, realReviewIo, reviewEventFor, reviewRequest, submitReview,
-  type PostReviewInput, type PriorReview, type ReviewIo, type ReviewPayload, type ReviewerSession, type ReviewVerdict,
+  APPROVER_COMMAND_ENV, approverCommand, buildReviewPayload, diffAnchors, realReviewIo, realReviewIoWith, reviewEventFor, reviewRequest,
+  ReviewSubmitError, submitReview,
+  type PostReviewInput, type PriorReview, type ReviewIo, type ReviewPayload, type ReviewRequest, type ReviewVerdict, type RunResult,
 } from '../../orchestrator/src/review-submit.js'
 import { classesFromBody, classesFromFiles, reviewClasses } from '../../orchestrator/src/review-classes.js'
 import { TRUST_ANCHOR_APPROVERS, TRUST_ANCHOR_FILES } from '../../orchestrator/src/config.js'
+import { REPO } from '../../orchestrator/src/gh.js'
 import { fakeOperatorPat } from './fake-credentials.js'
+import { cleanupTmpDirs, tmpDir } from '../helpers/tmp.js'
+
+afterAll(cleanupTmpDirs)
 
 vi.mock('node:child_process', async (importOriginal) => {
   const real = await importOriginal<typeof import('node:child_process')>()
@@ -54,11 +60,28 @@ const input = (over: Partial<PostReviewInput> = {}): PostReviewInput => ({
   pr: '42', headSha: SHA, verifiedSha: SHA, treeSha: SHA, baseRef: 'main', diffComplete: true, verdict: 'PASS', text: NONE, diff: DIFF, changedFiles: ['apps/ios/Sources/Views/Foo.swift'], ...over,
 })
 
-/** What GitHub is asked to record: the event in the bytes that would be posted. */
-const eventOf = (p: ReviewPayload | undefined): string => {
-  if (p === undefined) throw new Error('nothing was posted')
-  return (JSON.parse(reviewRequest(p)) as { event: string }).event
+/** An approver command path, for the payloads that go through one. */
+const APPROVER = '/opt/llamenos-approver/submit-review'
+const VIA = { approver: APPROVER }
+
+interface Sent { via: ReviewRequest['via']; command: string; args: readonly string[]; pr: string; sha: string; event: string; body: string; comments: { path: string; line: number; side?: string; body: string }[] }
+
+/** What one submission asks for, read back from the request the way its receiver
+ *  reads it: the approver from its argv and stdin, GitHub from its JSON body. */
+function decode(r: ReviewRequest): Sent {
+  if (r.via === 'fleet') {
+    const pr = /\/pulls\/(\d+)\/reviews$/.exec(r.args[3] ?? '')?.[1] ?? ''
+    const j = JSON.parse(r.stdin) as { commit_id: string; event: string; body: string; comments: Sent['comments'] }
+    return { via: r.via, command: r.command, args: r.args, pr, sha: j.commit_id, event: j.event, body: j.body, comments: j.comments }
+  }
+  const flag = (f: string): string => r.args[r.args.indexOf(f) + 1] ?? ''
+  const json = r.args.includes('--comments-json')
+  const j = json ? JSON.parse(r.stdin) as { body: string; comments: Sent['comments'] } : { body: r.stdin, comments: [] }
+  return { via: r.via, command: r.command, args: r.args, pr: flag('--pr'), sha: flag('--sha'), event: flag('--event'), body: j.body, comments: j.comments }
 }
+const sentOf = (p: ReviewPayload): Sent => decode(reviewRequest(p, '42'))
+/** The event a composed review would be submitted with. */
+const eventOf = (p: ReviewPayload): string => sentOf(p).event
 
 describe('reviewEventFor — the one verdict-to-event table', () => {
   it.each([
@@ -73,13 +96,19 @@ describe('reviewEventFor — the one verdict-to-event table', () => {
     ['UNREADABLE', [], 'COMMENT'],
     ['UNREADABLE', ['security'], 'COMMENT'],
   ] as const)('%s with classes [%s] is %s', (verdict, classes, event) => {
-    expect(reviewEventFor(verdict, classes)).toBe(event)
+    expect(reviewEventFor(verdict, classes, true)).toBe(event)
   })
 
   it.each(['PASS', 'FAIL', 'UNREADABLE'] as const)(
     'a PR the reviewer identity authored is %s as a comment — GitHub refuses it an approval or a rejection', (verdict) => {
-      expect(reviewEventFor(verdict, [], true)).toBe('COMMENT')
+      expect(reviewEventFor(verdict, [], true, true)).toBe('COMMENT')
     })
+
+  // The #4171 ruling: without an approver command nothing approves or rejects.
+  it.each(['PASS', 'FAIL', 'UNREADABLE'] as const)('without an approver command, %s is a comment', (verdict) => {
+    expect(reviewEventFor(verdict, [], false)).toBe('COMMENT')
+    expect(reviewEventFor(verdict, ['security'], false)).toBe('COMMENT')
+  })
 })
 
 describe('review classes', () => {
@@ -177,18 +206,18 @@ describe('diffAnchors', () => {
 
 describe('buildReviewPayload', () => {
   it('pins the review to the reviewed head with commit_id', () => {
-    expect(buildReviewPayload(input(), []).commit_id).toBe(SHA)
+    expect(buildReviewPayload(input(), [], VIA).commit_id).toBe(SHA)
   })
 
   it('PASS with no findings approves, saying so', () => {
-    const p = buildReviewPayload(input(), [])
+    const p = buildReviewPayload(input(), [], VIA)
     expect(eventOf(p)).toBe('APPROVE')
     expect(p.body).toContain('**Approved**')
     expect(p.comments).toEqual([])
   })
 
   it('PASS in a gate class is comment-only and says the gate review approves', () => {
-    const p = buildReviewPayload(input(), ['supply-chain'])
+    const p = buildReviewPayload(input(), ['supply-chain'], VIA)
     expect(eventOf(p)).toBe('COMMENT')
     expect(p.body).toContain('comment only')
     expect(p.body).toContain('supply-chain')
@@ -196,7 +225,7 @@ describe('buildReviewPayload', () => {
   })
 
   it('FAIL requests changes; the finding on a changed line rides on the same review as an inline comment', () => {
-    const p = buildReviewPayload(input({ verdict: 'FAIL', text: FINDINGS }), [])
+    const p = buildReviewPayload(input({ verdict: 'FAIL', text: FINDINGS }), [], VIA)
     expect(eventOf(p)).toBe('REQUEST_CHANGES')
     expect(p.comments).toHaveLength(1)
     expect(p.comments[0]).toMatchObject({ path: 'src/a.ts', line: 2, side: 'RIGHT' })
@@ -205,7 +234,7 @@ describe('buildReviewPayload', () => {
   })
 
   it('numbers every finding in the body; one that is not on a diff line stays in the body alone', () => {
-    const p = buildReviewPayload(input({ verdict: 'FAIL', text: FINDINGS }), [])
+    const p = buildReviewPayload(input({ verdict: 'FAIL', text: FINDINGS }), [], VIA)
     expect(p.body).toContain('F1 issue (blocking): the guard is skipped')
     expect(p.body).toContain('F2 suggestion (non-blocking): rename the helper')
     expect(p.body).toContain('not a line this diff changes, so it stays in the body')
@@ -213,26 +242,26 @@ describe('buildReviewPayload', () => {
   })
 
   it('a verdict whose findings are not in the numbered format still posts, with its full text folded in the body', () => {
-    const p = buildReviewPayload(input({ verdict: 'FAIL', text: 'VERDICT: FAIL — nope' }), [])
+    const p = buildReviewPayload(input({ verdict: 'FAIL', text: 'VERDICT: FAIL — nope' }), [], VIA)
     expect(eventOf(p)).toBe('REQUEST_CHANGES')
     expect(p.comments).toEqual([])
     expect(p.body).toContain('VERDICT: FAIL — nope')
   })
 
   it('a PASS that cannot show what it checked is comment-only: bare verdict, or a question it needed answered', () => {
-    const bare = buildReviewPayload(input({ text: 'VERDICT: PASS' }), [])
+    const bare = buildReviewPayload(input({ text: 'VERDICT: PASS' }), [], VIA)
     expect(eventOf(bare)).toBe('COMMENT')
     expect(bare.body).toContain('cannot show')
     const question = [
       '## Findings', '', 'F1 question (non-blocking): is this intended?', '- path: src/a.ts:2', '- problem: unclear', '- fix: answer it',
     ].join('\n')
-    expect(eventOf(buildReviewPayload(input({ text: question }), []))).toBe('COMMENT')
+    expect(eventOf(buildReviewPayload(input({ text: question }), [], VIA))).toBe('COMMENT')
     // A FAIL is never softened by this: it still rejects.
-    expect(eventOf(buildReviewPayload(input({ verdict: 'FAIL', text: 'VERDICT: FAIL — nope' }), []))).toBe('REQUEST_CHANGES')
+    expect(eventOf(buildReviewPayload(input({ verdict: 'FAIL', text: 'VERDICT: FAIL — nope' }), [], VIA))).toBe('REQUEST_CHANGES')
   })
 
   it('UNREADABLE is comment-only and says plainly that no independent review happened', () => {
-    const p = buildReviewPayload(input({ verdict: 'UNREADABLE', text: '(reviewer engine was unreachable)' }), [])
+    const p = buildReviewPayload(input({ verdict: 'UNREADABLE', text: '(reviewer engine was unreachable)' }), [], VIA)
     expect(eventOf(p)).toBe('COMMENT')
     expect(p.body).toContain('No independent review happened')
     expect(p.body).toContain('(reviewer engine was unreachable)')
@@ -241,22 +270,45 @@ describe('buildReviewPayload', () => {
   })
 
   it('keeps the body under GitHub\'s limit', () => {
-    const p = buildReviewPayload(input({ verdict: 'FAIL', text: `${'x'.repeat(100_000)}\n${FINDINGS}` }), [])
-    const sent = JSON.parse(reviewRequest(p)) as { body: string }
+    const p = buildReviewPayload(input({ verdict: 'FAIL', text: `${'é'.repeat(100_000)}\n${FINDINGS}` }), [], VIA)
+    const sent = sentOf(p)
     expect(sent.body.length).toBeLessThan(65_536)
     expect(sent.body).toContain('truncated')
+    // The approver's contract caps stdin at 64 KiB, in bytes.
+    expect(Buffer.byteLength(reviewRequest(p, '42').stdin, 'utf8')).toBeLessThanOrEqual(64 * 1024)
+    expect(sent.body).not.toContain('\uFFFD')
   })
 })
 
-function fakeIo(over: { body?: string; author?: string; head?: string; base?: string; reviews?: PriorReview[]; trees?: Record<string, string>; post?: ReviewerSession['post'] } = {}): { io: ReviewIo; posts: { pr: string; payload: ReviewPayload }[] } {
-  const posts: { pr: string; payload: ReviewPayload }[] = []
+/** The error a submission rejected with; fails the test if it resolved. */
+async function rejection(p: Promise<unknown>): Promise<ReviewSubmitError> {
+  const e = await p.then(() => undefined, (err: unknown) => err)
+  expect(e).toBeInstanceOf(ReviewSubmitError)
+  return e as ReviewSubmitError
+}
+
+const OK: RunResult = { started: true, code: 0, signal: null, stderr: '' }
+
+interface FakeOver {
+  body?: string; author?: string; head?: string; base?: string; reviews?: PriorReview[]; trees?: Record<string, string>
+  /** The configured approver command; `null` for none. Defaults to one. */
+  approver?: string | null
+  fleetLogin?: string | Error
+  run?: (r: ReviewRequest) => RunResult
+}
+
+/** Every submission is recorded as its receiver would read it. */
+function fakeIo(over: FakeOver = {}): { io: ReviewIo; posts: Sent[] } {
+  const posts: Sent[] = []
   const io: ReviewIo = {
     readPr: async () => ({ body: over.body ?? '', author: over.author ?? 'llamenos-auto', head: over.head ?? SHA, base: over.base ?? 'main', reviews: over.reviews ?? [] }),
     treeOf: async (commit) => over.trees?.[commit] ?? `tree of ${commit}`,
-    reviewerSession: async () => ({
-      login: CODE_OWNER,
-      post: over.post ?? (async (pr, payload) => { posts.push({ pr, payload: structuredClone(payload) }) }),
-    }),
+    approver: () => over.approver === null ? undefined : over.approver ?? APPROVER,
+    fleetLogin: async () => {
+      if (over.fleetLogin instanceof Error) throw over.fleetLogin
+      return over.fleetLogin ?? 'llamenos-auto'
+    },
+    run: async (r) => { posts.push(decode(r)); return over.run?.(r) ?? OK },
   }
   return { io, posts }
 }
@@ -264,42 +316,60 @@ function fakeIo(over: { body?: string; author?: string; head?: string; base?: st
 describe('submitReview', () => {
   it.each([
     ['PASS', 'APPROVE'], ['FAIL', 'REQUEST_CHANGES'], ['UNREADABLE', 'COMMENT'],
-  ] as [ReviewVerdict, string][])('submits exactly one review for %s, as %s, pinned to the head', async (verdict, event) => {
+  ] as [ReviewVerdict, string][])('submits exactly one review for %s through the approver, as %s, pinned to the head', async (verdict, event) => {
     const { io, posts } = fakeIo()
     await submitReview(input({ verdict, text: verdict === 'FAIL' ? FINDINGS : NONE }), io)
     expect(posts).toHaveLength(1)
     expect(posts[0]?.pr).toBe('42')
-    expect(posts[0]?.payload.commit_id).toBe(SHA)
-    expect(eventOf(posts[0]?.payload)).toBe(event)
+    expect(posts[0]?.sha).toBe(SHA)
+    expect(posts[0]?.event).toBe(event)
+  })
+
+  it('hands the approver exactly the pinned SHA, in the argv its contract names, and the body on stdin', async () => {
+    const { io, posts } = fakeIo()
+    await submitReview(input(), io)
+    expect(posts).toHaveLength(1)
+    expect(posts[0]?.command).toBe(APPROVER)
+    expect(posts[0]?.args).toEqual(['--repo', REPO, '--pr', '42', '--sha', SHA, '--event', 'APPROVE'])
+    expect(posts[0]?.body).toContain('Advisory verdict: PASS')
+  })
+
+  it('hands inline comments to the approver as --comments-json, so the pass is still one review', async () => {
+    const { io, posts } = fakeIo()
+    await submitReview(input({ verdict: 'FAIL', text: FINDINGS }), io)
+    expect(posts).toHaveLength(1)
+    expect(posts[0]?.args).toEqual(['--repo', REPO, '--pr', '42', '--sha', SHA, '--event', 'REQUEST_CHANGES', '--comments-json'])
+    expect(posts[0]?.comments).toEqual([expect.objectContaining({ path: 'src/a.ts', line: 2, side: 'RIGHT' })])
+    expect(posts[0]?.body).toContain('F1 issue (blocking)')
   })
 
   it('downgrades a PASS to a comment for a path class the changed files put the PR in', async () => {
     const { io, posts } = fakeIo()
     await submitReview(input({ changedFiles: ['.github/workflows/ci.yml'] }), io)
-    expect(eventOf(posts[0]?.payload)).toBe('COMMENT')
+    expect(posts[0]?.event).toBe('COMMENT')
   })
 
   it('downgrades a PASS to a comment for a class the PR body adds, and never lifts one the paths imply', async () => {
     const added = fakeIo({ body: '## Review classes\n\nsecurity: auth' })
     await submitReview(input(), added.io)
-    expect(eventOf(added.posts[0]?.payload)).toBe('COMMENT')
+    expect(added.posts[0]?.event).toBe('COMMENT')
 
     const claimsNone = fakeIo({ body: '## Review classes\n\nnone' })
     await submitReview(input({ changedFiles: ['packages/crypto/src/hpke.rs'] }), claimsNone.io)
-    expect(eventOf(claimsNone.posts[0]?.payload)).toBe('COMMENT')
+    expect(claimsNone.posts[0]?.event).toBe('COMMENT')
   })
 
   it('never approves a head the review did not read: a moved head makes a PASS a comment, and a FAIL still rejects', async () => {
     const moved = fakeIo({ head: 'b'.repeat(40) })
     await submitReview(input(), moved.io)
-    expect(eventOf(moved.posts[0]?.payload)).toBe('COMMENT')
-    expect(moved.posts[0]?.payload.commit_id).toBe(SHA)
-    expect(moved.posts[0]?.payload.body).toContain('pushed to after this review read it')
+    expect(moved.posts[0]?.event).toBe('COMMENT')
+    expect(moved.posts[0]?.sha).toBe(SHA)
+    expect(moved.posts[0]?.body).toContain('pushed to after this review read it')
 
     const failed = fakeIo({ head: 'b'.repeat(40) })
     await submitReview(input({ verdict: 'FAIL', text: FINDINGS }), failed.io)
-    expect(eventOf(failed.posts[0]?.payload)).toBe('REQUEST_CHANGES')
-    expect(failed.posts[0]?.payload.commit_id).toBe(SHA)
+    expect(failed.posts[0]?.event).toBe('REQUEST_CHANGES')
+    expect(failed.posts[0]?.sha).toBe(SHA)
   })
 
   // F2 of the #4187 gate review. The case it names: the local branch is ahead of
@@ -309,9 +379,9 @@ describe('submitReview', () => {
     const LOCAL = 'b'.repeat(40)
     const { io, posts } = fakeIo({ head: LOCAL })
     await submitReview(input({ headSha: SHA, verifiedSha: LOCAL, treeSha: LOCAL }), io)
-    expect(eventOf(posts[0]?.payload)).toBe('COMMENT')
-    expect(posts[0]?.payload.commit_id).toBe(SHA)
-    expect(posts[0]?.payload.body).toContain('not all the same commit')
+    expect(posts[0]?.event).toBe('COMMENT')
+    expect(posts[0]?.sha).toBe(SHA)
+    expect(posts[0]?.body).toContain('not all the same commit')
   })
 
   it.each([
@@ -323,10 +393,10 @@ describe('submitReview', () => {
   ] as [string, Partial<PostReviewInput>][])('does not approve when %s, and a FAIL still rejects', async (_what, over) => {
     const pass = fakeIo()
     await submitReview(input(over), pass.io)
-    expect(eventOf(pass.posts[0]?.payload)).toBe('COMMENT')
+    expect(pass.posts[0]?.event).toBe('COMMENT')
     const fail = fakeIo()
     await submitReview(input({ ...over, verdict: 'FAIL', text: FINDINGS }), fail.io)
-    expect(eventOf(fail.posts[0]?.payload)).toBe('REQUEST_CHANGES')
+    expect(fail.posts[0]?.event).toBe('REQUEST_CHANGES')
   })
 
   const OLD = 'b'.repeat(40)
@@ -339,11 +409,11 @@ describe('submitReview', () => {
     ['on a commit with the same content', { reviews: [prior()], trees: { [SHA]: 't', [OLD]: 't' } }, 'COMMENT'],
     ['on an older commit since fixed', { reviews: [prior()] }, 'APPROVE'],
     ['on this commit, since dismissed', { reviews: [prior({ commit: SHA, state: 'DISMISSED' })] }, 'APPROVE'],
-  ] as [string, Parameters<typeof fakeIo>[0], string][])('a PASS after this loop requested changes %s', async (_what, over, event) => {
+  ] as [string, FakeOver, string][])('a PASS after this loop requested changes %s', async (_what, over, event) => {
     const { io, posts } = fakeIo(over)
     await submitReview(input(), io)
-    expect(eventOf(posts[0]?.payload)).toBe(event)
-    if (event === 'COMMENT') expect(posts[0]?.payload.body).toContain('already requested changes on this commit')
+    expect(posts[0]?.event).toBe(event)
+    if (event === 'COMMENT') expect(posts[0]?.body).toContain('already requested changes on this commit')
   })
 
   it('does not approve when the content of a rejected commit cannot be read', async () => {
@@ -352,8 +422,8 @@ describe('submitReview', () => {
     expect(posts).toEqual([])
   })
 
-  // The loop submits as the account the gate reviewer uses, so its APPROVE would
-  // replace that reviewer's change request.
+  // The approver submits as the account the gate reviewer uses, so its APPROVE
+  // would replace that reviewer's change request.
   const gate = (over: Partial<PriorReview> = {}): PriorReview => prior({ advisory: false, ...over })
   it.each([
     ['nothing else', []],
@@ -365,8 +435,8 @@ describe('submitReview', () => {
   ] as [string, PriorReview[]][])('never clears a change request the code owner wrote, when it is followed by %s', async (_what, later) => {
     const { io, posts } = fakeIo({ reviews: [gate(), ...later] })
     await submitReview(input(), io)
-    expect(eventOf(posts[0]?.payload)).toBe('COMMENT')
-    expect(posts[0]?.payload.body).toContain('does not clear it')
+    expect(posts[0]?.event).toBe('COMMENT')
+    expect(posts[0]?.body).toContain('does not clear it')
   })
 
   it.each([
@@ -375,51 +445,71 @@ describe('submitReview', () => {
   ] as [string, PriorReview[]][])('approves once the code owner\'s change request is %s', async (_what, reviews) => {
     const { io, posts } = fakeIo({ reviews })
     await submitReview(input(), io)
-    expect(eventOf(posts[0]?.payload)).toBe('APPROVE')
+    expect(posts[0]?.event).toBe('APPROVE')
   })
 
   it('does not approve a PR retargeted to another base since its diff was read', async () => {
     const { io, posts } = fakeIo({ base: 'release' })
     await submitReview(input(), io)
-    expect(eventOf(posts[0]?.payload)).toBe('COMMENT')
-    expect(posts[0]?.payload.body).toContain('different branch')
+    expect(posts[0]?.event).toBe('COMMENT')
+    expect(posts[0]?.body).toContain('different branch')
   })
 
   it('submits a PR the code owner authored as a comment — GitHub refuses it an approval', async () => {
     const { io, posts } = fakeIo({ author: CODE_OWNER.toUpperCase() })
     await submitReview(input(), io)
-    expect(eventOf(posts[0]?.payload)).toBe('COMMENT')
+    expect(posts[0]?.event).toBe('COMMENT')
   })
 
-  it('carries inline comments on the submitted review and posts nothing else', async () => {
-    const { io, posts } = fakeIo()
-    await submitReview(input({ verdict: 'FAIL', text: FINDINGS }), io)
+  it('retries ONCE without inline comments when GitHub refuses an anchor (exit 4), keeping the findings in the body', async () => {
+    const { io, posts } = fakeIo({ run: (r) => r.args.includes('--comments-json')
+      ? { started: true, code: 4, signal: null, stderr: 'gh: Unprocessable Entity (HTTP 422): Pull request review thread line must be part of the diff' }
+      : OK })
+    const sent = await submitReview(input({ verdict: 'FAIL', text: FINDINGS }), io)
+    expect(posts).toHaveLength(2)
+    expect(posts[1]?.comments).toEqual([])
+    expect(posts[1]?.args).not.toContain('--comments-json')
+    expect(posts[1]?.body).toContain('F1 issue (blocking)')
+    expect(sent.comments).toEqual([])
+  })
+
+  // The approver contract's exit codes: each is surfaced, never swallowed, and
+  // one that may have submitted is never retried.
+  it.each([
+    [2, false, /invalid/], [3, false, /head moved/], [4, false, /GitHub refused/], [5, false, /configuration or log/],
+    [6, true, /MAY have been submitted/], [7, true, /WAS submitted/], [1, true, /does not define/],
+  ] as [number, boolean, RegExp][])('surfaces approver exit %i, maybe-submitted %s, and does not retry it', async (code, maybe, what) => {
+    const { io, posts } = fakeIo({ run: () => ({ started: true, code, signal: null, stderr: 'from the approver' }) })
+    const err = await submitReview(input({ verdict: 'FAIL', text: FINDINGS }), io).catch((e: unknown) => e)
+    expect(err).toBeInstanceOf(ReviewSubmitError)
+    expect((err as ReviewSubmitError).exitCode).toBe(code)
+    expect((err as ReviewSubmitError).maybeSubmitted).toBe(maybe)
+    expect((err as Error).message).toMatch(what)
+    expect((err as Error).message).toContain(`exit ${code}`)
+    expect((err as Error).message).toContain('from the approver')
     expect(posts).toHaveLength(1)
-    expect(posts[0]?.payload.comments).toHaveLength(1)
   })
 
-  it('retries ONCE without inline comments when GitHub refuses an anchor, keeping the findings in the body', async () => {
-    const seen: ReviewPayload[] = []
-    const post: ReviewerSession['post'] = async (_pr, payload) => {
-      seen.push(structuredClone(payload))
-      if (payload.comments.length > 0) throw new Error('exit 1: gh: Unprocessable Entity (HTTP 422)')
-    }
-    await submitReview(input({ verdict: 'FAIL', text: FINDINGS }), fakeIo({ post }).io)
-    expect(seen).toHaveLength(2)
-    expect(seen[1]?.comments).toEqual([])
-    expect(seen[1]?.body).toContain('F1 issue (blocking)')
+  it('surfaces an approver killed by its timeout as maybe submitted, and does not retry it', async () => {
+    const { io, posts } = fakeIo({ run: () => ({ started: true, code: null, signal: 'SIGTERM', stderr: '' }) })
+    const err = await rejection(submitReview(input(), io))
+    expect(err.maybeSubmitted).toBe(true)
+    expect(err.message).toContain('killed (SIGTERM)')
+    expect(posts).toHaveLength(1)
   })
 
-  it('does not retry any other failure, so a review GitHub may have created is never duplicated', async () => {
-    const post = vi.fn(async () => { throw new Error('killed (SIGTERM): timeout') })
-    await expect(submitReview(input({ verdict: 'FAIL', text: FINDINGS }), fakeIo({ post }).io)).rejects.toThrow('timeout')
-    expect(post).toHaveBeenCalledTimes(1)
+  it('surfaces an approver that could not start as nothing submitted', async () => {
+    const { io } = fakeIo({ run: () => ({ started: false, code: null, signal: null, stderr: 'spawn ENOENT' }) })
+    const err = await rejection(submitReview(input(), io))
+    expect(err).toBeInstanceOf(ReviewSubmitError)
+    expect(err.maybeSubmitted).toBe(false)
+    expect(err.message).toContain('ENOENT')
   })
 
-  it('posts nothing when the reviewer identity cannot be established', async () => {
-    const readPr = vi.fn(async () => ({ body: '', author: 'llamenos-auto', head: SHA, base: 'main', reviews: [] }))
-    const io: ReviewIo = { readPr, treeOf: async (c) => c, reviewerSession: async () => { throw new Error('no stored gh login') } }
-    await expect(submitReview(input(), io)).rejects.toThrow('no stored gh login')
+  it('posts nothing when a configured approver command is unusable', async () => {
+    const { io, posts } = fakeIo()
+    await expect(submitReview(input(), { ...io, approver: () => { throw new Error(`${APPROVER_COMMAND_ENV} is set but unusable`) } })).rejects.toThrow('unusable')
+    expect(posts).toEqual([])
   })
 
   it.each(['abc', '12/../34', '', '1 2'])('refuses %j as a pull request number, before anything is read', async (pr) => {
@@ -441,6 +531,85 @@ describe('submitReview', () => {
   })
 })
 
+// The #4171 ruling on F5 of the #4187 gate review: with no approver command the
+// fleet's own account posts, and it neither approves nor requests changes.
+describe('submitReview without an approver command', () => {
+  const unconfigured = (over: FakeOver = {}) => fakeIo({ approver: null, ...over })
+
+  it('posts a PASS as ONE comment-only review from the fleet\'s own gh, pinned, with the verdict in the body', async () => {
+    const { io, posts } = unconfigured()
+    await submitReview(input(), io)
+    expect(posts).toHaveLength(1)
+    expect(posts[0]?.via).toBe('fleet')
+    expect(posts[0]?.command).toBe('gh')
+    expect(posts[0]?.args).toEqual(['api', '--method', 'POST', `repos/${REPO}/pulls/42/reviews`, '--input', '-'])
+    expect(posts[0]?.sha).toBe(SHA)
+    expect(posts[0]?.event).toBe('COMMENT')
+    expect(posts[0]?.body).toContain('Advisory verdict: PASS')
+    expect(posts[0]?.body).toContain('no approver command is configured')
+    expect(posts[0]?.body).not.toContain('**Approved**')
+  })
+
+  // Every state that would make a configured FAIL a REQUEST_CHANGES.
+  it.each([
+    ['plain', {}, {}],
+    ['in a class', { changedFiles: ['.github/workflows/ci.yml'] }, {}],
+    ['on a moved head', {}, { head: 'b'.repeat(40) }],
+    ['on a PR the code owner authored', {}, { author: CODE_OWNER }],
+  ] as [string, Partial<PostReviewInput>, FakeOver][])('never posts a FAIL as REQUEST_CHANGES (%s): a comment whose body says FAIL', async (_what, inOver, ioOver) => {
+    const { io, posts } = unconfigured(ioOver)
+    await submitReview(input({ verdict: 'FAIL', text: FINDINGS, ...inOver }), io)
+    expect(posts).toHaveLength(1)
+    expect(posts[0]?.event).toBe('COMMENT')
+    expect(posts[0]?.body).toContain('Advisory verdict: FAIL')
+    expect(posts[0]?.body).toContain('F1 issue (blocking)')
+    expect(posts[0]?.comments).toHaveLength(1)
+  })
+
+  it('posts UNREADABLE as a comment saying no independent review happened', async () => {
+    const { io, posts } = unconfigured()
+    await submitReview(input({ verdict: 'UNREADABLE', text: 'engine down' }), io)
+    expect(posts[0]?.event).toBe('COMMENT')
+    expect(posts[0]?.body).toContain('No independent review happened')
+  })
+
+  it.each(TRUST_ANCHOR_APPROVERS.flatMap((a) => [a, a.toUpperCase()]))('posts nothing when the fleet\'s own gh acts as the code owner %s', async (login) => {
+    const { io, posts } = unconfigured({ fleetLogin: login })
+    const err = await rejection(submitReview(input(), io))
+    expect(err).toBeInstanceOf(ReviewSubmitError)
+    expect(err.maybeSubmitted).toBe(false)
+    expect(err.message).toContain('code owner')
+    expect(posts).toEqual([])
+  })
+
+  it('posts nothing when which account the fleet\'s gh acts as cannot be told', async () => {
+    const { io, posts } = unconfigured({ fleetLogin: new Error('HTTP 401') })
+    await expect(submitReview(input(), io)).rejects.toThrow('401')
+    expect(posts).toEqual([])
+  })
+
+  it('surfaces a refused POST as nothing submitted, and a dropped one as maybe submitted; neither is retried', async () => {
+    const refused = unconfigured({ run: () => ({ started: true, code: 1, signal: null, stderr: 'gh: Not Found (HTTP 404)' }) })
+    const e1 = await rejection(submitReview(input(), refused.io))
+    expect(e1.maybeSubmitted).toBe(false)
+    expect(refused.posts).toHaveLength(1)
+    const dropped = unconfigured({ run: () => ({ started: true, code: 1, signal: null, stderr: 'read: connection reset by peer' }) })
+    const e2 = await rejection(submitReview(input(), dropped.io))
+    expect(e2.maybeSubmitted).toBe(true)
+    expect(e2.message).toContain('MAY have been submitted')
+    expect(dropped.posts).toHaveLength(1)
+  })
+
+  it('retries ONCE without inline comments when GitHub refuses an anchor with a 422', async () => {
+    const { io, posts } = unconfigured({ run: (r) => decode(r).comments.length > 0
+      ? { started: true, code: 1, signal: null, stderr: 'gh: Unprocessable Entity (HTTP 422)' } : OK })
+    await submitReview(input({ verdict: 'FAIL', text: FINDINGS }), io)
+    expect(posts).toHaveLength(2)
+    expect(posts[1]?.comments).toEqual([])
+    expect(posts[1]?.event).toBe('COMMENT')
+  })
+})
+
 // F6 of the #4187 gate review: the reviewer's own words are published.
 describe('nothing secret-shaped is published', () => {
   const LEAK = fakeOperatorPat()
@@ -451,20 +620,20 @@ describe('nothing secret-shaped is published', () => {
   ].join('\n')
 
   it.each(['FAIL', 'PASS'] as const)('scrubs the summary and every field of every finding on a %s', (verdict) => {
-    const p = buildReviewPayload(input({ verdict, text: leaky }), [])
+    const p = buildReviewPayload(input({ verdict, text: leaky }), [], VIA)
     expect(p.comments).toHaveLength(1)
-    expect(reviewRequest(p)).not.toContain(LEAK)
+    expect(JSON.stringify(reviewRequest(p, '42'))).not.toContain(LEAK)
     expect(p.comments[0]?.body).toContain('[redacted]')
     expect(p.body).toContain('F2 issue (blocking): second')
   })
 
   it('scrubs the reason of an UNREADABLE review', () => {
-    expect(reviewRequest(buildReviewPayload(input({ verdict: 'UNREADABLE', text: `engine said ${LEAK}` }), []))).not.toContain(LEAK)
+    expect(reviewRequest(buildReviewPayload(input({ verdict: 'UNREADABLE', text: `engine said ${LEAK}` }), [], VIA), '42').stdin).not.toContain(LEAK)
   })
 
   it('scrubs before the body is cut to length, so no part of a token survives at the cut', () => {
     for (let pad = 59_000; pad < 60_100; pad += 13) {
-      const sent = reviewRequest(buildReviewPayload(input({ verdict: 'FAIL', text: `${'x'.repeat(pad)} ${LEAK}` }), []))
+      const sent = reviewRequest(buildReviewPayload(input({ verdict: 'FAIL', text: `${'x'.repeat(pad)} ${LEAK}` }), [], VIA), '42').stdin
       expect(sent.includes(LEAK.slice(0, 12)), `pad ${pad}`).toBe(false)
     }
   })
@@ -475,7 +644,7 @@ describe('realReviewIo.readPr', () => {
   // The shape `gh pr view --json reviews` returns (gh 2.108.0, read from PR 4187).
   const view = { body: 'b', author: { login: 'llamenos-auto' }, headRefOid: SHA, baseRefName: 'main', reviews: [
     { author: { login: CODE_OWNER }, state: 'CHANGES_REQUESTED', body: 'Security gate: changes requested', commit: { oid: SHA } },
-    { author: { login: CODE_OWNER }, state: 'COMMENTED', body: buildReviewPayload(input(), []).body, commit: null },
+    { author: { login: CODE_OWNER }, state: 'COMMENTED', body: buildReviewPayload(input(), [], VIA).body, commit: null },
   ] }
 
   it('reports each prior review, and which ones this loop wrote', async () => {
@@ -492,71 +661,143 @@ describe('realReviewIo.readPr', () => {
   })
 })
 
-describe('realReviewerSession — the identity and its credential', () => {
-  const TOKEN = fakeOperatorPat()
-  beforeEach(() => { mockExecFile.mockReset() })
-
-  const asLogin = (login: string) => async () => ({ kind: 'login' as const, login })
-
-  it('reads the code owner\'s stored gh login, proves whose it is, and posts with it only in the child\'s environment', async () => {
-    mockExecFile.mockResolvedValue({ stdout: `${TOKEN}\n`, stderr: '' })
-    const session = await realReviewerSession(asLogin(CODE_OWNER))
-    expect(session.login).toBe(CODE_OWNER)
-    const authCall = mockExecFile.mock.calls[0] as [string, string[], { env: NodeJS.ProcessEnv }]
-    expect(authCall[1]).toEqual(['auth', 'token', '--user', CODE_OWNER])
-    expect(authCall[2].env['GH_TOKEN']).toBeUndefined()
-
-    await session.post('42', buildReviewPayload(input(), []))
-    const post = mockExecFile.mock.calls[1] as [string, string[], { env: NodeJS.ProcessEnv }]
-    expect(post[1].slice(0, 4)).toEqual(['api', '--method', 'POST', expect.stringMatching(/\/pulls\/42\/reviews$/)])
-    expect(post[1].join(' ')).not.toContain(TOKEN)
-    expect(post[2].env['GH_TOKEN']).toBe(TOKEN)
-    expect(process.env['GH_TOKEN']).not.toBe(TOKEN)
+// The real seams: no code path reads a keyring or the code owner's credential.
+describe('the real review io — no keyring, no code-owner credential', () => {
+  const FLEET_TOKEN = fakeOperatorPat('FleetBotTokenForTheAdvisoryPosts')
+  let dir: string
+  const saved = { PATH: process.env['PATH'], GH_TOKEN: process.env['GH_TOKEN'], GITHUB_TOKEN: process.env['GITHUB_TOKEN'] }
+  beforeEach(() => {
+    mockExecFile.mockReset()
+    dir = tmpDir('review-io-')
+  })
+  afterEach(() => {
+    for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete process.env[k]; else process.env[k] = v }
   })
 
-  it('refuses a credential that resolves to anyone but the code owner, without echoing it', async () => {
-    mockExecFile.mockResolvedValue({ stdout: TOKEN, stderr: '' })
-    const err = await realReviewerSession(asLogin('llamenos-auto')).catch((e: unknown) => e as Error)
-    expect(err).toBeInstanceOf(Error)
-    expect((err as Error).message).toContain('"llamenos-auto"')
-    expect((err as Error).message).not.toContain(TOKEN)
+  /** A program that records its argv, stdin and credential variables, then exits `code`. */
+  const recorder = (name: string, code = 0): string => {
+    const file = join(dir, name)
+    writeFileSync(file, [
+      '#!/bin/sh',
+      `printf '%s\\n' "$@" > "${dir}/${name}.argv"`,
+      `cat > "${dir}/${name}.stdin"`,
+      `printf 'GH_TOKEN=%s\\nGITHUB_TOKEN=%s\\n' "\${GH_TOKEN-unset}" "\${GITHUB_TOKEN-unset}" > "${dir}/${name}.env"`,
+      `echo "stderr from ${name}" >&2`,
+      `exit ${code}`,
+      '',
+    ].join('\n'))
+    chmodSync(file, 0o755)
+    return file
+  }
+  const read = (name: string, what: string): string => readFileSync(join(dir, `${name}.${what}`), 'utf8')
+  const view = { body: '', author: { login: 'llamenos-auto' }, headRefOid: SHA, baseRefName: 'main', reviews: [] }
+
+  it('runs the configured approver with exactly the pinned SHA, the body on stdin, and none of the fleet\'s credentials', async () => {
+    const approver = recorder('approver')
+    process.env['GH_TOKEN'] = FLEET_TOKEN
+    process.env['GITHUB_TOKEN'] = FLEET_TOKEN
+    mockExecFile.mockResolvedValue({ stdout: JSON.stringify(view), stderr: '' })
+    const resolve = vi.fn(async () => ({ kind: 'login' as const, login: 'llamenos-auto' }))
+    const io = { ...realReviewIoWith(resolve), approver: () => approver }
+    await submitReview(input(), io)
+    expect(read('approver', 'argv').trim().split('\n')).toEqual(['--repo', REPO, '--pr', '42', '--sha', SHA, '--event', 'APPROVE'])
+    expect(read('approver', 'stdin')).toContain('Advisory verdict: PASS')
+    expect(read('approver', 'env')).toBe('GH_TOKEN=unset\nGITHUB_TOKEN=unset\n')
+    // The approver path asks nobody whose credential anything is.
+    expect(resolve).not.toHaveBeenCalled()
+    for (const [, args] of mockExecFile.mock.calls as [string, string[]][]) expect(args.slice(0, 2)).not.toEqual(['auth', 'token'])
   })
 
-  it('refuses when whose credential it is cannot be established', async () => {
-    mockExecFile.mockResolvedValue({ stdout: TOKEN, stderr: '' })
-    const unresolved = async () => ({ kind: 'unresolved' as const, reason: `HTTP 401 for ${TOKEN}` })
-    const err = await realReviewerSession(unresolved).catch((e: unknown) => e as Error)
-    expect((err as Error).message).toMatch(/could not verify/)
-    expect((err as Error).message).not.toContain(TOKEN)
+  it('surfaces the real approver\'s exit code and stderr', async () => {
+    const approver = recorder('approver', 6)
+    mockExecFile.mockResolvedValue({ stdout: JSON.stringify(view), stderr: '' })
+    const io = { ...realReviewIoWith(async () => ({ kind: 'login' as const, login: 'llamenos-auto' })), approver: () => approver }
+    const err = await rejection(submitReview(input(), io))
+    expect(err.exitCode).toBe(6)
+    expect(err.maybeSubmitted).toBe(true)
+    expect(err.message).toContain('stderr from approver')
   })
 
-  it('names the missing login when the host holds none', async () => {
-    mockExecFile.mockRejectedValue(Object.assign(new Error('no oauth token found'), { code: 1 }))
-    await expect(realReviewerSession(asLogin(CODE_OWNER))).rejects.toThrow(`no stored gh login for the code-owner reviewer ${CODE_OWNER}`)
+  it('without an approver, posts as the fleet\'s own gh: asks whose its OWN token is, and posts a COMMENT with it', async () => {
+    recorder('gh')
+    process.env['PATH'] = `${dir}:${saved.PATH ?? ''}`
+    process.env['GH_TOKEN'] = FLEET_TOKEN
+    mockExecFile.mockResolvedValue({ stdout: JSON.stringify(view), stderr: '' })
+    const asked: (string | undefined)[] = []
+    const io = { ...realReviewIoWith(async (t) => { asked.push(t); return { kind: 'login' as const, login: 'llamenos-auto' } }), approver: () => undefined }
+    await submitReview(input({ verdict: 'FAIL', text: FINDINGS }), io)
+    expect(asked).toEqual([FLEET_TOKEN])
+    expect(read('gh', 'argv').trim().split('\n')).toEqual(['api', '--method', 'POST', `repos/${REPO}/pulls/42/reviews`, '--input', '-'])
+    const sent = JSON.parse(read('gh', 'stdin')) as { commit_id: string; event: string; body: string }
+    expect(sent).toMatchObject({ commit_id: SHA, event: 'COMMENT' })
+    expect(sent.body).toContain('Advisory verdict: FAIL')
+    expect(read('gh', 'env')).toContain(`GH_TOKEN=${FLEET_TOKEN}`)
+    for (const [, args] of mockExecFile.mock.calls as [string, string[]][]) expect(args[0]).not.toBe('auth')
   })
 
-  it('scrubs the credential out of a failed post', async () => {
-    mockExecFile.mockResolvedValueOnce({ stdout: TOKEN, stderr: '' })
-    const session = await realReviewerSession(asLogin(CODE_OWNER))
-    mockExecFile.mockRejectedValueOnce(Object.assign(new Error('boom'), { code: 1, stderr: `bad credentials ${TOKEN}` }))
-    const err = await session.post('42', buildReviewPayload(input(), [])).catch((e: unknown) => e as Error)
-    expect((err as Error).message).toContain('bad credentials')
-    expect((err as Error).message).not.toContain(TOKEN)
+  it('names no keyring read and no code-owner credential anywhere in the submission file', () => {
+    // Code only: the file's comments say what it does NOT read.
+    const src = readFileSync(resolve(import.meta.dirname, '../../orchestrator/src/review-submit.ts'), 'utf8')
+      .split('\n').filter((l) => !/^\s*(?:\/\/|\/?\*)/.test(l)).join('\n')
+    expect(src).toContain('spawn(request.command')
+    expect(src).not.toMatch(/['"]auth['"]\s*,\s*['"]token['"]|\bauth\s+token\b|keyring|keytar|secret-tool|security find-generic-password/i)
+    expect(src).not.toMatch(/GH_TOKEN\s*:/)
+  })
+})
+
+describe('approverCommand — where the approver is configured', () => {
+  let dir: string
+  beforeEach(() => { dir = tmpDir('approver-') })
+  const program = (mode: number, name = 'approve'): string => {
+    const f = join(dir, name)
+    writeFileSync(f, '#!/bin/sh\nexit 0\n')
+    chmodSync(f, mode)
+    return f
+  }
+  const env = (v: string | undefined): NodeJS.ProcessEnv => (v === undefined ? {} : { [APPROVER_COMMAND_ENV]: v })
+  const CHECKOUT = resolve(import.meta.dirname, '..', '..')
+
+  it('is none when the variable is unset or empty', () => {
+    expect(approverCommand(env(undefined), CHECKOUT)).toBeUndefined()
+    expect(approverCommand(env('  '), CHECKOUT)).toBeUndefined()
   })
 
-  it('scrubs the credential itself, whatever its shape, from the bytes it posts', async () => {
-    const ODD = 'a-credential-with-no-known-shape'
-    let sent = ''
-    mockExecFile.mockImplementation(async (_cmd: string, args: string[]) => {
-      if (args[0] === 'auth') return { stdout: ODD, stderr: '' }
-      sent = readFileSync(args[args.indexOf('--input') + 1] as string, 'utf8')
-      return { stdout: '', stderr: '' }
-    })
-    const session = await realReviewerSession(asLogin(CODE_OWNER))
-    await session.post('42', buildReviewPayload(input({ verdict: 'FAIL', text: FINDINGS.replaceAll('guard', ODD) }), []))
-    const body = JSON.parse(sent) as { event: string; comments: unknown[] }
-    expect(body.event).toBe('REQUEST_CHANGES')
-    expect(body.comments).toHaveLength(1)
-    expect(sent).not.toContain(ODD)
+  it('accepts an absolute path to an executable that only its owner can write', () => {
+    const f = program(0o755)
+    expect(approverCommand(env(f), CHECKOUT)).toBe(f)
+  })
+
+  it.each([
+    ['a relative path', () => 'bin/approve', /absolute path/],
+    ['a missing file', () => '/nonexistent/approve', /does not exist/],
+    ['a group-writable file', () => program(0o775), /writable by its group or others/],
+    ['a world-writable file', () => program(0o757), /writable by its group or others/],
+    ['a file that is not executable', () => program(0o644), /not executable/],
+    ['a directory', () => dir, /not a regular file/],
+  ] as [string, () => string, RegExp][])('refuses %s', (_what, value, why) => {
+    expect(() => approverCommand(env(value()), CHECKOUT)).toThrow(why)
+  })
+
+  it('refuses a program inside the fleet checkout, which pull requests change', () => {
+    const f = program(0o755)
+    expect(() => approverCommand(env(f), dir)).toThrow(/inside the fleet checkout/)
+    expect(() => approverCommand(env(join(CHECKOUT, 'orchestrator/bin/llamenos-fleet')), CHECKOUT)).toThrow(/inside the fleet checkout/)
+  })
+
+  it('is left unset by every systemd unit the fleet installs', () => {
+    const units = resolve(CHECKOUT, 'orchestrator/systemd')
+    for (const f of readdirSync(units)) expect(readFileSync(join(units, f), 'utf8'), f).not.toContain(APPROVER_COMMAND_ENV)
+  })
+
+  it('is read by the real io from the environment', () => {
+    const saved = process.env[APPROVER_COMMAND_ENV]
+    try {
+      delete process.env[APPROVER_COMMAND_ENV]
+      expect(realReviewIo.approver()).toBeUndefined()
+      process.env[APPROVER_COMMAND_ENV] = 'relative'
+      expect(() => realReviewIo.approver()).toThrow(/absolute path/)
+    } finally {
+      if (saved === undefined) delete process.env[APPROVER_COMMAND_ENV]; else process.env[APPROVER_COMMAND_ENV] = saved
+    }
   })
 })
