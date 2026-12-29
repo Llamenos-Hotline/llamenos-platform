@@ -12,7 +12,7 @@ import {
   banDigestBlindEvaluate,
 } from '@llamenos/crypto/ffi'
 import { hexToBytes, bytesToHex, utf8ToBytes } from '@shared/encoding'
-import { LABEL_CONTACT_ID, LABEL_STORAGE_CREDENTIAL_WRAP, LABEL_AUDIT_USER_KEY_SERVER_SEAL, LABEL_AUDIT_DETAILS, HMAC_PHONE_PREFIX, HMAC_IP_PREFIX, HMAC_KEYID_PREFIX, LABEL_CALLER_NUMBER_SEAL, LABEL_CALL_RECORDING_SEAL, LABEL_USER_PHONE_SEAL, LABEL_DEVICE_PUSH_TOKEN_SEAL, LABEL_USER_NAME_SEAL, LABEL_INVITE_CONTACT_SEAL, LABEL_DEVICE_NAME_SEAL, LABEL_BAN_KEY_FINGERPRINT } from '@shared/crypto-labels'
+import { LABEL_CONTACT_ID, LABEL_STORAGE_CREDENTIAL_WRAP, LABEL_AUDIT_USER_KEY_SERVER_SEAL, LABEL_AUDIT_DETAILS, HMAC_PHONE_PREFIX, HMAC_IP_PREFIX, HMAC_ERASED_ACTOR_PREFIX, LABEL_CALLER_NUMBER_SEAL, LABEL_CALL_RECORDING_SEAL, LABEL_USER_PHONE_SEAL, LABEL_DEVICE_PUSH_TOKEN_SEAL, LABEL_USER_NAME_SEAL, LABEL_INVITE_CONTACT_SEAL, LABEL_DEVICE_NAME_SEAL, LABEL_BAN_KEY_FINGERPRINT } from '@shared/crypto-labels'
 import type { RecipientEnvelope } from '@shared/types'
 import { assertNeverScope, hubScope, PLATFORM_SCOPE, type OwnerScope } from '@shared/owner-scope'
 
@@ -151,13 +151,13 @@ export function hashIP(ip: string, secret: string): string {
 
 /**
  * The durable marker an erased account leaves in `erased_actors` once its user row
- * is gone (#3672): HMAC-SHA256(HMAC_SECRET, HMAC_KEYID_PREFIX || pubkey), full 256 bits.
+ * is gone (#3672): HMAC-SHA256(HMAC_SECRET, HMAC_ERASED_ACTOR_PREFIX || pubkey), full 256 bits.
  * Keyed, so the table holds nothing from which the pubkey the erasure removed can be
  * recovered or a guess confirmed without the secret; deterministic, so the erased check
  * can look it up. Rotating HMAC_SECRET orphans existing markers.
  */
 export function erasedActorMarker(pubkey: string, secret: string): string {
-  return bytesToHex(hmacSha256(secretToKey(secret), utf8ToBytes(`${HMAC_KEYID_PREFIX}${pubkey}`)))
+  return bytesToHex(hmacSha256(secretToKey(secret), utf8ToBytes(`${HMAC_ERASED_ACTOR_PREFIX}${pubkey}`)))
 }
 
 // --- Server-Side Symmetric Encryption (Tier 1) ---

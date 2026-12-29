@@ -224,6 +224,7 @@ All domain separation labels are defined in `packages/protocol/crypto-labels.jso
 | 77–79 | Role/hub/team encryption | `LABEL_PLATFORM_ROLE_NAME_ENCRYPT`, `LABEL_PLATFORM_ROLE_DESC_ENCRYPT`, `LABEL_HUB_ROLE_ENCRYPT` |
 | 80 | SAS emoji (EP02) | `LABEL_SAS_DERIVE` |
 | 85–87 | Org structure encryption | `LABEL_TEAM_ENCRYPT`, `LABEL_TAG_ENCRYPT`, `LABEL_ENTITY_TYPE_DEFINITION` |
+| 137 | Erased-actor marker | `HMAC_ERASED_ACTOR_PREFIX` (server-keyed HMAC of a deleted account's pubkey, so it stays erased) |
 
 **Rule**: Never use raw string literals for crypto contexts. Always use the generated label constants.
 
