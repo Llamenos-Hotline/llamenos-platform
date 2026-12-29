@@ -107,8 +107,7 @@ data class ErasureRequestEntry(
 
 data class RetentionCategoryEntry(
     val category: String,
-    var retentionDays: Int?,
-    val minRetentionDays: Int? = null,
+    val retentionDays: Int,
 )
 
 private fun RetentionSettingsResponse.toEntries(): List<RetentionCategoryEntry> =
@@ -1770,7 +1769,7 @@ class AdminViewModel @Inject constructor(
         }
     }
 
-    fun updateRetentionDays(category: String, days: Int?) {
+    fun updateRetentionDays(category: String, days: Int) {
         _uiState.update { state ->
             val updated = state.retentionCategories.map { entry ->
                 if (entry.category == category) entry.copy(retentionDays = days)
@@ -1786,13 +1785,11 @@ class AdminViewModel @Inject constructor(
             _uiState.update { it.copy(isSavingRetention = true, retentionError = null) }
             try {
                 val body = UpdateRetentionBody(
-                    settings = _uiState.value.retentionCategories.mapNotNull { entry ->
-                        entry.retentionDays?.let { days ->
-                            UpdateRetentionBodySetting(
-                                category = SharedRetentionFloorsResponseCategory.entries.first { it.value == entry.category },
-                                retentionDays = days,
-                            )
-                        }
+                    settings = _uiState.value.retentionCategories.map { entry ->
+                        UpdateRetentionBodySetting(
+                            category = SharedRetentionFloorsResponseCategory.entries.first { it.value == entry.category },
+                            retentionDays = entry.retentionDays,
+                        )
                     },
                 )
                 val saved = apiService.request<RetentionSettingsResponse>(

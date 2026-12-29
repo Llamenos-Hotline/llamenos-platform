@@ -1,8 +1,8 @@
 import SwiftUI
 
 /// Admin view for configuring per-hub data retention periods.
-/// Each category (call records, notes, messages, audit log) can have an
-/// independent retention period. Platform floors enforce minimums.
+/// Each category the hub holds has its own retention period; the platform's
+/// floor and maximum are enforced by the server.
 struct RetentionSettingsView: View {
     @Bindable var viewModel: AdminViewModel
     @Environment(HubContext.self) private var hubContext
@@ -77,56 +77,28 @@ struct RetentionSettingsView: View {
 struct AppRetentionCategoryRow: View {
     @Binding var category: AppRetentionCategory
 
-    @State private var isEnabled: Bool = false
     @State private var daysText: String = ""
 
     var body: some View {
         Section(header: Text(category.categoryDisplay)) {
-            Toggle(
-                NSLocalizedString("retention_enable_purge", comment: "Enable automatic purge"),
-                isOn: $isEnabled
-            )
-            .onChange(of: isEnabled) { _, newValue in
-                if !newValue {
-                    category.retentionDays = nil
-                } else {
-                    category.retentionDays = category.minRetentionDays ?? 90
-                    daysText = "\(category.retentionDays ?? 90)"
-                }
-            }
-
-            if isEnabled {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(NSLocalizedString("retention_retention_days", comment: "Retention Period (days)"))
-                        .font(.brand(.caption))
-                        .foregroundStyle(.secondary)
-
-                    TextField("90", text: $daysText)
-                        .keyboardType(.numberPad)
-                        .onChange(of: daysText) { _, newValue in
-                            if let days = Int(newValue) {
-                                category.retentionDays = max(days, category.minRetentionDays ?? 30)
-                            }
-                        }
-                        .accessibilityIdentifier("retention-days-\(category.category)")
-                }
-
-                if let floor = category.minRetentionDays {
-                    Text(L10n.format(
-                        "retention_min_days",
-                        comment: "Minimum: %d days (platform floor)",
-                        floor
-                    ))
+            // The server has no "no purge" state and owns the floor: it refuses a value below it.
+            VStack(alignment: .leading, spacing: 4) {
+                Text(NSLocalizedString("retention_retention_days", comment: "Retention Period (days)"))
                     .font(.brand(.caption))
-                    .foregroundStyle(.orange)
-                }
+                    .foregroundStyle(.secondary)
+
+                TextField("90", text: $daysText)
+                    .keyboardType(.numberPad)
+                    .onChange(of: daysText) { _, newValue in
+                        if let days = Int(newValue) {
+                            category.retentionDays = days
+                        }
+                    }
+                    .accessibilityIdentifier("retention-days-\(category.category)")
             }
         }
         .onAppear {
-            isEnabled = category.retentionDays != nil
-            if let days = category.retentionDays {
-                daysText = "\(days)"
-            }
+            daysText = "\(category.retentionDays)"
         }
     }
 }

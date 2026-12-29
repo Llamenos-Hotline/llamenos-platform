@@ -1400,10 +1400,9 @@ final class AdminViewModel {
 
         do {
             let body = UpdateRetentionBody(settings: retentionSettings.compactMap { row in
-                guard let days = row.retentionDays,
-                      let category = SharedRetentionFloorsResponseCategory(rawValue: row.category)
-                else { return nil }
-                return UpdateRetentionBodySetting(category: category, retentionDays: days)
+                SharedRetentionFloorsResponseCategory(rawValue: row.category).map {
+                    UpdateRetentionBodySetting(category: $0, retentionDays: row.retentionDays)
+                }
             })
             let saved: RetentionSettingsResponse = try await apiService.request(
                 method: "PATCH",
@@ -1625,13 +1624,12 @@ struct ImmediateErasureRequest: Codable, Sendable {
 struct AppRetentionCategory: Identifiable, Sendable {
     var id: String { category }
     let category: String
-    var retentionDays: Int?
-    let minRetentionDays: Int?
+    var retentionDays: Int
 
     /// The screen's rows for what a hub holds: the server's `settings`, one row per category.
     static func rows(_ response: RetentionSettingsResponse) -> [AppRetentionCategory] {
         response.settings.map {
-            AppRetentionCategory(category: $0.category.rawValue, retentionDays: $0.retentionDays, minRetentionDays: nil)
+            AppRetentionCategory(category: $0.category.rawValue, retentionDays: $0.retentionDays)
         }
     }
 
