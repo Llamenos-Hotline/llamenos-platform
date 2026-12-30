@@ -21,7 +21,7 @@ describe('checkReleaseFreeze — the operator switch that stops automatic arming
     const file = join(tmpDir('freeze-'), 'freeze')
     writeFileSync(file, '')
     const freeze = checkReleaseFreeze(at(file))
-    expect(freeze.frozen).toBe(true)
+    expect(freeze).toMatchObject({ frozen: true, cause: 'set' })
     expect(freeze.frozen && freeze.why).toContain(file)
   })
 
@@ -35,15 +35,15 @@ describe('checkReleaseFreeze — the operator switch that stops automatic arming
     mkdirSync(sub)
     const dangling = join(dir, 'freeze-link')
     symlinkSync(join(dir, 'nowhere'), dangling)
-    expect(checkReleaseFreeze(at(sub)).frozen).toBe(true)
-    expect(checkReleaseFreeze(at(dangling)).frozen).toBe(true)
+    expect(checkReleaseFreeze(at(sub))).toMatchObject({ frozen: true, cause: 'set' })
+    expect(checkReleaseFreeze(at(dangling))).toMatchObject({ frozen: true, cause: 'set' })
   })
 
   it('configured but unreadable counts as set: a missing directory, a file as a directory, a relative path', () => {
     const dir = tmpDir('freeze-')
     writeFileSync(join(dir, 'plain'), '')
     for (const path of [join(dir, 'no-such-dir', 'freeze'), join(dir, 'plain', 'freeze'), 'freeze', '~/freeze']) {
-      expect(checkReleaseFreeze(at(path)).frozen, path).toBe(true)
+      expect(checkReleaseFreeze(at(path)), path).toMatchObject({ frozen: true, cause: 'unreadable' })
     }
   })
 
@@ -54,7 +54,7 @@ describe('checkReleaseFreeze — the operator switch that stops automatic arming
     chmodSync(dir, 0o000)
     try {
       const freeze = checkReleaseFreeze(at(join(dir, 'freeze')))
-      expect(freeze.frozen).toBe(true)
+      expect(freeze).toMatchObject({ frozen: true, cause: 'unreadable' })
       expect(freeze.frozen && freeze.why).toContain('EACCES')
     } finally {
       chmodSync(dir, 0o700)
@@ -63,7 +63,10 @@ describe('checkReleaseFreeze — the operator switch that stops automatic arming
 
   it('status says which it is, in the line the watchdog reads', () => {
     expect(releaseFreezeStatusLine({ frozen: false })).toBe('release freeze: none')
-    expect(releaseFreezeStatusLine({ frozen: true, why: 'because' })).toBe('release freeze: set — because')
+    expect(releaseFreezeStatusLine({ frozen: true, cause: 'set', why: 'because' })).toBe('release freeze: set — because')
+    // Not a `set` prefix: the watchdog must not take a broken setting for a freeze someone asked for.
+    expect(releaseFreezeStatusLine({ frozen: true, cause: 'unreadable', why: 'because' }))
+      .toBe('release freeze: unreadable, so treated as set — because')
   })
 
   it('`llamenos-fleet status` prints it — the watchdog reads that output', () => {

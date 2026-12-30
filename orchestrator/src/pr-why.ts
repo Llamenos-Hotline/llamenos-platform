@@ -86,6 +86,7 @@ import {
 } from './missing-checks.js'
 import { QUEUE_CLEARED_LABEL, laneIdFromBranch } from './ci.js'
 import { parseQueueBranch } from './queue-sweep.js'
+import { checkReleaseFreeze, type ReleaseFreeze } from './release-freeze.js'
 
 // ---------------------------------------------------------------------------
 // The read-only runner
@@ -216,6 +217,8 @@ export interface PrWhyFacts {
   rollup: Observed<CheckRollup>
   /** The head re-read AFTER every other read. */
   headAfter: Observed<string>
+  /** The operator's release freeze (#4266): under one, no remedy says to arm. */
+  freeze: ReleaseFreeze
 }
 
 /**
@@ -450,6 +453,11 @@ export function diagnosePrWhy(facts: PrWhyFacts): PrWhyReport {
     autoMerge: s.autoMergeRequest === null ? 'not armed' : `armed ${s.autoMergeRequest.enabledAt} by ${s.autoMergeRequest.enabledBy}`,
   }
   const v: Verdict[] = []
+  // Stands in for every arming step. The freeze's reason carries the operator's
+  // path, so `status` is where to read it, not this report.
+  const noArming = facts.freeze.frozen
+    ? 'do not arm while a release freeze is set (llamenos-fleet status shows it)'
+    : undefined
   const done = (): PrWhyReport => ({ pr: facts.pr, summary, verdicts: rank(v) })
   const finishWithNotes = (): PrWhyReport => {
     const guard = fleetGuardVerdict(s)
@@ -508,7 +516,7 @@ export function diagnosePrWhy(facts: PrWhyFacts): PrWhyReport {
         severity: 'blocker',
         evidence,
         remedy: `read the failing merge_group run (gh run list --event merge_group --branch gh-readonly-queue/${s.baseRefName}/pr-${s.number}-<base>); ` +
-          'GitHub ejects the entry — fix the cause, then re-arm',
+          `GitHub ejects the entry — fix the cause, ${noArming === undefined ? 'then re-arm' : `and ${noArming}`}`,
       })
     } else {
       v.push({ name: 'queued-ok', severity: 'ok', evidence, remedy: 'wait — the queue owns it now' })
@@ -569,14 +577,17 @@ export function diagnosePrWhy(facts: PrWhyFacts): PrWhyReport {
         name: 'automerge-stale',
         severity: 'blocker',
         evidence: [...evidence, `autoMergeRequest armed ${s.autoMergeRequest.enabledAt} by ${s.autoMergeRequest.enabledBy} (${s.autoMergeRequest.mergeMethod}) — GitHub never re-evaluates it, and re-arming is a no-op while it stands`],
-        remedy: `gh pr merge ${s.number} --disable-auto; confirm gh pr view ${s.number} --json autoMergeRequest reads null; then gh pr merge ${s.number} --auto --squash`,
+        remedy: `gh pr merge ${s.number} --disable-auto; confirm gh pr view ${s.number} --json autoMergeRequest reads null; ` +
+          (noArming ?? `then gh pr merge ${s.number} --auto --squash`),
       })
     } else {
       v.push({
         name: 'not-queued',
         severity: 'blocker',
         evidence: [...evidence, 'autoMergeRequest=null — nothing is armed'],
-        remedy: `gh pr merge ${s.number} --auto --squash`,
+        remedy: noArming === undefined
+          ? `gh pr merge ${s.number} --auto --squash`
+          : `${noArming} — once it is lifted, queue-feed arms this PR if it qualifies`,
       })
     }
     return finishWithNotes()
@@ -843,6 +854,8 @@ export interface PrWhyDeps {
   readLiveQueueRuns(): Promise<LiveQueueRun[]>
   /** THROWS on failure. `null` when the branch has no CODEOWNERS. */
   readCodeOwners(branch: string): Promise<string | null>
+  /** The operator's release freeze (release-freeze.ts). */
+  checkReleaseFreeze(): ReleaseFreeze
   /** The `missing-checks` fetchers this command composes with. */
   checks: MissingChecksDeps
   sleep?(ms: number): Promise<void>
@@ -873,9 +886,10 @@ export async function gatherPrWhyFacts(deps: PrWhyDeps, pr: number): Promise<PrW
     state = await observe(() => deps.readPr(pr))
   }
   const skipped = 'not read — the PR itself was unreadable or is not open'
+  const freeze = deps.checkReleaseFreeze()
   if (!state.ok || state.value.state !== 'OPEN') {
     return {
-      pr, state,
+      pr, state, freeze,
       ruleset: notRead(skipped), codeOwners: notRead(skipped), files: notRead(skipped),
       checks: notRead(skipped), queueRuns: notRead(skipped), rollup: notRead(skipped), headAfter: notRead(skipped),
     }
@@ -910,7 +924,7 @@ export async function gatherPrWhyFacts(deps: PrWhyDeps, pr: number): Promise<PrW
   const checks: Observed<HeadDiagnosis> = diagnosis.ok ? { ok: true, value: diagnosis.diagnosis } : { ok: false, reason: diagnosis.reason }
 
   const headAfter = await observe(() => deps.readHead(pr))
-  return { pr, state, ruleset: rulesetRead, codeOwners, files, checks, queueRuns, rollup, headAfter }
+  return { pr, state, ruleset: rulesetRead, codeOwners, files, checks, queueRuns, rollup, headAfter, freeze }
 }
 
 const PR_QUERY = `
@@ -1174,6 +1188,7 @@ export function defaultPrWhyDeps(): PrWhyDeps {
       '-f', `owner=${owner ?? ''}`, '-f', `repo=${name ?? ''}`,
       '-f', `github=${branch}:.github/CODEOWNERS`, '-f', `root=${branch}:CODEOWNERS`, '-f', `docs=${branch}:docs/CODEOWNERS`,
     ])) as CodeOwnersResponse),
+    checkReleaseFreeze,
     // The composed `missing-checks` reads run through the SAME read-only
     // runner — the guard covers this command's whole path, not its own file.
     checks: defaultMissingChecksDeps(ghRead),

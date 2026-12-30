@@ -121,7 +121,7 @@ describe('armAutoMergeWithQueueClearance — every arm clears a fleet PR for the
     const reads: string[] = []
     const frozen: ArmAutoMergeDeps = {
       ...deps,
-      checkReleaseFreeze: () => ({ frozen: true, why: 'FILE=/srv/freeze exists' }),
+      checkReleaseFreeze: () => ({ frozen: true, cause: 'set', why: 'FILE=/srv/freeze exists' }),
       readPr: async (n) => { reads.push(n); return deps.readPr(n) },
       log: (m) => { logs.push(m) },
     }
@@ -139,7 +139,7 @@ describe('armAutoMergeWithQueueClearance — every arm clears a fleet PR for the
     let frozen = true
     const switched: ArmAutoMergeDeps = {
       ...deps,
-      checkReleaseFreeze: () => (frozen ? { frozen: true, why: 'x' } : { frozen: false }),
+      checkReleaseFreeze: () => (frozen ? { frozen: true, cause: 'set', why: 'x' } : { frozen: false }),
     }
     await expect(armAutoMergeWithQueueClearance('9', switched)).rejects.toThrow(ReleaseFrozenError)
     frozen = false

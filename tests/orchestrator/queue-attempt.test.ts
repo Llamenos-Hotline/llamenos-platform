@@ -642,7 +642,7 @@ describe('queue-feed + the infra discriminator — the five cases', () => {
   it('a release freeze landing mid-pass records no re-queue, so the one allowance survives it (#4266)', async () => {
     const h = harness(LIVE_2467)
     let frozen = false
-    h.deps.checkReleaseFreeze = () => (frozen ? { frozen: true, why: 'x' } : { frozen: false })
+    h.deps.checkReleaseFreeze = () => (frozen ? { frozen: true, cause: 'set', why: 'x' } : { frozen: false })
     h.deps.platformFlags = async () => { frozen = true; return BACKEND }
     await runQueueFeedWith(h.deps)
     expect(h.posted).toEqual([])

@@ -100,7 +100,8 @@ FLEET_RELEASE_FREEZE_FILE=$HOME/.llamenos-release-freeze
 
 **Set it** with `touch ~/.llamenos-release-freeze`; **lift it** by removing the
 file. The file is looked for at every arm, so both take effect at once,
-including on a pass already running. Its contents are not read. The
+including on a pass already running; an arm already in progress when the file
+appears may still complete. Its contents are not read. The
 `llamenos-fleet` wrapper is what loads `~/.llamenos-fleet/env`: a fleet command
 run as `bun run fleet …` sees the setting only if your shell exports it.
 
@@ -111,12 +112,19 @@ While it is set:
   the PR gets the usual "could not be armed" comment (without the path).
   `queue-feed` arms such a PR after the freeze is lifted.
 - `llamenos-fleet status` shows `release freeze: set`, with the reason.
+- `llamenos-fleet pr-why` does not suggest arming.
 - The watchdog does not report a merge drought or unqueued mergeable PRs, which
-  are expected then. Its other checks are unchanged.
+  are expected then. Its other checks are unchanged. Its repair brief carries
+  neither the path nor the reason.
 
-A configured freeze that cannot be read counts as **set**: a relative path, a
-directory that is missing or not searchable, or any other error. Check `status`
-after configuring it.
+A configured path that cannot be read counts as **set**: a relative path, a
+directory that is missing or not searchable, or any other error. Arming stops,
+`status` shows `release freeze: unreadable, so treated as set`, and the watchdog
+reports it as a failure with its stall checks still on.
+
+That covers the configured path, not the setting itself. If
+`~/.llamenos-fleet/env` is lost, or no longer names the file, there is no setting
+and so **no freeze**. Check that `status` shows the freeze before relying on it.
 
 A freeze only stops **new** arming. Before cutting the release, check the rest:
 
@@ -128,6 +136,8 @@ A freeze only stops **new** arming. Before cutting the release, check the rest:
   this file. Disable it for the freeze with
   `gh workflow disable dependabot-automerge.yml`, and re-enable it after.
 - It does not stop a person arming or merging by hand.
+- An arm that was already in progress may have completed. Look for armed PRs
+  after setting the freeze, not before.
 
 ## Commands
 

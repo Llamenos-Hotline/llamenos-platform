@@ -307,7 +307,7 @@ describe('runQueueFeedWith — the pass', () => {
     const enableAutoMerge = vi.fn(async () => {})
     const logs: string[] = []
     const result = await runQueueFeedWith(mkDeps({
-      checkReleaseFreeze: () => ({ frozen: true, why: 'FILE=/srv/freeze exists' }),
+      checkReleaseFreeze: () => ({ frozen: true, cause: 'set', why: 'FILE=/srv/freeze exists' }),
       listOpenPrNumbers,
       enableAutoMerge,
       log: (m) => { logs.push(m) },
@@ -323,7 +323,7 @@ describe('runQueueFeedWith — the pass', () => {
     let frozen = false
     const writes: string[] = []
     const result = await runQueueFeedWith(mkDeps({
-      checkReleaseFreeze: () => (frozen ? { frozen: true, why: 'x' } : { frozen: false }),
+      checkReleaseFreeze: () => (frozen ? { frozen: true, cause: 'set', why: 'x' } : { frozen: false }),
       listOpenPrNumbers: async () => [{ number: 100, baseRefName: 'main' }],
       readPr: async () => mkPr(),
       // Lands after the pass started, on the last read before the writes.
