@@ -32,15 +32,15 @@ describe('the sealed-tier write bound', () => {
     expect(paddedBucketFor(0)).toBe(512)
     expect(paddedBucketFor(508)).toBe(512)
     expect(paddedBucketFor(509)).toBe(1024)
-    expect(sealedBlobBytesFor(32)).toBe(2 + 12 + 512 + 16)
+    expect(sealedBlobBytesFor(32)).toBe(2 + 32 + 12 + 512 + 16)
   })
 
-  test('a blob whose length is not 2 + 12 + 2^k + 16 (k >= 9) is refused as padding_bucket (#3370)', () => {
-    expect(isPaddedBlobBytes(542)).toBe(true)
-    expect(isPaddedBlobBytes(2 + 12 + 4096 + 16)).toBe(true)
-    for (const bytes of [541, 543, 2 + 12 + 256 + 16, 2 + 12 + 768 + 16]) expect(isPaddedBlobBytes(bytes)).toBe(false)
-    expect(send(blobOf(542)).success).toBe(true)
-    const short = send(blobOf(541))
+  test('a blob whose length is not 2 + 32 + 12 + 2^k + 16 (k >= 9) is refused as padding_bucket (#3370)', () => {
+    expect(isPaddedBlobBytes(574)).toBe(true)
+    expect(isPaddedBlobBytes(2 + 32 + 12 + 4096 + 16)).toBe(true)
+    for (const bytes of [542, 573, 575, 2 + 32 + 12 + 256 + 16, 2 + 32 + 12 + 768 + 16]) expect(isPaddedBlobBytes(bytes)).toBe(false)
+    expect(send(blobOf(574)).success).toBe(true)
+    const short = send(blobOf(573))
     expect(short.success).toBe(false)
     expect(short.error?.issues.map(i => i.message)).toContain('padding_bucket')
     expect(send(blobOf(sealedBlobBytesFor(509) - 1)).success).toBe(false)
@@ -48,7 +48,7 @@ describe('the sealed-tier write bound', () => {
 
   test('a header names its kind hk; one carrying rk is not a header (#3370)', () => {
     const { hk, ...rest } = header
-    expect(send(blobOf(542), [{ ...rest, rk: hk } as unknown as typeof header]).success).toBe(false)
+    expect(send(blobOf(574), [{ ...rest, rk: hk } as unknown as typeof header]).success).toBe(false)
   })
 
   test('a message as large as the longest legitimate text is accepted; one byte-pair larger is refused', () => {

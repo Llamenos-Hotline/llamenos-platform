@@ -1311,7 +1311,7 @@ describe('RolesService.getRoles', () => {
 })
 
 /** A `hub`-tier value as a hub role's write carries it; the group-keys write guard is stubbed below. */
-const SEALED = { tier: 4, blob: 'ab'.repeat(542), headers: [] }
+const SEALED = { tier: 4, blob: 'ab'.repeat(574), headers: [] }
 
 /** The write guard and header store run against the chain in the integration tier; here they are stubbed. */
 function stubGroupKeys() {

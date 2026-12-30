@@ -43,7 +43,7 @@ import type {
 } from '@protocol/schemas/sealed'
 import type { HubChainLink } from '@protocol/schemas/hub-chain'
 import { CRYPTO_FORMAT_V2 } from '@protocol/crypto-format'
-import { ADMINS_GROUP, HUB_VALUE_SCHEMA_VERSION, MEMBERS_GROUP, MESSAGE_DOC_TYPE, SEALED_PLAINTEXT_MAX_BYTES, SEALED_TIER_NUMBER, THREAD_KEY_DOC_TYPE, generationDocRef, messageDocRef, sealedBlobWithin, threadReadersFor, type StoredSealedTier } from '@protocol/schemas/sealed'
+import { ADMINS_GROUP, HUB_VALUE_SCHEMA_VERSION, MEMBERS_GROUP, MESSAGE_DOC_TYPE, SEALED_PLAINTEXT_MAX_BYTES, SEALED_TIER_NUMBER, THREAD_KEY_DOC_TYPE, generationDocRef, messageDocRef, sealedBlobCommit, sealedBlobWithin, threadReadersFor, type StaleHeadersResponse, type StoredSealedTier } from '@protocol/schemas/sealed'
 import type { Database } from '../db'
 import { conversations, groupGrants, hubs, messages, provisionalAdminHeaders, sealedDocumentHeaders, threadKeyGenerations, users } from '../db/schema'
 import { allHubLinks, holdHubForKeyWrite, userChainsFor } from './hub-chain'
@@ -318,6 +318,7 @@ export class GroupKeysService {
       headHash: h.head.hash,
       enc: h.enc,
       ct: h.ct,
+      dekCommit: sealedBlobCommit(t.blob),
     })))
     if (rows.length > 0) await db.insert(sealedDocumentHeaders).values(rows)
   }
@@ -403,13 +404,13 @@ export class GroupKeysService {
       const rows = await tx.select().from(sealedDocumentHeaders)
         .where(and(docScope(doc), eq(sealedDocumentHeaders.docId, doc.doc), eq(sealedDocumentHeaders.tier, tierNumber)))
       if (rows.length === 0) return null
-      const schemaVersion = rows[0]!.schemaVersion
+      const { schemaVersion, dekCommit } = rows[0]!
       return {
         tier: { source: 'document', headers: rows.map(rowToHeader) },
         write: async (headers) => {
           await tx.delete(sealedDocumentHeaders).where(and(docScope(doc), eq(sealedDocumentHeaders.docId, doc.doc), eq(sealedDocumentHeaders.tier, tierNumber)))
           await tx.insert(sealedDocumentHeaders).values(headers.map(h => ({
-            hubId: doc.hub, docId: doc.doc, typeRef: doc.typeRef, schemaVersion,
+            hubId: doc.hub, docId: doc.doc, typeRef: doc.typeRef, schemaVersion, dekCommit,
             tier: h.tier, hk: h.hk, rid: h.rid, epoch: h.epoch, headSeq: h.head.seq, headHash: h.head.hash, enc: h.enc, ct: h.ct,
           })))
         },
@@ -451,9 +452,9 @@ export class GroupKeysService {
   }
 
   /** Headers at an epoch older than their group's current one in the generic table: the iOS and Android jobs' queue until #3654 moves them to {@link headerWork}. */
-  async staleHeaders(hubId: string, limit = 200): Promise<{ doc: DocRef; header: SealedHeader }[]> {
+  async staleHeaders(hubId: string, limit = 200): Promise<StaleHeadersResponse['stale']> {
     const { groups, unheld } = await this.chainView(hubId)
-    const out: { doc: DocRef; header: SealedHeader }[] = []
+    const out: StaleHeadersResponse['stale'] = []
     // A group whose current epoch is unheld (#3729) takes no re-wrap until it
     // is rotated: every one would be refused (`epoch_unheld`).
     for (const g of groups.filter(x => !unheld.has(x.group))) {
@@ -468,7 +469,7 @@ export class GroupKeysService {
           lt(sealedDocumentHeaders.epoch, g.epoch),
         ))
         .limit(limit)
-      for (const r of rows) out.push({ doc: { hub: r.hubId, typeRef: r.typeRef, doc: r.docId, schemaVersion: r.schemaVersion }, header: rowToHeader(r) })
+      for (const r of rows) out.push({ doc: { hub: r.hubId, typeRef: r.typeRef, doc: r.docId, schemaVersion: r.schemaVersion }, header: rowToHeader(r), commit: r.dekCommit })
     }
     return out.slice(0, limit)
   }
@@ -533,17 +534,17 @@ export class GroupKeysService {
       .orderBy(key)
       .limit(limit)
     const out: HeaderWorkResponse = { items: [], cursor: tiers.length < limit ? 't:' : `d:${tiers.at(-1)!.key}`, deleted: 0, waiting: 0, lapsed: 0 }
-    const loaded: { t: (typeof tiers)[number]; doc: DocRef; headers: SealedHeader[] }[] = []
+    const loaded: { t: (typeof tiers)[number]; doc: DocRef; headers: SealedHeader[]; commit: string }[] = []
     for (const t of tiers) {
       const rows = await tx.select().from(sealedDocumentHeaders).where(and(
         eq(sealedDocumentHeaders.hubId, ctx.hubId), eq(sealedDocumentHeaders.typeRef, t.typeRef), eq(sealedDocumentHeaders.docId, t.docId), eq(sealedDocumentHeaders.tier, t.tier),
       ))
       const [first] = rows
       if (!first) continue
-      loaded.push({ t, doc: { hub: ctx.hubId, typeRef: t.typeRef, doc: t.docId, schemaVersion: first.schemaVersion }, headers: rows.map(rowToHeader) })
+      loaded.push({ t, doc: { hub: ctx.hubId, typeRef: t.typeRef, doc: t.docId, schemaVersion: first.schemaVersion }, headers: rows.map(rowToHeader), commit: first.dekCommit })
     }
     const verdicts = judgeTiers(ctx, loaded.map(l => ({ source: 'document' as const, headers: l.headers })))
-    for (const [{ t, doc, headers }, v] of withVerdicts(loaded, verdicts)) {
+    for (const [{ t, doc, headers, commit }, v] of withVerdicts(loaded, verdicts)) {
       for (const h of headers.filter((_, d) => v.deleted.includes(d))) {
         await tx.delete(sealedDocumentHeaders).where(and(
           eq(sealedDocumentHeaders.hubId, ctx.hubId), eq(sealedDocumentHeaders.typeRef, t.typeRef), eq(sealedDocumentHeaders.docId, t.docId),
@@ -553,7 +554,7 @@ export class GroupKeysService {
       out.deleted += v.deleted.length
       out.waiting += v.waiting
       out.lapsed += v.lapsed
-      out.items.push(...v.items.map(item => ({ ...item, source: 'document' as const, doc, tier: t.tier })))
+      out.items.push(...v.items.map(item => ({ ...item, source: 'document' as const, doc, tier: t.tier, commit })))
     }
     return out
   }
@@ -582,7 +583,7 @@ export class GroupKeysService {
     // the server walks and writes, and decides no rule of its own.
     type Loaded =
       | { kind: 'generation'; thread: string; gen: typeof threadKeyGenerations.$inferSelect }
-      | { kind: 'message'; thread: string; id: string; headers: SealedHeader[] }
+      | { kind: 'message'; thread: string; id: string; headers: SealedHeader[]; commit: string }
     const loaded: Loaded[] = []
     const tiers: JudgeTier[] = []
     const routing = new Map<string, { thread: string; channelType: string; assignedTo: string | null }>()
@@ -593,7 +594,7 @@ export class GroupKeysService {
       const gens = pageGens.filter(g => g.threadId === t.id)
       const current = gens.at(-1)!
       routing.set(t.id, { thread: t.id, channelType: t.channelType, assignedTo: t.assignedTo })
-      const fetched = await tx.select({ id: messages.id, headers: messages.headers }).from(messages)
+      const fetched = await tx.select({ id: messages.id, headers: messages.headers, blob: messages.encryptedContent }).from(messages)
         .where(and(
           eq(messages.conversationId, t.id),
           eq(messages.cryptoFormat, CRYPTO_FORMAT_V2),
@@ -612,7 +613,7 @@ export class GroupKeysService {
       }
       for (const m of rows) {
         const headers = m.headers as SealedHeader[]
-        loaded.push({ kind: 'message', thread: t.id, id: m.id, headers })
+        loaded.push({ kind: 'message', thread: t.id, id: m.id, headers, commit: sealedBlobCommit(m.blob) })
         tiers.push({ source: 'message', headers, readers, provisional: provisional.get(`message:${m.id}:0`) })
       }
       if (more) {
@@ -625,14 +626,15 @@ export class GroupKeysService {
       }
     }
     const verdicts = judgeTiers(ctx, tiers)
-    const mints = new Map<string, number>()
+    const mints = new Map<string, { gen: number; commit: string }>()
     const paired = withVerdicts(loaded, verdicts)
     for (const [i, [l, v]] of paired.entries()) {
       out.waiting += v.waiting
       out.lapsed += v.lapsed
       if (l.kind === 'generation') {
         const sealed = l.gen.sealed as SealedTier
-        if (v.mint) mints.set(l.thread, l.gen.gen)
+        const commit = sealedBlobCommit(sealed.blob)
+        if (v.mint) mints.set(l.thread, { gen: l.gen.gen, commit })
         if (v.deleted.length > 0) {
           const headers = sealed.headers.filter((_, d) => !v.deleted.includes(d))
           await tx.update(threadKeyGenerations).set({ sealed: { ...sealed, headers } })
@@ -640,22 +642,22 @@ export class GroupKeysService {
           out.deleted += v.deleted.length
         }
         const doc = generationDocRef(ctx.hubId, l.thread, l.gen.gen)
-        out.items.push(...v.items.map(item => ({ ...item, source: 'generation' as const, doc, tier: SEALED_TIER_NUMBER['thread-key'] })))
+        out.items.push(...v.items.map(item => ({ ...item, source: 'generation' as const, doc, tier: SEALED_TIER_NUMBER['thread-key'], commit })))
       } else {
         if (v.deleted.length > 0) {
           await tx.update(messages).set({ headers: l.headers.filter((_, d) => !v.deleted.includes(d)) }).where(eq(messages.id, l.id))
           out.deleted += v.deleted.length
         }
         const doc = messageDocRef(ctx.hubId, l.thread, l.id)
-        out.items.push(...v.items.map(item => ({ ...item, source: 'message' as const, doc, tier: SEALED_TIER_NUMBER.message })))
+        out.items.push(...v.items.map(item => ({ ...item, source: 'message' as const, doc, tier: SEALED_TIER_NUMBER.message, commit: l.commit })))
       }
       // A thread's mint follows its other work: the old generations are worked on the next pass.
       const next = loaded[i + 1]
-      const gen = mints.get(l.thread)
-      if (gen !== undefined && next?.thread !== l.thread) {
+      const mint = mints.get(l.thread)
+      if (mint !== undefined && next?.thread !== l.thread) {
         const r = routing.get(l.thread)
         if (!r) throw new Error(`thread ${l.thread} has no routing`)
-        out.items.push({ source: 'generation', kind: 'mint', doc: generationDocRef(ctx.hubId, l.thread, gen), tier: SEALED_TIER_NUMBER['thread-key'], headers: [], to: { thread: r.thread, channelType: r.channelType, assignedTo: r.assignedTo } })
+        out.items.push({ source: 'generation', kind: 'mint', doc: generationDocRef(ctx.hubId, l.thread, mint.gen), tier: SEALED_TIER_NUMBER['thread-key'], commit: mint.commit, headers: [], to: { thread: r.thread, channelType: r.channelType, assignedTo: r.assignedTo } })
       }
     }
     return out

@@ -159,7 +159,7 @@ private final class RecordingThreadKeys: ConversationThreadKeys {
     private var texts: [String: String] = [:]
 
     static let tier = SealedTier(
-        blob: "0002" + String(repeating: "ab", count: 12 + 512 + 16),
+        blob: "0002" + String(repeating: "ab", count: 32 + 12 + 512 + 16),
         headers: [SealedHeader(
             ct: String(repeating: "22", count: 48), enc: String(repeating: "11", count: 1120), epoch: 2,
             head: ChainHead(hash: String(repeating: "ef", count: 32), seq: 7),

@@ -225,7 +225,7 @@ final class APIServiceWireFormatTests: XCTestCase {
             ("sendMessage", SendMessageRequest(
                 id: "44444444-4444-4444-8444-444444444444",
                 sealed: SealedTier(
-                    blob: "0002" + String(repeating: "ab", count: 12 + 512 + 16),
+                    blob: "0002" + String(repeating: "ab", count: 32 + 12 + 512 + 16),
                     headers: [SealedHeader(
                         ct: String(repeating: "22", count: 48),
                         enc: String(repeating: "11", count: 1120),
@@ -430,7 +430,7 @@ final class APIServiceWireFormatTests: XCTestCase {
         let message = try await wireBytes(body: SendMessageRequest(
             id: "44444444-4444-4444-8444-444444444444",
             sealed: SealedTier(
-                blob: "0002" + String(repeating: "ab", count: 12 + 512 + 16),
+                blob: "0002" + String(repeating: "ab", count: 32 + 12 + 512 + 16),
                 headers: [SealedHeader(
                     ct: String(repeating: "22", count: 48),
                     enc: String(repeating: "11", count: 1120),

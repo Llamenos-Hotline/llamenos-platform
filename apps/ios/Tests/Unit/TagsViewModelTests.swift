@@ -65,7 +65,7 @@ final class KeyringRefreshRecorder: @unchecked Sendable {
 @MainActor
 struct TagsViewModelTests {
 
-    private static let stored = StoredSealedTier(blob: String(repeating: "ab", count: 542), format: 2, headers: [], tier: 4)
+    private static let stored = StoredSealedTier(blob: String(repeating: "ab", count: 574), format: 2, headers: [], tier: 4)
 
     private func makeViewModel(
         _ mock: MockTagsAPIService, crypto: StubHubValueCrypto, activeHubId: String?,

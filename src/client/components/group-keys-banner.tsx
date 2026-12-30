@@ -18,7 +18,9 @@ import {
  * The active hub's format-2 keyring, as its user needs to see it (#2961):
  *
  * - **refused grants** (A2): a grant this device was handed failed one of the
- *   crate's four checks — shown by its closed code, never skipped silently;
+ *   crate's four checks — shown by its closed code, never skipped silently. The
+ *   same notice carries a header that wraps another key than its content commits
+ *   to (`header_key_mismatch`, #3674);
  * - **waiting for an admin to finish setup** (Model 5, #1105): this device
  *   lacks any current epoch its verified chain requires, including when it
  *   holds only its own user-group epoch;

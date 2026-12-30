@@ -352,7 +352,7 @@ class HubChainRemovalRotationTest {
             Route("GET", "/api/hubs/:hubId/keys/stale-headers") {
                 json(
                     """{"stale":${array(staleHeaders.map { rid ->
-                        """{"doc":{"hub":"$hub","typeRef":"tag","doc":"d-$rid","schemaVersion":1},"header":{"tier":4,"hk":1,"rid":"$rid","epoch":1,"enc":"e","ct":"c","head":{"seq":1,"hash":"${hash(1)}"}}}"""
+                        """{"doc":{"hub":"$hub","typeRef":"tag","doc":"d-$rid","schemaVersion":1},"header":{"tier":4,"hk":1,"rid":"$rid","epoch":1,"enc":"e","ct":"c","head":{"seq":1,"hash":"${hash(1)}"}},"commit":"${hash(2)}"}"""
                     })}}""",
                 )
             },

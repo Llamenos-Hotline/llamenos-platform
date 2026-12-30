@@ -39,7 +39,7 @@ function convRow(over: Partial<typeof conversationsTable.$inferSelect> = {}): ty
 const MSG_ID = '6f1f3c2e-8c1d-4b9e-9a51-0e8d3c3b2a10'
 const SEALED = {
   tier: 6,
-  blob: '0002' + 'ab'.repeat(12 + 512 + 16),
+  blob: '0002' + 'ab'.repeat(32 + 12 + 512 + 16),
   headers: [{ tier: 6, hk: 2, rid: 'cd'.repeat(16), epoch: 2, head: { seq: 7, hash: 'ef'.repeat(32) }, enc: '11'.repeat(1120), ct: '22'.repeat(48) }],
 }
 
@@ -655,8 +655,8 @@ describe('conversations route', () => {
         permissions: ['conversations:read-assigned'],
         services: { conversations: { addMessage: addSpy, checkMessageContent: checkSpy } },
       })
-      // 541 bytes: one byte short of the 512-byte bucket (2 + 12 + 512 + 16 = 542).
-      const unpadded = { ...SEALED, blob: SEALED.blob.slice(0, 2 * 541) }
+      // 573 bytes: one byte short of the 512-byte bucket (2 + 32 + 12 + 512 + 16 = 574).
+      const unpadded = { ...SEALED, blob: SEALED.blob.slice(0, 2 * 573) }
       const res = await app.request('/conv-1/messages', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },

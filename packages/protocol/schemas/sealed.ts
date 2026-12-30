@@ -96,9 +96,25 @@ export function paddedBucketFor(plaintextBytes: number): number {
   return bucket
 }
 
-/** The size of a sealed blob whose plaintext is at most `plaintextBytes`: format prefix 2 + nonce 12 + bucket + tag 16. */
+/** The format prefix and the key commitment a sealed blob starts with, in bytes. */
+const BLOB_FORMAT_BYTES = 2
+const BLOB_COMMIT_BYTES = 32
+/** Bytes a blob carries besides its padded plaintext: the format prefix, the key commitment, the nonce and the tag. */
+const BLOB_OVERHEAD_BYTES = BLOB_FORMAT_BYTES + BLOB_COMMIT_BYTES + 12 + 16
+
+/** The size of a sealed blob whose plaintext is at most `plaintextBytes`: the padded bucket and the blob's fixed fields. */
 export function sealedBlobBytesFor(plaintextBytes: number): number {
-  return 2 + 12 + paddedBucketFor(plaintextBytes) + 16
+  return BLOB_OVERHEAD_BYTES + paddedBucketFor(plaintextBytes)
+}
+
+/**
+ * The commitment to its DEK that a sealed blob carries (#3674), as hex. The
+ * server serves it with a re-wrap work item: the client's crate refuses a
+ * header that does not open to that key (`header_key_mismatch`). It reveals
+ * nothing about the key.
+ */
+export function sealedBlobCommit(blobHex: string): string {
+  return blobHex.slice(2 * BLOB_FORMAT_BYTES, 2 * (BLOB_FORMAT_BYTES + BLOB_COMMIT_BYTES))
 }
 
 /**
@@ -139,14 +155,14 @@ export const MAX_SEALED_HEADERS = 16
 const MIN_SEALED_BLOB_BYTES = sealedBlobBytesFor(0)
 
 /**
- * Whether a blob of `bytes` bytes is a padded blob: `2 + 12 + 2^k + 16` with
+ * Whether a blob of `bytes` bytes is a padded blob: `2 + 32 + 12 + 2^k + 16` with
  * `k ≥ 9` (§1.3, §2.6). The crate's open refuses any other length as
  * `padding_bucket`, and so does this boundary: the server rejects an unpadded
  * blob from a buggy client instead of storing it, so a stored length never
  * reveals more than the plaintext's bucket.
  */
 export function isPaddedBlobBytes(bytes: number): boolean {
-  const bucket = bytes - 2 - 12 - 16
+  const bucket = bytes - BLOB_OVERHEAD_BYTES
   return Number.isInteger(bucket) && bucket >= MIN_PADDED_BUCKET && (bucket & (bucket - 1)) === 0
 }
 
@@ -154,7 +170,7 @@ export function isPaddedBlobBytes(bytes: number): boolean {
 export const PADDING_BUCKET_CODE = 'padding_bucket'
 
 /**
- * A sealed tier: `hex(u16be(format) ‖ nonce ‖ ct ‖ tag)` and one header per reader.
+ * A sealed tier: `hex(u16be(format) ‖ commit ‖ nonce ‖ ct ‖ tag)` and one header per reader.
  *
  * The blob is bounded by the largest document type any write carries (a
  * `message`, {@link SEALED_PLAINTEXT_MAX_BYTES}); each write guard then holds
@@ -429,7 +445,10 @@ export type ThreadGeneration = z.infer<typeof threadGenerationSchema>
  * `GET /api/hubs/:hubId/keys/stale-headers`: the generic table's headers below their group's current epoch, with
  * their documents — the iOS and Android jobs' queue until #3654 moves them to `header-work`, which reads every source.
  */
-export const staleHeadersResponseSchema = z.object({ stale: z.array(z.object({ doc: docRefSchema, header: sealedHeaderSchema })) })
+export const staleHeadersResponseSchema = z.object({
+  /** `commit`: the commitment of the tier's blob, which the re-wrap is checked against (#3674). */
+  stale: z.array(z.object({ doc: docRefSchema, header: sealedHeaderSchema, commit: hex32Schema })),
+})
 export type StaleHeadersResponse = z.infer<typeof staleHeadersResponseSchema>
 
 /**
@@ -482,13 +501,18 @@ export const headerWorkItemSchema = z.object({
   kind: z.enum(['rewrap', 'add', 'mint']),
   doc: docRefSchema,
   tier: z.number().int(),
+  /**
+   * The commitment of the tier's blob ({@link sealedBlobCommit}): the crate re-wraps or adds a header only from
+   * one that opens to that key (#3674). A server that lies here only makes the device refuse.
+   */
+  commit: hex32Schema,
   header: sealedHeaderSchema.optional(),
   headers: z.array(sealedHeaderSchema),
   /**
    * The provisional `admin` header (written without `hubs:manage-members`) this item resolves. `add`: replaced by
    * the role manager's own, opened through another header. `rewrap` (with `generation`, #4035 item 8): re-wrapped
-   * through itself, which the crate does only if the secret it opens commits to the generation's record — the
-   * tier's key; refused `decryption_failed`, the device discards it (`to: null`).
+   * through itself, which the crate does only if it opens to the tier's key; refused `header_key_mismatch` (it
+   * wraps another key) or `decryption_failed` (it opens to nothing), the device discards it (`to: null`).
    */
   replaces: sealedHeaderSchema.optional(),
   /** `rewrap`: the other header of the tier the device opens it through (#3716 ruling 2). */
@@ -555,7 +579,8 @@ export const rewrapHeaderBodySchema = z.object({
   via: z.object({ tier: z.number().int(), hk: z.number().int(), rid: hex16Schema, epoch: z.number().int() }).optional(),
   /**
    * `null`: discard `from`, a provisional `admin` header of a signed generation that the caller's crate refused
-   * to re-wrap through itself (`decryption_failed`: it does not wrap the tier's key, #4035 item 8).
+   * to re-wrap through itself (`header_key_mismatch` or `decryption_failed`: it does not wrap the tier's key,
+   * #4035 item 8, #3674).
    */
   to: sealedHeaderSchema.nullable(),
 })
@@ -821,13 +846,13 @@ export interface V2ClientOps {
    * `generation` (the generation whose `thread_key` tier this is) names, with its secret committing to that record
    * (#4035). No message moves to a later thread generation (`toThread`, #3716 ruling 3).
    */
-  rewrap: { request: { format: number; doc: DocRef; tier: SealedTierName; header: SealedHeader; to: GroupRef; via?: SealedHeader; generation?: ThreadGeneration }; answer: SealedHeader }
+  rewrap: { request: { format: number; doc: DocRef; tier: SealedTierName; commit: string; header: SealedHeader; to: GroupRef; via?: SealedHeader; generation?: ThreadGeneration }; answer: SealedHeader }
   /**
    * Add a header for `to` to a thread tier none of `headers` names it in, opened through the first held of them
    * (#3716 ruling 4 and its mirror): the `admin` group, or a group the signed reader set of `generation` names when
    * the tier is that generation's own (#4035). Any other group is refused `reader_not_declared`.
    */
-  addReader: { request: { format: number; doc: DocRef; tier: SealedTierName; headers: SealedHeader[]; to: GroupRef; generation?: ThreadGeneration }; answer: SealedHeader }
+  addReader: { request: { format: number; doc: DocRef; tier: SealedTierName; commit: string; headers: SealedHeader[]; to: GroupRef; generation?: ThreadGeneration }; answer: SealedHeader }
   rotateGroup: {
     request: { hub: string; signerUserHead: { seq: number; hash: string }; target: Partial<{ group: string; kind: string; subject: string }>; reason: GroupEpochReason }
     /** Append `link` WITH `grants` (`appendHubChainLinkBodySchema`): the epoch is then never held by this keyring alone. */

@@ -81,6 +81,11 @@ export const sealedDocumentHeaders = pgTable(
     headHash: text('head_hash').notNull(),
     enc: text('enc').notNull(),
     ct: text('ct').notNull(),
+    /**
+     * The commitment of the tier's blob (#3674), which the blob's own table holds: served with a re-wrap work
+     * item, so the device's crate refuses a header that wraps another key. The same on every header of a tier.
+     */
+    dekCommit: text('dek_commit').notNull(),
     cryptoFormat: cryptoFormatColumn(CRYPTO_FORMAT_V2),
   },
   (table) => [

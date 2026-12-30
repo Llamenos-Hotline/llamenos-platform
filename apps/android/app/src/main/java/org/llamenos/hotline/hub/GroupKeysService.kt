@@ -73,7 +73,10 @@ class GroupKeysService @Inject constructor(
     private val cryptoService: CryptoService,
     private val keyValueStore: KeyValueStore,
 ) {
-    /** A grant the crate refused, by its closed code (#2961 A2). */
+    /**
+     * A grant the crate refused, by its closed code (#2961 A2), or a header that wraps
+     * another key than its blob commits to ([HEADER_KEY_MISMATCH], #3674).
+     */
     @Serializable
     data class KeyAlert(val hub: String, val group: String, val epoch: Int, val code: String, val detail: String)
 
@@ -160,6 +163,9 @@ class GroupKeysService @Inject constructor(
 
     private val json = Json { ignoreUnknownKeys = true }
     private val _alerts = MutableStateFlow<Map<String, List<KeyAlert>>>(emptyMap())
+
+    /** Per hub, the [HEADER_KEY_MISMATCH] alerts, by document and tier. */
+    private val _headerAlerts = MutableStateFlow<Map<String, Map<String, KeyAlert>>>(emptyMap())
     private val _held = MutableStateFlow<Map<String, List<HeldEpoch>>>(emptyMap())
     private val _required = MutableStateFlow<Map<String, List<HeldEpoch>>>(emptyMap())
     private val _awaitingGrants = MutableStateFlow<Map<String, Set<String>>>(emptyMap())
@@ -192,8 +198,32 @@ class GroupKeysService @Inject constructor(
         memberlessAt.update { it + (hubId to (heads.value[hubId] ?: NO_HEAD)) }
     }
 
-    /** The refused grants of each hub's last adoption. */
-    val keyAlerts: StateFlow<Map<String, List<KeyAlert>>> = _alerts.asStateFlow()
+    /**
+     * The key alerts of each hub: the grants refused at its last adoption, and the headers
+     * found to wrap another key.
+     */
+    val keyAlerts: StateFlow<Map<String, List<KeyAlert>>> = combine(_alerts, _headerAlerts) { grants, headers ->
+        (grants.keys + headers.keys).associateWith { hub -> grants[hub].orEmpty() + headers[hub]?.values.orEmpty() }
+    }.stateIn(CoroutineScope(SupervisorJob() + Dispatchers.Unconfined), SharingStarted.Eagerly, emptyMap())
+
+    /**
+     * Raise ([error] is a [HEADER_KEY_MISMATCH] refusal) or clear (`null`) the alert of
+     * one tier, from an attempt to open it. Any other error leaves it as it was. The
+     * server's audit entry of that header's write names who wrote it.
+     */
+    fun noteHeaderKey(hubId: String, doc: JsonObject, tier: String, error: Throwable?) {
+        if (error != null && ThreadKeysService.rejectionCode(error) != HEADER_KEY_MISMATCH) return
+        val key = listOf("typeRef", "doc", "schemaVersion").joinToString("/") { doc[it].toString() } + "/$tier"
+        _headerAlerts.update { hubs ->
+            val tiers = hubs[hubId].orEmpty()
+            val next = if (error == null) {
+                tiers - key
+            } else {
+                tiers + (key to KeyAlert(hubId, "", 0, HEADER_KEY_MISMATCH, error.message.orEmpty()))
+            }
+            if (next.isEmpty()) hubs - hubId else hubs + (hubId to next)
+        }
+    }
 
     /**
      * The epochs this device holds, per hub the keyring has loaded. A loaded hub with
@@ -315,6 +345,7 @@ class GroupKeysService @Inject constructor(
      */
     fun reset() {
         _alerts.value = emptyMap()
+        _headerAlerts.value = emptyMap()
         _held.value = emptyMap()
         _required.value = emptyMap()
         heads.value = emptyMap()
@@ -600,6 +631,7 @@ class GroupKeysService @Inject constructor(
         var replaced = 0
         for (entry in stale) {
             val doc = entry.jsonObject["doc"]?.jsonObject ?: continue
+            val commit = entry.jsonObject["commit"]?.jsonPrimitive?.content ?: continue
             val header = entry.jsonObject["header"]?.jsonObject ?: continue
             val tierNumber = header["tier"]?.jsonPrimitive?.intOrNull ?: continue
             val tier = SealedConstants.TIER_NAMES[tierNumber] ?: continue
@@ -613,6 +645,7 @@ class GroupKeysService @Inject constructor(
                             put("format", SealedConstants.CRYPTO_FORMAT_V2)
                             put("doc", doc)
                             put("tier", tier)
+                            put("commit", commit)
                             put("header", header)
                             put("to", buildJsonObject { put("group", rid) })
                         }.toString(),
@@ -623,6 +656,7 @@ class GroupKeysService @Inject constructor(
             } catch (e: CryptoException) {
                 // No secret for this header on this device, or the crate refused it: it
                 // stays pending for a device that can, and the next run tries again.
+                noteHeaderKey(hubId, doc, tier, e)
                 AppLog.w(TAG, "a stale header was not re-wrapped", detail = "hub=$hubId", cause = e)
                 continue
             }
@@ -717,6 +751,9 @@ class GroupKeysService @Inject constructor(
          * memberless current epoch (wire spec §5.6, #3725).
          */
         const val EPOCH_MEMBERLESS = "epoch_memberless"
+
+        /** The closed code of a header that wraps another key than its blob commits to (#3674). */
+        const val HEADER_KEY_MISMATCH = "header_key_mismatch"
 
         /**
          * Whether [e] is a write refused with [EPOCH_MEMBERLESS]: the crate's refusal on

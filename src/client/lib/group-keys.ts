@@ -73,6 +73,8 @@ function user(): string {
 
 /** Per hub, the grant alerts of the last adoption (the alert banner's source). */
 const alerts = new Map<string, V2KeyAlert[]>()
+/** Per hub, the tiers with a header that wraps another key than their blob commits to (#3674), by document and tier. */
+const headerAlerts = new Map<string, Map<string, V2KeyAlert>>()
 /** Per hub, the `(group, epoch)` pairs this device holds. */
 const held = new Map<string, { group: string; epoch: number }[]>()
 /** Per hub, the current epochs of groups the verified chain puts this user in. */
@@ -137,8 +139,9 @@ const listeners = new Set<(hubId: string) => void>()
 // The erasure-revoke notices are not memory: they stay in the secure store
 // until an admin dismisses them; only their mirror here is dropped.
 onLock(() => {
-  const hubs = [...held.keys(), ...required.keys(), ...alerts.keys(), ...pendingWork.keys(), ...Object.keys(erasureNotices?.notices ?? {})]
+  const hubs = [...held.keys(), ...required.keys(), ...alerts.keys(), ...headerAlerts.keys(), ...pendingWork.keys(), ...Object.keys(erasureNotices?.notices ?? {})]
   alerts.clear()
+  headerAlerts.clear()
   held.clear()
   required.clear()
   pendingWork.clear()
@@ -155,9 +158,27 @@ function changed(hubId: string): void {
   for (const l of listeners) l(hubId)
 }
 
-/** The grant alerts for `hubId`: each a refused grant, by the crate's closed code. */
+/** The key alerts for `hubId`, each by the crate's closed code: refused grants, and headers wrapping another key. */
 export function groupKeyAlerts(hubId: string): readonly V2KeyAlert[] {
-  return alerts.get(hubId) ?? []
+  return [...(alerts.get(hubId) ?? []), ...(headerAlerts.get(hubId)?.values() ?? [])]
+}
+
+/**
+ * Raise (`error`: the crate's `header_key_mismatch`) or clear (`null`) the alert of one tier, from an attempt to
+ * open it (#3674). The server's audit entry of that header's write names who wrote it.
+ */
+export function noteHeaderKey(doc: DocRef, tier: SealedTierName, error: unknown): void {
+  const key = `${doc.typeRef}/${doc.doc}/${doc.schemaVersion}/${tier}`
+  const tiers = headerAlerts.get(doc.hub) ?? new Map<string, V2KeyAlert>()
+  if (error === null) {
+    if (tiers.delete(key)) changed(doc.hub)
+    return
+  }
+  if (tiers.has(key)) return
+  const detail = error instanceof Error ? error.message : String(error)
+  console.error(`[group-keys] hub ${doc.hub}: ${detail}`)
+  headerAlerts.set(doc.hub, tiers.set(key, { hub: doc.hub, group: '', epoch: 0, code: 'header_key_mismatch', detail }))
+  changed(doc.hub)
 }
 
 /** Whether the keyring has loaded `hubId` since unlock — before that, holding nothing says nothing. */
@@ -453,6 +474,19 @@ export async function openNotesExport(file: NotesExportFile): Promise<Uint8Array
 /** Open any host-openable tier (never `thread-key` or `file`) with whichever epoch or thread secret this device holds. */
 export async function openTier(doc: DocRef, tier: HostOpenableTierName, sealed: { format: number; blob: string; headers: SealedHeader[] }): Promise<Uint8Array> {
   user() // a locked keyring refuses here (KeyLockedError), before any IPC
+  try {
+    const plaintext = await openOnCurrentChain(doc, tier, sealed)
+    noteHeaderKey(doc, tier, null)
+    return plaintext
+  } catch (err) {
+    const { rejectionCode } = await import('./hub-chain')
+    if (rejectionCode(err) === 'header_key_mismatch') noteHeaderKey(doc, tier, err)
+    throw err
+  }
+}
+
+/** {@link openTier}, loading the hub's chain first when a header names a link past the one this keyring holds. */
+async function openOnCurrentChain(doc: DocRef, tier: HostOpenableTierName, sealed: { format: number; blob: string; headers: SealedHeader[] }): Promise<Uint8Array> {
   const request = { format: sealed.format, doc, tier, blob: sealed.blob, headers: sealed.headers }
   try {
     return await v2OpenTier(request)
@@ -780,28 +814,47 @@ async function doHeaderWork(hubId: string, signer: string, item: HeaderWorkItem)
   // from `generation` alone — its signed reader set, and its secret's
   // commitment to that record — or refused (#4035).
   const proof = item.generation ? { generation: item.generation } : {}
+  const { commit } = item
   if (item.kind === 'add') {
     // With `replaces`, the tier's provisional admin header is left out of
     // `headers`: the crate adds the admin header from this device's own read
     // of the tier, which is written in the provisional one's place.
-    const to = await v2Call(signer, 'addReader', { format: CRYPTO_FORMAT_V2, doc, tier, headers: item.headers, to: group, ...proof })
+    const to = await v2Call(signer, 'addReader', { format: CRYPTO_FORMAT_V2, doc, tier, commit, headers: item.headers, to: group, ...proof })
     return (await postRewrap(hubId, { source, doc, from: item.replaces ? headerRef(item.replaces) : null, to })).replaced
   }
   if (!header) return false
   // With `via`, opened through that other header of the tier (#3716 ruling 2).
   // With `replaces` (the provisional `admin` header itself) and `generation`,
-  // this re-wrap is its check (#4035 item 8): the crate re-wraps it only if
-  // the secret it opens commits to the generation's record. Refused
-  // `decryption_failed`, it does not wrap the tier's key, and is discarded.
-  let to: SealedHeader
+  // this re-wrap is its check (#4035 item 8): the crate re-wraps it only if it
+  // opens to the tier's key. Refused `header_key_mismatch` or
+  // `decryption_failed`, it does not wrap that key, and is discarded.
+  const rewrap = (via?: SealedHeader) =>
+    v2Call(signer, 'rewrap', { format: CRYPTO_FORMAT_V2, doc, tier, commit, header, to: group, ...(via ? { via } : {}), ...proof })
+  let via = item.via
+  let to: SealedHeader | undefined
   try {
-    to = await v2Call(signer, 'rewrap', { format: CRYPTO_FORMAT_V2, doc, tier, header, to: group, ...(item.via ? { via: item.via } : {}), ...proof })
+    to = await rewrap(via)
   } catch (err) {
     const { rejectionCode } = await import('./hub-chain')
-    if (!item.replaces || !item.generation || rejectionCode(err) !== 'decryption_failed') throw err
-    return (await postRewrap(hubId, { source, doc, from: headerRef(header), to: null })).replaced
+    const code = rejectionCode(err)
+    if (item.replaces && item.generation && (code === 'decryption_failed' || code === 'header_key_mismatch')) {
+      return (await postRewrap(hubId, { source, doc, from: headerRef(header), to: null })).replaced
+    }
+    if (code !== 'header_key_mismatch') throw err
+    // The header opened from wraps another key than the blob commits to
+    // (#3674): alert, and repair it through another header of the tier.
+    noteHeaderKey(doc, tier, err)
+    for (const other of item.headers.filter(h => h.hk !== header.hk || h.rid !== header.rid)) {
+      // One that does not repair it either is passed over: `err` is what stands.
+      to = await rewrap(other).catch(() => undefined)
+      via = other
+      if (to) break
+    }
+    if (!to) throw err
   }
-  return (await postRewrap(hubId, { source, doc, from: headerRef(header), ...(item.via ? { via: headerRef(item.via) } : {}), to })).replaced
+  const { replaced } = await postRewrap(hubId, { source, doc, from: headerRef(header), ...(via ? { via: headerRef(via) } : {}), to })
+  if (replaced) noteHeaderKey(doc, tier, null)
+  return replaced
 }
 
 const headerRef = (h: SealedHeader) => ({ tier: h.tier, hk: h.hk, rid: h.rid, epoch: h.epoch })

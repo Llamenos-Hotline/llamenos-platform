@@ -147,6 +147,10 @@ class ThreadKeysService @Inject constructor(
     private suspend fun adopt(hubId: String, conversationId: String): List<SharedGeneration> {
         val generations = apiService.request<ThreadGenerationsResponse>("GET", threadKeysPath(hubId, conversationId)).generations
         for (generation in generations) {
+            val doc = buildJsonObject {
+                put("doc", conversationId)
+                put("schemaVersion", generation.record.gen)
+            }
             try {
                 cryptoService.v2Call(
                     buildJsonObject {
@@ -155,7 +159,9 @@ class ThreadKeysService @Inject constructor(
                         put("generation", json.encodeToJsonElement(generation))
                     }.toString(),
                 )
+                hubChain.groupKeys.noteHeaderKey(hubId, doc, SealedConstants.TIER_THREAD_KEY_NAME, null)
             } catch (e: CryptoException) {
+                hubChain.groupKeys.noteHeaderKey(hubId, doc, SealedConstants.TIER_THREAD_KEY_NAME, e)
                 val code = rejectionCode(e)
                 if (code != "no_held_epoch") AppLog.w(TAG, "a thread key generation was refused", detail = "conversation=$conversationId gen=${generation.record.gen} code=$code")
             }
@@ -258,20 +264,23 @@ class ThreadKeysService @Inject constructor(
             AppLog.w(TAG, "thread key generations could not be loaded", detail = "conversation=$conversationId", cause = e)
         }
         return messages.associate { message ->
+            val doc = messageDoc(hubId, conversationId, message.id)
             message.id to try {
                 val opened = openWithVerifiedHead(
                     hubId,
                     buildJsonObject {
                         put("format", message.cryptoFormat)
-                        put("doc", messageDoc(hubId, conversationId, message.id))
+                        put("doc", doc)
                         put("tier", SealedConstants.TIER_MESSAGE_NAME)
                         put("blob", message.encryptedContent)
                         put("headers", json.encodeToJsonElement(message.headers))
                     },
                     message.headers.maxOfOrNull { it.head.seq } ?: 0,
                 )
+                hubChain.groupKeys.noteHeaderKey(hubId, doc, SealedConstants.TIER_MESSAGE_NAME, null)
                 ThreadOpenOutcome.Opened(String(opened, Charsets.UTF_8))
             } catch (e: CryptoException) {
+                hubChain.groupKeys.noteHeaderKey(hubId, doc, SealedConstants.TIER_MESSAGE_NAME, e)
                 val code = rejectionCode(e)
                 if (code == "no_held_epoch") ThreadOpenOutcome.NoKeyForThisDevice else ThreadOpenOutcome.Failed(code)
             } catch (e: IllegalArgumentException) {

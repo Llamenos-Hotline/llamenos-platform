@@ -871,7 +871,7 @@ describe('settings route', () => {
     /** A well-formed `hub` tier: its shape is all the route checks; the write guard is the service's. */
     const SEALED = {
       tier: 4,
-      blob: 'ab'.repeat(542),
+      blob: 'ab'.repeat(574),
       headers: [{
         tier: 4, hk: 1, rid: '00'.repeat(16), epoch: 1, head: { seq: 1, hash: '11'.repeat(32) },
         enc: '22'.repeat(1120), ct: '33'.repeat(48),

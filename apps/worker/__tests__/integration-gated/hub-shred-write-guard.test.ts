@@ -226,7 +226,7 @@ const recoveryGroup = async (hubId: string) => {
 const ROW_PATHS: Record<string, RowPath> = {
   sealed_document_headers: {
     write: (db, hubId) => db.insert(schema.sealedDocumentHeaders).values({
-      hubId, docId: uid('doc'), typeRef: 'file', schemaVersion: 1, tier: 1, hk: 1, rid: 'r', epoch: 1, headSeq: 0, headHash: 'h', enc: 'e', ct: 'c',
+      hubId, docId: uid('doc'), typeRef: 'file', schemaVersion: 1, tier: 1, hk: 1, rid: 'r', epoch: 1, headSeq: 0, headHash: 'h', enc: 'e', ct: 'c', dekCommit: 'd',
     }),
     owned: byHub,
   },

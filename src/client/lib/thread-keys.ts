@@ -26,6 +26,7 @@
  */
 import {
   carrierTransmits,
+  generationDocRef,
   messageDocRef,
   threadReadersFor,
   type SealedHeader,
@@ -37,7 +38,7 @@ import type { HubChainState } from '@protocol/schemas/hub-chain'
 import { getThreadGenerations, postThreadGeneration } from './api'
 import { ApiError, getApiErrorCode } from './api/client'
 import { HubSealingStoppedError, isServerBehindRefusal, loadHubChain } from './hub-chain'
-import { openTier, sealFormat2 } from './group-keys'
+import { noteHeaderKey, openTier, sealFormat2 } from './group-keys'
 import { isRekeyingRefusal } from './rekeying'
 import { getPublicKeyHex, isUnlocked, KeyLockedError, onLock } from './key-manager'
 import { v2Call } from './platform'
@@ -164,11 +165,14 @@ export async function adoptThread(hubId: string, conversationId: string): Promis
   const { generations } = await getThreadGenerations(hubId, conversationId)
   const alerts: ThreadKeyAlert[] = []
   for (const generation of generations) {
+    const doc = generationDocRef(hubId, conversationId, generation.record.gen)
     try {
       await v2Call(me, 'adoptThread', { hub: hubId, generation })
+      noteHeaderKey(doc, 'thread-key', null)
     } catch (err) {
       const code = codeOf(err)
       if (code === 'no_held_epoch') continue
+      if (code === 'header_key_mismatch') noteHeaderKey(doc, 'thread-key', err)
       alerts.push({ gen: generation.record.gen, code, message: err instanceof Error ? err.message : String(err) })
     }
   }

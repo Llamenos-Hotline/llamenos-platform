@@ -53,7 +53,7 @@ import { v2ServerCallJson } from '@llamenos/crypto/ffi'
 import { DEVICE_KEM_FORMAT, createSigchainLinkMock, signDevicePopMock, userInitPayloadMock } from '../../../../tests/mocks/sigchain-mock'
 import { bundlePermsHashMock, newHubGenesisMock, signHubLinkMock } from '../../../../tests/mocks/hub-chain-mock'
 import type { ChainHead, HubChainLink } from '@protocol/schemas/hub-chain'
-import { HUB_VALUE_SCHEMA_VERSION, HUB_VALUE_TYPE, generationDocRef, messageDocRef, respondersGroup, threadReadersFor, type GroupGrant, type GroupRef, type HeaderWorkItem, type HubTier, type SealedHeader, type SealedTier, type ThreadGeneration, type ThreadGenerationRecord, type V2Rotation } from '@protocol/schemas/sealed'
+import { HUB_VALUE_SCHEMA_VERSION, HUB_VALUE_TYPE, generationDocRef, messageDocRef, respondersGroup, sealedBlobCommit, threadReadersFor, type GroupGrant, type GroupRef, type HeaderWorkItem, type HubTier, type SealedHeader, type SealedTier, type ThreadGeneration, type ThreadGenerationRecord, type V2Rotation } from '@protocol/schemas/sealed'
 import { CRYPTO_FORMAT_V2 } from '@protocol/crypto-format'
 import { CATALOG_VERSION, DEFAULT_ROLES, expandPermissions } from '@shared/permissions'
 import { requireDatabaseUrl } from '../helpers/database-url'
@@ -303,6 +303,12 @@ async function receive(hubId: string, from: string, body: string, channelType: '
     messagingContactHash(from, hubId, 'f'.repeat(64)),
     hubId,
   )
+}
+
+/** The commitment of a stored message's blob, as the server serves it with a re-wrap item (#3674). */
+async function commitOfMessage(messageId: string): Promise<string> {
+  const [row] = await db.select({ blob: messages.encryptedContent }).from(messages).where(eq(messages.id, messageId))
+  return sealedBlobCommit(row!.blob)
 }
 
 async function headersOf(conversationId: string, messageId: string): Promise<SealedHeader[]> {
@@ -1160,18 +1166,19 @@ function itemWorker(hubId: string, device: Client, manager: boolean) {
     }
     // The target is proven by the device's crate from `generation` alone, or refused (#4035).
     const proof = item.generation ? { generation: item.generation } : {}
+    const { commit } = item
     if (item.kind === 'add') {
-      to = device.call<SealedHeader>('addReader', { format: 2, doc: item.doc, tier, headers: item.headers, to: item.to, ...proof })
+      to = device.call<SealedHeader>('addReader', { format: 2, doc: item.doc, tier, commit, headers: item.headers, to: item.to, ...proof })
       from = item.replaces ? ref(item.replaces) : null
     } else {
       from = ref(item.header!)
       try {
-        to = device.call<SealedHeader>('rewrap', { format: 2, doc: item.doc, tier, header: item.header, to: item.to, ...(item.via ? { via: item.via } : {}), ...proof })
+        to = device.call<SealedHeader>('rewrap', { format: 2, doc: item.doc, tier, commit, header: item.header, to: item.to, ...(item.via ? { via: item.via } : {}), ...proof })
       } catch (e) {
         // #4035 item 8: a provisional admin header re-wrapped through itself
         // under its generation, which the crate refused — it does not wrap
         // the tier's key — is discarded.
-        if (!item.replaces || !item.generation || !(e as Error).message.startsWith('decryption_failed')) throw e
+        if (!item.replaces || !item.generation || !/^(decryption_failed|header_key_mismatch):/.test((e as Error).message)) throw e
         return keys.replaceHeader(device.pubkey, { hub: hubId, typeRef: item.doc.typeRef, doc: item.doc.doc, schemaVersion: item.doc.schemaVersion, thread: item.doc.thread }, from, null, item.source, { manager })
       }
     }
@@ -1422,9 +1429,10 @@ describe('the re-wrap pass covers every header source (#3716)', () => {
     expect([...own.kinds, ...done.kinds].filter(k => k.endsWith(sms.group))).toEqual([])
     await manager.sync(hubId)
     const waitingHeaders = await headersOf(conv, waiting.messageId)
+    const waitingCommit = await commitOfMessage(waiting.messageId)
     const crateRefusal = (() => {
       try {
-        manager.call('addReader', { format: 2, doc: messageDocRef(hubId, conv, waiting.messageId), tier: 'message', headers: waitingHeaders, to: { group: sms.group } })
+        manager.call('addReader', { format: 2, doc: messageDocRef(hubId, conv, waiting.messageId), tier: 'message', commit: waitingCommit, headers: waitingHeaders, to: { group: sms.group } })
         return 'added'
       } catch (e) {
         return (e as Error).message.split(':')[0]
@@ -1457,7 +1465,7 @@ describe('the re-wrap pass covers every header source (#3716)', () => {
     const stale = (await headersOf(conv, messageId)).find(h => h.rid === sms.group)!
     expect(stale.epoch).toBeLessThan(sms.epoch)
     // vol1 can re-wrap its own group's header in the crate, but the server takes it only from a role manager.
-    const to = vol1.call<SealedHeader>('rewrap', { format: 2, doc: messageDocRef(hubId, conv, messageId), tier: 'message', header: stale, to: { group: sms.group } })
+    const to = vol1.call<SealedHeader>('rewrap', { format: 2, doc: messageDocRef(hubId, conv, messageId), tier: 'message', commit: await commitOfMessage(messageId), header: stale, to: { group: sms.group } })
     const from = { tier: stale.tier, hk: stale.hk, rid: stale.rid, epoch: stale.epoch }
     const err = await keys.replaceHeader(vol1.pubkey, { hub: hubId, typeRef: 'message', doc: messageId, schemaVersion: 1, thread: conv }, from, to, 'message', { manager: false }).catch(e => e)
     expect((err as { code?: string }).code).toBe('rewrap_not_a_reader')
@@ -1514,8 +1522,9 @@ describe('the re-wrap pass covers every header source (#3716)', () => {
       // What a lying server serves: a stale header for `target` beside the
       // tier's genuine admin header, which the admin's device holds.
       const fabricated: SealedHeader = { ...adminHeader, rid: target, epoch }
+      const commit = sealedBlobCommit(gen1!.sealed.blob)
       const item: HeaderWorkItem = {
-        source: 'generation', kind: 'rewrap', doc: generationDocRef(hubId, conv, 1), tier: 5,
+        source: 'generation', kind: 'rewrap', doc: generationDocRef(hubId, conv, 1), tier: 5, commit,
         header: fabricated, headers: [...gen1!.sealed.headers, fabricated], to: { group: target },
       }
       const refusal = await work(item).catch((e: Error) => e.message.split(':')[0])
@@ -1524,7 +1533,7 @@ describe('the re-wrap pass covers every header source (#3716)', () => {
       // has no signed reader set, so neither group is provable, with or
       // without the generation a lying server serves beside it (#4035).
       for (const proof of [{}, { generation: gen1! }]) {
-        expect(() => admin.call('rewrap', { format: 2, doc: item.doc, tier: 'thread-key', header: fabricated, via: adminHeader, to: { group: target }, ...proof })).toThrow(/reader_not_declared/)
+        expect(() => admin.call('rewrap', { format: 2, doc: item.doc, tier: 'thread-key', commit, header: fabricated, via: adminHeader, to: { group: target }, ...proof })).toThrow(/reader_not_declared/)
       }
       const viaRefusal = await work({ ...item, via: adminHeader, generation: gen1! }).catch((e: Error) => e.message.split(':')[0])
       expect(viaRefusal).toBe('reader_not_declared')
@@ -1560,8 +1569,9 @@ describe('the re-wrap pass covers every header source (#3716)', () => {
     expect(await service.putThreadGeneration(conv, admin.pubkey, next).catch((e: { code?: string }) => e.code)).toBe('thread_readers_mismatch')
     // The move is refused by the crate, with or without `to`...
     const doc = messageDocRef(hubId, conv, messageId)
+    const commit = await commitOfMessage(messageId)
     for (const extra of [{}, { to: ADMINS }]) {
-      expect(() => admin.call('rewrap', { format: 2, doc, tier: 'message', header: original[0], toThread: next.record, ...extra })).toThrow(/unknown field `toThread`/)
+      expect(() => admin.call('rewrap', { format: 2, doc, tier: 'message', commit, header: original[0], toThread: next.record, ...extra })).toThrow(/unknown field `toThread`/)
     }
     // ...and by the server, for a thread-key header however it was made.
     const ref = { tier: original[0]!.tier, hk: original[0]!.hk, rid: original[0]!.rid, epoch: original[0]!.epoch }

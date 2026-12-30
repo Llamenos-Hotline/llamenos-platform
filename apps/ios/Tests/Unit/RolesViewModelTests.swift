@@ -127,7 +127,7 @@ struct RolesViewModelTests {
     }
 
     private static let hubRoleId = "role-0f0f0f0f-0f0f-4f0f-8f0f-0f0f0f0f0f0f"
-    private static let sealed = StoredSealedTier(blob: String(repeating: "ab", count: 542), format: 2, headers: [], tier: 4)
+    private static let sealed = StoredSealedTier(blob: String(repeating: "ab", count: 574), format: 2, headers: [], tier: 4)
 
     private func hubRole() -> RoleResponse {
         RoleResponse(

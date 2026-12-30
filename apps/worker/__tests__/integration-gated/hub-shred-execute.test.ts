@@ -115,7 +115,7 @@ describe('HubShredService.execute', () => {
     await fresh.db.insert(schema.groupGrants).values(grant)
     await fresh.db.insert(schema.sealedDocumentHeaders).values({
       hubId, docId: `doc-${hubId}`, typeRef: 'tag', schemaVersion: 1, tier: 4, hk: 1, rid: '00'.repeat(16),
-      epoch: 1, headSeq: 1, headHash: '33'.repeat(32), enc: 'e', ct: 'c',
+      epoch: 1, headSeq: 1, headHash: '33'.repeat(32), enc: 'e', ct: 'c', dekCommit: '44'.repeat(32),
     })
     await fresh.db.insert(schema.indexKeyWraps).values({ hubId, groupId: '00'.repeat(16), version: 1, epoch: 1, enc: 'e', ct: 'c' })
     await fresh.db.insert(schema.threadKeyGenerations).values({ hubId, threadId: `thread-${hubId}`, gen: 1, pk: 'p', sealed: {} })

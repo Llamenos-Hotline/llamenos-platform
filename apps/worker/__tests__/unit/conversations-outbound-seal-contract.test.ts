@@ -32,7 +32,7 @@ function createSmsServices(checkMessageContent: ReturnType<typeof vi.fn>) {
     authorPubkey: null,
     externalId: null,
     cryptoFormat: 2,
-    encryptedContent: 'aa'.repeat(542),
+    encryptedContent: 'aa'.repeat(574),
     readerEnvelopes: [],
     headers: [],
     hasAttachments: false,

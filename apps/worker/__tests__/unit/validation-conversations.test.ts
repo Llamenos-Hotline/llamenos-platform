@@ -73,7 +73,7 @@ describe('conversations route validation', () => {
     /** A `message` tier as a client seals it to the thread's generation (#2961 §2.7): shape only. */
     const SEALED = {
       tier: 6,
-      blob: '0002' + 'ab'.repeat(12 + 512 + 16),
+      blob: '0002' + 'ab'.repeat(32 + 12 + 512 + 16),
       headers: [{ tier: 6, hk: 2, rid: 'cd'.repeat(16), epoch: 2, head: { seq: 7, hash: 'ef'.repeat(32) }, enc: '11'.repeat(1120), ct: '22'.repeat(48) }],
     }
     const VALID_MESSAGE = { id: '6f1f3c2e-8c1d-4b9e-9a51-0e8d3c3b2a10', sealed: SEALED }

@@ -11,7 +11,7 @@ final class StubHubValueCrypto: HubValueCrypting, @unchecked Sendable {
     private(set) var openedRequests: [String] = []
     private(set) var sealed: [(hubId: String, type: GroupKeysService.HubValueType, docId: String, json: Data)] = []
 
-    static let tier = HubTier(blob: String(repeating: "cd", count: 542), headers: [], tier: 4)
+    static let tier = HubTier(blob: String(repeating: "cd", count: 574), headers: [], tier: 4)
 
     struct SealRefused: Error {}
 

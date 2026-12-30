@@ -163,9 +163,12 @@ final class ThreadKeysService: ConversationThreadKeys {
     func adopt(hubId: String, conversationId: String) async throws -> [ThreadGeneration] {
         let generations: Generations = try await apiService.request(method: "GET", path: threadKeysPath(hubId, conversationId))
         for generation in generations.generations {
+            let doc: [String: Any] = ["doc": conversationId, "schemaVersion": generation.record.gen]
             do {
                 _ = try cryptoService.v2Call(["op": "adoptThread", "hub": hubId, "generation": try Self.jsonObject(generation)])
+                hubChain.groupKeys.noteHeaderKey(hubId: hubId, doc: doc, tier: SealedConstants.tierThreadKeyName, error: nil)
             } catch {
+                hubChain.groupKeys.noteHeaderKey(hubId: hubId, doc: doc, tier: SealedConstants.tierThreadKeyName, error: error)
                 let code = Self.rejectionCode(error)
                 if code == "no_held_epoch" { continue }
                 #if DEBUG
@@ -259,20 +262,23 @@ final class ThreadKeysService: ConversationThreadKeys {
         }
         var outcomes: [String: ThreadOpenOutcome] = [:]
         for message in messages {
+            let doc = Self.messageDoc(hubId: hubId, conversationId: conversationId, messageId: message.id)
             do {
                 let bytes = try await openWithVerifiedHead(hubId: hubId, request: [
                     "format": message.cryptoFormat,
-                    "doc": Self.messageDoc(hubId: hubId, conversationId: conversationId, messageId: message.id),
+                    "doc": doc,
                     "tier": SealedConstants.tierMessageName,
                     "blob": message.encryptedContent,
                     "headers": try Self.jsonObject(message.headers),
                 ], requiredSeq: message.headers.map(\.head.seq).max() ?? 0)
+                hubChain.groupKeys.noteHeaderKey(hubId: hubId, doc: doc, tier: SealedConstants.tierMessageName, error: nil)
                 guard let text = String(data: bytes, encoding: .utf8) else {
                     outcomes[message.id] = .failed(code: "invalid_utf8")
                     continue
                 }
                 outcomes[message.id] = .opened(text)
             } catch {
+                hubChain.groupKeys.noteHeaderKey(hubId: hubId, doc: doc, tier: SealedConstants.tierMessageName, error: error)
                 let code = Self.rejectionCode(error)
                 outcomes[message.id] = code == "no_held_epoch" ? .noKeyForThisDevice : .failed(code: code)
             }

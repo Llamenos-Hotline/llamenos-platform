@@ -36,7 +36,7 @@ import { createSigchainLinkMock, userInitPayloadMock } from '../../../../tests/m
 import { bundlePermsHashMock, newHubGenesisMock, signHubLinkMock } from '../../../../tests/mocks/hub-chain-mock'
 import type { ChainHead, HubChainLink } from '@protocol/schemas/hub-chain'
 import type { GroupGrant, HubTier, HubValueType, SealedHeader, SealedTier, StoredSealedTier, ThreadGeneration, V2Rotation } from '@protocol/schemas/sealed'
-import { ADMINS_GROUP, HUB_VALUE_SCHEMA_VERSION, HUB_VALUE_TYPE } from '@protocol/schemas/sealed'
+import { ADMINS_GROUP, HUB_VALUE_SCHEMA_VERSION, HUB_VALUE_TYPE, sealedBlobCommit } from '@protocol/schemas/sealed'
 import { CATALOG_VERSION, DEFAULT_ROLES, expandPermissions } from '@shared/permissions'
 import { requireDatabaseUrl } from '../helpers/database-url'
 import { hubRolesDrift } from '../helpers/hub-roles-invariant'
@@ -1105,7 +1105,7 @@ describe('the re-wrap queue (§2.7)', () => {
     await keys.putHeaders(db, ref('first'), [first])
     await keys.putHeaders(db, ref('second'), [second])
     const rewrapOf = (id: string, t: HubTier) => admin.call<SealedHeader>('rewrap', {
-      format: 2, doc: ref(id), tier: 'hub', header: t.headers[0], to: { group: members },
+      format: 2, doc: ref(id), tier: 'hub', commit: sealedBlobCommit(t.blob), header: t.headers[0], to: { group: members },
     })
     const from = { tier: first.headers[0]!.tier, hk: 1, rid: members, epoch: 1 }
     const firstTo = rewrapOf('first', first)

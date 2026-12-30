@@ -27,7 +27,8 @@ import Foundation
 ///   (``awaitingGrants(hubId:)``). Android's `GroupKeysService` and desktop's
 ///   `group-keys.ts` are the same model.
 final class GroupKeysService: @unchecked Sendable {
-    /// A grant the crate refused, by its closed code (#2961 A2).
+    /// A grant the crate refused, by its closed code (#2961 A2), or a header that wraps
+    /// another key than its blob commits to (``headerKeyMismatch``, #3674).
     struct KeyAlert: Decodable, Sendable, Equatable {
         let hub: String
         let group: String
@@ -61,6 +62,8 @@ final class GroupKeysService: @unchecked Sendable {
     private let keychainService: KeychainService
     private let lock = NSLock()
     private var alerts: [String: [KeyAlert]] = [:]
+    /// Per hub, the ``headerKeyMismatch`` alerts, by document and tier.
+    private var headerAlerts: [String: [String: KeyAlert]] = [:]
     /// The hubs whose chain the keyring has loaded this session.
     private var loaded: Set<String> = []
     private var required: [String: [HeldEpoch]] = [:]
@@ -95,9 +98,33 @@ final class GroupKeysService: @unchecked Sendable {
         self.epochClock = epochClock
     }
 
-    /// The grant alerts of the last adoption in `hubId`.
+    /// The key alerts of `hubId`: the grants refused at the last adoption, and the headers
+    /// found to wrap another key.
     func keyAlerts(hubId: String) -> [KeyAlert] {
-        lock.withLock { alerts[hubId] ?? [] }
+        lock.withLock {
+            (alerts[hubId] ?? []) + (headerAlerts[hubId] ?? [:]).sorted { $0.key < $1.key }.map(\.value)
+        }
+    }
+
+    /// The closed code of a header that wraps another key than its blob commits to (#3674).
+    static let headerKeyMismatch = "header_key_mismatch"
+
+    /// Raise (`error` is a ``headerKeyMismatch`` refusal) or clear (`nil`) the alert of one
+    /// tier, from an attempt to open it. Any other error leaves it as it was. The server's
+    /// audit entry of that header's write names who wrote it.
+    func noteHeaderKey(hubId: String, doc: [String: Any], tier: String, error: Error?) {
+        if let error, ThreadKeysService.rejectionCode(error) != Self.headerKeyMismatch { return }
+        let key = [doc["typeRef"], doc["doc"], doc["schemaVersion"]].map { "\($0 ?? "")" }.joined(separator: "/") + "/\(tier)"
+        let alert = error.map {
+            KeyAlert(hub: hubId, group: "", epoch: 0, code: Self.headerKeyMismatch, detail: String(describing: $0))
+        }
+        let changed = lock.withLock {
+            guard headerAlerts[hubId]?[key] != alert else { return false }
+            headerAlerts[hubId, default: [:]][key] = alert
+            return true
+        }
+        guard changed else { return }
+        NotificationCenter.default.post(name: HubChainService.statusDidChange, object: hubId)
     }
 
     /// The closed code of a write refused while the hub's `admin` group has a memberless
@@ -149,6 +176,7 @@ final class GroupKeysService: @unchecked Sendable {
     func reset() {
         lock.withLock {
             alerts.removeAll()
+            headerAlerts.removeAll()
             loaded.removeAll()
             required.removeAll()
             heads.removeAll()
@@ -697,6 +725,7 @@ final class GroupKeysService: @unchecked Sendable {
         defer { notePending(hubId: hubId) { $0.rewrapPending = stale.count - replaced } }
         for entry in stale {
             guard let doc = entry["doc"] as? [String: Any],
+                  let commit = entry["commit"] as? String,
                   let header = entry["header"] as? [String: Any],
                   let tierNumber = header["tier"] as? Int,
                   let tier = SealedConstants.tierNames[tierNumber],
@@ -707,9 +736,10 @@ final class GroupKeysService: @unchecked Sendable {
             do {
                 to = try JSONSerialization.jsonObject(with: try cryptoService.v2Call([
                     "op": "rewrap", "format": SealedConstants.cryptoFormatV2, "doc": doc, "tier": tier,
-                    "header": header, "to": ["group": rid],
+                    "commit": commit, "header": header, "to": ["group": rid],
                 ]))
             } catch {
+                noteHeaderKey(hubId: hubId, doc: doc, tier: tier, error: error)
                 // No secret for this header on this device, or the crate refused it: it
                 // stays pending for a device that can, and the next run tries again.
                 #if DEBUG
@@ -805,16 +835,20 @@ final class GroupKeysService: @unchecked Sendable {
     /// Open a hub-vocabulary value, or `nil` when this device holds no epoch that
     /// opens it yet ("waiting for an admin to finish setup").
     func openHubValue<T: Decodable>(_ type: T.Type, hubId: String, valueType: HubValueType, docId: String, sealed: StoredSealedTier) -> T? {
+        let doc = Self.doc(hubId: hubId, type: valueType, docId: docId)
         do {
             let request: [String: Any] = [
                 "format": sealed.format,
-                "doc": Self.doc(hubId: hubId, type: valueType, docId: docId),
+                "doc": doc,
                 "tier": SealedConstants.tierHubName,
                 "blob": sealed.blob,
                 "headers": try Self.jsonObject(sealed.headers),
             ]
-            return try JSONDecoder().decode(T.self, from: try cryptoService.v2OpenTier(request))
+            let opened = try cryptoService.v2OpenTier(request)
+            noteHeaderKey(hubId: hubId, doc: doc, tier: SealedConstants.tierHubName, error: nil)
+            return try JSONDecoder().decode(T.self, from: opened)
         } catch {
+            noteHeaderKey(hubId: hubId, doc: doc, tier: SealedConstants.tierHubName, error: error)
             #if DEBUG
             print("[group-keys] hub \(hubId): \(valueType.typeRef) \(docId) is not readable on this device: \(error)")
             #endif

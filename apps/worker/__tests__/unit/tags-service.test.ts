@@ -21,7 +21,7 @@ function makeTagRow(overrides: Partial<{
     hubId: 'hub-1',
     name: 'urgent',
     color: '#6b7280',
-    sealedBlob: 'ab'.repeat(542),
+    sealedBlob: 'ab'.repeat(574),
     createdBy: 'pk-admin',
     createdAt: new Date('2026-01-01'),
     cryptoFormat: 2,
@@ -30,7 +30,7 @@ function makeTagRow(overrides: Partial<{
 }
 
 /** A `hub`-tier value as a write carries it; the write guard is the fake's. */
-const SEALED: HubTier = { tier: 4, blob: 'cd'.repeat(542), headers: [] }
+const SEALED: HubTier = { tier: 4, blob: 'cd'.repeat(574), headers: [] }
 
 /**
  * The group-keys service as TagsService uses it: the write guard and header
