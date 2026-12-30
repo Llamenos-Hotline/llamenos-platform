@@ -112,6 +112,8 @@
 #
 # WHAT IS RETRIED
 # ---------------
+# A dependency-verification failure is not: it has its own annotation (#4259).
+#
 # Only a failure whose Gradle output names a resolution/transport error
 # (gradle-resolution.patterns) and names no failing test
 # (gradle-test-failure.patterns). A compile error, a failing test, a lint finding
@@ -246,6 +248,21 @@ for attempt in $(seq 1 "$ATTEMPTS"); do
     echo "gradle-retry: Gradle exited ${rc} after a test failure — not retrying."
     annotate error "Gradle TEST failure — a test result, not a registry problem (not retried)" \
       "A test ran and failed (exit ${rc}). This is a result about the code, not about the dependency registry; it was run once and not retried."
+    exit "$rc"
+  fi
+
+  if grep -qE '^[[:space:]>]*Dependency verification failed for ' "$log"; then
+    # A download does not match gradle/verification-metadata.xml. Asking again gets the
+    # same answer, and Gradle words the two causes differently: only a wrong checksum
+    # says "compromised", and that one must never be answered by regenerating.
+    echo "gradle-retry: Gradle exited ${rc} on dependency verification — not retrying."
+    if grep -qF 'This can indicate that a dependency has been compromised' "$log"; then
+      annotate error "Gradle dependency verification — a recorded checksum does not match (not retried)" \
+        "A downloaded file differs from the sha256 recorded in apps/android/gradle/verification-metadata.xml. A published version does not change: do not regenerate the file to get past this. The log names the files."
+    else
+      annotate error "Gradle dependency verification — checksums are missing (not retried)" \
+        "apps/android/gradle/verification-metadata.xml has no sha256 for something this build downloads, which a dependency bump causes. Run scripts/ci/android-verification-metadata.sh on Linux, review the diff and commit it. A Dependabot branch cannot take that commit: see 'Changing a dependency' in apps/android/README.md."
+    fi
     exit "$rc"
   fi
 
