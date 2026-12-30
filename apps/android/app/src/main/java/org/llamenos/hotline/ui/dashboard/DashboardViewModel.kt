@@ -103,6 +103,12 @@ class DashboardViewModel @Inject constructor(
     private val _uiState = MutableStateFlow(DashboardUiState())
     val uiState: StateFlow<DashboardUiState> = _uiState.asStateFlow()
 
+    // Reads of a hub's active calls overlap (ring, answer, refresh, reconnect) and can answer
+    // out of order, and one sent before a call ended still lists it. Only a hub's latest read
+    // applies, and a call the relay reported ended never comes back.
+    private val latestCallRead = mutableMapOf<String, Int>()
+    private val endedCallIds = mutableSetOf<String>()
+
     init {
         val signingPubkey = cryptoService.signingPubkeyHex ?: ""
         _uiState.value = DashboardUiState(signingPubkey = signingPubkey)
@@ -199,6 +205,7 @@ class DashboardViewModel @Inject constructor(
                 viewModelScope.launch { fetchActiveCall(hubId) }
             }
             is LlamenosEvent.CallEnded -> {
+                endedCallIds += event.callId
                 val ended = _uiState.value.currentCall?.takeIf { it.id == event.callId }
                 _uiState.update {
                     it.copy(
@@ -507,7 +514,10 @@ class DashboardViewModel @Inject constructor(
             // A call belongs to a hub (#2461): with neither an event's hub nor an active
             // hub there is no hub to ask, so there is nothing to read — never the bare path.
             val fetchedFrom = hubId?.takeUnless { it.isEmpty() } ?: apiService.activeHubIdOrNull() ?: return
+            val read = (latestCallRead[fetchedFrom] ?: 0) + 1
+            latestCallRead[fetchedFrom] = read
             val response = apiService.request<ActiveCallsResponse>("GET", apiService.hubPath(fetchedFrom, "/api/calls/active"))
+            if (latestCallRead[fetchedFrom] != read) return
             // The hub lists every live call: ringing ones, and ones other volunteers are on.
             // The in-call card is for the call THIS volunteer answered — never "whichever the
             // hub lists first", which put Hang Up / Ban on a call still ringing for the whole
@@ -515,7 +525,7 @@ class DashboardViewModel @Inject constructor(
             // A ring is the call counter's to show. Same rule as iOS's DashboardViewModel.
             val signingPubkey = _uiState.value.signingPubkey
             val call = response.calls
-                .firstOrNull { signingPubkey.isNotEmpty() && it.answeredBy == signingPubkey && it.status == org.llamenos.protocol.CallRecordStatus.InProgress.value }
+                .firstOrNull { signingPubkey.isNotEmpty() && it.answeredBy == signingPubkey && it.status == org.llamenos.protocol.CallRecordStatus.InProgress.value && it.id !in endedCallIds }
                 ?.inHub(fetchedFrom)
             if (call != null) {
                 AppLog.d("DashboardViewModel", "fetchActiveCall: found call", detail = "id=${call.id} status=${call.status}")

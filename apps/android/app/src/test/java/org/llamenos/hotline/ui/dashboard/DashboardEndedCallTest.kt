@@ -3,6 +3,8 @@ package org.llamenos.hotline.ui.dashboard
 import org.llamenos.hotline.api.SessionState
 import io.mockk.every
 import io.mockk.mockk
+import kotlin.coroutines.CoroutineContext
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -165,6 +167,56 @@ class DashboardEndedCallTest {
 
         assertNull(vm.uiState.value.currentCall)
         assertEquals(CallRef("call-2", "hub-a", "2026-10-26T10:00:00.000Z"), vm.uiState.value.endedCall)
+    }
+
+    @Test
+    fun `a read that still lists my ended call does not bring its card back`() = runTest(UnconfinedTestDispatcher()) {
+        val vm = viewModel()
+        activeCalls["hub-a"] = inProgress("call-9", me)
+        events.emit(AttributedHubEvent(hubId = "hub-a", event = LlamenosEvent.CallAnswered("call-9", me)))
+        advanceUntilIdle()
+
+        // A second read of the same call is still on the wire when the call ends.
+        val reads = holdReads()
+        events.emit(AttributedHubEvent(hubId = "hub-a", event = LlamenosEvent.CallUpdate("call-9", "in-progress")))
+        events.emit(AttributedHubEvent(hubId = "hub-a", event = LlamenosEvent.CallEnded("call-9")))
+        reads.deliver(0)
+        advanceUntilIdle()
+
+        assertNull("an ended call never becomes live again", vm.uiState.value.currentCall)
+        assertEquals("call-9", vm.uiState.value.endedCall?.id)
+    }
+
+    @Test
+    fun `an older read answering last does not overwrite a newer one`() = runTest(UnconfinedTestDispatcher()) {
+        val vm = viewModel()
+        val reads = holdReads()
+        events.emit(AttributedHubEvent(hubId = "hub-a", event = LlamenosEvent.CallRing("call-10")))
+        events.emit(AttributedHubEvent(hubId = "hub-a", event = LlamenosEvent.CallAnswered("call-10", me)))
+
+        // The newer read answers first; the older one saw the call still ringing.
+        activeCalls["hub-a"] = inProgress("call-10", me)
+        reads.deliver(1)
+        activeCalls["hub-a"] = """{"id":"call-10","startedAt":"2026-10-26T10:00:00.000Z","status":"ringing"}"""
+        reads.deliver(0)
+        advanceUntilIdle()
+
+        assertEquals("call-10", vm.uiState.value.currentCall?.id)
+        assertNull("the call is still up: nothing to write up", vm.uiState.value.endedCall)
+    }
+
+    /** Holds every request from here on until the test delivers it, so responses can be reordered. */
+    private fun holdReads(): HeldRequests = HeldRequests().also { server.apiService.ioDispatcher = it }
+
+    private class HeldRequests : CoroutineDispatcher() {
+        private val held = mutableListOf<Runnable>()
+
+        override fun dispatch(context: CoroutineContext, block: Runnable) {
+            held += block
+        }
+
+        /** Sends the [index]th held request and applies its response. */
+        fun deliver(index: Int) = held[index].run()
     }
 
     @Test
