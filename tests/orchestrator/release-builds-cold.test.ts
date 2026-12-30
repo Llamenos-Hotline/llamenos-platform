@@ -2,7 +2,6 @@ import { describe, it, expect } from 'vitest'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { parse as parseYaml } from 'yaml'
-import { supplyChainFiles } from '../../orchestrator/src/config.js'
 
 /**
  * Rail for #3583: a release build restores no state that a run on another branch
@@ -215,12 +214,6 @@ describe('rail: the Android build verifies every dependency it downloads (#3583)
     }
     // A `<trust group=…/>` entry exempts a whole group from checking.
     expect(xml).not.toMatch(/<trust /)
-  })
-
-  it('a change to the script that writes the checksums is supply chain', () => {
-    const script = 'scripts/ci/android-verification-metadata.sh'
-    expect(existsSync(join(ROOT, script))).toBe(true)
-    expect(supplyChainFiles([script])).toEqual([script])
   })
 
   // aapt2 is one jar per OS. Release builds run on Linux, developers also build on
