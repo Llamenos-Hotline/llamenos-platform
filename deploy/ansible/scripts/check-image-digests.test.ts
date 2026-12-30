@@ -22,6 +22,7 @@ beforeEach(() => {
   // A guard that finds nothing must not pass: give every case one clean file per half.
   file('deploy/ansible/vars.yml', `llamenos_postgres_image: postgres:17-alpine@${D1}\n`)
   helm(`rustfs:\n  image:\n    repository: rustfs/rustfs\n    tag: "latest@${D1}"\n`)
+  compose(pg(D1))
 })
 afterEach(() => rmSync(dir, { recursive: true, force: true }))
 
@@ -31,6 +32,8 @@ function file(rel: string, body: string) {
   writeFileSync(path, body)
 }
 const helm = (values: string) => file('deploy/helm/llamenos/values.yaml', values)
+const compose = (body: string, name = 'docker-compose.yml') => file(`deploy/docker/${name}`, `services:\n${body}`)
+const pg = (digest: string) => `  postgres:\n    image: postgres:17-alpine@${digest}\n`
 
 function run(...args: string[]) {
   const p = Bun.spawnSync(['python3', '-I', CHECK, ...args], { cwd: REPO })
@@ -52,6 +55,37 @@ describe('check-image-digests', () => {
   test('an empty tree fails instead of passing vacuously', () => {
     rmSync(join(dir, 'deploy'), { recursive: true })
     expect(check().code).toBe(2)
+  })
+
+  const OPTIONS = [
+    ['Ansible', 'deploy/ansible'],
+    ['Compose', 'deploy/docker'],
+    ['Helm values', 'deploy/helm'],
+  ] as const
+
+  // The other two are still there and clean: only the one that was not read may decide this.
+  test.each(OPTIONS)('reading zero %s files fails instead of passing', (kind, path) => {
+    rmSync(join(dir, path), { recursive: true })
+    const r = check()
+    expect(r.code).toBe(2)
+    expect(r.out).toContain(`no ${kind} files found`)
+    expect(r.out).not.toContain('OK:')
+  })
+
+  test.each(OPTIONS)('--list over zero %s files fails instead of listing the rest', (kind, path) => {
+    rmSync(join(dir, path), { recursive: true })
+    const r = run('--root', dir, '--list')
+    expect(r.code).toBe(2)
+    expect(r.out).toContain(`no ${kind} files found`)
+    expect(r.out).not.toContain('@sha256:')
+  })
+
+  // `-S` leaves out site-packages, so this interpreter has no PyYAML.
+  test.each([[['--list']], [[]]])('without PyYAML the Helm values are unread, so %p exits 2', (args) => {
+    const p = Bun.spawnSync(['python3', '-I', '-S', CHECK, '--root', dir, ...args], { cwd: REPO })
+    expect(p.exitCode).toBe(2)
+    expect(p.stderr.toString()).toContain('PyYAML is required')
+    expect(p.stdout.toString()).not.toContain('@sha256:')
   })
 
   test('a *_image variable with a floating tag fails and names the line', () => {
@@ -122,9 +156,6 @@ describe('check-image-digests', () => {
     expect(r.out).toContain('postgres:17-alpine')
     expect(r.out).toContain('2 different digests')
   })
-
-  const compose = (body: string, name = 'docker-compose.yml') => file(`deploy/docker/${name}`, `services:\n${body}`)
-  const pg = (digest: string) => `  postgres:\n    image: postgres:17-alpine@${digest}\n`
 
   test.each([
     ['Compose and Ansible', () => compose(pg(D2))],

@@ -41,6 +41,10 @@ deploy/docker/ and values that are wholly a variable.
 Usage: check-image-digests.py [--root DIR] [--list]   (default root: the repo)
 --list prints every pinned reference, one per line; the scheduled security audit
 scans that list (scripts/ci/scan-pinned-images.sh).
+
+Exit 0: everything judged and pinned. 1: a pin problem. 2: a deploy option could
+not be read (no files, or no PyYAML for the Helm values), so neither a pass nor a
+list would cover it.
 """
 
 from __future__ import annotations
@@ -137,6 +141,7 @@ class Pins:
 
     def __init__(self) -> None:
         self.problems: list[str] = []
+        self.unread: list[str] = []  # why a deploy option was not judged at all
         self.known: set[str] = set()
         self.digests: dict[str, dict[str, list[str]]] = defaultdict(lambda: defaultdict(list))
 
@@ -238,7 +243,7 @@ def helm_images(node: object, path: tuple[str, ...] = ()) -> list[tuple[tuple[st
 def check_helm(root: Path, pins: Pins) -> int:
     charts = sorted((root / "deploy" / "helm").glob("*/values.yaml"))
     if charts and yaml is None:
-        pins.problems.append("PyYAML is required to read the Helm values")
+        pins.unread.append("PyYAML is required to read the Helm values")
         return len(charts)
     for values in charts:
         rel = values.relative_to(root)
@@ -275,6 +280,16 @@ def main() -> int:
     ansible_count = check_ansible(root, pins)
     compose_count = check_compose(root, pins)
     helm_count = check_helm(root, pins)
+    if not args.list:
+        print(f"checked {ansible_count} Ansible files, {compose_count} Compose files and {helm_count} Helm values files")
+
+    for kind, count in (("Ansible", ansible_count), ("Compose", compose_count), ("Helm values", helm_count)):
+        if count == 0:
+            pins.unread.append(f"no {kind} files found: that deploy option would pass without being judged")
+    if pins.unread:
+        for reason in pins.unread:
+            print(f"::error::{reason}", file=sys.stderr)
+        return 2
 
     if args.list:
         references = pins.references()
@@ -284,10 +299,6 @@ def main() -> int:
         print("\n".join(references))
         return 0
 
-    print(f"checked {ansible_count} Ansible files, {compose_count} Compose files and {helm_count} Helm values files")
-    if ansible_count == 0 or helm_count == 0:
-        print("::error::no Ansible or Helm files found: the guard would pass without judging anything")
-        return 2
     problems = pins.problems + pins.divergent()
     if problems:
         for problem in problems:

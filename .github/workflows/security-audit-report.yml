@@ -26,9 +26,11 @@ on:
 permissions: {} # deny-all; per-job permissions below
 
 # One reporter per watched workflow, never cancelled: two completions racing
-# could each find no open issue and open two.
+# could each find no open issue and open two. By triggering event too: a group
+# holds one pending run, and a push or pull_request completion (whose jobs all
+# skip) would otherwise take the place of a pending scheduled report.
 concurrency:
-  group: security-audit-report-${{ github.event.workflow_run.name }}
+  group: security-audit-report-${{ github.event.workflow_run.name }}-${{ github.event.workflow_run.event }}
   cancel-in-progress: false
 
 jobs:
@@ -96,8 +98,13 @@ jobs:
           if [ -z "$OPEN" ]; then
             gh issue create --repo "$REPO" --label ci --title "$TITLE" --body-file "$BODY"
           else
-            LAST="$(gh issue view "$OPEN" --repo "$REPO" --json body,comments \
-              | jq -r '[.body, .comments[].body] | map(select(contains("<!-- scheduled-audit-signature:"))) | last // ""' \
+            # Only the reporter's own text says what was last reported: anyone may
+            # comment, and a pasted signature must not silence the next report.
+            # Separate assignments, so a failed read fails the step.
+            ISSUE_BODY="$(gh api "repos/$REPO/issues/$OPEN" | jq -r '.body // ""')"
+            OWN_COMMENTS="$(gh api --paginate "repos/$REPO/issues/$OPEN/comments?per_page=100" \
+              | jq -r '.[] | select(.user.login == "github-actions[bot]") | .body')"
+            LAST="$(printf '%s\n' "$ISSUE_BODY" "$OWN_COMMENTS" \
               | grep -o '<!-- scheduled-audit-signature:[0-9a-f]* -->' | tail -n1 || true)"
             if [ "$LAST" = "$SIGNATURE" ]; then
               echo "Same failures as the last report on #$OPEN; not commenting again."

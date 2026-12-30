@@ -144,9 +144,26 @@ jobs:
       # `--deps-changed=false`: nothing here is a change under review, so a
       # tooling-only high keeps its tracked deadline instead of blocking.
       - name: Audit dependencies (every tree, by scope)
+        id: audit
         env:
           RUSTUP_TOOLCHAIN: stable
-        run: bun scripts/ci/audit-dependency-trees.ts --deps-changed=false --tracking-file="$RUNNER_TEMP/audit-tracking.ndjson"
+        run: |
+          set -o pipefail
+          bun scripts/ci/audit-dependency-trees.ts --deps-changed=false --tracking-file="$RUNNER_TEMP/audit-tracking.ndjson" 2>&1 \
+            | tee "$RUNNER_TEMP/audit.log"
+
+      # GitHub keeps ten error annotations per step and drops the rest, and the
+      # scheduled report reads them to tell a new finding from yesterday's. This
+      # one, from a step of its own, names them all. The set id leads, so a
+      # change shows even where the list is cut.
+      - name: Name every audit error in one annotation
+        if: always() && steps.audit.outcome == 'failure' && github.event_name == 'schedule'
+        run: |
+          set -euo pipefail
+          all="$(sed -n 's/^::error[^:]*:://p' "$RUNNER_TEMP/audit.log" | sed 's/ — .*//' | LC_ALL=C sort -u)"
+          [ -n "$all" ] || exit 0
+          set_id="$(printf '%s' "$all" | sha256sum | cut -c1-16)"
+          echo "::error title=every audit error::$(wc -l <<<"$all") error(s), set $set_id: $(paste -sd';' <<<"$all")"
 
   # ─── Rust Dependency Audit ─────────────────────────────────
   rust-audit:
