@@ -12,6 +12,7 @@ import kotlinx.coroutines.job
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
@@ -415,20 +416,35 @@ class AdminRetentionRoutesTest {
         assertEquals(emptyList<QueuedOperation>(), queue.getQueue())
     }
 
-    @Test
-    fun `a save that fails after the hub changed shows nothing on the next hub`() = runTest(UnconfinedTestDispatcher()) {
+    /**
+     * Runs [test] with a queued Main, as on a device. An unconfined one checks for cancellation as
+     * it resumes; a queued one hands a cancelled coroutine the exception its request ended in.
+     */
+    private fun runWithQueuedMain(test: suspend TestScope.(AdminViewModel) -> Unit) = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         server.apiService.ioDispatcher = Dispatchers.IO
         val vm = viewModel()
+        try {
+            // The hub collector's first delivery resets the screen; let it happen first.
+            advanceUntilIdle()
+            test(vm)
+        } finally {
+            gate?.release?.countDown()
+            // Only this test's scheduler can finish what it queued.
+            vm.viewModelScope.coroutineContext.job.cancelAndJoin()
+        }
+    }
+
+    @Test
+    fun `a load that fails after the hub changed shows nothing on the next hub`() = runWithQueuedMain { vm ->
+        val held = Gate("GET").also { gate = it }
         vm.selectAdminSection("retention")
-        vm.uiState.first { it.retentionCategories.isNotEmpty() }
-        vm.type("notes", "30")
-        val held = Gate("PATCH").also { gate = it }
-        vm.saveRetentionSettings()
+        advanceUntilIdle()
         held.awaitArrival()
 
         server.hubFlow.value = "hub-b"
-        vm.uiState.first { it.retentionHubId == "hub-b" }
-        lost += "PATCH"
+        vm.uiState.first { it.retentionCategories.isNotEmpty() }
+        lost += "GET"
         vm.answerStale(held)
 
         assertNull(vm.uiState.value.retentionError)
@@ -436,15 +452,33 @@ class AdminRetentionRoutesTest {
     }
 
     @Test
-    fun `the read after a failed save does not land on the next hub`() = runTest(UnconfinedTestDispatcher()) {
-        server.apiService.ioDispatcher = Dispatchers.IO
-        val vm = viewModel()
+    fun `a save refused after the hub changed shows no refusal on the next hub`() = runWithQueuedMain { vm ->
+        vm.selectAdminSection("retention")
+        vm.uiState.first { it.retentionCategories.isNotEmpty() }
+        // Below the audit log's floor, so the server refuses it.
+        vm.type("audit_log", "365")
+        val held = Gate("PATCH").also { gate = it }
+        vm.saveRetentionSettings()
+        advanceUntilIdle()
+        held.awaitArrival()
+
+        server.hubFlow.value = "hub-b"
+        vm.uiState.first { it.retentionHubId == "hub-b" }
+        vm.answerStale(held)
+
+        assertNull(vm.uiState.value.retentionError)
+        assertEquals("45", vm.days()["notes"])
+    }
+
+    @Test
+    fun `the read after a failed save does not land on the next hub`() = runWithQueuedMain { vm ->
         vm.selectAdminSection("retention")
         vm.uiState.first { it.retentionCategories.isNotEmpty() }
         vm.type("notes", "30")
         lost += "PATCH"
         val held = Gate("GET").also { gate = it }
         vm.saveRetentionSettings()
+        advanceUntilIdle()
         held.awaitArrival()
 
         server.hubFlow.value = "hub-b"
