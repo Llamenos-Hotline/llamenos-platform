@@ -744,10 +744,11 @@ impl<'a> WorkView<'a> {
     /// (`add` with `replaces`). On a signed generation, a role manager holding
     /// its epoch checks it directly: it is served a re-wrap of that header
     /// through itself with the generation (`rewrap` with `replaces`), which
-    /// its crate performs only if the secret it opens commits to the record —
-    /// the tier's key, and nothing else. A junk header fails that check
-    /// (`decryption_failed`) and the device discards it, so the honest add
-    /// is served again.
+    /// its crate performs only if the header opens to the blob's DEK and the
+    /// secret there commits to the record — the tier's key, and nothing else.
+    /// A junk header fails that check (`header_key_mismatch`, or
+    /// `decryption_failed` when it opens to nothing) and the device discards
+    /// it, so the honest add is served again.
     #[allow(clippy::too_many_arguments)]
     fn judge_tier(
         &self,
