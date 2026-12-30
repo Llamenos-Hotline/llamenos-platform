@@ -2630,6 +2630,7 @@
   "lock": {
     "app": "Lock App",
     "keyWiped": "Binura ang susi dahil sa napakaraming nabigong pagsubok",
+    "wipeFailed": "Napakaraming nabigong pagsubok, pero hindi nabura ang iyong mga susi. Maaaring nasa device na ito pa rin ang mga iyon.",
     "wrongPin": "Maling PIN"
   },
   "login": {

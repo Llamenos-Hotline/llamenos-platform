@@ -2630,6 +2630,7 @@
   "lock": {
     "app": "Lock App",
     "keyWiped": "Der Schlüssel wurde wegen zu vieler Fehlversuche gelöscht",
+    "wipeFailed": "Zu viele Fehlversuche, aber Ihre Schlüssel konnten nicht gelöscht werden. Sie befinden sich möglicherweise noch auf diesem Gerät.",
     "wrongPin": "Falsche PIN"
   },
   "login": {

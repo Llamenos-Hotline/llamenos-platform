@@ -4411,6 +4411,7 @@
   "lock": {
     "app": "Titz'apix ri K'uxlab'al",
     "keyWiped": "Key has been wiped due to too many failed attempts",
+    "wipeFailed": "Sibʼalaj kꞌi mul man utz ta ri PIN, xa kꞌut man xkowin ta xesachik ri awetal. Rajlo kꞌa kꞌo na pa re kꞌuxlabꞌal reꞌ.",
     "wrongPin": "Wrong PIN"
   },
   "dismiss": "Tib'an che ri'",

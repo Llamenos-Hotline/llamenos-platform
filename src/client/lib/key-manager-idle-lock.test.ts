@@ -14,7 +14,6 @@ vi.mock('./platform', async importOriginal => ({
   decryptWithPin: vi.fn(async () => null),
   deviceImportAndLoad: vi.fn(),
   restoreBackupAndLoad: vi.fn(),
-  persistAndUnlockDeviceKeys: vi.fn(),
   isValidSeedHex: vi.fn(() => true),
   hasStoredKey: vi.fn(async () => true),
 }))

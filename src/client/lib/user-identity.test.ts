@@ -527,7 +527,7 @@ describe('initializeUserIdentity keeps the rollback guard (#3051)', () => {
     expectCompleteChain(device)
     const verified = [...server.links]
     // The server loses the chain; the device kept its head and links (a
-    // re-import of the same identity keeps them, platform.ts persistAndUnlockDeviceKeys).
+    // re-import of the same identity keeps them, `Vault::store_device_keys` in vault.rs).
     server.links = []
     const puksBefore = local.puks.length
 

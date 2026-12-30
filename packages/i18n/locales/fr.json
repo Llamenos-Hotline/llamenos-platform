@@ -2630,6 +2630,7 @@
   "lock": {
     "app": "Lock App",
     "keyWiped": "La clé a été effacée après trop de tentatives échouées",
+    "wipeFailed": "Trop de tentatives échouées, mais vos clés n’ont pas pu être supprimées. Elles sont peut-être encore sur cet appareil.",
     "wrongPin": "Code PIN incorrect"
   },
   "login": {

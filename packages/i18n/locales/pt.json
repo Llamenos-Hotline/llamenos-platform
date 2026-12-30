@@ -2630,6 +2630,7 @@
   "lock": {
     "app": "Lock App",
     "keyWiped": "A chave foi apagada devido a muitas tentativas malsucedidas",
+    "wipeFailed": "Muitas tentativas malsucedidas, mas não foi possível apagar as suas chaves. Elas podem ainda estar neste dispositivo.",
     "wrongPin": "PIN incorreto"
   },
   "login": {

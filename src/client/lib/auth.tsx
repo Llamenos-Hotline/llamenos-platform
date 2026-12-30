@@ -6,7 +6,6 @@ import { useTranslation } from 'react-i18next'
 import {
   deviceImportAndLoad,
   isValidSeedHex,
-  persistAndUnlockDeviceKeys,
   createAuthToken,
 } from './platform'
 import * as keyManager from './key-manager'
@@ -381,10 +380,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       return
     }
     try {
-      // Import Ed25519 seed, encrypt with PIN, persist to store
-      const encrypted = await deviceImportAndLoad(seedHex, pin, crypto.randomUUID())
-      await persistAndUnlockDeviceKeys(encrypted, pin)
-      const pubkeyHex = encrypted.state.signingPubkeyHex
+      // Import the Ed25519 seed: Rust stores it under the PIN and loads it
+      const { signingPubkeyHex: pubkeyHex } = await deviceImportAndLoad(seedHex, pin, crypto.randomUUID())
       keyManager.markUnlocked(pubkeyHex)
       // Create auth token using CryptoState (device key never leaves Rust)
       const tokenJson = await createAuthToken(Date.now(), 'POST', '/api/auth/login')

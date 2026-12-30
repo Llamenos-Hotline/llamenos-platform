@@ -22,14 +22,11 @@ const { loadHubChainMock, chainListeners, ensureDeviceIdentityMock, MockApiError
 vi.mock('./platform', async importOriginal => ({
   ...(await importOriginal<typeof import('./platform')>()),
   deviceImportAndLoad: vi.fn(async () => ({
-    state: {
-      signingPubkeyHex: 'mock-pubkey',
-      encryptionPubkeyHex: 'mock-enc-pubkey',
-      deviceId: 'mock-device',
-    }
+    signingPubkeyHex: 'mock-pubkey',
+    encryptionPubkeyHex: 'mock-enc-pubkey',
+    deviceId: 'mock-device',
   })),
   isValidSeedHex: vi.fn((hex: string) => /^[0-9a-f]{64}$/i.test(hex)),
-  persistAndUnlockDeviceKeys: vi.fn(),
   lockCrypto: vi.fn(async () => {}),
   createAuthToken: vi.fn(async () => JSON.stringify({ timestamp: Date.now(), token: 'mock-token' })),
   hasStoredKey: vi.fn(() => false),

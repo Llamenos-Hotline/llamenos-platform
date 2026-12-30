@@ -2630,6 +2630,7 @@
   "lock": {
     "app": "Lock App",
     "keyWiped": "由于失败尝试次数过多，密钥已被清除",
+    "wipeFailed": "失败尝试次数过多，但无法删除你的密钥。它们可能仍在此设备上。",
     "wrongPin": "PIN错误"
   },
   "login": {

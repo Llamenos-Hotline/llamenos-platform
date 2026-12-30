@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next'
 import { useAuth } from '@/lib/auth'
 import { useConfig } from '@/lib/config'
 import { useTheme } from '@/lib/theme'
-import { isValidSeedHex, hasStoredKey, verifyBackupCredential } from '@/lib/platform'
+import { KeyWipeFailedError, isValidSeedHex, hasStoredKey, verifyBackupCredential } from '@/lib/platform'
 import { isSafeRelativePath } from '@/lib/redirect-guard'
 import { readBackupFile } from '@/lib/backup'
 import * as keyManager from '@/lib/key-manager'
@@ -94,7 +94,7 @@ function LoginPage() {
   }, [recoveryStep])
 
   // --- PIN unlock (primary flow when key exists) ---
-  async function handlePinUnlock(pin: string): Promise<boolean> {
+  async function handlePinUnlock(pin: string): Promise<PinUnlockResult> {
     setValidationError('')
     try {
       const success = await unlockWithPin(pin)
@@ -106,18 +106,20 @@ function LoginPage() {
         // Use URL parsing with a dummy base: if the resolved origin differs, it's external.
         const safePath = returnTo && isSafeRelativePath(returnTo) ? returnTo : '/'
         navigate({ to: safePath })
-        return true
+        return 'unlocked'
       }
-      return false
+      return 'wrong-pin'
     } catch (err) {
-      // Lockout or wipe error from Rust-side PIN tracking
+      // A refusal from Rust: a lockout, the wipe, or a wipe that failed
       const msg = err instanceof Error ? err.message : String(err)
-      if (msg.includes('Keys wiped')) {
+      if (err instanceof KeyWipeFailedError) {
+        setValidationError(t('lock.wipeFailed'))
+      } else if (msg.includes('Keys wiped')) {
         handlePinWipe()
       } else {
         setValidationError(msg)
       }
-      return false
+      return 'refused'
     }
   }
 
@@ -645,11 +647,13 @@ function LoginPage() {
   )
 }
 
+type PinUnlockResult = 'unlocked' | 'wrong-pin' | 'refused'
+
 /** Inline PIN entry (not a full-screen overlay) for the login page.
  * PIN attempt tracking is persisted server-side in the Tauri Store (Rust).
  * The component only displays errors returned by the backend.
  */
-function PinUnlockInline({ onUnlock }: { onUnlock: (pin: string) => Promise<boolean> }) {
+function PinUnlockInline({ onUnlock }: { onUnlock: (pin: string) => Promise<PinUnlockResult> }) {
   const { t } = useTranslation()
   const [pin, setPin] = useState('')
   const [error, setError] = useState(false)
@@ -659,9 +663,10 @@ function PinUnlockInline({ onUnlock }: { onUnlock: (pin: string) => Promise<bool
     if (checking) return
     setChecking(true)
     setError(false)
-    const success = await onUnlock(enteredPin)
-    if (success) return
-    setError(true)
+    const result = await onUnlock(enteredPin)
+    if (result === 'unlocked') return
+    // A refusal is shown by the page, and is not a wrong PIN
+    setError(result === 'wrong-pin')
     setPin('')
     setChecking(false)
   }

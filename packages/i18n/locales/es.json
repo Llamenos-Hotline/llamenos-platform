@@ -2630,6 +2630,7 @@
   "lock": {
     "app": "Lock App",
     "keyWiped": "La clave se ha borrado por demasiados intentos fallidos",
+    "wipeFailed": "Demasiados intentos fallidos, pero no se pudieron borrar tus claves. Es posible que sigan en este dispositivo.",
     "wrongPin": "PIN incorrecto"
   },
   "login": {

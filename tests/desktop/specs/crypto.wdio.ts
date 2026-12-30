@@ -26,18 +26,6 @@ interface DeviceKeyState {
   encryptionPubkeyHex: string
 }
 
-/** `device_keys::EncryptedDeviceKeys` IPC response — includes the public `state`. */
-interface EncryptedDeviceKeys {
-  kdfVersion: number
-  salt: string
-  argon2MCost: number
-  argon2TCost: number
-  argon2PCost: number
-  nonce: string
-  ciphertext: string
-  state: DeviceKeyState
-}
-
 /** `hpke_envelope::HpkeEnvelope` IPC response: `{enc, ct}`, lowercase hex. */
 interface HpkeEnvelope {
   enc: string
@@ -76,22 +64,23 @@ describe('Native Crypto IPC', () => {
         const invoke = window.__TAURI_INTERNALS__?.invoke
         if (!invoke) return { success: false as const, error: 'invoke not available' }
 
-        const encrypted = await invoke('device_generate_and_load', {
+        const state = await invoke('device_generate_and_load', {
           pin: '12345678',
           deviceId: 'wdio-test-device-1',
-        }) as EncryptedDeviceKeys
+        }) as DeviceKeyState
 
         const unlocked = await invoke('is_crypto_unlocked') as boolean
 
         return {
           success: true as const,
-          deviceId: encrypted.state.deviceId,
-          hasSigningPubkey: typeof encrypted.state.signingPubkeyHex === 'string'
-            && encrypted.state.signingPubkeyHex.length === 64,
-          hasEncryptionPubkey: typeof encrypted.state.encryptionPubkeyHex === 'string'
-            && encrypted.state.encryptionPubkeyHex.length === 64,
-          // The ciphertext blob must exist — but must NOT be the raw secret.
-          hasCiphertext: typeof encrypted.ciphertext === 'string' && encrypted.ciphertext.length > 0,
+          deviceId: state.deviceId,
+          hasSigningPubkey: typeof state.signingPubkeyHex === 'string'
+            && state.signingPubkeyHex.length === 64,
+          hasEncryptionPubkey: typeof state.encryptionPubkeyHex === 'string'
+            && state.encryptionPubkeyHex.length === 64,
+          // The PIN-encrypted blob stays in Rust: only public fields come back.
+          responseKeys: Object.keys(state).sort(),
+          stored: await invoke('has_device_keys') as boolean,
           unlocked,
         }
       } catch (e: unknown) {
@@ -103,7 +92,8 @@ describe('Native Crypto IPC', () => {
     expect(result.deviceId).toBe('wdio-test-device-1')
     expect(result.hasSigningPubkey).toBe(true)
     expect(result.hasEncryptionPubkey).toBe(true)
-    expect(result.hasCiphertext).toBe(true)
+    expect(result.responseKeys).toEqual(['deviceId', 'encryptionPubkeyHex', 'signingPubkeyHex'])
+    expect(result.stored).toBe(true)
     // device_generate_and_load loads the freshly generated secrets into
     // CryptoState immediately — no separate unlock step needed.
     expect(result.unlocked).toBe(true)
@@ -116,13 +106,8 @@ describe('Native Crypto IPC', () => {
         if (!invoke) return { success: false as const, error: 'invoke not available' }
 
         const pin = '87654321'
-        const encrypted = await invoke('device_generate_and_load', {
-          pin,
-          deviceId: 'wdio-test-device-2',
-        }) as EncryptedDeviceKeys
-
-        // Enrolment writes the key into the vault; Rust unlocks from there.
-        await invoke('secure_store_set', { name: 'llamenos-encrypted-device-keys', value: encrypted })
+        // Generating stores the key in the vault; Rust unlocks from there.
+        await invoke('device_generate_and_load', { pin, deviceId: 'wdio-test-device-2' })
 
         await invoke('lock_crypto')
         const lockedAfterLock = !(await invoke('is_crypto_unlocked') as boolean)
@@ -161,17 +146,46 @@ describe('Native Crypto IPC', () => {
     expect(result.unlockedAfterCorrectPin).toBe(true)
   })
 
+  it('should refuse the device key record to the secure-store commands', async () => {
+    const result = await browser.execute(async () => {
+      const invoke = window.__TAURI_INTERNALS__?.invoke
+      if (!invoke) return { error: 'invoke not available', refusals: [], stored: false }
+
+      await invoke('device_generate_and_load', { pin: '12345678', deviceId: 'wdio-test-device-4' })
+      const name = 'llamenos-encrypted-device-keys'
+      const refusals: string[] = []
+      for (const [command, args] of [
+        ['secure_store_get', { name }],
+        ['secure_store_set', { name, value: {} }],
+        ['secure_store_delete', { name }],
+      ] as const) {
+        try {
+          await invoke(command, args)
+          refusals.push(`${command} accepted`)
+        } catch (e) {
+          refusals.push(String(e))
+        }
+      }
+      return { error: null, refusals, stored: await invoke('has_device_keys') as boolean }
+    })
+
+    expect(result.error).toBe(null)
+    expect(result.refusals).toHaveLength(3)
+    for (const refusal of result.refusals) expect(refusal).toContain('is not a record this vault keeps')
+    expect(result.stored).toBe(true)
+  })
+
   it('should round-trip a shape seal/open through the real Rust crate', async () => {
     const result = await browser.execute(async () => {
       try {
         const invoke = window.__TAURI_INTERNALS__?.invoke
         if (!invoke) return { success: false as const, error: 'invoke not available' }
 
-        const encrypted = await invoke('device_generate_and_load', {
+        const state = await invoke('device_generate_and_load', {
           pin: '11112222',
           deviceId: 'wdio-test-device-3',
-        }) as EncryptedDeviceKeys
-        const recipientPubkeyHex = encrypted.state.encryptionPubkeyHex
+        }) as DeviceKeyState
+        const recipientPubkeyHex = state.encryptionPubkeyHex
 
         const plaintext = 'hello from a real RFC 9180 HPKE roundtrip'
         const plaintextHex = Array.from(new TextEncoder().encode(plaintext))

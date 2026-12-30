@@ -8,10 +8,10 @@
 //! and zeroized on lock/quit/sleep.
 //!
 //! Encrypted device key blobs are persisted in the vault of `vault.rs`: an
-//! owner-only file in the app data directory, written atomically. The webview
-//! reads and writes its records through the `secure_store_*` commands; this
-//! module holds the in-memory crypto state and counts failed unlocks in a file
-//! beside them, so a restart does not reset the count.
+//! owner-only file in the app data directory, written atomically. The commands
+//! here write and read the blob themselves; no command hands it to the webview
+//! (#3613). This module holds the in-memory crypto state and counts failed
+//! unlocks in a file beside the blob, so a restart does not reset the count.
 
 use std::collections::HashMap;
 use std::sync::{Mutex, MutexGuard};
@@ -28,12 +28,8 @@ use llamenos_core::{
 };
 use tauri::Manager;
 
-use crate::vault::{DEVICE_KEYS_RECORD, Penalty, TOO_MANY_ATTEMPTS, Vault, penalty_for};
+use crate::vault::{Penalty, TOO_MANY_ATTEMPTS, Vault, penalty_for};
 
-use aes_gcm::{
-    Aes256Gcm, Nonce,
-    aead::{Aead, KeyInit},
-};
 #[cfg(test)]
 use rand::Rng;
 
@@ -253,29 +249,104 @@ impl CryptoState {
         serde_json::to_string(&file).map_err(err_str)
     }
 
+    /// Load a device's secrets and public state, returning the state.
+    fn load(
+        &self,
+        secrets: device_keys::DeviceSecrets,
+        device_state: device_keys::DeviceKeyState,
+    ) -> Result<device_keys::DeviceKeyState, String> {
+        *lock_mutex(&self.secrets)? = Some(secrets);
+        *lock_mutex(&self.device_state)? = Some(device_state.clone());
+        Ok(device_state)
+    }
+
+    /// Adopt a device key this process just produced: its encrypted blob goes
+    /// into the vault, and only then are the secrets loaded. The blob stays in
+    /// Rust (#3613); the webview gets the public state.
+    fn adopt(
+        &self,
+        vault: &Vault,
+        secrets: device_keys::DeviceSecrets,
+        blob: device_keys::EncryptedDeviceKeys,
+    ) -> Result<device_keys::DeviceKeyState, String> {
+        vault.store_device_keys(
+            serde_json::to_value(&blob).map_err(err_str)?,
+            &blob.state.signing_pubkey_hex,
+            unix_now_millis(),
+        )?;
+        self.load(secrets, blob.state)
+    }
+
+    /// Body of [`device_generate_and_load`], without Tauri state.
+    fn generate(
+        &self,
+        vault: &Vault,
+        pin: &str,
+        device_id: &str,
+    ) -> Result<device_keys::DeviceKeyState, String> {
+        let blob = device_keys::generate_device_keys(device_id, pin).map_err(err_str)?;
+        let secrets = device_keys::unlock_device_keys(&blob, pin).map_err(err_str)?;
+        self.adopt(vault, secrets, blob)
+    }
+
+    /// Body of [`device_generate_ephemeral`], without Tauri state.
+    fn generate_ephemeral(&self, device_id: &str) -> Result<device_keys::DeviceKeyState, String> {
+        let secrets = device_keys::DeviceSecrets::generate().map_err(crypto_err)?;
+        let device_state = device_keys::DeviceKeyState::of(device_id, &secrets);
+        self.load(secrets, device_state)
+    }
+
+    /// Body of [`device_import_and_load`], without Tauri state.
+    fn import(
+        &self,
+        vault: &Vault,
+        signing_secret_hex: &str,
+        pin: &str,
+        device_id: &str,
+    ) -> Result<device_keys::DeviceKeyState, String> {
+        let signing_seed_bytes = hex::decode(signing_secret_hex).map_err(err_str)?;
+        if signing_seed_bytes.len() != 32 {
+            return Err(format!(
+                "Signing seed must be 32 bytes, got {}",
+                signing_seed_bytes.len()
+            ));
+        }
+        let mut signing_seed = [0u8; 32];
+        signing_seed.copy_from_slice(&signing_seed_bytes);
+
+        // The X25519 seed is derived from the signing seed (an imported single-seed
+        // identity has no other); the device's own X-Wing seed is drawn here, once,
+        // as the device is created — unlocking never redraws it.
+        let secrets = device_keys::DeviceSecrets::imported_from_signing_seed(&signing_seed);
+        zeroize::Zeroize::zeroize(&mut signing_seed);
+        let secrets = secrets.map_err(err_str)?;
+
+        let device_state = device_keys::DeviceKeyState::of(device_id, &secrets);
+        // Encrypt the imported seeds with PIN (Argon2id + AES-256-GCM)
+        let blob = device_keys::encrypt_device_secrets(&secrets, pin, &device_state)
+            .map_err(crypto_err)?;
+        self.adopt(vault, secrets, blob)
+    }
+
     /// Body of [`restore_backup_and_load`], without Tauri state. A backup
     /// without the X-Wing seed is refused by `open_backup` as
     /// `backup_missing_xwing_seed` (#3053) and loads nothing.
     fn restore_backup(
         &self,
+        vault: &Vault,
         backup_json: &str,
-        credential: &str,
-        is_recovery_key: bool,
+        credential: backup::BackupCredential<'_>,
         new_pin: &str,
-        device_id: String,
-    ) -> Result<serde_json::Value, String> {
+        device_id: &str,
+    ) -> Result<device_keys::DeviceKeyState, String> {
         let file: backup::BackupFile = serde_json::from_str(backup_json).map_err(err_str)?;
-        let secrets = backup::open_backup(&file, backup_credential(credential, is_recovery_key))
-            .map_err(crypto_err)?;
+        let secrets = backup::open_backup(&file, credential).map_err(crypto_err)?;
         // All three seeds, so the restored X-Wing key is the one the chain names.
-        let device_state = device_keys::DeviceKeyState::of(&device_id, &secrets);
+        let device_state = device_keys::DeviceKeyState::of(device_id, &secrets);
 
-        let encrypted = encrypt_secrets_with_pin(&secrets, new_pin, &device_state)?;
-
-        *lock_mutex(&self.secrets)? = Some(secrets);
-        *lock_mutex(&self.device_state)? = Some(device_state);
-
-        serde_json::to_value(&encrypted).map_err(err_str)
+        let blob = device_keys::encrypt_device_secrets(&secrets, new_pin, &device_state)
+            .map_err(crypto_err)?;
+        self.adopt(vault, secrets, blob)
     }
 
     /// Body of [`user_init_payload_from_state`], without Tauri state.
@@ -549,32 +620,37 @@ impl CryptoState {
 
 // ── Stateful commands (device secrets stay in Rust) ──────────────────
 
-/// Generate a new device keypair, encrypt with PIN, and load into CryptoState.
-/// Returns the encrypted key blob and public device state — secrets NEVER leave Rust.
+/// Generate a new device keypair, store it encrypted under the PIN, and load it
+/// into CryptoState. Returns the public device state only.
 #[tauri::command]
 pub fn device_generate_and_load(
     state: tauri::State<'_, CryptoState>,
+    vault: tauri::State<'_, Vault>,
     pin: String,
     device_id: String,
-) -> Result<serde_json::Value, String> {
-    let encrypted = device_keys::generate_device_keys(&device_id, &pin).map_err(err_str)?;
-    let secrets = device_keys::unlock_device_keys(&encrypted, &pin).map_err(err_str)?;
+) -> Result<device_keys::DeviceKeyState, String> {
+    state.generate(&vault, &pin, &device_id)
+}
 
-    let device_state = encrypted.state.clone();
-    *lock_mutex(&state.secrets)? = Some(secrets);
-    *lock_mutex(&state.device_state)? = Some(device_state.clone());
-
-    let result = serde_json::to_value(&encrypted).map_err(err_str)?;
-    Ok(result)
+/// Load a new device keypair into CryptoState without storing it: account
+/// recovery needs one to receive shares, and the stored key stays as it is.
+#[tauri::command]
+pub fn device_generate_ephemeral(
+    state: tauri::State<'_, CryptoState>,
+    device_id: String,
+) -> Result<device_keys::DeviceKeyState, String> {
+    state.generate_ephemeral(&device_id)
 }
 
 /// Decrypt the stored device keys with the passphrase, load into CryptoState.
 /// Returns only the device state (public keys) — secrets NEVER leave the Rust process.
 ///
-/// The blob is read from the vault here, never taken from the caller: a blob the
-/// webview supplied could be one it made itself under a passphrase it knows, and
-/// a success on that would clear the failure count that guards the real one.
-/// Unlocking only reads the device's X-Wing seed; it is never redrawn (spec
+/// The stored blob is Rust's alone (#3613): the commands that produce a device
+/// key write it ([`CryptoState::adopt`]), this command reads it, and no command
+/// returns it (`secure_store_*` refuse its name). So every guess at the stored
+/// key's passphrase is made here, under the counter below. The webview can
+/// replace the key or wipe the vault; both destroy the stored blob, and neither
+/// yields a guess at it. Unlocking only reads the device's X-Wing seed; it is never redrawn (spec
 /// 2026-11-25-v2-device-linking-and-recovery §5 as revised 2026-11-26).
 ///
 /// The failed-attempt counter lives in a file beside the vault
@@ -601,7 +677,7 @@ pub fn unlock_with_pin(
 impl CryptoState {
     /// Body of [`unlock_with_pin`], without Tauri state.
     fn unlock(&self, vault: &Vault, pin: &str, now_ms: u64) -> Result<serde_json::Value, String> {
-        let data: device_keys::EncryptedDeviceKeys = match vault.get(DEVICE_KEYS_RECORD)? {
+        let data: device_keys::EncryptedDeviceKeys = match vault.device_keys()? {
             Some(record) => serde_json::from_value(record)
                 .map_err(|e| format!("The stored device key is unreadable: {e}"))?,
             None => return Err("No device key is stored".to_string()),
@@ -614,9 +690,7 @@ impl CryptoState {
         match device_keys::unlock_device_keys(&data, pin) {
             Ok(secrets) => {
                 vault.clear_lockout()?;
-                let device_state = data.state.clone();
-                *lock_mutex(&self.secrets)? = Some(secrets);
-                *lock_mutex(&self.device_state)? = Some(device_state.clone());
+                let device_state = self.load(secrets, data.state)?;
                 serde_json::to_value(&device_state).map_err(err_str)
             }
             Err(_) => match penalty_for(failed) {
@@ -1121,13 +1195,18 @@ pub fn v2_seal_tier(
     v2_seal_tier_on(&state, &request_json, zeroize::Zeroizing::new(plaintext))
 }
 
-fn v2_seal_tier_on(state: &CryptoState, request_json: &str, plaintext: zeroize::Zeroizing<Vec<u8>>) -> Result<String, String> {
+fn v2_seal_tier_on(
+    state: &CryptoState,
+    request_json: &str,
+    plaintext: zeroize::Zeroizing<Vec<u8>>,
+) -> Result<String, String> {
     let secrets = lock_mutex(&state.secrets)?;
     if secrets.is_none() {
         return Err("Device key is locked. Enter PIN to unlock.".to_string());
     }
     let keyring = lock_mutex(&state.keyring)?;
-    llamenos_core::group_keys::seal_tier_json(&keyring, request_json, &plaintext).map_err(crypto_err)
+    llamenos_core::group_keys::seal_tier_json(&keyring, request_json, &plaintext)
+        .map_err(crypto_err)
 }
 
 /// Open one tier of a document with this device's keyring (`openTier`):
@@ -1136,7 +1215,10 @@ fn v2_seal_tier_on(state: &CryptoState, request_json: &str, plaintext: zeroize::
 /// (`thread_key_not_host_readable`), and a file tier
 /// (`file_key_not_host_readable`): a file's content key stays in the crate.
 #[tauri::command]
-pub fn v2_open_tier(state: tauri::State<'_, CryptoState>, request_json: String) -> Result<Vec<u8>, String> {
+pub fn v2_open_tier(
+    state: tauri::State<'_, CryptoState>,
+    request_json: String,
+) -> Result<Vec<u8>, String> {
     v2_open_tier_on(&state, &request_json)
 }
 
@@ -1146,7 +1228,8 @@ fn v2_open_tier_on(state: &CryptoState, request_json: &str) -> Result<Vec<u8>, S
         return Err("Device key is locked. Enter PIN to unlock.".to_string());
     }
     let keyring = lock_mutex(&state.keyring)?;
-    let plaintext = llamenos_core::group_keys::open_tier_json(&keyring, request_json).map_err(crypto_err)?;
+    let plaintext =
+        llamenos_core::group_keys::open_tier_json(&keyring, request_json).map_err(crypto_err)?;
     Ok(plaintext.to_vec())
 }
 
@@ -1944,43 +2027,18 @@ pub fn recovery_group_load_puk_seed(
 
 // ── C06: Missing IPC commands ──────────────────────────────────────────
 
-/// Import a known Ed25519 signing seed as device keys.
-/// Derives X25519 encryption key from signing seed via HKDF.
-/// Returns the encrypted key blob — secrets NEVER leave Rust.
+/// Import a known Ed25519 signing seed as device keys, stored encrypted under
+/// the PIN. Derives the X25519 encryption key from the signing seed via HKDF.
+/// Returns the public device state only.
 #[tauri::command]
 pub fn device_import_and_load(
     state: tauri::State<'_, CryptoState>,
+    vault: tauri::State<'_, Vault>,
     signing_secret_hex: String,
     pin: String,
     device_id: String,
-) -> Result<serde_json::Value, String> {
-    let signing_seed_bytes = hex::decode(&signing_secret_hex).map_err(err_str)?;
-    if signing_seed_bytes.len() != 32 {
-        return Err(format!(
-            "Signing seed must be 32 bytes, got {}",
-            signing_seed_bytes.len()
-        ));
-    }
-    let mut signing_seed = [0u8; 32];
-    signing_seed.copy_from_slice(&signing_seed_bytes);
-
-    // The X25519 seed is derived from the signing seed (an imported single-seed
-    // identity has no other); the device's own X-Wing seed is drawn here, once,
-    // as the device is created — unlocking never redraws it.
-    let secrets = device_keys::DeviceSecrets::imported_from_signing_seed(&signing_seed);
-    zeroize::Zeroize::zeroize(&mut signing_seed);
-    let secrets = secrets.map_err(err_str)?;
-
-    let device_state = device_keys::DeviceKeyState::of(&device_id, &secrets);
-
-    // Encrypt the imported seeds with PIN (Argon2id + AES-256-GCM)
-    let encrypted_imported = encrypt_secrets_with_pin(&secrets, &pin, &device_state)?;
-
-    *lock_mutex(&state.secrets)? = Some(secrets);
-    *lock_mutex(&state.device_state)? = Some(device_state);
-
-    let result = serde_json::to_value(&encrypted_imported).map_err(err_str)?;
-    Ok(result)
+) -> Result<device_keys::DeviceKeyState, String> {
+    state.import(&vault, &signing_secret_hex, &pin, &device_id)
 }
 
 /// Generate a fresh 128-bit recovery key for display to the user.
@@ -2027,25 +2085,24 @@ pub fn backup_verify_credential(
 /// Restore a device key from a backup file and load it into CryptoState.
 ///
 /// The recovered seeds — signing, X25519 and X-Wing, exactly as they were before
-/// the backup (#2140, #3053) — go straight from the backup into `CryptoState`; they are
-/// never returned to the webview. The returned blob is
-/// the device key re-encrypted under `new_pin`, for the caller to persist in
-/// the vault exactly as `device_import_and_load` does.
+/// the backup (#2140, #3053) — go straight from the backup into `CryptoState`, and
+/// into the vault re-encrypted under `new_pin`. Returns the public device state only.
 #[tauri::command]
 pub fn restore_backup_and_load(
     state: tauri::State<'_, CryptoState>,
+    vault: tauri::State<'_, Vault>,
     backup_json: String,
     credential: String,
     is_recovery_key: bool,
     new_pin: String,
     device_id: String,
-) -> Result<serde_json::Value, String> {
+) -> Result<device_keys::DeviceKeyState, String> {
     state.restore_backup(
+        &vault,
         &backup_json,
-        &credential,
-        is_recovery_key,
+        backup_credential(&credential, is_recovery_key),
         &new_pin,
-        device_id,
+        &device_id,
     )
 }
 
@@ -2213,11 +2270,12 @@ impl CryptoState {
     /// Body of [`provision_decrypt_and_import`], without Tauri state.
     fn provisioning_import(
         &self,
+        vault: &Vault,
         encrypted_hex: &str,
         claim_hex: &str,
         pin: &str,
-        device_id: String,
-    ) -> Result<serde_json::Value, String> {
+        device_id: &str,
+    ) -> Result<device_keys::DeviceKeyState, String> {
         // Take the ephemeral secret out (consumed — one-shot)
         let ephemeral_secret = lock_mutex(&self.provisioning_ephemeral)?
             .take()
@@ -2244,16 +2302,10 @@ impl CryptoState {
         // the crate as the device is created — never carried in the bundle.
         let secrets = decrypted.secrets;
 
-        let device_state = device_keys::DeviceKeyState::of(&device_id, &secrets);
-
-        // Encrypt with PIN for persistent storage
-        let encrypted_keys = encrypt_secrets_with_pin(&secrets, pin, &device_state)?;
-
-        // Load into CryptoState
-        *lock_mutex(&self.secrets)? = Some(secrets);
-        *lock_mutex(&self.device_state)? = Some(device_state);
-
-        serde_json::to_value(&encrypted_keys).map_err(err_str)
+        let device_state = device_keys::DeviceKeyState::of(device_id, &secrets);
+        let blob = device_keys::encrypt_device_secrets(&secrets, pin, &device_state)
+            .map_err(crypto_err)?;
+        self.adopt(vault, secrets, blob)
     }
 }
 
@@ -2275,65 +2327,23 @@ pub fn provision_compute_sas(
 
 /// New device: decrypt the provisioned key bundle and import it as device keys.
 /// The decrypted seeds NEVER enter JavaScript — they go directly from decryption
-/// into CryptoState, encrypted with the user's PIN.
+/// into CryptoState, and into the vault encrypted under the user's PIN.
 /// `claim_hex` is the primary's signed claim, verified against this device's
 /// ephemeral key before decryption (see [`provision_compute_sas`]).
-/// Returns the PIN-encrypted device key blob for persistent storage.
+/// Returns the public device state only.
 #[tauri::command]
 pub fn provision_decrypt_and_import(
     state: tauri::State<'_, CryptoState>,
+    vault: tauri::State<'_, Vault>,
     encrypted_hex: String,
     claim_hex: String,
     pin: String,
     device_id: String,
-) -> Result<serde_json::Value, String> {
-    state.provisioning_import(&encrypted_hex, &claim_hex, &pin, device_id)
+) -> Result<device_keys::DeviceKeyState, String> {
+    state.provisioning_import(&vault, &encrypted_hex, &claim_hex, &pin, &device_id)
 }
 
 // ── Internal helpers ────────────────────────────────────────────────
-
-/// Encrypt device secrets with a PIN, producing an EncryptedDeviceKeys blob.
-/// This mirrors the logic in device_keys::generate_device_keys but for imported seeds.
-fn encrypt_secrets_with_pin(
-    secrets: &device_keys::DeviceSecrets,
-    credential: &str,
-    device_state: &device_keys::DeviceKeyState,
-) -> Result<device_keys::EncryptedDeviceKeys, String> {
-    // Salt and nonce come from OsRng as their only initialisation — a literal
-    // never reaches either (see random_nonce).
-    let salt = rng::array::<32>().map_err(crypto_err)?;
-    let nonce_bytes = rng::array::<12>().map_err(crypto_err)?;
-
-    // Derive the KEK through the crate's one Argon2id call, at the crate's
-    // parameters — the ones `device_keys::unlock_device_keys` derives with — and
-    // wiped on drop.
-    let kek = kdf_params::derive_argon2id_key_at_build_params(credential.as_bytes(), &salt)
-        .map_err(|e| format!("Argon2id derivation failed: {e}"))?;
-
-    let nonce = Nonce::from_slice(&nonce_bytes);
-    let cipher =
-        Aes256Gcm::new_from_slice(kek.as_slice()).map_err(|e| format!("Invalid KEK: {e}"))?;
-
-    // Concatenate signing_seed || encryption_seed
-    let mut plaintext = Vec::with_capacity(64);
-    plaintext.extend_from_slice(&secrets.signing_seed);
-    plaintext.extend_from_slice(&secrets.encryption_seed);
-
-    let ciphertext = cipher
-        .encrypt(nonce, plaintext.as_ref())
-        .map_err(|e| format!("Encryption failed: {e}"))?;
-
-    Ok(device_keys::EncryptedDeviceKeys {
-        kdf_version: kdf_params::KDF_VERSION,
-        salt: hex::encode(salt),
-        argon2_m_cost: kdf_params::ARGON2_M_COST_KIB,
-        argon2_t_cost: kdf_params::ARGON2_T_COST,
-        argon2_p_cost: kdf_params::ARGON2_P_COST,
-        nonce: hex::encode(nonce_bytes),
-        ciphertext: hex::encode(ciphertext),
-        state: device_state.clone(),
-    })
-}
 
 /// The v2 vectors (`packages/crypto/tests/fixtures/v2/`, spec D15), opened
 /// through the desktop's production readers — the same `CryptoState` methods the
@@ -2366,7 +2376,10 @@ mod v2_vector_tests {
         for name in ["sealed-document", "group-grant", "index-key", "thread-key"] {
             let f = load(&format!("{name}.json"));
             let seed = |k: &str| -> [u8; 32] {
-                hex::decode(f["device"][k].as_str().unwrap()).unwrap().try_into().unwrap()
+                hex::decode(f["device"][k].as_str().unwrap())
+                    .unwrap()
+                    .try_into()
+                    .unwrap()
             };
             let state = CryptoState::new();
             *state.secrets.lock().unwrap() = Some(device_keys::DeviceSecrets {
@@ -2389,11 +2402,21 @@ mod v2_vector_tests {
                 // answer is compared as the `{plaintextHex}` the vector records.
                 let got = match s["op"].as_str().unwrap() {
                     "sealTier" => {
-                        let pt = req.remove("plaintextHex").and_then(|v| v.as_str().map(str::to_string)).unwrap();
-                        v2_seal_tier_on(&state, &serde_json::Value::Object(req).to_string(), zeroize::Zeroizing::new(hex::decode(pt).unwrap()))
+                        let pt = req
+                            .remove("plaintextHex")
+                            .and_then(|v| v.as_str().map(str::to_string))
+                            .unwrap();
+                        v2_seal_tier_on(
+                            &state,
+                            &serde_json::Value::Object(req).to_string(),
+                            zeroize::Zeroizing::new(hex::decode(pt).unwrap()),
+                        )
                     }
-                    "openTier" => v2_open_tier_on(&state, &serde_json::Value::Object(req).to_string())
-                        .map(|pt| serde_json::json!({"plaintextHex": hex::encode(pt)}).to_string()),
+                    "openTier" => {
+                        v2_open_tier_on(&state, &serde_json::Value::Object(req).to_string()).map(
+                            |pt| serde_json::json!({"plaintextHex": hex::encode(pt)}).to_string(),
+                        )
+                    }
                     op => {
                         req.insert("op".into(), op.into());
                         v2_call_on(&state, user, &serde_json::Value::Object(req).to_string())
@@ -2407,7 +2430,8 @@ mod v2_vector_tests {
                         .unwrap();
                         let mut want = want.clone();
                         for v in [&mut got, &mut want] {
-                            if let Some(alerts) = v.get_mut("alerts").and_then(|a| a.as_array_mut()) {
+                            if let Some(alerts) = v.get_mut("alerts").and_then(|a| a.as_array_mut())
+                            {
                                 for a in alerts {
                                     a["detail"] = serde_json::json!("");
                                 }
@@ -2417,7 +2441,12 @@ mod v2_vector_tests {
                     }
                     (None, Some(want)) => {
                         let err = got.expect_err(&format!("{name}: {} must fail", s["name"]));
-                        assert_eq!(code(&err), want.as_str().unwrap(), "{name}: {}: {err}", s["name"]);
+                        assert_eq!(
+                            code(&err),
+                            want.as_str().unwrap(),
+                            "{name}: {}: {err}",
+                            s["name"]
+                        );
                     }
                     _ => panic!("a step has expect or expectCode"),
                 }
@@ -2582,8 +2611,17 @@ mod v2_vector_tests {
         let refusals = strings(&p["refusals"]);
         assert_eq!(refusals.len(), 3);
         for name in &refusals {
-            let step = f["steps"].as_array().unwrap().iter().find(|s| s["name"] == name.as_str()).unwrap();
-            assert_eq!((step["op"].as_str(), step["expectCode"].as_str()), (Some("adoptThread"), Some("decryption_failed")), "{name}");
+            let step = f["steps"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|s| s["name"] == name.as_str())
+                .unwrap();
+            assert_eq!(
+                (step["op"].as_str(), step["expectCode"].as_str()),
+                (Some("adoptThread"), Some("decryption_failed")),
+                "{name}"
+            );
         }
     }
 
@@ -2794,7 +2832,10 @@ mod v2_vector_tests {
 #[cfg(test)]
 mod stored_record_conformance_tests {
     use super::*;
-    use aes_gcm::aead::Payload;
+    use aes_gcm::{
+        Aes256Gcm, Nonce,
+        aead::{Aead, KeyInit, Payload},
+    };
     use llamenos_core::labels::{LABEL_CALL_META, LABEL_MESSAGE};
 
     const FIXTURE: &str =
@@ -3763,22 +3804,27 @@ mod ipc_surface_tests {
     #[test]
     fn provisioning_import_adopts_the_primarys_seeds_only_for_a_verified_claim() {
         let (new_device, primary, claim_hex, encrypted, _sas) = provisioning_room();
+        let vault = Vault::new(crate::vault::scratch_dir("provision"));
         // A pubkey where the claim belongs fails closed — and consumes the
         // one-shot ephemeral, so the room cannot be retried against the same key.
         let pubkey_hex = hex::encode(primary.encryption_pubkey().to_bytes());
         assert!(
             new_device
-                .provisioning_import(&encrypted, &pubkey_hex, "123456", "dev-2".into())
+                .provisioning_import(&vault, &encrypted, &pubkey_hex, "12345678", "dev-2")
                 .is_err()
         );
         assert!(new_device.secrets.lock().unwrap().is_none());
+        assert!(vault.device_keys().unwrap().is_none());
 
         let (new_device, primary, claim_hex2, encrypted2, _sas) = provisioning_room();
         assert_ne!(claim_hex, claim_hex2);
         new_device
-            .provisioning_import(&encrypted2, &claim_hex2, "123456", "dev-2".into())
+            .provisioning_import(&vault, &encrypted2, &claim_hex2, "12345678", "dev-2")
             .unwrap();
-        let ds = new_device.get_device_state().unwrap();
+        // The imported key is stored, and unlocks after a restart.
+        let restarted = CryptoState::new();
+        restarted.unlock(&vault, "12345678", 0).unwrap();
+        let ds = restarted.get_device_state().unwrap();
         assert_eq!(
             ds.signing_pubkey_hex,
             hex::encode(primary.signing_pubkey().to_bytes())
@@ -4018,21 +4064,6 @@ mod ban_reason_tests {
 mod random_source_tests {
     use super::*;
 
-    fn test_secrets() -> (device_keys::DeviceSecrets, device_keys::DeviceKeyState) {
-        let secrets = device_keys::DeviceSecrets {
-            signing_seed: random_key(),
-            encryption_seed: random_key(),
-            kem_seed: random_key(),
-        };
-        let ds = device_keys::DeviceKeyState {
-            device_id: "random-source-test".into(),
-            signing_pubkey_hex: hex::encode(secrets.signing_pubkey().to_bytes()),
-            encryption_pubkey_hex: hex::encode(secrets.encryption_pubkey().to_bytes()),
-            kem_pubkey_hex: hex::encode(secrets.kem_pubkey()),
-        };
-        (secrets, ds)
-    }
-
     /// If a refactor ever turns one of these helpers back into a literal (the
     /// zero-init-then-fill shape with the fill dropped), this fails
     /// deterministically instead of shipping an all-zero nonce.
@@ -4041,34 +4072,6 @@ mod random_source_tests {
         assert_ne!(random_nonce(), [0u8; 12]);
         assert_ne!(random_salt(), [0u8; 32]);
         assert_ne!(random_key(), [0u8; 32]);
-    }
-
-    /// The site #1726 names. With a dropped nonce fill, two encryptions of the
-    /// same secrets under the same PIN would reuse one all-zero nonce under
-    /// one Argon2-derived KEK — the AES-GCM fixed-nonce/fixed-key break. A
-    /// dropped salt fill is caught the same way.
-    #[test]
-    fn encrypt_secrets_with_pin_draws_a_fresh_salt_and_nonce_per_call() {
-        let (secrets, ds) = test_secrets();
-        let a = encrypt_secrets_with_pin(&secrets, "correct horse", &ds).unwrap();
-        let b = encrypt_secrets_with_pin(&secrets, "correct horse", &ds).unwrap();
-
-        assert_ne!(
-            hex::decode(&a.nonce).unwrap(),
-            [0u8; 12],
-            "all-zero nonce reached AES-GCM"
-        );
-        assert_ne!(
-            hex::decode(&a.salt).unwrap(),
-            [0u8; 32],
-            "all-zero salt reached Argon2id"
-        );
-        assert_ne!(a.nonce, b.nonce, "nonce reused across calls");
-        assert_ne!(a.salt, b.salt, "salt reused across calls");
-        assert_ne!(
-            a.ciphertext, b.ciphertext,
-            "same plaintext under the same PIN must not produce the same ciphertext"
-        );
     }
 }
 
@@ -4119,7 +4122,8 @@ mod backup_restore_tests {
         // Sealed to this device before the backup: a note key wrapped to its
         // X25519 key, and an X-Wing encapsulation to the key its genesis names.
         let note_key = random_key();
-        let wrap = shape::seal_to(&ds.encryption_pubkey_hex, Shape::NoteKey, &[], &note_key).unwrap();
+        let wrap =
+            shape::seal_to(&ds.encryption_pubkey_hex, Shape::NoteKey, &[], &note_key).unwrap();
         let chain_named = sigchain::verify_sigchain(std::slice::from_ref(&genesis))
             .unwrap()
             .active_device_keys[0]
@@ -4136,20 +4140,25 @@ mod backup_restore_tests {
         let backup_json = original.backup_json(PIN, &recovery_key).unwrap();
         drop(original);
 
-        let restored = CryptoState::new();
-        restored
+        let vault = Vault::new(crate::vault::scratch_dir("restore"));
+        CryptoState::new()
             .restore_backup(
+                &vault,
                 &backup_json,
-                &recovery_key,
-                true,
+                backup::BackupCredential::RecoveryKey(&recovery_key),
                 NEW_PIN,
-                "restored-desktop".into(),
+                "restored-desktop",
             )
             .unwrap();
+        // The restored key is stored under the new PIN, not the old one.
+        let restored = CryptoState::new();
+        assert_eq!(restored.unlock(&vault, PIN, 0).unwrap_err(), "Wrong PIN");
+        restored.unlock(&vault, NEW_PIN, 0).unwrap();
         // The note key opens with the restored X25519 seed.
         let opened_key = restored
             .with_secrets(|s| {
-                shape::open_key_from(&s.encryption_seed, Shape::NoteKey, &[], &wrap).map_err(err_str)
+                shape::open_key_from(&s.encryption_seed, Shape::NoteKey, &[], &wrap)
+                    .map_err(err_str)
             })
             .unwrap();
         assert_eq!(*opened_key, note_key);
@@ -4176,10 +4185,18 @@ mod backup_restore_tests {
             serde_json::from_str(&original.backup_json(PIN, &recovery_key).unwrap()).unwrap();
         v5["v"] = 5.into();
 
+        let vault = Vault::new(crate::vault::scratch_dir("restore-v5"));
         let restored = CryptoState::new();
         let err = restored
-            .restore_backup(&v5.to_string(), &recovery_key, true, NEW_PIN, "r".into())
+            .restore_backup(
+                &vault,
+                &v5.to_string(),
+                backup::BackupCredential::RecoveryKey(&recovery_key),
+                NEW_PIN,
+                "r",
+            )
             .unwrap_err();
+        assert!(vault.device_keys().unwrap().is_none());
         assert!(err.starts_with("backup_missing_xwing_seed: "), "{err}");
         assert!(err.contains("X-Wing seed"), "{err}");
         assert!(
@@ -4250,10 +4267,7 @@ mod session_teardown_tests {
     fn vault_with_keys(dir: &std::path::Path) -> Vault {
         let vault = Vault::new(dir);
         vault
-            .set(
-                DEVICE_KEYS_RECORD,
-                serde_json::json!({ "ciphertext": "00" }),
-            )
+            .store_device_keys(serde_json::json!({ "ciphertext": "00" }), "aa", 0)
             .unwrap();
         vault.begin_attempt(0).unwrap();
         vault
@@ -4307,12 +4321,81 @@ mod session_teardown_tests {
     const PASSPHRASE: &str = "correct horse battery";
     const NOW: u64 = 1_800_000_000_000;
 
-    /// A device key encrypted under [`PASSPHRASE`] and written into `vault`.
+    /// A device key generated under [`PASSPHRASE`] and stored by the command's body.
     fn enrol(vault: &Vault) {
-        let blob = device_keys::generate_device_keys("unlock-test", PASSPHRASE).unwrap();
-        vault
-            .set(DEVICE_KEYS_RECORD, serde_json::to_value(&blob).unwrap())
+        CryptoState::new()
+            .generate(vault, PASSPHRASE, "unlock-test")
             .unwrap();
+    }
+
+    /// Generate and import each store the key themselves: a fresh process
+    /// unlocks the very key that was produced.
+    #[test]
+    fn a_generated_or_imported_key_is_stored_and_unlocks_after_a_restart() {
+        let dir = crate::vault::scratch_dir("produced");
+        let vault = Vault::new(&dir);
+        let producer = CryptoState::new();
+        let generated = producer.generate(&vault, PASSPHRASE, "g").unwrap();
+        let restarted = CryptoState::new();
+        restarted.unlock(&vault, PASSPHRASE, NOW).unwrap();
+        assert_eq!(
+            restarted.get_device_state().unwrap().signing_pubkey_hex,
+            generated.signing_pubkey_hex
+        );
+
+        let imported = producer
+            .import(&vault, &hex::encode(random_key()), PASSPHRASE, "i")
+            .unwrap();
+        let restarted = CryptoState::new();
+        restarted.unlock(&vault, PASSPHRASE, NOW).unwrap();
+        assert_eq!(
+            restarted.get_device_state().unwrap().kem_pubkey_hex,
+            imported.kem_pubkey_hex
+        );
+    }
+
+    /// Account recovery's throwaway key is loaded, never stored: the key the
+    /// device holds is still the one that unlocks.
+    #[test]
+    fn an_ephemeral_key_leaves_the_stored_one_in_place() {
+        let dir = crate::vault::scratch_dir("ephemeral");
+        let vault = Vault::new(&dir);
+        enrol(&vault);
+        let before = vault.device_keys().unwrap();
+        let state = CryptoState::new();
+        state.generate_ephemeral("temp").unwrap();
+        assert!(state.is_unlocked());
+        assert_eq!(vault.device_keys().unwrap(), before);
+    }
+
+    /// A key that cannot be stored is not left live in memory.
+    #[test]
+    fn a_key_that_cannot_be_stored_is_not_loaded() {
+        let dir = crate::vault::scratch_dir("unstorable");
+        std::fs::create_dir(dir.join(crate::vault::VAULT_FILE)).unwrap();
+        let state = CryptoState::new();
+        assert!(state.generate(&Vault::new(&dir), PASSPHRASE, "g").is_err());
+        assert!(!state.is_unlocked());
+    }
+
+    /// A tenth-failure wipe that cannot delete a key file says so: it is not a
+    /// wrong passphrase.
+    #[test]
+    fn a_wipe_that_fails_is_reported_as_its_own_error() {
+        let dir = crate::vault::scratch_dir("wipe-fails");
+        let vault = Vault::new(&dir);
+        enrol(&vault);
+        // A non-empty directory where a file the wipe deletes should be.
+        let blocker = dir.join("vault.hold");
+        std::fs::create_dir(&blocker).unwrap();
+        std::fs::write(blocker.join("x"), b"x").unwrap();
+        for _ in 0..9 {
+            vault.begin_attempt(NOW).unwrap();
+        }
+        let err = CryptoState::new()
+            .unlock(&vault, "wrong passphrase", NOW)
+            .unwrap_err();
+        assert!(err.starts_with("Keys could not be wiped: "), "{err}");
     }
 
     /// The #2145 defect: the counter was process memory, so a restart reset it.

@@ -20,10 +20,7 @@ let startedFrom: unknown[]
 /** Runs while a crate step is in flight. */
 let duringStep: () => Promise<void>
 
-const newDevice = async () => {
-  const { state, ...blob } = await invoke<{ state: unknown }>('device_generate_and_load', { pin: PIN, deviceId: 'dev-1' })
-  await invoke('secure_store_set', { name: 'llamenos-encrypted-device-keys', value: { ...blob, state } })
-}
+const newDevice = () => invoke('device_generate_and_load', { pin: PIN, deviceId: 'dev-1' })
 const step = () => invoke('v2_call', { requestJson: JSON.stringify({ op: 'heldEpochs', hub: 'hub-1' }), user: 'ab'.repeat(32) })
 
 beforeEach(async () => {

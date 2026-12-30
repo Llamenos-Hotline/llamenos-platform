@@ -64,6 +64,8 @@ if (import.meta.env.PLAYWRIGHT_TEST) {
 export type TauriIpcCommand =
   | 'capture_protection_status'
   | 'device_generate_and_load'
+  | 'device_generate_ephemeral'
+  | 'has_device_keys'
   | 'unlock_with_pin'
   | 'secure_store_get'
   | 'secure_store_set'
@@ -169,6 +171,22 @@ async function tauriInvoke<T>(cmd: TauriIpcCommand, args?: Record<string, unknow
   return invoke<T>(cmd, args)
 }
 
+/** The tenth failed attempt could not delete a key file. Never a wrong PIN. */
+export class KeyWipeFailedError extends Error {}
+
+/**
+ * A command that reads or writes the stored device key. Rust refuses with a
+ * string (a lockout, the wipe); callers get it as an `Error` carrying that text.
+ */
+async function deviceKeyInvoke<T>(cmd: TauriIpcCommand, args: Record<string, unknown>): Promise<T> {
+  try {
+    return await tauriInvoke<T>(cmd, args)
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err)
+    throw msg.startsWith('Keys could not be wiped') ? new KeyWipeFailedError(msg) : new Error(msg)
+  }
+}
+
 // ── Crypto types (v3) ───────────────────────────────────────────────
 
 /** Device key state — public info only, no secrets. */
@@ -182,15 +200,6 @@ export interface DeviceKeyState {
    * never redrawn.
    */
   kemPubkeyHex: string
-}
-
-/** PIN-encrypted device key blob for persistent storage. */
-export interface EncryptedDeviceKeys {
-  salt: string
-  iterations: number
-  nonce: string
-  ciphertext: string
-  state: DeviceKeyState
 }
 
 /** Ed25519 auth token. */
@@ -243,33 +252,44 @@ export type ActiveDeviceKey = SigchainVerifiedState['activeDeviceKeys'][number]
 export type { SigchainVerifiedState }
 
 // ── Device key management ───────────────────────────────────────────
+//
+// The PIN-encrypted device key blob never reaches the webview (#3613): the Rust
+// command that produces a key stores it, and `unlock_with_pin` reads it there.
+// Each of these returns public keys only.
 
-/**
- * Generate a new device keypair, encrypt with PIN, and load into CryptoState.
- * Returns the encrypted key blob — secrets NEVER enter JS.
- */
+/** Generate a new device keypair, store it encrypted under the PIN, and load it. */
 export async function deviceGenerateAndLoad(
   pin: string,
   deviceId: string,
-): Promise<EncryptedDeviceKeys> {
+): Promise<DeviceKeyState> {
   if (useTauri) {
-    return tauriInvoke<EncryptedDeviceKeys>('device_generate_and_load', { pin, deviceId })
+    return deviceKeyInvoke<DeviceKeyState>('device_generate_and_load', { pin, deviceId })
   }
   throw new Error('WASM device key generation not yet implemented')
 }
 
 /**
- * Import a known Ed25519 signing seed as device keys.
+ * Load a new device keypair that is never stored: account recovery needs one to
+ * receive shares, and the key this device holds stays as it is.
+ */
+export async function deviceGenerateEphemeral(deviceId: string): Promise<DeviceKeyState> {
+  if (useTauri) {
+    return tauriInvoke<DeviceKeyState>('device_generate_ephemeral', { deviceId })
+  }
+  throw new Error('WASM device key generation not yet implemented')
+}
+
+/**
+ * Import a known Ed25519 signing seed as device keys, stored encrypted under the PIN.
  * Encryption seed is derived via HKDF from the signing seed.
- * Used in tests to import known key material.
  */
 export async function deviceImportAndLoad(
   signingSecretHex: string,
   pin: string,
   deviceId: string,
-): Promise<EncryptedDeviceKeys> {
+): Promise<DeviceKeyState> {
   if (useTauri) {
-    return tauriInvoke<EncryptedDeviceKeys>('device_import_and_load', { signingSecretHex, pin, deviceId })
+    return deviceKeyInvoke<DeviceKeyState>('device_import_and_load', { signingSecretHex, pin, deviceId })
   }
   throw new Error('WASM device import not yet implemented')
 }
@@ -277,23 +297,18 @@ export async function deviceImportAndLoad(
 /**
  * Decrypt the stored device keys with the passphrase and load them into
  * CryptoState. Rust reads the encrypted blob from the vault itself — the
- * webview never supplies the key it is unlocking.
+ * webview never holds it.
  * Returns only the device state (public keys) — secrets NEVER leave Rust.
- * Throws on lockout or key wipe. Returns null only for a wrong passphrase.
+ * Returns null only for a wrong passphrase. Throws on anything else: a lockout,
+ * the wipe, a wipe that failed ({@link KeyWipeFailedError}).
  */
 export async function unlockWithPin(pin: string): Promise<DeviceKeyState | null> {
   if (useTauri) {
     try {
-      return await tauriInvoke<DeviceKeyState>('unlock_with_pin', { pin })
+      return await deviceKeyInvoke<DeviceKeyState>('unlock_with_pin', { pin })
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err)
-      // Rust counted the tenth failure and deleted the vault (the device-key
-      // file and the lockout record) before answering; nothing is left for the
-      // webview to clear.
-      if (msg.includes('Keys wiped') || msg.includes('Locked out')) {
-        throw new Error(msg)
-      }
-      return null
+      if (err instanceof Error && err.message === 'Wrong PIN') return null
+      throw err
     }
   }
   throw new Error('WASM unlock not yet implemented')
@@ -912,16 +927,13 @@ export async function memberKeyFingerprint(signingPubkeyHex: string): Promise<st
 
 // ── Key persistence ─────────────────────────────────────────────────
 
-const STORE_KEY = 'llamenos-encrypted-device-keys'
-
 /**
- * The vault for the device key and the chain heads this device has verified.
+ * The vault for what this device has verified.
  *
  * Rust keeps the records as one owner-only (0600) file in the app data
- * directory, written atomically (`apps/desktop/src/vault.rs`). The device key
- * record is the Argon2id passphrase envelope: an attacker holding a copy of the
- * disk faces one production-cost Argon2id run per guess (#3207). Records are
- * JSON; Rust refuses any name outside its short allowlist.
+ * directory, written atomically (`apps/desktop/src/vault.rs`). Records are
+ * JSON; Rust refuses any name outside its short allowlist. The device key blob
+ * shares that file and is not on the list: only Rust reads or writes it (#3613).
  */
 async function getSecureStore() {
   if (useTauri) {
@@ -939,36 +951,11 @@ async function getSecureStore() {
   }
   // H21: no localStorage fallback — the Tauri vault is required for device key storage.
   // Test builds have __TAURI_INTERNALS__ registered so useTauri is true.
-  throw new Error('Secure storage unavailable — the Tauri vault is required for device key storage')
+  throw new Error('Secure storage unavailable — the Tauri vault is required')
 }
 
 /**
- * Persist encrypted device keys to store and unlock.
- * Used during onboarding after device_generate_and_load.
- */
-export async function persistAndUnlockDeviceKeys(
-  encrypted: EncryptedDeviceKeys,
-  pin: string,
-): Promise<DeviceKeyState | null> {
-  try {
-    const store = await getSecureStore()
-    // A head recorded for ANOTHER identity is not this one's; a restore or import
-    // of the same identity keeps it, so its rollback guard survives.
-    const head = await store.get<StoredVerifiedSigchainHead>(SIGCHAIN_HEAD_KEY)
-    if (head && head.userPubkey !== encrypted.state.signingPubkeyHex) await store.delete(SIGCHAIN_HEAD_KEY)
-    await store.set(STORE_KEY, encrypted)
-  } catch (err) {
-    // The key was generated, imported or restored into CryptoState before it was
-    // stored. A key that could not be stored is refused, not kept live in
-    // memory with nothing on disk behind it.
-    await lockCrypto().catch(() => undefined)
-    throw err
-  }
-  return unlockWithPin(pin)
-}
-
-/**
- * Load encrypted device keys from store and unlock with PIN.
+ * Unlock the stored device key with the PIN.
  * Returns null for wrong PIN, throws on lockout/wipe.
  */
 export async function unlockStoredKeys(pin: string): Promise<DeviceKeyState | null> {
@@ -1100,8 +1087,8 @@ export type StoredHeldHubChain = Omit<HeldHubChain, 'userChains'> & Partial<Pick
  * strict prefix of it; with these links this device can prove that, and
  * re-submit what the server lost, instead of reading the restore as a fork.
  * Raw storage: which links may be held is the caller's (hub-chain.ts) — only
- * verified ones. The links name members and their roles, so the record is
- * removed with the anchors ({@link clearStoredKey}) and by every vault wipe.
+ * verified ones. The links name members and their roles, so every vault wipe
+ * removes the record.
  */
 export function getHubChainHeld(hubId: string): Promise<StoredHeldHubChain | null> {
   return getPerHubRecord<StoredHeldHubChain>(HUB_CHAINS_HELD_KEY, hubId)
@@ -1175,25 +1162,9 @@ export function updateErasureNotices(by: string, change: (prev: ErasureNotices) 
   return write
 }
 
-/** Check if encrypted device keys exist in store. */
+/** Check whether a device key is stored. */
 export async function hasStoredKey(): Promise<boolean> {
-  const store = await getSecureStore()
-  const data = await store.get(STORE_KEY)
-  return data !== null && data !== undefined
-}
-
-/** Clear encrypted keys from store and lock CryptoState. */
-export async function clearStoredKey(): Promise<void> {
-  const store = await getSecureStore()
-  await store.delete(STORE_KEY)
-  await store.delete(SIGCHAIN_HEAD_KEY)
-  await store.delete(HUB_CHAIN_ANCHORS_KEY)
-  // The held chains name every member of each hub and their roles: they go
-  // with the anchors, never left behind by a reset.
-  await store.delete(HUB_CHAINS_HELD_KEY)
-  // Sealed to this device's keys, which are gone: nothing could open them.
-  await store.delete(GRANT_OUTBOX_KEY)
-  await lockCrypto()
+  return tauriInvoke<boolean>('has_device_keys')
 }
 
 /**
@@ -1241,24 +1212,9 @@ export type RecipientEnvelope = _RecipientEnvelope
 /** @deprecated Use RecipientEnvelope instead. */
 export type RecipientKeyEnvelope = _RecipientKeyEnvelope
 
-/** @deprecated Use EncryptedDeviceKeys instead. */
-export interface EncryptedKeyData {
-  salt: string
-  iterations: number
-  nonce: string
-  ciphertext: string
-  pubkey: string
-}
-
 /** @deprecated Use DeviceKeyState instead. */
-export interface PublicKeyPair {
+export interface GenerateAndLoadResult {
   publicKey: string
-  npub: string
-}
-
-/** @deprecated Use EncryptedDeviceKeys instead. */
-export interface GenerateAndLoadResult extends PublicKeyPair {
-  encryptedKeyData: EncryptedKeyData
 }
 
 /** @deprecated High-level encryption results. */
@@ -1277,24 +1233,10 @@ export interface EncryptedMessageResult {
 
 // --- Legacy function wrappers ---
 
-/** @deprecated Use deviceGenerateAndLoad + persistAndUnlockDeviceKeys instead. */
+/** @deprecated Use deviceGenerateAndLoad instead. */
 export async function generateKeypairAndLoad(pin: string): Promise<GenerateAndLoadResult> {
-  const deviceId = crypto.randomUUID()
-  const encrypted = await deviceGenerateAndLoad(pin, deviceId)
-  // Persist to store so the key survives page reloads
-  await persistAndUnlockDeviceKeys(encrypted, pin)
-  // Map v3 result to v2 shape for callers
-  return {
-    publicKey: encrypted.state.signingPubkeyHex,
-    npub: '', // No more npub in v3
-    encryptedKeyData: {
-      salt: encrypted.salt,
-      iterations: encrypted.iterations,
-      nonce: encrypted.nonce,
-      ciphertext: encrypted.ciphertext,
-      pubkey: encrypted.state.signingPubkeyHex,
-    },
-  }
+  const state = await deviceGenerateAndLoad(pin, crypto.randomUUID())
+  return { publicKey: state.signingPubkeyHex }
 }
 
 /** @deprecated Use unlockStoredKeys instead. */
@@ -1931,8 +1873,8 @@ export async function verifyBackupCredential(
 }
 
 /**
- * Restore a device key from a backup and load it into CryptoState under a new PIN.
- * The recovered seed never enters the webview — only the re-encrypted blob comes back.
+ * Restore a device key from a backup: stored under the new PIN and loaded.
+ * The recovered seed never enters the webview.
  */
 export async function restoreBackupAndLoad(
   backupJson: string,
@@ -1940,9 +1882,9 @@ export async function restoreBackupAndLoad(
   isRecoveryKey: boolean,
   newPin: string,
   deviceId: string,
-): Promise<EncryptedDeviceKeys> {
+): Promise<DeviceKeyState> {
   if (useTauri) {
-    return tauriInvoke<EncryptedDeviceKeys>('restore_backup_and_load', {
+    return deviceKeyInvoke<DeviceKeyState>('restore_backup_and_load', {
       backupJson, credential, isRecoveryKey, newPin, deviceId,
     })
   }
@@ -1978,23 +1920,19 @@ export async function provisionComputeSas(
   throw new Error('WASM provision_compute_sas not yet implemented')
 }
 
-/** Result of provisioning decrypt+import — the encrypted device keys for storage. */
-export type ProvisioningImportResult = EncryptedDeviceKeys
-
 /**
  * New device: decrypt the provisioned signing seed and import as device keys.
  * The decrypted signing seed NEVER enters JavaScript — it goes directly from
- * decryption into CryptoState, encrypted with the user's PIN.
- * Returns the encrypted device key blob for persistence in the vault.
+ * decryption into CryptoState, and into the vault under the user's PIN.
  */
 export async function provisionDecryptAndImport(
   encryptedHex: string,
   claimHex: string,
   pin: string,
   deviceId: string,
-): Promise<ProvisioningImportResult> {
+): Promise<DeviceKeyState> {
   if (useTauri) {
-    return tauriInvoke<ProvisioningImportResult>('provision_decrypt_and_import', {
+    return deviceKeyInvoke<DeviceKeyState>('provision_decrypt_and_import', {
       encryptedHex,
       claimHex,
       pin,
