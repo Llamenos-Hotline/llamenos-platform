@@ -1,7 +1,9 @@
 import { createHash } from 'node:crypto'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { startParallelRinging, cancelLosingLegs, canAnswerInApp } from '../../services/ringing'
-import { openCallerNumber } from '../../lib/crypto'
+import { openCallerNumber, sealCallerNumber, serverDecrypt } from '../../lib/crypto'
+import { hexToBytes } from '@noble/hashes/utils.js'
+import { LABEL_CALLER_NUMBER_SEAL } from '@shared/crypto-labels'
 import type { Env } from '../../types'
 import type { Services } from '../../services'
 import * as serviceFactories from '../../lib/service-factories'
@@ -37,21 +39,23 @@ const TEST_KEK = 'c'.repeat(64)
 
 /**
  * Every way a call row could carry a caller number (#2262, #4131), checked
- * without searching random ciphertext for short digit runs.
+ * without searching random ciphertext for short digit runs, which lowercase hex
+ * spells by chance.
  *
- * `callerNumberSealed` is random-nonce ciphertext in lowercase hex, and hex holds
- * decimal digit runs, so a digit-substring check on it fails by chance. The row is
- * therefore split: the sealed field is opaque and is checked for what a real leak
- * would put there (the number's bytes or a hash of it, at lengths chance cannot
- * produce), and every OTHER field is checked for any plaintext fragment of the
- * number. Returns the leaks found, empty when the row is clean.
+ * The sealed field must be one sealed copy of the number and nothing else: hex of
+ * exactly nonce + one byte per plaintext byte + tag, which AES-GCM authenticates
+ * as a whole for this call. That is checked here, not through `openCallerNumber`,
+ * so an opener taught to strip a plaintext prefix does not hide it. The full
+ * digits (too long for chance) are also searched for, since a nonce is not
+ * authenticated as plaintext would be. Every OTHER field is checked for any
+ * plaintext fragment of the number. Returns the leaks found, empty when clean.
  */
 function callerNumberLeaks(row: Record<string, unknown>, phone: string): string[] {
   const { callerNumberSealed, ...rest } = row
   const digits = phone.replace(/\D/g, '')
   const leaks: string[] = []
 
-  // Plaintext fragments in any field other than the sealed blob.
+  // Plaintext fragments or a hash of the number in any field other than the sealed blob.
   const plain = JSON.stringify(rest)
   for (const fragment of [phone, digits, digits.slice(-4), digits.slice(-7)]) {
     if (plain.includes(fragment)) leaks.push(`plaintext fragment ${fragment} in a non-sealed field`)
@@ -59,19 +63,20 @@ function callerNumberLeaks(row: Record<string, unknown>, phone: string): string[
   for (const key of Object.keys(rest)) {
     if (/last4|phone|number|digits|caller/i.test(key)) leaks.push(`field named ${key}`)
   }
-
-  // The sealed field: the number's bytes in the clear (hex of its UTF-8) or a hash of it.
-  const sealed = String(callerNumberSealed ?? '').toLowerCase()
-  const hexOf = (v: string) => Buffer.from(v, 'utf8').toString('hex')
-  const sha256 = (v: string) => createHash('sha256').update(v).digest('hex')
   for (const form of [phone, digits]) {
-    if (sealed.includes(hexOf(form))) leaks.push(`plaintext bytes of ${form} in the sealed field`)
-    if (sealed.includes(sha256(form))) leaks.push(`sha256 of ${form} in the sealed field`)
-    if (sealed === form) leaks.push('sealed field is the plaintext number')
+    if (plain.includes(createHash('sha256').update(form).digest('hex'))) leaks.push(`sha256 of ${form} in a non-sealed field`)
   }
-  // A hash or digest sitting in any other field.
-  for (const form of [phone, digits]) {
-    if (plain.includes(sha256(form))) leaks.push(`sha256 of ${form} in a non-sealed field`)
+
+  const sealed = String(callerNumberSealed ?? '')
+  const sealedLength = (12 + Buffer.byteLength(phone, 'utf8') + 16) * 2
+  if (!/^[0-9a-f]*$/.test(sealed)) leaks.push('sealed field is not lowercase hex')
+  if (sealed.length !== sealedLength) leaks.push(`sealed field is ${sealed.length} characters, not ${sealedLength}`)
+  if (sealed.includes(digits)) leaks.push('the number in the sealed field')
+  try {
+    const opened = serverDecrypt(hexToBytes(sealed), LABEL_CALLER_NUMBER_SEAL, hexToBytes(TEST_KEK), String(row.callId))
+    if (new TextDecoder().decode(opened) !== phone) leaks.push('sealed field seals something other than the number')
+  } catch {
+    leaks.push('sealed field is not one sealed copy of the number')
   }
   return leaks
 }
@@ -710,24 +715,41 @@ describe('startParallelRinging', () => {
     expect(Object.keys(addCallArgs).sort()).toEqual(['callId', 'callerNumberSealed', 'status'])
   })
 
+  const sealedRow = (callerNumberSealed: string) => ({ callId: 'CA-x', callerNumberSealed, status: 'ringing' })
+
   it('the leak check catches a real leak in the call row (#4131)', () => {
     const phone = '+13035551234'
-    const sealed = 'ab'.repeat(40)
+    const sealed = sealCallerNumber(phone, 'CA-x', TEST_KEK)
     const sha = (v: string) => createHash('sha256').update(v).digest('hex')
-    const row = { callId: 'CA-x', callerNumberSealed: sealed, status: 'ringing' }
+    const row = sealedRow(sealed)
     expect(callerNumberLeaks(row, phone)).toEqual([])
     expect(callerNumberLeaks({ ...row, callerLast4: '1234' }, phone)).not.toEqual([])
     expect(callerNumberLeaks({ ...row, status: 'ringing 1234' }, phone)).not.toEqual([])
     expect(callerNumberLeaks({ ...row, note: phone }, phone)).not.toEqual([])
     expect(callerNumberLeaks({ ...row, callerHash: sha(phone) }, phone)).not.toEqual([])
-    expect(callerNumberLeaks({ ...row, callerNumberSealed: sha(phone) }, phone)).not.toEqual([])
-    expect(callerNumberLeaks({ ...row, callerNumberSealed: Buffer.from(phone).toString('hex') }, phone)).not.toEqual([])
-    expect(callerNumberLeaks({ ...row, callerNumberSealed: phone }, phone)).not.toEqual([])
+    for (const leaking of [
+      sha(phone),
+      Buffer.from(phone).toString('hex'),
+      phone,
+      // Plaintext beside the real ciphertext, which an opener could strip.
+      `${phone}:${sealed}`,
+      `5551234:${sealed}`,
+      `1234:${sealed}`,
+      `${sealed}5551234`,
+      `${sealed}1234`,
+      // Plaintext inside a value of the right length and alphabet.
+      `${sealed.slice(0, 30)}5551234${sealed.slice(37)}`,
+      `13035551234${sealed.slice(11)}`,
+    ]) {
+      expect(callerNumberLeaks(sealedRow(leaking), phone), leaking).not.toEqual([])
+    }
   })
 
-  it('a sealed value whose ciphertext happens to spell digits is not a leak (#4131)', () => {
-    const row = { callId: 'CA-x', callerNumberSealed: 'af9a0f9661234cdd3' + '00'.repeat(30), status: 'ringing' }
-    expect(callerNumberLeaks(row, '+13035551234')).toEqual([])
+  it('a sealed value whose ciphertext happens to spell the last 4 digits is not a leak (#4131)', () => {
+    // Every seal draws a fresh nonce: reseal until the hex spells them (about 1 in 900 does).
+    let sealed = ''
+    while (!sealed.includes('1234')) sealed = sealCallerNumber('+13035551234', 'CA-x', TEST_KEK)
+    expect(callerNumberLeaks(sealedRow(sealed), '+13035551234')).toEqual([])
   })
 
   it('publishes call:ring to the hub that owns the call (#1013)', async () => {
