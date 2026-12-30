@@ -59,7 +59,7 @@ const STORING_TX = {}
 function makeServices() {
   return {
     audit: { log: vi.fn().mockResolvedValue(undefined) },
-    hubs: { getMessagingAssignment: vi.fn().mockResolvedValue({ assignedHubId: HUB, activeHubIds: [HUB] }) }, messagingConfig: { getMessagingConfig: vi.fn().mockResolvedValue(null) },
+    hubs: { getMessagingAssignment: vi.fn().mockResolvedValue({ held: { hubId: HUB }, activeHubIds: [HUB] }) }, messagingConfig: { getMessagingConfig: vi.fn().mockResolvedValue(null) },
     blasts: {
       handleSubscriberKeyword: vi.fn().mockResolvedValue(undefined),
       getBlastSettings: vi.fn().mockResolvedValue({ subscribeKeyword: 'JOIN' }),
@@ -132,7 +132,7 @@ describe('the messaging router hashes the sender once, per hub', () => {
 
     await post(app, `/api/messaging/sms/webhook?hub=${HUB}`)
     // The instance administrator gives the channel to the other hub.
-    vi.mocked(services.hubs.getMessagingAssignment).mockResolvedValueOnce({ assignedHubId: OTHER_HUB, activeHubIds: [HUB, OTHER_HUB] })
+    vi.mocked(services.hubs.getMessagingAssignment).mockResolvedValueOnce({ held: { hubId: OTHER_HUB }, activeHubIds: [HUB, OTHER_HUB] })
     await post(app, `/api/messaging/sms/webhook?hub=${HUB}`)
 
     const calls = vi.mocked(services.conversations.handleIncoming).mock.calls

@@ -16,6 +16,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Inbox
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -130,6 +131,17 @@ fun TriageScreen(
                         ) {
                             CircularProgressIndicator()
                         }
+                    }
+
+                    uiState.noActiveHub -> {
+                        org.llamenos.hotline.ui.components.EmptyState(
+                            icon = Icons.Filled.Warning,
+                            title = stringResource(R.string.triage_load_error),
+                            subtitle = stringResource(R.string.error_no_hub_selected),
+                            testTag = "triage-error",
+                            modifier = Modifier.fillMaxSize(),
+                            onRetry = { viewModel.refresh() },
+                        )
                     }
 
                     uiState.reports.isEmpty() && !uiState.isLoading -> {

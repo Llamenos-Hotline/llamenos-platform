@@ -59,7 +59,7 @@ function incomingWith(body: string): IncomingMessage {
 function setup(handleIncoming: ReturnType<typeof vi.fn>) {
   const services = {
     audit: { log: vi.fn().mockResolvedValue(undefined) },
-    hubs: { getMessagingAssignment: vi.fn().mockResolvedValue({ assignedHubId: HUB, activeHubIds: [HUB] }) },
+    hubs: { getMessagingAssignment: vi.fn().mockResolvedValue({ held: { hubId: HUB }, activeHubIds: [HUB] }) },
     messagingConfig: { getMessagingConfig: vi.fn().mockResolvedValue(null) },
     blasts: {
       handleSubscriberKeyword: vi.fn().mockResolvedValue(undefined),

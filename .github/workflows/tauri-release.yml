@@ -161,11 +161,9 @@ jobs:
         if: matrix.platform == 'macos-latest'
         run: rustup target add aarch64-apple-darwin
 
-      - name: Rust cache
-        uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          workspaces: |
-            apps/desktop
+      # No Rust cache here on purpose (#3583): a run on any branch can write the
+      # Actions cache, and nothing checks a restored `target/` before the binary built
+      # from it is signed. A release build compiles cold.
 
       # Bounded install with mirror fallback and a named failure — see
       # scripts/ci/apt-install-bounded.sh and #2545 (the same unbounded step

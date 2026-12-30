@@ -17,7 +17,7 @@ import '../../db/pg-array-patch'
 import { createDatabase } from '../../db'
 import { providerConfigs } from '../../db/schema'
 import { ProviderSetup } from '../../services/provider-setup'
-import { decryptCredentials, encryptCredentials } from '../../services/provider-setup/crypto'
+import { decryptCredentials, encryptCredentials, providerCredentialSeal } from '../../services/provider-setup/crypto'
 import { RETIRED_PROVIDER_FIELDS } from '@protocol/schemas/settings'
 import { requireDatabaseUrl } from '../helpers/database-url'
 
@@ -27,6 +27,9 @@ const setup = new ProviderSetup(db, SERVER_KEK, 'https://hotline.example')
 
 const suffix = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
 const SECRET = `pilot-api-secret-${suffix}`
+/** These rows are platform-level (hubId null), so that is the record their credentials are sealed to. */
+const PLATFORM_SEAL = providerCredentialSeal(null)
+
 const ids: string[] = []
 
 const KEPT = { accountSid: `AC${'0'.repeat(32)}`, authToken: `auth-${suffix}`, phoneNumber: '+15551234567' }
@@ -50,18 +53,18 @@ afterAll(async () => {
 
 describe('stripRetiredCredentials', () => {
   it('removes every retired field from a sealed config and keeps the rest', async () => {
-    const id = await insert('sealed', encryptCredentials({ ...KEPT, ...RETIRED }, SERVER_KEK))
-    expect(decryptCredentials((await stored(id))!, SERVER_KEK).apiKeySecret).toBe(SECRET)
+    const id = await insert('sealed', encryptCredentials({ ...KEPT, ...RETIRED }, PLATFORM_SEAL, SERVER_KEK))
+    expect(decryptCredentials((await stored(id))!, PLATFORM_SEAL, SERVER_KEK).apiKeySecret).toBe(SECRET)
 
     expect(await setup.stripRetiredCredentials()).toBeGreaterThanOrEqual(1)
 
-    const after = decryptCredentials((await stored(id))!, SERVER_KEK)
+    const after = decryptCredentials((await stored(id))!, PLATFORM_SEAL, SERVER_KEK)
     for (const field of RETIRED_PROVIDER_FIELDS) expect(after).not.toHaveProperty(field)
     expect(after).toEqual(KEPT)
   })
 
   it('leaves the secret nowhere in the stored column, in the clear or in the old ciphertext', async () => {
-    const id = await insert('column', encryptCredentials({ ...KEPT, ...RETIRED }, SERVER_KEK))
+    const id = await insert('column', encryptCredentials({ ...KEPT, ...RETIRED }, PLATFORM_SEAL, SERVER_KEK))
     const before = await stored(id)
     await setup.stripRetiredCredentials()
     const after = await stored(id)
@@ -76,7 +79,7 @@ describe('stripRetiredCredentials', () => {
   })
 
   it('does not rewrite a config that carries none of them, and is idempotent', async () => {
-    const id = await insert('clean', encryptCredentials(KEPT, SERVER_KEK))
+    const id = await insert('clean', encryptCredentials(KEPT, PLATFORM_SEAL, SERVER_KEK))
     const before = await stored(id)
     await setup.stripRetiredCredentials()
     expect(await stored(id)).toBe(before)
@@ -85,10 +88,10 @@ describe('stripRetiredCredentials', () => {
 
   it('skips a row it cannot open and still strips the others', async () => {
     const unreadable = await insert('unreadable', 'not-ciphertext-and-not-json')
-    const id = await insert('after-unreadable', encryptCredentials({ ...KEPT, ...RETIRED }, SERVER_KEK))
+    const id = await insert('after-unreadable', encryptCredentials({ ...KEPT, ...RETIRED }, PLATFORM_SEAL, SERVER_KEK))
     await setup.stripRetiredCredentials()
     expect(await stored(unreadable)).toBe('not-ciphertext-and-not-json')
-    expect(decryptCredentials((await stored(id))!, SERVER_KEK)).toEqual(KEPT)
+    expect(decryptCredentials((await stored(id))!, PLATFORM_SEAL, SERVER_KEK)).toEqual(KEPT)
   })
 
   it('a row with no credentials is left alone', async () => {

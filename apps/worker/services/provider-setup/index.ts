@@ -21,7 +21,7 @@ import { ProviderConfigService } from '../provider-config'
 import { assignChannel, assignNumber, loadAssignedChannels, loadChannelAssignments, loadHubNumbers, recordProvisionedNumber, replaceAssignedChannels, replaceDeclaredNumbers, setPrimaryDeclaredNumber, type HubNumber } from '../hub-numbers'
 import type { HubNumberScope } from '../../db/schema'
 import { getProviderCapability, hasCapability } from './registry'
-import { encryptCredentials, decryptCredentials } from './crypto'
+import { encryptCredentials, decryptCredentials, providerCredentialSeal } from './crypto'
 import type { WebhookUrls, ConnectionTestResult, SipTrunkConfig, SipTrunkRequest } from './types'
 import { ProviderApiError } from './types'
 import { TRUNK } from './providers/asterisk'
@@ -86,7 +86,7 @@ export class ProviderSetup {
     }
 
     const stored = !hubId && phoneNumber ? { ...credentials, phoneNumber } : credentials
-    const encryptedCreds = encryptCredentials(stored, this.serverKek)
+    const encryptedCreds = encryptCredentials(stored, providerCredentialSeal(hubId), this.serverKek)
 
     // Numbers first: one already held by another hub refuses the request before
     // any credential is stored.
@@ -120,7 +120,7 @@ export class ProviderSetup {
    */
   async stripRetiredCredentials(): Promise<number> {
     const rows = await this.db
-      .select({ id: providerConfigs.id, credentials: providerConfigs.credentials })
+      .select({ id: providerConfigs.id, hubId: providerConfigs.hubId, credentials: providerConfigs.credentials })
       .from(providerConfigs)
     let rewritten = 0
     for (const row of rows) {
@@ -128,7 +128,7 @@ export class ProviderSetup {
       let creds: Record<string, unknown>
       let sealed = true
       try {
-        creds = decryptCredentials(row.credentials, this.serverKek)
+        creds = decryptCredentials(row.credentials, providerCredentialSeal(row.hubId), this.serverKek)
       } catch {
         try {
           // A mock provider's credentials are stored as plain JSON (no secret to seal).
@@ -143,7 +143,7 @@ export class ProviderSetup {
       for (const field of RETIRED_PROVIDER_FIELDS) delete creds[field]
       await this.db
         .update(providerConfigs)
-        .set({ credentials: sealed ? encryptCredentials(creds, this.serverKek) : JSON.stringify(creds) })
+        .set({ credentials: sealed ? encryptCredentials(creds, providerCredentialSeal(row.hubId), this.serverKek) : JSON.stringify(creds) })
         .where(eq(providerConfigs.id, row.id))
       rewritten++
     }
@@ -174,7 +174,7 @@ export class ProviderSetup {
       }
     }
 
-    const creds = decryptCredentials(config.credentials, this.serverKek)
+    const creds = decryptCredentials(config.credentials, providerCredentialSeal(config.hubId), this.serverKek)
     const result = await impl.testConnection(creds)
 
     await this.providerConfig.upsertProviderConfig({
@@ -397,7 +397,7 @@ export class ProviderSetup {
     const [stateRow] = await this.db.select().from(oauthStates).where(eq(oauthStates.id, stateId))
     if (!stateRow) return
 
-    const encryptedCreds = encryptCredentials(credentials, this.serverKek)
+    const encryptedCreds = encryptCredentials(credentials, providerCredentialSeal(hubId), this.serverKek)
 
     await this.providerConfig.upsertProviderConfig({
       hubId: hubId ?? null,
@@ -490,12 +490,12 @@ export class ProviderSetup {
       )
     }
 
-    const creds = decryptCredentials(config.credentials, this.serverKek)
+    const creds = decryptCredentials(config.credentials, providerCredentialSeal(config.hubId), this.serverKek)
     return { impl, creds }
   }
 }
 
 export { ProviderApiError } from './types'
 export { getProviderCapability, hasCapability } from './registry'
-export { encryptCredentials, decryptCredentials } from './crypto'
+export { encryptCredentials, decryptCredentials, providerCredentialSeal } from './crypto'
 export { registerAllProviders } from './providers'

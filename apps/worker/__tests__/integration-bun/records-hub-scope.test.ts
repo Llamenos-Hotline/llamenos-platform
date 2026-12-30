@@ -57,7 +57,7 @@ const audit = new AuditService(db)
 const svc = {
   ...createSettingsDomain(db),
   audit,
-  cases: new CasesService(db),
+  cases: new CasesService(db, {} as never),
   // The auto-assign branch of convert-from-report reads these; the entity type
   // seeded here has autoAssign off, so they are never reached.
   shifts: { getCurrentVolunteers: async () => [] as string[] },

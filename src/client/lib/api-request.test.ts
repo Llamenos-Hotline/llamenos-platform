@@ -18,6 +18,7 @@ import {
   MAX_RETRIES,
   MAX_RETRY_AFTER_MS,
 } from './api'
+import { updateRetentionPlatformFloor, updateRetentionSettings } from './api/governance'
 import { addReportAssigneeEnvelopes } from './api/reports'
 import * as keyManager from './key-manager'
 import { offlineQueue, OfflineQueueStorageError } from './offline-queue'
@@ -529,6 +530,28 @@ describe('request retry logic', () => {
 
     await expect(request('/notes', { method: 'POST', body: '{}', queueOffline: false })).rejects.toBeInstanceOf(NetworkError)
     expect(offlineQueue.pendingCount).toBe(0)
+
+    Object.defineProperty(navigator, 'onLine', { value: true, writable: true, configurable: true })
+  })
+
+  it('does not queue a retention write: replayed later it would undo the windows saved since (#3507)', async () => {
+    const fetchMock = vi.mocked(globalThis.fetch)
+    fetchMock.mockRejectedValue(new TypeError('Failed to fetch'))
+    keyManager.markUnlocked('test-pubkey')
+    setActiveHub('hub-1')
+
+    Object.defineProperty(navigator, 'onLine', { value: false, writable: true, configurable: true })
+
+    await expect(updateRetentionSettings({ settings: [{ category: 'notes', retentionDays: 30 }] }))
+      .rejects.toBeInstanceOf(NetworkError)
+    await expect(updateRetentionPlatformFloor({ floors: [{ category: 'notes', minRetentionDays: 30 }] }))
+      .rejects.toBeInstanceOf(NetworkError)
+    expect(offlineQueue.pendingCount).toBe(0)
+
+    // An ordinary write is still queued, so the state above is one in which writes queue.
+    await expect(request('/hubs/hub-1/notes', { method: 'POST', body: '{}' })).rejects.toBeInstanceOf(OfflineQueuedError)
+    expect(offlineQueue.pendingCount).toBe(1)
+    await offlineQueue.clear()
 
     Object.defineProperty(navigator, 'onLine', { value: true, writable: true, configurable: true })
   })

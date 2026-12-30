@@ -29,14 +29,17 @@ the new one, and nothing in the schema records which KEK sealed a row.
 
 | Table.column | Label | Content |
 |---|---|---|
-| `provider_configs.credentials` | `LABEL_STORAGE_CREDENTIAL_WRAP` | Telephony/messaging provider credentials (hex) |
-| `signal_registrations.phone_number` | `LABEL_STORAGE_CREDENTIAL_WRAP` | The hub's Signal number (hex) |
-| `a2p_registrations.brand_sid`, `.campaign_sid` | `LABEL_STORAGE_CREDENTIAL_WRAP` | A2P registration SIDs (hex) |
-| `hub_storage_credentials.encrypted_secret_key` | `LABEL_STORAGE_CREDENTIAL_WRAP` | Hub object-store secret key (hex) |
-| `contact_identifiers.encrypted_identifier` | `LABEL_CONTACT_ID` | Conversation reply address (`enc:` + hex) |
-| `subscribers.encrypted_identifier` | `LABEL_CONTACT_ID` | Blast subscriber address (`enc:` + hex) |
-| `signal_message_queue.recipient_identifier_ciphertext` | `LABEL_CONTACT_ID` | Queued Signal recipient (hex) |
-| `signal_message_queue.encrypted_body` | `LABEL_MESSAGE` | Queued Signal body (hex) |
+| Table.column | Purpose (label) | Record id | Content |
+|---|---|---|---|
+| `provider_configs.credentials` | `provider-credential` (`LABEL_PROVIDER_CREDENTIAL_SEAL`) | the row's hub id, or `platform` | Telephony provider credentials (hex) |
+| `system_settings.messaging_config` (`sealedSecrets`) | `messaging-secrets` (`LABEL_MESSAGING_SECRETS_SEAL`) | `deployment` | Messaging channel credentials (hex) |
+| `signal_registrations.phone_number` | `provider-registration` (`LABEL_PROVIDER_REGISTRATION_SEAL`) | the registration id | The hub's Signal number (hex) |
+| `a2p_registrations.brand_sid`, `.campaign_sid` | `provider-registration` (`LABEL_PROVIDER_REGISTRATION_SEAL`) | `{hub id}:brand`, `{hub id}:campaign` | A2P registration SIDs (hex) |
+| `hub_storage_credentials.encrypted_secret_key` | `storage-credential` (`LABEL_STORAGE_CREDENTIAL_WRAP`) | the hub id | Hub object-store secret key (hex) |
+| `contact_identifiers.encrypted_identifier` | `conversation-contact` (`LABEL_CONVERSATION_CONTACT_SEAL`) | the conversation id | Conversation reply address (`enc:` + hex) |
+| `subscribers.encrypted_identifier` | `blast-subscriber` (`LABEL_BLAST_SUBSCRIBER_SEAL`) | the subscriber id | Blast subscriber address (`enc:` + hex) |
+| `signal_message_queue.recipient_identifier_ciphertext` | `signal-queue-recipient` (`LABEL_SIGNAL_QUEUE_RECIPIENT_SEAL`) | the queue row id | Queued Signal recipient (hex) |
+| `signal_message_queue.encrypted_body` | `signal-queue-body` (`LABEL_SIGNAL_QUEUE_BODY_SEAL`) | the queue row id | Queued Signal body (hex) |
 
 Everything else the server stores is either E2EE to readers' devices (notes,
 messages, call records) or sealed under `SERVER_SECRET`-derived keys (the per-user
@@ -56,10 +59,11 @@ KEKs.
 3. **Stop the app** (`docker compose stop app`). Workers and the Signal queue
    drain must not run while rows are mid-rewrite.
 4. **Re-seal every row in the table above**, in one database transaction:
-   open each value with the old KEK and the label shown, seal the plaintext with the
-   new KEK and the same label, write it back. Use the same primitives the app uses
-   (`serverDecrypt` / `serverEncrypt` in `apps/worker/lib/crypto.ts`), so the format
-   and label cannot drift. Preserve the `enc:` prefix on contact identifiers.
+   open each value with the old KEK, the purpose and the record id shown, seal the
+   plaintext with the new KEK and the same purpose and record id, write it back. Use
+   the crate's server seal the app uses (`serverOpen` / `serverSeal` in
+   `packages/crypto/ffi.ts`); the host has no raw HKDF or AEAD, so the format, label
+   and AAD cannot drift. Preserve the `enc:` prefix on contact identifiers.
    Count the rows rewritten per column and compare against `SELECT count(*)`
    of the non-null rows; the counts must match exactly.
 5. **Change `SERVER_KEK`** in `vars.yml` (Ansible: `server_kek`) or `.env`, redeploy.

@@ -212,7 +212,7 @@ export function createServices(db: Database, opts?: ServicesOpts): Services {
     blasts: new BlastsService(db, opts?.hmacSecret, opts?.serverKek, opts?.messagingHashKey, messagingSuppression),
     messagingSuppression,
     contacts: new ContactsService(db),
-    cases: new CasesService(db),
+    cases: new CasesService(db, { deletion, sealedFiles }),
     scheduler: new TaskScheduler(
       db,
       opts?.hmacSecret ?? '',

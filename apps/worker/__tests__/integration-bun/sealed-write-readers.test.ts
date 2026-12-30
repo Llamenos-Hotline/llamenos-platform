@@ -43,7 +43,7 @@ const DATABASE_URL = requireDatabaseUrl()
 const db = createDatabase(DATABASE_URL)
 const identity = new IdentityService(db)
 const settings = createSettingsDomain(db)
-const cases = new CasesService(db)
+const cases = new CasesService(db, {} as never)
 const contactsService = new ContactsService(db)
 const conversationsService = new ConversationsService(db)
 

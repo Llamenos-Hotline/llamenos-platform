@@ -156,8 +156,15 @@ jobs:
           distribution: temurin
           java-version: 17
 
-      - name: Setup Gradle cache
+      # The Gradle user home is never restored here (#3583): a run on any branch can
+      # write the Actions cache, and the dependencies it holds would go into a signed
+      # APK without being checked. `cache-disabled` turns setup-gradle's restore and
+      # save both off; apps/android/gradle/verification-metadata.xml then checks every
+      # artifact the build downloads.
+      - name: Setup Gradle (cache disabled)
         uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+        with:
+          cache-disabled: true
 
       - name: Install Rust stable (for crypto build)
         uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # stable
@@ -168,10 +175,7 @@ jobs:
       - name: Install cargo-ndk
         run: cargo install cargo-ndk --version 4.1.2 --locked
 
-      - name: Rust cache
-        uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          workspaces: packages/crypto
+      # No Rust cache here on purpose (#3583); see the note in tauri-release.yml.
 
       - name: Build crypto for Android
         run: |
@@ -551,10 +555,7 @@ jobs:
           toolchain: stable
           targets: aarch64-apple-ios,aarch64-apple-ios-sim
 
-      - name: Rust cache
-        uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          workspaces: packages/crypto
+      # No Rust cache here on purpose (#3583); see the note in tauri-release.yml.
 
       - name: Build crypto XCFramework
         run: |

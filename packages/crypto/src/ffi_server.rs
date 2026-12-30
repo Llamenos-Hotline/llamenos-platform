@@ -23,12 +23,7 @@
 
 use std::cell::RefCell;
 
-use aes_gcm::{
-    aead::{Aead, KeyInit},
-    Aes256Gcm, Nonce,
-};
 use ed25519_dalek::{Signer, Verifier, VerifyingKey};
-use hkdf::Hkdf;
 use hmac::{Hmac, Mac};
 use sha2::{Digest, Sha256};
 use zeroize::Zeroize;
@@ -201,178 +196,261 @@ pub extern "C" fn ffi_hmac_sha256(
     0
 }
 
-/// HKDF-SHA256 expand. Salt and info may be null (treated as empty).
-#[no_mangle]
-pub extern "C" fn ffi_hkdf_sha256(
-    ikm: *const u8,
-    ikm_len: usize,
-    salt: *const u8,
-    salt_len: usize,
-    info: *const u8,
-    info_len: usize,
-    out: *mut u8,
-    out_len: usize,
-) -> i32 {
-    clear_error();
-    check_null!(ikm, out);
-    check_input_size!(ikm_len, salt_len, info_len);
+// ── Server at-rest seals (#3620) ──────────────────────────────────────
+//
+// The host names a closed purpose and a record id; the crate owns the label,
+// the key derivation and the AAD. No raw HKDF or AEAD is exported.
 
-    if out_len == 0 || out_len > 255 * 32 {
-        set_error("HKDF output length must be 1..=8160");
-        return -5;
-    }
-
-    let ikm_slice = unsafe { std::slice::from_raw_parts(ikm, ikm_len) };
-    let salt_slice = nullable_slice!(salt, salt_len);
-    let info_slice = nullable_slice!(info, info_len);
-
-    let hk = Hkdf::<Sha256>::new(
-        if salt_slice.is_empty() {
-            None
-        } else {
-            Some(salt_slice)
-        },
-        ikm_slice,
-    );
-
-    let out_slice = unsafe { std::slice::from_raw_parts_mut(out, out_len) };
-    match hk.expand(info_slice, out_slice) {
-        Ok(()) => 0,
-        Err(e) => {
-            set_error(&format!("HKDF expand failed: {e}"));
-            -1
-        }
-    }
+fn arg_str<'a>(ptr: *const u8, len: usize, what: &str) -> Result<&'a str, i32> {
+    utf8_arg(unsafe { std::slice::from_raw_parts(ptr, len) }, what)
 }
 
-// ── Symmetric: AES-256-GCM ────────────────────────────────────────────
-
-/// AES-256-GCM encrypt. Output = nonce(12) || ciphertext || tag(16).
-/// Output buffer must be at least 12 + pt_len + 16 bytes.
+/// Seal `plaintext` for `purpose` (a [`crate::server_seal::ServerSealPurpose`]
+/// byte), bound to `record_id`, under the server secret. Writes
+/// nonce(12) || ct || tag(16) to `out` (`out_len` >= pt_len + 28) and returns
+/// the number of bytes written.
 #[no_mangle]
-pub extern "C" fn ffi_aes256gcm_encrypt(
-    key: *const u8,
-    key_len: usize,
+pub extern "C" fn ffi_server_seal(
+    purpose: u8,
+    record_id: *const u8,
+    record_len: usize,
+    server_secret: *const u8,
+    secret_len: usize,
     plaintext: *const u8,
     pt_len: usize,
-    aad: *const u8,
-    aad_len: usize,
     out: *mut u8,
     out_len: usize,
 ) -> i32 {
     clear_error();
-    check_null!(key, out);
-    check_input_size!(pt_len, aad_len);
-
-    if key_len != 32 {
-        set_error("AES-256-GCM key must be 32 bytes");
+    check_null!(record_id, server_secret, out);
+    check_input_size!(record_len, secret_len, pt_len);
+    let Some(purpose) = crate::server_seal::ServerSealPurpose::from_byte(purpose) else {
+        set_error("invalid_input: unknown server seal purpose");
         return -5;
+    };
+    let record = match arg_str(record_id, record_len, "record id") {
+        Ok(r) => r,
+        Err(code) => return code,
+    };
+    let secret = unsafe { std::slice::from_raw_parts(server_secret, secret_len) };
+    let pt = nullable_slice!(plaintext, pt_len);
+    match crate::server_seal::server_seal(purpose, record, secret, pt) {
+        Ok(sealed) => {
+            check_output_size!(out_len, sealed.len());
+            unsafe { std::slice::from_raw_parts_mut(out, sealed.len()) }.copy_from_slice(&sealed);
+            sealed.len() as i32
+        }
+        Err(e) => set_crypto_error(&e),
     }
-
-    let required_out = 12 + pt_len + 16;
-    check_output_size!(out_len, required_out);
-
-    let key_slice = unsafe { std::slice::from_raw_parts(key, 32) };
-    let pt_slice = nullable_slice!(plaintext, pt_len);
-    let aad_slice = nullable_slice!(aad, aad_len);
-
-    // Generate random 12-byte nonce
-    let Ok(nonce_bytes) = crate::rng::array::<12>() else {
-        set_error("failed to generate random nonce");
-        return -1;
-    };
-
-    let cipher = match Aes256Gcm::new_from_slice(key_slice) {
-        Ok(c) => c,
-        Err(e) => {
-            set_error(&format!("AES-256-GCM init failed: {e}"));
-            return -1;
-        }
-    };
-
-    let nonce = Nonce::from_slice(&nonce_bytes);
-    let ciphertext = match cipher.encrypt(
-        nonce,
-        aes_gcm::aead::Payload {
-            msg: pt_slice,
-            aad: aad_slice,
-        },
-    ) {
-        Ok(ct) => ct,
-        Err(e) => {
-            set_error(&format!("AES-256-GCM encrypt failed: {e}"));
-            return -1;
-        }
-    };
-
-    // Write: nonce || ciphertext (includes tag)
-    let out_slice = unsafe { std::slice::from_raw_parts_mut(out, required_out) };
-    out_slice[..12].copy_from_slice(&nonce_bytes);
-    out_slice[12..].copy_from_slice(&ciphertext);
-    0
 }
 
-/// AES-256-GCM decrypt. Input = nonce(12) || ciphertext || tag(16).
-/// Output buffer must be at least ct_len - 28 bytes.
+/// Open a value sealed by [`ffi_server_seal`]. Writes the plaintext to `out`
+/// (`out_len` >= sealed_len - 28) and returns the number of bytes written.
 #[no_mangle]
-pub extern "C" fn ffi_aes256gcm_decrypt(
-    key: *const u8,
-    key_len: usize,
-    ciphertext: *const u8,
-    ct_len: usize,
-    aad: *const u8,
-    aad_len: usize,
+pub extern "C" fn ffi_server_open(
+    purpose: u8,
+    record_id: *const u8,
+    record_len: usize,
+    server_secret: *const u8,
+    secret_len: usize,
+    sealed: *const u8,
+    sealed_len: usize,
     out: *mut u8,
     out_len: usize,
 ) -> i32 {
     clear_error();
-    check_null!(key, ciphertext, out);
-    check_input_size!(ct_len, aad_len);
+    check_null!(record_id, server_secret, sealed, out);
+    check_input_size!(record_len, secret_len, sealed_len);
+    let Some(purpose) = crate::server_seal::ServerSealPurpose::from_byte(purpose) else {
+        set_error("invalid_input: unknown server seal purpose");
+        return -5;
+    };
+    let record = match arg_str(record_id, record_len, "record id") {
+        Ok(r) => r,
+        Err(code) => return code,
+    };
+    let secret = unsafe { std::slice::from_raw_parts(server_secret, secret_len) };
+    let sealed = unsafe { std::slice::from_raw_parts(sealed, sealed_len) };
+    match crate::server_seal::server_open(purpose, record, secret, sealed) {
+        Ok(pt) => {
+            check_output_size!(out_len, pt.len());
+            if !pt.is_empty() {
+                unsafe { std::slice::from_raw_parts_mut(out, pt.len()) }.copy_from_slice(&pt);
+            }
+            pt.len() as i32
+        }
+        Err(e) => set_crypto_error(&e),
+    }
+}
 
+/// The server's Ed25519 signing seed, derived from the server secret. Writes 32 bytes.
+#[no_mangle]
+pub extern "C" fn ffi_server_signing_seed(
+    server_secret: *const u8,
+    secret_len: usize,
+    out: *mut u8,
+    out_len: usize,
+) -> i32 {
+    clear_error();
+    check_null!(server_secret, out);
+    check_input_size!(secret_len);
+    check_output_size!(out_len, 32);
+    let secret = unsafe { std::slice::from_raw_parts(server_secret, secret_len) };
+    match crate::server_seal::derive_server_signing_seed(secret) {
+        Ok(seed) => {
+            unsafe { std::slice::from_raw_parts_mut(out, 32) }.copy_from_slice(&*seed);
+            0
+        }
+        Err(e) => set_crypto_error(&e),
+    }
+}
+
+/// The scoped messaging-contact hash of `identifier`. Writes 32 bytes.
+#[no_mangle]
+pub extern "C" fn ffi_messaging_contact_hash(
+    root_key: *const u8,
+    root_len: usize,
+    scope: *const u8,
+    scope_len: usize,
+    identifier: *const u8,
+    identifier_len: usize,
+    out: *mut u8,
+    out_len: usize,
+) -> i32 {
+    clear_error();
+    check_null!(root_key, scope, identifier, out);
+    check_input_size!(root_len, scope_len, identifier_len);
+    check_output_size!(out_len, 32);
+    let root = unsafe { std::slice::from_raw_parts(root_key, root_len) };
+    let scope = match arg_str(scope, scope_len, "scope") {
+        Ok(s) => s,
+        Err(code) => return code,
+    };
+    let identifier = match arg_str(identifier, identifier_len, "identifier") {
+        Ok(s) => s,
+        Err(code) => return code,
+    };
+    match crate::server_seal::messaging_contact_hash(root, scope, identifier) {
+        Ok(h) => {
+            unsafe { std::slice::from_raw_parts_mut(out, 32) }.copy_from_slice(&h);
+            0
+        }
+        Err(e) => set_crypto_error(&e),
+    }
+}
+
+/// The X25519 encryption seed of a device from its Ed25519 signing seed
+/// (sample / dev fixtures). Writes 32 bytes.
+#[no_mangle]
+pub extern "C" fn ffi_device_encryption_seed(
+    signing_seed: *const u8,
+    seed_len: usize,
+    out: *mut u8,
+    out_len: usize,
+) -> i32 {
+    clear_error();
+    check_null!(signing_seed, out);
+    check_input_size!(seed_len);
+    check_output_size!(out_len, 32);
+    let seed = unsafe { std::slice::from_raw_parts(signing_seed, seed_len) };
+    match crate::server_seal::derive_device_encryption_seed(seed) {
+        Ok(s) => {
+            unsafe { std::slice::from_raw_parts_mut(out, 32) }.copy_from_slice(&*s);
+            0
+        }
+        Err(e) => set_crypto_error(&e),
+    }
+}
+
+/// Seal audit entry details with a per-user audit key. Writes the UTF-8
+/// `nonce_hex:ciphertext_hex` string and returns its length.
+#[no_mangle]
+pub extern "C" fn ffi_audit_details_seal(
+    audit_key: *const u8,
+    key_len: usize,
+    user_pubkey: *const u8,
+    user_len: usize,
+    entry_id: *const u8,
+    entry_len: usize,
+    details: *const u8,
+    details_len: usize,
+    out: *mut u8,
+    out_len: usize,
+) -> i32 {
+    clear_error();
+    check_null!(audit_key, user_pubkey, entry_id, out);
+    check_input_size!(user_len, entry_len, details_len);
     if key_len != 32 {
-        set_error("AES-256-GCM key must be 32 bytes");
+        set_error("invalid_input: audit key must be 32 bytes");
         return -5;
     }
+    let mut key = zeroize::Zeroizing::new([0u8; 32]);
+    key.copy_from_slice(unsafe { std::slice::from_raw_parts(audit_key, 32) });
+    let user = match arg_str(user_pubkey, user_len, "user pubkey") {
+        Ok(s) => s,
+        Err(code) => return code,
+    };
+    let entry = match arg_str(entry_id, entry_len, "entry id") {
+        Ok(s) => s,
+        Err(code) => return code,
+    };
+    let details = nullable_slice!(details, details_len);
+    match crate::audit_key::encrypt_audit_details(&key, details, user, entry) {
+        Ok(s) => {
+            check_output_size!(out_len, s.len());
+            unsafe { std::slice::from_raw_parts_mut(out, s.len()) }.copy_from_slice(s.as_bytes());
+            s.len() as i32
+        }
+        Err(e) => set_crypto_error(&e),
+    }
+}
 
-    // nonce(12) + tag(16) = 28 bytes minimum
-    if ct_len < 28 {
-        set_error("ciphertext too short (need at least 28 bytes for nonce + tag)");
+/// Open audit entry details sealed by [`ffi_audit_details_seal`]. Writes the
+/// plaintext and returns its length.
+#[no_mangle]
+pub extern "C" fn ffi_audit_details_open(
+    audit_key: *const u8,
+    key_len: usize,
+    user_pubkey: *const u8,
+    user_len: usize,
+    entry_id: *const u8,
+    entry_len: usize,
+    sealed: *const u8,
+    sealed_len: usize,
+    out: *mut u8,
+    out_len: usize,
+) -> i32 {
+    clear_error();
+    check_null!(audit_key, user_pubkey, entry_id, sealed, out);
+    check_input_size!(user_len, entry_len, sealed_len);
+    if key_len != 32 {
+        set_error("invalid_input: audit key must be 32 bytes");
         return -5;
     }
-
-    let pt_len = ct_len - 28;
-    check_output_size!(out_len, pt_len);
-
-    let key_slice = unsafe { std::slice::from_raw_parts(key, 32) };
-    let ct_slice = unsafe { std::slice::from_raw_parts(ciphertext, ct_len) };
-    let aad_slice = nullable_slice!(aad, aad_len);
-
-    let nonce = Nonce::from_slice(&ct_slice[..12]);
-    let cipher = match Aes256Gcm::new_from_slice(key_slice) {
-        Ok(c) => c,
-        Err(e) => {
-            set_error(&format!("AES-256-GCM init failed: {e}"));
-            return -1;
-        }
+    let mut key = zeroize::Zeroizing::new([0u8; 32]);
+    key.copy_from_slice(unsafe { std::slice::from_raw_parts(audit_key, 32) });
+    let user = match arg_str(user_pubkey, user_len, "user pubkey") {
+        Ok(s) => s,
+        Err(code) => return code,
     };
-
-    let plaintext = match cipher.decrypt(
-        nonce,
-        aes_gcm::aead::Payload {
-            msg: &ct_slice[12..],
-            aad: aad_slice,
-        },
-    ) {
-        Ok(pt) => pt,
-        Err(_) => {
-            set_error("AES-256-GCM decryption failed: authentication tag mismatch");
-            return -1;
-        }
+    let entry = match arg_str(entry_id, entry_len, "entry id") {
+        Ok(s) => s,
+        Err(code) => return code,
     };
-
-    let out_slice = unsafe { std::slice::from_raw_parts_mut(out, pt_len) };
-    out_slice.copy_from_slice(&plaintext);
-    0
+    let sealed = match arg_str(sealed, sealed_len, "sealed details") {
+        Ok(s) => s,
+        Err(code) => return code,
+    };
+    match crate::audit_key::decrypt_audit_details(&key, sealed, user, entry) {
+        Ok(pt) => {
+            check_output_size!(out_len, pt.len());
+            if !pt.is_empty() {
+                unsafe { std::slice::from_raw_parts_mut(out, pt.len()) }.copy_from_slice(&pt);
+            }
+            pt.len() as i32
+        }
+        Err(e) => set_crypto_error(&e),
+    }
 }
 
 // ── HPKE, by shape (D1) ───────────────────────────────────────────────
@@ -1615,118 +1693,145 @@ mod tests {
         assert_eq!(&out, expected.as_slice());
     }
 
-    #[test]
-    fn test_hkdf_sha256() {
-        let ikm = [0x0bu8; 22];
-        let salt = [0u8; 13];
-        let info = b"test info";
-        let mut out = [0u8; 42];
-
-        let ret = ffi_hkdf_sha256(
-            ikm.as_ptr(),
-            ikm.len(),
-            salt.as_ptr(),
-            salt.len(),
-            info.as_ptr(),
-            info.len(),
+    fn seal_via_ffi(purpose: u8, record: &[u8], secret: &[u8], pt: &[u8]) -> (i32, Vec<u8>) {
+        let mut out = vec![0u8; pt.len() + 28];
+        let ret = ffi_server_seal(
+            purpose,
+            record.as_ptr(),
+            record.len(),
+            secret.as_ptr(),
+            secret.len(),
+            pt.as_ptr(),
+            pt.len(),
             out.as_mut_ptr(),
-            42,
+            out.len(),
         );
-        assert_eq!(ret, 0);
-        assert_ne!(out, [0u8; 42]);
+        if ret > 0 {
+            out.truncate(ret as usize);
+        }
+        (ret, out)
     }
 
-    #[test]
-    fn test_hkdf_null_salt_and_info() {
-        let ikm = [0x01u8; 32];
-        let mut out = [0u8; 32];
-
-        let ret = ffi_hkdf_sha256(
-            ikm.as_ptr(),
-            ikm.len(),
-            std::ptr::null(),
-            0,
-            std::ptr::null(),
-            0,
+    fn open_via_ffi(purpose: u8, record: &[u8], secret: &[u8], sealed: &[u8]) -> (i32, Vec<u8>) {
+        let mut out = vec![0u8; sealed.len()];
+        let ret = ffi_server_open(
+            purpose,
+            record.as_ptr(),
+            record.len(),
+            secret.as_ptr(),
+            secret.len(),
+            sealed.as_ptr(),
+            sealed.len(),
             out.as_mut_ptr(),
-            32,
+            out.len(),
         );
-        assert_eq!(ret, 0);
-        assert_ne!(out, [0u8; 32]);
+        if ret >= 0 {
+            out.truncate(ret as usize);
+        }
+        (ret, out)
     }
 
     #[test]
-    fn test_aes256gcm_roundtrip() {
-        let mut key = [0u8; 32];
-        getrandom::getrandom(&mut key).unwrap();
-        let plaintext = b"secret message for encryption test";
-        let aad = b"additional data";
-
-        let ct_len = 12 + plaintext.len() + 16;
-        let mut ciphertext = vec![0u8; ct_len];
-
-        let ret = ffi_aes256gcm_encrypt(
-            key.as_ptr(),
-            32,
-            plaintext.as_ptr(),
-            plaintext.len(),
-            aad.as_ptr(),
-            aad.len(),
-            ciphertext.as_mut_ptr(),
-            ct_len,
-        );
-        assert_eq!(ret, 0);
-
-        let mut decrypted = vec![0u8; plaintext.len()];
-        let ret = ffi_aes256gcm_decrypt(
-            key.as_ptr(),
-            32,
-            ciphertext.as_ptr(),
-            ct_len,
-            aad.as_ptr(),
-            aad.len(),
-            decrypted.as_mut_ptr(),
-            plaintext.len(),
-        );
-        assert_eq!(ret, 0);
-        assert_eq!(&decrypted, plaintext);
+    fn test_server_seal_roundtrip_binds_record_and_purpose() {
+        let secret = [5u8; 32];
+        let (ret, sealed) = seal_via_ffi(8, b"conv-1", &secret, b"+15551234567");
+        assert!(ret > 0, "seal failed: {}", last_error());
+        let (ret, pt) = open_via_ffi(8, b"conv-1", &secret, &sealed);
+        assert_eq!(ret as usize, 12);
+        assert_eq!(pt, b"+15551234567");
+        // Another record's row, another purpose, another secret: none opens.
+        assert!(open_via_ffi(8, b"conv-2", &secret, &sealed).0 < 0);
+        assert!(open_via_ffi(9, b"conv-1", &secret, &sealed).0 < 0);
+        assert!(open_via_ffi(8, b"conv-1", &[6u8; 32], &sealed).0 < 0);
     }
 
     #[test]
-    fn test_aes256gcm_wrong_key() {
-        let mut key = [0u8; 32];
-        getrandom::getrandom(&mut key).unwrap();
-        let plaintext = b"test";
-        let aad = b"";
+    fn test_server_seal_refuses_an_unknown_purpose_and_an_empty_record() {
+        let secret = [5u8; 32];
+        assert_eq!(seal_via_ffi(200, b"r", &secret, b"x").0, -5);
+        assert_eq!(seal_via_ffi(0, b"", &secret, b"x").0, -5);
+        assert_eq!(seal_via_ffi(0, b"r", &[1u8; 8], b"x").0, -5);
+    }
 
-        let ct_len = 12 + plaintext.len() + 16;
-        let mut ciphertext = vec![0u8; ct_len];
+    #[test]
+    fn test_server_signing_seed_and_contact_hash() {
+        let secret = [5u8; 32];
+        let mut seed = [0u8; 32];
+        assert_eq!(
+            ffi_server_signing_seed(secret.as_ptr(), 32, seed.as_mut_ptr(), 32),
+            0
+        );
+        assert_eq!(
+            seed,
+            *crate::server_seal::derive_server_signing_seed(&secret).unwrap()
+        );
+        let mut h = [0u8; 32];
+        let id = b"+15551230000";
+        assert_eq!(
+            ffi_messaging_contact_hash(
+                secret.as_ptr(),
+                32,
+                b"hub-1".as_ptr(),
+                5,
+                id.as_ptr(),
+                id.len(),
+                h.as_mut_ptr(),
+                32
+            ),
+            0
+        );
+        assert_eq!(
+            h,
+            crate::server_seal::messaging_contact_hash(&secret, "hub-1", "+15551230000").unwrap()
+        );
+    }
 
-        ffi_aes256gcm_encrypt(
+    #[test]
+    fn test_audit_details_roundtrip_binds_user_and_entry() {
+        let key = [9u8; 32];
+        let mut sealed = vec![0u8; 1024];
+        let n = ffi_audit_details_seal(
             key.as_ptr(),
             32,
-            plaintext.as_ptr(),
-            plaintext.len(),
-            aad.as_ptr(),
-            aad.len(),
-            ciphertext.as_mut_ptr(),
-            ct_len,
+            b"user".as_ptr(),
+            4,
+            b"entry".as_ptr(),
+            5,
+            b"{\"a\":1}".as_ptr(),
+            7,
+            sealed.as_mut_ptr(),
+            sealed.len(),
         );
-
-        let mut wrong_key = [0xffu8; 32];
-        let mut decrypted = vec![0u8; plaintext.len()];
-        let ret = ffi_aes256gcm_decrypt(
-            wrong_key.as_ptr(),
+        assert!(n > 0, "{}", last_error());
+        sealed.truncate(n as usize);
+        let mut out = vec![0u8; 64];
+        let m = ffi_audit_details_open(
+            key.as_ptr(),
             32,
-            ciphertext.as_ptr(),
-            ct_len,
-            aad.as_ptr(),
-            aad.len(),
-            decrypted.as_mut_ptr(),
-            plaintext.len(),
+            b"user".as_ptr(),
+            4,
+            b"entry".as_ptr(),
+            5,
+            sealed.as_ptr(),
+            sealed.len(),
+            out.as_mut_ptr(),
+            out.len(),
         );
-        assert_eq!(ret, -1);
-        wrong_key.zeroize();
+        assert_eq!(m, 7);
+        assert_eq!(&out[..7], b"{\"a\":1}");
+        let bad = ffi_audit_details_open(
+            key.as_ptr(),
+            32,
+            b"user".as_ptr(),
+            4,
+            b"other".as_ptr(),
+            5,
+            sealed.as_ptr(),
+            sealed.len(),
+            out.as_mut_ptr(),
+            out.len(),
+        );
+        assert!(bad < 0);
     }
 
     #[test]

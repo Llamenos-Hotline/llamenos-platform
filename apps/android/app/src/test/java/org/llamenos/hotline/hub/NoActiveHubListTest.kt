@@ -2,6 +2,7 @@ package org.llamenos.hotline.hub
 
 import io.mockk.every
 import io.mockk.mockk
+import java.io.IOException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -31,6 +32,7 @@ import org.llamenos.hotline.telephony.EndedCallHold
 import org.llamenos.hotline.ui.calls.CallHistoryViewModel
 import org.llamenos.hotline.ui.cases.CaseManagementViewModel
 import org.llamenos.hotline.ui.contacts.ContactsViewModel
+import org.llamenos.hotline.ui.events.EventsViewModel
 import org.llamenos.hotline.ui.notes.NotesViewModel
 import org.llamenos.hotline.ui.reports.ReportsViewModel
 import org.llamenos.hotline.ui.triage.TriageViewModel
@@ -41,8 +43,9 @@ import org.llamenos.hotline.ui.triage.TriageViewModel
  * Notes, reports, contacts and the audit log have no unscoped route (#2395), nor
  * have records, events, evidence, calls, shifts and ring groups (#2461), so
  * [ApiService.activeHubPath] throws [org.llamenos.hotline.api.NoActiveHubException]
- * when no hub is active and the hub list says the user belongs to none. There is then nothing to browse: the screen must settle on
- * its empty state, not on an error, and must not ask the server for the bare path.
+ * when no hub is active and the hub list says the user belongs to none. There is then nothing to browse: the screen must not ask
+ * the server for the bare path. Events and triage also say there is no hub (#4183), so that it does not read as a hub with
+ * nothing in it.
  *
  * The hub URL IS configured here, so the reason is the missing active hub. The
  * deployment-wide settings a screen also reads (entity and report types) answer
@@ -88,6 +91,8 @@ class NoActiveHubListTest {
                 "/api/reports", "/api/notes", "/api/contacts", "/api/audit",
                 // #2461: the server wrote these into hub "" and read any hub's row by id.
                 "/api/records", "/api/events", "/api/evidence", "/api/calls", "/api/shifts", "/api/ring-groups",
+                // #4183: the unscoped case-schema reads answer for the platform, not a hub.
+                "/api/settings/cms",
             ).any { prefix ->
                 path == prefix || path.startsWith("$prefix/")
             }
@@ -239,7 +244,136 @@ class NoActiveHubListTest {
         assertNull(state.error)
         assertTrue(state.reports.isEmpty())
         assertFalse(state.isLoading)
+        assertTrue("No hub must not read as an empty queue", state.noActiveHub)
         assertNoUnscopedHubOwnedRequest()
+    }
+
+    private fun eventsViewModel(hubId: String?): EventsViewModel = eventsViewModel(activeHubState(hubId))
+
+    private fun eventsViewModel(hubs: ActiveHubState): EventsViewModel {
+        return EventsViewModel(
+            apiService(hubs),
+            hubs,
+            mockk<CryptoService>(relaxed = true),
+            mockk<SessionState>(relaxed = true),
+        )
+    }
+
+    @Test
+    fun `events say there is no hub, not that the hub has none`() = runTest(UnconfinedTestDispatcher()) {
+        val vm = eventsViewModel(hubId = null)
+
+        vm.loadEntityTypes()
+
+        val state = vm.uiState.value
+        assertNull("No hub is no events, not a failure", state.error)
+        assertTrue(state.entityTypes.isEmpty())
+        assertFalse(state.isLoading)
+        assertFalse(state.isLoadingEntityTypes)
+        assertTrue("No hub must not read as a hub with no events", state.noActiveHub)
+        assertNull("Nothing was asked, so nothing says case management is off", state.cmsEnabled)
+        assertEquals("The unscoped route answers every hub's types", emptyList<String>(), entityTypeRequests())
+        assertNoUnscopedHubOwnedRequest()
+    }
+
+    @Test
+    fun `events drop a lost hub's types and say there is no hub`() = runTest(UnconfinedTestDispatcher()) {
+        val activeHubId = MutableStateFlow<String?>("hub-1")
+        val hubs = activeHubState(null)
+        every { hubs.activeHubId } returns activeHubId
+        val vm = eventsViewModel(hubs)
+        assertFalse(vm.uiState.value.noActiveHub)
+
+        activeHubId.value = null
+        vm.refresh()
+
+        val state = vm.uiState.value
+        assertTrue(state.noActiveHub)
+        assertTrue(state.entityTypes.isEmpty())
+        assertTrue(state.events.isEmpty())
+        assertNull(state.cmsEnabled)
+        assertNoUnscopedHubOwnedRequest()
+    }
+
+    @Test
+    fun `events opened before the hub list is read settle once it names no hub`() = runTest(UnconfinedTestDispatcher()) {
+        val membership = MutableStateFlow<HubMembership>(HubMembership.Unknown)
+        val hubs = activeHubState(null)
+        every { hubs.membership } returns membership
+        val vm = eventsViewModel(hubs)
+        assertTrue("Still waiting for the hub list", vm.uiState.value.isLoading)
+        assertFalse(vm.uiState.value.noActiveHub)
+
+        membership.value = HubMembership.Loaded
+
+        val state = vm.uiState.value
+        assertTrue(state.noActiveHub)
+        assertFalse(state.isLoading)
+        assertNoUnscopedHubOwnedRequest()
+    }
+
+    @Test
+    fun `events opened before the hub list is read report that it could not be read`() = runTest(UnconfinedTestDispatcher()) {
+        val membership = MutableStateFlow<HubMembership>(HubMembership.Unknown)
+        val hubs = activeHubState(null)
+        every { hubs.membership } returns membership
+        val vm = eventsViewModel(hubs)
+
+        membership.value = HubMembership.Failed(IOException("unreachable"))
+
+        val state = vm.uiState.value
+        assertEquals("unreachable", state.error)
+        assertNull("An unreachable hub has not said case management is off", state.cmsEnabled)
+        assertFalse(state.noActiveHub)
+        assertFalse(state.isLoading)
+        assertNoUnscopedHubOwnedRequest()
+    }
+
+    @Test
+    fun `events read the active hub's entity types, never every hub's`() = runTest(UnconfinedTestDispatcher()) {
+        val vm = eventsViewModel(hubId = "hub-1")
+
+        vm.loadEntityTypes()
+
+        val asked = entityTypeRequests()
+        assertTrue("The entity types were never requested", asked.isNotEmpty())
+        assertEquals(
+            "Every request names the hub, because the unscoped route lists the types of all of them",
+            asked.map { "/api/hubs/hub-1/settings/cms/entity-types" },
+            asked,
+        )
+        assertFalse(vm.uiState.value.noActiveHub)
+        assertTrue(synchronized(requested) { requested.contains("/api/hubs/hub-1/settings/cms/case-management") })
+        assertNoUnscopedHubOwnedRequest()
+    }
+
+    @Test
+    fun `triage asks for no entity types when no hub is active`() = runTest(UnconfinedTestDispatcher()) {
+        val hubs = activeHubState(null)
+        val vm = TriageViewModel(apiService(hubs), hubs)
+
+        vm.loadTriageQueue()
+
+        assertTrue(vm.uiState.value.entityTypes.isEmpty())
+        assertNull("No hub is nothing to pick from, not a failure", vm.uiState.value.error)
+        assertEquals("The unscoped route answers every hub's types", emptyList<String>(), entityTypeRequests())
+    }
+
+    @Test
+    fun `triage reads the active hub's entity types, never every hub's`() = runTest(UnconfinedTestDispatcher()) {
+        val hubs = activeHubState("hub-1")
+        val vm = TriageViewModel(apiService(hubs), hubs)
+
+        vm.loadTriageQueue()
+
+        val asked = entityTypeRequests()
+        assertTrue("The entity types were never requested", asked.isNotEmpty())
+        assertEquals(
+            "Every request names the hub, because the unscoped route lists the types of all of them",
+            asked.map { "/api/hubs/hub-1/settings/cms/entity-types" },
+            asked,
+        )
+        assertFalse(vm.uiState.value.noActiveHub)
     }
 
     @Test

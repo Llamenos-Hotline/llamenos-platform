@@ -243,7 +243,7 @@ private fun NumberRow(
         ) {
             Text(number.number, modifier = Modifier.weight(1f))
             HubPicker(
-                selected = hubName(number.hubID),
+                selected = number.hubID?.let(hubName),
                 hubs = hubs,
                 allowRelease = true,
                 enabled = enabled,

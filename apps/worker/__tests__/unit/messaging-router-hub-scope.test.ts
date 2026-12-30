@@ -59,7 +59,7 @@ function makeServices() {
   return {
     audit: { log: vi.fn().mockResolvedValue(undefined) },
     hubs: {
-      getMessagingAssignment: vi.fn().mockResolvedValue({ assignedHubId: HUB, activeHubIds: [HUB] }),
+      getMessagingAssignment: vi.fn().mockResolvedValue({ held: { hubId: HUB }, activeHubIds: [HUB] }),
     },
     messagingConfig: {
       getMessagingConfig: vi.fn().mockResolvedValue(null),
@@ -145,7 +145,7 @@ describe('inbound messaging webhook hub scoping — #1140', () => {
 
   it('refuses a delivery nobody gave a hub with a 503, and stores nothing', async () => {
     const services = makeServices()
-    vi.mocked(services.hubs.getMessagingAssignment).mockResolvedValueOnce({ assignedHubId: null, activeHubIds: [HUB, 'hub-b'] })
+    vi.mocked(services.hubs.getMessagingAssignment).mockResolvedValueOnce({ held: null, activeHubIds: [HUB, 'hub-b'] })
     const app = await createApp(services)
 
     const res = await app.request(`/api/messaging/sms/webhook?hub=${HUB}`, {
@@ -161,7 +161,7 @@ describe('inbound messaging webhook hub scoping — #1140', () => {
 
   it('refuses a delivery whose hub is archived with a 503, and hands it to no other hub', async () => {
     const services = makeServices()
-    vi.mocked(services.hubs.getMessagingAssignment).mockResolvedValueOnce({ assignedHubId: 'archived-hub', activeHubIds: [HUB] })
+    vi.mocked(services.hubs.getMessagingAssignment).mockResolvedValueOnce({ held: { hubId: 'archived-hub' }, activeHubIds: [HUB] })
     const app = await createApp(services)
 
     const res = await app.request(`/api/messaging/sms/webhook?hub=${HUB}`, {
@@ -222,7 +222,7 @@ describe('inbound messaging webhook hub scoping — #1140', () => {
   // retry nor stores it a second time under another hub.
   it('acknowledges a retry of an event already dealt with even when its hub has since been archived', async () => {
     const services = makeServices()
-    vi.mocked(services.hubs.getMessagingAssignment).mockResolvedValue({ assignedHubId: 'archived-hub', activeHubIds: [HUB] })
+    vi.mocked(services.hubs.getMessagingAssignment).mockResolvedValue({ held: { hubId: 'archived-hub' }, activeHubIds: [HUB] })
     vi.mocked(isWebhookReplay).mockResolvedValueOnce(true)
     const app = await createApp(services)
 

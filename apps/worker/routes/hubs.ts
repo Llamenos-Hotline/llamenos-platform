@@ -251,7 +251,7 @@ routes.post('/',
           await services.hubStorage.storeHubStorageCredentials({
             hubId: hub.id,
             accessKeyId: creds.accessKeyId,
-            encryptedSecretKey: encryptStorageCredential(creds.secretAccessKey, c.env.SERVER_KEK),
+            encryptedSecretKey: encryptStorageCredential(creds.secretAccessKey, hub.id, c.env.SERVER_KEK),
             policyName: creds.policyName,
             userName: creds.userName,
           })
@@ -507,6 +507,9 @@ routes.delete('/:hubId',
   describeRoute({
     tags: ['Hubs'],
     summary: 'Permanently delete a hub and all its data',
+    description:
+      'The channels and instance-assigned numbers the hub held pass to no other hub: they are released, listed as ' +
+      'unassigned and refused until an instance administrator assigns them.',
     responses: {
       200: {
         description: 'Hub deleted',
@@ -557,7 +560,7 @@ routes.delete('/:hubId',
         logger.error('Hub deletion: member roster unreadable — SIP endpoints may linger', { hubId, err })
       }
 
-      await services.hubs.deleteHub(
+      const { released } = await services.hubs.deleteHub(
         hubId,
         services.hubBlobs,
         services.providerRecordings.eraser((id) =>
@@ -567,6 +570,11 @@ routes.delete('/:hubId',
 
       for (const member of members) {
         await revokeSipIdentityIfRoleless(services, c.env.SERVER_KEK, member, c.get('allRoles'))
+      }
+      // In the instance's log, as every channel assignment is: the hub's own went
+      // with it. After the revocations, which a failed audit write must not skip.
+      if (released) {
+        await audit(services.audit, 'channelsReleasedByDeletedHub', c.get('pubkey'), { deletedHubId: hubId, ...released }, undefined, null)
       }
       return c.json({ ok: true })
     } catch (err) {

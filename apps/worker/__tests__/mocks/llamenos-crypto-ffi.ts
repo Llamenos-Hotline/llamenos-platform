@@ -18,7 +18,15 @@ import { hmac } from '@noble/hashes/hmac.js'
 import { gcm } from '@noble/ciphers/aes.js'
 import { concatBytes } from '@noble/hashes/utils.js'
 import { ristretto255_oprf } from '@noble/curves/ed25519.js'
-import { LABEL_BAN_KEY_DERIVE, HMAC_BAN_PREFIX } from '@shared/crypto-labels'
+import {
+  LABEL_BAN_KEY_DERIVE, HMAC_BAN_PREFIX,
+  LABEL_CALLER_NUMBER_SEAL, LABEL_USER_PHONE_SEAL, LABEL_DEVICE_PUSH_TOKEN_SEAL, LABEL_USER_NAME_SEAL,
+  LABEL_INVITE_CONTACT_SEAL, LABEL_DEVICE_NAME_SEAL, LABEL_CALL_RECORDING_SEAL, LABEL_AUDIT_USER_KEY_SERVER_SEAL,
+  LABEL_CONVERSATION_CONTACT_SEAL, LABEL_BLAST_SUBSCRIBER_SEAL, LABEL_SIGNAL_QUEUE_RECIPIENT_SEAL,
+  LABEL_SIGNAL_QUEUE_BODY_SEAL, LABEL_STORAGE_CREDENTIAL_WRAP, LABEL_PROVIDER_CREDENTIAL_SEAL,
+  LABEL_MESSAGING_SECRETS_SEAL, LABEL_PROVIDER_REGISTRATION_SEAL, LABEL_SERVER_SIGNING_KEY, LABEL_SERVER_SIGNING_INFO,
+  LABEL_MESSAGING_CONTACT_HUB_KEY, HMAC_MESSAGING_CONTACT_PREFIX, LABEL_DEVICE_ENCRYPTION_SEED, LABEL_AUDIT_DETAILS,
+} from '@shared/crypto-labels'
 import { verifySigchainMock, type MockSigchainVerifiedState } from '../../../../tests/mocks/sigchain-mock'
 import { spawnSync } from 'node:child_process'
 import { join } from 'node:path'
@@ -45,7 +53,7 @@ export function hmacSha256(key: Uint8Array, data: Uint8Array): Uint8Array {
   return hmac(sha256Noble, key, data)
 }
 
-export function hkdfSha256(ikm: Uint8Array, salt: Uint8Array, info: Uint8Array, len: number): Uint8Array {
+function hkdfSha256(ikm: Uint8Array, salt: Uint8Array, info: Uint8Array, len: number): Uint8Array {
   return hkdf(sha256Noble, ikm, salt.length > 0 ? salt : undefined, info.length > 0 ? info : undefined, len)
 }
 
@@ -204,14 +212,15 @@ export function openServerEvent(key: Uint8Array, hubId: string, kind: number, ep
 }
 
 // ---------------------------------------------------------------------------
-// Symmetric encryption (AES-256-GCM)
+// Symmetric encryption (AES-256-GCM) — internal to this mock. The real
+// library exports no raw HKDF or AEAD (#3620), so neither does this stand-in.
 // ---------------------------------------------------------------------------
 
 /**
  * Symmetric encrypt: AES-256-GCM.
  * Returns: nonce(12) || ciphertext+tag
  */
-export function symmetricEncrypt(key: Uint8Array, plaintext: Uint8Array, aad: Uint8Array): Uint8Array {
+function symmetricEncrypt(key: Uint8Array, plaintext: Uint8Array, aad: Uint8Array): Uint8Array {
   const nonce = randomBytes(12)
   const cipher = gcm(key, nonce, aad)
   const ciphertext = cipher.encrypt(plaintext)
@@ -222,11 +231,86 @@ export function symmetricEncrypt(key: Uint8Array, plaintext: Uint8Array, aad: Ui
  * Symmetric decrypt: AES-256-GCM.
  * Input: nonce(12) || ciphertext+tag
  */
-export function symmetricDecrypt(key: Uint8Array, data: Uint8Array, aad: Uint8Array): Uint8Array {
+function symmetricDecrypt(key: Uint8Array, data: Uint8Array, aad: Uint8Array): Uint8Array {
   const nonce = data.subarray(0, 12)
   const ciphertext = data.subarray(12)
   const cipher = gcm(key, nonce, aad)
   return cipher.decrypt(ciphertext)
+}
+
+// ---------------------------------------------------------------------------
+// Server seals (#3620) — the same construction as `packages/crypto/src/server_seal.rs`:
+// HKDF(secret, info = label), AAD `label:record`, nonce(12) || ct || tag(16).
+// ---------------------------------------------------------------------------
+
+const SERVER_SEAL_LABELS = {
+  'caller-number': LABEL_CALLER_NUMBER_SEAL,
+  'user-phone': LABEL_USER_PHONE_SEAL,
+  'device-push-token': LABEL_DEVICE_PUSH_TOKEN_SEAL,
+  'user-name': LABEL_USER_NAME_SEAL,
+  'invite-contact': LABEL_INVITE_CONTACT_SEAL,
+  'device-name': LABEL_DEVICE_NAME_SEAL,
+  'call-recording': LABEL_CALL_RECORDING_SEAL,
+  'audit-user-key': LABEL_AUDIT_USER_KEY_SERVER_SEAL,
+  'conversation-contact': LABEL_CONVERSATION_CONTACT_SEAL,
+  'blast-subscriber': LABEL_BLAST_SUBSCRIBER_SEAL,
+  'signal-queue-recipient': LABEL_SIGNAL_QUEUE_RECIPIENT_SEAL,
+  'signal-queue-body': LABEL_SIGNAL_QUEUE_BODY_SEAL,
+  'storage-credential': LABEL_STORAGE_CREDENTIAL_WRAP,
+  'provider-credential': LABEL_PROVIDER_CREDENTIAL_SEAL,
+  'messaging-secrets': LABEL_MESSAGING_SECRETS_SEAL,
+  'provider-registration': LABEL_PROVIDER_REGISTRATION_SEAL,
+} as const
+export type ServerSealPurpose = keyof typeof SERVER_SEAL_LABELS
+export const SERVER_SEAL_PURPOSES = Object.keys(SERVER_SEAL_LABELS) as ServerSealPurpose[]
+
+function serverSealKeyAndAad(purpose: ServerSealPurpose, recordId: string, serverSecret: Uint8Array) {
+  const label = SERVER_SEAL_LABELS[purpose]
+  if (label === undefined) throw new CryptoError(-5, `invalid_input: unknown server seal purpose ${purpose}`)
+  if (recordId === '') throw new CryptoError(-5, 'invalid_input: a server seal needs the id of the record it belongs to')
+  if (serverSecret.length < 32) throw new CryptoError(-5, 'invalid_input: server secret must be at least 32 bytes')
+  return { key: hkdfSha256(serverSecret, new Uint8Array(0), enc8(label), 32), aad: enc8(`${label}:${recordId}`) }
+}
+
+export function serverSeal(purpose: ServerSealPurpose, recordId: string, serverSecret: Uint8Array, plaintext: Uint8Array): Uint8Array {
+  const { key, aad } = serverSealKeyAndAad(purpose, recordId, serverSecret)
+  return symmetricEncrypt(key, plaintext, aad)
+}
+
+export function serverOpen(purpose: ServerSealPurpose, recordId: string, serverSecret: Uint8Array, sealed: Uint8Array): Uint8Array {
+  const { key, aad } = serverSealKeyAndAad(purpose, recordId, serverSecret)
+  try {
+    return symmetricDecrypt(key, sealed, aad)
+  } catch {
+    throw new CryptoError(-1, 'decryption_failed: mock server open failed')
+  }
+}
+
+export function serverSigningSeed(serverSecret: Uint8Array): Uint8Array {
+  return hkdfSha256(serverSecret, enc8(LABEL_SERVER_SIGNING_KEY), enc8(LABEL_SERVER_SIGNING_INFO), 32)
+}
+
+export function messagingContactHash(rootKey: Uint8Array, scope: string, identifier: string): Uint8Array {
+  const scopeKey = hkdfSha256(rootKey, new Uint8Array(0), enc8(`${LABEL_MESSAGING_CONTACT_HUB_KEY}:${scope}`), 32)
+  return hmacSha256(scopeKey, enc8(`${HMAC_MESSAGING_CONTACT_PREFIX}${identifier}`))
+}
+
+export function deviceEncryptionSeed(signingSeed: Uint8Array): Uint8Array {
+  return hkdfSha256(signingSeed, new Uint8Array(0), enc8(LABEL_DEVICE_ENCRYPTION_SEED), 32)
+}
+
+export function auditDetailsSeal(auditKey: Uint8Array, userPubkey: string, entryId: string, details: Uint8Array): string {
+  const sealed = symmetricEncrypt(auditKey, details, enc8(`${LABEL_AUDIT_DETAILS}:${userPubkey}:${entryId}`))
+  return `${toHex(sealed.subarray(0, 12))}:${toHex(sealed.subarray(12))}`
+}
+
+export function auditDetailsOpen(auditKey: Uint8Array, userPubkey: string, entryId: string, sealed: string): Uint8Array {
+  const [nonce, ct] = sealed.split(':')
+  try {
+    return symmetricDecrypt(auditKey, concatBytes(fromHex(nonce ?? ''), fromHex(ct ?? '')), enc8(`${LABEL_AUDIT_DETAILS}:${userPubkey}:${entryId}`))
+  } catch {
+    throw new CryptoError(-1, 'decryption_failed: mock audit details open failed')
+  }
 }
 
 // ---------------------------------------------------------------------------

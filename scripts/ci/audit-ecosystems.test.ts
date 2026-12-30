@@ -1,5 +1,5 @@
 // @suite: repo
-// Rust, Ruby, Python and Swift advisories gate merges like Bun ones (#3921). Scanner output is
+// Rust, Ruby, Python, Swift and Android advisories gate merges like Bun ones (#3921, #3583). Scanner output is
 // stubbed with the shapes cargo-deny 0.20.2 and osv-scanner 2.7.1 print; nothing here touches
 // the network. Under test: no lockfile of any type escapes, unreadable output fails closed, and
 // each finding reaches audit-policy.ts with the severity and scope that give the right verdict.
@@ -28,7 +28,7 @@ describe('every tracked lockfile is audited or has a recorded reason', () => {
     const named = (re: RegExp) => files.filter((f) => re.test(f)).sort()
     expect(locks.cargo).toEqual(named(/(^|\/)Cargo\.lock$/).map((f) => dirname(f)))
     expect(locks.cargo.length).toBeGreaterThan(0)
-    expect(locks.osv).toEqual(named(/(^|\/)(Gemfile\.lock|Package\.resolved|requirements\.txt)$/))
+    expect(locks.osv).toEqual(named(/(^|\/)(Gemfile\.lock|Package\.resolved|requirements\.txt|gradle\/verification-metadata\.xml)$/))
     expect(locks.osv.length).toBeGreaterThan(0)
   })
 
@@ -53,7 +53,7 @@ describe('every tracked lockfile is audited or has a recorded reason', () => {
     'tools/deno.lock',
     'tools/flake.lock',
     'tools/gradle.lockfile',
-    'apps/android/gradle/verification-metadata.xml',
+    'tools/verification-metadata.xml',
     'deploy/tofu/.terraform.lock.hcl',
     'deploy/helm/llamenos/Chart.lock',
     'tools/Pipfile.lock',
@@ -62,6 +62,11 @@ describe('every tracked lockfile is audited or has a recorded reason', () => {
     'tools/requirements.yml',
   ])('a new unaudited %s fails the guard', (file) => {
     expect(planLockfiles([file], () => '').problems.join('\n')).toContain(file)
+  })
+
+  test('the Gradle checksum list is scanned', () => {
+    const file = 'apps/android/gradle/verification-metadata.xml'
+    expect(planLockfiles([file], () => '')).toEqual({ cargo: [], osv: [file], problems: [] })
   })
 
   test('manifests and prose are not lockfiles', () => {
@@ -238,6 +243,14 @@ describe('the verdict', () => {
     expect(run(deny([]), deny([]), false, undefined, gem).blocks[0]?.reason).toBe('production-high')
   })
 
+  test('an Android dependency is judged as shipped: the checksum list does not say which ones are', () => {
+    const a = auditLocks({ cargo: [], osv: ['x/gradle/verification-metadata.xml'], problems: [] }, undefined, () =>
+      osvRun(osv('com.google.guava:guava', 'GHSA-47m2-wp7j-p9vc', '8.7')),
+    )
+    const v = decide({ findings: classify(a.all, a.prod), allowlist: new Set(), depsChanged: false, tracking: [], now: new Date() })
+    expect(v.blocks[0]?.reason).toBe('production-high')
+  })
+
   test('a RustSec id can be tracked, so its deadline is read back', () => {
     const line = JSON.stringify({ number: 1, title: 'Dependency advisory RUSTSEC-2020-0071 (tooling-only, high): fix', created_at: '2026-01-01T00:00:00Z' })
     expect(parseTracking(line)[0]?.ghsa).toBe('RUSTSEC-2020-0071')
@@ -290,7 +303,7 @@ describe('CI wiring', () => {
     expect(read('.github/workflows/security-audit.yml')).toContain(`tool: ${pins('ci.yml')[0]}`)
   })
 
-  test.each(['x/Cargo.lock', 'x/Cargo.toml', 'x/Gemfile.lock', 'x/Gemfile', 'x/Package.resolved', 'x/requirements.txt'])(
+  test.each(['x/Cargo.lock', 'x/Cargo.toml', 'x/Gemfile.lock', 'x/Gemfile', 'x/Package.resolved', 'x/requirements.txt', 'x/gradle/verification-metadata.xml'])(
     'a change to %s is a dependency change',
     (file) => {
       expect(MANIFEST_RE.test(file)).toBe(true)

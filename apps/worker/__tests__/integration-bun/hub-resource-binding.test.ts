@@ -79,7 +79,7 @@ const svc = {
   calls: new CallsService(db),
   blasts: new BlastsService(db),
   contacts: new ContactsService(db),
-  cases: new CasesService(db),
+  cases: new CasesService(db, {} as never),
   firehose: new FirehoseService(db),
 }
 

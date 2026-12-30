@@ -2,13 +2,13 @@
  * Unit tests for worker crypto utilities.
  *
  * Covers: hashPhone, hashIP, encryptMessageForStorage,
- * encryptCallRecordForStorage, encryptContactIdentifier/decrypt,
+ * encryptCallRecordForStorage, the contact-identifier seals,
  * stableJsonStringify, hashAuditEntry, encryptStorageCredential/decrypt.
  */
 
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect } from 'vitest'
 import { x25519, ristretto255_oprf } from '@noble/curves/ed25519.js'
-import { contentOpen, shapeOpen, type Shape } from '@llamenos/crypto/ffi'
+import { contentOpen, shapeOpen, serverOpen, serverSeal, SERVER_SEAL_PURPOSES, type Shape } from '@llamenos/crypto/ffi'
 import { bytesToHex, hexToBytes, utf8ToBytes } from '@shared/encoding'
 import { LABEL_AUDIT_USER_KEY_SERVER_SEAL, LABEL_AUDIT_USER_KEY_WRAP, LABEL_BAN_KEY_DERIVE, HMAC_BAN_PREFIX } from '@shared/crypto-labels'
 import type { RecipientEnvelope } from '@shared/types'
@@ -30,8 +30,10 @@ import {
   hashIP,
   encryptMessageForStorage,
   encryptCallRecordForStorage,
-  encryptContactIdentifier,
-  decryptContactIdentifier,
+  sealConversationContact,
+  openConversationContact,
+  sealBlastSubscriber,
+  openBlastSubscriber,
   stableJsonStringify,
   hashAuditEntry,
   encryptStorageCredential,
@@ -41,24 +43,7 @@ import {
   decryptAuditDetails,
   sealAuditKeyForServer,
   openServerSealedAuditKey,
-  serverEncrypt,
-  serverDecrypt,
 } from './crypto'
-
-// Record every buffer `hkdfSha256` hands back, so a test can look at the derived
-// key after the helper has returned. Everything else is the real module.
-const derivedKeys = vi.hoisted(() => [] as Uint8Array[])
-vi.mock('@llamenos/crypto/ffi', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@llamenos/crypto/ffi')>()
-  return {
-    ...actual,
-    hkdfSha256: (...args: Parameters<typeof actual.hkdfSha256>) => {
-      const key = actual.hkdfSha256(...args)
-      derivedKeys.push(key)
-      return key
-    },
-  }
-})
 
 const SECRET = 'a'.repeat(64) // 32 hex bytes = valid HMAC secret
 
@@ -262,44 +247,50 @@ describe('server-sealed records (the message-key and call-meta-key shapes)', () 
 })
 
 // ---------------------------------------------------------------------------
-// encryptContactIdentifier / decryptContactIdentifier
+// Contact identifiers — bound to their row, under the purpose of their table (#3620)
 // ---------------------------------------------------------------------------
 
-describe('encryptContactIdentifier / decryptContactIdentifier', () => {
-  it('round-trips an identifier', () => {
+describe.each([
+  { name: 'conversation contact', seal: sealConversationContact, open: openConversationContact, other: sealBlastSubscriber },
+  { name: 'blast subscriber', seal: sealBlastSubscriber, open: openBlastSubscriber, other: sealConversationContact },
+])('$name seal', ({ seal, open, other }) => {
+  it('round-trips an identifier for the row it was sealed for', () => {
     const original = '+15551234567'
-    const enc = encryptContactIdentifier(original, SECRET)
+    const enc = seal(original, 'row-1', SECRET)
     expect(enc.startsWith('enc:')).toBe(true)
-    expect(decryptContactIdentifier(enc, SECRET)).toBe(original)
+    expect(open(enc, 'row-1', SECRET)).toBe(original)
   })
 
   it('produces unique ciphertexts each call (random nonce)', () => {
-    const enc1 = encryptContactIdentifier('test@example.com', SECRET)
-    const enc2 = encryptContactIdentifier('test@example.com', SECRET)
-    expect(enc1).not.toBe(enc2)
+    expect(seal('test@example.com', 'row-1', SECRET)).not.toBe(seal('test@example.com', 'row-1', SECRET))
   })
 
   it('refuses a value that was never sealed (no legacy plaintext path)', () => {
-    expect(() => decryptContactIdentifier('+15551234567', SECRET)).toThrow(/not sealed/)
+    expect(() => open('+15551234567', 'row-1', SECRET)).toThrow(/not sealed/)
   })
 
   it('cannot be opened under a different key', () => {
-    const enc = encryptContactIdentifier('+15551234567', SECRET)
-    expect(() => decryptContactIdentifier(enc, 'b'.repeat(64))).toThrow()
+    expect(() => open(seal('+15551234567', 'row-1', SECRET), 'row-1', 'b'.repeat(64))).toThrow()
+  })
+
+  it('refuses a value copied onto another row', () => {
+    expect(() => open(seal('+15551234567', 'row-1', SECRET), 'row-2', SECRET)).toThrow()
+  })
+
+  it('refuses a value sealed under the other table\'s purpose, for the same row id', () => {
+    expect(() => open(other('+15551234567', 'row-1', SECRET), 'row-1', SECRET)).toThrow()
   })
 
   it('throws on corrupted ciphertext', () => {
-    const corrupted = 'enc:' + 'deadbeef'.repeat(20)
-    expect(() => decryptContactIdentifier(corrupted, SECRET)).toThrow()
+    expect(() => open('enc:' + 'deadbeef'.repeat(20), 'row-1', SECRET)).toThrow()
   })
 
-  it('encrypted output has "enc:" prefix', () => {
-    expect(encryptContactIdentifier('test', SECRET)).toMatch(/^enc:/)
+  it('seals the empty string', () => {
+    expect(open(seal('', 'row-1', SECRET), 'row-1', SECRET)).toBe('')
   })
 
-  it('encrypts empty string identifiers', () => {
-    const enc = encryptContactIdentifier('', SECRET)
-    expect(decryptContactIdentifier(enc, SECRET)).toBe('')
+  it('requires the id of the row it belongs to', () => {
+    expect(() => seal('+15551234567', '', SECRET)).toThrow()
   })
 })
 
@@ -408,33 +399,38 @@ describe('hashAuditEntry', () => {
 describe('encryptStorageCredential / decryptStorageCredential', () => {
   it('round-trips a secret key', () => {
     const secretKey = 'my-s3-secret-key-12345' // gitleaks:allow
-    const enc = encryptStorageCredential(secretKey, SECRET)
-    expect(decryptStorageCredential(enc, SECRET)).toBe(secretKey)
+    const enc = encryptStorageCredential(secretKey, 'hub-1', SECRET)
+    expect(decryptStorageCredential(enc, 'hub-1', SECRET)).toBe(secretKey)
   })
 
   it('encrypted value is a hex string', () => {
-    const enc = encryptStorageCredential('key', SECRET)
+    const enc = encryptStorageCredential('key', 'hub-1', SECRET)
     expect(enc).toMatch(/^[0-9a-f]+$/)
   })
 
   it('produces unique ciphertext each call', () => {
-    const e1 = encryptStorageCredential('same-key', SECRET)
-    const e2 = encryptStorageCredential('same-key', SECRET)
+    const e1 = encryptStorageCredential('same-key', 'hub-1', SECRET)
+    const e2 = encryptStorageCredential('same-key', 'hub-1', SECRET)
     expect(e1).not.toBe(e2)
   })
 
   it('throws when decrypting with wrong secret', () => {
-    const enc = encryptStorageCredential('my-key', SECRET)
-    expect(() => decryptStorageCredential(enc, 'b'.repeat(64))).toThrow()
+    const enc = encryptStorageCredential('my-key', 'hub-1', SECRET)
+    expect(() => decryptStorageCredential(enc, 'hub-1', 'b'.repeat(64))).toThrow()
+  })
+
+  it('refuses a secret copied onto another hub', () => {
+    const enc = encryptStorageCredential('my-key', 'hub-1', SECRET)
+    expect(() => decryptStorageCredential(enc, 'hub-2', SECRET)).toThrow()
   })
 
   it('encrypts empty string', () => {
-    const enc = encryptStorageCredential('', SECRET)
-    expect(decryptStorageCredential(enc, SECRET)).toBe('')
+    const enc = encryptStorageCredential('', 'hub-1', SECRET)
+    expect(decryptStorageCredential(enc, 'hub-1', SECRET)).toBe('')
   })
 
   it('minimum ciphertext length includes nonce + payload', () => {
-    const enc = encryptStorageCredential('x', SECRET)
+    const enc = encryptStorageCredential('x', 'hub-1', SECRET)
     // hex: 12B nonce = 24 chars, + ct+tag (17+ B) = 58+ chars
     expect(enc.length).toBeGreaterThanOrEqual(58)
   })
@@ -539,8 +535,8 @@ describe('sealAuditKeyForServer / openServerSealedAuditKey', () => {
 
   it('is sealed under its own label, not the admin HPKE wrap label (domain separation)', () => {
     expect(LABEL_AUDIT_USER_KEY_SERVER_SEAL).not.toBe(LABEL_AUDIT_USER_KEY_WRAP)
-    // A blob sealed under the wrap label with the same context must not open as the server seal.
-    const underWrapLabel = bytesToHex(serverEncrypt(auditKey, LABEL_AUDIT_USER_KEY_WRAP, serverSecret, userPubkey))
+    // A blob sealed for another purpose with the same record must not open as the server seal.
+    const underWrapLabel = bytesToHex(serverSeal('user-name', userPubkey, serverSecret, auditKey))
     expect(() => openServerSealedAuditKey(underWrapLabel, userPubkey, serverSecret)).toThrow()
   })
 })
@@ -664,7 +660,7 @@ describe('sealCallerNumber / openCallerNumber', () => {
 
   it('is not openable as a contact identifier: it has its own derived key', () => {
     const sealed = sealCallerNumber('+15551234567', 'call-1', KEK)
-    expect(() => decryptContactIdentifier(`enc:${sealed}`, KEK)).toThrow()
+    expect(() => openConversationContact(`enc:${sealed}`, 'call-1', KEK)).toThrow()
   })
 })
 
@@ -687,7 +683,7 @@ describe('sealUserPhone / openUserPhone (#2181)', () => {
   it('is not openable as a caller number or a contact identifier: it has its own label', () => {
     const sealed = sealUserPhone('+34611222333', USER, KEK)
     expect(() => openCallerNumber(sealed, USER, KEK)).toThrow()
-    expect(() => decryptContactIdentifier(`enc:${sealed}`, KEK)).toThrow()
+    expect(() => openConversationContact(`enc:${sealed}`, USER, KEK)).toThrow()
   })
 })
 
@@ -740,43 +736,36 @@ describe('sealCallRecording / openCallRecording (#2309)', () => {
 })
 
 // ---------------------------------------------------------------------------
-// serverEncrypt / serverDecrypt — the derived key does not outlive the call (#3638)
+// Every purpose: a value moved to another record, or opened as another purpose, does not open (#3620)
 // ---------------------------------------------------------------------------
 
-describe('serverEncrypt / serverDecrypt key hygiene', () => {
-  const serverSecret = new Uint8Array(32).fill(7)
-  const label = 'llamenos:test:server-seal'
-  const plaintext = utf8ToBytes('at-rest value')
+describe('server seal purposes', () => {
+  const secret = new Uint8Array(32).fill(7)
 
-  /** The one HKDF output the call under test derived, asserted zeroed without exposing its contents. */
-  function expectDerivedKeyZeroed(): void {
-    expect(derivedKeys).toHaveLength(1)
-    const key = derivedKeys[0]
-    expect(key.length).toBe(32)
-    expect(key.every((b) => b === 0)).toBe(true)
-  }
-
-  beforeEach(() => {
-    derivedKeys.length = 0
+  it.each(SERVER_SEAL_PURPOSES)('%s opens only for its own record', (purpose) => {
+    const sealed = serverSeal(purpose, 'record-a', secret, utf8ToBytes('value'))
+    expect(new TextDecoder().decode(serverOpen(purpose, 'record-a', secret, sealed))).toBe('value')
+    expect(() => serverOpen(purpose, 'record-b', secret, sealed)).toThrow()
   })
 
-  it('zeroes the derived key after encrypt', () => {
-    serverEncrypt(plaintext, label, serverSecret)
-    expectDerivedKeyZeroed()
+  it.each(SERVER_SEAL_PURPOSES)('%s does not open under any other purpose', (purpose) => {
+    const sealed = serverSeal(purpose, 'record-a', secret, utf8ToBytes('value'))
+    for (const other of SERVER_SEAL_PURPOSES) {
+      if (other !== purpose) expect(() => serverOpen(other, 'record-a', secret, sealed)).toThrow()
+    }
   })
 
-  it('zeroes the derived key after a successful decrypt', () => {
-    const sealed = serverEncrypt(plaintext, label, serverSecret)
-    derivedKeys.length = 0
-    expect(serverDecrypt(sealed, label, serverSecret)).toEqual(plaintext)
-    expectDerivedKeyZeroed()
+  it('refuses an empty record id and an unknown purpose', () => {
+    expect(() => serverSeal('user-name', '', secret, utf8ToBytes('v'))).toThrow()
+    expect(() => serverSeal('not-a-purpose' as never, 'r', secret, utf8ToBytes('v'))).toThrow()
   })
+})
 
-  it('zeroes the derived key after a decrypt that fails', () => {
-    const sealed = serverEncrypt(plaintext, label, serverSecret, 'record-a')
-    derivedKeys.length = 0
-    // Wrong context → AAD mismatch → the cipher throws.
-    expect(() => serverDecrypt(sealed, label, serverSecret, 'record-b')).toThrow()
-    expectDerivedKeyZeroed()
+describe('the host binding exports no raw HKDF or AEAD', () => {
+  it('has no hkdfSha256, symmetricEncrypt or symmetricDecrypt', async () => {
+    const ffi = (await import('@llamenos/crypto/ffi')) as Record<string, unknown>
+    for (const name of ['hkdfSha256', 'symmetricEncrypt', 'symmetricDecrypt']) {
+      expect(ffi[name]).toBeUndefined()
+    }
   })
 })

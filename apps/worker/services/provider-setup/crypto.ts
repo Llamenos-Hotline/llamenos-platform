@@ -1,33 +1,45 @@
-import { serverEncrypt, serverDecrypt } from '../../lib/crypto'
-import { LABEL_STORAGE_CREDENTIAL_WRAP } from '@shared/crypto-labels'
+import { serverOpen, serverSeal, type ServerSealPurpose } from '@llamenos/crypto/ffi'
 import { hexToBytes, bytesToHex, utf8ToBytes } from '@shared/encoding'
 
-/**
- * Encrypt provider credentials for at-rest storage.
- *
- * Uses serverEncrypt (HKDF-SHA256 key derivation + symmetric encryption via FFI)
- * with LABEL_STORAGE_CREDENTIAL_WRAP for domain separation.
- * Returns a hex-encoded ciphertext string.
- */
-export function encryptCredentials(
-  creds: Record<string, unknown>,
-  serverKek: string,
-): string {
-  const plaintext = utf8ToBytes(JSON.stringify(creds))
-  const ct = serverEncrypt(plaintext, LABEL_STORAGE_CREDENTIAL_WRAP, hexToBytes(serverKek))
-  return bytesToHex(ct)
+/** The seal purposes a stored credential object may carry. */
+export type CredentialPurpose = Extract<
+  ServerSealPurpose,
+  'provider-credential' | 'messaging-secrets' | 'provider-registration'
+>
+
+/** Where a sealed credential object lives: its purpose and the id of the record that holds it. */
+export interface CredentialSeal {
+  purpose: CredentialPurpose
+  recordId: string
+}
+
+/** The record id of a telephony provider's credentials: its hub, or the platform's own. */
+export function providerCredentialSeal(hubId: string | null | undefined): CredentialSeal {
+  return { purpose: 'provider-credential', recordId: hubId ?? 'platform' }
 }
 
 /**
- * Decrypt provider credentials from at-rest storage.
- *
- * Inverse of encryptCredentials. Returns the parsed credential object.
+ * Encrypt credentials for at-rest storage with the crate's server seal under
+ * SERVER_KEK, bound to the record they belong to. Returns hex ciphertext.
+ */
+export function encryptCredentials(
+  creds: Record<string, unknown>,
+  seal: CredentialSeal,
+  serverKek: string,
+): string {
+  const plaintext = utf8ToBytes(JSON.stringify(creds))
+  return bytesToHex(serverSeal(seal.purpose, seal.recordId, hexToBytes(serverKek), plaintext))
+}
+
+/**
+ * Decrypt credentials from at-rest storage. Inverse of encryptCredentials;
+ * throws if the value belongs to another record or purpose.
  */
 export function decryptCredentials(
   encrypted: string,
+  seal: CredentialSeal,
   serverKek: string,
 ): Record<string, unknown> {
-  const ct = hexToBytes(encrypted)
-  const plaintext = serverDecrypt(ct, LABEL_STORAGE_CREDENTIAL_WRAP, hexToBytes(serverKek))
+  const plaintext = serverOpen(seal.purpose, seal.recordId, hexToBytes(serverKek), hexToBytes(encrypted))
   return JSON.parse(new TextDecoder().decode(plaintext)) as Record<string, unknown>
 }

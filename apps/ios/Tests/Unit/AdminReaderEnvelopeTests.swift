@@ -182,7 +182,11 @@ final class AdminReaderEnvelopeTests: XCTestCase {
     @MainActor
     func testCreateEventWithNoActiveHubSurfacesAnErrorAndSendsNothing() async throws {
         let (crypto, _, adminPubkey) = try makeAuthorAndAdminKeys()
-        let apiService = makeAPIService(cryptoService: crypto, withActiveHub: false)
+        // The screen loads its event types under a hub (the unscoped types route answers
+        // every hub's, and `loadInitial()` no longer asks it), then the hub is lost: the
+        // user is removed from it, or logs out, with the create sheet already open.
+        let hubContext = HubContext()
+        let apiService = makeAPIService(cryptoService: crypto, hubContext: hubContext)
         let eventTypes = ProtocolFixtures.entityTypeListJSON([
             ProtocolFixtures.entityTypeJSON(id: "et-1", name: "meeting", category: "event"),
         ])
@@ -199,6 +203,7 @@ final class AdminReaderEnvelopeTests: XCTestCase {
 
         let viewModel = EventsViewModel(apiService: apiService, cryptoService: crypto)
         await viewModel.loadInitial()
+        hubContext.clearActiveHub()
         let created = await viewModel.createEvent(
             entityTypeId: "et-1",
             title: "community meeting",
@@ -239,11 +244,15 @@ final class AdminReaderEnvelopeTests: XCTestCase {
     }
 
     /// A client browsing `hubId`, or — `withActiveHub: false` — one with no hub selected.
-    private func makeAPIService(cryptoService: CryptoService, withActiveHub: Bool = true) -> APIService {
+    private func makeAPIService(
+        cryptoService: CryptoService,
+        withActiveHub: Bool = true,
+        hubContext suppliedHubContext: HubContext? = nil
+    ) -> APIService {
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [MockURLProtocol.self]
         UserDefaults.standard.removeObject(forKey: "activeHubId")
-        let hubContext = HubContext()
+        let hubContext = suppliedHubContext ?? HubContext()
         if withActiveHub {
             hubContext.setActiveHub(hubId)
         }

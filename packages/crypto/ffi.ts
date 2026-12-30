@@ -40,16 +40,61 @@ const lib = dlopen(LIB_PATH, {
     args: [FFIType.ptr, FFIType.u64, FFIType.ptr, FFIType.u64, FFIType.ptr, FFIType.u64],
     returns: FFIType.i32,
   },
-  ffi_hkdf_sha256: {
-    args: [FFIType.ptr, FFIType.u64, FFIType.ptr, FFIType.u64, FFIType.ptr, FFIType.u64, FFIType.ptr, FFIType.u64],
+  ffi_server_seal: {
+    args: [
+      FFIType.u8,               // purpose
+      FFIType.ptr, FFIType.u64, // record id (UTF-8)
+      FFIType.ptr, FFIType.u64, // server secret
+      FFIType.ptr, FFIType.u64, // plaintext
+      FFIType.ptr, FFIType.u64, // out: nonce(12) || ct || tag(16)
+    ],
     returns: FFIType.i32,
   },
-  ffi_aes256gcm_encrypt: {
-    args: [FFIType.ptr, FFIType.u64, FFIType.ptr, FFIType.u64, FFIType.ptr, FFIType.u64, FFIType.ptr, FFIType.u64],
+  ffi_server_open: {
+    args: [
+      FFIType.u8,               // purpose
+      FFIType.ptr, FFIType.u64, // record id (UTF-8)
+      FFIType.ptr, FFIType.u64, // server secret
+      FFIType.ptr, FFIType.u64, // sealed
+      FFIType.ptr, FFIType.u64, // out: plaintext
+    ],
     returns: FFIType.i32,
   },
-  ffi_aes256gcm_decrypt: {
-    args: [FFIType.ptr, FFIType.u64, FFIType.ptr, FFIType.u64, FFIType.ptr, FFIType.u64, FFIType.ptr, FFIType.u64],
+  ffi_server_signing_seed: {
+    args: [FFIType.ptr, FFIType.u64, FFIType.ptr, FFIType.u64],
+    returns: FFIType.i32,
+  },
+  ffi_messaging_contact_hash: {
+    args: [
+      FFIType.ptr, FFIType.u64, // root key
+      FFIType.ptr, FFIType.u64, // scope (UTF-8)
+      FFIType.ptr, FFIType.u64, // identifier (UTF-8)
+      FFIType.ptr, FFIType.u64, // out (32)
+    ],
+    returns: FFIType.i32,
+  },
+  ffi_device_encryption_seed: {
+    args: [FFIType.ptr, FFIType.u64, FFIType.ptr, FFIType.u64],
+    returns: FFIType.i32,
+  },
+  ffi_audit_details_seal: {
+    args: [
+      FFIType.ptr, FFIType.u64, // audit key (32)
+      FFIType.ptr, FFIType.u64, // user pubkey (UTF-8)
+      FFIType.ptr, FFIType.u64, // entry id (UTF-8)
+      FFIType.ptr, FFIType.u64, // details
+      FFIType.ptr, FFIType.u64, // out: "nonce_hex:ciphertext_hex"
+    ],
+    returns: FFIType.i32,
+  },
+  ffi_audit_details_open: {
+    args: [
+      FFIType.ptr, FFIType.u64,
+      FFIType.ptr, FFIType.u64,
+      FFIType.ptr, FFIType.u64,
+      FFIType.ptr, FFIType.u64, // sealed "nonce_hex:ciphertext_hex"
+      FFIType.ptr, FFIType.u64, // out: details
+    ],
     returns: FFIType.i32,
   },
   ffi_shape_seal: {
@@ -297,40 +342,149 @@ export function hmacSha256(key: Uint8Array, data: Uint8Array): Uint8Array {
   return out
 }
 
-export function hkdfSha256(ikm: Uint8Array, salt: Uint8Array, info: Uint8Array, len: number): Uint8Array {
-  const out = new Uint8Array(len)
-  checkResult(lib.symbols.ffi_hkdf_sha256(
-    ptr(ikm), ikm.length,
-    salt.length > 0 ? ptr(salt) : null, salt.length,
-    info.length > 0 ? ptr(info) : null, info.length,
-    ptr(out), len,
+// ── Server at-rest seals (#3620) ─────────────────────────────────────
+//
+// The crate owns the label, key derivation and AAD of every server seal. The
+// host names a closed purpose and the id of the record the value belongs to.
+// There is no raw HKDF or AEAD export here: a host cannot compose its own.
+
+/** What a server seal is for. Closed; the crate refuses any other value. */
+export const SERVER_SEAL_PURPOSES = [
+  'caller-number',
+  'user-phone',
+  'device-push-token',
+  'user-name',
+  'invite-contact',
+  'device-name',
+  'call-recording',
+  'audit-user-key',
+  'conversation-contact',
+  'blast-subscriber',
+  'signal-queue-recipient',
+  'signal-queue-body',
+  'storage-credential',
+  'provider-credential',
+  'messaging-secrets',
+  'provider-registration',
+] as const
+export type ServerSealPurpose = (typeof SERVER_SEAL_PURPOSES)[number]
+
+function purposeByte(purpose: ServerSealPurpose): number {
+  const i = SERVER_SEAL_PURPOSES.indexOf(purpose)
+  if (i < 0) throw new CryptoError(-5, `invalid_input: unknown server seal purpose ${purpose}`)
+  return i
+}
+
+/** Seal `plaintext` for `purpose`, bound to `recordId` (required, non-empty). nonce(12) || ct || tag(16). */
+export function serverSeal(
+  purpose: ServerSealPurpose,
+  recordId: string,
+  serverSecret: Uint8Array,
+  plaintext: Uint8Array,
+): Uint8Array {
+  const record = new TextEncoder().encode(recordId)
+  const out = new Uint8Array(plaintext.length + 28)
+  const written = lib.symbols.ffi_server_seal(
+    purposeByte(purpose),
+    ptr(record.length ? record : new Uint8Array(1)), record.length,
+    ptr(serverSecret), serverSecret.length,
+    plaintext.length ? ptr(plaintext) : ptr(new Uint8Array(1)), plaintext.length,
+    ptr(out), out.length,
+  )
+  if (written < 0) checkResult(written)
+  return out.subarray(0, written)
+}
+
+/** Open a value sealed by {@link serverSeal}. Throws on a wrong purpose, record, secret or a tampered value. */
+export function serverOpen(
+  purpose: ServerSealPurpose,
+  recordId: string,
+  serverSecret: Uint8Array,
+  sealed: Uint8Array,
+): Uint8Array {
+  if (sealed.length < 28) throw new CryptoError(-5, 'invalid_ciphertext: sealed value too short')
+  const record = new TextEncoder().encode(recordId)
+  const out = new Uint8Array(sealed.length - 28 || 1)
+  const written = lib.symbols.ffi_server_open(
+    purposeByte(purpose),
+    ptr(record.length ? record : new Uint8Array(1)), record.length,
+    ptr(serverSecret), serverSecret.length,
+    ptr(sealed), sealed.length,
+    ptr(out), out.length,
+  )
+  if (written < 0) checkResult(written)
+  return out.slice(0, written)
+}
+
+/** The server's Ed25519 signing seed, derived from SERVER_SECRET. */
+export function serverSigningSeed(serverSecret: Uint8Array): Uint8Array {
+  const out = new Uint8Array(32)
+  checkResult(lib.symbols.ffi_server_signing_seed(ptr(serverSecret), serverSecret.length, ptr(out), 32))
+  return out
+}
+
+/** The messaging-contact hash of `identifier` in `scope` (hub id, `global` or the suppression scope). */
+export function messagingContactHash(rootKey: Uint8Array, scope: string, identifier: string): Uint8Array {
+  const scopeBytes = new TextEncoder().encode(scope)
+  const id = new TextEncoder().encode(identifier)
+  const out = new Uint8Array(32)
+  checkResult(lib.symbols.ffi_messaging_contact_hash(
+    ptr(rootKey), rootKey.length,
+    ptr(scopeBytes.length ? scopeBytes : new Uint8Array(1)), scopeBytes.length,
+    ptr(id.length ? id : new Uint8Array(1)), id.length,
+    ptr(out), 32,
   ))
   return out
 }
 
-export function symmetricEncrypt(key: Uint8Array, plaintext: Uint8Array, aad: Uint8Array): Uint8Array {
-  const outLen = 12 + plaintext.length + 16
-  const out = new Uint8Array(outLen)
-  checkResult(lib.symbols.ffi_aes256gcm_encrypt(
-    ptr(key), key.length,
-    plaintext.length > 0 ? ptr(plaintext) : null, plaintext.length,
-    aad.length > 0 ? ptr(aad) : null, aad.length,
-    ptr(out), outLen,
-  ))
+/** The X25519 encryption seed a sample device derives from its Ed25519 signing seed. */
+export function deviceEncryptionSeed(signingSeed: Uint8Array): Uint8Array {
+  const out = new Uint8Array(32)
+  checkResult(lib.symbols.ffi_device_encryption_seed(ptr(signingSeed), signingSeed.length, ptr(out), 32))
   return out
 }
 
-export function symmetricDecrypt(key: Uint8Array, ciphertext: Uint8Array, aad: Uint8Array): Uint8Array {
-  const ptLen = ciphertext.length - 28
-  if (ptLen < 0) throw new CryptoError(-5, 'ciphertext too short')
-  const out = new Uint8Array(ptLen)
-  checkResult(lib.symbols.ffi_aes256gcm_decrypt(
-    ptr(key), key.length,
-    ptr(ciphertext), ciphertext.length,
-    aad.length > 0 ? ptr(aad) : null, aad.length,
-    ptr(out), ptLen,
-  ))
-  return out
+/** Seal an audit entry's details with the user's audit key. Returns "nonce_hex:ciphertext_hex". */
+export function auditDetailsSeal(
+  auditKey: Uint8Array,
+  userPubkey: string,
+  entryId: string,
+  details: Uint8Array,
+): string {
+  const user = new TextEncoder().encode(userPubkey)
+  const entry = new TextEncoder().encode(entryId)
+  const out = new Uint8Array(2 * (12 + details.length + 16) + 1)
+  const written = lib.symbols.ffi_audit_details_seal(
+    ptr(auditKey), auditKey.length,
+    ptr(user), user.length,
+    ptr(entry), entry.length,
+    ptr(details.length ? details : new Uint8Array(1)), details.length,
+    ptr(out), out.length,
+  )
+  if (written < 0) checkResult(written)
+  return new TextDecoder().decode(out.subarray(0, written))
+}
+
+/** Open details sealed by {@link auditDetailsSeal}. Throws on a wrong key, user or entry. */
+export function auditDetailsOpen(
+  auditKey: Uint8Array,
+  userPubkey: string,
+  entryId: string,
+  sealed: string,
+): Uint8Array {
+  const user = new TextEncoder().encode(userPubkey)
+  const entry = new TextEncoder().encode(entryId)
+  const sealedBytes = new TextEncoder().encode(sealed)
+  const out = new Uint8Array(sealedBytes.length || 1)
+  const written = lib.symbols.ffi_audit_details_open(
+    ptr(auditKey), auditKey.length,
+    ptr(user), user.length,
+    ptr(entry), entry.length,
+    ptr(sealedBytes.length ? sealedBytes : new Uint8Array(1)), sealedBytes.length,
+    ptr(out), out.length,
+  )
+  if (written < 0) checkResult(written)
+  return out.slice(0, written)
 }
 
 // ── HPKE envelopes, by shape (spec D1) ───────────────────────────────

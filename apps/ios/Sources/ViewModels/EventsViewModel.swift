@@ -45,6 +45,9 @@ final class EventsViewModel {
     /// Cleared by the next successful fetch.
     var eventsLoadError: String?
 
+    /// The hub `loadInitial()` established the screen for: its entity types are that hub's.
+    private var loadedHubId: String?
+
     /// Decrypted event details keyed by event ID.
     var decryptedDetails: [String: DecryptedEventDetails] = [:]
 
@@ -116,16 +119,23 @@ final class EventsViewModel {
     /// management being on — so they run concurrently.
     func loadInitial() async {
         loadState = .loading
+        loadedHubId = activeHubId
+        currentPage = 1
         allEntityTypes = []
         eventEntityTypes = []
+        // Rows already held may be another hub's, or a hub's that has since been lost (#2478).
+        events = []
+        totalEvents = 0
         eventsLoadError = nil
 
+        // Each request resolves its hub path as its own argument, so with no hub active
+        // neither sends anything (#4183): `activeHubPath` throws before `request` is
+        // called, and `fetchEntityTypes()` throws the same way. The unscoped entity-types
+        // route, which answers every hub's types, is never asked.
         async let enabledRequest: CaseManagementEnabledResponse = apiService.request(
-            method: "GET", path: apiService.hp("/api/settings/cms/case-management")
+            method: "GET", path: try apiService.activeHubPath("/api/settings/cms/case-management")
         )
-        async let typesRequest: EntityTypeListResponse = apiService.request(
-            method: "GET", path: apiService.hp("/api/settings/cms/entity-types")
-        )
+        async let typesRequest: EntityTypeListResponse = apiService.fetchEntityTypes()
 
         let enabled: Bool
         do {
@@ -134,9 +144,12 @@ final class EventsViewModel {
             // A superseded load must not overwrite the state its replacement is
             // establishing.
             guard !Task.isCancelled else { return }
+            // No hub is a failure here too: settling `.ready` would draw "No Events",
+            // which says something about a hub nobody asked (#4183).
             loadState = .failed(error.localizedDescription)
             return
         }
+        guard !Task.isCancelled else { return }
         guard enabled else {
             // Entity types are irrelevant to a hub without case management; the
             // pending request is cancelled when this scope exits.
@@ -146,6 +159,7 @@ final class EventsViewModel {
 
         do {
             let response = try await typesRequest
+            guard !Task.isCancelled else { return }
             allEntityTypes = response.entityTypes.filter { !$0.isArchived }
             eventEntityTypes = allEntityTypes.filter { $0.category == .event }
         } catch {
@@ -153,7 +167,6 @@ final class EventsViewModel {
             loadState = .failed(error.localizedDescription)
             return
         }
-        guard !Task.isCancelled else { return }
 
         loadState = .ready
         await loadEvents()
@@ -164,11 +177,22 @@ final class EventsViewModel {
     /// ready refreshes its current page in place rather than dropping back to the
     /// loading state and losing the list it is showing.
     func loadOnAppear() async {
-        if loadState == .ready {
+        if isReadyForActiveHub {
             await loadEvents()
         } else {
             await loadInitial()
         }
+    }
+
+    private var activeHubId: String? {
+        try? apiService.activeHubIdOrThrow()
+    }
+
+    /// Ready, for the hub that is still the one browsed. After a switch the entity types
+    /// are another hub's; after a loss, fetching in place would find nothing to ask and
+    /// draw "No Events". Both establish the screen again.
+    private var isReadyForActiveHub: Bool {
+        loadState == .ready && loadedHubId != nil && loadedHubId == activeHubId
     }
 
     // MARK: - Load Events
@@ -182,12 +206,15 @@ final class EventsViewModel {
 
         isLoading = true
         defer { isLoading = false }
+        let hubId = activeHubId
 
         do {
             let response: EventListResponse = try await apiService.request(
                 method: "GET",
                 path: try apiService.activeHubPath("/api/events") + "?page=\(currentPage)&limit=\(pageSize)"
             )
+            // A hub switched away from while this was in flight must not fill the list.
+            guard hubId == activeHubId else { return }
             events = response.events
             totalEvents = Int(response.total)
             eventsLoadError = nil
@@ -213,7 +240,7 @@ final class EventsViewModel {
     /// Refresh the event list. A screen that never became ready retries its readiness
     /// load rather than fetching events it has no entity types for.
     func refresh() async {
-        guard loadState == .ready else {
+        guard isReadyForActiveHub else {
             await loadInitial()
             return
         }

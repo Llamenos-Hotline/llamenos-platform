@@ -43,7 +43,8 @@ import { providerConfigs } from './provider-setup'
  */
 export const hubNumbers = pgTable('hub_numbers', {
   id: text('id').primaryKey(),
-  hubId: text('hub_id').notNull().references(() => hubs.id, { onDelete: 'cascade' }),
+  /** Null: the hub that held it was deleted and it is released (`releaseHubHoldings`, #4013). */
+  hubId: text('hub_id').references(() => hubs.id, { onDelete: 'set null' }),
   number: text('number').notNull(),
   source: text('source').notNull(),
   scope: text('scope').notNull(),
@@ -67,10 +68,15 @@ export type HubNumberScope = 'platform' | 'hub'
  * Telegram bot or an RCS agent has no number to declare, so the channel itself
  * is what gets a hub (#3938, `messaging/hub-binding.ts`). A receiving number
  * declared in `hub_numbers` outranks this.
+ *
+ * A row outlives its hub (#4013). No row means nobody has said whose the channel
+ * is, so the only active hub takes it; a row with a null `hub_id` means the hub
+ * that held it was deleted, and its deliveries are refused until an instance
+ * administrator assigns it.
  */
 export const channelAssignments = pgTable('channel_assignments', {
   channel: text('channel').$type<MessagingChannelType>().primaryKey(),
-  hubId: text('hub_id').notNull().references(() => hubs.id, { onDelete: 'cascade' }),
+  hubId: text('hub_id').references(() => hubs.id, { onDelete: 'set null' }),
 }, (table) => [
   index('channel_assignments_hub_idx').on(table.hubId),
 ])

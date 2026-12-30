@@ -155,6 +155,17 @@ describe('NEVER_QUEUED_IDENTITY_PATHS (#4083)', () => {
     expect(coveredByList('/hubs/:hubId/chain')).toBe(true)
   })
 
+  it('covers every retention write: a late copy would undo the windows saved since and purge data (#3507)', () => {
+    const retentionWrites = mountedWriteRoutes().filter(r => r.split(' ')[1].split('/').includes('retention'))
+    // Both clients' saves and the orphan delete, so a parser that stops finding them fails here.
+    for (const named of [
+      'PATCH /hubs/:hubId/retention',
+      'PATCH /hubs/:hubId/retention/platform-floors',
+      'POST /hubs/:hubId/retention/orphans/delete',
+    ]) expect(retentionWrites).toContain(named)
+    expect(retentionWrites.filter(r => !coveredByList(r.split(' ')[1]))).toEqual([])
+  })
+
   it('names the invite redemption, the one identity write of a public route module', () => {
     expect(desktop).toContain('/invites/redeem')
   })

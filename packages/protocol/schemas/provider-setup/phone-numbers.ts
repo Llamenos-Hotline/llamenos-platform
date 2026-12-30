@@ -102,8 +102,10 @@ export type DeclareHubNumbersRequest = z.infer<typeof declareHubNumbersRequestSc
  * - `archived-hub`: it is held by a hub that is archived (`hubId` names it). Its
  *   deliveries are refused with a 503 until an instance administrator gives it to
  *   an active hub, or the hub is reactivated; never handed to another hub.
- * - `unassigned`: nothing is assigned and no single hub can take it, so its
- *   deliveries are refused with a 503 until an instance administrator assigns it.
+ * - `unassigned`: nothing is assigned and no single hub can take it, or the hub that
+ *   held it was deleted and released it (then no hub takes it, not even the only
+ *   one). Its deliveries are refused with a 503 until an instance administrator
+ *   assigns it.
  * - `switched-off` (a channel): it reaches an active hub (`assigned` or `only-hub`
  *   otherwise) that has switched the channel off in its own channel settings, so its
  *   deliveries are refused with a 403 until that hub's administrator switches it on.
@@ -114,8 +116,8 @@ export type DeclareHubNumbersRequest = z.infer<typeof declareHubNumbersRequestSc
  *   wherever its channel is assigned. Giving it to its hub here makes it the
  *   deployment's, and routed.
  *
- * A number is always held by a hub, so it is only ever `assigned`, `hub-account` or
- * `archived-hub`.
+ * A listed number is held by a hub (`assigned`, `hub-account` or `archived-hub`) or
+ * was released by a deleted one (`unassigned`).
  */
 export const channelAssignmentStatusSchema = z.enum(['assigned', 'only-hub', 'archived-hub', 'unassigned', 'switched-off', 'hub-account'])
 export type ChannelAssignmentStatus = z.infer<typeof channelAssignmentStatusSchema>
@@ -130,28 +132,30 @@ export const channelIdentitySchema = z.object({
    * Never a credential.
    */
   identity: z.string().nullable(),
-  /** The hub the channel is assigned to (active or archived), or null when nothing is assigned. */
+  /** The hub the channel is assigned to (active or archived), or null when nothing is assigned or a deleted hub released it. */
   hubId: z.string().nullable(),
   status: channelAssignmentStatusSchema,
 })
 export type ChannelIdentity = z.infer<typeof channelIdentitySchema>
 
-/** A number a hub answers on, with the hub, for the instance-wide view. */
+/** A number a hub answers on, or a deleted hub released, for the instance-wide view. */
 export const assignedNumberSchema = z.object({
   number: z.string(),
-  hubId: z.string(),
+  /** Null when the hub that held it was deleted. */
+  hubId: z.string().nullable(),
   source: z.enum(['declared', 'provisioned']),
   /**
    * `assigned` while the hub is active and the number is the deployment's;
    * `hub-account` while only the hub's own provider account reaches it;
-   * `archived-hub` while the hub is archived, when its calls and messages are refused.
+   * `archived-hub` while the hub is archived, when its calls and messages are refused;
+   * `unassigned` when a deleted hub released it, refused the same way.
    */
   status: channelAssignmentStatusSchema,
 })
 export type AssignedNumber = z.infer<typeof assignedNumberSchema>
 
 /**
- * Every configured channel and every number held by a hub, for the instance
+ * Every configured channel and every number held by a hub or released by one, for the instance
  * administrator (`system:manage-hubs`). `activeHubIds` are the hubs a channel or
  * number can be given to.
  */

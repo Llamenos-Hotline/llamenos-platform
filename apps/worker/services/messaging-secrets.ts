@@ -5,8 +5,8 @@
  * operator may read back (auto-response text, limits, which channels are on) and
  * the credentials that let anyone holding them send as the hotline. The
  * credentials are split out and sealed with the same `encryptCredentials` path
- * telephony credentials use (`serverEncrypt` under SERVER_KEK,
- * LABEL_STORAGE_CREDENTIAL_WRAP). The stored object is therefore:
+ * telephony credentials use (the crate's server seal under SERVER_KEK,
+ * purpose `messaging-secrets`). The stored object is therefore:
  *
  *   { ...every non-secret setting..., sealedSecrets: "<hex ciphertext>" }
  *
@@ -14,7 +14,7 @@
  * the sealed secrets merged back in, in memory only.
  */
 import type { MessagingConfig } from '@shared/types'
-import { decryptCredentials, encryptCredentials } from './provider-setup/crypto'
+import { decryptCredentials, encryptCredentials, type CredentialSeal } from './provider-setup/crypto'
 import { ServiceError } from './service-error'
 
 /** The channels that carry credentials, and which of their fields are secret. */
@@ -26,6 +26,12 @@ export const MESSAGING_SECRET_FIELDS = {
 } as const satisfies Record<string, readonly string[]>
 
 export type SecretChannel = keyof typeof MESSAGING_SECRET_FIELDS
+
+/**
+ * The messaging config is one row for the whole deployment (the sender identity
+ * is), so its seal names that scope as its record.
+ */
+const MESSAGING_SECRETS_SEAL: CredentialSeal = { purpose: 'messaging-secrets', recordId: 'deployment' }
 
 /** The key under which the sealed ciphertext sits in the stored jsonb object. */
 export const SEALED_SECRETS_KEY = 'sealedSecrets'
@@ -86,7 +92,7 @@ export function sealMessagingConfig(
   if (!serverKek) {
     throw new ServiceError(500, 'Messaging credentials cannot be stored without SERVER_KEK')
   }
-  return { ...open, [SEALED_SECRETS_KEY]: encryptCredentials(secrets, serverKek) }
+  return { ...open, [SEALED_SECRETS_KEY]: encryptCredentials(secrets, MESSAGING_SECRETS_SEAL, serverKek) }
 }
 
 /** The in-memory config for a stored object: sealed secrets merged back in. */
@@ -100,7 +106,7 @@ export function openMessagingConfig(
   if (!serverKek) {
     throw new ServiceError(500, 'Messaging credentials cannot be read without SERVER_KEK')
   }
-  const secrets = decryptCredentials(sealed, serverKek) as SecretBag
+  const secrets = decryptCredentials(sealed, MESSAGING_SECRETS_SEAL, serverKek) as SecretBag
   for (const channel of SECRET_CHANNELS) {
     const bag = secrets[channel]
     const cfg = config[channel]
