@@ -77,7 +77,10 @@ data class DashboardUiState(
     @StringRes val errorRes: Int? = null,
     /** Why [errorRes] happened, when the server said ("HTTP 502: ..."). */
     val errorDetail: String? = null,
-)
+) {
+    /** The notice says the call has ended, so it waits while a call card is up. */
+    val unsavedBanReasonNotice: String? get() = unsavedBanReason.takeIf { currentCall == null }
+}
 
 /**
  * ViewModel for the dashboard screen.
@@ -433,8 +436,9 @@ class DashboardViewModel @Inject constructor(
     /**
      * Ban the caller and hang up the call.
      *
-     * The server answers 200 with `hungUp = false` when the provider could not disconnect the
-     * caller: that call is still live, so its card stays and the failed hang-up is said.
+     * The server answers 200 with what it did. `hungUp = false`: the provider could not
+     * disconnect the caller, so the call is still live and its card stays. `banned = false`:
+     * the number is not on the ban list. Each is said; a failed hang-up first.
      *
      * Banning and hanging up never wait on the reason (#3697). It is sealed to the call's own
      * hub's admins before it leaves the phone (#2191); when that cannot be done (the hub has no
@@ -459,12 +463,18 @@ class DashboardViewModel @Inject constructor(
             val reasonDropped = typed.isNotEmpty() && sealed == null
             try {
                 val outcome = apiService.request<BanCallResponse>("POST", callPath(call, "ban"), BanRequest(encryptedReason = sealed))
+                val failure = when {
+                    !outcome.hungUp -> R.string.calls_hangup_failed
+                    !outcome.banned -> R.string.call_actions_ban_failed
+                    else -> null
+                }
                 _uiState.update {
                     it.copy(
                         currentCall = if (outcome.hungUp) null else it.currentCall,
                         isBanning = false,
-                        unsavedBanReason = typed.takeIf { reasonDropped },
-                        errorRes = if (outcome.hungUp) it.errorRes else R.string.calls_hangup_failed,
+                        unsavedBanReason = typed.takeIf { reasonDropped && outcome.banned },
+                        errorRes = failure ?: it.errorRes,
+                        errorDetail = if (failure == null) it.errorDetail else null,
                     )
                 }
                 if (outcome.hungUp) endOwnCall(call)

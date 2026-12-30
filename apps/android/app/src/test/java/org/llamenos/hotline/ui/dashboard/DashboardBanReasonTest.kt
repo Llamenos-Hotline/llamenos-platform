@@ -24,6 +24,7 @@ import org.llamenos.hotline.MountedRoutes
 import org.llamenos.hotline.MountedRoutes.Companion.json
 import org.llamenos.hotline.MountedRoutes.Route
 import org.llamenos.hotline.MountedServer
+import org.llamenos.hotline.R
 import org.llamenos.hotline.api.AnalyticsRepository
 import org.llamenos.hotline.api.SessionState
 import org.llamenos.hotline.api.ShiftClockRepository
@@ -56,6 +57,8 @@ class DashboardBanReasonTest {
     private val me = "aa".repeat(32)
     private val reason = "threatened the volunteer"
 
+    private var banLands = true
+    private var banHangsUp = true
     private lateinit var events: MutableSharedFlow<AttributedHubEvent<LlamenosEvent>>
     private lateinit var routes: MountedRoutes
     private lateinit var server: MountedServer
@@ -65,12 +68,15 @@ class DashboardBanReasonTest {
     @Before
     fun setUp() {
         Dispatchers.setMain(UnconfinedTestDispatcher())
+        banLands = true
+        banHangsUp = true
         events = MutableSharedFlow(extraBufferCapacity = 8)
         routes = MountedRoutes(
             Route("GET", "/api/hubs/:hubId/calls/active") {
                 json("""{"calls":[{"id":"call-1","answeredBy":"$me","startedAt":"2026-10-26T10:00:00.000Z","status":"in-progress"}]}""")
             },
-            Route("POST", "/api/hubs/:hubId/calls/:id/ban") { json("""{"banned":true,"hungUp":true}""") },
+            Route("POST", "/api/hubs/:hubId/calls/:id/ban") { json("""{"banned":$banLands,"hungUp":$banHangsUp}""") },
+            Route("POST", "/api/hubs/:hubId/calls/:id/hangup") { json("""{"ok":true}""") },
         )
         server = MountedServer(routes, activeHub = "hub-a")
         sessionState = mockk(relaxed = true)
@@ -157,6 +163,38 @@ class DashboardBanReasonTest {
         vm.dismissUnsavedBanReason()
 
         assertNull(vm.uiState.value.unsavedBanReason)
+    }
+
+    @Test
+    fun `a ban the server could not record is said, and no notice claims the caller is banned`() = runTest(UnconfinedTestDispatcher()) {
+        coEvery { sessionState.adminReaders(any(), any()) } throws NoAdminReaderException()
+        banLands = false
+        val vm = onACall()
+
+        vm.banAndHangup(reason)
+        advanceUntilIdle()
+
+        assertNull("the caller is hung up all the same", vm.uiState.value.currentCall)
+        assertEquals(R.string.call_actions_ban_failed, vm.uiState.value.errorRes)
+        assertNull("that notice says the caller was banned", vm.uiState.value.unsavedBanReason)
+    }
+
+    @Test
+    fun `while the caller is still connected no notice says the call ended, and the text is not lost`() = runTest(UnconfinedTestDispatcher()) {
+        coEvery { sessionState.adminReaders(any(), any()) } throws NoAdminReaderException()
+        banHangsUp = false
+        val vm = onACall()
+
+        vm.banAndHangup(reason)
+        advanceUntilIdle()
+
+        assertNotNull(vm.uiState.value.currentCall)
+        assertNull(vm.uiState.value.unsavedBanReasonNotice)
+
+        vm.hangupCall()
+        advanceUntilIdle()
+
+        assertEquals(reason, vm.uiState.value.unsavedBanReasonNotice)
     }
 
     @Test

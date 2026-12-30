@@ -320,7 +320,7 @@ fun DashboardScreen(
                 }
 
                 // The caller was banned without the reason the volunteer typed: keep what they wrote.
-                uiState.unsavedBanReason?.let { reason ->
+                uiState.unsavedBanReasonNotice?.let { reason ->
                     BanReasonUnsavedCard(
                         reason = reason,
                         onDismiss = { viewModel.dismissUnsavedBanReason() },
