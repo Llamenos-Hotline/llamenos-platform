@@ -1,4 +1,4 @@
-import { parseTrustedProxies, TrustedProxies } from './client-address'
+import { parseForwardedHeader, parseTrustedProxies, TrustedProxies, type ForwardedHeader } from './client-address'
 
 /**
  * One name end to end (#3340). The previous names are NOT read — no fallback, no
@@ -45,11 +45,13 @@ export interface NotifierConfig {
   bridgeApiKey: string
   registeredNumber: string
   /**
-   * Peers (IPs or CIDR ranges) whose X-Forwarded-For / X-Real-IP the rate limiter may
+   * Peers (IPs or CIDR ranges) whose forwarded client address the rate limiter may
    * believe. Empty by default: the sidecar is not behind a proxy in a supported
    * deployment, so the transport peer address is the client (#3555).
    */
   trustedProxies: string[]
+  /** The one header those proxies overwrite; the other is never read (#4147). Set iff `trustedProxies` is non-empty. */
+  trustedProxyHeader: ForwardedHeader | undefined
 }
 
 export class ConfigError extends Error {}
@@ -91,11 +93,24 @@ export function loadConfig(env: Record<string, string | undefined>): NotifierCon
   }
   if (!databaseUrl) throw new ConfigError('DATABASE_URL is required')
   const trustedProxies = parseTrustedProxies(env.SIGNAL_NOTIFIER_TRUSTED_PROXIES)
+  let trustedProxyHeader: ForwardedHeader | undefined
   try {
-    new TrustedProxies(trustedProxies)
+    trustedProxyHeader = parseForwardedHeader(env.SIGNAL_NOTIFIER_TRUSTED_PROXY_HEADER)
+  } catch (err) {
+    throw new ConfigError(`SIGNAL_NOTIFIER_TRUSTED_PROXY_HEADER: ${err instanceof Error ? err.message : 'invalid'}`)
+  }
+  if (trustedProxies.length > 0 && !trustedProxyHeader) {
+    throw new ConfigError(
+      'SIGNAL_NOTIFIER_TRUSTED_PROXY_HEADER is required with SIGNAL_NOTIFIER_TRUSTED_PROXIES: ' +
+        'name the one header your proxy overwrites (x-forwarded-for or x-real-ip)',
+    )
+  }
+  try {
+    new TrustedProxies(trustedProxies, trustedProxyHeader)
   } catch (err) {
     throw new ConfigError(`SIGNAL_NOTIFIER_TRUSTED_PROXIES: ${err instanceof Error ? err.message : 'invalid'}`)
   }
+  if (trustedProxies.length === 0) trustedProxyHeader = undefined
 
   return {
     port: Number(env.PORT ?? 3100),
@@ -109,5 +124,6 @@ export function loadConfig(env: Record<string, string | undefined>): NotifierCon
     bridgeApiKey: env.SIGNAL_BRIDGE_API_KEY ?? '',
     registeredNumber: env.SIGNAL_REGISTERED_NUMBER ?? '',
     trustedProxies,
+    trustedProxyHeader,
   }
 }

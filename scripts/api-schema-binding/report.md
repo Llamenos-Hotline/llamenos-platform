@@ -7,12 +7,12 @@ against the same source produces byte-identical output. Do not hand-edit; regene
 
 | Verdict | Count |
 |---|---|
-| BOUND | 418 |
-| N/A | 232 |
-| UNRESOLVED | 158 |
+| BOUND | 422 |
+| N/A | 233 |
+| UNRESOLVED | 161 |
 | NO_SERVER_ROUTE | 2 |
 
-Client functions analyzed: **405**
+Client functions analyzed: **409**
 Server mount targets that could not be statically resolved: **0**
 
 ## Per-function bindings
@@ -99,23 +99,21 @@ Server mount targets that could not be statically resolved: **0**
 | `activeHubPath` | src/client/lib/api/client.ts:438 | GET | `?` | UNRESOLVED | UNRESOLVED | no request() call in function body (custom fetch, pure helper, or delegates elsewhere) |
 | `hubPath` | src/client/lib/api/client.ts:448 | GET | `?` | UNRESOLVED | UNRESOLVED | no request() call in function body (custom fetch, pure helper, or delegates elsewhere) |
 | `getConfig` | src/client/lib/api/client.ts:459 | GET | `?` | UNRESOLVED | UNRESOLVED | no request() call in function body (custom fetch, pure helper, or delegates elsewhere) |
-| `listCmsReportTypes` | src/client/lib/api/cms-report-types.ts:10 | GET | `/settings/cms/report-types` | N/A | BOUND |  |
-| `getCmsReportType` | src/client/lib/api/cms-report-types.ts:14 | GET | `/settings/cms/report-types/:param` | N/A | BOUND |  |
-| `createCmsReportType` | src/client/lib/api/cms-report-types.ts:18 | POST | `/settings/cms/report-types` | BOUND | BOUND |  |
-| `updateCmsReportType` | src/client/lib/api/cms-report-types.ts:25 | PATCH | `/settings/cms/report-types/:param` | BOUND | BOUND |  |
-| `deleteCmsReportType` | src/client/lib/api/cms-report-types.ts:32 | DELETE | `/settings/cms/report-types/:param` | N/A | BOUND |  |
+| `listCmsReportTypes` | src/client/lib/api/cms-report-types.ts:11 | GET | `/settings/cms/report-types` | N/A | BOUND |  |
+| `getCmsReportType` | src/client/lib/api/cms-report-types.ts:15 | GET | `/settings/cms/report-types/:param` | N/A | BOUND |  |
+| `createCmsReportType` | src/client/lib/api/cms-report-types.ts:19 | POST | `/settings/cms/report-types` | BOUND | BOUND |  |
+| `updateCmsReportType` | src/client/lib/api/cms-report-types.ts:26 | PATCH | `/settings/cms/report-types/:param` | BOUND | BOUND |  |
+| `deleteCmsReportType` | src/client/lib/api/cms-report-types.ts:33 | DELETE | `/settings/cms/report-types/:param` | N/A | BOUND |  |
 | `getCaseManagementEnabled` | src/client/lib/api/cms.ts:12 | GET | `/settings/cms/case-management` | N/A | BOUND |  |
 | `setCaseManagementEnabled` | src/client/lib/api/cms.ts:16 | PUT | `/settings/cms/case-management` | UNRESOLVED | BOUND | server validates/returns a schema here but no client type could be statically determined<br>body is constructed from an inline object literal or non-identifier expression — no single declared body type |
-| `listEntityTypes` | src/client/lib/api/cms.ts:23 | GET | `/settings/cms/entity-types` | N/A | BOUND |  |
-| `createEntityType` | src/client/lib/api/cms.ts:27 | POST | `/settings/cms/entity-types` | BOUND | BOUND |  |
-| `updateEntityType` | src/client/lib/api/cms.ts:34 | PATCH | `/settings/cms/entity-types/:param` | BOUND | BOUND |  |
-| `customizeEntityType` | src/client/lib/api/cms.ts:41 | PATCH | `/settings/cms/entity-types/:param/customize` | BOUND | BOUND |  |
-| `deleteEntityType` | src/client/lib/api/cms.ts:51 | DELETE | `/settings/cms/entity-types/:param` | N/A | BOUND |  |
-| `listTemplates` | src/client/lib/api/cms.ts:57 | GET | `/settings/cms/templates` | N/A | BOUND |  |
-| `applyTemplate` | src/client/lib/api/cms.ts:61 | POST | `/settings/cms/templates/apply` | UNRESOLVED | BOUND | server validates/returns a schema here but no client type could be statically determined<br>body is constructed from an inline object literal or non-identifier expression — no single declared body type |
-| `getTemplateDetails` | src/client/lib/api/cms.ts:69 | GET | `/settings/cms/templates/:param` | N/A | N/A |  |
-| `listEntityTemplates` | src/client/lib/api/cms.ts:87 | GET | `/settings/cms/templates` | N/A | BOUND |  |
-| `applyEntityTemplate` | src/client/lib/api/cms.ts:91 | POST | `/settings/cms/templates/apply` | UNRESOLVED | BOUND | server validates/returns a schema here but no client type could be statically determined<br>body is constructed from an inline object literal or non-identifier expression — no single declared body type |
+| `listEntityTypes` | src/client/lib/api/cms.ts:25 | GET | `/settings/cms/entity-types` | N/A | BOUND |  |
+| `createEntityType` | src/client/lib/api/cms.ts:29 | POST | `/settings/cms/entity-types` | BOUND | BOUND |  |
+| `updateEntityType` | src/client/lib/api/cms.ts:36 | PATCH | `/settings/cms/entity-types/:param` | BOUND | BOUND |  |
+| `customizeEntityType` | src/client/lib/api/cms.ts:43 | PATCH | `/settings/cms/entity-types/:param/customize` | BOUND | BOUND |  |
+| `deleteEntityType` | src/client/lib/api/cms.ts:53 | DELETE | `/settings/cms/entity-types/:param` | N/A | BOUND |  |
+| `listTemplates` | src/client/lib/api/cms.ts:59 | GET | `/settings/cms/templates` | N/A | BOUND |  |
+| `applyTemplate` | src/client/lib/api/cms.ts:65 | POST | `/settings/cms/templates/apply` | UNRESOLVED | BOUND | server validates/returns a schema here but no client type could be statically determined<br>body is constructed from an inline object literal or non-identifier expression — no single declared body type |
+| `getTemplateDetails` | src/client/lib/api/cms.ts:73 | GET | `/settings/cms/templates/:param` | N/A | N/A |  |
 | `listContacts` | src/client/lib/api/contacts.ts:17 | GET | `/contacts` | N/A | BOUND |  |
 | `getContactTimeline` | src/client/lib/api/contacts.ts:24 | GET | `/contacts/:param` | N/A | BOUND |  |
 | `listConversations` | src/client/lib/api/conversations.ts:25 | GET | `/conversations` | N/A | BOUND |  |
@@ -345,6 +343,12 @@ Server mount targets that could not be statically resolved: **0**
 | `updateHubRole` | src/client/lib/api/roles.ts:48 | PATCH | `/settings/roles/:param` | BOUND | BOUND |  |
 | `deleteHubRole` | src/client/lib/api/roles.ts:55 | DELETE | `/settings/roles/:param` | N/A | BOUND |  |
 | `getPermissionsCatalog` | src/client/lib/api/roles.ts:59 | GET | `/settings/permissions` | N/A | BOUND |  |
+| `initSealedFile` | src/client/lib/api/sealed-files.ts:11 | POST | `/files` | BOUND | BOUND |  |
+| `completeSealedFile` | src/client/lib/api/sealed-files.ts:16 | POST | `/files/:param/complete` | BOUND | BOUND |  |
+| `getSealedFile` | src/client/lib/api/sealed-files.ts:21 | GET | `/files/:param` | N/A | BOUND |  |
+| `deleteSealedFile` | src/client/lib/api/sealed-files.ts:26 | DELETE | `/files/:param` | N/A | BOUND |  |
+| `putSealedSegment` | src/client/lib/api/sealed-files.ts:34 | GET | `?` | UNRESOLVED | UNRESOLVED | no request() call in function body (custom fetch, pure helper, or delegates elsewhere) |
+| `getSealedSegment` | src/client/lib/api/sealed-files.ts:39 | GET | `?` | UNRESOLVED | UNRESOLVED | no request() call in function body (custom fetch, pure helper, or delegates elsewhere) |
 | `getSetupState` | src/client/lib/api/setup.ts:8 | GET | `/setup/state` | N/A | BOUND |  |
 | `saveSetupDraft` | src/client/lib/api/setup.ts:13 | PUT | `/setup/state` | UNRESOLVED | BOUND | server validates/returns a schema here but no client type could be statically determined<br>body is constructed from an inline object literal or non-identifier expression — no single declared body type |
 | `completeSetup` | src/client/lib/api/setup.ts:27 | POST | `/setup/complete` | UNRESOLVED | BOUND | server validates/returns a schema here but no client type could be statically determined<br>body is constructed from an inline object literal or non-identifier expression — no single declared body type |

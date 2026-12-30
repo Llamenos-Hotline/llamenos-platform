@@ -22,7 +22,7 @@ import { sha256 } from '@noble/hashes/sha2.js'
 import { bytesToHex } from '@noble/hashes/utils.js'
 import { utf8ToBytes } from '@noble/ciphers/utils.js'
 import type { Database } from '../db'
-import { auditChainHeads, auditLog, auditUserKeys } from '../db/schema'
+import { auditChainHeads, auditLog, auditUserKeys, erasedActors } from '../db/schema'
 import {
   hashIP,
   sealAuditKeyForServer,
@@ -34,7 +34,7 @@ import {
 import { getClientIp, CLIENT_FINGERPRINT_PREFIX } from '../lib/client-ip'
 import { createLogger } from '../lib/logger'
 import { withProviderRefs } from '../lib/provider-ref'
-import { ServiceError } from './service-error'
+import { ServiceError, UnknownAuditActorError } from './service-error'
 import type { ErasureService } from './erasure'
 
 const logger = createLogger('services.audit')
@@ -83,7 +83,11 @@ export interface AuditCryptoDeps {
 // Event type category mapping (for filtered queries)
 // ---------------------------------------------------------------------------
 
-const EVENT_CATEGORIES: Record<string, string[]> = {
+/**
+ * Exported so a test can hold every action a service writes against it: an action in no
+ * category is invisible when an admin filters the log (#4205).
+ */
+export const EVENT_CATEGORIES: Record<string, string[]> = {
   authentication: [
     'login', 'logout', 'sessionCreated', 'sessionExpired',
     'passkeyRegistered', 'deviceLinked',
@@ -106,7 +110,7 @@ const EVENT_CATEGORIES: Record<string, string[]> = {
     'ivrUpdated', 'customFieldsUpdated', 'spamSettingsUpdated',
     'callSettingsUpdated', 'callHistoryAccessUpdated', 'mockTelephonyToggled',
     'providerRecordingPostureEnforced', 'sipTrunkProvisioned',
-    'hubShredFailed', 'hubChainLinkAppended', 'hubRestoreHoldLifted', 'groupGrantsStored', 'sealedHeaderRewrapped', 'sealedHeadersPruned', 'seededRoleReset',
+    'hubShredFailed', 'hubShredRefused', 'userErasureFailed', 'userErasureRefused', 'hubChainLinkAppended', 'hubRestoreHoldLifted', 'groupGrantsStored', 'sealedHeaderRewrapped', 'sealedHeadersPruned', 'seededRoleReset',
   ],
   shifts: [
     'shiftCreated', 'shiftUpdated', 'shiftDeleted',
@@ -291,6 +295,29 @@ export const PLATFORM_AUDIT_CHAIN_KEY = ':platform'
 /** The chain's name outside `audit_log`: the hub id, or a reserved non-hub key for the hub-less chain. */
 function chainKey(hubId: string | null | undefined): string {
   return hubId ?? PLATFORM_AUDIT_CHAIN_KEY
+}
+
+/**
+ * One chain's newest row and the head `log()` last recorded for it, with the
+ * fault when they disagree. Read it under {@link lockAuditChain}, so neither
+ * moves underneath. One read for the append and the retention purge.
+ */
+export async function readAuditChainTip(
+  tx: Pick<Database, 'select'>,
+  hubId: string | null | undefined,
+) {
+  const [tip] = await tx
+    .select({ entryHash: auditLog.entryHash, seq: auditLog.seq })
+    .from(auditLog)
+    .where(chainCondition(hubId))
+    .orderBy(desc(auditLog.seq))
+    .limit(1)
+  // The chain's memory of itself, outside the rows retention and tampering can touch.
+  const [head] = await tx
+    .select({ seq: auditChainHeads.seq, entryHash: auditChainHeads.entryHash })
+    .from(auditChainHeads)
+    .where(eq(auditChainHeads.chainKey, chainKey(hubId)))
+  return { head, tip, fault: tipFault(head, tip) }
 }
 
 /**
@@ -490,27 +517,33 @@ export class AuditService {
     const keyedActor = this.cryptoDeps && actorPubkey !== 'system' ? this.cryptoDeps : null
 
     return await within.transaction(async (tx) => {
+      // The actor is vouched for BEFORE anything is minted for it: a pubkey with
+      // no user row, no erasure marker and no registration is refused, not
+      // treated as a fresh user (#3672). The shared audit-key lock this takes is
+      // held to commit, so an append is ordered against executeErasure: the user
+      // is either still active here — and the erasure's rewrite catches the
+      // committed row — or already erased, and nothing is sealed under a key the
+      // erasure destroyed.
+      const standing = keyedActor
+        ? (await keyedActor.keyStore.lockAuditActor(actorPubkey, tx)).standing
+        : null
+      if (standing === 'unknown') throw new UnknownAuditActorError()
+
       // On the append's transaction, never the root pool: inside a caller's
       // transaction the root pool refuses the query and the caller's write
       // aborts with it (#3668). A key made here commits with the entry.
-      const userKey = keyedActor ? await this.ensureUserAuditKey(actorPubkey, tx) : null
+      const userKey = keyedActor && standing !== 'erased' ? await this.ensureUserAuditKey(actorPubkey, tx) : null
 
       await lockAuditChain(tx, hubId)
 
       // An erased actor's entry is written the way erasure leaves that user's
-      // earlier entries: actor '[erased]', no details, erasedAt stamped. The
-      // shared audit-key lock (held to commit) orders this append against
-      // executeErasure, so the user is either still active here — and the
-      // erasure's rewrite catches the committed row — or already erased.
-      // Nothing is ever sealed under a key the erasure has destroyed, and no
-      // key is minted for an erased user.
+      // earlier entries: actor '[erased]', no details, erasedAt stamped.
       let entryActor = actorPubkey
       let hashedDetails: Record<string, unknown> | null = details
       let storedDetails: Record<string, unknown> | null = details
       let erasedAt: Date | null = null
       if (keyedActor) {
-        const { erased } = await keyedActor.keyStore.lockAuditActor(actorPubkey, tx)
-        if (erased) {
+        if (standing === 'erased') {
           entryActor = ERASED_ACTOR
           hashedDetails = null
           storedDetails = null
@@ -526,22 +559,10 @@ export class AuditService {
         }
       }
 
-      const [latest] = await tx
-        .select({ entryHash: auditLog.entryHash, seq: auditLog.seq })
-        .from(auditLog)
-        .where(chainCondition(hubId))
-        .orderBy(desc(auditLog.seq))
-        .limit(1)
-
-      // The chain's memory of itself, outside the rows retention and tampering
-      // can touch. An empty chain that once had entries, or a tip older than
-      // the head, is a chain that lost its end; appending would start it again
-      // at seq 1 with no predecessor, which reads as a new chain (#3363).
-      const [head] = await tx
-        .select({ seq: auditChainHeads.seq, entryHash: auditChainHeads.entryHash })
-        .from(auditChainHeads)
-        .where(eq(auditChainHeads.chainKey, chainKey(hubId)))
-      const fault = tipFault(head, latest)
+      // An empty chain that once had entries, or a tip older than the head, is a
+      // chain that lost its end; appending would start it again at seq 1 with no
+      // predecessor, which reads as a new chain (#3363).
+      const { head, tip: latest, fault } = await readAuditChainTip(tx, hubId)
       if (fault) {
         logger.error('audit chain lost its tip; refusing to append', {
           chain: chainKey(hubId),
@@ -1020,7 +1041,7 @@ export class AuditService {
 
   /** Clear all audit log entries and per-user audit keys (the secret-gated test reset only). */
   async reset(): Promise<void> {
-    await clearTables(this.db, [auditLog, auditChainHeads, auditUserKeys])
+    await clearTables(this.db, [auditLog, auditChainHeads, auditUserKeys, erasedActors])
   }
 }
 

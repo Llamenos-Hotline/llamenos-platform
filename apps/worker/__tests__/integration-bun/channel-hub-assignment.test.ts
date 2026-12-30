@@ -61,7 +61,7 @@ beforeAll(async () => {
   })
   if (migrate.status !== 0) throw new Error(`migrations failed:\n${migrate.stdout}\n${migrate.stderr}`)
   db = openDatabase(urlFor(DB_NAME), databaseOptionsFromEnv())
-  service = new HubService(db)
+  service = new HubService(db, '1a'.repeat(32))
 }, 180_000)
 
 afterAll(async () => {

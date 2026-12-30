@@ -12,21 +12,23 @@
  * after it (`holdHubForKeyWrite`): a write racing the shred either commits
  * before the shred starts deleting, and is deleted with the rest, or waits and
  * is refused `hub_shredded`.
- * A format-1 envelope is not written by a service that could forget that lock:
- * the tables holding one carry a trigger (`hub_shred_write_guard`, migration
- * 20261228123013) that takes the same lock shared and refuses a live envelope on
- * a shredded hub, so a note, file, call record, case or contact written around the
- * shred is either cleared by it or refused (#3666).
+ * No write path has to remember that lock: every table the shred clears or deletes
+ * carries a trigger (migration 20261229011658) that takes it shared and then reads
+ * the hub's status. A live format-1 envelope is refused on a shredded hub
+ * (`hub_shred_write_guard`), so a note, file, call record, case or contact written
+ * around the shred is either cleared by it or refused (#3666). A new row of a table
+ * the shred deletes is refused while the shred is pending and after it
+ * (`hub_shred_row_guard`, #4150), so no credential, recovery path or bearer secret
+ * is put back.
  * The statement set is not written here — it is *derived* from
  * HUB_SHRED_TARGETS, whose HubScope type admits exactly two predicate shapes,
  * both of which bind the hub id. Cross-hub reach is unrepresentable, not
  * merely tested against.
  */
-import { and, eq, inArray, sql } from 'drizzle-orm'
+import { and, eq, inArray, sql, type SQL } from 'drizzle-orm'
 import type { Database } from '../db'
 import { activeCalls, callRecords, envelopeRevocationJobs } from '../db/schema'
 import {
-  HUB_KEY_MATERIAL_TABLES,
   HUB_SHRED_TARGETS,
   type EnvelopeClearValue,
   type HubScope,
@@ -36,10 +38,12 @@ import type { BlobStorage } from '../types'
 import { hubPrefix } from '@protocol/schemas/sealed-files'
 import type { AuditService } from './audit'
 import { lockHubChainExclusive } from './hub-chain'
+import { holdingRevocationClaim } from './erasure'
 import type { ProviderMediaEraser } from './provider-recordings'
 import { HubNotFoundError, ServiceError } from './service-error'
+import { describeFailure, ErasureStageError, failureDetail, stageFailure, type ErasureStage } from './erasure-failure'
 import { createLogger } from '../lib/logger'
-import { isDeadlockError } from '../lib/db-errors'
+import { retryingDeadlocks } from '../lib/retry'
 
 const logger = createLogger('services.hub-shred')
 
@@ -80,15 +84,6 @@ export class HubShredIncompleteError extends ServiceError {
   }
 }
 
-/**
- * How often the shred's transaction runs when PostgreSQL picks it as the loser of
- * a lock cycle. A writer that locked a row before reaching the write guard's
- * lock, and the shred waiting for that row while holding the lock, are such a
- * cycle; the loser either is the writer, whose request fails and is refused on
- * retry, or the shred, which has changed nothing and runs again.
- */
-const SHRED_DEADLOCK_ATTEMPTS = 3
-
 export interface ShredOptions {
   /**
    * A co-approved emergency shred destroys the keys even when the provider
@@ -98,6 +93,18 @@ export interface ShredOptions {
    * the shred, so it is never silently forgotten.
    */
   emergencyOverride?: boolean
+  /**
+   * The erasure request this shred executes and which attempt it is, so the
+   * shred's own audit entry names them, as a failure's does (#3669).
+   */
+  request?: { id: string; attempt: number }
+}
+
+/** Where a shred has got to, read by `execute` when it stops: what to report and what it left changed. */
+interface ShredProgress {
+  stage: ErasureStage
+  /** Something outside the shred's transaction has changed: provider recordings already deleted. */
+  dataChanged: boolean
 }
 
 export class HubShredService {
@@ -128,7 +135,8 @@ export class HubShredService {
    * What the store still has to lose is recorded by the transaction itself, so
    * a crash or an outage after the commit forgets nothing:
    *  - format-1 envelope mirrors: a queued `scope = 'hub'` row in
-   *    `envelope_revocation_jobs`, finished by the envelope-revocation worker;
+   *    `envelope_revocation_jobs`, claimed by this shred, which deletes them next,
+   *    and finished by the envelope-revocation worker if it does not;
    *  - format-2 segments: one `sealed_file_tombstones` row per file, written by
    *    the trigger on `sealed_files` and finished by `SealedFilesService.collect`
    *    in the periodic cleanup. It names the blobs without the file or hub row.
@@ -140,32 +148,36 @@ export class HubShredService {
     providerMedia: ProviderMediaEraser,
     options: ShredOptions = {},
   ): Promise<{ rowsAffected: number }> {
+    const progress: ShredProgress = { stage: 'lookup', dataChanged: false }
     try {
-      return await this.run(hubId, executedBy, audit, providerMedia, options)
+      return await this.run(hubId, executedBy, audit, providerMedia, options, progress)
     } catch (err) {
-      await this.reportFailure(hubId, executedBy, audit, err)
-      throw err
+      logger.error('Hub shred failed', { hubId, stage: progress.stage, dataChanged: progress.dataChanged, error: err })
+      throw this.stoppedAt(progress, err)
     }
   }
 
   /**
-   * A shred that did not complete is reported where the operator looks, whatever
-   * stopped it — the completeness assertion above all (#3666). The worker marks the
-   * request `failed`, which opens the erasure-failed incident; this adds the reason,
-   * and the residue the assertion named, to the platform audit chain, which outlives
-   * the hub. The transaction rolled back, so the hub is exactly as it was.
+   * Say where a shred stopped and what it left. The transaction rolled back, so
+   * the hub is exactly as it was unless provider recordings were already
+   * deleted; the caller (`ErasureService.markFailed`) writes the report to the
+   * platform audit chain, which outlives the hub, on its own transaction, so the
+   * rollback cannot take it along (#3669).
    */
-  private async reportFailure(hubId: string, executedBy: string, audit: AuditService, err: unknown): Promise<void> {
-    logger.error('Hub shred failed; the hub is unchanged', { hubId, error: err })
-    try {
-      await audit.log('hubShredFailed', executedBy, {
-        hubId,
-        reason: (err instanceof Error ? err.message : String(err)).slice(0, 300),
-        ...(err instanceof HubShredIncompleteError ? { residue: err.residue } : {}),
-      })
-    } catch (auditErr) {
-      logger.error('Could not audit a failed hub shred', { hubId, error: auditErr })
+  private stoppedAt(progress: ShredProgress, err: unknown): ErasureStageError {
+    if (err instanceof ErasureStageError) {
+      return new ErasureStageError({ ...err.failure, dataChanged: err.failure.dataChanged || progress.dataChanged }, err.cause)
     }
+    const { stage, reason: classified, detail } = describeFailure(err, progress.stage)
+    let reason = classified
+    let residue: string[] | undefined
+    if (stage === 'lookup' && err instanceof HubNotFoundError) {
+      reason = 'hub-not-found'
+    } else if (err instanceof HubShredIncompleteError) {
+      reason = 'residue-remains'
+      residue = err.residue
+    }
+    return new ErasureStageError(stageFailure(stage, reason, detail, { dataChanged: progress.dataChanged, residue }), err)
   }
 
   private async run(
@@ -174,7 +186,9 @@ export class HubShredService {
     audit: AuditService,
     providerMedia: ProviderMediaEraser,
     options: ShredOptions,
+    progress: ShredProgress,
   ): Promise<{ rowsAffected: number }> {
+    progress.stage = 'lookup'
     const [hub] = await this.db.execute(
       sql`SELECT id, status FROM hubs WHERE id = ${hubId}`,
     )
@@ -185,12 +199,30 @@ export class HubShredService {
     // deleted THERE (#2297). It goes first, because the transaction below
     // deletes provider_configs — after which the hub's provider could no longer
     // be asked. A shred that cannot reach that audio is not reported done.
-    const media = await providerMedia.deleteForHub(hubId)
+    progress.stage = 'provider-media'
+    // A provider that fails part-way has already deleted what it deleted: from
+    // here the hub may be unchanged and still not be what it was.
+    progress.dataChanged = true
+    let media: Awaited<ReturnType<ProviderMediaEraser['deleteForHub']>>
+    try {
+      media = await providerMedia.deleteForHub(hubId)
+    } catch (err) {
+      throw new ErasureStageError(
+        stageFailure('provider-media', 'provider-media-unreachable', failureDetail(err), { dataChanged: true }),
+        err,
+      )
+    }
+    progress.dataChanged = media.deleted > 0
     if (media.failed.length > 0) {
       if (!options.emergencyOverride) {
-        throw new ServiceError(
-          502,
-          `Hub shred refused: the telephony provider still holds ${media.failed.length} recording(s) it did not delete — ${media.failed[0].error}`,
+        const message = `Hub shred refused: the telephony provider still holds ${media.failed.length} recording(s) it did not delete — ${media.failed[0].error}`
+        throw new ErasureStageError(
+          stageFailure('provider-media', 'provider-media-held', message, {
+            dataChanged: media.deleted > 0,
+            providerRecordingsRemaining: media.failed.length,
+            providerRecordingsDeleted: media.deleted,
+          }),
+          new ServiceError(502, message),
         )
       }
       logger.error('Emergency hub shred proceeding with caller audio still held at the provider', {
@@ -213,7 +245,7 @@ export class HubShredService {
     const affected = (result: unknown): number =>
       (result as unknown as { count?: number }).count ?? 0
 
-    await this.transactionRetryingDeadlocks(hubId, async (tx) => {
+    await retryingDeadlocks(() => this.db.transaction(async (tx) => {
       // A retried attempt starts from nothing: the one that lost changed nothing.
       fileIds = []
       sealedFileCount = 0
@@ -222,10 +254,11 @@ export class HubShredService {
       // From here to commit no key material, header or message of this hub is
       // written: every such write holds this lock shared, and the ones already
       // holding it have committed by the time it is granted.
+      progress.stage = 'lock-and-collect'
       await lockHubChainExclusive(tx, hubId)
 
-      // Collect the file ids under the lock, because routes/uploads.ts mirrors
-      // every file's envelopes into object storage and the mirror outlives the
+      // Collect the file ids under the lock: routes/uploads.ts used to mirror every
+      // file's envelopes into object storage, and such a mirror outlives the
       // database column.
       const fileRows = await tx.execute<{ id: string }>(sql`
         SELECT f.id FROM files f WHERE f.hub_id = ${hubId}
@@ -236,13 +269,18 @@ export class HubShredService {
         // own could ever delete the mirrors, and the database column is not the
         // only copy of the wrap. The override still destroys the keys, and
         // leaves the queues for a process that has a store.
-        throw new ServiceError(500, 'Blob storage unavailable — cannot shred file envelope mirrors')
+        const message = 'Blob storage unavailable — cannot shred file envelope mirrors'
+        throw new ErasureStageError(
+          stageFailure('lock-and-collect', 'blob-store-unavailable', message, { dataChanged: progress.dataChanged }),
+          new ServiceError(500, message),
+        )
       }
 
       // Our copy of a recording may be named only by its provider_recordings row
       // (written, but its call not marked yet), and that row goes below. Mark the
       // call, which stays, so the sweep finds the copy. A mark with no copy behind
       // it costs one delete of a missing object, which clears it.
+      progress.stage = 'destroy-keys'
       const recordingsLeft = [...new Set(media.failed.filter(f => f.kind === 'call').map(f => f.callId))]
       if (recordingsLeft.length > 0) {
         for (const table of [activeCalls, callRecords]) {
@@ -280,6 +318,7 @@ export class HubShredService {
       `)
       sealedFileCount = Number(tombstones.cnt)
 
+      progress.stage = 'scrub-audit'
       // Class E — audit: null the content, keep every hash. Never touch
       // entry_hash or previous_entry_hash: the hash is the commitment.
       await tx.execute(sql`
@@ -288,6 +327,7 @@ export class HubShredService {
         WHERE hub_id = ${hubId} AND erased_at IS NULL
       `)
 
+      progress.stage = 'mark-shredded'
       // Terminal status, in the same transaction that deleted the wraps — so
       // the two can never disagree. The status is what makes a replayed grant
       // or header write fail (`GroupKeysService.chainInput`).
@@ -315,6 +355,7 @@ export class HubShredService {
 
       // Completeness is checked, not assumed: any residue rolls everything
       // back. A partially shredded hub is never reported as shredded.
+      progress.stage = 'verify'
       const verification = await this.verifyShredded(hubId, tx)
       if (!verification.complete) {
         throw new HubShredIncompleteError(verification.residue)
@@ -324,40 +365,27 @@ export class HubShredService {
       // auditable even though the hub chain's content is now gone. On this
       // transaction: the entry commits with the shred or not at all, and an
       // append on the root pool from inside it is refused (#1208).
-      await audit.log('hubShredded', executedBy, { hubId }, undefined, undefined, tx)
+      progress.stage = 'record'
+      await audit.log('hubShredded', executedBy, { hubId, ...(options.request ? { requestId: options.request.id, attempt: options.request.attempt } : {}) }, undefined, undefined, tx)
 
       // Marker for the blob-mirror deletion that must happen after commit.
       // A crash or a store failure after the commit leaves this queued, and the
       // envelope revocation worker's retry path re-derives the file ids and finishes
-      // the job rather than losing the mirrors silently.
+      // the job rather than losing the mirrors silently. It is inserted claimed, so
+      // no worker tick runs the deletion this shred is about to run itself.
       if (fileIds.length > 0) {
         const [marker] = await tx
           .insert(envelopeRevocationJobs)
-          .values({ scope: 'hub', userId: null, hubId, status: 'queued' })
+          .values({ scope: 'hub', userId: null, hubId, status: 'queued', lastAttemptedAt: sql`NOW()`, attempts: 1 })
           .returning({ id: envelopeRevocationJobs.id })
-        mirrorMarkerId = marker?.id ?? null
+        mirrorMarkerId = marker.id
       }
-    })
+    }), (attempt) => logger.warn('Hub shred lost a lock cycle; running it again', { hubId, attempt }))
 
     await this.deleteBlobsAfterCommit(hubId, executedBy, audit, fileIds, mirrorMarkerId, sealedFileCount)
 
     logger.info('Hub shredded', { hubId, rowsAffected, fileMirrors: fileIds.length })
     return { rowsAffected }
-  }
-
-  private async transactionRetryingDeadlocks(
-    hubId: string,
-    work: Parameters<Database['transaction']>[0],
-  ): Promise<void> {
-    for (let attempt = 1; ; attempt++) {
-      try {
-        await this.db.transaction(work)
-        return
-      } catch (err) {
-        if (attempt >= SHRED_DEADLOCK_ATTEMPTS || !isDeadlockError(err)) throw err
-        logger.warn('Hub shred lost a lock cycle; running it again', { hubId, attempt })
-      }
-    }
   }
 
   /**
@@ -386,13 +414,14 @@ export class HubShredService {
       }
     }
 
-    const mirrorsGone = fileIds.length === 0 || await attempt(async () => {
-      await this.deleteBlobEnvelopeMirrors(fileIds)
-      await this.db.execute(sql`
-        UPDATE envelope_revocation_jobs SET status = 'completed', completed_at = NOW()
-        WHERE id = ${mirrorMarkerId}
-      `)
-    })
+    const mirrorsGone = mirrorMarkerId === null || await attempt(() =>
+      holdingRevocationClaim(this.db, mirrorMarkerId, async () => {
+        await this.deleteBlobEnvelopeMirrors(fileIds)
+        await this.db.execute(sql`
+          UPDATE envelope_revocation_jobs SET status = 'completed', completed_at = NOW()
+          WHERE id = ${mirrorMarkerId}
+        `)
+      }))
     // The tombstones stay even on success: the collector removes each one once
     // it has listed that file's prefix empty.
     const segmentsGone = sealedFileCount === 0 || await attempt(async () => {
@@ -416,9 +445,9 @@ export class HubShredService {
   }
 
   /**
-   * routes/uploads.ts mirrors every file's envelopes into object storage. The
-   * database column is not the only copy: clearing it alone leaves a fully
-   * usable wrap in RustFS, so the shred would be a lie.
+   * A store written before #4151 holds a mirror of every file's envelopes (nothing
+   * writes or reads them now). Clearing the column alone would leave a fully usable
+   * wrap in the object store, so the shred would be a lie.
    */
   async deleteBlobEnvelopeMirrors(fileIds: string[]): Promise<void> {
     if (!this.blobStorage) {
@@ -431,11 +460,9 @@ export class HubShredService {
   }
 
   /**
-   * Completeness assertion: zero in-scope rows of any `clear-envelopes` target
-   * in HUB_SHRED_TARGETS may retain a value, and no row of
-   * HUB_KEY_MATERIAL_TABLES may remain for the hub. (The other `delete-rows`
-   * targets are not re-counted here.) Returns the surviving tables and
-   * table.column entries.
+   * Completeness assertion, over HUB_SHRED_TARGETS: no in-scope row of a
+   * `delete-rows` target may remain, and no `clear-envelopes` column may hold a
+   * value. Returns the surviving tables and table.column entries.
    */
   async verifyShredded(
     hubId: string,
@@ -443,37 +470,23 @@ export class HubShredService {
   ): Promise<{ complete: true } | { complete: false; residue: string[] }> {
     const db = tx ?? this.db
     const residue: string[] = []
-
-    for (const table of HUB_KEY_MATERIAL_TABLES) {
-      const keyRows = await db.execute(sql`
-        SELECT COUNT(*) AS cnt FROM ${sql.identifier(table)} WHERE hub_id = ${hubId}
-      `)
-      if (Number((keyRows[0] as { cnt: string }).cnt) > 0) residue.push(table)
+    const remains = async (table: string, predicate: SQL): Promise<boolean> => {
+      const [row] = await db.execute<{ cnt: string }>(sql`SELECT COUNT(*) AS cnt FROM ${sql.identifier(table)} WHERE ${predicate}`)
+      return Number(row.cnt) > 0
     }
 
     for (const target of HUB_SHRED_TARGETS) {
-      if (target.kind !== 'clear-envelopes') continue
+      if (target.kind === 'audit-shred') continue
       const predicate = scopePredicate(target.scope, hubId)
+      if (target.kind === 'delete-rows') {
+        if (await remains(target.table, predicate)) residue.push(target.table)
+        continue
+      }
       for (const [column, value] of Object.entries(target.columns)) {
-        if (value === 'NULL') {
-          const rows = await db.execute(sql`
-            SELECT COUNT(*) AS cnt FROM ${sql.identifier(target.table)}
-            WHERE ${predicate} AND ${sql.identifier(column)} IS NOT NULL
-          `)
-          if (Number((rows[0] as { cnt: string }).cnt) > 0) {
-            residue.push(`${target.table}.${column}`)
-          }
-        } else {
-          const rows = await db.execute(sql`
-            SELECT COUNT(*) AS cnt FROM ${sql.identifier(target.table)}
-            WHERE ${predicate}
-              AND ${sql.identifier(column)} IS NOT NULL
-              AND ${sql.identifier(column)}::text NOT IN ('[]', 'null')
-          `)
-          if (Number((rows[0] as { cnt: string }).cnt) > 0) {
-            residue.push(`${target.table}.${column}`)
-          }
-        }
+        const live = value === 'NULL'
+          ? sql`${sql.identifier(column)} IS NOT NULL`
+          : sql`${sql.identifier(column)} IS NOT NULL AND ${sql.identifier(column)}::text NOT IN ('[]', 'null')`
+        if (await remains(target.table, sql`${predicate} AND ${live}`)) residue.push(`${target.table}.${column}`)
       }
     }
 

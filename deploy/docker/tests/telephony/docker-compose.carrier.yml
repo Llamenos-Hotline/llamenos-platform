@@ -43,6 +43,8 @@ services:
       - HOTLINE_NAME=Llámenos (E2E)
       - DEV_RESET_SECRET=test-reset-secret
       - TRUST_PROXY_HEADERS=true
+      # The test runner and the bridge connect from private addresses; no real proxy here (#4148).
+      - TRUSTED_PROXY_ADDRESSES=127.0.0.0/8,::1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16
       - "HMAC_SECRET=${HMAC_SECRET:?HMAC_SECRET is required}"
       - "SERVER_SECRET=${SERVER_SECRET:?SERVER_SECRET is required}"
       - "SERVER_KEK=${SERVER_KEK:?SERVER_KEK is required}"

@@ -36,6 +36,11 @@ PORT=3000
 # set it on any host where the app port is reachable without passing through
 # Caddy.
 TRUST_PROXY_HEADERS=true
+# ...and the header is believed only from Caddy's own address (#4148): Caddy is pinned to
+# caddy_web_ip on the declared llamenos-web network (roles/docker), so another container
+# on that network, or a process on the host reaching the loopback-published port, cannot
+# choose its own client address. The app refuses to boot with trust on and no address.
+TRUSTED_PROXY_ADDRESSES={{ caddy_web_ip }}
 {# pg_password is percent-encoded (filter_plugins/url_userinfo.py): postgres.js
    ends the URL authority at the first `/` or `?` before decoding, so a raw
    base64 password containing `/` would point the worker at a host named after

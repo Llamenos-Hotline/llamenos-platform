@@ -4,7 +4,7 @@ import {
   stopAuditChainVerifyWorker,
   AUDIT_CHAIN_BROKEN_EVENT,
 } from '../../lib/audit-chain-verify-worker'
-import type { AuditService, ChainVerificationResult } from '../../services/audit'
+import { PLATFORM_AUDIT_CHAIN_KEY, type AuditService, type ChainVerificationResult } from '../../services/audit'
 import type { IdentityService } from '../../services/identity'
 
 const VALID: ChainVerificationResult = { valid: true, totalEntries: 3, checkedEntries: 3 }
@@ -23,8 +23,8 @@ const BROKEN: ChainVerificationResult = {
 
 function setup(results: Record<string, ChainVerificationResult>) {
   const auditService = {
-    listChainHubIds: vi.fn(async () => Object.keys(results).map((k) => (k === 'platform' ? null : k))),
-    verifyFullChain: vi.fn(async (hubId: string | undefined) => results[hubId ?? 'platform']),
+    listChainHubIds: vi.fn(async () => Object.keys(results).map((k) => (k === PLATFORM_AUDIT_CHAIN_KEY ? null : k))),
+    verifyFullChain: vi.fn(async (hubId: string | undefined) => results[hubId ?? PLATFORM_AUDIT_CHAIN_KEY]),
   }
   const identityService = { emitSecurityEvent: vi.fn(async () => {}) }
   return {
@@ -41,7 +41,7 @@ describe('verifyAllAuditChains', () => {
   beforeEach(() => stopAuditChainVerifyWorker()) // clears the reported-break memory
 
   it('raises no event when every chain verifies', async () => {
-    const { opts, identityService } = setup({ 'hub-1': VALID, platform: VALID })
+    const { opts, identityService } = setup({ 'hub-1': VALID, [PLATFORM_AUDIT_CHAIN_KEY]: VALID })
 
     expect(await verifyAllAuditChains(opts)).toBe(0)
     expect(identityService.emitSecurityEvent).not.toHaveBeenCalled()
@@ -66,7 +66,7 @@ describe('verifyAllAuditChains', () => {
   })
 
   it('covers the platform chain (null hub id)', async () => {
-    const { opts, identityService } = setup({ platform: BROKEN })
+    const { opts, identityService } = setup({ [PLATFORM_AUDIT_CHAIN_KEY]: BROKEN })
 
     await verifyAllAuditChains(opts)
     expect(identityService.emitSecurityEvent).toHaveBeenCalledWith(
@@ -75,6 +75,19 @@ describe('verifyAllAuditChains', () => {
       null,
       expect.objectContaining({ hubId: null }),
     )
+  })
+
+  it('reports the platform chain and a hub named `platform` separately, even at the same entry', async () => {
+    const { opts, identityService } = setup({ [PLATFORM_AUDIT_CHAIN_KEY]: BROKEN, platform: BROKEN })
+
+    expect(await verifyAllAuditChains(opts)).toBe(2)
+    await verifyAllAuditChains(opts) // each keeps its own memory, so neither is raised again
+    expect(identityService.emitSecurityEvent).toHaveBeenCalledTimes(2)
+    for (const hubId of [null, 'platform']) {
+      expect(identityService.emitSecurityEvent).toHaveBeenCalledWith(
+        null, AUDIT_CHAIN_BROKEN_EVENT, null, expect.objectContaining({ hubId }),
+      )
+    }
   })
 
   it('does not re-report the same break on the next run, but reports a new one', async () => {

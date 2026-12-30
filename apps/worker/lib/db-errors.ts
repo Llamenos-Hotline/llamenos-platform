@@ -29,29 +29,34 @@ export function isDuplicateKeyError(e: unknown): boolean {
   return false
 }
 
-/**
- * The marker `hub_shred_write_guard` (the trigger on every table that holds a
- * format-1 envelope) puts in the message of the error it raises when a write
- * would leave an envelope on a shredded hub (#3666).
- */
-export const HUB_SHREDDED_WRITE_MARKER = 'LLAMENOS_HUB_SHREDDED'
-
-/**
- * Was this error the database refusing a write to a shredded hub? Checks the
- * `.cause` chain, because Drizzle wraps the driver's error and the driver's
- * wrapper does not always carry the server's SQLSTATE.
- */
-export function isHubShreddedWriteError(e: unknown): boolean {
+/** Does the error, or a cause of it, carry this SQLSTATE? Bun puts it on `errno`, postgres-js on `code`. */
+function hasSqlState(e: unknown, state: string): boolean {
   for (let err: unknown = e, depth = 0; err instanceof Error && depth < 5; err = (err as { cause?: unknown }).cause, depth++) {
-    if (err.message.includes(HUB_SHREDDED_WRITE_MARKER)) return true
+    const { code, errno } = err as { code?: unknown; errno?: unknown }
+    if (code === state || errno === state) return true
   }
   return false
 }
 
+/**
+ * The SQLSTATEs `hub_shred_refuse` raises (the function behind the triggers that
+ * guard every table a hub shred clears or deletes), and the error code of each.
+ */
+const HUB_SHRED_REFUSALS = [
+  ['LH409', 'hub_shredded'],
+  ['LH423', 'hub_shred_pending'],
+] as const
+
+/**
+ * Was this error the database refusing a write because of a hub shred, and which
+ * refusal? Matched by SQLSTATE only: Drizzle's message carries the query's
+ * parameters, so matching text would let what a caller sent choose the answer.
+ */
+export function hubShredWriteRefusal(e: unknown): (typeof HUB_SHRED_REFUSALS)[number][1] | null {
+  return HUB_SHRED_REFUSALS.find(([state]) => hasSqlState(e, state))?.[1] ?? null
+}
+
 /** PostgreSQL's `deadlock_detected`: the loser of a lock cycle, safe to retry in full. */
 export function isDeadlockError(e: unknown): boolean {
-  for (let err: unknown = e, depth = 0; err instanceof Error && depth < 5; err = (err as { cause?: unknown }).cause, depth++) {
-    if (/deadlock detected/i.test(err.message) || (err as { code?: string; errno?: string }).code === '40P01' || (err as { errno?: string }).errno === '40P01') return true
-  }
-  return false
+  return hasSqlState(e, '40P01')
 }

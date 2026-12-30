@@ -17,18 +17,24 @@ HOSTNAME_LABEL="{{ inventory_hostname | default(ansible_hostname) | default('lla
 # with llamenos_alerting_provider=ntfy and either of these unset.
 NTFY_URL="{{ llamenos_ntfy_url | default('') }}"
 NTFY_TOPIC="{{ llamenos_ntfy_topic | default('') }}"
-NTFY_TOKEN="{{ llamenos_ntfy_token | default('') }}"
+# Tokens reach curl through files of their own (`curl -H @file`), never its command
+# line: argv is readable by every account on the host. roles/alerting writes each
+# header file, 0400 for the user cron runs as, only when its token is set.
+NTFY_AUTH_HEADER="{{ app_dir ~ '/alerting/ntfy-auth-header' if (llamenos_ntfy_token | default('')) | length > 0 else '' }}"
 
 # ── Gotify ──────────────────────────────────────────────────────────
 GOTIFY_URL="{{ llamenos_gotify_url | default('') }}"
-GOTIFY_TOKEN="{{ llamenos_gotify_token | default('') }}"
+GOTIFY_AUTH_HEADER="{{ app_dir ~ '/alerting/gotify-auth-header' if (llamenos_gotify_token | default('')) | length > 0 else '' }}"
 
 # ── Email (msmtp) ──────────────────────────────────────────────────
 EMAIL_TO="{{ llamenos_alerting_email_to | default('') }}"
 EMAIL_FROM="{{ llamenos_alerting_email_from | default('alerts@llamenos.local') }}"
 
 # ── Webhook ─────────────────────────────────────────────────────────
-WEBHOOK_URL="{{ llamenos_alerting_webhook_url | default('') }}"
+# The URL can itself be the secret (chat incoming-webhook URLs), so, like the tokens
+# above, it never appears here or on curl's command line: roles/alerting writes it as
+# a `url = "..."` line in a 0400 curl config file, read with `curl --config`.
+WEBHOOK_URL_FILE="{{ app_dir ~ '/alerting/webhook-url' if (llamenos_alerting_webhook_url | default('')) | length > 0 else '' }}"
 
 # ── Tags ────────────────────────────────────────────────────────────
 ALERTING_TAGS="{{ llamenos_alerting_tags | default('llamenos') }}"
@@ -62,21 +68,22 @@ send_alert() {
         -H "Title: ${title}"
         -H "Priority: ${priority}"
         -H "Tags: ${tags}")
-      if [ -n "${NTFY_TOKEN}" ]; then
-        curl_args+=(-H "Authorization: Bearer ${NTFY_TOKEN}")
+      if [ -n "${NTFY_AUTH_HEADER}" ]; then
+        curl_args+=(-H "@${NTFY_AUTH_HEADER}")
       fi
       curl_args+=(-d "${message}" "${NTFY_URL}/${NTFY_TOPIC}")
       "${curl_args[@]}" >/dev/null 2>&1 || true
       ;;
 
     gotify)
-      if [ -n "${GOTIFY_URL}" ] && [ -n "${GOTIFY_TOKEN}" ]; then
+      if [ -n "${GOTIFY_URL}" ] && [ -n "${GOTIFY_AUTH_HEADER}" ]; then
         local gotify_priority=5
         [ "${priority}" = "urgent" ] && gotify_priority=8
         [ "${priority}" = "default" ] && gotify_priority=3
         [ "${priority}" = "low" ] && gotify_priority=1
         curl -sf --max-time 10 \
-          -X POST "${GOTIFY_URL}/message?token=${GOTIFY_TOKEN}" \
+          -X POST "${GOTIFY_URL}/message" \
+          -H "@${GOTIFY_AUTH_HEADER}" \
           -H "Content-Type: application/json" \
           -d "{\"title\": \"${title}\", \"message\": \"${message}\", \"priority\": ${gotify_priority}}" \
           >/dev/null 2>&1 || true
@@ -92,9 +99,9 @@ send_alert() {
       ;;
 
     webhook)
-      if [ -n "${WEBHOOK_URL}" ]; then
+      if [ -n "${WEBHOOK_URL_FILE}" ]; then
         curl -sf --max-time 10 \
-          -X POST "${WEBHOOK_URL}" \
+          -X POST --config "${WEBHOOK_URL_FILE}" \
           -H "Content-Type: application/json" \
           -d "{\"hostname\": \"${HOSTNAME_LABEL}\", \"title\": \"${title}\", \"message\": \"${message}\", \"priority\": \"${priority}\", \"tags\": \"${tags}\", \"timestamp\": \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\"}" \
           >/dev/null 2>&1 || true

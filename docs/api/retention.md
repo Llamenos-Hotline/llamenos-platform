@@ -58,7 +58,9 @@ older than the window and older than the newest entry. The newest entry (the tip
 that has been quiet for longer than its window keeps its last entry and the purge's own record chains to
 it. The purge takes the same per-chain lock as an append. `seq` never restarts: `audit_chain_heads`
 records the newest entry each chain has had, an append to a chain that is empty or whose tip is older than
-that record is refused (500), and `verifyChain` reports such a chain as invalid.
+that record is refused (500), and `verifyChain` reports such a chain as invalid. The purge deletes
+nothing from a chain it would refuse to append to, and counts it in
+`llamenos_retention_audit_failures_total`.
 
 ## Deletion (§5.1)
 
@@ -73,8 +75,15 @@ Retention, an admin's user delete and hub deletion delete in one order: provider
 
 ## Orphan report (R8)
 
-Platform operator only (`system:manage-instance`). Blobs live under `files/<file id>/` in one bucket, so
-the listing is platform-wide, paginated, and an orphan is a blob whose file id no `files` row names.
+Platform operator only (`system:manage-instance`). File blobs live in one bucket under two prefixes, and the
+report walks both, platform-wide and paginated:
+
+- `files/<file id>/…` (legacy): an orphan is a blob whose file id no `files` row names.
+- `hubs/<hub>/files/<file id>/…` (sealed, v2): an orphan is a blob whose hub and file id neither a `sealed_files`
+  row nor a `sealed_file_tombstones` row names. A tombstoned file's blobs are its collector's to delete.
+
+A page lists one prefix. `nextCursor` says which one it is in, so follow it until it is absent: the legacy
+pages come first, then the sealed ones, and a page may hold no blobs while more remain. An unknown cursor is a 400.
 
 - `GET /api/retention/orphans?cursor=&limit=` -> `{ orphanCount, orphanBytes, deletableCount, scanned, nextCursor? }`. Counts and bytes only; deletes nothing.
 - `POST /api/retention/orphans/delete` `{ cursor?, limit?, expectedDeletableCount }`: re-scans that page and

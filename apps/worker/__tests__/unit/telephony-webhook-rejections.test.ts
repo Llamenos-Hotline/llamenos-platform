@@ -16,6 +16,7 @@ import type { Services } from '@worker/services'
 import { HubNotFoundError, ServiceError } from '@worker/services/service-error'
 import '@worker/__tests__/mocks/llamenos-crypto-ffi'
 import { scrapeValue } from '@worker/__tests__/helpers/metrics-scrape'
+import { fromProxy, trustTestProxy } from '@worker/__tests__/helpers/trusted-proxy'
 import { resetWebhookRejectionDamping } from '@worker/telephony/webhook-rejection'
 
 vi.mock('@worker/lib/service-factories')
@@ -93,27 +94,26 @@ async function appFor(adapter: TelephonyAdapter, services: Services, env: Record
 }
 
 function post(app: Hono<AppEnv>, path: string, sourceIp: string, body: BodyInit = 'CallSid=CA-1&To=%2B15551234567', headers: Record<string, string> = {}) {
-  return app.request(path, {
+  return app.request(fromProxy(new Request(`http://localhost${path}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'X-Forwarded-For': sourceIp, ...headers },
     body,
     duplex: 'half',
-  } as RequestInit)
+  } as RequestInit)))
 }
 
 const kinds = (signal: ReturnType<typeof vi.fn>) => signal.mock.calls.map((call) => [call[0], call[1], call[2]])
 
 describe('telephony webhook rejections (#2330)', () => {
-  const prevTrust = process.env.TRUST_PROXY_HEADERS
+  let restoreProxyTrust: () => void
   beforeEach(() => {
-    process.env.TRUST_PROXY_HEADERS = 'true'
+    restoreProxyTrust = trustTestProxy()
     providerAuthMonitor.reset()
     vi.clearAllMocks()
   })
   afterEach(() => {
     vi.useRealTimers()
-    if (prevTrust === undefined) delete process.env.TRUST_PROXY_HEADERS
-    else process.env.TRUST_PROXY_HEADERS = prevTrust
+    restoreProxyTrust()
   })
 
   describe('bounded pre-auth work (amendment 4)', () => {

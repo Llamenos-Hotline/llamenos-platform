@@ -13,6 +13,7 @@ import { callerIsSuperAdmin, checkRoleGrant } from '../lib/hub-scope'
 import { isSuperAdmin, resolveHubRoleIds } from '@shared/permissions'
 import type { Context } from 'hono'
 import { revokeSipIdentityIfRoleless, revokeVolunteerSipIdentity } from '../telephony/registrar'
+import { erasedActorMarker } from '../lib/crypto'
 
 // Mounted twice: unscoped at /api/users and hub-scoped at /api/hubs/:hubId/users.
 // Under a hub, every read and write is confined to that hub's members.
@@ -353,7 +354,9 @@ users.delete('/:targetPubkey',
     // Best-effort: strip any per-volunteer SIP identity provisioned on our own
     // PBX (a no-op for vendor providers — nothing was ever issued there).
     await revokeVolunteerSipIdentity(services, c.env.SERVER_KEK, targetPubkey)
-    await audit(services.audit, 'userRemoved', pubkey, { target: targetPubkey }, undefined, hubId ?? null)
+    await audit(services.audit, 'userRemoved', pubkey, {
+      erasedActor: erasedActorMarker(targetPubkey, c.env.HMAC_SECRET),
+    }, undefined, hubId ?? null)
     return c.json({ ok: true })
   },
 )

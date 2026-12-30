@@ -3,7 +3,7 @@
 **Version:** 1.4
 **Date:** 2026-05-18
 
-Authoritative reference for all cryptographic primitives, key hierarchies, and protocols used in Llamenos. All crypto operations are implemented once in `packages/crypto/` (Rust), compiled to native (Tauri desktop), WASM (browser testing), and UniFFI (iOS/Android). There is no separate JS crypto implementation for production use.
+Authoritative reference for all cryptographic primitives, key hierarchies, and protocols used in Llamenos. All crypto operations are implemented once in `packages/crypto/` (Rust), compiled to native (Tauri desktop), UniFFI (iOS/Android) and a C-ABI `server` cdylib loaded by the Bun backend via `bun:ffi`. There is no WASM build. There is no separate JS crypto implementation for production use.
 
 **Related Documents**:
 - [Protocol Specification](../protocol/PROTOCOL.md) — Wire formats and API contracts
@@ -18,16 +18,15 @@ Authoritative reference for all cryptographic primitives, key hierarchies, and p
 
 | Primitive | Implementation | Usage |
 |-----------|---------------|-------|
-| **HPKE** (RFC 9180) | `hpke` crate 0.13 — DHKEM(X25519, HKDF-SHA256) + AES-256-GCM | All key wrapping (notes, messages, files, hub key, PUK, audit keys, recovery shares) |
-| **Ed25519** | `ed25519-dalek` v2 | Device signing keys, auth tokens, sigchain signatures, device wipe authorizations |
-| **X25519** | `x25519-dalek` v2 | Device encryption keys, HPKE decapsulation |
+| **HPKE** (RFC 9180) | `hpke` crate 0.15 — DHKEM(X25519, HKDF-SHA256) + AES-256-GCM | All key wrapping (notes, messages, files, hub key, PUK, audit keys, recovery shares) |
+| **Ed25519** | `ed25519-dalek` v3 | Device signing keys, auth tokens, sigchain signatures, device wipe authorizations |
+| **X25519** | `x25519-dalek` v3 | Device encryption keys, HPKE decapsulation |
 | **AES-256-GCM** | `aes-gcm` 0.10 | Symmetric encryption (items_key, CLKR chain links, HPKE AEAD, audit log details) |
 | **HKDF-SHA256** | `hkdf` 0.12 | Key derivation with domain separation, SAS emoji derivation |
 | **Argon2id** | `argon2` crate — 64MB memory, 3 iterations, 4 parallelism | PIN/passphrase-to-KEK derivation for device key storage (replaces PBKDF2) |
 | **HMAC-SHA256** | `hmac` 0.12 | Phone/IP hashing, blind index generation, PUK subkey derivation |
 | **SHA-256** | `sha2` 0.10 | Hashing, hash-chained audit logs, User-Agent hashing in audit, Shamir share commitments |
 | **Shamir Secret Sharing** | `packages/crypto/src/shamir.rs` — GF(2^8) polynomial, AES irreducible polynomial 0x11B | Recovery group key splitting (EP09): splits recovery PUK seed into N shares, K-of-N threshold reconstruct |
-| **BIP-340 Schnorr** | `k256` 0.13 (legacy) | WebSocket event signing only — being phased out for non-WebSocket auth |
 
 ### New Modules (EP01–EP09)
 
@@ -35,17 +34,12 @@ Authoritative reference for all cryptographic primitives, key hierarchies, and p
 |--------|------|---------|
 | **Shamir Secret Sharing** | `packages/crypto/src/shamir.rs` | GF(2^8) threshold secret sharing for recovery groups (K-of-N, K∈[2,5], N∈[3,5]). Constraints: `threshold ≤ total`. Random coefficients from OS CSPRNG; evaluation points 1-indexed (x=0 is the secret). SHA-256 commitments for tamper detection. Secret bytes zeroized after splitting. |
 | **Audit Key** | `packages/crypto/src/audit_key.rs` | Per-user symmetric key (32 bytes, AES-256-GCM) encrypting the `details` JSONB field in audit log entries. HPKE-wrapped to each admin's X25519 pubkey (`LABEL_AUDIT_USER_KEY_WRAP`). On account erasure, the `audit_user_keys` row is deleted — crypto-shredding renders all associated audit details permanently undecryptable. |
-| **SAS Emoji Verification** | `packages/crypto/src/sas.rs` | Seven emoji indices (0-63) derived from two Ed25519 device pubkeys and a session nonce via HKDF-SHA256 (`LABEL_SAS_DERIVE`). Used for out-of-band device identity verification (EP02). Canonical ordering `min(pk_a, pk_b) ∥ max(pk_a, pk_b) ∥ nonce` prevents role-confusion attacks. |
+| **SAS Emoji Verification** | `packages/crypto/src/sas.rs` | Ten emoji indices (0-255) derived from two Ed25519 device pubkeys and a session nonce via HKDF-SHA256 (`LABEL_SAS_DERIVE`). Used for out-of-band device identity verification (EP02). Canonical ordering `min(pk_a, pk_b) ∥ max(pk_a, pk_b) ∥ nonce` prevents role-confusion attacks. |
 | **Erasure** | `packages/crypto/src/erasure.rs` | Crypto-shredding helpers: wipes key material on account erasure and device wipe. `LABEL_ERASURE_OVERRIDE_SIG` and `LABEL_DEVICE_WIPE_SIG` authenticate emergency override and wipe authorization signatures respectively. |
 
-### Legacy Primitives (Scheduled for Removal)
+### Legacy Primitives
 
-| Primitive | File | Replacement | Status |
-|-----------|------|-------------|--------|
-| secp256k1 ECIES | `ecies.rs` | HPKE (RFC 9180) | Phase 6 removal planned |
-| PBKDF2-SHA256 (device key storage) | `encryption_legacy.rs` | Argon2id | Superseded; legacy blobs migrate on next PIN unlock |
-| Schnorr auth tokens (secp256k1) | `auth_legacy.rs` | Ed25519 auth tokens | Legacy path retained for migration |
-| secp256k1 keypairs / bech32 nsec | `keys_legacy.rs` | Ed25519/X25519 device keys | Legacy path retained for migration |
+Removed. secp256k1 ECIES, PBKDF2 key storage, Schnorr auth tokens and bech32 nsec keys are gone from the crate (`ecies.rs`, `encryption_legacy.rs`, `auth_legacy.rs` and `keys_legacy.rs` no longer exist); there are no legacy fallbacks.
 
 ---
 
@@ -132,7 +126,7 @@ Device private keys are stored encrypted at rest on each platform:
 
 | Platform | Storage | Encryption |
 |----------|---------|------------|
-| Desktop (Tauri) | Tauri Store (plugin-store) | Argon2id (64MB/3/4) → AES-256-GCM |
+| Desktop (Tauri) | Owner-only 0600 file, written atomically (`apps/desktop/src/vault.rs`) | Argon2id (64MB/3/4) → AES-256-GCM |
 | iOS | Keychain (kSecAttrAccessibleWhenUnlockedThisDeviceOnly) | Argon2id → AES-256-GCM + Secure Enclave |
 | Android | EncryptedSharedPreferences (Keystore-backed) | Argon2id → AES-256-GCM + Android Keystore |
 
@@ -230,6 +224,7 @@ All domain separation labels are defined in `packages/protocol/crypto-labels.jso
 | 77–79 | Role/hub/team encryption | `LABEL_PLATFORM_ROLE_NAME_ENCRYPT`, `LABEL_PLATFORM_ROLE_DESC_ENCRYPT`, `LABEL_HUB_ROLE_ENCRYPT` |
 | 80 | SAS emoji (EP02) | `LABEL_SAS_DERIVE` |
 | 85–87 | Org structure encryption | `LABEL_TEAM_ENCRYPT`, `LABEL_TAG_ENCRYPT`, `LABEL_ENTITY_TYPE_DEFINITION` |
+| 137 | Erased-actor marker | `HMAC_ERASED_ACTOR_PREFIX` (server-keyed HMAC of a deleted account's pubkey, so it stays erased) |
 
 **Rule**: Never use raw string literals for crypto contexts. Always use the generated label constants.
 
@@ -403,7 +398,7 @@ The server has two cryptographically independent keys derived from `SERVER_SECRE
 
 | Key | Derivation label | Usage |
 |-----|-----------------|-------|
-| WebSocket signing key | `LABEL_SERVER_NOSTR_KEY` | Signing published WebSocket events (Ed25519/Schnorr) |
+| WebSocket signing key | `LABEL_SERVER_NOSTR_KEY` | Signing published WebSocket events (Ed25519) |
 | Event encryption key | `LABEL_SERVER_EVENT_ENCRYPTION_KEY` | Encrypting event content (AES-256-GCM) |
 
 Using separate labels means a signing key compromise does not compromise content confidentiality, and vice versa. This separation was introduced as the H1 hardening fix.
@@ -428,10 +423,10 @@ Values are canonicalized (lowercase + NFKD + strip diacritics) before indexing. 
 
 | Target | Build | Key Storage | Private Key Access |
 |--------|-------|-------------|-------------------|
-| **Desktop (Tauri)** | Native Rust, linked via `apps/desktop/Cargo.toml` path dep | Tauri Store (plugin-store) | Rust `CryptoState` — never enters webview |
+| **Desktop (Tauri)** | Native Rust, linked via `apps/desktop/Cargo.toml` path dep | 0600 vault file (`apps/desktop/src/vault.rs`) | Rust `CryptoState` — never enters webview |
 | **iOS** | UniFFI XCFramework via `build-mobile.sh ios` | iOS Keychain | Static `MobileState` in Rust — never crosses to Swift |
 | **Android** | UniFFI JNI `.so` via `build-mobile.sh android` | EncryptedSharedPreferences | Static `MobileState` in Rust — never crosses to Kotlin |
-| **WASM** | `wasm-bindgen` (test builds only) | Browser memory | JS string (inherently unzeroizable — test only) |
+| **Server (Bun)** | `cdylib --features server` via `bun:ffi` | n/a | hex `String` returned across FFI (caller owns the copy) |
 
 ### Zeroization
 
@@ -441,7 +436,6 @@ Values are canonicalized (lowercase + NFKD + strip diacritics) before indexing. 
 - Library state: `aes` is built with its `zeroize` feature (wipes the expanded AES key schedule — a full copy of the key — of every AEAD call) and `argon2` with its `zeroize` feature (wipes the PIN-derived working memory). `tests/zeroize_key_material.rs` fails to compile if either is dropped.
 - Not wiped, by construction: `hmac`/`hkdf` internal key pads (no zeroize support in the pinned versions), and any secret returned across the UniFFI / `bun:ffi` boundary as a hex `String` (the caller owns that copy).
 - Desktop `CryptoState` zeroizes on session lock
-- WASM target cannot zeroize JS strings — acceptable for test builds only
 
 ---
 
@@ -472,21 +466,21 @@ Separate from provisioning SAS, the emoji verification flow is used to confirm t
      ikm    = min(pk_a, pk_b) ∥ max(pk_a, pk_b) ∥ nonce,
      salt   = <empty>,
      info   = LABEL_SAS_DERIVE,
-     length = 7 bytes
+     length = 10 bytes
    )
    ```
-3. Each byte maps to an index 0-63, selecting an emoji from the 64-entry table (animals, plants, celestial objects)
-4. Both parties display the same 7-emoji sequence; user visually confirms they match
+3. Each byte maps directly to an index 0-255, selecting an emoji from the 256-entry table (animals, plants, food, objects, transport, symbols, and more). There is no modular bias: the table is exactly 256 entries
+4. Both parties display the same 10-emoji sequence; user visually confirms they match
 
 ### Security Properties
 
 - **Canonical ordering**: `min(pk) ∥ max(pk)` prevents role-confusion attacks — both parties produce the same input regardless of which initiated the session
-- **64-entry table**: 7 indices from 64 emoji = 42 bits of entropy (264 trillion possible sequences)
+- **256-entry table**: 10 indices from 256 emoji = 80 bits of entropy (256^10 ≈ 1.2 × 10^24 possible sequences)
 - **Out-of-band**: Comparison must happen over a trusted channel (in-person, video call) — the protocol cannot verify itself
 
 ### Emoji Table
 
-The 64-entry table is defined as a constant in `packages/crypto/src/sas.rs` (`SAS_EMOJI_TABLE`). The table uses unambiguous emoji with distinct appearances (no lookalikes). Generated constants are available in all platforms via codegen.
+The 256-entry table is defined as a constant in `packages/crypto/src/sas.rs` (`SAS_EMOJI_TABLE`). The table uses unambiguous emoji with distinct appearances (no lookalikes). Generated constants are available in all platforms via codegen.
 
 ---
 
@@ -508,11 +502,12 @@ Message bound to: `timestamp_ms || method || path`. Validated with 5-minute wind
 
 | Crate | Version | Audit Status |
 |-------|---------|-------------|
-| `hpke` | 0.13 | RustCrypto ecosystem, widely reviewed |
-| `ed25519-dalek` | 2 | Audited, constant-time |
-| `x25519-dalek` | 2 | Audited, constant-time |
+| `hpke` | 0.15 | RustCrypto ecosystem, widely reviewed |
+| `ed25519-dalek` | 3 | Audited, constant-time |
+| `x25519-dalek` | 3 | Audited, constant-time |
+| `x-wing` | 0.1.1 | Hybrid post-quantum KEM (X25519 + ML-KEM) |
+| `argon2` | 0.6 | RustCrypto |
 | `aes-gcm` | 0.10 | RustCrypto, AES-NI hardware acceleration |
-| `k256` | 0.13 | Legacy secp256k1, RustCrypto |
 
 All dependencies use `Cargo.lock` for reproducible builds. The `packages/crypto/` crate is the single audit target for all cryptographic operations across all platforms.
 

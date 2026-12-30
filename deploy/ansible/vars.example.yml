@@ -398,6 +398,17 @@ asterisk_internal_ip: "172.30.255.10"
 # The SIP edge's address on that network, pinned for the same reason: the PBX's
 # SIP ACL refuses every other address on it. Inside the subnet, outside the range.
 kamailio_internal_ip: "172.30.255.11"
+# The address Caddy is pinned to on the llamenos-web network (the one it shares with the
+# app), and that network's subnet (#4148). The app believes X-Forwarded-For only from this
+# address (TRUSTED_PROXY_ADDRESSES), so no other container on the network, and nothing that
+# reaches the app port some other way, can choose its own client address. Same shape as the
+# llamenos-internal addressing above: inside the daemon's 172.30.0.0/16 pool, next to it.
+# Unpinned containers are handed addresses only from the upper half, so none of them can
+# land on Caddy's. Change them TOGETHER; an existing llamenos-web keeps its old addressing
+# until recreated — roles/docker says how.
+llamenos_web_subnet: "172.30.254.0/24"
+llamenos_web_ip_range: "172.30.254.128/25"
+caddy_web_ip: "172.30.254.10"
 # The one address a TURN relay may send to. Leave it at Asterisk's.
 turn_media_peer_ip: "{{ asterisk_internal_ip }}"
 

@@ -9,7 +9,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import { validateConfig as validateConfigWithFiles } from '@worker/lib/config'
-import { buildAllowedOrigins, configuredOrigins, TAURI_ORIGINS } from '@worker/lib/allowed-origins'
+import { buildAllowedOrigins, configuredOrigins, invalidConfiguredOrigins, isAllowedOrigin, isValidOrigin, TAURI_ORIGINS } from '@worker/lib/allowed-origins'
 import { secretFiles } from '../helpers/secret-files'
 
 const validateConfig = (env: Parameters<typeof validateConfigWithFiles>[0]) =>
@@ -43,6 +43,90 @@ describe('buildAllowedOrigins', () => {
     expect(origins.has('https://b.example')).toBe(true)
     expect(origins.has('*')).toBe(false)
     expect(origins.size).toBe(TAURI_ORIGINS.length + 2)
+  })
+})
+
+// #4148: `null` is the origin a browser sends from a sandboxed iframe, a file:// page
+// or a data: document. Allowing it would grant credentialed CORS to any page an
+// attacker can sandbox.
+describe('only plain http(s) origins are allowed', () => {
+  it.each(['null', 'NULL', '*', 'file://', 'file:///tmp/x', 'data:text/html,x', 'javascript:alert(1)',
+    'https://a.example/', 'https://a.example/path', 'https://a.example?x=1', 'https://a.example#x', 'https://A.example',
+    'https://user@a.example', 'a.example', 'https://'])('refuses %j', (entry) => {
+    expect(isValidOrigin(entry)).toBe(false)
+    expect(configuredOrigins({ CORS_ALLOWED_ORIGINS: entry })).toEqual([])
+    expect(buildAllowedOrigins({ CORS_ALLOWED_ORIGINS: entry }).has(entry)).toBe(false)
+  })
+
+  it.each(['https://a.example', 'https://a.example:8443', 'http://localhost:3000', 'https://[2001:db8::1]'])('accepts %s', (entry) => {
+    expect(isValidOrigin(entry)).toBe(true)
+    expect(configuredOrigins({ CORS_ALLOWED_ORIGINS: entry })).toEqual([entry])
+  })
+
+  it('never grants a request from the null origin, even when it is listed', () => {
+    const production = { ENVIRONMENT: 'production', CORS_ALLOWED_ORIGINS: 'null,https://a.example' }
+    expect(isAllowedOrigin('null', production)).toBe(false)
+    expect(isAllowedOrigin('https://a.example', production)).toBe(true)
+    // …nor in development with no list, where localhost origins are admitted.
+    expect(isAllowedOrigin('null', { ENVIRONMENT: 'development' })).toBe(false)
+  })
+
+  it('reports the entries it dropped', () => {
+    expect(invalidConfiguredOrigins({ CORS_ALLOWED_ORIGINS: 'https://a.example, null, *, https://b.example/' }))
+      .toEqual(['null', '*', 'https://b.example/'])
+  })
+})
+
+describe('validateConfig: CORS_ALLOWED_ORIGINS holds only valid origins in production (#4148)', () => {
+  it('refuses a list that names null, a wildcard or a path next to a valid origin', () => {
+    for (const value of ['https://a.example,null', 'https://a.example,*', 'https://a.example,https://a.example/path']) {
+      expect(() => validateConfig(env({ CORS_ALLOWED_ORIGINS: value })), value)
+        .toThrow(/not a plain http\(s\) origin/)
+    }
+  })
+
+  it('names the offending entries', () => {
+    expect(() => validateConfig(env({ CORS_ALLOWED_ORIGINS: 'https://a.example,null' }))).toThrow(/: null\./)
+  })
+
+  it('does not refuse outside production', () => {
+    expect(() => validateConfig(env({ ENVIRONMENT: 'staging', CORS_ALLOWED_ORIGINS: 'https://a.example,null' }))).not.toThrow()
+  })
+})
+
+describe('validateConfig: TRUSTED_PROXY_ADDRESSES (#4148)', () => {
+  const production = (extra: Record<string, string> = {}) =>
+    env({ CORS_ALLOWED_ORIGINS: 'https://app.hotline.example', ...extra })
+
+  it('refuses production with proxy trust on and no proxy address named', () => {
+    for (const value of [undefined, '', '  ,  ']) {
+      const extra: Record<string, string> = { TRUST_PROXY_HEADERS: 'true' }
+      if (value !== undefined) extra.TRUSTED_PROXY_ADDRESSES = value
+      expect(() => validateConfig(production(extra)), String(value)).toThrow(/TRUST_PROXY_HEADERS=true needs TRUSTED_PROXY_ADDRESSES/)
+    }
+  })
+
+  it('boots with proxy trust on and a proxy address, IPv4, IPv6 or CIDR', () => {
+    for (const value of ['172.30.254.10', '10.42.0.0/16, 2001:db8:1::/48', '::1']) {
+      expect(() => validateConfig(production({ TRUST_PROXY_HEADERS: 'true', TRUSTED_PROXY_ADDRESSES: value })), value).not.toThrow()
+    }
+  })
+
+  it('boots with proxy trust off and no list', () => {
+    expect(() => validateConfig(production())).not.toThrow()
+    expect(() => validateConfig(production({ TRUST_PROXY_HEADERS: 'false' }))).not.toThrow()
+  })
+
+  it('refuses an entry that is not an address or CIDR, whatever the switch says', () => {
+    for (const trust of ['true', 'false']) {
+      expect(() => validateConfig(production({ TRUST_PROXY_HEADERS: trust, TRUSTED_PROXY_ADDRESSES: '172.30.254.10,caddy' })), trust)
+        .toThrow(/not an IP address or CIDR: caddy/)
+    }
+    expect(() => validateConfig(production({ TRUSTED_PROXY_ADDRESSES: '10.0.0.0/33' }))).toThrow(/not an IP address or CIDR/)
+  })
+
+  it('only warns outside production', () => {
+    expect(() => validateConfig(env({ ENVIRONMENT: 'development', TRUST_PROXY_HEADERS: 'true' }))).not.toThrow()
   })
 })
 

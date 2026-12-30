@@ -850,6 +850,106 @@ def check_healthcheck_token_off_argv(
     return failures
 
 
+def check_alerting_token_off_argv(
+    repo_root: Path,
+    script: Path,
+    canaries: dict[str, str],
+) -> list[str]:
+    """The cron alerting script's secrets never reach curl's command line (#4146, #4184).
+
+    The same rule as check_healthcheck_token_off_argv, for the script that runs on
+    the host as the deploy user. It has two tokens (ntfy, Gotify), so each gets its
+    own 0400 header file, owned by that user and read with `curl -H @file`. The
+    webhook URL is a secret of the same kind (chat incoming-webhook URLs carry it in
+    the path), so it gets a 0400 curl config file holding one `url = "..."` line,
+    read with `curl --config`.
+    `canaries` maps a fixture var to the value the full scenario plants; values are
+    only ever tested for presence, and no message below carries one.
+    """
+    failures: list[str] = []
+    tasks = _role_tasks(repo_root, "alerting")
+    for name in (
+        "Write the ntfy auth header",
+        "Write the Gotify auth header",
+        "Write the webhook URL",
+    ):
+        task = next((t for t in tasks if t.get("name") == name), None)
+        if task is None:
+            failures.append(f"roles/alerting: no `{name}` task")
+            continue
+        copy = task["ansible.builtin.copy"]
+        mode = str(copy.get("mode"))
+        if mode not in PRIVATE_FILE_MODES:
+            failures.append(
+                f"roles/alerting: `{name}` is mode {mode!r}, not one of "
+                f"{sorted(PRIVATE_FILE_MODES)}: the token would be readable by other accounts"
+            )
+        if copy.get("owner") != "{{ deploy_user }}":
+            failures.append(
+                f"roles/alerting: `{name}` is not owned by deploy_user, the account the cron "
+                "job runs as, so curl could not read it"
+            )
+        if task.get("no_log") is not True:
+            failures.append(
+                f"roles/alerting: `{name}` lacks `no_log: true`, so the token would print in "
+                "the play's diff output"
+            )
+    webhook_task = next((t for t in tasks if t.get("name") == "Write the webhook URL"), None)
+    if webhook_task is not None and not re.match(
+        r'url = "', str(webhook_task["ansible.builtin.copy"].get("content", ""))
+    ):
+        failures.append(
+            "roles/alerting: `Write the webhook URL` does not write a `url = \"...\"` line, "
+            "which is what `curl --config` reads the URL from"
+        )
+
+    unset = sorted(var for var, value in canaries.items() if not value)
+    if unset:
+        failures.append(
+            f"scripts/full-scenario.extra-vars.json must set {', '.join(unset)}, or the "
+            "alerting checks below prove nothing"
+        )
+        return failures
+    if not script.is_file():
+        return [*failures, f"alerting script: rendered file {script} does not exist"]
+
+    text = script.read_text()
+    for var, canary in canaries.items():
+        if canary in text:
+            failures.append(
+                f"alerting script: the value of {var} is written into {script}; it belongs in "
+                "its 0400 file only, read by curl with `-H @file` (tokens) or `--config` (webhook URL)"
+            )
+    code = "\n".join(l for l in text.splitlines() if not l.lstrip().startswith("#"))
+    if re.search(r"authorization|x-gotify-key|[?&]token=", code, re.I):
+        failures.append(
+            f"alerting script: an auth header or `token=` query is spelled out in {script}, "
+            "which puts a token on curl's command line"
+        )
+    for var, filename in (
+        ("NTFY_AUTH_HEADER", "ntfy-auth-header"),
+        ("GOTIFY_AUTH_HEADER", "gotify-auth-header"),
+    ):
+        declared = re.search(rf'^{var}="[^"]*/alerting/{filename}"$', code, re.M)
+        if not declared or f'-H "@${{{var}}}"' not in code:
+            failures.append(
+                f"alerting script: no curl reads its auth header from alerting/{filename} with "
+                f'`-H "@${{{var}}}"` in {script}'
+            )
+    declared = re.search(r'^WEBHOOK_URL_FILE="[^"]*/alerting/webhook-url"$', code, re.M)
+    if not declared or '--config "${WEBHOOK_URL_FILE}"' not in code:
+        failures.append(
+            "alerting script: no curl reads the webhook URL from alerting/webhook-url with "
+            f'`--config "${{WEBHOOK_URL_FILE}}"` in {script}'
+        )
+    if re.search(r"\$\{?WEBHOOK_URL\b", code):
+        failures.append(
+            f"alerting script: {script} expands a WEBHOOK_URL variable, which puts the URL on "
+            "curl's command line"
+        )
+    return failures
+
+
 # The ranges a TURN relay must never send to (#2136). A volunteer holds working
 # credentials and coturn runs on the host network, so each of these is a way to
 # reach the docker bridges, the host or the cloud metadata service through a
@@ -1161,6 +1261,7 @@ RENDER_FILES = {
     "prometheus_compose_full": "llamenos-check-compose-prometheus-full.yml",
     "healthcheck_sh_full": "llamenos-check-healthcheck-sh-full.sh",
     "healthcheck_compose_full": "llamenos-check-compose-healthcheck-full.yml",
+    "alert_functions_full": "llamenos-check-alert-functions-full.sh",
     "compose_app_full": "llamenos-check-compose-app-full.yml",
     "compose_monolithic_full": "llamenos-check-compose-monolithic-full.yml",
     "compose_monolithic_base": "llamenos-check-compose-monolithic.yml",
@@ -1530,6 +1631,32 @@ def run_checks(repo_root: Path, renders: SimpleNamespace) -> int:
         print(
             "[check-required-env] OK   the token is in neither the script nor its compose file, "
             "and every authenticated curl reads its header from the mounted 0400 file"
+        )
+
+    print(
+        "\n[check-required-env] Alerting secrets (#4146, #4184): the ntfy and Gotify tokens and the "
+        "webhook URL reach curl through 0400 files, never its command line:"
+    )
+    full_scenario = json.loads(
+        (repo_root / "deploy/ansible/scripts/full-scenario.extra-vars.json").read_text()
+    )
+    alerting_failures = check_alerting_token_off_argv(
+        repo_root,
+        script=renders.alert_functions_full,
+        canaries={
+            var: str(full_scenario.get(var, ""))
+            for var in (
+                "llamenos_ntfy_token",
+                "llamenos_gotify_token",
+                "llamenos_alerting_webhook_url",
+            )
+        },
+    )
+    failures.extend(alerting_failures)
+    if not alerting_failures:
+        print(
+            "[check-required-env] OK   no token or webhook URL is in the script, and every "
+            "authenticated curl reads it from a 0400 file"
         )
 
     print(

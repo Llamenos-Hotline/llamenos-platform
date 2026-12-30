@@ -3067,14 +3067,14 @@ pub fn server_call_json(request_json: &str) -> Result<String, CryptoError> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::hub_chain::tests::{
         bundle_body, current_genesis_body, device, head_of, pk, user_chain, Builder, ADMIN_PERMS,
     };
     use crate::sigchain::{create_sigchain_link, sign_device_pop, SigchainLink, DEVICE_KEM_FORMAT};
 
-    const HUB: &str = "0b7c5a1e-2d4f-4c8a-9e1b-3f6d2a7c9e0f";
+    pub(crate) const HUB: &str = "0b7c5a1e-2d4f-4c8a-9e1b-3f6d2a7c9e0f";
 
     fn with_second_device(first: &DeviceSecrets, second: &DeviceSecrets) -> Vec<SigchainLink> {
         let mut chain = user_chain(first);
@@ -3105,7 +3105,7 @@ mod tests {
         chain
     }
 
-    struct World {
+    pub(crate) struct World {
         b: Builder,
         users: Vec<Vec<SigchainLink>>,
     }
@@ -3122,7 +3122,7 @@ mod tests {
         }
     }
 
-    fn purpose(subject: &str) -> GroupRef {
+    pub(crate) fn purpose(subject: &str) -> GroupRef {
         GroupRef {
             group: None,
             kind: Some("purpose".into()),
@@ -3775,12 +3775,12 @@ mod tests {
         chain
     }
 
-    const SMS: &str = "perm:conversations:claim-sms";
+    pub(crate) const SMS: &str = "perm:conversations:claim-sms";
 
     /// A hub with an admin (one device) and a responder `r` whose chain is
     /// `cr`; `admin` and the sms responders exist and every device holds its
     /// grants. Returns the world and the two keyrings.
-    fn responder_world(
+    pub(crate) fn responder_world(
         admin: &DeviceSecrets,
         resp: &DeviceSecrets,
         cr: &[SigchainLink],

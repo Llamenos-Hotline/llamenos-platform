@@ -3,7 +3,8 @@
 # too. An empty SHA selects the newest first-parent main commit with green
 # full-regression evidence; an explicit SHA selects that exact main ancestor.
 # Knope creates one version and
-# changelog commit on that selected commit. A human reviews and squash-merges
+# changelog commit on that selected commit, using main's release tooling
+# (knope.toml, scripts/release/), not the selected commit's copy (#4193). A human reviews and squash-merges
 # the release PR, then dispatches release.yml on main at the resulting squash
 # commit. Tagging that reachable main commit keeps later release baselines correct.
 #
@@ -132,12 +133,47 @@ jobs:
           MAIN_REF: origin/main
         run: bun scripts/release/exact-release.ts select
 
+      # The release tooling is main's, as this workflow file is; see the step
+      # after the checkout below.
+      - name: Record the release tooling commit
+        id: tooling
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
       - name: Checkout the selected tested commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ steps.select.outputs.green_sha }}
           fetch-depth: 0
           token: ${{ secrets.RELEASE_BOT_TOKEN }}
+
+      # The tested commit decides WHAT is released: its code, its history since
+      # the last tag, its versioned files. HOW the release is prepared (the
+      # release-notes rule, the `[package.retitled_commits]` corrections, the
+      # knope workflow) is main's, like this workflow file. The selected commit
+      # is often older than main, and running ITS copy of the tooling meant a fix
+      # to it, or a retitle added to clear a `check` failure, did nothing until a
+      # newer commit went release-ready: #4194 fixed the notes for a description
+      # starting with `#`, and every run still failed on 35ae413b7 (#4193).
+      # Restored into the working tree only, never the index: PrepareRelease
+      # stages just the files it rewrites and knope commits only the index, so
+      # the release commit carries none of this (release.yml's validate refuses
+      # a release commit that is not a pure version bump).
+      - name: Run main's release tooling on the tested commit
+        env:
+          TOOLING_SHA: ${{ steps.tooling.outputs.sha }}
+        run: |
+          set -euo pipefail
+          if ! [[ "${TOOLING_SHA}" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::No release tooling commit was recorded (got '${TOOLING_SHA}')."
+            exit 1
+          fi
+          git restore --source="${TOOLING_SHA}" --worktree -- knope.toml scripts/release
+          if ! git diff --cached --quiet; then
+            echo "::error::Restoring the release tooling staged changes; the release commit would carry them."
+            exit 1
+          fi
+          echo "Release tooling from ${TOOLING_SHA} on tested commit $(git rev-parse HEAD):"
+          git diff --stat
 
       # The release being built on: the same tag PrepareRelease works from.
       - name: Record the last release tag

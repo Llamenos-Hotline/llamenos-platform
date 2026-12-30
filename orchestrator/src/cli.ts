@@ -25,6 +25,7 @@ import {
 } from './engines.js'
 import { verifyMechanical, type VerifyReport } from './verify.js'
 import { secondOpinion, postReview } from './review.js'
+import { readPrChange, waitForNewHead } from './pr-change.js'
 import { IN_VERIFICATION_ENV } from './verification-guards.js'
 import {
   runVerifyCi,
@@ -766,10 +767,6 @@ async function runMergeHoldCommand(rest: readonly string[]): Promise<number> {
   return 0
 }
 
-async function prDiff(pr: string): Promise<string> {
-  return gh(['pr', 'diff', pr])
-}
-
 async function commentOnIssue(itemId: string, body: string): Promise<void> {
   await gh(['issue', 'comment', itemId, '--body', body])
 }
@@ -1132,7 +1129,8 @@ async function runTick(): Promise<number> {
     relabelLane,
     dispatch: realDispatch,
     verifyMechanical,
-    prDiff,
+    prChange: (pr) => readPrChange(pr),
+    waitForNewHead: (pr, rejected) => waitForNewHead(pr, rejected),
     secondOpinion,
     postReview,
     commentOnPr,

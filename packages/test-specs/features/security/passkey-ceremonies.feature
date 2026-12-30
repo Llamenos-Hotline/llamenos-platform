@@ -66,7 +66,7 @@ Feature: Registering and signing in with a passkey
   Scenario: A registration's user handle is not derived from the member's public key
     Given a member without a passkey
     When the member asks to register a passkey
-    And the member's account is removed and created again with the same public key
+    And the member's stored user handle is cleared
     And the member asks to register a passkey
     Then the member's two registrations carry different user handles
 

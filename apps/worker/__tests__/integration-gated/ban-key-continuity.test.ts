@@ -36,6 +36,7 @@ import { hubScope, PLATFORM_SCOPE } from '@shared/owner-scope'
 import bansRoutes from '../../routes/bans'
 import platformBansRoutes from '../../routes/platform-bans'
 import type { AppEnv, Env } from '../../types'
+import * as schema from '../../db/schema'
 import { freshHubDb } from './hub-shred-helpers'
 
 vi.mock('@llamenos/crypto/ffi', async () => await import('../mocks/llamenos-crypto-ffi'))
@@ -50,6 +51,10 @@ const SERVER_KEK = 'c'.repeat(64)
 const KEY = 'e'.repeat(64)
 const REPLACEMENT_KEY = 'f'.repeat(64)
 const ADMIN = 'ad'.repeat(32)
+// The acting admin is a real account: an audit append for an actor with no user row is refused (#3672).
+beforeAll(async () => {
+  await fresh.db.insert(schema.users).values({ pubkey: ADMIN }).onConflictDoNothing()
+})
 const HUB = 'hub-continuity'
 const OTHER_HUB = 'hub-other'
 const NUMBER = '+12125550187'

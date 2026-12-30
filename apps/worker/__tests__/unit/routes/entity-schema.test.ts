@@ -175,11 +175,28 @@ describe('entity-schema routes', () => {
       const getEntityTypesSpy = vi.fn().mockResolvedValue({ entityTypes: [] })
       const { app } = createTestApp({
         permissions: ['cases:read-own'],
+        hubId: 'hub-1',
         serviceMock: { entitySchema: { getEntityTypes: getEntityTypesSpy } },
       })
 
       const res = await app.request('/cms/entity-types')
       expect(res.status).toBe(200)
+      expect(getEntityTypesSpy).toHaveBeenCalledWith('hub-1')
+    })
+
+    // #3683: a request that names no hub used to reach the service with `undefined`, which
+    // dropped the hub filter and answered with EVERY hub's case schemas.
+    it('refuses a list that names no hub, and never asks the service', async () => {
+      const getEntityTypesSpy = vi.fn().mockResolvedValue({ entityTypes: [{ id: 'et-other-hub' }] })
+      const { app } = createTestApp({
+        permissions: ['*'],
+        serviceMock: { entitySchema: { getEntityTypes: getEntityTypesSpy } },
+      })
+
+      const res = await app.request('/cms/entity-types')
+      expect(res.status).toBe(400)
+      expect(await res.text()).not.toContain('et-other-hub')
+      expect(getEntityTypesSpy).not.toHaveBeenCalled()
     })
 
     // #1044: inside /hubs/:hubId a query hub must not widen the request to another hub
@@ -655,6 +672,40 @@ describe('entity-schema routes', () => {
       const res = await app.request('/cms/report-types')
       expect(res.status).toBe(200)
       expect(getCmsReportTypesSpy).toHaveBeenCalledWith('hub-1')
+    })
+  })
+
+  // -------------------------------------------------------------------------
+  // The hub-owned lists never answer "every hub" (#3683)
+  // -------------------------------------------------------------------------
+
+  describe.each([
+    { path: '/cms/relationship-types', service: 'entitySchema', method: 'getRelationshipTypes', key: 'relationshipTypes' },
+    { path: '/cms/report-types', service: 'reportTypes', method: 'getCmsReportTypes', key: 'reportTypes' },
+  ])('GET $path', ({ path, service, method, key }) => {
+    it('refuses a list that names no hub, and never asks the service', async () => {
+      const spy = vi.fn().mockResolvedValue({ [key]: [{ id: 'row-of-another-hub' }] })
+      const { app } = createTestApp({
+        permissions: ['*'],
+        serviceMock: { [service]: { [method]: spy } },
+      })
+
+      const res = await app.request(path)
+      expect(res.status).toBe(400)
+      expect(await res.text()).not.toContain('row-of-another-hub')
+      expect(spy).not.toHaveBeenCalled()
+    })
+
+    it('lists the hub named by the query for a caller who can read there', async () => {
+      const spy = vi.fn().mockResolvedValue({ [key]: [] })
+      const { app } = createTestApp({
+        permissions: ['*'],
+        serviceMock: { [service]: { [method]: spy } },
+      })
+
+      const res = await app.request(`${path}?hubId=hub-2`)
+      expect(res.status).toBe(200)
+      expect(spy).toHaveBeenCalledWith('hub-2')
     })
   })
 })

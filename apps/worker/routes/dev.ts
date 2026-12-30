@@ -208,6 +208,9 @@ dev.post('/test-reset-no-admin', async (c) => {
   // Delete the admin volunteer that the reset's ensureInit() already created
   if (c.env.ADMIN_PUBKEY) {
     await services.identity.deleteUser(c.env.ADMIN_PUBKEY).catch(() => {})
+    // Removing a user leaves the marker every creation path refuses (#4185); this is the reset's
+    // own admin, which the next reset puts back, not a person who was erased.
+    await services.erasure.forgetFixtureMarkers([c.env.ADMIN_PUBKEY])
   }
   return c.json({ ok: true })
 })
@@ -746,10 +749,15 @@ dev.delete('/test-seed-sample', async (c) => {
   const denied = devRouteDenied(c)
   if (denied) return denied
   const services = c.get('services')
-  await services.hubs.purgeHub(SAMPLE_HUB.id, services.hubBlobs)
-  for (const account of sampleIdentities(c.env)) {
-    await services.identity.deleteUser(account.pubkey).catch(() => {})
+  const cast = sampleIdentities(c.env).map(account => account.pubkey)
+  await services.hubs.purgeHub(SAMPLE_HUB.id, services.hubBlobs, { keepUsers: cast })
+  for (const pubkey of cast) {
+    await services.identity.deleteUser(pubkey).catch(() => {})
   }
+  // Removing a user leaves the marker every creation path refuses (#4185). The cast's keys live
+  // for this process only and are meant to be seeded again; forgetting their markers is
+  // teardown of the fixtures, not a way back for an erased person.
+  await services.erasure.forgetFixtureMarkers(cast)
   return c.json({ ok: true })
 })
 
@@ -891,6 +899,13 @@ dev.post('/test-simulate/answer-call', async (c) => {
   const call = await services.calls.getActiveCallByCallId(body.callId)
   // Every call is created in a hub (#2460); a row without one is not a call.
   if (!call?.hubId) return c.json({ error: 'Call not found' }, 404)
+  // The pickup is audited under the volunteer who made it, and the audit log vouches
+  // only for a user or a registered non-user actor (#3672): a pubkey that is neither
+  // would be refused AFTER the call was marked answered, leaving a call answered by
+  // nobody. Refuse it first, as real routing never rings a call for an unknown user.
+  if (!(await services.identity.getUserInternal(body.pubkey))) {
+    return c.json({ error: 'No user has this pubkey' }, 404)
+  }
   try {
     await services.calls.answerCall(call.hubId, body.callId, body.pubkey)
   } catch (err) {

@@ -5,6 +5,9 @@ After=network-online.target
 
 [Service]
 Type=oneshot
+# This unit runs untrusted agent output and repository code, so nothing it starts
+# may gain privileges (setuid binaries, sudo, file capabilities).
+NoNewPrivileges=yes
 # %h is the unit owner's home directory (these are systemd USER units). There is
 # deliberately no WorkingDirectory=: the wrapper installed at
 # %h/.local/bin/llamenos-fleet is a symlink into the repo checkout and cd's there

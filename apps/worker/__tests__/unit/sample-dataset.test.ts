@@ -205,7 +205,12 @@ describe('seedSampleDataset', () => {
     await seedSampleDataset(services, ENV, NOW)
     // The replace must hand purgeHub the recordings eraser: it is what keeps the
     // previous sample hub's sealed audio from outliving the rows that name it (#2338).
-    expect(stubs.hubs.purgeHub).toHaveBeenCalledWith(SAMPLE_HUB.id, services.hubBlobs)
+    // The sample accounts are kept: a user the purge deletes is marked erased for good (#4185).
+    expect(stubs.hubs.purgeHub).toHaveBeenCalledWith(
+      SAMPLE_HUB.id,
+      services.hubBlobs,
+      { keepUsers: sampleIdentities(ENV).map(account => account.pubkey) },
+    )
     expect(calls.indexOf('settings.purgeHub')).toBeLessThan(calls.indexOf('settings.createHub'))
     // accounts removed by the purge are restored before memberships are assigned
     expect(calls.indexOf('identity.ensureSampleAccounts')).toBeGreaterThan(calls.indexOf('settings.purgeHub'))

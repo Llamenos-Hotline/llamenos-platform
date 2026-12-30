@@ -90,7 +90,6 @@ function makeApp(opts: {
     assertHubAcceptsUploads: vi.fn().mockImplementation(async () => { if (shredded) throw hubShredded() }),
   }
 
-  const mockErasure = { queueHubMirrorSweep: vi.fn().mockResolvedValue(undefined) }
   const mockIdentity = { listAdminEnvelopeRecipients: vi.fn().mockResolvedValue([ADMIN]) }
 
   const app = new Hono<AppEnv>()
@@ -103,7 +102,6 @@ function makeApp(opts: {
     c.set('services', {
       audit: mockAudit,
       conversations: mockConversations,
-      erasure: mockErasure,
       identity: mockIdentity,
     } as unknown as AppEnv['Variables']['services'])
     await next()
@@ -114,7 +112,7 @@ function makeApp(opts: {
   const request = (input: string, init?: RequestInit) =>
     app.request(input, init, BLOB_BINDINGS)
 
-  return { app, request, mockConversations, mockAudit, mockErasure, mockIdentity }
+  return { app, request, mockConversations, mockAudit, mockIdentity }
 }
 
 // ---------------------------------------------------------------------------
@@ -792,7 +790,7 @@ describe('an upload to a shredded hub', () => {
     expect(mockConversations.recordChunk).not.toHaveBeenCalled()
   })
 
-  it('is refused at complete, before the claim and before the mirror is written', async () => {
+  it('is refused at complete, before the claim and before anything is stored', async () => {
     const { request, mockConversations } = makeApp({ shredded: true, fileRecord: COMPLETE_READY })
     const res = await request('/upload-1/complete', { method: 'POST' })
     expect(res.status).toBe(409)
@@ -801,9 +799,20 @@ describe('an upload to a shredded hub', () => {
     expect(BLOB_STUB.put).not.toHaveBeenCalled()
   })
 
-  it('that the shred overtakes at the last step has its content and mirrors deleted, and is handed back', async () => {
+  /** Everything `complete` stored besides the chunks it cleans up. */
+  const storedByComplete = () => BLOB_STUB.put.mock.calls.map(c => c[0])
+
+  it('stores the assembled ciphertext and no copy of the file\'s key envelopes (#4151)', async () => {
     BLOB_STUB.get.mockResolvedValueOnce({ arrayBuffer: () => Promise.resolve(new Uint8Array([1, 2]).buffer) })
-    const keys = ['files/upload-1/content', 'files/upload-1/envelopes', 'files/upload-1/metadata']
+    const { request } = makeApp({ fileRecord: COMPLETE_READY })
+
+    expect((await request('/upload-1/complete', { method: 'POST' })).status).toBe(200)
+    expect(storedByComplete()).toEqual(['files/upload-1/content'])
+  })
+
+  it('that the shred overtakes at the last step has what it stored deleted, and is handed back', async () => {
+    BLOB_STUB.get.mockResolvedValueOnce({ arrayBuffer: () => Promise.resolve(new Uint8Array([1, 2]).buffer) })
+    const keys = ['files/upload-1/content']
     BLOB_STUB.list.mockResolvedValueOnce({ objects: keys.map(key => ({ key })) }).mockResolvedValue({ objects: [] })
     const { request, mockConversations } = makeApp({ fileRecord: COMPLETE_READY })
     mockConversations.markFileComplete.mockRejectedValueOnce(hubShredded())
@@ -818,40 +827,29 @@ describe('an upload to a shredded hub', () => {
     expect(mockConversations.releaseFileAssembly).toHaveBeenCalledWith('upload-1')
   })
 
-  it('records what it could not delete, rather than leaving a wrap behind unsaid', async () => {
+  it('keeps the refusal when the store cannot delete what it stored', async () => {
     BLOB_STUB.get.mockResolvedValueOnce({ arrayBuffer: () => Promise.resolve(new Uint8Array([1, 2]).buffer) })
     BLOB_STUB.list.mockRejectedValue(new Error('store down'))
-    const { request, mockConversations, mockAudit, mockErasure } = makeApp({ fileRecord: COMPLETE_READY })
+    const { request, mockConversations } = makeApp({ fileRecord: COMPLETE_READY })
     mockConversations.markFileComplete.mockRejectedValueOnce(hubShredded())
     mockConversations.assertHubAcceptsUploads.mockResolvedValueOnce(undefined).mockRejectedValue(hubShredded())
 
-    const res = await request('/upload-1/complete', { method: 'POST' })
-    expect(res.status).toBe(409)
-    expect(mockAudit.log).toHaveBeenCalledWith('hubShredBlobsRemaining', 'system', expect.objectContaining({ hubId: HUB, errors: ['store down'] }))
-    expect(mockErasure.queueHubMirrorSweep).toHaveBeenCalledWith(HUB)
+    expect((await request('/upload-1/complete', { method: 'POST' })).status).toBe(409)
   })
 
-  it('deletes only the mirrors it wrote when it failed for another reason and the hub is not shredded', async () => {
+  it.each([
+    ['the hub is not shredded', undefined],
+    ['the hub cannot be asked', new Error('connection reset')],
+  ])('deletes nothing it stored when it failed for another reason and %s', async (_name, asked) => {
     BLOB_STUB.get.mockResolvedValueOnce({ arrayBuffer: () => Promise.resolve(new Uint8Array([1, 2]).buffer) })
     const { request, mockConversations } = makeApp({ fileRecord: COMPLETE_READY })
     mockConversations.markFileComplete.mockRejectedValueOnce(new Error('connection reset'))
+    if (asked) mockConversations.assertHubAcceptsUploads.mockResolvedValueOnce(undefined).mockRejectedValue(asked)
 
     expect((await request('/upload-1/complete', { method: 'POST' })).status).toBe(500)
     expect(mockConversations.releaseFileAssembly).toHaveBeenCalledWith('upload-1')
-    expect(BLOB_STUB.delete.mock.calls.map(c => c[0]).filter(key => !key.includes('/chunk-')).sort()).toEqual(['files/upload-1/envelopes', 'files/upload-1/metadata'])
+    expect(BLOB_STUB.delete.mock.calls.map(c => c[0]).filter(key => !key.includes('/chunk-'))).toEqual([])
     expect(BLOB_STUB.list).not.toHaveBeenCalled()
-  })
-
-  it('still deletes the mirrors when handing the claim back fails, or the hub cannot be asked', async () => {
-    BLOB_STUB.get.mockResolvedValueOnce({ arrayBuffer: () => Promise.resolve(new Uint8Array([1, 2]).buffer) })
-    const { request, mockConversations, mockErasure } = makeApp({ fileRecord: COMPLETE_READY })
-    mockConversations.markFileComplete.mockRejectedValueOnce(new Error('connection reset'))
-    mockConversations.releaseFileAssembly.mockRejectedValueOnce(new Error('connection reset'))
-    mockConversations.assertHubAcceptsUploads.mockResolvedValueOnce(undefined).mockRejectedValue(new Error('connection reset'))
-
-    expect((await request('/upload-1/complete', { method: 'POST' })).status).toBe(500)
-    expect(BLOB_STUB.delete.mock.calls.map(c => c[0]).filter(key => !key.includes('/chunk-')).sort()).toEqual(['files/upload-1/envelopes', 'files/upload-1/metadata'])
-    expect(mockErasure.queueHubMirrorSweep).not.toHaveBeenCalled()
   })
 })
 

@@ -501,7 +501,7 @@ ships in the follow-on plan. Until then:
 - **`shadow` is the only mode with real content today.** `off` does nothing;
   `live` is refused.
 
-## Review (#1158, #3868, #4145)
+## Review (#1158, #3868, #4145, #4171)
 
 **The merge is gated by GitHub alone.** CODEOWNERS names the code owners, and
 the `main` ruleset requires a code owner's approval of the LAST push, plus the
@@ -516,9 +516,97 @@ The CI review (the Fleet Review workflow, the `review-ci` CLI, the
 reviewer profiles and the Fable pass ledger) was removed in #4145: it had not
 started since #3868. What remains is the **local review loop** the tick runs on
 a worker's PR (`runReviewLoop` → `secondOpinion` → `postReview`,
-`src/review.ts`). It is advisory: it posts its findings as a PR comment and
-re-briefs the worker on a `FAIL`; it never approves and never posts a review
-(the approve rail in `guards.test.ts` pins that).
+`src/review.ts`). **Every pass ends in exactly one submitted GitHub review** —
+never a comment detached from a review, never a `fleet/*` status check — and a
+`FAIL` also re-briefs the worker (#4171):
+
+| Verdict | Review event, approver command configured | Review event, none configured (today) |
+| --- | --- | --- |
+| `PASS` | `APPROVE` — `COMMENT` instead when any hold below applies | `COMMENT`, body says `PASS` |
+| `FAIL` | `REQUEST_CHANGES` | `COMMENT`, body says `FAIL` and lists the blocking findings |
+| `UNREADABLE` (no reviewer, tamper halt) | `COMMENT`, whose body says plainly that no independent review happened | the same |
+
+With an approver command, a `PASS` is held to a comment when:
+
+- the PR is in the `crypto`, `security` or `supply-chain` class;
+- a review already requested changes on this commit, or on one with the same content
+  (any reviewer's, unless dismissed);
+- the code owner's own latest review requests changes, on any commit: the approver
+  submits as the same account, and the loop never clears a review it did not write;
+- the commit whose diff was read, the commit whose tree the reviewer was given and
+  the commit the mechanical gates verified are not all the same one;
+- GitHub did not return the whole change (fewer files in the diff than in its file
+  list, a list at its 300-file cap, or a locally changed file missing from it);
+- the PR's head moved, or its base branch changed, after the review read it;
+- the findings are not readable in the numbered format, or include a `question`.
+
+**A rejected commit is not reviewed again.** After a `FAIL` the loop re-briefs the
+worker and waits up to 20 minutes (`REVISION_WAIT_MS`, `src/pr-change.ts`) for the
+PR's head to become a different commit. If none is pushed, or the new one carries
+the same diff, the loop ends with the `FAIL` standing.
+
+**Who submits it (#4171, F5 of the #4187 gate review).** The loop never reads a
+`gh` login, a keyring or any other credential of the code-owner account
+(`TRUST_ANCHOR_APPROVERS` in `src/config.ts`): on a host where worker sessions
+run as the same OS user, anything the loop can read, a worker can read too.
+
+- **With an approver command.** `FLEET_REVIEW_APPROVER_COMMAND` names an
+  operator-side program by absolute path. It holds the code owner's credential,
+  outside this repo, and is the only thing that approves or requests changes. The
+  loop runs it once per pass, with no shell:
+
+  ```
+  <approver> --repo OWNER/NAME --pr N --sha <40-hex> --event APPROVE|REQUEST_CHANGES|COMMENT [--comments-json] < stdin
+  ```
+
+  stdin is the UTF-8 review body (at most 64 KiB). With `--comments-json` it is
+  `{ "body": str, "comments": [{ path, line, side, body }] }` (at most 50
+  comments), so findings ride inline on the same one review. The exit code is
+  the outcome: `0` submitted; `2` invalid request, `3` head moved, `4` GitHub
+  refused or failed, `5` config or log error (nothing submitted); `6` result
+  unknown, `7` submitted but not logged. A non-zero exit is logged
+  (`review loop: failed to submit the review on PR <n>: …`) with what it means;
+  `6`, `7` and any undefined exit are reported as "may have been submitted" and
+  are never retried. The one retry is an inline anchor GitHub refused (`4` with a
+  422), resent with the findings in the body alone. The program gets the tick's
+  environment without the fleet's `GH_TOKEN`/`GITHUB_TOKEN`. The loop refuses a
+  value that is not an absolute path to an executable regular file, one its
+  group or others can write, or one inside the fleet checkout, which PRs change.
+- **Without one (today).** The review is posted by the fleet's own `gh`
+  (`gh api --method POST …/reviews --input -`, the same account every other fleet
+  `gh` call uses) and is always `COMMENT`. Its body says `PASS` or `FAIL`. The
+  loop first asks GitHub which account that `gh` acts as and posts nothing if it
+  is the code owner, or if it cannot tell.
+
+**The tick leaves `FLEET_REVIEW_APPROVER_COMMAND` unset** (neither
+`llamenos-fleet-tick.service` nor `~/.llamenos-fleet/env` sets it) until workers
+run as a separate OS user from the one that can reach the approver. Advisory
+`APPROVE` and `REQUEST_CHANGES` go live only then. Until then the merge waits
+for the code owner's approval by hand, as before.
+
+The reviewer's text and every finding field are scrubbed of anything
+token-shaped before they are composed or cut to length.
+
+The review is pinned to the commit whose own diff the reviewer read
+(`commit_id`), so a later push never inherits it. `readPrChange`
+(`src/pr-change.ts`) reads the PR's head once, then the diff and the file list for
+that SHA. The classes come from that file list, a renamed file's old path
+included, together with the locally computed one (`src/review-classes.ts`). They
+cover the worker, desktop and client service layers whole, the key, chain,
+pinning, transport, wipe and lock families by word in any spelling, the root
+test and lint configs, and every `HIGH_IMPACT_PATHS` file; `guards.test.ts` holds
+that to every tracked file, by path, by name and by what the code does. A
+`## Review classes` section in the PR body can only add one, never remove one,
+because the author controls the body. The summary and every numbered finding go
+in the review body; each finding that names a line the diff changes also rides
+on the same review as an inline comment (one GitHub refuses with a 422 is
+retried once with the findings in the body alone, which creates no second
+review). `src/review-submit.ts` holds the table, the payload and the one
+submission site; `guards.test.ts` admits exactly that site, follows the posted
+bytes back to `reviewEventFor`, and refuses every other review event, APPROVE,
+`gh pr review`, GraphQL review mutation, review POST or endpoint in
+`orchestrator/`, `scripts/` and `.github/`, and `--admin` / `--bypass` in any
+tracked code or config file.
 
 **A findings section is read whole or not at all (#3896).** It runs to the next
 heading of its own level, outside code blocks; sub-headings and rules inside it
@@ -551,7 +639,9 @@ replaced by placeholders) and a sha256 of its diff parts
 (`src/review-provenance.ts`). Hashes only.
 
 Code: `src/review.ts` (the loop, the engines and the guard),
-`src/review-findings.ts` (the findings contract and chunk merge),
+`src/review-submit.ts` (the one submission site), `src/review-classes.ts`
+(the review classes), `src/pr-change.ts` (the pinned diff and the wait for a
+revision), `src/review-findings.ts` (the findings contract and chunk merge),
 `src/review-diff.ts` (diff chunking).
 
 ## The lane model (#2979): lanes route review, not PR boundaries

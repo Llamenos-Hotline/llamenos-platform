@@ -35,9 +35,12 @@ services:
       - DOMAIN={{ domain }}
       - ACME_EMAIL={{ acme_email }}
     networks:
-      - llamenos-web
+      llamenos-web:
+        # Pinned: the app believes X-Forwarded-For only from this address
+        # (TRUSTED_PROXY_ADDRESSES, #4148). roles/docker declares the subnet.
+        ipv4_address: "{{ caddy_web_ip }}"
 {% if observability_enabled | default(false) | bool %}
-      - llamenos-observability
+      llamenos-observability: {}
 {% endif %}
     logging:
       driver: json-file

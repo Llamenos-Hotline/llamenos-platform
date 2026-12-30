@@ -85,7 +85,7 @@ const app = new Hono()
 app.route('/', buildHealthRoute(() => db.select({ n: sql<number>`1` }).from(signalIdentifiers).limit(0)))
 
 // Notifier endpoints
-const notifierRoutes = buildRoutes(authConfig, tokenSecret, store, bridgeCfg, audit, undefined, new TrustedProxies(config.trustedProxies))
+const notifierRoutes = buildRoutes(authConfig, tokenSecret, store, bridgeCfg, audit, undefined, new TrustedProxies(config.trustedProxies, config.trustedProxyHeader))
 app.route('/api', notifierRoutes)
 
 /** Max time to wait for in-flight requests before closing their connections anyway. */

@@ -102,8 +102,10 @@ and two hubs on one provider account verify with the same secret. So the app
 records the hub it accepted each call for at `/incoming` (`call_hubs`, kept
 about an hour, then the call's own rows carry it) and refuses every later
 webhook about that call that names another hub, or none. A webhook about a call
-it never accepted is refused too. `/incoming` is not affected: it takes the hub
-from the number dialled.
+it never accepted is refused too. `/incoming` takes its hub from the number
+dialled, but it is refused the same way when the call id is already recorded for
+another hub (the first hub keeps the call), and when it carries no call id at
+all (nothing is recorded for it).
 
 These webhooks **passed** their signature check, so they are not in the
 rejection counter above and neither alert there fires for them. The caller, if
@@ -112,11 +114,16 @@ the same to the sender.
 
 | Where | What |
 |---|---|
-| `llamenos_telephony_call_hub_refused_total{route, reason}` | `reason` is `other_hub` (the call is recorded for another hub), `unknown_call` (no hub recorded for it) or `no_hub` (the URL names none) |
+| `llamenos_telephony_call_hub_refused_total{route, reason}` | `reason` is `other_hub` (the call is recorded for another hub), `unknown_call` (no hub recorded for it), `no_hub` (the URL names none) or, on `/incoming` only, `no_call_id` (the delivery names no call) |
 | Incident | `provider-auth`, kind `call_hub_mismatch`: on the hub the call is recorded for, or on the platform when no hub is |
 | App log | `does not match the hub its call is recorded for`, with the route and reason |
 
 A healthy deployment counts none. When it does count:
+
+0. **`other_hub` on `/incoming`.** A provider call id arrived for a second hub while
+   another hub holds it. Call ids are unique per provider account, so this is
+   two hubs on different accounts colliding, or a sender replaying an id: the
+   incident is raised on the hub that holds the call.
 
 1. **`other_hub` or `no_hub` on real calls.** A callback URL at the provider
    (console, application or SIP bridge configuration) carries another hub's

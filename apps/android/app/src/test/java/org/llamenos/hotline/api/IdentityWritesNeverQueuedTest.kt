@@ -2,6 +2,7 @@ package org.llamenos.hotline.api
 
 import io.mockk.every
 import io.mockk.mockk
+import org.llamenos.hotline.signedInAs
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -53,7 +54,7 @@ class IdentityWritesNeverQueuedTest {
         val activeHubState = mockk<ActiveHubState>(relaxed = true)
         every { activeHubState.activeHubId } returns MutableStateFlow("hub-a")
         val networkMonitor = mockk<NetworkMonitor> { every { isOnline } returns MutableStateFlow(false) }
-        queue = OfflineQueue(InMemoryKeyValueStore(), networkMonitor)
+        queue = OfflineQueue(InMemoryKeyValueStore(), networkMonitor, signedInAs("identity-a"))
         apiService = ApiService(
             authInterceptor = mockk(relaxed = true),
             retryInterceptor = mockk(relaxed = true),

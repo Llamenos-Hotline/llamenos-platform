@@ -141,6 +141,13 @@
         dest: "{{ env_check_dest_dir }}/llamenos-check-healthcheck-sh{{ env_check_suffix | default('') }}.sh"
         mode: "0600"
 
+    # Cron alerting script, under the same rule as the poller (#4146).
+    - name: Render the alert functions script (templates/alerting/alert-functions.sh.j2)
+      ansible.builtin.template:
+        src: "{{ playbook_dir }}/../templates/alerting/alert-functions.sh.j2"
+        dest: "{{ env_check_dest_dir }}/llamenos-check-alert-functions{{ env_check_suffix | default('') }}.sh"
+        mode: "0600"
+
     - name: Render the healthcheck compose template (templates/compose/healthcheck.j2)
       ansible.builtin.template:
         src: "{{ playbook_dir }}/../templates/compose/healthcheck.j2"

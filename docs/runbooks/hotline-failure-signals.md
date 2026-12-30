@@ -44,7 +44,7 @@ first appears already at `1`. They are declared in one registry in
 | `llamenos_voip_push_sent_total{transport}` / `llamenos_voip_push_failed_total{transport,reason}` | A VoIP push (`apns`, `ntfy`) accepted, or failed as `credentials`, `device` or `other` |
 | `llamenos_relay_events_dropped_total{reason,kindGroup}` | A relay event not delivered: `rate_limited`, `no_hub`, `seal_failed`, `no_connection_manager`, `outbox_enqueue_failed` |
 | `llamenos_background_task_failures_total` | A fire-and-forget task that rejected after the request was answered |
-| `llamenos_retention_audit_failures_total` | A completed retention job whose audit append was refused |
+| `llamenos_retention_audit_failures_total` | A retention audit append that was refused, or an audit-log purge skipped because its chain is faulted |
 | `llamenos_rate_limit_fail_open_total{tier}` | A request admitted because the rate-limit store failed |
 
 The `path` label of `llamenos_http_request_duration_seconds` is the **route
@@ -198,16 +198,19 @@ increase(llamenos_background_task_failures_total[15m])
 
 ## RetentionAuditFailing
 
-**Means.** A retention job deleted or held expired rows, but its
-`retentionPurgeExecuted` audit append failed. Other hubs and categories continue
-to purge. The chain itself still refuses appends until its integrity is restored.
-Critical.
+**Means.** Either a retention job deleted or held expired rows but its
+`retentionPurgeExecuted` audit append failed, or a chain's tip disagrees with
+its recorded head, so the audit-log purge left every row of that chain in place.
+Other hubs and categories continue to purge. A faulted chain refuses appends
+until its integrity is restored. Critical.
 
 **Recover the faulted chain.**
 
 1. Preserve the database and app logs. Identify the hub and category in
-   `Retention purge audit append failed` and the chain fault in
-   `audit chain lost its tip; refusing to append`. A fault can also be found by
+   `Retention purge audit append failed`, whose counts and `retentionDays` are
+   the only record of that job, and the chain fault in
+   `audit chain lost its tip; refusing to append` or
+   `Retention purge skipped a faulted audit chain`. A fault can also be found by
    the hourly `audit_chain_broken` security event.
 2. Stop writers for the affected hub, or stop the app if the platform chain
    (`:platform` in `audit_chain_heads`) is affected. During a rolling upgrade,
@@ -230,10 +233,19 @@ Critical.
    or copy a different tip over the chain: that discards the evidence the guard
    is preserving. If rows exist without a head after an old release created the
    chain during a rolling upgrade, establish that provenance, stop old writers,
-   and rebuild only that chain's missing head with the backfill statement from
-   `20261228095740_audit_chain_heads.sql`, restricted to the affected hub (or
-   `hub_id IS NULL` for the platform) so existing heads are not touched. Verify
-   before resuming writes.
+   and rebuild only that chain's missing head. Replace both placeholders with
+   the hub id, or with `:platform` for the platform chain. An existing head is
+   left as it is.
+
+   ```sql
+   INSERT INTO audit_chain_heads (chain_key, seq, entry_hash)
+   SELECT '<hub-id-or-:platform>', seq, entry_hash FROM audit_log
+   WHERE COALESCE(hub_id, ':platform') = '<hub-id-or-:platform>'
+   ORDER BY seq DESC LIMIT 1
+   ON CONFLICT (chain_key) DO NOTHING;
+   ```
+
+   Verify before resuming writes.
 5. Verify the affected chain through `GET /api/hubs/:hubId/audit/verify` or, for
    the platform chain, `GET /api/admin/audit/verify`. Resume writers only after
    verification succeeds and a new append chains to the restored tip. If no

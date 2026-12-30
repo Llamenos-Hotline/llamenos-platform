@@ -13,7 +13,8 @@
  */
 
 import fs from 'node:fs'
-import { configuredOrigins } from './allowed-origins'
+import { configuredOrigins, invalidConfiguredOrigins } from './allowed-origins'
+import { invalidTrustedProxyEntries, trustedProxyEntries } from './client-ip'
 
 const HEX_RE = /^[0-9a-f]+$/
 
@@ -338,17 +339,49 @@ export function validateConfig(
   // The browser origins the API grants credentialed CORS to (#3584). There is no
   // built-in default (lib/allowed-origins.ts): a default would be one particular
   // deployment's host, wrong for every other. A production host with none would
-  // answer no browser origin at all, so it must say so. Wildcards are dropped by
-  // buildAllowedOrigins, so a list holding only "*" counts as empty. Tauri's
-  // origins are always allowed and are not listed.
-  if (environment === 'production' && configuredOrigins({ CORS_ALLOWED_ORIGINS: env['CORS_ALLOWED_ORIGINS'] }).length === 0) {
+  // answer no browser origin at all, so it must say so. Tauri's origins are
+  // always allowed and are not listed.
+  if (environment === 'production') {
+    const cors = { CORS_ALLOWED_ORIGINS: env['CORS_ALLOWED_ORIGINS'] }
+    if (configuredOrigins(cors).length === 0) {
+      throw new Error(
+        '[llamenos] CORS_ALLOWED_ORIGINS is required in production. ' +
+        'Set it to the comma-separated https:// origins your browser clients load from ' +
+        '(e.g. https://app.hotline.example). Docker Compose renders it from DOMAIN (APP_DOMAIN with the production overlay), ' +
+        'Helm from app.env.CORS_ALLOWED_ORIGINS, Ansible from the domain variables.'
+      )
+    }
+    // A wildcard, the literal `null` origin or a path would be dropped silently
+    // at request time; refuse them here so the operator hears about it (#4148).
+    const invalid = invalidConfiguredOrigins(cors)
+    if (invalid.length > 0) {
+      throw new Error(
+        `[llamenos] CORS_ALLOWED_ORIGINS has entries that are not a plain http(s) origin: ${invalid.join(', ')}. ` +
+        'Use exactly scheme://host[:port] — no wildcard, no "null", no path or trailing slash.'
+      )
+    }
+  }
+
+  // --- Proxy trust (#4148) ---
+  // Proxy trust is tied to the connecting address: forwarded headers are
+  // believed only from the proxy addresses listed in TRUSTED_PROXY_ADDRESSES.
+  // The switch alone would believe them from any peer that can reach the port.
+  const trustedProxies = env['TRUSTED_PROXY_ADDRESSES']
+  const badProxies = invalidTrustedProxyEntries(trustedProxies)
+  if (badProxies.length > 0) {
     throw new Error(
-      '[llamenos] CORS_ALLOWED_ORIGINS is required in production. ' +
-      'Set it to the comma-separated https:// origins your browser clients load from ' +
-      '(e.g. https://app.hotline.example). Docker Compose renders it from DOMAIN (APP_DOMAIN with the production overlay), ' +
-      'Helm from app.env.CORS_ALLOWED_ORIGINS, Ansible from the domain variables. ' +
-      'Wildcards are ignored.'
+      `[llamenos] TRUSTED_PROXY_ADDRESSES has entries that are not an IP address or CIDR: ${badProxies.join(', ')}. ` +
+      'Use comma-separated IPv4/IPv6 addresses or CIDRs (e.g. 172.30.254.10,10.42.0.0/16).'
     )
+  }
+  if (env['TRUST_PROXY_HEADERS'] === 'true' && trustedProxyEntries(trustedProxies).length === 0) {
+    const message =
+      '[llamenos] TRUST_PROXY_HEADERS=true needs TRUSTED_PROXY_ADDRESSES: the addresses (IPs or CIDRs) ' +
+      'your reverse proxy connects from. Forwarded headers are believed only from those peers. '
+    if (environment === 'production') {
+      throw new Error(message + 'Set it, or set TRUST_PROXY_HEADERS=false if no proxy is in front of the app.')
+    }
+    logger.warn(message + 'Until it is set, forwarded headers are ignored.')
   }
 
   // --- Optional vars (warn when absent, do not fail) ---

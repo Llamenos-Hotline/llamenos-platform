@@ -46,6 +46,7 @@ import {
   placeCommit,
   previousReleaseTag,
   releaseCommits,
+  changelogText,
   renderChangeset,
   renderExcluded,
   renderSurfaceNotes,
@@ -596,6 +597,48 @@ describe('changesets and verify', () => {
     const problems = verifyEntries(changelog([...security, security[0]], perf), '0.21.8', entries)
     expect(problems).toHaveLength(1)
     expect(problems[0]).toContain('appears 2×')
+  })
+
+  // #4193: knope drops every leading `#` of a changeset's summary, so `# #3729 rules` came out
+  // as `- 3729 rules` and `verify` failed the release. Anything else it passes through.
+  describe('descriptions that start with Markdown-significant characters (#4193)', () => {
+    const LEADING = [
+      '#3729 rules 1–3 — replay path (part of #3729) (#4037)', '## two hashes', '# hash space', '#',
+      '- dash', '* star', '+ plus', '1. numbered', '> quote', '`code` first', '| pipe', '[link](x) first', '<tag> first',
+      '***', '---', '===', '~~~ fence', '```fence', '_under_ first', '\\backslash first', '\\#already escaped', '!bang first',
+      'trailing # hash', 'mid #3729 hash',
+    ]
+
+    test('only a leading # is rewritten, as \\#; everything else is written as it is', () => {
+      expect(changelogText('#3729 rules')).toBe('\\#3729 rules')
+      expect(changelogText('## two')).toBe('\\## two')
+      expect(changelogText('\\#already')).toBe('\\#already')
+      expect(changelogText('mid #3729 hash')).toBe('mid #3729 hash')
+      for (const d of LEADING.filter((d) => !d.startsWith('#'))) expect(changelogText(d)).toBe(d)
+    })
+
+    test('the changeset keeps the escape after the heading marker', () => {
+      const [e] = noteEntries([commit('feat: #3729 rules 1–3 (#4037)')], sections)
+      expect(renderChangeset(e)).toBe('---\ndefault: minor\n---\n\n# \\#3729 rules 1–3 (#4037)\n')
+    })
+
+    // The bullet knope 0.22.4 wrote for each changeset, read off its real output.
+    const knopeBullet = (summary: string): string => `- ${summary.replace(/^#+/, '').trim()}`
+
+    test('verify accepts exactly the bullet knope writes for each of them', () => {
+      for (const d of LEADING) {
+        const [e] = noteEntries([commit(`feat: ${d}`)], sections)
+        const summary = renderChangeset(e).split('\n')[4].slice(2) // the `# ` line after the frontmatter
+        const notes = ['## 0.21.8', '', '### Features', '', knopeBullet(summary), ''].join('\n')
+        expect(verifyEntries(notes, '0.21.8', [e])).toEqual([])
+      }
+    })
+
+    test('verify still refuses the bullet knope wrote when the # was lost (the #4193 failure)', () => {
+      const [e] = noteEntries([commit('feat: #3729 rules 1–3 (#4037)')], sections)
+      const lost = ['## 0.21.8', '', '### Features', '', '- 3729 rules 1–3 (#4037)', ''].join('\n')
+      expect(verifyEntries(lost, '0.21.8', [e])[0]).toContain('appears 0× under "### Features"')
+    })
   })
 
   test('fails on an entry under the wrong heading, and on a missing release section', () => {

@@ -16,6 +16,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.llamenos.hotline.InMemoryKeyValueStore
+import org.llamenos.hotline.signedInAs
 import org.llamenos.hotline.R
 import org.llamenos.hotline.ScriptedBackend
 import org.llamenos.hotline.ScriptedBackend.Answer
@@ -43,7 +44,7 @@ class OfflineBannerRefusalTest {
     private fun string(id: Int, vararg args: Any) = RuntimeEnvironment.getApplication().getString(id, *args)
 
     private fun refusedBy(answer: Answer): OfflineQueue {
-        val queue = OfflineQueue(InMemoryKeyValueStore(), networkMonitor)
+        val queue = OfflineQueue(InMemoryKeyValueStore(), networkMonitor, signedInAs("identity-a"))
         queue.apiService = ScriptedBackend { answer }.apiService
         queue.enqueue("/api/hubs/hub-a/notes", "POST", """{"encryptedContent":"abc"}""")
         runTest { queue.replay() }

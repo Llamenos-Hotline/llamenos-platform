@@ -87,7 +87,7 @@ When the Reports channel is enabled, admins can view all submitted reports:
 - **Threaded replies** — respond to reporters with encrypted messages
 - **File attachments** — reporters can upload encrypted files with their reports
 
-Report body content and file attachments are encrypted using ECIES — the server never sees plaintext report content.
+Report body content and file attachments are encrypted using HPKE — the server never sees plaintext report content.
 
 ## Call settings
 

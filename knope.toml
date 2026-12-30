@@ -75,6 +75,8 @@ extra_changelog_sections = [
 # for a breaking change that merged unmarked. Applied before the rule runs, so the
 # note appears (or does not) through the normal path. Not a waiver: the gate judges
 # the corrected commit like any other. Add an entry only for a commit already on main.
+# It applies from the next prepare run, even to a tested commit older than the entry:
+# knope-release-pr.yml prepares with main's knope.toml and scripts/release/ (#4193).
 [package.retitled_commits]
 "8970ad807b21" = "fix(deploy)"          # #3419: no default secrets on the compose path, verified SSH host keys
 "9d5fbd1622af" = "fix(signal-notifier)" # #3403: NOTIFIER_URL retired, SIGNAL_NOTIFIER_URL is the address

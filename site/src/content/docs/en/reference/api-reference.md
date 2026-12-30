@@ -995,10 +995,23 @@ PATCH /api/settings/webauthn
 GET /api/settings/roles
 ```
 
-**Auth:** Required
+Deployment-wide roles.
+
+**Permission:** `system:view-roles`
 
 ```
-POST /api/settings/roles
+GET /api/hubs/:hubId/settings/roles
+```
+
+The roles a hub offers: the deployment-wide roles plus the hub's own.
+
+**Permission:** `system:view-roles`
+
+Hub-owned roles are created, updated and deleted only under a hub; their names
+and descriptions are sealed to the hub's members.
+
+```
+POST /api/hubs/:hubId/settings/roles
 ```
 
 **Permission:** `system:manage-roles`
@@ -1015,13 +1028,13 @@ POST /api/settings/roles
 ```
 
 ```
-PATCH /api/settings/roles/:id
+PATCH /api/hubs/:hubId/settings/roles/:id
 ```
 
 **Permission:** `system:manage-roles`
 
 ```
-DELETE /api/settings/roles/:id
+DELETE /api/hubs/:hubId/settings/roles/:id
 ```
 
 **Permission:** `system:manage-roles`

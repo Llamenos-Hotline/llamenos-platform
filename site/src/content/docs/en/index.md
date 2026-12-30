@@ -9,19 +9,20 @@ nav:
 
 ## Architecture overview
 
-Llamenos is a single-page application (SPA) that can run on **Cloudflare Workers** or on your own infrastructure via **Docker Compose / Kubernetes**. It supports voice calls, SMS, WhatsApp, and Signal — all routed to on-shift volunteers through a unified interface.
+Llamenos is self-hosted on your own infrastructure via **Docker Compose / Kubernetes**, with a Tauri desktop app and native iOS and Android apps. It supports voice calls, SMS, WhatsApp, and Signal — all routed to on-shift volunteers through a unified interface.
 
-| Component | Cloudflare | Self-Hosted |
-|---|---|---|
-| Frontend | Vite + React + TanStack Router | Same |
-| Backend | Cloudflare Workers + 6 Durable Objects | Node.js + PostgreSQL |
-| Blob Storage | R2 | RustFS (S3-compatible) |
-| Voice | Twilio, SignalWire, Vonage, Plivo, or Asterisk | Same |
-| Messaging | SMS, WhatsApp Business, Signal | Same |
-| Auth | WebSocket keypairs (BIP-340 Schnorr) + WebAuthn | Same |
-| Encryption | ECIES (secp256k1 + XChaCha20-Poly1305) | Same |
-| Transcription | Client-side Whisper (WASM) | Client-side Whisper (WASM) |
-| i18n | i18next (13 languages) | Same |
+| Component | Implementation |
+|---|---|
+| Desktop app | Tauri v2 (Vite + React + TanStack Router webview) |
+| Mobile apps | Native SwiftUI (iOS) and Kotlin/Compose (Android) |
+| Backend | Bun + Hono + PostgreSQL |
+| Blob Storage | RustFS (S3-compatible) |
+| Voice | Twilio, SignalWire, Vonage, Plivo, Telnyx, Bandwidth, Asterisk, or FreeSWITCH |
+| Messaging | SMS, WhatsApp Business, Signal, Telegram, RCS |
+| Auth | Per-device Ed25519/X25519 keys + WebAuthn session tokens |
+| Encryption | HPKE (RFC 9180: X25519-HKDF-SHA256, AES-256-GCM) |
+| Transcription | Client-side Whisper (WASM) |
+| i18n | i18next (see the language picker for the current list) |
 
 ## Roles
 
