@@ -26,8 +26,12 @@ import { applyExclusions, selectTargets, toSarif, type Exclusions, type Finding,
 const ANDROID_ROOT = 'apps/android'
 /** Where "control is missing" findings are anchored in code scanning. */
 const MANIFEST = `${ANDROID_ROOT}/app/src/main/AndroidManifest.xml`
-/** Inline suppressions both engines honour. Exclusions belong in exclusions.json. */
-const INLINE_SUPPRESSION = /mobsf-ignore|nosemgrep/
+/**
+ * Inline suppressions both engines honour. Exclusions belong in exclusions.json.
+ * Semgrep (1.188.0) takes `nosem` and anything starting with it, `nosemgrep`
+ * included, in any case; mobsfscan (1.2.0) takes `mobsf-ignore:`.
+ */
+const INLINE_SUPPRESSION = /mobsf-ignore|nosem/i
 /** Planted flaws, scanned with the app: a run that misses them proves nothing about it. */
 const CANARY_FILES = {
   'Canary.kt': 'import java.security.MessageDigest\nfun canary() { MessageDigest.getInstance("MD5") }\n',
