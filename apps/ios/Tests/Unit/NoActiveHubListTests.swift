@@ -133,6 +133,7 @@ final class NoActiveHubListTests: XCTestCase {
 
         XCTAssertNil(viewModel.errorMessage)
         XCTAssertTrue(viewModel.reports.isEmpty)
+        XCTAssertTrue(viewModel.noActiveHub, "No hub must not read as an empty queue")
         assertNoUnscopedHubOwnedRequest()
     }
 
@@ -159,23 +160,26 @@ final class NoActiveHubListTests: XCTestCase {
 
     // MARK: - Case-schema lists (#4183)
 
-    func testEventsSettleEmptyWithoutAnErrorAndAskForNoEntityTypes() async throws {
+    /// Unlike the lists above, these say there is no hub: their empty state would read as
+    /// a hub with nothing in it (#1918).
+    func testEventsSayNoHubIsSelectedAndAskForNoEntityTypes() async throws {
         let viewModel = EventsViewModel(apiService: try makeAPI(), cryptoService: CryptoService())
 
         await viewModel.loadInitial()
 
-        XCTAssertEqual(viewModel.loadState, .ready, "No hub is nothing to load, not a failure")
+        XCTAssertEqual(viewModel.loadState, .failed(APIError.noActiveHub.localizedDescription))
         XCTAssertTrue(viewModel.eventEntityTypes.isEmpty)
         XCTAssertEqual(RecordingStubURLProtocol.requests(), [], "The unscoped entity-types route answers every hub's types")
         assertNoUnscopedHubOwnedRequest()
     }
 
-    func testCaseManagementSettlesEmptyWithoutAnErrorAndAsksForNoEntityTypes() async throws {
+    func testCaseManagementSaysNoHubIsSelectedAndAsksForNoEntityTypes() async throws {
         let viewModel = CaseManagementViewModel(apiService: try makeAPI(), cryptoService: CryptoService())
 
         await viewModel.loadInitial()
 
-        XCTAssertEqual(viewModel.loadState, .ready, "No hub is nothing to load, not a failure")
+        XCTAssertEqual(viewModel.screen, .failed(APIError.noActiveHub.localizedDescription))
+        XCTAssertFalse(viewModel.canCreateCase)
         XCTAssertTrue(viewModel.entityTypes.isEmpty)
         XCTAssertEqual(RecordingStubURLProtocol.requests(), [], "The unscoped entity-types route answers every hub's types")
         assertNoUnscopedHubOwnedRequest()
@@ -537,10 +541,32 @@ final class CaseSchemaRowsClearTests: XCTestCase {
         HubACaseSchemaStubURLProtocol.reset()
         await viewModel.loadInitial()
 
-        XCTAssertEqual(viewModel.loadState, .ready)
+        XCTAssertEqual(viewModel.loadState, .failed(APIError.noActiveHub.localizedDescription))
         XCTAssertTrue(viewModel.eventEntityTypes.isEmpty)
         XCTAssertTrue(viewModel.events.isEmpty)
         XCTAssertEqual(HubACaseSchemaStubURLProtocol.requests(), [])
+    }
+
+    /// The screen's `.task` and pull-to-refresh on a ready screen go through these, not
+    /// `loadInitial()`: with the hub gone they must not leave a "No Events" list.
+    func testAReadyEventsScreenThatLostItsHubSaysSoOnAppearAndRefresh() async throws {
+        let reloads: [(String, @MainActor (EventsViewModel) async -> Void)] = [
+            ("appear", { await $0.loadOnAppear() }),
+            ("refresh", { await $0.refresh() }),
+        ]
+        for (label, reload) in reloads {
+            let (api, hubContext) = try makeAPI()
+            let viewModel = EventsViewModel(apiService: api, cryptoService: CryptoService())
+            await viewModel.loadInitial()
+            XCTAssertEqual(viewModel.loadState, .ready, "precondition (\(label))")
+
+            hubContext.clearActiveHub()
+            HubACaseSchemaStubURLProtocol.reset()
+            await reload(viewModel)
+
+            XCTAssertEqual(viewModel.loadState, .failed(APIError.noActiveHub.localizedDescription), label)
+            XCTAssertEqual(HubACaseSchemaStubURLProtocol.requests(), [], label)
+        }
     }
 
     func testCaseTypesOfHubAAreGoneOnceTheHubIsCleared() async throws {
@@ -553,7 +579,7 @@ final class CaseSchemaRowsClearTests: XCTestCase {
         HubACaseSchemaStubURLProtocol.reset()
         await viewModel.loadInitial()
 
-        XCTAssertEqual(viewModel.loadState, .ready)
+        XCTAssertEqual(viewModel.screen, .failed(APIError.noActiveHub.localizedDescription))
         XCTAssertTrue(viewModel.entityTypes.isEmpty)
         XCTAssertTrue(viewModel.records.isEmpty)
         XCTAssertEqual(HubACaseSchemaStubURLProtocol.requests(), [])
@@ -607,7 +633,7 @@ final class ActiveHubCaseSchemaListTests: XCTestCase {
 
         await viewModel.loadInitial()
 
-        XCTAssertEqual(viewModel.loadState, .ready)
+        XCTAssertEqual(viewModel.screen, .empty(canCreate: true), "A hub with no cases, unlike no hub")
         XCTAssertEqual(Set(viewModel.entityTypes.map(\.id)), ["et-case", "et-event"])
         assertEveryRequestNamesTheHub()
     }

@@ -44,6 +44,8 @@ data class TriageUiState(
     val isLoading: Boolean = true,
     val isRefreshing: Boolean = false,
     val error: String? = null,
+    /** There was no hub to ask, so an empty [reports] is not an empty queue (#4183). */
+    val noActiveHub: Boolean = false,
     val selectedFilter: TriageStatusFilter = TriageStatusFilter.PENDING,
     val reportTypes: List<ReportTypeDefinition> = emptyList(),
     /** Case types a report can be converted into — `GET /settings/cms/entity-types`, archived ones dropped. */
@@ -101,6 +103,7 @@ class TriageViewModel @Inject constructor(
             val response = apiService.request<ReportsListResponse>("GET", path)
             _uiState.update {
                 it.copy(
+                    noActiveHub = false,
                     reports = response.conversations,
                     total = response.total,
                     isLoading = false,
@@ -108,19 +111,20 @@ class TriageViewModel @Inject constructor(
                 )
             }
         } catch (_: NoActiveHubException) {
-            // The user belongs to no hub: nothing to load, which is not a failure (#2405).
-            // A hub list that could not be read is NOT this, and falls through to an error (#2565).
+            // The user belongs to no hub, which the screen says instead of "nothing to triage"
+            // (#4183). A hub list that could not be read is NOT this, and falls through (#2565).
             _uiState.update {
-                it.copy(reports = emptyList(), total = 0, isLoading = false, isRefreshing = false)
+                it.copy(noActiveHub = true, reports = emptyList(), total = 0, isLoading = false, isRefreshing = false)
             }
         } catch (_: HubMembershipPendingException) {
             // The hub list is still loading: not "no hub" (#2565). This reloads when it settles.
             _uiState.update {
-                it.copy(reports = emptyList(), total = 0, isLoading = true, isRefreshing = false)
+                it.copy(noActiveHub = false, reports = emptyList(), total = 0, isLoading = true, isRefreshing = false)
             }
         } catch (e: Exception) {
             _uiState.update {
                 it.copy(
+                    noActiveHub = false,
                     isLoading = false,
                     isRefreshing = false,
                     error = e.message ?: "Failed to load triage queue",

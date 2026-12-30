@@ -118,6 +118,9 @@ final class EventsViewModel {
         loadState = .loading
         allEntityTypes = []
         eventEntityTypes = []
+        // Rows already held may be another hub's, or a hub's that has since been lost (#2478).
+        events = []
+        totalEvents = 0
         eventsLoadError = nil
 
         // Each request resolves its hub path as its own argument, so with no hub active
@@ -136,19 +139,12 @@ final class EventsViewModel {
             // A superseded load must not overwrite the state its replacement is
             // establishing.
             guard !Task.isCancelled else { return }
-            // No hub to browse is an empty list, not a failure to load one (#2405, #2461);
-            // a hub list that could not be read is the failure to report (#2478, #2565).
-            // Only `noActiveHub` is "no hub": `request` also throws `noBaseURL`, a failure.
-            if case .noActiveHub? = error as? APIError {
-                // Whatever is on screen belongs to a hub that is no longer active (#2478).
-                events = []
-                totalEvents = 0
-                loadState = .ready
-                return
-            }
+            // No hub is a failure here too: settling `.ready` would draw "No Events",
+            // which says something about a hub nobody asked (#4183).
             loadState = .failed(error.localizedDescription)
             return
         }
+        guard !Task.isCancelled else { return }
         guard enabled else {
             // Entity types are irrelevant to a hub without case management; the
             // pending request is cancelled when this scope exits.
@@ -158,6 +154,7 @@ final class EventsViewModel {
 
         do {
             let response = try await typesRequest
+            guard !Task.isCancelled else { return }
             allEntityTypes = response.entityTypes.filter { !$0.isArchived }
             eventEntityTypes = allEntityTypes.filter { $0.category == .event }
         } catch {
@@ -165,7 +162,6 @@ final class EventsViewModel {
             loadState = .failed(error.localizedDescription)
             return
         }
-        guard !Task.isCancelled else { return }
 
         loadState = .ready
         await loadEvents()
@@ -176,11 +172,19 @@ final class EventsViewModel {
     /// ready refreshes its current page in place rather than dropping back to the
     /// loading state and losing the list it is showing.
     func loadOnAppear() async {
-        if loadState == .ready {
+        if isReadyForActiveHub {
             await loadEvents()
         } else {
             await loadInitial()
         }
+    }
+
+    /// Ready, with a hub still there to ask. A ready screen whose hub has been lost
+    /// establishes itself again, which reports that: fetching in place would find
+    /// nothing to ask and draw "No Events".
+    private var isReadyForActiveHub: Bool {
+        guard loadState == .ready else { return false }
+        return (try? apiService.activeHubIdOrThrow()) != nil
     }
 
     // MARK: - Load Events
@@ -225,7 +229,7 @@ final class EventsViewModel {
     /// Refresh the event list. A screen that never became ready retries its readiness
     /// load rather than fetching events it has no entity types for.
     func refresh() async {
-        guard loadState == .ready else {
+        guard isReadyForActiveHub else {
             await loadInitial()
             return
         }

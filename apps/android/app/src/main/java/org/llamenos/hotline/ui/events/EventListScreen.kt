@@ -20,6 +20,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Circle
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -119,6 +120,27 @@ fun EventListScreen(
         },
         modifier = modifier,
     ) { paddingValues ->
+        // Nothing could be asked: there is no hub, or the hub list could not be read.
+        // Neither is a hub with no events (#4183).
+        val notAsked = if (uiState.noActiveHub) {
+            stringResource(R.string.error_no_hub_selected)
+        } else {
+            uiState.error.takeIf { uiState.cmsEnabled == null }
+        }
+        if (notAsked != null) {
+            EmptyState(
+                icon = Icons.Filled.Warning,
+                title = stringResource(R.string.events_load_error),
+                subtitle = notAsked,
+                testTag = "events-error",
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(paddingValues),
+                onRetry = { viewModel.refresh() },
+            )
+            return@Scaffold
+        }
+
         // CMS not enabled
         if (uiState.cmsEnabled == false) {
             Box(

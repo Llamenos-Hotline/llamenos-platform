@@ -13,6 +13,7 @@ import SwiftUI
 /// admin panel straight back to Settings and the screen was unreachable (#1245).
 struct EventListView: View {
     @Environment(AppState.self) private var appState
+    @Environment(HubContext.self) private var hubContext
     @State private var viewModelBox = ViewModelBox<EventsViewModel>()
     @State private var showCreateEvent: Bool = false
 
@@ -68,7 +69,7 @@ struct EventListView: View {
                 .accessibilityIdentifier("events-create-btn")
             }
         }
-        .task {
+        .task(id: hubContext.browsing) {
             await vm.loadOnAppear()
         }
         .refreshable {

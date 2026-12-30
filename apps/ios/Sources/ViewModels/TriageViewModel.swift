@@ -47,6 +47,9 @@ final class TriageViewModel {
     var isActionInProgress = false
     var errorMessage: String?
 
+    /// There was no hub to ask, so an empty `reports` is not an empty queue (#4183).
+    var noActiveHub = false
+
     /// Current conversion status filter.
     var selectedFilter: TriageStatusFilter = .pending
 
@@ -90,6 +93,7 @@ final class TriageViewModel {
             }
             // No hub is an empty queue — never the last hub's (#2461, #2478).
             let read = try await apiService.getHubOwned(path, as: ReportListResponse.self)
+            noActiveHub = read.isNoHub
             reports = read.rows(\.conversations)
             total = read.response.map { Int($0.total) } ?? 0
         } catch {

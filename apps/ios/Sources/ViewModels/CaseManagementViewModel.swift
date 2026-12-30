@@ -254,6 +254,9 @@ final class CaseManagementViewModel {
         let epoch = initialLoadEpoch
         loadState = .loading
         entityTypes = []
+        // Rows already held may be another hub's, or a hub's that has since been lost (#2478).
+        records = []
+        totalRecords = 0
         recordsLoadError = nil
 
         // Each request resolves its hub path as its own argument, so with no hub active
@@ -272,16 +275,8 @@ final class CaseManagementViewModel {
             // A superseded load (the hub changed and `.task(id:)` restarted it) must not
             // overwrite the state its replacement is establishing.
             guard isCurrentInitialLoad(epoch) else { return }
-            // No hub to browse is an empty list, not a failure to load one (#2405, #2461);
-            // a hub list that could not be read is the failure to report (#2478, #2565).
-            // Only `noActiveHub` is "no hub": `request` also throws `noBaseURL`, a failure.
-            if case .noActiveHub? = error as? APIError {
-                // The rows on screen belong to a hub that is no longer active: `loadRecords()`
-                // asks nothing with no hub and clears them (#2478).
-                loadState = .ready
-                await loadRecords()
-                return
-            }
+            // No hub is a failure here too: settling `.ready` would draw "No cases yet",
+            // which says something about a hub nobody asked (#1918, #4183).
             loadState = .failed(error.localizedDescription)
             return
         }

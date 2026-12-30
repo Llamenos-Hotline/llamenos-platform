@@ -6,20 +6,19 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.filterNotNull
-import kotlinx.coroutines.flow.launchIn
-import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import org.llamenos.core.CasePurpose
 import org.llamenos.hotline.api.ApiService
 import org.llamenos.hotline.api.HubMembershipPendingException
+import org.llamenos.hotline.api.HubMembershipUnavailableException
 import org.llamenos.hotline.api.NoActiveHubException
 import org.llamenos.hotline.api.SessionState
 import org.llamenos.hotline.crypto.CryptoService
 import org.llamenos.hotline.crypto.NoAdminReaderException
 import org.llamenos.hotline.crypto.RecordReaderSet
 import org.llamenos.hotline.hub.ActiveHubState
+import org.llamenos.hotline.hub.launchOnBrowsingChange
 import org.llamenos.hotline.model.CreateRecordRequest
 import org.llamenos.hotline.model.EntityTypeDefinition
 import org.llamenos.hotline.model.EntityTypesResponse
@@ -50,6 +49,8 @@ data class EventsUiState(
     val isLoading: Boolean = false,
     val isRefreshing: Boolean = false,
     val error: String? = null,
+    /** There was no hub to ask, so an empty [events] is not an empty hub (#4183). */
+    val noActiveHub: Boolean = false,
 
     // Selected event detail
     val selectedEvent: Record? = null,
@@ -135,10 +136,7 @@ class EventsViewModel @Inject constructor(
     private val summaries = RecordSummaries(apiService, cryptoService, sessionState)
 
     init {
-        activeHubState.activeHubId
-            .filterNotNull()
-            .onEach { refresh() }
-            .launchIn(viewModelScope)
+        activeHubState.launchOnBrowsingChange(viewModelScope) { refresh() }
     }
 
     /**
@@ -160,11 +158,16 @@ class EventsViewModel @Inject constructor(
 
             val response = apiService.request<CmsStatusResponse>(
                 "GET",
-                apiService.hp("/api/settings/cms/case-management"),
+                apiService.activeHubPath("/api/settings/cms/case-management"),
             )
             _uiState.update { it.copy(cmsEnabled = response.enabled) }
-        } catch (_: Exception) {
-            _uiState.update { it.copy(cmsEnabled = false) }
+        } catch (e: Exception) {
+            // With no hub to ask, nothing was learned about case management; the
+            // entity-types load that follows says why (#4183).
+            val notAsked = e is NoActiveHubException ||
+                e is HubMembershipPendingException ||
+                e is HubMembershipUnavailableException
+            _uiState.update { it.copy(cmsEnabled = if (notAsked) null else false) }
         }
     }
 
@@ -200,9 +203,10 @@ class EventsViewModel @Inject constructor(
                 apiService.activeHubPath("/api/settings/cms/entity-types"),
             )
         } catch (_: NoActiveHubException) {
-            // No hub to browse: nothing to load, which is not a failure (#2405, #4183).
+            // No hub to browse (#4183). Whatever is held belongs to a hub that is gone.
             _uiState.update {
                 it.copy(
+                    noActiveHub = true,
                     entityTypes = emptyList(),
                     events = emptyList(),
                     total = 0,
@@ -214,11 +218,14 @@ class EventsViewModel @Inject constructor(
             return
         } catch (_: HubMembershipPendingException) {
             // The hub list is still loading: not "no hub" (#2565). The screen reloads when it settles.
-            _uiState.update { it.copy(isLoadingEntityTypes = false, isLoading = true, isRefreshing = false) }
+            _uiState.update {
+                it.copy(noActiveHub = false, isLoadingEntityTypes = false, isLoading = true, isRefreshing = false)
+            }
             return
         } catch (e: Exception) {
             _uiState.update {
                 it.copy(
+                    noActiveHub = false,
                     isLoadingEntityTypes = false,
                     isLoading = false,
                     isRefreshing = false,
@@ -229,6 +236,7 @@ class EventsViewModel @Inject constructor(
         }
         _uiState.update {
             it.copy(
+                noActiveHub = false,
                 entityTypes = response.entityTypes,
                 isLoadingEntityTypes = false,
             )
@@ -286,8 +294,9 @@ class EventsViewModel @Inject constructor(
                 _uiState.update { it.copy(summaries = it.summaries + (record.id to summary)) }
             }
         } catch (_: NoActiveHubException) {
-            // No hub to browse: nothing to load, which is not a failure (#2405, #2461).
-            _uiState.update { it.copy(events = emptyList(), total = 0, isLoading = false, isRefreshing = false) }
+            _uiState.update {
+                it.copy(noActiveHub = true, events = emptyList(), total = 0, isLoading = false, isRefreshing = false)
+            }
         } catch (e: Exception) {
             _uiState.update {
                 it.copy(

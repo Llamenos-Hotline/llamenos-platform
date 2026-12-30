@@ -50,6 +50,8 @@ struct EntityTypeAdminView: View {
             let response = try await appState.apiService.fetchEntityTypes()
             entityTypes = response.entityTypes.filter { $0.isArchived != true }
         } catch {
+            // With no hub, rows already listed are a lost hub's and would hide the error.
+            if APIError.isNoHub(error) { entityTypes = [] }
             loadError = error.localizedDescription
         }
         loading = false
