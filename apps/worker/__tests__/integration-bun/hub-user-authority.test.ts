@@ -62,7 +62,7 @@ const svc = {
   identity,
   ...createSettingsDomain(db, undefined, '1a'.repeat(32)),
   audit,
-  cases: new CasesService(db),
+  cases: new CasesService(db, {} as never),
 }
 
 const ALL_ROLES: Role[] = DEFAULT_ROLES.map(r => ({

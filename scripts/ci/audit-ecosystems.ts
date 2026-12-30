@@ -9,8 +9,12 @@
  *                     `high`. `--exclude-dev` is what `bun audit --prod` is to `bun audit`. A
  *                     yanked crate is not an advisory and always blocks (deny.toml).
  *   Gemfile.lock      osv-scanner. Fastlane release tooling: tooling scope.
- *   requirements.txt  osv-scanner. The operator's Ansible controller: tooling scope.
+ *   requirements.txt  osv-scanner. The operator's Ansible controller and the live-release check:
+ *                     tooling scope.
  *   Package.resolved  osv-scanner, for pins that carry a version. Ships in the iOS app: production.
+ *   gradle/verification-metadata.xml
+ *                     osv-scanner, over every artifact the Android build downloads. The file does
+ *                     not say which of them ship in the APK, so all are production.
  *
  * Any other file that looks like a lockfile is a problem unless it is recorded below with the
  * reason nothing can audit it. Unreadable scanner output fails the run, never passes it, and so
@@ -26,6 +30,12 @@ export const LOCKFILE_RE =
 
 /** Lockfiles audit-dependency-trees.ts decides on itself: `bun audit` reads one and refuses the rest. */
 const BUN_DECIDED = /(^|\/)(bun\.lock|package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml)$/
+
+/** Gradle's checksum list. osv-scanner reads it only from a `gradle/` directory. */
+const GRADLE_METADATA = /(^|\/)gradle\/verification-metadata\.xml$/
+
+/** Lockfiles whose findings ship to users. */
+const ships = (file: string): boolean => posix.basename(file) === 'Package.resolved' || GRADLE_METADATA.test(file)
 
 /** Lockfiles no scanner can read, by exact path, with why. */
 export const EXEMPT_LOCKFILES: ReadonlyMap<string, string> = new Map([
@@ -72,7 +82,7 @@ export function planLockfiles(trackedFiles: readonly string[], readText: (path: 
     if (!LOCKFILE_RE.test(file) || BUN_DECIDED.test(file) || EXEMPT_LOCKFILES.has(file)) continue
     const name = posix.basename(file)
     if (name === 'Cargo.lock') cargo.push(posix.dirname(file))
-    else if (name === 'Gemfile.lock' || name === 'requirements.txt') osv.push(file)
+    else if (name === 'Gemfile.lock' || name === 'requirements.txt' || GRADLE_METADATA.test(file)) osv.push(file)
     else if (name === 'Package.resolved') {
       osv.push(file)
       problems.push(...swiftPinProblems(file, readText(file)))
@@ -299,7 +309,7 @@ export function auditLocks(plan: LockPlan, cargo: CargoExec = cargoDeny, osv: Os
   for (const file of plan.osv) {
     const found = readOsv(osv(file), file)
     all.push(...found)
-    if (posix.basename(file) === 'Package.resolved') prod.push(...found)
+    if (ships(file)) prod.push(...found)
   }
   return { all, prod, notices, yanked }
 }

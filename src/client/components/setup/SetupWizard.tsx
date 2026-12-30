@@ -13,6 +13,7 @@ import {
   setActiveHub,
 } from '@/lib/api'
 import * as keyManager from '@/lib/key-manager'
+import { KeyWipeFailedError } from '@/lib/platform'
 import { ensureDeviceRegistered } from '@/lib/device-registration'
 import type { ChannelType } from '@shared/types'
 import { SETUP_STEP_IDS, type SetupDraft } from '@protocol/schemas/settings'
@@ -273,8 +274,11 @@ export function SetupWizard({ needsBootstrap = false }: { needsBootstrap?: boole
         setPinError(t('lock.wrongPin', { defaultValue: 'Wrong PIN' }))
         setPinValue('')
       }
-    } catch {
-      setPinError(t('lock.wrongPin', { defaultValue: 'Wrong PIN' }))
+    } catch (err) {
+      setPinError(
+        err instanceof KeyWipeFailedError ? t('lock.wipeFailed')
+          : err instanceof Error ? err.message : String(err),
+      )
       setPinValue('')
     } finally {
       setPinLoading(false)

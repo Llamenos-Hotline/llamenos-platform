@@ -228,8 +228,10 @@ pub fn run() {
             capture_protection::capture_protection_status,
             // Device key management (secrets stay in Rust)
             crypto::device_generate_and_load,
+            crypto::device_generate_ephemeral,
             crypto::unlock_with_pin,
             // The device-key vault: an owner-only file, written atomically (#3207)
+            vault::has_device_keys,
             vault::secure_store_get,
             vault::secure_store_set,
             vault::secure_store_delete,

@@ -1,5 +1,8 @@
 version: 2
 # github-actions, docker and gradle updates merge unattended, so the `cooldown` delay before a new release is proposed is the control (#3616).
+# No entry for JavaScript dependencies: Dependabot has no security updates for Bun, and its npm
+# updater cannot write bun.lock. Every lockfile, the sidecars' included, is audited daily instead
+# (audit.yml and security-audit.yml, scripts/ci/audit-dependency-trees.ts).
 updates:
   - package-ecosystem: "github-actions"
     directory: "/"
@@ -60,6 +63,10 @@ updates:
     groups:
       docker-base-images:
         patterns: ["*"]
+  # A Gradle bump also needs new checksums in apps/android/gradle/verification-metadata.xml, so
+  # its PR fails the Android build until then. Dependabot cannot write them: a maintainer checks
+  # out the PR branch, runs scripts/ci/android-verification-metadata.sh on Linux, reviews the
+  # diff and pushes it to the PR.
   - package-ecosystem: "gradle"
     # The Android build: the wrapper (Gradle itself) and the version catalog (AGP, Kotlin, KSP,
     # Hilt, Compose, every library). It sat on March's toolchain for nine months because nothing

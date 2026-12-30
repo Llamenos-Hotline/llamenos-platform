@@ -390,7 +390,7 @@ kubectl logs -l app.kubernetes.io/instance=llamenos -c app -f
 | `app.port` | Application port | `3000` |
 | `app.replicas` | Pod replicas — the chart refuses any value other than `1` | `1` |
 | `app.resources` | CPU/memory requests and limits | `{}` |
-| `app.env` | Extra environment variables (`WEBHOOK_BASE_URL` and `CORS_ALLOWED_ORIGINS` required when `ENVIRONMENT` is `production`; `CORS_ALLOWED_ORIGINS` takes plain `https://host` origins: no wildcard, `null`, path or trailing slash) | `{}` |
+| `app.env` | Extra environment variables (`WEBHOOK_BASE_URL` and `CORS_ALLOWED_ORIGINS` required when `ENVIRONMENT` is `production`; `CORS_ALLOWED_ORIGINS` takes plain `https://host` origins: no wildcard, `null`, path or trailing slash; in production an `http://` origin stops the app from starting) | `{}` |
 | `app.trustProxyHeaders` | Believe `X-Forwarded-For` for the client address. A boolean only: the chart refuses a string such as `"false"`, which Helm would read as true | `true` |
 | `app.trustedProxyAddresses` | Required while `app.trustProxyHeaders` is true: the addresses or CIDRs your ingress controller's pods connect from. The header is believed only from these peers | `[]` |
 

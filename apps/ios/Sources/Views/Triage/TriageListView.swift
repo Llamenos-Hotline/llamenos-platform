@@ -16,6 +16,8 @@ struct TriageListView: View {
                 loadingState
             } else if let error = vm.errorMessage, vm.reports.isEmpty {
                 errorState(error, vm: vm)
+            } else if vm.noActiveHub {
+                errorState(APIError.noActiveHub.localizedDescription, vm: vm)
             } else if vm.filteredReports.isEmpty {
                 emptyState(vm: vm)
             } else {

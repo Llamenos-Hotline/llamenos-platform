@@ -2,9 +2,11 @@ import {
   contentSeal,
   shapeSeal,
   type Shape,
-  symmetricEncrypt,
-  symmetricDecrypt,
-  hkdfSha256,
+  serverSeal,
+  serverOpen,
+  auditDetailsSeal,
+  auditDetailsOpen,
+  type ServerSealPurpose,
   hmacSha256,
   sha256,
   randomBytes,
@@ -12,9 +14,10 @@ import {
   banDigestBlindEvaluate,
 } from '@llamenos/crypto/ffi'
 import { hexToBytes, bytesToHex, utf8ToBytes } from '@shared/encoding'
-import { LABEL_CONTACT_ID, LABEL_STORAGE_CREDENTIAL_WRAP, LABEL_AUDIT_USER_KEY_SERVER_SEAL, LABEL_AUDIT_DETAILS, HMAC_PHONE_PREFIX, HMAC_IP_PREFIX, HMAC_KEYID_PREFIX, LABEL_CALLER_NUMBER_SEAL, LABEL_CALL_RECORDING_SEAL, LABEL_USER_PHONE_SEAL, LABEL_DEVICE_PUSH_TOKEN_SEAL, LABEL_USER_NAME_SEAL, LABEL_INVITE_CONTACT_SEAL, LABEL_DEVICE_NAME_SEAL, LABEL_BAN_KEY_FINGERPRINT } from '@shared/crypto-labels'
+import { HMAC_PHONE_PREFIX, HMAC_ERASED_ACTOR_PREFIX, LABEL_BAN_KEY_FINGERPRINT } from '@shared/crypto-labels'
 import type { RecipientEnvelope } from '@shared/types'
 import { assertNeverScope, hubScope, PLATFORM_SCOPE, type OwnerScope } from '@shared/owner-scope'
+import { secretToKey } from './ip-hash'
 
 // getClientIp lives in ./client-ip — it has no crypto/FFI dependency and
 // needs to stay importable from contexts (like the rate-limit middleware)
@@ -22,15 +25,8 @@ import { assertNeverScope, hubScope, PLATFORM_SCOPE, type OwnerScope } from '@sh
 // existing `import { getClientIp } from '../lib/crypto'` call sites keep
 // working unchanged.
 export { getClientIp } from './client-ip'
-
-/** Decode a secret string as hex bytes if valid hex, else as UTF-8 bytes. */
-function secretToKey(secret: string): Uint8Array {
-  try {
-    return hexToBytes(secret)
-  } catch {
-    return utf8ToBytes(secret)
-  }
-}
+// hashIP lives in ./ip-hash for the same reason.
+export { hashIP } from './ip-hash'
 
 /**
  * Hash a phone number for storage (one-way — compare by re-hashing).
@@ -43,16 +39,16 @@ export function hashPhone(phone: string, secret: string): string {
 }
 
 /**
- * The key-derivation suffix of a scope's ban key. A hub's suffix is its hub id and the
- * platform's is the literal `platform`. M2's organization scope needs a suffix no hub id
- * can equal (e.g. `org:<id>`), and must be added here.
+ * The key-derivation suffix of a scope's ban key. A hub's suffix is its hub id. The
+ * platform's is `:platform`, which hubIdSchema refuses, so no hub shares its key (#4141).
+ * M2's organization scope needs such a suffix too (e.g. `org:<id>`), and must be added here.
  */
 function banKeyScope(scope: OwnerScope): string {
   switch (scope.kind) {
     case 'hub':
       return scope.hubId
     case 'platform':
-      return 'platform'
+      return ':platform'
     default:
       return assertNeverScope(scope)
   }
@@ -140,63 +136,32 @@ export function callerRateLimitDigest(phone: string, now: number = Date.now()): 
 }
 
 /**
- * Hash an IP address for storage in audit logs.
- * Uses HMAC-SHA256 with a server secret, truncated to 96 bits.
- */
-export function hashIP(ip: string, secret: string): string {
-  const key = secretToKey(secret)
-  const input = utf8ToBytes(`${HMAC_IP_PREFIX}${ip}`)
-  return bytesToHex(hmacSha256(key, input)).slice(0, 24)
-}
-
-/**
  * The durable marker an erased account leaves in `erased_actors` once its user row
- * is gone (#3672): HMAC-SHA256(HMAC_SECRET, HMAC_KEYID_PREFIX || pubkey), full 256 bits.
+ * is gone (#3672): HMAC-SHA256(HMAC_SECRET, HMAC_ERASED_ACTOR_PREFIX || pubkey), full 256 bits.
  * Keyed, so the table holds nothing from which the pubkey the erasure removed can be
  * recovered or a guess confirmed without the secret; deterministic, so the erased check
  * can look it up. Rotating HMAC_SECRET orphans existing markers.
  */
 export function erasedActorMarker(pubkey: string, secret: string): string {
-  return bytesToHex(hmacSha256(secretToKey(secret), utf8ToBytes(`${HMAC_KEYID_PREFIX}${pubkey}`)))
+  return bytesToHex(hmacSha256(secretToKey(secret), utf8ToBytes(`${HMAC_ERASED_ACTOR_PREFIX}${pubkey}`)))
 }
 
 // --- Server-Side Symmetric Encryption (Tier 1) ---
 
-/**
- * AAD for the server-side seal: the label alone, or `label:context` when the
- * ciphertext must also be bound to one record (e.g. a user), so a row copied
- * onto another record's slot fails to open.
- */
-function serverSealAad(label: string, context?: string): Uint8Array {
-  return utf8ToBytes(context === undefined ? label : `${label}:${context}`)
+// Server-readable values (credentials, push endpoints, contact identifiers) are
+// sealed by the crate's server seal under SERVER_KEK or SERVER_SECRET. The crate
+// owns the label, the key derivation and the AAD; a caller names a closed
+// purpose and the id of the record the value belongs to (required), so a
+// ciphertext copied onto another record's row fails to open.
+
+/** Seal a UTF-8 string and hex-encode it. */
+function sealText(purpose: ServerSealPurpose, recordId: string, text: string, serverKek: string): string {
+  return bytesToHex(serverSeal(purpose, recordId, hexToBytes(serverKek), utf8ToBytes(text)))
 }
 
-/**
- * Encrypt data with a server-derived key (HKDF + AES-256-GCM via FFI).
- * Used for data the server must read at runtime (credentials, push endpoints).
- * `context` is optional extra AAD binding the ciphertext to one record.
- */
-export function serverEncrypt(plaintext: Uint8Array, label: string, serverSecret: Uint8Array, context?: string): Uint8Array {
-  const key = hkdfSha256(serverSecret, new Uint8Array(0), utf8ToBytes(label), 32)
-  try {
-    return symmetricEncrypt(key, plaintext, serverSealAad(label, context))
-  } finally {
-    key.fill(0)
-  }
-}
-
-/**
- * Decrypt server-encrypted data (HKDF + AES-256-GCM via FFI). `context` must
- * match the one given to serverEncrypt.
- */
-export function serverDecrypt(ciphertext: Uint8Array, label: string, serverSecret: Uint8Array, context?: string): Uint8Array {
-  const key = hkdfSha256(serverSecret, new Uint8Array(0), utf8ToBytes(label), 32)
-  try {
-    return symmetricDecrypt(key, ciphertext, serverSealAad(label, context))
-  } finally {
-    // A decrypt that throws is exactly when the key is most likely to be left behind.
-    key.fill(0)
-  }
+/** Open a value sealed by {@link sealText}. */
+function openText(purpose: ServerSealPurpose, recordId: string, sealedHex: string, serverKek: string): string {
+  return new TextDecoder().decode(serverOpen(purpose, recordId, hexToBytes(serverKek), hexToBytes(sealedHex)))
 }
 
 // --- Envelope-Pattern Encryption (Tier 3: E2EE) ---
@@ -282,7 +247,7 @@ export function encryptCallRecordForStorage(
 // Byte-compatible with audit_key.rs so a future client binding can unwrap and
 // decrypt what the server wrote:
 //   key wrap : the crate's 'audit-user-key' shape, bound to the user's pubkey
-//   details  : AES-256-GCM, aad = `${LABEL_AUDIT_DETAILS}:${userPubkey}:${entryId}`,
+//   details  : the crate's audit-details seal, bound to the user and the entry,
 //              stored as "nonce_hex:ciphertext_hex"
 
 /**
@@ -311,11 +276,7 @@ export function encryptAuditDetails(
   userPubkey: string,
   entryId: string,
 ): string {
-  const aad = utf8ToBytes(`${LABEL_AUDIT_DETAILS}:${userPubkey}:${entryId}`)
-  const sealed = symmetricEncrypt(auditKey, utf8ToBytes(detailsJson), aad)
-  // symmetricEncrypt output is iv(12) || ciphertext || tag — split the nonce
-  // out to match audit_key.rs's nonce_hex:ciphertext_hex storage format.
-  return `${bytesToHex(sealed.subarray(0, 12))}:${bytesToHex(sealed.subarray(12))}`
+  return auditDetailsSeal(auditKey, userPubkey, entryId, utf8ToBytes(detailsJson))
 }
 
 /** Decrypt audit entry details produced by encryptAuditDetails. Throws on wrong key/user/entry. */
@@ -329,9 +290,7 @@ export function decryptAuditDetails(
   if (!nonceHex || !ctHex) {
     throw new Error('decryptAuditDetails: expected nonce_hex:ciphertext_hex format')
   }
-  const data = new Uint8Array([...hexToBytes(nonceHex), ...hexToBytes(ctHex)])
-  const aad = utf8ToBytes(`${LABEL_AUDIT_DETAILS}:${userPubkey}:${entryId}`)
-  return new TextDecoder().decode(symmetricDecrypt(auditKey, data, aad))
+  return new TextDecoder().decode(auditDetailsOpen(auditKey, userPubkey, entryId, encrypted))
 }
 
 /**
@@ -343,12 +302,12 @@ export function decryptAuditDetails(
  * row copied onto another user's slot fails to open.
  */
 export function sealAuditKeyForServer(auditKey: Uint8Array, userPubkey: string, serverSecret: Uint8Array): string {
-  return bytesToHex(serverEncrypt(auditKey, LABEL_AUDIT_USER_KEY_SERVER_SEAL, serverSecret, userPubkey))
+  return bytesToHex(serverSeal('audit-user-key', userPubkey, serverSecret, auditKey))
 }
 
 /** Open a key sealed by sealAuditKeyForServer. Throws on a wrong secret, wrong user, or tampered row. */
 export function openServerSealedAuditKey(encryptedKey: string, userPubkey: string, serverSecret: Uint8Array): Uint8Array {
-  return serverDecrypt(hexToBytes(encryptedKey), LABEL_AUDIT_USER_KEY_SERVER_SEAL, serverSecret, userPubkey)
+  return serverOpen('audit-user-key', userPubkey, serverSecret, hexToBytes(encryptedKey))
 }
 
 
@@ -358,28 +317,45 @@ export function openServerSealedAuditKey(encryptedKey: string, userPubkey: strin
 // a storage IAM secret) is sealed under SERVER_KEK, never under HMAC_SECRET:
 // HMAC_SECRET is only a hashing key, so rotating or leaking it must not touch
 // anything the server has to decrypt (#2171, D6).
+//
+// Every contact identifier is bound to the row it sits on, under the purpose of
+// the table that holds it: a value copied onto another conversation's or
+// subscriber's row, or into the other table, fails to open (#3620). Rows sealed
+// before #3620 carried no record binding and do not open. There is no real data
+// before M2 (#3263), so this is a format change without a migration.
 
-/**
- * Encrypt a contact identifier for at-rest storage.
- * Uses HKDF(SERVER_KEK) → AES-256-GCM via FFI.
- * Stored with an "enc:" prefix so a value that was never sealed is rejected on
- * read rather than returned as if it were plaintext.
- */
-export function encryptContactIdentifier(identifier: string, serverKek: string): string {
-  const ct = serverEncrypt(utf8ToBytes(identifier), LABEL_CONTACT_ID, hexToBytes(serverKek))
-  return 'enc:' + bytesToHex(ct)
+/** The prefix a sealed contact identifier is stored with; a value without it was never sealed. */
+const SEALED_IDENTIFIER_PREFIX = 'enc:'
+
+function sealIdentifier(purpose: ServerSealPurpose, recordId: string, identifier: string, serverKek: string): string {
+  return SEALED_IDENTIFIER_PREFIX + sealText(purpose, recordId, identifier, serverKek)
 }
 
-/**
- * Decrypt a contact identifier from storage. Throws on a value without the
- * "enc:" prefix, a wrong key, or a tampered ciphertext.
- */
-export function decryptContactIdentifier(stored: string, serverKek: string): string {
-  if (!stored.startsWith('enc:')) {
+function openIdentifier(purpose: ServerSealPurpose, recordId: string, stored: string, serverKek: string): string {
+  if (!stored.startsWith(SEALED_IDENTIFIER_PREFIX)) {
     throw new Error('Contact identifier is not sealed (missing "enc:" prefix)')
   }
-  const ct = hexToBytes(stored.slice(4))
-  return new TextDecoder().decode(serverDecrypt(ct, LABEL_CONTACT_ID, hexToBytes(serverKek)))
+  return openText(purpose, recordId, stored.slice(SEALED_IDENTIFIER_PREFIX.length), serverKek)
+}
+
+/** Seal a conversation's sender identifier, bound to the conversation. Stored with an "enc:" prefix. */
+export function sealConversationContact(identifier: string, conversationId: string, serverKek: string): string {
+  return sealIdentifier('conversation-contact', conversationId, identifier, serverKek)
+}
+
+/** Open a value sealed by sealConversationContact. Throws on a value without the "enc:" prefix, a wrong key or conversation, or a tampered value. */
+export function openConversationContact(stored: string, conversationId: string, serverKek: string): string {
+  return openIdentifier('conversation-contact', conversationId, stored, serverKek)
+}
+
+/** Seal a blast subscriber's identifier, bound to the subscriber row. Stored with an "enc:" prefix. */
+export function sealBlastSubscriber(identifier: string, subscriberId: string, serverKek: string): string {
+  return sealIdentifier('blast-subscriber', subscriberId, identifier, serverKek)
+}
+
+/** Open a value sealed by sealBlastSubscriber. Throws on a value without the "enc:" prefix, a wrong key or subscriber, or a tampered value. */
+export function openBlastSubscriber(stored: string, subscriberId: string, serverKek: string): string {
+  return openIdentifier('blast-subscriber', subscriberId, stored, serverKek)
 }
 
 // --- Live-Call Caller Number ---
@@ -390,12 +366,12 @@ export function decryptContactIdentifier(stored: string, serverKek: string): str
  * open, and the key is not the one that opens contact identifiers.
  */
 export function sealCallerNumber(phone: string, callId: string, serverKek: string): string {
-  return bytesToHex(serverEncrypt(utf8ToBytes(phone), LABEL_CALLER_NUMBER_SEAL, hexToBytes(serverKek), callId))
+  return sealText('caller-number', callId, phone, serverKek)
 }
 
 /** Open a number sealed by sealCallerNumber. Throws on a wrong key, wrong call, or tampered value. */
 export function openCallerNumber(sealed: string, callId: string, serverKek: string): string {
-  return new TextDecoder().decode(serverDecrypt(hexToBytes(sealed), LABEL_CALLER_NUMBER_SEAL, hexToBytes(serverKek), callId))
+  return openText('caller-number', callId, sealed, serverKek)
 }
 
 // --- Volunteer Phone and Device Push Tokens (#2181, D3) ---
@@ -407,12 +383,12 @@ export function openCallerNumber(sealed: string, callId: string, serverKek: stri
  * copied onto another user's row fails to open.
  */
 export function sealUserPhone(phone: string, userPubkey: string, serverKek: string): string {
-  return bytesToHex(serverEncrypt(utf8ToBytes(phone), LABEL_USER_PHONE_SEAL, hexToBytes(serverKek), userPubkey))
+  return sealText('user-phone', userPubkey, phone, serverKek)
 }
 
 /** Open a number sealed by sealUserPhone. Throws on a wrong key, wrong user, or tampered value. */
 export function openUserPhone(sealed: string, userPubkey: string, serverKek: string): string {
-  return new TextDecoder().decode(serverDecrypt(hexToBytes(sealed), LABEL_USER_PHONE_SEAL, hexToBytes(serverKek), userPubkey))
+  return openText('user-phone', userPubkey, sealed, serverKek)
 }
 
 /**
@@ -422,12 +398,12 @@ export function openUserPhone(sealed: string, userPubkey: string, serverKek: str
  * token copied onto another device's row fails to open.
  */
 export function sealPushToken(token: string, deviceId: string, serverKek: string): string {
-  return bytesToHex(serverEncrypt(utf8ToBytes(token), LABEL_DEVICE_PUSH_TOKEN_SEAL, hexToBytes(serverKek), deviceId))
+  return sealText('device-push-token', deviceId, token, serverKek)
 }
 
 /** Open a token sealed by sealPushToken. Throws on a wrong key, wrong device, or tampered value. */
 export function openPushToken(sealed: string, deviceId: string, serverKek: string): string {
-  return new TextDecoder().decode(serverDecrypt(hexToBytes(sealed), LABEL_DEVICE_PUSH_TOKEN_SEAL, hexToBytes(serverKek), deviceId))
+  return openText('device-push-token', deviceId, sealed, serverKek)
 }
 
 /**
@@ -437,12 +413,12 @@ export function openPushToken(sealed: string, deviceId: string, serverKek: strin
  * The end state is a name sealed to the hub's admin readers (D3/A11).
  */
 export function sealUserName(name: string, userPubkey: string, serverKek: string): string {
-  return bytesToHex(serverEncrypt(utf8ToBytes(name), LABEL_USER_NAME_SEAL, hexToBytes(serverKek), userPubkey))
+  return sealText('user-name', userPubkey, name, serverKek)
 }
 
 /** Open a name sealed by sealUserName. Throws on a wrong key, wrong user, or tampered value. */
 export function openUserName(sealed: string, userPubkey: string, serverKek: string): string {
-  return new TextDecoder().decode(serverDecrypt(hexToBytes(sealed), LABEL_USER_NAME_SEAL, hexToBytes(serverKek), userPubkey))
+  return openText('user-name', userPubkey, sealed, serverKek)
 }
 
 /** The invitee's details an invite carries until it is redeemed. */
@@ -458,12 +434,12 @@ export interface InviteContact {
  */
 export function sealInviteContact(contact: InviteContact, code: string, serverKek: string): string {
   const plaintext = JSON.stringify({ name: contact.name, phone: contact.phone })
-  return bytesToHex(serverEncrypt(utf8ToBytes(plaintext), LABEL_INVITE_CONTACT_SEAL, hexToBytes(serverKek), code))
+  return sealText('invite-contact', code, plaintext, serverKek)
 }
 
 /** Open details sealed by sealInviteContact. Throws on a wrong key, wrong invite, tampered or malformed value. */
 export function openInviteContact(sealed: string, code: string, serverKek: string): InviteContact {
-  const parsed: unknown = JSON.parse(new TextDecoder().decode(serverDecrypt(hexToBytes(sealed), LABEL_INVITE_CONTACT_SEAL, hexToBytes(serverKek), code)))
+  const parsed: unknown = JSON.parse(openText('invite-contact', code, sealed, serverKek))
   if (
     typeof parsed !== 'object' || parsed === null
     || typeof (parsed as Record<string, unknown>).name !== 'string'
@@ -477,12 +453,12 @@ export function openInviteContact(sealed: string, code: string, serverKek: strin
 
 /** Seal a device's name for the `devices` row: SERVER_KEK, its own label, bound to the device id (#2181). */
 export function sealDeviceName(name: string, deviceId: string, serverKek: string): string {
-  return bytesToHex(serverEncrypt(utf8ToBytes(name), LABEL_DEVICE_NAME_SEAL, hexToBytes(serverKek), deviceId))
+  return sealText('device-name', deviceId, name, serverKek)
 }
 
 /** Open a name sealed by sealDeviceName. Throws on a wrong key, wrong device, or tampered value. */
 export function openDeviceName(sealed: string, deviceId: string, serverKek: string): string {
-  return new TextDecoder().decode(serverDecrypt(hexToBytes(sealed), LABEL_DEVICE_NAME_SEAL, hexToBytes(serverKek), deviceId))
+  return openText('device-name', deviceId, sealed, serverKek)
 }
 
 // --- Stored Call Recording ---
@@ -494,31 +470,30 @@ export function openDeviceName(sealed: string, deviceId: string, serverKek: stri
  * onto another call's key fails to open rather than playing the wrong audio.
  */
 export function sealCallRecording(audio: Uint8Array, hubId: string, callId: string, serverKek: string): Uint8Array {
-  return serverEncrypt(audio, LABEL_CALL_RECORDING_SEAL, hexToBytes(serverKek), `${hubId}:${callId}`)
+  return serverSeal('call-recording', `${hubId}:${callId}`, hexToBytes(serverKek), audio)
 }
 
 /** Open a recording sealed by sealCallRecording. Throws on a wrong key, wrong hub or call, or tampered blob. */
 export function openCallRecording(sealed: Uint8Array, hubId: string, callId: string, serverKek: string): Uint8Array {
-  return serverDecrypt(sealed, LABEL_CALL_RECORDING_SEAL, hexToBytes(serverKek), `${hubId}:${callId}`)
+  return serverOpen('call-recording', `${hubId}:${callId}`, hexToBytes(serverKek), sealed)
 }
 
 // --- Storage Credential Encryption ---
 
 /**
- * Encrypt a storage IAM secret key for at-rest protection.
- * Uses HKDF(SERVER_KEK) → AES-256-GCM via FFI.
+ * Seal a hub's storage IAM secret key for at-rest protection, bound to the hub.
+ * Uses the crate's server seal under SERVER_KEK.
  */
-export function encryptStorageCredential(secretKey: string, serverKek: string): string {
-  const ct = serverEncrypt(utf8ToBytes(secretKey), LABEL_STORAGE_CREDENTIAL_WRAP, hexToBytes(serverKek))
-  return bytesToHex(ct)
+export function encryptStorageCredential(secretKey: string, hubId: string, serverKek: string): string {
+  return sealText('storage-credential', hubId, secretKey, serverKek)
 }
 
 /**
- * Decrypt a storage IAM secret key from at-rest storage.
+ * Open a hub's storage IAM secret key from at-rest storage. Throws on a wrong
+ * key, a different hub, or a tampered value.
  */
-export function decryptStorageCredential(encrypted: string, serverKek: string): string {
-  const ct = hexToBytes(encrypted)
-  return new TextDecoder().decode(serverDecrypt(ct, LABEL_STORAGE_CREDENTIAL_WRAP, hexToBytes(serverKek)))
+export function decryptStorageCredential(encrypted: string, hubId: string, serverKek: string): string {
+  return openText('storage-credential', hubId, encrypted, serverKek)
 }
 
 // --- Audit Entry Hashing ---

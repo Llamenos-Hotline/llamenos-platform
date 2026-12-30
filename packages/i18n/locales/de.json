@@ -2630,6 +2630,7 @@
   "lock": {
     "app": "Lock App",
     "keyWiped": "Der Schlüssel wurde wegen zu vieler Fehlversuche gelöscht",
+    "wipeFailed": "Zu viele Fehlversuche, aber Ihre Schlüssel konnten nicht gelöscht werden. Sie befinden sich möglicherweise noch auf diesem Gerät.",
     "wrongPin": "Falsche PIN"
   },
   "login": {
@@ -3577,9 +3578,7 @@
     "days": "days",
     "daysLabel": "{{count}} days",
     "description": "Configure how long data is kept before automatic deletion",
-    "enablePurge": "Enable automatic purge",
     "loading": "Loading retention settings...",
-    "minDays": "Minimum: {{count}} days (platform floor)",
     "noPurge": "No automatic purge",
     "noneConfigured": "No retention configured",
     "platformFloor": "Min: {{days}} days",
@@ -3587,7 +3586,13 @@
     "platformFloorTitle": "Platform Retention Floors",
     "retentionDays": "Retention Period (days)",
     "saved": "Retention settings saved",
-    "title": "Data Retention"
+    "title": "Data Retention",
+    "categoryRecords": "Fallakten und Kontakte",
+    "categoryIdentities": "Abonnentenidentitäten",
+    "categoryBans": "Sperren",
+    "categoryBroadcasts": "Rundnachrichten",
+    "categoryScheduling": "Dienstplanung",
+    "invalidDays": "Geben Sie eine ganze Anzahl von Tagen ein"
   },
   "retry": "Retry",
   "retryRegistration": "Retry Registration",

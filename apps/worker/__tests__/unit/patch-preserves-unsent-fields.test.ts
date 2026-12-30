@@ -60,7 +60,7 @@ function casesServiceCapturingSet() {
     insert: vi.fn().mockReturnValue({ values: vi.fn().mockResolvedValue(undefined) }),
     update: vi.fn().mockReturnValue({ set: setValues }),
   }
-  return { service: new CasesService(db as never), setValues }
+  return { service: new CasesService(db as never, {} as never), setValues }
 }
 
 describe('PATCH /api/records/:id — unsent fields are untouched (#1643)', () => {

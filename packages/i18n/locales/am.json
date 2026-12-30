@@ -1163,16 +1163,20 @@
     "configuredCount": "{{count}} categories configured",
     "days": "days",
     "daysLabel": "{{count}} days",
-    "enablePurge": "Enable automatic purge",
     "loading": "Loading retention settings...",
-    "minDays": "Minimum: {{count}} days (platform floor)",
     "noPurge": "No automatic purge",
     "noneConfigured": "No retention configured",
     "platformFloor": "Min: {{days}} days",
     "platformFloorDescription": "Minimum retention periods enforced across all hubs",
     "platformFloorTitle": "Platform Retention Floors",
     "retentionDays": "Retention Period (days)",
-    "saved": "Retention settings saved"
+    "saved": "Retention settings saved",
+    "categoryRecords": "የጉዳይ መዝገቦችና እውቂያዎች",
+    "categoryIdentities": "የተመዝጋቢ ማንነቶች",
+    "categoryBans": "እገዳዎች",
+    "categoryBroadcasts": "የጅምላ መልዕክቶች",
+    "categoryScheduling": "የፈረቃ መርሃግብር",
+    "invalidDays": "የቀናትን ብዛት በሙሉ ቁጥር ያስገቡ"
   },
   "session": {
     "expired": "ክፍለ ጊዜ አልቋል",
@@ -3830,6 +3834,7 @@
   "lock": {
     "app": "መተግበሪያ ቆልፍ",
     "keyWiped": "ብዙ ጊዜ በመሳሳትዎ ቁልፉ ተሰርዟል",
+    "wipeFailed": "ብዙ ጊዜ ተሳስተዋል፣ ነገር ግን ቁልፎችዎን መሰረዝ አልተቻለም። አሁንም በዚህ መሣሪያ ላይ ሊኖሩ ይችላሉ።",
     "wrongPin": "የተሳሳተ PIN"
   },
   "triage": {

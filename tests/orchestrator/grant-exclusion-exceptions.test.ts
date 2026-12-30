@@ -36,6 +36,8 @@ const STILL_SUPPLY_CHAIN = [
   'deploy/helm/llamenos/Chart.yaml',
   'deploy/docker/Caddyfile',
   'Dockerfile.build',
+  // writes the checksums every Android release download is verified against (#3583)
+  'scripts/ci/android-verification-metadata.sh',
   // TypeScript, but not under a tests directory: the extension alone is not the discriminator
   'deploy/docker/some-deploy-helper.ts',
   'deploy/scripts/anything.ts',

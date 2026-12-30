@@ -56,6 +56,11 @@ import * as platform from './platform'
  * the chain names). Such a request fails instead, and the step that sent it is
  * retried from the server's current state.
  *
+ * Retention writes are on the list too (#3507), though they are not identity
+ * steps: a save the admin was told had failed, replayed after a longer window
+ * was saved, would put the shorter one back and the next purge would delete
+ * what the hub was told it keeps.
+ *
  * Each entry is matched segment by segment against the start of the route, with
  * `/api` and a `/hubs/<id>` scope in front of a route below it removed; `*`
  * matches any one segment. So `/hubs` holds back the hub writes themselves
@@ -86,6 +91,7 @@ export const NEVER_QUEUED_IDENTITY_PATHS: readonly string[] = [
   '/files/*/share',
   '/mls',
   '/account/lockdown',
+  '/retention',
 ]
 
 /**

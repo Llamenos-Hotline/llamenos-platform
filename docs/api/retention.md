@@ -58,7 +58,9 @@ older than the window and older than the newest entry. The newest entry (the tip
 that has been quiet for longer than its window keeps its last entry and the purge's own record chains to
 it. The purge takes the same per-chain lock as an append. `seq` never restarts: `audit_chain_heads`
 records the newest entry each chain has had, an append to a chain that is empty or whose tip is older than
-that record is refused (500), and `verifyChain` reports such a chain as invalid.
+that record is refused (500), and `verifyChain` reports such a chain as invalid. The purge deletes
+nothing from a chain it would refuse to append to, and counts it in
+`llamenos_retention_audit_failures_total`.
 
 ## Deletion (§5.1)
 

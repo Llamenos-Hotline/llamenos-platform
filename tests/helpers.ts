@@ -13,7 +13,6 @@ import type {
   HubErasedMembersResponse,
 } from '@protocol/schemas/hub-chain'
 import type { z } from 'zod'
-import type { EncryptedDeviceKeys } from '../src/client/lib/platform'
 import type {
   activeCallsResponseSchema,
   callPresenceResponseSchema,
@@ -35,6 +34,7 @@ import type { ShiftStatus, shiftListResponseSchema } from '@protocol/schemas/shi
 import type { SimulatedTelephonyStatusResponse } from '@protocol/schemas/simulation'
 import type { UserListResponse } from '@protocol/schemas/users'
 import { MOCK_PIN_LOCKOUT_STORAGE_KEY } from './mocks/pin-lockout'
+import { MOCK_VAULT_DEVICE_KEYS_STORAGE_KEY } from './mocks/vault-storage'
 import { ACTIVE_HUB_STORAGE_KEY } from '../src/client/lib/hub-preference-key'
 
 export const ADMIN_SEED = 'f54a5851e9372b87810a8e60cdd2e7cfd80b6e31c7af18188f7db106ceda8be7'
@@ -449,8 +449,8 @@ export async function loginAsAdmin(page: Page) {
 }
 
 /**
- * The device each volunteer seed was installed on in this worker, as its secure
- * store holds it: the PIN-sealed device keys, X-Wing seed and device id included.
+ * The device each volunteer seed was installed on in this worker, as the mock's
+ * disk holds it: the PIN-sealed device keys, X-Wing seed and device id included.
  *
  * A device's X-Wing seed is drawn once, when the device is created
  * (`device_import_and_load`), and the volunteer's sigchain names that key from the
@@ -461,12 +461,12 @@ export async function loginAsAdmin(page: Page) {
  * unlocking with its PIN, so every sign-in after the first restores this record —
  * each Playwright context is the app restarting on that device.
  */
-const volunteerDevices = new Map<string, EncryptedDeviceKeys>()
+const volunteerDevices = new Map<string, unknown>()
 
 /**
  * Login as user (volunteer): installs the device on first use (imports the
- * signing seed via the IPC mock) and afterwards reuses the device it created,
- * persists it to the secure store, then enters the PIN to unlock.
+ * signing seed via the IPC mock) and afterwards puts the device it created back
+ * on the mock's disk, then enters the PIN to unlock.
  *
  * Accepts a raw Ed25519 signing seed hex string (as returned by createUserViaApi).
  *
@@ -492,17 +492,28 @@ export async function loginAsVolunteer(page: Page, seedHex: string, opts: { newD
   // Wait for __TEST_PLATFORM to be loaded
   await page.waitForFunction(() => !!window.__TEST_PLATFORM, undefined, { timeout: Timeouts.AUTH })
 
-  // Install the device on first use; afterwards put the same device back in the
-  // secure store (persistAndUnlockDeviceKeys, the app's own path, so a head
-  // recorded for another identity in this context is dropped as in production).
-  const device = await page.evaluate(async ({ secretHex, pin, installed }) => {
+  // Install the device on first use; afterwards put the same device back on the
+  // mock's disk. Storing it either way drops a head recorded for another identity
+  // in this context, as the Rust vault does.
+  const device = await page.evaluate(async ({ secretHex, pin, installed, storageKey }) => {
     const platform = window.__TEST_PLATFORM
     if (!platform) throw new Error('__TEST_PLATFORM not available')
-    const encrypted = installed ?? await platform.deviceImportAndLoad(secretHex, pin, crypto.randomUUID())
-    await platform.persistAndUnlockDeviceKeys(encrypted, pin)
+    if (installed) {
+      const invoke = (window as unknown as Record<symbol, (cmd: string, args: object) => Promise<unknown>>)[
+        Symbol.for('llamenos_test_invoke')
+      ]
+      await invoke('install_mock_device_keys', { blob: installed })
+    } else {
+      await platform.deviceImportAndLoad(secretHex, pin, crypto.randomUUID())
+    }
     await platform.lockCrypto()
-    return encrypted
-  }, { secretHex, pin: TEST_PIN, installed: opts.newDevice ? null : volunteerDevices.get(secretHex) ?? null })
+    return JSON.parse(localStorage.getItem(storageKey)!) as unknown
+  }, {
+    secretHex,
+    pin: TEST_PIN,
+    installed: opts.newDevice ? null : volunteerDevices.get(secretHex) ?? null,
+    storageKey: MOCK_VAULT_DEVICE_KEYS_STORAGE_KEY,
+  })
   if (!opts.newDevice) volunteerDevices.set(secretHex, device)
 
   // Reload to trigger PIN screen

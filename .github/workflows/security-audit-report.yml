@@ -1,0 +1,138 @@
+# Tells somebody when a scheduled security scan is red (#3587).
+#
+# A failed `schedule` run notifies only the account that last edited its cron, so
+# an advisory the daily scan found could sit in the Actions tab with nobody told.
+# Same pattern as ios-nightly-report.yml: a red (or cancelled) scheduled run
+# opens, or comments on, ONE `ci`-labelled issue per watched workflow, found by
+# its title; the first green run closes it. An open issue therefore always means
+# "the last scheduled run was red".
+#
+# The body carries each failed job's error annotations — the advisory ids, the
+# images with a fix available — and a comment is added only when that set changes.
+#
+# A separate `workflow_run` workflow, not a job in the scan: security-audit.yml
+# also runs on pull_request, where nothing may hold `issues: write`. This runs in
+# the default branch's context and only judges `schedule` runs.
+#
+# Not a gate and never a required context.
+
+name: Security Audit Report
+
+on:
+  workflow_run:
+    workflows: ["Security Audit", "Dependency Audit (scheduled)"]
+    types: [completed]
+
+permissions: {} # deny-all; per-job permissions below
+
+# One reporter per watched workflow, never cancelled: two completions racing
+# could each find no open issue and open two. By triggering event too: a group
+# holds one pending run, and a push or pull_request completion (whose jobs all
+# skip) would otherwise take the place of a pending scheduled report.
+concurrency:
+  group: security-audit-report-${{ github.event.workflow_run.name }}-${{ github.event.workflow_run.event }}
+  cancel-in-progress: false
+
+jobs:
+  report:
+    name: report
+    if: >-
+      ${{ github.event.workflow_run.event == 'schedule'
+      && contains(fromJSON('["failure","cancelled","timed_out","startup_failure"]'), github.event.workflow_run.conclusion) }}
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      checks: read
+      issues: write
+    timeout-minutes: 10
+    steps:
+      - name: Open or update the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          WORKFLOW_NAME: ${{ github.event.workflow_run.name }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          RUN_URL: ${{ github.event.workflow_run.html_url }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+          TITLE="[scheduled] $WORKFLOW_NAME is red on main"
+
+          # Each failed job and what it said. Indented so that text from an
+          # advisory database stays inert: no mention, no markup.
+          jobs="$(gh api --paginate "repos/$REPO/actions/runs/$RUN_ID/jobs?per_page=100" \
+            | jq -r '.jobs[] | select(.conclusion == "failure" or .conclusion == "cancelled" or .conclusion == "timed_out") | "\(.id) \(.name)"')"
+          FAILURES="$(
+            while read -r id name; do
+              [ -n "$id" ] || continue
+              echo "#### $name"
+              echo
+              gh api --paginate "repos/$REPO/check-runs/$id/annotations?per_page=100" \
+                | jq -r '.[] | select(.annotation_level == "failure") | .message' \
+                | sed 's/^/    /'
+              echo
+            done <<<"$jobs"
+          )"
+          [ -n "$FAILURES" ] || FAILURES="No job reported a failure: the run did not start, or was cancelled before any job did."
+          SIGNATURE="<!-- scheduled-audit-signature:$(printf '%s' "$FAILURES" | sha256sum | cut -c1-16) -->"
+
+          BODY="$(mktemp)"
+          {
+            echo "The scheduled **$WORKFLOW_NAME** run on \`main\` failed."
+            echo
+            echo "**Commit:** \`$SHA\`  "
+            echo "**Run:** $RUN_URL"
+            echo
+            # Cut by expansion: a pipe into `head` dies of SIGPIPE under pipefail.
+            printf '%s\n' "${FAILURES:0:50000}"
+            echo
+            echo "This is a detector, not a gate: it blocks nothing. It closes itself when a later scheduled run is green."
+            echo "$SIGNATURE"
+          } > "$BODY"
+
+          cat "$BODY" >> "$GITHUB_STEP_SUMMARY"
+          echo "::error title=scheduled $WORKFLOW_NAME red::main is red at $SHA — $RUN_URL"
+
+          OPEN="$(gh issue list --repo "$REPO" --state open --label ci --limit 500 --json number,title \
+            | jq -r --arg title "$TITLE" 'map(select(.title == $title)) | .[0].number // empty')"
+          if [ -z "$OPEN" ]; then
+            gh issue create --repo "$REPO" --label ci --title "$TITLE" --body-file "$BODY"
+          else
+            # Only the reporter's own text says what was last reported: anyone may
+            # comment, and a pasted signature must not silence the next report.
+            # Separate assignments, so a failed read fails the step.
+            ISSUE_BODY="$(gh api "repos/$REPO/issues/$OPEN" | jq -r '.body // ""')"
+            OWN_COMMENTS="$(gh api --paginate "repos/$REPO/issues/$OPEN/comments?per_page=100" \
+              | jq -r '.[] | select(.user.login == "github-actions[bot]") | .body')"
+            LAST="$(printf '%s\n' "$ISSUE_BODY" "$OWN_COMMENTS" \
+              | grep -o '<!-- scheduled-audit-signature:[0-9a-f]* -->' | tail -n1 || true)"
+            if [ "$LAST" = "$SIGNATURE" ]; then
+              echo "Same failures as the last report on #$OPEN; not commenting again."
+            else
+              gh issue comment "$OPEN" --repo "$REPO" --body-file "$BODY"
+            fi
+          fi
+
+  # Green closes the issue, so one still open means the last scheduled run was red.
+  recover:
+    name: recover
+    if: ${{ github.event.workflow_run.event == 'schedule' && github.event.workflow_run.conclusion == 'success' }}
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    timeout-minutes: 5
+    steps:
+      - name: Close the open issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          WORKFLOW_NAME: ${{ github.event.workflow_run.name }}
+          RUN_URL: ${{ github.event.workflow_run.html_url }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+          gh issue list --repo "$REPO" --state open --label ci --limit 500 --json number,title \
+            | jq -r --arg title "[scheduled] $WORKFLOW_NAME is red on main" '.[] | select(.title == $title) | .number' \
+            | while read -r number; do
+                gh issue close "$number" --repo "$REPO" --comment "Scheduled $WORKFLOW_NAME green again at \`$SHA\` ($RUN_URL)."
+              done

@@ -2,7 +2,7 @@ name: llamenos-caddy
 
 services:
   caddy:
-    image: {{ llamenos_caddy_image | default('caddy:2.9-alpine@sha256:b4e3952384eb9524a887633ce65c752dd7c71314d2c2acf98cd5c715aaa534f0') }}
+    image: {{ llamenos_caddy_image | default('caddy:2.11.4-alpine@sha256:de23def33b17fb5d1290b0f6c2add1d70780e52341896c00a4c8a2a2fe9d355e') }}
     restart: unless-stopped
     # The caddy binary carries the cap_net_bind_service file capability, and the
     # kernel refuses to exec it once that is outside the bounding set.

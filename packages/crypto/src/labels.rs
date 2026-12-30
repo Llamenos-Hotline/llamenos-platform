@@ -126,6 +126,10 @@ pub const HMAC_SUBSCRIBER: &str = "llamenos:subscriber";
 /// Preference token HMAC key
 pub const HMAC_PREFERENCE_TOKEN: &str = "llamenos:preference-token";
 
+/// Erased-actor marker (#4186): message prefix of HMAC(HMAC_SECRET, prefix || pubkey),
+/// kept so an erased key still reads as erased. `HMAC_KEYID_PREFIX` is the key fingerprint's alone.
+pub const HMAC_ERASED_ACTOR_PREFIX: &str = "llamenos:erased-actor:v1:";
+
 // --- Recovery / Backup ---
 
 /// Recovery key PBKDF2 fallback salt (legacy)
@@ -348,6 +352,21 @@ pub const LABEL_V2_FILE_SEGMENT: &str = "llamenos:v2-file-segment:v1";
 /// The uploader's signature over a file (#3245, files spec §5) — the signed message begins with
 /// this label, then `0x00`, `lp(hub)`, `lp(file)`, the ciphertext Merkle root and the summary hash.
 pub const LABEL_V2_FILE_SIG: &str = "llamenos:v2-file-sig:v1";
+
+/// Server seal of a conversation's sender identifier (#3620).
+pub const LABEL_CONVERSATION_CONTACT_SEAL: &str = "llamenos:conversation-contact-seal:v1";
+/// Server seal of a blast subscriber's identifier (#3620).
+pub const LABEL_BLAST_SUBSCRIBER_SEAL: &str = "llamenos:blast-subscriber-seal:v1";
+/// Server seal of a queued Signal message's recipient (#3620).
+pub const LABEL_SIGNAL_QUEUE_RECIPIENT_SEAL: &str = "llamenos:signal-queue-recipient-seal:v1";
+/// Server seal of a queued Signal message's body (#3620).
+pub const LABEL_SIGNAL_QUEUE_BODY_SEAL: &str = "llamenos:signal-queue-body-seal:v1";
+/// Server seal of a telephony provider's credentials (#3620).
+pub const LABEL_PROVIDER_CREDENTIAL_SEAL: &str = "llamenos:provider-credential-seal:v1";
+/// Server seal of the messaging channels' credentials (#3620).
+pub const LABEL_MESSAGING_SECRETS_SEAL: &str = "llamenos:messaging-secrets-seal:v1";
+/// Server seal of a Signal/A2P registration's stored value (#3620).
+pub const LABEL_PROVIDER_REGISTRATION_SEAL: &str = "llamenos:provider-registration-seal:v1";
 
 /// Per-hub messaging-thread key derivation — HKDF info = `label:hubId` (or `label:global` for
 /// the hub-less webhook path). Derives the HMAC key behind a conversation's contact hash from
@@ -822,6 +841,22 @@ pub const LABEL_REGISTRY: &[&str] = &[
     LABEL_V2_FILE_SEGMENT, // 135
     // 136: Uploader signature over a file (#3245, files spec §5)
     LABEL_V2_FILE_SIG, // 136
+    // 137: Erased-actor marker (#4186)
+    HMAC_ERASED_ACTOR_PREFIX, // 137
+    // 138: Server seal of a conversation's sender identifier (#3620)
+    LABEL_CONVERSATION_CONTACT_SEAL, // 138
+    // 139: Server seal of a blast subscriber's identifier (#3620)
+    LABEL_BLAST_SUBSCRIBER_SEAL, // 139
+    // 140: Server seal of a queued Signal message's recipient (#3620)
+    LABEL_SIGNAL_QUEUE_RECIPIENT_SEAL, // 140
+    // 141: Server seal of a queued Signal message's body (#3620)
+    LABEL_SIGNAL_QUEUE_BODY_SEAL, // 141
+    // 142: Server seal of a telephony provider's credentials (#3620)
+    LABEL_PROVIDER_CREDENTIAL_SEAL, // 142
+    // 143: Server seal of the messaging channels' credentials (#3620)
+    LABEL_MESSAGING_SECRETS_SEAL, // 143
+    // 144: Server seal of a Signal/A2P registration's stored value (#3620)
+    LABEL_PROVIDER_REGISTRATION_SEAL, // 144
 ];
 
 /// Look up a label string by its registry index.
@@ -886,6 +921,7 @@ mod tests {
         assert_eq!(HMAC_KEYID_PREFIX, "llamenos:keyid:");
         assert_eq!(HMAC_SUBSCRIBER, "llamenos:subscriber");
         assert_eq!(HMAC_PREFERENCE_TOKEN, "llamenos:preference-token");
+        assert_eq!(HMAC_ERASED_ACTOR_PREFIX, "llamenos:erased-actor:v1:");
         assert_eq!(RECOVERY_SALT, "llamenos:recovery");
         assert_eq!(LABEL_BACKUP, "llamenos:backup");
         assert_eq!(LABEL_SERVER_NOSTR_KEY, "llamenos:server-nostr-key");

@@ -70,6 +70,9 @@ pub mod encryption;
 
 pub mod events;
 
+// === Server at-rest seals: closed purpose + required record id (#3620) ===
+pub mod server_seal;
+
 pub mod id_profile;
 
 pub mod shape;

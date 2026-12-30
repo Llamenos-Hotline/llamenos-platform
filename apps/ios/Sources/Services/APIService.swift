@@ -834,11 +834,23 @@ final class APIService: @unchecked Sendable {
         try await request(method: "POST", path: "/api/auth/me/logout")
     }
 
+    // MARK: - CMS Entity Types
+
+    /// The active hub's entity types — `GET /api/hubs/{hubId}/settings/cms/entity-types`.
+    ///
+    /// Never the unscoped route, which answers with every hub's types: with no hub active
+    /// this throws why (`activeHubPath(_:)`) and sends nothing (#4183).
+    func fetchEntityTypes() async throws -> EntityTypeListResponse {
+        try await request(method: "GET", path: try activeHubPath("/api/settings/cms/entity-types"))
+    }
+
     // MARK: - CMS Report Types
 
     /// Fetch CMS report type definitions from the settings endpoint.
     ///
-    /// Calls `GET /api/settings/cms/report-types` which returns the full
+    /// Calls `GET /api/hubs/{hubId}/settings/cms/report-types` — the active hub's types,
+    /// never the unscoped route's (every hub's); with no hub active it throws why instead
+    /// of sending anything (#4183). Returns the full
     /// generated `CMSReportTypeListResponseReportType` schema including
     /// CMS-specific fields like `hubId`, `isSystem`, `numberingEnabled`,
     /// `closedStatuses`, etc.
@@ -848,7 +860,7 @@ final class APIService: @unchecked Sendable {
     func fetchCmsReportTypes() async throws -> [CMSReportTypeListResponseReportType] {
         let response: CMSReportTypeListResponse = try await request(
             method: "GET",
-            path: hp("/api/settings/cms/report-types")
+            path: try activeHubPath("/api/settings/cms/report-types")
         )
         return response.reportTypes
     }

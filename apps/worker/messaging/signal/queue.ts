@@ -16,10 +16,10 @@ import { eq, and, lte, sql, desc } from 'drizzle-orm'
 import { hmac } from '@noble/hashes/hmac.js'
 import { sha256 } from '@noble/hashes/sha2.js'
 import { bytesToHex, hexToBytes, utf8ToBytes } from '@shared/encoding'
-import { LABEL_CONTACT_ID, LABEL_MESSAGE } from '@shared/crypto-labels'
+import { LABEL_CONTACT_ID } from '@shared/crypto-labels'
 import type { Database } from '../../db'
 import { signalMessageQueue } from '../../db/schema'
-import { serverDecrypt, serverEncrypt } from '../../lib/crypto'
+import { serverOpen, serverSeal } from '@llamenos/crypto/ffi'
 import { createLogger } from '../../lib/logger'
 
 const logger = createLogger('signal-queue')
@@ -79,12 +79,15 @@ export function hashSignalQueueRecipientIdentifier(recipientIdentifier: string, 
   return bytesToHex(hmac(sha256, key, utf8ToBytes(`${LABEL_CONTACT_ID}${recipientIdentifier}`)))
 }
 
-function encryptQueueValue(value: string, label: string, serverKek: string): string {
-  return bytesToHex(serverEncrypt(utf8ToBytes(value), label, hexToBytes(serverKek)))
+type QueuePurpose = 'signal-queue-recipient' | 'signal-queue-body'
+
+/** Seal one queued value, bound to its queue row: a value moved to another row (or column) does not open. */
+function encryptQueueValue(value: string, purpose: QueuePurpose, rowId: string, serverKek: string): string {
+  return bytesToHex(serverSeal(purpose, rowId, hexToBytes(serverKek), utf8ToBytes(value)))
 }
 
-function decryptQueueValue(value: string, label: string, serverKek: string): string {
-  return new TextDecoder().decode(serverDecrypt(hexToBytes(value), label, hexToBytes(serverKek)))
+function decryptQueueValue(value: string, purpose: QueuePurpose, rowId: string, serverKek: string): string {
+  return new TextDecoder().decode(serverOpen(purpose, rowId, hexToBytes(serverKek), hexToBytes(value)))
 }
 
 export class SignalMessageQueue {
@@ -111,10 +114,11 @@ export class SignalMessageQueue {
       recipientIdentifierHash: hashSignalQueueRecipientIdentifier(params.recipientIdentifier, this.hmacSecret),
       recipientIdentifierCiphertext: encryptQueueValue(
         params.recipientIdentifier,
-        LABEL_CONTACT_ID,
+        'signal-queue-recipient',
+        id,
         this.serverKek,
       ),
-      encryptedBody: encryptQueueValue(params.body, LABEL_MESSAGE, this.serverKek),
+      encryptedBody: encryptQueueValue(params.body, 'signal-queue-body', id, this.serverKek),
       mediaUrl: params.mediaUrl ?? null,
       mediaType: params.mediaType ?? null,
       idempotencyKey: params.idempotencyKey ?? null,
@@ -180,10 +184,11 @@ export class SignalMessageQueue {
       conversationId: row.conversation_id,
       recipientIdentifier: decryptQueueValue(
         row.recipient_identifier_ciphertext,
-        LABEL_CONTACT_ID,
+        'signal-queue-recipient',
+        row.id,
         this.serverKek,
       ),
-      body: decryptQueueValue(row.encrypted_body, LABEL_MESSAGE, this.serverKek),
+      body: decryptQueueValue(row.encrypted_body, 'signal-queue-body', row.id, this.serverKek),
       mediaUrl: row.media_url,
       mediaType: row.media_type,
       retryCount: row.retry_count,
@@ -341,8 +346,8 @@ export class SignalMessageQueue {
     return rows.map((row) => ({
       id: row.id,
       conversationId: row.conversationId,
-      recipientIdentifier: decryptQueueValue(row.recipientIdentifierCiphertext, LABEL_CONTACT_ID, this.serverKek),
-      body: decryptQueueValue(row.encryptedBody, LABEL_MESSAGE, this.serverKek),
+      recipientIdentifier: decryptQueueValue(row.recipientIdentifierCiphertext, 'signal-queue-recipient', row.id, this.serverKek),
+      body: decryptQueueValue(row.encryptedBody, 'signal-queue-body', row.id, this.serverKek),
       lastError: row.lastError,
       retryCount: row.retryCount,
       createdAt: row.createdAt,

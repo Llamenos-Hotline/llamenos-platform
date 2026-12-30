@@ -8,7 +8,8 @@ Feature: Assigning messaging channels and numbers to hubs
   was given to, wherever the provider still sends it, and it is never refused
   without this list saying so: archiving a hub keeps what it held, listed as held
   by an archived hub, and its deliveries are refused until an instance
-  administrator gives it to another hub or the hub is reactivated (#3954). A channel
+  administrator gives it to another hub or the hub is reactivated (#3954). Deleting
+  a hub releases what it held, listed as unassigned and refused the same way (#4013). A channel
   given to a hub that has switched it off is listed as switched off.
 
   The messaging config is deployment-wide, hence the "global-setting" tag. In every
@@ -163,6 +164,30 @@ Feature: Assigning messaging channels and numbers to hubs
     When the provider redelivers that exact message
     Then the webhook accepts the message
     And the hub admin can decrypt the message "Back soon"
+
+    Examples:
+      | channel  |
+      | telegram |
+      | signal   |
+      | sms      |
+
+  # No hub is left to hold it, and it still goes to none by default.
+  Scenario Outline: Deleting the hub keeps its <channel> deliveries refused, and listed so, until they are assigned
+    Given inbound "<channel>" messaging is configured for the deployment
+    And the channel is given to a hub made for this scenario
+    And a second hub has its own admin
+    When the instance administrator deletes the hub
+    And the instance administrator lists the channel assignments
+    Then what the hub held is listed as released
+    When the provider delivers a signed message "After deletion"
+    Then the webhook refuses it with status 503
+    And the refusal tells the provider when to retry
+    And the second hub has no conversation
+    When the instance administrator moves the channel to the second hub
+    And the second hub's admin switches the channel on
+    And the provider redelivers that exact message
+    Then the webhook accepts the message
+    And the second hub's admin can decrypt the message "After deletion"
 
     Examples:
       | channel  |

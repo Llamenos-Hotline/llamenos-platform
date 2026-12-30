@@ -93,7 +93,7 @@ describe('CasesService — CRUD', () => {
         }),
       }
 
-      const svc = new CasesService(db as never)
+      const svc = new CasesService(db as never, {} as never)
       const result = await svc.create({
         hubId: 'hub-1',
         entityTypeId: 'et-incident',
@@ -128,7 +128,7 @@ describe('CasesService — CRUD', () => {
         update: vi.fn().mockReturnValue({ set: updateSet }),
       }
 
-      const svc = new CasesService(db as never)
+      const svc = new CasesService(db as never, {} as never)
       const result = await svc.create({
         hubId: 'hub-1',
         entityTypeId: 'et-incident',
@@ -157,7 +157,7 @@ describe('CasesService — CRUD', () => {
         }),
       }
 
-      const svc = new CasesService(db as never)
+      const svc = new CasesService(db as never, {} as never)
       const result = await svc.get('case-1')
       expect(result.id).toBe('case-1')
     })
@@ -171,7 +171,7 @@ describe('CasesService — CRUD', () => {
         }),
       }
 
-      const svc = new CasesService(db as never)
+      const svc = new CasesService(db as never, {} as never)
       await expect(svc.get('nonexistent')).rejects.toThrow('Record not found')
     })
   })
@@ -207,7 +207,7 @@ describe('CasesService — CRUD', () => {
         }),
       }
 
-      const svc = new CasesService(db as never)
+      const svc = new CasesService(db as never, {} as never)
       await svc.update('case-1', {
         authorPubkey: 'pk-admin',
         statusChangeTypeHash: 'status-change-token',
@@ -249,7 +249,7 @@ describe('CasesService — CRUD', () => {
         }),
       }
 
-      const svc = new CasesService(db as never)
+      const svc = new CasesService(db as never, {} as never)
       await svc.update('case-1', {
       })
 
@@ -283,7 +283,7 @@ describe('CasesService — Assignment', () => {
         }),
       }
 
-      const svc = new CasesService(db as never)
+      const svc = new CasesService(db as never, {} as never)
       const result = await svc.assign('case-1', ['pk-1', 'pk-2'])
 
       // DB-side dedup leaves the list unchanged (no new pubkeys)
@@ -304,7 +304,7 @@ describe('CasesService — Assignment', () => {
         }),
       }
 
-      const svc = new CasesService(db as never)
+      const svc = new CasesService(db as never, {} as never)
       const result = await svc.assign('case-1', ['pk-1', 'pk-3'])
 
       expect(result.assignedTo).toContain('pk-3')
@@ -322,7 +322,7 @@ describe('CasesService — Assignment', () => {
         }),
       }
 
-      const svc = new CasesService(db as never)
+      const svc = new CasesService(db as never, {} as never)
       await expect(svc.assign('nonexistent', ['pk-1'])).rejects.toThrow('Record not found')
     })
 
@@ -341,7 +341,7 @@ describe('CasesService — Assignment', () => {
         update: vi.fn(),
       }
 
-      const svc = new CasesService(db as never)
+      const svc = new CasesService(db as never, {} as never)
       const result = await svc.assign('case-1', [])
 
       expect(result.assignedTo).toEqual(['pk-1'])
@@ -364,7 +364,7 @@ describe('CasesService — Assignment', () => {
         }),
       }
 
-      const svc = new CasesService(db as never)
+      const svc = new CasesService(db as never, {} as never)
       await expect(svc.unassign('case-1', 'pk-not-assigned')).rejects.toThrow('Pubkey not assigned')
     })
   })
@@ -396,7 +396,7 @@ describe('CasesService — list pagination', () => {
         }),
     }
 
-    const svc = new CasesService(db as never)
+    const svc = new CasesService(db as never, {} as never)
     const result = await svc.list({
       hubId: 'hub-1',
       limit: 500, // should be capped to 100
@@ -426,7 +426,7 @@ describe('CasesService — list pagination', () => {
         }),
     }
 
-    const svc = new CasesService(db as never)
+    const svc = new CasesService(db as never, {} as never)
     const result = await svc.list({ hubId: 'hub-1' })
 
     expect(result.page).toBe(1)
@@ -454,7 +454,7 @@ describe('CasesService — list pagination', () => {
         }),
     }
 
-    const svc = new CasesService(db as never)
+    const svc = new CasesService(db as never, {} as never)
     const result = await svc.list({
       hubId: 'hub-1',
       page: 1,
@@ -495,7 +495,7 @@ describe('CasesService — Evidence verification', () => {
       update: updateEvidence,
     }
 
-    const svc = new CasesService(db as never)
+    const svc = new CasesService(db as never, {} as never)
     const result = await svc.verifyEvidence('ev-1', 'sha256-abc123', 'pk-verifier')
 
     expect(result.valid).toBe(true)
@@ -525,7 +525,7 @@ describe('CasesService — Evidence verification', () => {
       }),
     }
 
-    const svc = new CasesService(db as never)
+    const svc = new CasesService(db as never, {} as never)
     const result = await svc.verifyEvidence('ev-1', 'sha256-tampered', 'pk-verifier')
 
     expect(result.valid).toBe(false)
@@ -542,7 +542,7 @@ describe('CasesService — Evidence verification', () => {
       }),
     }
 
-    const svc = new CasesService(db as never)
+    const svc = new CasesService(db as never, {} as never)
     await expect(
       svc.verifyEvidence('nonexistent', 'hash', 'pk'),
     ).rejects.toThrow('Evidence not found')
@@ -562,7 +562,7 @@ describe('CasesService — Reset safety', () => {
 
   it('refuses on ENVIRONMENT=production even with a valid secret', async () => {
     const db = { delete: vi.fn().mockResolvedValue(undefined) }
-    const svc = new CasesService(db as never)
+    const svc = new CasesService(db as never, {} as never)
     await expect(
       svc.reset({ ENVIRONMENT: 'production', DEV_ROUTES_ENABLED: 'true', DEV_RESET_SECRET: SECRET }, SECRET),
     ).rejects.toThrow('ENVIRONMENT=production never serves /api/test-*')
@@ -571,21 +571,21 @@ describe('CasesService — Reset safety', () => {
 
   it('refuses on staging without the secret', async () => {
     const db = { delete: vi.fn().mockResolvedValue(undefined) }
-    const svc = new CasesService(db as never)
+    const svc = new CasesService(db as never, {} as never)
     await expect(svc.reset(STAGING, undefined)).rejects.toThrow('requires the dev-surface shared secret')
     expect(db.delete).not.toHaveBeenCalled()
   })
 
   it('refuses on staging with the wrong secret', async () => {
     const db = { delete: vi.fn().mockResolvedValue(undefined) }
-    const svc = new CasesService(db as never)
+    const svc = new CasesService(db as never, {} as never)
     await expect(svc.reset(STAGING, 'b'.repeat(64))).rejects.toThrow('requires the dev-surface shared secret')
     expect(db.delete).not.toHaveBeenCalled()
   })
 
   it('allows the reset on staging with the correct secret and deletes all case tables', async () => {
     const db = { delete: vi.fn().mockResolvedValue(undefined) }
-    const svc = new CasesService(db as never)
+    const svc = new CasesService(db as never, {} as never)
 
     await svc.reset(STAGING, SECRET)
 
@@ -596,7 +596,7 @@ describe('CasesService — Reset safety', () => {
 
   it('allows the reset on development with the configured secret', async () => {
     const db = { delete: vi.fn().mockResolvedValue(undefined) }
-    const svc = new CasesService(db as never)
+    const svc = new CasesService(db as never, {} as never)
 
     await svc.reset({ ENVIRONMENT: 'development', DEV_ROUTES_ENABLED: 'true', DEV_RESET_SECRET: SECRET }, SECRET)
 

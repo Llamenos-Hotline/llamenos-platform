@@ -378,7 +378,11 @@ pub fn verify_signature(
 
 // --- Internal helpers ---
 
-pub(crate) fn encrypt_device_secrets(
+/// Seal `secrets` into the device-key blob [`unlock_device_keys`] opens, under
+/// `credential` and a fresh salt and nonce. The one way a client stores secrets
+/// it did not get from [`generate_device_keys`] (import, restore, provisioning,
+/// PIN change): the blob's layout is defined here and nowhere else (#3613).
+pub fn encrypt_device_secrets(
     secrets: &DeviceSecrets,
     credential: &str,
     state: &DeviceKeyState,
@@ -914,5 +918,21 @@ mod tests {
         let sig = sign_bytes(&secrets, msg);
         let valid = verify_signature(msg, &sig, &encrypted.state.signing_pubkey_hex).unwrap();
         assert!(valid);
+    }
+
+    /// A fixed salt or nonce would seal two blobs of the same secrets under one
+    /// Argon2-derived key and one nonce: the AES-GCM break (#1726).
+    #[test]
+    fn encrypt_device_secrets_draws_a_fresh_salt_and_nonce_per_call() {
+        let secrets = DeviceSecrets::generate().unwrap();
+        let state = DeviceKeyState::of("d", &secrets);
+        let a = encrypt_device_secrets(&secrets, "correct horse", &state).unwrap();
+        let b = encrypt_device_secrets(&secrets, "correct horse", &state).unwrap();
+
+        assert_ne!(a.nonce, "00".repeat(12), "all-zero nonce reached AES-GCM");
+        assert_ne!(a.salt, "00".repeat(32), "all-zero salt reached Argon2id");
+        assert_ne!(a.nonce, b.nonce, "nonce reused across calls");
+        assert_ne!(a.salt, b.salt, "salt reused across calls");
+        assert_ne!(a.ciphertext, b.ciphertext);
     }
 }

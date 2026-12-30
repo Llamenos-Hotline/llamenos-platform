@@ -273,7 +273,7 @@ const ALERTING_COUNTER_FAMILIES: readonly CounterFamily[] = [
   },
   {
     name: 'llamenos_retention_audit_failures_total',
-    help: 'Retention purge results whose audit append failed (instance-wide, no hub label)',
+    help: 'Retention audit appends refused, and audit purges skipped for a faulted chain (instance-wide, no hub label)',
     series: [{}],
   },
   {
@@ -338,7 +338,7 @@ export function recordBackgroundTaskFailure(): void {
   incCounter('llamenos_background_task_failures_total')
 }
 
-/** Count one retention result whose audit append failed; the purge continues. */
+/** Count one refused retention audit append, or one faulted chain left unpurged; the purge continues. */
 export function recordRetentionAuditFailure(): void {
   incCounter('llamenos_retention_audit_failures_total')
 }

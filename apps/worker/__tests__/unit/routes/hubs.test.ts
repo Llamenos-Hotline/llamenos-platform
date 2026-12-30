@@ -785,7 +785,7 @@ describe('hubs routes', () => {
 
   describe('DELETE /hubs/:hubId', () => {
     it('deletes a hub', async () => {
-      const deleteHubSpy = vi.fn().mockResolvedValue(undefined)
+      const deleteHubSpy = vi.fn().mockResolvedValue({ ok: true })
       const getHubStorageCredentialsSpy = vi.fn().mockResolvedValue(undefined)
       const hubBlobs = { eraseForHub: vi.fn().mockResolvedValue(undefined) }
       const { app } = createTestApp({
@@ -807,12 +807,32 @@ describe('hubs routes', () => {
       expect(deleteHubSpy).toHaveBeenCalledWith('hub-1', hubBlobs, noProviderMedia, { beforeDrop: expect.any(Function) })
     })
 
+    // #4013: what the hub held is held by no hub now. The instance's log says so,
+    // as it does for every channel assignment; nothing is logged when it held nothing.
+    it.each([
+      ['what the hub held', { channels: ['telegram'], numbers: ['+15550100101'] }, [[{ deletedHubId: 'hub-1', channels: ['telegram'], numbers: ['+15550100101'] }, null]]],
+      ['nothing, when the hub held nothing', undefined, []],
+    ])('audits the release of %s', async (_what, released, logged) => {
+      const { app, auditLogSpy } = createTestApp({
+        permissions: ['system:manage-hubs'],
+        serviceMock: {
+          hubs: { deleteHub: vi.fn().mockResolvedValue({ ok: true, ...(released ? { released } : {}) }) },
+          hubStorage: { getHubStorageCredentials: vi.fn().mockResolvedValue(undefined) },
+          identity: { listUserFacts: vi.fn().mockResolvedValue({ users: [] }) },
+        },
+      })
+
+      expect((await app.request('/hubs/hub-1', { method: 'DELETE' })).status).toBe(200)
+      expect(auditLogSpy.mock.calls.filter(([event]) => event === 'channelsReleasedByDeletedHub').map((call) => call.slice(2)))
+        .toEqual(logged)
+    })
+
     // #2338: the sealed recordings are deleted before ANYTHING is destroyed, and
     // a recording the object store refuses to delete refuses the deletion — with
     // the hub intact, an audit entry, and an incident for the provider managers.
     it('refuses the deletion, and reports it, when a stored call recording cannot be deleted', async () => {
       const getHubStorageCredentialsSpy = vi.fn().mockResolvedValue(undefined)
-      const deleteHubSpy = vi.fn().mockResolvedValue(undefined)
+      const deleteHubSpy = vi.fn().mockResolvedValue({ ok: true })
       const signal = vi.fn().mockResolvedValue(undefined)
       const { app, auditLogSpy } = createTestApp({
         permissions: ['system:manage-hubs'],
@@ -863,7 +883,7 @@ describe('hubs routes', () => {
         permissions: ['system:manage-hubs'],
         serviceMock: {
           hubs: {
-            deleteHub: vi.fn().mockImplementation(async () => { order.push('deleteHub') }),
+            deleteHub: vi.fn().mockImplementation(async () => { order.push('deleteHub'); return { ok: true } }),
           },
           hubStorage: {
             getHubStorageCredentials: vi.fn().mockResolvedValue(undefined),
@@ -884,7 +904,7 @@ describe('hubs routes', () => {
     })
 
     it('still deletes the hub when the roster cannot be read', async () => {
-      const deleteHubSpy = vi.fn().mockResolvedValue(undefined)
+      const deleteHubSpy = vi.fn().mockResolvedValue({ ok: true })
       const { app } = createTestApp({
         permissions: ['system:manage-hubs'],
         serviceMock: {
@@ -906,7 +926,7 @@ describe('hubs routes', () => {
     // than run up front, where a refused deletion would already have lost it.
     it('defers storage teardown to deleteHub instead of running it first', async () => {
       const destroyHub = vi.fn().mockResolvedValue(undefined)
-      const deleteHub = vi.fn().mockResolvedValue(undefined)
+      const deleteHub = vi.fn().mockResolvedValue({ ok: true })
       const { app } = createTestApp({
         permissions: ['system:manage-hubs'],
         env: { STORAGE_MANAGER: { destroyHub } },

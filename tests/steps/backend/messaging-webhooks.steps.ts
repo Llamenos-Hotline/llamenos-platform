@@ -818,6 +818,12 @@ When('the instance administrator reactivates the hub', async ({ request, world }
   expect(data.hub.status).toBe('active')
 })
 
+When('the instance administrator deletes the hub', async ({ request, world }) => {
+  const state = getWebhooks(world)
+  await deleteHubViaApi(request, state.hubId)
+  state.createdHubs = state.createdHubs.filter((id) => id !== state.hubId)
+})
+
 // As the app does it: the channel itself for a Telegram bot or an RCS agent, otherwise its receiving number.
 When('the instance administrator moves the channel to the second hub', async ({ request, world }) => {
   const state = getWebhooks(world)
@@ -860,6 +866,12 @@ Then('what the hub held is listed as held by an archived hub', async ({ request,
   const state = getWebhooks(world)
   expect(listedHolding(state)).toMatchObject({ hubId: state.archivedHubId, status: 'archived-hub' })
   await expectDeliveriesRefused(request, state, 'hub_archived')
+})
+
+Then('what the hub held is listed as released', async ({ request, world }) => {
+  const state = getWebhooks(world)
+  expect(listedHolding(state)).toMatchObject({ hubId: null, status: 'unassigned' })
+  await expectDeliveriesRefused(request, state, 'channel_unassigned')
 })
 
 Then("what the hub held is listed as the hub's again", ({ world }) => {

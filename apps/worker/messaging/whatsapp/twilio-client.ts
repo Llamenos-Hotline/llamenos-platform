@@ -1,8 +1,15 @@
 import { safeFetch } from '../../lib/safe-fetch'
 import { hasValidTwilioSignature, twilioSignedString } from '../../lib/twilio-signature'
 import type { TwilioSendMessageResponse } from './types'
+import { taggedUserId } from './identifier'
 
 const TWILIO_API_BASE = 'https://api.twilio.com/2010-04-01/Accounts'
+
+/** https://www.twilio.com/docs/whatsapp/key-concepts — a user id is addressed with no `+`. */
+function addressee(identifier: string): string {
+  const userId = taggedUserId(identifier)
+  return userId === null ? `whatsapp:+${identifier.replace(/^\+/, '')}` : `whatsapp:${userId}`
+}
 
 /**
  * TwilioWhatsAppClient -- sends WhatsApp messages via Twilio's Messaging API.
@@ -32,7 +39,7 @@ export class TwilioWhatsAppClient {
   ): Promise<TwilioSendMessageResponse> {
     const params = new URLSearchParams({
       From: `whatsapp:+${this.whatsappNumber.replace(/^\+/, '')}`,
-      To: `whatsapp:+${to.replace(/^\+/, '')}`,
+      To: addressee(to),
       Body: body,
     })
 
@@ -51,7 +58,7 @@ export class TwilioWhatsAppClient {
   ): Promise<TwilioSendMessageResponse> {
     const params = new URLSearchParams({
       From: `whatsapp:+${this.whatsappNumber.replace(/^\+/, '')}`,
-      To: `whatsapp:+${to.replace(/^\+/, '')}`,
+      To: addressee(to),
       MediaUrl: mediaUrl,
     })
     if (caption) {

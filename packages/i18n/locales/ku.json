@@ -1163,16 +1163,20 @@
     "configuredCount": "{{count}} categories configured",
     "days": "days",
     "daysLabel": "{{count}} days",
-    "enablePurge": "Enable automatic purge",
     "loading": "Loading retention settings...",
-    "minDays": "Minimum: {{count}} days (platform floor)",
     "noPurge": "No automatic purge",
     "noneConfigured": "No retention configured",
     "platformFloor": "Min: {{days}} days",
     "platformFloorDescription": "Minimum retention periods enforced across all hubs",
     "platformFloorTitle": "Platform Retention Floors",
     "retentionDays": "Retention Period (days)",
-    "saved": "Retention settings saved"
+    "saved": "Retention settings saved",
+    "categoryRecords": "Tomarên dozan û têkilî",
+    "categoryIdentities": "Nasnameyên aboneyan",
+    "categoryBans": "Qedexe",
+    "categoryBroadcasts": "Peyamên komî",
+    "categoryScheduling": "Plansazkirina şiftan",
+    "invalidDays": "Hejmara rojan wek hejmareke tam binivîse"
   },
   "session": {
     "expired": "Danişîn Qediya",
@@ -4111,6 +4115,7 @@
   "lock": {
     "app": "Serlêdanê Kilît Bike",
     "keyWiped": "Ji ber gelek hewldanên têkçûyî mifte hate jêbirin",
+    "wipeFailed": "Gelek hewldanên têkçûyî çêbûn, lê mifteyên te nehatin jêbirin. Dibe ku hîn jî li ser vê amûrê bin.",
     "wrongPin": "PIN şaş e"
   },
   "schema": {

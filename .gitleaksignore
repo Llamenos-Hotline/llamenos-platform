@@ -59,3 +59,13 @@ packages/crypto/tests/fixtures/backup-restore-vectors.json:generic-api-key:5
 packages/crypto/tests/fixtures/backup-restore-vectors.json:generic-api-key:6
 packages/crypto/tests/fixtures/backup-restore-vectors.json:generic-api-key:37
 packages/crypto/tests/fixtures/backup-restore-vectors.json:generic-api-key:44
+
+# PR #4154 (#3620): file-content-vectors.json — crateKeyHex is the throwaway
+# content key contentSeal('file-key') draws on each run of
+# packages/crypto/scripts/gen-file-content-vectors.ts. It seals only the
+# fixture's public plaintext (every byte value twice, then "deadbeef00ff") so
+# the crate and desktop readers can open each other's seals; it is no
+# deployment's key and protects nothing. Commit-less fingerprint for the
+# squash reason above; the generator writes crateKeyHex as the fourth field,
+# so it is always line 5 and the line survives regeneration and the queue.
+packages/crypto/tests/fixtures/file-content-vectors.json:generic-api-key:5

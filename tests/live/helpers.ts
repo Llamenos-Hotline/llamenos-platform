@@ -75,11 +75,9 @@ export async function loginAsAdmin(page: Page) {
   await page.evaluate(async ({ adminSeed, pin }) => {
     const platform = (window as unknown as Record<string, unknown>).__TEST_PLATFORM as {
       deviceImportAndLoad: (secretHex: string, pin: string, deviceId: string) => Promise<unknown>
-      persistAndUnlockDeviceKeys: (encrypted: unknown, pin: string) => Promise<unknown>
       lockCrypto: () => Promise<void>
     }
-    const encrypted = await platform.deviceImportAndLoad(adminSeed, pin, crypto.randomUUID())
-    await platform.persistAndUnlockDeviceKeys(encrypted, pin)
+    await platform.deviceImportAndLoad(adminSeed, pin, crypto.randomUUID())
     await platform.lockCrypto()
   }, { adminSeed, pin: STAGING_PIN })
 

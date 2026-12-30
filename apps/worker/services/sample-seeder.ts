@@ -35,7 +35,7 @@ import { sampleReader, sealCaseForReaders, sealForReaders, type SampleReader } f
 import { sampleIdentities, type SampleIdentity } from '../lib/sample-identities'
 import type { DevSurfacesEnv } from '../lib/dev-surfaces'
 import type { AuditAction } from '../services/audit'
-import { encryptContactIdentifier } from '../lib/crypto'
+import { sealConversationContact } from '../lib/crypto'
 import { messagingContactHash } from '../lib/messaging-contact-hash'
 import type { Hub } from '@shared/types'
 import type { MessagingChannelType } from '@protocol/schemas/settings'
@@ -333,7 +333,7 @@ export async function seedSampleDataset(
     })
     await services.conversations.setContactIdentifier(
       conversation.id,
-      encryptContactIdentifier(sample.sender, env.SERVER_KEK),
+      sealConversationContact(sample.sender, conversation.id, env.SERVER_KEK),
     )
     summary.conversations++
     for (const message of sample.messages) {

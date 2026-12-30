@@ -125,7 +125,7 @@ export const EVENT_CATEGORIES = {
     'ttlOverridesUpdated', 'settings.geocoding.updated', 'platformSettingsUpdated',
     'setupStateUpdated', 'setupCompleted',
     'hubNumbersDeclared', 'channelAssigned', 'numberAssigned',
-    'channelsKeptForFirstHub', 'channelsKeptByArchivedHub',
+    'channelsKeptForFirstHub', 'channelsKeptByArchivedHub', 'channelsReleasedByDeletedHub',
     'signalRegistrationStarted', 'signalRegistrationVerified', 'signalNumberUnregistered',
     'firehoseConnectionCreated', 'firehoseConnectionUpdated', 'firehoseConnectionDeleted',
     'caseManagementToggled', 'autoAssignmentToggled', 'crossHubSharingToggled', 'templateApplied',
@@ -345,6 +345,29 @@ export const PLATFORM_AUDIT_CHAIN_KEY = ':platform'
 /** The chain's name outside `audit_log`: the hub id, or a reserved non-hub key for the hub-less chain. */
 function chainKey(hubId: string | null | undefined): string {
   return hubId ?? PLATFORM_AUDIT_CHAIN_KEY
+}
+
+/**
+ * One chain's newest row and the head `log()` last recorded for it, with the
+ * fault when they disagree. Read it under {@link lockAuditChain}, so neither
+ * moves underneath. One read for the append and the retention purge.
+ */
+export async function readAuditChainTip(
+  tx: Pick<Database, 'select'>,
+  hubId: string | null | undefined,
+) {
+  const [tip] = await tx
+    .select({ entryHash: auditLog.entryHash, seq: auditLog.seq })
+    .from(auditLog)
+    .where(chainCondition(hubId))
+    .orderBy(desc(auditLog.seq))
+    .limit(1)
+  // The chain's memory of itself, outside the rows retention and tampering can touch.
+  const [head] = await tx
+    .select({ seq: auditChainHeads.seq, entryHash: auditChainHeads.entryHash })
+    .from(auditChainHeads)
+    .where(eq(auditChainHeads.chainKey, chainKey(hubId)))
+  return { head, tip, fault: tipFault(head, tip) }
 }
 
 /**
@@ -586,22 +609,10 @@ export class AuditService {
         }
       }
 
-      const [latest] = await tx
-        .select({ entryHash: auditLog.entryHash, seq: auditLog.seq })
-        .from(auditLog)
-        .where(chainCondition(hubId))
-        .orderBy(desc(auditLog.seq))
-        .limit(1)
-
-      // The chain's memory of itself, outside the rows retention and tampering
-      // can touch. An empty chain that once had entries, or a tip older than
-      // the head, is a chain that lost its end; appending would start it again
-      // at seq 1 with no predecessor, which reads as a new chain (#3363).
-      const [head] = await tx
-        .select({ seq: auditChainHeads.seq, entryHash: auditChainHeads.entryHash })
-        .from(auditChainHeads)
-        .where(eq(auditChainHeads.chainKey, chainKey(hubId)))
-      const fault = tipFault(head, latest)
+      // An empty chain that once had entries, or a tip older than the head, is a
+      // chain that lost its end; appending would start it again at seq 1 with no
+      // predecessor, which reads as a new chain (#3363).
+      const { head, tip: latest, fault } = await readAuditChainTip(tx, hubId)
       if (fault) {
         logger.error('audit chain lost its tip; refusing to append', {
           chain: chainKey(hubId),

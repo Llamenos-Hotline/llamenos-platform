@@ -280,7 +280,8 @@ export interface TwilioWhatsAppInbound {
   MediaContentType1?: string
   MediaUrl2?: string
   MediaContentType2?: string
-  ProfileName?: string
+  /** The sender's BSUID, as `whatsapp:<BSUID>`. */
+  ExternalUserId?: string
 }
 
 export interface TwilioSendMessageResponse {

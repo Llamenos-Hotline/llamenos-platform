@@ -152,8 +152,12 @@ export class SignalRegistrationService {
       throw new SignalRegistrationError(ssrfError, 400)
     }
 
-    const encryptedPhone = encryptCredentials({ phoneNumber: params.phoneNumber }, this.serverKek)
     const id = randomBytes(16).toString('hex')
+    const encryptedPhone = encryptCredentials(
+      { phoneNumber: params.phoneNumber },
+      { purpose: 'provider-registration', recordId: id },
+      this.serverKek,
+    )
     const expiresAt = new Date(Date.now() + REGISTRATION_TTL_MS)
     const bridgeUrl = params.bridgeUrl.replace(/\/+$/, '')
 
@@ -234,7 +238,7 @@ export class SignalRegistrationService {
 
     // On the synthetic path, skip the bridge poll — no bridge is running
     if (!this.syntheticBridge(harnessSecret)) {
-      const phone = this.decryptPhone(row.phoneNumber)
+      const phone = this.decryptPhone(row)
       try {
         const res = await this.fetchBridge(
           `${bridgeUrl}/v1/accounts/${encodeURIComponent(phone)}`,
@@ -339,7 +343,7 @@ export class SignalRegistrationService {
     const bridgeUrl = row.bridgeUrl
 
     if (bridgeUrl && !this.syntheticBridge(harnessSecret)) {
-      const phone = this.decryptPhone(row.phoneNumber)
+      const phone = this.decryptPhone(row)
       try {
         await this.fetchBridge(
           `${bridgeUrl}/v1/accounts/${encodeURIComponent(phone)}`,
@@ -366,7 +370,7 @@ export class SignalRegistrationService {
   }> {
     const row = await this.loadRow(registrationId)
     const bridgeUrl = row.bridgeUrl
-    const phone = this.decryptPhone(row.phoneNumber)
+    const phone = this.decryptPhone(row)
 
     if (!bridgeUrl) {
       return { registered: false, phoneNumberMasked: maskPhone(phone), error: 'No bridge URL configured' }
@@ -533,7 +537,7 @@ export class SignalRegistrationService {
     row: typeof signalRegistrations.$inferSelect,
     params: VerifyCodeParams,
   ): Promise<boolean> {
-    const phone = this.decryptPhone(row.phoneNumber)
+    const phone = this.decryptPhone(row)
     try {
       const res = await safeFetch(
         `${bridgeUrl}/v1/register/${encodeURIComponent(phone)}/verify/${encodeURIComponent(params.code)}`,
@@ -546,13 +550,17 @@ export class SignalRegistrationService {
     }
   }
 
-  private decryptPhone(encryptedPhone: string): string {
-    const creds = decryptCredentials(encryptedPhone, this.serverKek)
+  private decryptPhone(row: { id: string; phoneNumber: string }): string {
+    const creds = decryptCredentials(
+      row.phoneNumber,
+      { purpose: 'provider-registration', recordId: row.id },
+      this.serverKek,
+    )
     return String(creds.phoneNumber)
   }
 
   private toPublic(row: typeof signalRegistrations.$inferSelect): SignalRegistration {
-    const phone = this.decryptPhone(row.phoneNumber)
+    const phone = this.decryptPhone(row)
     return {
       id: row.id,
       hubId: row.hubId,

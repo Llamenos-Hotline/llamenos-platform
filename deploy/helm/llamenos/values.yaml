@@ -198,7 +198,7 @@ ntfy:
   enabled: false
   image:
     repository: binwiederhier/ntfy
-    tag: "v2.11.0@sha256:ce845e0f0e7eba0f75e553ed4b3c550e74c1e3ab0e89b21b89b85a7d2b67cd42"
+    tag: "v2.11.0@sha256:4a7d0f0adc6d5d9fc36e64ab55ef676e76e124a2bdd50ce115b6d9c1c7430294"
   persistence:
     size: 1Gi
     storageClass: ""

@@ -6,7 +6,6 @@ vi.mock('./platform', async importOriginal => ({
   ...(await importOriginal<typeof import('./platform')>()),
   lockCrypto: vi.fn(async () => {}),
   decryptWithPin: vi.fn(async () => null),
-  clearStoredKey: vi.fn(async () => {}),
   wipeVaultFile: vi.fn(async () => {}),
   wipeDevice: vi.fn(async () => {}),
 }))

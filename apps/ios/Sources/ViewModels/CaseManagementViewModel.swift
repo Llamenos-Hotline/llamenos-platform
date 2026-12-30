@@ -254,14 +254,19 @@ final class CaseManagementViewModel {
         let epoch = initialLoadEpoch
         loadState = .loading
         entityTypes = []
+        // Rows already held may be another hub's, or a hub's that has since been lost (#2478).
+        records = []
+        totalRecords = 0
         recordsLoadError = nil
 
+        // Each request resolves its hub path as its own argument, so with no hub active
+        // neither sends anything (#4183): `activeHubPath` throws before `request` is
+        // called, and `fetchEntityTypes()` throws the same way. The unscoped entity-types
+        // route, which answers every hub's types, is never asked.
         async let enabledRequest: CaseManagementEnabledResponse = apiService.request(
-            method: "GET", path: apiService.hp("/api/settings/cms/case-management")
+            method: "GET", path: try apiService.activeHubPath("/api/settings/cms/case-management")
         )
-        async let typesRequest: EntityTypeListResponse = apiService.request(
-            method: "GET", path: apiService.hp("/api/settings/cms/entity-types")
-        )
+        async let typesRequest: EntityTypeListResponse = apiService.fetchEntityTypes()
 
         let enabled: Bool
         do {
@@ -270,6 +275,8 @@ final class CaseManagementViewModel {
             // A superseded load (the hub changed and `.task(id:)` restarted it) must not
             // overwrite the state its replacement is establishing.
             guard isCurrentInitialLoad(epoch) else { return }
+            // No hub is a failure here too: settling `.ready` would draw "No cases yet",
+            // which says something about a hub nobody asked (#1918, #4183).
             loadState = .failed(error.localizedDescription)
             return
         }

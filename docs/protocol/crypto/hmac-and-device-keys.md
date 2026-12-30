@@ -34,7 +34,7 @@ The digest is an oblivious PRF (RFC 9497, mode `0x00` OPRF, suite `ristretto255-
 
 ```
 banDigest(identifier, scope, ban_hash_key_hex):
-  // scope = the hub id, or the literal "platform"
+  // scope = the hub id, or ":platform" for the platform (not a valid hub id)
   sk_scope = OPRF.DeriveKeyPair(seed = hex_to_bytes(ban_hash_key_hex),
                                 info = UTF-8(LABEL_BAN_KEY_DERIVE + ":" + scope)).skS
   input    = UTF-8(HMAC_BAN_PREFIX + identifier)
@@ -55,6 +55,8 @@ client, for a typed number (refused unless E.164 `^\+\d{7,15}$`; never normalise
 
 The server records `banKeyFingerprint(key) = hex(OPRF.Evaluate(DeriveKeyPair(seed, "LABEL_BAN_KEY_DERIVE:ban-key-fingerprint"), LABEL_BAN_KEY_FINGERPRINT))` (`"llamenos:ban-key-fingerprint:v1"`) in `ban_key_check` and compares it at every boot (`RecordsService.reconcileBanKey`). A different key makes the server **refuse to boot**, naming the operator's way out: restore the original key, or — when the replacement is deliberate — boot once with `BAN_KEY_REPLACED_ACK=<the new key's fingerprint>`. A first boot with no recorded fingerprint and bans already stored is the scheme change. In both acknowledged cases every ban is **moved** from `bans` to `ban_reentries` in one transaction: its digest is dropped, and only the non-identifying context (when, by whom, the admin's note, the cause) is kept. No migration re-digests a ban and no row is left in `bans` that reads as enforced and matches nothing; keeping the old HMAC column to match on either is not an option, as it is the enumerable value the OPRF replaces.
 
+**Exception (#4141): the platform scope suffix.** Changing the platform's suffix from `platform` to `:platform` ends the enforcement of every platform-wide ban stored before the change, and the server does not detect it. `banKeyFingerprint` has a scope of its own, so the fingerprint is unchanged, the server boots and no row is moved to `ban_reentries`. Those rows stay in `bans` and are still listed, but match no call. The only notice is the upgrade note in `docs/OPERATOR_HANDBOOK.md`: remove the old platform-wide bans and add the numbers again. Hub bans are unaffected.
+
 The retired bans reach the admin through the list they already read: `GET /hubs/:hubId/bans` and `GET /admin/bans` carry `reentries[]` (`banReentryResponseSchema`: `id`, `encryptedReason` (the hub ban's sealed reason, §2.20; always `null` for a platform row), `bannedBy`, `bannedAt`, `cause` = `digest-scheme` | `key-replaced`, `retiredAt`), and `DELETE …/bans/reentries/:id` (`bans:delete` / `bans:delete-platform`, audited `banReentryDismissed`) removes one once its number is banned again.
 
 #### Messaging Thread Hashing
@@ -74,7 +76,7 @@ messagingContactHash(identifier, hub_id | null, messaging_hash_key_hex):
 
 A blast subscriber is identified by the same hash (`subscribers.identifier_hash`, per hub), whichever way the row was created: the webhook keyword handler stores the router's value, and the bulk importer (`POST /api/blasts/subscribers/import`) calls the same function with the hub it imports into. A single prefix, `HMAC_MESSAGING_CONTACT_PREFIX`, is used for both, so a subscriber's STOP matches the row an import created. `HMAC_SUBSCRIBER` is retired: nothing hashes under it any more, and its registry slot stays (the registry is append-only).
 
-`identifier` is `IncomingMessage.senderIdentifier`, the same value the sealed reply address holds (the Signal UUID when present, otherwise the number). It is computed once, by the messaging router after the adapter has parsed the webhook; adapters do not hash. The same contact in two hubs has two unrelated hashes. The reply address (`contact_identifiers`) stays sealed under `SERVER_KEK` with `LABEL_CONTACT_ID`; its format is unchanged.
+`identifier` is `IncomingMessage.senderIdentifier`, the same value the sealed reply address holds (the Signal UUID when present, otherwise the number). It is computed once, by the messaging router after the adapter has parsed the webhook; adapters do not hash. The same contact in two hubs has two unrelated hashes. The reply address (`contact_identifiers`) stays sealed under `SERVER_KEK`, now as a server seal of purpose `conversation-contact` bound to the conversation id (see Server seals, below).
 
 No part of the contact's number is stored or displayed: the conversation has no `contactLast4`, and `ContactTimelineSummary` has no `last4`. A client names a thread by a short prefix of `contactIdentifierHash`, or "Unknown" when it is empty, and searches by that prefix.
 
@@ -192,6 +194,38 @@ PUK envelopes are addressed by the **sigchain** `deviceId` (the ID the envelope'
 #### Relationship to WebSocket Identity
 
 WebSocket events are signed by the server's derived event keypair. Clients verify the server signature on all WebSocket events. Device Ed25519 keys handle application-level auth and sigchain. Device X25519 keys handle HPKE encryption. These are NOT derived from the server event key.
+
+#### Server seals: closed purposes, required record id (#3620)
+
+Every value the server must read back at runtime is sealed by one crate API, `server_seal` (`packages/crypto/src/server_seal.rs`), and the host binding exports nothing lower: no raw HKDF, no raw AEAD. The host names a **purpose** from a closed enum and the **record id** of the row the value belongs to; the crate owns the label, the key derivation and the AAD:
+
+```
+key  = HKDF-SHA256(ikm = SERVER_KEK, salt = none, info = utf8(label(purpose)), 32)
+aad  = utf8(label(purpose)) || ":" || utf8(record_id)
+seal = nonce(12) || AES-256-GCM(key, nonce, plaintext, aad) || tag(16)
+```
+
+The record id is required and non-empty, so a value copied onto another row, or opened under another purpose, fails (`decryption_failed`). Each purpose has its own label.
+
+| Purpose | Label | Record id |
+|---|---|---|
+| `caller-number` | `LABEL_CALLER_NUMBER_SEAL` | call id |
+| `user-phone`, `user-name` | `LABEL_USER_PHONE_SEAL`, `LABEL_USER_NAME_SEAL` | user pubkey |
+| `device-push-token`, `device-name` | `LABEL_DEVICE_PUSH_TOKEN_SEAL`, `LABEL_DEVICE_NAME_SEAL` | device id |
+| `invite-contact` | `LABEL_INVITE_CONTACT_SEAL` | invite code |
+| `call-recording` | `LABEL_CALL_RECORDING_SEAL` | `{hubId}:{callId}` |
+| `audit-user-key` | `LABEL_AUDIT_USER_KEY_SERVER_SEAL` (key: `SERVER_SECRET`) | user pubkey |
+| `conversation-contact` | `LABEL_CONVERSATION_CONTACT_SEAL` | conversation id |
+| `blast-subscriber` | `LABEL_BLAST_SUBSCRIBER_SEAL` | subscriber id |
+| `signal-queue-recipient`, `signal-queue-body` | `LABEL_SIGNAL_QUEUE_RECIPIENT_SEAL`, `LABEL_SIGNAL_QUEUE_BODY_SEAL` | queue row id |
+| `storage-credential` | `LABEL_STORAGE_CREDENTIAL_WRAP` | hub id |
+| `provider-credential` | `LABEL_PROVIDER_CREDENTIAL_SEAL` | hub id, or `platform` |
+| `messaging-secrets` | `LABEL_MESSAGING_SECRETS_SEAL` | `deployment` (one row per deployment) |
+| `provider-registration` | `LABEL_PROVIDER_REGISTRATION_SEAL` | registration id, or `{hubId}:brand` / `{hubId}:campaign` |
+
+The same module derives the server's Ed25519 signing seed from `SERVER_SECRET` and the scoped messaging-contact hash, and `audit_key` seals audit details; the C-ABI exports each, so the host composes no `info`, salt or AAD of its own.
+
+**Format change, no migration.** Rows of the contact and credential families (`conversation-contact`, `blast-subscriber`, `signal-queue-*`, `provider-credential`, `messaging-secrets`, `provider-registration`) were sealed before #3620 under shared labels (`LABEL_CONTACT_ID`, `LABEL_MESSAGE`, `LABEL_STORAGE_CREDENTIAL_WRAP`) with no record binding. They do not open under the new purposes. There is no production data before M2 (#3263), so nothing is migrated. The purposes that already bound a record (caller number, user and device values, invite, recording, audit key) keep the bytes they always had.
 
 #### Server-sealed volunteer identity (#2181)
 

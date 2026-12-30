@@ -337,8 +337,14 @@ final class AdminViewModel {
 
     // MARK: - Retention Settings State
 
-    /// Per-hub retention settings (category -> days).
+    /// The retention windows of the hub ``retentionHubId`` names.
     var retentionSettings: [AppRetentionCategory] = []
+
+    /// The hub the retention rows were read for: the only one they may be saved to.
+    private(set) var retentionHubId: String?
+
+    /// Numbers the retention loads: a request answered after a newer load began is dropped.
+    @ObservationIgnored private var retentionGeneration = 0
 
     /// Whether retention settings are loading.
     var isLoadingRetention: Bool = false
@@ -1371,48 +1377,114 @@ final class AdminViewModel {
 
     // MARK: - Retention Settings
 
-    /// Load retention settings from the API.
+    /// A load or a save in flight replaces the rows with its answer, over anything typed meanwhile.
+    var canEditRetention: Bool { !isLoadingRetention && !isSavingRetention }
+
+    /// Something changed, every field is a number, the rows are at rest, and they are
+    /// the browsed hub's.
+    var canSaveRetention: Bool {
+        canEditRetention
+            && retentionHubId != nil && retentionHubId == apiService.activeHubId
+            && retentionSettings.allSatisfy { $0.days != nil }
+            && retentionSettings.contains { $0.isChanged }
+    }
+
+    /// Load the browsed hub's retention settings.
     func loadRetentionSettings() async {
-        guard !isLoadingRetention else { return }
+        let hubId = apiService.activeHubId
+        if hubId != retentionHubId {
+            // Another hub is browsed: nothing held for the last one stays on screen.
+            retentionHubId = hubId
+            retentionSettings = []
+            isSavingRetention = false
+            successMessage = nil
+        } else if isSavingRetention {
+            // The save's own answer is this hub's newer state.
+            return
+        }
+        retentionGeneration += 1
+        let generation = retentionGeneration
         isLoadingRetention = true
         errorMessage = nil
 
         do {
-            let response: AppRetentionSettingsResponse = try await apiService.request(
+            let response: RetentionSettingsResponse = try await apiService.request(
                 method: "GET",
-                path: "/api/retention"
+                path: apiService.activeHubPath("/api/retention")
             )
-            retentionSettings = response.categories
+            guard generation == retentionGeneration else { return }
+            isLoadingRetention = false
+            guard hubId == apiService.activeHubId else { return }
+            retentionSettings = AppRetentionCategory.rows(response)
         } catch {
+            guard generation == retentionGeneration else { return }
+            isLoadingRetention = false
+            guard hubId == apiService.activeHubId else { return }
+            // A failed read leaves no rows: the screen must not offer to save stale ones.
+            retentionSettings = []
             errorMessage = error.localizedDescription
         }
-
-        isLoadingRetention = false
     }
 
-    /// Save retention settings to the API.
+    /// Send the changed windows to the hub they were read from. Only the changed ones, so a
+    /// category this admin did not touch keeps whatever another admin has set since.
     func saveRetentionSettings() async {
+        guard canSaveRetention, let hubId = retentionHubId else { return }
+        let generation = retentionGeneration
+        let body = UpdateRetentionBody(settings: retentionSettings.filter { $0.isChanged }.compactMap { row in
+            row.days.map { UpdateRetentionBodySetting(category: row.category, retentionDays: $0) }
+        })
         isSavingRetention = true
         errorMessage = nil
         successMessage = nil
 
         do {
-            let body = UpdateRetentionRequest(categories: retentionSettings)
-            try await apiService.request(
+            let saved: RetentionSettingsResponse = try await apiService.request(
                 method: "PATCH",
-                path: "/api/retention",
-                body: body
+                path: APIService.hubPath(hubId, "/api/retention"),
+                wireBody: body
             )
+            guard generation == retentionGeneration else { return }
+            isSavingRetention = false
+            guard hubId == apiService.activeHubId else { return }
+            retentionSettings = AppRetentionCategory.rows(saved)
 
             let generator = UINotificationFeedbackGenerator()
             generator.notificationOccurred(.success)
 
             successMessage = NSLocalizedString("retention_saved", comment: "Retention settings saved")
         } catch {
+            guard generation == retentionGeneration else { return }
+            // Only a 4xx says nothing was written. With no answer, or a server error, the hub
+            // may hold the new windows, so the screen reads what it holds.
+            var held: [AppRetentionCategory]?
+            if !Self.isRefusal(error), hubId == apiService.activeHubId {
+                held = await retentionRows(of: hubId)
+                guard generation == retentionGeneration else { return }
+            }
+            isSavingRetention = false
+            guard hubId == apiService.activeHubId else { return }
+            if let held { retentionSettings = held }
             errorMessage = error.localizedDescription
         }
+    }
 
-        isSavingRetention = false
+    private static func isRefusal(_ error: Error) -> Bool {
+        guard case APIError.requestFailed(let status, _) = error else { return false }
+        return (400..<500).contains(status)
+    }
+
+    /// The hub's windows, or no rows when they cannot be read: none on screen that could be wrong.
+    private func retentionRows(of hubId: String) async -> [AppRetentionCategory] {
+        do {
+            let response: RetentionSettingsResponse = try await apiService.request(
+                method: "GET",
+                path: APIService.hubPath(hubId, "/api/retention")
+            )
+            return AppRetentionCategory.rows(response)
+        } catch {
+            return []
+        }
     }
 
     // MARK: - Platform Bans
@@ -1614,27 +1686,54 @@ struct ImmediateErasureRequest: Codable, Sendable {
 
 // MARK: - Retention Models
 
-struct AppRetentionCategory: Codable, Identifiable, Sendable {
-    var id: String { category }
-    let category: String
-    var retentionDays: Int?
-    let minRetentionDays: Int?
+/// One retention window of the browsed hub.
+struct AppRetentionCategory: Identifiable, Sendable {
+    var id: String { category.rawValue }
+    let category: SharedRetentionFloorsResponseCategory
+    let categoryDisplay: String
+    /// What the hub holds.
+    let storedDays: Int
+    /// What the field holds: the only thing a save reads.
+    var daysText: String
 
-    var categoryDisplay: String {
+    /// Nil while the field is not a whole number. A number pad types the region's own digits,
+    /// which `Int(_:)` alone does not read.
+    var days: Int? {
+        Int(daysText.map { character in character.wholeNumberValue.map { "\($0)" } ?? String(character) }.joined())
+    }
+    var isChanged: Bool { days.map { $0 != storedDays } ?? false }
+
+    /// The screen's rows for what a hub holds, in an order a save does not reshuffle.
+    static func rows(_ response: RetentionSettingsResponse) -> [AppRetentionCategory] {
+        response.settings.compactMap { setting in
+            hubDisplayName(setting.category).map {
+                AppRetentionCategory(
+                    category: setting.category,
+                    categoryDisplay: $0,
+                    storedDays: setting.retentionDays,
+                    daysText: String(setting.retentionDays)
+                )
+            }
+        }
+        .sorted { $0.id < $1.id }
+    }
+
+    /// The display name of a category a hub admin sets. Nil for the two whose rows belong to a
+    /// user rather than a hub: only the platform operator sets their window, the purge ignores
+    /// the hub's rows for them, and the server refuses a save naming either
+    /// (`HUBLESS_CATEGORIES`, `apps/worker/services/retention.ts`).
+    private static func hubDisplayName(_ category: SharedRetentionFloorsResponseCategory) -> String? {
         switch category {
-        case "call_records": return NSLocalizedString("retention_category_call_records", comment: "Call Records")
-        case "notes": return NSLocalizedString("retention_category_notes", comment: "Notes")
-        case "messages": return NSLocalizedString("retention_category_messages", comment: "Messages")
-        case "audit_log": return NSLocalizedString("retention_category_audit_log", comment: "Audit Log")
-        default: return category
+        case .callRecords: return NSLocalizedString("retention_category_call_records", comment: "Call Records")
+        case .notes: return NSLocalizedString("retention_category_notes", comment: "Notes")
+        case .messages: return NSLocalizedString("retention_category_messages", comment: "Messages")
+        case .auditLog: return NSLocalizedString("retention_category_audit_log", comment: "Audit Log")
+        case .records: return NSLocalizedString("retention_category_records", comment: "Case Records and Contacts")
+        case .identities: return NSLocalizedString("retention_category_identities", comment: "Subscriber Identities")
+        case .bans: return NSLocalizedString("retention_category_bans", comment: "Bans")
+        case .broadcasts: return NSLocalizedString("retention_category_broadcasts", comment: "Broadcasts")
+        case .scheduling: return NSLocalizedString("retention_category_scheduling", comment: "Scheduling")
+        case .security, .devices: return nil
         }
     }
-}
-
-struct AppRetentionSettingsResponse: Codable, Sendable {
-    let categories: [AppRetentionCategory]
-}
-
-struct UpdateRetentionRequest: Codable, Sendable {
-    let categories: [AppRetentionCategory]
 }

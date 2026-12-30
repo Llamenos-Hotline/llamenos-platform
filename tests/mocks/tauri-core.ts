@@ -22,7 +22,7 @@ import {
 } from './hpke-mock'
 import type { Shape } from '@shared/crypto-shapes'
 import { MOCK_PIN_LOCKOUT_STORAGE_KEY } from './pin-lockout'
-import { MOCK_VAULT_RECORDS, mockVaultStorageKey } from './vault-storage'
+import { MOCK_VAULT_DEVICE_KEYS_STORAGE_KEY, MOCK_VAULT_RECORDS, mockVaultStorageKey } from './vault-storage'
 import {
   checkPukEnvelopeMock,
   createInitialPukMock,
@@ -179,7 +179,44 @@ function readMockVaultRecord(name: string): unknown {
 }
 
 function wipeMockVault(): void {
+  localStorage.removeItem(MOCK_VAULT_DEVICE_KEYS_STORAGE_KEY)
   for (const name of MOCK_VAULT_RECORDS) localStorage.removeItem(mockVaultStorageKey(name))
+}
+
+/** The device key blob as the vault holds it: the PIN-encrypted seeds and the public state. */
+export type MockDeviceKeyBlob = Awaited<ReturnType<typeof encryptWithPin>> & { state: MockDeviceKeyState }
+
+function readMockDeviceKeys(): MockDeviceKeyBlob | null {
+  const raw = localStorage.getItem(MOCK_VAULT_DEVICE_KEYS_STORAGE_KEY)
+  return raw === null ? null : (JSON.parse(raw) as MockDeviceKeyBlob)
+}
+
+/**
+ * Mirrors `Vault::store_device_keys`: refused while a lockout runs; another
+ * identity's verified sigchain head goes with the key it belonged to; the new
+ * key starts with no failures.
+ */
+function storeMockDeviceKeys(blob: MockDeviceKeyBlob): void {
+  checkPinLockout()
+  const head = readMockVaultRecord('llamenos-verified-sigchain-head') as { userPubkey: string } | null
+  if (head && head.userPubkey !== blob.state.signingPubkeyHex) {
+    localStorage.removeItem(mockVaultStorageKey('llamenos-verified-sigchain-head'))
+  }
+  localStorage.setItem(MOCK_VAULT_DEVICE_KEYS_STORAGE_KEY, JSON.stringify(blob))
+  resetPinLockout()
+}
+
+/** Mirrors `CryptoState::adopt`: store the new key, then load it. Returns the public state only. */
+async function adoptMockDevice(
+  secrets: MockDeviceSecrets,
+  state: MockDeviceKeyState,
+  pin: string,
+): Promise<MockDeviceKeyState> {
+  const encrypted = await encryptWithPin(secrets.signingSeed, secrets.encryptionSeed, pin, secrets.kemSeed)
+  storeMockDeviceKeys({ ...encrypted, state })
+  mockSecrets = secrets
+  mockDeviceState = state
+  return state
 }
 
 // ── PIN lockout tracking ─────────────────────────────────────────────
@@ -870,6 +907,7 @@ type CommandHandler = (a: Args) => unknown | Promise<unknown>
  * bridge to control the mock's in-memory PIN lockout state directly.
  */
 type MockOnlyCommand =
+  | 'install_mock_device_keys'
   | 'set_pin_failed_attempts'
   | 'get_pin_lockout_state'
   | 'reset_pin_lockout'
@@ -910,37 +948,31 @@ const commands: Record<TauriIpcCommand | MockOnlyCommand, CommandHandler> = {
   // --- Device key management ---
 
   device_generate_and_load: async (a) => {
-    const pin = a.pin as string
-    const deviceId = a.deviceId as string
-
-    const signingSeed = randomBytes(32)
-    const encryptionSeed = randomBytes(32)
-    const kemSeed = randomBytes(32)
-    const signingPubkey = deriveEd25519Pubkey(signingSeed)
-    const encryptionPubkey = deriveX25519Pubkey(encryptionSeed)
-
-    const state: MockDeviceKeyState = {
-      deviceId,
-      signingPubkeyHex: bytesToHex(signingPubkey),
-      encryptionPubkeyHex: bytesToHex(encryptionPubkey),
-      kemPubkeyHex: xwingPubkeyHex(kemSeed),
-    }
-
-    const encrypted = await encryptWithPin(signingSeed, encryptionSeed, pin, kemSeed)
-
-    const result = { ...encrypted, state }
-    mockSecrets = { signingSeed, encryptionSeed, kemSeed }
-    mockDeviceState = state
+    const secrets = { signingSeed: randomBytes(32), encryptionSeed: randomBytes(32), kemSeed: randomBytes(32) }
+    const state = await adoptMockDevice(secrets, mockDeviceStateOf(a.deviceId as string, secrets), a.pin as string)
 
     // Test-only hook: onboarding generates the seed inside this mock, so a
     // spec that needs to act as the same user from a SECOND client (e.g. the
     // sigchain read-back gate in #1050) cannot otherwise reach it. Never
     // present outside PLAYWRIGHT_TEST builds (this module throws at load
     // otherwise).
-    ;(window as unknown as Record<string, unknown>).__TEST_LAST_DEVICE_SEED_HEX = bytesToHex(signingSeed)
+    ;(window as unknown as Record<string, unknown>).__TEST_LAST_DEVICE_SEED_HEX = bytesToHex(secrets.signingSeed)
 
-    return result
+    return state
   },
+
+  device_generate_ephemeral: (a) => {
+    const secrets = { signingSeed: randomBytes(32), encryptionSeed: randomBytes(32), kemSeed: randomBytes(32) }
+    mockSecrets = secrets
+    mockDeviceState = mockDeviceStateOf(a.deviceId as string, secrets)
+    return mockDeviceState
+  },
+
+  has_device_keys: () => readMockDeviceKeys() !== null,
+
+  // Test-only: put back a device a test saved from the mock's disk, as the app
+  // restarting on that device would find it.
+  install_mock_device_keys: (a) => storeMockDeviceKeys(a.blob as MockDeviceKeyBlob),
 
   secure_store_get: (a) => readMockVaultRecord(a.name as string),
 
@@ -954,9 +986,7 @@ const commands: Record<TauriIpcCommand | MockOnlyCommand, CommandHandler> = {
 
   // Rust reads the blob from the vault; the caller never supplies it.
   unlock_with_pin: async (a) => {
-    const data = readMockVaultRecord('llamenos-encrypted-device-keys') as {
-      salt: string; nonce: string; ciphertext: string; state: MockDeviceKeyState
-    } | null
+    const data = readMockDeviceKeys()
     if (!data) throw new Error('No device key is stored')
 
     // Check lockout before attempting
@@ -1284,16 +1314,8 @@ const commands: Record<TauriIpcCommand | MockOnlyCommand, CommandHandler> = {
 
     // The imported device's own X-Wing seed, drawn once as it is created
     // (DeviceSecrets::with_fresh_kem_seed).
-    const kemSeed = randomBytes(32)
-    const state = mockDeviceStateOf(deviceId, { signingSeed, encryptionSeed, kemSeed })
-
-    const encrypted = await encryptWithPin(signingSeed, encryptionSeed, pin, kemSeed)
-    const result = { ...encrypted, state }
-
-    mockSecrets = { signingSeed, encryptionSeed, kemSeed }
-    mockDeviceState = state
-
-    return result
+    const secrets = { signingSeed, encryptionSeed, kemSeed: randomBytes(32) }
+    return adoptMockDevice(secrets, mockDeviceStateOf(deviceId, secrets), pin)
   },
 
   // --- Backup generation / restore (v6 container) ---
@@ -1406,13 +1428,7 @@ const commands: Record<TauriIpcCommand | MockOnlyCommand, CommandHandler> = {
       a.backupJson as string, a.credential as string, a.isRecoveryKey as boolean,
     )
 
-    const state = mockDeviceStateOf(a.deviceId as string, restored)
-    const encrypted = await encryptWithPin(restored.signingSeed, restored.encryptionSeed, a.newPin as string, restored.kemSeed)
-    const result = { ...encrypted, state }
-
-    mockSecrets = restored
-    mockDeviceState = state
-    return result
+    return adoptMockDevice(restored, mockDeviceStateOf(a.deviceId as string, restored), a.newPin as string)
   },
 
   // --- Shamir secret sharing (only stateless verification exposed as IPC) ---
@@ -1757,15 +1773,8 @@ const commands: Record<TauriIpcCommand | MockOnlyCommand, CommandHandler> = {
     const { signingSeed, encryptionSeed } = decryptProvisioningBundle(encryptedHex, claimHex, ephemeral)
     // This device's own X-Wing seed, drawn here as the device is created — never
     // carried in the bundle (mirror of decrypt_provisioned_bundle).
-    const kemSeed = randomBytes(32)
-    const state = mockDeviceStateOf(deviceId, { signingSeed, encryptionSeed, kemSeed })
-
-    const encrypted = await encryptWithPin(signingSeed, encryptionSeed, pin, kemSeed)
-    const result = { ...encrypted, state }
-
-    mockSecrets = { signingSeed, encryptionSeed, kemSeed }
-    mockDeviceState = state
-    return result
+    const secrets = { signingSeed, encryptionSeed, kemSeed: randomBytes(32) }
+    return adoptMockDevice(secrets, mockDeviceStateOf(deviceId, secrets), pin)
   },
 
   seal_device_local_from_state: (a) => {

@@ -201,7 +201,7 @@ export type ApiWorld = {
   responseStatus?: number
 }
 
-/** Shape returned by platform.deviceGenerateAndLoad / deviceImportAndLoad. */
+/** The stored device key record; `state` is all a producing command returns. */
 export type EncryptedDeviceKeys = {
   kdfVersion: number
   salt: string

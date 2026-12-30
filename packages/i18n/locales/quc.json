@@ -1163,16 +1163,20 @@
     "configuredCount": "{{count}} categories configured",
     "days": "days",
     "daysLabel": "{{count}} days",
-    "enablePurge": "Enable automatic purge",
     "loading": "Loading retention settings...",
-    "minDays": "Minimum: {{count}} days (platform floor)",
     "noPurge": "No automatic purge",
     "noneConfigured": "No retention configured",
     "platformFloor": "Min: {{days}} days",
     "platformFloorDescription": "Minimum retention periods enforced across all hubs",
     "platformFloorTitle": "Platform Retention Floors",
     "retentionDays": "Retention Period (days)",
-    "saved": "Retention settings saved"
+    "saved": "Retention settings saved",
+    "categoryRecords": "Kitz'ib'axik ri taq casos xuquje' taq winaq",
+    "categoryIdentities": "Kib'i' ri taq tz'ib'anela'",
+    "categoryBans": "Taq q'atoj",
+    "categoryBroadcasts": "Taq tzijol kech k'i winaq",
+    "categoryScheduling": "Ucholajil ri samaj",
+    "invalidDays": "Chatz'ib'aj jun tz'aqat ajilab'al rech taq q'ij"
   },
   "session": {
     "expired": "Ri Samaj Xk'is",
@@ -4407,6 +4411,7 @@
   "lock": {
     "app": "Titz'apix ri K'uxlab'al",
     "keyWiped": "Key has been wiped due to too many failed attempts",
+    "wipeFailed": "Sibʼalaj kꞌi mul man utz ta ri PIN, xa kꞌut man xkowin ta xesachik ri awetal. Rajlo kꞌa kꞌo na pa re kꞌuxlabꞌal reꞌ.",
     "wrongPin": "Wrong PIN"
   },
   "dismiss": "Tib'an che ri'",

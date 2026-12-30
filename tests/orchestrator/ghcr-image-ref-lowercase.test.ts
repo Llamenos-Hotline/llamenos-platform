@@ -25,8 +25,8 @@ afterAll(cleanupTmpDirs)
  * `github.repository` and hands to a registry: the release publish
  * (release.yml's `docker-stable`). The CI image packages are derived from
  * `github.repository_owner` and folded in backend-images.yml; that fold is
- * pinned in backend-image-reuse.test.ts. The two registry build caches this
- * file used to cover (docker-buildcache.yml, image-smoke.yml) are gone (#2628).
+ * pinned in backend-image-reuse.test.ts. The registry build caches this file
+ * used to cover are gone (#2628, #3583).
  *
  * `docker-stable` used to be excluded here on the theory that folding its
  * case "would make an unwritable push *look* fixed". That reasoning was
@@ -100,8 +100,7 @@ const CASES: ReadonlyArray<{
   expectedFolded: string
 }> = [
   {
-    // The release publish itself. Unlike the two cache refreshes above, this
-    // step reads its `REGISTRY`/`IMAGE_NAME` from JOB-level env, not
+    // The release publish itself. This step reads its `REGISTRY`/`IMAGE_NAME` from JOB-level env, not
     // workflow-level — so the inherited env comes off the job.
     file: 'release.yml',
     job: 'docker-stable',
@@ -110,12 +109,11 @@ const CASES: ReadonlyArray<{
     foldedOutput: 'image',
     expectedFolded: FOLDED_REPOSITORY,
     consumers: (j) => {
-      const build = getStep(j, 'Build the release image')
       const publish = getStep(j, 'Publish the gated digest to GHCR')
+      const attest = getStep(j, 'Attest image build provenance')
       return [
-        String(build.with?.['cache-from']),
-        String(build.with?.['cache-to']),
         String(publish.env?.['RELEASE_TAGS']),
+        String(attest.with?.['subject-name']),
       ]
     },
   },

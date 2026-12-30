@@ -46,7 +46,7 @@ function makeServices(channelEnabled: boolean) {
   return {
     audit: { log: vi.fn().mockResolvedValue(undefined) },
     hubs: {
-      getMessagingAssignment: vi.fn().mockResolvedValue({ assignedHubId: HUB, activeHubIds: [HUB] }),
+      getMessagingAssignment: vi.fn().mockResolvedValue({ held: { hubId: HUB }, activeHubIds: [HUB] }),
     },
     messagingConfig: {
       getMessagingConfig: vi.fn().mockResolvedValue(null),
@@ -173,7 +173,7 @@ describe('inbound messaging webhook honours the hub channel switch — #2384', (
 
   it('a delivery no hub was given is refused before any hub switch is consulted: it belongs to no hub (#2395, #3954)', async () => {
     const services = makeServices(false)
-    vi.mocked(services.hubs.getMessagingAssignment).mockResolvedValueOnce({ assignedHubId: null, activeHubIds: [HUB, 'hub-b'] })
+    vi.mocked(services.hubs.getMessagingAssignment).mockResolvedValueOnce({ held: null, activeHubIds: [HUB, 'hub-b'] })
     const app = await createApp(services)
 
     const res = await post(app)

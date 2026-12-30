@@ -103,7 +103,6 @@ describe('WhatsAppAdapter', () => {
         expect(result.senderIdentifier).toBe('15559876543')
         expect(result).not.toHaveProperty('senderIdentifierHash')
         expect(result.body).toBe('Hello from WhatsApp')
-        expect(result.metadata?.profileName).toBe('Test User')
         expect(result.metadata?.phoneNumberId).toBe('phone-id-123')
       })
 
@@ -223,7 +222,7 @@ describe('WhatsAppAdapter', () => {
       it('identifies a sender with no phone number by their user id', async () => {
         const result = await adapter.parseIncomingMessage(textFrom({ from_user_id: 'US.13491208655302741918' }))
 
-        expect(result.senderIdentifier).toBe('US.13491208655302741918')
+        expect(result.senderIdentifier).toBe('bsuid:US.13491208655302741918')
         expect(result.aliases).toBeUndefined()
       })
 
@@ -233,7 +232,24 @@ describe('WhatsAppAdapter', () => {
         )
 
         expect(result.senderIdentifier).toBe('15559876543')
-        expect(result.aliases).toEqual(['US.13491208655302741918'])
+        expect(result.aliases).toEqual(['bsuid:US.13491208655302741918'])
+      })
+
+      // #4227: only the identity fields name the sender; metadata never does.
+      it('puts nothing about the sender in metadata', async () => {
+        const result = await adapter.parseIncomingMessage(new Request('https://example.com/webhook', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            entry: [{ changes: [{ value: {
+              metadata: { phone_number_id: 'phone-id-123' },
+              contacts: [{ wa_id: '15559876543', user_id: 'US.13491208655302741918', profile: { name: 'Test User', username: 'testuser' } }],
+              messages: [{ from: '15559876543', from_user_id: 'US.13491208655302741918', id: 'wamid-007', type: 'text', timestamp: '1700000000', text: { body: 'hi' } }],
+            } }] }],
+          }),
+        }))
+
+        expect(result.metadata).toEqual({ messageType: 'text', phoneNumberId: 'phone-id-123' })
       })
 
       it('refuses a message that names no sender', async () => {
@@ -293,24 +309,17 @@ describe('WhatsAppAdapter', () => {
         expect(parsed.map((m) => [m.externalId, m.senderIdentifier, m.body])).toEqual([
           ['a', '1', 'a'], ['b', '2', 'b'], ['c', '1', 'c'], ['d', '3', 'd'],
         ])
-        // Each keeps its own sender's contact and its own receiving number.
-        expect(parsed[1]!.metadata?.profileName).toBe('Caller 2')
+        // Each keeps its own receiving number, and no contact card is copied into it.
+        for (const event of events) expect(await event.clone().text()).not.toContain('Caller ')
         expect(await adapter.deliveryTarget(events[3]!)).toEqual({ number: '+15550002222' })
       })
 
-      it('gives each sender with no phone number their own contact', async () => {
-        const userContact = (userId: string) => ({ user_id: userId, profile: { name: `Caller ${userId}` } })
+      it('keeps senders with no phone number apart', async () => {
         const userMessage = (id: string, userId: string) => ({ id, from_user_id: userId, type: 'text', timestamp: '1700000000', text: { body: id } })
-        const events = await split(delivery([{
-          metadata,
-          contacts: [userContact('US.1'), userContact('US.2')],
-          messages: [userMessage('a', 'US.1'), userMessage('b', 'US.2')],
-        }]))
+        const events = await split(delivery([{ metadata, messages: [userMessage('a', 'US.1'), userMessage('b', 'US.2')] }]))
 
         const parsed = await Promise.all(events.map((e) => adapter.parseIncomingMessage(e)))
-        expect(parsed.map((m) => [m.senderIdentifier, m.metadata?.profileName])).toEqual([
-          ['US.1', 'Caller US.1'], ['US.2', 'Caller US.2'],
-        ])
+        expect(parsed.map((m) => m.senderIdentifier)).toEqual(['bsuid:US.1', 'bsuid:US.2'])
       })
 
       it('gives one delivery per status the server records, and none for the rest', async () => {
@@ -407,10 +416,10 @@ describe('WhatsAppAdapter', () => {
 
       // https://developers.facebook.com/documentation/business-messaging/whatsapp/business-scoped-user-ids
       it.each([
-        ['a phone number', '15559876543', 'to'],
-        ['a user id', 'US.13491208655302741918', 'recipient'],
-        ['a parent user id', 'US.ENT.11815799212886844830', 'recipient'],
-      ])('addresses %s in the "%s" field, for text and media', async (_kind, identifier, field) => {
+        ['a phone number', '15559876543', 'to', '15559876543'],
+        ['a user id', 'bsuid:US.13491208655302741918', 'recipient', 'US.13491208655302741918'],
+        ['a parent user id', 'bsuid:US.ENT.11815799212886844830', 'recipient', 'US.ENT.11815799212886844830'],
+      ])('addresses %s in the "%s" field, for text and media', async (_kind, identifier, field, address) => {
         fetchMock.mockImplementation(async () =>
           new Response(JSON.stringify({ messages: [{ id: 'wamid-out' }] }), { status: 200 }),
         )
@@ -425,7 +434,7 @@ describe('WhatsAppAdapter', () => {
         expect(sent).toHaveLength(5)
         for (const payload of sent) {
           expect({ to: payload.to, recipient: payload.recipient }).toEqual({
-            to: undefined, recipient: undefined, [field]: identifier,
+            to: undefined, recipient: undefined, [field]: address,
           })
         }
       })
@@ -616,6 +625,32 @@ describe('WhatsAppAdapter', () => {
         expect(result.externalId).toBe('SM-WA-001')
         expect(result.senderIdentifier).toBe('+15559876543')
         expect(result.body).toBe('Hello via Twilio WhatsApp')
+      })
+
+      // https://www.twilio.com/docs/whatsapp/key-concepts: `ExternalUserId` holds the BSUID on every
+      // message, and `From` holds it too when there is no phone number.
+      const twilioFrom = (From: string) => new Request('https://example.com/webhook', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({
+          MessageSid: 'SM-WA-010', AccountSid: 'AC-acct-123', From, ExternalUserId: 'whatsapp:US.13491208655302741918',
+          To: 'whatsapp:+15551234567', ProfileName: 'Test User', Body: 'hi', NumMedia: '0',
+        }).toString(),
+      })
+
+      it('tags a sender with no phone number as a user id', async () => {
+        const result = await adapter.parseIncomingMessage(twilioFrom('whatsapp:US.13491208655302741918'))
+
+        expect(result.senderIdentifier).toBe('bsuid:US.13491208655302741918')
+        expect(result.aliases).toBeUndefined()
+      })
+
+      it('keeps the phone number as the identity, with the user id beside it, and names neither in metadata', async () => {
+        const result = await adapter.parseIncomingMessage(twilioFrom('whatsapp:+15559876543'))
+
+        expect(result.senderIdentifier).toBe('+15559876543')
+        expect(result.aliases).toEqual(['bsuid:US.13491208655302741918'])
+        expect(result.metadata).toEqual({ twilioAccountSid: 'AC-acct-123' })
       })
 
       it('parses media attachments', async () => {

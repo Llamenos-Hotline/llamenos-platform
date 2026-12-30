@@ -584,8 +584,7 @@ test.describe('Global Setup: Provision Test Accounts', () => {
     await page.evaluate(async ({ secretHex, pin }) => {
       const platform = window.__TEST_PLATFORM
       if (!platform) throw new Error('__TEST_PLATFORM not available')
-      const encrypted = await platform.deviceImportAndLoad(secretHex, pin, crypto.randomUUID())
-      await platform.persistAndUnlockDeviceKeys(encrypted, pin)
+      await platform.deviceImportAndLoad(secretHex, pin, crypto.randomUUID())
       await platform.lockCrypto()
     }, { secretHex: ADMIN_SEED, pin: TEST_PIN })
 

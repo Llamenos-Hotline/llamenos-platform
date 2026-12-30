@@ -986,6 +986,6 @@ real run knows where to look:
   nothing per publish/subscribe/rejected token but a per-minute stats line; at WARN,
   nothing; `/var/lib/ntfy` holds only `auth.db`; rotating the publish token gives the
   old token 401, the new one 200, and anonymous subscribers are unaffected.
-* Caddy 2.9 (pinned digest): a `reverse_proxy` error is logged with the client IP,
+* Caddy 2.11.4 (pinned digest): a `reverse_proxy` error is logged with the client IP,
   `X-Forwarded-For` and the URI (the topic) by default; with the relay's log filter,
   none of the three appear.

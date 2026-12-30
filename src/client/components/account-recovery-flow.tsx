@@ -8,8 +8,7 @@ import {
 } from '@/lib/api'
 import type { RecoverySessionStatusResponse } from '@protocol/schemas'
 import {
-  deviceGenerateAndLoad,
-  getDevicePubkeys,
+  deviceGenerateEphemeral,
   recoveryGroupReconstructFromShares,
   type KeyEnvelope,
   type EncryptedShareEnvelope,
@@ -130,10 +129,7 @@ export function AccountRecoveryFlow({ onBack }: Props) {
     setError('')
 
     try {
-      const tempPin = crypto.randomUUID().slice(0, 8)
-      await deviceGenerateAndLoad(tempPin, crypto.randomUUID())
-      const deviceState = await getDevicePubkeys()
-      if (!deviceState) throw new Error('Failed to generate device keys')
+      const deviceState = await deviceGenerateEphemeral(crypto.randomUUID())
 
       const result = await initiateRecovery(
         hubId,

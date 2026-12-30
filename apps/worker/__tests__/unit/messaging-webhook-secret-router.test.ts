@@ -65,7 +65,7 @@ function makeServices(config: MessagingConfig) {
     hubs: {
       getHub: vi.fn().mockResolvedValue({ hub: { id: 'hub-test' } }),
       // One hub and nothing assigned: the channel's one sender can only be its own.
-      getMessagingAssignment: vi.fn().mockResolvedValue({ assignedHubId: null, activeHubIds: ['hub-test'] }),
+      getMessagingAssignment: vi.fn().mockResolvedValue({ held: null, activeHubIds: ['hub-test'] }),
     },
     messagingConfig: { getMessagingConfig: vi.fn().mockResolvedValue(config) },
     blasts: {

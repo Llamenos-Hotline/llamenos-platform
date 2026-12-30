@@ -17,6 +17,7 @@ import { HMAC_BAN_PREFIX, LABEL_BAN_KEY_DERIVE } from '@shared/crypto-labels'
 import { bytesToHex, hexToBytes, utf8ToBytes } from '@shared/encoding'
 import { banBlindEvaluate, banHash, callBanLookup } from '../../lib/crypto'
 import { hubScope, PLATFORM_SCOPE } from '@shared/owner-scope'
+import { hubIdSchema } from '@protocol/schemas/hubs'
 
 const reference = ristretto255_oprf.oprf
 
@@ -41,7 +42,7 @@ describe('ban digest — crate (bun:ffi) against an independent RFC 9497 impleme
   })
 
   it('Evaluate: the crate digest of a held number equals the reference, per scope', () => {
-    for (const scope of ['platform', 'hub-1', 'hub-2']) {
+    for (const scope of [':platform', 'hub-1', 'hub-2']) {
       expect(bytesToHex(banDigestEvaluate(hexToBytes(KEY), scope, NUMBER))).toBe(
         bytesToHex(oprfEvaluate(scopeKey(scope), input)),
       )
@@ -50,7 +51,7 @@ describe('ban digest — crate (bun:ffi) against an independent RFC 9497 impleme
 
   it('BlindEvaluate: a client that blinds the number ends with the digest the server matches calls against', () => {
     const { blind, blinded } = reference.blind(input)
-    const evaluated = banDigestBlindEvaluate(hexToBytes(KEY), 'platform', blinded)
+    const evaluated = banDigestBlindEvaluate(hexToBytes(KEY), ':platform', blinded)
     expect(bytesToHex(reference.finalize(input, blind, evaluated))).toBe(banHash(NUMBER, PLATFORM_SCOPE, KEY))
     expect(bytesToHex(evaluated)).toBe(banBlindEvaluate(bytesToHex(blinded), PLATFORM_SCOPE, KEY))
   })
@@ -59,12 +60,18 @@ describe('ban digest — crate (bun:ffi) against an independent RFC 9497 impleme
     const lookups = callBanLookup(NUMBER, 'hub-1', KEY)
     expect(lookups).toEqual([
       { scope: hubScope('hub-1'), phoneHash: bytesToHex(oprfEvaluate(scopeKey('hub-1'), input)) },
-      { scope: PLATFORM_SCOPE, phoneHash: bytesToHex(oprfEvaluate(scopeKey('platform'), input)) },
+      { scope: PLATFORM_SCOPE, phoneHash: bytesToHex(oprfEvaluate(scopeKey(':platform'), input)) },
     ])
   })
 
+  // #4141: `platform` is a valid hub id, so the platform scope's key suffix must not be it.
+  it('a hub whose id is "platform" does not share the platform scope\'s key', () => {
+    expect(hubIdSchema.safeParse('platform').success).toBe(true)
+    expect(banHash(NUMBER, hubScope('platform'), KEY)).not.toBe(banHash(NUMBER, PLATFORM_SCOPE, KEY))
+  })
+
   it('refuses an invalid blinded element instead of evaluating it', () => {
-    expect(() => banDigestBlindEvaluate(hexToBytes(KEY), 'platform', new Uint8Array(32))).toThrow()
-    expect(() => banDigestBlindEvaluate(hexToBytes(KEY), 'platform', new Uint8Array(32).fill(0xff))).toThrow()
+    expect(() => banDigestBlindEvaluate(hexToBytes(KEY), ':platform', new Uint8Array(32))).toThrow()
+    expect(() => banDigestBlindEvaluate(hexToBytes(KEY), ':platform', new Uint8Array(32).fill(0xff))).toThrow()
   })
 })

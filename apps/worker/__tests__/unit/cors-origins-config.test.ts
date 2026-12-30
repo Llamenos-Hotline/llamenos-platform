@@ -89,8 +89,19 @@ describe('validateConfig: CORS_ALLOWED_ORIGINS holds only valid origins in produ
     expect(() => validateConfig(env({ CORS_ALLOWED_ORIGINS: 'https://a.example,null' }))).toThrow(/: null\./)
   })
 
+  // #4141: a page served over http can be rewritten on the network path.
+  it('refuses an http:// origin, alone or next to an https:// one, and names it', () => {
+    for (const value of ['http://a.example', 'https://b.example,http://a.example']) {
+      expect(() => validateConfig(env({ CORS_ALLOWED_ORIGINS: value })), value)
+        .toThrow(/not https:\/\/ origins: http:\/\/a\.example\./)
+    }
+    expect(() => validateConfig(env({ CORS_ALLOWED_ORIGINS: 'http://localhost:3000' }))).toThrow(/not https:\/\/ origins/)
+  })
+
   it('does not refuse outside production', () => {
-    expect(() => validateConfig(env({ ENVIRONMENT: 'staging', CORS_ALLOWED_ORIGINS: 'https://a.example,null' }))).not.toThrow()
+    for (const value of ['https://a.example,null', 'http://localhost:13000']) {
+      expect(() => validateConfig(env({ ENVIRONMENT: 'staging', CORS_ALLOWED_ORIGINS: value })), value).not.toThrow()
+    }
   })
 })
 

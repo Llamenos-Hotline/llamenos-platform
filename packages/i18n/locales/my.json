@@ -1163,16 +1163,20 @@
     "configuredCount": "{{count}} categories configured",
     "days": "days",
     "daysLabel": "{{count}} days",
-    "enablePurge": "Enable automatic purge",
     "loading": "Loading retention settings...",
-    "minDays": "Minimum: {{count}} days (platform floor)",
     "noPurge": "No automatic purge",
     "noneConfigured": "No retention configured",
     "platformFloor": "Min: {{days}} days",
     "platformFloorDescription": "Minimum retention periods enforced across all hubs",
     "platformFloorTitle": "Platform Retention Floors",
     "retentionDays": "Retention Period (days)",
-    "saved": "Retention settings saved"
+    "saved": "Retention settings saved",
+    "categoryRecords": "အမှုမှတ်တမ်းများနှင့် အဆက်အသွယ်များ",
+    "categoryIdentities": "စာရင်းသွင်းသူ အထောက်အထားများ",
+    "categoryBans": "ပိတ်ပင်မှုများ",
+    "categoryBroadcasts": "အစုလိုက် စာပို့ခြင်းများ",
+    "categoryScheduling": "အချိန်ဇယား စီစဉ်ခြင်း",
+    "invalidDays": "ရက်အရေအတွက်ကို ကိန်းပြည့်ဖြင့် ထည့်ပါ"
   },
   "session": {
     "expired": "ချိတ်ဆက်မှု ကုန်ဆုံးပြီ",
@@ -4629,6 +4633,7 @@
   "lock": {
     "app": "အက်ပ်သော့ခတ်မည်",
     "keyWiped": "မအောင်မြင်သော ကြိုးစားမှု များလွန်းသဖြင့် သော့ကို ဖျက်လိုက်ပြီ",
+    "wipeFailed": "မအောင်မြင်သော ကြိုးစားမှု များလွန်းသော်လည်း သင့်သော့များကို ဖျက်၍ မရခဲ့ပါ။ ၎င်းတို့ ဤစက်ပေါ်တွင် ရှိနေသေးနိုင်ပါသည်။",
     "wrongPin": "PIN မှားနေသည်"
   },
   "testConnection": "ချိတ်ဆက်မှု စမ်းသပ်မည်",

@@ -2630,6 +2630,7 @@
   "lock": {
     "app": "Lock App",
     "keyWiped": "실패한 시도가 너무 많아 키가 삭제되었습니다",
+    "wipeFailed": "실패한 시도가 너무 많지만 키를 삭제하지 못했습니다. 키가 아직 이 기기에 남아 있을 수 있습니다.",
     "wrongPin": "잘못된 PIN"
   },
   "login": {
@@ -3577,9 +3578,7 @@
     "days": "days",
     "daysLabel": "{{count}} days",
     "description": "Configure how long data is kept before automatic deletion",
-    "enablePurge": "Enable automatic purge",
     "loading": "Loading retention settings...",
-    "minDays": "Minimum: {{count}} days (platform floor)",
     "noPurge": "No automatic purge",
     "noneConfigured": "No retention configured",
     "platformFloor": "Min: {{days}} days",
@@ -3587,7 +3586,13 @@
     "platformFloorTitle": "Platform Retention Floors",
     "retentionDays": "Retention Period (days)",
     "saved": "Retention settings saved",
-    "title": "Data Retention"
+    "title": "Data Retention",
+    "categoryRecords": "사건 기록 및 연락처",
+    "categoryIdentities": "구독자 신원 정보",
+    "categoryBans": "차단 목록",
+    "categoryBroadcasts": "단체 발송",
+    "categoryScheduling": "일정 관리",
+    "invalidDays": "일수를 정수로 입력하세요"
   },
   "retry": "Retry",
   "retryRegistration": "Retry Registration",

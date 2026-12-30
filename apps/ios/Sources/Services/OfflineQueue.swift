@@ -338,6 +338,10 @@ final class OfflineQueue {
     /// seed — so a copy replayed later runs out of order with the steps after it. Such a request
     /// fails instead, and the step that sent it is retried from the server's current state.
     ///
+    /// Retention writes are on the list too (#3507), though they are not identity steps: a save
+    /// the admin was told had failed, replayed after a longer window was saved, would put the
+    /// shorter one back and the next purge would delete what the hub was told it keeps.
+    ///
     /// Mirrored, entry for entry, from desktop `NEVER_QUEUED_IDENTITY_PATHS`
     /// (`src/client/lib/offline-queue.ts`) and Android `OfflineQueue.NEVER_QUEUED_IDENTITY_PATHS`;
     /// `tests/offline-queue-identity-paths.test.ts` fails when the three drift.
@@ -361,6 +365,7 @@ final class OfflineQueue {
         "/files/*/share",
         "/mls",
         "/account/lockdown",
+        "/retention",
     ]
 
     /// Whether `path` is an identity-class route (`neverQueuedIdentityPaths`). Each entry is
