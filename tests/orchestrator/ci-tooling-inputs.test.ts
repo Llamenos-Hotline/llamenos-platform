@@ -229,6 +229,7 @@ const NOT_READS: Record<string, string> = {
 const withoutText = (inputs: Input[]): Input[] => inputs.filter((i) => !(i.path in NOT_READS))
 
 const MIGRATION_GATE_TESTS = [
+  'scripts/check-migration-drift.test.ts',
   'scripts/check-migration-safety.test.ts',
   'scripts/check-migration-claims.test.ts',
   'scripts/check-migration-order.test.ts',

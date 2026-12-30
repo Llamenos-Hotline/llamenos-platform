@@ -3776,6 +3776,7 @@ jobs:
         run: >-
           bun test scripts/check-migration-safety.test.ts scripts/check-migration-claims.test.ts
           scripts/check-migration-order.test.ts scripts/db-generate.test.ts scripts/lib/migration-graph.test.ts
+          scripts/check-migration-drift.test.ts
           scripts/lib/git-ancestry.test.ts scripts/ci-run-gate.test.ts scripts/ci/migration-base.test.ts
 
   # WHO authored the PR and every commit on it (#2916). Authorship is an input to
