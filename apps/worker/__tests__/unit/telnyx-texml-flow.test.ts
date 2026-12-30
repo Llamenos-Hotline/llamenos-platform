@@ -70,7 +70,7 @@ function makeServices() {
       answerCallWithToken: vi.fn().mockResolvedValue({ callSid: CALL_SID, hubId: 'hub-1', volunteerPubkey: 'pk-1' }),
       getActiveCalls: vi.fn().mockResolvedValue([]),
       getHubIdForCall: vi.fn().mockResolvedValue('hub-1'),
-      recordCallHub: vi.fn().mockResolvedValue(undefined),
+      recordCallHub: vi.fn().mockResolvedValue({ recorded: true }),
       endCall: vi.fn().mockResolvedValue(undefined),
       addCall: vi.fn().mockResolvedValue({ callId: CALL_SID }),
       markVoicemail: vi.fn().mockResolvedValue(undefined),

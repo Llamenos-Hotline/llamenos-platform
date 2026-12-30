@@ -180,4 +180,19 @@ describe('removing a member from a hub revokes their access to that hub (#1601)'
     expect(jobs).toHaveLength(1)
     expect(jobs[0].status).toBe('queued')
   })
+
+  it('queues another job once a worker has taken the first one (#4221)', async () => {
+    // A job a worker has taken may already be past the envelopes a re-added
+    // member was given since, so it does not cover this departure.
+    await db
+      .update(envelopeRevocationJobs)
+      .set({ status: 'running', lastAttemptedAt: new Date() })
+      .where(and(eq(envelopeRevocationJobs.userId, departing), eq(envelopeRevocationJobs.hubId, hubA)))
+    await seedHubRolesCache(db, { pubkey: departing, hubId: hubA, roleIds: ['role-volunteer'] })
+
+    await depart(departing, hubA)
+
+    const jobs = await jobsFor(departing, hubA)
+    expect(jobs.map(j => j.status).sort()).toEqual(['queued', 'running'])
+  })
 })
