@@ -1,0 +1,6 @@
+# What verify-release-live.yml's TestFlight check imports. To bump, edit here and
+# regenerate (all platforms, hashes included):
+#   uv pip compile requirements.in --generate-hashes --python-version 3.12 --universal \
+#     --no-header -o requirements.txt
+cryptography
+requests
