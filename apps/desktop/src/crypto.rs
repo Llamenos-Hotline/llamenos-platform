@@ -13,6 +13,7 @@
 //! module holds the in-memory crypto state and counts failed unlocks in a file
 //! beside them, so a restart does not reset the count.
 
+use std::collections::HashMap;
 use std::sync::{Mutex, MutexGuard};
 
 use llamenos_core::{
@@ -168,6 +169,17 @@ pub struct CryptoState {
     /// verified chain (#2961). Every hub the user belongs to, never only the
     /// one on screen (the multi-hub axiom). Cleared on lock; never reaches JS.
     keyring: Mutex<llamenos_core::group_keys::Keyring>,
+    /// The v2 file sessions in flight (#3245), by handle: each holds a content
+    /// key, so [`CryptoState::lock`] drops them all. Handles are random and
+    /// belong to one unlock; the webview carries only the handle and the bytes.
+    file_sessions: Mutex<HashMap<String, FileSession>>,
+}
+
+/// One v2 file being uploaded, downloaded or verified.
+enum FileSession {
+    Upload(llamenos_core::file_client::UploadSession),
+    Download(llamenos_core::file_client::OpenSession),
+    Verify(llamenos_core::file_client::VerifySession),
 }
 
 impl CryptoState {
@@ -180,6 +192,7 @@ impl CryptoState {
             provisioning_ephemeral: Mutex::new(None),
             puk_seed: Mutex::new(None),
             keyring: Mutex::new(llamenos_core::group_keys::Keyring::new()),
+            file_sessions: Mutex::new(HashMap::new()),
         }
     }
 
@@ -209,6 +222,10 @@ impl CryptoState {
             .lock()
             .unwrap_or_else(|e| e.into_inner()) = None;
         *self.puk_seed.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        self.file_sessions
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear();
     }
 
     fn with_secrets<T>(
@@ -1131,6 +1148,325 @@ fn v2_open_tier_on(state: &CryptoState, request_json: &str) -> Result<Vec<u8>, S
     let keyring = lock_mutex(&state.keyring)?;
     let plaintext = llamenos_core::group_keys::open_tier_json(&keyring, request_json).map_err(crypto_err)?;
     Ok(plaintext.to_vec())
+}
+
+// ── v2 files: streaming upload, download and verification (#3245) ────
+//
+// The webview moves bytes: one segment (at most 1 MiB) in, one segment out,
+// through a session that lives here, in the crate. It composes no key, nonce,
+// AAD, summary or signature message, and never holds a file whole. A session is
+// named by a random handle, holds a content key, and ends with the unlock.
+// Segment bytes cross as raw IPC bodies (the handle and index in headers): a
+// JSON number array per megabyte would cost more than the cryptography.
+
+fn file_handle() -> Result<String, String> {
+    let raw: [u8; 16] = rng::array().map_err(crypto_err)?;
+    Ok(hex::encode(raw))
+}
+
+fn locked_err() -> String {
+    "Device key is locked. Enter PIN to unlock.".to_string()
+}
+
+fn started(
+    state: &CryptoState,
+    session: FileSession,
+    extra: serde_json::Value,
+) -> Result<String, String> {
+    let handle = file_handle()?;
+    lock_mutex(&state.file_sessions)?.insert(handle.clone(), session);
+    let mut answer = serde_json::json!({ "handle": handle });
+    if let (Some(a), Some(e)) = (answer.as_object_mut(), extra.as_object()) {
+        a.extend(e.clone());
+    }
+    Ok(answer.to_string())
+}
+
+fn no_session() -> String {
+    "No such file session: it ended with a lock, or was never started".to_string()
+}
+
+/// Start an upload (`mobile_file_upload_begin`'s twin): `request_json` is
+/// `{hub, fileId, name, mime, caption?, plaintextSize, plaintextSha256, groups,
+/// threads?}`. The answer is `{handle, init}`, `init` being the
+/// `POST /hubs/:hubId/files` body but for `parent`.
+#[tauri::command]
+pub fn file_upload_begin(
+    state: tauri::State<'_, CryptoState>,
+    request_json: String,
+) -> Result<String, String> {
+    file_upload_begin_on(&state, &request_json)
+}
+
+fn file_upload_begin_on(state: &CryptoState, request_json: &str) -> Result<String, String> {
+    let req: llamenos_core::file_client::UploadBeginReq = serde_json::from_str(request_json)
+        .map_err(|e| format!("invalid_format: file upload request: {e}"))?;
+    let secrets = lock_mutex(&state.secrets)?;
+    let secrets = secrets.as_ref().ok_or_else(locked_err)?;
+    let keyring = lock_mutex(&state.keyring)?;
+    let (session, init) =
+        llamenos_core::file_client::UploadSession::begin(&keyring, &secrets.signing_seed, req)
+            .map_err(crypto_err)?;
+    drop(keyring);
+    let init = serde_json::to_value(&init).map_err(err_str)?;
+    started(state, FileSession::Upload(session), serde_json::json!({ "init": init }))
+}
+
+/// `{index, dataLen}`: the next segment's index and how many plaintext bytes it takes.
+#[tauri::command]
+pub fn file_upload_next(
+    state: tauri::State<'_, CryptoState>,
+    handle: String,
+) -> Result<String, String> {
+    file_upload_next_on(&state, &handle)
+}
+
+fn file_upload_next_on(state: &CryptoState, handle: &str) -> Result<String, String> {
+    match lock_mutex(&state.file_sessions)?.get(handle) {
+        Some(FileSession::Upload(s)) => {
+            Ok(serde_json::json!({ "index": s.next_index(), "dataLen": s.next_data_len() }).to_string())
+        }
+        _ => Err(no_session()),
+    }
+}
+
+/// Seal the next segment: the raw body is exactly `dataLen` plaintext bytes, the
+/// `x-file-handle` header the handle; the answer is the ciphertext to `PUT`.
+#[tauri::command]
+pub fn file_upload_seal_next(
+    state: tauri::State<'_, CryptoState>,
+    request: tauri::ipc::Request<'_>,
+) -> Result<tauri::ipc::Response, String> {
+    let (handle, body) = raw_call(&request)?;
+    file_upload_seal_next_on(&state, &handle, body).map(tauri::ipc::Response::new)
+}
+
+fn file_upload_seal_next_on(
+    state: &CryptoState,
+    handle: &str,
+    plaintext: &[u8],
+) -> Result<Vec<u8>, String> {
+    match lock_mutex(&state.file_sessions)?.get_mut(handle) {
+        Some(FileSession::Upload(s)) => s.seal_next(plaintext).map_err(crypto_err),
+        _ => Err(no_session()),
+    }
+}
+
+/// Sign the finished file: `{merkleRoot, signature}`, the `…/complete` body. The
+/// session is spent.
+#[tauri::command]
+pub fn file_upload_finish(
+    state: tauri::State<'_, CryptoState>,
+    handle: String,
+) -> Result<String, String> {
+    file_upload_finish_on(&state, &handle)
+}
+
+fn file_upload_finish_on(state: &CryptoState, handle: &str) -> Result<String, String> {
+    let secrets = lock_mutex(&state.secrets)?;
+    let secrets = secrets.as_ref().ok_or_else(locked_err)?;
+    let mut sessions = lock_mutex(&state.file_sessions)?;
+    match sessions.remove(handle) {
+        Some(FileSession::Upload(s)) => {
+            let done = s.finish(&secrets.signing_seed).map_err(crypto_err)?;
+            serde_json::to_string(&done).map_err(err_str)
+        }
+        Some(other) => {
+            sessions.insert(handle.to_string(), other);
+            Err(no_session())
+        }
+        None => Err(no_session()),
+    }
+}
+
+/// Open a served file: `file_json` is `GET /hubs/:hubId/files/:fileId`, whole.
+/// The answer is `{handle, summary, layout}`.
+#[tauri::command]
+pub fn file_download_begin(
+    state: tauri::State<'_, CryptoState>,
+    file_json: String,
+) -> Result<String, String> {
+    file_download_begin_on(&state, &file_json)
+}
+
+fn served_file(file_json: &str) -> Result<llamenos_core::file_client::ServedFile, String> {
+    serde_json::from_str(file_json).map_err(|e| format!("invalid_format: file row: {e}"))
+}
+
+fn file_download_begin_on(state: &CryptoState, file_json: &str) -> Result<String, String> {
+    let served = served_file(file_json)?;
+    if lock_mutex(&state.secrets)?.is_none() {
+        return Err(locked_err());
+    }
+    let keyring = lock_mutex(&state.keyring)?;
+    let session = llamenos_core::file_client::OpenSession::begin(&keyring, served).map_err(crypto_err)?;
+    drop(keyring);
+    let extra = serde_json::json!({
+        "summary": serde_json::to_value(session.summary()).map_err(err_str)?,
+        "layout": serde_json::to_value(session.layout()).map_err(err_str)?,
+    });
+    started(state, FileSession::Download(session), extra)
+}
+
+/// Open the next segment of an in-order read (raw body: the stored ciphertext).
+#[tauri::command]
+pub fn file_download_open_next(
+    state: tauri::State<'_, CryptoState>,
+    request: tauri::ipc::Request<'_>,
+) -> Result<tauri::ipc::Response, String> {
+    let (handle, body) = raw_call(&request)?;
+    file_download_open_next_on(&state, &handle, body).map(tauri::ipc::Response::new)
+}
+
+fn file_download_open_next_on(
+    state: &CryptoState,
+    handle: &str,
+    ciphertext: &[u8],
+) -> Result<Vec<u8>, String> {
+    match lock_mutex(&state.file_sessions)?.get_mut(handle) {
+        Some(FileSession::Download(s)) => Ok(s.open_next(ciphertext).map_err(crypto_err)?.to_vec()),
+        _ => Err(no_session()),
+    }
+}
+
+/// Open segment `x-file-index` on its own (a range read).
+#[tauri::command]
+pub fn file_download_open_at(
+    state: tauri::State<'_, CryptoState>,
+    request: tauri::ipc::Request<'_>,
+) -> Result<tauri::ipc::Response, String> {
+    let (handle, body) = raw_call(&request)?;
+    let index: u32 = request
+        .headers()
+        .get("x-file-index")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.parse().ok())
+        .ok_or_else(|| "invalid_format: x-file-index header".to_string())?;
+    file_download_open_at_on(&state, &handle, index, body).map(tauri::ipc::Response::new)
+}
+
+fn file_download_open_at_on(
+    state: &CryptoState,
+    handle: &str,
+    index: u32,
+    ciphertext: &[u8],
+) -> Result<Vec<u8>, String> {
+    match lock_mutex(&state.file_sessions)?.get(handle) {
+        Some(FileSession::Download(s)) => Ok(s.open_at(index, ciphertext).map_err(crypto_err)?.to_vec()),
+        _ => Err(no_session()),
+    }
+}
+
+/// End an in-order read (`file_truncated`, `plaintext_hash_mismatch`); the
+/// session is spent.
+#[tauri::command]
+pub fn file_download_finish(
+    state: tauri::State<'_, CryptoState>,
+    handle: String,
+) -> Result<(), String> {
+    file_download_finish_on(&state, &handle)
+}
+
+fn file_download_finish_on(state: &CryptoState, handle: &str) -> Result<(), String> {
+    let mut sessions = lock_mutex(&state.file_sessions)?;
+    match sessions.remove(handle) {
+        Some(FileSession::Download(s)) => s.finish().map_err(crypto_err),
+        Some(other) => {
+            sessions.insert(handle.to_string(), other);
+            Err(no_session())
+        }
+        None => Err(no_session()),
+    }
+}
+
+/// Start verifying a served file as evidence (spec §5): `{handle, summary, layout}`.
+#[tauri::command]
+pub fn file_verify_begin(
+    state: tauri::State<'_, CryptoState>,
+    file_json: String,
+) -> Result<String, String> {
+    file_verify_begin_on(&state, &file_json)
+}
+
+fn file_verify_begin_on(state: &CryptoState, file_json: &str) -> Result<String, String> {
+    let served = served_file(file_json)?;
+    if lock_mutex(&state.secrets)?.is_none() {
+        return Err(locked_err());
+    }
+    let keyring = lock_mutex(&state.keyring)?;
+    let session = llamenos_core::file_client::VerifySession::begin(&keyring, served).map_err(crypto_err)?;
+    drop(keyring);
+    let extra = serde_json::json!({
+        "summary": serde_json::to_value(session.summary()).map_err(err_str)?,
+        "layout": serde_json::to_value(session.layout()).map_err(err_str)?,
+    });
+    started(state, FileSession::Verify(session), extra)
+}
+
+/// Feed the next stored segment (raw body), in order.
+#[tauri::command]
+pub fn file_verify_feed(
+    state: tauri::State<'_, CryptoState>,
+    request: tauri::ipc::Request<'_>,
+) -> Result<(), String> {
+    let (handle, body) = raw_call(&request)?;
+    file_verify_feed_on(&state, &handle, body)
+}
+
+fn file_verify_feed_on(state: &CryptoState, handle: &str, ciphertext: &[u8]) -> Result<(), String> {
+    match lock_mutex(&state.file_sessions)?.get_mut(handle) {
+        Some(FileSession::Verify(s)) => {
+            s.feed(ciphertext);
+            Ok(())
+        }
+        _ => Err(no_session()),
+    }
+}
+
+/// The report: `{verified, failedStep, steps, uploaderKind, uploaderDevice}`. The
+/// session is spent.
+#[tauri::command]
+pub fn file_verify_finish(
+    state: tauri::State<'_, CryptoState>,
+    handle: String,
+) -> Result<String, String> {
+    file_verify_finish_on(&state, &handle)
+}
+
+fn file_verify_finish_on(state: &CryptoState, handle: &str) -> Result<String, String> {
+    let mut sessions = lock_mutex(&state.file_sessions)?;
+    match sessions.remove(handle) {
+        Some(FileSession::Verify(s)) => serde_json::to_string(&s.finish()).map_err(err_str),
+        Some(other) => {
+            sessions.insert(handle.to_string(), other);
+            Err(no_session())
+        }
+        None => Err(no_session()),
+    }
+}
+
+/// Drop a session that will not be finished (a cancelled upload, a closed viewer).
+#[tauri::command]
+pub fn file_session_close(
+    state: tauri::State<'_, CryptoState>,
+    handle: String,
+) -> Result<(), String> {
+    lock_mutex(&state.file_sessions)?.remove(&handle);
+    Ok(())
+}
+
+/// The handle header and the raw body of a segment call.
+fn raw_call<'a>(request: &'a tauri::ipc::Request<'_>) -> Result<(String, &'a [u8]), String> {
+    let handle = request
+        .headers()
+        .get("x-file-handle")
+        .and_then(|v| v.to_str().ok())
+        .ok_or_else(|| "invalid_format: x-file-handle header".to_string())?
+        .to_string();
+    match request.body() {
+        tauri::ipc::InvokeBody::Raw(bytes) => Ok((handle, bytes.as_slice())),
+        tauri::ipc::InvokeBody::Json(_) => Err("invalid_format: a segment is a raw body".to_string()),
+    }
 }
 
 /// Sign a recovery approval (JSON) with this holder device's key (D14).
@@ -2088,6 +2424,139 @@ mod v2_vector_tests {
             }
             state.lock();
         }
+    }
+
+    /// file-client.json (#3245): a file sealed by the crate's client sealer on
+    /// another device opens through the file commands, the production reader the
+    /// webview uses — the literal plaintext and summary, and every negative's
+    /// closed code and the evidence step it fails at.
+    #[test]
+    fn file_client_vector_through_the_file_commands() {
+        let f = load("file-client.json");
+        let seed = |k: &str| -> [u8; 32] {
+            hex::decode(f["device"][k].as_str().unwrap()).unwrap().try_into().unwrap()
+        };
+        let state = CryptoState::new();
+        *state.secrets.lock().unwrap() = Some(device_keys::DeviceSecrets {
+            signing_seed: seed("signingSeed"),
+            encryption_seed: seed("encryptionSeed"),
+            kem_seed: seed("kemSeed"),
+        });
+        let user = f["user"].as_str().unwrap();
+        for step in f["steps"].as_array().unwrap() {
+            let mut req = step["request"].as_object().unwrap().clone();
+            req.insert("op".into(), step["op"].clone());
+            if req.get("chain").is_some() {
+                req.insert("chain".into(), f["chain"].clone());
+            }
+            v2_call_on(&state, user, &serde_json::Value::Object(req).to_string()).unwrap();
+        }
+        let cases: Vec<&serde_json::Value> = std::iter::once(&f["positive"])
+            .chain(f["negatives"].as_array().unwrap())
+            .collect();
+        assert!(cases.len() > 8);
+        for case in cases {
+            let name = case["name"].as_str().unwrap();
+            let served = case["served"].to_string();
+            let segments: Vec<Vec<u8>> = case["segments"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|s| hex::decode(s.as_str().unwrap()).unwrap())
+                .collect();
+            let handle_of = |answer: &str| -> String {
+                serde_json::from_str::<serde_json::Value>(answer).unwrap()["handle"]
+                    .as_str()
+                    .unwrap()
+                    .to_string()
+            };
+
+            // An in-order read.
+            let want = &case["expect"]["open"];
+            let got = (|| -> serde_json::Value {
+                let answer = match file_download_begin_on(&state, &served) {
+                    Ok(a) => a,
+                    Err(e) => return serde_json::json!({"code": code(&e), "at": "begin"}),
+                };
+                let h = handle_of(&answer);
+                let mut data = Vec::new();
+                for (i, s) in segments.iter().enumerate() {
+                    match file_download_open_next_on(&state, &h, s) {
+                        Ok(d) => data.extend_from_slice(&d),
+                        Err(e) => {
+                            return serde_json::json!({"code": code(&e), "at": format!("segment {i}")})
+                        }
+                    }
+                }
+                match file_download_finish_on(&state, &h) {
+                    Ok(()) => serde_json::json!({"code": null, "plaintextHex": hex::encode(data)}),
+                    Err(e) => serde_json::json!({"code": code(&e), "at": "finish"}),
+                }
+            })();
+            assert_eq!(&got, want, "{name}: open");
+
+            // Evidence verification.
+            let want = &case["expect"]["verify"];
+            let got = match file_verify_begin_on(&state, &served) {
+                Err(e) => serde_json::json!({"beginCode": code(&e)}),
+                Ok(answer) => {
+                    let h = handle_of(&answer);
+                    for s in &segments {
+                        file_verify_feed_on(&state, &h, s).unwrap();
+                    }
+                    serde_json::from_str(&file_verify_finish_on(&state, &h).unwrap()).unwrap()
+                }
+            };
+            assert_eq!(&got, want, "{name}: verify");
+        }
+        let positive: serde_json::Value = f["positive"].clone();
+        assert_eq!(
+            positive["expect"]["open"]["plaintextHex"],
+            f["file"]["plaintextHex"],
+            "the literal plaintext, not only the crate's own answer"
+        );
+        // Sessions end with the unlock: a handle begun now is gone after a lock.
+        let h = serde_json::from_str::<serde_json::Value>(
+            &file_download_begin_on(&state, &positive["served"].to_string()).unwrap(),
+        )
+        .unwrap()["handle"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        state.lock();
+        assert!(file_download_open_next_on(&state, &h, &[0; 32]).is_err());
+        assert!(file_download_begin_on(&state, &positive["served"].to_string()).is_err());
+    }
+
+    /// The upload commands refuse what they must: an unknown handle, a group the
+    /// keyring holds no hub for, and a locked device.
+    #[test]
+    fn the_file_upload_commands_refuse_an_unknown_handle_a_missing_hub_and_a_lock() {
+        let f = load("file-client.json");
+        let seed = |k: &str| -> [u8; 32] {
+            hex::decode(f["device"][k].as_str().unwrap()).unwrap().try_into().unwrap()
+        };
+        let state = CryptoState::new();
+        *state.secrets.lock().unwrap() = Some(device_keys::DeviceSecrets {
+            signing_seed: seed("signingSeed"),
+            encryption_seed: seed("encryptionSeed"),
+            kem_seed: seed("kemSeed"),
+        });
+        // A locked device and an unknown handle are refused by name.
+        let begin = serde_json::json!({
+            "hub": f["hub"], "fileId": "c0ffee00d15ea5e0a11ce00decade002", "name": "n",
+            "mime": "text/plain", "plaintextSize": 3, "plaintextSha256": "00".repeat(32),
+            "groups": [{"kind": "purpose", "subject": "admin"}],
+        })
+        .to_string();
+        assert!(file_upload_next_on(&state, "nope").is_err());
+        assert!(file_upload_seal_next_on(&state, "nope", &[1, 2, 3]).is_err());
+        assert!(file_upload_finish_on(&state, "nope").is_err());
+        // The keyring holds no hub here (nothing was loaded): sealing to a group is refused.
+        let err = file_upload_begin_on(&state, &begin).unwrap_err();
+        assert!(!err.is_empty());
+        state.lock();
+        assert_eq!(file_upload_begin_on(&state, &begin).unwrap_err(), locked_err());
     }
 
     /// thread-key.json's `plaintext` (#4035), computed here apart from the

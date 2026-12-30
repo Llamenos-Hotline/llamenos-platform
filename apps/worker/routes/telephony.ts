@@ -239,7 +239,7 @@ async function signalUnroutedCall(services: Services, calledNumberPresent: boole
 }
 
 /** Why a mid-call webhook was refused. Metric and log only — the response never says. */
-type CallHubRefusal = 'no_hub' | 'unknown_call' | 'other_hub'
+type CallHubRefusal = 'no_hub' | 'unknown_call' | 'other_hub' | 'no_call_id'
 
 /**
  * The one door into every mid-call webhook route: the hub and the call it may
@@ -576,6 +576,14 @@ telephony.post('/incoming',
   const { callSid, callerNumber, calledNumber } = await deliveringAdapter.parseIncomingWebhook(c.req.raw)
   logger.info('Incoming call', { callSid })
 
+  // A call with no id cannot be recorded for a hub, nor any later webhook
+  // checked against one: it is refused unanswered, as an unrouted call is (#4135).
+  if (!callSid) {
+    logger.error('Incoming call names no call id — refused (#4135)')
+    incCounter('llamenos_telephony_call_hub_refused_total', { route: '/incoming', reason: 'no_call_id' })
+    return telephonyResponse(deliveringAdapter.rejectCall())
+  }
+
   // The call belongs to the hub that owns the number it was placed to — and a
   // number no active hub owns is refused, unanswered and uncharged (#2460).
   // Nothing about the call is recorded: it has no hub to belong to.
@@ -622,7 +630,16 @@ telephony.post('/incoming',
 
   // The call is accepted for this hub: every later webhook about it must name
   // this hub (#3362). Recorded before the caller is given anything to answer.
-  await services.calls.recordCallHub(hubId, callSid)
+  // A call id another hub already holds is never moved to this one: the
+  // webhooks that follow are checked against the first hub, so this delivery is
+  // refused here, and raised on the hub that holds the call (#4135).
+  const accepted = await services.calls.recordCallHub(hubId, callSid)
+  if (!accepted.recorded) {
+    logger.error('Incoming call id is already recorded for another hub — refused (#4135)', { callSid })
+    incCounter('llamenos_telephony_call_hub_refused_total', { route: '/incoming', reason: 'other_hub' })
+    await signalCallHubMismatch(services, accepted.recordedHub)
+    return telephonyResponse(adapter.rejectCall())
+  }
 
   const { enabledLanguages } = await services.ivrSettings.getIvrLanguages(hubId)
 

@@ -11,10 +11,12 @@
 import '../../db/pg-array-patch'
 import '../mocks/llamenos-crypto-ffi'
 
+import { createHmac } from 'node:crypto'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import * as schema from '../../db/schema'
 import { erasedActorMarker } from '../../lib/crypto'
-import { erasedActorsAmong } from '../../services/erased-actors'
+import { assertKeyNotErased, erasedActorsAmong, forgetErasedActors, markErasedActor } from '../../services/erased-actors'
+import { ErasedIdentityError } from '../../services/service-error'
 import { HubChainService } from '../../services/hub-chain'
 import { freshHubDb } from './hub-shred-helpers'
 
@@ -42,6 +44,27 @@ describe('erasedActorsAmong', () => {
     expect(await erasedActorsAmong(fresh.db, [], SECRET)).toEqual(new Set())
     // The marker is keyed: another secret finds nothing.
     expect(await erasedActorsAmong(fresh.db, [ERASED_AND_DELETED], '2b'.repeat(32))).toEqual(new Set())
+  })
+})
+
+/** #4186: the write, both lookups and the fixture cleanup agree on the marker's own label. */
+describe('the marker under its own label', () => {
+  it('is what an erasure writes, what refuses a creation, and what the cleanup forgets', async () => {
+    const pubkey = 'a1'.repeat(32)
+    const actorHash = createHmac('sha256', Buffer.from(SECRET, 'hex'))
+      .update(`llamenos:erased-actor:v1:${pubkey}`)
+      .digest('hex')
+    const stored = async () => (await fresh.db.select().from(schema.erasedActors)).map(r => r.actorHash)
+    const refuseIfErased = () => fresh.db.transaction(tx => assertKeyNotErased(tx, pubkey, SECRET))
+
+    await markErasedActor(fresh.db, pubkey, SECRET)
+    expect(await stored()).toContain(actorHash)
+    expect(await erasedActorsAmong(fresh.db, [pubkey], SECRET)).toEqual(new Set([pubkey]))
+    await expect(refuseIfErased()).rejects.toBeInstanceOf(ErasedIdentityError)
+
+    await forgetErasedActors(fresh.db, [pubkey], SECRET)
+    expect(await stored()).not.toContain(actorHash)
+    await expect(refuseIfErased()).resolves.toBeUndefined()
   })
 })
 

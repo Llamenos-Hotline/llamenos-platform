@@ -132,7 +132,7 @@ function makeServices(): Services {
       markVoicemail: vi.fn().mockResolvedValue(undefined),
       markLeftQueue: vi.fn().mockResolvedValue(true),
       addCall: vi.fn().mockResolvedValue({ callId: 'CA-test' }),
-      recordCallHub: vi.fn().mockResolvedValue(undefined),
+      recordCallHub: vi.fn().mockResolvedValue({ recorded: true }),
       createCallToken: vi.fn().mockResolvedValue('token-abc'),
       takeRingLegs: vi.fn().mockResolvedValue([]),
     },
@@ -455,6 +455,60 @@ describe('Telephony routes', () => {
         body: 'CallSid=CA-banned',
       })
       expect(services.calls.recordCallHub).not.toHaveBeenCalled()
+    })
+
+    describe('a call id the app cannot hold for this hub (#4135)', () => {
+      async function counter(reason: string): Promise<number> {
+        const res = await metricsRoutes.request('/prometheus', { headers: { Authorization: 'Bearer t' } }, { METRICS_SCRAPE_TOKEN: 't' })
+        const series = `llamenos_telephony_call_hub_refused_total{route="/incoming",reason="${reason}"} `
+        const line = (await res.text()).split('\n').find(l => l.startsWith(series))
+        return line ? Number(line.slice(series.length)) : 0
+      }
+      const post = (app: Awaited<ReturnType<typeof createTestApp>>) =>
+        app.request('/api/telephony/incoming', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+          body: 'CallSid=CA-held&From=%2B15551111111&To=%2B15551234567',
+        })
+
+      beforeEach(() => providerAuthMonitor.reset())
+
+      it('one already recorded for another hub is refused and raised on the hub that holds it', async () => {
+        services.calls.recordCallHub = vi.fn().mockResolvedValue({ recorded: false, recordedHub: 'hub-2' })
+        const before = await counter('other_hub')
+        const app = await createTestApp(adapter, services)
+
+        const res = await post(app)
+
+        expect(res.status).toBe(200)
+        expect(await res.text()).toContain('<Reject')
+        expect(adapter.handleLanguageMenu).not.toHaveBeenCalled()
+        expect(services.incidents.signal).toHaveBeenCalledExactlyOnceWith('hub-2', 'provider-auth', 'call_hub_mismatch', 1)
+        expect(services.incidents.signalPlatform).not.toHaveBeenCalled()
+        expect(await counter('other_hub')).toBe(before + 1)
+      })
+
+      it('one the same hub delivers again is served', async () => {
+        // recordCallHub answers `recorded: true` for the hub that already holds the call.
+        const app = await createTestApp(adapter, services)
+        await post(app)
+        expect(adapter.handleLanguageMenu).toHaveBeenCalled()
+        expect(services.incidents.signal).not.toHaveBeenCalled()
+      })
+
+      it('one that is empty is refused and nothing is recorded for it', async () => {
+        adapter.parseIncomingWebhook = vi.fn().mockResolvedValue({ callSid: '', callerNumber: '+15551111111', calledNumber: '+15551234567' })
+        const before = await counter('no_call_id')
+        const app = await createTestApp(adapter, services)
+
+        const res = await post(app)
+
+        expect(await res.text()).toContain('<Reject')
+        expect(services.calls.recordCallHub).not.toHaveBeenCalled()
+        expect(services.providerRecordings.track).not.toHaveBeenCalled()
+        expect(adapter.handleLanguageMenu).not.toHaveBeenCalled()
+        expect(await counter('no_call_id')).toBe(before + 1)
+      })
     })
 
     it('returns XML language menu for non-banned caller', async () => {

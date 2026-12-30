@@ -2119,3 +2119,188 @@ fn seeded_bench_mints_are_reproducible() {
     assert_eq!(mint("bench seam a"), mint("bench seam a"));
     assert_ne!(mint("bench seam a").0, mint("bench seam b").0);
 }
+
+// ── file-client.json: a file a CLIENT sealed, opened through each client's reader ──
+
+pub(crate) const FILE_CLIENT_PATH: &str = "tests/fixtures/v2/file-client.json";
+
+/// `file-client.json` (files spec #3007 §9, #3245): a file sealed by an admin
+/// device through [`crate::file_client::UploadSession`] — the production sealer
+/// every client calls — to the `admin` and `members` groups, and the same file
+/// with each §5 / §9 negative applied to its row or its segments. The reader is
+/// the admin's SECOND device, so opening it is the cross-device, cross-client
+/// check: each client replays `steps` on its keyring (as in the keyring
+/// fixtures), then every case through its production file reader (desktop
+/// `file_download_*` / `file_verify_*`, mobile `FileDownload` / `FileVerify`).
+///
+/// A case's `open` is what an in-order read does, `verify` what evidence
+/// verification reports; each is computed here by the crate and pinned, and the
+/// literal `plaintextHex` and `summary` of the positive case anchor them.
+pub(crate) fn generate_file_client() -> Value {
+    use crate::file_client::{
+        OpenSession, ServedFile, UploadBeginReq, UploadSession, VerifySession,
+    };
+    let mut r = rng("llamenos v2 vectors: file-client");
+    let f = Fixture::new(&mut r);
+    let file_id = "c0ffee00d15ea5e0a11ce00decade001";
+    let plaintext = b"evidence photo: front door, 21:40".to_vec();
+    let req = UploadBeginReq {
+        hub: HUB.into(),
+        file_id: file_id.into(),
+        name: "front-door.jpg".into(),
+        mime: "image/jpeg".into(),
+        caption: Some("21:40".into()),
+        plaintext_size: plaintext.len() as u64,
+        plaintext_sha256: hex::encode(sha2::Sha256::digest(&plaintext)),
+        groups: vec![purpose("admin"), purpose("members")],
+        threads: vec![],
+    };
+    let dek = bytes32(&mut r);
+    let prefix: [u8; 7] = bytes32(&mut r)[..7].try_into().unwrap();
+    let (mut up, init) =
+        UploadSession::begin_with(&f.kr, &f.admin.signing_seed, req, &dek, prefix, &mut r).unwrap();
+    let mut segments = Vec::new();
+    let mut off = 0usize;
+    while up.next_index() < up.layout().segments {
+        let n = up.next_data_len() as usize;
+        segments.push(up.seal_next(&plaintext[off..off + n]).unwrap());
+        off += n;
+    }
+    let done = up.finish(&f.admin.signing_seed).unwrap();
+    let served = json!({
+        "id": file_id, "hubId": HUB, "prefix": init.prefix, "paddedSize": init.padded_size,
+        "segments": init.segments, "summary": init.summary, "file": init.file,
+        "summaryHash": init.summary_hash, "uploaderKind": "device", "uploaderDevice": pk(&f.admin),
+        "merkleRoot": done.merkle_root, "signature": done.signature,
+    });
+
+    let mut reader = Keyring::new();
+    for step in f.reader_prelude() {
+        let op = step["op"].as_str().unwrap();
+        let mut req = step["request"].clone();
+        if req.get("chain").is_some() {
+            req["chain"] = json!(f.input());
+        }
+        call(&mut reader, &f.reader, &pk(&f.admin), op, req).unwrap();
+    }
+    let outcome = |row: &Value, segs: &[Vec<u8>]| -> Value {
+        let served: ServedFile = serde_json::from_value(row.clone()).unwrap();
+        let verify = match VerifySession::begin(&reader, served.clone()) {
+            Ok(mut v) => {
+                for s in segs {
+                    v.feed(s);
+                }
+                serde_json::to_value(v.finish()).unwrap()
+            }
+            Err(e) => json!({"beginCode": e.code()}),
+        };
+        let open = match OpenSession::begin(&reader, served) {
+            Err(e) => json!({"code": e.code(), "at": "begin"}),
+            Ok(mut o) => {
+                let mut got = Vec::new();
+                let mut failed = None;
+                for (i, s) in segs.iter().enumerate() {
+                    match o.open_next(s) {
+                        Ok(d) => got.extend_from_slice(&d),
+                        Err(e) => {
+                            failed = Some(json!({"code": e.code(), "at": format!("segment {i}")}));
+                            break;
+                        }
+                    }
+                }
+                match failed {
+                    Some(f) => f,
+                    None => match o.finish() {
+                        Ok(()) => json!({"code": null, "plaintextHex": hex::encode(got)}),
+                        Err(e) => json!({"code": e.code(), "at": "finish"}),
+                    },
+                }
+            }
+        };
+        json!({"open": open, "verify": verify})
+    };
+    let case = |name: &str, row: &Value, segs: &[Vec<u8>]| -> Value {
+        json!({
+            "name": name,
+            "served": row,
+            "segments": segs.iter().map(hex::encode).collect::<Vec<_>>(),
+            "expect": outcome(row, segs),
+        })
+    };
+    let with = |k: &str, v: Value| {
+        let mut row = served.clone();
+        row[k] = v;
+        row
+    };
+    let mut flipped = segments.clone();
+    flipped[0][3] ^= 1;
+    let positive = case(
+        "a file sealed by the admin's first device",
+        &served,
+        &segments,
+    );
+    let negatives = vec![
+        case("a stored segment with one bit flipped", &served, &flipped),
+        case("the final segment dropped", &served, &[]),
+        case(
+            "an extra segment after the last one",
+            &served,
+            &[segments[0].clone(), segments[0].clone()],
+        ),
+        case(
+            "the row moved to another hub",
+            &with("hubId", json!("1c2d3e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f")),
+            &segments,
+        ),
+        case(
+            "the row served under another file id",
+            &with("id", json!("ffffffffffffffffffffffffffffffff")),
+            &segments,
+        ),
+        case(
+            "a padded size that is not the sealed layout",
+            &with("paddedSize", json!(4096)),
+            &segments,
+        ),
+        case(
+            "the row re-pointed at another uploader device",
+            &with("uploaderDevice", json!(pk(&f.vol))),
+            &segments,
+        ),
+        case(
+            "the signature removed",
+            &with("signature", Value::Null),
+            &segments,
+        ),
+        case(
+            "the stored root replaced",
+            &with("merkleRoot", json!("00".repeat(32))),
+            &segments,
+        ),
+        case(
+            "the summary hash replaced",
+            &with("summaryHash", json!("11".repeat(32))),
+            &segments,
+        ),
+    ];
+    let mut header = f.header();
+    header["description"] = json!(
+        "A file sealed through the production client sealer (UploadSession) by the admin's first \
+         device, read by the admin's second. Replay `steps` on the reader device's keyring, then \
+         every case through the client's file reader: `expect.open` is an in-order read (`code` is \
+         the first refusal, null on success) and `expect.verify` the evidence report."
+    );
+    header["steps"] = json!(f.reader_prelude());
+    header["file"] = json!({
+        "plaintextHex": hex::encode(&plaintext),
+        "summary": {
+            "name": "front-door.jpg", "mime": "image/jpeg", "caption": "21:40",
+            "plaintext_size": plaintext.len(),
+            "plaintext_sha256": hex::encode(sha2::Sha256::digest(&plaintext)),
+            "uploader_device": pk(&f.admin),
+        },
+    });
+    header["positive"] = positive;
+    header["negatives"] = json!(negatives);
+    header
+}

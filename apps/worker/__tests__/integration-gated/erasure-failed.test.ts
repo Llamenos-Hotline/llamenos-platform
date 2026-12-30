@@ -44,7 +44,7 @@ import type { IncidentNotifier } from '../../services/incidents'
 import type { HubShredService } from '../../services/hub-shred'
 import { erasureExpiryTick } from '../../lib/erasure-expiry-worker'
 import { envelopeRevocationTick } from '../../lib/envelope-revocation-worker'
-import { ENVELOPE_REVOCATION_BATCH, ENVELOPE_REVOCATION_CLAIM_MS } from '../../services/erasure'
+import { ENVELOPE_REVOCATION_BATCH, ENVELOPE_REVOCATION_CLAIM_MS, ErasureService } from '../../services/erasure'
 
 const fresh = freshHubDb('erasure_failed')
 
@@ -639,15 +639,81 @@ describe('the envelope-revocation queue is worked in turn, and a job stuck too l
     expect(attempted.lastAttemptedAt).toBeInstanceOf(Date)
 
     // Two claims lapse (a failed attempt, or a dead worker): the longest-unattempted is taken first.
-    const lapse = (id: string, extraMs: number) =>
-      fresh.db
-        .update(schema.envelopeRevocationJobs)
-        .set({ lastAttemptedAt: sql`NOW() - make_interval(secs => ${(ENVELOPE_REVOCATION_CLAIM_MS + extraMs) / 1000})` })
-        .where(eq(schema.envelopeRevocationJobs.id, id))
     await lapse(oldest, 1_000)
     await lapse(newest, 60_000)
     expect([await claim(), await claim(), await claim()]).toEqual([newest, oldest, null])
     expect((await jobRow(newest)).attempts).toBe(2)
+  })
+
+  /** Put the job's claim `extraMs` past its end, as time passing would. */
+  const lapse = (id: string, extraMs = 1_000) =>
+    fresh.db
+      .update(schema.envelopeRevocationJobs)
+      .set({ lastAttemptedAt: sql`NOW() - make_interval(secs => ${(ENVELOPE_REVOCATION_CLAIM_MS + extraMs) / 1000})` })
+      .where(eq(schema.envelopeRevocationJobs.id, id))
+
+  it('a job interrupted after its first progress update is finished by a later tick (#4221)', async () => {
+    const hubId = await createHub()
+    const member = await user([hubId])
+    const envelope = { pubkey: member, enc: 'enc', ct: 'ct' }
+    const [note] = await fresh.db
+      .insert(schema.notes)
+      .values({ hubId, authorPubkey: member, encryptedContent: 'ct', authorEnvelope: envelope, adminEnvelopes: [envelope] })
+      .returning({ id: schema.notes.id })
+    const job = await queuedJob(hubId, { userId: member })
+    const report = services.erasure.updateEnvelopeRevocationJobProgress.bind(services.erasure)
+    const interrupted = vi.spyOn(services.erasure, 'updateEnvelopeRevocationJobProgress').mockImplementationOnce(async (...args) => {
+      await report(...args)
+      throw new Error('the worker process died')
+    })
+    try {
+      await tickRevocation()
+    } finally {
+      interrupted.mockRestore()
+    }
+    expect((await jobRow(job)).status).toBe('running')
+
+    await lapse(job)
+    await tickRevocation()
+
+    expect((await jobRow(job)).status).toBe('completed')
+    const [stripped] = await fresh.db.select().from(schema.notes).where(eq(schema.notes.id, note!.id))
+    expect(stripped!.adminEnvelopes).toEqual([])
+  })
+
+  it('a job still being worked on is not taken by a second worker, however long it runs (#4221)', async () => {
+    const hubId = await createHub()
+    await fresh.db.insert(schema.files).values({ hubId, ownerKind: 'entity_field', uploadedBy: 'uploader-pk', status: 'completed' })
+    const [job] = await fresh.db
+      .insert(schema.envelopeRevocationJobs)
+      .values({ scope: 'hub', userId: null, hubId })
+      .returning({ id: schema.envelopeRevocationJobs.id })
+    const store = Promise.withResolvers<void>()
+    // A mirror deletion that does not return until told to, with a claim renewed every half second.
+    const slow = new ErasureService(fresh.db, { deleteEnvelopeMirrors: () => store.promise }, undefined, 500)
+    expect((await slow.claimEnvelopeRevocationJob())?.id).toBe(job!.id)
+    const running = slow.processEnvelopeRevocationJob(job!.id)
+    try {
+      // Far longer than the claim has passed, and the job is still running.
+      await lapse(job!.id, 60 * 60_000)
+      const lapsedAt = Date.now() - ENVELOPE_REVOCATION_CLAIM_MS
+      await vi.waitFor(
+        async () => expect((await jobRow(job!.id)).lastAttemptedAt!.getTime()).toBeGreaterThan(lapsedAt),
+        { timeout: 30_000, interval: 100 },
+      )
+      expect(await services.erasure.claimEnvelopeRevocationJob()).toBeNull()
+    } finally {
+      store.resolve()
+      await running
+    }
+    expect((await jobRow(job!.id)).status).toBe('completed')
+  })
+
+  it('a user job with no user is reported as failed, never as complete (#4221)', async () => {
+    const hubId = await createHub()
+    const job = await queuedJob(hubId)
+    await expect(services.erasure.processEnvelopeRevocationJob(job)).rejects.toThrow(/has no user/)
+    expect((await jobRow(job)).status).toBe('queued')
   })
 
   it('a job queued past the threshold opens an incident for the hub\'s erasure admins, and only they are told', async () => {
