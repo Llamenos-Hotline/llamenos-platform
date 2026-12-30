@@ -100,7 +100,7 @@ The historical decrypt side rejected any plaintext whose length was not exactly 
 
 #### 6.7.2 Device Key Bundle (v1 — implemented in Rust)
 
-> **Status:** Rust implements this format with the #1865 key agreement and transcript AAD, and the format-binding AAD label is registered (§6.2). The desktop IPC commands predate #1865 and fail closed (§6.14). The end-to-end linking UI and mobile encrypt path remain unimplemented. A v0 and a v1 payload are mutually undecryptable — the AAD differs — so the two formats cannot coexist on one deployment and the cutover must be atomic across compatible clients.
+> **Status:** Rust implements this format with the #1865 key agreement and transcript AAD, and the format-binding AAD label is registered (§6.2). The desktop new-device IPC commands follow #1865; the desktop has no primary-side command (§6.14). The end-to-end linking UI and mobile encrypt path remain unimplemented. A v0 and a v1 payload are mutually undecryptable — the AAD differs — so the two formats cannot coexist on one deployment and the cutover must be atomic across compatible clients.
 
 The AEAD plaintext is a 65-byte binary bundle — not JSON:
 
@@ -319,7 +319,7 @@ What exists at the time of writing, with evidence. This table is the thing to up
 | §6.7.1 v0 payload (seal/open) | **Superseded** | Historical format; current Rust provisioning uses v1 |
 | §6.7.2 v1 bundle payload, transcript AAD | **Implemented** in Rust | `packages/crypto/src/provisioning.rs` |
 | Ephemeral–ephemeral key agreement (§6.3) | **Implemented** in Rust | `provisioning.rs` `encrypt_device_bundle_for_provisioning` (fresh `EphemeralSecret` per room, consumed by its one ECDH); forward secrecy pinned by `long_term_keys_cannot_open_a_past_provisioning_room` |
-| Claim seal / verify (§6.3.1) | **Implemented** in Rust | `provisioning.rs` `compute_provisioning_sas` (verify, then SAS) and `decrypt_provisioned_bundle` (verify, decrypt, identity checks); not yet exported over UniFFI or WASM |
+| Claim seal / verify (§6.3.1) | **Implemented** in Rust | `provisioning.rs` `compute_provisioning_sas` (verify, then SAS) and `decrypt_provisioned_bundle` (verify, decrypt, identity checks); not yet exported over UniFFI |
 | `LABEL_DEVICE_PROVISION_CLAIM` | **Registered** at registry index 100 | `crypto-labels.json`, `labels.rs`, `label-registry.wire.snapshot`, generated constants |
 | QR `k` parameter (§6.4) | **Not implemented** | no QR encoder or parser exists |
 | QR `d` parameter, `deviceKeys` check and `pop` (§6.4, §6.12 target profile) | **Specified, not implemented** | `LABEL_DEVICE_LINK_KEYS` not yet registered; `createRoomBodySchema` has no `deviceKeys`; no QR parser exists. Built by #2975 with every client |
@@ -331,8 +331,8 @@ What exists at the time of writing, with evidence. This table is the thing to up
 | `llamenos-link` URI scheme registration | **Not registered** | iOS `Info.plist` and the Android manifest register only `llamenos://` |
 | Short code (§6.5) | **Not implemented** | no derivation in any client |
 | Primary-device encrypt path, mobile | **Not implemented** | iOS and Android wrap only `compute_shared_x_hex` / `decrypt_with_shared_key_hex`; neither has an encrypt side, so neither can act as primary |
-| Desktop IPC commands | **Pre-#1865; fail closed; no linking UI** | `apps/desktop/src/crypto.rs`: the primary-side `provision_encrypt_for_device` was **removed** (#2158) — it sealed both device seeds to a webview-chosen key with no native confirmation, so the desktop has no primary-side linking command until one is rebuilt behind a Rust-owned, user-confirmed session. `provision_compute_sas` runs a raw ECDH against whatever key it is given. `provision_decrypt_and_import` passes that key where the claim is expected and is rejected with `InvalidFormat`. To conform, desktop must forward `claimHex` and call `compute_provisioning_sas` |
-| Desktop Playwright IPC mock | **Pre-#1865** | `tests/mocks/tauri-core.ts` still mirrors the long-term-key ECDH and bare-label AAD |
+| Desktop IPC commands | **New-device side follows #1865; no primary side; no linking UI** | `apps/desktop/src/crypto.rs`: the new-device commands take the primary's signed `claim_hex` and call `compute_provisioning_sas` / `decrypt_provisioned_bundle` (6cf87f511, #2784). The primary-side `provision_encrypt_for_device` was **removed** (#2158) — it sealed both device seeds to a webview-chosen key with no native confirmation, so the desktop has no primary-side linking command until one is rebuilt behind a Rust-owned, user-confirmed session |
+| Desktop Playwright IPC mock | **Post-#1865** | `tests/mocks/tauri-core.ts` → `tests/mocks/provisioning-mock.ts`: claim verification against the new device's ephemeral key, ephemeral ECDH, transcript AAD |
 | Target profile (PUK + sigchain) | **Not implemented** | PUK endpoints and FFI exist with no client callers; sigchain wired only for recovery-group enrollment and the unused revoke fields (§6.12) |
 
 ---

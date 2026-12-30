@@ -223,38 +223,82 @@ describe('notifier routes (PostgreSQL)', () => {
     expect((await app.fetch(makeReq())).status).toBe(429)
   })
 
-  describe('rate-limit key (#3555)', () => {
+  describe('rate-limit key (#3555, #4147)', () => {
     const peerEnv = (address: string) => ({ requestIP: () => ({ address }) })
-    const checkFrom = (app: ReturnType<typeof createApp>, address: string, headers: Record<string, string> = {}) =>
+    const bridge = { bridgeUrl: 'http://signal-bridge:8080', bridgeApiKey: 'bridge-key', registeredNumber: '+15550000000' }
+    const bearer = { authorization: `Bearer ${API_KEY}` }
+
+    /**
+     * Every rate-limited route, each with a request that reaches its limiter. The limiter
+     * runs before the body is read, so an allowed request here is a 200 or a 400, never 429.
+     */
+    const ROUTES = [
+      { name: 'register', method: 'POST', path: '/register-client', headers: { 'content-type': 'application/json' }, body: '{}' },
+      { name: 'notify', method: 'POST', path: '/notify', headers: { ...bearer, 'content-type': 'application/json' }, body: '{}' },
+      { name: 'check', method: 'GET', path: '/check/any-hash', headers: bearer, body: undefined },
+      { name: 'unregister', method: 'DELETE', path: '/unregister/any-hash', headers: bearer, body: undefined },
+    ] as const
+
+    function appFor(route: (typeof ROUTES)[number], max: number, trusted?: TrustedProxies) {
+      return buildRoutes(auth, TOKEN_SECRET, store, bridge, audit, { [route.name]: new RateLimiter(max, 60_000) }, trusted)
+    }
+    const from = (
+      app: ReturnType<typeof buildRoutes>,
+      route: (typeof ROUTES)[number],
+      address: string,
+      headers: Record<string, string> = {},
+    ) =>
       app.fetch(
-        new Request('http://localhost/check/any-hash', { headers: { authorization: `Bearer ${API_KEY}`, ...headers } }),
+        new Request(`http://localhost${route.path}`, {
+          method: route.method,
+          headers: { ...route.headers, ...headers },
+          body: route.body,
+        }),
         peerEnv(address),
       )
+    const status = async (res: Response | Promise<Response>) => (await res).status
 
-    test('varying X-Forwarded-For / X-Real-IP does not buy a fresh bucket', async () => {
-      const app = createApp(undefined, { check: new RateLimiter(2, 60_000) } as any)
-      expect((await checkFrom(app, '203.0.113.5', { 'x-forwarded-for': '1.1.1.1' })).status).toBe(200)
-      expect((await checkFrom(app, '203.0.113.5', { 'x-forwarded-for': '2.2.2.2', 'x-real-ip': '3.3.3.3' })).status).toBe(200)
-      expect((await checkFrom(app, '203.0.113.5', { 'x-forwarded-for': '4.4.4.4' })).status).toBe(429)
-    })
+    describe.each(ROUTES)('$method $path', (route) => {
+      test('varying X-Forwarded-For / X-Real-IP does not buy a fresh bucket', async () => {
+        const app = appFor(route, 2)
+        expect(await status(from(app, route, '203.0.113.5', { 'x-forwarded-for': '1.1.1.1' }))).not.toBe(429)
+        expect(await status(from(app, route, '203.0.113.5', { 'x-forwarded-for': '2.2.2.2', 'x-real-ip': '3.3.3.3' }))).not.toBe(429)
+        expect(await status(from(app, route, '203.0.113.5', { 'x-forwarded-for': '4.4.4.4' }))).toBe(429)
+      })
 
-    test('different peers still have independent buckets', async () => {
-      const app = createApp(undefined, { check: new RateLimiter(1, 60_000) } as any)
-      expect((await checkFrom(app, '203.0.113.5')).status).toBe(200)
-      expect((await checkFrom(app, '203.0.113.6')).status).toBe(200)
-      expect((await checkFrom(app, '203.0.113.5')).status).toBe(429)
-    })
+      test('different peers still have independent buckets', async () => {
+        const app = appFor(route, 1)
+        expect(await status(from(app, route, '203.0.113.5'))).not.toBe(429)
+        expect(await status(from(app, route, '203.0.113.6'))).not.toBe(429)
+        expect(await status(from(app, route, '203.0.113.5'))).toBe(429)
+      })
 
-    test('a configured trusted proxy’s forwarded client address is the key', async () => {
-      const app = buildRoutes(
-        auth, TOKEN_SECRET, store,
-        { bridgeUrl: 'http://signal-bridge:8080', bridgeApiKey: 'bridge-key', registeredNumber: '+15550000000' },
-        audit, { check: new RateLimiter(1, 60_000) }, new TrustedProxies(['10.0.0.2']),
-      )
-      const via = (client: string) => checkFrom(app as any, '10.0.0.2', { 'x-forwarded-for': client })
-      expect((await via('198.51.100.1')).status).toBe(200)
-      expect((await via('198.51.100.2')).status).toBe(200)
-      expect((await via('198.51.100.1')).status).toBe(429)
+      test('an IPv6 peer is one bucket per /64, however its host bits vary', async () => {
+        const app = appFor(route, 1)
+        expect(await status(from(app, route, '2001:db8:aaaa:bbbb::1'))).not.toBe(429)
+        expect(await status(from(app, route, '2001:db8:aaaa:bbbb:1234:5678:9abc:def0'))).toBe(429)
+        expect(await status(from(app, route, '2001:db8:aaaa:bbbc::1'))).not.toBe(429)
+      })
+
+      test('a configured trusted proxy’s forwarded client address is the key', async () => {
+        const app = appFor(route, 1, new TrustedProxies(['10.0.0.2'], 'x-forwarded-for'))
+        const via = (client: string) => from(app, route, '10.0.0.2', { 'x-forwarded-for': client })
+        expect(await status(via('198.51.100.1'))).not.toBe(429)
+        expect(await status(via('198.51.100.2'))).not.toBe(429)
+        expect(await status(via('198.51.100.1'))).toBe(429)
+      })
+
+      test('the header the proxy does not set is never read: varying it does not buy a fresh bucket', async () => {
+        const forwarded = appFor(route, 1, new TrustedProxies(['10.0.0.2'], 'x-forwarded-for'))
+        const viaReal = (client: string) => from(forwarded, route, '10.0.0.2', { 'x-forwarded-for': 'garbage', 'x-real-ip': client })
+        expect(await status(viaReal('198.51.100.1'))).not.toBe(429)
+        expect(await status(viaReal('198.51.100.2'))).toBe(429)
+
+        const real = appFor(route, 1, new TrustedProxies(['10.0.0.2'], 'x-real-ip'))
+        const viaForwarded = (client: string) => from(real, route, '10.0.0.2', { 'x-real-ip': 'garbage', 'x-forwarded-for': client })
+        expect(await status(viaForwarded('198.51.100.1'))).not.toBe(429)
+        expect(await status(viaForwarded('198.51.100.2'))).toBe(429)
+      })
     })
   })
 

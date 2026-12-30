@@ -115,8 +115,9 @@ export async function seedSampleDataset(
 
   // ── Replace: dropping the hub cascades through every hub-scoped table ─────
   await services.settingsBootstrap.ensureInit({ ENVIRONMENT: env.ENVIRONMENT })
-  await services.hubs.purgeHub(hubId, services.hubBlobs)
-  // purgeHub also removes users that belonged only to that hub — put the sample accounts back
+  // purgeHub deletes the users that belonged only to that hub, and a deleted user is marked
+  // erased for good (#4185): the sample accounts are kept, so the seed can ask for them again.
+  await services.hubs.purgeHub(hubId, services.hubBlobs, { keepUsers: accounts.map(account => account.pubkey) })
   await services.identity.ensureSampleAccounts(accounts)
 
   // ── Hub + membership ──────────────────────────────────────────────────────

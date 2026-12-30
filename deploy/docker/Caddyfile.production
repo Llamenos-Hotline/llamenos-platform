@@ -138,22 +138,11 @@
 		}
 	}
 
-	# CORS enforcement — allow only the SPA origin for credentialed requests.
-	# Hono middleware sets the final CORS headers for actual requests;
-	# Caddy handles the OPTIONS preflight to fail-fast on disallowed origins.
-	@cors-preflight {
-		method OPTIONS
-	}
-	handle @cors-preflight {
-		header Access-Control-Allow-Origin "https://{$APP_DOMAIN}"
-		header Access-Control-Allow-Methods "GET, POST, PUT, PATCH, DELETE, OPTIONS"
-		header Access-Control-Allow-Headers "Content-Type, Authorization, X-Request-ID"
-		header Access-Control-Allow-Credentials "true"
-		header Access-Control-Max-Age "3600"
-		respond 204
-	}
+	# Hono enforces the same CORS_ALLOWED_ORIGINS list for preflights and actual
+	# requests. Proxy OPTIONS too: answering here for APP_DOMAIN alone would make
+	# an operator's additional configured origins fail their browser preflight.
 
-	# Everything else → Hono backend
+	# Everything else, including OPTIONS → Hono backend
 	handle {
 		reverse_proxy app:3000
 	}

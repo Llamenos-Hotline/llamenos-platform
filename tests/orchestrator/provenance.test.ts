@@ -92,10 +92,10 @@ describe('provenanceProblems (pure predicate — severity decisions)', () => {
   it('FAILS on drift, naming the commit count AND the drifted orchestrator files', () => {
     const problems = provenanceProblems(facts({
       behindBy: 35,
-      driftedFiles: ['orchestrator/src/review-request.ts', 'orchestrator/src/cli.ts'],
+      driftedFiles: ['orchestrator/src/automerge.ts', 'orchestrator/src/cli.ts'],
     }))
     expect(problems.join('\n')).toMatch(/35 commit\(s\) behind origin\/main/)
-    expect(problems.join('\n')).toContain('orchestrator/src/review-request.ts')
+    expect(problems.join('\n')).toContain('orchestrator/src/automerge.ts')
   })
 
   it('FAILS on a detached HEAD even when the revision happens to be current', () => {
@@ -143,16 +143,16 @@ describe('checkoutProvenance (gatherer, real git repos)', () => {
 
   it('the break-it case: a runtime 2 behind origin/main FAILS and names the drifted file', () => {
     const f = makeFixture()
-    pushUpstreamCommit(f, 'review-request')
+    pushUpstreamCommit(f, 'automerge')
     pushUpstreamCommit(f, 'other')
 
     const p = checkoutProvenance(f.runtime)
     expect(p.behindBy).toBe(2)
-    expect(p.driftedFiles).toContain('orchestrator/src/review-request.ts')
+    expect(p.driftedFiles).toContain('orchestrator/src/automerge.ts')
     expect(p.driftedFiles).toContain('orchestrator/src/other.ts')
     const problems = provenanceProblems(p)
     expect(problems.join('\n')).toMatch(/2 commit\(s\) behind origin\/main/)
-    expect(problems.join('\n')).toContain('orchestrator/src/review-request.ts')
+    expect(problems.join('\n')).toContain('orchestrator/src/automerge.ts')
   })
 
   it('the fetch is what makes fresh upstream commits visible to the check', () => {

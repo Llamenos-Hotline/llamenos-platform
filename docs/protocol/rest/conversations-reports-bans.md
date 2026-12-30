@@ -21,7 +21,7 @@ Permission: conversations:read-all
 Response: { "loads": { [pubkey: string]: number } }
 
 GET /api/hubs/:hubId/conversations/:id
-Auth: Required: conversations:read-all, the assignee, or any member while the conversation is waiting
+Auth: Required: a thread reader (below)
 Response: Conversation
 
 GET /api/hubs/:hubId/conversations/:id/messages?page=1&limit=50
@@ -29,7 +29,10 @@ Auth: Required: a thread reader (below)
 Response: { "messages": ConversationMessage[], "total": number, "page": number, "limit": number }  // newest first
 
 // A thread reader: conversations:read-all, the assignee, or -- while the conversation waits -- a member
-// who may claim its channel (the claim gates below). Anyone else is 403.
+// who may claim its channel (the claim gates below). Anyone else is 403. The same rule gates
+// GET /:id, /messages and /thread-keys, and the list shows exactly the conversations it admits.
+// A report (§4.10) that is addressed here is gated by the report permissions instead: reports:read-all,
+// reports:read-assigned when assigned, or its author. A channel permission never admits one.
 
 GET /api/hubs/:hubId/conversations/:id/thread-keys
 Auth: Required: a thread reader

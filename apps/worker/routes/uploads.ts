@@ -14,11 +14,41 @@ import { isReport, verifyReportAccess } from '../lib/report-access'
 import { incCounter } from './metrics'
 import { createLogger } from '../lib/logger'
 import { assertAdminCanRead } from '../lib/admin-envelopes'
+import { deleteBlobPrefix } from '../lib/blob-prefix'
+import { ServiceError } from '../services/service-error'
+import type { BlobStorage } from '../types'
 
 const logger = createLogger('routes.uploads')
 
 const MAX_UPLOAD_SIZE = 100 * 1024 * 1024  // 100 MB
 const MAX_CHUNK_SIZE = 10 * 1024 * 1024    // 10 MB
+
+/**
+ * A `complete` that did not finish may have been overtaken by a hub shred (#3666):
+ * nothing an upload stored is kept for a shredded hub. A live hub keeps its chunks,
+ * so the upload can be completed again. What the store will not delete is logged and
+ * left: it is ciphertext, and the wraps of its key went with the row's columns.
+ */
+async function removeShreddedUploadBlobs(
+  services: AppEnv['Variables']['services'],
+  blobs: BlobStorage,
+  uploadId: string,
+  hubId: string,
+): Promise<void> {
+  try {
+    await services.conversations.assertHubAcceptsUploads(hubId)
+  } catch (err) {
+    if (!(err instanceof ServiceError && err.code === 'hub_shredded')) {
+      logger.error('Could not tell whether the hub of an unfinished upload is shredded', { uploadId, hubId, error: err })
+      return
+    }
+    try {
+      await deleteBlobPrefix(blobs, `files/${uploadId}/`)
+    } catch (deleteErr) {
+      logger.error('Could not delete the blobs an unfinished upload stored for a shredded hub', { uploadId, hubId, error: deleteErr })
+    }
+  }
+}
 
 /**
  * Chunked, end-to-end encrypted uploads. Mounted ONLY under /hubs/:hubId
@@ -75,6 +105,10 @@ uploads.post('/init',
     } else if (owner.kind === 'case_record' && !checkPermission(permissions, 'evidence:upload')) {
       return c.json({ error: 'Forbidden', required: 'evidence:upload' }, 403)
     }
+
+    // Nothing is stored for a hub that has been shredded (#3666): refused here,
+    // before a row exists.
+    await services.conversations.assertHubAcceptsUploads(hubId)
 
     // The file key is wrapped only by the uploader, for exactly these recipients,
     // and the chunks that follow are ciphertext under it: a file whose envelopes
@@ -156,6 +190,8 @@ uploads.put('/:id/chunks/:chunkIndex',
     if (fileRecord.status !== 'uploading') {
       return c.json({ error: 'Upload already completed' }, 409)
     }
+    // A chunk of a shredded hub's file is never put in the store (#3666).
+    await services.conversations.assertHubAcceptsUploads(fileRecord.hubId)
     // An index the upload never declared would be stored under a key assembly
     // never reads, yet still be counted toward "all chunks uploaded" (#3004).
     if (chunkIndex >= fileRecord.totalChunks) {
@@ -242,6 +278,11 @@ uploads.post('/:id/complete',
       return c.json({ error: 'Upload already completed' }, 409)
     }
 
+    // Before the claim, and before anything is stored: a shredded hub's file
+    // stores nothing more (#3666). The check that settles a race with a shred in
+    // progress is `markFileComplete`, below.
+    await services.conversations.assertHubAcceptsUploads(fileRecord.hubId)
+
     if (fileRecord.completedChunks < fileRecord.totalChunks) {
       return c.json({
         error: 'Not all chunks uploaded',
@@ -308,24 +349,6 @@ uploads.post('/:id/complete',
         )
       )
 
-      // Store envelopes and metadata in blob storage
-      await withRetry(
-        async () => {
-          await c.env.BLOB_STORAGE.put(`files/${uploadId}/envelopes`, JSON.stringify(fileRecord.recipientEnvelopes))
-          await c.env.BLOB_STORAGE.put(`files/${uploadId}/metadata`, JSON.stringify(fileRecord.encryptedMetadata))
-        },
-        {
-          maxAttempts: 3,
-          baseDelayMs: 200,
-          maxDelayMs: 2000,
-          isRetryable: isRetryableError,
-          onRetry: (attempt) => {
-              logger.warn(`blob put envelopes/metadata retry ${attempt}`)
-              incCounter('llamenos_retry_attempts_total', { service: 'blob', operation: 'put' })
-          },
-        },
-      )
-
       // Clean up individual chunks
       for (let i = 0; i < fileRecord.totalChunks; i++) {
         const blobKey = `files/${uploadId}/chunk-${String(i).padStart(6, '0')}`
@@ -338,7 +361,15 @@ uploads.post('/:id/complete',
       // An early refusal or a throw alike: the claim must not outlive the
       // request. Left in `assembling` the upload could neither be completed
       // again nor have a bad chunk re-sent.
-      if (!finished) await services.conversations.releaseFileAssembly(uploadId)
+      if (!finished) {
+        try {
+          await services.conversations.releaseFileAssembly(uploadId)
+        } finally {
+          // The last step refuses a shredded hub, and any other failure may have
+          // come after a shred overtook this attempt.
+          await removeShreddedUploadBlobs(services, c.env.BLOB_STORAGE, uploadId, fileRecord.hubId)
+        }
+      }
     }
 
     await audit(services.audit, 'fileUploadCompleted', pubkey, { uploadId }, undefined, fileRecord.hubId)

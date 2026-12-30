@@ -215,7 +215,13 @@ export class GroupKeysService {
       : await tx.select({ pubkey: users.pubkey, status: users.status, active: users.active }).from(users).where(inArray(users.pubkey, owners)).for('share')
     // A deactivated account is held out the same way until its revoke lands:
     // a pending-grant job would otherwise hand it the epoch that rotation made.
-    const heldOut = new Set(accounts.filter(a => a.status === 'erased' || !a.active).map(a => a.pubkey))
+    // An owner with no user row is held out too: a deleted account (an erasure that
+    // removed the row) is no evidence of a person who may hold an epoch (#3672).
+    const known = new Map(accounts.map(a => [a.pubkey, a]))
+    const heldOut = new Set(owners.filter((o) => {
+      const account = known.get(o)
+      return !account || account.status === 'erased' || !account.active
+    }))
     const rows = grants.filter(g => !heldOut.has(g.ownerUser)).map(g => ({
       hubId,
       groupId: g.group,

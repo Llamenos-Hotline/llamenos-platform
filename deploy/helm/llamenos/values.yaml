@@ -30,6 +30,23 @@ app:
     limits:
       cpu: "1"
       memory: 512Mi
+  # Believe the client address in X-Forwarded-For (#3584), but only from the peers listed in
+  # trustedProxyAddresses (#4148). The ingress must itself see the real client address, and
+  # the NetworkPolicy below must be enforced so the ingress is the only path to the app. Keep
+  # this true only under both conditions: the ingress sets the header itself. Without it every
+  # per-client rate limit, the audit-log address and the webhook IP allowlist see the ingress
+  # pod's address. Set false if the app port is reachable WITHOUT passing through a proxy that
+  # sets the header, because a client could then choose its own address. It must be a boolean:
+  # the chart refuses the string "false" (--set-string, or a quoted value), which Helm reads
+  # as true.
+  trustProxyHeaders: true
+  # REQUIRED while trustProxyHeaders is true: the addresses (IPs or CIDRs, IPv4 or IPv6) your
+  # ingress controller's pods connect from, as the app sees them. X-Forwarded-For is believed
+  # only when the TCP peer is in this list, so a pod that reaches the app without passing
+  # through the ingress (a CNI that does not enforce the NetworkPolicy, a misconfigured
+  # policy) still cannot choose its own client address. Use the narrowest range that covers
+  # the ingress pods, e.g. the controller's pod CIDR (`kubectl get pods -n <ns> -o wide`).
+  trustedProxyAddresses: []
   env:
     HOTLINE_NAME: "Hotline"
     ENVIRONMENT: "production"
@@ -37,6 +54,10 @@ app:
     # telephony/messaging webhooks are delivered to. The app refuses to boot
     # without it rather than trust the spoofable Host header.
     WEBHOOK_BASE_URL: ""
+    # Required while ENVIRONMENT is "production" (#3584) — the comma-separated https://
+    # origins your browser clients load from, e.g. "https://app.hotline.example". There is
+    # no built-in default; the desktop app's own origins are always allowed and not listed.
+    CORS_ALLOWED_ORIGINS: ""
     # Required while ENVIRONMENT is "production" (#1622): say whether the inbound
     # webhook IP allowlist is on or off. The app refuses to boot when it is neither,
     # because an unset allowlist silently skips the check.

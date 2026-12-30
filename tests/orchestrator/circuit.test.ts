@@ -269,6 +269,54 @@ describe('quotaBreaker', () => {
     expect(reason).toContain(new Date(now + 3_600_000).toISOString())
   })
 
+  // Issue #4162: `resumed-at` was missing on the fleet host, `readResumedAt()`
+  // read that as 0, and 27 opencode QUOTA rows from October halted a fleet that
+  // dispatches nothing through opencode, three times in five days. Age must
+  // bound a row on its own; the marker is not the only thing standing between
+  // a stale row and a halt.
+  describe('stale QUOTA rows (#4162)', () => {
+    const DAY = 86_400_000
+    const now = Date.UTC(2026, 11, 28, 22, 13)
+
+    it('does not trip on old QUOTA rows when there is no resume marker (resumedAt = 0)', () => {
+      const rows = Array.from({ length: 27 }, (_, i) =>
+        r('QUOTA', Date.UTC(2026, 9, 12) + i * 60_000, 'backend', { engine: 'opencode' }))
+      expect(quotaBreaker(rows, 0, now)).toBeUndefined()
+    })
+
+    it('does not trip on rows whose own reset time has passed, even if recent', () => {
+      const rows = [
+        r('QUOTA', now - 2 * 3_600_000, 'a', { engine: 'opencode', quotaResetAt: now - 3_600_000 }),
+        r('QUOTA', now - 2 * 3_600_000, 'b', { engine: 'opencode', quotaResetAt: now - 3_600_000 }),
+      ]
+      expect(quotaBreaker(rows, 0, now)).toBeUndefined()
+    })
+
+    it('does not trip on two rows older than the five-hour window that carry no reset time', () => {
+      const rows = [
+        r('QUOTA', now - 6 * 3_600_000, 'a', { engine: 'opencode' }),
+        r('QUOTA', now - 6 * 3_600_000 + 1, 'b', { engine: 'opencode' }),
+      ]
+      expect(quotaBreaker(rows, 0, now)).toBeUndefined()
+    })
+
+    it('still trips on two recent rows with no resume marker', () => {
+      const rows = [
+        r('QUOTA', now - 3_600_000, 'a', { engine: 'opencode' }),
+        r('QUOTA', now - 60_000, 'b', { engine: 'opencode' }),
+      ]
+      expect(quotaBreaker(rows, 0, now)).toMatch(/^engine quota exhausted \(opencode\)/)
+    })
+
+    it('still trips while a row\'s known reset time is in the future, however old the row', () => {
+      const rows = [
+        r('QUOTA', now - 3 * DAY, 'a', { engine: 'opencode', quotaResetAt: now + DAY }),
+        r('QUOTA', now - 3 * DAY + 1, 'b', { engine: 'opencode', quotaResetAt: now + DAY }),
+      ]
+      expect(quotaBreaker(rows, 0, now)).toContain(new Date(now + DAY).toISOString())
+    })
+  })
+
   it('never fires from FAILED/TIMEOUT/REJECTED rows — only QUOTA counts', () => {
     const rows = [r('FAILED', 1000, 'a', { engine: 'opencode' }), r('TIMEOUT', 2000, 'b', { engine: 'opencode' })]
     expect(quotaBreaker(rows, 0, 3000)).toBeUndefined()

@@ -51,6 +51,7 @@ import {
 import { CATALOG_VERSION, catalogVersionOf } from '@shared/permissions'
 import { createLogger } from '../lib/logger'
 import { assertNotHeld, liftRestoreHoldInTx, noteRestoreReplay, type RestoreHoldLift } from '../lib/restore-hold'
+import { erasedActorsAmong } from './erased-actors'
 
 const log = createLogger('services.hub-chain')
 
@@ -155,6 +156,17 @@ export async function holdHubForKeyWrite(tx: Pick<Database, 'execute' | 'select'
   if (hub?.status === 'shredded') throw new ServiceError(409, 'Hub is shredded — its keys are destroyed', 'hub_shredded')
 }
 
+/**
+ * Refuse a shredded hub (`hub_shredded`) without taking its lock: for a step that
+ * must store nothing once the hub is gone but is not itself the write the shred
+ * races — an upload's chunk, before it is put in the object store (#3666). The
+ * write that finishes the work still holds the lock ({@link holdHubForKeyWrite}).
+ */
+export async function assertHubNotShredded(db: Pick<Database, 'select'>, hubId: string): Promise<void> {
+  const [hub] = await db.select({ status: hubs.status }).from(hubs).where(eq(hubs.id, hubId))
+  if (hub?.status === 'shredded') throw new ServiceError(409, 'Hub is shredded — its keys are destroyed', 'hub_shredded')
+}
+
 function rowToLink(row: typeof hubChainLinks.$inferSelect): HubChainLink {
   return hubChainLinkSchema.parse(row.linkJson)
 }
@@ -244,7 +256,12 @@ interface AppendInTxOptions extends AppendOptions {
 }
 
 export class HubChainService {
-  constructor(private readonly db: Database, private readonly rotationGrants: RotationGrantStore) {}
+  constructor(
+    private readonly db: Database,
+    private readonly rotationGrants: RotationGrantStore,
+    /** HMAC_SECRET: reads the `erased_actors` marker of an account whose erasure deleted its user row (#3672). */
+    private readonly markerSecret?: string,
+  ) {}
 
   async head(db: Reader, hubId: string): Promise<ChainHead | null> {
     const [row] = await db
@@ -410,12 +427,18 @@ export class HubChainService {
     const departedAccounts = departed.length === 0 ? [] : await tx
       .select({ pubkey: users.pubkey, status: users.status, active: users.active })
       .from(users)
-      .where(and(inArray(users.pubkey, departed), or(eq(users.status, 'erased'), eq(users.active, false))))
+      .where(inArray(users.pubkey, departed))
       .orderBy(asc(users.pubkey))
+    // A departed member with no user row is erased only with the marker an account-deleting
+    // erasure leaves: a member can be granted before they register, so no row alone is not
+    // evidence of an erasure (#3672).
+    const deletedAccounts = await erasedActorsAmong(
+      tx, departed.filter(u => !departedAccounts.some(a => a.pubkey === u)), this.markerSecret,
+    )
     return {
       head: verified.head,
       departed,
-      departedErased: departedAccounts.filter(a => a.status === 'erased').map(a => a.pubkey),
+      departedErased: [...departedAccounts.filter(a => a.status === 'erased').map(a => a.pubkey), ...deletedAccounts].sort(),
       departedDeactivated: departedAccounts.filter(a => a.status !== 'erased' && !a.active).map(a => a.pubkey),
       joined: [...isMember].filter(u => !wasMember.has(u)),
       admitted,
@@ -467,11 +490,18 @@ export class HubChainService {
     const members = (await this.state(hubId))?.members.map(m => m.user) ?? []
     if (members.length === 0) return []
     const rows = await this.db
-      .select({ pubkey: users.pubkey })
+      .select({ pubkey: users.pubkey, status: users.status, active: users.active })
       .from(users)
-      .where(and(inArray(users.pubkey, members), or(eq(users.status, 'erased'), eq(users.active, false))))
-      .orderBy(asc(users.pubkey))
-    return rows.map(r => r.pubkey)
+      .where(inArray(users.pubkey, members))
+    const hasRow = new Set(rows.map(r => r.pubkey))
+    // A member whose erasure deleted their user row is queued too, on the marker that
+    // erasure left: their epochs must still be rotated away. A member with no row and no
+    // marker may simply not have registered yet, and is left alone (#3672).
+    const deletedAccounts = await erasedActorsAmong(this.db, members.filter(m => !hasRow.has(m)), this.markerSecret)
+    return [
+      ...rows.filter(r => r.status === 'erased' || !r.active).map(r => r.pubkey),
+      ...deletedAccounts,
+    ].sort()
   }
 
   // --- Pending members (#3133) ---

@@ -22,7 +22,7 @@
  * It resolves, and refuses to guess. `runs-on` can be a string, a label list,
  * a `{ group, labels }` object, `${{ matrix.<key> }}` over a literal or
  * `fromJSON('…')` matrix, or an arbitrary expression choosing between literal
- * label sets (fleet-review.yml). Every literal the expression can produce is a
+ * label sets. Every literal the expression can produce is a
  * candidate placement. A `runs-on` from which no literal can be recovered is
  * reported as UNRESOLVED — never treated as safe.
  */

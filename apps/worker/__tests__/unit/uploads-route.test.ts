@@ -12,6 +12,7 @@ import { Hono } from 'hono'
 import type { AppEnv } from '../../types'
 import uploadsRouter from '../../routes/uploads'
 import { serviceErrorHandler } from '../helpers/service-error-handler'
+import { ServiceError } from '../../services/service-error'
 
 // ---------------------------------------------------------------------------
 // Test app factory
@@ -32,7 +33,11 @@ const BLOB_STUB = {
   put: vi.fn().mockResolvedValue(undefined),
   get: vi.fn(),
   delete: vi.fn().mockResolvedValue(undefined),
+  list: vi.fn().mockResolvedValue({ objects: [] }),
 }
+
+/** What the services answer for a hub the shred has deleted the keys of (#3666). */
+const hubShredded = () => new ServiceError(409, 'Hub is shredded — its keys are destroyed', 'hub_shredded')
 
 // Hono bindings — passed as 3rd arg to app.request() so that c.env.BLOB_STORAGE resolves
 const BLOB_BINDINGS = { BLOB_STORAGE: BLOB_STUB }
@@ -52,8 +57,11 @@ function makeApp(opts: {
   fileRecord?: FileRecordLike
   /** The path hub hubContext would set; `null` = an unscoped mount. */
   hubId?: string | null
+  /** The hub has been shredded: every upload step is refused before it stores anything. */
+  shredded?: boolean
 } = {}) {
   const {
+    shredded = false,
     hubId = HUB,
     permissions = ['files:upload'],
     pubkey = 'uploader-pub',
@@ -79,6 +87,7 @@ function makeApp(opts: {
     claimFileForAssembly: vi.fn().mockResolvedValue(true),
     releaseFileAssembly: vi.fn().mockResolvedValue(undefined),
     markFileComplete: vi.fn().mockResolvedValue(COMPLETED_AT),
+    assertHubAcceptsUploads: vi.fn().mockImplementation(async () => { if (shredded) throw hubShredded() }),
   }
 
   const mockIdentity = { listAdminEnvelopeRecipients: vi.fn().mockResolvedValue([ADMIN]) }
@@ -737,6 +746,110 @@ describe('POST /uploads/:id/complete', () => {
     expect(body.status).toBe('complete')
     expect(body.completedAt).toBe(COMPLETED_AT.toISOString())
     expect(mockConversations.markFileComplete).toHaveBeenCalledWith('upload-1')
+  })
+})
+
+// ---------------------------------------------------------------------------
+// A shredded hub stores nothing more (#3666)
+// ---------------------------------------------------------------------------
+
+describe('an upload to a shredded hub', () => {
+  beforeEach(() => {
+    BLOB_STUB.get.mockReset()
+    BLOB_STUB.put.mockReset()
+    BLOB_STUB.delete.mockReset()
+    BLOB_STUB.list.mockReset()
+    BLOB_STUB.put.mockResolvedValue(undefined)
+    BLOB_STUB.delete.mockResolvedValue(undefined)
+    BLOB_STUB.list.mockResolvedValue({ objects: [] })
+  })
+  const COMPLETE_READY: FileRecordLike = {
+    id: 'upload-1', uploadedBy: 'uploader-pub', status: 'uploading', completedChunks: 1, totalChunks: 1, totalSize: 2,
+    recipientEnvelopes: [fileKeyFor(ADMIN)], encryptedMetadata: [],
+  }
+  const answer = async (res: Response) => (await res.json()) as { code?: string }
+
+  it('is refused at init, before a row exists', async () => {
+    const { request, mockConversations } = makeApp({ shredded: true })
+    const res = await request('/init', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...SEALED, owner: { kind: 'entity_field' }, totalSize: 100, totalChunks: 1 }),
+    })
+    expect(res.status).toBe(409)
+    expect((await answer(res)).code).toBe('hub_shredded')
+    expect(mockConversations.createFile).not.toHaveBeenCalled()
+  })
+
+  it('is refused at a chunk, before the chunk is put in the store', async () => {
+    const { request, mockConversations } = makeApp({ shredded: true })
+    const res = await request('/upload-1/chunks/0', { method: 'PUT', body: new Uint8Array([1]) })
+    expect(res.status).toBe(409)
+    expect((await answer(res)).code).toBe('hub_shredded')
+    expect(BLOB_STUB.put).not.toHaveBeenCalled()
+    expect(mockConversations.recordChunk).not.toHaveBeenCalled()
+  })
+
+  it('is refused at complete, before the claim and before anything is stored', async () => {
+    const { request, mockConversations } = makeApp({ shredded: true, fileRecord: COMPLETE_READY })
+    const res = await request('/upload-1/complete', { method: 'POST' })
+    expect(res.status).toBe(409)
+    expect((await answer(res)).code).toBe('hub_shredded')
+    expect(mockConversations.claimFileForAssembly).not.toHaveBeenCalled()
+    expect(BLOB_STUB.put).not.toHaveBeenCalled()
+  })
+
+  /** Everything `complete` stored besides the chunks it cleans up. */
+  const storedByComplete = () => BLOB_STUB.put.mock.calls.map(c => c[0])
+
+  it('stores the assembled ciphertext and no copy of the file\'s key envelopes (#4151)', async () => {
+    BLOB_STUB.get.mockResolvedValueOnce({ arrayBuffer: () => Promise.resolve(new Uint8Array([1, 2]).buffer) })
+    const { request } = makeApp({ fileRecord: COMPLETE_READY })
+
+    expect((await request('/upload-1/complete', { method: 'POST' })).status).toBe(200)
+    expect(storedByComplete()).toEqual(['files/upload-1/content'])
+  })
+
+  it('that the shred overtakes at the last step has what it stored deleted, and is handed back', async () => {
+    BLOB_STUB.get.mockResolvedValueOnce({ arrayBuffer: () => Promise.resolve(new Uint8Array([1, 2]).buffer) })
+    const keys = ['files/upload-1/content']
+    BLOB_STUB.list.mockResolvedValueOnce({ objects: keys.map(key => ({ key })) }).mockResolvedValue({ objects: [] })
+    const { request, mockConversations } = makeApp({ fileRecord: COMPLETE_READY })
+    mockConversations.markFileComplete.mockRejectedValueOnce(hubShredded())
+    // The hub reads shredded again when the route asks after the failure.
+    mockConversations.assertHubAcceptsUploads.mockResolvedValueOnce(undefined).mockRejectedValue(hubShredded())
+
+    const res = await request('/upload-1/complete', { method: 'POST' })
+    expect(res.status).toBe(409)
+    expect((await answer(res)).code).toBe('hub_shredded')
+    expect(BLOB_STUB.list).toHaveBeenCalledWith('files/upload-1/', expect.anything())
+    expect(BLOB_STUB.delete.mock.calls.map(c => c[0])).toEqual(expect.arrayContaining(keys))
+    expect(mockConversations.releaseFileAssembly).toHaveBeenCalledWith('upload-1')
+  })
+
+  it('keeps the refusal when the store cannot delete what it stored', async () => {
+    BLOB_STUB.get.mockResolvedValueOnce({ arrayBuffer: () => Promise.resolve(new Uint8Array([1, 2]).buffer) })
+    BLOB_STUB.list.mockRejectedValue(new Error('store down'))
+    const { request, mockConversations } = makeApp({ fileRecord: COMPLETE_READY })
+    mockConversations.markFileComplete.mockRejectedValueOnce(hubShredded())
+    mockConversations.assertHubAcceptsUploads.mockResolvedValueOnce(undefined).mockRejectedValue(hubShredded())
+
+    expect((await request('/upload-1/complete', { method: 'POST' })).status).toBe(409)
+  })
+
+  it.each([
+    ['the hub is not shredded', undefined],
+    ['the hub cannot be asked', new Error('connection reset')],
+  ])('deletes nothing it stored when it failed for another reason and %s', async (_name, asked) => {
+    BLOB_STUB.get.mockResolvedValueOnce({ arrayBuffer: () => Promise.resolve(new Uint8Array([1, 2]).buffer) })
+    const { request, mockConversations } = makeApp({ fileRecord: COMPLETE_READY })
+    mockConversations.markFileComplete.mockRejectedValueOnce(new Error('connection reset'))
+    if (asked) mockConversations.assertHubAcceptsUploads.mockResolvedValueOnce(undefined).mockRejectedValue(asked)
+
+    expect((await request('/upload-1/complete', { method: 'POST' })).status).toBe(500)
+    expect(mockConversations.releaseFileAssembly).toHaveBeenCalledWith('upload-1')
+    expect(BLOB_STUB.delete.mock.calls.map(c => c[0]).filter(key => !key.includes('/chunk-'))).toEqual([])
+    expect(BLOB_STUB.list).not.toHaveBeenCalled()
   })
 })
 

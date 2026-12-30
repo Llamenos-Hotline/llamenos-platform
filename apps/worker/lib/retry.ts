@@ -5,6 +5,7 @@
  * Designed for wrapping external service calls (telephony, messaging,
  * Nostr relay, blob storage) where transient failures are expected.
  */
+import { isDeadlockError } from './db-errors'
 
 /** Configuration for retry behavior */
 export interface RetryOptions {
@@ -72,6 +73,16 @@ export async function withRetry<T>(
 
   // Should never reach here, but TypeScript needs it
   throw lastError
+}
+
+/**
+ * Run a whole transaction again when PostgreSQL ends it as the loser of a lock cycle
+ * (`deadlock_detected`): it changed nothing. A writer that locked a row before
+ * reaching the hub-shred guard's lock, and a shred waiting for that row while it
+ * holds the lock, are such a cycle, and either side can be the one ended.
+ */
+export function retryingDeadlocks<T>(transaction: () => Promise<T>, onRetry: (attempt: number) => void): Promise<T> {
+  return withRetry(transaction, { isRetryable: isDeadlockError, baseDelayMs: 20, onRetry })
 }
 
 /**

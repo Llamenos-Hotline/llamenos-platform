@@ -57,15 +57,17 @@ function smallPool(name: string, max = POOL, acquireTimeoutMs = 5_000): Database
   return db
 }
 
-const actor = (): string => {
+/** A real account: an audit append for an actor with no user row is refused (#3672). */
+const actor = async (): Promise<string> => {
   const pubkey = randomBytes(32).toString('hex')
   createdActors.push(pubkey)
+  await monitor`INSERT INTO users (pubkey) VALUES (${pubkey})`
   return pubkey
 }
 
 /** Services wired the way services/index.ts wires them, on `db`. */
 function servicesOn(db: Database) {
-  const erasure = new ErasureService(db)
+  const erasure = new ErasureService(db, undefined, '1a'.repeat(32))
   const audit = new AuditService(db, {
     serverSecret: randomBytes(32),
     resolveAdminRecipients: async () => [],
@@ -113,7 +115,10 @@ afterAll(async () => {
     await monitor`DELETE FROM audit_chain_heads WHERE chain_key IN ${monitor(createdHubs)}`
     await monitor`DELETE FROM hubs WHERE id IN ${monitor(createdHubs)}`
   }
-  if (createdActors.length) await monitor`DELETE FROM audit_user_keys WHERE user_pubkey IN ${monitor(createdActors)}`
+  if (createdActors.length) {
+    await monitor`DELETE FROM audit_user_keys WHERE user_pubkey IN ${monitor(createdActors)}`
+    await monitor`DELETE FROM users WHERE pubkey IN ${monitor(createdActors)}`
+  }
   await monitor.close()
 })
 
@@ -127,7 +132,7 @@ describe('audited writes on a pool smaller than the number of writers (#1208)', 
     const db = smallPool('message')
     const { audit, conversations: convs } = servicesOn(db)
     const hubId = await makeHub(db, 'message')
-    const author = actor()
+    const author = await actor()
     // A report: its messages are format 1, so no hub chain is needed to write them.
     const [conv] = await db
       .insert(conversations)
@@ -159,7 +164,7 @@ describe('audited writes on a pool smaller than the number of writers (#1208)', 
     const db = smallPool('chains')
     const { audit } = servicesOn(db)
     const chains = [await makeHub(db, 'chain-a'), await makeHub(db, 'chain-b')]
-    const actors = Array.from({ length: 4 }, actor)
+    const actors = await Promise.all(Array.from({ length: 4 }, actor))
     const perActorPerChain = 3
 
     const writes = actors.flatMap((a) =>

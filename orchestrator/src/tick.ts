@@ -3,6 +3,8 @@ import { LIMITS, MAX_ATTEMPTS_PER_ITEM, type Lane } from './config.js'
 import { providerOf } from './engines.js'
 import { failedAttemptsIn, type Outcome, type RunRecord } from './ledger.js'
 import { runReviewLoop, type ReviewLoopDeps, type SecondOpinionInput, type SecondOpinionResult } from './review.js'
+import type { PostReviewInput } from './review-submit.js'
+import type { PrChange } from './pr-change.js'
 import { judge, selectForLane, LANE_LABEL_PREFIX, type Rejection } from './select.js'
 import type { ListResult, WorkItem } from './source.js'
 import { buildGateTrace } from './trace.js'
@@ -53,7 +55,8 @@ export interface DispatchOutcome {
  * dispatch is fully synchronous: the worker session (up to
  * `DEFAULT_TIMEOUT_SEC` = 90 min in cli.ts, plus engines.ts's poll grace),
  * then mechanical verification, then up to `MAX_REVIEW_ROUNDS` of
- * second-opinion review — all inside the one systemd unit's
+ * second-opinion review with up to `REVISION_WAIT_MS` (pr-change.ts) between
+ * them — all inside the one systemd unit's
  * `TimeoutStartSec`. Before this gate, a pass started every queued dispatch
  * back-to-back, so any pass with two live items overran the unit timeout;
  * systemd then SIGKILLed the pass MID-pipeline (fleet.log 2026-10-11: two
@@ -64,7 +67,7 @@ export interface DispatchOutcome {
  *
  * Sized against the unit's `TimeoutStartSec` (orchestrator/systemd/
  * llamenos-fleet-tick.service): gate + one worst-case item (90-min worker +
- * grace + two verify/review rounds) must fit with comfortable headroom. If
+ * grace + two verify/review rounds + the revision wait) must fit with comfortable headroom. If
  * either bound changes, re-check that arithmetic — they are one invariant
  * expressed in two files.
  */
@@ -178,10 +181,6 @@ export interface TickDeps {
    *  clean export of exactly that commit — not from a worker's worktree,
    *  which settle() has destroyed by now. */
   verifyOpenPrHead?(input: { lane: Lane; pr: string; headSha: string; branch: string }): Promise<VerifyReport>
-  /** Re-requests the fleet review on a head that now passes (a push
-   *  never starts a review on its own). Resolves to a one-line description of
-   *  what happened, for the PR comment; throws if nothing could be asked. */
-  requestReviewOnNewHead?(pr: string, branch: string): Promise<string>
   /**
    * The bound on a re-entry (`claimReentry`, reverify.ts): refuses inside a
    * verification, while another re-entry of the same PR is in flight, and past
@@ -223,15 +222,18 @@ export interface TickDeps {
   verifyMechanical(input: VerifyInput): Promise<VerifyReport>
   /** The PR's diff text, handed to the non-author reviewer alongside the
    *  mechanical report. */
-  prDiff(pr: string): Promise<string>
+  /** The PR's change at its live head, pinned to that commit (`readPrChange`). */
+  prChange(pr: string): Promise<PrChange>
+  /** The bounded wait for a revision after a FAIL (`waitForNewHead`). */
+  waitForNewHead(pr: string, rejected: string): Promise<boolean>
   /** The non-author engine's verdict. Only ever called after `verifyMechanical`
    *  has passed — never to rescue a mechanical failure. */
   secondOpinion(input: SecondOpinionInput): Promise<SecondOpinionResult>
-  postReview(pr: string, verdict: SecondOpinionResult['verdict'], body: string): Promise<void>
+  postReview(input: PostReviewInput): Promise<void>
   /**
    * Sends a FAIL/UNREADABLE verdict back to the SAME worker session that
-   * opened the PR, its worktree left intact, and resolves once it has
-   * revised — see `runReviewLoop`'s own doc comment (review.ts) for why
+   * opened the PR, its worktree left intact, and resolves once the message
+   * is sent (`waitForNewHead` waits for the revision) — see `runReviewLoop`'s own doc comment (review.ts) for why
    * this is safe (engines.ts's `dispatch` deliberately never tears the
    * session down on return) and why it is bounded at
    * `MAX_REVIEW_ROUNDS` rounds regardless of what this returns. Takes the
@@ -267,10 +269,8 @@ export interface TickDeps {
    */
   disableAutoMerge(pr: string): Promise<void>
   commentOnIssue(itemId: string, body: string): Promise<void>
-  /** G3: posts the "non-author review was unavailable" comment on the PR
-   *  itself (not the issue) when the review loop ends UNREADABLE — see
-   *  `runReviewLoop`'s own `commentOnPr` dep in review.ts, which this is
-   *  threaded straight through to. */
+  /** Posts a PR comment: verification and re-entry notices. Review output is
+   *  never one — it goes out as the one submitted review (`postReview`). */
   commentOnPr(pr: string, body: string): Promise<void>
   settle(input: SettleInput): Promise<void>
   record(r: RunRecord): void
@@ -452,24 +452,13 @@ async function reenterFailedOpenPr(deps: TickDeps, lane: Lane, item: WorkItem, r
       return
     }
 
-    let review: string
-    if (deps.requestReviewOnNewHead === undefined) {
-      review = 'No review was requested from here.'
-    } else {
-      try {
-        review = await deps.requestReviewOnNewHead(pr, head.branch)
-      } catch (e) {
-        review = `The review could not be requested (${errorMessage(e)}); it must be requested by hand.`
-        deps.log(`reverify: pr ${pr} passes but the review request failed: ${errorMessage(e)}`)
-      }
-    }
     // UNVERIFIED, not SUCCESS: the fleet's own non-author review loop did not
-    // run on this head (the requested PR review will), so the ledger must not
+    // run on this head (the code-owner review is GitHub's), so the ledger must not
     // claim "verified, reviewed, armed". It is also not REJECTED, so it ends
     // the re-entry for this head and feeds no failure breaker.
     deps.record({ ...base, outcome: 'UNVERIFIED', branch: head.branch, pr, note: truncateNote(`${REENTRY_NOTE_PREFIX} ${trace}`) })
     try {
-      await deps.commentOnPr(pr, buildReentryPassedComment(sha, review))
+      await deps.commentOnPr(pr, buildReentryPassedComment(sha))
     } catch (e) {
       deps.log(`reverify: could not comment on pr ${pr}: ${errorMessage(e)}`)
     }
@@ -593,10 +582,10 @@ async function runLiveDispatch(
     log: deps.log,
     reviewLoop: {
       verifyMechanical: deps.verifyMechanical,
-      prDiff: deps.prDiff,
+      prChange: deps.prChange,
+      waitForNewHead: deps.waitForNewHead,
       secondOpinion: deps.secondOpinion,
       postReview: deps.postReview,
-      commentOnPr: deps.commentOnPr,
       reviseWithWorker: ({ verdictText }) => deps.reviseWithWorker(item, lane, verdictText),
       haltFleet: deps.haltFleet,
       log: deps.log,

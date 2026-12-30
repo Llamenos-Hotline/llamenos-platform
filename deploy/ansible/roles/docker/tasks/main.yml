@@ -154,8 +154,57 @@
     state: present
     driver: bridge
   loop:
-    - llamenos-web
     - llamenos-observability
+  tags: [docker, deploy]
+
+# llamenos-web has a DECLARED subnet because Caddy is pinned to an address in it
+# (roles/llamenos-caddy) and the app believes X-Forwarded-For only from that address
+# (TRUSTED_PROXY_ADDRESSES in templates/env/_worker-required-env.j2, #4148). A network on
+# the daemon's default pool would hand Caddy whatever address was free, and the app's
+# trust would then name a container that is not the proxy.
+- name: Assert the llamenos-web addressing variables are set
+  ansible.builtin.assert:
+    that:
+      - llamenos_web_subnet is defined
+      - llamenos_web_ip_range is defined
+      - caddy_web_ip is defined
+    fail_msg: >-
+      llamenos_web_subnet, llamenos_web_ip_range and caddy_web_ip are required (#4148).
+      They are in vars.example.yml; copy them into vars.yml.
+  tags: [docker, deploy]
+
+- name: Create the llamenos-web Docker network with its declared subnet
+  community.docker.docker_network:
+    name: llamenos-web
+    state: present
+    driver: bridge
+    ipam_config:
+      - subnet: "{{ llamenos_web_subnet }}"
+        # Dynamic allocations come from here ONLY, so no unpinned container can be
+        # handed Caddy's address and inherit the app's trust in it.
+        iprange: "{{ llamenos_web_ip_range }}"
+  tags: [docker, deploy]
+
+- name: Read back the llamenos-web network
+  community.docker.docker_network_info:
+    name: llamenos-web
+  register: llamenos_web_network
+  tags: [docker, deploy]
+
+- name: Assert llamenos-web has the declared subnet
+  ansible.builtin.assert:
+    that:
+      - llamenos_web_subnet in (llamenos_web_network.network.IPAM.Config | map(attribute='Subnet') | list)
+      - llamenos_web_ip_range in (llamenos_web_network.network.IPAM.Config | map(attribute='IPRange') | list)
+    fail_msg: |
+      llamenos-web exists with different addressing than llamenos_web_subnet
+      ({{ llamenos_web_subnet }}) / llamenos_web_ip_range ({{ llamenos_web_ip_range }}).
+      Caddy is pinned to an address in it and the app trusts forwarded headers from exactly
+      that address (#4148), so the addressing cannot be left to the daemon.
+      Seen: {{ llamenos_web_network.network.IPAM.Config }}
+      To fix, on this host: stop the stacks attached to the network
+      (`docker compose down` in each app_dir/services/* directory), run
+      `docker network rm llamenos-web`, and re-run this playbook.
   tags: [docker, deploy]
 
 # llamenos-internal has a DECLARED subnet because Asterisk is pinned to an

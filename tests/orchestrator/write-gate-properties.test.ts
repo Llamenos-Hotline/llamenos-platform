@@ -12,7 +12,6 @@ import { classifyImpact, tierFor } from '../../orchestrator/src/impact.js'
 import { buildBrief, renderBrief, writeGateRules } from '../../orchestrator/src/brief.js'
 import { buildGateTrace, trustSnapshotLines } from '../../orchestrator/src/trace.js'
 import { SNAPSHOT_PATH, TRUST_INPUT_PREFIXES, controlDelta, fsReader, gitReader } from '../../packages/protocol/tools/trust-snapshot.js'
-import { REVIEW_REQUEST_LOGIN } from '../../orchestrator/src/ci.js'
 import { SECRET_REASON_PREFIX } from '../../orchestrator/src/write-gate.js'
 import { ISRG_ROOT_X1, ISRG_ROOT_X2, SHOWCERTS_CHAIN, throwawayPrivateKeyPem } from './pem-fixtures.js'
 import { trackedFiles } from './codeowners.js'
@@ -287,7 +286,7 @@ describe('property 3 — the control over a shipped client\'s trust is SHOWN on 
 
   it('the approvers are humans: never the fleet\'s reviewer identity, never a bot', () => {
     expect(TRUST_ANCHOR_APPROVERS.length).toBeGreaterThan(0)
-    expect(TRUST_ANCHOR_APPROVERS).not.toContain(REVIEW_REQUEST_LOGIN)
+    expect(TRUST_ANCHOR_APPROVERS).not.toContain('llamenos-auto')
     for (const l of TRUST_ANCHOR_APPROVERS) expect(l).not.toMatch(/\[bot\]$|^dependabot|^github-actions/)
   })
 })

@@ -84,6 +84,7 @@ import { enforceDeclaredResponses, registerDeclaredResponses } from './openapi/d
 import { ServiceError, serviceErrorBody } from './services/service-error'
 import { createLogger } from './lib/logger'
 import { devSurfacesEnabled } from './lib/dev-surfaces'
+import { hubShredWriteRefusal } from './lib/db-errors'
 
 const logger = createLogger('app')
 
@@ -93,6 +94,12 @@ const app = new Hono<AppEnv>()
 app.onError((err, c) => {
   if (err instanceof ServiceError) {
     return c.json(serviceErrorBody(err), err.status as 400 | 401 | 403 | 404 | 409 | 410 | 422 | 429 | 500)
+  }
+  // A write the database refused because its hub is shredded, or is waiting to
+  // be (#3666, #4150), is the same answer a service gives when it checks first.
+  const refusal = hubShredWriteRefusal(err)
+  if (refusal) {
+    return c.json({ error: 'The hub is shredded or a shred of it is pending — this may not be written', code: refusal }, 409)
   }
   // Log full error server-side — NEVER expose internals to clients.
   // Route through the logger's Error-unwrapping path so stack inclusion

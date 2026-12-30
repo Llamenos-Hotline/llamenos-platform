@@ -26,8 +26,8 @@ The same routing applies to SMS, WhatsApp, Signal, and other messaging channels 
 
 ```bash
 git clone https://github.com/Llamenos-Hotline/llamenos-platform.git
-cd llamenos-platform
-./scripts/docker-setup.sh
+cd llamenos-platform/deploy/docker
+bash first-run.sh
 ```
 
 This generates all required secrets, builds the application, and starts the services. Once complete, visit **http://localhost:8000** and follow the setup wizard:
@@ -43,10 +43,13 @@ This generates all required secrets, builds the application, and starts the serv
 For a server with a real domain and automatic TLS:
 
 ```bash
-./scripts/docker-setup.sh --domain hotline.yourorg.com --email admin@yourorg.com
+cd llamenos-platform/deploy/docker
+bash first-run.sh --secrets-only
+# Edit .env: set DOMAIN, ACME_EMAIL, WEBHOOK_BASE_URL, ADMIN_PUBKEY and ADMIN_DECRYPTION_PUBKEY
+docker compose -f docker-compose.yml -f docker-compose.production.yml up -d
 ```
 
-Caddy automatically provisions Let's Encrypt TLS certificates. Make sure ports 80 and 443 are open. The `--domain` flag activates the production Docker Compose overlay, which adds TLS, log rotation, and resource limits.
+Caddy automatically provisions Let's Encrypt TLS certificates. Make sure ports 80 and 443 are open. The production Docker Compose overlay adds TLS, log rotation, and resource limits.
 
 See the [Docker Compose deployment guide](/docs/deploy/docker) for full details on server hardening, backups, monitoring, and optional services.
 
@@ -61,7 +64,7 @@ The Docker setup starts these core services:
 | **caddy** | Reverse proxy + automatic TLS | 8000 (local), 80/443 (production) |
 | **RustFS** | S3-compatible file storage | 9000 (internal) |
 
-Optional profiles add: signal-notifier sidecar, sip-bridge (Asterisk/FreeSWITCH/Kamailio), Ollama/vLLM inference, Prometheus monitoring.
+Optional profiles add: the signal-notifier sidecar (`signal`), Asterisk with the sip-bridge (`asterisk`), the Kamailio SIP edge and CoTURN (`telephony`), the ntfy push broker (`push`), server-side Whisper (`transcription`) and GlitchTip error tracking (`monitoring`).
 
 ## Health probes
 

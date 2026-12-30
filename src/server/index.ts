@@ -29,6 +29,7 @@ import { EventOutbox } from '../../apps/worker/lib/event-outbox'
 import { deriveServerKeypair } from '../../apps/worker/lib/server-identity'
 import { createWsHandler, createConnectionData } from '../../apps/worker/routes/ws'
 import { activeMemberHubIds } from '../../apps/worker/lib/member-hubs'
+import { bindSocketAddress } from '../../apps/worker/lib/client-ip'
 import type { WsConnectionData } from '../../apps/worker/routes/ws'
 import type { AppEnv } from '../../apps/worker/types/infra'
 import { KIND_BLAST_PROGRESS, KIND_BLAST_STATUS } from '../../packages/shared/event-kinds'
@@ -429,6 +430,9 @@ const server = Bun.serve<WsConnectionData>({
       if (upgraded) return new Response(null, { status: 101 })
       return new Response('WebSocket upgrade failed', { status: 500 })
     }
+    // The socket address is the client IP whenever no trusted proxy supplies one
+    // (lib/client-ip.ts). `requestIP` is a method of the server, not of the Request.
+    bindSocketAddress(req, server)
     return app.fetch(req, server)
   },
   websocket: wsHandler,

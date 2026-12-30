@@ -6,6 +6,7 @@
  * and test our wrappers' parameter mapping.
  */
 import { afterEach, describe, it, expect, vi } from 'vitest'
+import { fromProxy, TEST_PROXY_PEER } from '@worker/__tests__/helpers/trusted-proxy'
 
 const mockGenerateRegistrationOptions = vi.fn()
 const mockVerifyRegistrationResponse = vi.fn()
@@ -24,12 +25,19 @@ import { generateRegOptions, verifyRegResponse, generateAuthOptions, verifyAuthR
 describe('webauthnOrigin', () => {
   afterEach(() => vi.unstubAllEnvs())
 
-  const behindProxy = (proto?: string) =>
-    new Request('http://hotline.example/api/webauthn/login/verify', { headers: proto ? { 'X-Forwarded-Proto': proto } : {} })
+  const behindProxy = (proto?: string, peer = TEST_PROXY_PEER) =>
+    fromProxy(new Request('http://hotline.example/api/webauthn/login/verify', { headers: proto ? { 'X-Forwarded-Proto': proto } : {} }), peer)
 
   it('is https when a trusted proxy says the browser used https', () => {
     vi.stubEnv('TRUST_PROXY_HEADERS', 'true')
+    vi.stubEnv('TRUSTED_PROXY_ADDRESSES', TEST_PROXY_PEER)
     expect(webauthnOrigin(behindProxy('https'))).toBe('https://hotline.example')
+  })
+
+  it('ignores the header from a peer that is not a trusted proxy (#4148)', () => {
+    vi.stubEnv('TRUST_PROXY_HEADERS', 'true')
+    vi.stubEnv('TRUSTED_PROXY_ADDRESSES', TEST_PROXY_PEER)
+    expect(webauthnOrigin(behindProxy('https', '203.0.113.9'))).toBe('http://hotline.example')
   })
 
   it('ignores the header when no proxy is trusted', () => {
@@ -39,6 +47,7 @@ describe('webauthnOrigin', () => {
 
   it.each([undefined, 'http', 'javascript'])('falls back to the request\'s own origin for %s', (proto) => {
     vi.stubEnv('TRUST_PROXY_HEADERS', 'true')
+    vi.stubEnv('TRUSTED_PROXY_ADDRESSES', TEST_PROXY_PEER)
     expect(webauthnOrigin(behindProxy(proto))).toBe('http://hotline.example')
   })
 })

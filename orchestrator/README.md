@@ -111,7 +111,7 @@ from the queue — because a sibling's shard failed the ALLGREEN group, or a
 flake did — comes out CLEAN with no auto-merge armed, and nothing ever
 re-armed it: the tick arms only PRs the fleet itself just opened, and GitHub
 never re-arms on its own. Measured 2026-10-20: the queue sat empty for 5h17m
-with 13 open PRs CLEAN, ten carrying a fleet review PASS for their head. Non-fleet PRs (a human's, a manually dispatched worker's) sat in the
+with 13 open PRs CLEAN, ten carrying a review PASS for their head. Non-fleet PRs (a human's, a manually dispatched worker's) sat in the
 same state from birth.
 
 The feed runs on its own timer (every 15 minutes, offset from the tick) and
@@ -427,8 +427,8 @@ pr-why #2470  fix/2463-named-scope → main  head fa58ef9
      remedy:   gh pr ready 2470
   2. codeowner-approval-missing  [BLOCKER]
      evidence: main requires code-owner review; 2 owned path(s) have no APPROVED review from an owner: …
-     evidence: nobody is requested — a review runs only when one is requested, and a push never requests one
-     remedy:   request a review from llamenos-auto on #2470
+     evidence: nobody is requested to review
+     remedy:   request a review from @rhonda-rodododo on #2470 — their approval of the head is what the ruleset requires
 result: BLOCKED — 2 blocker(s) (exit 1)
 ```
 
@@ -454,7 +454,7 @@ per-app latest-by-`started_at` carrier rule (`missing-checks`, #1662) is a
 DERIVED verdict; the merge box gates on the head's `statusCheckRollup`, which
 counts the latest run of each check suite attached to the PR. The two can
 split: on #3032 a `workflow_dispatch` of the then-check-producing
-`fleet-review.yml` published a newer PASS in its own suite, the derived rule read PASS, and GitHub kept counting the
+Fleet Review workflow (removed in #4145) published a newer PASS in its own suite, the derived rule read PASS, and GitHub kept counting the
 older failing `pull_request` carrier — rollup FAILURE, PR BLOCKED, and
 `pr-why` said `blocked-unexplained` with "every required context passes".
 Every required context is now compared with the rollup, and a split is a named
@@ -501,166 +501,136 @@ ships in the follow-on plan. Until then:
 - **`shadow` is the only mode with real content today.** `off` does nothing;
   `live` is refused.
 
-## Review (#1158, #3868)
+## Review (#1158, #3868, #4145, #4171)
 
-**The fleet review is a plain GitHub pull-request review.** It runs when —
-and only when — a review is requested or re-requested from `llamenos-auto`
-(or from `rhonda-rodododo` on the `release` PR, or on a PR `llamenos-auto`
-authored). Nothing runs it on a push, an open, a synchronize or a merge
-group, so a worker can push several commits before asking again. One run
-posts at most ONE review: `APPROVE`, `COMMENT` or `REQUEST_CHANGES`, with the
-findings in its body and each blocking finding as an inline comment on the
-line it names. Nothing is posted outside that review. With no verdict the run
-posts nothing and fails; re-requesting the review retries.
+**The merge is gated by GitHub alone.** CODEOWNERS names the code owners, and
+the `main` ruleset requires a code owner's approval of the LAST push, plus the
+required checks. There is no `fleet/review` check or status, and no CI job
+reviews, approves or comments on a PR. GitHub requests the code owners from
+CODEOWNERS when a PR opens; the fleet requests nothing. A push after an
+approval needs a fresh approval of the new head (`require_last_push_approval`).
+`llamenos-fleet pr-why <n>` names the owned paths still owed an approval and who
+owns them.
 
-**Gating is GitHub's own.** The ruleset's required code-owner approval on
-the last push, plus CODEOWNERS, decides the merge. There is no `fleet/review`
-check or status. A `REQUEST_CHANGES` blocks until the same identity approves
-on a later requested review of a later head; nothing dismisses or re-posts a
-review. Only a PR into the default branch is reviewed at all, and the post
-job turns an `APPROVE` into a `COMMENT` (saying why) when:
+The CI review (the Fleet Review workflow, the `review-ci` CLI, the
+reviewer profiles and the Fable pass ledger) was removed in #4145: it had not
+started since #3868. What remains is the **local review loop** the tick runs on
+a worker's PR (`runReviewLoop` → `secondOpinion` → `postReview`,
+`src/review.ts`). **Every pass ends in exactly one submitted GitHub review** —
+never a comment detached from a review, never a `fleet/*` status check — and a
+`FAIL` also re-briefs the worker (#4171):
 
-- a person opened the PR, anyone but its author ever pushed to its branch,
-  or a commit on it was written or committed by anyone but the PR's author —
-  a person's change needs a person's code-owner approval. The fleet approves
-  only what `llamenos-auto` or Dependabot opened, wrote and pushed. Pushers
-  come from GitHub's record of who moved the ref (the repository activity
-  API), which no pusher can forge the way it can forge commit metadata; on a
-  Dependabot PR every commit must also carry a signature GitHub verified;
-- the PR was retargeted, or pushed to, after the review read it, or GitHub
-  records no push of the reviewed head to the branch;
-- the fleet already requested changes on this exact head — re-requesting
-  without a push must not re-roll the reviewer until it approves (a
-  description-only fix needs a new commit, or a person's approval);
-- the reviewer identity's latest hand-written review (its body lacks the
-  `<!-- fleet-review -->` marker) is a `REQUEST_CHANGES`, whatever fleet
-  reviews came after it; a person lifts it by approving by hand.
+| Verdict | Review event, approver command configured | Review event, none configured (today) |
+| --- | --- | --- |
+| `PASS` | `APPROVE` — `COMMENT` instead when any hold below applies | `COMMENT`, body says `PASS` |
+| `FAIL` | `REQUEST_CHANGES` | `COMMENT`, body says `FAIL` and lists the blocking findings |
+| `UNREADABLE` (no reviewer, tamper halt) | `COMMENT`, whose body says plainly that no independent review happened | the same |
 
-**Expect to approve by hand once anyone else has touched the branch.** The
-push record is the branch's whole history, so the downgrade is permanent for
-that PR: one "Update branch" click, or a push made while another account was
-the active `gh` login, turns every later fleet review of it into a `COMMENT`.
+With an approver command, a `PASS` is held to a comment when:
 
-**Two jobs, split by what each may hold** (`.github/workflows/fleet-review.yml`,
-`pull_request_target`, so the file always runs from the default branch):
+- the PR is in the `crypto`, `security` or `supply-chain` class;
+- a review already requested changes on this commit, or on one with the same content
+  (any reviewer's, unless dismissed);
+- the code owner's own latest review requests changes, on any commit: the approver
+  submits as the same account, and the loop never clears a review it did not write;
+- the commit whose diff was read, the commit whose tree the reviewer was given and
+  the commit the mechanical gates verified are not all the same one;
+- GitHub did not return the whole change (fewer files in the diff than in its file
+  list, a list at its 300-file cap, or a locally changed file missing from it);
+- the PR's head moved, or its base branch changed, after the review read it;
+- the findings are not readable in the numbered format, or include a `question`.
 
-- `review` runs the engine on the self-hosted `fleet-review` runner with the
-  engine key and a read-only `GITHUB_TOKEN`. It checks out the default
-  branch's own commit, exports the PR head as data (agent configuration,
-  symlinks and `.git` stripped), and writes the review payload
-  (`buildReviewPayload`, `review-findings.ts`) as an artifact.
-- `post` holds the reviewer token and only posts that payload as one review.
-  The token lives in the `fleet-review` environment, whose deployment-branch
-  rule admits `main` only: a workflow a PR adds or edits runs on the PR's ref
-  and is refused. `tests/orchestrator/fleet-review-workflow.test.ts` pins
-  that nothing else names the token.
+**A rejected commit is not reviewed again.** After a `FAIL` the loop re-briefs the
+worker and waits up to 20 minutes (`REVISION_WAIT_MS`, `src/pr-change.ts`) for the
+PR's head to become a different commit. If none is pushed, or the new one carries
+the same diff, the loop ends with the `FAIL` standing.
 
-**Operator-side, once:** create the `fleet-review` environment with a
-deployment-branch rule of `main` only, and store the reviewer identity's
-token in it as `FLEET_REVIEW_TOKEN` (fine-grained, this repository, Pull
-requests: write). The identity must be a code owner for its approval to
-count, and must not be the PR's author — GitHub refuses a review of your own
-PR, and fleet PRs are authored by `llamenos-auto`.
+**Who submits it (#4171, F5 of the #4187 gate review).** The loop never reads a
+`gh` login, a keyring or any other credential of the code-owner account
+(`TRUST_ANCHOR_APPROVERS` in `src/config.ts`): on a host where worker sessions
+run as the same OS user, anything the loop can read, a worker can read too.
 
-**The orchestrator requests the review when a worker's PR appears (#1760).**
-`realDispatch` calls `requestReviewAtOpen` (`orchestrator/src/review-request.ts`)
-in the same step it links the issue. The request is confirmed by the
-`review_requested` EVENT COUNT advancing, never by the POST response (a POST
-naming an already-pending reviewer succeeds and emits no event); when the
-count does not advance the reviewer is DELETEd and re-POSTed. Whom to ask is
-`reviewTriggerLogins` over the PR's live author, so the author is never asked
-(GitHub's 422). A PR GitHub does not read as approved and with nobody
-requested is named `REQUEST_REVIEW` on `llamenos-fleet board`. Dependabot PRs
-are asked for by `dependabot-review-request.yml` once their CI is green.
+- **With an approver command.** `FLEET_REVIEW_APPROVER_COMMAND` names an
+  operator-side program by absolute path. It holds the code owner's credential,
+  outside this repo, and is the only thing that approves or requests changes. The
+  loop runs it once per pass, with no shell:
 
-**One table decides which reviews to run (#3866).** The general non-author
-review always runs. On top of it, `decideReviewSet` is a loop over the single
-reviewer-profile table (`src/review-profiles.ts`, `{ agent, idPrefix, label,
-paths, exclude? }`) and nothing else:
+  ```
+  <approver> --repo OWNER/NAME --pr N --sha <40-hex> --event APPROVE|REQUEST_CHANGES|COMMENT [--comments-json] < stdin
+  ```
 
-- **paths select** — the diff touching a profile's paths adds it: auth/session/
-  WebAuthn and permission paths get `security-reviewer`; the crypto crate,
-  protocol schemas, label/shape/AAD files and key/identity/sigchain code get
-  `crypto-security-reviewer`; CI/deploy/dependency/orchestrator paths get
-  `supply-chain-reviewer`. The crypto row selects by directory and basename
-  patterns, so a new sibling is covered without a table edit; its `exclude`
-  list keeps prose and tooling ABOUT crypto out (docs, site guides, the fleet's
-  own orchestrator/tests, deploy, CI, scripts, the reviewer definition itself,
-  Android's auto-backup rules and the hub-chain banner UI) — none of those is
-  encryption-critical code, and each would spend a scarce review (#3866 N2);
-- **prose never selects** — the old description keyword scan is gone; a PR body
-  that quotes a crypto term cannot spend the scarce reviewer;
-- a `review:<profile>` label (`review:security`, `review:supply-chain`,
-  `review:crypto`) adds its profile, except `review:crypto` on a diff with no
-  crypto path, which is ignored with a note. An unknown `review:*` label fails
-  the run.
+  stdin is the UTF-8 review body (at most 64 KiB). With `--comments-json` it is
+  `{ "body": str, "comments": [{ path, line, side, body }] }` (at most 50
+  comments), so findings ride inline on the same one review. The exit code is
+  the outcome: `0` submitted; `2` invalid request, `3` head moved, `4` GitHub
+  refused or failed, `5` config or log error (nothing submitted); `6` result
+  unknown, `7` submitted but not logged. A non-zero exit is logged
+  (`review loop: failed to submit the review on PR <n>: …`) with what it means;
+  `6`, `7` and any undefined exit are reported as "may have been submitted" and
+  are never retried. The one retry is an inline anchor GitHub refused (`4` with a
+  422), resent with the findings in the body alone. The program gets the tick's
+  environment without the fleet's `GH_TOKEN`/`GITHUB_TOKEN`. The loop refuses a
+  value that is not an absolute path to an executable regular file, one its
+  group or others can write, or one inside the fleet checkout, which PRs change.
+- **Without one (today).** The review is posted by the fleet's own `gh`
+  (`gh api --method POST …/reviews --input -`, the same account every other fleet
+  `gh` call uses) and is always `COMMENT`. Its body says `PASS` or `FAIL`. The
+  loop first asks GitHub which account that `gh` acts as and posts nothing if it
+  is the code owner, or if it cannot tell.
 
-Each profile's findings are numbered with its own prefix in the one composed
-review — general `F`, security `S`, supply-chain `SC`, crypto `C`, the Fable
-pass `CF` — and the body lists one line per profile saying why it ran.
+**The tick leaves `FLEET_REVIEW_APPROVER_COMMAND` unset** (neither
+`llamenos-fleet-tick.service` nor `~/.llamenos-fleet/env` sets it) until workers
+run as a separate OS user from the one that can reach the approver. Advisory
+`APPROVE` and `REQUEST_CHANGES` go live only then. Until then the merge waits
+for the code owner's approval by hand, as before.
+
+The reviewer's text and every finding field are scrubbed of anything
+token-shaped before they are composed or cut to length.
+
+The review is pinned to the commit whose own diff the reviewer read
+(`commit_id`), so a later push never inherits it. `readPrChange`
+(`src/pr-change.ts`) reads the PR's head once, then the diff and the file list for
+that SHA. The classes come from that file list, a renamed file's old path
+included, together with the locally computed one (`src/review-classes.ts`). They
+cover the worker, desktop and client service layers whole, the key, chain,
+pinning, transport, wipe and lock families by word in any spelling, the root
+test and lint configs, and every `HIGH_IMPACT_PATHS` file; `guards.test.ts` holds
+that to every tracked file, by path, by name and by what the code does. A
+`## Review classes` section in the PR body can only add one, never remove one,
+because the author controls the body. The summary and every numbered finding go
+in the review body; each finding that names a line the diff changes also rides
+on the same review as an inline comment (one GitHub refuses with a 422 is
+retried once with the findings in the body alone, which creates no second
+review). `src/review-submit.ts` holds the table, the payload and the one
+submission site; `guards.test.ts` admits exactly that site, follows the posted
+bytes back to `reviewEventFor`, and refuses every other review event, APPROVE,
+`gh pr review`, GraphQL review mutation, review POST or endpoint in
+`orchestrator/`, `scripts/` and `.github/`, and `--admin` / `--bypass` in any
+tracked code or config file.
 
 **A findings section is read whole or not at all (#3896).** It runs to the next
 heading of its own level, outside code blocks; sub-headings and rules inside it
 are layout. Every other line must belong to a numbered finding. Anything else —
-an empty section, stray prose, a finding out of format — is UNREADABLE and posts
-nothing, whatever verdict line follows it. Only `None.` alone means no findings.
+an empty section, stray prose, a finding out of format — is UNREADABLE,
+whatever verdict line follows it. Only `None.` alone means no findings.
 The last section is the one read, but a closing `None.` cannot hide what is above
 it: outside code blocks, a numbered finding before the section is UNREADABLE, and
 so is an earlier findings section that says anything but `None.` (unless the last
 section blocks anyway).
-A chunked review's findings are merged into one list, renumbered in chunk order.
+A chunked review's findings are merged into one list, renumbered in chunk order
+(`docs/runbooks/review-large-diffs.md`).
 
-They all run **concurrently, in one job**, and compose into the one review:
-any blocking finding or `FAIL` requests changes, and a reviewer that could
-not run means no review at all.
+**A blocking finding must be the diff's fault (#1664).** The reviewer reads
+`DIFF_SCOPE_CONTRACT`: block on a defect *this diff is responsible for* —
+including one whose broken line is unchanged, like a rename that leaves a call
+site stale or a guard the diff removed. A defect that is equally present at the
+base commit is **reported, not rejected**, under `## Out-of-scope findings`,
+for a human to file as its own issue.
 
-**A blocking finding must be the diff's fault (#1664).** Every reviewer reads
-the same `DIFF_SCOPE_CONTRACT`: block on a defect *this diff is responsible
-for* — including one whose broken line is unchanged, like a rename that leaves
-a call site stale or a guard the diff removed. A defect that is equally
-present at the base commit is **reported, not rejected**, under
-`## Out-of-scope findings`, for a human to file as its own issue.
-
-**Fable has a hard cap of four review PASSES per ISO week (#3866).** One slot
-is one pass, not one process: the crypto profile's single Fable pass runs on
-the run that would otherwise APPROVE ("final" = the approving run, since fleet
-PRs open ready), after the Opus batch. The pass reserves one slot before its
-first process; every process of that pass — chunks, turn-budget salvage,
-verdict re-asks — rides the one reservation, and a PR gets at most one pass per
-week (a re-request after the Fable pass finishes on Opus). Slots are JSON
-records under `$FLEET_HOME/.llamenos-fleet/fable-review-budget/<ISO-week>/`,
-published atomically: the claimant writes its complete record to a private
-`0600` `.slot-<n>.<pid>.<uuid>.tmp` file and hard-links it to `slot-<n>.json`,
-so exactly one claimant owns a slot and a concurrent reader never sees a
-half-written one. A claimant that fails before publishing spends nothing and
-removes only its own temp file; once published, a crash, failed call,
-unreadable answer, or unreadable record is never refunded.
-
-**The budget guard.** `invokeVerifierEngine` runs any Fable model id that
-arrives WITHOUT a reserved slot on Opus instead, and says so — so neither a
-definition's `model:` line nor the `FLEET_REVIEW_MODEL` dial can spend the
-scarce model outside the ledger. The crypto definition's default is Opus; the
-Fable upgrade is a routing act with a reserved slot. When the week's four
-passes are spent (or this PR already used one), the Opus verdict stands and
-posts with a "Fable budget spent, ran on Opus" note — never an unreadable run.
-A Fable pass that starts but gives no verdict follows the normal rule: nothing
-posted, a red run; the slot is spent. Non-Fable models do not touch the ledger.
-
-There is **one designated shared store**, currently the persistent `FLEET_HOME`
-on the `fleet-review` runner. The workflow sets `FLEET_REVIEW_BUDGET_SHARED=1`
-to acknowledge that `FLEET_HOME` names that store. A host without it refuses
-Fable. Mount the same store on any additional review host; independent
-per-host directories would not be a global cap.
-
-**The crypto reviewer carries the #3867 lessons.** Its definition
-(`.claude/agents/crypto-security-reviewer.md`) names five defect classes a
-stronger model caught that a diff-only review missed — equivalence proven one
-layer too low, sampled tests that cannot see the risky set, code unreachable
-from the real entry point, lossy normalisation merging distinct identities,
-and PR-body claims taken as evidence — phrased as enumerate-with-Grep,
-trace-from-entry-points, require-tests-over-the-whole-risky-set checks. The
-old `review-lessons.json` promotion machinery is deleted: the lessons live in
-the definition, reviewed like any other change.
+**The budget guard.** `invokeVerifierEngine` runs any Fable model id on Opus
+instead (`FABLE_GUARD_MODEL`), and says so — neither a definition's `model:`
+line nor the `FLEET_REVIEW_MODEL` dial can spend the scarce model from the
+fleet's review.
 
 **What produced a verdict (#3575).** Each engine session records its engine,
 `fallbackFor` when the other engine could not run, the model id, a sha256 of
@@ -668,22 +638,11 @@ the brief it was handed (after truncation, with the run's temp directories
 replaced by placeholders) and a sha256 of its diff parts
 (`src/review-provenance.ts`). Hashes only.
 
-**Fail closed.** Unreadable labels, an unknown `review:*` label, an
-unreadable agent registry: each fails the run with the rule it broke and
-posts nothing. None of them is ever "no review needed".
-
-**Adding a reviewer profile:** add a row to the table
-(`src/review-profiles.ts`) and write an agent definition whose frontmatter
-`name:` equals the row's `agent` and ends `-reviewer`, with `tools: Read,
-Grep, Glob`; merge it to `main` first (the registry is read from the default
-branch), then add a `review:<profile>` label to `.github/labels.yml` if you
-want to request it by hand. The workflow needs no change.
-
-Workflow `.github/workflows/fleet-review.yml`; CLI `review-ci`; code
-`src/review-profiles.ts` (the table), `src/ci.ts` (`decideReviewSet`,
-`reviewRequestFor`, `runReviewCi`), `src/review-findings.ts`
-(`buildReviewPayload`), `src/review-budget.ts` (the pass ledger and guard) and
-`src/specialist.ts` (the agent registry).
+Code: `src/review.ts` (the loop, the engines and the guard),
+`src/review-submit.ts` (the one submission site), `src/review-classes.ts`
+(the review classes), `src/pr-change.ts` (the pinned diff and the wait for a
+revision), `src/review-findings.ts` (the findings contract and chunk merge),
+`src/review-diff.ts` (diff chunking).
 
 ## The lane model (#2979): lanes route review, not PR boundaries
 
@@ -826,7 +785,7 @@ labels that changed nothing it was allowed to do. So the two halves were split:
 | Class | What `fleet/verify` does | Why |
 |---|---|---|
 | **Never-write** (`NEVER_WRITE_PATHS` — secrets, and a private key in any file) | **Refuses.** Absolute; binds even an unrestricted lane. | A security control, unchanged. |
-| **Supply chain** (`SUPPLY_CHAIN_PATHS`), from any branch | **Passes.** Lists the files and why; the review then needs a supply-chain-reviewer PASS (below). | CI, deploy, scanner, dependency and orchestrator files decide what builds and ships. |
+| **Supply chain** (`SUPPLY_CHAIN_PATHS`), from any branch | **Passes.** Lists the files and why; the code owner's approval of the head holds the merge (below). | CI, deploy, scanner, dependency and orchestrator files decide what builds and ships. |
 | **Trust anchor** | **Passes.** Shows the files; the release reviews them. | #3189. |
 | **Any other path outside the authoring lane** | **Passes.** Reports `reviewLanes`: the lanes that own those files. | Routing metadata — who should review — not evidence of a defect. |
 
@@ -846,10 +805,8 @@ is worse than none. Lane labels themselves stay — they are the dispatch key
 (`lane:<id>` plus `agent-dispatchable`) and the review router.
 
 **Not built:** the lanes `reviewLanes` names are *reported*, not auto-requested.
-The fleet review is one review by its reviewer identity and there is no `<lane>-reviewer`
-profile to request; the only reviewer profiles are the ones `.claude/agents/`
-holds. Requesting a lane as a reviewer needs a reviewer identity per lane,
-which is a separate decision.
+The merge is gated by the code owners CODEOWNERS names; requesting a lane as a
+reviewer needs a reviewer identity per lane, which is a separate decision.
 
 **The branch no longer decides review routing.** `reviewLanesFor` takes the
 lanes' own scopes, not the PR's lane, so a PR whose branch is not
@@ -894,19 +851,15 @@ Details worth keeping:
   fragment is missing or unparseable, has `owned: []`; `reviewLanesFor` skips
   it, so "no ownership check" never reads as "owns this file".
 
-### Supply-chain changes earn a security review (#3860)
+### Supply-chain changes are held by code-owner approval (#3860, #4145)
 
 No `fleet/verify` refusal depends on a PR's lane, and so none depends on its
 branch name, which is the one string the author picks. A diff that writes a
 path in `SUPPLY_CHAIN_PATHS` (less `GRANT_EXCLUSION_EXCEPTIONS`;
-`supplyChainFiles`, `config.ts`) is held by the review instead:
-the review-profile table's supply-chain row adds `supply-chain-reviewer` to
-the review set, so the review cannot approve without that reviewer's PASS on
-the head it judged.
-`fleet/verify` runs when the PR opens and reads no review, so it lists the
-files and the reason. No label and no human hand-off is involved; code-owner
-approval follows the normal flow. A Dependabot bump gets the same review
-(`dependabot-review-request.yml` asks for it on a green head) — a bot's
+`supplyChainFiles`, `config.ts`) is held by the code owner's approval of the
+head: `fleet/verify` lists the files and the reason so the approver sees them,
+and the ruleset admits no merge without that approval. No label and no
+lane hand-off is involved. A Dependabot bump is held the same way — a bot's
 authorship is not a review.
 
 Agent fragments may change on any branch too (`fragment-route.ts`). A head
@@ -917,9 +870,7 @@ checkout of the base, so an edit cannot widen the scope judging it.
 
 What does not protect this: `fleet/verify` runs its workflow file from the
 PR's own copy on `pull_request` events, so a change to that file is held by
-code-owner approval, not by the check itself. The review runs from the
-default branch (`pull_request_target`), so a PR cannot edit the workflow that
-reviews it.
+code-owner approval, not by the check itself.
 
 ## The merge-queue guard: only the supervisor queues a fleet PR (#1894)
 
@@ -1260,7 +1211,7 @@ run that reached no verdict (`tests=<suite>:crash`) is an infrastructure
 outcome, never a finding about the diff: it is recorded `UNVERIFIED` (outside
 the item's attempt budget and the breakers), `runReviewLoop` logs it as "reached
 no verdict" rather than "mechanical verification failed", and the re-entry pass
-re-runs that head once and requests the review on a verdict.
+re-runs that head once and comments its verdict on the PR.
 
 The tick service unit sets `SuccessExitStatus=0` and does not treat a pass that
 declined to run (lock held, halted, breaker tripped) as a failure — those

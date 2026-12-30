@@ -104,6 +104,26 @@ export function parseQuotaResumeAt(reason: string): number | undefined {
 const QUOTA_DEFAULT_COOLDOWN_MS = 3_600_000
 
 /**
+ * How long a `QUOTA` row keeps counting toward `quotaBreaker` when it carries
+ * no reset time of its own: a provider's rolling window is five hours, so a
+ * row older than that describes a limit that has already lapsed (#4162).
+ * A row WITH `quotaResetAt` counts exactly until that instant.
+ *
+ * This is what makes the breaker safe without a `resumed-at` marker. It used
+ * to depend on `resumedAt` alone to age rows out, so a missing marker (read as
+ * 0) let 27 two-month-old opencode rows halt a fleet that dispatches nothing
+ * through opencode, three times in five days. The marker records "a human or
+ * the auto-resume cleared this"; it must never be the only thing that stops a
+ * stale row from halting.
+ */
+export const QUOTA_ROW_TTL_MS = 5 * HOUR
+
+/** True while the limit a `QUOTA` row recorded can still be in force. */
+function quotaRowIsLive(r: RunRecord, now: number): boolean {
+  return now < (r.quotaResetAt ?? r.ts + QUOTA_ROW_TTL_MS)
+}
+
+/**
  * Issue #817: `>= 2` `QUOTA` outcomes for the SAME engine, since the last
  * resume, is treated as that whole engine's quota being exhausted
  * fleet-wide — not one unlucky worker. Grouped by `engine` (not `lane`): a
@@ -122,7 +142,7 @@ const QUOTA_DEFAULT_COOLDOWN_MS = 3_600_000
  * feeding "N consecutive failures".
  */
 export function quotaBreaker(rows: RunRecord[], resumedAt: number, now: number): string | undefined {
-  const quotaRows = rows.filter((x) => x.ts > resumedAt && x.outcome === 'QUOTA')
+  const quotaRows = rows.filter((x) => x.ts > resumedAt && x.outcome === 'QUOTA' && quotaRowIsLive(x, now))
   const byEngine = new Map<string, RunRecord[]>()
   for (const r of quotaRows) {
     const list = byEngine.get(r.engine) ?? []

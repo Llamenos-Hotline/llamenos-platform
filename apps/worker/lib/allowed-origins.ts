@@ -9,10 +9,13 @@
  * #716/#771 happened in the Ansible templates. One implementation, two
  * importers.
  *
- * `CORS_ALLOWED_ORIGINS` is rendered on every Ansible deploy as of #1624.
- * Before that it was rendered nowhere, so a deployed host had no configured
- * policy at all and fell through to the hardcoded defaults below — which name
- * this project's own hosts and no self-hoster's.
+ * `CORS_ALLOWED_ORIGINS` is the whole configuration and has NO built-in default
+ * (#3584): a default is one deployment's host, and it used to be this project's
+ * own, so any other deployment that forgot the variable silently allowed
+ * another instance's origin. Every deploy option renders it (Ansible from its
+ * domain variables, Compose from `DOMAIN`/`APP_DOMAIN`, Helm from
+ * `app.env.CORS_ALLOWED_ORIGINS`) and `validateConfig` refuses to boot a
+ * production server without one.
  */
 
 /** Tauri origins are always allowed (desktop client). */
@@ -21,39 +24,53 @@ export const TAURI_ORIGINS: readonly string[] = [
   'https://tauri.localhost',
 ]
 
-/**
- * Fallback origins for a deployment that renders no explicit allowlist.
- * Kept only for this project's own hosts; any other deployment must set
- * CORS_ALLOWED_ORIGINS (the Ansible templates always do).
- */
-const DEFAULT_ORIGINS: readonly string[] = [
-  'https://app.llamenos-hotline.org',
-]
-
 export interface OriginEnv {
   ENVIRONMENT: string
   CORS_ALLOWED_ORIGINS?: string
 }
 
 /**
- * Build the allowed-origins set from env config.
- *
- * When CORS_ALLOWED_ORIGINS is set (comma-separated), those origins are used
- * instead of the hardcoded defaults. Tauri origins always included.
- * Wildcard entries are silently dropped — a wildcard bypasses the
- * same-origin policy and must never reach either call site.
+ * True when `entry` is a browser origin the API may grant credentialed CORS to:
+ * exactly `http(s)://host[:port]`, canonical, with no path, query or fragment.
+ * This refuses the literal `null` origin (sandboxed iframes, `file://` and
+ * `data:` documents all send it, so allowing it would grant credentialed CORS
+ * to any page an attacker can sandbox), `*`, and any other scheme (#4148).
  */
-export function buildAllowedOrigins(env: Pick<OriginEnv, 'CORS_ALLOWED_ORIGINS'>): Set<string> {
-  const base = new Set<string>(TAURI_ORIGINS)
-  if (env.CORS_ALLOWED_ORIGINS) {
-    for (const origin of env.CORS_ALLOWED_ORIGINS.split(',')) {
-      const trimmed = origin.trim()
-      if (trimmed && trimmed !== '*') base.add(trimmed)
-    }
-  } else {
-    for (const origin of DEFAULT_ORIGINS) base.add(origin)
+export function isValidOrigin(entry: string): boolean {
+  try {
+    const parsed = new URL(entry)
+    return (parsed.protocol === 'https:' || parsed.protocol === 'http:') && parsed.origin === entry
+  } catch {
+    return false
   }
-  return base
+}
+
+/** Every non-empty entry of CORS_ALLOWED_ORIGINS (comma-separated), trimmed. */
+function listedOrigins(env: Pick<OriginEnv, 'CORS_ALLOWED_ORIGINS'>): string[] {
+  return (env.CORS_ALLOWED_ORIGINS ?? '')
+    .split(',')
+    .map((origin) => origin.trim())
+    .filter((origin) => origin !== '')
+}
+
+/**
+ * The valid origins named in CORS_ALLOWED_ORIGINS. Anything that is not a plain
+ * http(s) origin — wildcards, `null`, other schemes, paths — is dropped: it
+ * bypasses or widens the same-origin policy and must never reach either call
+ * site. `validateConfig` refuses to boot a production server that lists one.
+ */
+export function configuredOrigins(env: Pick<OriginEnv, 'CORS_ALLOWED_ORIGINS'>): string[] {
+  return listedOrigins(env).filter(isValidOrigin)
+}
+
+/** The entries of CORS_ALLOWED_ORIGINS that are not valid origins (see isValidOrigin). */
+export function invalidConfiguredOrigins(env: Pick<OriginEnv, 'CORS_ALLOWED_ORIGINS'>): string[] {
+  return listedOrigins(env).filter((origin) => !isValidOrigin(origin))
+}
+
+/** The allowed-origins set: the configured origins plus Tauri's, which are always allowed. */
+export function buildAllowedOrigins(env: Pick<OriginEnv, 'CORS_ALLOWED_ORIGINS'>): Set<string> {
+  return new Set<string>([...TAURI_ORIGINS, ...configuredOrigins(env)])
 }
 
 /**

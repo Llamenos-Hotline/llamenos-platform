@@ -57,7 +57,8 @@ function bumpVersion(current: string, type: BumpType): string {
 function updateTauriConf(newVersion: string): void {
   const conf = JSON.parse(readFileSync(TAURI_CONF_PATH, 'utf-8'))
   conf.version = newVersion
-  writeFileSync(TAURI_CONF_PATH, JSON.stringify(conf, null, 2) + '\n')
+  // knope's form (serde_json to_string_pretty, no trailing newline): anything else fails is-release-bump.sh (#4198)
+  writeFileSync(TAURI_CONF_PATH, JSON.stringify(conf, null, 2))
   console.log(`  apps/desktop/tauri.conf.json → ${newVersion}`)
 }
 
@@ -177,7 +178,7 @@ console.log('Updating version files:')
 
 // Update all version files
 pkg.version = newVersion
-writeFileSync(PKG_PATH, JSON.stringify(pkg, null, 2) + '\n')
+writeFileSync(PKG_PATH, JSON.stringify(pkg, null, 2)) // knope's form, as above
 console.log(`  package.json → ${newVersion}`)
 
 updateTauriConf(newVersion)

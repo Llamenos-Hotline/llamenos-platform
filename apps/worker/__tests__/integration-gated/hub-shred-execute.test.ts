@@ -20,6 +20,7 @@ import { encryptCallRecordForStorage, encryptMessageForStorage } from '../../lib
 // Rust wire format. Unwrap-after-shred throwing is meaningful either way.
 vi.mock('@llamenos/crypto/ffi', async () => await import('../mocks/llamenos-crypto-ffi'))
 import { erasureExpiryTick } from '../../lib/erasure-expiry-worker'
+import { envelopeRevocationTick } from '../../lib/envelope-revocation-worker'
 import { ErasureService } from '../../services/erasure'
 import { GroupKeysService } from '../../services/group-keys'
 import { SealedFilesService } from '../../services/sealed-files'
@@ -405,7 +406,7 @@ describe('HubShredService.execute', () => {
 
         // Back up: the envelope-revocation worker's job takes the mirrors...
         blob.state.up = true
-        for (const job of await fresh.erasure.getQueuedEnvelopeRevocationJobs()) await fresh.erasure.processEnvelopeRevocationJob(job.id)
+        await envelopeRevocationTick({ erasureService: fresh.erasure })
         expect((await markers(hubId))[0]!.status).toBe('completed')
         expect(mirrors.some(k => blob.objects.has(k))).toBe(false)
         // ...and the periodic cleanup's collector the segments, with the hub row,
@@ -463,7 +464,7 @@ describe('HubShredService.execute', () => {
       expect(marker!.status).toBe('queued')
       expect(await tombstones(hubId)).toHaveLength(1)
       // A retry with nothing to delete through must not call the mirrors deleted.
-      await expect(new ErasureService(fresh.db).processEnvelopeRevocationJob(marker!.id)).rejects.toThrow(/mirror/)
+      await expect(new ErasureService(fresh.db, undefined, '1a'.repeat(32)).processEnvelopeRevocationJob(marker!.id)).rejects.toThrow(/mirror/)
       expect((await markers(hubId))[0]!.status).toBe('queued')
 
       fresh.useBlobStorage(blob)

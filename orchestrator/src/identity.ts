@@ -111,7 +111,7 @@ export function ghLoginResolver(run: GhRunner = defaultRunner): LoginResolver {
       }
       return { kind: 'login', login }
     } catch (e) {
-      return { kind: 'unresolved', reason: scrubCredential(describeGhFailure(e), token) }
+      return { kind: 'unresolved', reason: scrubCredential(describeGhFailure(e, token === undefined ? [] : [token]), token) }
     }
   }
 }

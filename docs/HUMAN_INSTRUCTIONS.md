@@ -828,7 +828,7 @@ base64 < Certificates.p12 | pbcopy
 | `IOS_CERTIFICATE_PASSWORD` | .p12 password |
 | `IOS_PROVISIONING_PROFILE_BASE64` | Base64 provisioning profile |
 | `APPLE_TEAM_ID` | Apple Developer Team ID |
-| `APPLE_BUNDLE_ID` | `net.riseup.llamenos` |
+| `APPLE_BUNDLE_ID` | `org.llamenos.hotline` |
 | `APPLE_API_KEY_ID` | App Store Connect API key |
 | `APPLE_API_ISSUER_ID` | App Store Connect issuer |
 | `APPLE_API_KEY_BASE64` | Base64 .p8 API key |
@@ -862,15 +862,18 @@ external repository checkout is required.
 | Secret | Description |
 |--------|-------------|
 | `APNS_KEY_ID` | APNs auth key ID |
-| `APNS_KEY_BASE64` | Base64 .p8 APNs key |
+| `APNS_KEY_P8` | APNs .p8 auth key (PEM text) |
 | `APNS_TEAM_ID` | Apple Developer Team ID |
 
-### FCM (Android)
+### ntfy / UnifiedPush (Android)
 
-1. In Firebase Console → Project Settings → Cloud Messaging
-2. Generate a service account JSON key
-3. Or use the FCM v1 API with a server key
+Android push does not use Firebase. The server sends encrypted payloads to a
+self-hosted ntfy broker (UnifiedPush); the broker sees only ciphertext
+(`apps/worker/lib/push-dispatch.ts`).
 
-| Secret | Description |
+| Variable | Description |
 |--------|-------------|
-| `FCM_SERVICE_ACCOUNT_JSON` | Firebase service account JSON |
+| `NTFY_URL` | ntfy broker URL as the server reaches it |
+| `NTFY_AUTH_TOKEN` | Bearer token for the broker |
+| `NTFY_PUBLIC_URL` | Device-facing URL of the same broker, when `NTFY_URL` is an internal address |
+| `NTFY_ALLOWED_ORIGINS` | Optional: comma-separated extra UnifiedPush relay origins (never sent the token) |

@@ -199,6 +199,21 @@ fun CaseDetailScreen(
                         onStatusClick = { showStatusSheet = true },
                     )
 
+                    // Why the last action did not take. It sits above the tab content, which fills
+                    // whatever is left of the screen: drawn below it, the error got no height and a
+                    // refused status change looked like a tap that did nothing (#3684).
+                    uiState.actionError?.let { error ->
+                        Text(
+                            text = error,
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 8.dp)
+                                .testTag("case-detail-action-error"),
+                        )
+                    }
+
                     // Tab row
                     val tabs = CaseDetailTab.entries
                     val selectedTabIndex = tabs.indexOf(uiState.activeTab)
@@ -277,17 +292,6 @@ fun CaseDetailScreen(
                         )
                     }
 
-                    // Error snackbar
-                    if (uiState.actionError != null) {
-                        Text(
-                            text = uiState.actionError ?: "",
-                            color = MaterialTheme.colorScheme.error,
-                            style = MaterialTheme.typography.bodySmall,
-                            modifier = Modifier
-                                .padding(16.dp)
-                                .testTag("case-detail-action-error"),
-                        )
-                    }
                 }
             }
         }

@@ -12,11 +12,15 @@
 # their templates.
 
 app:
+  # Documentation range (RFC 5737); a real install lists its ingress controller's pod addresses.
+  trustedProxyAddresses:
+    - "192.0.2.0/24"
   image:
     repository: example.invalid/llamenos
     tag: "ci-test"
   env:
     WEBHOOK_BASE_URL: "https://hotline.example.invalid"
+    CORS_ALLOWED_ORIGINS: "https://app.hotline.example.invalid"
     # Production refuses to render without an allowlist posture (#1622); the
     # CI render takes the explicit opt-out, and helm-validate.yml exercises both
     # arms and every refusal.

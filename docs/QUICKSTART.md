@@ -160,7 +160,7 @@ The playbook performs:
 - Installs and configures auditd (file access, privilege escalation, user change logging)
 - Installs Docker with security options (`userns-remap`, `no-new-privileges`, log rotation)
 - Disables unnecessary services (bluetooth, cups, avahi-daemon)
-- Configures NTP for accurate timestamps (required for Schnorr token validation)
+- Configures NTP for accurate timestamps (required for signed-token and session expiry validation)
 
 After hardening, update your inventory to use the new SSH port and the `deploy` user:
 
@@ -340,6 +340,7 @@ Edit `.env` and fill in the values only you know. Leave the generated secrets as
 ADMIN_PUBKEY=            # Set in step 5 (bootstrap) -- Ed25519 identity
 ADMIN_DECRYPTION_PUBKEY= # Set in step 5 too -- the X25519 key printed alongside it
 WEBHOOK_BASE_URL=https://hotline.yourorg.org
+CORS_ALLOWED_ORIGINS=https://hotline.yourorg.org
 DOMAIN=hotline.yourorg.org
 ACME_EMAIL=admin@yourorg.org
 
@@ -444,7 +445,7 @@ curl -s https://hotline.yourorg.org/api/health
 
 ## 5. Bootstrap the Admin Account
 
-The admin account is the root of trust for your Llamenos instance. It uses a WebSocket keypair (secp256k1 public/private key) rather than a username and password.
+The admin account is the root of trust for your Llamenos instance. It uses an Ed25519 signing key and an X25519 decryption key (see `ADMIN_PUBKEY` and `ADMIN_DECRYPTION_PUBKEY` above) rather than a username and password.
 
 ### In-Browser Bootstrap (Recommended)
 
@@ -546,7 +547,7 @@ Run through this checklist to verify your deployment:
 
 - [ ] `https://hotline.yourorg.org` loads the login page
 - [ ] `https://hotline.yourorg.org/api/health` returns `{"status":"ok"}`
-- [ ] Admin can log in with their nsec or passkey
+- [ ] Admin can log in with their PIN-unlocked device key or passkey
 - [ ] TLS certificate is valid (check browser padlock icon)
 - [ ] HTTP redirects to HTTPS
 

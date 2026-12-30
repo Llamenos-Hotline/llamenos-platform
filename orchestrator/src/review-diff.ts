@@ -265,7 +265,7 @@ export function planReviewDiff(input: ReviewDiffInput, dir: string): ReviewDiffP
  * judging its own slice (`chunkReviewDiff`), run side by side and combined
  * (`combineChunkRuns`, review.ts). The published check records how many chunks
  * a review took and what each read, so the next large PR is predictable.
- * `docs/runbooks/fleet-review-large-diffs.md` carries the measurements; a
+ * `docs/runbooks/review-large-diffs.md` carries the measurements; a
  * test pins this number below the lowest stop.
  */
 export const REVIEW_CHUNK_MAX_PARTS = 30

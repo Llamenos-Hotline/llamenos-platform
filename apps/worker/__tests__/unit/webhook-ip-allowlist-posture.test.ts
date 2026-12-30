@@ -16,6 +16,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { Hono } from 'hono'
 import { validateConfig as validateConfigWithFiles } from '@worker/lib/config'
 import { webhookIpAllowlist } from '@worker/middleware/webhook-ip-allowlist'
+import { fromProxy, trustTestProxy } from '@worker/__tests__/helpers/trusted-proxy'
 import { secretFiles } from '../helpers/secret-files'
 
 const validateConfig = (env: Parameters<typeof validateConfigWithFiles>[0]) =>
@@ -32,6 +33,7 @@ function productionEnv(extra: Record<string, string> = {}): Record<string, strin
     STORAGE_ACCESS_KEY: 'rustfsadmin',
     STORAGE_SECRET_KEY: 'rustfsadmin',
     WEBHOOK_BASE_URL: 'https://hotline.example.org',
+    CORS_ALLOWED_ORIGINS: 'https://app.hotline.example',
     ...extra,
   }
 }
@@ -88,23 +90,20 @@ describe('validateConfig: the webhook allowlist posture is explicit in productio
 })
 
 describe('webhookIpAllowlist: with the control on (case 1, 2 and 4 of #1622)', () => {
-  let savedTrust: string | undefined
+  let restoreProxyTrust: () => void
   beforeEach(() => {
-    savedTrust = process.env.TRUST_PROXY_HEADERS
     // Deployed hosts run behind Caddy, which SETS X-Forwarded-For to the
-    // peer's address (caddy.j2) and the worker reads the right-most entry.
-    process.env.TRUST_PROXY_HEADERS = 'true'
+    // peer's address (caddy.j2) and the worker reads the right-most entry, but
+    // only from the proxy's own address (#4148).
+    restoreProxyTrust = trustTestProxy()
   })
-  afterEach(() => {
-    if (savedTrust === undefined) delete process.env.TRUST_PROXY_HEADERS
-    else process.env.TRUST_PROXY_HEADERS = savedTrust
-  })
+  afterEach(() => restoreProxyTrust())
 
   function call(env: Record<string, string>, xff: string): Promise<Response> {
     const app = new Hono()
     app.use('*', webhookIpAllowlist('telephony'))
     app.post('/hook', (c) => c.text('accepted'))
-    return Promise.resolve(app.request('/hook', { method: 'POST', headers: { 'X-Forwarded-For': xff } }, env))
+    return Promise.resolve(app.request(fromProxy(new Request('http://localhost/hook', { method: 'POST', headers: { 'X-Forwarded-For': xff } })), undefined, env))
   }
 
   const allowlisted = { TELEPHONY_WEBHOOK_IPS: '203.0.113.0/24' }

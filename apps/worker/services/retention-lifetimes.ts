@@ -72,6 +72,9 @@ export const TABLE_LIFETIMES: Record<string, Lifetime> = {
   // purge never deletes the tip, so the head it holds stays true as the chain is purged.
   audit_chain_heads: child('audit_log'),
   audit_user_keys: owned('user'),
+  // The keyed hash an account-deleting erasure leaves in place of the user row, so the
+  // erased check still answers "erased" (#3672). Never purged: forgetting it re-opens the hole.
+  erased_actors: owned('platform'),
 
   // --- records -------------------------------------------------------------
   case_records: category('records'),

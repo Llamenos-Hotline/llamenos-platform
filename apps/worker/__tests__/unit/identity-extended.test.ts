@@ -177,7 +177,7 @@ function makeDeviceRow(overrides: Record<string, unknown> = {}) {
 function setup() {
   const { db } = createMockDb()
   ;(db as any).transaction = vi.fn().mockImplementation((fn: (tx: unknown) => Promise<unknown>) => fn(db))
-  const service = new IdentityService(db as any, undefined, KEK)
+  const service = new IdentityService(db as any, undefined, KEK, '1a'.repeat(32))
   return { db, service }
 }
 
@@ -192,6 +192,8 @@ describe('IdentityService.deleteUser', () => {
 
     await service.deleteUser('pk-1')
     expect(db.delete).toHaveBeenCalled()
+    // The row was the only record of the key: it is marked erased as it goes (#4185).
+    expect(db.insert).toHaveBeenCalled()
   })
 
   it('resolves without error when the user does not exist', async () => {

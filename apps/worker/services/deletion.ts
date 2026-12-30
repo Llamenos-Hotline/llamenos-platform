@@ -26,7 +26,8 @@
  */
 import { and, eq, inArray, sql } from 'drizzle-orm'
 import type { Database } from '../db'
-import { deletionPending, files } from '../db/schema'
+import { deletionPending, files, sealedFileTombstones, sealedFiles } from '../db/schema'
+import { filePrefix } from '@protocol/schemas/sealed-files'
 import type { BlobListPage, BlobStorage } from '../types'
 import { BlobStoreTimeoutError } from '../lib/blob-deadline'
 import { ServiceError } from './service-error'
@@ -59,8 +60,12 @@ export interface DeletionOutcome<Id extends string> {
   held: Partial<Record<DeletionStep, number>>
 }
 
-/** Where file blobs live. One bucket, keyed `files/<file id>/…` (no hub prefix yet). */
-const ORPHAN_PREFIX = 'files/'
+/**
+ * The two places file blobs live in the one bucket, which the orphan report walks in this order:
+ * `files/<file id>/…` (legacy) and `hubs/<hub>/files/<file id>/…` (sealed v2, `segmentKey`).
+ */
+const ORPHAN_PREFIXES = { files: 'files/', sealed: 'hubs/' } as const
+const SEALED_FILE_KEY = /^hubs\/([^/]+)\/files\/([^/]+)\//
 
 /** An orphan younger than this is left alone: an upload mid-flight has no row yet (spec R8). */
 export const ORPHAN_MIN_AGE_MS = 7 * 24 * 60 * 60 * 1000
@@ -75,6 +80,14 @@ export interface OrphanScan {
 }
 
 type BlobObject = BlobListPage['objects'][number]
+
+/** A report cursor is `<which prefix>:<the store's cursor within it>`. */
+function parseOrphanCursor(cursor?: string): { space: keyof typeof ORPHAN_PREFIXES; after?: string } {
+  if (cursor === undefined) return { space: 'files' }
+  const [, space, after] = /^(files|sealed):(.*)$/s.exec(cursor) ?? []
+  if (space !== 'files' && space !== 'sealed') throw new ServiceError(400, 'Unknown orphan report cursor')
+  return { space, after: after || undefined }
+}
 
 export interface DeletionServiceDeps {
   /** Object storage. Without it a subject with blobs is held, never reported deleted. */
@@ -192,32 +205,63 @@ export class DeletionService {
   // ---------------------------------------------------------------------------
 
   /**
-   * One page of the orphan report: the blobs under `files/` whose file id no
-   * `files` row names. Bounded and paginated — the store is listed a page at a
-   * time, never whole. Reports counts and bytes; it deletes nothing. A blob is
-   * `deletable` only once it is older than {@link ORPHAN_MIN_AGE_MS}, so an
-   * upload whose row is not yet written is never collected.
+   * One page of the orphan report: the blobs under one of {@link ORPHAN_PREFIXES}
+   * whose file the database does not name. Bounded and paginated — the store is
+   * listed a page at a time, never whole, and the cursor carries on from the
+   * legacy prefix to the sealed one. Reports counts and bytes; it deletes
+   * nothing. A blob is `deletable` only once it is older than
+   * {@link ORPHAN_MIN_AGE_MS}, so an upload whose row is not yet written is never
+   * collected.
    */
   async scanOrphans(opts: { cursor?: string; limit?: number } = {}): Promise<OrphanScan> {
     const blobs = this.deps.blobs
     if (!blobs) throw new ServiceError(503, 'Object storage is not configured')
-    const page = await blobs.list(ORPHAN_PREFIX, { cursor: opts.cursor, limit: opts.limit ?? 500 })
-    const idOf = (key: string) => key.slice(ORPHAN_PREFIX.length).split('/')[0]
-    const ids = [...new Set(page.objects.map((o) => idOf(o.key)))]
-    const known = new Set<string>()
-    for (let i = 0; i < ids.length; i += 1000) {
-      const rows = await this.db.select({ id: files.id }).from(files).where(inArray(files.id, ids.slice(i, i + 1000)))
-      for (const r of rows) known.add(r.id)
-    }
+    const { space, after } = parseOrphanCursor(opts.cursor)
+    const page = await blobs.list(ORPHAN_PREFIXES[space], { cursor: after, limit: opts.limit ?? 500 })
+    const orphans = space === 'files' ? await this.unnamedLegacy(page.objects) : await this.unnamedSealed(page.objects)
     const youngest = Date.now() - ORPHAN_MIN_AGE_MS
-    const orphans = page.objects.filter((o) => !known.has(idOf(o.key)))
     return {
       scanned: page.objects.length,
       orphans,
       orphanBytes: orphans.reduce((n, o) => n + o.size, 0),
       deletable: orphans.filter((o) => o.lastModified.getTime() < youngest),
-      nextCursor: page.nextCursor,
+      nextCursor: page.nextCursor ? `${space}:${page.nextCursor}` : space === 'files' ? 'sealed:' : undefined,
     }
+  }
+
+  /** The legacy blobs whose file id no `files` row names. */
+  private async unnamedLegacy(objects: BlobObject[]): Promise<BlobObject[]> {
+    const idOf = (o: BlobObject) => o.key.slice(ORPHAN_PREFIXES.files.length).split('/')[0]
+    const rows = await this.db.select({ id: files.id }).from(files).where(inArray(files.id, [...new Set(objects.map(idOf))]))
+    const known = new Set(rows.map((r) => r.id))
+    return objects.filter((o) => !known.has(idOf(o)))
+  }
+
+  /**
+   * The sealed blobs whose hub and file id neither a `sealed_files` row nor a
+   * tombstone names (a tombstoned prefix is the collector's to delete). A key
+   * under `hubs/` that is not a file's is never an orphan.
+   */
+  private async unnamedSealed(objects: BlobObject[]): Promise<BlobObject[]> {
+    const fileBlobs = objects.flatMap((object) => {
+      const [, hubId, fileId] = SEALED_FILE_KEY.exec(object.key) ?? []
+      return hubId && fileId ? [{ object, hubId, fileId }] : []
+    })
+    const ids = [...new Set(fileBlobs.map((b) => b.fileId))]
+    // One statement, so one snapshot: a delete moves a file's name from its row
+    // to a tombstone, and two reads could miss it in both.
+    const named = await this.db
+      .select({ hubId: sealedFiles.hubId, fileId: sealedFiles.id })
+      .from(sealedFiles)
+      .where(inArray(sealedFiles.id, ids))
+      .union(
+        this.db
+          .select({ hubId: sealedFileTombstones.hubId, fileId: sealedFileTombstones.fileId })
+          .from(sealedFileTombstones)
+          .where(inArray(sealedFileTombstones.fileId, ids)),
+      )
+    const known = new Set(named.map((n) => filePrefix(n.hubId, n.fileId)))
+    return fileBlobs.filter((b) => !known.has(filePrefix(b.hubId, b.fileId))).map((b) => b.object)
   }
 
   /**

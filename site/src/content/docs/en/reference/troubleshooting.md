@@ -14,28 +14,30 @@ This guide covers common issues and their solutions across all Llamenos deployme
 
 **Missing environment variables:**
 
-Docker Compose validates all services at startup, even profiled ones. If you see errors about missing variables, make sure your `.env` file includes all required values:
+Docker Compose refuses to start when a required variable is missing. `deploy/docker/first-run.sh` generates every required secret; if you wrote `.env` by hand, make sure it includes:
 
 ```bash
 # Required in .env for Docker Compose
 PG_PASSWORD=your_postgres_password
 STORAGE_ACCESS_KEY=your_rustfs_access_key
 STORAGE_SECRET_KEY=your_rustfs_secret_key
-HMAC_SECRET=your_hmac_secret
-ARI_PASSWORD=your_ari_password       # Required even if not using Asterisk
-BRIDGE_SECRET=your_bridge_secret     # Required even if not using Asterisk
-ADMIN_PUBKEY=your_admin_hex_pubkey
+HMAC_SECRET=your_hmac_secret          # three different 64-hex values:
+SERVER_KEK=your_server_kek            #   HMAC_SECRET, SERVER_KEK, SERVER_SECRET
+SERVER_SECRET=your_server_secret
+ADMIN_PUBKEY=your_admin_ed25519_hex_pubkey
+ADMIN_DECRYPTION_PUBKEY=your_admin_x25519_hex_pubkey
+WEBHOOK_BASE_URL=https://hotline.yourorg.com
 ```
 
-Even if you are not using the Asterisk bridge, Docker Compose validates its service definition and requires `ARI_PASSWORD` and `BRIDGE_SECRET` to be set.
+Each optional profile has its own required secrets (for example `ARI_PASSWORD` and `BRIDGE_SECRET` for `asterisk`); a profile's preflight check names any that are missing.
 
 **Port conflicts:**
 
 If a port is already in use, check which process holds it:
 
 ```bash
-# Check what's using port 8787 (Worker)
-sudo lsof -i :8787
+# Check what's using port 3000 (app)
+sudo lsof -i :3000
 
 # Check what's using port 5432 (PostgreSQL)
 sudo lsof -i :5432
@@ -54,66 +56,11 @@ If the app cannot connect to PostgreSQL:
 - Check that the PostgreSQL container is healthy: `docker compose ps`
 - If the password was changed, you may need to remove the volume and recreate: `docker compose down -v && docker compose up -d`
 
-### Strfry relay not connecting
-
-The WebSocket relay is a core service, not optional. If the relay is not running:
-
-```bash
-# Check relay status
-docker compose logs WebSocket relay
-
-# Restart the relay
-docker compose restart WebSocket relay
-```
-
-If the relay fails to start, check for port 7777 conflicts or insufficient permissions on the data directory.
-
 ### RustFS / S3 storage errors
 
 - Verify `STORAGE_ACCESS_KEY` and `STORAGE_SECRET_KEY` are correct
 - Check that the RustFS container is running: `docker compose ps rustfs`
 - Access the RustFS console at `http://localhost:9001` to verify bucket creation
-
-## Cloudflare deployment issues
-
-### Durable Object errors
-
-**"Durable Object not found" or binding errors:**
-
-- Run `bun run deploy` (never `wrangler deploy` directly) to ensure DO bindings are correct
-- Check `wrangler.jsonc` for correct DO class names and bindings
-- After adding a new DO, you must deploy before it becomes available
-
-**DO storage limits:**
-
-Cloudflare Durable Objects have a 128 KB limit per key-value pair. If you see storage errors:
-
-- Ensure note content is not exceeding the limit (very large notes with many attachments)
-- Check that ECIES envelopes are not being duplicated
-
-### Worker errors (500 responses)
-
-Check Worker logs:
-
-```bash
-bunx wrangler tail
-```
-
-Common causes:
-- Missing secrets (use `bunx wrangler secret list` to verify)
-- Incorrect `ADMIN_PUBKEY` format (must be 64 hex characters, no `npub` prefix)
-- Rate limiting on free tier (1,000 requests/minute on Workers Free)
-
-### Deployment fails with "Pages deploy" errors
-
-Never run `wrangler pages deploy` or `wrangler deploy` directly. Always use the root `package.json` scripts:
-
-```bash
-bun run deploy          # Deploy everything (app + marketing site)
-bun run deploy:site     # Deploy marketing site only
-```
-
-Running `wrangler pages deploy dist` from the wrong directory deploys the Vite app build to Pages instead of the Astro site, breaking the marketing site with 404 errors.
 
 ## Desktop app issues
 

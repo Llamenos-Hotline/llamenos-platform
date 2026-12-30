@@ -55,7 +55,6 @@ const WIDE_TEST_FILES: readonly string[] = [
   'ci-tooling-inputs.test.ts',
   'ci-consolidation.test.ts',
   'ios-isolation.test.ts',
-  'crypto-review.test.ts',
   'grant-exclusion-exceptions.test.ts',
   'lane-coverage.test.ts',
   'route.test.ts',

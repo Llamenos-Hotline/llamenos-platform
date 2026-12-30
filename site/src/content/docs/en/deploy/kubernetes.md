@@ -27,9 +27,15 @@ This guide covers deploying Llamenos to a Kubernetes cluster using the official 
 helm install llamenos deploy/helm/llamenos/ \
   --set app.image.repository=YOUR_REGISTRY/llamenos \
   --set app.env.WEBHOOK_BASE_URL=https://hotline.yourdomain.com \
+  --set app.env.CORS_ALLOWED_ORIGINS=https://hotline.yourdomain.com \
+  --set 'app.trustedProxyAddresses={YOUR_INGRESS_POD_CIDR}' \
+  --set app.env.WEBHOOK_IP_ALLOWLIST=disabled \
   --set secrets.postgresPassword=YOUR_PG_PASSWORD \
   --set secrets.hmacSecret=YOUR_HMAC_HEX \
   --set secrets.serverSecret=YOUR_SERVER_SECRET_HEX \
+  --set secrets.serverKek=YOUR_SERVER_KEK_HEX \
+  --set secrets.banHashKey=YOUR_BAN_HASH_KEY_HEX \
+  --set secrets.messagingHashKey=YOUR_MESSAGING_HASH_KEY_HEX \
   --set postgres.host=YOUR_PG_HOST \
   --set rustfs.credentials.accessKey=your-access-key \
   --set rustfs.credentials.secretKey=your-secret-key \
@@ -51,6 +57,10 @@ app:
     repository: YOUR_REGISTRY/llamenos   # required — no default, see above
     tag: "1.0.0"
     pullPolicy: IfNotPresent
+  # The addresses or CIDRs your ingress controller's pods connect from. X-Forwarded-For is
+  # believed only from these peers (the chart refuses to render without them).
+  trustedProxyAddresses:
+    - YOUR_INGRESS_POD_CIDR   # e.g. 10.42.0.0/16
   replicas: 1   # the only supported value — see the single-replica note above
   resources:
     requests:
@@ -63,6 +73,10 @@ app:
     HOTLINE_NAME: "Your Hotline"
     ENVIRONMENT: "production"
     WEBHOOK_BASE_URL: "https://hotline.yourdomain.com"
+    CORS_ALLOWED_ORIGINS: "https://hotline.yourdomain.com"
+    # Explicit signature-only posture for this example. To enforce source IPs,
+    # leave this empty and configure app.webhookIps with provider-published CIDRs.
+    WEBHOOK_IP_ALLOWLIST: "disabled"
 
 postgres:
   host: my-rds-instance.region.rds.amazonaws.com
@@ -75,6 +89,12 @@ secrets:
   postgresPassword: "your-strong-password"
   hmacSecret: "64-hex-chars-hmac-signing-key"
   serverSecret: "64-hex-chars-server-secret"
+  serverKek: "64-hex-chars-server-key-encryption-key"
+  banHashKey: "64-hex-chars-ban-hash-key"
+  messagingHashKey: "64-hex-chars-messaging-hash-key"
+  # Every hex secret above is `openssl rand -hex 32` and must differ from the
+  # others. Keep an offline copy of banHashKey and messagingHashKey: they cannot
+  # be regenerated, and the app refuses to boot on a different ban key.
   # Telephony (at least one required for voice):
   # twilioAccountSid: ""
   # twilioAuthToken: ""
@@ -222,20 +242,67 @@ spec:
     - secretKey: server-secret
       remoteRef:
         key: llamenos/server-secret
+    - secretKey: server-kek
+      remoteRef:
+        key: llamenos/server-kek
     - secretKey: rustfs-access-key
       remoteRef:
         key: llamenos/rustfs-access-key
     - secretKey: rustfs-secret-key
       remoteRef:
         key: llamenos/rustfs-secret-key
+---
+# The ban hash key lives in a Secret of its own (key: ban-hash-key)
+apiVersion: external-secrets.io/v1beta1
+kind: ExternalSecret
+metadata:
+  name: llamenos-ban-hash-key
+  namespace: llamenos
+spec:
+  refreshInterval: 1h
+  secretStoreRef:
+    name: my-secret-store
+    kind: ClusterSecretStore
+  target:
+    name: llamenos-ban-hash-key
+    creationPolicy: Owner
+  data:
+    - secretKey: ban-hash-key
+      remoteRef:
+        key: llamenos/ban-hash-key
+---
+# So does the messaging hash key (key: messaging-hash-key)
+apiVersion: external-secrets.io/v1beta1
+kind: ExternalSecret
+metadata:
+  name: llamenos-messaging-hash-key
+  namespace: llamenos
+spec:
+  refreshInterval: 1h
+  secretStoreRef:
+    name: my-secret-store
+    kind: ClusterSecretStore
+  target:
+    name: llamenos-messaging-hash-key
+    creationPolicy: Owner
+  data:
+    - secretKey: messaging-hash-key
+      remoteRef:
+        key: llamenos/messaging-hash-key
 ```
+
+The ban hash key and the messaging hash key are not part of `llamenos-secrets`. The chart mounts each from its own Secret as a file (`/run/secrets/ban-hash-key` and `/run/secrets/messaging-hash-key`), never as an environment variable. Each Secret holds 64 hex characters (`openssl rand -hex 32`), and the values must differ from each other and from every other secret.
 
 ### 2. Reference in Helm values
 
 ```yaml
 secrets:
   existingSecret: llamenos-secrets
+  existingBanHashKeySecret: llamenos-ban-hash-key
+  existingMessagingHashKeySecret: llamenos-messaging-hash-key
 ```
+
+When `existingBanHashKeySecret` or `existingMessagingHashKeySecret` is empty, the chart creates that Secret itself from `secrets.banHashKey` or `secrets.messagingHashKey`, and fails to render with a `required` error if the value is empty. Setting `existingSecret` alone does not satisfy either one. Keep an offline copy of both keys: the chart does not back them up, losing the ban key loses every ban, and losing the messaging key splits every returning contact into a new thread.
 
 Alternatively, create the secret manually and reference it the same way:
 
@@ -244,8 +311,15 @@ kubectl create secret generic llamenos-secrets \
   --from-literal=postgres-password=your_password \
   --from-literal=hmac-secret=your_hmac_hex \
   --from-literal=server-secret=your_server_secret_hex \
+  --from-literal=server-kek=your_server_kek_hex \
   --from-literal=rustfs-access-key=your_key \
   --from-literal=rustfs-secret-key=your_secret
+
+kubectl create secret generic llamenos-ban-hash-key \
+  --from-literal=ban-hash-key=your_ban_hash_key_hex
+
+kubectl create secret generic llamenos-messaging-hash-key \
+  --from-literal=messaging-hash-key=your_messaging_hash_key_hex
 ```
 
 ## Prometheus monitoring
@@ -316,7 +390,9 @@ kubectl logs -l app.kubernetes.io/instance=llamenos -c app -f
 | `app.port` | Application port | `3000` |
 | `app.replicas` | Pod replicas — the chart refuses any value other than `1` | `1` |
 | `app.resources` | CPU/memory requests and limits | `{}` |
-| `app.env` | Extra environment variables (`WEBHOOK_BASE_URL` required when `ENVIRONMENT` is `production`) | `{}` |
+| `app.env` | Extra environment variables (`WEBHOOK_BASE_URL` and `CORS_ALLOWED_ORIGINS` required when `ENVIRONMENT` is `production`; `CORS_ALLOWED_ORIGINS` takes plain `https://host` origins: no wildcard, `null`, path or trailing slash) | `{}` |
+| `app.trustProxyHeaders` | Believe `X-Forwarded-For` for the client address. A boolean only: the chart refuses a string such as `"false"`, which Helm would read as true | `true` |
+| `app.trustedProxyAddresses` | Required while `app.trustProxyHeaders` is true: the addresses or CIDRs your ingress controller's pods connect from. The header is believed only from these peers | `[]` |
 
 ### PostgreSQL
 
@@ -341,6 +417,10 @@ kubectl logs -l app.kubernetes.io/instance=llamenos -c app -f
 | `secrets.twilioAuthToken` | Twilio Auth Token | `""` |
 | `secrets.twilioPhoneNumber` | Twilio phone number (E.164) | `""` |
 | `secrets.existingSecret` | Use an existing Kubernetes Secret | `""` |
+| `secrets.banHashKey` | Ban-list hash key — 64 hex chars (required unless `existingBanHashKeySecret` is set) | `""` |
+| `secrets.existingBanHashKeySecret` | Existing Secret carrying a `ban-hash-key` key | `""` |
+| `secrets.messagingHashKey` | Messaging-thread hash key — 64 hex chars (required unless `existingMessagingHashKeySecret` is set) | `""` |
+| `secrets.existingMessagingHashKeySecret` | Existing Secret carrying a `messaging-hash-key` key | `""` |
 
 > **Tip**: For production, use `secrets.existingSecret` with External Secrets Operator, Sealed Secrets, or Vault.
 
@@ -508,7 +588,7 @@ kubectl logs -l app.kubernetes.io/instance=llamenos -c app --previous
 kubectl describe pod -l app.kubernetes.io/instance=llamenos
 ```
 
-Common causes: missing secrets (`hmacSecret`, `serverSecret`), missing `app.env.WEBHOOK_BASE_URL`, PostgreSQL unreachable, RustFS not ready.
+Common causes: missing secrets (`hmacSecret`, `serverSecret`), missing `app.env.WEBHOOK_BASE_URL` or `app.env.CORS_ALLOWED_ORIGINS`, PostgreSQL unreachable, RustFS not ready.
 
 ### Database connection errors
 

@@ -47,7 +47,7 @@ import { storedInvite } from '../helpers/signed-invite'
 const DATABASE_URL = requireDatabaseUrl()
 
 const db = createDatabase(DATABASE_URL)
-const identity = new IdentityService(db, undefined, 'a'.repeat(64))
+const identity = new IdentityService(db, undefined, 'a'.repeat(64), '1a'.repeat(32))
 // This file is about WHO may invite. The crate's verdict on the inviter's signed
 // record is hub-invite-signing.test.ts's, against a real chain; the chains here
 // are one fabricated link, so the two methods that verify
@@ -56,7 +56,7 @@ const hubChain = Object.create(new HubChainService(db, new GroupKeysService(db))
   verifyInvite: { value: async () => undefined },
   catalogVersion: { value: async () => CATALOG_VERSION },
 }) as HubChainService
-const svc = { identity, ...createSettingsDomain(db), audit: new AuditService(db), hubChain }
+const svc = { identity, ...createSettingsDomain(db, undefined, '1a'.repeat(32)), audit: new AuditService(db), hubChain }
 
 const ALL_ROLES: Role[] = DEFAULT_ROLES.map(r => ({
   ...r,

@@ -25,7 +25,7 @@ import type { MessagingChannelType, FileKeyEnvelope, FileOwner } from '@shared/t
 import type { RecipientEnvelope } from '@shared/types'
 import { sealConversationContact, openConversationContact } from '../lib/crypto'
 import { GroupKeysService, V2RejectedError } from './group-keys'
-import { holdHubForKeyWrite, lockHubChainShared } from './hub-chain'
+import { assertHubNotShredded, holdHubForKeyWrite, lockHubChainShared } from './hub-chain'
 import { ServiceError } from './service-error'
 import type { HpkeRecipientPubkey } from '../lib/hpke-recipient'
 import { hpkeRecipientPubkey } from '../lib/hpke-recipient'
@@ -514,10 +514,11 @@ export class ConversationsService {
     // caller's transaction to commit: an assignment racing an erasure either
     // reads the status it commits, or is released by the erasure that waits.
     const [account] = await db.select({ status: users.status, active: users.active }).from(users).where(eq(users.pubkey, assignee)).for('share')
-    if (account?.status === 'erased') {
+    // No row is not "fine": an erasure that deleted the account leaves none (#3672).
+    if (!account || account.status === 'erased') {
       throw new ServiceError(409, 'The assignee\'s account has been erased', 'assignee_erased')
     }
-    if (account && !account.active) {
+    if (!account.active) {
       throw new ServiceError(409, 'The assignee\'s account is deactivated', 'assignee_deactivated')
     }
     const status = await this.keys.threadAssignee(hubId, assignee, db)
@@ -542,11 +543,13 @@ export class ConversationsService {
    */
   async threadHolders(hubId: string, channelType: string, candidates: readonly string[]): Promise<string[]> {
     if (candidates.length === 0) return []
-    const unavailable = new Set(
+    // A candidate with no user row is unavailable too: an account deleted by an erasure has none (#3672).
+    const available = new Set(
       (await this.db.select({ pubkey: users.pubkey }).from(users)
-        .where(and(inArray(users.pubkey, [...candidates]), or(eq(users.status, 'erased'), eq(users.active, false)))))
+        .where(and(inArray(users.pubkey, [...candidates]), ne(users.status, 'erased'), eq(users.active, true))))
         .map(r => r.pubkey),
     )
+    const unavailable = new Set(candidates.filter(c => !available.has(c)))
     const statuses = await this.keys.threadAssignees(hubId, candidates.filter(c => !unavailable.has(c)))
     const ready = candidates.filter(c => statuses.get(c) === 'ready')
     if (hasRespondersGroup(channelType) || ready.length === 0) return ready
@@ -1655,17 +1658,35 @@ export class ConversationsService {
       .where(and(eq(files.id, id), eq(files.status, 'assembling')))
   }
 
-  /** Mark an upload complete; returns the completion time it recorded. */
+  /**
+   * Refuse an upload step on a shredded hub (`hub_shredded`) before it stores
+   * anything (#3666). Not a lock: {@link markFileComplete} is the step the shred races.
+   */
+  async assertHubAcceptsUploads(hubId: string): Promise<void> {
+    await assertHubNotShredded(this.db, hubId)
+  }
+
+  /**
+   * Mark an upload complete; returns the completion time it recorded. Takes the
+   * hub's lock first and refuses a shredded hub (`hub_shredded`), so a file whose
+   * mirror was written while a shred ran is either complete before the shred
+   * starts, and cleared by it, or refused here — and the route deletes what it
+   * stored (#3666).
+   */
   async markFileComplete(id: string): Promise<Date> {
     const completedAt = new Date()
-    const [row] = await this.db
-      .update(files)
-      .set({ status: 'complete', completedAt })
-      .where(and(eq(files.id, id), eq(files.status, 'assembling')))
-      .returning({ id: files.id })
+    return this.db.transaction(async (tx) => {
+      const [file] = await tx.select({ hubId: files.hubId }).from(files).where(eq(files.id, id))
+      if (file?.hubId) await holdHubForKeyWrite(tx, file.hubId)
+      const [row] = await tx
+        .update(files)
+        .set({ status: 'complete', completedAt })
+        .where(and(eq(files.id, id), eq(files.status, 'assembling')))
+        .returning({ id: files.id })
 
-    if (!row) throw new ServiceError(404, 'File not found')
-    return completedAt
+      if (!row) throw new ServiceError(404, 'File not found')
+      return completedAt
+    })
   }
 
   async addFileRecipient(

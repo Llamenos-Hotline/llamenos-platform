@@ -53,7 +53,7 @@ import { requireDatabaseUrl } from '../helpers/database-url'
 const DATABASE_URL = requireDatabaseUrl()
 
 const db = createDatabase(DATABASE_URL)
-const erasure = new ErasureService(db)
+const erasure = new ErasureService(db, undefined, '1a'.repeat(32))
 const conversationsService = new ConversationsService(db)
 const settings = createSettingsDomain(db)
 // The messaging hash key: the subscribe keyword clears the sender's opt-out record, which is keyed by it.

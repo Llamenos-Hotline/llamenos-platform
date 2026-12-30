@@ -168,8 +168,6 @@ export function platformsFor(labels: unknown): [string, string][] {
     if (/ARM64|macos-latest|macos-1[4-9]\b|macos-2\d\b/.test(text)) return [['Darwin', 'arm64']]
   }
   if (/ubuntu|linux/i.test(text)) return /arm/i.test(text) ? [['Linux', 'aarch64']] : [['Linux', 'x86_64']]
-  // A self-hosted box whose labels name no OS (fleet-review): either Linux arch.
-  if (/self-hosted/.test(text) && !/macos|windows/i.test(text)) return [['Linux', 'x86_64'], ['Linux', 'aarch64']]
   throw new Error(`no platform mapping for runs-on ${text}; add it here and pin its archive in install.sh`)
 }
 
@@ -290,8 +288,10 @@ describe('CI installs Bun only from the pinned, checksum-verified release asset 
     // Hosted Linux, the Macs (self-hosted and hosted) and the Windows legs.
     expect([...seen].sort()).toEqual(expect.arrayContaining(['bun-darwin-aarch64.zip', 'bun-linux-x64.zip', 'bun-windows-x64.zip']))
     expect(missing, 'runners whose archive install.sh does not pin').toEqual([])
-    // Nothing pinned that no runner could use, beyond the two self-hosted fallbacks.
-    const unused = [...pins.keys()].filter((a) => !seen.has(a) && a !== 'bun-darwin-x64.zip')
+    // Nothing pinned that no runner could use, beyond the two self-hosted
+    // fallbacks install.sh names (boxes whose labels do not name the arch).
+    const SELF_HOSTED_FALLBACKS = ['bun-darwin-x64.zip', 'bun-linux-aarch64.zip']
+    const unused = [...pins.keys()].filter((a) => !seen.has(a) && !SELF_HOSTED_FALLBACKS.includes(a))
     expect(unused, 'pinned archives no runner maps to — drop them or map the runner').toEqual([])
   })
 

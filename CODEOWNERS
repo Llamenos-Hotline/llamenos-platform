@@ -6,9 +6,9 @@
 # Policy (#2825, superseding #615's "only these paths need review"): EVERY
 # path has an owner. A path no rule matches gets no auto-requested reviewer,
 # and on a PR `llamenos-auto` authors — the intended model, with
-# `rhonda-rodododo` reviewing as code owner — that auto-request is what asks
-# for the fleet review (`reviewTriggerLogins`, orchestrator/src/ci.ts: GitHub
-# refuses to request a PR's own author). #2805 (`deploy/docker/`) and #2824
+# `rhonda-rodododo` reviewing as code owner — that auto-request is the only
+# thing that asks a code owner to approve (GitHub refuses to request a PR's
+# own author). #2805 (`deploy/docker/`) and #2824
 # (root `CLAUDE.md`, zero pending reviewers) sat BLOCKED on unowned paths.
 # #615's opposite rule — "no catch-all, or
 # every PR is gated again" — dates from when PRs merged on green checks alone;
@@ -40,7 +40,7 @@
 # dependency bumps (Dependabot PRs touching .github/workflows/) require
 # review, because a compromised or malicious action is a supply-chain vector.
 # Under the catch-all every Dependabot PR needs a code-owner approval:
-# dependabot-review-request.yml asks the fleet reviewer, whose review counts.
+# the required code-owner approval of the PR's last push is what clears it.
 
 # ─── Every path ────────────────────────────────────────────────────────
 # MUST stay the first rule (last match wins — anywhere else it would override

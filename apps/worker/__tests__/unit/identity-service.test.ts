@@ -9,6 +9,9 @@ import { openUserName, openUserPhone, sealInviteContact, sealUserName } from '..
 // Deriving a registrant's cached hub roles from the verified chains (#3133) is
 // covered against real PostgreSQL in integration-bun/hub-chain-append.test.ts;
 // here it is the call createUser must make inside its transaction.
+// Whether a key was erased is read from `erased_actors`, which these table-keyed db stubs do not model;
+// the refusal is proved against PostgreSQL in integration-gated/erased-key-creation.test.ts (#4185).
+vi.mock('../../services/erased-actors', () => ({ assertKeyNotErased: vi.fn().mockResolvedValue(undefined) }))
 vi.mock('../../services/hub-chain', () => ({ cacheChainRolesOfRegistrant: vi.fn().mockResolvedValue(undefined) }))
 
 /** SERVER_KEK the service under test seals phones and tokens with (#2181). */

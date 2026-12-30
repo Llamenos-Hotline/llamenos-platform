@@ -61,4 +61,6 @@ services:
       # No reverse proxy in front of the app in this topology (Caddy is not
       # started), so the app must not trust client-supplied forwarding headers.
       - TRUST_PROXY_HEADERS=false
+      # Not development, so no localhost escape hatch: name the origin the suite runs from.
+      - "CORS_ALLOWED_ORIGINS=${CORS_ALLOWED_ORIGINS:-http://localhost:${E2E_APP_PORT:-13000}}"
       - "WEBHOOK_BASE_URL=${WEBHOOK_BASE_URL:-http://localhost:13000}"

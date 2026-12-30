@@ -50,8 +50,8 @@ import { seedHubRolesCache } from '../helpers/hub-roles-cache'
 const DATABASE_URL = requireDatabaseUrl()
 
 const db = createDatabase(DATABASE_URL)
-const identity = new IdentityService(db)
-const settings = createSettingsDomain(db)
+const identity = new IdentityService(db, undefined, undefined, '1a'.repeat(32))
+const settings = createSettingsDomain(db, undefined, '1a'.repeat(32))
 const audit = new AuditService(db)
 const services = {
   identity,

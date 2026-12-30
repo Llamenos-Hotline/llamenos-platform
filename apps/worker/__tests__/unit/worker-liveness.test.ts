@@ -93,7 +93,7 @@ const DRIVERS: Record<SchedulerWorkerName, { start: () => void; stop: () => void
     stop: stopErasureExpiryWorker,
   },
   'envelope-revocation': {
-    start: () => startEnvelopeRevocationWorker({ erasureService: { getQueuedEnvelopeRevocationJobs: async () => [] } as never }),
+    start: () => startEnvelopeRevocationWorker({ erasureService: { claimEnvelopeRevocationJob: async () => null } as never }),
     stop: stopEnvelopeRevocationWorker,
   },
   'periodic-cleanup': {

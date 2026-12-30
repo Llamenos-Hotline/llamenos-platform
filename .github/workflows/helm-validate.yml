@@ -67,12 +67,15 @@ jobs:
       - name: helm template (every optional component enabled)
         run: helm template llamenos-ci "$CHART" -f "$CHART/ci-values.yaml" > /dev/null
 
+      # Proxy trust is on by default, and the chart refuses to render it without a
+      # trusted-proxy list (#4148), so this invocation names one (RFC 5737 range).
       - name: helm template (defaults only — rustfs/whisper/metrics stay disabled)
         run: |
           helm template llamenos-ci "$CHART" \
             --set app.image.repository=example.invalid/llamenos \
             --set app.env.WEBHOOK_BASE_URL=https://hotline.example.invalid \
             --set app.env.WEBHOOK_IP_ALLOWLIST=disabled \
+            --set app.env.CORS_ALLOWED_ORIGINS=https://app.hotline.example.invalid \
             --set secrets.postgresPassword=ci-placeholder \
             --set secrets.hmacSecret=0000000000000000000000000000000000000000000000000000000000000000 \
             --set secrets.serverSecret=1111111111111111111111111111111111111111111111111111111111111111 \
@@ -82,6 +85,7 @@ jobs:
             --set rustfs.credentials.accessKey=ci-placeholder \
             --set rustfs.credentials.secretKey=ci-placeholder \
             --set 'networkPolicy.ingressControllerLabels.app\.kubernetes\.io/name=traefik' \
+            --set 'app.trustedProxyAddresses={192.0.2.0/24}' \
             > /dev/null
 
       # The app runs as the numeric user the IMAGE pins (#3637). A Pod's
@@ -180,6 +184,67 @@ jobs:
             exit 1
           fi
           grep -q "is not a recognised value" /tmp/should-have-failed-allowlist-3.log
+
+      # Client address and CORS (#3584). The app keys per-client rate limits, the
+      # audit-log address and the webhook IP allowlist on X-Forwarded-For only while
+      # TRUST_PROXY_HEADERS is true, and the ingress controller is always in front
+      # of it, so the chart defaults it on. It believes the header only from the peers
+      # in TRUSTED_PROXY_ADDRESSES (#4148), which the chart requires while trust is on.
+      # CORS_ALLOWED_ORIGINS has no built-in default in the app, so production must
+      # name it and the chart refuses to render without it.
+      - name: Verify the chart trusts the ingress's forwarded address by default, and can be switched off
+        run: |
+          helm template llamenos-ci "$CHART" -f "$CHART/ci-values.yaml" > /tmp/proxy-on.yaml
+          grep -A1 'name: TRUST_PROXY_HEADERS' /tmp/proxy-on.yaml | grep -q 'value: "true"'
+          # The header is believed only from the listed proxy addresses.
+          grep -A1 'name: TRUSTED_PROXY_ADDRESSES' /tmp/proxy-on.yaml | grep -q 'value: "192.0.2.0/24"'
+          # Null deletes the key, exactly as --reuse-values from a chart that never
+          # had it does. The chart default must apply, not Helm's falsy zero value.
+          helm template llamenos-ci "$CHART" -f "$CHART/ci-values.yaml" \
+            --set app.trustProxyHeaders=null > /tmp/proxy-reused.yaml
+          grep -A1 'name: TRUST_PROXY_HEADERS' /tmp/proxy-reused.yaml | grep -q 'value: "true"'
+          helm template llamenos-ci "$CHART" -f "$CHART/ci-values.yaml" \
+            --set app.trustProxyHeaders=false > /tmp/proxy-off.yaml
+          grep -A1 'name: TRUST_PROXY_HEADERS' /tmp/proxy-off.yaml | grep -q 'value: "false"'
+          # Off, there is no proxy to name.
+          ! grep -q 'name: TRUSTED_PROXY_ADDRESSES' /tmp/proxy-off.yaml
+
+      # A string is not a boolean: Helm reads "false" as truthy, so --set-string or a
+      # quoted value would turn proxy trust ON while the operator meant off (#4148).
+      # Every non-boolean, non-null value must fail the render.
+      - name: Verify the chart refuses a non-boolean app.trustProxyHeaders
+        run: |
+          for bad in '--set-string app.trustProxyHeaders=false' '--set-string app.trustProxyHeaders=true' '--set app.trustProxyHeaders=0' '--set app.trustProxyHeaders=yes' '--set-string app.trustProxyHeaders='; do
+            # shellcheck disable=SC2086
+            if helm template llamenos-ci "$CHART" -f "$CHART/ci-values.yaml" $bad \
+              > /tmp/should-have-failed-trust.yaml 2>/tmp/should-have-failed-trust.log; then
+              echo "::error::helm template accepted '$bad' for app.trustProxyHeaders — a non-boolean must be refused (#4148)."
+              exit 1
+            fi
+            grep -q "app.trustProxyHeaders must be a boolean" /tmp/should-have-failed-trust.log
+          done
+
+      - name: Verify the chart requires the proxy addresses while it trusts the proxy header
+        run: |
+          if helm template llamenos-ci "$CHART" -f "$CHART/ci-values.yaml" \
+            --set app.trustedProxyAddresses=null > /tmp/should-have-failed-proxies.yaml 2>/tmp/should-have-failed-proxies.log; then
+            echo "::error::helm template succeeded with proxy trust on and no app.trustedProxyAddresses — the app refuses to boot that way (#4148)."
+            exit 1
+          fi
+          grep -q "app.trustedProxyAddresses is required" /tmp/should-have-failed-proxies.log
+          # Trust off needs no list.
+          helm template llamenos-ci "$CHART" -f "$CHART/ci-values.yaml" \
+            --set app.trustProxyHeaders=false --set app.trustedProxyAddresses=null > /dev/null
+
+      - name: Verify the chart renders CORS_ALLOWED_ORIGINS and refuses production without it
+        run: |
+          grep -A1 'name: CORS_ALLOWED_ORIGINS' /tmp/proxy-on.yaml | grep -q 'value: "https://app.hotline.example.invalid"'
+          if helm template llamenos-ci "$CHART" -f "$CHART/ci-values.yaml" \
+            --set app.env.CORS_ALLOWED_ORIGINS= > /tmp/should-have-failed-cors.yaml 2>/tmp/should-have-failed-cors.log; then
+            echo "::error::helm template succeeded in production with no app.env.CORS_ALLOWED_ORIGINS — the app refuses to boot without it (#3584)."
+            exit 1
+          fi
+          grep -q "app.env.CORS_ALLOWED_ORIGINS is required" /tmp/should-have-failed-cors.log
 
       # D6 (#2171): each key has one role and the chart must never render an
       # empty one. serverKek lands in the "-secrets" Secret, banHashKey and

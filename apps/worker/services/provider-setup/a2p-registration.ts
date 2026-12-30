@@ -329,6 +329,11 @@ export class A2pRegistrationService {
     return this.toPublic(row)
   }
 
+  /** The hub a registration belongs to, for the caller to be authorized in. */
+  async getRegistrationHubId(registrationId: string): Promise<string> {
+    return (await this.loadRow(registrationId)).hubId
+  }
+
   /**
    * Get the current A2P registration for a hub, if any.
    */

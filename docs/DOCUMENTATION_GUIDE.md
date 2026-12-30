@@ -7,7 +7,7 @@ This guide explains the structure of the `docs/` directory and where to find (or
 ### `docs/protocol/`
 Authoritative cross-platform wire format, crypto, API, and permission specification.
 - `PROTOCOL.md` — the canonical protocol spec; all platforms implement this
-- `llamenos-protocol.md` — supplementary protocol notes
+- `llamenos-protocol.md` — deprecated v1 (nsec/ECIES) spec, historical reference only
 
 ### `docs/superpowers/specs/`
 Current feature specifications, written during the brainstorming → spec phase.

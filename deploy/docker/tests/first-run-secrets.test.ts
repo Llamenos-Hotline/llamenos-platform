@@ -27,6 +27,7 @@ const NOT_GENERATED = [
   'ADMIN_PUBKEY',
   'API_DOMAIN',
   'APP_DOMAIN',
+  'CORS_ALLOWED_ORIGINS', // Compose derives it from DOMAIN (APP_DOMAIN with the production overlay)
   'CRYPTO_DOMAIN',
   'DOWNLOADS_DOMAIN',
   'DATABASE_URL', // built by Compose from PG_PASSWORD

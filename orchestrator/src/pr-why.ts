@@ -64,14 +64,15 @@
  *    merge. GitHub gates on its own `statusCheckRollup`, which counts the
  *    latest run of each suite attached to the PR — so a newer PASS published
  *    in a suite GitHub does not attach (a `workflow_dispatch` of
- *    `fleet-review.yml`) leaves the older failing carrier counted, the rollup
+ *    a review workflow) leaves the older failing carrier counted, the rollup
  *    FAILURE and the PR BLOCKED (#3076, on #3032). Every required context is
  *    therefore compared against the rollup, and the two disagreeing is a
  *    named verdict: `stale-failing-carrier` when GitHub counts a failure the
  *    derived rule does not see, `rollup-disagrees` for any other split. GitHub's
  *    side is the one reported as gating; neither is ever silently preferred.
- *  - Review is GitHub's own (#3868): each writer's latest opinionated review
- *    against CODEOWNERS, given on a requested review. There is no review check.
+ *  - Review is GitHub's own (#3868, #4145): each writer's latest opinionated
+ *    review against CODEOWNERS. There is no review check and no review
+ *    workflow; a code owner approves the head by hand.
  */
 
 import { REPO, gh, describeGhFailure } from './gh.js'
@@ -83,7 +84,7 @@ import {
   carrierFromCheckRun, carrierFromCommitStatus, defaultMissingChecksDeps, diagnosePrHead, verdictFor,
   type Carrier, type HeadDiagnosis, type MissingChecksDeps, type RequiredContextDiagnosis, type RequiredVerdict,
 } from './missing-checks.js'
-import { QUEUE_CLEARED_LABEL, REVIEW_REQUEST_LOGIN, laneIdFromBranch, reviewTriggerLogins } from './ci.js'
+import { QUEUE_CLEARED_LABEL, laneIdFromBranch } from './ci.js'
 import { parseQueueBranch } from './queue-sweep.js'
 
 // ---------------------------------------------------------------------------
@@ -618,27 +619,10 @@ export function diagnosePrWhy(facts: PrWhyFacts): PrWhyReport {
   return done()
 }
 
-/**
- * Who a review may be requested from on THIS PR, and what to do when that is
- * not enough (#2850). `reviewTriggerLogins` is the one statement of the rule:
- * `llamenos-auto` on every PR it did not write, the operator on a PR it DID
- * write — GitHub refuses a review request from a PR's own author (422 "Review
- * cannot be requested from pull request author"), and since every worker PR is
- * authored by `llamenos-auto` that is the NORMAL case, not an edge. A remedy
- * naming `llamenos-auto` there cannot be executed, and pr-why's whole value is
- * that its output is trusted without checking.
- */
-export function reviewAsker(s: Pick<PrState, 'authorLogin' | 'headRefName'>): { login: string; authorIsReviewer: boolean } {
-  const [login] = reviewTriggerLogins({ prAuthor: s.authorLogin, branch: s.headRefName })
-  return { login, authorIsReviewer: login !== REVIEW_REQUEST_LOGIN }
-}
-
-/** "request a review" — from whoever may actually be asked on this PR. */
-function requestReviewRemedy(s: Pick<PrState, 'number' | 'authorLogin' | 'headRefName'>): string {
-  const { login, authorIsReviewer } = reviewAsker(s)
-  const ask = `request a review from ${login} on #${s.number}; if ${login} is already requested, remove and re-request to fire a new review`
-  if (!authorIsReviewer) return ask
-  return `${ask} (${s.authorLogin} authored this PR, and GitHub refuses a review request from the author, so ${REVIEW_REQUEST_LOGIN} cannot be asked)`
+/** "ask a code owner": the owners whose approval the ruleset is waiting for. */
+function requestReviewRemedy(s: Pick<PrState, 'number'>, owners: readonly string[]): string {
+  const named = owners.length === 0 ? 'a code owner' : owners.map((o) => `@${o}`).join(' or ')
+  return `request a review from ${named} on #${s.number} — their approval of the head is what the ruleset requires`
 }
 
 function checkVerdicts(facts: PrWhyFacts, s: PrState, v: Verdict[]): void {
@@ -718,7 +702,7 @@ function reviewVerdicts(facts: PrWhyFacts, s: PrState, v: Verdict[]): void {
       name: 'changes-requested',
       severity: 'blocker',
       evidence: changesBy.map((r) => `@${r.login} requested changes at ${r.submittedAt}`),
-      remedy: `address the requested changes, push, then ${requestReviewRemedy(s)} — the same reviewer's later approval clears it`,
+      remedy: `address the requested changes, push, then ${requestReviewRemedy(s, [...new Set(changesBy.map((r) => r.login))])} — the same reviewer's later approval clears it`,
     })
   }
 
@@ -781,11 +765,11 @@ function reviewVerdicts(facts: PrWhyFacts, s: PrState, v: Verdict[]): void {
       `latest reviews: ${approvalsSeen}`,
       ...(teamOnly ? ['a team owner cannot be resolved to its members here, so a team-owned path is never assumed approved'] : []),
       'derived from CODEOWNERS + changed paths + latest reviews',
-      ...(s.reviewRequests.length === 0 ? ['nobody is requested — a review runs only when one is requested, and a push never requests one'] : []),
+      ...(s.reviewRequests.length === 0 ? ['nobody is requested to review'] : []),
     ],
     remedy: s.reviewRequests.length > 0
-      ? `wait for the requested review (${s.reviewRequests.join(', ')}) — it posts APPROVE, COMMENT or REQUEST_CHANGES`
-      : requestReviewRemedy(s),
+      ? `wait for the requested review (${s.reviewRequests.join(', ')}) — a code owner's approval of the head clears this`
+      : requestReviewRemedy(s, [...new Set(unapproved.flatMap((p) => p.owners))]),
   })
 }
 

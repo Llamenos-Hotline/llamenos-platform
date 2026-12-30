@@ -120,6 +120,8 @@ cmd_start() {
   # simulates one (CF-Connecting-IP) to test per-client rate-limit buckets —
   # same trust posture as docker-compose.production.yml.
   export TRUST_PROXY_HEADERS="${TRUST_PROXY_HEADERS:-true}"
+  # The suite connects from this machine, so loopback stands in for the proxy (#4148).
+  export TRUSTED_PROXY_ADDRESSES="${TRUSTED_PROXY_ADDRESSES:-127.0.0.0/8,::1}"
   if [ -z "${HMAC_SECRET:-}" ]; then
     warn "HMAC_SECRET not set. Generating random value for this session."
     export HMAC_SECRET=$(openssl rand -hex 32)

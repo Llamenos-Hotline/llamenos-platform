@@ -228,8 +228,9 @@ Then('entity types from the template should exist', async ({request, world}) => 
   expect(types.length).toBeGreaterThan(0)
 })
 
-Then('relationship types from the template should exist', async ({request, world: _world}) => {
-  const { data } = await apiGet<{ relationshipTypes: unknown[] }>(request, '/settings/cms/relationship-types')
+Then('relationship types from the template should exist', async ({request, world}) => {
+  const hubId = getScenarioState(world).hubId
+  const { data } = await apiGet<{ relationshipTypes: unknown[] }>(request, `/hubs/${hubId}/settings/cms/relationship-types`)
   expect(data.relationshipTypes.length).toBeGreaterThan(0)
 })
 

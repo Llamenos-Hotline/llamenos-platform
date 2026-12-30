@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach, vi, afterAll } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, afterAll } from 'vitest'
 import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { delimiter, join } from 'node:path'
 import {
@@ -19,8 +19,6 @@ import {
   DEFAULT_MAX_TURNS,
   DEFAULT_TIMEOUT_MS,
 } from '../../orchestrator/src/review.js'
-import { runReviewCi, type CiContext, type ReviewCiDeps } from '../../orchestrator/src/ci.js'
-import type { Lane } from '../../orchestrator/src/config.js'
 import type { VerifyReport } from '../../orchestrator/src/verify.js'
 import { tmpDir, cleanupTmpDirs } from '../helpers/tmp.js'
 
@@ -163,7 +161,7 @@ describe('a reviewer that runs out of turns still produces a result (#1485)', ()
     expect(result.failureKind).toBe('budget-exhausted')
   })
 
-  it('salvages a PASS as a PARTIAL pass, and that still does not satisfy the gate', async () => {
+  it('salvages a PASS as a PARTIAL pass, which is still not a verdict', async () => {
     fakeKimi(`## ${NOT_REVIEWED_HEADING}\n\n${NOT_REVIEWED_BODY}\n\nVERDICT: PASS`)
     const result = await review()
     expect(result.partial?.verdict).toBe('PASS')
@@ -173,20 +171,13 @@ describe('a reviewer that runs out of turns still produces a result (#1485)', ()
     // The honesty of the label, asserted as text a human will read.
     expect(result.text).toContain('NOT a review of this pull request')
     expect(result.text).not.toMatch(/^VERDICT: PASS$/m)
-
-    // THE GATING, driven by the real result this engine run just produced.
-    const gate = await runReviewCi(ciDeps(async () => result))
-    expect(gate.result).toBe('partial-pass')
-    expect(gate.ok, 'a partial pass must never make the check green').toBe(false)
   })
 
-  it('a salvaged rejection FAILS the check', async () => {
+  it('a salvaged rejection is a PARTIAL fail, never a full verdict', async () => {
     fakeKimi(`## ${NOT_REVIEWED_HEADING}\n\n${NOT_REVIEWED_BODY}\n\nVERDICT: FAIL — ${FAIL_REASON}`)
     const result = await review()
-    const gate = await runReviewCi(ciDeps(async () => result))
-    expect(gate.result).toBe('partial-fail')
-    expect(gate.ok).toBe(false)
-    expect(gate.summary).toContain('PARTIAL FAIL, not a full review')
+    expect(result.partial?.verdict).toBe('FAIL')
+    expect(result.verdict).toBe('UNREADABLE')
   })
 
   // MUTATION, per "audit gates by breaking them": if the salvage call answers
@@ -200,9 +191,6 @@ describe('a reviewer that runs out of turns still produces a result (#1485)', ()
     expect(result.partial).toBeUndefined()
     expect(result.verdict).toBe('UNREADABLE')
     expect(result.failureKind).toBe('budget-exhausted')
-    const gate = await runReviewCi(ciDeps(async () => result))
-    expect(gate.result).toBe('budget-exhausted')
-    expect(gate.ok).toBe(false)
   })
 
   // The non-negotiable from #1445/#1485's own reasoning: an exhausted budget
@@ -320,100 +308,3 @@ describe('the reviewer is handed the BASE tree as well as the head (#1485)', () 
     expect(reviewCall).not.toContain('--dangerously-skip-permissions')
   })
 })
-
-describe('the CI path exports the base tree itself, and fails soft without it', () => {
-  const headSeen: (string | undefined)[] = []
-  const stripped: string[] = []
-  let cleaned = 0
-
-  const deps = (over: Partial<ReviewCiDeps> = {}): ReviewCiDeps => ({
-    ...ciDeps(async (input) => {
-      headSeen.push(input.baseDir)
-      return { verdict: 'PASS' as const, text: 'VERDICT: PASS' }
-    }),
-    stripExport: async (dir) => { stripped.push(dir) },
-    exportBase: async () => ({ dir: base, cleanup: async () => { cleaned += 1 } }),
-    ...over,
-  })
-
-  beforeEach(() => { headSeen.length = 0; stripped.length = 0; cleaned = 0 })
-
-  it('exports the base from the BASE CHECKOUT at the diff range\'s base sha', async () => {
-    const seen: [string, string][] = []
-    await runReviewCi(deps({
-      exportBase: async (repoDir, sha) => {
-        seen.push([repoDir, sha])
-        return { dir: base, cleanup: async () => { cleaned += 1 } }
-      },
-    }))
-    expect(seen).toEqual([['/base', 'base111']])
-  })
-
-  it('strips the base export too — base is trusted history, not trusted content', async () => {
-    await runReviewCi(deps())
-    expect(stripped).toContain(head)
-    expect(stripped).toContain(base)
-    // And the reviewer got it.
-    expect(headSeen).toEqual([base])
-  })
-
-  it('removes it once every reviewer has finished', async () => {
-    await runReviewCi(deps())
-    expect(cleaned).toBe(1)
-  })
-
-  it('reviews with the head tree alone when the base export fails — context, not a control', async () => {
-    const v = await runReviewCi(deps({ exportBase: async () => { throw new Error('no such object') } }))
-    expect(v.result).toBe('pass')
-    expect(headSeen).toEqual([undefined])
-  })
-
-  // The asymmetry, asserted: a failed STRIP of the base must drop the tree
-  // rather than hand a reviewer an unstripped one. That is a control, and it
-  // is the one thing in this path that may not fail soft into a review.
-  it('never hands over a base export whose strip failed', async () => {
-    const v = await runReviewCi(deps({
-      stripExport: async (dir) => { if (dir === base) throw new Error('EACCES'); stripped.push(dir) },
-    }))
-    expect(v.result).toBe('pass')
-    expect(headSeen).toEqual([undefined])
-    expect(cleaned).toBe(1)
-  })
-
-  it('reviews exactly as before when no exportBase is wired at all', async () => {
-    const v = await runReviewCi(deps({ exportBase: undefined }))
-    expect(v.result).toBe('pass')
-    expect(headSeen).toEqual([undefined])
-    expect(stripped).toEqual([head])
-  })
-})
-
-// ---------------------------------------------------------------------------
-// Just enough of `runReviewCi` to drive the GATE with a real engine result.
-// ---------------------------------------------------------------------------
-
-function ciDeps(secondOpinionImpl: ReviewCiDeps['secondOpinion']): ReviewCiDeps {
-  const lane: Lane = {
-    id: 'ios', mode: 'off', cap: 1, engine: 'claude',
-    requireLabel: 'agent-dispatchable', vetoLabels: ['needs-human'],
-    scope: { owned: ['deploy/', 'sip-bridge/'], notOwned: [] },
-  }
-  const ctx: CiContext = {
-    branch: 'fleet/ios/1485', repoDir: '/base', headDir: head,
-    baseSha: 'base111', headSha: 'head222', pr: PR,
-  }
-  return {
-    ctx,
-    apiKey: 'a-key',
-    lanes: async () => [lane],
-    verify: vi.fn(async () => report),
-    pathExists: (p: string) => p !== join(head, '.git'),
-    log: () => {},
-    prDiff: async () => 'diff --git a/x b/x',
-    secondOpinion: secondOpinionImpl,
-    reviewSet: async () => ({ ok: true, profiles: [], notes: [] }),
-    resolveProfile: async (n: string) => ({ ok: true as const, profile: { agent: n, instructions: `be a ${n}` } }),
-    stripExport: async () => {},
-    profileReview: async () => ({ verdict: 'PASS' as const, text: 'VERDICT: PASS' }),
-  }
-}

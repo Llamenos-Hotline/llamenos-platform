@@ -86,7 +86,7 @@ The Ansible `setup-all` command performs:
 - Enables unattended security updates
 - Installs auditd for file access and privilege escalation logging
 - Installs Docker with `userns-remap` and `no-new-privileges`
-- Configures NTP (required for Schnorr token validation)
+- Configures NTP (required for signed-token and session expiry validation)
 
 **Application deployment**:
 - Clones the repo or pulls latest
@@ -310,6 +310,26 @@ Settings that are newly required:
 |---|---|---|---|
 | `SIGNAL_NOTIFIER_AT_REST_SECRET` | the `signal` profile is enabled | `openssl rand -hex 32` | first release after 0.21.26 |
 
+**Proxy trust and browser origins (#3584).** Helm production deployments must now set `app.env.CORS_ALLOWED_ORIGINS` to the comma-separated HTTPS origins their browser clients load from (for example `https://app.hotline.example`). The chart refuses to render production without it; this includes upgrades using `--reuse-values`.
+
+Base Compose now sets `TRUST_PROXY_HEADERS=true` because its Caddy container is the only route to the app. If your own override publishes the app port directly, clients can bypass Caddy and supply their own forwarding headers. Set `TRUST_PROXY_HEADERS=false` for `app` in that override file:
+
+```yaml
+services:
+  app:
+    environment:
+      - TRUST_PROXY_HEADERS=false
+```
+
+**Forwarded headers are believed only from your proxy's address (#4148).** `TRUST_PROXY_HEADERS=true` now also needs `TRUSTED_PROXY_ADDRESSES`: the addresses or CIDRs (IPv4 or IPv6, comma-separated) your reverse proxy connects from. `X-Forwarded-For` and `X-Forwarded-Proto` are believed only from a peer in that list, so a container, pod or host that reaches the app without passing through the proxy cannot choose its own client address. A production app refuses to start with trust on and no list, and `X-Real-IP` is no longer read at all.
+
+- **Docker Compose** pins Caddy to `CADDY_WEB_IP` on a `web` network with subnet `WEB_NETWORK_SUBNET`, handing other containers addresses only from `WEB_NETWORK_IP_RANGE` (defaults `172.30.254.10`, `172.30.254.0/24`, `172.30.254.128/25`), and renders the address for you. Set all three in `.env` (the address outside the range) if that subnet is already used on the host, or if you run a second stack on it. `docker compose up` recreates the `web` network with the new addressing.
+- **Ansible** declares `llamenos_web_subnet`, `llamenos_web_ip_range` and `caddy_web_ip` (copy them from `vars.example.yml` into your `vars.yml`). The `docker` role recreates `llamenos-web` with that subnet; if the network already exists with other addressing the play stops and says how to remove it.
+- **Helm** requires `app.trustedProxyAddresses`: the pod addresses or CIDR of your ingress controller. The chart also refuses a non-boolean `app.trustProxyHeaders`: pass `--set app.trustProxyHeaders=false`, never `--set-string` or a quoted value, because Helm reads the string `"false"` as true.
+- **A proxy you run yourself** (a bare `bun run` behind nginx, say): list its address in `TRUSTED_PROXY_ADDRESSES`.
+
+`CORS_ALLOWED_ORIGINS` also changed (#4148): each entry must be a plain origin (`https://app.hotline.example`), with no wildcard, no literal `null`, no path and no trailing slash. A production app refuses to start on any other entry. Base Compose no longer falls back to `https://localhost` when `DOMAIN` is unset: the value is empty and the app refuses to start until you set `DOMAIN` or `CORS_ALLOWED_ORIGINS`.
+
 This affects only a deployment that runs the `signal` profile; one that does not enable it needs nothing. The profile's `secrets-preflight-signal` step refuses to pass while the value is empty, short or a placeholder, and the profile's services wait for it, so the stack does not come up until it is set. Give it its own value; do not reuse `SIGNAL_NOTIFIER_BEARER_TOKEN` or `NOTIFIER_TOKEN_SECRET`. Set it in `.env` (`deploy/docker/.env.example` documents it) before you pull.
 
 Certificates that are no longer trusted (since the first release after 0.22.0):
@@ -317,6 +337,14 @@ Certificates that are no longer trusted (since the first release after 0.22.0):
 A private CA installed **only** into a container's distro certificate store (`/etc/ssl`) is no longer trusted by `app`, `signal-notifier` or `sip-bridge`. If a server that one of them connects to (a database, object store, bridge or model endpoint, for example) has a certificate from your internal CA, that outbound connection now fails. The error may not point at the certificate store, so it can look like a network, DNS or application fault.
 
 Instead, mount the CA certificate into the container and set `NODE_EXTRA_CA_CERTS` to its path there, in each of those three services that needs it. The shipped Compose, Ansible and Helm files have no setting for this, so add it as your own override before you pull. A deployment with no private CA needs nothing.
+
+**Rotate your alerting credentials after upgrading (#4146, #4184).** If the Ansible alerting role (`llamenos_alerting_enabled: true`) sent alerts through ntfy, Gotify or a webhook, earlier releases exposed the credential on the host. The ntfy token and the Gotify token were on curl's command line on every alert, and the ntfy token was also written into `alerting/alert-functions.sh`. The webhook URL was on curl's command line, and in that script, on every alert too. Any account that could list processes on the host, or read the script, may hold them, and they stay valid until you change them. After re-running the deploy (which replaces the script and writes each secret to its own 0400 file under `alerting/`):
+
+- **ntfy:** create a new access token on your ntfy server, put it in `llamenos_ntfy_token`, and revoke the old one.
+- **Gotify:** create a new application token, put it in `llamenos_gotify_token`, and delete the old application.
+- **Webhook:** if your receiver puts a secret in the URL (chat incoming webhooks do), generate a new URL at the receiver, put it in `llamenos_alerting_webhook_url`, and revoke the old one. A receiver that authenticates some other way needs nothing.
+
+Run the deploy again after changing a value, then send a test alert with `alerting/test-alerts.sh`. Email alerting holds no such credential and needs nothing. A webhook URL may no longer contain whitespace, a double quote or a backslash (percent-encode them); the deploy refuses it with a message that says so.
 
 ```bash
 cd /opt/llamenos/deploy/docker
@@ -804,7 +832,6 @@ Do not promise either.
 |--------------|----------|------------|
 | Docker Compose on VPS | Small orgs (1-10 volunteers) | Low |
 | Kubernetes (Helm) | Medium-large orgs (10-100+) | High |
-| Cloudflare Workers | Any size, managed infra | Medium |
 
 See [DEPLOYMENT_HARDENING.md](security/DEPLOYMENT_HARDENING.md) for detailed guidance on each architecture.
 
@@ -936,18 +963,14 @@ docker run --rm -v llamenos_WebSocket-data:/data -v /opt/llamenos/backups:/backu
 | **Admin** | The operator role with full access to settings, volunteers, audit logs, and admin-wrapped note envelopes. |
 | **age** | A modern file encryption tool used for encrypting database backups. |
 | **Caddy** | The reverse proxy that handles TLS termination and routes traffic to backend services. |
-| **DO (Durable Object)** | A Cloudflare Workers primitive for stateful, single-threaded compute. Used in the CF deployment architecture. |
 | **E2EE** | End-to-end encryption. Notes are encrypted client-side; the server never sees plaintext. |
-| **ECIES** | Elliptic Curve Integrated Encryption Scheme. Used for wrapping per-note symmetric keys for each reader. |
+| **HPKE** | Hybrid Public Key Encryption (RFC 9180, X25519-HKDF-SHA256-AES256-GCM). Used for wrapping per-note symmetric keys for each reader's device key. |
 | **Forward secrecy** | Each note uses a unique random key. Compromising one key does not reveal other notes. |
 | **Hub key** | A random symmetric key shared among all members for encrypting WebSocket relay events. Rotated when members depart. |
 | **HMAC secret** | Server-side secret used for hashing phone numbers and IPs in ban lists and audit logs. |
 | **RustFS** | S3-compatible blob storage for encrypted file uploads (reports, IVR audio). |
-| **NIP-42** | WebSocket Implementation Possibility 42: client authentication for relay access control. |
-| **WebSocket** | An open protocol for decentralized event relay. Llamenos uses it for real-time communication. |
-| **nsec** | A WebSocket secret key (BIP-340 Schnorr). The admin nsec is the master credential. |
+| **Admin seed** | The secret printed under `SECRET` by `bun run bootstrap-admin`. It derives the admin's Ed25519 signing key (`ADMIN_PUBKEY`) and X25519 decryption key (`ADMIN_DECRYPTION_PUBKEY`). It is the master credential and never goes in `.env`. |
 | **Parallel ringing** | All on-shift, non-busy volunteers ring simultaneously. First pickup terminates others. |
-| **WebSocket relay** | A high-performance C++ WebSocket relay using LMDB storage. The default relay for self-hosted deployments. |
 | **Volunteer** | An on-shift responder who answers calls and writes encrypted notes. Cannot see other volunteers' identities. |
 
 ---

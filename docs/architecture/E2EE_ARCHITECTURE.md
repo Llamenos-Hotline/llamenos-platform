@@ -229,7 +229,7 @@ Even with WebSocket relay handling all real-time events, we still need a thin RE
 ### Implementation History
 
 1. **Epic 76.0: Security Foundations** (Completed)
-   - Domain separation label audit → `src/shared/crypto-labels.ts` with 25 constants
+   - Domain separation label audit → `packages/shared/crypto-labels.ts` (generated from `packages/protocol/crypto-labels.json`)
    - Provisioning channel SAS fix
    - Emergency key revocation procedures documented
    - Threat model updates (6 new sections)
@@ -284,7 +284,7 @@ Even with WebSocket relay handling all real-time events, we still need a thin RE
 
 - **REST for state mutations**: answer call, create note, reassign conversation (DO serializes atomically)
 - **WebSocket for event propagation**: call:ring, call:answered, presence (broadcast to subscribers)
-- **REST for state recovery**: on reconnect, poll `/api/calls/active`, `/api/conversations`
+- **REST for state recovery**: on reconnect, poll `/api/hubs/:hubId/calls/active`, `/api/hubs/:hubId/conversations` for every member hub
 
 ### 3. Ephemeral WebSocket Events (Not Replaceable)
 
@@ -495,7 +495,7 @@ Server DOES see: outbound plaintext momentarily (inherent SMS/WhatsApp limitatio
 
 ### Before Starting (Epic 76.0) — Complete
 
-- [x] Domain separation labels audited and fixed (`src/shared/crypto-labels.ts`, 25 constants)
+- [x] Domain separation labels audited and fixed (`packages/shared/crypto-labels.ts`, generated)
 - [x] Provisioning SAS verification implemented
 - [x] Emergency key revocation procedures documented
 - [x] Threat model updated with all new trust parties

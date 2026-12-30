@@ -42,7 +42,7 @@ import { requireDatabaseUrl } from '../helpers/database-url'
 const db = createDatabase(requireDatabaseUrl())
 const KEK = 'a'.repeat(64)
 const OTHER_KEK = 'b'.repeat(64)
-const identity = new IdentityService(db, undefined, KEK)
+const identity = new IdentityService(db, undefined, KEK, '1a'.repeat(32))
 
 const rand = Array.from(crypto.getRandomValues(new Uint8Array(4)), b => b.toString(16).padStart(2, '0')).join('')
 const hex = (lead: string) => `${lead}${rand}`.padEnd(64, '0')
@@ -132,13 +132,13 @@ describe('a volunteer phone is sealed at rest', () => {
 
   it('a row sealed under another key fails to open rather than reading as empty', async () => {
     const [maria] = await db.select().from(users).where(eq(users.pubkey, MARIA))
-    const wrongKey = new IdentityService(db, undefined, OTHER_KEK)
+    const wrongKey = new IdentityService(db, undefined, OTHER_KEK, '1a'.repeat(32))
     await expect(wrongKey.getUserInternal(MARIA)).rejects.toThrow(MARIA)
     expect(maria.phoneSealed).toBeTruthy()
   })
 
   it('without SERVER_KEK a phone is refused, never stored in the clear', async () => {
-    const noKek = new IdentityService(db)
+    const noKek = new IdentityService(db, undefined, undefined, '1a'.repeat(32))
     await expect(noKek.createUser({ pubkey: hex('f9'), name: 'x', phone: PHONE, roleIds: [], encryptedSecretKey: '' }))
       .rejects.toMatchObject({ status: 500 })
     expect(await db.select().from(users).where(eq(users.pubkey, hex('f9')))).toHaveLength(0)

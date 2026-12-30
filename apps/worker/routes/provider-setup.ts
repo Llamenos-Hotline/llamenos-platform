@@ -71,6 +71,20 @@ function validateBodyHubAccess(c: Context<AppEnv>, bodyHubId: string | undefined
 }
 
 /**
+ * Refuses a record the caller may not act on. An ID in the request says nothing
+ * about whose record it is, so the hub checked is the record's own (#3614). A
+ * record of no hub is the platform's, and a hub's path does not reach it.
+ * Returns the refusal, or null when the caller may proceed.
+ */
+function refuseForeignRecord(c: Context<AppEnv>, recordHubId: string | null, permission: string): Response | null {
+  if (recordHubId === null) {
+    return c.get('hubId') ? c.json({ error: 'This record does not belong to the hub in the path' }, 403) : null
+  }
+  const target = resolveTargetHub(c, recordHubId, permission)
+  return target.ok ? null : c.json({ error: target.error }, target.status)
+}
+
+/**
  * The authority a caller's number declarations carry (`hub_numbers.scope`).
  * Instance authority (`system:manage-hubs`, the permission that sets a hub's
  * number on `PATCH /hubs/:id`) vouches for a number on every path a call can
@@ -461,6 +475,8 @@ providerSetup.get('/oauth/status/:state',
     if (!stateRow) {
       return c.json({ error: 'State not found' }, 404)
     }
+    const refusal = refuseForeignRecord(c, stateRow.hubId, 'telephony:manage-providers')
+    if (refusal) return refusal
 
     return c.json({
       id: stateRow.id,
@@ -557,11 +573,12 @@ providerSetup.post('/test',
   async (c) => {
     const body = c.req.valid('json')
     const services = c.get('services')
-    const hubId = c.get('hubId')
+    const target = resolveTargetHub(c, body.hubId, 'telephony:manage-providers')
+    if (!target.ok) return c.json({ error: target.error }, target.status)
 
     const result = await services.providerSetup.testConnection(
       body.provider as Parameters<typeof services.providerSetup.testConnection>[0],
-      hubId ?? body.hubId,
+      target.hubId,
     )
     return c.json(result)
   },
@@ -883,6 +900,8 @@ providerSetup.post('/phone-numbers/provision',
     const services = c.get('services')
     const hubId = c.get('hubId')
     const body = c.req.valid('json')
+    const target = resolveTargetHub(c, body.hubId, 'telephony:manage-numbers')
+    if (!target.ok) return c.json({ error: target.error }, target.status)
 
     const limited = await checkRateLimit(services.rateLimits, `provider-provision:${hubId ?? 'global'}:${pubkey}`, 1)
     if (limited) {
@@ -893,7 +912,7 @@ providerSetup.post('/phone-numbers/provision',
       const number = await services.providerSetup.provisionNumber(
         body.providerType,
         body,
-        hubId ?? body.hubId,
+        target.hubId,
       )
 
       let webhookWarning: string | undefined
@@ -902,7 +921,7 @@ providerSetup.post('/phone-numbers/provision',
           await services.providerSetup.configureWebhooks(
             body.providerType,
             number.id,
-            { hubId: hubId ?? body.hubId ?? '' },
+            { hubId: target.hubId ?? '' },
           )
         } catch (webhookErr) {
           webhookWarning = webhookErr instanceof Error ? webhookErr.message : 'Webhook configuration failed'
@@ -937,12 +956,14 @@ providerSetup.post('/configure-webhooks',
   async (c) => {
     const body = c.req.valid('json')
     const services = c.get('services')
+    const target = resolveTargetHub(c, body.hubId, 'telephony:manage-providers')
+    if (!target.ok) return c.json({ error: target.error }, target.status)
 
     try {
       await services.providerSetup.configureWebhooks(
         body.provider as Parameters<typeof services.providerSetup.configureWebhooks>[0],
         body.numberId,
-        { enableSms: body.enableSms, hubId: c.get('hubId') ?? body.hubId ?? '' },
+        { enableSms: body.enableSms, hubId: target.hubId ?? '' },
       )
       return c.json({ ok: true })
     } catch (err) {
@@ -1095,7 +1116,9 @@ providerSetup.post('/signal/register',
   async (c) => {
     const body = c.req.valid('json')
     const services = c.get('services')
-    const hubId = c.get('hubId') ?? body.hubId
+    const target = resolveTargetHub(c, body.hubId, 'messaging:manage-signal')
+    if (!target.ok) return c.json({ error: target.error }, target.status)
+    const hubId = target.hubId
 
     if (!hubId) {
       return c.json({ error: 'hubId is required' }, 400)
@@ -1147,6 +1170,8 @@ providerSetup.get('/signal/status',
 
     try {
       if (registrationId) {
+        const refusal = refuseForeignRecord(c, await services.signalRegistration.getRegistrationHubId(registrationId), 'messaging:manage-signal')
+        if (refusal) return refusal
         const registration = await services.signalRegistration.checkStatus(
           registrationId,
           c.req.header('X-Test-Secret'),
@@ -1195,6 +1220,8 @@ providerSetup.post('/signal/verify',
     }
 
     try {
+      const refusal = refuseForeignRecord(c, await services.signalRegistration.getRegistrationHubId(body.registrationId), 'messaging:manage-signal')
+      if (refusal) return refusal
       const registration = await services.signalRegistration.verifyCode({
         registrationId: body.registrationId,
         code: body.code,
@@ -1237,6 +1264,8 @@ providerSetup.delete('/signal/unregister',
     }
 
     try {
+      const refusal = refuseForeignRecord(c, await services.signalRegistration.getRegistrationHubId(registrationId), 'messaging:manage-signal')
+      if (refusal) return refusal
       await services.signalRegistration.unregister(registrationId, c.req.header('X-Test-Secret'))
       return c.json({ ok: true })
     } catch (err) {
@@ -1268,6 +1297,8 @@ providerSetup.get('/signal/account',
     }
 
     try {
+      const refusal = refuseForeignRecord(c, await services.signalRegistration.getRegistrationHubId(registrationId), 'messaging:manage-signal')
+      if (refusal) return refusal
       const info = await services.signalRegistration.getAccountInfo(registrationId, c.req.header('X-Test-Secret'))
       return c.json(info)
     } catch (err) {
@@ -1344,7 +1375,9 @@ providerSetup.post('/a2p/brand',
   async (c) => {
     const body = c.req.valid('json')
     const services = c.get('services')
-    const hubId = c.get('hubId') ?? body.hubId
+    const target = resolveTargetHub(c, body.hubId, 'telephony:manage-a2p')
+    if (!target.ok) return c.json({ error: target.error }, target.status)
+    const hubId = target.hubId
 
     if (!hubId) {
       return c.json({ error: 'hubId is required' }, 400)
@@ -1382,6 +1415,8 @@ providerSetup.post('/a2p/campaign',
     const services = c.get('services')
 
     try {
+      const refusal = refuseForeignRecord(c, await services.a2pRegistration.getRegistrationHubId(body.registrationId), 'telephony:manage-a2p')
+      if (refusal) return refusal
       const registration = await services.a2pRegistration.submitCampaign(
         body.registrationId,
         body.campaignInfo as Parameters<typeof services.a2pRegistration.submitCampaign>[1],
@@ -1416,6 +1451,8 @@ providerSetup.get('/a2p/status',
 
     try {
       if (registrationId) {
+        const refusal = refuseForeignRecord(c, await services.a2pRegistration.getRegistrationHubId(registrationId), 'telephony:manage-a2p')
+        if (refusal) return refusal
         const registration = await services.a2pRegistration.checkStatus(registrationId)
         return c.json(registration)
       }
@@ -1455,7 +1492,9 @@ providerSetup.post('/a2p/skip',
   async (c) => {
     const body = c.req.valid('json')
     const services = c.get('services')
-    const hubId = c.get('hubId') ?? body.hubId
+    const target = resolveTargetHub(c, body.hubId, 'telephony:manage-a2p')
+    if (!target.ok) return c.json({ error: target.error }, target.status)
+    const hubId = target.hubId
 
     if (!hubId) {
       return c.json({ error: 'hubId is required' }, 400)

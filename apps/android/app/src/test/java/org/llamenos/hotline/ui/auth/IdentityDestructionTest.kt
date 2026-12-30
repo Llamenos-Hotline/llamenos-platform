@@ -17,11 +17,15 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.llamenos.hotline.FakeBiometricKeyStore
 import org.llamenos.hotline.InMemoryKeyValueStore
+import org.llamenos.hotline.api.NetworkMonitor
 import org.llamenos.hotline.api.WebSocketService
 import org.llamenos.hotline.crypto.CryptoService
 import org.llamenos.hotline.crypto.KeystoreService
 import org.llamenos.hotline.mockPushRegistrationManager
 import org.llamenos.hotline.screenshots.ScreenshotTestApp
+import org.llamenos.hotline.service.OfflineQueue
+import org.llamenos.hotline.service.QueuedOperation
+import org.llamenos.hotline.signedInAs
 import org.llamenos.hotline.ui.dashboard.DashboardScreen
 import org.llamenos.hotline.ui.dashboard.DashboardUiState
 import org.llamenos.hotline.ui.dashboard.DashboardViewModel
@@ -52,6 +56,7 @@ class IdentityDestructionTest {
     private lateinit var cryptoService: CryptoService
     private lateinit var keyValueStore: InMemoryKeyValueStore
     private lateinit var viewModel: AuthViewModel
+    private lateinit var offlineQueue: OfflineQueue
 
     /** Whether the device keys were still stored at each moment the relay was closed. */
     private val keysStoredAtRelayClose = mutableListOf<Boolean>()
@@ -63,6 +68,11 @@ class IdentityDestructionTest {
         keyValueStore.store(KeystoreService.KEY_ENCRYPTED_KEYS, "{}")
         keyValueStore.store(KeystoreService.KEY_SIGNING_PUBKEY, "testpub")
         cryptoService.setTestKeyState("a".repeat(64), "b".repeat(64), "test-device-id")
+        offlineQueue = OfflineQueue(
+            keyValueStore,
+            mockk<NetworkMonitor> { every { isOnline } returns MutableStateFlow(false) },
+            cryptoService,
+        )
         viewModel = AuthViewModel(
             cryptoService,
             keyValueStore,
@@ -75,6 +85,7 @@ class IdentityDestructionTest {
                     keysStoredAtRelayClose += keyValueStore.contains(KeystoreService.KEY_ENCRYPTED_KEYS)
                 }
             },
+            offlineQueue,
         )
     }
 
@@ -186,6 +197,31 @@ class IdentityDestructionTest {
 
         assertEquals(listOf(true), keysStoredAtRelayClose)
         assertKeysDestroyed()
+    }
+
+    /**
+     * #3695: logout cleared the keystore but not the write queue, a process singleton. Its next
+     * change wrote the whole list back to the wiped disk, and the next identity replayed it.
+     */
+    @Test
+    fun `confirming log out forgets the queued writes, and nothing of them is written back`() {
+        offlineQueue.enqueue("/api/hubs/hub-a/notes", "POST", """{"encryptedContent":"first-identity-secret"}""")
+        assertEquals(1, offlineQueue.getQueue().size)
+        composeRule.setContent {
+            TestSettingsScreen(onLogout = { viewModel.destroyIdentity(it) })
+        }
+
+        composeRule.onNodeWithTag("settings-logout-button").performScrollTo().performClick()
+        composeRule.onNodeWithTag("confirm-logout-button").performClick()
+
+        assertEquals(emptyList<QueuedOperation>(), offlineQueue.getQueue())
+        assertFalse("the stored queue is gone", keyValueStore.contains("offline-queue"))
+        // The next identity's first queued write must not carry the first one's back to disk.
+        cryptoService.signedInAs("c".repeat(64))
+        offlineQueue.enqueue("/api/hubs/hub-b/notes", "POST", """{"encryptedContent":"second"}""")
+        val stored = keyValueStore.retrieve("offline-queue")!!
+        assertFalse(stored, stored.contains("first-identity-secret"))
+        assertEquals(1, offlineQueue.getQueue().size)
     }
 
     @Test

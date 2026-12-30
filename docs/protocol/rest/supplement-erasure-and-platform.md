@@ -225,7 +225,7 @@ Delivery:
 - **Signal** — `notify` incidents only, to permission holders whose alert channel is Signal: the localized `incident.signalAlert` (category + state).
 - **Rate** — one announcement on open, at most one `updated` per category window, one on close. `record` incidents are visible (relay, banner, GET) but never push or alert. A `record` incident escalating to `notify` interrupts once, as "opened".
 
-`erasure-deadline` counts two kinds: `overdue` (an unfinished request past its deadline) and `failed` (a request the erasure worker gave up on; it ends when the request is retried or abandoned). A request is attributed to every hub its subject belongs to.
+`erasure-deadline` counts three kinds: `overdue` (an unfinished request past its deadline), `failed` (a request the erasure worker gave up on; it ends when the request is retried or abandoned) and `revocation_stalled` (an envelope-revocation job still `queued` or `running` an hour after it was queued; a shredded hub has no holders left, so its jobs are counted in the platform scope). A request is attributed to every hub its subject belongs to.
 
 **Platform incidents.** Something that concerns the instance rather than any hub — an erasure whose subject belongs to no hub — opens an incident with no hub:
 
@@ -246,6 +246,8 @@ Response: { "request": ErasureRequest }   // status "pending" after retry, "aban
 ```
 
 Allowed for `erasure:admin` holders of a hub the request concerns, acting in that hub; for a request whose subject belongs to no hub, only the platform permission. Abandoning a *person's* erasure is the platform permission's alone (their data lives in every hub they belong to). An `abandoned` request is not `completed`: `executedAt` stays null, and who/when/why is recorded on the request and in the audit log (`erasureAbandoned`, `erasureRetried`).
+
+**Every erasure outcome is audited, and survives the rollback.** A hub shred and an account erasure each run in one transaction, so a failed one takes its own audit entry with it. The worker therefore writes the outcome after the rollback, on a transaction of its own, to the **platform** audit chain, and marks the request `failed` in that same transaction with the entry's id (`erasure_requests.failure_audit_entry_id`; not part of the `ErasureRequest` response). Actions: `hubShredFailed` / `hubShredRefused` (retention floor, provider media the provider did not delete) and `userErasureFailed` / `userErasureRefused`. Details: `requestId`, `attempt`, `stage`, `reason`, `dataChanged` (false: the hub or account is exactly as it was; true: provider recordings were already deleted, or the account was already erased) and, for a hub, `hubId`, `detail`, and `residue` / `floor` / `providerRecordingsRemaining` / `providerRecordingsDeleted` where they apply. A person's erasure names no subject. Stages: `lookup`, `retention-floor`, `provider-media`, `lock-and-collect`, `destroy-keys`, `scrub-audit`, `mark-shredded`, `verify`, `record`, `erase-account`, `unknown`. A retry is audited (`erasureRetried`: `nextAttempt`, `previousFailureEntryId`) and clears the link; the attempt's own outcome entry (`hubShredded`, `userErasureExecuted` or the failure above) carries `requestId` and `attempt`.
 
 ---
 

@@ -1,3 +1,4 @@
+import type { Page } from '@playwright/test'
 import { test, expect } from '../console-guard'
 import { TestIds } from '../test-ids'
 
@@ -15,6 +16,24 @@ import { TestIds } from '../test-ids'
  * exactly the bypass #788 flagged — is rejected without ever touching the
  * configured address.
  */
+
+/** Hostnames that are this machine — the only ones this spec may ever talk to. */
+const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]'])
+
+/**
+ * Records the host of every request the page makes, so a spec can prove that
+ * nothing left the machine. `tests/steps/config/server-address-steps.ts` does
+ * the same job differently: it points the app at a real local test server.
+ */
+function trackRequestHosts(page: Page): () => string[] {
+  const hosts = new Set<string>()
+  page.on('request', request => {
+    const { protocol, hostname } = new URL(request.url())
+    if (protocol === 'http:' || protocol === 'https:' || protocol === 'ws:' || protocol === 'wss:') hosts.add(hostname)
+  })
+  return () => [...hosts]
+}
+
 test.describe('api_config_clear confirmation gate', () => {
   test.beforeEach(async ({ page }) => {
     // Registered before any navigation, so it also survives the reloads this
@@ -26,6 +45,11 @@ test.describe('api_config_clear confirmation gate', () => {
 
   test('invoking api_config_clear directly, without ever requesting a token, is rejected', async ({ page }) => {
     await page.goto('/')
+    // The mock installs its invoke handle once its module has loaded, which can
+    // be after `goto` resolves — wait for the handle itself, not for time.
+    await page.waitForFunction(
+      () => typeof (window as unknown as Record<symbol, unknown>)[Symbol.for('llamenos_test_invoke')] === 'function',
+    )
     const result = await page.evaluate(async () => {
       const invoke = (window as unknown as Record<symbol, unknown>)[Symbol.for('llamenos_test_invoke')] as
         (cmd: string, args?: Record<string, unknown>) => Promise<unknown>
@@ -41,17 +65,25 @@ test.describe('api_config_clear confirmation gate', () => {
   })
 
   test('the confirmed path clears the address and re-shows first-run on reload', async ({ page }) => {
+    const requestedHosts = trackRequestHosts(page)
     await page.goto('/')
     await expect(page.getByTestId(TestIds.SERVER_ADDRESS_TITLE)).toBeVisible()
 
     // Configure an address through the real platform module (the same one
-    // production code uses) so there is something to clear.
-    await page.evaluate(async () => {
+    // production code uses) so there is something to clear. Once configured,
+    // the app really fetches `<address>/api/config` on every load, so the
+    // address must be one this machine serves: the page's own origin by IP
+    // literal (the same preview server, reached under a different origin than
+    // the page, as a packaged build's would be — see server-address-steps.ts).
+    // A real outside host would make the result depend on its CORS response.
+    const pageUrl = new URL(page.url())
+    const configured = `${pageUrl.protocol}//127.0.0.1:${pageUrl.port}`
+    await page.evaluate(async (origin) => {
       const platform = (window as unknown as Record<string, unknown>).__TEST_PLATFORM as {
         persistApiBase: (origin: string) => Promise<string>
       }
-      await platform.persistApiBase('https://example.org')
-    })
+      await platform.persistApiBase(origin)
+    }, configured)
     await page.reload()
     await expect(page.getByTestId(TestIds.SERVER_ADDRESS_TITLE)).not.toBeVisible()
 
@@ -66,5 +98,8 @@ test.describe('api_config_clear confirmation gate', () => {
     })
     await page.reload()
     await expect(page.getByTestId(TestIds.SERVER_ADDRESS_TITLE)).toBeVisible({ timeout: 10_000 })
+
+    // Nothing left this machine.
+    expect(requestedHosts().filter(host => !LOOPBACK_HOSTS.has(host))).toEqual([])
   })
 })

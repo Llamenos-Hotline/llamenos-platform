@@ -47,13 +47,12 @@ ignore = [
   # -> zbus 5 (Linux D-Bus). zvariant/zbus_names/zvariant_derive were merged into
   # zbus 6.0.0. notify-rust 4.19.1 uses zbus ^6, but the newest
   # tauri-plugin-notification (2.8.1) and tauri-plugin-single-instance (2.5.5)
-  # still require `zbus ^5` directly (checked 2026-12-27). The moves to zbus 6
+  # still require `zbus ^5` directly (checked 2026-12-29). The moves to zbus 6
   # are open upstream: tauri-apps/plugins-workspace#3759 (single-instance) and
   # #3792 (notification).
-  { id = "RUSTSEC-2026-0370", reason = "zvariant 5.9.2 unmaintained (merged into zbus 6), no vulnerability; via zbus 5 <- tauri-plugin-notification and tauri-plugin-single-instance, whose latest releases still require it (2026-12-27), tracked in #1956 [expires 2027-02-19]" },
-  { id = "RUSTSEC-2026-0371", reason = "zbus_names 4.3.1 unmaintained, no vulnerability; same zbus 5 path as RUSTSEC-2026-0370, tracked in #1956 [expires 2027-02-19]" },
-  { id = "RUSTSEC-2026-0372", reason = "zvariant_derive 5.9.2 unmaintained, no vulnerability; same zbus 5 path as RUSTSEC-2026-0370, tracked in #1956 [expires 2027-02-19]" },
-  { id = "RUSTSEC-2026-0724", reason = "zbus 5.13.2 DoS: a peer on the per-user session bus can stop the notification and single-instance connections with an unknown message header field/flag, denying desktop notifications/actions and second-instance forwarding; both consumers call Connection::session()/Builder::session(), so the system-bus/root case does not apply. No released path reaches patched zbus >=6.9.0: notify-rust 4.19.1 uses zbus ^6, but tauri-plugin-notification 2.8.1 and tauri-plugin-single-instance 2.5.5 (latest stable; 3.0.0-alpha.3 too) require zbus ^5/^5.9, verified on crates.io 2026-12-27. Upstream migrations: tauri-apps/plugins-workspace#3759 and #3792; tracked in #1956 [expires 2027-02-19]" },
+  { id = "RUSTSEC-2026-0370", reason = "zvariant 5.15.2 unmaintained (merged into zbus 6), no vulnerability; via zbus 5 <- tauri-plugin-notification and tauri-plugin-single-instance, whose latest releases still require it (2026-12-29), tracked in #1956 [expires 2027-02-19]" },
+  { id = "RUSTSEC-2026-0371", reason = "zbus_names 4.3.5 unmaintained, no vulnerability; same zbus 5 path as RUSTSEC-2026-0370, tracked in #1956 [expires 2027-02-19]" },
+  { id = "RUSTSEC-2026-0372", reason = "zvariant_derive 5.15.1 unmaintained, no vulnerability; same zbus 5 path as RUSTSEC-2026-0370, tracked in #1956 [expires 2027-02-19]" },
 
   # packages/crypto's UniFFI binding generator.
   { id = "RUSTSEC-2026-0374", reason = "basic-toml 0.1.10 unmaintained, no vulnerability; build-time only, never shipped in an app or the server library: askama_derive <- uniffi_bindgen, compiled only under packages/crypto's `uniffi-bindgen` feature. No uniffi release drops it (0.33.0 still requires askama ^0.16, and askama 0.16.1 depends on it; askama's switch to toml is unreleased, checked 2026-12-22). Review at the next uniffi or askama release [expires 2027-03-19]" },

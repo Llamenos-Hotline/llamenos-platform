@@ -8,7 +8,8 @@
  */
 import { readdirSync, readFileSync } from 'node:fs'
 import path from 'node:path'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { fromProxy, trustTestProxy } from '@worker/__tests__/helpers/trusted-proxy'
 import '@worker/__tests__/mocks/llamenos-crypto-ffi'
 import metricsRoutes from '@worker/routes/metrics'
 import { CallsService } from '@worker/services/calls'
@@ -120,7 +121,7 @@ describe('recordTelephonyWebhookRejection', () => {
 
   function webhook(opts: { ip: string; accountSid?: string; body?: string }): Request {
     const body = opts.body ?? new URLSearchParams({ CallSid: 'CA1', ...(opts.accountSid ? { AccountSid: opts.accountSid } : {}) }).toString()
-    return new Request('https://app.example/api/telephony/incoming', {
+    return fromProxy(new Request('https://app.example/api/telephony/incoming', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/x-www-form-urlencoded',
@@ -128,13 +129,15 @@ describe('recordTelephonyWebhookRejection', () => {
         'X-Forwarded-For': opts.ip,
       },
       body,
-    })
+    }))
   }
 
+  let restoreProxyTrust: () => void
   beforeEach(() => {
     resetWebhookRejectionDamping()
-    process.env.TRUST_PROXY_HEADERS = 'true'
+    restoreProxyTrust = trustTestProxy()
   })
+  afterEach(() => restoreProxyTrust())
 
   it('counts our account, from the verified provider address, with a bad signature as own_account', async () => {
     const before = await rejected('signature_invalid', 'own_account')

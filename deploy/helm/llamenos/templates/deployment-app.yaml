@@ -179,6 +179,36 @@ spec:
             - name: {{ upper $provider }}_WEBHOOK_IPS
               value: {{ join "," $cidrs | quote }}
             {{- end }}
+            {{- /* Whether to believe X-Forwarded-For (#3584), and from which peers (#4148). The
+                   ingress controller is the only path to this pod (networkpolicy.yaml), and it
+                   sets the forwarded address itself, so the default is true. Off, the app keys
+                   rate limits, the audit-log address and the webhook IP allowlist on the TCP
+                   peer address, which behind an ingress is the ingress pod's.
+                   Only a boolean is meaningful: Helm treats the string "false" as true, so a
+                   --set-string or a quoted value would silently turn trust ON. Refuse it. Nil
+                   (absent, or null after --reuse-values) keeps the chart default. */}}
+            {{- $trust := .Values.app.trustProxyHeaders }}
+            {{- if and (not (kindIs "invalid" $trust)) (not (kindIs "bool" $trust)) }}
+            {{- fail (printf "app.trustProxyHeaders must be a boolean (true or false), got %s %v. Use --set app.trustProxyHeaders=false, not --set-string or a quoted value: Helm would read the string \"false\" as true." (kindOf $trust) $trust) }}
+            {{- end }}
+            {{- $trustProxy := ternary true $trust (kindIs "invalid" $trust) }}
+            - name: TRUST_PROXY_HEADERS
+              value: {{ $trustProxy | quote }}
+            {{- /* The addresses the forwarded header is believed from: the ingress controller's
+                   pod addresses (IPs or CIDRs). The app refuses to boot with trust on and none
+                   listed, so fail at render instead of in a crash-looping pod. */}}
+            {{- if $trustProxy }}
+            {{- if not .Values.app.trustedProxyAddresses }}
+            {{- fail "app.trustedProxyAddresses is required while app.trustProxyHeaders is true: list the addresses or CIDRs your ingress controller's pods connect from (e.g. [\"10.42.0.0/16\"]), so X-Forwarded-For is believed only from them. Set app.trustProxyHeaders=false only if the app port is reachable without a proxy that sets the header." }}
+            {{- end }}
+            - name: TRUSTED_PROXY_ADDRESSES
+              value: {{ join "," .Values.app.trustedProxyAddresses | quote }}
+            {{- end }}
+            {{- /* The browser origins the API answers with credentialed CORS headers. No
+                   built-in default; the app refuses to boot in production without one
+                   (#3584). Fail at render rather than in a crash-looping pod. */}}
+            - name: CORS_ALLOWED_ORIGINS
+              value: {{ if eq .Values.app.env.ENVIRONMENT "production" }}{{ required "app.env.CORS_ALLOWED_ORIGINS is required when ENVIRONMENT is production — the comma-separated https:// origins your browser clients load from, e.g. https://app.hotline.example" .Values.app.env.CORS_ALLOWED_ORIGINS | quote }}{{ else }}{{ .Values.app.env.CORS_ALLOWED_ORIGINS | default "" | quote }}{{ end }}
             {{- with .Values.app.env.APP_DOWNLOAD_URL }}
             - name: APP_DOWNLOAD_URL
               value: {{ . | quote }}

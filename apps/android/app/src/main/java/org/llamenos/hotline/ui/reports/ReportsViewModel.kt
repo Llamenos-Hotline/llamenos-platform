@@ -188,7 +188,7 @@ class ReportsViewModel @Inject constructor(
             try {
                 val response = apiService.request<CmsReportTypesResponse>(
                     "GET",
-                    "/api/settings/cms/report-types",
+                    apiService.activeHubPath("/api/settings/cms/report-types"),
                 )
                 _uiState.update {
                     it.copy(

@@ -333,9 +333,6 @@ on 2026-09-25 as noted.
 Found while verifying commands; **not** fixed in this PR (the Android files are outside this
 PR's owned paths, and the iOS README point is cosmetic):
 
-- `apps/android/README.md` says `bun run setup:android`. **No such script exists** in
-  `package.json`; the real one is `bun run android:sdk:setup`
-  (`scripts/setup-android-sdk.sh`).
 - `apps/ios/README.md` says iOS commands run "via `bun run mac:run`"; the `ios:*`
   scripts actually `ssh` directly (`scripts/ios-build.sh`); `mac:run` is the
   generic wrapper. The commands listed are correct.

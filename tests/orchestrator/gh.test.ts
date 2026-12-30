@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { REPO, ghArgs, describeGhFailure } from '../../orchestrator/src/gh.js'
+import { fakeOperatorPat } from './fake-credentials.js'
 import { actualRepository } from './repo-identity.js'
 
 describe('gh', () => {
@@ -72,6 +73,18 @@ describe('gh', () => {
  * which is what the diagnosis has to survive.
  */
 describe('describeGhFailure', () => {
+  // F7 of the #4187 gate review: a token cut at the length cap no longer matches
+  // the shape a scrubber looks for, so scrubbing has to come first.
+  it('scrubs before it truncates, wherever the cut falls', () => {
+    const token = fakeOperatorPat()
+    const literal = 'no-known-shape-credential'
+    for (let pad = 150; pad < 200; pad++) {
+      const stderr = (secret: string) => ({ code: 1, stderr: `${'x'.repeat(pad)} ${secret}` })
+      expect(describeGhFailure(stderr(token)), `pad ${pad}`).not.toContain(token.slice(0, 5))
+      expect(describeGhFailure(stderr(literal), [literal]), `pad ${pad}`).not.toContain(literal.slice(0, 5))
+    }
+  })
+
   it('leads with the exit code and carries gh\'s own stderr', () => {
     const d = describeGhFailure(Object.assign(new Error('Command failed: gh issue list'), {
       code: 1, stderr: 'gh: Bad credentials (HTTP 401)\n', stdout: '',
