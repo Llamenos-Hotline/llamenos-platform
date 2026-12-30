@@ -109,21 +109,21 @@ describe('the audit purge never deletes the chain tip (#3363)', () => {
 
   it('deletes a prefix in append order: an old-stamped entry behind a newer one is not left as a hole', async () => {
     const hubId = await createHub()
-    await fresh.audit.log('a', ACTOR, {}, hubId, ago(900))
-    await fresh.audit.log('b', ACTOR, {}, hubId, ago(10)) // inside the window
-    await fresh.audit.log('c', ACTOR, {}, hubId, ago(900)) // stamped old, appended after b
-    await fresh.audit.log('d', ACTOR, {}, hubId, ago(5))
+    await fresh.audit.log('noteCreated', ACTOR, {}, hubId, ago(900))
+    await fresh.audit.log('noteEdited', ACTOR, {}, hubId, ago(10)) // inside the window
+    await fresh.audit.log('callAnswered', ACTOR, {}, hubId, ago(900)) // stamped old, appended after noteEdited
+    await fresh.audit.log('callEnded', ACTOR, {}, hubId, ago(5))
 
     await purgeAudit(retentionService(), hubId, ago(AUDIT_FLOOR))
 
     const rows = await chainOf(hubId)
-    expect(rows.map((r) => r.action)).toEqual(['b', 'c', 'd'])
+    expect(rows.map((r) => r.action)).toEqual(['noteEdited', 'callAnswered', 'callEnded'])
     expectContiguous(rows)
   })
 
   it('waits for the chain lock an append holds, and deletes nothing until it is released', async () => {
     const hubId = await createHub()
-    for (let i = 0; i < 3; i++) await fresh.audit.log('seed', ACTOR, { i }, hubId, ago(900 - i))
+    for (let i = 0; i < 3; i++) await fresh.audit.log('shiftClockIn', ACTOR, { i }, hubId, ago(900 - i))
 
     let purge!: Promise<{ deleted: number; kept: number }>
     await fresh.raw.begin(async (holder) => {
@@ -147,12 +147,12 @@ describe('the audit purge never deletes the chain tip (#3363)', () => {
   it('an append racing the purge is never chained to a deleted hash', async () => {
     for (let round = 0; round < 5; round++) {
       const hubId = await createHub()
-      for (let i = 0; i < 3; i++) await fresh.audit.log('seed', ACTOR, { i }, hubId, ago(900 - i))
+      for (let i = 0; i < 3; i++) await fresh.audit.log('shiftClockIn', ACTOR, { i }, hubId, ago(900 - i))
       const svc = retentionService()
       const purge = () => purgeAudit(svc, hubId, ago(AUDIT_FLOOR))
 
       await Promise.all([
-        ...Array.from({ length: 6 }, (_, i) => fresh.audit.log('live', ACTOR, { i }, hubId, ago(1))),
+        ...Array.from({ length: 6 }, (_, i) => fresh.audit.log('shiftClockOut', ACTOR, { i }, hubId, ago(1))),
         purge(),
         purge(),
       ])
@@ -161,13 +161,13 @@ describe('the audit purge never deletes the chain tip (#3363)', () => {
       // 6 live entries, plus the old tip when the purge ran before any of them.
       expect(rows.length).toBeGreaterThanOrEqual(6)
       expectContiguous(rows)
-      expect(rows.filter((r) => r.action === 'live')).toHaveLength(6)
+      expect(rows.filter((r) => r.action === 'shiftClockOut')).toHaveLength(6)
     }
   })
   it('a faulted chain neither receives an audit entry nor stops another hub\'s purge', async () => {
     const faulted = await createHub()
     const healthy = await createHub()
-    await fresh.audit.log('seed', ACTOR, {}, faulted)
+    await fresh.audit.log('shiftClockIn', ACTOR, {}, faulted)
     await fresh.raw`DELETE FROM audit_log WHERE hub_id = ${faulted}`
     for (const hubId of [faulted, healthy]) {
       await fresh.db.insert(schema.notes).values({
@@ -187,10 +187,10 @@ describe('the audit purge never deletes the chain tip (#3363)', () => {
 
   it('keeps the platform and platform-named hub chains separate, including hub deletion', async () => {
     const hubId = await createHub('platform')
-    const platformFirst = await fresh.audit.log('platformOne', 'system')
-    const hubFirst = await fresh.audit.log('hubOne', 'system', {}, hubId)
-    const platformSecond = await fresh.audit.log('platformTwo', 'system')
-    const hubSecond = await fresh.audit.log('hubTwo', 'system', {}, hubId)
+    const platformFirst = await fresh.audit.log('settingsUpdated', 'system')
+    const hubFirst = await fresh.audit.log('settingsUpdated', 'system', {}, hubId)
+    const platformSecond = await fresh.audit.log('settingsUpdated', 'system')
+    const hubSecond = await fresh.audit.log('settingsUpdated', 'system', {}, hubId)
 
     expect(platformSecond.previousEntryHash).toBe(platformFirst.entryHash)
     expect(hubSecond.previousEntryHash).toBe(hubFirst.entryHash)
@@ -210,7 +210,7 @@ describe('the audit purge never deletes the chain tip (#3363)', () => {
     const listedAfterPurge = await fresh.audit.listChainHubIds()
     expect(listedAfterPurge).toContain(null)
     expect(listedAfterPurge).not.toContain(hubId)
-    const platformThird = await fresh.audit.log('platformThree', 'system')
+    const platformThird = await fresh.audit.log('settingsUpdated', 'system')
     expect(platformThird.previousEntryHash).toBe(platformSecond.entryHash)
     expect((await fresh.audit.verifyChain(undefined)).valid).toBe(true)
   })
@@ -228,27 +228,27 @@ describe('a chain that lost its end is refused, never restarted at seq 1 (#3363)
 
   it('refuses to append when the tip was removed and older entries remain', async () => {
     const hubId = await createHub()
-    await fresh.audit.log('one', ACTOR, {}, hubId)
-    const two = await fresh.audit.log('two', ACTOR, {}, hubId)
+    await fresh.audit.log('userAdded', ACTOR, {}, hubId)
+    const two = await fresh.audit.log('userRemoved', ACTOR, {}, hubId)
     await fresh.raw`DELETE FROM audit_log WHERE id = ${two.id}`
 
-    await expect(fresh.audit.log('three', ACTOR, {}, hubId)).rejects.toMatchObject({ status: 500 })
+    await expect(fresh.audit.log('userAdded', ACTOR, {}, hubId)).rejects.toMatchObject({ status: 500 })
   })
 
   it('refuses to append when the tip was replaced by an entry with another hash', async () => {
     const hubId = await createHub()
-    await fresh.audit.log('one', ACTOR, {}, hubId)
-    const two = await fresh.audit.log('two', ACTOR, {}, hubId)
+    await fresh.audit.log('userAdded', ACTOR, {}, hubId)
+    const two = await fresh.audit.log('userRemoved', ACTOR, {}, hubId)
     await fresh.raw`UPDATE audit_log SET entry_hash = ${'0'.repeat(64)} WHERE id = ${two.id}`
 
-    await expect(fresh.audit.log('three', ACTOR, {}, hubId)).rejects.toMatchObject({ status: 500 })
+    await expect(fresh.audit.log('userAdded', ACTOR, {}, hubId)).rejects.toMatchObject({ status: 500 })
     expect((await fresh.audit.verifyChain(hubId)).valid).toBe(false)
   })
 
   it('verifyChain reports a chain whose tip is gone, including an empty one', async () => {
     const hubId = await createHub()
-    await fresh.audit.log('one', ACTOR, {}, hubId)
-    const two = await fresh.audit.log('two', ACTOR, {}, hubId)
+    await fresh.audit.log('userAdded', ACTOR, {}, hubId)
+    const two = await fresh.audit.log('userRemoved', ACTOR, {}, hubId)
     expect((await fresh.audit.verifyChain(hubId)).valid).toBe(true)
 
     await fresh.raw`DELETE FROM audit_log WHERE id = ${two.id}`
@@ -261,7 +261,7 @@ describe('a chain that lost its end is refused, never restarted at seq 1 (#3363)
 
   it('a purged hub takes its head with it', async () => {
     const hubId = await createHub()
-    await fresh.audit.log('one', ACTOR, {}, hubId)
+    await fresh.audit.log('userAdded', ACTOR, {}, hubId)
     expect(await fresh.db.select().from(schema.auditChainHeads).where(eq(schema.auditChainHeads.chainKey, hubId))).toHaveLength(1)
 
     await fresh.hubs.purgeHub(hubId, { eraseForHub: async () => {} } as never)
@@ -274,9 +274,9 @@ describe('a chain that lost its end is refused, never restarted at seq 1 (#3363)
     await fresh.db.delete(schema.auditChainHeads)
     await fresh.db.delete(schema.auditLog)
     const hubId = await createHub('platform')
-    await fresh.audit.log('one', ACTOR, {}, hubId)
-    const hubTip = await fresh.audit.log('two', ACTOR, {}, hubId)
-    const platformTip = await fresh.audit.log('platform', 'system')
+    await fresh.audit.log('userAdded', ACTOR, {}, hubId)
+    const hubTip = await fresh.audit.log('userRemoved', ACTOR, {}, hubId)
+    const platformTip = await fresh.audit.log('settingsUpdated', 'system')
     await fresh.db.delete(schema.auditChainHeads)
 
     const migration = readFileSync(
@@ -324,11 +324,11 @@ describe('the audit category has its own floor (#3363)', () => {
     const hubId = await createHub()
     await fresh.db.update(schema.retentionSettings).set({ retentionDays: 30 })
       .where(sql`${schema.retentionSettings.hubId} = ${hubId} AND ${schema.retentionSettings.category} = 'audit_log'`)
-    await fresh.audit.log('old', ACTOR, {}, hubId, ago(200))
-    await fresh.audit.log('new', ACTOR, {}, hubId, ago(1))
+    await fresh.audit.log('callMissed', ACTOR, {}, hubId, ago(200))
+    await fresh.audit.log('callAnswered', ACTOR, {}, hubId, ago(1))
 
     await retentionService().executePurge(fresh.audit, noProviderMedia)
 
-    expect((await chainOf(hubId)).map((r) => r.action)).toContain('old')
+    expect((await chainOf(hubId)).map((r) => r.action)).toContain('callMissed')
   })
 })
