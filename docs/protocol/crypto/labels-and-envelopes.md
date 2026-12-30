@@ -102,6 +102,7 @@ The index is the label's pinned identity. A new label is appended at the **end**
 | `HMAC_BAN_PREFIX` | `llamenos:ban:` | Ban-list hashing prefix (§2.10 Ban Hashing) |
 | `HMAC_MESSAGING_CONTACT_PREFIX` | `llamenos:messaging-contact:` | Messaging thread hashing prefix (§2.10 Messaging Thread Hashing) |
 | `HMAC_KEYID_PREFIX` | `llamenos:keyid:` | Key identification hashing prefix |
+| `HMAC_ERASED_ACTOR_PREFIX` | `llamenos:erased-actor:v1:` | Server's erased-actor marker, `HMAC-SHA256(HMAC_SECRET, prefix ‖ pubkey)` |
 | `HMAC_SUBSCRIBER` | `llamenos:subscriber` | Retired (#2261): subscribers are hashed under `HMAC_MESSAGING_CONTACT_PREFIX`; the slot stays so the registry keeps its indices |
 | `HMAC_PREFERENCE_TOKEN` | `llamenos:preference-token` | Preference token HMAC key |
 

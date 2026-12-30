@@ -126,6 +126,10 @@ pub const HMAC_SUBSCRIBER: &str = "llamenos:subscriber";
 /// Preference token HMAC key
 pub const HMAC_PREFERENCE_TOKEN: &str = "llamenos:preference-token";
 
+/// Erased-actor marker (#4186): message prefix of HMAC(HMAC_SECRET, prefix || pubkey),
+/// kept so an erased key still reads as erased. `HMAC_KEYID_PREFIX` is the key fingerprint's alone.
+pub const HMAC_ERASED_ACTOR_PREFIX: &str = "llamenos:erased-actor:v1:";
+
 // --- Recovery / Backup ---
 
 /// Recovery key PBKDF2 fallback salt (legacy)
@@ -822,6 +826,8 @@ pub const LABEL_REGISTRY: &[&str] = &[
     LABEL_V2_FILE_SEGMENT, // 135
     // 136: Uploader signature over a file (#3245, files spec §5)
     LABEL_V2_FILE_SIG, // 136
+    // 137: Erased-actor marker (#4186)
+    HMAC_ERASED_ACTOR_PREFIX, // 137
 ];
 
 /// Look up a label string by its registry index.
@@ -886,6 +892,7 @@ mod tests {
         assert_eq!(HMAC_KEYID_PREFIX, "llamenos:keyid:");
         assert_eq!(HMAC_SUBSCRIBER, "llamenos:subscriber");
         assert_eq!(HMAC_PREFERENCE_TOKEN, "llamenos:preference-token");
+        assert_eq!(HMAC_ERASED_ACTOR_PREFIX, "llamenos:erased-actor:v1:");
         assert_eq!(RECOVERY_SALT, "llamenos:recovery");
         assert_eq!(LABEL_BACKUP, "llamenos:backup");
         assert_eq!(LABEL_SERVER_NOSTR_KEY, "llamenos:server-nostr-key");
