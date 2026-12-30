@@ -181,6 +181,104 @@ final class AdminViewModelRetentionTests: XCTestCase {
         XCTAssertEqual(RetentionServerURLProtocol.days("hub-1", "audit_log"), 730)
     }
 
+    func testASaveWhoseAnswerIsLostIsNotQueuedAndTheScreenReadsTheHub() async throws {
+        let (viewModel, apiService, queue) = try makeViewModelWithQueue()
+        defer { queue.clear() }
+        await viewModel.loadRetentionSettings()
+        RetentionServerURLProtocol.lose("PATCH")
+
+        type(viewModel, "notes", "30")
+        await viewModel.saveRetentionSettings()
+
+        // A queued copy would be replayed over whatever is saved next, and the purge would follow it.
+        XCTAssertEqual(queue.getQueue().map(\.path), [])
+        XCTAssertNotNil(viewModel.errorMessage, "the failure reaches the screen")
+        XCTAssertNil(viewModel.successMessage)
+        XCTAssertFalse(viewModel.isSavingRetention)
+        XCTAssertEqual(RetentionServerURLProtocol.days("hub-1", "notes"), 30, "the write did arrive")
+        XCTAssertEqual(days(viewModel, "notes"), "30")
+        type(viewModel, "notes", "730")
+        XCTAssertTrue(viewModel.canSaveRetention, "the old window can be put back")
+
+        // The network failures here are ones that queue: an ordinary write is held.
+        RetentionServerURLProtocol.lose("POST")
+        do {
+            try await apiService.request(method: "POST", path: "/api/hubs/hub-1/notes")
+            XCTFail("the answer was lost")
+        } catch {}
+        XCTAssertEqual(queue.getQueue().map(\.path), ["/api/hubs/hub-1/notes"])
+    }
+
+    func testASaveThatFailsWithAServerErrorReadsWhatTheHubHolds() async throws {
+        let (viewModel, _, queue) = try makeViewModelWithQueue()
+        defer { queue.clear() }
+        await viewModel.loadRetentionSettings()
+        // A gateway can time out after the app behind it committed the write.
+        RetentionServerURLProtocol.answerPatches(with: 504)
+
+        type(viewModel, "notes", "30")
+        await viewModel.saveRetentionSettings()
+
+        XCTAssertNotNil(viewModel.errorMessage)
+        XCTAssertEqual(days(viewModel, "notes"), "30")
+        XCTAssertFalse(viewModel.canSaveRetention, "30 is what the hub holds")
+        XCTAssertEqual(queue.getQueue().map(\.path), [])
+    }
+
+    func testWhenTheHubCannotBeReadAfterAFailedSaveNoRowsAreLeftToSave() async throws {
+        let (viewModel, _, queue) = try makeViewModelWithQueue()
+        defer { queue.clear() }
+        await viewModel.loadRetentionSettings()
+        RetentionServerURLProtocol.lose("PATCH")
+        RetentionServerURLProtocol.lose("GET")
+
+        type(viewModel, "notes", "30")
+        await viewModel.saveRetentionSettings()
+
+        XCTAssertTrue(viewModel.retentionSettings.isEmpty)
+        XCTAssertNotNil(viewModel.errorMessage)
+        XCTAssertFalse(viewModel.isSavingRetention)
+        XCTAssertFalse(viewModel.canSaveRetention)
+        XCTAssertEqual(queue.getQueue().map(\.path), [])
+    }
+
+    func testTheReadAfterAFailedSaveDoesNotLandOnTheNextHub() async throws {
+        let (viewModel, hubContext) = try makeViewModel()
+        await viewModel.loadRetentionSettings()
+        type(viewModel, "notes", "30")
+        RetentionServerURLProtocol.lose("PATCH")
+        RetentionServerURLProtocol.hold("GET /api/hubs/hub-1/retention")
+        let save = Task { await viewModel.saveRetentionSettings() }
+        let held = await waitForCondition { RetentionServerURLProtocol.isHolding }
+        XCTAssertTrue(held)
+
+        hubContext.setActiveHub("hub-2")
+        await viewModel.loadRetentionSettings()
+        RetentionServerURLProtocol.release()
+        await save.value
+
+        XCTAssertEqual(days(viewModel, "notes"), "45")
+        XCTAssertEqual(viewModel.retentionHubId, "hub-2")
+        XCTAssertNil(viewModel.errorMessage)
+    }
+
+    func testFieldsCannotBeEditedWhileASaveIsOut() async throws {
+        let (viewModel, _) = try makeViewModel()
+        await viewModel.loadRetentionSettings()
+        XCTAssertTrue(viewModel.canEditRetention)
+        type(viewModel, "notes", "30")
+        RetentionServerURLProtocol.hold("PATCH /api/hubs/hub-1/retention")
+        let save = Task { await viewModel.saveRetentionSettings() }
+        let held = await waitForCondition { RetentionServerURLProtocol.isHolding }
+        XCTAssertTrue(held)
+
+        XCTAssertFalse(viewModel.canEditRetention, "the answer replaces the rows")
+
+        RetentionServerURLProtocol.release()
+        await save.value
+        XCTAssertTrue(viewModel.canEditRetention)
+    }
+
     private func days(_ viewModel: AdminViewModel, _ category: String) -> String? {
         viewModel.retentionSettings.first { $0.id == category }?.daysText
     }
@@ -193,6 +291,20 @@ final class AdminViewModelRetentionTests: XCTestCase {
     }
 
     private func makeViewModel() throws -> (AdminViewModel, HubContext) {
+        let (viewModel, hubContext, _) = try makeViewModelAndService()
+        return (viewModel, hubContext)
+    }
+
+    /// The view model, and the app's real offline queue behind the API service it uses.
+    private func makeViewModelWithQueue() throws -> (AdminViewModel, APIService, OfflineQueue) {
+        let (viewModel, _, apiService) = try makeViewModelAndService()
+        let queue = OfflineQueue(apiService: apiService)
+        queue.clear()
+        apiService.offlineQueue = queue
+        return (viewModel, apiService, queue)
+    }
+
+    private func makeViewModelAndService() throws -> (AdminViewModel, HubContext, APIService) {
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [RetentionServerURLProtocol.self]
         let hubContext = HubContext()
@@ -204,7 +316,7 @@ final class AdminViewModelRetentionTests: XCTestCase {
             sessionConfiguration: config
         )
         try apiService.configure(hubURLString: "https://\(RetentionServerURLProtocol.host)")
-        return (AdminViewModel(apiService: apiService, cryptoService: cryptoService), hubContext)
+        return (AdminViewModel(apiService: apiService, cryptoService: cryptoService), hubContext, apiService)
     }
 }
 
@@ -229,6 +341,9 @@ private final class RetentionServerURLProtocol: URLProtocol {
     private static var bodies: [Data] = []
     private static var holding: String?
     private static var held: (() -> Void)?
+    /// Methods whose answer never reaches the app: the server acts, then the connection drops.
+    private static var lost: Set<String> = []
+    private static var patchStatus: Int?
 
     static func reset() {
         lock.withLock {
@@ -237,8 +352,15 @@ private final class RetentionServerURLProtocol: URLProtocol {
             bodies = []
             holding = nil
             held = nil
+            lost = []
+            patchStatus = nil
         }
     }
+
+    static func lose(_ method: String) { lock.withLock { _ = lost.insert(method) } }
+
+    /// Every PATCH is applied and then answered with `status`.
+    static func answerPatches(with status: Int) { lock.withLock { patchStatus = status } }
 
     static var requests: [String] { lock.withLock { seen } }
     static var patchBodies: [Data] { lock.withLock { bodies } }
@@ -279,7 +401,15 @@ private final class RetentionServerURLProtocol: URLProtocol {
     }
 
     private func respond(method: String, path: String, body: Data) {
-        let (status, data) = Self.lock.withLock { Self.answer(method: method, path: path, body: body) }
+        let (status, data, isLost) = Self.lock.withLock { () -> (Int, Data, Bool) in
+            let (status, data) = Self.answer(method: method, path: path, body: body)
+            let override = method == "PATCH" ? Self.patchStatus : nil
+            return (override ?? status, data, Self.lost.contains(method))
+        }
+        if isLost {
+            client?.urlProtocol(self, didFailWithError: URLError(.networkConnectionLost))
+            return
+        }
         let response = HTTPURLResponse(
             url: request.url!,
             statusCode: status,

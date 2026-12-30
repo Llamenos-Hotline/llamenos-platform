@@ -50,6 +50,7 @@ struct RetentionSettingsView: View {
 
             ForEach($viewModel.retentionSettings) { $category in
                 AppRetentionCategoryRow(category: $category)
+                    .disabled(!viewModel.canEditRetention)
             }
 
             if let error = viewModel.errorMessage {

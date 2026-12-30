@@ -1377,10 +1377,13 @@ final class AdminViewModel {
 
     // MARK: - Retention Settings
 
+    /// A load or a save in flight replaces the rows with its answer, over anything typed meanwhile.
+    var canEditRetention: Bool { !isLoadingRetention && !isSavingRetention }
+
     /// Something changed, every field is a number, the rows are at rest, and they are
     /// the browsed hub's.
     var canSaveRetention: Bool {
-        !isLoadingRetention && !isSavingRetention
+        canEditRetention
             && retentionHubId != nil && retentionHubId == apiService.activeHubId
             && retentionSettings.allSatisfy { $0.days != nil }
             && retentionSettings.contains { $0.isChanged }
@@ -1452,9 +1455,35 @@ final class AdminViewModel {
             successMessage = NSLocalizedString("retention_saved", comment: "Retention settings saved")
         } catch {
             guard generation == retentionGeneration else { return }
+            // Only a 4xx says nothing was written. With no answer, or a server error, the hub
+            // may hold the new windows, so the screen reads what it holds.
+            var held: [AppRetentionCategory]?
+            if !Self.isRefusal(error), hubId == apiService.activeHubId {
+                held = await retentionRows(of: hubId)
+                guard generation == retentionGeneration else { return }
+            }
             isSavingRetention = false
             guard hubId == apiService.activeHubId else { return }
+            if let held { retentionSettings = held }
             errorMessage = error.localizedDescription
+        }
+    }
+
+    private static func isRefusal(_ error: Error) -> Bool {
+        guard case APIError.requestFailed(let status, _) = error else { return false }
+        return (400..<500).contains(status)
+    }
+
+    /// The hub's windows, or no rows when they cannot be read: none on screen that could be wrong.
+    private func retentionRows(of hubId: String) async -> [AppRetentionCategory] {
+        do {
+            let response: RetentionSettingsResponse = try await apiService.request(
+                method: "GET",
+                path: APIService.hubPath(hubId, "/api/retention")
+            )
+            return AppRetentionCategory.rows(response)
+        } catch {
+            return []
         }
     }
 
