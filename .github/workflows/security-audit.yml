@@ -6,11 +6,16 @@
 #   - Manual dispatch
 #
 # Jobs:
-#   1. Dependency audit (bun audit + cargo audit)
+#   1. Dependency audit: the script ci.yml's `audit` job runs, over every tree
+#      (not on pull requests: `audit` is the required gate there)
 #   2. Dockerfile (Trivy), compose file and Ansible Compose template (KICS)
 #      misconfiguration scanning
 #   3. Container image scanning (Trivy image scan)
 #   4. Rust dependency audit (cargo-audit)
+#   5. Third-party image pins: every one Compose, Ansible and Helm deploy
+#      (scheduled and manual runs)
+#
+# A red scheduled run opens an issue: security-audit-report.yml.
 
 name: Security Audit
 
@@ -21,8 +26,9 @@ on:
   push:
     branches: [main]
     paths:
-      - 'package.json'
-      - 'bun.lock'
+      # Every manifest and lockfile, the sidecars' included (#3587).
+      - '**/package.json'
+      - '**/bun.lock'
       - 'scripts/ci/patches/**'
       - '**/Cargo.toml'
       - '**/Cargo.lock'
@@ -44,8 +50,9 @@ on:
       - '.github/workflows/security-audit.yml'
   pull_request:
     paths:
-      - 'package.json'
-      - 'bun.lock'
+      # Every manifest and lockfile, the sidecars' included (#3587).
+      - '**/package.json'
+      - '**/bun.lock'
       - 'scripts/ci/patches/**'
       - '**/Cargo.toml'
       - '**/Cargo.lock'
@@ -66,15 +73,17 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: security-audit-${{ github.ref }}
+  # By event too: a push to main must not cancel the scheduled run, which would
+  # leave that day unscanned and be reported as a failure.
+  group: security-audit-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 permissions: {}  # deny-all; per-job permissions below
 
 jobs:
-  # ─── JavaScript/TypeScript Dependency Audit ─────────────────
-  # The five PR-eligible jobs below each carry the SAME release-PR exemption
-  # (#1817) — keep the predicate byte-identical across all five. (It used to
+  # ─── Dependency Audit (every tree) ──────────────────────────
+  # The other PR-eligible jobs below each carry the SAME release-PR exemption
+  # (#1817) — keep the predicate byte-identical across all four. (It used to
   # name semgrep.yml as the other carrier; that workflow is gone, #3918.)
   # It is safe here ONLY because none of these jobs carries a required
   # context; codeql.yml's copy was removed (#2806) because its skipped legs
@@ -86,12 +95,19 @@ jobs:
   # regeneration (6 on 2026-10-11) over a diff with no dependency changes.
   # Every job still runs on the push to main the release merge produces,
   # which is where the bumped manifests actually land.
+  #
+  # The same script, severities and allowlist as ci.yml's `audit` job (#3587):
+  # this used to be a root-only `bun audit --audit-level=critical`, so an
+  # advisory against an unchanged sidecar lockfile had no scheduled detector.
+  # A pull request is judged by `audit` itself, which is required.
   dependency-audit:
-    if: github.event_name != 'pull_request' || github.head_ref != 'release'
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     permissions:
       contents: read
-    timeout-minutes: 10
+      # Read the tracking issues audit.yml keeps; never written here.
+      issues: read
+    timeout-minutes: 15
 
     steps:
       - name: Checkout
@@ -100,19 +116,37 @@ jobs:
       - name: Setup Bun
         uses: ./.github/actions/setup-bun
 
-      - name: Install dependencies
-        uses: ./.github/actions/bun-install
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # stable
+        with:
+          toolchain: stable
 
-      - name: Audit JS dependencies (critical)
-        run: bun audit --audit-level=critical
+      - name: Install cargo-deny and osv-scanner (pinned)
+        uses: taiki-e/install-action@8ec25d6ca4de8cb6c8261af8377a9b9bab4fa112 # v2.91.5
+        with:
+          tool: cargo-deny@0.20.2,osv-scanner@2.7.1
+          fallback: none
 
-      # Informational only. The critical-severity gate above is the hard gate and
-      # stays blocking. This step is allowed to fail (continue-on-error) so lower
-      # severities are surfaced as a failed step in the UI without reddening the
-      # job — `|| true` on top of that would only hide the step's own result.
-      - name: Audit JS dependencies (all severities — informational)
-        run: bun audit
-        continue-on-error: true
+      - name: Read the audit tracking issues
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          GH_READ_LIB: ${{ github.workspace }}/.github/scripts/gh-read.sh
+        run: |
+          # shellcheck source=.github/scripts/gh-read.sh
+          . "$GH_READ_LIB"
+          if gh_read "audit tracking issues" --paginate "repos/$REPO/issues?labels=audit-deadline&state=all&per_page=100" --jq '.[]'; then
+            printf '%s' "$GH_READ_OUT" > "$RUNNER_TEMP/audit-tracking.ndjson"
+          else
+            echo "::warning title=audit tracking unavailable::could not read the audit-deadline issues: $GH_READ_ERR"
+          fi
+
+      # `--deps-changed=false`: nothing here is a change under review, so a
+      # tooling-only high keeps its tracked deadline instead of blocking.
+      - name: Audit dependencies (every tree, by scope)
+        env:
+          RUSTUP_TOOLCHAIN: stable
+        run: bun scripts/ci/audit-dependency-trees.ts --deps-changed=false --tracking-file="$RUNNER_TEMP/audit-tracking.ndjson"
 
   # ─── Rust Dependency Audit ─────────────────────────────────
   rust-audit:
@@ -447,6 +481,39 @@ jobs:
             image-results.json
           retention-days: 7
           if-no-files-found: ignore
+
+  # ─── Third-party image pins ────────────────────────────────
+  # The images deploy options pull as-is are built by someone else and pinned by
+  # digest, so nothing moves them and nothing says when a fix exists. This does.
+  # Scheduled and manual only: a finding is about the registry and the CVE
+  # database, not about any change under review.
+  pinned-image-scan:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+
+      # PyYAML, which the pin list reads the Helm values with.
+      - name: Install Ansible
+        run: pip install --require-hashes -r deploy/ansible/requirements.txt
+
+      - name: Install Trivy
+        uses: aquasecurity/setup-trivy@81e514348e19b6112ce2a7e3ecbafe19c1e1f567 # v0.3.1
+        with:
+          version: v0.70.0
+
+      - name: Scan every pinned third-party image
+        run: scripts/ci/scan-pinned-images.sh
 
   # ─── Crypto Guardrails (informational) ─────────────────────
   # Findings are emitted as ::warning:: annotations and never fail the build —

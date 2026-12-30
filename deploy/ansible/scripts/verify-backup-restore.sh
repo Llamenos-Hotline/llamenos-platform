@@ -81,7 +81,7 @@ app_dir: "${SCRATCH}/app"
 deploy_user: "$(id -un)"
 deploy_group: "$(id -gn)"
 
-llamenos_postgres_image: "${ROUNDTRIP_PG_IMAGE:-postgres:17-alpine@sha256:3430fe182f5065a6ea505c3d432d2c7fff18fbab954df8f277c1dbf4c70124af}"
+llamenos_postgres_image: "${ROUNDTRIP_PG_IMAGE:-postgres:17-alpine@sha256:979c4379dd698aba0b890599a6104e082035f98ef31d9b9291ec22f2b13059ca}"
 backup_rustfs_helper_image: "${ROUNDTRIP_HELPER_IMAGE:-alpine:3.22@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f}"
 
 backup_enabled: true

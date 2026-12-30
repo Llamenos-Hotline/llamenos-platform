@@ -1,6 +1,7 @@
 // @suite: repo
-// deploy/ansible/scripts/check-image-digests.py (#2149): every image the Ansible and
-// Helm deploy paths run is pinned by digest. docker-compose.yml was; these were not,
+// deploy/ansible/scripts/check-image-digests.py (#2149): every image a deploy option
+// runs (Compose, Ansible, Helm) is pinned by digest, and one tag means one digest
+// across all three (#3587). docker-compose.yml was pinned; the other two were not,
 // so RustFS (every encrypted blob, the storage keys) ran as `rustfs/rustfs:latest`.
 //
 // The cases that matter are the ones that must FAIL: a guard that cannot fail is
@@ -120,6 +121,64 @@ describe('check-image-digests', () => {
     expect(r.code).toBe(1)
     expect(r.out).toContain('postgres:17-alpine')
     expect(r.out).toContain('2 different digests')
+  })
+
+  const compose = (body: string, name = 'docker-compose.yml') => file(`deploy/docker/${name}`, `services:\n${body}`)
+  const pg = (digest: string) => `  postgres:\n    image: postgres:17-alpine@${digest}\n`
+
+  test.each([
+    ['Compose and Ansible', () => compose(pg(D2))],
+    ['a Compose overlay and Ansible', () => compose(pg(D2), 'tests/docker-compose.carrier.yml')],
+    ['Helm and Ansible', () => helm(`postgres:\n  image:\n    repository: postgres\n    tag: "17-alpine@${D2}"\n`)],
+  ])('one tag pinned to two digests across %s fails and names both sites', (_options, plant) => {
+    plant()
+    const r = check()
+    expect(r.code).toBe(1)
+    expect(r.out).toContain('`postgres:17-alpine` is pinned to 2 different digests')
+    expect(r.out).toContain('deploy/ansible/vars.yml:1')
+    expect(r.out).toMatch(/deploy\/(docker|helm)\//)
+  })
+
+  test('the same digest in all three options passes', () => {
+    compose(pg(D1))
+    helm(`postgres:\n  image:\n    repository: postgres\n    tag: "17-alpine@${D1}"\n`)
+    expect(check().code).toBe(0)
+  })
+
+  test('a Compose image without a digest fails', () => {
+    compose('  c:\n    image: caddy:2.11.4-alpine\n')
+    const r = check()
+    expect(r.code).toBe(1)
+    expect(r.out).toContain('deploy/docker/docker-compose.yml:3')
+  })
+
+  test('the images a Compose file builds itself are not pins', () => {
+    compose('  a:\n    image: llamenos-static:local\n  b:\n    image: llamenos-ci/app:${CI_SOURCE_SHA:?set it}\n  c:\n    image: ${APP_IMAGE:-}\n')
+    expect(check().code).toBe(0)
+  })
+
+  test('--list prints every pinned reference once, for the scheduled scan', () => {
+    compose(`${pg(D1)}  c:\n    image: coturn/coturn:4@${D2}\n  x:\n    image: andrius/asterisk@${D2} # digest only\n`)
+    helm(`whisper:\n  image:\n    repository: fedirz/faster-whisper-server\n    tag: "0.4.0-cpu@${D1}"\n`)
+    const r = run('--root', dir, '--list')
+    expect(r.code).toBe(0)
+    expect(r.out.trim().split('\n')).toEqual([
+      `andrius/asterisk@${D2}`,
+      `coturn/coturn:4@${D2}`,
+      `fedirz/faster-whisper-server:0.4.0-cpu@${D1}`,
+      `postgres:17-alpine@${D1}`,
+    ])
+  })
+
+  test('--list names one image once when a digest-only pin repeats a tagged one', () => {
+    compose(`  a:\n    image: andrius/asterisk@${D2}\n  b:\n    image: andrius/asterisk:22.10.1@${D2}\n`)
+    const listed = run('--root', dir, '--list').out.trim().split('\n')
+    expect(listed.filter((ref) => ref.startsWith('andrius/'))).toEqual([`andrius/asterisk:22.10.1@${D2}`])
+  })
+
+  test('--list over a tree with no pins fails instead of listing nothing', () => {
+    rmSync(join(dir, 'deploy'), { recursive: true })
+    expect(run('--root', dir, '--list').code).toBe(2)
   })
 
   test('a Helm image tag without a digest fails', () => {

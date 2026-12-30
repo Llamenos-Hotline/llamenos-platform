@@ -429,9 +429,7 @@ services:
     # NOTE: "0.4.1" was never a published tag (see #722) — no bare/untagged
     # release exists for this image, only -cpu/-cuda variants. Pinned to
     # 0.4.0-cpu (the earliest published 0.4.x patch, matching the cpu default
-    # in WHISPER__DEVICE below). scripts/update-image-digests.sh is owned by
-    # a different lane and still lists the old ref; needs a follow-up from
-    # that lane so refreshes don't revert this pin.
+    # in WHISPER__DEVICE below).
     image: fedirz/faster-whisper-server:0.4.0-cpu@sha256:f77aaf85e2e811aae96a60b04c85ff7cb0e0f2be6729c6fd7600340842412539  # pinned 2026-09-19
     profiles: ["transcription"]
     restart: unless-stopped

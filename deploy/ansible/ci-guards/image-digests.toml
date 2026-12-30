@@ -1,4 +1,4 @@
-name = "Check every Ansible and Helm image is pinned by digest"
+name = "Check every deployed image is pinned by digest, one digest per tag"
 run = "python3 deploy/ansible/scripts/check-image-digests.py"
 why = """
 docker-compose.yml was digest-pinned while the Ansible roles `deploy-prod.yml`
@@ -9,5 +9,7 @@ A tag is a pointer the registry owner can move under a deploy with nothing in
 this repo changing (#2149). Fails on any `*_image` default, compose `image:`,
 `default('repo:tag')` fallback or Helm `image.tag` without `@sha256:`, on a bare
 `repo:tag` for a repository the tree already pins, and on one tag pinned to two
-digests.
+digests anywhere across Compose, Ansible and Helm. When the rule covered Ansible
+alone, postgres, ntfy and RustFS drifted between the deploy options, and the ntfy
+digest the Helm chart named did not exist in its registry (#3587).
 """
