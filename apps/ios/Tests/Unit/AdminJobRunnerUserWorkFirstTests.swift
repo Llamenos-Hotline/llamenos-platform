@@ -22,6 +22,9 @@ private final class ManyHubsStubURLProtocol: URLProtocol {
     private static var heldReplies: [() -> Void] = []
     /// Seconds each answer is late, so the work reaching a held item is real and slow, not instant.
     private static var latency: TimeInterval = 0
+    /// Answers chain appends give before the server takes one: each is consumed by one append.
+    private static var refusals: [(Int, [String: Any])] = []
+    private static var appendPostCount = 0
 
     static func reset(userChains: [String: [Any]], bundles: [[String: Any]], catalogVersion: Int) {
         lock.lock(); defer { lock.unlock() }
@@ -30,6 +33,8 @@ private final class ManyHubsStubURLProtocol: URLProtocol {
         links = [:]
         reads = [:]
         conflictCount = 0
+        refusals = []
+        appendPostCount = 0
         arrivals = []
         holdWhen = nil
         onHeld = nil
@@ -63,6 +68,18 @@ private final class ManyHubsStubURLProtocol: URLProtocol {
     static var held: Int {
         lock.lock(); defer { lock.unlock() }
         return heldReplies.count
+    }
+
+    /// The next chain append is answered `status` with `reply`, whatever the chain's head.
+    static func refuseNextAppend(status: Int, reply: [String: Any]) {
+        lock.lock(); defer { lock.unlock() }
+        refusals.append((status, reply))
+    }
+
+    /// How many chain appends reached the server, refused or taken.
+    static var appendPosts: Int {
+        lock.lock(); defer { lock.unlock() }
+        return appendPostCount
     }
 
     static var conflicts: Int {
@@ -158,6 +175,8 @@ private final class ManyHubsStubURLProtocol: URLProtocol {
         switch (method, parts.dropFirst(3).joined(separator: "/")) {
         case ("POST", "chain"):
             let link = sent["link"] as? [String: Any] ?? [:]
+            appendPostCount += 1
+            if !refusals.isEmpty { return refusals.removeFirst() }
             guard link["seq"] as? Int == chain.count + 1 else {
                 conflictCount += 1
                 return (409, ["error": "The hub chain head moved", "code": "chain_head_moved", "head": NSNull()])
@@ -329,6 +348,37 @@ final class AdminJobRunnerUserWorkFirstTests: XCTestCase {
     /// A ceiling for a hang to fail on, not a wait.
     private static let hangSeconds: TimeInterval = 30
     private static let founded = ["genesis", "role-hub-admin"]
+
+    // MARK: - Only a lost head race is retried (#3727, #3661)
+
+    func testAHeadRaceLostOnceIsReReadReSignedAndLands() async throws {
+        let hub = try await found(1)[0]
+        ManyHubsStubURLProtocol.refuseNextAppend(
+            status: 409, reply: ["error": "The hub chain head moved", "code": "chain_head_moved", "head": NSNull()]
+        )
+        let before = ManyHubsStubURLProtocol.appendPosts
+        try await userWrite(hub, "user-1")
+        XCTAssertEqual(ManyHubsStubURLProtocol.appendPosts - before, 2, "the lost race was retried once")
+        XCTAssertEqual(ManyHubsStubURLProtocol.chain(hub), Self.founded + ["user-1"], "the write landed after the retry")
+    }
+
+    func testAnotherRefusal409IsNotRetriedAndSurfacesAsTheRefusalItIs() async throws {
+        let hub = try await found(1)[0]
+        let body = #"{"error":"The hub would have no admin left","code":"chain_last_admin"}"#
+        ManyHubsStubURLProtocol.refuseNextAppend(
+            status: 409, reply: ["error": "The hub would have no admin left", "code": "chain_last_admin"]
+        )
+        let before = ManyHubsStubURLProtocol.appendPosts
+        do {
+            try await userWrite(hub, "user-1")
+            XCTFail("a refused write must throw")
+        } catch APIError.requestFailed(let status, let refusal) {
+            XCTAssertEqual(status, 409)
+            XCTAssertEqual(APIError.errorCode(body: refusal), "chain_last_admin", "the refusal is the one the server gave: \(body)")
+        }
+        XCTAssertEqual(ManyHubsStubURLProtocol.appendPosts - before, 1, "a refusal is not retried")
+        XCTAssertEqual(ManyHubsStubURLProtocol.chain(hub), Self.founded, "nothing was appended")
+    }
 
     func testAt52HubsAUsersWriteInAnotherHubRunsWhileTheBackgroundsOneItemIsStillInFlight() async throws {
         let hubs = try await found(52)

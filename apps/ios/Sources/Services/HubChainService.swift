@@ -767,7 +767,8 @@ final class HubChainService: @unchecked Sendable {
         return Signed(link: link, head: try JSONDecoder().decode(SignedHead.self, from: data).head)
     }
 
-    /// Append a link the crate signed. A lost head race is ``APIError/requestFailed(statusCode:body:)`` with 409.
+    /// Append a link the crate signed. A lost head race is ``APIError/requestFailed(statusCode:body:)`` with 409
+    /// and the code `chain_head_moved` (``APIError/isChainHeadMoved(status:body:)``).
     private func append(hubId: String, _ signed: Signed) async throws {
         let (status, body) = try await apiService.rawRequest(
             method: "POST", path: APIService.hubPath(hubId, "/api/chain"),
@@ -782,8 +783,9 @@ final class HubChainService: @unchecked Sendable {
     /// Sign and append the links `intents` names, as this user, on the head this
     /// device has just verified (§5.1): verify, let the caller decide against
     /// the verified state, sign each through the crate, append. A lost race
-    /// (409) re-reads, re-verifies, re-decides and re-signs. Every role write
-    /// takes this path; the server has no unsigned role write (#3133).
+    /// (`chain_head_moved`) re-reads, re-verifies, re-decides and re-signs; every other
+    /// refusal, the other 409s included (`chain_last_admin`), is thrown to the caller at once
+    /// (#3661). Every role write takes this path; the server has no unsigned role write (#3133).
     @discardableResult
     func appendIntents(
         hubId: String,
@@ -815,7 +817,10 @@ final class HubChainService: @unchecked Sendable {
                     try rememberAppended(hubId: hubId, link: signed.link, prev: prev, head: signed.head)
                     prev = signed.head
                 }
-            } catch APIError.requestFailed(let code, _) where code == 409 && attempt < Self.appendAttempts {
+            } catch APIError.requestFailed(let code, let body) where APIError.isChainHeadMoved(status: code, body: body) && attempt < Self.appendAttempts {
+                // Only a lost head race is re-decided. Any other refusal (`chain_last_admin`, a
+                // shredded hub) is the server declining the write on its merits and propagates
+                // as the ``APIError`` that names it (#3727, #3661).
                 continue
             }
             let after = try await loadNow(hubId: hubId)
@@ -848,8 +853,8 @@ final class HubChainService: @unchecked Sendable {
     /// POSTed WITH its epoch's grants, which the server stores in the same transaction
     /// (#3247): from the 201 on — or a lost 201 — the epoch is not this process's to
     /// lose, so a lock or a kill right after the append is recovered by the next
-    /// verification's adoption. A lost head race (409) re-verifies and re-decides, as
-    /// ``appendIntents(hubId:intents:)`` does.
+    /// verification's adoption. A lost head race (`chain_head_moved`) re-verifies and
+    /// re-decides, as ``appendIntents(hubId:intents:)`` does.
     @discardableResult
     func appendKeyringLinks(
         hubId: String,
