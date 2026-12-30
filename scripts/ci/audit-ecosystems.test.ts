@@ -297,10 +297,11 @@ describe('CI wiring', () => {
   const tool = /tool: (cargo-deny@[\d.]+),(osv-scanner@[\d.]+)/
   const pins = (wf: string): string[] => tool.exec(read(`.github/workflows/${wf}`))?.slice(1) ?? []
 
-  test('the gate and the scheduled audit install the same pinned scanners, the same cargo-deny as the daily job', () => {
+  test('the gate and both scheduled audits install the same pinned scanners, the same cargo-deny as the daily job', () => {
     expect(pins('ci.yml')).toHaveLength(2)
     expect(pins('audit.yml')).toEqual(pins('ci.yml'))
-    expect(read('.github/workflows/security-audit.yml')).toContain(`tool: ${pins('ci.yml')[0]}`)
+    expect(pins('security-audit.yml')).toEqual(pins('ci.yml'))
+    expect(read('.github/workflows/security-audit.yml')).toContain(`tool: ${pins('ci.yml')[0]}\n`)
   })
 
   test.each(['x/Cargo.lock', 'x/Cargo.toml', 'x/Gemfile.lock', 'x/Gemfile', 'x/Package.resolved', 'x/requirements.txt', 'x/gradle/verification-metadata.xml'])(

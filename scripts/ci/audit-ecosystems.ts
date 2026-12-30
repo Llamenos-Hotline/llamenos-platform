@@ -9,7 +9,8 @@
  *                     `high`. `--exclude-dev` is what `bun audit --prod` is to `bun audit`. A
  *                     yanked crate is not an advisory and always blocks (deny.toml).
  *   Gemfile.lock      osv-scanner. Fastlane release tooling: tooling scope.
- *   requirements.txt  osv-scanner. The operator's Ansible controller: tooling scope.
+ *   requirements.txt  osv-scanner. The operator's Ansible controller and the live-release check:
+ *                     tooling scope.
  *   Package.resolved  osv-scanner, for pins that carry a version. Ships in the iOS app: production.
  *   gradle/verification-metadata.xml
  *                     osv-scanner, over every artifact the Android build downloads. The file does

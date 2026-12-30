@@ -605,12 +605,24 @@ jobs:
     if: ${{ needs.config.outputs.testflight == 'true' }}
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout (bundle identifier only)
+      - name: Checkout (bundle identifier and the check's Python requirements)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           sparse-checkout: |
             apps/ios/fastlane/Appfile
+            .github/scripts/verify-release-live/requirements.txt
           sparse-checkout-cone-mode: false
+
+      # Its own step, before the App Store Connect key exists on disk and with no
+      # secret in its environment. Every file is matched to a recorded hash, and
+      # wheels only, so nothing is built from source (an sdist build would fetch
+      # unpinned build dependencies and run them).
+      # --break-system-packages: the runner is a throwaway VM.
+      - name: Install the check's Python dependencies
+        run: |
+          pip install --quiet --disable-pip-version-check --break-system-packages \
+            --require-hashes --only-binary=:all: \
+            -r .github/scripts/verify-release-live/requirements.txt
 
       - name: Start local fixture App Store Connect API server (testing only)
         if: ${{ inputs.appstoreconnect_api_base_url != '' }}
@@ -723,10 +735,6 @@ jobs:
           echo "Bundle id: $BUNDLE_ID"
 
           echo "$APPLE_API_KEY_BASE64" | base64 --decode > /tmp/apple-key.p8
-          # --break-system-packages: see the equivalent comment in the
-          # play-track job — this is a throwaway CI container.
-          pip install --quiet --disable-pip-version-check --break-system-packages cryptography requests
-
           cat > /tmp/apple_check.py << 'PYEOF'
           import base64
           import json

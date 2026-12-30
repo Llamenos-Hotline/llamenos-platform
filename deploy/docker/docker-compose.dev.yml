@@ -65,7 +65,7 @@ services:
   # Overridable only so a stack that merges this file (scripts/test-integration-full.sh)
   # can say it is not the dev cluster.
   postgres:
-    image: postgres:17-alpine@sha256:3430fe182f5065a6ea505c3d432d2c7fff18fbab954df8f277c1dbf4c70124af  # pinned 2026-05-18
+    image: postgres:17-alpine@sha256:979c4379dd698aba0b890599a6104e082035f98ef31d9b9291ec22f2b13059ca
     command: ["postgres", "-c", "cluster_name=${LLAMENOS_PG_CLUSTER_NAME:-llamenos-dev}"]
     ports:
       - "5432:5432"
@@ -82,7 +82,7 @@ services:
       retries: 5
 
   rustfs:
-    image: rustfs/rustfs:latest@sha256:0725587f6fcca83c1898f321424327d6e6da5e01ea20382905dd258ed5af3be4  # pinned 2026-05-18
+    image: rustfs/rustfs:latest@sha256:378642b05b7dcb4849fb77ebe6aca4ced1c3f66e7e504247df95a5c9018d3358
     ports:
       - "9000:9000"
     environment:
@@ -409,7 +409,7 @@ services:
   # ── Optional: ntfy push relay for UnifiedPush (Android) ──────────────────
   # Start with: docker compose -f deploy/docker/docker-compose.dev.yml --profile push up -d
   ntfy:
-    image: binwiederhier/ntfy:v2.11.0@sha256:ce845e0f0e7eba0f75e553ed4b3c550e74c1e3ab0e89b21b89b85a7d2b67cd42
+    image: binwiederhier/ntfy:v2.11.0@sha256:4a7d0f0adc6d5d9fc36e64ab55ef676e76e124a2bdd50ce115b6d9c1c7430294
     profiles: ["push"]
     ports:
       - "2586:80"

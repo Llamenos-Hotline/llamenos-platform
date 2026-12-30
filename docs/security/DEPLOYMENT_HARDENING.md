@@ -108,7 +108,7 @@ The base compose (`deploy/docker/docker-compose.yml`) runs:
 |---------|-------|---------|----------|
 | **app** | Bun (port 3000) | internal + web | Read-only rootfs, 64MB tmpfs |
 | **postgres** | PostgreSQL 17-alpine (SHA256-pinned) | internal | Health checks, internal-only |
-| **caddy** | Caddy 2.9-alpine | web | TLS termination, security headers |
+| **caddy** | Caddy 2.11-alpine | web | TLS termination, security headers |
 | **rustfs** | S3-compatible storage | internal | Console API on 9001 (disable in prod) |
 | **app** | Bun (port 3000) | internal + web | Built-in WebSocket endpoint at `/ws` |
 

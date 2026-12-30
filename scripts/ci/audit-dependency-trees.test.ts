@@ -266,6 +266,28 @@ describe('CI wiring', () => {
     })
   })
 
+  describe('the scheduled security audit (#3587)', () => {
+    const wf = Bun.YAML.parse(read('.github/workflows/security-audit.yml')) as {
+      on: Record<'push' | 'pull_request', { paths: string[] }>
+      jobs: Record<string, { permissions: Record<string, string>; steps: { run?: string }[] }>
+    }
+    const job = wf.jobs['dependency-audit']!
+    const commands = job.steps.map((s) => s.run ?? '').join('\n')
+
+    test('runs the gate’s script over every tree, not a root-only bun audit', () => {
+      expect(commands).toContain('bun scripts/ci/audit-dependency-trees.ts --deps-changed=false --tracking-file=')
+      expect(commands).not.toMatch(/^\s*bun audit/m)
+      expect(job.permissions.issues).toBe('read')
+    })
+
+    test.each(['push', 'pull_request'] as const)('%s starts it for every tracked manifest and lockfile', (event) => {
+      const globs = wf.on[event].paths.map((p) => new Bun.Glob(p))
+      const inputs = tracked().filter((f) => /(^|\/)(package\.json|bun\.lock|Cargo\.toml|Cargo\.lock)$/.test(f))
+      expect(inputs).toContain('sip-bridge/bun.lock')
+      expect(inputs.filter((file) => !globs.some((g) => g.match(file)))).toEqual([])
+    })
+  })
+
   const auditRe = (() => {
     const m = /^AUDIT_RE='(.*)'$/m.exec(read('.github/scripts/detect-changed-platforms.sh'))
     if (!m?.[1]) throw new Error('AUDIT_RE not found in detect-changed-platforms.sh')

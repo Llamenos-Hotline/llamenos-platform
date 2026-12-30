@@ -115,7 +115,7 @@
               -e POSTGRES_DB=llamenos
               -e POSTGRES_USER=llamenos
               -e POSTGRES_PASSWORD=restore-test-password
-              postgres:17-alpine@sha256:3430fe182f5065a6ea505c3d432d2c7fff18fbab954df8f277c1dbf4c70124af
+              postgres:17-alpine@sha256:979c4379dd698aba0b890599a6104e082035f98ef31d9b9291ec22f2b13059ca
           register: restore_container
           when: latest_pg_backup is defined
 
