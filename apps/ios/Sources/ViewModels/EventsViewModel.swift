@@ -45,6 +45,9 @@ final class EventsViewModel {
     /// Cleared by the next successful fetch.
     var eventsLoadError: String?
 
+    /// The hub `loadInitial()` established the screen for: its entity types are that hub's.
+    private var loadedHubId: String?
+
     /// Decrypted event details keyed by event ID.
     var decryptedDetails: [String: DecryptedEventDetails] = [:]
 
@@ -116,6 +119,8 @@ final class EventsViewModel {
     /// management being on — so they run concurrently.
     func loadInitial() async {
         loadState = .loading
+        loadedHubId = activeHubId
+        currentPage = 1
         allEntityTypes = []
         eventEntityTypes = []
         // Rows already held may be another hub's, or a hub's that has since been lost (#2478).
@@ -179,12 +184,15 @@ final class EventsViewModel {
         }
     }
 
-    /// Ready, with a hub still there to ask. A ready screen whose hub has been lost
-    /// establishes itself again, which reports that: fetching in place would find
-    /// nothing to ask and draw "No Events".
+    private var activeHubId: String? {
+        try? apiService.activeHubIdOrThrow()
+    }
+
+    /// Ready, for the hub that is still the one browsed. After a switch the entity types
+    /// are another hub's; after a loss, fetching in place would find nothing to ask and
+    /// draw "No Events". Both establish the screen again.
     private var isReadyForActiveHub: Bool {
-        guard loadState == .ready else { return false }
-        return (try? apiService.activeHubIdOrThrow()) != nil
+        loadState == .ready && loadedHubId != nil && loadedHubId == activeHubId
     }
 
     // MARK: - Load Events
@@ -198,12 +206,15 @@ final class EventsViewModel {
 
         isLoading = true
         defer { isLoading = false }
+        let hubId = activeHubId
 
         do {
             let response: EventListResponse = try await apiService.request(
                 method: "GET",
                 path: try apiService.activeHubPath("/api/events") + "?page=\(currentPage)&limit=\(pageSize)"
             )
+            // A hub switched away from while this was in flight must not fill the list.
+            guard hubId == activeHubId else { return }
             events = response.events
             totalEvents = Int(response.total)
             eventsLoadError = nil

@@ -569,6 +569,26 @@ final class CaseSchemaRowsClearTests: XCTestCase {
         }
     }
 
+    /// The stub answers only hub A, so hub B's load fails — and none of A's types survive it.
+    func testAReadyEventsScreenEstablishesItselfAgainForAnotherHub() async throws {
+        let (api, hubContext) = try makeAPI()
+        let viewModel = EventsViewModel(apiService: api, cryptoService: CryptoService())
+        await viewModel.loadInitial()
+        XCTAssertEqual(viewModel.eventEntityTypes.map(\.id), ["et-event"], "precondition")
+
+        hubContext.setActiveHub("hub-B")
+        HubACaseSchemaStubURLProtocol.reset()
+        await viewModel.loadOnAppear()
+
+        XCTAssertTrue(viewModel.eventEntityTypes.isEmpty, "hub A's types were kept for hub B")
+        guard case .failed = viewModel.loadState else {
+            return XCTFail("hub B's case settings were never asked, got \(viewModel.loadState)")
+        }
+        XCTAssertEqual(
+            HubACaseSchemaStubURLProtocol.requests().filter { !$0.hasPrefix("/api/hubs/hub-B/") }, []
+        )
+    }
+
     func testCaseTypesOfHubAAreGoneOnceTheHubIsCleared() async throws {
         let (api, hubContext) = try makeAPI()
         let viewModel = CaseManagementViewModel(apiService: api, cryptoService: CryptoService())
