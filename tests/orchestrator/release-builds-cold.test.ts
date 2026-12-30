@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { parse as parseYaml } from 'yaml'
+import { supplyChainFiles } from '../../orchestrator/src/config.js'
 
 /**
  * Rail for #3583: a release build restores no state that a run on another branch
@@ -18,7 +19,10 @@ import { parse as parseYaml } from 'yaml'
  *   - Rust: no `swatinem/rust-cache`
  *   - Gradle: `setup-gradle` with `cache-disabled: true`, plus dependency
  *     verification metadata that checks every artifact the build downloads
- *   - any other cache action, or a language-setup `cache:` input
+ *   - Trivy and Buildx: `trivy-action` with `cache: false` and
+ *     `setup-buildx-action` with `cache-binary: false` (both cache by default),
+ *     `setup-trivy` without `cache: true`
+ *   - any other cache action, or a language-setup `cache:` / `cache-jdk:` input
  *
  * Per "audit gates by breaking them", each rule has a mutation that injects the
  * defect into the real workflow and proves `violations()` names it.
@@ -47,6 +51,8 @@ function load(file: string): Doc {
 const action = (s: Step) => (s.uses ?? '').split('@')[0]
 const input = (s: Step, key: string) => s.with?.[key]
 const truthy = (v: unknown) => v === true || v === 'true'
+/** For an input that defaults to on: only an explicit `false` turns it off. */
+const off = (v: unknown) => v === false || v === 'false'
 
 /** Every way a release job can read or write build state that is not its own. */
 function violations(doc: Doc): string[] {
@@ -69,8 +75,18 @@ function violations(doc: Doc): string[] {
       if (a === './.github/actions/bun-install' && input(s, 'cache') !== 'none') {
         out.push(`${where}: bun-install without cache: none`)
       }
-      if (/^actions\/setup-(java|node|python|go|dotnet)$/.test(a) && input(s, 'cache') !== undefined) {
-        out.push(`${where}: ${a} cache input`)
+      if (/^actions\/setup-(java|node|python|go|dotnet)$/.test(a)) {
+        if (input(s, 'cache') !== undefined) out.push(`${where}: ${a} cache input`)
+        if (truthy(input(s, 'cache-jdk'))) out.push(`${where}: ${a} cache-jdk input`)
+      }
+      if (a === 'aquasecurity/trivy-action' && !off(input(s, 'cache'))) {
+        out.push(`${where}: trivy-action without cache: false`)
+      }
+      if (a === 'aquasecurity/setup-trivy' && truthy(input(s, 'cache'))) {
+        out.push(`${where}: setup-trivy with cache: true`)
+      }
+      if (a === 'docker/setup-buildx-action' && !off(input(s, 'cache-binary'))) {
+        out.push(`${where}: setup-buildx-action without cache-binary: false`)
       }
       if (/--cache-(from|to)\b|type=(gha|registry)\b/.test(s.run ?? '')) {
         out.push(`${where}: a shell build with a cache backend`)
@@ -99,9 +115,11 @@ describe('rail: release workflows build cold (#3583)', () => {
     })
   }
 
-  it('the rail is not vacuous: the release workflows hold an image build, a Gradle setup and Rust builds', () => {
+  it('the rail is not vacuous: the release workflows hold an image build and scan, a Gradle setup and Rust builds', () => {
     const release = allSteps(load('release.yml'))
     expect(release.some((s) => action(s) === 'docker/build-push-action')).toBe(true)
+    expect(release.some((s) => action(s) === 'docker/setup-buildx-action')).toBe(true)
+    expect(release.some((s) => action(s) === 'aquasecurity/trivy-action')).toBe(true)
     expect(allSteps(load('mobile-release.yml')).some((s) => action(s) === 'gradle/actions/setup-gradle')).toBe(true)
     expect(allSteps(load('tauri-release.yml')).some((s) => /\bcargo\b|tauri/.test(s.run ?? ''))).toBe(true)
   })
@@ -118,6 +136,34 @@ describe('rail: release workflows build cold (#3583)', () => {
     const s = step(doc, (x) => action(x) === 'docker/build-push-action')
     delete s.with?.['no-cache']
     expect(violations(doc).join('\n')).toContain('no-cache')
+  })
+
+  it('MUTATION: a trivy-action scan left on its default cache is caught', () => {
+    const doc = clone(load('release.yml'))
+    const s = step(doc, (x) => action(x) === 'aquasecurity/trivy-action')
+    delete s.with?.['cache']
+    expect(violations(doc).join('\n')).toContain('trivy-action')
+  })
+
+  it('MUTATION: a setup-trivy that caches its binary is caught', () => {
+    const doc = clone(load('release.yml'))
+    const job = Object.values(doc.jobs).find((j) => (j.steps ?? []).length > 0)!
+    job.steps!.push({ uses: 'aquasecurity/setup-trivy@v0.3.1', with: { cache: true } })
+    expect(violations(doc).join('\n')).toContain('setup-trivy')
+  })
+
+  it('MUTATION: a setup-buildx-action left on its default binary cache is caught', () => {
+    const doc = clone(load('release.yml'))
+    const s = step(doc, (x) => action(x) === 'docker/setup-buildx-action')
+    delete s.with?.['cache-binary']
+    expect(violations(doc).join('\n')).toContain('cache-binary')
+  })
+
+  it('MUTATION: a cached JDK is caught', () => {
+    const doc = clone(load('mobile-release.yml'))
+    const s = step(doc, (x) => action(x) === 'actions/setup-java')
+    s.with = { ...s.with, 'cache-jdk': true }
+    expect(violations(doc).join('\n')).toContain('cache-jdk')
   })
 
   it('MUTATION: rust-cache in a signing job is caught', () => {
@@ -169,5 +215,20 @@ describe('rail: the Android build verifies every dependency it downloads (#3583)
     }
     // A `<trust group=…/>` entry exempts a whole group from checking.
     expect(xml).not.toMatch(/<trust /)
+  })
+
+  it('a change to the script that writes the checksums is supply chain', () => {
+    const script = 'scripts/ci/android-verification-metadata.sh'
+    expect(existsSync(join(ROOT, script))).toBe(true)
+    expect(supplyChainFiles([script])).toEqual([script])
+  })
+
+  // aapt2 is one jar per OS. Release builds run on Linux, developers also build on
+  // macOS (docs/deployment/local-mobile-deployment.md), and a missing entry fails there.
+  it('the aapt2 jar of every host OS has a checksum', () => {
+    const xml = readFileSync(metadataPath, 'utf8')
+    for (const os of ['linux', 'osx', 'windows']) {
+      expect(xml).toMatch(new RegExp(`<artifact name="aapt2-[0-9.-]+-${os}\\.jar">\\s*<sha256 `))
+    }
   })
 })

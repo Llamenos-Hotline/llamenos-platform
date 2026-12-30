@@ -884,6 +884,8 @@ jobs:
           # The builder runs in its own container; the host network is what
           # lets it push to the candidate registry on localhost.
           driver-opts: network=host
+          # The default restores the buildx binary from the Actions cache (#3583).
+          cache-binary: false
 
       # GITHUB_TOKEN already carries `packages: write` from this job's
       # permissions block above, so — unlike the Docker Hub login it
@@ -1010,6 +1012,9 @@ jobs:
           severity: 'CRITICAL,HIGH'
           ignore-unfixed: true
           exit-code: '1'
+          # The default restores the Trivy binary and its vulnerability DB from
+          # the Actions cache (#3583), and this scan gates the publish.
+          cache: false
 
       # The only step that puts a release tag on GHCR, and it copies rather
       # than builds. `--prefer-index=false` makes the copy byte-for-byte (the

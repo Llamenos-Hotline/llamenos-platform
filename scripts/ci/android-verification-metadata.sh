@@ -8,10 +8,14 @@
 # build (every CI and release build) fails verification.
 #
 # The tasks are the ones CI and the release run; add a task here when a workflow gains one.
-# Linux only: the aapt2 artifact is per operating system.
+# Run it on Linux: the task list is the Linux runners'. aapt2 is one jar per OS, so
+# resolveEveryHostAapt2 records the macOS and Windows jars as well.
+#
+# Dependabot does not run this. On its Gradle PRs the maintainer taking the PR checks out
+# the branch, runs it, reviews the diff and pushes the result.
 set -euo pipefail
 
-root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 home="$(mktemp -d "${TMPDIR:-/tmp}/gradle-verification.XXXXXX")"
 trap 'rm -rf "$home"' EXIT
 
@@ -24,4 +28,5 @@ GRADLE_USER_HOME="$home" ./gradlew --no-daemon --no-build-cache --console=plain 
   testDebugUnitTest lintDebug \
   assembleDebug assembleDebugAndroidTest compileDebugUnitTestKotlin \
   resolveConnectedTestDependencies \
-  checkReleaseApkLogcat assembleRelease bundleRelease
+  checkReleaseApkLogcat assembleRelease bundleRelease \
+  resolveEveryHostAapt2

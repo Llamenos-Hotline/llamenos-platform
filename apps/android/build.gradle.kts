@@ -7,6 +7,22 @@ plugins {
     alias(libs.plugins.roborazzi) apply false
 }
 
+// aapt2 is one jar per OS, and a build downloads only its own. This resolves all of them, so
+// scripts/ci/android-verification-metadata.sh records a checksum for every host.
+tasks.register("resolveEveryHostAapt2") {
+    description = "Resolves the aapt2 jar of every host OS (dependency verification metadata)."
+    doLast {
+        // AGP releases aapt2-proto and aapt2 under one version.
+        val version = buildscript.configurations.getByName("classpath").incoming.resolutionResult
+            .allComponents.mapNotNull { it.moduleVersion }
+            .single { it.group == "com.android.tools.build" && it.name == "aapt2-proto" }
+            .version
+        val jars = listOf("linux", "osx", "windows")
+            .map { dependencies.create("com.android.tools.build:aapt2:$version:$it") }
+        configurations.detachedConfiguration(*jars.toTypedArray()).files.forEach { logger.lifecycle(it.name) }
+    }
+}
+
 // Build-tool dependencies with a high or critical advisory, raised to a patched release
 // (versions and why: gradle/libs.versions.toml). A constraint only raises a module that is
 // already in a graph; it adds nothing to one.
