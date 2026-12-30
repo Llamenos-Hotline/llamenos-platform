@@ -1,6 +1,6 @@
 [package]
 name = "llamenos-desktop"
-version = "0.24.0"
+version = "0.24.1"
 edition = "2024"
 rust-version = "1.94.0"
 license = "AGPL-3.0-or-later"
