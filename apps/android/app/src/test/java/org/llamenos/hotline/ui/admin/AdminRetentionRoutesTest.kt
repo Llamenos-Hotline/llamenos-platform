@@ -4,15 +4,18 @@ import androidx.lifecycle.SavedStateHandle
 import io.mockk.mockk
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import okhttp3.mockwebserver.MockResponse
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -25,6 +28,8 @@ import org.llamenos.hotline.MountedRoutes.Companion.json
 import org.llamenos.hotline.MountedRoutes.Route
 import org.llamenos.hotline.MountedServer
 import org.llamenos.hotline.hub.InviteSigner
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 /**
  * The retention screen (#3507), against a real [org.llamenos.hotline.api.ApiService] and a fake
@@ -36,6 +41,10 @@ import org.llamenos.hotline.hub.InviteSigner
  *
  *     GET   /api/retention   -> 400      mounted: GET   /api/hubs/:hubId/retention
  *     PATCH /api/retention   -> 400      mounted: PATCH /api/hubs/:hubId/retention
+ *
+ * The fake holds what a hub really holds (a row for every category) and refuses what
+ * `RetentionService.upsertSettings` refuses: `security` and `devices`, which only the platform
+ * operator sets, and a window below the platform floor. Either fails the whole request.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class AdminRetentionRoutesTest {
@@ -43,31 +52,63 @@ class AdminRetentionRoutesTest {
     private lateinit var server: MountedServer
     private lateinit var routes: MountedRoutes
 
-    private fun row(category: String, days: Int) =
-        """{"hubId":"hub-a","category":"$category","retentionDays":$days,"updatedAt":"2026-11-01T00:00:00.000Z","updatedBy":"${"aa".repeat(32)}"}"""
+    /** Each hub's stored windows, seeded with `RETENTION_STARTING_LIMITS`' defaults. */
+    private val hubs = mapOf("hub-a" to seeded(), "hub-b" to seeded().apply { put("notes", 45) })
 
-    private val stored = linkedMapOf("notes" to 90, "audit_log" to 365)
+    /** A request held in the fake server until the test lets it answer. */
+    private class Gate(private val method: String) {
+        val arrived = CountDownLatch(1)
+        val release = CountDownLatch(1)
 
-    private fun storedResponse() =
-        json("""{"settings":[${stored.entries.joinToString(",") { row(it.key, it.value) }}]}""")
+        /** Suspends rather than blocks: the request is sent by a coroutine queued behind the caller. */
+        suspend fun awaitArrival() = withContext(Dispatchers.IO) {
+            assertTrue("the $method never reached the server", arrived.await(HANG_SECONDS, TimeUnit.SECONDS))
+        }
+
+        fun pass(request: String) {
+            if (request != method || arrived.count == 0L) return
+            arrived.countDown()
+            check(release.await(HANG_SECONDS, TimeUnit.SECONDS)) { "the held $method was never released" }
+        }
+    }
+
+    @Volatile
+    private var gate: Gate? = null
+
+    private fun row(hubId: String, category: String, days: Int) =
+        """{"hubId":"$hubId","category":"$category","retentionDays":$days,"updatedAt":"2026-11-01T00:00:00.000Z","updatedBy":"${"aa".repeat(32)}"}"""
+
+    private fun storedResponse(hubId: String): MockResponse =
+        json("""{"settings":[${hubs.getValue(hubId).entries.joinToString(",") { row(hubId, it.key, it.value) }}]}""")
+
+    private fun patch(call: MountedRoutes.Call): MockResponse {
+        val body = Json.parseToJsonElement(call.body).jsonObject
+        val sent = body["settings"]?.jsonArray?.map {
+            it.jsonObject.getValue("category").jsonPrimitive.content to
+                it.jsonObject.getValue("retentionDays").jsonPrimitive.content.toInt()
+        }
+        if (body.keys != setOf("settings") || sent.isNullOrEmpty()) return json("""{"error":"Invalid body"}""", 400)
+        sent.forEach { (category, days) ->
+            if (category in OPERATOR_ONLY) return json("""{"error":"only the platform operator sets $category"}""", 400)
+            val floor = if (category == "audit_log") 730 else 30
+            if (days < floor) return json("""{"error":"Retention for $category cannot be less than platform floor ($floor days)"}""", 400)
+        }
+        val hubId = call.params.getValue("hubId")
+        sent.forEach { (category, days) -> hubs.getValue(hubId)[category] = days }
+        return storedResponse(hubId)
+    }
 
     @Before
     fun setUp() {
         Dispatchers.setMain(UnconfinedTestDispatcher())
         routes = MountedRoutes(
-            Route("GET", "/api/hubs/:hubId/retention") { storedResponse() },
+            Route("GET", "/api/hubs/:hubId/retention") { call ->
+                gate?.pass("GET")
+                storedResponse(call.params.getValue("hubId"))
+            },
             Route("PATCH", "/api/hubs/:hubId/retention") { call ->
-                val body = Json.parseToJsonElement(call.body).jsonObject
-                val sent = body["settings"]?.jsonArray
-                if (body.keys != setOf("settings") || sent.isNullOrEmpty()) {
-                    json("""{"error":"Invalid body"}""", 400)
-                } else {
-                    sent.map { it.jsonObject }.forEach {
-                        stored[it.getValue("category").jsonPrimitive.content] =
-                            it.getValue("retentionDays").jsonPrimitive.content.toInt()
-                    }
-                    storedResponse()
-                }
+                gate?.pass("PATCH")
+                patch(call)
             },
         )
         server = MountedServer(routes)
@@ -75,6 +116,7 @@ class AdminRetentionRoutesTest {
 
     @After
     fun tearDown() {
+        gate?.release?.countDown()
         Dispatchers.resetMain()
         server.shutdown()
     }
@@ -83,8 +125,23 @@ class AdminRetentionRoutesTest {
         server.apiService, SavedStateHandle(), mockk(relaxed = true), NO_INVITES, mockk(relaxed = true), mockk(), server.activeHubState,
     )
 
+    private fun AdminViewModel.days(): Map<String, String> =
+        uiState.value.retentionCategories.associate { it.category.value to it.daysText }
+
+    private fun sentTo(hubId: String): List<Pair<String, Int>> {
+        val body = Json.parseToJsonElement(routes.bodiesSentTo("PATCH /api/hubs/$hubId/retention").single()).jsonObject
+        assertEquals("`settings` is the only key updateRetentionBodySchema reads: $body", setOf("settings"), body.keys)
+        return body.getValue("settings").jsonArray.map {
+            it.jsonObject.getValue("category").jsonPrimitive.content to
+                it.jsonObject.getValue("retentionDays").jsonPrimitive.content.toInt()
+        }
+    }
+
+    private fun AdminViewModel.type(category: String, text: String) =
+        updateRetentionDays(uiState.value.retentionCategories.first { it.category.value == category }.category, text)
+
     @Test
-    fun `load reads the active hub's retention settings from the hub path`() = runTest(UnconfinedTestDispatcher()) {
+    fun `load shows every category a hub admin can set, from the hub path`() = runTest(UnconfinedTestDispatcher()) {
         val vm = viewModel()
 
         vm.loadRetentionSettings()
@@ -94,32 +151,49 @@ class AdminRetentionRoutesTest {
         assertTrue("the hub-less path is a 400: ${routes.seen()}", "GET /api/retention" !in routes.seen())
         assertNull(vm.uiState.value.retentionError)
         assertEquals(
-            listOf("notes" to 90, "audit_log" to 365),
-            vm.uiState.value.retentionCategories.map { it.category to it.retentionDays },
+            (hubs.getValue("hub-a") - OPERATOR_ONLY).mapValues { it.value.toString() },
+            vm.days(),
         )
+        assertFalse("nothing is changed yet", vm.uiState.value.canSaveRetention)
     }
 
     @Test
-    fun `save sends settings to the hub path and shows what the hub then holds`() = runTest(UnconfinedTestDispatcher()) {
+    fun `save sends only the changed categories, so another admin's change survives`() = runTest(UnconfinedTestDispatcher()) {
+        val vm = viewModel()
+        vm.loadRetentionSettings()
+        advanceUntilIdle()
+        // Another admin shortens the bans window after this screen loaded.
+        hubs.getValue("hub-a")["bans"] = 60
+
+        vm.type("notes", "120")
+        assertTrue(vm.uiState.value.canSaveRetention)
+        vm.saveRetentionSettings()
+        advanceUntilIdle()
+
+        assertEquals(listOf("notes" to 120), sentTo("hub-a"))
+        assertNull(vm.uiState.value.retentionError)
+        assertEquals(120, hubs.getValue("hub-a")["notes"])
+        assertEquals(60, hubs.getValue("hub-a")["bans"])
+        assertEquals("the screen shows what the hub now holds", "60", vm.days()["bans"])
+        assertFalse(vm.uiState.value.canSaveRetention)
+    }
+
+    @Test
+    fun `an empty or non-numeric field blocks the save instead of sending the old value`() = runTest(UnconfinedTestDispatcher()) {
         val vm = viewModel()
         vm.loadRetentionSettings()
         advanceUntilIdle()
 
-        vm.updateRetentionDays("notes", 120)
-        vm.saveRetentionSettings()
-        advanceUntilIdle()
+        for (text in listOf("", "9o", "1.5")) {
+            vm.type("notes", "120")
+            vm.type("bans", text)
+            assertFalse("'$text' is not a number of days", vm.uiState.value.canSaveRetention)
+            vm.saveRetentionSettings()
+            advanceUntilIdle()
+            assertEquals("'$text' stays on screen", text, vm.days()["bans"])
+        }
 
-        val sent = Json.parseToJsonElement(routes.bodiesSentTo("PATCH /api/hubs/hub-a/retention").single()).jsonObject
-        assertEquals("`settings` is the only key updateRetentionBodySchema reads: $sent", setOf("settings"), sent.keys)
-        assertEquals(
-            listOf("notes" to 120, "audit_log" to 365),
-            sent.getValue("settings").jsonArray.map {
-                it.jsonObject.getValue("category").jsonPrimitive.content to it.jsonObject.getValue("retentionDays").jsonPrimitive.content.toInt()
-            },
-        )
-        assertNull(vm.uiState.value.retentionError)
-        assertEquals(120, stored["notes"])
-        assertEquals(120, vm.uiState.value.retentionCategories.first { it.category == "notes" }.retentionDays)
+        assertTrue(routes.bodiesSentTo("PATCH /api/hubs/hub-a/retention").isEmpty())
     }
 
     @Test
@@ -127,15 +201,66 @@ class AdminRetentionRoutesTest {
         val vm = viewModel()
         vm.selectAdminSection("retention")
         advanceUntilIdle()
-        assertEquals(2, vm.uiState.value.retentionCategories.size)
+        vm.type("notes", "30")
 
-        stored.clear()
-        stored["bans"] = 30
         server.hubFlow.value = "hub-b"
         advanceUntilIdle()
 
         assertTrue("expected GET /api/hubs/hub-b/retention, saw ${routes.seen()}", "GET /api/hubs/hub-b/retention" in routes.seen())
-        assertEquals(listOf("bans" to 30), vm.uiState.value.retentionCategories.map { it.category to it.retentionDays })
+        assertEquals("45", vm.days()["notes"])
+        assertFalse("hub A's unsaved edit is gone", vm.uiState.value.canSaveRetention)
+    }
+
+    @Test
+    fun `rows are never saved to a hub they were not read from`() = runTest(UnconfinedTestDispatcher()) {
+        val vm = viewModel()
+        vm.loadRetentionSettings()
+        advanceUntilIdle()
+        vm.type("notes", "30")
+
+        // The hub has moved but the screen has not been told yet.
+        server.hubFlow.value = "hub-b"
+        vm.saveRetentionSettings()
+        advanceUntilIdle()
+
+        assertTrue(routes.seen().none { it.startsWith("PATCH") })
+    }
+
+    @Test
+    fun `a load still in flight for the first hub does not land on the second`() = runTest(UnconfinedTestDispatcher()) {
+        server.apiService.ioDispatcher = Dispatchers.IO
+        val held = Gate("GET").also { gate = it }
+        val vm = viewModel()
+        vm.selectAdminSection("retention")
+        held.awaitArrival()
+        assertFalse("nothing can be saved while loading", vm.uiState.value.canSaveRetention)
+
+        server.hubFlow.value = "hub-b"
+        vm.uiState.first { it.retentionCategories.isNotEmpty() }
+        held.release.countDown()
+
+        assertEquals("45", vm.days()["notes"])
+        assertEquals("hub-b", vm.uiState.value.retentionHubId)
+    }
+
+    @Test
+    fun `a save still in flight for the first hub does not land on the second`() = runTest(UnconfinedTestDispatcher()) {
+        server.apiService.ioDispatcher = Dispatchers.IO
+        val vm = viewModel()
+        vm.selectAdminSection("retention")
+        vm.uiState.first { it.retentionCategories.isNotEmpty() }
+        vm.type("notes", "30")
+        val held = Gate("PATCH").also { gate = it }
+        vm.saveRetentionSettings()
+        held.awaitArrival()
+
+        server.hubFlow.value = "hub-b"
+        vm.uiState.first { it.retentionHubId == "hub-b" }
+        held.release.countDown()
+
+        assertEquals("45", vm.days()["notes"])
+        assertFalse(vm.uiState.value.isSavingRetention)
+        assertEquals("hub B was not written", 45, hubs.getValue("hub-b")["notes"])
     }
 
     @Test
@@ -150,26 +275,42 @@ class AdminRetentionRoutesTest {
 
         assertTrue("the failure reaches the screen", vm.uiState.value.retentionError?.isNotBlank() == true)
         assertFalse(vm.uiState.value.isLoadingRetention)
+        assertTrue(vm.uiState.value.retentionCategories.isEmpty())
     }
 
     @Test
-    fun `a rejected save is an error`() = runTest(UnconfinedTestDispatcher()) {
-        routes = MountedRoutes(
-            Route("GET", "/api/hubs/:hubId/retention") { storedResponse() },
-            Route("PATCH", "/api/hubs/:hubId/retention") { json("""{"error":"below the platform floor"}""", 400) },
-        )
-        server.shutdown()
-        server = MountedServer(routes)
+    fun `a rejected save is an error and keeps what was typed`() = runTest(UnconfinedTestDispatcher()) {
         val vm = viewModel()
         vm.loadRetentionSettings()
         advanceUntilIdle()
 
-        vm.updateRetentionDays("notes", 1)
+        vm.type("audit_log", "365")
         vm.saveRetentionSettings()
         advanceUntilIdle()
 
         assertTrue(vm.uiState.value.retentionError?.isNotBlank() == true)
         assertFalse(vm.uiState.value.isSavingRetention)
+        assertEquals("365", vm.days()["audit_log"])
+        assertEquals(730, hubs.getValue("hub-a")["audit_log"])
+    }
+
+    private companion object {
+        const val HANG_SECONDS = 30L
+        val OPERATOR_ONLY = setOf("security", "devices")
+
+        fun seeded() = linkedMapOf(
+            "call_records" to 365,
+            "notes" to 730,
+            "messages" to 180,
+            "audit_log" to 730,
+            "records" to 730,
+            "identities" to 180,
+            "bans" to 365,
+            "broadcasts" to 30,
+            "security" to 90,
+            "devices" to 90,
+            "scheduling" to 365,
+        )
     }
 }
 

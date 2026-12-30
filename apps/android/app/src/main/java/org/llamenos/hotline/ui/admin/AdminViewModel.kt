@@ -1,5 +1,6 @@
 package org.llamenos.hotline.ui.admin
 
+import androidx.annotation.StringRes
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -34,6 +35,7 @@ import org.llamenos.hotline.model.CustomFieldDef
 import org.llamenos.hotline.model.CustomFieldsResponse
 import org.llamenos.hotline.model.Invite
 import org.llamenos.hotline.model.InvitesListResponse
+import org.llamenos.hotline.R
 import org.llamenos.hotline.model.IvrLanguages
 import org.llamenos.hotline.model.ShiftResponse
 import org.llamenos.hotline.model.ShiftsListResponse
@@ -105,13 +107,48 @@ data class ErasureRequestEntry(
     val emergencyOverride: Boolean = false,
 )
 
+/** One retention window of the browsed hub. */
 data class RetentionCategoryEntry(
-    val category: String,
-    val retentionDays: Int,
-)
+    val category: SharedRetentionFloorsResponseCategory,
+    /** The display name's resource. */
+    @StringRes val labelRes: Int,
+    /** What the hub holds. */
+    val storedDays: Int,
+    /** What the field holds: the only thing a save reads. */
+    val daysText: String = storedDays.toString(),
+) {
+    /** Null while the field is not a whole number. */
+    val days: Int? get() = daysText.toIntOrNull()
+    val isChanged: Boolean get() = days != null && days != storedDays
+}
 
+/**
+ * The display name of a category a hub admin sets. Null for the two whose rows belong to a
+ * user rather than a hub: only the platform operator sets their window, the purge ignores the
+ * hub's rows for them, and the server refuses a save naming either (`HUBLESS_CATEGORIES`,
+ * `apps/worker/services/retention.ts`).
+ */
+@StringRes
+private fun SharedRetentionFloorsResponseCategory.hubLabelRes(): Int? = when (this) {
+    SharedRetentionFloorsResponseCategory.CallRecords -> R.string.retention_category_call_records
+    SharedRetentionFloorsResponseCategory.Notes -> R.string.retention_category_notes
+    SharedRetentionFloorsResponseCategory.Messages -> R.string.retention_category_messages
+    SharedRetentionFloorsResponseCategory.AuditLog -> R.string.retention_category_audit_log
+    SharedRetentionFloorsResponseCategory.Records -> R.string.retention_category_records
+    SharedRetentionFloorsResponseCategory.Identities -> R.string.retention_category_identities
+    SharedRetentionFloorsResponseCategory.Bans -> R.string.retention_category_bans
+    SharedRetentionFloorsResponseCategory.Broadcasts -> R.string.retention_category_broadcasts
+    SharedRetentionFloorsResponseCategory.Scheduling -> R.string.retention_category_scheduling
+    SharedRetentionFloorsResponseCategory.Security,
+    SharedRetentionFloorsResponseCategory.Devices,
+    -> null
+}
+
+/** The rows of the screen, in an order a save does not reshuffle. */
 private fun RetentionSettingsResponse.toEntries(): List<RetentionCategoryEntry> =
-    settings.map { RetentionCategoryEntry(category = it.category.value, retentionDays = it.retentionDays) }
+    settings.mapNotNull { setting ->
+        setting.category.hubLabelRes()?.let { RetentionCategoryEntry(setting.category, it, setting.retentionDays) }
+    }.sortedBy { it.category.value }
 
 /**
  * Defaults and ranges for the settings the server really has, mirroring the
@@ -264,6 +301,8 @@ data class AdminUiState(
     val isLoadingRetention: Boolean = false,
     val retentionError: String? = null,
     val isSavingRetention: Boolean = false,
+    /** The hub [retentionCategories] were read from: the only one they may be saved to. */
+    val retentionHubId: String? = null,
 
     val platformBans: List<PlatformBanListResponseBan> = emptyList(),
     val isLoadingPlatformBans: Boolean = false,
@@ -271,7 +310,12 @@ data class AdminUiState(
     val showAddPlatformBanDialog: Boolean = false,
     val platformBanSearchQuery: String = "",
     val platformBanSearchResults: List<SearchBansResponseBan> = emptyList(),
-)
+) {
+    /** Something changed, every field is a number, and the rows are at rest. */
+    val canSaveRetention: Boolean
+        get() = !isLoadingRetention && !isSavingRetention &&
+            retentionCategories.all { it.days != null } && retentionCategories.any { it.isChanged }
+}
 
 /**
  * ViewModel for the Admin panel.
@@ -408,6 +452,7 @@ class AdminViewModel @Inject constructor(
         _uiState.update {
             it.copy(
                 retentionCategories = emptyList(),
+                retentionHubId = null,
                 isLoadingRetention = false,
                 isSavingRetention = false,
                 retentionError = null,
@@ -1745,23 +1790,27 @@ class AdminViewModel @Inject constructor(
     }
 
     fun loadRetentionSettings() {
+        // A save's own answer is this hub's newer state; a read racing it could return the older one.
+        if (retentionSaveJob?.isActive == true) return
         retentionLoadJob?.cancel()
         retentionLoadJob = viewModelScope.launch {
             _uiState.update { it.copy(isLoadingRetention = true, retentionError = null) }
             try {
+                val hubId = apiService.activeHubIdOrThrow()
                 val response = apiService.request<RetentionSettingsResponse>(
-                    "GET", apiService.activeHubPath("/api/retention"),
+                    "GET", apiService.hubPath(hubId, "/api/retention"),
                 )
                 _uiState.update {
-                    it.copy(isLoadingRetention = false, retentionCategories = response.toEntries())
+                    it.copy(isLoadingRetention = false, retentionHubId = hubId, retentionCategories = response.toEntries())
                 }
             } catch (e: CancellationException) {
-                // Only a hub change cancels this, and it has already reset the screen for the next hub.
+                // A hub change or a newer load cancels this; each sets the screen itself.
                 throw e
             } catch (e: Exception) {
                 _uiState.update {
                     it.copy(
                         isLoadingRetention = false,
+                        retentionCategories = emptyList(),
                         retentionError = e.message ?: "Failed to load retention settings",
                     )
                 }
@@ -1769,37 +1818,37 @@ class AdminViewModel @Inject constructor(
         }
     }
 
-    fun updateRetentionDays(category: String, days: Int) {
+    fun updateRetentionDays(category: SharedRetentionFloorsResponseCategory, daysText: String) {
         _uiState.update { state ->
             val updated = state.retentionCategories.map { entry ->
-                if (entry.category == category) entry.copy(retentionDays = days)
-                else entry
+                if (entry.category == category) entry.copy(daysText = daysText) else entry
             }
             state.copy(retentionCategories = updated)
         }
     }
 
+    /**
+     * Sends the changed windows only, so a category this admin did not touch keeps whatever
+     * another admin has set since the screen was read.
+     */
     fun saveRetentionSettings() {
-        retentionSaveJob?.cancel()
+        val state = _uiState.value
+        if (!state.canSaveRetention) return
+        // The rows go to the hub they were read from, and only while it is still the one browsed.
+        val hubId = state.retentionHubId?.takeIf { it == activeHubState.activeHubId.value } ?: return
+        val body = UpdateRetentionBody(
+            settings = state.retentionCategories.filter { it.isChanged }.map { entry ->
+                UpdateRetentionBodySetting(category = entry.category, retentionDays = checkNotNull(entry.days))
+            },
+        )
+        _uiState.update { it.copy(isSavingRetention = true, retentionError = null) }
         retentionSaveJob = viewModelScope.launch {
-            _uiState.update { it.copy(isSavingRetention = true, retentionError = null) }
             try {
-                val body = UpdateRetentionBody(
-                    settings = _uiState.value.retentionCategories.map { entry ->
-                        UpdateRetentionBodySetting(
-                            category = SharedRetentionFloorsResponseCategory.entries.first { it.value == entry.category },
-                            retentionDays = entry.retentionDays,
-                        )
-                    },
-                )
                 val saved = apiService.request<RetentionSettingsResponse>(
-                    "PATCH", apiService.activeHubPath("/api/retention"), body,
+                    "PATCH", apiService.hubPath(hubId, "/api/retention"), body,
                 )
                 _uiState.update {
-                    it.copy(
-                        isSavingRetention = false,
-                        retentionCategories = saved.toEntries(),
-                    )
+                    it.copy(isSavingRetention = false, retentionCategories = saved.toEntries())
                 }
             } catch (e: CancellationException) {
                 // Only a hub change cancels this, and it has already reset the screen for the next hub.

@@ -20,9 +20,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -59,10 +56,9 @@ fun RetentionSettingsTab(
         } else {
             uiState.retentionCategories.forEach { category ->
                 RetentionCategoryCard(
-                    categoryName = category.category,
-                    retentionDays = category.retentionDays,
-                    onDaysChange = { days ->
-                        viewModel.updateRetentionDays(category.category, days)
+                    entry = category,
+                    onDaysChange = { text ->
+                        viewModel.updateRetentionDays(category.category, text)
                     },
                 )
                 Spacer(Modifier.height(12.dp))
@@ -72,12 +68,12 @@ fun RetentionSettingsTab(
 
             Button(
                 onClick = { viewModel.saveRetentionSettings() },
-                enabled = !uiState.isSavingRetention,
+                enabled = uiState.canSaveRetention,
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("save-retention-button"),
             ) {
-                Text(stringResource(R.string.retention_saved))
+                Text(stringResource(R.string.action_save))
             }
 
             if (uiState.retentionError != null) {
@@ -103,12 +99,11 @@ fun RetentionSettingsTab(
 
 @Composable
 private fun RetentionCategoryCard(
-    categoryName: String,
-    retentionDays: Int,
-    onDaysChange: (Int) -> Unit,
+    entry: RetentionCategoryEntry,
+    onDaysChange: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    var daysText by remember { mutableStateOf(retentionDays.toString()) }
+    val categoryName = entry.category.value
 
     Card(
         modifier = modifier
@@ -123,16 +118,8 @@ private fun RetentionCategoryCard(
                 .fillMaxWidth()
                 .padding(16.dp),
         ) {
-            val displayName = when (categoryName) {
-                "call_records" -> stringResource(R.string.retention_category_call_records)
-                "notes" -> stringResource(R.string.retention_category_notes)
-                "messages" -> stringResource(R.string.retention_category_messages)
-                "audit_log" -> stringResource(R.string.retention_category_audit_log)
-                else -> categoryName
-            }
-
             Text(
-                text = displayName,
+                text = stringResource(entry.labelRes),
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.SemiBold,
             )
@@ -141,12 +128,15 @@ private fun RetentionCategoryCard(
 
             // The server has no "no purge" state and owns the floor: it refuses a value below it.
             PrivateOutlinedTextField(
-                value = daysText,
-                onValueChange = { text ->
-                    daysText = text
-                    text.toIntOrNull()?.let(onDaysChange)
-                },
+                value = entry.daysText,
+                onValueChange = onDaysChange,
                 label = { Text(stringResource(R.string.retention_retention_days)) },
+                isError = entry.days == null,
+                supportingText = if (entry.days == null) {
+                    { Text(stringResource(R.string.retention_invalid_days)) }
+                } else {
+                    null
+                },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                 singleLine = true,
                 modifier = Modifier
