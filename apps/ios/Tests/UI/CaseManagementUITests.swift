@@ -687,7 +687,11 @@ final class CaseManagementUITests: BaseUITest {
             XCTAssertTrue(submit.waitForExistence(timeout: Self.eventBackstop), "Comment sheet should contain a submit button")
             XCTAssertFalse(submit.isEnabled, "Submit should be disabled while the comment is empty")
 
+            // A keyboard that resizes the sheet under the text input can leave that animation
+            // unfinished, after which XCTest waits 60 s around every action (#4257).
+            let submitFrame = submit.frame
             typeText(comment, into: sheetInput)
+            XCTAssertEqual(submit.frame, submitFrame, "The keyboard must not resize or move the comment sheet")
             XCTAssertTrue(submit.isEnabled, "Submit should be enabled once there is text")
             submit.tap()
         }
