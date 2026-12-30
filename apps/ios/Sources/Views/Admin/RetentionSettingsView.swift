@@ -8,34 +8,33 @@ struct RetentionSettingsView: View {
     @Environment(HubContext.self) private var hubContext
 
     var body: some View {
-        Group {
-            if viewModel.isLoadingRetention && viewModel.retentionSettings.isEmpty {
-                ProgressView()
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                settingsForm
-            }
-        }
-        .navigationTitle(NSLocalizedString("retention_title", comment: "Data Retention"))
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .confirmationAction) {
-                Button(NSLocalizedString("action_save", comment: "Save")) {
-                    Task { await viewModel.saveRetentionSettings() }
+        // The form stays in place while loading: a `.task` on a branch that swaps with a
+        // spinner is restarted by its own load clearing the rows.
+        settingsForm
+            .overlay {
+                if viewModel.isLoadingRetention && viewModel.retentionSettings.isEmpty {
+                    ProgressView()
                 }
-                .fontWeight(.semibold)
-                .disabled(viewModel.isSavingRetention)
-                .accessibilityIdentifier("save-retention-button")
             }
-        }
-        .refreshable {
-            viewModel.isLoadingRetention = false
-            await viewModel.loadRetentionSettings()
-        }
-        .task(id: hubContext.browsing) {
-            await viewModel.loadRetentionSettings()
-        }
-        .accessibilityIdentifier("retention-settings-view")
+            .navigationTitle(NSLocalizedString("retention_title", comment: "Data Retention"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(NSLocalizedString("action_save", comment: "Save")) {
+                        Task { await viewModel.saveRetentionSettings() }
+                    }
+                    .fontWeight(.semibold)
+                    .disabled(!viewModel.canSaveRetention)
+                    .accessibilityIdentifier("save-retention-button")
+                }
+            }
+            .refreshable {
+                await viewModel.loadRetentionSettings()
+            }
+            .task(id: hubContext.browsing) {
+                await viewModel.loadRetentionSettings()
+            }
+            .accessibilityIdentifier("retention-settings-view")
     }
 
     private var settingsForm: some View {
@@ -77,8 +76,6 @@ struct RetentionSettingsView: View {
 struct AppRetentionCategoryRow: View {
     @Binding var category: AppRetentionCategory
 
-    @State private var daysText: String = ""
-
     var body: some View {
         Section(header: Text(category.categoryDisplay)) {
             // The server has no "no purge" state and owns the floor: it refuses a value below it.
@@ -87,18 +84,16 @@ struct AppRetentionCategoryRow: View {
                     .font(.brand(.caption))
                     .foregroundStyle(.secondary)
 
-                TextField("90", text: $daysText)
+                TextField("90", text: $category.daysText)
                     .keyboardType(.numberPad)
-                    .onChange(of: daysText) { _, newValue in
-                        if let days = Int(newValue) {
-                            category.retentionDays = days
-                        }
-                    }
-                    .accessibilityIdentifier("retention-days-\(category.category)")
+                    .accessibilityIdentifier("retention-days-\(category.id)")
+
+                if category.days == nil {
+                    Text(NSLocalizedString("retention_invalid_days", comment: "Enter a whole number of days"))
+                        .font(.brand(.caption))
+                        .foregroundStyle(Color.brandDestructive)
+                }
             }
-        }
-        .onAppear {
-            daysText = "\(category.retentionDays)"
         }
     }
 }
