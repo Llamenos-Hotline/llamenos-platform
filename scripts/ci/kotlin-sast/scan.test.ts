@@ -5,8 +5,8 @@
  * runs against stand-ins for it and Semgrep, and the workflow's own canary
  * proves the real scanner detects.
  */
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
-import { delimiter, join } from 'node:path'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { delimiter, dirname, join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'bun:test'
 import { applyExclusions, selectTargets, toSarif, type Exclusions, type Finding } from './policy'
 import { tmpDir, cleanupTmpDirs } from '../../../tests/helpers/tmp'
@@ -122,13 +122,19 @@ console.log(JSON.stringify({ results, errors: [], paths: { scanned }, time: { ru
 process.exit(mode === 'exit2' ? 2 : 0)
 `
 
+/** A directory holding the stand-ins, to put first on PATH. */
+function fakeScanners(): string {
+  const dir = tmpDir('kotlin-sast-test-')
+  for (const [name, body] of [['mobsfscan', FAKE_MOBSFSCAN], ['semgrep', FAKE_SEMGREP]]) {
+    writeFileSync(join(dir, name), `#!${process.execPath}\n${body}`, { mode: 0o755 })
+  }
+  return dir
+}
+
 describe('scan.ts: a real scan Semgrep does not complete fails the job', () => {
   let dir: string
   beforeAll(() => {
-    dir = tmpDir('kotlin-sast-test-')
-    for (const [name, body] of [['mobsfscan', FAKE_MOBSFSCAN], ['semgrep', FAKE_SEMGREP]]) {
-      writeFileSync(join(dir, name), `#!${process.execPath}\n${body}`, { mode: 0o755 })
-    }
+    dir = fakeScanners()
   })
 
   const scan = (mode: string) => {
@@ -169,6 +175,60 @@ describe('scan.ts: a real scan Semgrep does not complete fails the job', () => {
     expect(status).not.toBe(0)
     expect(stderr).toContain(message)
     expect(sarif).toBeNull()
+  })
+})
+
+describe('scan.ts: an inline suppression fails the job', () => {
+  /** scan.ts run in a repository of its own, whose one app source carries `comment`. */
+  const scanWith = (comment: string) => {
+    const repo = tmpDir('kotlin-sast-repo-')
+    const files = {
+      'scripts/ci/kotlin-sast/scan.ts': readFileSync(join(import.meta.dir, 'scan.ts'), 'utf8'),
+      'scripts/ci/kotlin-sast/policy.ts': readFileSync(join(import.meta.dir, 'policy.ts'), 'utf8'),
+      'scripts/ci/kotlin-sast/exclusions.json': JSON.stringify({ keepAfterCodeqlGap: null, scope: [], findings: [] }),
+      'apps/android/app/src/main/A.kt': `fun a() = Unit ${comment}\n`,
+    }
+    for (const [path, body] of Object.entries(files)) {
+      mkdirSync(dirname(join(repo, path)), { recursive: true })
+      writeFileSync(join(repo, path), body)
+    }
+    // A hook's GIT_DIR would point git back at this repository.
+    const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('GIT_')))
+    for (const args of [['init', '-q'], ['add', '-A']]) {
+      expect(Bun.spawnSync(['git', ...args], { cwd: repo, env }).exitCode).toBe(0)
+    }
+    const run = Bun.spawnSync([process.execPath, 'scripts/ci/kotlin-sast/scan.ts', '--sarif', 'out.sarif'], {
+      cwd: repo,
+      env: {
+        ...env,
+        PATH: `${fakeScanners()}${delimiter}${process.env.PATH}`,
+        FAKE_SEMGREP: 'ok',
+        FAKE_EXCLUSIONS: join(repo, 'scripts/ci/kotlin-sast/exclusions.json'),
+      },
+    })
+    return { status: run.exitCode, stderr: run.stderr.toString() }
+  }
+
+  it('passes a source without one, so a failure below is the comment', () => {
+    expect(scanWith('// logs nothing')).toEqual({ status: 0, stderr: '' })
+  })
+
+  // What Semgrep 1.188.0 and mobsfscan 1.2.0 were each observed to honour.
+  it.each([
+    '// nosemgrep',
+    '// nosemgrep: android_kotlin_md5',
+    '// nosem',
+    '// nosem: android_kotlin_md5',
+    '// NoSemGrep',
+    '// NOSEM',
+    '/* nosem */',
+    '// nosemantics',
+    '// mobsf-ignore: android_kotlin_md5',
+  ])('refuses %s', (comment) => {
+    const { status, stderr } = scanWith(comment)
+    expect(status).not.toBe(0)
+    expect(stderr).toContain('inline suppression found')
+    expect(stderr).toContain('apps/android/app/src/main/A.kt')
   })
 })
 
