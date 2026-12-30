@@ -184,6 +184,19 @@ describe('notifier routes (PostgreSQL)', () => {
       expect(statuses.filter((res) => res.status !== 200)).toHaveLength(0)
     })
 
+    test('cannot send so many recovery codes that no security alert gets through', async () => {
+      const app = createApp()
+      const statusesOf = async (count: number, path: string, body: object) =>
+        (await Promise.all(Array.from({ length: count }, () => app.fetch(post(path, body))))).map((res) => res.status)
+      const alert = { identifierHash: 'unknown', message: 'alert' }
+
+      const matched = (await statusesOf(200, '/match', { identifier: '+15559999999', candidates: ['h'] }))
+        .filter((status) => status === 200).length
+      expect(matched).toBeLessThan(200)
+      await statusesOf(matched, '/notify', alert)
+      expect(await statusesOf(30, '/notify', alert)).toEqual(Array(30).fill(404))
+    })
+
     test('is audited without the identifier', async () => {
       const app = createApp()
       const hash = await store.register('+15551234567', 'phone')

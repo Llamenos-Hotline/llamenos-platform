@@ -102,7 +102,9 @@ export function buildRoutes(
 ): Hono {
   const app = new Hono()
   const registerLimiter = rateLimiter?.register ?? new RateLimiter(10, 60_000)
-  const notifyLimiter = rateLimiter?.notify ?? new RateLimiter(30, 60_000)
+  // The app server is one address, so this is its whole budget. Twice the match budget: every
+  // match can send a recovery code, and those must not use up what security alerts need.
+  const notifyLimiter = rateLimiter?.notify ?? new RateLimiter(120, 60_000)
   const checkLimiter = rateLimiter?.check ?? new RateLimiter(100, 60_000)
   const unregisterLimiter = rateLimiter?.unregister ?? new RateLimiter(100, 60_000)
   const confirmLimiter = rateLimiter?.confirm ?? new RateLimiter(100, 60_000)
