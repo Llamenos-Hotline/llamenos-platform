@@ -14,7 +14,7 @@ export async function tablesHolding(db: Database, needle: string, tables: readon
       SELECT count(*)::int AS n FROM ${sql.raw(table)} r
       WHERE strpos(to_jsonb(r)::text, ${needle}) > 0 OR strpos(lower(to_jsonb(r)::text), ${asHex}) > 0
     `)) as unknown as { n: number }[]
-    if (rows[0]!.n > 0) hits.push(table)
+    if (rows[0].n > 0) hits.push(table)
   }
   return hits
 }
