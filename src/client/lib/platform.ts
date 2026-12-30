@@ -28,7 +28,8 @@ import type {
   PukChainRequest,
   UnsignedRecoveryApproval,
 } from '@protocol/schemas/hub-chain'
-import type { GroupGrant, SealedTier, V2ClientOps, V2OpenTierRequest, V2SealTierRequest } from '@protocol/schemas/sealed'
+import type { GroupGrant, GroupRef, SealedTier, V2ClientOps, V2OpenTierRequest, V2SealTierRequest } from '@protocol/schemas/sealed'
+import type { InitSealedFileBody, SealedFileResponse } from '@protocol/schemas/sealed-files'
 import type { KeyEnvelope, PukEnvelopeResponse, RelayEventKey } from '@protocol/schemas'
 
 export type { KeyEnvelope, RelayEventKey, Shape }
@@ -96,6 +97,18 @@ export type TauriIpcCommand =
   | 'v2_call'
   | 'v2_seal_tier'
   | 'v2_open_tier'
+  | 'file_upload_begin'
+  | 'file_upload_next'
+  | 'file_upload_seal_next'
+  | 'file_upload_finish'
+  | 'file_download_begin'
+  | 'file_download_open_next'
+  | 'file_download_open_at'
+  | 'file_download_finish'
+  | 'file_verify_begin'
+  | 'file_verify_feed'
+  | 'file_verify_finish'
+  | 'file_session_close'
   | 'recovery_approval_sign_from_state'
   | 'hub_invite_sign_from_state'
   | 'sframe_derive_key'
@@ -656,6 +669,129 @@ export async function v2SealTier(request: V2SealTierRequest, plaintext: Uint8Arr
 /** Open one tier of a document with this device's keyring (`v2_open_tier`): the record content, as bytes. */
 export async function v2OpenTier(request: V2OpenTierRequest): Promise<Uint8Array> {
   return Uint8Array.from(await tauriInvoke<number[]>('v2_open_tier', { requestJson: JSON.stringify(request) }))
+}
+
+// ── v2 files: streaming through a Rust-side session (#3245) ──────────
+//
+// A file is never held whole here, and nothing here composes a key, nonce, AAD,
+// summary or signature message: Rust owns a session per file (named by a
+// handle) and the webview moves one segment of bytes at a time. Segment bytes
+// cross as raw IPC bodies; the handle and index ride in headers.
+
+/** The sealed metadata of a file (the `summary` tier). */
+export interface FileSummary {
+  name: string
+  mime: string
+  plaintext_size: number
+  /** SHA-256 of the plaintext, lowercase hex. */
+  plaintext_sha256: string
+  segment_size: number
+  segments: number
+  /** The uploader's device signing key, lowercase hex. */
+  uploader_device: string
+  caption?: string
+}
+
+export interface FileLayout {
+  plaintextSize: number
+  paddedSize: number
+  segments: number
+}
+
+export interface FileUploadRequest {
+  hub: string
+  /** 16 random bytes, lowercase hex. */
+  fileId: string
+  name: string
+  mime: string
+  caption?: string
+  plaintextSize: number
+  /** SHA-256 of the whole source, lowercase hex: the first pass over it. */
+  plaintextSha256: string
+  /** The parent's declared reader groups (F1). */
+  groups: GroupRef[]
+}
+
+/** `POST /hubs/:hubId/files`, but for `parent`, which the caller owns. */
+export type FileUploadInit = Omit<InitSealedFileBody, 'parent'>
+
+/** One of the five steps of evidence verification (files spec §5), in order. */
+export type FileVerifyStepName = 'download' | 'merkle_root' | 'signature' | 'aead' | 'plaintext_hash'
+
+export interface FileVerifyReport {
+  /** `true` only when every step passes; a server-sealed file is never "verified". */
+  verified: boolean
+  /** The first step that failed, in the order of §5. */
+  failedStep: FileVerifyStepName | null
+  steps: Array<{ step: FileVerifyStepName; status: 'pass' | 'fail' | 'skipped'; code?: string }>
+  uploaderKind: 'device' | 'server'
+  /** The device key the signature was checked against. Whether it was an active device of the uploader's chain when it signed is a sigchain question this report does not answer. */
+  uploaderDevice: string
+}
+
+async function tauriInvokeRaw<T>(cmd: TauriIpcCommand, body: Uint8Array, headers: Record<string, string>): Promise<T> {
+  tauriCore ??= import('@tauri-apps/api/core')
+  const { invoke } = await tauriCore
+  return invoke<T>(cmd, body, { headers })
+}
+
+/** Start an upload session: mints the file and answers the init body. The content key never leaves Rust. */
+export async function fileUploadBegin(request: FileUploadRequest): Promise<{ handle: string; init: FileUploadInit }> {
+  return JSON.parse(await tauriInvoke<string>('file_upload_begin', { requestJson: JSON.stringify(request) }))
+}
+
+/** The next segment's index and how many plaintext bytes it takes. */
+export async function fileUploadNext(handle: string): Promise<{ index: number; dataLen: number }> {
+  return JSON.parse(await tauriInvoke<string>('file_upload_next', { handle }))
+}
+
+/** Seal exactly `dataLen` plaintext bytes as the next segment; the answer is the ciphertext to `PUT`. */
+export async function fileUploadSealNext(handle: string, plaintext: Uint8Array): Promise<Uint8Array> {
+  return new Uint8Array(await tauriInvokeRaw<ArrayBuffer>('file_upload_seal_next', plaintext, { 'x-file-handle': handle }))
+}
+
+/** Sign the finished file: the `…/complete` body. */
+export async function fileUploadFinish(handle: string): Promise<{ merkleRoot: string; signature: string }> {
+  return JSON.parse(await tauriInvoke<string>('file_upload_finish', { handle }))
+}
+
+/** Open a served file (`GET /hubs/:hubId/files/:fileId`, whole). */
+export async function fileDownloadBegin(file: SealedFileResponse): Promise<{ handle: string; summary: FileSummary; layout: FileLayout }> {
+  return JSON.parse(await tauriInvoke<string>('file_download_begin', { fileJson: JSON.stringify(file) }))
+}
+
+/** Open the next segment of an in-order read: the data, without padding. */
+export async function fileDownloadOpenNext(handle: string, ciphertext: Uint8Array): Promise<Uint8Array> {
+  return new Uint8Array(await tauriInvokeRaw<ArrayBuffer>('file_download_open_next', ciphertext, { 'x-file-handle': handle }))
+}
+
+/** Open segment `index` on its own (a range read). */
+export async function fileDownloadOpenAt(handle: string, index: number, ciphertext: Uint8Array): Promise<Uint8Array> {
+  return new Uint8Array(await tauriInvokeRaw<ArrayBuffer>('file_download_open_at', ciphertext, { 'x-file-handle': handle, 'x-file-index': String(index) }))
+}
+
+/** End an in-order read: refuses a stream that stopped early or whose plaintext is not the summary's hash. */
+export async function fileDownloadFinish(handle: string): Promise<void> {
+  await tauriInvoke<void>('file_download_finish', { handle })
+}
+
+/** Start verifying a served file as evidence. */
+export async function fileVerifyBegin(file: SealedFileResponse): Promise<{ handle: string; summary: FileSummary; layout: FileLayout }> {
+  return JSON.parse(await tauriInvoke<string>('file_verify_begin', { fileJson: JSON.stringify(file) }))
+}
+
+/** Feed the next stored segment, in order. */
+export async function fileVerifyFeed(handle: string, ciphertext: Uint8Array): Promise<void> {
+  await tauriInvokeRaw<void>('file_verify_feed', ciphertext, { 'x-file-handle': handle })
+}
+
+export async function fileVerifyFinish(handle: string): Promise<FileVerifyReport> {
+  return JSON.parse(await tauriInvoke<string>('file_verify_finish', { handle }))
+}
+
+/** Drop a session that will not be finished (a cancelled upload, a closed viewer). */
+export async function fileSessionClose(handle: string): Promise<void> {
+  await tauriInvoke<void>('file_session_close', { handle })
 }
 
 /** Sign a recovery approval with this holder device's key, held in Rust (D14). */

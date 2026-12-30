@@ -28,7 +28,7 @@ import {
   notes,
 } from '../db/schema'
 import { ServiceError } from './service-error'
-import { lockAuditChain, type AuditService } from './audit'
+import { lockAuditChain, readAuditChainTip, type AuditService } from './audit'
 import type { ProviderMediaEraser } from './provider-recordings'
 import type { DeletionService } from './deletion'
 import { hardDeleteContacts } from './contacts'
@@ -406,17 +406,14 @@ export class RetentionService {
         }
         results.push(result)
 
+        const details = { ...result, retentionDays: job.days }
         try {
-          await auditService.log(
-            'retentionPurgeExecuted',
-            'system',
-            { ...result, retentionDays: job.days },
-            job.hubId || undefined,
-          )
+          await auditService.log('retentionPurgeExecuted', 'system', details, job.hubId || undefined)
         } catch (err) {
           // The deletion stands; only its audit record failed. Keep every later
           // job running, and surface the refused append to the instance operator.
-          logger.error('Retention purge audit append failed', { hubId: job.hubId, category: job.category, error: err })
+          // This line is then the only record of what was deleted.
+          logger.error('Retention purge audit append failed', { ...details, error: err })
           recordRetentionAuditFailure()
         }
       }
@@ -657,11 +654,20 @@ export class RetentionService {
    *
    * Under the same per-chain lock as `AuditService.log`, so an append cannot read
    * a tip that this delete is about to remove.
+   *
+   * A chain `log()` would refuse to append to is not trimmed at all: its rows are
+   * the evidence its recovery needs.
    */
   private async purgeAuditLog({ hubId, cutoff }: PurgeContext): Promise<PurgeOutcome> {
-    const deleted = await this.db.transaction(async (tx) => {
+    return await this.db.transaction(async (tx) => {
       await lockAuditChain(tx, hubId)
-      return await tx.execute<{ id: string }>(sql`
+      const { fault } = await readAuditChainTip(tx, hubId)
+      if (fault) {
+        logger.error('Retention purge skipped a faulted audit chain', { hubId, fault })
+        recordRetentionAuditFailure()
+        return { deleted: 0, kept: 0 }
+      }
+      const deleted = await tx.execute<{ id: string }>(sql`
         DELETE FROM audit_log
         WHERE hub_id = ${hubId}
           AND seq < (
@@ -670,8 +676,8 @@ export class RetentionService {
           )
         RETURNING id
       `)
+      return { deleted: deleted.length, kept: 0 }
     })
-    return { deleted: deleted.length, kept: 0 }
   }
 
   // --- records ----------------------------------------------------------------

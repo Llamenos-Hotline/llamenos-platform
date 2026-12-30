@@ -142,6 +142,7 @@ No data is treated as a failure, never as healthy. While the app cannot be scrap
 | `VoipPushCredentialsFailing` | critical | APNs or ntfy refused this deployment's own credentials (`transport` label) |
 | `RelayEventsDropped` | warning | A relay event was dropped by a server-side fault (`reason` label); `rate_limited` is excluded |
 | `BackgroundTaskFailing` | warning | A fire-and-forget task rejected after the request was answered |
+| `RetentionAuditFailing` | critical | A retention audit entry was refused, or the audit-log purge skipped a faulted chain |
 | `RateLimitFailingOpen` | warning | The rate-limit store has kept failing (`tier` label), so requests are admitted unthrottled |
 
 Triage, PromQL and what each is deliberately blind to are in [`docs/runbooks/hotline-failure-signals.md`](../runbooks/hotline-failure-signals.md). The windows (`prometheus_failure_signal_window`, `prometheus_rate_limit_fail_open_for`) are generic defaults in the Prometheus role; there are no new deploy-time placeholders beyond the Alertmanager receiver.

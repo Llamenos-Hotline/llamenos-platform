@@ -3241,8 +3241,10 @@ export async function revokeHubDepartureInTx(tx: Tx, hubId: string, pubkey: stri
 
   // Idempotent: a member may leave, rejoin and leave again before the worker
   // runs, and a second strip of the same (user, hub) would be pure duplicate work —
-  // one queued job strips every envelope the member holds in this hub at
-  // the moment it runs.
+  // one job no worker has taken yet strips every envelope the member holds in
+  // this hub at the moment it runs. A job a worker HAS taken does not cover this
+  // departure: it may already be past what the member was given since (#4221).
+  // The row lock keeps a claim off the job until this departure commits.
   //
   // A re-add before the queued job runs does NOT cancel it. Removal
   // revoking historical access and re-adding not restoring it is the
@@ -3258,10 +3260,12 @@ export async function revokeHubDepartureInTx(tx: Tx, hubId: string, pubkey: stri
         eq(envelopeRevocationJobs.scope, 'user'),
         eq(envelopeRevocationJobs.userId, pubkey),
         eq(envelopeRevocationJobs.hubId, hubId),
-        inArray(envelopeRevocationJobs.status, ['queued', 'running']),
+        eq(envelopeRevocationJobs.status, 'queued'),
+        isNull(envelopeRevocationJobs.lastAttemptedAt),
       ),
     )
     .limit(1)
+    .for('update')
 
   if (pending.length === 0) {
     await tx.insert(envelopeRevocationJobs).values({

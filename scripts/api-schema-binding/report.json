@@ -5649,6 +5649,108 @@
       }
     },
     {
+      "functionName": "initSealedFile",
+      "file": "src/client/lib/api/sealed-files.ts",
+      "line": 11,
+      "method": "POST",
+      "pathPattern": "/files",
+      "serverPath": "/api/hubs/:hubId/files",
+      "body": {
+        "verdict": "BOUND",
+        "clientType": "InitSealedFileBody",
+        "schemaIdent": "initSealedFileBodySchema",
+        "schemaTypeAlias": "InitSealedFileBody"
+      },
+      "response": {
+        "verdict": "BOUND",
+        "clientType": "SealedFileResponse",
+        "schemaIdent": "sealedFileResponseSchema",
+        "schemaTypeAlias": "SealedFileResponse"
+      }
+    },
+    {
+      "functionName": "completeSealedFile",
+      "file": "src/client/lib/api/sealed-files.ts",
+      "line": 16,
+      "method": "POST",
+      "pathPattern": "/files/:param/complete",
+      "serverPath": "/api/hubs/:hubId/files/:fileId/complete",
+      "body": {
+        "verdict": "BOUND",
+        "clientType": "CompleteSealedFileBody",
+        "schemaIdent": "completeSealedFileBodySchema",
+        "schemaTypeAlias": "CompleteSealedFileBody"
+      },
+      "response": {
+        "verdict": "BOUND",
+        "clientType": "SealedFileResponse",
+        "schemaIdent": "sealedFileResponseSchema",
+        "schemaTypeAlias": "SealedFileResponse"
+      }
+    },
+    {
+      "functionName": "getSealedFile",
+      "file": "src/client/lib/api/sealed-files.ts",
+      "line": 21,
+      "method": "GET",
+      "pathPattern": "/files/:param",
+      "serverPath": "/api/hubs/:hubId/files/:fileId",
+      "body": {
+        "verdict": "N/A"
+      },
+      "response": {
+        "verdict": "BOUND",
+        "clientType": "SealedFileResponse",
+        "schemaIdent": "sealedFileResponseSchema",
+        "schemaTypeAlias": "SealedFileResponse"
+      }
+    },
+    {
+      "functionName": "deleteSealedFile",
+      "file": "src/client/lib/api/sealed-files.ts",
+      "line": 26,
+      "method": "DELETE",
+      "pathPattern": "/files/:param",
+      "serverPath": "/api/hubs/:hubId/files/:fileId",
+      "body": {
+        "verdict": "N/A"
+      },
+      "response": {
+        "verdict": "BOUND",
+        "clientType": "OkResponse",
+        "schemaIdent": "okResponseSchema",
+        "schemaTypeAlias": "OkResponse"
+      }
+    },
+    {
+      "functionName": "putSealedSegment",
+      "file": "src/client/lib/api/sealed-files.ts",
+      "line": 34,
+      "method": "GET",
+      "pathPattern": "",
+      "body": {
+        "verdict": "UNRESOLVED"
+      },
+      "response": {
+        "verdict": "UNRESOLVED"
+      },
+      "unresolvedReason": "no request() call in function body (custom fetch, pure helper, or delegates elsewhere)"
+    },
+    {
+      "functionName": "getSealedSegment",
+      "file": "src/client/lib/api/sealed-files.ts",
+      "line": 39,
+      "method": "GET",
+      "pathPattern": "",
+      "body": {
+        "verdict": "UNRESOLVED"
+      },
+      "response": {
+        "verdict": "UNRESOLVED"
+      },
+      "unresolvedReason": "no request() call in function body (custom fetch, pure helper, or delegates elsewhere)"
+    },
+    {
       "functionName": "getSetupState",
       "file": "src/client/lib/api/setup.ts",
       "line": 8,

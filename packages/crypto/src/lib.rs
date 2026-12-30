@@ -110,6 +110,7 @@ pub mod crypto_format;
 pub mod kem;
 
 pub mod file;
+pub mod file_client;
 pub mod sealed;
 
 pub mod hub_context;
