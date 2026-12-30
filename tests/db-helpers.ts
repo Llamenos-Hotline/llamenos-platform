@@ -532,11 +532,11 @@ export class TestDB {
   /**
    * Remove the channel assignments no scenario made. Creating a hub while exactly one
    * is active assigns the configured channels to that one (#3954), so a scenario that
-   * makes a hub can find its channels held by whichever hub was alone before. What
-   * `hubId` holds stays.
+   * makes a hub can find its channels held by whichever hub was alone before, or
+   * released by a hub deleted since (#4013). What `hubId` holds stays.
    */
   static async deleteChannelAssignmentsNotHeldBy(hubId: string): Promise<void> {
-    await (await sql())`DELETE FROM channel_assignments WHERE hub_id <> ${hubId}`
+    await (await sql())`DELETE FROM channel_assignments WHERE hub_id IS DISTINCT FROM ${hubId}`
   }
 
   /**

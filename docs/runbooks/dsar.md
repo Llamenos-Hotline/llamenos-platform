@@ -311,8 +311,8 @@ no route a user reaches does.
 | `index_key_wraps` | owned:hub | n | **E** a search-index key, wrapped to a group epoch |
 | `hub_chain_links` | owned:hub | V | **R** signed membership chain |
 | `hub_incidents` | owned:hub | n | **R** counts and timings |
-| `hub_numbers` | owned:hub | n | **R** the hub's own phone numbers |
-| `channel_assignments` | owned:hub | n | **R** which messaging channels are the hub's |
+| `hub_numbers` | owned:platform | n | **R** the hub's own phone numbers |
+| `channel_assignments` | owned:platform | n | **R** which messaging channels are the hub's |
 | `hub_onboarding_state` | owned:hub | n | **R** setup progress |
 | `hub_pending_members` | owned:hub | V | **R** invited pubkey, inviter, anchor; key bundles **E** |
 | `hub_pending_invites` | child | V | **R** the signed invite record |

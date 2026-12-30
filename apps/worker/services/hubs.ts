@@ -73,9 +73,12 @@ import { insertDefaultRetentionRows } from './retention-limits'
 import { lockAuditChain } from './audit'
 import { heldHubIds, restoreHoldUntil } from '../lib/restore-hold'
 import {
-  findAssignedHub,
+  findChannelHolding,
   findRoutableNumber,
   keepChannelsForSoleHub,
+  releaseHubHoldings,
+  type Holding,
+  type ReleasedHoldings,
   lockActiveHubSet,
   loadActiveHubIds,
   loadHubNumbers,
@@ -166,6 +169,19 @@ export const PURGE_HUB_NO_FK_TABLES = [
  * else empties the table, not an exemption from having an answer.
  */
 export const PURGE_HUB_OUTLIVES_HUB_TABLES = ['sealed_file_tombstones'] as const
+
+/**
+ * Instance routing records `purgeHub` releases instead of removing: their rows stay,
+ * held by no hub, so what the deleted hub held passes to no other (#4013,
+ * `releaseHubHoldings`).
+ */
+export const PURGE_HUB_RELEASED_TABLES = ['channel_assignments', 'hub_numbers'] as const
+
+/** A hub deletion's outcome: what the hub held that no hub holds now. */
+export interface HubDeletion {
+  ok: true
+  released?: ReleasedHoldings
+}
 
 /**
  * The hub registry (`hubs`): listing, creation with its first admin, lifecycle (archive, delete,
@@ -470,7 +486,7 @@ export class HubService {
     recordings: SealedRecordingEraser,
     providerMedia: ProviderMediaEraser,
     options: { beforeDrop?: () => Promise<void> } = {},
-  ): Promise<{ ok: true }> {
+  ): Promise<HubDeletion> {
     const [existing] = await this.db
       .select()
       .from(hubsTable)
@@ -518,14 +534,22 @@ export class HubService {
        */
       keepUsers?: readonly string[]
     } = {},
-  ): Promise<{ ok: true }> {
+  ): Promise<HubDeletion> {
     await recordings.eraseForHub(id)
+    let released: ReleasedHoldings | null = null
     await this.db.transaction(async (tx) => {
       // 0. Removing a hub changes the set of active hubs: wait for any creation,
       // archive or reactivation deciding which hub keeps the unassigned channels
       // from that set, so none of them writes for this hub after it is gone (#4030).
       // First, before any row lock, as on every holder.
       await lockActiveHubSet(tx)
+
+      // 0b. What the hub held passes to no other hub (#4013). Alone, it first keeps
+      // the channels nobody assigned, as on archive; then everything it holds is
+      // released. The row is locked so nothing can be given to it from here on.
+      const [hubRow] = await tx.select({ status: hubsTable.status }).from(hubsTable).where(eq(hubsTable.id, id)).for('no key update')
+      if (hubRow?.status === 'active') await keepChannelsForSoleHub(tx)
+      released = await releaseHubHoldings(tx, id)
 
       // 1. An account ends only when this hub was its last place: no other membership,
       // pending membership or global role. The candidate read is re-checked below under
@@ -682,22 +706,22 @@ export class HubService {
       await tx.delete(hubsTable).where(eq(hubsTable.id, id))
     })
 
-    return { ok: true }
+    return { ok: true, ...(released ? { released } : {}) }
   }
 
   /**
    * What instance authority has said about whose an inbound message is, for
-   * `messaging/hub-binding.ts`: the hub it gave the receiving `number`, else the
-   * hub it assigned `channel` to, and the active hubs. Numbers only a hub's own
+   * `messaging/hub-binding.ts`: what it holds for the receiving `number`, else for
+   * `channel`, and the active hubs. Numbers only a hub's own
    * administrator declared are not read.
    */
   async getMessagingAssignment(
     channel: MessagingChannelType,
     number?: string,
-  ): Promise<{ assignedHubId: string | null; activeHubIds: string[] }> {
-    const held = number ? await findRoutableNumber(this.db, number, undefined) : null
+  ): Promise<{ held: Holding | null; activeHubIds: string[] }> {
+    const byNumber = number ? await findRoutableNumber(this.db, number, undefined) : null
     return {
-      assignedHubId: held?.hubId ?? await findAssignedHub(this.db, channel),
+      held: byNumber ?? await findChannelHolding(this.db, channel),
       activeHubIds: await loadActiveHubIds(this.db),
     }
   }
@@ -718,7 +742,7 @@ export class HubService {
     deliveredByHub?: string,
   ): Promise<{ hub: Hub }> {
     const routed = await findRoutableNumber(this.db, phone, deliveredByHub)
-    const [row] = routed
+    const [row] = routed?.hubId
       ? await this.db
         .select()
         .from(hubsTable)
