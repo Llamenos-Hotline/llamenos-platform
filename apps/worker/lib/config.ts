@@ -360,6 +360,15 @@ export function validateConfig(
         'Use exactly scheme://host[:port] — no wildcard, no "null", no path or trailing slash.'
       )
     }
+    // A page served over http can be rewritten on the network path, and would
+    // then call the API with the user's credentials (#4141).
+    const insecure = configuredOrigins(cors).filter((origin) => !origin.startsWith('https:'))
+    if (insecure.length > 0) {
+      throw new Error(
+        `[llamenos] CORS_ALLOWED_ORIGINS has entries that are not https:// origins: ${insecure.join(', ')}. ` +
+        'Production allows https:// origins only.'
+      )
+    }
   }
 
   // --- Proxy trust (#4148) ---

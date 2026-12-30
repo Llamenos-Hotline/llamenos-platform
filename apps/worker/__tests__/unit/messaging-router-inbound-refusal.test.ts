@@ -42,6 +42,7 @@ vi.mock('@worker/lib/ws-events', () => ({
 }))
 import { getMessagingAdapterFromService } from '@worker/lib/service-factories'
 import { checkWebhookReplay } from '@worker/services/webhook-replay'
+import { fromProxy, trustTestProxy } from '../helpers/trusted-proxy'
 
 const HUB = 'hub-test'
 
@@ -79,7 +80,7 @@ function setup(handleIncoming: ReturnType<typeof vi.fn>) {
   return services
 }
 
-async function createApp(services: Services) {
+async function createApp(services: Services, env: Record<string, string> = {}) {
   const { default: messaging } = await import('@worker/messaging/router')
   const app = new Hono<AppEnv>()
   app.use('*', async (c, next) => {
@@ -90,6 +91,7 @@ async function createApp(services: Services) {
       ADMIN_DECRYPTION_PUBKEY: 'de'.repeat(32),
       HMAC_SECRET: 'b'.repeat(64),
       MESSAGING_HASH_KEY: 'f'.repeat(64),
+      ...env,
     } as unknown as AppEnv['Bindings']
     await next()
   })
@@ -206,5 +208,35 @@ describe('inbound messaging webhook — the thread seals it, the router refuses 
     expect(vi.mocked(checkWebhookReplay).mock.calls.map(c => c[0])).toEqual([tx])
     if (body === 'JOIN') expect(stored.blasts.handleSubscriberKeyword).toHaveBeenCalledTimes(1)
     else expect(vi.mocked(stored.messagingSuppression.clear).mock.calls).toEqual([['sms', ['+15551112283'], tx]])
+  })
+})
+
+describe('inbound messaging webhook — IP allowlist refusal', () => {
+  // #4141: the address of a refused sender is not written to the log.
+  it('refuses a sender outside the allowlist and logs the channel, never the address', async () => {
+    const lines: string[] = []
+    const write = vi.spyOn(process.stdout, 'write').mockImplementation((chunk) => {
+      lines.push(String(chunk))
+      return true
+    })
+    const restore = trustTestProxy()
+    try {
+      const app = await createApp(setup(vi.fn()), { SMS_WEBHOOK_IPS: '198.51.100.0/24' })
+      adapterReturning(incomingWith('hello'))
+
+      const res = await app.request(fromProxy(new Request(`http://localhost/api/messaging/sms/webhook?hub=${HUB}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Forwarded-For': '203.0.113.7' },
+        body: JSON.stringify({ id: 'SM' }),
+      })))
+
+      expect(res.status).toBe(403)
+      const refusal = lines.map((line) => JSON.parse(line) as Record<string, unknown>)
+        .find((entry) => entry.message === 'Messaging webhook IP not in allowlist for sms')
+      expect(Object.keys(refusal ?? {}).sort()).toEqual(['level', 'message', 'namespace', 'timestamp'])
+    } finally {
+      restore()
+      write.mockRestore()
+    }
   })
 })

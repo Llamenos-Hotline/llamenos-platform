@@ -310,6 +310,8 @@ Settings that are newly required:
 |---|---|---|---|
 | `SIGNAL_NOTIFIER_AT_REST_SECRET` | the `signal` profile is enabled | `openssl rand -hex 32` | first release after 0.21.26 |
 
+This affects only a deployment that runs the `signal` profile; one that does not enable it needs nothing. The profile's `secrets-preflight-signal` step refuses to pass while the value is empty, short or a placeholder, and the profile's services wait for it, so the stack does not come up until it is set. Give it its own value; do not reuse `SIGNAL_NOTIFIER_BEARER_TOKEN` or `NOTIFIER_TOKEN_SECRET`. Set it in `.env` (`deploy/docker/.env.example` documents it) before you pull.
+
 **Proxy trust and browser origins (#3584).** Helm production deployments must now set `app.env.CORS_ALLOWED_ORIGINS` to the comma-separated HTTPS origins their browser clients load from (for example `https://app.hotline.example`). The chart refuses to render production without it; this includes upgrades using `--reuse-values`.
 
 Base Compose now sets `TRUST_PROXY_HEADERS=true` because its Caddy container is the only route to the app. If your own override publishes the app port directly, clients can bypass Caddy and supply their own forwarding headers. Set `TRUST_PROXY_HEADERS=false` for `app` in that override file:
@@ -328,9 +330,9 @@ services:
 - **Helm** requires `app.trustedProxyAddresses`: the pod addresses or CIDR of your ingress controller. The chart also refuses a non-boolean `app.trustProxyHeaders`: pass `--set app.trustProxyHeaders=false`, never `--set-string` or a quoted value, because Helm reads the string `"false"` as true.
 - **A proxy you run yourself** (a bare `bun run` behind nginx, say): list its address in `TRUSTED_PROXY_ADDRESSES`.
 
-`CORS_ALLOWED_ORIGINS` also changed (#4148): each entry must be a plain origin (`https://app.hotline.example`), with no wildcard, no literal `null`, no path and no trailing slash. A production app refuses to start on any other entry. Base Compose no longer falls back to `https://localhost` when `DOMAIN` is unset: the value is empty and the app refuses to start until you set `DOMAIN` or `CORS_ALLOWED_ORIGINS`.
+`CORS_ALLOWED_ORIGINS` also changed (#4148): each entry must be a plain origin (`https://app.hotline.example`), with no wildcard, no literal `null`, no path and no trailing slash. In production it must also be `https://`. A production app refuses to start on any other entry. Base Compose no longer falls back to `https://localhost` when `DOMAIN` is unset: the value is empty and the app refuses to start until you set `DOMAIN` or `CORS_ALLOWED_ORIGINS`.
 
-This affects only a deployment that runs the `signal` profile; one that does not enable it needs nothing. The profile's `secrets-preflight-signal` step refuses to pass while the value is empty, short or a placeholder, and the profile's services wait for it, so the stack does not come up until it is set. Give it its own value; do not reuse `SIGNAL_NOTIFIER_BEARER_TOKEN` or `NOTIFIER_TOKEN_SECRET`. Set it in `.env` (`deploy/docker/.env.example` documents it) before you pull.
+**Platform-wide bans (#4141).** The platform ban list's key changed, so a platform-wide ban added before this release no longer matches calls. If you have any, remove them and add the numbers again. Hub ban lists are unaffected.
 
 Certificates that are no longer trusted (since the first release after 0.22.0):
 

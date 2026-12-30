@@ -3,9 +3,9 @@
  *
  * Split out of lib/crypto.ts (issue #1127): that module pulls in
  * `@llamenos/crypto/ffi`, which imports `bun:ffi` at module load time.
- * `rate-limit.ts` only needs the IP, not the hashing helpers that live
- * alongside getClientIp in crypto.ts, and middleware is exactly the code
- * that should stay import-light. Keeping getClientIp here — with crypto.ts
+ * `rate-limit.ts` needs only the IP and its hash (lib/ip-hash.ts), not the
+ * rest of crypto.ts, and middleware is exactly the code that should stay
+ * import-light. Keeping getClientIp here — with crypto.ts
  * re-exporting it for the existing `import { getClientIp } from '../lib/crypto'`
  * call sites — means a middleware test running under a Bun-less harness
  * (apps/worker/__tests__/integration/rate-limit-concurrency.test.ts, which

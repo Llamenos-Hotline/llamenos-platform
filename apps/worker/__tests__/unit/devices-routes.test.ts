@@ -42,6 +42,8 @@ function createApp(pubkey = 'user-pk-1') {
   }
 
   app.use('*', async (c, next) => {
+    // The strict rate-limit tier on /devices/register hashes the caller's address.
+    c.env = { ...c.env, HMAC_SECRET: 'a'.repeat(64) } as AppEnv['Bindings']
     c.set('pubkey', pubkey as never)
     c.set('services', services as never)
     await next()

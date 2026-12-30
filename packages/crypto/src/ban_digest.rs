@@ -350,9 +350,9 @@ mod tests {
         let key = [7u8; 32];
         let phone = "+12125551234";
         let b = blind(phone).unwrap();
-        let evaluated = blind_evaluate(&key, "platform", &b.blinded_element).unwrap();
+        let evaluated = blind_evaluate(&key, ":platform", &b.blinded_element).unwrap();
         let oblivious = finalize(phone, &b.blind, &evaluated).unwrap();
-        assert_eq!(oblivious, evaluate(&key, "platform", phone).unwrap());
+        assert_eq!(oblivious, evaluate(&key, ":platform", phone).unwrap());
     }
 
     #[test]
@@ -366,7 +366,7 @@ mod tests {
     fn scopes_have_unrelated_digests() {
         let key = [7u8; 32];
         let phone = "+12125551234";
-        let platform = evaluate(&key, "platform", phone).unwrap();
+        let platform = evaluate(&key, ":platform", phone).unwrap();
         let hub = evaluate(&key, "hub-1", phone).unwrap();
         let other = evaluate(&key, "hub-2", phone).unwrap();
         assert_ne!(platform, hub);
@@ -377,8 +377,8 @@ mod tests {
     fn the_key_matters() {
         let phone = "+12125551234";
         assert_ne!(
-            evaluate(&[7u8; 32], "platform", phone).unwrap(),
-            evaluate(&[8u8; 32], "platform", phone).unwrap()
+            evaluate(&[7u8; 32], ":platform", phone).unwrap(),
+            evaluate(&[8u8; 32], ":platform", phone).unwrap()
         );
     }
 
@@ -404,23 +404,23 @@ mod tests {
     #[test]
     fn the_server_digests_any_caller_identifier_but_an_empty_one() {
         let key = [7u8; 32];
-        assert!(evaluate(&key, "platform", "anonymous").is_ok());
-        assert!(evaluate(&key, "platform", "").is_err());
+        assert!(evaluate(&key, ":platform", "anonymous").is_ok());
+        assert!(evaluate(&key, ":platform", "").is_err());
     }
 
     #[test]
     fn invalid_elements_are_refused() {
         let key = [7u8; 32];
         assert!(
-            blind_evaluate(&key, "platform", &[0u8; 32]).is_err(),
+            blind_evaluate(&key, ":platform", &[0u8; 32]).is_err(),
             "identity"
         );
         assert!(
-            blind_evaluate(&key, "platform", &[0xffu8; 32]).is_err(),
+            blind_evaluate(&key, ":platform", &[0xffu8; 32]).is_err(),
             "not an encoding"
         );
         assert!(
-            blind_evaluate(&key, "platform", &[1u8; 31]).is_err(),
+            blind_evaluate(&key, ":platform", &[1u8; 31]).is_err(),
             "short"
         );
         let b = blind("+12125551234").unwrap();

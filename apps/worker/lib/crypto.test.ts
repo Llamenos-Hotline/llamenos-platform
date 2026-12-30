@@ -109,6 +109,14 @@ describe('hashPhone', () => {
 // ---------------------------------------------------------------------------
 
 describe('hashIP', () => {
+  // Stored audit-log IP hashes and rate-limit keys depend on this exact derivation.
+  it('matches the pinned HMAC-SHA256 values the Rust crate produces', () => {
+    // Every hex digit in ascending order, four times over.
+    const secret = Array.from({ length: 64 }, (_, i) => (i % 16).toString(16)).join('')
+    expect(hashIP('203.0.113.7', secret)).toBe('fee8a40bc0f5f663a2ea8fc4')
+    expect(hashIP('2001:db8::1', secret)).toBe('58523122bfe464ced3a5cada')
+  })
+
   it('returns a 24-char hex string (96-bit truncation)', () => {
     const result = hashIP('1.2.3.4', SECRET)
     expect(result).toHaveLength(24)
@@ -584,7 +592,7 @@ describe('banHash', () => {
 
   it('is RFC 9497 OPRF Evaluate under DeriveKeyPair(BAN_HASH_KEY, LABEL_BAN_KEY_DERIVE:scope)', () => {
     expect(banHash(NUMBER, hubScope('hub-1'), KEY)).toBe(bytesToHex(oprfEvaluate(scopeKey('hub-1'), input)))
-    expect(banHash(NUMBER, PLATFORM_SCOPE, KEY)).toBe(bytesToHex(oprfEvaluate(scopeKey('platform'), input)))
+    expect(banHash(NUMBER, PLATFORM_SCOPE, KEY)).toBe(bytesToHex(oprfEvaluate(scopeKey(':platform'), input)))
   })
 
   it('a client that blinds the number gets the digest the server computes, without the server seeing it', () => {
