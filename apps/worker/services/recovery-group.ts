@@ -16,7 +16,6 @@ import {
 } from '../db/schema'
 import { createLogger } from '../lib/logger'
 import type { AuditService } from './audit'
-import { derivePerUserHmacKey, hashSignalIdentifier, normalizeSignalIdentifier } from './signal-contacts'
 import { appendValidatedSigchainLink, sigchainLockKey, CryptoKeyError, type SigchainLinkRecord } from './crypto-keys'
 
 const logger = createLogger('service.recovery-group')
@@ -51,6 +50,12 @@ type ShareEnvelopeInput = {
 
 /** The member a recovery was started for, and where to reach them on Signal. */
 export type RecoveryContact = { userPubkey: string; identifierHash: string }
+
+/**
+ * Which of `candidates` (contact hashes) was registered under the identifier somebody typed.
+ * Only the sidecar can say: the server holds nothing to hash an identifier with (#2137).
+ */
+export type SignalMatcherFn = (identifier: string, candidates: string[]) => Promise<string | null>
 
 /** Deliver a recovery code to `contact`; false when it could not be sent. */
 export type SignalNotifierFn = (contact: RecoveryContact, code: string) => Promise<boolean>
@@ -452,49 +457,45 @@ export class RecoveryGroupService {
    * `userIdentifier` belongs to anyone: `verificationSent` means "if that is a
    * member's contact, a code is on its way".
    *
-   * Only the search is awaited, and it does the same work for everyone. What
-   * follows a match is neither awaited nor reported: its duration or its failure
-   * would tell the caller there was a member to find.
+   * Nothing is awaited or reported, the search included: how long it took or how it
+   * failed would tell the caller whether there was a member to find.
    */
   async initiateRecovery(params: {
     hubId: string
     userIdentifier: string
     newDevicePubkey: string
+    signalMatcherFn: SignalMatcherFn
     signalNotifierFn: SignalNotifierFn
     hmacSecret: string
   }): Promise<{ sessionId: string; verificationSent: boolean }> {
-    const { hubId, userIdentifier, newDevicePubkey, signalNotifierFn, hmacSecret } = params
     const sessionId = crypto.randomUUID()
-
-    const [[group], contact] = await Promise.all([
-      this.db
-        .select({ delayHours: hubRecoveryGroups.delayHours })
-        .from(hubRecoveryGroups)
-        .where(eq(hubRecoveryGroups.hubId, hubId))
-        .limit(1),
-      this.findMemberByContact(hubId, userIdentifier, hmacSecret),
-    ])
-
-    if (group && contact) {
-      const session = { sessionId, hubId, newDevicePubkey, hmacSecret, signalNotifierFn, contact, delayHours: group.delayHours }
-      // On a later turn of the event loop, so none of it runs before the answer leaves.
-      setImmediate(() => {
-        this.startSession(session).catch((err) => logger.error('Recovery could not be started', { err, sessionId }))
-      })
-    }
+    // On a later turn of the event loop, so none of it runs before the answer leaves.
+    setImmediate(() => {
+      this.startRecovery({ ...params, sessionId }).catch((err) =>
+        logger.error('Recovery could not be started', { err, sessionId }))
+    })
     return { sessionId, verificationSent: true }
   }
 
-  private async startSession(params: {
+  private async startRecovery(params: {
     sessionId: string
     hubId: string
+    userIdentifier: string
     newDevicePubkey: string
-    hmacSecret: string
+    signalMatcherFn: SignalMatcherFn
     signalNotifierFn: SignalNotifierFn
-    contact: RecoveryContact
-    delayHours: number
+    hmacSecret: string
   }): Promise<void> {
-    const { sessionId, hubId, newDevicePubkey, hmacSecret, signalNotifierFn, contact, delayHours } = params
+    const { sessionId, hubId, userIdentifier, newDevicePubkey, signalMatcherFn, signalNotifierFn, hmacSecret } = params
+
+    const [group] = await this.db
+      .select({ delayHours: hubRecoveryGroups.delayHours })
+      .from(hubRecoveryGroups)
+      .where(eq(hubRecoveryGroups.hubId, hubId))
+      .limit(1)
+    if (!group) return
+    const contact = await this.findMemberByContact(hubId, userIdentifier, signalMatcherFn)
+    if (!contact) return
 
     const code = generateVerificationCode()
     await this.db.insert(recoverySessions).values({
@@ -504,7 +505,7 @@ export class RecoveryGroupService {
       newDevicePubkey,
       status: 'pending',
       verificationCodeHash: hashVerificationCode(code, hmacSecret),
-      expiresAt: new Date(Date.now() + delayHours * 60 * 60 * 1000),
+      expiresAt: new Date(Date.now() + group.delayHours * 60 * 60 * 1000),
     })
     logger.info('Recovery session initiated', { sessionId, hubId })
 
@@ -514,23 +515,19 @@ export class RecoveryGroupService {
   }
 
   /**
-   * The active hub member who registered this Signal contact.
-   *
-   * Contacts are stored hashed under a key derived per user (signal-contacts.ts),
-   * so there is no one hash to look up: each member's contact is compared under
-   * that member's own key. Every candidate is hashed, matched or not.
+   * The active hub member who registered this Signal contact. The sidecar is asked
+   * only about the contacts of this hub's members, so it can name nobody else.
    */
   private async findMemberByContact(
     hubId: string,
     userIdentifier: string,
-    hmacSecret: string,
+    signalMatcherFn: SignalMatcherFn,
   ): Promise<RecoveryContact | undefined> {
     const [contacts, { roles: allRoles }] = await Promise.all([
       this.db
         .select({
           userPubkey: userSignalContacts.userPubkey,
           identifierHash: userSignalContacts.identifierHash,
-          identifierType: userSignalContacts.identifierType,
           roles: users.roles,
           hubRoles: users.hubRoles,
         })
@@ -539,13 +536,11 @@ export class RecoveryGroupService {
         .where(eq(users.active, true)),
       this.roleSource.getRoles(),
     ])
-    return contacts
-      .filter((c) => isHubMember(c, hubId, allRoles))
-      .filter((c) => {
-        const normalized = normalizeSignalIdentifier(userIdentifier.trim(), c.identifierType)
-        return hashSignalIdentifier(normalized, derivePerUserHmacKey(hmacSecret, c.userPubkey)) === c.identifierHash
-      })
-      .at(0)
+    const members = contacts.flatMap(({ identifierHash, ...c }) =>
+      identifierHash !== null && isHubMember(c, hubId, allRoles) ? [{ userPubkey: c.userPubkey, identifierHash }] : [])
+    if (members.length === 0) return undefined
+    const matched = await signalMatcherFn(userIdentifier, members.map((c) => c.identifierHash))
+    return members.find((c) => c.identifierHash === matched)
   }
 
   async verifyInitiation(params: {

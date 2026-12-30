@@ -12,7 +12,9 @@ Feature: Proving who is recovering an account
     Given a hub is available for recovery group tests
 
   # ─── Starting a recovery ──────────────────────────────────────────
+  # @signal: only the signal-notifier sidecar can tell whose contact was typed.
 
+  @signal
   Scenario: A member can start a recovery with the Signal contact they registered
     Given a recovery group is enrolled for the hub
     And a member of the hub who registered the Signal contact "+1 (555) 010-7788"
@@ -20,6 +22,7 @@ Feature: Proving who is recovering an account
     Then a recovery is waiting for the member's code
     And the answer is the one a contact nobody registered gets
 
+  @signal
   Scenario: The contact of someone outside the hub starts no recovery
     Given a recovery group is enrolled for the hub
     And someone outside the hub who registered the Signal contact "+1 (555) 010-7799"
@@ -27,6 +30,7 @@ Feature: Proving who is recovering an account
     Then the answer is the one a contact nobody registered gets
     And no recovery is waiting for that person
 
+  @signal
   Scenario: A deactivated member's contact starts no recovery
     Given a recovery group is enrolled for the hub
     And a member of the hub who registered the Signal contact "+1 (555) 010-7711"

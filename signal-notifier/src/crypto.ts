@@ -1,14 +1,26 @@
 import { createCipheriv, createDecipheriv, randomBytes, createHmac, hkdfSync } from 'node:crypto'
+import labels from './crypto-labels.json'
 
 const AES_KEY_SIZE = 32
 const AES_IV_SIZE = 16
 const AES_TAG_SIZE = 16
 
+/** Derive the 32-byte key `label` names from a secret string, with HKDF-SHA256. */
+export function deriveKey(secret: string, label: string): Buffer {
+  return Buffer.from(hkdfSync('sha256', secret, labels.HKDF_SALT, label, AES_KEY_SIZE))
+}
+
 /**
- * Derive an AES-256 key from a secret string using HKDF-SHA256.
+ * Hash an identifier into the opaque handle the app server stores: HMAC-SHA256 under a key
+ * only this sidecar holds.
+ *
+ * A phone number has too little entropy for the key alone to be enough. The app server can
+ * have a guessed number registered, and would recognize the hash that came back. So each
+ * hash also covers a fresh nonce that is not kept: no two are alike, and one can only be
+ * resolved by looking up its row.
  */
-export function deriveKey(secret: string, salt: string): Buffer {
-  return Buffer.from(hkdfSync('sha256', secret, salt, 'llamenos-signal-notifier-store', AES_KEY_SIZE))
+export function hashIdentifier(identifier: string, key: Buffer): string {
+  return createHmac('sha256', key).update(randomBytes(32)).update(identifier, 'utf8').digest('hex')
 }
 
 /**
@@ -42,13 +54,4 @@ export function decrypt(ciphertext: string, key: Buffer): string | null {
   } catch {
     return null
   }
-}
-
-/**
- * Generate a deterministic salt from the secret using HMAC-SHA256.
- * This ensures the salt is derived from the secret itself so we don't
- * need to store it separately, while still providing key separation.
- */
-export function generateSalt(secret: string): string {
-  return createHmac('sha256', secret).update('llamenos-store-salt').digest('hex').slice(0, 32)
 }

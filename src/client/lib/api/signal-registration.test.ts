@@ -10,8 +10,8 @@
  *  1. the plaintext identifier never appears in anything sent to the app server;
  *  2. it goes to the sidecar, with the sidecar token and without the app's
  *     session credentials;
- *  3. registration is all-or-nothing — a failed sidecar step deletes the stored
- *     hash again, and a failed rollback is reported as such.
+ *  3. the app server is given the hash the sidecar issued, and nothing at all when
+ *     the sidecar issued none.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { registerSignalContactEverywhere } from './signal'
@@ -21,8 +21,9 @@ const PLAINTEXT = '+15550001234'
 const SIDECAR = 'https://notifier.example.test'
 const APP_ORIGIN = ''
 
+const ISSUED_HASH = 'a'.repeat(64)
+
 const CONTACT = {
-  identifierHash: 'a'.repeat(64),
   identifierCiphertext: 'ciphertext-not-the-plaintext',
   identifierEnvelope: [{ recipientPubkey: 'b'.repeat(64), encryptedKey: 'wrapped-key' }],
   identifierType: 'phone' as const,
@@ -37,7 +38,6 @@ interface Recorded {
 
 let sent: Recorded[]
 let sidecarStatus: number
-let deleteStatus: number
 
 /**
  * True when the request targets the sidecar's origin. Compares parsed origins, not a
@@ -60,7 +60,6 @@ function sidecarRequests(): Recorded[] {
 beforeEach(() => {
   sent = []
   sidecarStatus = 200
-  deleteStatus = 204
   vi.stubGlobal(
     'fetch',
     vi.fn(async (input: string, init: RequestInit = {}) => {
@@ -74,12 +73,11 @@ beforeEach(() => {
         body: typeof init.body === 'string' ? init.body : '',
       })
       if (isSidecarUrl(url)) {
-        return new Response(sidecarStatus === 200 ? '{"ok":true}' : '{"error":"nope"}', { status: sidecarStatus })
+        return new Response(sidecarStatus === 200 ? JSON.stringify({ ok: true, identifierHash: ISSUED_HASH }) : '{"error":"nope"}', { status: sidecarStatus })
       }
       if (url.endsWith('/signal-notification/contact/sidecar-token')) {
         return new Response(JSON.stringify({ token: 'sidecar-token', sidecarUrl: SIDECAR }), { status: 200 })
       }
-      if ((init.method ?? 'GET') === 'DELETE') return new Response(null, { status: deleteStatus })
       return new Response('{"ok":true}', { status: 200 })
     }),
   )
@@ -106,19 +104,20 @@ describe('registerSignalContactEverywhere', () => {
     }
   })
 
-  it('stores the hash, then registers the plaintext with the sidecar using the token', async () => {
+  it('registers with the sidecar first, then stores the hash it issued', async () => {
     await registerSignalContactEverywhere(CONTACT, PLAINTEXT)
 
     expect(sent.map((r) => `${r.method} ${r.url}`)).toEqual([
-      `PUT ${APP_ORIGIN}/api/signal-notification/contact`,
       `POST ${APP_ORIGIN}/api/signal-notification/contact/sidecar-token`,
       `POST ${SIDECAR}/api/register-client`,
+      `PUT ${APP_ORIGIN}/api/signal-notification/contact`,
     ])
     expect(JSON.parse(sidecarRequests()[0].body)).toEqual({
       token: 'sidecar-token',
       plaintextIdentifier: PLAINTEXT,
       identifierType: 'phone',
     })
+    expect(JSON.parse(sent[2].body)).toEqual({ ...CONTACT, identifierHash: ISSUED_HASH })
   })
 
   it('does not forward the app session credentials to the sidecar', async () => {
@@ -131,18 +130,18 @@ describe('registerSignalContactEverywhere', () => {
     }
   })
 
-  it('rolls the stored hash back when the sidecar refuses the registration', async () => {
+  const stored = () => sent.filter((r) => r.method === 'PUT')
+
+  it('stores nothing when the sidecar refuses the registration', async () => {
     sidecarStatus = 401
 
     await expect(registerSignalContactEverywhere(CONTACT, PLAINTEXT)).rejects.toBeInstanceOf(ApiError)
 
-    const last = sent[sent.length - 1]
-    expect(`${last.method} ${last.url}`).toBe(`DELETE ${APP_ORIGIN}/api/signal-notification/contact`)
-    // And the rollback still keeps the plaintext off the app server.
-    for (const r of appRequests()) expect(r.body).not.toContain(PLAINTEXT)
+    expect(sidecarRequests()).toHaveLength(1)
+    expect(stored()).toHaveLength(0)
   })
 
-  it('rolls back when the sidecar cannot be reached at all', async () => {
+  it('stores nothing when the sidecar cannot be reached at all', async () => {
     const fetchMock = vi.mocked(fetch)
     const base = fetchMock.getMockImplementation()!
     fetchMock.mockImplementation(async (input, init) => {
@@ -152,27 +151,17 @@ describe('registerSignalContactEverywhere', () => {
 
     await expect(registerSignalContactEverywhere(CONTACT, PLAINTEXT)).rejects.toBeInstanceOf(TypeError)
 
-    expect(sent.filter((r) => r.method === 'DELETE')).toHaveLength(1)
+    expect(stored()).toHaveLength(0)
   })
 
-  it('does not contact the sidecar, or roll anything back, when storing the hash fails', async () => {
+  it('stores nothing when the sidecar answers without a hash', async () => {
     const fetchMock = vi.mocked(fetch)
-    fetchMock.mockImplementationOnce(async () => new Response('{"error":"bad"}', { status: 400 }))
+    const base = fetchMock.getMockImplementation()!
+    fetchMock.mockImplementation(async (input, init) =>
+      isSidecarUrl(String(input)) ? new Response('{"ok":true}', { status: 200 }) : base(input, init))
 
-    await expect(registerSignalContactEverywhere(CONTACT, PLAINTEXT)).rejects.toBeInstanceOf(ApiError)
+    await expect(registerSignalContactEverywhere(CONTACT, PLAINTEXT)).rejects.toThrow()
 
-    expect(sidecarRequests()).toHaveLength(0)
-    expect(sent.filter((r) => r.method === 'DELETE')).toHaveLength(0)
-  })
-
-  it('reports a failed rollback instead of masquerading as a clean failure', async () => {
-    sidecarStatus = 500
-    deleteStatus = 500
-
-    const failure = await registerSignalContactEverywhere(CONTACT, PLAINTEXT).catch((e: unknown) => e)
-
-    expect(failure).toBeInstanceOf(Error)
-    expect((failure as Error).message).toMatch(/could not be rolled back/)
-    expect((failure as Error).cause).toBeInstanceOf(AggregateError)
+    expect(stored()).toHaveLength(0)
   })
 })

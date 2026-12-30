@@ -1,7 +1,7 @@
 /**
  * Unit tests for routes/signal-notification.ts
  *
- * Tests: contact registration/retrieval/deletion, HMAC key endpoint,
+ * Tests: contact registration/retrieval/deletion,
  * security preferences, digest run (admin-only).
  */
 import { describe, it, expect, vi } from 'vitest'
@@ -30,7 +30,6 @@ function makeApp(opts: {
     findByUser: vi.fn(),
     upsert: vi.fn().mockResolvedValue(undefined),
     deleteByUser: vi.fn().mockResolvedValue(undefined),
-    getPerUserHmacKey: vi.fn().mockReturnValue('deadbeef'.repeat(8)),
   }
 
   const mockSecurityPrefs = {
@@ -42,6 +41,7 @@ function makeApp(opts: {
     issueRegistrationToken: vi.fn().mockReturnValue('tok-abc'),
     getSidecarUrl: vi.fn().mockReturnValue('https://sidecar.example.com'),
     unregisterFromSidecar: vi.fn().mockResolvedValue(undefined),
+    confirmWithSidecar: vi.fn().mockResolvedValue(true),
   }
 
   const mockDigestCron = {
@@ -161,6 +161,48 @@ describe('PUT /contact', () => {
     )
   })
 
+  const put = (app: ReturnType<typeof makeApp>['app']) => app.request('/contact', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(validBody),
+  })
+
+  it('stores nothing for a hash the sidecar did not issue', async () => {
+    const { app, mockSignalContacts, mockUserNotifications } = makeApp()
+    mockUserNotifications.confirmWithSidecar.mockResolvedValue(false)
+
+    expect((await put(app)).status).toBe(409)
+    expect(mockUserNotifications.confirmWithSidecar).toHaveBeenCalledWith(validBody.identifierHash)
+    expect(mockSignalContacts.upsert).not.toHaveBeenCalled()
+  })
+
+  it('unregisters the contact it replaces, and only once the new one is stored', async () => {
+    const { app, mockSignalContacts, mockUserNotifications } = makeApp()
+    mockSignalContacts.findByUser.mockResolvedValue(baseContact)
+
+    expect((await put(app)).status).toBe(200)
+    expect(mockUserNotifications.unregisterFromSidecar.mock.calls).toEqual([['hash-abc']])
+    expect(mockSignalContacts.upsert.mock.invocationCallOrder[0])
+      .toBeLessThan(mockUserNotifications.unregisterFromSidecar.mock.invocationCallOrder[0])
+  })
+
+  it('leaves the contact registered when the same one is stored again', async () => {
+    const { app, mockSignalContacts, mockUserNotifications } = makeApp()
+    mockSignalContacts.findByUser.mockResolvedValue({ ...baseContact, identifierHash: validBody.identifierHash })
+
+    expect((await put(app)).status).toBe(200)
+    expect(mockUserNotifications.unregisterFromSidecar).not.toHaveBeenCalled()
+  })
+
+  it('does not leave the identifier with the sidecar when it could not be stored', async () => {
+    const { app, mockSignalContacts, mockUserNotifications } = makeApp()
+    mockSignalContacts.findByUser.mockResolvedValue(baseContact)
+    mockSignalContacts.upsert.mockRejectedValue(new Error('connection terminated'))
+
+    expect((await put(app)).status).toBe(500)
+    expect(mockUserNotifications.unregisterFromSidecar.mock.calls).toEqual([[validBody.identifierHash]])
+  })
+
   it('returns 400 when required fields missing', async () => {
     const { app } = makeApp()
 
@@ -179,24 +221,12 @@ describe('PUT /contact', () => {
 // ---------------------------------------------------------------------------
 
 describe('POST /contact/sidecar-token', () => {
-  it('returns token and sidecar URL when contact exists', async () => {
-    const { app, mockSignalContacts, mockUserNotifications } = makeApp()
-    mockSignalContacts.findByUser.mockResolvedValue(baseContact)
+  it('returns a token and the sidecar URL before any contact exists: the sidecar issues the hash', async () => {
+    const { app } = makeApp()
 
     const res = await app.request('/contact/sidecar-token', { method: 'POST' })
     expect(res.status).toBe(200)
-    const json = await res.json() as Record<string, unknown>
-    expect(json.token).toBe('tok-abc')
-    expect(json.sidecarUrl).toBe('https://sidecar.example.com')
-    expect(mockUserNotifications.issueRegistrationToken).toHaveBeenCalledWith('hash-abc')
-  })
-
-  it('returns 400 when no contact registered', async () => {
-    const { app, mockSignalContacts } = makeApp()
-    mockSignalContacts.findByUser.mockResolvedValue(null)
-
-    const res = await app.request('/contact/sidecar-token', { method: 'POST' })
-    expect(res.status).toBe(400)
+    expect(await res.json()).toEqual({ token: 'tok-abc', sidecarUrl: 'https://sidecar.example.com' })
   })
 })
 
@@ -231,14 +261,8 @@ describe('DELETE /contact', () => {
 // ---------------------------------------------------------------------------
 
 describe('GET /hmac-key', () => {
-  it('returns HMAC key for the user', async () => {
-    const { app, mockSignalContacts } = makeApp()
-
-    const res = await app.request('/hmac-key')
-    expect(res.status).toBe(200)
-    const json = await res.json() as Record<string, unknown>
-    expect(json.hmacKey).toBe('deadbeef'.repeat(8))
-    expect(mockSignalContacts.getPerUserHmacKey).toHaveBeenCalledWith('a'.repeat(64))
+  it('is gone: the server has no key to hash an identifier with (#2137)', async () => {
+    expect((await makeApp().app.request('/hmac-key')).status).toBe(404)
   })
 })
 

@@ -2,7 +2,7 @@
  * UserNotificationsService — render and dispatch security alerts via Signal.
  *
  * The app server never sends to the Signal identifier directly.
- * It dispatches via the signal-notifier sidecar using the HMAC hash.
+ * It dispatches via the signal-notifier sidecar using the hash the sidecar issued.
  * The sidecar resolves hash → plaintext and calls signal-cli-rest-api.
  *
  * Retry logic: up to 3 attempts with exponential backoff (200ms × 2^attempt).
@@ -226,23 +226,24 @@ export class UserNotificationsService {
 
   /**
    * Issue a short-lived HMAC-signed registration token authorizing the client
-   * to register their plaintext identifier directly with the sidecar.
+   * to register their plaintext identifier directly with the sidecar, which
+   * answers with the hash for the client to store here.
    *
    * Token format: base64url(payload) + '.' + hex-HMAC-SHA256
-   * Payload: JSON {identifierHash, expiresAt}
+   * Payload: JSON {expiresAt}
    * Expiry: 5 minutes from now.
    *
-   * The sidecar validates the token using the shared tokenSecret, then stores
-   * the hash → plaintext mapping. The app server never sees the plaintext.
+   * The sidecar validates the token using the shared tokenSecret. The app
+   * server never sees the plaintext.
    */
-  issueRegistrationToken(identifierHash: string): string {
+  issueRegistrationToken(): string {
     // An empty key would sign tokens anyone can forge. There is no other secret to
     // fall back to (D6): refuse rather than issue.
     if (!this.config.tokenSecret) {
       throw new ServiceError(503, 'Signal notifier token secret is not configured (NOTIFIER_TOKEN_SECRET)')
     }
     const expiresAt = Date.now() + 5 * 60 * 1000
-    const payload = Buffer.from(JSON.stringify({ identifierHash, expiresAt })).toString('base64url')
+    const payload = Buffer.from(JSON.stringify({ expiresAt })).toString('base64url')
     const sig = createHmac('sha256', this.config.tokenSecret).update(payload).digest('hex')
     return `${payload}.${sig}`
   }
@@ -253,8 +254,32 @@ export class UserNotificationsService {
   }
 
   /**
+   * Have the sidecar keep the registration behind a hash it issued; until then it is
+   * temporary. False when the sidecar issued no such hash.
+   */
+  async confirmWithSidecar(identifierHash: string): Promise<boolean> {
+    let status: number
+    try {
+      const res = await safeFetch(`${this.getSidecarUrl()}/api/confirm/${encodeURIComponent(identifierHash)}`, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${this.config.notifierApiKey}` },
+        timeoutMs: 10_000,
+        ssrfGuard: false,
+      })
+      status = res.status
+    } catch (err) {
+      log.error('Signal notifier could not be reached to confirm a contact', { err })
+      throw new ServiceError(502, 'Signal notifier is unavailable')
+    }
+    if (status === 200) return true
+    if (status === 404) return false
+    log.error('Signal notifier did not confirm a contact', { status })
+    throw new ServiceError(502, 'Signal notifier is unavailable')
+  }
+
+  /**
    * Remove the user's plaintext identifier from the sidecar.
-   * Called by the API route when a contact is deleted.
+   * Called by the API route when a contact is deleted or replaced.
    */
   async unregisterFromSidecar(identifierHash: string): Promise<void> {
     try {

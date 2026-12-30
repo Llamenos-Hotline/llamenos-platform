@@ -2,16 +2,15 @@
  * Signal Notification Section — settings for Signal-based security alerts.
  *
  * Lets volunteers:
- *   1. Register their Signal phone number or username (encrypted + hashed client-side)
+ *   1. Register their Signal phone number or username
  *   2. Choose their notification channel (web_push vs signal)
  *   3. Configure disappearing message timer, digest cadence, and per-alert toggles
  *
  * Zero-knowledge design:
- *   - HMAC key is fetched from the server (per-user derived key)
- *   - Client hashes the identifier locally before sending to the server
  *   - Plaintext goes only to the sidecar, with a short-lived token the app server issued
- *     for the stored hash — the app server never receives it
- *   - Server stores only the hash + HPKE ciphertext (no plaintext)
+ *     — the app server never receives it
+ *   - The sidecar hashes it under a key only it holds, and answers with the hash
+ *   - Server stores only that hash + HPKE ciphertext (no plaintext)
  */
 import { useState, useEffect, useCallback } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -22,7 +21,6 @@ import {
   getSignalContact,
   registerSignalContactEverywhere,
   deleteSignalContact,
-  getSignalHmacKey,
   getSecurityPrefs,
   updateSecurityPrefs,
   type SecurityPrefsResponse,
@@ -33,25 +31,6 @@ import { Input } from '@/components/ui/input'
 import { Button } from '@/components/ui/button'
 import { Switch } from '@/components/ui/switch'
 import { MessageSquare, Trash2, Loader2, CheckCircle2, AlertCircle } from 'lucide-react'
-
-// ---------------------------------------------------------------------------
-// HMAC helpers (browser-side — Web Crypto)
-// ---------------------------------------------------------------------------
-
-async function hmacSha256Hex(key: string, data: string): Promise<string> {
-  const encoder = new TextEncoder()
-  const cryptoKey = await crypto.subtle.importKey(
-    'raw',
-    encoder.encode(key),
-    { name: 'HMAC', hash: 'SHA-256' },
-    false,
-    ['sign']
-  )
-  const sig = await crypto.subtle.sign('HMAC', cryptoKey, encoder.encode(data))
-  return Array.from(new Uint8Array(sig))
-    .map((b) => b.toString(16).padStart(2, '0'))
-    .join('')
-}
 
 function normalizeSignalIdentifier(raw: string, type: 'phone' | 'username'): string {
   if (type === 'phone') {
@@ -145,21 +124,16 @@ export function SignalNotificationSection({ available = true }: SignalNotificati
     if (!identifier.trim()) return
     setRegistering(true)
     try {
-      // Step 1: Get per-user HMAC key from server
-      const { hmacKey } = await getSignalHmacKey()
-
-      // Step 2: Normalize + hash identifier client-side
       const normalized = normalizeSignalIdentifier(identifier.trim(), identifierType)
-      const identifierHash = await hmacSha256Hex(hmacKey, normalized)
 
-      // Step 3: Encrypt identifier with HPKE for admin readers
+      // Encrypt identifier with HPKE for admin readers
       const adminPubkeys = adminDecryptionPubkey ? [adminDecryptionPubkey] : []
       const { ciphertext, envelope } = await encryptIdentifier(normalized, adminPubkeys)
 
-      // Step 4: Store hash + ciphertext on the app server, then hand the plaintext to
-      // the sidecar directly. All-or-nothing: a failed sidecar step rolls the hash back.
+      // Hand the plaintext to the sidecar directly, then store the hash it issues and the
+      // ciphertext on the app server.
       await registerSignalContactEverywhere(
-        { identifierHash, identifierCiphertext: ciphertext, identifierEnvelope: envelope, identifierType },
+        { identifierCiphertext: ciphertext, identifierEnvelope: envelope, identifierType },
         normalized,
       )
 
@@ -168,7 +142,7 @@ export function SignalNotificationSection({ available = true }: SignalNotificati
       await loadData()
     } catch {
       toast(t('common.error'), 'error')
-      // A failed rollback can leave a stored contact behind; show what is actually there.
+      // The contact may have been stored even though its answer was lost; show what is there.
       await loadData()
     } finally {
       setRegistering(false)

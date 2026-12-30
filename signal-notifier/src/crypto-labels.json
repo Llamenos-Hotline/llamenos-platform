@@ -1,0 +1,5 @@
+{
+  "HKDF_SALT": "llamenos:hkdf-salt:v1",
+  "LABEL_SIGNAL_NOTIFIER_STORE_KEY": "llamenos:signal-notifier-store-key:v1",
+  "LABEL_SIGNAL_NOTIFIER_HANDLE_KEY": "llamenos:signal-notifier-handle-key:v1"
+}

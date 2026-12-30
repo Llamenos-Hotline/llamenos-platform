@@ -1,6 +1,6 @@
 /**
  * Signal notification domain tables:
- *   - user_signal_contacts — HMAC-hashed + encrypted Signal identifiers per user
+ *   - user_signal_contacts — hashed + encrypted Signal identifiers per user
  *   - user_security_prefs  — per-user alert channel + disappearing timer settings
  */
 import { index, pgTable, text, boolean, integer, timestamp } from 'drizzle-orm/pg-core'
@@ -11,8 +11,8 @@ import { cryptoFormatCheck, cryptoFormatColumn, CRYPTO_FORMAT_V1 } from '../cryp
 // ---------------------------------------------------------------------------
 // user_signal_contacts
 //
-// App server stores ONLY the HMAC hash (zero-knowledge for the server).
-// Plaintext identifiers live exclusively in the signal-notifier sidecar's SQLite DB.
+// App server stores ONLY a hash it cannot compute (zero-knowledge for the server).
+// Identifiers live exclusively in the signal-notifier sidecar's store, encrypted at rest.
 // The ciphertext + envelope allow the volunteer to recover their own identifier.
 // ---------------------------------------------------------------------------
 
@@ -24,9 +24,15 @@ export const userSignalContacts = pgTable(
       .primaryKey()
       .references(() => users.pubkey, { onDelete: 'cascade' }),
 
-    /** HMAC-SHA-256 of the normalized Signal identifier using a per-user derived key.
-     *  The server uses this to dispatch without knowing the plaintext. */
-    identifierHash: text('identifier_hash').notNull(),
+    /** The opaque hash the sidecar issued for the identifier, under a key only it holds (#2137).
+     *  The server uses this to dispatch without knowing the plaintext.
+     *  NULL on a contact registered before the sidecar issued hashes: it is not registered. */
+    identifierHash: text('notifier_hash'),
+
+    /** Retired (#2137): the hash the previous release made with a key it held. A trigger keeps it
+     *  NULL and nothing reads it. Declared for one more release, as the migration runbook requires
+     *  of a column that was NOT NULL, then forgotten and dropped. */
+    retiredAppHash: text('identifier_hash'),
 
     /** HPKE-encrypted Signal identifier (hex: nonce + ciphertext).
      *  Encrypted with a random per-entry symmetric key. */
@@ -49,10 +55,13 @@ export const userSignalContacts = pgTable(
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
     cryptoFormat: cryptoFormatColumn(CRYPTO_FORMAT_V1),
   },
-  (table) => [cryptoFormatCheck('user_signal_contacts', table.cryptoFormat), index('user_signal_contacts_hash_idx').on(table.identifierHash)]
+  (table) => [cryptoFormatCheck('user_signal_contacts', table.cryptoFormat), index('user_signal_contacts_notifier_hash_idx').on(table.identifierHash)]
 )
 
 export type UserSignalContactRow = typeof userSignalContacts.$inferSelect
+
+/** A contact the sidecar can resolve. */
+export type RegisteredSignalContact = UserSignalContactRow & { identifierHash: string }
 
 // ---------------------------------------------------------------------------
 // user_security_prefs
