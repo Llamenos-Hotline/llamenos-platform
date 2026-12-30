@@ -366,5 +366,5 @@ export function renderVerdict(v: Verdict): string[] {
 
 /** True when a path is a dependency manifest or lockfile: the files whose change makes tooling-only highs blocking. */
 export const MANIFEST_RE =
-  /(^|\/)(package\.json|bun\.lockb?|package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml|Cargo\.(toml|lock)|Gemfile(\.lock)?|Package\.(swift|resolved)|requirements\.(in|txt|yml))$/
+  /(^|\/)(package\.json|bun\.lockb?|package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml|Cargo\.(toml|lock)|Gemfile(\.lock)?|Package\.(swift|resolved)|requirements\.(in|txt|yml)|verification-metadata\.xml)$/
 export const changesDependencies = (changedFiles: readonly string[]): boolean => changedFiles.some((f) => MANIFEST_RE.test(f))
