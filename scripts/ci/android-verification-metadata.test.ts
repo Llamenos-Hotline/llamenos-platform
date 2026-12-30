@@ -111,7 +111,7 @@ describe('android-verification-metadata.sh', () => {
     const r = regenerate(committed)
     expect(r.code).toBe(0)
     expect(r.calls.slice(0, 3)).toEqual(['bun install --frozen-lockfile', 'bun run codegen', 'bun run i18n:codegen'])
-    const gradle = r.calls.find((c) => c.startsWith('gradlew '))!
+    const gradle = r.calls.find((c) => c.startsWith('gradlew ')) ?? ''
     expect(gradle).toContain('metadata=absent')
     expect(gradle).not.toContain('warm-gradle-home')
     expect(gradle).toContain('--write-verification-metadata sha256')

@@ -53,7 +53,7 @@ the diff.
    ```
 
    It installs JavaScript dependencies, generates sources, then builds debug and release from an
-   empty Gradle home, so expect it to download everything.
+   empty Gradle home. It downloads everything, so give it time: one run took 34 minutes.
 3. Read its summary and `git diff`:
    - Added and removed entries should be the versions you changed and what they pull in. Explain
      any other before you commit it.
