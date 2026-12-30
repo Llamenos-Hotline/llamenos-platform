@@ -23,6 +23,7 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.SocketPolicy
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -30,11 +31,17 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import org.llamenos.hotline.InMemoryKeyValueStore
 import org.llamenos.hotline.MountedRoutes
 import org.llamenos.hotline.MountedRoutes.Companion.json
 import org.llamenos.hotline.MountedRoutes.Route
 import org.llamenos.hotline.MountedServer
+import org.llamenos.hotline.api.NetworkMonitor
+import org.llamenos.hotline.crypto.CryptoService
 import org.llamenos.hotline.hub.InviteSigner
+import org.llamenos.hotline.service.OfflineQueue
+import org.llamenos.hotline.service.QueuedOperation
+import org.llamenos.hotline.signedInAs
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
@@ -82,6 +89,20 @@ class AdminRetentionRoutesTest {
     @Volatile
     private var gate: Gate? = null
 
+    /** Methods whose answer never reaches the app: the server acts, then the connection drops. */
+    private val lost: MutableSet<String> = java.util.Collections.synchronizedSet(mutableSetOf())
+
+    private fun MockResponse.lostIf(method: String): MockResponse =
+        if (method in lost) setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST) else this
+
+    /** The app's real offline queue, behind the API service under test. */
+    private fun offlineQueue(): OfflineQueue {
+        val crypto = CryptoService().also { it.signedInAs("identity-a") }
+        val queue = OfflineQueue(InMemoryKeyValueStore(), mockk<NetworkMonitor>(relaxed = true), crypto)
+        server.apiService.offlineQueue = queue
+        return queue
+    }
+
     private fun row(hubId: String, category: String, days: Int) =
         """{"hubId":"$hubId","category":"$category","retentionDays":$days,"updatedAt":"2026-11-01T00:00:00.000Z","updatedBy":"${"aa".repeat(32)}"}"""
 
@@ -111,12 +132,14 @@ class AdminRetentionRoutesTest {
         routes = MountedRoutes(
             Route("GET", "/api/hubs/:hubId/retention") { call ->
                 gate?.pass("GET")
-                storedResponse(call.params.getValue("hubId"))
+                storedResponse(call.params.getValue("hubId")).lostIf("GET")
             },
             Route("PATCH", "/api/hubs/:hubId/retention") { call ->
                 gate?.pass("PATCH")
-                patch(call)
+                patch(call).lostIf("PATCH")
             },
+            // An ordinary write, to show that the network failures here are ones that queue.
+            Route("POST", "/api/hubs/:hubId/notes") { json("{}").lostIf("POST") },
         )
         server = MountedServer(routes)
     }
@@ -318,6 +341,141 @@ class AdminRetentionRoutesTest {
         assertFalse(vm.uiState.value.isSavingRetention)
         assertEquals("365", vm.days()["audit_log"])
         assertEquals(730, hubs.getValue("hub-a")["audit_log"])
+    }
+
+    @Test
+    fun `a save whose answer is lost is not queued, and the screen reads what the hub holds`() = runTest(UnconfinedTestDispatcher()) {
+        val queue = offlineQueue()
+        val vm = viewModel()
+        vm.loadRetentionSettings()
+        advanceUntilIdle()
+        lost += "PATCH"
+
+        vm.type("notes", "30")
+        vm.saveRetentionSettings()
+        advanceUntilIdle()
+
+        // A queued copy would be replayed over whatever is saved next, and the purge would follow it.
+        assertEquals(emptyList<QueuedOperation>(), queue.getQueue())
+        assertTrue("the failure reaches the screen", vm.uiState.value.retentionError?.isNotBlank() == true)
+        assertFalse(vm.uiState.value.isSavingRetention)
+        assertEquals("the write did arrive", 30, hubs.getValue("hub-a")["notes"])
+        assertEquals("30", vm.days()["notes"])
+        vm.type("notes", "730")
+        assertTrue("the old window can be put back", vm.uiState.value.canSaveRetention)
+
+        lost += "POST"
+        runCatching { server.apiService.requestNoContent("POST", "/api/hubs/hub-a/notes") }
+        assertEquals(listOf("/api/hubs/hub-a/notes"), queue.getQueue().map { it.path })
+    }
+
+    @Test
+    fun `a save that fails with a server error reads what the hub holds`() = runTest(UnconfinedTestDispatcher()) {
+        // A gateway can time out after the app behind it committed the write.
+        routes = MountedRoutes(
+            Route("GET", "/api/hubs/:hubId/retention") { call -> storedResponse(call.params.getValue("hubId")) },
+            Route("PATCH", "/api/hubs/:hubId/retention") { call ->
+                patch(call)
+                json("""{"error":"Gateway Timeout"}""", 504)
+            },
+        )
+        server.shutdown()
+        server = MountedServer(routes)
+        val queue = offlineQueue()
+        val vm = viewModel()
+        vm.loadRetentionSettings()
+        advanceUntilIdle()
+
+        vm.type("notes", "30")
+        vm.saveRetentionSettings()
+        advanceUntilIdle()
+
+        assertTrue(vm.uiState.value.retentionError?.isNotBlank() == true)
+        assertEquals("30", vm.days()["notes"])
+        assertFalse("30 is what the hub holds", vm.uiState.value.canSaveRetention)
+        assertEquals(emptyList<QueuedOperation>(), queue.getQueue())
+    }
+
+    @Test
+    fun `when the hub cannot be read after a failed save, no rows are left to save`() = runTest(UnconfinedTestDispatcher()) {
+        val queue = offlineQueue()
+        val vm = viewModel()
+        vm.loadRetentionSettings()
+        advanceUntilIdle()
+        lost += listOf("PATCH", "GET")
+
+        vm.type("notes", "30")
+        vm.saveRetentionSettings()
+        advanceUntilIdle()
+
+        assertTrue(vm.uiState.value.retentionCategories.isEmpty())
+        assertTrue(vm.uiState.value.retentionError?.isNotBlank() == true)
+        assertFalse(vm.uiState.value.isSavingRetention)
+        assertFalse(vm.uiState.value.canSaveRetention)
+        assertEquals(emptyList<QueuedOperation>(), queue.getQueue())
+    }
+
+    @Test
+    fun `a save that fails after the hub changed shows nothing on the next hub`() = runTest(UnconfinedTestDispatcher()) {
+        server.apiService.ioDispatcher = Dispatchers.IO
+        val vm = viewModel()
+        vm.selectAdminSection("retention")
+        vm.uiState.first { it.retentionCategories.isNotEmpty() }
+        vm.type("notes", "30")
+        val held = Gate("PATCH").also { gate = it }
+        vm.saveRetentionSettings()
+        held.awaitArrival()
+
+        server.hubFlow.value = "hub-b"
+        vm.uiState.first { it.retentionHubId == "hub-b" }
+        lost += "PATCH"
+        vm.answerStale(held)
+
+        assertNull(vm.uiState.value.retentionError)
+        assertEquals("45", vm.days()["notes"])
+    }
+
+    @Test
+    fun `the read after a failed save does not land on the next hub`() = runTest(UnconfinedTestDispatcher()) {
+        server.apiService.ioDispatcher = Dispatchers.IO
+        val vm = viewModel()
+        vm.selectAdminSection("retention")
+        vm.uiState.first { it.retentionCategories.isNotEmpty() }
+        vm.type("notes", "30")
+        lost += "PATCH"
+        val held = Gate("GET").also { gate = it }
+        vm.saveRetentionSettings()
+        held.awaitArrival()
+
+        server.hubFlow.value = "hub-b"
+        vm.uiState.first { it.retentionHubId == "hub-b" && it.retentionCategories.isNotEmpty() }
+        lost += "GET"
+        vm.answerStale(held)
+
+        assertNull(vm.uiState.value.retentionError)
+        assertEquals("45", vm.days()["notes"])
+    }
+
+    @Test
+    fun `fields cannot be edited while a save is out, so its answer replaces nothing typed`() = runTest(UnconfinedTestDispatcher()) {
+        server.apiService.ioDispatcher = Dispatchers.IO
+        val vm = viewModel()
+        vm.selectAdminSection("retention")
+        vm.uiState.first { it.retentionCategories.isNotEmpty() }
+        assertTrue(vm.uiState.value.canEditRetention)
+        vm.type("notes", "30")
+        val held = Gate("PATCH").also { gate = it }
+        vm.saveRetentionSettings()
+        held.awaitArrival()
+
+        assertFalse(vm.uiState.value.canEditRetention)
+        vm.type("bans", "60")
+        assertEquals("365", vm.days()["bans"])
+
+        held.release.countDown()
+        vm.uiState.first { !it.isSavingRetention }
+        assertTrue(vm.uiState.value.canEditRetention)
+        assertEquals("30", vm.days()["notes"])
     }
 
     private companion object {

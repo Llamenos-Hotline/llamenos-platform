@@ -9,6 +9,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -311,9 +312,13 @@ data class AdminUiState(
     val platformBanSearchQuery: String = "",
     val platformBanSearchResults: List<SearchBansResponseBan> = emptyList(),
 ) {
+    /** A load or a save in flight replaces the rows with its answer, over anything typed meanwhile. */
+    val canEditRetention: Boolean
+        get() = !isLoadingRetention && !isSavingRetention
+
     /** Something changed, every field is a number, and the rows are at rest. */
     val canSaveRetention: Boolean
-        get() = !isLoadingRetention && !isSavingRetention &&
+        get() = canEditRetention &&
             retentionCategories.all { it.days != null } && retentionCategories.any { it.isChanged }
 }
 
@@ -1797,16 +1802,16 @@ class AdminViewModel @Inject constructor(
             _uiState.update { it.copy(isLoadingRetention = true, retentionError = null) }
             try {
                 val hubId = apiService.activeHubIdOrThrow()
-                val response = apiService.request<RetentionSettingsResponse>(
-                    "GET", apiService.hubPath(hubId, "/api/retention"),
-                )
+                val rows = readRetention(hubId)
                 _uiState.update {
-                    it.copy(isLoadingRetention = false, retentionHubId = hubId, retentionCategories = response.toEntries())
+                    it.copy(isLoadingRetention = false, retentionHubId = hubId, retentionCategories = rows)
                 }
             } catch (e: CancellationException) {
                 // A hub change or a newer load cancels this; each sets the screen itself.
                 throw e
             } catch (e: Exception) {
+                // A cancelled request can still end in its own failure, which is not this screen's.
+                ensureActive()
                 _uiState.update {
                     it.copy(
                         isLoadingRetention = false,
@@ -1818,8 +1823,22 @@ class AdminViewModel @Inject constructor(
         }
     }
 
+    private suspend fun readRetention(hubId: String): List<RetentionCategoryEntry> =
+        apiService.request<RetentionSettingsResponse>("GET", apiService.hubPath(hubId, "/api/retention")).toEntries()
+
+    /** The hub's windows, or no rows when they cannot be read: none on screen that could be wrong. */
+    private suspend fun readRetentionOrNone(hubId: String): List<RetentionCategoryEntry> =
+        try {
+            readRetention(hubId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            emptyList()
+        }
+
     fun updateRetentionDays(category: SharedRetentionFloorsResponseCategory, daysText: String) {
         _uiState.update { state ->
+            if (!state.canEditRetention) return@update state
             val updated = state.retentionCategories.map { entry ->
                 if (entry.category == category) entry.copy(daysText = daysText) else entry
             }
@@ -1854,9 +1873,16 @@ class AdminViewModel @Inject constructor(
                 // Only a hub change cancels this, and it has already reset the screen for the next hub.
                 throw e
             } catch (e: Exception) {
+                ensureActive()
+                // Only a 4xx says nothing was written. With no answer, or a server error, the hub
+                // may hold the new windows, so the screen reads what it holds.
+                val refused = e is ApiException && e.code in 400..499
+                val held = if (refused) null else readRetentionOrNone(hubId)
+                ensureActive()
                 _uiState.update {
                     it.copy(
                         isSavingRetention = false,
+                        retentionCategories = held ?: it.retentionCategories,
                         retentionError = e.message ?: "Failed to save retention settings",
                     )
                 }

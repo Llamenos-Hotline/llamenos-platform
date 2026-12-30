@@ -57,6 +57,7 @@ fun RetentionSettingsTab(
             uiState.retentionCategories.forEach { category ->
                 RetentionCategoryCard(
                     entry = category,
+                    enabled = uiState.canEditRetention,
                     onDaysChange = { text ->
                         viewModel.updateRetentionDays(category.category, text)
                     },
@@ -100,6 +101,7 @@ fun RetentionSettingsTab(
 @Composable
 private fun RetentionCategoryCard(
     entry: RetentionCategoryEntry,
+    enabled: Boolean,
     onDaysChange: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -130,6 +132,7 @@ private fun RetentionCategoryCard(
             PrivateOutlinedTextField(
                 value = entry.daysText,
                 onValueChange = onDaysChange,
+                enabled = enabled,
                 label = { Text(stringResource(R.string.retention_retention_days)) },
                 isError = entry.days == null,
                 supportingText = if (entry.days == null) {
