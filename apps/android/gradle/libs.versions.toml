@@ -36,6 +36,13 @@ robolectric-android-all-26 = "8.0.0_r4-robolectric-r1-i7"
 robolectric-android-all-30 = "11-robolectric-6757853-i7"
 robolectric-android-all-34 = "14-robolectric-10818077-i7"
 biometric = "1.4.0"
+# Floors for libraries the build tools (AGP, lint, the annotation processors) pull in at
+# versions with high or critical advisories. None of them ships in the APK. The root
+# build.gradle.kts applies them; the dependency audit fails while a vulnerable one runs.
+# bouncycastle above is the floor for its three jars.
+guava = "33.7.2-jre"
+jose4j = "0.9.6"
+jdom2 = "2.0.6.1"
 
 [libraries]
 compose-bom = { group = "androidx.compose", name = "compose-bom", version.ref = "compose-bom" }
@@ -67,6 +74,11 @@ camerax-view = { group = "androidx.camera", name = "camera-view", version.ref = 
 mlkit-barcode = { group = "com.google.mlkit", name = "barcode-scanning", version.ref = "mlkit-barcode" }
 jna = { group = "net.java.dev.jna", name = "jna", version.ref = "jna" }
 bouncycastle-prov = { group = "org.bouncycastle", name = "bcprov-jdk18on", version.ref = "bouncycastle" }
+bouncycastle-pkix = { group = "org.bouncycastle", name = "bcpkix-jdk18on", version.ref = "bouncycastle" }
+bouncycastle-util = { group = "org.bouncycastle", name = "bcutil-jdk18on", version.ref = "bouncycastle" }
+guava = { group = "com.google.guava", name = "guava", version.ref = "guava" }
+jose4j = { group = "org.bitbucket.b_c", name = "jose4j", version.ref = "jose4j" }
+jdom2 = { group = "org.jdom", name = "jdom2", version.ref = "jdom2" }
 cucumber-android = { group = "io.cucumber", name = "cucumber-android", version.ref = "cucumber" }
 okhttp-mockwebserver = { group = "com.squareup.okhttp3", name = "mockwebserver", version.ref = "okhttp" }
 datastore-preferences = { group = "androidx.datastore", name = "datastore-preferences", version.ref = "datastore" }
