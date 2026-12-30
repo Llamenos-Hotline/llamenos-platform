@@ -88,14 +88,7 @@ export class TelegramAdapter implements MessagingAdapter {
       mediaTypes.push(message.document.mime_type ?? 'application/octet-stream')
     }
 
-    // Build metadata from available fields
-    const metadata: Record<string, string> = {
-      chatId: String(message.chat.id),
-      chatType: message.chat.type,
-    }
-    if (from.username) metadata.username = from.username
-    if (from.first_name) metadata.firstName = from.first_name
-    if (from.last_name) metadata.lastName = from.last_name
+    const metadata: Record<string, string> = { chatType: message.chat.type }
     if (from.language_code) metadata.languageCode = from.language_code
     if (raw.edited_message) metadata.edited = 'true'
 

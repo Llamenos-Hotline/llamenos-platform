@@ -47,6 +47,19 @@ describe('TwilioWhatsAppClient', () => {
       expect(result.sid).toBe('SM123')
     })
 
+    it('addresses a user id as it is, with no "+", for text and media', async () => {
+      mockFetch.mockResolvedValue({
+        ok: true,
+        json: async () => ({ sid: 'SM1', status: 'queued', error_code: null, error_message: null }),
+      })
+
+      await client.sendTextMessage('bsuid:US.13491208655302741918', 'test')
+      await client.sendMediaMessage('bsuid:US.13491208655302741918', 'https://example.com/a.jpg', 'image/jpeg')
+
+      const sent = mockFetch.mock.calls.map(([, init]) => new URLSearchParams(init.body.toString()).get('To'))
+      expect(sent).toEqual(['whatsapp:US.13491208655302741918', 'whatsapp:US.13491208655302741918'])
+    })
+
     it('strips leading + from numbers to avoid double-plus', async () => {
       mockFetch.mockResolvedValueOnce({
         ok: true,

@@ -11,20 +11,22 @@
  * itself (a trigger), so the test holds whichever statement the code runs last.
  */
 import { afterAll, beforeEach, describe, expect, it } from 'bun:test'
-import { createHmac, randomBytes } from 'node:crypto'
+import { createHmac, hkdfSync, randomBytes } from 'node:crypto'
 import { eq, inArray, sql } from 'drizzle-orm'
 import { Hono } from 'hono'
 import '../../db/pg-array-patch'
 import { threadReadersFor, type GroupRef } from '@protocol/schemas/sealed'
+import { HMAC_MESSAGING_CONTACT_PREFIX, LABEL_MESSAGING_CONTACT_HUB_KEY } from '@shared/crypto-labels'
 import type { MessagingChannelType, MessagingConfig, TelephonyProviderConfig } from '@shared/types'
 import type { AppEnv } from '../../types'
 import { createDatabase } from '../../db'
-import { channelAssignments, conversations, hubs, messages, messagingSuppressions, sigchainLinks, users, webhookNonces } from '../../db/schema'
+import { channelAssignments, conversations, hubs, messages, messagingSuppressionIdentifiers, messagingSuppressions, sigchainLinks, users, webhookNonces } from '../../db/schema'
 import messaging from '../../messaging/router'
 import { createServices } from '../../services'
 import { assignChannel, assignNumber, replaceAssignedChannels, replaceDeclaredNumbers } from '../../services/hub-numbers'
 import { requireDatabaseUrl } from '../helpers/database-url'
 import { foundThreadHub, insertHubFounder } from '../helpers/hub-founder'
+import { allTables, tablesHolding } from '../helpers/tables-holding'
 
 const db = createDatabase(requireDatabaseUrl())
 const services = createServices(db, {
@@ -740,6 +742,61 @@ describe('assigning a channel', () => {
     expect(await services.providerSetup.assignChannels(hubId, ['telegram', 'rcs'])).toEqual(['rcs', 'telegram'])
     expect(await services.providerSetup.assignChannels(hubId, ['signal', 'rcs'])).toEqual(['rcs', 'signal'])
     expect(await services.providerSetup.assignChannels(hubId, [])).toEqual([])
+    await removeHubs()
+  })
+})
+
+describe('what names a WhatsApp or Telegram sender (#4227)', () => {
+  /** The keyed hash of `input` in `scope`, computed without the server's own helper. */
+  const contactHash = (input: string, scope: string) => {
+    const key = hkdfSync('sha256', Buffer.from('f'.repeat(64), 'hex'), new Uint8Array(0), `${LABEL_MESSAGING_CONTACT_HUB_KEY}:${scope}`, 32)
+    return createHmac('sha256', Buffer.from(key)).update(`${HMAC_MESSAGING_CONTACT_PREFIX}${input}`).digest('hex')
+  }
+  const optOutsUnder = async (input: string) =>
+    (await db.select().from(messagingSuppressionIdentifiers)
+      .where(eq(messagingSuppressionIdentifiers.identifierHash, contactHash(input, 'suppression')))).length
+
+  /** A delivery from a WhatsApp sender whose phone number Meta does not share. */
+  function fromUserId(userId: string, to: string, text: string): Delivery {
+    const body = JSON.stringify({
+      object: 'whatsapp_business_account',
+      entry: [{ id: 'ba-1', changes: [{ field: 'messages', value: {
+        messaging_product: 'whatsapp',
+        metadata: { display_phone_number: to.slice(1), phone_number_id: 'pn-1' },
+        contacts: [{ user_id: userId, profile: { name: 'Caller' } }],
+        messages: [{ from_user_id: userId, id: `wamid.${randomDigits(12)}`, timestamp: String(Math.floor(Date.now() / 1000)), type: 'text', text: { body: text } }],
+      } }] }],
+    })
+    return { transport: 'whatsapp', body, headers: { ...JSON_TYPE, 'X-Hub-Signature-256': `sha256=${createHmac('sha256', SECRET).update(body).digest('hex')}` } }
+  }
+
+  it('a STOP with only a user id is an opt-out under the `bsuid:` namespace, and a reply is refused', async () => {
+    const { hubId, number } = await owningHub(readersOf('whatsapp'))
+    const userId = `US.${randomDigits(20)}`
+
+    expect((await send(fromUserId(userId, number, 'STOP'), hubId)).status).toBe(200)
+
+    expect(await optOutsUnder(`bsuid:${userId}`)).toBe(1)
+    expect(await optOutsUnder(userId)).toBe(0)
+    const [thread] = await conversationsOf(hubId)
+    expect(thread!.contactIdentifierHash).toBe(contactHash(`bsuid:${userId}`, hubId))
+    // The reply address the thread keeps is hashed the same way the opt-out was.
+    const address = await services.conversations.getContactIdentifier(thread!.id)
+    expect(await services.messagingSuppression.blocksOutbound('whatsapp', address)).toBe(true)
+
+    expect((await send(fromUserId(userId, number, 'START'), hubId)).status).toBe(200)
+    expect(await optOutsUnder(`bsuid:${userId}`)).toBe(0)
+    await removeHubs()
+  })
+
+  // Every column of every table, so a new sink is covered as soon as it exists.
+  it.each(['whatsapp', 'telegram'] as const)('%s: a delivery leaves the sender\'s id in no column of any table', async (transport) => {
+    const { hubId, number } = await owningHub(readersOf(transport))
+    const from = `1555${randomDigits(7)}`
+    expect((await send(delivery(transport, { hubId, to: number, from }), hubId)).status).toBe(200)
+    expect(await messagesOf(hubId)).toHaveLength(1)
+
+    expect(await tablesHolding(db, from, await allTables(db))).toEqual([])
     await removeHubs()
   })
 })

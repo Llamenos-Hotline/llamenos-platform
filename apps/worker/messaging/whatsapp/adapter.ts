@@ -20,6 +20,7 @@ import { receivingNumber } from '../hub-binding'
 import { twilioDeliveryTarget } from '../sms/twilio'
 import { createLogger } from '../../lib/logger'
 import { MetaDirectClient } from './meta-client'
+import { userIdIdentifier } from './identifier'
 import { TwilioWhatsAppClient } from './twilio-client'
 
 /** Union type for the underlying client */
@@ -105,19 +106,11 @@ export class WhatsAppAdapter implements MessagingAdapter {
     const payload = await request.clone().json() as MetaWebhookPayload
 
     return payload.entry.flatMap((entry) => entry.changes.flatMap((change) => {
-      const { messaging_product, metadata, contacts, messages = [], statuses = [], errors } = change.value
+      const { messaging_product, metadata, messages = [], statuses = [], errors } = change.value
       if (errors?.length) logger.warn('Meta reported webhook errors', { codes: errors.map((e) => e.code) })
 
       const values: MetaWebhookValue[] = [
-        ...messages.map((message) => ({
-          messaging_product,
-          metadata,
-          // Either identifier can be absent, and an absent one matches nobody.
-          contacts: contacts?.filter((contact) =>
-            (message.from !== undefined && contact.wa_id === message.from)
-            || (message.from_user_id !== undefined && contact.user_id === message.from_user_id)),
-          messages: [message],
-        })),
+        ...messages.map((message) => ({ messaging_product, metadata, messages: [message] })),
         ...statuses
           .filter((status) => status.id && META_STATUSES[status.status])
           .map((status) => ({ messaging_product, metadata, statuses: [status] })),
@@ -289,11 +282,11 @@ export class WhatsAppAdapter implements MessagingAdapter {
     // Meta names every sender by a business-scoped user id and leaves `from` out when
     // it cannot share their phone number. The number stays the identity where there is
     // one, so the thread, subscriber and opt-out filed under it are still found.
-    const sender = msg.from || msg.from_user_id
+    const userId = msg.from_user_id ? userIdIdentifier(msg.from_user_id) : undefined
+    const sender = msg.from || userId
     if (!sender) {
       throw new Error('WhatsApp message has no sender (neither from nor from_user_id)')
     }
-    const contact = value.contacts?.[0]
 
     const { body, mediaUrls, mediaTypes } = this.extractMetaContent(msg)
 
@@ -301,14 +294,12 @@ export class WhatsAppAdapter implements MessagingAdapter {
       channelType: 'whatsapp',
       externalId: msg.id,
       senderIdentifier: sender,
-      aliases: msg.from && msg.from_user_id ? [msg.from_user_id] : undefined,
+      aliases: msg.from && userId ? [userId] : undefined,
       body,
       mediaUrls: mediaUrls.length > 0 ? mediaUrls : undefined,
       mediaTypes: mediaTypes.length > 0 ? mediaTypes : undefined,
       timestamp: new Date(parseInt(msg.timestamp, 10) * 1000).toISOString(),
       metadata: {
-        ...(contact?.profile.name ? { profileName: contact.profile.name } : {}),
-        ...(contact?.wa_id ? { waId: contact.wa_id } : {}),
         messageType: msg.type,
         phoneNumberId: value.metadata.phone_number_id,
       },
@@ -511,11 +502,15 @@ export class WhatsAppAdapter implements MessagingAdapter {
       MediaContentType1: (formData.get('MediaContentType1') as string) || undefined,
       MediaUrl2: (formData.get('MediaUrl2') as string) || undefined,
       MediaContentType2: (formData.get('MediaContentType2') as string) || undefined,
-      ProfileName: (formData.get('ProfileName') as string) || undefined,
+      ExternalUserId: (formData.get('ExternalUserId') as string) || undefined,
     }
 
-    // Strip the "whatsapp:" prefix from the phone number
-    const rawFrom = data.From.replace(/^whatsapp:/, '')
+    const from = data.From.replace(/^whatsapp:/, '')
+    // `ExternalUserId` is the sender's BSUID; with no phone number to give, Twilio
+    // writes it in `From` too. https://www.twilio.com/docs/whatsapp/key-concepts
+    const externalUserId = data.ExternalUserId?.replace(/^whatsapp:/, '')
+    const userId = externalUserId ? userIdIdentifier(externalUserId) : undefined
+    const byUserId = userId !== undefined && from === externalUserId
 
     // Collect media attachments
     const mediaUrls: string[] = []
@@ -536,13 +531,13 @@ export class WhatsAppAdapter implements MessagingAdapter {
     return {
       channelType: 'whatsapp',
       externalId: data.MessageSid,
-      senderIdentifier: rawFrom,
+      senderIdentifier: byUserId ? userId : from,
+      aliases: !byUserId && userId ? [userId] : undefined,
       body: data.Body || undefined,
       mediaUrls: mediaUrls.length > 0 ? mediaUrls : undefined,
       mediaTypes: mediaTypes.length > 0 ? mediaTypes : undefined,
       timestamp: new Date().toISOString(),
       metadata: {
-        ...(data.ProfileName ? { profileName: data.ProfileName } : {}),
         twilioAccountSid: data.AccountSid,
       },
     }

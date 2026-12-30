@@ -70,12 +70,8 @@ describe('TelegramAdapter', () => {
       expect(result).not.toHaveProperty('senderIdentifierHash')
       expect(result.body).toBe('Hello Telegram')
       expect(result.mediaUrls).toBeUndefined()
-      expect(result.metadata?.chatId).toBe('987654321')
-      expect(result.metadata?.chatType).toBe('private')
-      expect(result.metadata?.username).toBe('testuser')
-      expect(result.metadata?.firstName).toBe('Test')
-      expect(result.metadata?.lastName).toBe('User')
-      expect(result.metadata?.languageCode).toBe('en')
+      // #4227: no id, handle or name of the sender; only the identity fields name them.
+      expect(result.metadata).toEqual({ chatType: 'private', languageCode: 'en' })
     })
 
     it('names the chat its message ids are numbered in', async () => {
