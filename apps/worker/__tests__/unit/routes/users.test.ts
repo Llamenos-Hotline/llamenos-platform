@@ -4,6 +4,7 @@ import type { AppEnv } from '@worker/types'
 import userRoutes from '@worker/routes/users'
 import { ServiceError } from '@worker/services/service-error'
 import { DEFAULT_ROLES } from '@shared/permissions'
+import { erasedActorMarker } from '@worker/lib/crypto'
 const VOLUNTEER_PERMISSIONS = DEFAULT_ROLES.find(r => r.id === 'role-volunteer')!.permissions
 
 // ---------------------------------------------------------------------------
@@ -360,6 +361,10 @@ describe('users routes', () => {
       expect(revokeAllSessionsSpy).toHaveBeenCalledWith('u1')
       expect(executeErasureSpy).toHaveBeenCalledWith('u1', expect.any(String), expect.any(String), expect.anything(), 'delete')
       expect(auditLogSpy).toHaveBeenCalledOnce()
+      expect(auditLogSpy).toHaveBeenCalledWith('userRemoved', expect.any(String), {
+        erasedActor: erasedActorMarker('u1', 'test-hmac-secret'),
+      }, null)
+      expect(JSON.stringify(auditLogSpy.mock.calls)).not.toContain('u1')
     })
 
     it('proceeds with deletion even if session revocation fails', async () => {

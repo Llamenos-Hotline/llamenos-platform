@@ -5,13 +5,15 @@
  * admin immediate erasure, cryptographic cascade execution,
  * and envelope revocation job queuing.
  */
-import { eq, and, or, ne, sql, desc, count, type SQL } from 'drizzle-orm'
+import { eq, and, or, ne, sql, asc, desc, count, inArray, isNull, type SQL } from 'drizzle-orm'
 import type { Database } from '../db'
 import {
   erasureRequests,
   erasureConfig,
   envelopeRevocationJobs,
   auditUserKeys,
+  erasedActors,
+  firehoseConnections,
   users,
   auditLog,
   provisionRooms,
@@ -20,10 +22,12 @@ import {
   retentionPlatformFloors,
   securityEvents,
 } from '../db/schema'
+import { auditKeyLockKey, forgetErasedActors, lockIdentityForErasure, markErasedActor } from './erased-actors'
 import { anonymiseUserRow, deleteErasedUserRows, removeUserRow, scrubErasedUserFromOtherRows } from './erasure-user-references'
-import { HubNotFoundError, ServiceError } from './service-error'
+import { HubNotFoundError, ServiceError, UnknownAuditActorError } from './service-error'
 import { adminStateOf, assertHubsKeepEffectiveAuthority, assertInstanceKeepsSuperAdmin, listAdminPubkeys, type HubRoleAssignment } from '../lib/hub-admin'
 import { createLogger } from '../lib/logger'
+import { erasedActorMarker } from '../lib/crypto'
 import { ERASED_ACTOR, type AuditService } from './audit'
 import { SIP_REVOCATION_EVENT } from '../telephony/registrar'
 import { ed25519Verify } from '@llamenos/crypto/ffi'
@@ -31,6 +35,7 @@ import { hexToBytes, utf8ToBytes } from '@shared/encoding'
 import { LABEL_ERASURE_OVERRIDE_SIG } from '@shared/crypto-labels'
 import { WORKER_TICK_INTERVAL_MS } from '../metrics/worker-liveness'
 import type { IncidentCheck, IncidentCheckResult } from './incidents'
+import { ErasureStageError, failureDetail, stageFailure, type ErasureFailureRecord } from './erasure-failure'
 
 const logger = createLogger('services.erasure')
 
@@ -50,6 +55,39 @@ export const DEFAULT_HUB_SHRED_DELAY_HOURS = 48
  * worker is stopped, wedged or failing.
  */
 export const ERASURE_DEADLINE_GRACE_MS = 3 * WORKER_TICK_INTERVAL_MS['erasure-expiry']
+
+type StalledRow = { count: number | string; oldest_age_seconds: number | string | null }
+
+function stalledResult(rows: StalledRow[]): IncidentCheckResult {
+  const row = rows[0]
+  if (!row) throw new Error('revocation_stalled check: aggregate query returned no row')
+  const n = Number(row.count)
+  if (n === 0) return { count: 0, oldestAgeSeconds: null }
+  if (row.oldest_age_seconds === null) throw new Error('revocation_stalled check: matching jobs with no oldest age')
+  return { count: n, oldestAgeSeconds: Number(row.oldest_age_seconds) }
+}
+
+/** Jobs one envelope-revocation tick claims at most. */
+export const ENVELOPE_REVOCATION_BATCH = 10
+
+/**
+ * How long a claim on an envelope-revocation job holds without being renewed. A
+ * worker renews it for as long as the job runs ({@link holdingRevocationClaim});
+ * one still unfinished this long after the last renewal (its attempt failed, or
+ * its worker died) is claimed again. Short enough that a failing job is retried
+ * several times before it counts as stalled.
+ */
+export const ENVELOPE_REVOCATION_CLAIM_MS = 10 * 60_000
+
+/** How often a running job's claim is renewed: several renewals may fail before it lapses. */
+const ENVELOPE_REVOCATION_CLAIM_RENEW_MS = ENVELOPE_REVOCATION_CLAIM_MS / 5
+
+/**
+ * How long an envelope-revocation job may stay unfinished before the
+ * `revocation_stalled` check raises it. A healthy worker finishes a job within a
+ * tick or a few, so a job still unfinished after an hour is failing, not waiting.
+ */
+export const ENVELOPE_REVOCATION_STALL_MS = 60 * 60_000
 
 /**
  * The statuses that mean "the deadline is a promise not yet kept": still
@@ -132,20 +170,43 @@ export interface BlobMirrorDeleter {
   deleteEnvelopeMirrors(fileIds: string[]): Promise<void>
 }
 
-/** Advisory-lock key text guarding one user's audit key (creation, appends, shred). */
-export function auditKeyLockKey(userPubkey: string): string {
-  return `auditkey:${userPubkey}`
+/**
+ * Run `work` on an envelope-revocation job, renewing its claim until it settles,
+ * so no other worker takes the job however long it runs (#4221).
+ */
+export async function holdingRevocationClaim<T>(
+  db: Database,
+  jobId: string,
+  work: () => Promise<T>,
+  renewMs: number = ENVELOPE_REVOCATION_CLAIM_RENEW_MS,
+): Promise<T> {
+  const renewal = setInterval(() => {
+    db.update(envelopeRevocationJobs)
+      .set({ lastAttemptedAt: sql`NOW()` })
+      .where(eq(envelopeRevocationJobs.id, jobId))
+      .catch((err) => logger.error('Could not renew an envelope revocation claim', { jobId, error: err }))
+  }, renewMs)
+  try {
+    return await work()
+  } finally {
+    clearInterval(renewal)
+  }
 }
 
-/** True when the user row exists and is erased. Actors with no user row (e.g. an env-configured admin) are not erased. */
-async function isErasedUser(tx: Pick<Database, 'select'>, userPubkey: string): Promise<boolean> {
-  const [row] = await tx
-    .select({ status: users.status })
-    .from(users)
-    .where(eq(users.pubkey, userPubkey))
-    .limit(1)
-  return row?.status === 'erased'
-}
+/**
+ * What the server can say about the actor of an audit append.
+ *
+ *  - `active`:   a user row that is not erased.
+ *  - `erased`:   a user row that is erased, or no row but the durable marker an
+ *                account-deleting erasure leaves (`erased_actors`).
+ *  - `non-user`: a registered actor that is not a person: the pubkey of a firehose
+ *                agent connection. Erasure never applies to it.
+ *  - `unknown`:  no row, no marker, not registered. NOT "fine": a missing row is no
+ *                evidence the actor never existed (#3672), so the append is refused.
+ *
+ * `'system'` is not here: it is no pubkey, and the audit service never asks.
+ */
+export type AuditActorStanding = 'active' | 'erased' | 'non-user' | 'unknown'
 
 /**
  * How the cascade ends. `anonymize` keeps the pubkey as an anonymised row other
@@ -159,7 +220,61 @@ export class ErasureService {
   constructor(
     protected db: Database,
     private readonly blobMirrors?: BlobMirrorDeleter,
+    /**
+     * HMAC_SECRET: keys the `erased_actors` marker. Needed to delete an account and to
+     * decide the standing of an actor that has no user row; absent, those throw rather
+     * than guess.
+     */
+    private readonly markerSecret?: string,
+    private readonly claimRenewMs?: number,
   ) {}
+
+  /**
+   * Forget the erased-actor markers of fixture accounts. For the secret-gated dev surface only: its
+   * teardown removes a sample cast whose keys live for one process, so the next seed can ask for
+   * the same keys. Nothing a real route reaches calls it.
+   */
+  async forgetFixtureMarkers(pubkeys: readonly string[]): Promise<void> {
+    await forgetErasedActors(this.db, pubkeys, this.markerSecret)
+  }
+
+  private markerOf(pubkey: string): string {
+    if (!this.markerSecret) {
+      throw new Error('ErasureService needs HMAC_SECRET to mark or look up an erased account')
+    }
+    return erasedActorMarker(pubkey, this.markerSecret)
+  }
+
+  /**
+   * Who `pubkey` is to the audit log, read on `tx`. A user row decides first; with none
+   * left, the erasure marker; then the registered non-user actors. Anything else is
+   * `unknown`, which callers refuse.
+   */
+  async auditActorStanding(
+    tx: Pick<Database, 'select'>,
+    pubkey: string,
+  ): Promise<AuditActorStanding> {
+    const [row] = await tx
+      .select({ status: users.status })
+      .from(users)
+      .where(eq(users.pubkey, pubkey))
+      .limit(1)
+    if (row) return row.status === 'erased' ? 'erased' : 'active'
+
+    const [marker] = await tx
+      .select({ actorHash: erasedActors.actorHash })
+      .from(erasedActors)
+      .where(eq(erasedActors.actorHash, this.markerOf(pubkey)))
+      .limit(1)
+    if (marker) return 'erased'
+
+    const [agent] = await tx
+      .select({ id: firehoseConnections.id })
+      .from(firehoseConnections)
+      .where(eq(firehoseConnections.agentPubkey, pubkey))
+      .limit(1)
+    return agent ? 'non-user' : 'unknown'
+  }
 
   // ---------------------------------------------------------------------------
   // Erasure Config (per-hub)
@@ -343,11 +458,11 @@ export class ErasureService {
     tx: Pick<Database, 'select' | 'execute'>,
     userId: string,
     mode: ErasureMode = 'anonymize',
-  ): Promise<void> {
+  ): Promise<boolean> {
     // Row lock, as on every other guarded path: the guard locks the hubs named in
     // this row, so it must not be a snapshot a concurrent grant can outdate.
     const [current] = await tx.select().from(users).where(eq(users.pubkey, userId)).for('update').limit(1)
-    if (!current) return
+    if (!current) return false
     await assertInstanceKeepsSuperAdmin(tx, userId, mode === 'delete' ? 'delete this user' : 'erase this account')
     try {
       await assertHubsKeepEffectiveAuthority(
@@ -366,6 +481,7 @@ export class ErasureService {
       }
       throw err
     }
+    return true
   }
 
   /**
@@ -669,6 +785,8 @@ export class ErasureService {
     justification: string,
     auditService: AuditService,
     mode: ErasureMode = 'anonymize',
+    /** The request this erasure executes and which attempt it is: the outcome entry names both (#3669). */
+    request?: { id: string; attempt: number },
   ): Promise<{ envelopeRevocationJobIds: string[] }> {
     // CRIT-5: Fetch hub memberships BEFORE the transaction so we still have
     // the grant rows available. They are deleted inside the transaction.
@@ -681,19 +799,33 @@ export class ErasureService {
     const envelopeRevocationJobIds: string[] = []
 
     await this.db.transaction(async (tx) => {
-      // First: if this account is the only admin of a hub, nothing below runs
-      // and nothing is half-erased (#2126).
-      await this.assertErasureKeepsHubAdmins(tx, userId, mode)
-
-      // Exclusive per-user audit-key lock, held to commit. Key creation
+      // Exclusive per-user audit-key lock, held to commit and taken before the
+      // user row, matching invite redemption and deletion. Key creation
       // (ensureAuditUserKey) and every audit append for this user
       // (lockAuditActor) take the same lock, so neither can interleave with
       // the shred below: a write that wins the lock commits first and is
       // rewritten by the Phase 3 UPDATE; one that loses it sees the committed
-      // `status = 'erased'` and never mints a new key. Without this, an
-      // in-flight write could re-create the key after the shred and make the
-      // erased user's new entries decryptable again.
-      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${auditKeyLockKey(userId)}))`)
+      // `status = 'erased'` and never mints a new key.
+      await lockIdentityForErasure(tx, userId)
+
+      // If this account is the only admin of a hub, nothing below runs and
+      // nothing is half-erased (#2126). A key that never had an account is a
+      // 404, not an erasure: no marker may bar it from a later registration.
+      // A real executing request is the exception because its subject may have
+      // been purged after the request was queued.
+      const accountExists = await this.assertErasureKeepsHubAdmins(tx, userId, mode)
+      if (!accountExists) {
+        const queued = await tx
+          .select({ id: erasureRequests.id })
+          .from(erasureRequests)
+          .where(and(
+            eq(erasureRequests.userId, userId),
+            eq(erasureRequests.scope, 'user'),
+            or(eq(erasureRequests.status, 'pending'), eq(erasureRequests.status, 'executing')),
+          ))
+          .limit(1)
+        if (queued.length === 0) throw new ServiceError(404, 'User not found')
+      }
 
       // Phase 2: Server-side cleanup
 
@@ -732,6 +864,9 @@ export class ErasureService {
         // would let it be read as a person goes. The guard above already proved no hub
         // depends on this account as an admin, so emptying hub_roles cannot orphan one.
         await anonymiseUserRow(tx, userId)
+        // The row stays, but the identity is erased: leave the marker every creation path refuses,
+        // as removing the row does, so an erased key reads the same whichever way it ended (#4185).
+        await markErasedActor(tx, userId, this.markerSecret)
       }
 
       await this.scrubSecurityEvents(tx, userId)
@@ -751,7 +886,10 @@ export class ErasureService {
         // A user who has a sigchain is NOT deleted (#3278): the chain is append-only and
         // hub-chain verification takes it as input, so the row stays as the shredded,
         // pubkey-only identity an anonymising erasure leaves. Only a user with no chain goes.
-        await removeUserRow(tx, userId)
+        //
+        // `removeUserRow` leaves the keyed marker the erased check reads, in this transaction
+        // (#3672): once the row is gone it is the only record that this pubkey was erased.
+        await removeUserRow(tx, userId, this.markerSecret)
       }
 
       // Phase 3: Crypto-shredding
@@ -815,10 +953,22 @@ export class ErasureService {
     // an admin erasing their own account: the append waits for the audit-key
     // lock this transaction holds until the callback returns. After commit,
     // that self-erasure entry is written with the actor anonymised.
-    await auditService.log('userErasureExecuted', executedBy, {
-      targetUserId: userId,
-      justification,
-    })
+    try {
+      // Names the erased account only by its keyed marker (#4206): the entry stays in an
+      // append-only chain for good, and neither the account id nor the pubkey may be
+      // readable from it. The request id and the marker let an operator tie the two together.
+      await auditService.log('userErasureExecuted', executedBy, {
+        erasedActor: this.markerOf(userId),
+        justification,
+        ...(request ? { requestId: request.id, attempt: request.attempt } : {}),
+      })
+    } catch (err) {
+      // The account IS erased: this is the one failure that must not read as "nothing happened".
+      throw new ErasureStageError(
+        stageFailure('record', 'statement-failed', failureDetail(err), { dataChanged: true }),
+        err,
+      )
+    }
 
     return { envelopeRevocationJobIds }
   }
@@ -985,26 +1135,68 @@ export class ErasureService {
   async markExecuting(requestId: string): Promise<boolean> {
     const rows = await this.db
       .update(erasureRequests)
-      .set({ status: 'executing' })
+      .set({ status: 'executing', attempts: sql`${erasureRequests.attempts} + 1` })
       .where(and(eq(erasureRequests.id, requestId), eq(erasureRequests.status, 'pending')))
       .returning({ id: erasureRequests.id })
     return rows.length > 0
   }
 
-  async markFailed(requestId: string): Promise<void> {
-    await this.db
-      .update(erasureRequests)
-      .set({ status: 'failed' })
-      .where(eq(erasureRequests.id, requestId))
-  }
-
   /**
-   * Queue the deletion of every file mirror of a hub (the sweep a shred leaves behind
-   * it, finished by the envelope revocation worker): for a mirror written to the object
-   * store after the shred deleted the ones it found, when it cannot be deleted at once.
+   * Mark a request `failed` and say why in the audit chain (#3669). The attempt
+   * rolled back, and its own audit entry with it, so the report is written here,
+   * on a transaction of its own, to the platform chain — which outlives a shredded
+   * hub — and the request is marked failed in that same transaction with the
+   * entry's id. A `failed` request therefore names an entry that exists.
+   *
+   * The entry carries the request id, the attempt, the stage, a named reason and
+   * whether anything was left changed; for a person's erasure it names the subject
+   * only by a neutral keyed marker, not by an account id or an "erased" outcome.
+   * If the entry cannot be written the request is
+   * still marked failed, without a link, and the error is logged: a request left
+   * `executing` would be one nobody looks at again.
    */
-  async queueHubMirrorSweep(hubId: string): Promise<void> {
-    await this.db.insert(envelopeRevocationJobs).values({ scope: 'hub', userId: null, hubId, status: 'queued' })
+  async markFailed(
+    requestId: string,
+    failure: ErasureFailureRecord,
+    audit: Pick<AuditService, 'log'>,
+  ): Promise<void> {
+    try {
+      await this.db.transaction(async (tx) => {
+        const [request] = await tx.select().from(erasureRequests).where(eq(erasureRequests.id, requestId)).for('update').limit(1)
+        if (!request) throw new ServiceError(404, 'Erasure request not found')
+        const subject = request.scope === 'hub' ? 'hubShred' : 'userErasure'
+        const entry = await audit.log(
+          `${subject}${failure.refused ? 'Refused' : 'Failed'}`,
+          'system',
+          {
+            requestId,
+            scope: request.scope,
+            ...(request.scope === 'hub' ? { hubId: request.hubId } : {}),
+            attempt: request.attempts,
+            stage: failure.stage,
+            reason: failure.reason,
+            dataChanged: failure.dataChanged,
+            // A failed or refused erasure has not erased its subject, so its keyed
+            // marker is neutral (#4206); the error's message stays out of the entry.
+            ...(request.scope === 'hub' ? { detail: failure.detail } : request.userId ? { subjectMarker: this.markerOf(request.userId) } : {}),
+            ...(failure.residue ? { residue: failure.residue } : {}),
+            ...(failure.providerRecordingsRemaining !== undefined ? { providerRecordingsRemaining: failure.providerRecordingsRemaining } : {}),
+            ...(failure.providerRecordingsDeleted !== undefined ? { providerRecordingsDeleted: failure.providerRecordingsDeleted } : {}),
+            ...(failure.floor ? { floor: failure.floor } : {}),
+          },
+          null,
+          undefined,
+          tx,
+        )
+        await tx
+          .update(erasureRequests)
+          .set({ status: 'failed', failureAuditEntryId: entry.id })
+          .where(eq(erasureRequests.id, requestId))
+      })
+    } catch (err) {
+      logger.error('Could not audit a failed erasure request; marking it failed without an entry', { requestId, error: err })
+      await this.db.update(erasureRequests).set({ status: 'failed' }).where(eq(erasureRequests.id, requestId))
+    }
   }
 
   async markCompleted(requestId: string): Promise<void> {
@@ -1029,7 +1221,7 @@ export class ErasureService {
     auditService: Pick<AuditService, 'log'>,
     auditHubIds: readonly (string | null)[],
   ): Promise<typeof erasureRequests.$inferSelect> {
-    const row = await this.db.transaction(async (tx) => {
+    const queued = await this.db.transaction(async (tx) => {
       const [request] = await tx.select().from(erasureRequests).where(eq(erasureRequests.id, requestId)).for('update').limit(1)
       if (!request) throw new ServiceError(404, 'Erasure request not found')
       if (request.status !== 'failed') {
@@ -1049,13 +1241,27 @@ export class ErasureService {
       }
       const [updated] = await tx
         .update(erasureRequests)
-        .set({ status: 'pending' })
+        .set({ status: 'pending', failureAuditEntryId: null })
         .where(and(eq(erasureRequests.id, request.id), eq(erasureRequests.status, 'failed')))
         .returning()
-      return updated!
+      return { updated: updated!, previousFailureEntryId: request.failureAuditEntryId }
     })
+    const row = queued.updated
+    // The retry names the attempt it queues and the failure it answers; that
+    // attempt's own outcome entry carries the same number, so the two read as
+    // one story in the chain (#3669).
     for (const hubId of auditHubIds) {
-      await auditService.log('erasureRetried', actorPubkey, { requestId: row.id, scope: row.scope }, hubId)
+      await auditService.log(
+        'erasureRetried',
+        actorPubkey,
+        {
+          requestId: row.id,
+          scope: row.scope,
+          nextAttempt: row.attempts + 1,
+          ...(queued.previousFailureEntryId ? { previousFailureEntryId: queued.previousFailureEntryId } : {}),
+        },
+        hubId,
+      )
     }
     return row
   }
@@ -1143,12 +1349,93 @@ export class ErasureService {
       .orderBy(desc(envelopeRevocationJobs.createdAt))
   }
 
-  async getQueuedEnvelopeRevocationJobs(): Promise<(typeof envelopeRevocationJobs.$inferSelect)[]> {
-    return this.db
-      .select()
+  /**
+   * Take the next unfinished job for this worker, or `null` when none is free. One
+   * statement selects and stamps it, so two instances never take the same job:
+   * `SKIP LOCKED` covers claims in flight, and the stamp keeps the job theirs for
+   * {@link ENVELOPE_REVOCATION_CLAIM_MS}. The stamp is taken before the job runs,
+   * so one that throws — or takes the process down — is behind the rest next time.
+   * A job left `running` by such a worker is unfinished too, and taken again once
+   * its claim lapses: every step of it is safe to repeat.
+   *
+   * Least recently attempted first (never attempted before any), then oldest: with
+   * Q queued jobs and B claimed per tick, every one is attempted within
+   * ceil(Q / B) ticks (#4121). The order is total (`id` last).
+   */
+  async claimEnvelopeRevocationJob(): Promise<typeof envelopeRevocationJobs.$inferSelect | null> {
+    const next = this.db
+      .select({ id: envelopeRevocationJobs.id })
       .from(envelopeRevocationJobs)
-      .where(eq(envelopeRevocationJobs.status, 'queued'))
-      .limit(10)
+      .where(and(
+        inArray(envelopeRevocationJobs.status, ['queued', 'running']),
+        or(
+          isNull(envelopeRevocationJobs.lastAttemptedAt),
+          sql`${envelopeRevocationJobs.lastAttemptedAt} < NOW() - make_interval(secs => ${ENVELOPE_REVOCATION_CLAIM_MS / 1000})`,
+        ),
+      ))
+      .orderBy(
+        sql`${envelopeRevocationJobs.lastAttemptedAt} ASC NULLS FIRST`,
+        asc(envelopeRevocationJobs.createdAt),
+        asc(envelopeRevocationJobs.id),
+      )
+      .limit(1)
+      .for('update', { skipLocked: true })
+    // `= (subquery)`, not `IN`: a scalar subquery runs once, so the LIMIT holds.
+    const [job] = await this.db
+      .update(envelopeRevocationJobs)
+      .set({ lastAttemptedAt: sql`NOW()`, attempts: sql`${envelopeRevocationJobs.attempts} + 1` })
+      .where(eq(envelopeRevocationJobs.id, next))
+      .returning()
+    return job ?? null
+  }
+
+  /**
+   * The L1 `erasure-deadline` / `revocation_stalled` check's query (#4121): jobs
+   * of `hubId` that are not finished more than `graceMs` after they were queued.
+   * `running` counts as well as `queued`: a job that failed part-way is left
+   * `running` while it is retried.
+   * Counts only — never a job id or a subject.
+   */
+  async countStalledEnvelopeRevocationForHub(
+    hubId: string,
+    asOf: Date,
+    graceMs: number = ENVELOPE_REVOCATION_STALL_MS,
+  ): Promise<IncidentCheckResult> {
+    const cutoffIso = new Date(asOf.getTime() - graceMs).toISOString()
+    const rows = (await this.db.execute(sql`
+      SELECT
+        COUNT(*)::int AS count,
+        FLOOR(EXTRACT(EPOCH FROM (${asOf.toISOString()}::timestamptz - MIN(created_at))))::int AS oldest_age_seconds
+      FROM envelope_revocation_jobs
+      WHERE hub_id = ${hubId}
+        AND status IN ('queued', 'running')
+        AND created_at < ${cutoffIso}::timestamptz
+        AND NOT EXISTS (SELECT 1 FROM hubs h WHERE h.id = envelope_revocation_jobs.hub_id AND h.status = 'shredded')
+    `)) as unknown as StalledRow[]
+    return stalledResult(rows)
+  }
+
+  /**
+   * {@link countStalledEnvelopeRevocationForHub} for the hubs nobody can be
+   * reached in: a shredded hub has no members left, and its mirror-deletion job
+   * is the one record that wraps may remain in the object store. The platform
+   * scope's incident, so the jobs stay visible to someone (#4121).
+   */
+  async countStalledEnvelopeRevocationForShreddedHubs(
+    asOf: Date,
+    graceMs: number = ENVELOPE_REVOCATION_STALL_MS,
+  ): Promise<IncidentCheckResult> {
+    const cutoffIso = new Date(asOf.getTime() - graceMs).toISOString()
+    const rows = (await this.db.execute(sql`
+      SELECT
+        COUNT(*)::int AS count,
+        FLOOR(EXTRACT(EPOCH FROM (${asOf.toISOString()}::timestamptz - MIN(j.created_at))))::int AS oldest_age_seconds
+      FROM envelope_revocation_jobs j
+      JOIN hubs h ON h.id = j.hub_id AND h.status = 'shredded'
+      WHERE j.status IN ('queued', 'running')
+        AND j.created_at < ${cutoffIso}::timestamptz
+    `)) as unknown as StalledRow[]
+    return stalledResult(rows)
   }
 
   async updateEnvelopeRevocationJobProgress(
@@ -1183,6 +1470,11 @@ export class ErasureService {
       .limit(1)
 
     if (!job || job.status === 'completed') return
+    await holdingRevocationClaim(this.db, job.id, () => this.runEnvelopeRevocationJob(job), this.claimRenewMs)
+  }
+
+  private async runEnvelopeRevocationJob(job: typeof envelopeRevocationJobs.$inferSelect): Promise<void> {
+    const jobId = job.id
 
     // Scope='hub' rows are blob-envelope-mirror markers left by the hub shred,
     // not per-user envelope strips. The file rows survive a shred (only their
@@ -1224,13 +1516,9 @@ export class ErasureService {
     // A user-scope job with no user is unprocessable: every predicate below
     // would compare against NULL, match nothing, and the job would report
     // completion having stripped no envelopes — the exact silent success this
-    // whole path is being fixed for. Leave it queued and say so.
+    // whole path is being fixed for. Fail it: it stays queued, and counts as stalled.
     if (job.userId === null) {
-      logger.error('User-scope envelope revocation job has no user — not processing', {
-        jobId: job.id,
-        hubId: job.hubId,
-      })
-      return
+      throw new ServiceError(500, `User-scope envelope revocation job of hub ${job.hubId} has no user`)
     }
 
     const userPubkey = job.userId
@@ -1393,7 +1681,9 @@ export class ErasureService {
       // "destroyed", not "not yet made" — and a row made here before the
       // erasure took the lock is committed by then, and deleted by it.
       await tx.execute(sql`SELECT pg_advisory_xact_lock_shared(hashtext(${auditKeyLockKey(userPubkey)}))`)
-      if (await isErasedUser(tx, userPubkey)) return null
+      const standing = await this.auditActorStanding(tx, userPubkey)
+      if (standing === 'erased') return null
+      if (standing === 'unknown') throw new UnknownAuditActorError()
 
       const value = await create()
       const [inserted] = await tx
@@ -1446,17 +1736,17 @@ export class ErasureService {
 
   /**
    * Hold the user's audit-key lock (shared) for the rest of `tx` and report
-   * whether the user is erased. AuditService.log calls this inside its append
+   * the actor's standing. AuditService.log calls this inside its append
    * transaction: shared holders run concurrently, but executeErasure's
    * exclusive hold cannot interleave — an append either commits before the
-   * erasure (and is anonymised by it) or observes the erased status after.
+   * erasure (and is anonymised by it) or observes the erased standing after.
    */
   async lockAuditActor(
     userPubkey: string,
     tx: Pick<Database, 'execute' | 'select'>,
-  ): Promise<{ erased: boolean }> {
+  ): Promise<{ standing: AuditActorStanding }> {
     await tx.execute(sql`SELECT pg_advisory_xact_lock_shared(hashtext(${auditKeyLockKey(userPubkey)}))`)
-    return { erased: await isErasedUser(tx, userPubkey) }
+    return { standing: await this.auditActorStanding(tx, userPubkey) }
   }
 
   /**
@@ -1511,5 +1801,26 @@ export function erasureFailedCheck(
     name: 'erasure-failed',
     check: (hubId, now) => erasure.countFailedForHub(hubId, now),
     platform: (now) => erasure.countFailedWithoutHub(now),
+  }
+}
+
+/**
+ * The L1 `erasure-deadline` / `revocation_stalled` check (#4121): envelope-revocation
+ * jobs that stay unfinished. The worker retries every queued job in turn, so a job
+ * that is still here an hour on is one that keeps failing — which, with the
+ * departed member's wraps still served, is a promise not kept. Same category, so
+ * it reaches the `erasure:admin` holders of the job's hub. A shredded hub has no
+ * holders left, so its jobs (the mirror-deletion marker) are counted in the
+ * platform scope instead.
+ */
+export function envelopeRevocationStalledCheck(
+  erasure: Pick<ErasureService, 'countStalledEnvelopeRevocationForHub' | 'countStalledEnvelopeRevocationForShreddedHubs'>,
+): IncidentCheck {
+  return {
+    category: 'erasure-deadline',
+    kind: 'revocation_stalled',
+    name: 'envelope-revocation-stalled',
+    check: (hubId, now) => erasure.countStalledEnvelopeRevocationForHub(hubId, now),
+    platform: (now) => erasure.countStalledEnvelopeRevocationForShreddedHubs(now),
   }
 }

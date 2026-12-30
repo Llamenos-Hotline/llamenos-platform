@@ -10,6 +10,7 @@
 import { eq, sql } from 'drizzle-orm'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { insertHubFounder } from '../helpers/hub-founder'
+import { describeFailure } from '../../services/erasure-failure'
 import { ed25519 } from '@noble/curves/ed25519.js'
 import { bytesToHex, utf8ToBytes } from '@shared/encoding'
 import { LABEL_ERASURE_OVERRIDE_SIG } from '@shared/crypto-labels'
@@ -93,8 +94,8 @@ async function runExpiryOnce(): Promise<void> {
         hubShred: fresh.shred,
         providerMedia: fresh.providerMedia,
       })
-    } catch {
-      await fresh.erasure.markFailed(request.id)
+    } catch (err) {
+      await fresh.erasure.markFailed(request.id, describeFailure(err, 'unknown'), fresh.audit)
     }
   }
 }

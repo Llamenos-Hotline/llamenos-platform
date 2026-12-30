@@ -236,6 +236,27 @@ describe('check-bun-image-digests.sh (#3885)', () => {
     expect(output).toContain('digests current')
   })
 
+  test('a stale digest in the generated root CHANGELOG.md is history, exempt (#4216)', () => {
+    mise(VERSION)
+    from(VERSION, CURRENT)
+    from(`${VERSION}-slim`, SLIM_CURRENT, 'Dockerfile.slim')
+    writeFileSync(join(repo, 'CHANGELOG.md'), `- pin ${REPO}:${VERSION}@sha256:${STALE} (#1)\n`)
+    commit()
+    const { status, output } = run()
+    expect(status).toBe(0)
+    expect(output).toContain('digests current')
+  })
+
+  test('a stale digest in a nested CHANGELOG.md is a live pin and fails (#4216)', () => {
+    mise(VERSION)
+    from(VERSION, CURRENT)
+    from(`${VERSION}-slim`, SLIM_CURRENT, 'Dockerfile.slim')
+    mkdirSync(join(repo, 'sub'), { recursive: true })
+    writeFileSync(join(repo, 'sub', 'CHANGELOG.md'), `FROM ${REPO}:${VERSION}@sha256:${STALE} AS base\n`)
+    commit()
+    expect(run().status).toBe(1)
+  })
+
   test('a stale digest under docs/ is historical prose, exempt', () => {
     mise(VERSION)
     from(VERSION, CURRENT)

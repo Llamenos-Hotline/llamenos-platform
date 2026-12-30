@@ -14,6 +14,7 @@ import kotlinx.serialization.json.Json
 import org.llamenos.hotline.api.ApiException
 import org.llamenos.hotline.api.ApiService
 import org.llamenos.hotline.api.NetworkMonitor
+import org.llamenos.hotline.crypto.CryptoService
 import org.llamenos.hotline.crypto.KeyValueStore
 import java.io.IOException
 import java.util.UUID
@@ -74,6 +75,12 @@ data class QueuedOperation(
     val lastError: String? = null,
     /** Set once the server refuses the write: it is then kept, never resent, until the user discards it */
     val refusal: Refusal? = null,
+    /**
+     * The signing pubkey of the identity that queued the write (#3695). The replay signs with
+     * whoever is signed in then, so a write is only ever sent, or shown, for the identity that
+     * made it. An entry stored without one (an earlier build) belongs to nobody we can name.
+     */
+    val identity: String? = null,
 )
 
 /**
@@ -85,7 +92,9 @@ data class QueuedOperation(
  * changes and triggers automatic replay on reconnect.
  *
  * An operation leaves the queue when the server applied it, or when the user discards one the
- * server refused. Nothing else removes it (#3661).
+ * server refused (#3661). The other ways out are about identity (#3695): logout and a remote
+ * wipe [clear] the queue, and an operation queued by another identity than the one now signed in
+ * is dropped, never replayed and never shown.
  *
  * Injected as a singleton via Hilt. The offline banner observes [pendingCount] and [refused].
  */
@@ -93,6 +102,7 @@ data class QueuedOperation(
 class OfflineQueue @Inject constructor(
     private val keystoreService: KeyValueStore,
     private val networkMonitor: NetworkMonitor,
+    private val cryptoService: CryptoService,
 ) {
 
     private val json = Json {
@@ -105,6 +115,13 @@ class OfflineQueue @Inject constructor(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private val queue: MutableList<QueuedOperation> = mutableListOf()
+
+    /**
+     * The identity [clear] last destroyed, until another sign-in. A request of that identity that
+     * was in flight when it was destroyed fails afterwards and asks to be queued: refused, or it
+     * would put a write back on the wiped disk (#3695).
+     */
+    private var destroyedIdentity: String? = null
 
     private val _pendingCount = MutableStateFlow(0)
 
@@ -137,6 +154,16 @@ class OfflineQueue @Inject constructor(
      * replay is triggered automatically.
      */
     fun startMonitoring() {
+        // A different identity signing in (or this one unlocking) drops whatever another
+        // identity queued, before anything is replayed or shown for it (#3695).
+        scope.launch {
+            cryptoService.unlockedState.collect { unlocked ->
+                // A sign-in is a new start for whoever signed in, the destroyed identity restored
+                // from a backup included.
+                if (unlocked) synchronized(queue) { destroyedIdentity = null }
+                dropOtherIdentities()
+            }
+        }
         scope.launch {
             var wasOnline = networkMonitor.isOnline.value
             networkMonitor.isOnline.collect { isOnline ->
@@ -154,11 +181,14 @@ class OfflineQueue @Inject constructor(
      * @param path API path (e.g., "/api/notes")
      * @param method HTTP method (POST, PUT, PATCH, DELETE)
      * @param body JSON-serialized request body, or null
+     * @param signedBy the identity the request was made as ([currentIdentity] read before it was
+     *   sent). A request that failed after another identity signed in is not that identity's to
+     *   queue.
      * @return The queued operation ID, or null when the operation is a liveness signal that
-     *   must not be replayed (see [isLivenessSignal]) or an identity-class write no offline
-     *   queue may hold (see [isIdentityPath])
+     *   must not be replayed (see [isLivenessSignal]), an identity-class write no offline
+     *   queue may hold (see [isIdentityPath]), or one nobody is signed in to own
      */
-    fun enqueue(path: String, method: String, body: String?): String? {
+    fun enqueue(path: String, method: String, body: String?, signedBy: String? = currentIdentity()): String? {
         // A heartbeat says "still here, now". Replayed after a reconnect it would say it about a
         // moment that has passed, and against a clock-in that has since gone stale it can only be
         // refused (#2886). The sender simply beats again on its next tick.
@@ -166,6 +196,9 @@ class OfflineQueue @Inject constructor(
         // The queue itself refuses, whoever the caller: an identity-class write is never held
         // for a later replay (#4083).
         if (isIdentityPath(path)) return null
+        // Bound to the identity that signs it: replay signs with whoever is signed in then.
+        val owner = signedBy ?: return null
+        if (owner != currentIdentity()) return null
         val op = QueuedOperation(
             id = UUID.randomUUID().toString(),
             type = classifyOperation(path, method),
@@ -173,8 +206,12 @@ class OfflineQueue @Inject constructor(
             method = method.uppercase(),
             body = body,
             queuedAt = java.time.Instant.now().toString(),
+            identity = owner,
         )
-        change { it.add(op) }
+        synchronized(queue) {
+            if (owner == destroyedIdentity) return null
+            change { it.add(op) }
+        }
         return op.id
     }
 
@@ -187,12 +224,22 @@ class OfflineQueue @Inject constructor(
      */
     suspend fun replay() {
         val api = apiService ?: return
+        // Before anything is counted or sent: another identity's writes are not this one's to replay.
+        dropOtherIdentities()
         if (_isReplaying.value || _pendingCount.value == 0) return
 
         _isReplaying.value = true
         try {
             for (op in getQueue().filter { it.refusal == null }) {
                 if (!networkMonitor.isOnline.value) break
+                // The queue was cleared, or this entry dropped, since the snapshot was taken.
+                if (getQueue().none { it.id == op.id }) continue
+                // Signed with whoever is signed in now, so only ever for the identity that
+                // queued it (#3695).
+                if (isOtherIdentity(op)) {
+                    remove(op.id)
+                    continue
+                }
                 // An identity-class write stored by an earlier build is dropped, never sent:
                 // replayed now it would run out of order with the protocol steps since (#4083).
                 if (isIdentityPath(op.path)) {
@@ -236,9 +283,42 @@ class OfflineQueue @Inject constructor(
     fun remove(id: String) = change { queued -> queued.removeAll { it.id == id } }
 
     /**
-     * Clear all queued operations.
+     * Forget every queued operation, in memory and on disk (#3695). Called by logout and by a
+     * remote wipe, before the store is wiped: a queue left standing would write itself back on
+     * its next change, and replay under whoever signs in next.
+     *
+     * The stored copy is deleted rather than overwritten, so nothing of the prior identity
+     * (not even an empty list under its key) is left behind. The delete happens inside the
+     * lock every save takes, so no save lands after it.
      */
-    fun clear() = change { it.clear() }
+    fun clear() {
+        synchronized(queue) {
+            destroyedIdentity = cryptoService.signingPubkeyHex
+            queue.clear()
+            publish()
+            try {
+                keystoreService.delete(STORAGE_KEY)
+            } catch (_: Exception) {
+                // The caller wipes the whole store next; the memory is already empty.
+            }
+        }
+    }
+
+    /** The signing pubkey of the identity signed in now, or null while none is known. */
+    fun currentIdentity(): String? = cryptoService.signingPubkeyHex
+
+    /**
+     * Drop every operation another identity queued: any change to the queue does (see
+     * [change]), and this is that change with nothing else in it. Does nothing while no identity
+     * is known (a locked app just started): the owner unlocking is then who it belongs to.
+     */
+    private fun dropOtherIdentities() = change { }
+
+    /** Whether [op] was queued by an identity other than the one signed in now. */
+    private fun isOtherIdentity(op: QueuedOperation): Boolean {
+        val current = cryptoService.signingPubkeyHex ?: return false
+        return op.identity != current
+    }
 
     /**
      * Current queue snapshot, refused operations included.
@@ -253,15 +333,20 @@ class OfflineQueue @Inject constructor(
     private fun change(mutation: (MutableList<QueuedOperation>) -> Unit) {
         synchronized(queue) {
             mutation(queue)
+            // Whatever another identity queued goes with any change, so it is never written
+            // back to disk beside this identity's writes (#3695).
+            queue.removeAll(::isOtherIdentity)
             publish()
+            saveToDisk()
         }
-        saveToDisk()
     }
 
+    /** Shows only what the signed-in identity queued (#3695); while none is known, everything. */
     private fun publish() {
         synchronized(queue) {
-            _pendingCount.value = queue.count { it.refusal == null }
-            _refused.value = queue.filter { it.refusal != null }
+            val mine = queue.filterNot(::isOtherIdentity)
+            _pendingCount.value = mine.count { it.refusal == null }
+            _refused.value = mine.filter { it.refusal != null }
         }
     }
 
@@ -284,10 +369,10 @@ class OfflineQueue @Inject constructor(
 
     // MARK: - Persistence
 
+    /** Called with [queue]'s lock held, so a save and a [clear] cannot interleave. */
     private fun saveToDisk() {
         try {
-            val data = synchronized(queue) { json.encodeToString(queue.toList()) }
-            keystoreService.store(STORAGE_KEY, data)
+            keystoreService.store(STORAGE_KEY, json.encodeToString(queue.toList()))
         } catch (_: Exception) {
             // Persistence failure — operations may be lost on app termination
         }
@@ -331,6 +416,11 @@ class OfflineQueue @Inject constructor(
          * its seed — so a copy replayed later runs out of order with the steps after it. Such a
          * request fails instead, and the step that sent it is retried from the server's state.
          *
+         * Retention writes are on the list too (#3507), though they are not identity steps: a
+         * save the admin was told had failed, replayed after a longer window was saved, would
+         * put the shorter one back and the next purge would delete what the hub was told it
+         * keeps.
+         *
          * Mirrored, entry for entry, from desktop `NEVER_QUEUED_IDENTITY_PATHS`
          * (`src/client/lib/offline-queue.ts`) and iOS `OfflineQueue.neverQueuedIdentityPaths`;
          * `tests/offline-queue-identity-paths.test.ts` fails when the three drift.
@@ -355,6 +445,7 @@ class OfflineQueue @Inject constructor(
             "/files/*/share",
             "/mls",
             "/account/lockdown",
+            "/retention",
         )
 
         /**

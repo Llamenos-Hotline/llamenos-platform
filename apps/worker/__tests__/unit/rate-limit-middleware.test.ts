@@ -14,6 +14,7 @@ import type { AppEnv } from '@worker/types/infra'
 import '@worker/__tests__/mocks/llamenos-crypto-ffi'
 import { rateLimit, type RateLimitTier } from '@worker/middleware/rate-limit'
 import { scrapeValue } from '../helpers/metrics-scrape'
+import { fromProxy, trustTestProxy } from '../helpers/trusted-proxy'
 
 function makeApp(
   checkApiRateLimit: ReturnType<typeof vi.fn>,
@@ -60,17 +61,16 @@ describe('rate-limit middleware — client IP trust', () => {
   })
 
   it('honors X-Forwarded-For once TRUST_PROXY_HEADERS=true confirms a trusted reverse proxy sets it', async () => {
-    const originalEnv = process.env.TRUST_PROXY_HEADERS
-    process.env.TRUST_PROXY_HEADERS = 'true'
+    const restore = trustTestProxy()
     try {
       const { app, env } = makeApp(checkApiRateLimit)
 
-      await app.request('/test', { headers: { 'X-Forwarded-For': '9.9.9.9' } }, env as never)
+      await app.request(fromProxy(new Request('http://localhost/test', { headers: { 'X-Forwarded-For': '9.9.9.9' } })), undefined, env as never)
 
       const key = checkApiRateLimit.mock.calls[0][0] as string
       expect(key).toContain('9.9.9.9')
     } finally {
-      process.env.TRUST_PROXY_HEADERS = originalEnv
+      restore()
     }
   })
 
@@ -80,13 +80,12 @@ describe('rate-limit middleware — client IP trust', () => {
   // a caller reaching the app by any other route must still not be able to
   // pick its own bucket.
   it('still refuses CF-Connecting-IP under TRUST_PROXY_HEADERS=true, so a caller cannot move itself to a fresh bucket', async () => {
-    const originalEnv = process.env.TRUST_PROXY_HEADERS
-    process.env.TRUST_PROXY_HEADERS = 'true'
+    const restore = trustTestProxy()
     try {
       const { app, env } = makeApp(checkApiRateLimit)
 
-      await app.request('/test', { headers: { 'X-Forwarded-For': '9.9.9.9', 'CF-Connecting-IP': '1.1.1.1' } }, env as never)
-      await app.request('/test', { headers: { 'X-Forwarded-For': '9.9.9.9', 'CF-Connecting-IP': '2.2.2.2' } }, env as never)
+      await app.request(fromProxy(new Request('http://localhost/test', { headers: { 'X-Forwarded-For': '9.9.9.9', 'CF-Connecting-IP': '1.1.1.1' } })), undefined, env as never)
+      await app.request(fromProxy(new Request('http://localhost/test', { headers: { 'X-Forwarded-For': '9.9.9.9', 'CF-Connecting-IP': '2.2.2.2' } })), undefined, env as never)
 
       const key1 = checkApiRateLimit.mock.calls[0][0] as string
       const key2 = checkApiRateLimit.mock.calls[1][0] as string
@@ -95,7 +94,7 @@ describe('rate-limit middleware — client IP trust', () => {
       expect(key1).not.toContain('1.1.1.1')
       expect(key2).not.toContain('2.2.2.2')
     } finally {
-      process.env.TRUST_PROXY_HEADERS = originalEnv
+      restore()
     }
   })
 

@@ -293,6 +293,32 @@ describe('R6: a runner that keeps state between jobs never uses a cache that out
     macSteps(d).push({ name: 'Another install', uses: './.github/actions/bun-install' })
     expect(rules(d)).toContain('R6')
   })
+  // The wrapper refuses a cache outside RUNNER_TEMP only when BUN_INSTALL_ISOLATED_CACHE=1,
+  // so a self-hosted job that calls it without the variable has nothing enforcing that.
+  // The fixture is a synthetic job (not a real one) so the rule stays tested whatever
+  // workflows exist: its cache dir is correct, so ONLY the missing variable can fail it.
+  describe('a synthetic self-hosted job that calls the bounded wrapper', () => {
+    const synthetic = (env: Record<string, string>): Doc[] => {
+      const d = clone()
+      doc(d, MAC[0]).data.jobs!['synthetic-wrapper'] = {
+        'runs-on': ['self-hosted', 'macOS'],
+        env: { BUN_INSTALL_CACHE_DIR: '${{ runner.temp }}/bun-cache' },
+        steps: [{ name: 'Install', run: 'bash scripts/ci/bun-install-bounded.sh', env }],
+      } as Job
+      return d
+    }
+    test('control: with BUN_INSTALL_ISOLATED_CACHE: 1 it is admitted', () => {
+      expect(rules(synthetic({ BUN_INSTALL_ISOLATED_CACHE: '1' }))).toEqual([])
+    })
+    test('without BUN_INSTALL_ISOLATED_CACHE it is refused', () => {
+      const d = synthetic({})
+      expect(rules(d)).toEqual(['R6'])
+      expect(checkBunCacheTrust(d).violations.map((v) => v.problem).join('\n')).toContain('BUN_INSTALL_ISOLATED_CACHE')
+    })
+    test('with the variable set to anything but 1 it is refused', () => {
+      expect(rules(synthetic({ BUN_INSTALL_ISOLATED_CACHE: '0' }))).toEqual(['R6'])
+    })
+  })
   test('the Linux-built entry restored on a hosted macOS or Windows runner', () => {
     const d = clone()
     const j = job(d, '.github/workflows/tauri-release.yml', 'build')

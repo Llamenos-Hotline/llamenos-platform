@@ -631,6 +631,14 @@ export class TestDB {
     if (rows.length !== 1) throw new Error(`backdateWebAuthnChallenge: no challenge ${challengeId}`)
   }
 
+  static async clearWebAuthnUserHandle(pubkey: string): Promise<void> {
+    const rows = await (await sql())`
+      UPDATE users SET webauthn_user_handle = NULL
+       WHERE pubkey = ${pubkey}
+      RETURNING pubkey`
+    if (rows.length !== 1) throw new Error(`clearWebAuthnUserHandle: no member ${pubkey}`)
+  }
+
   /** Pubkeys of the super-admins who can act. */
   static async activeSuperAdmins(): Promise<string[]> {
     const rows = await (await sql())<{ pubkey: string }[]>`

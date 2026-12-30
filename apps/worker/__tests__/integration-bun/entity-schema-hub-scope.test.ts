@@ -239,7 +239,51 @@ describe('entity types — PATCH / DELETE / customize are bound to the path hub'
   })
 })
 
+describe('entity types — the list is bound to one hub (#3683)', () => {
+  it("lists only the path hub's entity types", async () => {
+    const res = await call(ADMIN_A, inHub(HUB_A, 'entity-types'))
+    expect(res.status).toBe(200)
+    const listed = res.json.entityTypes as { id: string; hubId: string }[]
+    expect(listed.map(t => t.id)).toContain(ids.etA)
+    expect(listed.map(t => t.id)).not.toContain(ids.etB)
+    expect(listed.every(t => t.hubId === HUB_A)).toBe(true)
+  })
+
+  it('on the unscoped mount, a list that names no hub is refused, not answered with every hub', async () => {
+    const res = await call(SUPER, unscoped('entity-types'))
+    expect(res.status).toBe(400)
+    expect(res.text).not.toContain(ids.etA)
+    expect(res.text).not.toContain(ids.etB)
+    // A hub-only member holds no global permission, so never reaches the handler.
+    expect((await call(ADMIN_A, unscoped('entity-types'))).status).toBe(403)
+  })
+
+  it('on the unscoped mount, naming a hub returns only that hub\'s types, and only to one who can read there', async () => {
+    const ok = await call(SUPER, unscoped('entity-types', '', `?hubId=${HUB_B}`))
+    expect(ok.status).toBe(200)
+    const listed = ok.json.entityTypes as { id: string; hubId: string }[]
+    expect(listed.map(t => t.id)).toContain(ids.etB)
+    expect(listed.every(t => t.hubId === HUB_B)).toBe(true)
+    expect((await call(ADMIN_A, unscoped('entity-types', '', `?hubId=${HUB_B}`))).status).toBe(403)
+  })
+})
+
 describe('report types — every verb is bound to the path hub', () => {
+  it("lists only the path hub's report types", async () => {
+    const res = await call(ADMIN_A, inHub(HUB_A, 'report-types'))
+    expect(res.status).toBe(200)
+    const listed = res.json.reportTypes as { id: string; hubId: string }[]
+    expect(listed.map(t => t.id)).toContain(ids.rtA)
+    expect(listed.map(t => t.id)).not.toContain(ids.rtB)
+  })
+
+  it('on the unscoped mount, a list that names no hub is refused, not answered with every hub (#3683)', async () => {
+    const res = await call(SUPER, unscoped('report-types'))
+    expect(res.status).toBe(400)
+    expect(res.text).not.toContain(ids.rtA)
+    expect(res.text).not.toContain(ids.rtB)
+  })
+
   it("returns the hub's own report type, with its real content", async () => {
     const res = await call(ADMIN_A, inHub(HUB_A, 'report-types', `/${ids.rtA}`))
     expect(res.status).toBe(200)
@@ -329,6 +373,13 @@ describe('relationship types — list and every write are bound to the path hub'
     expect(listed.map(r => r.id)).toContain(ids.relA)
     expect(listed.map(r => r.id)).not.toContain(ids.relB)
     expect(listed.every(r => r.hubId === HUB_A)).toBe(true)
+  })
+
+  it('on the unscoped mount, a list that names no hub is refused, not answered with every hub', async () => {
+    const res = await call(SUPER, unscoped('relationship-types'))
+    expect(res.status).toBe(400)
+    expect(res.text).not.toContain(ids.relA)
+    expect(res.text).not.toContain(ids.relB)
   })
 
   it("refuses to PATCH another hub's relationship type, and writes nothing", async () => {

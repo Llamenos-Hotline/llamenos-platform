@@ -228,6 +228,9 @@ class ApiService @Inject constructor(
             .apply { if (!signed) tag(UnsignedRequest::class.java, UnsignedRequest) }
             .build()
 
+        // Who this request is made as, read before it goes: it is queued for that identity only,
+        // however long it takes to fail (#3695).
+        val signedBy = offlineQueue?.currentIdentity()
         val response = try {
             client.newCall(request).execute()
         } catch (e: IOException) {
@@ -239,7 +242,7 @@ class ApiService @Inject constructor(
                     @Suppress("UNCHECKED_CAST")
                     json.encodeToString(serializer as kotlinx.serialization.SerializationStrategy<Any>, bodyValue)
                 }
-                offlineQueue?.enqueue(path, httpMethod, bodyString)
+                offlineQueue?.enqueue(path, httpMethod, bodyString, signedBy)
             }
             throw e
         }
@@ -286,6 +289,9 @@ class ApiService @Inject constructor(
             .apply { if (!signed) tag(UnsignedRequest::class.java, UnsignedRequest) }
             .build()
 
+        // Who this request is made as, read before it goes: it is queued for that identity only,
+        // however long it takes to fail (#3695).
+        val signedBy = offlineQueue?.currentIdentity()
         val response = try {
             client.newCall(request).execute()
         } catch (e: IOException) {
@@ -297,7 +303,7 @@ class ApiService @Inject constructor(
                     @Suppress("UNCHECKED_CAST")
                     json.encodeToString(serializer as kotlinx.serialization.SerializationStrategy<Any>, bodyValue)
                 }
-                offlineQueue?.enqueue(path, httpMethod, bodyString)
+                offlineQueue?.enqueue(path, httpMethod, bodyString, signedBy)
             }
             throw e
         }

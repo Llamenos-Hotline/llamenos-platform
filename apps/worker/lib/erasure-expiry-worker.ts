@@ -20,6 +20,7 @@ import type { AuditService } from '../services/audit'
 import type { HubShredService } from '../services/hub-shred'
 import type { ProviderMediaEraser } from '../services/provider-recordings'
 import type { IncidentService } from '../services/incidents'
+import { describeFailure, ErasureStageError, failureDetail, stageFailure } from '../services/erasure-failure'
 import { getConnectionManager } from './ws-manager'
 import { createLogger } from './logger'
 import { trackWorkerTick, WORKER_TICK_INTERVAL_MS } from '../metrics/worker-liveness'
@@ -77,19 +78,30 @@ export async function processExpiredRequest(
 
     // A co-approved force override already carries the second pair of eyes;
     // anything else must respect platform retention floors. A refusal throws
-    // (marking the request failed) and leaves the hub shred_pending — a
-    // refused shred is never reported as shredded.
+    // (marking the request failed, with an audit entry saying which floor) and
+    // leaves the hub shred_pending — a refused shred is never reported as shredded.
     if (!request.emergencyOverride) {
       const block = await opts.erasureService.hubShredRetentionBlock(request.hubId)
       if (block) {
-        throw new Error(`Hub shred refused by retention floor: ${block}`)
+        const message = `Hub shred refused by retention floor: ${block}`
+        throw new ErasureStageError(stageFailure('retention-floor', 'retention-floor', message, { floor: block }), new Error(message))
       }
     }
 
     await opts.hubShred.execute(request.hubId, 'system', opts.auditService, opts.providerMedia, {
       emergencyOverride: request.emergencyOverride === true,
+      request: { id: request.id, attempt: request.attempts + 1 },
     })
-    await opts.erasureService.markCompleted(request.id)
+    try {
+      await opts.erasureService.markCompleted(request.id)
+    } catch (err) {
+      // The shred has committed: whatever stops the request being recorded as
+      // done, the report must not say the hub is unchanged.
+      throw new ErasureStageError(
+        stageFailure('record', 'statement-failed', failureDetail(err), { dataChanged: true }),
+        err,
+      )
+    }
 
     logger.info('Hub shred executed', { requestId: request.id, hubId: request.hubId })
     return
@@ -107,17 +119,25 @@ export async function processExpiredRequest(
       'system',
       request.justification ?? 'Self-service erasure delay expired',
       opts.auditService,
+      'anonymize',
+      { id: request.id, attempt: request.attempts + 1 },
     )
 
-  const wsManager = getConnectionManager()
-  if (wsManager) {
-    wsManager.sendSignedWipeToUser(userId, {
-      type: 'device:wipe',
-      targetUserId: userId,
-      reason: 'user-erasure',
-      timestamp: new Date().toISOString(),
-    })
-    wsManager.terminateUser(userId)
+  // The erasure has committed and the request is `completed`: a device that
+  // cannot be told to wipe is logged, never allowed to fail the request.
+  try {
+    const wsManager = getConnectionManager()
+    if (wsManager) {
+      wsManager.sendSignedWipeToUser(userId, {
+        type: 'device:wipe',
+        targetUserId: userId,
+        reason: 'user-erasure',
+        timestamp: new Date().toISOString(),
+      })
+      wsManager.terminateUser(userId)
+    }
+  } catch (err) {
+    logger.error('Erasure executed, but the account\'s devices could not be told to wipe', { requestId: request.id, error: err })
   }
 
   logger.info('Erasure executed', {
@@ -150,7 +170,13 @@ export function erasureExpiryTick(opts: ErasureExpiryWorkerOpts): Promise<void> 
             requestId: request.id,
             error: err,
           })
-          await opts.erasureService.markFailed(request.id)
+          // Reported on its own transaction, after the rollback, with the stage
+          // and reason; the request links to the entry (#3669).
+          await opts.erasureService.markFailed(
+            request.id,
+            describeFailure(err, request.scope === 'hub' ? 'unknown' : 'erase-account'),
+            opts.auditService,
+          )
         }
       }
     }),

@@ -85,6 +85,8 @@ export const INCIDENT_CATEGORIES = {
     kinds: {
       overdue: 'notify',
       failed: 'notify',
+      // Envelope-revocation jobs that stay unfinished (#4121).
+      revocation_stalled: 'notify',
       [WORKER_FAILING_KIND]: 'notify',
     },
   },

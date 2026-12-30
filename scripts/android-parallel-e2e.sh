@@ -151,6 +151,9 @@ ARI_PASSWORD=test-ari-${shard_idx}
 SERVER_SECRET=$(openssl rand -hex 32)
 SERVER_KEK=$(openssl rand -hex 32)
 APP_PORT=${port}
+WEB_NETWORK_SUBNET=172.30.$((200 + shard_idx)).0/24
+WEB_NETWORK_IP_RANGE=172.30.$((200 + shard_idx)).128/25
+CADDY_WEB_IP=172.30.$((200 + shard_idx)).10
 ENV
 
     APP_PORT="$port" docker compose \

@@ -36,7 +36,7 @@ import { requireDatabaseUrl } from '../helpers/database-url'
 const DATABASE_URL = requireDatabaseUrl()
 
 const db = createDatabase(DATABASE_URL)
-const erasure = new ErasureService(db)
+const erasure = new ErasureService(db, undefined, '1a'.repeat(32))
 
 /** Every subject carries a sealed personal number (#2181): the thing a wrongly-allowed erasure would destroy. */
 const KEK = 'a'.repeat(64)

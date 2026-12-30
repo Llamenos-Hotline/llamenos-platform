@@ -136,7 +136,7 @@ case ciphertext. Desktop and Android do not collect either field yet.
 A hub ban may carry a sentence an admin or volunteer typed: **why** the number was
 banned. It is client-sealed with the §2.18 construction, under its own label:
 
-| Purpose | Label | Registry `labelId` |
+| Purpose | Label | Registry index (not on the wire) |
 |---------|-------|--------------------|
 | hub ban reason | `LABEL_BAN_REASON` (`llamenos:ban-reason:v1`) | 122 |
 

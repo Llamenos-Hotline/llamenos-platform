@@ -1,4 +1,4 @@
-import { request, hp } from './client'
+import { request, hp, activeHubPath } from './client'
 import type { CreateEntityTypeBody, TemplateSummary } from '@protocol/schemas/entity-schema'
 import type { EntityTypeDefinition, EntityFieldDefinition, EnumOption, EntityCategory } from '@protocol/schemas'
 import type { EnabledResponse, EntityTemplateCustomizeBody, EntityTypeListResponse, OkResponse, TemplateApplyResponse, TemplateListResponse, UpdateEntityTypeBody } from '@protocol/schemas'
@@ -20,8 +20,10 @@ export async function setCaseManagementEnabled(enabled: boolean) {
   })
 }
 
+// Entity types are a hub's own rows: the list names the active hub or is not sent
+// (#3683). Unscoped, the server used to answer with every hub's types.
 export async function listEntityTypes() {
-  return request<EntityTypeListResponse>(hp('/settings/cms/entity-types'))
+  return request<EntityTypeListResponse>(activeHubPath('/settings/cms/entity-types'))
 }
 
 export async function createEntityType(body: CreateEntityTypeBody) {
@@ -58,8 +60,10 @@ export async function listTemplates() {
   return request<TemplateListResponse>(hp('/settings/cms/templates'))
 }
 
+// Applying a template writes the hub's entity, relationship and report types. Unscoped it
+// wrote them under the platform scope (hub ''), not the hub being administered (#3683).
 export async function applyTemplate(templateId: string) {
-  return request<TemplateApplyResponse>(hp('/settings/cms/templates/apply'), {
+  return request<TemplateApplyResponse>(activeHubPath('/settings/cms/templates/apply'), {
     method: 'POST',
     body: JSON.stringify({ templateId }),
     headers: { 'Content-Type': 'application/json' },
@@ -73,24 +77,4 @@ export async function getTemplateDetails(templateId: string) {
     description: string
     suggestedRoles?: Array<{ name: string; slug: string; description: string; permissions: string[] }>
   }>(hp(`/settings/cms/templates/${templateId}`))
-}
-
-// =========================================================================
-// Entity Templates (EP06-A1)
-// =========================================================================
-//
-// NOTE: these two functions duplicate listTemplates()/applyTemplate() above
-// against the same `/settings/cms/templates*` endpoints with slightly
-// different response shapes. Preserved as-is from the original api.ts —
-// this split is a mechanical move, not a behavior change or cleanup.
-
-export async function listEntityTemplates(): Promise<TemplateListResponse> {
-  return request('/settings/cms/templates')
-}
-
-export async function applyEntityTemplate(templateId: string): Promise<TemplateApplyResponse> {
-  return request('/settings/cms/templates/apply', {
-    method: 'POST',
-    body: JSON.stringify({ templateId }),
-  })
 }

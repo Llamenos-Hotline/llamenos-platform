@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
+import { scrubSecrets } from './scrub-secrets.js'
 
 const execFileAsync = promisify(execFile)
 
@@ -109,15 +110,19 @@ const STDERR_SNIPPET_CHARS = 200
  * (auth, 404, rate limit), a signal is a timeout, and neither is a JSON
  * parse error. The stderr snippet is bounded because this goes in a log
  * line, and `gh` can emit a great deal of it.
+ *
+ * Scrubbed BEFORE it is cut: a token shortened at the cut may no longer match
+ * the shape a scrubber looks for, so a caller scrubbing the result is too late.
+ * `secrets` are literal values the caller holds, whatever their shape.
  */
-export function describeGhFailure(e: unknown): string {
+export function describeGhFailure(e: unknown, secrets: readonly string[] = []): string {
   const err = e as { code?: unknown; signal?: unknown; killed?: boolean; stderr?: string; message?: string }
   const how = typeof err.code === 'number' ? `exit ${err.code}`
     : err.killed === true || err.signal != null ? `killed (${String(err.signal ?? 'timeout')})`
     : err.code != null ? `error ${String(err.code)}`
     : 'threw'
   const detail = (err.stderr ?? '').trim() || (err.message ?? String(e)).trim()
-  return `${how}: ${detail.replace(/\s+/g, ' ').slice(0, STDERR_SNIPPET_CHARS)}`
+  return `${how}: ${scrubSecrets(detail.replace(/\s+/g, ' '), secrets).slice(0, STDERR_SNIPPET_CHARS)}`
 }
 
 /**

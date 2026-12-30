@@ -65,7 +65,7 @@ function makeApp(opts: {
   /**
    * Report type definitions keyed by the hub that owns them. The
    * `getCmsReportTypes` fake below mirrors the real service: a hub id selects
-   * that hub's rows, no hub id selects every hub's rows.
+   * that hub's rows, and there is no "every hub" call.
    */
   reportTypesByHub?: Record<string, ReportTypeLike[]>
   /** X25519 keys the caller's devices registered. */
@@ -112,11 +112,11 @@ function makeApp(opts: {
   const mockSettings = {
     getReportCategories: vi.fn().mockResolvedValue({ categories: [] }),
     getReportTypes: vi.fn().mockResolvedValue({ reportTypes: [] }),
-    getCmsReportTypes: vi.fn(async (scope?: string) => ({
+    getCmsReportTypes: vi.fn(async (scope: string) => ({
       reportTypes: reportTypesByHub === undefined
         ? []
         : Object.entries(reportTypesByHub)
-          .filter(([owner]) => scope === undefined || owner === scope)
+          .filter(([owner]) => owner === scope)
           .flatMap(([, types]) => types),
     })),
   }

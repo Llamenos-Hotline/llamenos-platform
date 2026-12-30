@@ -1,7 +1,6 @@
 package org.llamenos.hotline.ui.admin
 
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -17,15 +16,10 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import org.llamenos.hotline.ui.components.PrivateOutlinedTextField
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -62,11 +56,10 @@ fun RetentionSettingsTab(
         } else {
             uiState.retentionCategories.forEach { category ->
                 RetentionCategoryCard(
-                    categoryName = category.category,
-                    retentionDays = category.retentionDays,
-                    minRetentionDays = category.minRetentionDays,
-                    onDaysChange = { days ->
-                        viewModel.updateRetentionDays(category.category, days)
+                    entry = category,
+                    enabled = uiState.canEditRetention,
+                    onDaysChange = { text ->
+                        viewModel.updateRetentionDays(category.category, text)
                     },
                 )
                 Spacer(Modifier.height(12.dp))
@@ -76,12 +69,12 @@ fun RetentionSettingsTab(
 
             Button(
                 onClick = { viewModel.saveRetentionSettings() },
-                enabled = !uiState.isSavingRetention,
+                enabled = uiState.canSaveRetention,
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("save-retention-button"),
             ) {
-                Text(stringResource(R.string.retention_saved))
+                Text(stringResource(R.string.action_save))
             }
 
             if (uiState.retentionError != null) {
@@ -107,14 +100,12 @@ fun RetentionSettingsTab(
 
 @Composable
 private fun RetentionCategoryCard(
-    categoryName: String,
-    retentionDays: Int?,
-    minRetentionDays: Int?,
-    onDaysChange: (Int?) -> Unit,
+    entry: RetentionCategoryEntry,
+    enabled: Boolean,
+    onDaysChange: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    var isEnabled by remember { mutableStateOf(retentionDays != null) }
-    var daysText by remember { mutableStateOf(retentionDays?.toString() ?: "") }
+    val categoryName = entry.category.value
 
     Card(
         modifier = modifier
@@ -129,77 +120,32 @@ private fun RetentionCategoryCard(
                 .fillMaxWidth()
                 .padding(16.dp),
         ) {
-            val displayName = when (categoryName) {
-                "call_records" -> stringResource(R.string.retention_category_call_records)
-                "notes" -> stringResource(R.string.retention_category_notes)
-                "messages" -> stringResource(R.string.retention_category_messages)
-                "audit_log" -> stringResource(R.string.retention_category_audit_log)
-                else -> categoryName
-            }
-
             Text(
-                text = displayName,
+                text = stringResource(entry.labelRes),
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.SemiBold,
             )
 
             Spacer(Modifier.height(8.dp))
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = stringResource(R.string.retention_enable_purge),
-                    style = MaterialTheme.typography.bodyMedium,
-                    modifier = Modifier.weight(1f),
-                )
-                Switch(
-                    checked = isEnabled,
-                    onCheckedChange = { enabled ->
-                        isEnabled = enabled
-                        if (enabled) {
-                            val defaultDays = minRetentionDays ?: 90
-                            daysText = defaultDays.toString()
-                            onDaysChange(defaultDays)
-                        } else {
-                            daysText = ""
-                            onDaysChange(null)
-                        }
-                    },
-                )
-            }
-
-            if (isEnabled) {
-                Spacer(Modifier.height(8.dp))
-
-                PrivateOutlinedTextField(
-                    value = daysText,
-                    onValueChange = { text ->
-                        daysText = text
-                        val days = text.toIntOrNull()
-                        if (days != null) {
-                            val clamped = maxOf(days, minRetentionDays ?: 30)
-                            onDaysChange(clamped)
-                        }
-                    },
-                    label = { Text(stringResource(R.string.retention_retention_days)) },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    singleLine = true,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("retention-days-$categoryName"),
-                )
-
-                if (minRetentionDays != null) {
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        text = stringResource(R.string.retention_min_days, minRetentionDays),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.tertiary,
-                    )
-                }
-            }
+            // The server has no "no purge" state and owns the floor: it refuses a value below it.
+            PrivateOutlinedTextField(
+                value = entry.daysText,
+                onValueChange = onDaysChange,
+                enabled = enabled,
+                label = { Text(stringResource(R.string.retention_retention_days)) },
+                isError = entry.days == null,
+                supportingText = if (entry.days == null) {
+                    { Text(stringResource(R.string.retention_invalid_days)) }
+                } else {
+                    null
+                },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                singleLine = true,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("retention-days-$categoryName"),
+            )
         }
     }
 }

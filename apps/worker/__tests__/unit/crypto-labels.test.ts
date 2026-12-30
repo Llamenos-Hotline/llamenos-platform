@@ -55,6 +55,7 @@ describe('Crypto domain separation labels', () => {
     expect(labels.HMAC_KEYID_PREFIX).toBe('llamenos:keyid:')
     expect(labels.HMAC_SUBSCRIBER).toBe('llamenos:subscriber')
     expect(labels.HMAC_PREFERENCE_TOKEN).toBe('llamenos:preference-token')
+    expect(labels.HMAC_ERASED_ACTOR_PREFIX).toBe('llamenos:erased-actor:v1:')
   })
 
   it('has device provisioning labels', () => {

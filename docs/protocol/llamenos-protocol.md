@@ -134,6 +134,7 @@ Every cryptographic operation uses a unique domain separation string to prevent 
 | `HMAC_PHONE_PREFIX` | `"llamenos:phone:"` | Phone number hashing prefix | — |
 | `HMAC_IP_PREFIX` | `"llamenos:ip:"` | IP address hashing prefix | — |
 | `HMAC_KEYID_PREFIX` | `"llamenos:keyid:"` | Key identification hash prefix | 3.1 |
+| `HMAC_ERASED_ACTOR_PREFIX` | `"llamenos:erased-actor:v1:"` | Server's erased-actor marker | — |
 | `HMAC_SUBSCRIBER` | `"llamenos:subscriber"` | Subscriber identifier HMAC key | — |
 | `HMAC_PREFERENCE_TOKEN` | `"llamenos:preference-token"` | Preference token HMAC key | — |
 

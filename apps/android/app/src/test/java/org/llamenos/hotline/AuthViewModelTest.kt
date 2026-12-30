@@ -31,6 +31,7 @@ import org.llamenos.hotline.crypto.EncryptedDeviceKeys
 import org.llamenos.hotline.crypto.KeystoreService
 import org.llamenos.hotline.crypto.PinLockoutState
 import org.llamenos.hotline.service.DeviceRegistrationManager
+import org.llamenos.hotline.service.OfflineQueue
 import org.llamenos.hotline.service.PushRegistrationManager
 import org.llamenos.hotline.ui.auth.AuthUiState
 import org.llamenos.hotline.ui.auth.AuthViewModel
@@ -96,6 +97,7 @@ class AuthViewModelTest {
             deviceRegistrationManager,
             pushRegistrationManager,
             webSocketService,
+            mockk(relaxed = true),
         )
     }
 
@@ -605,6 +607,7 @@ class AuthViewModelTest {
             deviceRegistrationManager,
             pushRegistrationManager,
             webSocketService,
+            mockk(relaxed = true),
         )
 
         vm.unlockWithPin("123456")
@@ -632,6 +635,7 @@ class AuthViewModelTest {
         val vm = AuthViewModel(
             mockCrypto, keyValueStore, biometricKeyStore, inviteRepository,
             deviceRegistrationManager, pushRegistrationManager, webSocketService,
+            mockk(relaxed = true),
         )
 
         vm.restoreFromBackup("{backup}", "RECOVERY-KEY", true, "13572468")
@@ -660,6 +664,7 @@ class AuthViewModelTest {
         val vm = AuthViewModel(
             mockCrypto, keyValueStore, biometricKeyStore, inviteRepository,
             deviceRegistrationManager, pushRegistrationManager, webSocketService,
+            mockk(relaxed = true),
         )
 
         vm.restoreFromBackup("{backup}", "13572468", false, "13572468")
@@ -694,6 +699,7 @@ class AuthViewModelTest {
         val vm = AuthViewModel(
             cryptoService, ks, biometricKeyStore, inviteRepository,
             deviceRegistrationManager, pushRegistrationManager, webSocketService,
+            mockk(relaxed = true),
         )
 
         vm.unlockWithPin("123456")
@@ -710,6 +716,27 @@ class AuthViewModelTest {
         verify(exactly = 0) { ks.recordFailedAttempt() }
     }
 
+    /** #3695: the lockout wipe empties the store the queued writes are kept in, so it empties the queue. */
+    @Test
+    fun `the PIN lockout wipe forgets the queued writes`() = runTest {
+        val ks = lockoutTrackingKeystore()
+        every { ks.recordFailedAttempt() } returns PinLockoutState.Wiped
+        val queue = mockk<OfflineQueue>(relaxed = true)
+        val vm = AuthViewModel(
+            cryptoService, ks, biometricKeyStore, inviteRepository,
+            deviceRegistrationManager, pushRegistrationManager, webSocketService,
+            queue,
+        )
+        // A wrong PIN against the stored blob, with the native library absent, would be the
+        // missing-library path; the wipe state comes from a lockout seen before decrypting.
+        every { ks.checkLockoutState() } returns PinLockoutState.Wiped
+
+        vm.unlockWithPin("123456")
+
+        assertTrue(vm.uiState.value.isWiped)
+        verify(exactly = 1) { queue.clear() }
+    }
+
     @Test
     fun `a genuine unlock failure still counts as a failed PIN attempt`() = runTest {
         // Control for the test above: only the missing-library case bypasses lockout accounting.
@@ -721,6 +748,7 @@ class AuthViewModelTest {
         val vm = AuthViewModel(
             mockCrypto, ks, biometricKeyStore, inviteRepository,
             deviceRegistrationManager, pushRegistrationManager, webSocketService,
+            mockk(relaxed = true),
         )
 
         vm.unlockWithPin("000000")
@@ -755,6 +783,7 @@ class AuthViewModelTest {
             deviceRegistrationManager,
             pushRegistrationManager,
             webSocketService,
+            mockk(relaxed = true),
         )
 
         vm.unlockWithPin("000000")

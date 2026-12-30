@@ -9,6 +9,7 @@ import { getIvrVoiceCatalogForProvider } from '@worker/telephony/ivr-voice-catal
 import { GENERATED_SPEECH_LOCALES } from '@worker/services/ivr-speech'
 import { ringIdentityStub } from '@worker/__tests__/helpers/ring-identity'
 import { scrapeValue } from '@worker/__tests__/helpers/metrics-scrape'
+import { fromProxy, trustTestProxy } from '@worker/__tests__/helpers/trusted-proxy'
 import { LANGUAGE_CODES } from '@shared/languages'
 // Ensure the crypto FFI mock is loaded before any code that imports @llamenos/crypto/ffi.
 // The real ffi.ts uses bun:ffi to load a native .so — unavailable in the Vitest environment.
@@ -131,7 +132,7 @@ function makeServices(): Services {
       markVoicemail: vi.fn().mockResolvedValue(undefined),
       markLeftQueue: vi.fn().mockResolvedValue(true),
       addCall: vi.fn().mockResolvedValue({ callId: 'CA-test' }),
-      recordCallHub: vi.fn().mockResolvedValue(undefined),
+      recordCallHub: vi.fn().mockResolvedValue({ recorded: true }),
       createCallToken: vi.fn().mockResolvedValue('token-abc'),
       takeRingLegs: vi.fn().mockResolvedValue([]),
     },
@@ -262,16 +263,19 @@ describe('Telephony routes', () => {
         return out
       }
       const post = (app: Awaited<ReturnType<typeof createTestApp>>, ip: string) =>
-        app.request('/api/telephony/incoming', {
+        app.request(fromProxy(new Request('http://localhost/api/telephony/incoming', {
           method: 'POST',
           headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'X-Forwarded-For': ip },
           body: 'CallSid=CA123',
-        })
+        })))
 
+      let restoreProxyTrust: () => void
       beforeEach(() => {
         resetWebhookRejectionDamping()
-        process.env.TRUST_PROXY_HEADERS = 'true'
+        restoreProxyTrust = trustTestProxy()
       })
+
+      afterEach(() => restoreProxyTrust())
 
       it('counts a failed signature, and nothing for an accepted webhook', async () => {
         const before = await counts()
@@ -311,11 +315,11 @@ describe('Telephony routes', () => {
         const before = await counts()
         adapter.webhookNamesOwnAccount = vi.fn().mockResolvedValue(true)
         const app = await createTestApp(adapter, services, { TELEPHONY_WEBHOOK_IPS: '198.51.100.0/24' })
-        const res = await app.request('/api/telephony/incoming', {
+        const res = await app.request(fromProxy(new Request('http://localhost/api/telephony/incoming', {
           method: 'POST',
           headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'X-Forwarded-For': '198.51.100.6' },
           body: `AccountSid=ACown&pad=${'x'.repeat(128 * 1024)}`,
-        })
+        })))
         expect(res.status).toBe(403)
         expect(adapter.webhookNamesOwnAccount).not.toHaveBeenCalled()
         const after = await counts()
@@ -451,6 +455,60 @@ describe('Telephony routes', () => {
         body: 'CallSid=CA-banned',
       })
       expect(services.calls.recordCallHub).not.toHaveBeenCalled()
+    })
+
+    describe('a call id the app cannot hold for this hub (#4135)', () => {
+      async function counter(reason: string): Promise<number> {
+        const res = await metricsRoutes.request('/prometheus', { headers: { Authorization: 'Bearer t' } }, { METRICS_SCRAPE_TOKEN: 't' })
+        const series = `llamenos_telephony_call_hub_refused_total{route="/incoming",reason="${reason}"} `
+        const line = (await res.text()).split('\n').find(l => l.startsWith(series))
+        return line ? Number(line.slice(series.length)) : 0
+      }
+      const post = (app: Awaited<ReturnType<typeof createTestApp>>) =>
+        app.request('/api/telephony/incoming', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+          body: 'CallSid=CA-held&From=%2B15551111111&To=%2B15551234567',
+        })
+
+      beforeEach(() => providerAuthMonitor.reset())
+
+      it('one already recorded for another hub is refused and raised on the hub that holds it', async () => {
+        services.calls.recordCallHub = vi.fn().mockResolvedValue({ recorded: false, recordedHub: 'hub-2' })
+        const before = await counter('other_hub')
+        const app = await createTestApp(adapter, services)
+
+        const res = await post(app)
+
+        expect(res.status).toBe(200)
+        expect(await res.text()).toContain('<Reject')
+        expect(adapter.handleLanguageMenu).not.toHaveBeenCalled()
+        expect(services.incidents.signal).toHaveBeenCalledExactlyOnceWith('hub-2', 'provider-auth', 'call_hub_mismatch', 1)
+        expect(services.incidents.signalPlatform).not.toHaveBeenCalled()
+        expect(await counter('other_hub')).toBe(before + 1)
+      })
+
+      it('one the same hub delivers again is served', async () => {
+        // recordCallHub answers `recorded: true` for the hub that already holds the call.
+        const app = await createTestApp(adapter, services)
+        await post(app)
+        expect(adapter.handleLanguageMenu).toHaveBeenCalled()
+        expect(services.incidents.signal).not.toHaveBeenCalled()
+      })
+
+      it('one that is empty is refused and nothing is recorded for it', async () => {
+        adapter.parseIncomingWebhook = vi.fn().mockResolvedValue({ callSid: '', callerNumber: '+15551111111', calledNumber: '+15551234567' })
+        const before = await counter('no_call_id')
+        const app = await createTestApp(adapter, services)
+
+        const res = await post(app)
+
+        expect(await res.text()).toContain('<Reject')
+        expect(services.calls.recordCallHub).not.toHaveBeenCalled()
+        expect(services.providerRecordings.track).not.toHaveBeenCalled()
+        expect(adapter.handleLanguageMenu).not.toHaveBeenCalled()
+        expect(await counter('no_call_id')).toBe(before + 1)
+      })
     })
 
     it('returns XML language menu for non-banned caller', async () => {

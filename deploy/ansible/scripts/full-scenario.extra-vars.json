@@ -35,6 +35,8 @@
   "_comment_4146": "Added with #4146: the cron alerting script's tokens. check-required-env.py asserts each reaches curl through a 0400 file (`-H @file`) and neither is in the rendered script. Dummy non-secret placeholders, as above.",
   "llamenos_ntfy_token": "check-required-env-fixture-alerting-ntfy-token",
   "llamenos_gotify_token": "check-required-env-fixture-alerting-gotify-token",
+  "_comment_4184": "Added with #4184: the webhook provider's URL, a secret on receivers that put it in the path. check-required-env.py asserts it reaches curl through a 0400 `--config` file and is not in the rendered script. A dummy non-secret placeholder.",
+  "llamenos_alerting_webhook_url": "https://hooks.example.org/check-required-env-fixture-alerting-webhook-secret",
   "webhook_ip_allowlists": {
     "twilio": ["203.0.113.0/24"]
   }

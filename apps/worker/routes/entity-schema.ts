@@ -207,6 +207,9 @@ entitySchema.get('/entity-types',
     // different hub is honoured only for a caller who can read there.
     const target = resolveTargetHub(c, c.req.query('hubId'), ['settings:read', 'cases:read-own', 'cases:read-assigned', 'cases:create'])
     if (!target.ok) return c.json({ error: target.error }, target.status)
+    // A list names its hub. With none, the service used to drop the filter and answer with
+    // every hub's types (#3683); an unscoped request that names no hub is refused instead.
+    if (!target.hubId) return c.json({ error: 'Hub context required' }, 400)
     const result = await services.entitySchema.getEntityTypes(target.hubId)
     return c.json(result)
   },
@@ -396,6 +399,7 @@ entitySchema.get('/relationship-types',
     // for a caller who can read settings there.
     const target = resolveTargetHub(c, c.req.query('hubId'), 'settings:read')
     if (!target.ok) return c.json({ error: target.error }, target.status)
+    if (!target.hubId) return c.json({ error: 'Hub context required' }, 400)
     return c.json(await services.entitySchema.getRelationshipTypes(target.hubId))
   },
 )
@@ -714,6 +718,7 @@ entitySchema.get('/report-types',
     const services = c.get('services')
     const target = resolveTargetHub(c, c.req.query('hubId'), ['settings:read', 'reports:read-types'])
     if (!target.ok) return c.json({ error: target.error }, target.status)
+    if (!target.hubId) return c.json({ error: 'Hub context required' }, 400)
     const result = await services.reportTypes.getCmsReportTypes(target.hubId)
     return c.json(result)
   },

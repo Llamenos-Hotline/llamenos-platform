@@ -22,7 +22,7 @@ Detailed procedures are in `docs/runbooks/`:
 - [ ] Firewall rules: only 80, 443, and SSH port open
 - [ ] Unattended security updates enabled
 - [ ] fail2ban configured and running
-- [ ] NTP synchronized (critical for Schnorr token validation)
+- [ ] NTP synchronized (critical for signed-token timestamp checks and TLS certificates)
 - [ ] LUKS2 disk encryption active (verify: `cryptsetup status`)
 
 ## Docker Compose
@@ -126,7 +126,7 @@ See [Desktop Update Release](../docs/runbooks/desktop-update-release.md) for rel
 - [ ] No secrets in Docker Compose file (all in `.env`)
 - [ ] `.env` file permissions: 600 (owner-only read)
 - [ ] No debug endpoints exposed in production
-- [ ] WebSocket relay only accessible via authenticated connections
+- [ ] The app's WebSocket endpoint refuses unauthenticated connections
 
 ## Kubernetes (if using Helm)
 

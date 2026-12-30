@@ -175,6 +175,7 @@ describe('the audit purge never deletes the chain tip (#3363)', () => {
       })
     }
     const before = await scrapeValue('llamenos_retention_audit_failures_total')
+    const stderr = vi.spyOn(process.stderr, 'write')
 
     const results = await retentionService().executePurge(fresh.audit, noProviderMedia)
 
@@ -182,7 +183,36 @@ describe('the audit purge never deletes the chain tip (#3363)', () => {
     expect(results).toContainEqual(expect.objectContaining({ hubId: healthy, category: 'notes', deletedCount: 1 }))
     expect(await fresh.db.select().from(schema.notes).where(eq(schema.notes.hubId, healthy))).toHaveLength(0)
     expect(await fresh.db.select().from(schema.auditLog).where(eq(schema.auditLog.hubId, faulted))).toHaveLength(0)
-    expect(await scrapeValue('llamenos_retention_audit_failures_total')).toBe(before + 1)
+    // The refused append, and the emptied chain's skipped audit purge.
+    expect(await scrapeValue('llamenos_retention_audit_failures_total')).toBe(before + 2)
+    // The refused append's log line is the only record of what the job deleted.
+    const logged = stderr.mock.calls.map(([line]) => String(line))
+      .filter((line) => line.includes('Retention purge audit append failed'))
+      .map((line) => JSON.parse(line))
+    stderr.mockRestore()
+    expect(logged).toEqual([expect.objectContaining({
+      hubId: faulted, category: 'notes', deletedCount: 1, keptCount: 0, retentionDays: expect.any(Number),
+    })])
+  })
+
+  it.each([
+    ['its tip removed', (tip: string) => fresh.raw`DELETE FROM audit_log WHERE id = ${tip}`],
+    ['its tip replaced', (tip: string) => fresh.raw`UPDATE audit_log SET entry_hash = ${'0'.repeat(64)} WHERE id = ${tip}`],
+  ])('deletes no audit row of a chain with %s, and counts a failure', async (_label, damage) => {
+    // No chain an earlier test left faulted, so the failure counted is this one's.
+    await fresh.db.delete(schema.auditChainHeads)
+    await fresh.db.delete(schema.auditLog)
+    const hubId = await createHub()
+    for (let i = 0; i < 3; i++) await fresh.audit.log('seed', ACTOR, { i }, hubId, ago(900 - i))
+    await damage((await chainOf(hubId)).at(-1)!.id)
+    const before = await chainOf(hubId)
+    const failures = await scrapeValue('llamenos_retention_audit_failures_total')
+
+    const results = await retentionService().executePurge(fresh.audit, noProviderMedia)
+
+    expect(await chainOf(hubId)).toEqual(before)
+    expect(results.filter((r) => r.hubId === hubId && r.category === 'audit_log')).toEqual([])
+    expect(await scrapeValue('llamenos_retention_audit_failures_total')).toBe(failures + 1)
   })
 
   it('keeps the platform and platform-named hub chains separate, including hub deletion', async () => {

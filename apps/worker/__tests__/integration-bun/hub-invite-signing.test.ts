@@ -38,9 +38,9 @@ import { CATALOG_VERSION, DEFAULT_ROLES, expandPermissions } from '@shared/permi
 import { requireDatabaseUrl } from '../helpers/database-url'
 
 const db = createDatabase(requireDatabaseUrl())
-const settings = createSettingsDomain(db)
+const settings = createSettingsDomain(db, undefined, '1a'.repeat(32))
 const chain = new HubChainService(db, new GroupKeysService(db))
-const identity = new IdentityService(db, undefined, 'a'.repeat(64))
+const identity = new IdentityService(db, undefined, 'a'.repeat(64), '1a'.repeat(32))
 
 const createdUsers: string[] = []
 const createdHubs: string[] = []

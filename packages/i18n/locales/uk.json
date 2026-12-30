@@ -1163,16 +1163,20 @@
     "configuredCount": "{{count}} categories configured",
     "days": "days",
     "daysLabel": "{{count}} days",
-    "enablePurge": "Enable automatic purge",
     "loading": "Loading retention settings...",
-    "minDays": "Minimum: {{count}} days (platform floor)",
     "noPurge": "No automatic purge",
     "noneConfigured": "No retention configured",
     "platformFloor": "Min: {{days}} days",
     "platformFloorDescription": "Minimum retention periods enforced across all hubs",
     "platformFloorTitle": "Platform Retention Floors",
     "retentionDays": "Retention Period (days)",
-    "saved": "Retention settings saved"
+    "saved": "Retention settings saved",
+    "categoryRecords": "Матеріали справ і контакти",
+    "categoryIdentities": "Ідентифікатори підписників",
+    "categoryBans": "Блокування",
+    "categoryBroadcasts": "Розсилки",
+    "categoryScheduling": "Планування змін",
+    "invalidDays": "Введіть цілу кількість днів"
   },
   "session": {
     "expired": "Сесію завершено",

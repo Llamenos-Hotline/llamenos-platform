@@ -38,7 +38,7 @@ Your report appears in your Reports list with a status of "Open".
 
 ## Report encryption
 
-- The report body and custom field values are encrypted using ECIES (secp256k1 + XChaCha20-Poly1305)
+- The report body and custom field values are encrypted using HPKE (X25519-HKDF-SHA256 with AES-256-GCM)
 - File attachments are encrypted separately using the same scheme
 - Only you and the admin can decrypt the content
 - The server stores only ciphertext — even if the database is compromised, your report content is safe

@@ -921,9 +921,24 @@ export function noteEntries(commits: readonly Commit[], noteSections: ReadonlyMa
   return out
 }
 
+/**
+ * What knope 0.22.4 writes into CHANGELOG.md for a changeset whose summary line is
+ * `# <description>`. knope takes the summary as the line with every leading `#` (and the
+ * space after them) removed, and passes everything else through byte for byte: a leading
+ * `-`, `*`, `>`, a backtick, `|`, `\`, `1.` and the rest all reach the bullet unchanged
+ * (probed one by one against the real binary, #4193). A description that itself starts
+ * with `#` — `#3729 rules 1–3 …` — would lose that `#`, so it is written `\#`: knope
+ * keeps the backslash, and the bullet reads `#3729 …` wherever Markdown is rendered.
+ * `verifyEntries` expects exactly this text, so both sides share this one function.
+ */
+export function changelogText(description: string): string {
+  const text = description.trim()
+  return text.startsWith('#') ? `\\${text}` : text
+}
+
 /** The changeset knope 0.22.4 reads: `default` is the single package's name. */
 export function renderChangeset(e: NoteEntry): string {
-  return `---\ndefault: ${e.type}\n---\n\n# ${e.description}\n`
+  return `---\ndefault: ${e.type}\n---\n\n# ${changelogText(e.description)}\n`
 }
 
 /** knope lists changesets by file name, so the index keeps commit order in the notes. */
@@ -963,14 +978,14 @@ export function verifyEntries(changelog: string, version: string, entries: reado
 
   const expected = new Map<string, NoteEntry[]>()
   for (const e of entries) {
-    const key = `${e.section}\0${e.description.trim()}`
+    const key = `${e.section}\0${changelogText(e.description)}`
     expected.set(key, [...(expected.get(key) ?? []), e])
   }
 
   const problems: string[] = []
   for (const group of expected.values()) {
     const [e] = group
-    const n = (bulletsBySection.get(e.section) ?? []).filter((b) => b === e.description.trim()).length
+    const n = (bulletsBySection.get(e.section) ?? []).filter((b) => b === changelogText(e.description)).length
     if (n !== group.length) {
       const shas = group.map((g) => g.sha.slice(0, 9)).join(', ')
       problems.push(`${e.type} commit ${shas} "${e.description}" appears ${n}× under "### ${e.section}" in ${version} (expected exactly ${group.length})`)

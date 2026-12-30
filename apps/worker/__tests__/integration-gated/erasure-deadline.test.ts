@@ -227,8 +227,10 @@ describe('erasure-deadline check (#2323)', () => {
 
     const row = await openIncident(hubId)
     expect(row).not.toBeNull()
-    // One signal per failing check in the category (overdue, and the #2347 failed check).
-    const checksInCategory = services.incidents.getChecks().filter((c) => c.category === 'erasure-deadline').length
+    // One signal per check in the category that reads the erasure table (overdue, and the #2347 failed
+    // check). The envelope-revocation check (#4121) reads another table, which is still there.
+    const checksInCategory = services.incidents.getChecks()
+      .filter((c) => c.category === 'erasure-deadline' && c.name !== 'envelope-revocation-stalled').length
     expect(row!.counts).toEqual({ worker_failing: checksInCategory })
     expect(row!.counts).not.toHaveProperty('overdue')
 

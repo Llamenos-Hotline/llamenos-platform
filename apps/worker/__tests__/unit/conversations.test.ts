@@ -21,6 +21,9 @@ describe('ConversationsService', () => {
     return { db, service, keys }
   }
 
+  /** The assignee's `users` row, which the claim path reads: an assignee with no row is refused (#3672). */
+  const ACTIVE_ACCOUNT = { status: 'active', active: true }
+
   function makeConv(overrides: Partial<Record<string, any>> = {}) {
     return {
       id: 'conv-1',
@@ -117,14 +120,14 @@ describe('ConversationsService', () => {
 
     it('refuses a transfer to someone whose app has not created their user group', async () => {
       const { db, service } = setup([])
-      db.$setSelectResult([makeConv()])
+      db.$setSelectResults([[makeConv()], [ACTIVE_ACCOUNT]])
 
       await expect(service.update('conv-1', { assignedTo: 'pk1' })).rejects.toMatchObject({ status: 409, code: 'assignee_has_no_user_group' })
     })
 
     it('updates conversation fields', async () => {
       const { db, service } = setup()
-      db.$setSelectResult([makeConv()])
+      db.$setSelectResults([[makeConv()], [ACTIVE_ACCOUNT]])
       db.$setUpdateResult([makeConv({ status: 'active', assignedTo: 'pk1' })])
 
       const result = await service.update('conv-1', { status: 'active', assignedTo: 'pk1' })
@@ -152,7 +155,7 @@ describe('ConversationsService', () => {
   describe('claim', () => {
     it('assigns volunteer to waiting conversation', async () => {
       const { db, service } = setup()
-      db.$setSelectResult([makeConv({ status: 'waiting' })])
+      db.$setSelectResults([[makeConv({ status: 'waiting' })], [ACTIVE_ACCOUNT]])
       db.$setUpdateResult([makeConv({ status: 'active', assignedTo: 'pk1' })])
 
       const result = await service.claim('conv-1', 'pk1')
@@ -162,7 +165,7 @@ describe('ConversationsService', () => {
 
     it('refuses a claimant whose app has not created their user group', async () => {
       const { db, service } = setup([])
-      db.$setSelectResult([makeConv({ status: 'waiting' })])
+      db.$setSelectResults([[makeConv({ status: 'waiting' })], [ACTIVE_ACCOUNT]])
 
       await expect(service.claim('conv-1', 'pk1')).rejects.toMatchObject({ status: 409, code: 'assignee_has_no_user_group' })
     })
@@ -170,9 +173,16 @@ describe('ConversationsService', () => {
     it('refuses a claimant who is not a member of the hub', async () => {
       const { db, service, keys } = setup()
       keys.threadAssignee.mockResolvedValue('not_member')
-      db.$setSelectResult([makeConv({ status: 'waiting' })])
+      db.$setSelectResults([[makeConv({ status: 'waiting' })], [ACTIVE_ACCOUNT]])
 
       await expect(service.claim('conv-1', 'pk1')).rejects.toMatchObject({ status: 409, code: 'assignee_not_member' })
+    })
+
+    it('refuses a claimant with no user row: an erasure that deleted the account leaves none (#3672)', async () => {
+      const { db, service } = setup()
+      db.$setSelectResults([[makeConv({ status: 'waiting' })], []])
+
+      await expect(service.claim('conv-1', 'pk1')).rejects.toMatchObject({ status: 409, code: 'assignee_erased' })
     })
 
     it('refuses an erased claimant, whose user group the chain still names', async () => {
