@@ -283,17 +283,17 @@ export class UserNotificationsService {
    */
   async unregisterFromSidecar(identifierHash: string): Promise<void> {
     try {
-      await safeFetch(
-        `${this.config.notifierUrl.replace(/\/+$/, '')}/api/unregister/${encodeURIComponent(identifierHash)}`,
-        {
-          method: 'DELETE',
-          headers: { authorization: `Bearer ${this.config.notifierApiKey}` },
-          timeoutMs: 10_000,
-          ssrfGuard: false,
-        }
-      )
+      const res = await safeFetch(`${this.getSidecarUrl()}/api/unregister/${encodeURIComponent(identifierHash)}`, {
+        method: 'DELETE',
+        headers: { authorization: `Bearer ${this.config.notifierApiKey}` },
+        timeoutMs: 10_000,
+        ssrfGuard: false,
+      })
+      if (res.ok) return
+      log.error('Signal notifier did not unregister a contact', { status: res.status })
     } catch (err) {
-      log.error('Failed to unregister from sidecar', { identifierHash, err })
+      log.error('Signal notifier could not be reached to unregister a contact', { err })
     }
+    throw new ServiceError(502, 'Signal notifier is unavailable')
   }
 }

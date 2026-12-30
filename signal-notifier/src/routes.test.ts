@@ -176,6 +176,14 @@ describe('notifier routes (PostgreSQL)', () => {
       expect((await from('203.0.113.6')).status).toBe(429)
     })
 
+    test('is not used up by a handful of addresses starting recoveries', async () => {
+      const app = createApp()
+      const statuses = await Promise.all(
+        Array.from({ length: 40 }, () => app.fetch(post('/match', { identifier: '+15559999999', candidates: ['h'] })))
+      )
+      expect(statuses.filter((res) => res.status !== 200)).toHaveLength(0)
+    })
+
     test('is audited without the identifier', async () => {
       const app = createApp()
       const hash = await store.register('+15551234567', 'phone')

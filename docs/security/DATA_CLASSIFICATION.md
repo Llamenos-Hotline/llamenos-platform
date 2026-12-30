@@ -416,10 +416,10 @@ Data stored in PostgreSQL (migrated from SQLite for durability and column encryp
 
 | Data | Classification | Retention | Notes |
 |------|---------------|-----------|-------|
-| Contact identifiers | Hashed (HMAC) | Session only | Zero-knowledge: HMAC-hashed contact resolution |
-| Plaintext phone numbers | **Never stored** | Never | Sidecar never stores plaintext phone numbers |
-| Audit log (`signal_audit_log`) | Plaintext | 30 days, fixed (`AUDIT_RETENTION_MS` in `signal-notifier/src/audit.ts`; hourly sweep, no setting) | Actions: register, unregister, notify, rate_limited; indexed by `created_at` and `identifier_hash` |
-| Rate limit state | In-memory | Request window | Sliding window per-IP: /register-client 10/60s, /notify 30/60s |
+| Signal identifiers (`signal_contacts.ciphertext`) | Encrypted at rest | Until the user removes or replaces the contact; 15 minutes if the app never confirms it | Readable by the sidecar, which must address the message. Key derived from `SIGNAL_NOTIFIER_AT_REST_SECRET`, which the app server does not hold |
+| Contact hash (`signal_contacts.identifier_hash`) | Hashed (HMAC) | As above | Issued to the app server as its only handle on the contact; keyed by the sidecar and salted per registration, so neither the app server nor a database dump can test a guessed number against it |
+| Audit log (`signal_audit_log`) | Plaintext | 30 days, fixed (`AUDIT_RETENTION_MS` in `signal-notifier/src/audit.ts`; hourly sweep, no setting) | Actions: register, unregister, match, notify, notify_failed, rate_limited; never the identifier; indexed by `created_at` and `identifier_hash` |
+| Rate limit state | In-memory | Request window | Sliding window per-IP: /register-client 10/60s, /notify 30/60s. /match 60/60s in total |
 
 #### Transcription (Client-Side WASM Whisper)
 

@@ -80,7 +80,7 @@ signalNotificationRoutes.put('/contact',
         content: { 'application/json': { schema: resolver(okResponseSchema) } },
       },
       409: { description: 'The sidecar did not issue this hash, or its registration expired' },
-      502: { description: 'The sidecar could not be reached' },
+      502: { description: 'The sidecar could not be reached, or did not delete the replaced contact' },
       ...authErrors,
     },
   }),
@@ -95,9 +95,11 @@ signalNotificationRoutes.put('/contact',
       return c.json({ error: 'Signal contact is not registered with the notifier' }, 409)
     }
 
-    // Whichever of the two contacts is not kept, the sidecar must not keep its number.
+    // Whichever of the two contacts is not kept, the sidecar must not keep its number. The old
+    // one goes first: once its hash is overwritten, nothing could ask for it to be deleted.
     const isNew = replaced?.identifierHash !== body.identifierHash
     try {
+      if (replaced && isNew) await services.userNotifications.unregisterFromSidecar(replaced.identifierHash)
       await services.signalContacts.upsert({
         userPubkey: pubkey,
         identifierHash: body.identifierHash,
@@ -106,10 +108,10 @@ signalNotificationRoutes.put('/contact',
         identifierType: body.identifierType,
       })
     } catch (err) {
-      if (isNew) await services.userNotifications.unregisterFromSidecar(body.identifierHash)
+      // The service logs a failure here; what the caller needs to see is the first error.
+      if (isNew) await services.userNotifications.unregisterFromSidecar(body.identifierHash).catch(() => {})
       throw err
     }
-    if (replaced && isNew) await services.userNotifications.unregisterFromSidecar(replaced.identifierHash)
 
     return c.json({ ok: true })
   }
@@ -158,6 +160,7 @@ signalNotificationRoutes.delete('/contact',
     summary: 'Unregister Signal contact',
     responses: {
       204: { description: 'Contact removed' },
+      502: { description: 'The sidecar did not delete the identifier; the contact is kept so it can be removed again' },
       ...authErrors,
     },
   }),
@@ -165,7 +168,7 @@ signalNotificationRoutes.delete('/contact',
     const pubkey = c.get('pubkey')
     const services = c.get('services')
 
-    // Fetch before deleting so we can unregister from sidecar
+    // The row holds the only hash the identifier can be deleted by, so it goes last.
     const contact = await services.signalContacts.findByUser(pubkey)
     if (contact) {
       await services.userNotifications.unregisterFromSidecar(contact.identifierHash)

@@ -480,8 +480,11 @@ describe('unregisterFromSidecar', () => {
     expect(opts.headers.authorization).toBe('Bearer test-key')
   })
 
-  it('does not throw on network error (best-effort)', async () => {
-    globalThis.fetch = vi.fn().mockRejectedValue(new Error('connection refused')) as unknown as typeof fetch
+  it.each([
+    ['refuses', vi.fn().mockResolvedValue({ ok: false, status: 429 })],
+    ['cannot be reached', vi.fn().mockRejectedValue(new Error('connection refused'))],
+  ])('fails when the sidecar %s, because it may still hold the identifier', async (_, fetchMock) => {
+    globalThis.fetch = fetchMock as unknown as typeof fetch
 
     const svc = new UserNotificationsService(
       {} as never,
@@ -495,6 +498,6 @@ describe('unregisterFromSidecar', () => {
     )
 
     // Should not throw
-    await expect(svc.unregisterFromSidecar('hash-abc')).resolves.toBeUndefined()
+    await expect(svc.unregisterFromSidecar('hash-abc')).rejects.toMatchObject({ status: 502 })
   })
 })

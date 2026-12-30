@@ -189,7 +189,7 @@ flowchart TB
 
 6. **Messaging Providers → Server**: Inbound messaging webhooks (SMS, WhatsApp, Telegram, RCS) are signature-validated per provider. Server encrypts message content immediately on receipt and discards plaintext. Outbound blast messages pass through providers in plaintext (inherent channel limitation).
 
-7. **Signal Notifier Sidecar**: Zero-knowledge intermediary. Resolves contacts via HMAC-hashed identifiers. Never stores plaintext phone numbers. Authenticated via shared bearer token (`SIGNAL_NOTIFIER_BEARER_TOKEN`).
+7. **Signal Notifier Sidecar**: The only component that can read users' Signal identifiers, which it stores encrypted under a key the app server does not hold. It issues the app server an opaque hash per contact, which the app server cannot compute or reverse (#2137). Authenticated via shared bearer token (`SIGNAL_NOTIFIER_BEARER_TOKEN`).
 
 8. **Recovery Session Relay**: Server stores and relays only HPKE ciphertext during recovery ceremonies. Share contributions are HPKE-sealed directly to the recovering user's new device pubkey. Server cannot read shares, reconstruct the recovery group private key, or access PUK seeds.
 
@@ -514,7 +514,7 @@ Outbound messages via SMS and WhatsApp are **not zero-knowledge**. The server se
 | Telegram outbound | Yes (momentarily) | Yes (Telegram can read) | No — Telegram server-side E2EE only in secret chats |
 | RCS outbound (Google RBM) | Yes (momentarily) | Yes (Google can read) | No |
 
-The Signal notification sidecar (`signal-notifier/` on port 3100) provides true E2EE: it resolves contacts via HMAC-hashed identifiers (zero-knowledge) and re-encrypts via Signal protocol.
+The Signal notification sidecar (`signal-notifier/` on port 3100) sends over the Signal protocol. The app server names a recipient only by an opaque hash the sidecar issued; the sidecar alone resolves it to a Signal identifier.
 
 ### Blast/Broadcast Amplification Risk (EP05)
 

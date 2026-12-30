@@ -176,14 +176,24 @@ describe('PUT /contact', () => {
     expect(mockSignalContacts.upsert).not.toHaveBeenCalled()
   })
 
-  it('unregisters the contact it replaces, and only once the new one is stored', async () => {
+  it('unregisters the contact it replaces before its hash is overwritten', async () => {
     const { app, mockSignalContacts, mockUserNotifications } = makeApp()
     mockSignalContacts.findByUser.mockResolvedValue(baseContact)
 
     expect((await put(app)).status).toBe(200)
     expect(mockUserNotifications.unregisterFromSidecar.mock.calls).toEqual([['hash-abc']])
-    expect(mockSignalContacts.upsert.mock.invocationCallOrder[0])
-      .toBeLessThan(mockUserNotifications.unregisterFromSidecar.mock.invocationCallOrder[0])
+    expect(mockUserNotifications.unregisterFromSidecar.mock.invocationCallOrder[0])
+      .toBeLessThan(mockSignalContacts.upsert.mock.invocationCallOrder[0])
+  })
+
+  it('keeps the old contact, and not the new one, when the sidecar did not delete the old one', async () => {
+    const { app, mockSignalContacts, mockUserNotifications } = makeApp()
+    mockSignalContacts.findByUser.mockResolvedValue(baseContact)
+    mockUserNotifications.unregisterFromSidecar.mockRejectedValueOnce(new Error('unavailable'))
+
+    expect((await put(app)).status).toBe(500)
+    expect(mockSignalContacts.upsert).not.toHaveBeenCalled()
+    expect(mockUserNotifications.unregisterFromSidecar.mock.calls).toEqual([['hash-abc'], [validBody.identifierHash]])
   })
 
   it('leaves the contact registered when the same one is stored again', async () => {
@@ -200,7 +210,7 @@ describe('PUT /contact', () => {
     mockSignalContacts.upsert.mockRejectedValue(new Error('connection terminated'))
 
     expect((await put(app)).status).toBe(500)
-    expect(mockUserNotifications.unregisterFromSidecar.mock.calls).toEqual([[validBody.identifierHash]])
+    expect(mockUserNotifications.unregisterFromSidecar.mock.calls).toEqual([['hash-abc'], [validBody.identifierHash]])
   })
 
   it('returns 400 when required fields missing', async () => {
@@ -243,6 +253,15 @@ describe('DELETE /contact', () => {
     expect(res.status).toBe(204)
     expect(mockUserNotifications.unregisterFromSidecar).toHaveBeenCalledWith('hash-abc')
     expect(mockSignalContacts.deleteByUser).toHaveBeenCalledWith('a'.repeat(64))
+  })
+
+  it('keeps the contact when the sidecar did not delete the identifier, so it can be removed again', async () => {
+    const { app, mockSignalContacts, mockUserNotifications } = makeApp()
+    mockSignalContacts.findByUser.mockResolvedValue(baseContact)
+    mockUserNotifications.unregisterFromSidecar.mockRejectedValue(new Error('unavailable'))
+
+    expect((await app.request('/contact', { method: 'DELETE' })).status).toBe(500)
+    expect(mockSignalContacts.deleteByUser).not.toHaveBeenCalled()
   })
 
   it('still deletes when no contact exists (no sidecar call)', async () => {

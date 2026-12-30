@@ -395,11 +395,13 @@ The signal-notifier sidecar (`--profile signal`) has been hardened with:
 
 | Feature | Configuration |
 |---------|--------------|
-| **Database** | PostgreSQL (migrated from SQLite) — auto-creates `signal_identifiers` and `signal_audit_log` tables |
-| **Rate limiting** | Sliding window per-IP: `/register-client` 10 req/60s, `/notify` 30 req/60s |
-| **Audit logging** | All actions (register, unregister, notify, rate_limited) logged to `signal_audit_log` with indexed `created_at` and `identifier_hash` |
+| **Database** | PostgreSQL (migrated from SQLite) — auto-creates `signal_contacts` and `signal_audit_log` tables, in its own schema under its own role |
+| **Rate limiting** | Sliding window per-IP: `/register-client` 10 req/60s, `/notify` 30 req/60s, `/confirm`, `/unregister` and `/check` 100 req/60s. `/match` 60 req/60s in total |
+| **Audit logging** | All actions (register, unregister, match, notify, notify_failed, rate_limited) logged to `signal_audit_log` with indexed `created_at` and `identifier_hash` |
 | **Auth** | Timing-safe bearer token comparison; supports token rotation (current + previous key for zero-downtime rotation) |
 | **Registration** | HMAC-verified registration tokens with expiry check |
+
+Signal identifiers are encrypted at rest, and hashed for the app, under keys derived from `SIGNAL_NOTIFIER_AT_REST_SECRET`. Never give that secret to the app: it is what keeps the app server from recovering the numbers.
 
 The sidecar connects to the same PostgreSQL instance as the main app. Ensure `SIGNAL_NOTIFIER_BEARER_TOKEN` matches between the app and sidecar configurations.
 

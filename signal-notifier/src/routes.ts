@@ -104,9 +104,9 @@ export function buildRoutes(
   const registerLimiter = rateLimiter?.register ?? new RateLimiter(10, 60_000)
   const notifyLimiter = rateLimiter?.notify ?? new RateLimiter(30, 60_000)
   const checkLimiter = rateLimiter?.check ?? new RateLimiter(100, 60_000)
-  const unregisterLimiter = rateLimiter?.unregister ?? new RateLimiter(30, 60_000)
+  const unregisterLimiter = rateLimiter?.unregister ?? new RateLimiter(100, 60_000)
   const confirmLimiter = rateLimiter?.confirm ?? new RateLimiter(100, 60_000)
-  const matchLimiter = rateLimiter?.match ?? new RateLimiter(10, 60_000)
+  const matchLimiter = rateLimiter?.match ?? new RateLimiter(60, 60_000)
   const expirations = new ExpirationTracker()
 
   app.post('/register-client', async (c) => {
@@ -153,8 +153,10 @@ export function buildRoutes(
   })
 
   // Account recovery starts from an identifier somebody typed, and only this sidecar can say
-  // whose it is. That makes this the one place a guess can be tested, so it has a single small
-  // budget whoever asks, and every answer is audited.
+  // whose it is. That makes this the one place a guess can be tested, so it has a single budget
+  // whoever asks, and every answer is audited. The budget is a ceiling, not the limit on one
+  // person: anyone may start a recovery, the app allows each address two a minute, and a budget
+  // a few addresses could spend would let them stop everybody else's.
   app.post('/match', async (c) => {
     if (!matchLimiter.check('match')) {
       await audit.log({ action: 'rate_limited', success: false, route: 'match' })

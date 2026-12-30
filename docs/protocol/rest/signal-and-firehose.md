@@ -97,7 +97,15 @@ Hub-scoped: `/api/hubs/:hubId/firehose/*`
 
 ### 4.42 Signal Notifications
 
-Zero-knowledge Signal notification sidecar integration.
+A user's Signal identifier (number or username) is known to the signal-notifier sidecar, encrypted at rest, and to nobody else. The app server holds an opaque `identifierHash` the sidecar issued under a key only the sidecar has: the app server cannot compute one, and there is no route that hands out a hashing key (#2137).
+
+**Registering a contact** takes three steps, in this order:
+
+1. `POST /api/signal-notification/contact/sidecar-token` returns a token valid for one registration window, and the sidecar's URL.
+2. The client sends the identifier to `POST {sidecarUrl}/api/register-client`, never to the app server, and receives `identifierHash`. Registering the same identifier twice gives two different hashes.
+3. The client sends that hash and the encrypted identifier to `PUT /api/signal-notification/contact`. The app server confirms the hash with the sidecar before storing it, and has the sidecar delete the contact it replaces.
+
+The sidecar deletes a registration that is not confirmed within 15 minutes.
 
 ```
 GET    /api/signal-notification/contact
@@ -109,6 +117,8 @@ PUT    /api/signal-notification/contact
 Auth: Required
 Body: { "identifierHash": hex, "identifierCiphertext": hex, "identifierEnvelope": hex, "identifierType": string }
 Response: { "ok": true }
+Error: 409 if the sidecar did not issue the hash, or its registration expired
+Error: 502 if the sidecar is unavailable or did not delete the replaced contact (the old contact is kept)
 
 POST   /api/signal-notification/contact/sidecar-token
 Auth: Required
@@ -117,10 +127,7 @@ Response: { "token": string, "sidecarUrl": string }
 DELETE /api/signal-notification/contact
 Auth: Required
 Response: 204 No Content
-
-GET    /api/signal-notification/hmac-key
-Auth: Required
-Response: { "hmacKey": hex }
+Error: 502 if the sidecar did not delete the identifier (the contact is kept, so it can be removed again)
 
 GET    /api/signal-notification/security-prefs
 Auth: Required
@@ -136,4 +143,23 @@ Permission: system:admin
 Body: { "cadence"?: "daily"|"weekly" }
 Response: DigestResult
 ```
+
+**Sidecar routes** (`signal-notifier/`, not the app server). `register-client` is authorised by the token above; the others take the bearer token the app server shares with the sidecar.
+
+```
+POST   {sidecar}/api/register-client
+Body: { "token": string, "plaintextIdentifier": string, "identifierType": "phone"|"username" }
+Response: { "ok": true, "identifierHash": hex }
+
+POST   {sidecar}/api/confirm/:hash
+Response: { "ok": true }
+Error: 404 if the hash is unknown
+
+POST   {sidecar}/api/match
+Body: { "identifier": string, "candidates": identifierHash[] }
+Response: { "identifierHash": hex | null }
+Rate limit: 60/min in total, whoever asks. Every answer is audited, without the identifier.
+```
+
+`match` exists for account recovery (§4.50), which starts from an identifier somebody typed.
 
