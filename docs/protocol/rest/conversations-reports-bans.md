@@ -124,7 +124,7 @@ ConversationMessage = {
 
 SealedTier = {
   "tier": 1..7,                   // 5 thread-key, 6 message
-  "blob": hex,                    // u16be(format) ‖ nonce ‖ ct ‖ tag; exactly 2 + 12 + 2^k + 16 bytes (k ≥ 9), else 400 with a `padding_bucket` detail
+  "blob": hex,                    // u16be(format) ‖ commit(32) ‖ nonce ‖ ct ‖ tag; exactly 2 + 32 + 12 + 2^k + 16 bytes (k ≥ 9), else 400 with a `padding_bucket` detail
   "headers": SealedHeader[]       // at least one
 }
 

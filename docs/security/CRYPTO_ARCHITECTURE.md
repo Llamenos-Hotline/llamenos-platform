@@ -319,6 +319,21 @@ Derived from PUK via HKDF export (`LABEL_ITEMS_KEY_EXPORT`). Used as an intermed
 
 Same pattern as notes but with label `LABEL_MESSAGE`. Server encrypts inbound webhook messages (SMS/WhatsApp/Signal) immediately on receipt, discards plaintext.
 
+### Sealed Tiers: The DEK Commitment (Format 2)
+
+A format-2 document tier is one content blob under a fresh DEK, plus one HPKE header per reader group wrapping that DEK (wire spec §2). A header re-wrap (a revocation, a new reader) replaces only headers, so whoever re-wraps decides what the next reader's header contains. A header wrapping a different key would leave that reader unable to open the tier.
+
+**The server cannot check this, and is not asked to.** It holds no key. A commitment attached by the re-wrapping client would be that client's own claim, so the server could not use it to tell a good header from a wrong one. **Readers verify** (#3674):
+
+- At seal the crate computes `commit = HKDF-SHA256(salt = LABEL_V2_DEK_COMMIT, ikm = DEK, info = content_aad)`, 32 bytes. `content_aad` names the document and the tier.
+- The blob is `u16be(format) ‖ commit ‖ nonce ‖ ct ‖ tag`, and its AES-256-GCM AAD is `content_aad ‖ commit`, so the commitment cannot be swapped.
+- Every DEK opened from a header is compared with the blob's commitment in constant time: on open, and in the re-wrap and add-reader operations before they return a header. A mismatch is the closed code `header_key_mismatch`.
+- A device that meets it shows a key alert. The server's audit entry for that header's write names who wrote it, and a reader of another header of the tier repairs it with the `via` re-wrap.
+
+The server passes the commitment to the re-wrapping device with its work item, because a re-wrap is given headers, not the blob. A server that passes a wrong one only makes the device refuse to re-wrap; it cannot make a reader accept a key, since every open checks the commitment inside the blob.
+
+**Limits.** The `via` re-wrap the server accepts moves a header to a later epoch of its group, so a bad header posted at the current epoch is repaired after that group's next rotation, and only on a tier with a second header the repairer holds. The commitment shows that a header wraps the blob's key; it says nothing about who the header's recipient is, which the reader rules and write guards decide.
+
 ### Hub Key Rotation on Member Departure
 
 The hub key is replaced when someone who held it leaves (PROTOCOL.md §2.7 "Key Rotation"). The departure itself — removal, erasure, a re-distribution that drops a holder — sets `hubs.hub_key_rotation_due` in the transaction that revokes the wrap; a deactivated or deleted member still holding a wrap counts too. A manager's device then generates a fresh random key (never derived from the old one or any identity key), wraps it under `LABEL_HUB_KEY_WRAP` for **exactly** the hub's current members with a device key, re-seals every hub-sealed value (tag labels/categories, team names/descriptions, hub role names/descriptions) under it, and installs all of it with one compare-and-set write (`POST /api/hubs/:hubId/key/rotate`). The server refuses a wrap for a non-member, a set that leaves a member out (so no admin can be orphaned), and a re-seal that misses or misstates any stored value.
@@ -516,6 +531,7 @@ All dependencies use `Cargo.lock` for reproducible builds. The `packages/crypto/
 
 | Date | Version | Changes |
 |------|---------|---------|
+| 2026-12-29 | 1.5 | Added the format-2 DEK commitment: readers verify that a header wraps the blob's key (`header_key_mismatch`), the server does not (#3674) |
 | 2026-05-18 | 1.4 | EP01–EP09 update: added Shamir secret sharing primitive (recovery groups); added audit_key.rs module (per-user AES-256-GCM audit key, crypto-shredding on erasure); added erasure.rs module (LABEL_ERASURE_OVERRIDE_SIG, LABEL_DEVICE_WIPE_SIG); added SAS emoji verification section (EP02, LABEL_SAS_DERIVE, 7 emoji from 64-entry table); updated key hierarchy diagram with recovery group keys and audit keys; updated label count to 87 (JSON source) / 80 active Rust registry (indices 0-80, tombstone at 53); added label rows 69-80 and JSON-only labels to domain separation table |
 | 2026-05-12 | 1.3 | All 69 domain separation labels now in Rust registry (was 57); sigchain server-side Ed25519 validation now implemented; updated section headers and notes to reflect PR #288 fixes |
 | 2026-05-11 | 1.2 | Updated domain separation label count (69 defined, 57 in Rust registry); added Stronghold/Store clarification; added SFrame completeness note; added 3-tier envelope clarification; added sigchain server-side validation note; added MLS client integration note; added Security Gaps cross-references |

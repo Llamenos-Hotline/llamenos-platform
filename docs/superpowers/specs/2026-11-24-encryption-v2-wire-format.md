@@ -143,8 +143,9 @@ raw request and response bodies, never JSON strings (#1145).** Summary tiers are
   length range that admits both suites. `enc` is `kemEnc(suite)`: `hexBytes(32)` (64 characters)
   under X25519, `hexBytes(1120)` (2240 characters) under X-Wing. A key-wrap `ct` is `hexBytes(48)`
   under every suite (96 characters: a 32-byte key plus the 16-byte tag; the AEAD does not change
-  with the KEM). A format-2 content blob is exactly `2 + 12 + 2^k + 16` bytes with `k ≥ 9`
-  (format prefix, nonce, one padding bucket of D6, tag): 542 bytes at the smallest bucket. Any
+  with the KEM). A format-2 content blob is exactly `2 + 32 + 12 + 2^k + 16` bytes with `k ≥ 9`
+  (format prefix, DEK commitment (§2.2), nonce, one padding bucket of D6, tag): 574 bytes at the
+  smallest bucket. Any
   other length is refused with code **`padding_bucket`**, at the boundary schema
   (`sealedTierSchema`) and in the crate's open (§2.6). The server can check it from the clear
   length, so it rejects an unpadded blob from a buggy client instead of storing it, and a stored
@@ -303,9 +304,17 @@ rather than rewriting any.
 ```
 padded   = padding::pad_to_bucket(plaintext)                    // D6: [u32le len][pt][random]
 nonce    = random(12)
-blob     = u16be(crypto_format) ‖ nonce ‖ AES-256-GCM(DEK, nonce, padded, aad = content_aad)   // ct ‖ tag(16)
+commit   = HKDF-SHA256(salt = utf8(L_V2_DEK_COMMIT), ikm = DEK, info = content_aad, 32)
+blob     = u16be(crypto_format) ‖ commit ‖ nonce
+           ‖ AES-256-GCM(DEK, nonce, padded, aad = content_aad ‖ commit)                       // ct ‖ tag(16)
 wire     = hex(blob)
 ```
+
+**The DEK commitment** (#3674). `commit` names the key the blob is sealed under, bound to the
+document and the tier through `content_aad`, and bound into the blob's AAD so it cannot be swapped.
+Every DEK opened from a header is compared with it, in constant time, before it is used or wrapped
+again: a mismatch is `header_key_mismatch`. The server stores and serves it and checks nothing
+against it: it holds no DEK, so readers verify (§2.7).
 
 ### 2.3 D3: how an AAD is encoded — OPERATOR DECISION
 
@@ -383,7 +392,7 @@ and `open_entity`.
 ### 2.6 D6: padding — OPERATOR DECISION
 
 *Amended by #4024 (§2.6), effective once #4024 merges.* **A blob's length is a bucket, and both sides enforce it.** A format-2
-tier blob is exactly `2 + 12 + 2^k + 16` bytes with `k ≥ 9` (§1.3). The boundary schema
+tier blob is exactly `2 + 32 + 12 + 2^k + 16` bytes with `k ≥ 9` (§1.3). The boundary schema
 (`sealedTierSchema`, which every write route validates against) refuses any other length with
 `padding_bucket`, so the server never stores one; the crate's open refuses it with
 `padding_bucket` before it tries any key. The crate's seal only ever writes a bucket length.
@@ -399,18 +408,18 @@ status display, the length of a short note. The format can only change cheaply n
   - a smaller minimum bucket for tiers, which means a second padding variant;
   - Padmé, which leaks less on large plaintexts but is a new implementation.
 
-**What padding costs.** With D2, a sealed tier is `2 × (2 + 12 + bucket + 16)` hex characters, so
-the smallest sealed tier is 1084 characters on the JSON wire. Per document, using the typical
+**What padding costs.** With D2, a sealed tier is `2 × (2 + 32 + 12 + bucket + 16)` hex characters,
+so the smallest sealed tier is 1148 characters on the JSON wire. Per document, using the typical
 shapes from D16 (a case record of three tiers with 180 B, 1.4 KB and 250 B of plaintext, each sealed
 to two groups; a message of 300 B sealed to one thread key):
 
 | Document | Tiers unpadded | Tiers padded (D6) | Headers, X25519 / X-Wing | Total padded, X25519 / X-Wing | Padding overhead, X25519 / X-Wing |
 |---|---|---|---|---|---|
-| case record | 420 + 2860 + 560 = 3840 | 1084 + 4156 + 1084 = 6324 | 2028 / 15084 | 8.4 KB / 21.4 KB | +42% / +13% |
-| message | 660 | 1084 | 338 / 2514 | 1.4 KB / 3.6 KB | +42% / +13% |
+| case record | 484 + 2924 + 624 = 4032 | 1148 + 4220 + 1148 = 6516 | 2028 / 15084 | 8.5 KB / 21.6 KB | +41% / +13% |
+| message | 724 | 1148 | 338 / 2514 | 1.5 KB / 3.7 KB | +40% / +13% |
 
-All figures are JSON characters, which equal bytes. A conversation of 50 messages is about 71 KB
-under X25519 and 180 KB under X-Wing, of which padding is about 21 KB in either case. The
+All figures are JSON characters, which equal bytes. A conversation of 50 messages is about 74 KB
+under X25519 and 183 KB under X-Wing, of which padding is about 21 KB in either case. The
 recommendation stands: the overhead is a fixed few hundred bytes per tier, and it buys a ciphertext
 length that says nothing about a short note or a case status below 508 bytes.
 
@@ -448,7 +457,7 @@ server seals through `sealFor(hub, purposes[], userGroups[])` (#2961) to the cha
 head.
 
 **Storage.** `sealed_document_headers(hub_id, type_ref, doc_id, schema_version, tier, hk, rid, epoch,
-head_seq, head_hash, enc, ct)`, with primary key `(hub_id, type_ref, doc_id, tier, hk, rid)`. A document
+head_seq, head_hash, enc, ct, dek_commit)`, with primary key `(hub_id, type_ref, doc_id, tier, hk, rid)`. A document
 id is unique only within its type in its hub — tag, team and role ids are client-chosen — so a key of
 `doc_id` alone let one document's write replace another's headers (#3247 review). The document row carries `crypto_format`, and
 no header outlives its document (shredding deletes the headers, per #2961).
@@ -456,6 +465,12 @@ no header outlives its document (shredding deletes the headers, per #2961).
 - A **re-wrap** is a compare-and-set update of one row, `WHERE epoch = <old>`, so it is idempotent
   and resumable. It moves a header to a later epoch of the group the header already names. The crate
   refuses any other target (`rewrap_new_reader`).
+- **Readers verify the key; the server does not** (#3674). A re-wrap, and an added header, are
+  refused by the crate unless the header it opens from yields a DEK matching the blob's commitment
+  (§2.2), so a client cannot post a header wrapping another key by mistake. A header that is stored
+  anyway is refused on open (`header_key_mismatch`), the client shows a key alert, the server's
+  audit entry names who wrote the header, and a reader repairs it with the `via` re-wrap. The
+  re-wrap operations see headers only, so each work item carries the tier's commitment.
 - **The server write guard** reads only clear columns: for each declared sealed tier, a header
   exists for every declared group **at that group's current epoch per the chain**. This is the exact
   admin guard from the #2961 reader-set comment: one key id, known from the chain.
@@ -1518,7 +1533,7 @@ header-kind, memberless-admin and rotation-reason cases below.
 |---|---|---|
 | `hpke-wrap.json` | For each `Shape`: the KEM id of the suite, recipient keys, `enc`, `ct`, AAD bytes and plaintext (D1, D2, D16) | wrong shape (label); base64url `enc` or `ct`; uppercase hex; a `ct` length other than 96 for a key wrap; an `enc` of the other suite's length (`invalid_format`); a wrap sealed under the other suite and presented as this format (`decryption_failed`) |
 | `aad.json` | content and header AAD bytes for a set of field tuples (D3, D4), including ids at the length limit | an id outside the profile (§2.1); length overflow; every v2 AAD differs from every v1 AAD |
-| `sealed-document.json` | a two-tier document: definition version, plaintexts, padded bytes, DEKs, blobs, headers to two groups plus one thread-key header (§2.2–§2.7) | each AAD field swapped in turn (hub, type, doc, tier, schema version, group, epoch, head); a tier blob moved to another document; format relabelled `2` → `1` and `1` → `2`; a blob prefix that differs from the column (`format_mismatch`); a header sealed to an epoch of another `format` (`format_mismatch`); a re-wrap to another group (`rewrap_new_reader`); a 541-byte and a 543-byte blob beside the 542-byte positive (`padding_bucket`); a header carrying `rk` instead of `hk` (`invalid_format`); a seal while the `admin` group's current epoch is memberless, on the client and server surfaces (`epoch_memberless`) |
+| `sealed-document.json` | a two-tier document: definition version, plaintexts, padded bytes, DEKs, blobs, headers to two groups plus one thread-key header (§2.2–§2.7) | each AAD field swapped in turn (hub, type, doc, tier, schema version, group, epoch, head); a tier blob moved to another document; format relabelled `2` → `1` and `1` → `2`; a blob prefix that differs from the column (`format_mismatch`); a header sealed to an epoch of another `format` (`format_mismatch`); a re-wrap to another group (`rewrap_new_reader`); a header wrapping another DEK, on open and on re-wrap, and a swapped commitment (`header_key_mismatch`); a 573-byte and a 575-byte blob beside the 574-byte positive (`padding_bucket`); a header carrying `rk` instead of `hk` (`invalid_format`); a seal while the `admin` group's current epoch is memberless, on the client and server surfaces (`epoch_memberless`) |
 | `thread-key.json` | a server-minted generation 1 (`signer: null`), the client-minted generation 2 on first open, a claim to generation 3, and messages sealed to each (§2.7); a departed responder's generation adopted for its history (`chainResponderLeft`); `plaintext`: a signed generation's signing message, record commitment and 64-byte plaintext `sk ‖ commitment` (#4035), which every platform recomputes | `signer: null` at generation 2 or later (`thread_unsigned_generation`); a client seal to the generation-1 record (`thread_unsigned_seal`); a wrong or missing signature at generation ≥ 2 (`thread_bad_signature`), a signed reader set swapped after signing among them; a generation gap; a signed generation whose tier plaintext is its 32-byte key alone, commits to another record, or sits under a record another member signed over its public key (`decryption_failed`, #4035); a record whose `format` differs from the row's (`format_mismatch`); a header to a group outside the signed reader set, on adoption and on store, and a signed set other than the thread rule's on store (`thread_readers_mismatch`); a signed set naming admins and two other groups, or a purpose group other than a responders group (`thread_unauthorised_signer`); a generation pinned to a head where its signer read the thread, whose signer is no longer a reader at the current state: a client and a server seal (`thread_signer_revoked`), `threadSignerCurrent` `false`, and an upload (`thread_mint_not_reader`) |
 | `group-grant.json` | the three grant kinds, with signatures (§2.8); a user chain of `user_init`, `puk_epoch` generation 1, `device_add` D, `puk_epoch` generation 2, `device_remove` D, `puk_epoch` generation 3, and rkind-2 grants over it: an epoch at head 6 naming generation 3, and an epoch at head 4 naming generation 2 (both accepted) | `epoch_sk` that does not match the chain `pk`; a grant `crypto_format` other than the epoch's `format`; a granter lacking permission; a recipient device not in the owner's chain; an epoch at head 6 naming generation 2, and an epoch at head 5 naming generation 2 (both `grant_stale_puk`) |
 | `index-key.json` | an index key, its commitment and its wrap to the epoch `pk` (D7) | a key that does not match its commitment |
@@ -1585,6 +1600,8 @@ the strings are fixed in that PR.
 | `LABEL_HUB_BUNDLE_PERMS` | bundle permission hash (§5.5) |
 | `LABEL_RECOVERY_APPROVAL` | recovery approval signature (§5.8) |
 | `LABEL_HUB_INVITE_SIG` | hub invite record signature, and the invite code hash (§5.7) |
+
+`LABEL_V2_DEK_COMMIT` (the DEK commitment, §2.2) was appended later, with #3674.
 
 Once the last format-1 row and the hub key are gone, the labels for the format-1 shapes become
 unused, and stay in the registry as they are. Tombstoning them is a wire change with no benefit

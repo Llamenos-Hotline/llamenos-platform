@@ -29,6 +29,11 @@ What the re-wrap pass does to a thread (#3716; `POST /keys/header-work` and
 reader group reading after that group rotates.
 It never adds a different one:
 
+- Every header the pass writes wraps the tier's own key: the blob carries a
+  commitment to its DEK, each work item carries that commitment, and the crate
+  refuses to re-wrap or add from a header that opens to any other key
+  (`header_key_mismatch`, #3674, wire spec §2.2). A stale header that fails
+  this is repaired through another header of a thread tier (`via`, below).
 - A device re-wraps a stale group header, on a message or on a non-current
   generation's secret, to the **same group's** current epoch. It opens the
   tier through that header (`rewrap`), or (#3716 ruling 2, #4035) through

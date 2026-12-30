@@ -195,9 +195,10 @@ GroupGrant = {
 
 GET /api/hubs/:hubId/keys/stale-headers
 Permission: hubs:manage-members
-Response: { "stale": [{ "doc": DocRef, "header": SealedHeader }] }  // at most 200
+Response: { "stale": [{ "doc": DocRef, "header": SealedHeader, "commit": hex (32) }] }  // at most 200
 // Group headers below their group's current epoch: the re-wrap job's queue.
 // DocRef = { "hub", "typeRef", "doc": string, "schemaVersion": int }; SealedHeader is in §4.9.
+// `commit`: the blob's commitment to its DEK, which the re-wrap checks the header against (#3674).
 
 POST /api/hubs/:hubId/keys/header-work
 Permission: hubs:manage-members | conversations:read-assigned | conversations:read-all
@@ -207,7 +208,9 @@ Error: 400 { "code": "invalid_cursor" } -- a cursor this pass did not issue
        429 { "code": "rate_limited" } + Retry-After -- more pages this minute than a device user may ask for
 // One page of the re-wrap pass (#3716) over every header source: the generic table, each thread's
 // generations and its messages. A page is at most 100 documents or threads and at most 500 messages; a
-// long thread resumes at its next message. The cursor, not the work done, advances the pass. Items are
+// long thread resumes at its next message. The cursor, not the work done, advances the pass. Every item
+// carries `commit`, the commitment of its tier's blob: the device's crate re-wraps or adds a header only
+// from one that opens to that key (`header_key_mismatch` otherwise, #3674). Items are
 // filtered to what the caller can do: `rewrap` (the caller holds the header's epoch), `add` (the
 // `admin` header a thread tier lacks; with `replaces`, in place of a provisional one) and `mint` (the
 // next generation of a thread whose current one needs work). A caller without hubs:manage-members is
@@ -249,9 +252,10 @@ Error: 400 { "code": "invalid_rewrap" } -- `doc` names another hub; `to` changes
            wildcard `*` is not a membership
        409 { "code": "no_hub_chain" | "hub_shredded" }
 // Compare-and-set on `from`, judged under the hub's key-write lock. The server cannot open either
-// header, so it cannot check that `to` wraps the same DEK as the header it replaces: a wrap of another
-// key forges nothing (the blob's AEAD binds the DEK) but leaves the tier unreadable to that group, so
-// only a reader of the tier may write its header. An `admin` header added by a caller without
+// header, so it cannot check that `to` wraps the same DEK as the header it replaces: the re-wrapping
+// device's crate does, against the blob's commitment, and every reader checks it again on open
+// (`header_key_mismatch`, #3674). A wrap of another key forges nothing (the blob's AEAD binds the DEK)
+// but leaves the tier unreadable to that group, so only a reader of the tier may write its header. An `admin` header added by a caller without
 // hubs:manage-members is provisional: a role manager who reads the tier through another header is
 // served an add that replaces it. Each write is audited as `sealedHeaderRewrapped` (actor, document,
 // tier, group, both epochs).
