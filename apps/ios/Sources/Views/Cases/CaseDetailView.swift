@@ -659,6 +659,8 @@ struct CaseDetailView: View {
             get: { viewModel.showCommentSheet },
             set: { viewModel.showCommentSheet = $0 }
         )) {
+            // Full height from the start. At `.medium` the keyboard resized the sheet under
+            // the TextEditor, and UIKit sometimes never finished that animation (#4257).
             AddCommentSheet(
                 onSubmit: { text in
                     let error = await submitComment(text)
@@ -666,7 +668,6 @@ struct CaseDetailView: View {
                     return error
                 }
             )
-            .presentationDetents([.medium])
         }
     }
 
