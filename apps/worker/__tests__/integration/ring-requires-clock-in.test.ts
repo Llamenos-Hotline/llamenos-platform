@@ -43,9 +43,8 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 // boundary. Everything below this line — every service, every query — is real.
 vi.mock('@llamenos/crypto/ffi', () => ({
   hpkeSeal: () => { throw new Error('crypto is not exercised by this test') },
-  symmetricEncrypt: () => { throw new Error('crypto is not exercised by this test') },
-  symmetricDecrypt: () => { throw new Error('crypto is not exercised by this test') },
-  hkdfSha256: () => { throw new Error('crypto is not exercised by this test') },
+  serverSeal: () => { throw new Error('crypto is not exercised by this test') },
+  serverOpen: () => { throw new Error('crypto is not exercised by this test') },
   hmacSha256: () => { throw new Error('crypto is not exercised by this test') },
   sha256: () => { throw new Error('crypto is not exercised by this test') },
   randomBytes: () => { throw new Error('crypto is not exercised by this test') },

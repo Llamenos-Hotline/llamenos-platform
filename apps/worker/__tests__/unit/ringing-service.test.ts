@@ -1,9 +1,9 @@
 import { createHash } from 'node:crypto'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { startParallelRinging, cancelLosingLegs, canAnswerInApp } from '../../services/ringing'
-import { openCallerNumber, sealCallerNumber, serverDecrypt } from '../../lib/crypto'
+import { openCallerNumber, sealCallerNumber } from '../../lib/crypto'
+import { serverOpen } from '@llamenos/crypto/ffi'
 import { hexToBytes } from '@noble/hashes/utils.js'
-import { LABEL_CALLER_NUMBER_SEAL } from '@shared/crypto-labels'
 import type { Env } from '../../types'
 import type { Services } from '../../services'
 import * as serviceFactories from '../../lib/service-factories'
@@ -73,7 +73,7 @@ function callerNumberLeaks(row: Record<string, unknown>, phone: string): string[
   if (sealed.length !== sealedLength) leaks.push(`sealed field is ${sealed.length} characters, not ${sealedLength}`)
   if (sealed.includes(digits)) leaks.push('the number in the sealed field')
   try {
-    const opened = serverDecrypt(hexToBytes(sealed), LABEL_CALLER_NUMBER_SEAL, hexToBytes(TEST_KEK), String(row.callId))
+    const opened = serverOpen('caller-number', String(row.callId), hexToBytes(TEST_KEK), hexToBytes(sealed))
     if (new TextDecoder().decode(opened) !== phone) leaks.push('sealed field seals something other than the number')
   } catch {
     leaks.push('sealed field is not one sealed copy of the number')

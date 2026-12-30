@@ -14,7 +14,12 @@ import { eq } from 'drizzle-orm'
 import { randomBytes } from 'node:crypto'
 import type { Database } from '../../db'
 import { a2pRegistrations } from '../../db/schema'
-import { encryptCredentials, decryptCredentials } from './crypto'
+import { encryptCredentials, decryptCredentials, type CredentialSeal } from './crypto'
+
+/** A2P registration SIDs are sealed to the hub's registration row, one record per field. */
+function a2pSidSeal(hubId: string, field: 'brand' | 'campaign'): CredentialSeal {
+  return { purpose: 'provider-registration', recordId: `${hubId}:${field}` }
+}
 
 // ── Types ─────────────────────────────────────────────────────────────────
 
@@ -167,7 +172,7 @@ export class A2pRegistrationService {
     }
 
     const brandSid = await this.callTwilioSubmitBrand(brandInfo)
-    const encryptedBrandSid = encryptCredentials({ sid: brandSid }, this.serverKek)
+    const encryptedBrandSid = encryptCredentials({ sid: brandSid }, a2pSidSeal(hubId, 'brand'), this.serverKek)
 
     if (existing) {
       await this.db
@@ -221,11 +226,11 @@ export class A2pRegistrationService {
     this.enforceCampaignTransition(row.campaignStatus as CampaignStatus, 'pending')
 
     const brandSid = row.brandSid
-      ? (decryptCredentials(row.brandSid, this.serverKek).sid as string)
+      ? (decryptCredentials(row.brandSid, a2pSidSeal(row.hubId, 'brand'), this.serverKek).sid as string)
       : ''
 
     const campaignSid = await this.callTwilioSubmitCampaign(brandSid, campaignInfo)
-    const encryptedCampaignSid = encryptCredentials({ sid: campaignSid }, this.serverKek)
+    const encryptedCampaignSid = encryptCredentials({ sid: campaignSid }, a2pSidSeal(row.hubId, 'campaign'), this.serverKek)
 
     await this.db
       .update(a2pRegistrations)
@@ -255,7 +260,7 @@ export class A2pRegistrationService {
 
     // Poll brand status if still pending
     if (row.brandStatus === 'pending' && row.brandSid) {
-      const brandSid = decryptCredentials(row.brandSid, this.serverKek).sid as string
+      const brandSid = decryptCredentials(row.brandSid, a2pSidSeal(row.hubId, 'brand'), this.serverKek).sid as string
       const brandStatusFromProvider = await this.pollTwilioBrandStatus(brandSid)
       if (brandStatusFromProvider === 'APPROVED') {
         updates.brandStatus = 'approved'
@@ -268,7 +273,7 @@ export class A2pRegistrationService {
 
     // Poll campaign status if still pending
     if (row.campaignStatus === 'pending' && row.campaignSid) {
-      const campaignSid = decryptCredentials(row.campaignSid, this.serverKek).sid as string
+      const campaignSid = decryptCredentials(row.campaignSid, a2pSidSeal(row.hubId, 'campaign'), this.serverKek).sid as string
       const campaignStatusFromProvider = await this.pollTwilioCampaignStatus(campaignSid)
       if (campaignStatusFromProvider === 'REGISTERED') {
         updates.campaignStatus = 'approved'
@@ -423,8 +428,8 @@ export class A2pRegistrationService {
       providerType: row.providerType,
       brandStatus: row.brandStatus as BrandStatus,
       campaignStatus: row.campaignStatus as CampaignStatus,
-      brandSidMasked: row.brandSid ? maskSid(decryptCredentials(row.brandSid, this.serverKek).sid as string) : null,
-      campaignSidMasked: row.campaignSid ? maskSid(decryptCredentials(row.campaignSid, this.serverKek).sid as string) : null,
+      brandSidMasked: row.brandSid ? maskSid(decryptCredentials(row.brandSid, a2pSidSeal(row.hubId, 'brand'), this.serverKek).sid as string) : null,
+      campaignSidMasked: row.campaignSid ? maskSid(decryptCredentials(row.campaignSid, a2pSidSeal(row.hubId, 'campaign'), this.serverKek).sid as string) : null,
       error: row.error,
       submittedAt: row.submittedAt?.toISOString() ?? null,
       approvedAt: row.approvedAt?.toISOString() ?? null,

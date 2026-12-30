@@ -18,8 +18,9 @@
  *  - `desktop`: sealed by the desktop's production primitive
  *    (`aesGcmSealBytes` in `src/client/lib/platform.ts`, WebCrypto), the one
  *    `encryptFile` uses;
- *  - `crate`: sealed by the crate through its C-ABI (`symmetricEncrypt`), the
- *    same AES-256-GCM `mobile_symmetric_encrypt` runs for iOS and Android.
+ *  - `crate`: sealed by the crate through its C-ABI (`contentSeal('file-key')`,
+ *    a fresh content key recorded as `crateKeyHex`), the same seal
+ *    `mobile_content_seal` runs for iOS and Android.
  *
  * Every consumer opens BOTH, so "a file sealed on desktop opens on iOS and
  * Android, and the reverse" is a byte comparison rather than an assumption:
@@ -27,12 +28,13 @@
  * bindings call) and the desktop test (`aesGcmOpenBytes`). The plaintext holds
  * every byte value, so a reader that treats it as text cannot pass.
  *
- * The key, AAD and plaintext are fixed; the nonces are random per run, so
- * regenerating rewrites the ciphertexts and consumers open whatever is recorded.
+ * The desktop key (`keyHex`), AAD and plaintext are fixed; the crate's key and
+ * both nonces are random per run, so regenerating rewrites the ciphertexts and
+ * consumers open whatever is recorded, each under its sealer's key.
  */
 import { writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { symmetricDecrypt, symmetricEncrypt } from '@llamenos/crypto/ffi'
+import { contentOpen, contentSeal } from '@llamenos/crypto/ffi'
 import { LABEL_FILE_KEY } from '../../shared/crypto-labels'
 import { contentAadHex } from '../../shared/envelope-aad'
 import { bytesToHex, hexToBytes } from '../../shared/encoding'
@@ -53,17 +55,19 @@ const PLAINTEXT = new Uint8Array([
 const aadHex = contentAadHex(LABEL_FILE_KEY)
 
 const desktop = await aesGcmSealBytes(PLAINTEXT, KEY_HEX, aadHex)
-const crate = symmetricEncrypt(hexToBytes(KEY_HEX), PLAINTEXT, hexToBytes(aadHex))
+const { packed: crate, key: crateKey } = contentSeal('file-key', PLAINTEXT)
+const crateKeyHex = bytesToHex(crateKey)
 
 // Each side must already open the other's output before it is recorded.
 const same = (a: Uint8Array, b: Uint8Array) => bytesToHex(a) === bytesToHex(b)
-if (!same(await aesGcmOpenBytes(crate, KEY_HEX, aadHex), PLAINTEXT)) throw new Error('desktop cannot open the crate seal')
-if (!same(symmetricDecrypt(hexToBytes(KEY_HEX), desktop, hexToBytes(aadHex)), PLAINTEXT)) throw new Error('crate cannot open the desktop seal')
+if (!same(await aesGcmOpenBytes(crate, crateKeyHex, aadHex), PLAINTEXT)) throw new Error('desktop cannot open the crate seal')
+if (!same(contentOpen('file-key', hexToBytes(KEY_HEX), desktop), PLAINTEXT)) throw new Error('crate cannot open the desktop seal')
 
 writeFileSync(OUT, JSON.stringify({
   description: 'A file content layer sealed by the desktop and by the crate. See scripts/gen-file-content-vectors.ts.',
   label: LABEL_FILE_KEY,
   keyHex: KEY_HEX,
+  crateKeyHex,
   aadHex,
   plaintextHex: bytesToHex(PLAINTEXT),
   desktopCiphertextHex: bytesToHex(desktop),

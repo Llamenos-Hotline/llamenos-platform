@@ -87,19 +87,9 @@ const SKIP_FILES: &[(&str, &str)] = &[
 /// reviewer will see.
 const ALLOWED: &[(&str, &str, &str)] = &[
     (
-        "apps/worker/lib/crypto.ts",
-        "LABEL_CONTACT_ID",
-        "server-KEK at-rest encryption of a contact identifier (serverEncrypt), not an HPKE envelope",
-    ),
-    (
         "apps/worker/messaging/signal/queue.ts",
         "LABEL_CONTACT_ID",
         "Signal retry queue: server-KEK at-rest encryption and an HMAC lookup key, not an HPKE envelope",
-    ),
-    (
-        "apps/worker/messaging/signal/queue.ts",
-        "LABEL_MESSAGE",
-        "Signal retry queue: server-KEK at-rest encryption of the queued body, not an HPKE envelope",
     ),
     (
         "apps/desktop/src/crypto.rs",
@@ -423,5 +413,37 @@ fn the_tracked_bindings_expose_the_shape_api_and_nothing_older() {
                 "{rel} still exposes `{token}` — regenerate the bindings"
             );
         }
+    }
+}
+
+/// The server binding exports no raw HKDF or AEAD (#3620). A host that could
+/// call them would compose its own `info`, salt and AAD, which is how the
+/// contact seals ended up with a shared label and no record binding. Hosts seal
+/// through `ffi_server_seal` / `ffi_server_open`, which take a closed purpose and
+/// a required record id and own the rest.
+#[test]
+fn the_server_binding_exports_no_raw_hkdf_or_aead() {
+    for rel in [
+        "packages/crypto/src/ffi_server.rs",
+        "packages/crypto/ffi.ts",
+    ] {
+        let text = read(rel);
+        for token in [
+            "ffi_hkdf_sha256",
+            "ffi_aes256gcm_encrypt",
+            "ffi_aes256gcm_decrypt",
+            "hkdfSha256",
+            "symmetricEncrypt",
+            "symmetricDecrypt",
+        ] {
+            assert!(
+                !text.contains(token),
+                "{rel} exports {token}: the host must seal through the server-seal API"
+            );
+        }
+    }
+    let ts = read("packages/crypto/ffi.ts");
+    for needed in ["ffi_server_seal", "ffi_server_open"] {
+        assert!(ts.contains(needed), "ffi.ts lacks {needed}");
     }
 }

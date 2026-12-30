@@ -1,6 +1,5 @@
-import { hkdfSha256, hmacSha256 } from '@llamenos/crypto/ffi'
-import { hexToBytes, bytesToHex, utf8ToBytes } from '@shared/encoding'
-import { HMAC_MESSAGING_CONTACT_PREFIX, LABEL_MESSAGING_CONTACT_HUB_KEY } from '@shared/crypto-labels'
+import { messagingContactHash as crateMessagingContactHash } from '@llamenos/crypto/ffi'
+import { hexToBytes, bytesToHex } from '@shared/encoding'
 
 /**
  * The scope of a webhook that carries no `?hub=` — the only path that is not
@@ -8,26 +7,9 @@ import { HMAC_MESSAGING_CONTACT_PREFIX, LABEL_MESSAGING_CONTACT_HUB_KEY } from '
  */
 export const GLOBAL_MESSAGING_SCOPE = 'global'
 
-/** Per-scope keys, derived once. Holds the root key it was derived from so a different key is never answered from here. */
-const scopeKeys = new Map<string, { rootKey: string; key: Uint8Array }>()
-
-function scopeKey(hubId: string | undefined, messagingHashKey: string): Uint8Array {
-  const scope = hubId || GLOBAL_MESSAGING_SCOPE
-  const cached = scopeKeys.get(scope)
-  if (cached && cached.rootKey === messagingHashKey) return cached.key
-  const key = hkdfSha256(
-    hexToBytes(messagingHashKey),
-    new Uint8Array(0),
-    utf8ToBytes(`${LABEL_MESSAGING_CONTACT_HUB_KEY}:${scope}`),
-    32,
-  )
-  scopeKeys.set(scope, { rootKey: messagingHashKey, key })
-  return key
-}
-
 /**
  * The thread identity of a messaging contact:
- * HMAC(HKDF(MESSAGING_HASH_KEY, hubId), identifier).
+ * HMAC(HKDF(MESSAGING_HASH_KEY, hubId), identifier), derived by the crate.
  *
  * Deterministic, so a returning contact lands in the same thread; keyed per hub,
  * so the same contact in two hubs has two unrelated hashes and a hub's threads
@@ -46,7 +28,7 @@ export function messagingContactHash(
   messagingHashKey: string,
 ): string {
   return bytesToHex(
-    hmacSha256(scopeKey(hubId, messagingHashKey), utf8ToBytes(`${HMAC_MESSAGING_CONTACT_PREFIX}${identifier}`)),
+    crateMessagingContactHash(hexToBytes(messagingHashKey), hubId || GLOBAL_MESSAGING_SCOPE, identifier),
   )
 }
 

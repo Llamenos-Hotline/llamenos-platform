@@ -41,6 +41,7 @@ import { decryptFile, encryptFile, pickAddressedTo } from './file-crypto'
 interface FileContentVectors {
   label: string
   keyHex: string
+  crateKeyHex: string
   aadHex: string
   plaintextHex: string
   desktopCiphertextHex: string
@@ -60,10 +61,13 @@ describe('the file-content vectors', () => {
     expect(vectors.aadHex).toBe(shapeContentAadHexMock('file-key'))
   })
 
-  it.each(['desktopCiphertextHex', 'crateCiphertextHex'] as const)(
+  it.each([
+    ['desktopCiphertextHex', 'keyHex'],
+    ['crateCiphertextHex', 'crateKeyHex'],
+  ] as const)(
     'the desktop reader opens the %s to the file bytes',
-    async which => {
-      const opened = await aesGcmOpenBytes(hexToBytes(vectors[which]), vectors.keyHex, vectors.aadHex)
+    async (which, keyField) => {
+      const opened = await aesGcmOpenBytes(hexToBytes(vectors[which]), vectors[keyField], vectors.aadHex)
       expect(bytesToHex(opened)).toBe(vectors.plaintextHex)
       // n + nonce(12) + tag(16): the bytes, not an encoding of them.
       expect(vectors[which].length / 2).toBe(vectors.plaintextHex.length / 2 + 28)

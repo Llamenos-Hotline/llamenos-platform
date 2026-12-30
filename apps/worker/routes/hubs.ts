@@ -251,7 +251,7 @@ routes.post('/',
           await services.hubStorage.storeHubStorageCredentials({
             hubId: hub.id,
             accessKeyId: creds.accessKeyId,
-            encryptedSecretKey: encryptStorageCredential(creds.secretAccessKey, c.env.SERVER_KEK),
+            encryptedSecretKey: encryptStorageCredential(creds.secretAccessKey, hub.id, c.env.SERVER_KEK),
             policyName: creds.policyName,
             userName: creds.userName,
           })

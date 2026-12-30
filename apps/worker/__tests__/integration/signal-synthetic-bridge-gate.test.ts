@@ -114,7 +114,7 @@ async function seedPendingVoice(): Promise<string> {
     id,
     hubId: 'hub-1',
     bridgeUrl: BRIDGE_URL,
-    phoneNumber: encryptCredentials({ phoneNumber: PHONE }, HMAC_SECRET),
+    phoneNumber: encryptCredentials({ phoneNumber: PHONE }, { purpose: 'provider-registration', recordId: id }, HMAC_SECRET),
     method: 'voice',
     status: 'pending',
     attempts: 0,
