@@ -218,8 +218,10 @@ describe('gradle-retry.sh', () => {
     expect(r.invocations).toHaveLength(1)
     expect(r.out).toMatch(/::error title=[^:]*checksums are missing/)
     expect(r.out).toContain('scripts/ci/android-verification-metadata.sh')
-    expect(r.out).toContain('apps/android/README.md')
+    expect(r.out).toContain("'Changing a dependency' in apps/android/README.md")
     expect(r.out).not.toContain('compile, lint or configuration error')
+    const readme = readFileSync(join(import.meta.dir, '../../apps/android/README.md'), 'utf8')
+    expect(readme).toContain('\n## Changing a dependency\n')
   })
 
   test('a checksum that does not match is never answered with "regenerate" (#4259)', () => {
