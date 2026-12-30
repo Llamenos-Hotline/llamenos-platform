@@ -5,6 +5,7 @@ import io.mockk.mockk
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
@@ -212,17 +213,21 @@ class AdminRetentionRoutesTest {
     }
 
     @Test
-    fun `rows are never saved to a hub they were not read from`() = runTest(UnconfinedTestDispatcher()) {
+    fun `rows are never saved to a hub they were not read from`() = runTest {
+        // Queued rather than immediate: the hub can move before the screen's collector runs.
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         val vm = viewModel()
+        // The collector's first delivery resets the screen; let it happen before loading.
+        advanceUntilIdle()
         vm.loadRetentionSettings()
         advanceUntilIdle()
         vm.type("notes", "30")
 
-        // The hub has moved but the screen has not been told yet.
         server.hubFlow.value = "hub-b"
         vm.saveRetentionSettings()
-        advanceUntilIdle()
 
+        assertFalse("no save may start for hub A's rows", vm.uiState.value.isSavingRetention)
+        advanceUntilIdle()
         assertTrue(routes.seen().none { it.startsWith("PATCH") })
     }
 
