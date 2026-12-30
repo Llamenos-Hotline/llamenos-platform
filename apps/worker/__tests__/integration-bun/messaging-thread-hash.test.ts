@@ -701,11 +701,18 @@ describe("a provider's response body never reaches storage (#4260)", () => {
       await next()
     })
     app.route('/api/messaging', messaging)
+    // The router correlates a receipt with blast deliveries after it answers.
+    const afterResponse: Promise<unknown>[] = []
     const res = await app.request('/api/messaging/sms/webhook', {
       method: 'POST',
       body: new URLSearchParams({ MessageSid: externalId, MessageStatus: 'undelivered', ErrorCode: '30003', ErrorMessage: MARKER }),
+    }, undefined, {
+      waitUntil: (task: Promise<unknown>) => { afterResponse.push(task) },
+      passThroughOnException: () => {},
+      props: {},
     })
     expect(res.status, await res.clone().text()).toBe(200)
+    await Promise.all(afterResponse)
   }
 
   async function sendingBlast(sender: string): Promise<{ blastId: string; deliveryId: string }> {
@@ -736,8 +743,10 @@ describe("a provider's response body never reaches storage (#4260)", () => {
     }, refused.blastId, HUB_X)
     expect((await deliveryRow(refused.deliveryId)).error).toBe('provider-rejected:21211')
 
-    await services.blasts.markDeliverySent(refused.deliveryId, 'SM-blast-receipt')
-    await failureReceipt('SM-blast-receipt')
+    // Unique per run: the router remembers a delivery it has seen.
+    const sid = `SM-${crypto.randomUUID()}`
+    await services.blasts.markDeliverySent(refused.deliveryId, sid)
+    await failureReceipt(sid)
     expect((await deliveryRow(refused.deliveryId)).error).toBe('delivery-failed:30003')
 
     expect(await dumpDatabase()).not.toContain(MARKER)
@@ -747,16 +756,17 @@ describe("a provider's response body never reaches storage (#4260)", () => {
     await webhook(HUB_A, 'need help', '+15550101222')
     const [conversation] = await fresh.db.select().from(schema.conversations)
       .where(eq(schema.conversations.contactIdentifierHash, messagingContactHash('+15550101222', HUB_A, MESSAGING_HASH_KEY)))
+    const sid = `SM-${crypto.randomUUID()}`
     const message = await services.conversations.addMessage({
       conversationId: conversation!.id,
       direction: 'outbound',
       authorPubkey: 'a'.repeat(64),
-      externalId: 'SM-reply-receipt',
+      externalId: sid,
       status: 'sent',
       content: { format: CRYPTO_FORMAT_V2, plaintext: 'on my way' },
     })
 
-    await failureReceipt('SM-reply-receipt')
+    await failureReceipt(sid)
 
     const [row] = await fresh.db.select().from(schema.messages).where(eq(schema.messages.id, message.id))
     expect(row).toMatchObject({ status: 'failed', failureReason: 'delivery-failed:30003' })
