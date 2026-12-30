@@ -106,6 +106,13 @@ Entries are generated for each release, newest first, and versions follow
 - orphan report covers sealed (v2) file blobs (#4188)
 - an erased account stays erased after its user row is deleted; refuse audit appends for unknown actors (#4160)
 - every knope-versioned file is in the form knope writes back (#4198) (#4202)
+- every erasure outcome is audited after the rollback; envelope-revocation queue rotates and raises stalled jobs (#4204)
+- a refused status change shows why on the case screen (#4203)
+- keep the alerting webhook URL off curl's argv; tell self-hosters to rotate alerting credentials (#4190)
+- erasure outcome audit actions are in the category filter (#4211)
+- an envelope-revocation job is claimed atomically, so two instances never both take it (#4219)
+- trusted-proxy address list, Helm boolean check, null CORS origin, IPv6 webhook CIDRs (#4166)
+- an erased key is never created again; a purged hub's deleted users read as erased (#4185) (#4218)
 
 ### Security
 
