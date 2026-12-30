@@ -567,7 +567,7 @@ describe('createEntityRouter', () => {
           listResponseSchema: listSchema,
           itemResponseSchema: itemSchema,
           createBodySchema: createSchema,
-          auditEvents: { created: 'thingCreated' },
+          auditEvents: { created: 'tagCreated' },
         },
         { serviceMock: { list: vi.fn(), create: createSpy }, auditLogSpy: auditSpy },
       )
@@ -580,7 +580,7 @@ describe('createEntityRouter', () => {
 
       expect(auditSpy).toHaveBeenCalledOnce()
       // audit() calls auditService.log(event, actorPubkey, details, hubId)
-      expect(auditSpy.mock.calls[0][0]).toBe('thingCreated')
+      expect(auditSpy.mock.calls[0][0]).toBe('tagCreated')
     })
 
     it('does NOT emit audit when auditEvents.created is omitted', async () => {
@@ -619,7 +619,7 @@ describe('createEntityRouter', () => {
           listResponseSchema: listSchema,
           itemResponseSchema: itemSchema,
           updateBodySchema: updateSchema,
-          auditEvents: { updated: 'thingUpdated' },
+          auditEvents: { updated: 'tagUpdated' },
         },
         { serviceMock: { list: vi.fn(), update: updateSpy }, auditLogSpy: auditSpy },
       )
@@ -631,7 +631,7 @@ describe('createEntityRouter', () => {
       })
 
       expect(auditSpy).toHaveBeenCalledOnce()
-      expect(auditSpy.mock.calls[0][0]).toBe('thingUpdated')
+      expect(auditSpy.mock.calls[0][0]).toBe('tagUpdated')
     })
 
     it('emits audit with resource id for delete', async () => {
@@ -644,7 +644,7 @@ describe('createEntityRouter', () => {
           service: 'shifts',
           listResponseSchema: listSchema,
           itemResponseSchema: itemSchema,
-          auditEvents: { deleted: 'thingDeleted' },
+          auditEvents: { deleted: 'tagDeleted' },
         },
         { serviceMock: { list: vi.fn(), delete: deleteSpy }, auditLogSpy: auditSpy },
       )
@@ -652,7 +652,7 @@ describe('createEntityRouter', () => {
       await app.request('/test/res-1', { method: 'DELETE' })
 
       expect(auditSpy).toHaveBeenCalledOnce()
-      expect(auditSpy.mock.calls[0][0]).toBe('thingDeleted')
+      expect(auditSpy.mock.calls[0][0]).toBe('tagDeleted')
     })
   })
 })
