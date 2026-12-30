@@ -21,6 +21,7 @@ import type { Database } from '../../db'
 import { signalMessageQueue } from '../../db/schema'
 import { serverOpen, serverSeal } from '@llamenos/crypto/ffi'
 import { createLogger } from '../../lib/logger'
+import type { SendFailure } from '../send-failure'
 
 const logger = createLogger('signal-queue')
 
@@ -213,7 +214,7 @@ export class SignalMessageQueue {
    * Dead-letter a message at once, for a failure no retry can fix (the recipient
    * opted out). The reason stays on the row for the dead-letter view.
    */
-  async markDead(messageId: string, error: string): Promise<void> {
+  async markDead(messageId: string, error: SendFailure): Promise<void> {
     await this.db
       .update(signalMessageQueue)
       .set({ status: 'dead', lastError: error, updatedAt: new Date() })
@@ -224,7 +225,7 @@ export class SignalMessageQueue {
   /**
    * Mark a message as failed. If retries are exhausted, mark as dead-letter.
    */
-  async markFailed(messageId: string, error: string, currentRetryCount: number): Promise<void> {
+  async markFailed(messageId: string, error: SendFailure, currentRetryCount: number): Promise<void> {
     const nextRetryCount = currentRetryCount + 1
     const isDead = nextRetryCount >= this.maxRetries
 

@@ -79,6 +79,11 @@ Error: 422 { "code": "plaintext_for_sending_required" } -- external channel with
 // Nothing is sent or stored on a refusal. Without `sealed` (external channels) the server seals the
 // plaintext to the same readers (§2.7) and discards it. A send the provider does not accept is still
 // 201, stored with `status: "failed"` and `failureReason`.
+// `failureReason` is never a provider's error text (it can quote the recipient or the message). It is
+// a fixed code, optionally followed by `:` and the provider's error number (else the HTTP status of
+// its answer): provider-rejected | provider-unreachable | delivery-failed | media-unavailable |
+// invalid-recipient | recipient-unresolved | recipient-suppressed | rate-limited | not-configured |
+// send-failed. Blast deliveries and the Signal retry queue store the same codes.
 // `sealed` is checked before the carrier is handed anything and again when the message is stored. If a
 // claim, transfer or rotation stales it in between, an external-channel reply has already gone to the
 // carrier, so it is stored under the server's seal of `plaintextForSending` instead (201): the contact

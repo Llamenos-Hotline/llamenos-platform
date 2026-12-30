@@ -93,12 +93,12 @@ describe('TwilioWhatsAppClient', () => {
       mockFetch.mockResolvedValueOnce({
         ok: false,
         status: 400,
-        text: async () => '{"code": 21211, "message": "Invalid phone number"}',
+        json: async () => ({ code: 21211, message: 'Invalid phone number' }),
       })
 
       await expect(
         client.sendTextMessage('+1invalid', 'test'),
-      ).rejects.toThrow('Twilio WhatsApp send failed (400)')
+      ).rejects.toThrow('provider-rejected:21211')
     })
   })
 

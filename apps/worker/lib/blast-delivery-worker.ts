@@ -192,7 +192,7 @@ export async function processBlastBatch(deps: BlastDeliveryWorkerDeps, blastId: 
     if (!adapter) {
       await deps.blastsService.markDeliveryFailed(
         delivery.id,
-        `No adapter available for channel: ${channel}`,
+        'not-configured',
         delivery.attempts,
       )
       continue
@@ -215,7 +215,7 @@ export async function processBlastBatch(deps: BlastDeliveryWorkerDeps, blastId: 
     if (!recipientIdentifier) {
       await deps.blastsService.markDeliveryFailed(
         delivery.id,
-        'Could not resolve subscriber identifier',
+        'recipient-unresolved',
         delivery.attempts,
       )
       continue
@@ -245,17 +245,14 @@ export async function processBlastBatch(deps: BlastDeliveryWorkerDeps, blastId: 
       } else {
         await deps.blastsService.markDeliveryFailed(
           delivery.id,
-          result.error ?? 'Send failed',
+          result.error ?? 'send-failed',
           delivery.attempts,
         )
       }
     } catch (err) {
-      const errorMessage = err instanceof Error ? err.message : String(err)
-      await deps.blastsService.markDeliveryFailed(
-        delivery.id,
-        errorMessage,
-        delivery.attempts,
-      )
+      // Adapters answer a provider failure themselves; this is one of ours.
+      logger.error(`Blast ${blastId} delivery threw`, { error: err instanceof Error ? err.name : typeof err })
+      await deps.blastsService.markDeliveryFailed(delivery.id, 'send-failed', delivery.attempts)
     }
   }
 

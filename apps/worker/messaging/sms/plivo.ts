@@ -11,6 +11,7 @@ import type {
 } from '../adapter'
 import { receivingNumber } from '../hub-binding'
 import type { MessagingChannelType } from '@shared/types'
+import { caughtSendFailure, sendFailure } from '../send-failure'
 
 /**
  * PlivoSMSAdapter -- Plivo SMS implementation of MessagingAdapter.
@@ -96,16 +97,10 @@ export class PlivoSMSAdapter implements MessagingAdapter {
         return { success: true, externalId: messageUuid }
       }
 
-      const errorData = await res.json().catch(() => null) as { error?: string } | null
-      return {
-        success: false,
-        error: errorData?.error ?? `Plivo SMS API returned ${res.status}`,
-      }
+      // Plivo's refusal is a sentence with no error number: the HTTP status is its number.
+      return { success: false, error: sendFailure('provider-rejected', res.status) }
     } catch (err) {
-      return {
-        success: false,
-        error: err instanceof Error ? err.message : 'Unknown error sending Plivo SMS',
-      }
+      return { success: false, error: caughtSendFailure(err) }
     }
   }
 
@@ -130,16 +125,10 @@ export class PlivoSMSAdapter implements MessagingAdapter {
         return { success: true, externalId: messageUuid }
       }
 
-      const errorData = await res.json().catch(() => null) as { error?: string } | null
-      return {
-        success: false,
-        error: errorData?.error ?? `Plivo MMS API returned ${res.status}`,
-      }
+      // Plivo's refusal is a sentence with no error number: the HTTP status is its number.
+      return { success: false, error: sendFailure('provider-rejected', res.status) }
     } catch (err) {
-      return {
-        success: false,
-        error: err instanceof Error ? err.message : 'Unknown error sending Plivo media message',
-      }
+      return { success: false, error: caughtSendFailure(err) }
     }
   }
 

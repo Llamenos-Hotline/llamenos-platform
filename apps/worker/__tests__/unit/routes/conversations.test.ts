@@ -910,7 +910,7 @@ describe('conversations route', () => {
         channelType: 'signal',
       }))
       const addSpy = vi.fn().mockResolvedValue(msgRow({ id: 'msg-new' }))
-      const sendSpy = vi.fn().mockResolvedValue({ success: false, error: 'Signal bridge request failed: fetch failed' })
+      const sendSpy = vi.fn().mockResolvedValue({ success: false, error: 'provider-unreachable' })
       const adapterSpy = vi.fn().mockResolvedValue({ sendMessage: sendSpy })
 
       vi.spyOn(serviceFactories, 'getMessagingAdapterFromService').mockImplementation(adapterSpy)
@@ -934,7 +934,7 @@ describe('conversations route', () => {
       // The caller receives nothing, so the record must not claim otherwise.
       expect(addSpy).toHaveBeenCalledWith(expect.objectContaining({
         status: 'failed',
-        failureReason: 'Signal bridge request failed: fetch failed',
+        failureReason: 'provider-unreachable',
       }))
     })
 
@@ -970,7 +970,7 @@ describe('conversations route', () => {
       expect(res.status).toBe(201)
       expect(addSpy).toHaveBeenCalledWith(expect.objectContaining({
         status: 'failed',
-        failureReason: 'Signal is not configured',
+        failureReason: 'not-configured',
       }))
     })
 

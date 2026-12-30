@@ -58,7 +58,7 @@ async function markFailed(
     retryCount: number
     nextRetryAt: string | null
     lastError: string | null
-  }>(request, '/test-simulate/signal-queue/mark-failed', { messageId, error: 'Simulated bridge timeout' })
+  }>(request, '/test-simulate/signal-queue/mark-failed', { messageId })
   expect(httpStatus).toBe(200)
   return data
 }

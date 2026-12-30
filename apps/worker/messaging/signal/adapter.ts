@@ -21,6 +21,7 @@ import type {
 import { receivingNumber } from '../hub-binding'
 import { constantTimeEqual, hasWebhookSecret } from '../webhook-secret'
 import { safeFetch } from '../../lib/safe-fetch'
+import { caughtSendFailure, sendFailure } from '../send-failure'
 
 /**
  * SignalAdapter — MessagingAdapter implementation for the Signal channel.
@@ -166,11 +167,7 @@ export class SignalAdapter implements MessagingAdapter {
       })
 
       if (!response.ok) {
-        const errorText = await response.text()
-        return {
-          success: false,
-          error: `Signal bridge returned ${response.status}: ${errorText}`,
-        }
+        return { success: false, error: sendFailure('provider-rejected', response.status) }
       }
 
       const result = await response.json() as SignalSendResponse
@@ -179,10 +176,7 @@ export class SignalAdapter implements MessagingAdapter {
         externalId: String(result.timestamp),
       }
     } catch (err) {
-      return {
-        success: false,
-        error: `Signal bridge request failed: ${err instanceof Error ? err.message : String(err)}`,
-      }
+      return { success: false, error: caughtSendFailure(err) }
     }
   }
 
@@ -196,10 +190,7 @@ export class SignalAdapter implements MessagingAdapter {
       // Download the media from the provided URL
       const mediaResponse = await safeFetch(params.mediaUrl, { timeoutMs: 60_000, ssrfGuard: true })
       if (!mediaResponse.ok) {
-        return {
-          success: false,
-          error: `Failed to download media from ${params.mediaUrl}: ${mediaResponse.status}`,
-        }
+        return { success: false, error: sendFailure('media-unavailable', mediaResponse.status) }
       }
 
       const mediaBuffer = await mediaResponse.arrayBuffer()
@@ -227,11 +218,7 @@ export class SignalAdapter implements MessagingAdapter {
       })
 
       if (!response.ok) {
-        const errorText = await response.text()
-        return {
-          success: false,
-          error: `Signal bridge returned ${response.status}: ${errorText}`,
-        }
+        return { success: false, error: sendFailure('provider-rejected', response.status) }
       }
 
       const result = await response.json() as SignalSendResponse
@@ -240,10 +227,7 @@ export class SignalAdapter implements MessagingAdapter {
         externalId: String(result.timestamp),
       }
     } catch (err) {
-      return {
-        success: false,
-        error: `Signal media send failed: ${err instanceof Error ? err.message : String(err)}`,
-      }
+      return { success: false, error: caughtSendFailure(err) }
     }
   }
 
@@ -386,19 +370,12 @@ export class SignalAdapter implements MessagingAdapter {
       })
 
       if (!response.ok) {
-        const errorText = await response.text()
-        return {
-          success: false,
-          error: `Signal bridge returned ${response.status}: ${errorText}`,
-        }
+        return { success: false, error: sendFailure('provider-rejected', response.status) }
       }
 
       return { success: true }
     } catch (err) {
-      return {
-        success: false,
-        error: `Signal reaction send failed: ${err instanceof Error ? err.message : String(err)}`,
-      }
+      return { success: false, error: caughtSendFailure(err) }
     }
   }
 
@@ -427,19 +404,12 @@ export class SignalAdapter implements MessagingAdapter {
       })
 
       if (!response.ok) {
-        const errorText = await response.text()
-        return {
-          success: false,
-          error: `Signal bridge returned ${response.status}: ${errorText}`,
-        }
+        return { success: false, error: sendFailure('provider-rejected', response.status) }
       }
 
       return { success: true }
     } catch (err) {
-      return {
-        success: false,
-        error: `Signal receipt send failed: ${err instanceof Error ? err.message : String(err)}`,
-      }
+      return { success: false, error: caughtSendFailure(err) }
     }
   }
 }

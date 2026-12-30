@@ -440,7 +440,7 @@ export interface EncryptedMessage {
   status?: MessageDeliveryStatus   // delivery status (default: 'pending' for outbound)
   deliveredAt?: string             // ISO timestamp when delivered
   readAt?: string                  // ISO timestamp when read (if supported)
-  failureReason?: string           // error message for failed messages
+  failureReason?: string           // failure code for failed messages (messaging/send-failure.ts)
   retryCount?: number              // number of retry attempts
 }
 

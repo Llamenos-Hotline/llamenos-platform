@@ -34,7 +34,7 @@ describe('TwilioSMSAdapter — error handling (bug fixes)', () => {
       })
 
       expect(result.success).toBe(false)
-      expect(result.error).toBe('Network timeout')
+      expect(result.error).toBe('provider-unreachable')
     })
 
     it('returns failure result on non-Error thrown values', async () => {
@@ -47,7 +47,7 @@ describe('TwilioSMSAdapter — error handling (bug fixes)', () => {
       })
 
       expect(result.success).toBe(false)
-      expect(result.error).toBe('Unknown error sending Twilio SMS')
+      expect(result.error).toBe('provider-unreachable')
     })
   })
 
@@ -64,7 +64,7 @@ describe('TwilioSMSAdapter — error handling (bug fixes)', () => {
       })
 
       expect(result.success).toBe(false)
-      expect(result.error).toBe('DNS resolution failed')
+      expect(result.error).toBe('provider-unreachable')
     })
   })
 

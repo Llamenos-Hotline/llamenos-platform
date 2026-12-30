@@ -12,10 +12,11 @@
  * the caller marks its delivery or queue row terminally.
  */
 import type { MessagingAdapter, SendMessageParams, SendMediaParams, SendResult } from './adapter'
+import type { SendFailure } from './send-failure'
 import type { MessagingChannelType } from '@shared/types'
 
 /** The error a suppressed send reports — what a delivery, queue row or message shows as its reason. */
-export const SUPPRESSED_SEND_ERROR = 'recipient-suppressed: the recipient opted out (STOP)'
+export const SUPPRESSED_SEND_ERROR = 'recipient-suppressed' satisfies SendFailure
 
 /** What the backstop needs: whether a send to this recipient is refused (and, if so, record the refusal). */
 export interface OutboundSuppression {

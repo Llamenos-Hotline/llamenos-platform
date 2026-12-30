@@ -1,3 +1,4 @@
+import type { SendFailure } from './send-failure'
 import type { MessagingChannelType } from '@shared/types'
 import type { MessageDeliveryStatus } from '../types'
 
@@ -100,7 +101,7 @@ export interface SendMediaParams extends SendMessageParams {
 export interface SendResult {
   success: boolean
   externalId?: string
-  error?: string
+  error?: SendFailure
   /**
    * Set when the send was refused because the recipient opted out (see
    * `messaging/suppression-guard.ts`). Terminal: retrying cannot succeed and must
@@ -123,5 +124,5 @@ export interface MessageStatusUpdate {
   externalId: string           // provider's message ID
   status: MessageDeliveryStatus
   timestamp: string
-  failureReason?: string       // error message if status is 'failed'
+  failureReason?: SendFailure  // why, when status is 'failed'
 }

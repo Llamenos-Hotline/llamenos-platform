@@ -10,6 +10,7 @@ import type {
 } from './types'
 import { MIME_TO_META_TYPE } from './types'
 import { taggedUserId } from './identifier'
+import { ProviderSendError, sendFailure } from '../send-failure'
 
 const GRAPH_API_BASE = 'https://graph.facebook.com/v21.0'
 
@@ -249,8 +250,8 @@ export class MetaDirectClient {
     )
 
     if (!res.ok) {
-      const errorBody = await res.text()
-      throw new Error(`Meta send message failed (${res.status}): ${errorBody}`)
+      const body = await res.json().catch(() => null) as { error?: { code?: unknown } } | null
+      throw new ProviderSendError(sendFailure('provider-rejected', body?.error?.code, res.status))
     }
 
     return res.json() as Promise<MetaSendResponse>

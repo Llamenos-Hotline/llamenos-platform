@@ -11,6 +11,8 @@ import type {
 import { constantTimeEqual, hasWebhookSecret, missingWebhookSecretMessage } from '../webhook-secret'
 import { TelegramBotClient } from './client'
 import type { TelegramMessage, TelegramUpdate } from './types'
+import { caughtSendFailure, sendFailure } from '../send-failure'
+import type { TelegramSendOutcome } from './client'
 
 /**
  * The id a message is known by within its chat. An edit keeps the original's id, and
@@ -152,12 +154,12 @@ export class TelegramAdapter implements MessagingAdapter {
     try {
       const chatId = Number(params.recipientIdentifier)
       if (Number.isNaN(chatId)) {
-        return { success: false, error: 'Invalid Telegram chat ID (must be numeric)' }
+        return { success: false, error: 'invalid-recipient' }
       }
 
       const result = await this.client.sendMessage(chatId, params.body)
       if (!result.ok) {
-        return { success: false, error: result.error }
+        return { success: false, error: sendFailure('provider-rejected', result.errorCode) }
       }
 
       return {
@@ -165,10 +167,7 @@ export class TelegramAdapter implements MessagingAdapter {
         externalId: result.result ? String(result.result.message_id) : undefined,
       }
     } catch (err) {
-      return {
-        success: false,
-        error: `Telegram send failed: ${err instanceof Error ? err.message : String(err)}`,
-      }
+      return { success: false, error: caughtSendFailure(err) }
     }
   }
 
@@ -184,10 +183,10 @@ export class TelegramAdapter implements MessagingAdapter {
     try {
       const chatId = Number(params.recipientIdentifier)
       if (Number.isNaN(chatId)) {
-        return { success: false, error: 'Invalid Telegram chat ID (must be numeric)' }
+        return { success: false, error: 'invalid-recipient' }
       }
 
-      let result: { ok: boolean; result?: { message_id: number }; error?: string }
+      let result: TelegramSendOutcome
 
       if (params.mediaType.startsWith('image/')) {
         result = await this.client.sendPhoto(chatId, params.mediaUrl, params.body || undefined)
@@ -198,7 +197,7 @@ export class TelegramAdapter implements MessagingAdapter {
       }
 
       if (!result.ok) {
-        return { success: false, error: result.error }
+        return { success: false, error: sendFailure('provider-rejected', result.errorCode) }
       }
 
       return {
@@ -206,10 +205,7 @@ export class TelegramAdapter implements MessagingAdapter {
         externalId: result.result ? String(result.result.message_id) : undefined,
       }
     } catch (err) {
-      return {
-        success: false,
-        error: `Telegram media send failed: ${err instanceof Error ? err.message : String(err)}`,
-      }
+      return { success: false, error: caughtSendFailure(err) }
     }
   }
 
