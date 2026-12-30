@@ -1,10 +1,16 @@
 package org.llamenos.hotline.ui.admin
 
 import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.viewModelScope
 import io.mockk.mockk
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.job
+import kotlinx.coroutines.joinAll
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -118,13 +124,25 @@ class AdminRetentionRoutesTest {
     @After
     fun tearDown() {
         gate?.release?.countDown()
+        // Nothing may still be running when Main goes away, or it fails a later test.
+        runBlocking { viewModels.forEach { it.viewModelScope.coroutineContext.job.cancelAndJoin() } }
         Dispatchers.resetMain()
         server.shutdown()
     }
 
+    private val viewModels = mutableListOf<AdminViewModel>()
+
     private fun viewModel() = AdminViewModel(
         server.apiService, SavedStateHandle(), mockk(relaxed = true), NO_INVITES, mockk(relaxed = true), mockk(), server.activeHubState,
-    )
+    ).also { viewModels += it }
+
+    /** Answers the held request and waits for the coroutine that sent it, which the hub change cancelled. */
+    private suspend fun AdminViewModel.answerStale(held: Gate) {
+        val stale = viewModelScope.coroutineContext.job.children.filter { it.isCancelled }.toList()
+        assertTrue("the first hub's request is still out", stale.isNotEmpty())
+        held.release.countDown()
+        stale.joinAll()
+    }
 
     private fun AdminViewModel.days(): Map<String, String> =
         uiState.value.retentionCategories.associate { it.category.value to it.daysText }
@@ -229,6 +247,9 @@ class AdminRetentionRoutesTest {
         assertFalse("no save may start for hub A's rows", vm.uiState.value.isSavingRetention)
         advanceUntilIdle()
         assertTrue(routes.seen().none { it.startsWith("PATCH") })
+        // Only this test's scheduler can finish what it queued.
+        vm.viewModelScope.cancel()
+        advanceUntilIdle()
     }
 
     @Test
@@ -242,7 +263,7 @@ class AdminRetentionRoutesTest {
 
         server.hubFlow.value = "hub-b"
         vm.uiState.first { it.retentionCategories.isNotEmpty() }
-        held.release.countDown()
+        vm.answerStale(held)
 
         assertEquals("45", vm.days()["notes"])
         assertEquals("hub-b", vm.uiState.value.retentionHubId)
@@ -261,7 +282,7 @@ class AdminRetentionRoutesTest {
 
         server.hubFlow.value = "hub-b"
         vm.uiState.first { it.retentionHubId == "hub-b" }
-        held.release.countDown()
+        vm.answerStale(held)
 
         assertEquals("45", vm.days()["notes"])
         assertFalse(vm.uiState.value.isSavingRetention)
