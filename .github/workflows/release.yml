@@ -884,6 +884,8 @@ jobs:
           # The builder runs in its own container; the host network is what
           # lets it push to the candidate registry on localhost.
           driver-opts: network=host
+          # The default restores the buildx binary from the Actions cache (#3583).
+          cache-binary: false
 
       # GITHUB_TOKEN already carries `packages: write` from this job's
       # permissions block above, so — unlike the Docker Hub login it
@@ -927,8 +929,8 @@ jobs:
       # digest to GHCR. Nothing is built again, so the published image is the
       # tested one. (A second build is not: the Dockerfile re-fetches Debian's
       # release files on every build, and a cache hit is never guaranteed.)
-      # Until the gates pass, GHCR gets no tag or digest of this release; only
-      # the layer cache (`cache-to` below) is written, to `:buildcache`.
+      # Until the gates pass, GHCR gets no tag or digest of this release, and no
+      # layer cache is read or written at all (see `no-cache` below, #3583).
       #
       # BuildKit's own provenance attestation travels with the digest. Its
       # subject carries the candidate name; the signed attestation and the
@@ -947,28 +949,13 @@ jobs:
           target: app
           push: true
           tags: ${{ env.CANDIDATE }}:${{ needs.check.outputs.release_sha }}
-          # Registry-backed cache, not `type=gha`. `type=gha,mode=max` was
-          # the actual cause of every `docker-stable` failure on 0.19.14
-          # (run 35520224670, three consecutive attempts): `mode=max`
-          # exports every intermediate layer of this multi-stage build, and
-          # this repo's single Actions cache quota (10GB total, shared with
-          # docker.yml/ci.yml/security-audit.yml — see PR body) was pinned
-          # at its ceiling with 167 of 224 entries being `buildkit-blob-*`
-          # layers from this exact export. Purging those entries did not
-          # fix the underlying failure: the next `mode=max` export from any
-          # of the four workflows refills the same shared quota and
-          # reproduces `error writing layer blob: failed to reserve cache`.
-          # GHCR has no such shared/fixed quota, this job already
-          # authenticates to it (`Log in to GHCR` above) with `packages:
-          # write`, and moving here also means `docker-stable` no longer
-          # competes with docker.yml/ci.yml/security-audit.yml for the one
-          # shared Actions cache — see the PR body for why those three are
-          # deliberately NOT touched here (#902/#903 own CI caching
-          # strategy). `mode=max` is kept — worth it for a release build
-          # that includes the Rust crypto FFI compile — because registry
-          # storage isn't the resource that was exhausted.
-          cache-from: type=registry,ref=${{ steps.meta.outputs.image }}:buildcache
-          cache-to: type=registry,ref=${{ steps.meta.outputs.image }}:buildcache,mode=max
+          # Cold on purpose (#3583): no `cache-from`, no `cache-to`. A registry tag
+          # such as `:buildcache` is writable by any workflow that holds
+          # `packages: write`, and the Actions cache by a run on any branch, and
+          # nothing verifies a restored layer before the digest it produced is
+          # signed. So this build takes no layer on trust: `no-cache` also refuses
+          # a layer left in the runner's local BuildKit store.
+          no-cache: true
 
       # ── Pre-publish gate: the image must actually boot against PostgreSQL ──
       # CI's E2E jobs build this Dockerfile too, but only ever run it on CI
@@ -1025,6 +1012,9 @@ jobs:
           severity: 'CRITICAL,HIGH'
           ignore-unfixed: true
           exit-code: '1'
+          # The default restores the Trivy binary and its vulnerability DB from
+          # the Actions cache (#3583), and this scan gates the publish.
+          cache: false
 
       # The only step that puts a release tag on GHCR, and it copies rather
       # than builds. `--prefer-index=false` makes the copy byte-for-byte (the
