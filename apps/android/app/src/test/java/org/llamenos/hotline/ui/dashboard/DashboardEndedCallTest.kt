@@ -9,6 +9,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
@@ -57,6 +58,7 @@ class DashboardEndedCallTest {
     private lateinit var hold: EndedCallHold
     private var activeCalls: MutableMap<String, String> = mutableMapOf()
     private var providerHangupFails = false
+    private var activeCallsReadFails = false
     private lateinit var routes: MountedRoutes
     private lateinit var server: MountedServer
 
@@ -67,8 +69,10 @@ class DashboardEndedCallTest {
         hold = EndedCallHold()
         activeCalls = mutableMapOf()
         providerHangupFails = false
+        activeCallsReadFails = false
         routes = MountedRoutes(
             Route("GET", "/api/hubs/:hubId/calls/active") { call ->
+                if (activeCallsReadFails) return@Route json("""{"error":"Internal Server Error"}""", 500)
                 val body = activeCalls[call.params.getValue("hubId")]
                 json("""{"calls":[${body ?: ""}]}""")
             },
@@ -79,6 +83,11 @@ class DashboardEndedCallTest {
                 // The call is over once hung up: it is no longer listed.
                 activeCalls.remove(call.params.getValue("hubId"))
                 json("""{"ok":true}""")
+            },
+            Route("POST", "/api/hubs/:hubId/calls/:id/ban") { call ->
+                // The server answers 200 either way: a caller it could not disconnect stays listed.
+                if (!providerHangupFails) activeCalls.remove(call.params.getValue("hubId"))
+                json("""{"banned":true,"hungUp":${!providerHangupFails}}""")
             },
         )
         server = MountedServer(routes, activeHub = "hub-a")
@@ -203,6 +212,129 @@ class DashboardEndedCallTest {
 
         assertEquals("call-10", vm.uiState.value.currentCall?.id)
         assertNull("the call is still up: nothing to write up", vm.uiState.value.endedCall)
+    }
+
+    @Test
+    fun `a newer read that fails does not discard the older one that succeeded`() = runTest(UnconfinedTestDispatcher()) {
+        val vm = viewModel()
+        val reads = holdReads()
+        events.emit(AttributedHubEvent(hubId = "hub-a", event = LlamenosEvent.CallAnswered("call-11", me)))
+        events.emit(AttributedHubEvent(hubId = "hub-a", event = LlamenosEvent.CallUpdate("call-11", "in-progress")))
+
+        activeCallsReadFails = true
+        reads.deliver(1)
+        activeCallsReadFails = false
+        activeCalls["hub-a"] = inProgress("call-11", me)
+        reads.deliver(0)
+        advanceUntilIdle()
+
+        assertEquals("call-11", vm.uiState.value.currentCall?.id)
+    }
+
+    @Test
+    fun `my call ending before its first read returns still prompts me for its note`() = runTest(UnconfinedTestDispatcher()) {
+        val vm = viewModel()
+        val reads = holdReads()
+        activeCalls["hub-b"] = inProgress("call-12", me)
+        events.emit(AttributedHubEvent(hubId = "hub-b", event = LlamenosEvent.CallAnswered("call-12", me)))
+        events.emit(AttributedHubEvent(hubId = "hub-b", event = LlamenosEvent.CallEnded("call-12")))
+        reads.deliver(0)
+        advanceUntilIdle()
+
+        assertNull(vm.uiState.value.currentCall)
+        assertEquals(CallRef("call-12", "hub-b", "2026-10-26T10:00:00.000Z"), vm.uiState.value.endedCall)
+    }
+
+    @Test
+    fun `a newer empty read answering first does not lose the prompt of my short call`() = runTest(UnconfinedTestDispatcher()) {
+        val vm = viewModel()
+        val reads = holdReads()
+        events.emit(AttributedHubEvent(hubId = "hub-a", event = LlamenosEvent.CallAnswered("call-13", me)))
+        events.emit(AttributedHubEvent(hubId = "hub-a", event = LlamenosEvent.CallEnded("call-13")))
+        events.emit(AttributedHubEvent(hubId = "hub-a", event = LlamenosEvent.CallUpdate("call-13", "completed")))
+
+        reads.deliver(1)
+        activeCalls["hub-a"] = inProgress("call-13", me)
+        reads.deliver(0)
+        advanceUntilIdle()
+
+        assertNull(vm.uiState.value.currentCall)
+        assertEquals("call-13", vm.uiState.value.endedCall?.id)
+    }
+
+    @Test
+    fun `a late read does not bring back a prompt I dismissed`() = runTest(UnconfinedTestDispatcher()) {
+        val vm = viewModel()
+        val reads = holdReads()
+        activeCalls["hub-a"] = inProgress("call-14", me)
+        events.emit(AttributedHubEvent(hubId = "hub-a", event = LlamenosEvent.CallAnswered("call-14", me)))
+        events.emit(AttributedHubEvent(hubId = "hub-a", event = LlamenosEvent.CallUpdate("call-14", "in-progress")))
+        events.emit(AttributedHubEvent(hubId = "hub-a", event = LlamenosEvent.CallEnded("call-14")))
+        reads.deliver(0)
+        advanceUntilIdle()
+        assertEquals("call-14", vm.uiState.value.endedCall?.id)
+
+        vm.dismissEndedCall()
+        reads.deliver(1)
+        advanceUntilIdle()
+
+        assertNull(vm.uiState.value.endedCall)
+        assertNull(hold.held.value)
+    }
+
+    @Test
+    fun `a read in flight when I hang up does not bring the card back`() = runTest(UnconfinedTestDispatcher()) {
+        assertStaysEnded("call-15") { it.hangupCall() }
+    }
+
+    @Test
+    fun `a read in flight when I ban does not bring the card back`() = runTest(UnconfinedTestDispatcher()) {
+        assertStaysEnded("call-16") { it.banAndHangup(null) }
+    }
+
+    /** [end] the call I am on while a read of it is still on the wire, then let that read answer. */
+    private suspend fun TestScope.assertStaysEnded(callId: String, end: (DashboardViewModel) -> Unit) {
+        val vm = viewModel()
+        activeCalls["hub-a"] = inProgress(callId, me)
+        events.emit(AttributedHubEvent(hubId = "hub-a", event = LlamenosEvent.CallAnswered(callId, me)))
+        advanceUntilIdle()
+        assertNotNull(vm.uiState.value.currentCall)
+
+        val reads = holdReads()
+        events.emit(AttributedHubEvent(hubId = "hub-a", event = LlamenosEvent.CallUpdate(callId, "in-progress")))
+        server.apiService.ioDispatcher = UnconfinedTestDispatcher(testScheduler)
+        end(vm)
+        advanceUntilIdle()
+        assertNull(vm.uiState.value.currentCall)
+
+        // The held read was answered by the server before the call ended.
+        activeCalls["hub-a"] = inProgress(callId, me)
+        reads.deliver(0)
+        advanceUntilIdle()
+
+        assertNull("a call I ended never becomes live again", vm.uiState.value.currentCall)
+        assertEquals(callId, vm.uiState.value.endedCall?.id)
+    }
+
+    @Test
+    fun `a ban that could not disconnect the caller keeps the call and says so`() = runTest(UnconfinedTestDispatcher()) {
+        val vm = viewModel()
+        activeCalls["hub-a"] = inProgress("call-17", me)
+        events.emit(AttributedHubEvent(hubId = "hub-a", event = LlamenosEvent.CallAnswered("call-17", me)))
+        advanceUntilIdle()
+
+        providerHangupFails = true
+        vm.banAndHangup(null)
+        advanceUntilIdle()
+
+        assertEquals("the caller may still be connected", "call-17", vm.uiState.value.currentCall?.id)
+        assertEquals(R.string.calls_hangup_failed, vm.uiState.value.errorRes)
+        assertNull(vm.uiState.value.endedCall)
+
+        // It is still a live call, so the next read keeps its card.
+        events.emit(AttributedHubEvent(hubId = "hub-a", event = LlamenosEvent.CallUpdate("call-17", "in-progress")))
+        advanceUntilIdle()
+        assertEquals("call-17", vm.uiState.value.currentCall?.id)
     }
 
     /** Holds every request from here on until the test delivers it, so responses can be reordered. */
