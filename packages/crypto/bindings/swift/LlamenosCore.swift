@@ -564,6 +564,595 @@ fileprivate struct FfiConverterData: FfiConverterRustBuffer {
 }
 
 
+
+
+/**
+ * One file being downloaded.
+ */
+public protocol FileDownloadProtocol: AnyObject, Sendable {
+    
+    /**
+     * The ciphertext length of segment `i`: what its `GET` answers.
+     */
+    func ciphertextLen(i: UInt32) throws  -> UInt64
+    
+    /**
+     * End an in-order read: refuses a stream that stopped early
+     * (`file_truncated`) or whose plaintext is not the summary's hash
+     * (`plaintext_hash_mismatch`).
+     */
+    func finish() throws 
+    
+    /**
+     * `{plaintextSize, paddedSize, segments}`.
+     */
+    func layoutJson() throws  -> String
+    
+    /**
+     * Open segment `i` on its own (a range read).
+     */
+    func openAt(i: UInt32, ciphertext: Data) throws  -> Data
+    
+    /**
+     * Open the next segment of an in-order read; the answer is data, no padding.
+     */
+    func openNext(ciphertext: Data) throws  -> Data
+    
+    /**
+     * The sealed summary: `{name, mime, plaintext_size, plaintext_sha256, …}`.
+     */
+    func summaryJson() throws  -> String
+    
+}
+/**
+ * One file being downloaded.
+ */
+open class FileDownload: FileDownloadProtocol, @unchecked Sendable {
+    fileprivate let handle: UInt64
+
+    /// Used to instantiate a [FFIObject] without an actual handle, for fakes in tests, mostly.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public struct NoHandle {
+        public init() {}
+    }
+
+    // TODO: We'd like this to be `private` but for Swifty reasons,
+    // we can't implement `FfiConverter` without making this `required` and we can't
+    // make it `required` without making it `public`.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    required public init(unsafeFromHandle handle: UInt64) {
+        self.handle = handle
+    }
+
+    // This constructor can be used to instantiate a fake object.
+    // - Parameter noHandle: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    //
+    // - Warning:
+    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing handle the FFI lower functions will crash.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public init(noHandle: NoHandle) {
+        self.handle = 0
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public func uniffiCloneHandle() -> UInt64 {
+        return try! rustCall { uniffi_llamenos_core_fn_clone_filedownload(self.handle, $0) }
+    }
+    // No primary constructor declared for this class.
+
+    deinit {
+        if handle == 0 {
+            // Mock objects have handle=0 don't try to free them
+            return
+        }
+
+        try! rustCall { uniffi_llamenos_core_fn_free_filedownload(handle, $0) }
+    }
+
+    
+
+    
+    /**
+     * The ciphertext length of segment `i`: what its `GET` answers.
+     */
+open func ciphertextLen(i: UInt32)throws  -> UInt64  {
+    return try  FfiConverterUInt64.lift(try rustCallWithError(FfiConverterTypeCryptoError_lift) {
+    uniffi_llamenos_core_fn_method_filedownload_ciphertext_len(
+            self.uniffiCloneHandle(),
+        FfiConverterUInt32.lower(i),$0
+    )
+})
+}
+    
+    /**
+     * End an in-order read: refuses a stream that stopped early
+     * (`file_truncated`) or whose plaintext is not the summary's hash
+     * (`plaintext_hash_mismatch`).
+     */
+open func finish()throws   {try rustCallWithError(FfiConverterTypeCryptoError_lift) {
+    uniffi_llamenos_core_fn_method_filedownload_finish(
+            self.uniffiCloneHandle(),$0
+    )
+}
+}
+    
+    /**
+     * `{plaintextSize, paddedSize, segments}`.
+     */
+open func layoutJson()throws  -> String  {
+    return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeCryptoError_lift) {
+    uniffi_llamenos_core_fn_method_filedownload_layout_json(
+            self.uniffiCloneHandle(),$0
+    )
+})
+}
+    
+    /**
+     * Open segment `i` on its own (a range read).
+     */
+open func openAt(i: UInt32, ciphertext: Data)throws  -> Data  {
+    return try  FfiConverterData.lift(try rustCallWithError(FfiConverterTypeCryptoError_lift) {
+    uniffi_llamenos_core_fn_method_filedownload_open_at(
+            self.uniffiCloneHandle(),
+        FfiConverterUInt32.lower(i),
+        FfiConverterData.lower(ciphertext),$0
+    )
+})
+}
+    
+    /**
+     * Open the next segment of an in-order read; the answer is data, no padding.
+     */
+open func openNext(ciphertext: Data)throws  -> Data  {
+    return try  FfiConverterData.lift(try rustCallWithError(FfiConverterTypeCryptoError_lift) {
+    uniffi_llamenos_core_fn_method_filedownload_open_next(
+            self.uniffiCloneHandle(),
+        FfiConverterData.lower(ciphertext),$0
+    )
+})
+}
+    
+    /**
+     * The sealed summary: `{name, mime, plaintext_size, plaintext_sha256, …}`.
+     */
+open func summaryJson()throws  -> String  {
+    return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeCryptoError_lift) {
+    uniffi_llamenos_core_fn_method_filedownload_summary_json(
+            self.uniffiCloneHandle(),$0
+    )
+})
+}
+    
+
+    
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeFileDownload: FfiConverter {
+    typealias FfiType = UInt64
+    typealias SwiftType = FileDownload
+
+    public static func lift(_ handle: UInt64) throws -> FileDownload {
+        return FileDownload(unsafeFromHandle: handle)
+    }
+
+    public static func lower(_ value: FileDownload) -> UInt64 {
+        return value.uniffiCloneHandle()
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> FileDownload {
+        let handle: UInt64 = try readInt(&buf)
+        return try lift(handle)
+    }
+
+    public static func write(_ value: FileDownload, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFileDownload_lift(_ handle: UInt64) throws -> FileDownload {
+    return try FfiConverterTypeFileDownload.lift(handle)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFileDownload_lower(_ value: FileDownload) -> UInt64 {
+    return FfiConverterTypeFileDownload.lower(value)
+}
+
+
+
+
+
+
+/**
+ * One file being uploaded.
+ */
+public protocol FileUploadProtocol: AnyObject, Sendable {
+    
+    /**
+     * Sign the finished file: the `POST …/complete` body as JSON. Refused while
+     * a segment is unsealed (`file_truncated`) or when the bytes sealed are not
+     * the ones the summary's hash committed to (`plaintext_changed`). The
+     * handle is spent either way.
+     */
+    func finish() throws  -> String
+    
+    /**
+     * The `POST /hubs/:hubId/files` body, but for `parent`.
+     */
+    func initJson()  -> String
+    
+    /**
+     * How many plaintext bytes the next segment takes.
+     */
+    func nextDataLen() throws  -> UInt64
+    
+    /**
+     * The index of the next segment: the `i` of its `PUT`.
+     */
+    func nextIndex() throws  -> UInt32
+    
+    /**
+     * Seal the next segment from exactly `next_data_len` bytes; the answer is
+     * the ciphertext to `PUT`. Zeroized here once sealed.
+     */
+    func sealNext(data: Data) throws  -> Data
+    
+}
+/**
+ * One file being uploaded.
+ */
+open class FileUpload: FileUploadProtocol, @unchecked Sendable {
+    fileprivate let handle: UInt64
+
+    /// Used to instantiate a [FFIObject] without an actual handle, for fakes in tests, mostly.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public struct NoHandle {
+        public init() {}
+    }
+
+    // TODO: We'd like this to be `private` but for Swifty reasons,
+    // we can't implement `FfiConverter` without making this `required` and we can't
+    // make it `required` without making it `public`.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    required public init(unsafeFromHandle handle: UInt64) {
+        self.handle = handle
+    }
+
+    // This constructor can be used to instantiate a fake object.
+    // - Parameter noHandle: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    //
+    // - Warning:
+    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing handle the FFI lower functions will crash.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public init(noHandle: NoHandle) {
+        self.handle = 0
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public func uniffiCloneHandle() -> UInt64 {
+        return try! rustCall { uniffi_llamenos_core_fn_clone_fileupload(self.handle, $0) }
+    }
+    // No primary constructor declared for this class.
+
+    deinit {
+        if handle == 0 {
+            // Mock objects have handle=0 don't try to free them
+            return
+        }
+
+        try! rustCall { uniffi_llamenos_core_fn_free_fileupload(handle, $0) }
+    }
+
+    
+
+    
+    /**
+     * Sign the finished file: the `POST …/complete` body as JSON. Refused while
+     * a segment is unsealed (`file_truncated`) or when the bytes sealed are not
+     * the ones the summary's hash committed to (`plaintext_changed`). The
+     * handle is spent either way.
+     */
+open func finish()throws  -> String  {
+    return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeCryptoError_lift) {
+    uniffi_llamenos_core_fn_method_fileupload_finish(
+            self.uniffiCloneHandle(),$0
+    )
+})
+}
+    
+    /**
+     * The `POST /hubs/:hubId/files` body, but for `parent`.
+     */
+open func initJson() -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_llamenos_core_fn_method_fileupload_init_json(
+            self.uniffiCloneHandle(),$0
+    )
+})
+}
+    
+    /**
+     * How many plaintext bytes the next segment takes.
+     */
+open func nextDataLen()throws  -> UInt64  {
+    return try  FfiConverterUInt64.lift(try rustCallWithError(FfiConverterTypeCryptoError_lift) {
+    uniffi_llamenos_core_fn_method_fileupload_next_data_len(
+            self.uniffiCloneHandle(),$0
+    )
+})
+}
+    
+    /**
+     * The index of the next segment: the `i` of its `PUT`.
+     */
+open func nextIndex()throws  -> UInt32  {
+    return try  FfiConverterUInt32.lift(try rustCallWithError(FfiConverterTypeCryptoError_lift) {
+    uniffi_llamenos_core_fn_method_fileupload_next_index(
+            self.uniffiCloneHandle(),$0
+    )
+})
+}
+    
+    /**
+     * Seal the next segment from exactly `next_data_len` bytes; the answer is
+     * the ciphertext to `PUT`. Zeroized here once sealed.
+     */
+open func sealNext(data: Data)throws  -> Data  {
+    return try  FfiConverterData.lift(try rustCallWithError(FfiConverterTypeCryptoError_lift) {
+    uniffi_llamenos_core_fn_method_fileupload_seal_next(
+            self.uniffiCloneHandle(),
+        FfiConverterData.lower(data),$0
+    )
+})
+}
+    
+
+    
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeFileUpload: FfiConverter {
+    typealias FfiType = UInt64
+    typealias SwiftType = FileUpload
+
+    public static func lift(_ handle: UInt64) throws -> FileUpload {
+        return FileUpload(unsafeFromHandle: handle)
+    }
+
+    public static func lower(_ value: FileUpload) -> UInt64 {
+        return value.uniffiCloneHandle()
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> FileUpload {
+        let handle: UInt64 = try readInt(&buf)
+        return try lift(handle)
+    }
+
+    public static func write(_ value: FileUpload, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFileUpload_lift(_ handle: UInt64) throws -> FileUpload {
+    return try FfiConverterTypeFileUpload.lift(handle)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFileUpload_lower(_ value: FileUpload) -> UInt64 {
+    return FfiConverterTypeFileUpload.lower(value)
+}
+
+
+
+
+
+
+/**
+ * One file being verified as evidence (spec §5).
+ */
+public protocol FileVerifyProtocol: AnyObject, Sendable {
+    
+    /**
+     * The ciphertext length of segment `i`.
+     */
+    func ciphertextLen(i: UInt32) throws  -> UInt64
+    
+    /**
+     * Feed the next segment's stored ciphertext, in order.
+     */
+    func feed(ciphertext: Data) throws 
+    
+    /**
+     * The report as JSON: `{verified, failedStep, steps, uploaderKind,
+     * uploaderDevice}`. The handle is spent.
+     */
+    func finish() throws  -> String
+    
+    func segments() throws  -> UInt32
+    
+}
+/**
+ * One file being verified as evidence (spec §5).
+ */
+open class FileVerify: FileVerifyProtocol, @unchecked Sendable {
+    fileprivate let handle: UInt64
+
+    /// Used to instantiate a [FFIObject] without an actual handle, for fakes in tests, mostly.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public struct NoHandle {
+        public init() {}
+    }
+
+    // TODO: We'd like this to be `private` but for Swifty reasons,
+    // we can't implement `FfiConverter` without making this `required` and we can't
+    // make it `required` without making it `public`.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    required public init(unsafeFromHandle handle: UInt64) {
+        self.handle = handle
+    }
+
+    // This constructor can be used to instantiate a fake object.
+    // - Parameter noHandle: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    //
+    // - Warning:
+    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing handle the FFI lower functions will crash.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public init(noHandle: NoHandle) {
+        self.handle = 0
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public func uniffiCloneHandle() -> UInt64 {
+        return try! rustCall { uniffi_llamenos_core_fn_clone_fileverify(self.handle, $0) }
+    }
+    // No primary constructor declared for this class.
+
+    deinit {
+        if handle == 0 {
+            // Mock objects have handle=0 don't try to free them
+            return
+        }
+
+        try! rustCall { uniffi_llamenos_core_fn_free_fileverify(handle, $0) }
+    }
+
+    
+
+    
+    /**
+     * The ciphertext length of segment `i`.
+     */
+open func ciphertextLen(i: UInt32)throws  -> UInt64  {
+    return try  FfiConverterUInt64.lift(try rustCallWithError(FfiConverterTypeCryptoError_lift) {
+    uniffi_llamenos_core_fn_method_fileverify_ciphertext_len(
+            self.uniffiCloneHandle(),
+        FfiConverterUInt32.lower(i),$0
+    )
+})
+}
+    
+    /**
+     * Feed the next segment's stored ciphertext, in order.
+     */
+open func feed(ciphertext: Data)throws   {try rustCallWithError(FfiConverterTypeCryptoError_lift) {
+    uniffi_llamenos_core_fn_method_fileverify_feed(
+            self.uniffiCloneHandle(),
+        FfiConverterData.lower(ciphertext),$0
+    )
+}
+}
+    
+    /**
+     * The report as JSON: `{verified, failedStep, steps, uploaderKind,
+     * uploaderDevice}`. The handle is spent.
+     */
+open func finish()throws  -> String  {
+    return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeCryptoError_lift) {
+    uniffi_llamenos_core_fn_method_fileverify_finish(
+            self.uniffiCloneHandle(),$0
+    )
+})
+}
+    
+open func segments()throws  -> UInt32  {
+    return try  FfiConverterUInt32.lift(try rustCallWithError(FfiConverterTypeCryptoError_lift) {
+    uniffi_llamenos_core_fn_method_fileverify_segments(
+            self.uniffiCloneHandle(),$0
+    )
+})
+}
+    
+
+    
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeFileVerify: FfiConverter {
+    typealias FfiType = UInt64
+    typealias SwiftType = FileVerify
+
+    public static func lift(_ handle: UInt64) throws -> FileVerify {
+        return FileVerify(unsafeFromHandle: handle)
+    }
+
+    public static func lower(_ value: FileVerify) -> UInt64 {
+        return value.uniffiCloneHandle()
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> FileVerify {
+        let handle: UInt64 = try readInt(&buf)
+        return try lift(handle)
+    }
+
+    public static func write(_ value: FileVerify, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFileVerify_lift(_ handle: UInt64) throws -> FileVerify {
+    return try FfiConverterTypeFileVerify.lift(handle)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFileVerify_lower(_ value: FileVerify) -> UInt64 {
+    return FfiConverterTypeFileVerify.lower(value)
+}
+
+
+
+
 /**
  * An active device's format-2 encryption key, as the `user_init` or
  * `device_add` that named it says. Fixed for the device's life.
@@ -4071,6 +4660,43 @@ public func mobileExportWakeKeyHex()throws  -> String  {
 })
 }
 /**
+ * Open a served file (`GET /hubs/:hubId/files/:fileId`, passed whole). Refused
+ * when no header is one this device can open, or the row's layout, hub or id is
+ * not the one the sealed summary and content key are bound to.
+ */
+public func mobileFileDownloadBegin(fileJson: String)throws  -> FileDownload  {
+    return try  FfiConverterTypeFileDownload_lift(try rustCallWithError(FfiConverterTypeCryptoError_lift) {
+    uniffi_llamenos_core_fn_func_mobile_file_download_begin(
+        FfiConverterString.lower(fileJson),$0
+    )
+})
+}
+/**
+ * Start an upload: `request_json` is `{hub, fileId, name, mime, caption?,
+ * plaintextSize, plaintextSha256, groups, threads?}`, with `plaintextSha256`
+ * the hash of the whole source (a first pass over it). The file is minted here:
+ * its content key is drawn and sealed in the crate and never crosses to Swift
+ * or Kotlin.
+ */
+public func mobileFileUploadBegin(requestJson: String)throws  -> FileUpload  {
+    return try  FfiConverterTypeFileUpload_lift(try rustCallWithError(FfiConverterTypeCryptoError_lift) {
+    uniffi_llamenos_core_fn_func_mobile_file_upload_begin(
+        FfiConverterString.lower(requestJson),$0
+    )
+})
+}
+/**
+ * Start verifying a served file. The answer of `finish` names the first of the
+ * five steps that failed.
+ */
+public func mobileFileVerifyBegin(fileJson: String)throws  -> FileVerify  {
+    return try  FfiConverterTypeFileVerify_lift(try rustCallWithError(FfiConverterTypeCryptoError_lift) {
+    uniffi_llamenos_core_fn_func_mobile_file_verify_begin(
+        FfiConverterString.lower(fileJson),$0
+    )
+})
+}
+/**
  * Generate a new device keypair, encrypt with PIN, load into mobile state.
  * Returns the EncryptedDeviceKeys blob for persistent storage.
  */
@@ -4890,6 +5516,15 @@ private let initializationResult: InitializationResult = {
     if (uniffi_llamenos_core_checksum_func_mobile_export_wake_key_hex() != 57742) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_llamenos_core_checksum_func_mobile_file_download_begin() != 65301) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_llamenos_core_checksum_func_mobile_file_upload_begin() != 47215) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_llamenos_core_checksum_func_mobile_file_verify_begin() != 18582) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_llamenos_core_checksum_func_mobile_generate_and_load() != 51176) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -5041,6 +5676,51 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_llamenos_core_checksum_func_member_key_fingerprint() != 45134) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_llamenos_core_checksum_method_filedownload_ciphertext_len() != 3335) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_llamenos_core_checksum_method_filedownload_finish() != 16579) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_llamenos_core_checksum_method_filedownload_layout_json() != 41027) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_llamenos_core_checksum_method_filedownload_open_at() != 4761) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_llamenos_core_checksum_method_filedownload_open_next() != 55224) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_llamenos_core_checksum_method_filedownload_summary_json() != 58199) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_llamenos_core_checksum_method_fileupload_finish() != 23219) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_llamenos_core_checksum_method_fileupload_init_json() != 35820) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_llamenos_core_checksum_method_fileupload_next_data_len() != 7080) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_llamenos_core_checksum_method_fileupload_next_index() != 56453) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_llamenos_core_checksum_method_fileupload_seal_next() != 23000) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_llamenos_core_checksum_method_fileverify_ciphertext_len() != 44419) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_llamenos_core_checksum_method_fileverify_feed() != 24211) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_llamenos_core_checksum_method_fileverify_finish() != 43817) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_llamenos_core_checksum_method_fileverify_segments() != 47319) {
         return InitializationResult.apiChecksumMismatch
     }
 

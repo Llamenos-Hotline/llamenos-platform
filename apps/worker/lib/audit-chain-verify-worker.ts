@@ -6,7 +6,7 @@
  * failure is recorded as an `audit_chain_broken` security event (no user
  * attached — it is about the server's own log) and logged at error level.
  */
-import type { AuditService } from '../services/audit'
+import { PLATFORM_AUDIT_CHAIN_KEY, type AuditService } from '../services/audit'
 import type { IdentityService } from '../services/identity'
 import { createLogger } from './logger'
 import { trackWorkerTick, WORKER_TICK_INTERVAL_MS } from '../metrics/worker-liveness'
@@ -44,7 +44,7 @@ export async function verifyAllAuditChains(opts: AuditChainVerifyWorkerOpts): Pr
   let failed = 0
 
   for (const hubId of chains) {
-    const chainKey = hubId ?? 'platform'
+    const chainKey = hubId ?? PLATFORM_AUDIT_CHAIN_KEY
     try {
       const result = await opts.auditService.verifyFullChain(hubId ?? undefined)
       if (result.valid) {

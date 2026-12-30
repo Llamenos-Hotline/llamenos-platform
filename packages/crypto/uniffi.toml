@@ -5,3 +5,8 @@ generate_immutable_records = true
 [bindings.kotlin]
 package_name = "org.llamenos.core"
 generate_immutable_records = true
+# The default JVM cleaner helper probes java.lang.ref.Cleaner via Class.forName,
+# which Android lint cannot see through: it flags Cleaner.create() as NewApi
+# (API 33) against minSdk 26. android_cleaner selects the SDK_INT-gated helper
+# instead — SystemCleaner on API 34+, the JNA cleaner below that.
+android_cleaner = true
