@@ -7,12 +7,12 @@ against the same source produces byte-identical output. Do not hand-edit; regene
 
 | Verdict | Count |
 |---|---|
-| BOUND | 416 |
-| N/A | 231 |
-| UNRESOLVED | 157 |
+| BOUND | 422 |
+| N/A | 233 |
+| UNRESOLVED | 161 |
 | NO_SERVER_ROUTE | 2 |
 
-Client functions analyzed: **403**
+Client functions analyzed: **409**
 Server mount targets that could not be statically resolved: **0**
 
 ## Per-function bindings
@@ -343,6 +343,12 @@ Server mount targets that could not be statically resolved: **0**
 | `updateHubRole` | src/client/lib/api/roles.ts:48 | PATCH | `/settings/roles/:param` | BOUND | BOUND |  |
 | `deleteHubRole` | src/client/lib/api/roles.ts:55 | DELETE | `/settings/roles/:param` | N/A | BOUND |  |
 | `getPermissionsCatalog` | src/client/lib/api/roles.ts:59 | GET | `/settings/permissions` | N/A | BOUND |  |
+| `initSealedFile` | src/client/lib/api/sealed-files.ts:11 | POST | `/files` | BOUND | BOUND |  |
+| `completeSealedFile` | src/client/lib/api/sealed-files.ts:16 | POST | `/files/:param/complete` | BOUND | BOUND |  |
+| `getSealedFile` | src/client/lib/api/sealed-files.ts:21 | GET | `/files/:param` | N/A | BOUND |  |
+| `deleteSealedFile` | src/client/lib/api/sealed-files.ts:26 | DELETE | `/files/:param` | N/A | BOUND |  |
+| `putSealedSegment` | src/client/lib/api/sealed-files.ts:34 | GET | `?` | UNRESOLVED | UNRESOLVED | no request() call in function body (custom fetch, pure helper, or delegates elsewhere) |
+| `getSealedSegment` | src/client/lib/api/sealed-files.ts:39 | GET | `?` | UNRESOLVED | UNRESOLVED | no request() call in function body (custom fetch, pure helper, or delegates elsewhere) |
 | `getSetupState` | src/client/lib/api/setup.ts:8 | GET | `/setup/state` | N/A | BOUND |  |
 | `saveSetupDraft` | src/client/lib/api/setup.ts:13 | PUT | `/setup/state` | UNRESOLVED | BOUND | server validates/returns a schema here but no client type could be statically determined<br>body is constructed from an inline object literal or non-identifier expression — no single declared body type |
 | `completeSetup` | src/client/lib/api/setup.ts:27 | POST | `/setup/complete` | UNRESOLVED | BOUND | server validates/returns a schema here but no client type could be statically determined<br>body is constructed from an inline object literal or non-identifier expression — no single declared body type |

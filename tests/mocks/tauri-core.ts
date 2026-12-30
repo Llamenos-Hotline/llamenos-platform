@@ -1221,6 +1221,24 @@ const commands: Record<TauriIpcCommand | MockOnlyCommand, CommandHandler> = {
   v2_open_tier: (a) => mockV2Step(mockKeyringUser(), { op: 'openTier', ...(JSON.parse(a.requestJson as string) as Record<string, unknown>) })
     .then(answer => Array.from(hexToBytes((answer as { plaintextHex: string }).plaintextHex))),
 
+  // v2 files (#3245) run in a Rust-side session that holds the file's content
+  // key and a position in the stream. The mock's keyring is stateless across calls
+  // (each step carries a snapshot to the dev server), so it has no session to hold:
+  // a spec that drives a file upload, read or verification through this build
+  // fails here, loudly, rather than pass against an invented stand-in.
+  file_upload_begin: noFileSessionMock('file_upload_begin'),
+  file_upload_next: noFileSessionMock('file_upload_next'),
+  file_upload_seal_next: noFileSessionMock('file_upload_seal_next'),
+  file_upload_finish: noFileSessionMock('file_upload_finish'),
+  file_download_begin: noFileSessionMock('file_download_begin'),
+  file_download_open_next: noFileSessionMock('file_download_open_next'),
+  file_download_open_at: noFileSessionMock('file_download_open_at'),
+  file_download_finish: noFileSessionMock('file_download_finish'),
+  file_verify_begin: noFileSessionMock('file_verify_begin'),
+  file_verify_feed: noFileSessionMock('file_verify_feed'),
+  file_verify_finish: noFileSessionMock('file_verify_finish'),
+  file_session_close: noFileSessionMock('file_session_close'),
+
   recovery_approval_sign_from_state: async (a) => {
     const secrets = requireSecrets()
     const approval = JSON.parse(a.approvalJson as string) as UnsignedRecoveryApproval
@@ -2077,6 +2095,12 @@ if (typeof window !== 'undefined' && import.meta.env.PLAYWRIGHT_TEST) {
 }
 
 // ── Public API ────────────────────────────────────────────────────────
+
+function noFileSessionMock(cmd: string): CommandHandler {
+  return () => {
+    throw new Error(`${cmd}: the mocked IPC build has no v2 file session (it runs in the Rust shell); a file flow cannot be driven through it`)
+  }
+}
 
 export async function invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
   // `commands` is keyed by the closed TauriIpcCommand | MockOnlyCommand union
