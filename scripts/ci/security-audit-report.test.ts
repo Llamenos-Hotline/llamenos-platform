@@ -112,6 +112,13 @@ describe('a red scheduled run opens an issue', () => {
     expect(posted).not.toContain('a warning is not a failure')
   })
 
+  test('a failure list too long for an issue is cut, not dropped', () => {
+    const { calls, posted } = run('report', { annotations: Array.from({ length: 40 }, (_, i) => `${i} ${'x'.repeat(4000)}`) })
+    expect(calls).toContain('issue create')
+    expect(posted.length).toBeLessThan(65_536) // GitHub's body limit
+    expect(posted).toContain('<!-- scheduled-audit-signature:')
+  })
+
   test('an unchanged failure adds no comment; a new one does', () => {
     const first = run('report', { annotations: ['one'] })
     const open = [{ number: 42, title: ISSUE_TITLE }]

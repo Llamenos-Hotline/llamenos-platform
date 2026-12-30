@@ -81,7 +81,8 @@ jobs:
             echo "**Commit:** \`$SHA\`  "
             echo "**Run:** $RUN_URL"
             echo
-            printf '%s\n' "$FAILURES" | head -c 50000
+            # Cut by expansion: a pipe into `head` dies of SIGPIPE under pipefail.
+            printf '%s\n' "${FAILURES:0:50000}"
             echo
             echo "This is a detector, not a gate: it blocks nothing. It closes itself when a later scheduled run is green."
             echo "$SIGNATURE"

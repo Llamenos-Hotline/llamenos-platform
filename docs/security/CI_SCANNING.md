@@ -1,6 +1,8 @@
 # CI Security Scanning — What Actually Runs
 
-**Last updated:** 2026-12-22 (#3924 added the Ansible Compose templates to the
+**Last updated:** 2026-12-30 (#3587: the scheduled security audit runs the
+dependency-audit script over every tree, third-party image pins are scanned
+daily, and a red scheduled run opens an issue; #3924 added the Ansible Compose templates to the
 config scan; #3920 made the config scan read every Dockerfile
 and Compose file, and the raw-label scan fail when it cannot read its input;
 #3921 extended the required dependency audit to Rust, Ruby, Python and Swift;
@@ -20,11 +22,13 @@ exactly `ci-status`, `gitleaks`, `CodeQL`,
 | gitleaks | `secret-scan.yml` `gitleaks` | commit range (or full history) | push to main, PR opened/synchronize, `merge_group` | yes (`gitleaks`) |
 | Dependency audit, per change | `ci.yml` `audit` | every tracked lockfile (table below), by scope (shipped vs tooling) | every code change; docs-only skips | via `ci-status` |
 | Dependency audit, scheduled | `audit.yml` | the same lockfiles, plus the `audit-deadline` tracking issues | daily, dispatch | no |
-| `bun audit`, `cargo audit`, `cargo deny` | `security-audit.yml` | JS and Rust dependency trees | daily; push/PR on manifests, lockfiles, Dockerfiles, Compose files, `deploy/docker/**`; dispatch; skips release PRs | no |
+| Dependency audit (the same script) | `security-audit.yml` `dependency-audit` | the same lockfiles | daily, push to main on the paths below, dispatch; never on a PR | no |
+| `cargo audit`, `cargo deny` | `security-audit.yml` | Rust dependency trees, licences, bans, sources | daily; push/PR on manifests, lockfiles, Dockerfiles, Compose files, `deploy/docker/**`; dispatch; skips release PRs | no |
 | Trivy config scan | `security-audit.yml` `dockerfile-scan` | every tracked Dockerfile (`scripts/ci/check-container-configs.ts`) | same as above | no |
 | KICS Compose scan | the same job and script | every tracked Compose file: any YAML with a top-level `services:`, or named `docker-compose*` | same as above | no |
 | KICS Compose template scan | the same job and script | every tracked Ansible Compose template, as Ansible renders it: any `*.j2` in a `compose/` directory, named `docker-compose*`, or with a top-level `services:` | same as above | no |
 | Trivy image scan | `security-audit.yml` `image-scan` | the `app`, `static` and `build` images | same as above | no |
+| Trivy pinned-image scan | `security-audit.yml` `pinned-image-scan` (`scripts/ci/scan-pinned-images.sh`) | every third-party image Compose, Ansible and Helm pin, by digest | daily, dispatch | no |
 | Trivy release gate | `release.yml` `docker-stable` | the exact release image, before anything is published | release dispatch on main | gates publish, not merge |
 | Crypto guardrails (gate) | `ci.yml` `crypto-guardrails` | raw crypto-label literals in every tracked TS/Rust/Swift/Kotlin file that is not test code (`scripts/ci/check-raw-crypto-labels.ts`); pinned-index snapshots against the merge base | every non-docs change | via `ci-status` |
 | Crypto guardrails (warn) | `security-audit.yml` `crypto-guardrails` | `unwrap()`, non-`OsRng` RNG, hardcoded keys in the crypto crate | daily, dispatch | no |
@@ -32,9 +36,25 @@ exactly `ci-status`, `gitleaks`, `CodeQL`,
 Gates: the config scans (Trivy and KICS) fail on CRITICAL/HIGH
 misconfigurations, and list MEDIUM and lower without failing; image scans fail
 on fixable CRITICAL (any package) and fixable OS-package HIGH/CRITICAL; the
-release gate fails on fixable CRITICAL/HIGH. CodeQL suites and exclusions:
+release gate fails on fixable CRITICAL/HIGH; the pinned-image scan fails on a
+fixable CRITICAL, or an image it cannot scan, and lists fixable HIGH. CodeQL suites and exclusions:
 `.github/codeql/codeql-config.yml`. Audit policy and the dated allowlist:
 `scripts/ci/audit-policy.ts`, `.github/ci/audit-allowlist.txt`.
+
+## Who hears about a red scheduled run
+
+`security-audit-report.yml` watches `security-audit.yml` and `audit.yml`. A
+failed or cancelled **scheduled** run opens one `ci`-labelled issue per workflow,
+carrying each failed job's error annotations, and comments when they change; the
+next green scheduled run closes it.
+
+An image pin does not move by itself. The pinned-image scan is how a fix is
+heard of: move the tag or digest at every site that names it
+(`scripts/update-image-digests.sh`). `deploy/ansible/ci-guards/image-digests.toml`
+fails CI when one tag means two digests across Compose, Ansible and Helm.
+
+Dependabot proposes no JavaScript updates here: it has no security updates for
+Bun, so the daily dependency audit is the detector for those lockfiles.
 
 ## What the dependency audit reads
 
@@ -44,6 +64,7 @@ release gate fails on fixable CRITICAL/HIGH. CodeQL suites and exclusions:
 | `packages/crypto/Cargo.lock`, `apps/desktop/Cargo.lock` | `cargo-deny`, `deny.toml`, all features, `--locked` | everything but dev-dependencies (build dependencies count) |
 | `apps/ios/Gemfile.lock`, `apps/android/Gemfile.lock` | `osv-scanner` | none: Fastlane tooling |
 | `deploy/ansible/requirements.txt` | `osv-scanner` | none: the operator's Ansible controller |
+| `.github/scripts/verify-release-live/requirements.txt` | `osv-scanner` | none: the live-release check, run in CI |
 | `apps/ios/Package.resolved` | `osv-scanner`, pins with a version only | all |
 | `scripts/ci/kotlin-sast/requirements.txt` | `osv-scanner` | none: the Kotlin SAST scanner, run in CI |
 
