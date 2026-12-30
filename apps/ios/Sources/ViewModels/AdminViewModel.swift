@@ -1667,8 +1667,11 @@ struct AppRetentionCategory: Identifiable, Sendable {
     /// What the field holds: the only thing a save reads.
     var daysText: String
 
-    /// Nil while the field is not a whole number.
-    var days: Int? { Int(daysText) }
+    /// Nil while the field is not a whole number. A number pad types the region's own digits,
+    /// which `Int(_:)` alone does not read.
+    var days: Int? {
+        Int(daysText.map { character in character.wholeNumberValue.map { "\($0)" } ?? String(character) }.joined())
+    }
     var isChanged: Bool { days.map { $0 != storedDays } ?? false }
 
     /// The screen's rows for what a hub holds, in an order a save does not reshuffle.

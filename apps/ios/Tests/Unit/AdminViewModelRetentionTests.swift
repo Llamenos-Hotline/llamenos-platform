@@ -90,6 +90,17 @@ final class AdminViewModelRetentionTests: XCTestCase {
         XCTAssertTrue(RetentionServerURLProtocol.patchBodies.isEmpty)
     }
 
+    func testANumberTypedInTheRegionsOwnDigitsIsANumber() async throws {
+        let (viewModel, _) = try makeViewModel()
+        await viewModel.loadRetentionSettings()
+
+        type(viewModel, "notes", "١٢٠")
+        await viewModel.saveRetentionSettings()
+
+        XCTAssertNil(viewModel.errorMessage)
+        XCTAssertEqual(RetentionServerURLProtocol.days("hub-1", "notes"), 120)
+    }
+
     func testRowsAreNeverSavedToAHubTheyWereNotReadFor() async throws {
         let (viewModel, hubContext) = try makeViewModel()
         await viewModel.loadRetentionSettings()
