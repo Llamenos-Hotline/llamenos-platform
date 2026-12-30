@@ -100,7 +100,9 @@ FLEET_RELEASE_FREEZE_FILE=$HOME/.llamenos-release-freeze
 
 **Set it** with `touch ~/.llamenos-release-freeze`; **lift it** by removing the
 file. The file is looked for at every arm, so both take effect at once,
-including on a pass already running. Its contents are not read.
+including on a pass already running. Its contents are not read. The
+`llamenos-fleet` wrapper is what loads `~/.llamenos-fleet/env`: a fleet command
+run as `bun run fleet …` sees the setting only if your shell exports it.
 
 While it is set:
 

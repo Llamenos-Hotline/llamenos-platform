@@ -319,7 +319,7 @@ describe('runQueueFeedWith — the pass', () => {
     expect(renderQueueFeed(result)).toContain('release freeze set: FILE=/srv/freeze exists')
   })
 
-  it('a freeze set during a pass stops it before any write — no label, no re-queue record, no arm (#4266)', async () => {
+  it('a freeze set during a pass stops it before any write — no label, no arm (#4266)', async () => {
     let frozen = false
     const writes: string[] = []
     const result = await runQueueFeedWith(mkDeps({
@@ -329,7 +329,6 @@ describe('runQueueFeedWith — the pass', () => {
       // Lands after the pass started, on the last read before the writes.
       platformFlags: async () => { frozen = true; return { ...NO_FLAGS, backend: true } },
       addQueueClearedLabel: async () => { writes.push('label') },
-      postPrComment: async () => { writes.push('comment') },
       enableAutoMerge: async () => { writes.push('arm') },
     }))
     expect(writes).toEqual([])

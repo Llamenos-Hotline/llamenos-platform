@@ -639,6 +639,22 @@ describe('queue-feed + the infra discriminator — the five cases', () => {
     expect(second.logs.some((l) => l.includes('NOT re-queued') && l.includes('SECOND'))).toBe(true)
   })
 
+  it('a release freeze landing mid-pass records no re-queue, so the one allowance survives it (#4266)', async () => {
+    const h = harness(LIVE_2467)
+    let frozen = false
+    h.deps.checkReleaseFreeze = () => (frozen ? { frozen: true, why: 'x' } : { frozen: false })
+    h.deps.platformFlags = async () => { frozen = true; return BACKEND }
+    await runQueueFeedWith(h.deps)
+    expect(h.posted).toEqual([])
+    expect(h.armed).toEqual([])
+
+    frozen = false
+    h.deps.platformFlags = async () => BACKEND
+    await runQueueFeedWith(h.deps)
+    expect(h.posted).toHaveLength(1)
+    expect(h.armed).toEqual(['100'])
+  })
+
   it('CASE 2b: a re-queue recorded for this ejection that did not take is not repeated', async () => {
     const h = harness(LIVE_2467, { comments: [renderInfraRequeueComment(HEAD, [42], [])] })
     const result = await runQueueFeedWith(h.deps)
