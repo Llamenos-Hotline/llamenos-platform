@@ -9,18 +9,14 @@ import type {
   MetaAddressee,
 } from './types'
 import { MIME_TO_META_TYPE } from './types'
+import { taggedUserId } from './identifier'
 
 const GRAPH_API_BASE = 'https://graph.facebook.com/v21.0'
 
-/**
- * A business-scoped user id: a country code, `ENT` for a parent one, then letters
- * and digits. No phone number has this shape.
- * https://developers.facebook.com/documentation/business-messaging/whatsapp/business-scoped-user-ids
- */
-const BUSINESS_SCOPED_USER_ID = /^[A-Z]{2}\.(ENT\.)?[A-Za-z0-9]{1,128}$/
-
+/** https://developers.facebook.com/documentation/business-messaging/whatsapp/business-scoped-user-ids */
 function addressee(identifier: string): MetaAddressee {
-  return BUSINESS_SCOPED_USER_ID.test(identifier) ? { recipient: identifier } : { to: identifier }
+  const userId = taggedUserId(identifier)
+  return userId === null ? { to: identifier } : { recipient: userId }
 }
 
 /**

@@ -39,6 +39,7 @@ import type { AppEnv } from '../../types'
 import { DEFAULT_ROLES, resolvePermissions, type Role } from '@shared/permissions'
 import { requireDatabaseUrl } from '../helpers/database-url'
 import { seedHubRolesCache } from '../helpers/hub-roles-cache'
+import { allTables, tablesHolding } from '../helpers/tables-holding'
 
 const db = createDatabase(requireDatabaseUrl())
 // The KEK the other integration-bun files seal under. `mock.module` is process-wide in
@@ -131,34 +132,6 @@ function releaseConsole(): void {
   for (const m of consoleMethods) console[m] = originalConsole[m]
 }
 
-/** Every base table in every non-system schema, quoted for a query. */
-async function allTables(): Promise<string[]> {
-  const rows = (await db.execute(sql`
-    SELECT quote_ident(table_schema) || '.' || quote_ident(table_name) AS t
-    FROM information_schema.tables
-    WHERE table_type = 'BASE TABLE' AND table_schema NOT IN ('pg_catalog', 'information_schema')
-  `)) as unknown as { t: string }[]
-  return rows.map(r => r.t)
-}
-
-/**
- * Every table holding `needle` anywhere in any column: as text (a `to_jsonb` of the
- * row renders every column, arrays and jsonb included), and as the `\x…` hex a
- * `bytea` column renders the same bytes in.
- */
-async function tablesHolding(needle: string, tables: readonly string[]): Promise<string[]> {
-  const asHex = Buffer.from(needle, 'utf8').toString('hex')
-  const hits: string[] = []
-  for (const table of tables) {
-    const rows = (await db.execute(sql`
-      SELECT count(*)::int AS n FROM ${sql.raw(table)} r
-      WHERE strpos(to_jsonb(r)::text, ${needle}) > 0 OR strpos(lower(to_jsonb(r)::text), ${asHex}) > 0
-    `)) as unknown as { n: number }[]
-    if (rows[0].n > 0) hits.push(table)
-  }
-  return hits
-}
-
 /** The forms a phone could be stored in: E.164, and its digits without the `+`. */
 const phoneForms = (phone: string) => [phone, phone.slice(1)]
 
@@ -215,7 +188,7 @@ afterAll(async () => {
 
 describe('a volunteer, a device and an invite created through the API (#2181)', () => {
   it('leave none of their probe values anywhere in the database', async () => {
-    const tables = await allTables()
+    const tables = await allTables(db)
     expect(tables.length, 'found no tables to search').toBeGreaterThan(50)
     const found: Record<string, string[]> = {}
     const needles: Array<[string, string]> = [
@@ -230,7 +203,7 @@ describe('a volunteer, a device and an invite created through the API (#2181)', 
       ...phoneForms(PROBE.inviteePhone).map((p): [string, string] => ['inviteePhone', p]),
     ]
     for (const [label, needle] of needles) {
-      const hits = await tablesHolding(needle, tables)
+      const hits = await tablesHolding(db, needle, tables)
       if (hits.length > 0) found[`${label} (${needle})`] = hits
     }
     expect(found).toEqual({})
@@ -239,7 +212,7 @@ describe('a volunteer, a device and an invite created through the API (#2181)', 
   it('the search itself finds a value that IS stored in the clear', async () => {
     // A search that cannot find anything proves nothing: the hub's own name is
     // stored in the clear, so it must be found, in `hubs`.
-    expect(await tablesHolding(HUB, await allTables())).toContain('public.hubs')
+    expect(await tablesHolding(db, HUB, await allTables(db))).toContain('public.hubs')
   })
 
   it('and none of them in anything the server logged while serving the requests', () => {

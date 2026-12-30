@@ -79,6 +79,10 @@ export interface IncomingMessage {
   mediaUrls?: string[]            // attachment URLs from provider
   mediaTypes?: string[]           // MIME types of attachments
   timestamp: string
+  /**
+   * What else the router needs of a delivery; not stored. WhatsApp and Telegram put
+   * no id, handle or name of the sender here: the identity fields above carry it.
+   */
   metadata?: Record<string, string>
 }
 
