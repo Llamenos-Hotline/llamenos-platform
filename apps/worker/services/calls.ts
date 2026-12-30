@@ -519,11 +519,29 @@ export class CallsService {
   /**
    * Record the hub an inbound call was accepted for, before it has a call row
    * (#3362). Every mid-call webhook is checked against it. The first hub
-   * recorded for a call stands: a redelivered `/incoming` changes nothing.
+   * recorded for a call stands: a redelivered `/incoming` from the same hub
+   * changes nothing, and one from a DIFFERENT hub records nothing and returns
+   * the hub that holds the call, so the caller can refuse it (#4135) rather
+   * than leave that hub's later webhooks to be refused one by one.
+   *
+   * A call id is the provider's, and `call_hubs` is keyed on it alone, so an
+   * empty one would claim a single row for every call that arrives without one:
+   * it is refused here, never inserted.
    */
-  async recordCallHub(hubId: string, callId: string): Promise<void> {
+  async recordCallHub(hubId: string, callId: string): Promise<{ recorded: true } | { recorded: false; recordedHub: string }> {
     assertCallHub(hubId)
-    await this.db.insert(callHubs).values({ callId, hubId }).onConflictDoNothing()
+    if (!callId) throw new Error('A call cannot be recorded for a hub without a call id')
+    const inserted = await this.db
+      .insert(callHubs)
+      .values({ callId, hubId })
+      .onConflictDoNothing()
+      .returning({ callId: callHubs.callId })
+    if (inserted.length > 0) return { recorded: true }
+    const [existing] = await this.db.select({ hubId: callHubs.hubId }).from(callHubs).where(eq(callHubs.callId, callId)).limit(1)
+    // The row that conflicted was purged between the insert and this read: the
+    // call is unclaimed, so it is this hub's.
+    if (!existing) return this.recordCallHub(hubId, callId)
+    return existing.hubId === hubId ? { recorded: true } : { recorded: false, recordedHub: existing.hubId }
   }
 
   /** Delete the {@link recordCallHub} rows past {@link CALL_HUB_TTL_MS}. Run by the stale-call reaper. */
