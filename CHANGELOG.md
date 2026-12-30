@@ -5,6 +5,34 @@ All notable changes to this project are documented in this file.
 Entries are generated for each release, newest first, and versions follow
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 0.24.1 (2026-12-30)
+
+### Features
+
+- v2 file client sessions, UniFFI and desktop exports, cross-client vector (part of #3245) (#4229)
+- server seals — a crate-owned API with a closed purpose and a required record id; no raw HKDF/AEAD exported to the host (#4154)
+
+### Fixes
+
+- a stopped envelope-revocation job is claimed again and finished (#4224)
+- refuse a call_hubs conflict from a different hub (#4230)
+- a faulted audit chain is not purged, and the platform chain's breaks are reported apart (#4234)
+- give the erased-actor marker its own label (#4222)
+- retention settings use the hub path and the settings shape (#4232)
+- deleting a hub releases its channels and numbers instead of passing them on (#4161)
+- case-schema lists read the active hub or nothing (#4189)
+- deleting a case deletes its files and blobs (#4153)
+- keep the device-key record inside Rust so the PIN limit bounds every guess (#4159)
+- retry a chain append only on chain_head_moved (#4201)
+- hash rate-limit addresses, https-only CORS in production, platform ban scope (#4241)
+- tag WhatsApp user ids as bsuid: and keep sender ids out of metadata (#4249)
+- announce red scheduled scans and pin one digest per image tag across deploy options (#4251)
+
+### Security
+
+- upgrade zbus and zvariant for RUSTSEC-2026-0740 and -0741 (#4240)
+- build release artifacts cold; verify Android dependencies (#4236)
+
 ## 0.24.0 (2026-12-29)
 
 ### Breaking Changes
