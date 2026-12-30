@@ -84,18 +84,24 @@ export interface AuditCryptoDeps {
 // ---------------------------------------------------------------------------
 
 /**
- * Exported so a test can hold every action a service writes against it: an action in no
- * category is invisible when an admin filters the log (#4205).
+ * Every action an entry can record, in the one category an admin filters it by. `log()`
+ * and `audit()` take only these ({@link AuditAction}), so an action written without a
+ * category does not compile (#4205, #4213).
  */
-export const EVENT_CATEGORIES: Record<string, string[]> = {
+export const EVENT_CATEGORIES = {
   authentication: [
     'login', 'logout', 'sessionCreated', 'sessionExpired',
     'passkeyRegistered', 'deviceLinked',
+    'webauthnLogin', 'webauthnRegistered', 'webauthnRenamed', 'webauthnDeleted',
+    'recoveryGroupRotated', 'recoveryCompleted',
+    'recoveryShareLivenessProven', 'recoveryShareLivenessFailed',
+    'cert_pin_mismatch_reported',
   ],
-  users: [
-    'userAdded', 'userRemoved', 'volunteerRoleChanged',
+  volunteers: [
+    'userAdded', 'userRemoved', 'volunteerRoleChanged', 'rolesChanged',
     'volunteerActivated', 'userDeactivated', 'volunteerOnBreak',
-    'volunteerOffBreak', 'inviteCreated', 'inviteRedeemed', 'pendingMemberRejected',
+    'volunteerOffBreak', 'volunteerAvailable', 'inviteCreated', 'inviteRedeemed',
+    'inviteRevoked', 'pendingMemberRejected',
   ],
   calls: [
     'callAnswered', 'callEnded', 'callMissed',
@@ -104,16 +110,39 @@ export const EVENT_CATEGORIES: Record<string, string[]> = {
     'providerRecordingDeleteFailed', 'providerRecordingUnaddressable', 'hubShredProviderMediaRemaining',
     'hubShredBlobsRemaining',
     'callRecordingCopyDeleteFailed', 'providerCallLogDeleteFailed',
+    'incidentOpened', 'incidentClosed',
+    'numberBanned', 'numberUnbanned', 'banReentryDismissed',
+    'platformBanCreated', 'platformBanBulkImport', 'platformBanRemoved', 'platformBanPromoted',
+    'platformBanDigestsEvaluated', 'platformBanSearchEvaluated',
   ],
   settings: [
     'settingsUpdated', 'telephonyConfigured', 'transcriptionToggled',
     'ivrUpdated', 'customFieldsUpdated', 'spamSettingsUpdated',
     'callSettingsUpdated', 'callHistoryAccessUpdated', 'mockTelephonyToggled',
     'providerRecordingPostureEnforced', 'sipTrunkProvisioned',
-    'hubShredFailed', 'hubShredRefused', 'userErasureFailed', 'userErasureRefused', 'hubChainLinkAppended', 'hubRestoreHoldLifted', 'groupGrantsStored', 'sealedHeaderRewrapped', 'sealedHeadersPruned', 'seededRoleReset',
+    'spamMitigationToggled', 'ivrLanguagesUpdated', 'ivrAudioUploaded', 'ivrAudioDeleted',
+    'telephonyProviderChanged', 'messagingConfigUpdated', 'webauthnSettingsUpdated',
+    'ttlOverridesUpdated', 'settings.geocoding.updated', 'platformSettingsUpdated',
+    'setupStateUpdated', 'setupCompleted',
+    'hubNumbersDeclared', 'channelAssigned', 'numberAssigned',
+    'channelsKeptForFirstHub', 'channelsKeptByArchivedHub', 'channelsReleasedByDeletedHub',
+    'signalRegistrationStarted', 'signalRegistrationVerified', 'signalNumberUnregistered',
+    'firehoseConnectionCreated', 'firehoseConnectionUpdated', 'firehoseConnectionDeleted',
+    'caseManagementToggled', 'autoAssignmentToggled', 'crossHubSharingToggled', 'templateApplied',
+    'entityTypeCreated', 'entityTypeUpdated', 'entityTypeCustomized', 'entityTypeDeleted',
+    'relationshipTypeCreated', 'relationshipTypeUpdated', 'relationshipTypeDeleted',
+    'reportTypeCreated', 'reportTypeUpdated', 'reportTypeArchived',
+    'roleCreated', 'roleUpdated', 'roleDeleted', 'seededRoleReset',
+    'hubChainLinkAppended', 'hubRestoreHoldLifted', 'groupGrantsStored', 'sealedHeaderRewrapped', 'sealedHeadersPruned',
+    'retentionSettingsUpdated', 'retentionFloorsUpdated', 'retentionSettingsClamped',
+    'retentionPurgeExecuted', 'orphanBlobsDeleted',
+    // The erasure trail, whole under one filter.
+    'erasureRequested', 'erasureEmergencyRequested', 'erasureCancelled', 'erasureConfigUpdated',
+    'erasureRetried', 'erasureAbandoned', 'userErasureExecuted', 'userErasureFailed',
+    'userErasureRefused', 'hubShredded', 'hubShredFailed', 'hubShredRefused', 'deviceWipeSent',
   ],
   shifts: [
-    'shiftCreated', 'shiftUpdated', 'shiftDeleted',
+    'shiftCreated', 'shiftUpdated', 'shiftEdited', 'shiftDeleted',
     'shiftClockIn', 'shiftClockOut', 'shiftForceClockOut',
     'shiftOverrideCreated', 'shiftOverrideDeleted',
     'shiftJoinRequested', 'shiftJoinApproved', 'shiftJoinDenied',
@@ -121,11 +150,26 @@ export const EVENT_CATEGORIES: Record<string, string[]> = {
     'ringGroupCreated', 'ringGroupUpdated', 'ringGroupDeleted',
     'ringGroupMemberAdded', 'ringGroupMemberRemoved',
   ],
-  notes: ['noteCreated', 'noteUpdated'],
+  notes: ['noteCreated', 'noteUpdated', 'noteEdited', 'noteReplyCreated'],
   messaging: [
-    'messageSent', 'conversationClaimed', 'conversationClosed',
+    'messageSent', 'messageReceived', 'conversationClaimed', 'conversationClosed',
     'messageSimulated', 'conversationUpdated', 'reportCreated', 'reportAssigned',
-    'reportUpdated', 'reportAssigneeEnvelopesAdded',
+    'reportUpdated', 'reportAssigneeEnvelopesAdded', 'firehoseReportExtracted',
+    'signal_alert_sent', 'signalIdentityTrustChanged', 'signalQueueMessageRetried',
+  ],
+  contacts: [
+    'contactCreated', 'contactUpdated', 'contactDeleted', 'contactMerged',
+    'contactBulkAction', 'contactBulkCreate',
+    'groupCreated', 'groupUpdated', 'groupDeleted', 'groupMemberAdded', 'groupMemberRemoved',
+    'relationshipCreated', 'relationshipDeleted',
+  ],
+  cases: [
+    'recordCreated', 'recordCreatedFromReport', 'recordUpdated', 'recordDeleted', 'recordMerged',
+    'recordAssigned', 'recordUnassigned', 'recordContactLinked', 'recordContactUnlinked',
+    'contactsNotified', 'interactionCreated', 'interactionDeleted',
+    'eventCreated', 'eventUpdated', 'eventDeleted', 'recordLinkedToEvent', 'recordUnlinkedFromEvent',
+    'reportLinkedToEvent', 'reportUnlinkedFromEvent', 'reportLinkedToCase', 'reportUnlinkedFromCase',
+    'caseLinkedToReport', 'caseUnlinkedFromReport',
   ],
   teams: [
     'teamCreated', 'teamUpdated', 'teamDeleted',
@@ -135,11 +179,17 @@ export const EVENT_CATEGORIES: Record<string, string[]> = {
   tags: [
     'tagCreated', 'tagUpdated', 'tagDeleted',
   ],
+  files: [
+    'fileUploadStarted', 'fileUploadCompleted', 'fileUploaded', 'fileShared', 'fileDeleted',
+  ],
   evidence: [
     'evidenceUploaded', 'evidenceAccessed', 'evidenceIntegrityVerified',
     'evidenceAccessDenied',
   ],
-}
+} as const satisfies Readonly<Record<string, readonly string[]>>
+
+/** The actions an entry can record: those some category lists. */
+export type AuditAction = (typeof EVENT_CATEGORIES)[keyof typeof EVENT_CATEGORIES][number]
 
 // ---------------------------------------------------------------------------
 // Types
@@ -485,7 +535,7 @@ export class AuditService {
    * preserve ordering corrupts both facts it records.
    */
   async log(
-    action: string,
+    action: AuditAction,
     actorPubkey: string,
     rawDetails: Record<string, unknown> = {},
     hubId?: string | null,
@@ -658,10 +708,10 @@ export class AuditService {
       conditions.push(eq(auditLog.action, action))
     }
 
-    // Event category filter (maps category name to allowed action list)
-    if (eventType && EVENT_CATEGORIES[eventType]) {
-      const allowed = EVENT_CATEGORIES[eventType]
-      conditions.push(inArray(auditLog.action, allowed))
+    // Event category filter (maps category name to allowed action list). A name
+    // that is no category filters nothing.
+    if (eventType && Object.hasOwn(EVENT_CATEGORIES, eventType)) {
+      conditions.push(inArray(auditLog.action, EVENT_CATEGORIES[eventType as keyof typeof EVENT_CATEGORIES]))
     }
 
     // Actor filter
@@ -1052,7 +1102,7 @@ export class AuditService {
 
 export async function audit(
   auditService: AuditService,
-  event: string,
+  event: AuditAction,
   actorPubkey: string,
   details: Record<string, unknown> = {},
   ctx: { request: Request; hmacSecret: string } | undefined,

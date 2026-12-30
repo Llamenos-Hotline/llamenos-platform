@@ -214,7 +214,7 @@ describe('audit chain', () => {
   it('leaves the hub audit chain valid and the platform chain untouched', async () => {
     const hubId = await createHub()
     const actor = 'cd'.repeat(32)
-    for (const action of ['callAnswered', 'noteCreated', 'userAdded']) {
+    for (const action of ['callAnswered', 'noteCreated', 'userAdded'] as const) {
       await fresh.audit.log(action, actor, { detail: 'sensitive' }, hubId)
     }
     const before = await fresh.audit.verifyFullChain(hubId)

@@ -34,6 +34,7 @@ import {
 import { sampleReader, sealCaseForReaders, sealForReaders, type SampleReader } from '../lib/sample-crypto'
 import { sampleIdentities, type SampleIdentity } from '../lib/sample-identities'
 import type { DevSurfacesEnv } from '../lib/dev-surfaces'
+import type { AuditAction } from '../services/audit'
 import { sealConversationContact } from '../lib/crypto'
 import { messagingContactHash } from '../lib/messaging-contact-hash'
 import type { Hub } from '@shared/types'
@@ -160,7 +161,7 @@ export async function seedSampleDataset(
 
   // ── Calls and the notes written about them ───────────────────────────────
   const noteIdByCall = new Map<string, { id: string; author: 'maria' | 'james' }>()
-  const callEvents: Array<{ at: Date; action: string; actor: string; details: Record<string, unknown> }> = []
+  const callEvents: Array<{ at: Date; action: AuditAction; actor: string; details: Record<string, unknown> }> = []
 
   for (const call of SAMPLE_CALLS) {
     const startedAt = ago(call.hoursAgo)

@@ -14,7 +14,7 @@ import type { AppEnv } from '../types'
 import type { Services } from '../services'
 import { requirePermission } from '../middleware/permission-guard'
 import { authErrors, notFoundError } from '../openapi/helpers'
-import { audit } from '../services/audit'
+import { audit, type AuditAction } from '../services/audit'
 import { okResponseSchema } from '@protocol/schemas/common'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- Hono handler context
@@ -53,9 +53,9 @@ export interface EntityRouterConfig<
   hubScoped?: boolean
   /** Audit event names — if omitted for an action, no audit entry is created */
   auditEvents?: {
-    created?: string
-    updated?: string
-    deleted?: string
+    created?: AuditAction
+    updated?: AuditAction
+    deleted?: AuditAction
   }
   /** Service method names — defaults to list/get/create/update/delete */
   methods?: {

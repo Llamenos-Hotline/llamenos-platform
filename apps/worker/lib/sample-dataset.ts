@@ -17,6 +17,7 @@
  * call log always look current after each re-seed.
  */
 import type { MessagingChannelType } from '@protocol/schemas/settings'
+import type { AuditAction } from '../services/audit'
 
 /** Stable hub identity so a re-seed replaces the previous sample hub instead of adding another. */
 export const SAMPLE_HUB = {
@@ -287,7 +288,7 @@ export const SAMPLE_CONVERSATIONS: Record<MessagingChannelType, SampleConversati
 // ─── Audit trail ─────────────────────────────────────────────────────────────
 
 /** Volunteer actions appear in the audit log with the real action names the app uses. */
-export const SAMPLE_ADMIN_AUDIT_ACTIONS: ReadonlyArray<{ hoursAgo: number; action: string; details: Record<string, unknown> }> = [
+export const SAMPLE_ADMIN_AUDIT_ACTIONS: ReadonlyArray<{ hoursAgo: number; action: AuditAction; details: Record<string, unknown> }> = [
   { hoursAgo: 330, action: 'userAdded', details: { name: 'Maria Santos' } },
   { hoursAgo: 330, action: 'userAdded', details: { name: 'James Chen' } },
   { hoursAgo: 328, action: 'shiftCreated', details: { name: 'Morning Line' } },

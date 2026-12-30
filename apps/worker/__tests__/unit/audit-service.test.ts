@@ -659,17 +659,38 @@ describe('AuditService.listForEvidence', () => {
 })
 
 // ---------------------------------------------------------------------------
-// Category filter covers every erasure outcome (#4205)
+// Every audited action is in exactly one filter category (#4205, #4213)
 // ---------------------------------------------------------------------------
 
 describe('EVENT_CATEGORIES', () => {
-  // `ErasureService.markFailed` writes `${hubShred|userErasure}${Refused|Failed}`.
-  const erasureOutcomes = ['hubShred', 'userErasure'].flatMap((subject) =>
-    ['Failed', 'Refused'].map((outcome) => `${subject}${outcome}`),
-  )
+  // That every written action HAS a category is the typecheck's job: `log()` and
+  // `audit()` take an `AuditAction`, the union of these lists, so a call site naming
+  // an action in none of them does not compile. This pins that the type stays closed.
+  it('is the closed set of actions an append accepts', () => {
+    // @ts-expect-error an action in no category is not an AuditAction
+    const uncategorised: Parameters<AuditService['log']>[0] = 'actionInNoCategory'
+    expect(Object.values(EVENT_CATEGORIES).flat()).not.toContain(uncategorised)
+  })
 
-  it.each(erasureOutcomes)('%s is returned by a category filter', (action) => {
-    const categories = Object.entries(EVENT_CATEGORIES).filter(([, actions]) => actions.includes(action))
+  // The type cannot say "only once".
+  it('lists no action twice', () => {
+    const actions = Object.values(EVENT_CATEGORIES).flat()
+    expect(actions.filter((action, i) => actions.indexOf(action) !== i)).toEqual([])
+  })
+
+  // The admin UI's option is `volunteers`; a name that is no category filters nothing.
+  it('files a user added under the admin filter\'s volunteers option', () => {
+    expect(EVENT_CATEGORIES.volunteers).toContain('userAdded')
+  })
+
+  // The erasure trail reads as one story, so one filter returns all of it.
+  // `ErasureService.markFailed` writes `${hubShred|userErasure}${Refused|Failed}`.
+  it.each([
+    'erasureRequested', 'erasureEmergencyRequested', 'erasureCancelled', 'erasureConfigUpdated',
+    'erasureRetried', 'erasureAbandoned', 'userErasureExecuted', 'userErasureFailed',
+    'userErasureRefused', 'hubShredded', 'hubShredFailed', 'hubShredRefused',
+  ])('%s is returned by the settings filter', (action) => {
+    const categories = Object.entries(EVENT_CATEGORIES).filter(([, actions]) => (actions as readonly string[]).includes(action))
     expect(categories.map(([name]) => name)).toEqual(['settings'])
   })
 })
