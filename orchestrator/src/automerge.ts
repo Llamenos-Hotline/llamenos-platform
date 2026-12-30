@@ -1,6 +1,7 @@
 import { laneIdFromBranch, QUEUE_CLEARED_LABEL } from './ci.js'
 import { decideHold, recordHold, MergeHeldError, type QueueHistory } from './merge-hold.js'
 import { normalizePrReference } from './gh.js'
+import { ReleaseFrozenError, type ReleaseFreeze } from './release-freeze.js'
 
 /**
  * Where this fleet does NOT arm auto-merge, and why (#2732).
@@ -31,6 +32,8 @@ import { normalizePrReference } from './gh.js'
  */
 
 export interface ArmAutoMergeDeps {
+  /** The operator's release freeze (release-freeze.ts), read at every arm. */
+  checkReleaseFreeze(): ReleaseFreeze
   /** The PR's head branch and current labels, read fresh from GitHub. */
   readPr(pr: string): Promise<{ headRefName: string; labels: readonly string[] }>
   /** The PR's merge-queue history (merge-hold.ts). `undefined` = unreadable. */
@@ -63,7 +66,10 @@ export interface ArmAutoMergeDeps {
  * (the tick's post-review arm, and the since-removed arm-at-open) unlabelled —
  * which is why this wraps the arm itself rather than one caller.
  *
- * HELD FIRST (#2814): before anything is written, the PR's hold is decided
+ * FROZEN FIRST (#4266): under a release freeze nothing is read or written and
+ * `ReleaseFrozenError` is thrown. The log says why.
+ *
+ * HELD NEXT (#2814): before anything is written, the PR's hold is decided
  * (`decideHold`, merge-hold.ts) — the `merge-hold` label, or a dequeue by
  * anyone but the merge queue itself that no one has released. A held PR is
  * NOT armed: a dequeue hold is written onto the PR (label + one comment) and
@@ -79,6 +85,11 @@ export interface ArmAutoMergeDeps {
  * cleared. A label that was already there is never touched.
  */
 export async function armAutoMergeWithQueueClearance(pr: string, deps: ArmAutoMergeDeps): Promise<void> {
+  const freeze = deps.checkReleaseFreeze()
+  if (freeze.frozen) {
+    deps.log(`auto-merge: PR ${pr} NOT armed — release freeze set: ${freeze.why}`)
+    throw new ReleaseFrozenError()
+  }
   const { headRefName, labels } = await deps.readPr(pr)
   // `pr` may be the bare number or a pull URL — the worker's status template
   // allows both, and a URL form reached this GraphQL Int! parameter as

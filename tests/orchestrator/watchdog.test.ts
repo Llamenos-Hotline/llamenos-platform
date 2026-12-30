@@ -3,6 +3,10 @@ import { chmodSync, cpSync, mkdirSync, readFileSync, readdirSync, rmSync, writeF
 import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { tmpDir, cleanupTmpDirs } from '../helpers/tmp'
+import {
+  checkReleaseFreeze, releaseFreezeStatusLine, RELEASE_FREEZE_SETTING, type ReleaseFreeze,
+} from '../../orchestrator/src/release-freeze.js'
+import { armAutoMergeWithQueueClearance } from '../../orchestrator/src/automerge.js'
 
 afterAll(cleanupTmpDirs)
 
@@ -145,7 +149,7 @@ exit 0
 `,
   pgrep: '#!/usr/bin/env bash\nexit 0\n',
   tmux: '#!/usr/bin/env bash\nexit 1\n',
-  journalctl: '#!/usr/bin/env bash\necho "stub tick journal"\n',
+  journalctl: '#!/usr/bin/env bash\necho "${JOURNAL_STUB_OUT:-stub tick journal}"\n',
   'systemd-run': `#!/usr/bin/env bash
 echo "scope-wrapped" >> "$STUB_LOG"
 while [[ "\${1:-}" != -- ]]; do shift; done
@@ -179,6 +183,10 @@ interface Scenario {
   reportTimeout?: string
   timerActive?: 'active' | 'inactive'
   ghFail?: boolean
+  /** What `llamenos-fleet status` prints. */
+  statusOutput?: string
+  /** What the tick's journal holds. */
+  journal?: string
 }
 
 function runWatchdog(s: Scenario): RunResult {
@@ -230,6 +238,8 @@ function runWatchdog(s: Scenario): RunResult {
     ...(s.sshConnectTimeout ? { WATCHDOG_SSH_CONNECT_TIMEOUT: s.sshConnectTimeout } : {}),
     ...(s.reportTimeout ? { WATCHDOG_MAC_REPORT_TIMEOUT: s.reportTimeout } : {}),
     ...(s.timerActive ? { SYSTEMCTL_STUB_TIMER_ACTIVE: s.timerActive } : {}),
+    ...(s.statusOutput ? { FLEET_STUB_STATUS_LINE: s.statusOutput } : {}),
+    ...(s.journal ? { JOURNAL_STUB_OUT: s.journal } : {}),
   }
   const r = spawnSync('bash', [SCRIPT], { env, encoding: 'utf8', timeout: 60_000 })
 
@@ -321,6 +331,82 @@ describe('llamenos-fleet-watchdog outcome checks (#1834)', () => {
     const prs = [cleanUnarmed(1), cleanUnarmed(2), cleanUnarmed(3), draftUnarmed(4), blockedUnarmed(5)]
     const r = runWatchdog({ prs, mainDate: isoHoursAgo(1), queue: 0 })
     expectUnhealthy(r, /mergeable but unqueued: 3 open non-draft base-main PRs are CLEAN\/MERGEABLE .* no autoMergeRequest, and the merge queue is empty \(threshold >2\)/)
+  })
+
+  // Every freeze here is read by the real check from a real path, so the lines
+  // the watchdog sees are the ones the fleet prints.
+  const freezeAt = (path: string): ReleaseFreeze => checkReleaseFreeze({ [RELEASE_FREEZE_SETTING]: path })
+  const setFreeze = () => {
+    const path = join(tmpDir('watchdog-freeze-'), 'operator-freeze-file')
+    writeFileSync(path, '')
+    return { path, freeze: freezeAt(path) }
+  }
+  const unreadableFreeze = () => {
+    const path = join(tmpDir('watchdog-freeze-'), 'no-such-dir', 'operator-freeze-file')
+    return { path, freeze: freezeAt(path) }
+  }
+  const statusWith = (freeze: ReleaseFreeze) => `halted: no\n${releaseFreezeStatusLine(freeze)}\nruns (24h): 0`
+  const stalled: Scenario = {
+    prs: [cleanUnarmed(1), cleanUnarmed(2), cleanUnarmed(3)], mainDate: isoHoursAgo(30), queue: 0,
+  }
+
+  /** The line the tick's journal holds when the arming point meets this freeze. */
+  async function tickJournalLine(freeze: ReleaseFreeze): Promise<string> {
+    const lines: string[] = []
+    const unreached = async (): Promise<never> => { throw new Error('nothing is read or written under a freeze') }
+    await expect(armAutoMergeWithQueueClearance('9', {
+      checkReleaseFreeze: () => freeze,
+      readPr: unreached, readQueueHistory: unreached, addHoldLabel: unreached, postPrComment: unreached,
+      addQueueClearedLabel: unreached, removeQueueClearedLabel: unreached, requestAutoMerge: unreached,
+      log: (m) => { lines.push(m) },
+    })).rejects.toThrow('release freeze')
+    return lines.join('\n')
+  }
+
+  it('a release freeze is not a stall: unarmed PRs and a quiet main dispatch no repair, and the log says why (#4266)', () => {
+    const { path, freeze } = setFreeze()
+    const r = runWatchdog({ ...stalled, statusOutput: statusWith(freeze) })
+    expect(r.log).toContain(`release freeze: set — ${RELEASE_FREEZE_SETTING}=${path} exists`)
+    expect(r.log).toMatch(/ ok$/m)
+    expect(r.stubLog).not.toContain('dispatch ')
+  })
+
+  it('a release freeze hides nothing else: a stopped tick timer still fires (#4266)', () => {
+    const r = runWatchdog({ statusOutput: statusWith(setFreeze().freeze), timerActive: 'inactive' })
+    expect(r.log).toContain('tick timer not active')
+  })
+
+  it('the repair brief says a freeze is set, never the operator path or reason (#4266)', async () => {
+    const { path, freeze } = setFreeze()
+    const r = runWatchdog({
+      statusOutput: statusWith(freeze), journal: await tickJournalLine(freeze), timerActive: 'inactive',
+    })
+    expect(r.brief).toContain('release freeze: set')
+    expect(r.brief).toContain('auto-merge: PR 9 NOT armed — release freeze set')
+    expect(r.brief).toContain('runs (24h): 0')
+    expect(r.brief).not.toContain(path)
+    expect(r.brief).not.toContain(RELEASE_FREEZE_SETTING)
+    expect(r.brief).not.toMatch(/freeze.* exists/)
+    // Local output keeps the whole line.
+    expect(r.log).toContain(`${RELEASE_FREEZE_SETTING}=${path} exists`)
+  })
+
+  it('a freeze nobody can read is a failure, and the stall checks still report (#4266)', async () => {
+    const { path, freeze } = unreadableFreeze()
+    const r = runWatchdog({ ...stalled, statusOutput: statusWith(freeze), journal: await tickJournalLine(freeze) })
+    expectUnhealthy(r, /release freeze setting cannot be read, so the fleet arms no auto-merge/)
+    expectUnhealthy(r, /merge drought: no merge to main in 30h/)
+    expectUnhealthy(r, /mergeable but unqueued: 3 /)
+    expect(r.brief).toContain('release freeze: unreadable, so treated as set')
+    expect(r.brief).not.toContain(path)
+    expect(r.brief).not.toContain(RELEASE_FREEZE_SETTING)
+    expect(r.brief).not.toContain('directory that cannot be read')
+    expect(r.log).toContain(`${RELEASE_FREEZE_SETTING}=${path} is in a directory that cannot be read (ENOENT)`)
+  })
+
+  it('a freeze nobody can read is a failure even when nothing has stalled yet (#4266)', () => {
+    const r = runWatchdog({ statusOutput: statusWith(unreadableFreeze().freeze) })
+    expectUnhealthy(r, /release freeze setting cannot be read/)
   })
 
   it('mergeable-but-unqueued does NOT fire while the merge queue is draining', () => {

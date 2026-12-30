@@ -575,6 +575,7 @@ function harness(attemptJobs: RunJob[], opts: HarnessOpts = {}): Harness {
   const readRunJobs = vi.fn(reads.readRunJobs)
   const deps: QueueFeedDeps = {
     checkHalt: async () => ({ halted: false }),
+    checkReleaseFreeze: () => ({ frozen: false }),
     listOpenPrNumbers: async () => [{ number: 100, baseRefName: 'main' }],
     readPr: async () => mkPr(opts.pr),
     readPrFiles: async () => ['apps/worker/routes/x.ts'],
@@ -636,6 +637,22 @@ describe('queue-feed + the infra discriminator — the five cases', () => {
     expect(second.posted).toEqual([])
     expect(result.branches[0]?.skipped[0]?.reason).toMatch(/SECOND infrastructure ejection on head bbbbbbbbbbbb.*left for a human/)
     expect(second.logs.some((l) => l.includes('NOT re-queued') && l.includes('SECOND'))).toBe(true)
+  })
+
+  it('a release freeze landing mid-pass records no re-queue, so the one allowance survives it (#4266)', async () => {
+    const h = harness(LIVE_2467)
+    let frozen = false
+    h.deps.checkReleaseFreeze = () => (frozen ? { frozen: true, cause: 'set', why: 'x' } : { frozen: false })
+    h.deps.platformFlags = async () => { frozen = true; return BACKEND }
+    await runQueueFeedWith(h.deps)
+    expect(h.posted).toEqual([])
+    expect(h.armed).toEqual([])
+
+    frozen = false
+    h.deps.platformFlags = async () => BACKEND
+    await runQueueFeedWith(h.deps)
+    expect(h.posted).toHaveLength(1)
+    expect(h.armed).toEqual(['100'])
   })
 
   it('CASE 2b: a re-queue recorded for this ejection that did not take is not repeated', async () => {

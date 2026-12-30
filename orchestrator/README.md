@@ -85,6 +85,60 @@ one recovery path for both switches' visible state (the reason file and the
 resumed-at marker), so an operator never has to remember two different ways
 to clear two different halts.
 
+## Release freeze: stop arming, keep working (#4266)
+
+While `main` is frozen for a release, an approved PR that gets armed moves
+`main` under the release. A freeze stops the fleet arming auto-merge. It is
+not a halt: dispatch, verification and review carry on.
+
+**Configure it once** by naming a file in `~/.llamenos-fleet/env`. There is no
+default, so with no setting there is no freeze:
+
+```bash
+FLEET_RELEASE_FREEZE_FILE=$HOME/.llamenos-release-freeze
+```
+
+**Set it** with `touch ~/.llamenos-release-freeze`; **lift it** by removing the
+file. The file is looked for at every arm, so both take effect at once,
+including on a pass already running; an arm already in progress when the file
+appears may still complete. Its contents are not read. The
+`llamenos-fleet` wrapper is what loads `~/.llamenos-fleet/env`: a fleet command
+run as `bun run fleet …` sees the setting only if your shell exports it.
+
+While it is set:
+
+- `queue-feed` reads and writes nothing, and its log says why.
+- The tick still verifies and reviews, but arms nothing: its log says why, and
+  the PR gets the usual "could not be armed" comment (without the path).
+  `queue-feed` arms such a PR after the freeze is lifted.
+- `llamenos-fleet status` shows `release freeze: set`, with the reason.
+- `llamenos-fleet pr-why` does not suggest arming.
+- The watchdog does not report a merge drought or unqueued mergeable PRs, which
+  are expected then. Its other checks are unchanged. Its repair brief carries
+  neither the path nor the reason.
+
+A configured path that cannot be read counts as **set**: a relative path, a
+directory that is missing or not searchable, or any other error. Arming stops,
+`status` shows `release freeze: unreadable, so treated as set`, and the watchdog
+reports it as a failure with its stall checks still on.
+
+That covers the configured path, not the setting itself. If
+`~/.llamenos-fleet/env` is lost, or no longer names the file, there is no setting
+and so **no freeze**. Check that `status` shows the freeze before relying on it.
+
+A freeze only stops **new** arming. Before cutting the release, check the rest:
+
+- A PR already armed, or already in the merge queue, still merges. Disarm with
+  `gh pr merge <pr> --disable-auto`. Dequeuing by hand is a hold (see
+  `queue-feed`, rule 5), released by removing `merge-hold` afterwards.
+- The Dependabot auto-merge workflow
+  (`.github/workflows/dependabot-automerge.yml`) runs on GitHub and cannot see
+  this file. Disable it for the freeze with
+  `gh workflow disable dependabot-automerge.yml`, and re-enable it after.
+- It does not stop a person arming or merging by hand.
+- An arm that was already in progress may have completed. Look for armed PRs
+  after setting the freeze, not before.
+
 ## Commands
 
 All commands go through the wrapper installed at `~/.local/bin/llamenos-fleet`
@@ -95,14 +149,14 @@ from the repo root: `bun run fleet <command>`.
 | Command | What it does |
 |---------|--------------|
 | `llamenos-fleet doctor` | Runs every health check (`gh` auth, repo readable, exactly one git remote, every lane has a non-empty parsed scope, not halted, command on `PATH`, last tick pass did not error), **fails when the fleet runtime checkout itself is not current with `origin/main`** — behind, dirty, detached, or unverifiable (see "Runtime provenance" below) — **fails when the dispatch dependency repo has uncommitted changes**, prints current lane modes, and reports the salvage-branch inventory (count of local `salvage/*` branches, naming the ones holding real work — see "Salvage wedges" below). A **quota-shaped halt** (`engine quota exhausted … — retry after <ISO>`, issue #817) is the one halt that is **not** a failed check: it is self-healing — `tick()` resumes the fleet itself on the first pass after the embedded instant — so doctor reports it as a WARN naming that instant, matching `status`'s `degraded` banner; every other halt still FAILs with the `resume` remedy. Exits non-zero if any check fails. |
-| `llamenos-fleet status` | Prints halted state, dispatch outcome counts from the last 24h of the ledger, the configured limits, and whether the last recorded tick pass errored. Exits non-zero if the last tick pass ended in `aborted: 'error'`. |
+| `llamenos-fleet status` | Prints halted state, the release freeze (see "Release freeze"), dispatch outcome counts from the last 24h of the ledger, the configured limits, and whether the last recorded tick pass errored. Exits non-zero if the last tick pass ended in `aborted: 'error'`. |
 | `llamenos-fleet tick` | Runs one dispatch pass. First fast-forwards the runtime checkout to `origin/main` when that is safe (on `main`, clean, verifiably behind) and **refuses the pass outright when it is not** — see "Runtime provenance" below. Then it checks the kill switches and circuit breakers, lists candidate work per lane, judges each candidate against that lane's rules, claims exclusively (an item labelled for two lanes goes to the higher-priority one, never both), and — per lane mode — either records what it *would* dispatch (`shadow`) or dispatches for real (`live`). Logs the JSON result to `~/.llamenos-fleet/fleet.log` and prints a human-readable summary: `ran`, `attempted`, `failed`, `shadowed`, and the rejection count. Exits non-zero if the pass itself errored (`aborted: 'error'`) or was refused on staleness. |
 | `llamenos-fleet halt "<reason>"` | Writes the local halt file and reason, and logs `HALTED`. |
 | `llamenos-fleet resume` | Clears the local halt file and reason, records a resume timestamp (which resets the consecutive-failure breaker's window), and logs `RESUMED`. |
 | `llamenos-fleet missing-checks [--pr N] [--porcelain]` | Diffs the base branch's LIVE ruleset against what is actually on each open PR's head, and reports any required context that is **absent** rather than red (#1662). Read-only. Exits `1` when a head is blocked forever, `2` when a required set could not be read, `0` on a clean sweep. See below. |
 | `llamenos-fleet pr-why <pr> [--porcelain]` | Why is this PR not merging (#2469)? Reads ONE PR's live state and prints a **ranked list of named verdicts**, each with the evidence it was derived from and the remedy — `codeowner-approval-missing` (never reported for a path whose only owner is the PR's author — GitHub treats that as satisfied, so it is the `codeowner-approval-vacuous` note instead, #2897), `automerge-stale`, `not-queued`, `queued-ok`, `required-context-absent` (via `missing-checks`), `review-verdict-stale-by-tree`, `fleet-queue-guard-unsatisfied`, `check-carrier-ambiguous`, `stale-failing-carrier` / `rollup-disagrees` (a required context on which GitHub's `statusCheckRollup` and the derived carrier rule split, #3076), `head-moved`, and the rest of `VERDICT_NAMES` in `orchestrator/src/pr-why.ts`. Read-only: it prints remedies and runs none. Exits `0` when nothing is owed (queued, merged), `1` when blocked, `2` when any verdict could not be observed. See below. |
 | `llamenos-fleet queue-sweep [--porcelain]` | Cancels **orphaned `merge_group` runs** (#1868): runs on `gh-readonly-queue/<base>/pr-<n>-<basesha>` branches whose PR is no longer in the merge queue, or is queued with a different base commit than the branch was built from (a dequeued, ejected, or rebuilt entry's old run keeps executing otherwise and holds a Mac hostage). Only a run that still has a **non-completed job** is cancelled — liveness is judged by job `status`, never by the run's own status or any `conclusion` (both are unreliable in observed ways; see the module comment in `orchestrator/src/queue-sweep.ts`). An unreadable run list, queue, or jobs list cancels NOTHING (fail closed). Also runs automatically at the start of every `tick` pass, so an orphan lives at most one tick interval; this command is the on-demand form. Exits `2` when the sweep could not decide or a cancel was refused, `0` otherwise — a cancelled orphan is the sweep working, not a defect. |
-| `llamenos-fleet queue-feed` | The merge queue's durable owner (#2036). Re-arms auto-merge on PRs that are CLEAN, unarmed, and not in the queue — every ejected PR lands in exactly that state, and nothing else ever looked. Bounds only the ADDITION of never-admitted PRs by queue depth — an ejected or dequeued PR (last merge-queue timeline event a removal) is re-armed at any depth (#2619), and a fleet-dispatched one is given the `queue-cleared` label first, because the queue guard reads it inside the group. Arms only when all five conditions hold (fresh per-PR CLEAN, GitHub's `reviewDecision` APPROVED, changes that git merges cleanly onto the queue and the same pass's picks, iOS-gate-risk PRs alone, not held), never re-queues a PR whose last queue attempt failed on its own diff, and re-queues a cancellation-only ejection only when it was provably an infrastructure timeout — once per head, recorded on the PR (#2458). Exits `2` when a prerequisite read (the queue, the ruleset) was undecidable. See below. |
+| `llamenos-fleet queue-feed` | The merge queue's durable owner (#2036). Re-arms auto-merge on PRs that are CLEAN, unarmed, and not in the queue — every ejected PR lands in exactly that state, and nothing else ever looked. Bounds only the ADDITION of never-admitted PRs by queue depth — an ejected or dequeued PR (last merge-queue timeline event a removal) is re-armed at any depth (#2619), and a fleet-dispatched one is given the `queue-cleared` label first, because the queue guard reads it inside the group. Arms only when all five conditions hold (fresh per-PR CLEAN, GitHub's `reviewDecision` APPROVED, changes that git merges cleanly onto the queue and the same pass's picks, iOS-gate-risk PRs alone, not held), never re-queues a PR whose last queue attempt failed on its own diff, and re-queues a cancellation-only ejection only when it was provably an infrastructure timeout — once per head, recorded on the PR (#2458). Does nothing under a release freeze (see "Release freeze"). Exits `2` when a prerequisite read (the queue, the ruleset) was undecidable. See below. |
 
 ### `queue-feed`: the queue had no owner (#2036)
 
@@ -294,7 +348,7 @@ at the back of the queue.
 The feed arms through the tick's one existing arming call (`gh pr merge
 --auto --squash`, no bypass flags), so the guards rail — exactly one arming
 site — holds by construction. It respects the halt switches like everything
-else the fleet does, and a prerequisite read that fails (the queue, the
+else the fleet does, and the release freeze (see "Release freeze"), and a prerequisite read that fails (the queue, the
 ruleset, a queued PR's file list) is `CANNOT DECIDE` and exit 2, never a
 quiet pass: a detector that cannot tell ejected from queued must say so.
 
