@@ -5,7 +5,7 @@ import { parse as parseYaml } from 'yaml'
 import {
   queueRunPr, latestQueueAttempts,
   mergeQueueConfigFromRules, mergeQueueConfigFindings, isEjectedOrNeverArmed, iosQueueBlock,
-  runQueueFeedWith, renderQueueFeed,
+  runQueueFeedWith, renderQueueFeed, defaultQueueFeedDeps,
   type QueueFeedDeps, type QueueFeedPr, type MergeGroupRun,
 } from '../../orchestrator/src/queue-feed.js'
 import {
@@ -39,6 +39,7 @@ function mkPr(overrides: Partial<QueueFeedPr> = {}): QueueFeedPr {
 function mkDeps(overrides: Partial<QueueFeedDeps> = {}): QueueFeedDeps {
   return {
     checkHalt: async () => ({ halted: false }),
+    checkReleaseFreeze: () => ({ frozen: false }),
     listOpenPrNumbers: async () => [],
     readPr: async () => undefined,
     readPrFiles: async () => ['apps/worker/routes/x.ts'],
@@ -299,6 +300,64 @@ describe('runQueueFeedWith — the pass', () => {
     expect(result.halted).toBe(true)
     expect(listOpenPrNumbers).not.toHaveBeenCalled()
     expect(renderQueueFeed(result)).toMatch(/HALTED/)
+  })
+
+  it('a release freeze reads and writes nothing, and says why in the log and the summary (#4266)', async () => {
+    const listOpenPrNumbers = vi.fn(async () => [{ number: 100, baseRefName: 'main' }])
+    const enableAutoMerge = vi.fn(async () => {})
+    const logs: string[] = []
+    const result = await runQueueFeedWith(mkDeps({
+      checkReleaseFreeze: () => ({ frozen: true, why: 'FILE=/srv/freeze exists' }),
+      listOpenPrNumbers,
+      enableAutoMerge,
+      log: (m) => { logs.push(m) },
+    }))
+    expect(listOpenPrNumbers).not.toHaveBeenCalled()
+    expect(enableAutoMerge).not.toHaveBeenCalled()
+    expect(result.undecidable).toEqual([])
+    expect(logs.join('\n')).toMatch(/release freeze set \(FILE=\/srv\/freeze exists\)/)
+    expect(renderQueueFeed(result)).toContain('release freeze set: FILE=/srv/freeze exists')
+  })
+
+  it('a freeze set during a pass stops it before any write — no label, no re-queue record, no arm (#4266)', async () => {
+    let frozen = false
+    const writes: string[] = []
+    const result = await runQueueFeedWith(mkDeps({
+      checkReleaseFreeze: () => (frozen ? { frozen: true, why: 'x' } : { frozen: false }),
+      listOpenPrNumbers: async () => [{ number: 100, baseRefName: 'main' }],
+      readPr: async () => mkPr(),
+      // Lands after the pass started, on the last read before the writes.
+      platformFlags: async () => { frozen = true; return { ...NO_FLAGS, backend: true } },
+      addQueueClearedLabel: async () => { writes.push('label') },
+      postPrComment: async () => { writes.push('comment') },
+      enableAutoMerge: async () => { writes.push('arm') },
+    }))
+    expect(writes).toEqual([])
+    expect(result.branches[0]?.armFailed).toEqual([])
+    expect(result.branches[0]?.skipped).toEqual([{ pr: 100, reason: 'release freeze set: x' }])
+  })
+
+  it('a freeze the arming point finds is a skip, not an arm failure, and the clearance is handed back (#4266)', async () => {
+    const { ReleaseFrozenError } = await import('../../orchestrator/src/release-freeze.js')
+    const unlabelled: number[] = []
+    const result = await runQueueFeedWith(mkDeps({
+      listOpenPrNumbers: async () => [{ number: 100, baseRefName: 'main' }],
+      readPr: async () => mkPr(),
+      removeQueueClearedLabel: async (n) => { unlabelled.push(n) },
+      enableAutoMerge: async () => { throw new ReleaseFrozenError() },
+    }))
+    expect(result.branches[0]?.armFailed).toEqual([])
+    expect(result.branches[0]?.skipped[0]?.reason).toMatch(/release freeze/)
+    expect(unlabelled).toEqual([100])
+  })
+
+  it('the live wiring reads the real freeze setting (#4266)', () => {
+    vi.stubEnv('FLEET_RELEASE_FREEZE_FILE', 'not-an-absolute-path')
+    try {
+      expect(defaultQueueFeedDeps(process.cwd(), async () => {}, () => {}).checkReleaseFreeze().frozen).toBe(true)
+    } finally {
+      vi.unstubAllEnvs()
+    }
   })
 
   it('an unreadable open-PR list is undecidable — exit 2, not a quiet pass', async () => {

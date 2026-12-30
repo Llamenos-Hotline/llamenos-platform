@@ -77,6 +77,7 @@ import {
 } from './roles/planner.js'
 import { updateBranchFromMain, type UpdateBranchInput, type UpdateBranchResult } from './roles/integrator.js'
 import { armAutoMergeWithQueueClearance } from './automerge.js'
+import { checkReleaseFreeze, releaseFreezeStatusLine } from './release-freeze.js'
 import { MERGE_HOLD_LABEL, readQueueHistory, placeManualHold } from './merge-hold.js'
 
 const execFileAsync = promisify(execFile)
@@ -964,6 +965,7 @@ async function enableAutoMerge(pr: string): Promise<void> {
   // Every arm goes through armAutoMergeWithQueueClearance, which applies the
   // `queue-cleared` label to a fleet-dispatched PR first (#2689) — see there.
   await armAutoMergeWithQueueClearance(pr, {
+    checkReleaseFreeze,
     readPr: async (n) => {
       const raw = JSON.parse(await gh(['pr', 'view', n, '--json', 'headRefName,labels'])) as
         { headRefName?: unknown; labels?: { name?: unknown }[] }
@@ -1239,6 +1241,7 @@ function status(): number {
   } else {
     process.stdout.write(`halted: ${haltedNow ? 'YES' : 'no'}\n`)
   }
+  process.stdout.write(`${releaseFreezeStatusLine(checkReleaseFreeze())}\n`)
   process.stdout.write(`runs (24h): ${recent.length}\n`)
   for (const [k, v] of [...byOutcome].sort()) process.stdout.write(`  ${k}: ${v}\n`)
   process.stdout.write(`limits: ${LIMITS.maxDispatchesPerHour}/h, halt after ${LIMITS.consecutiveFailuresToHalt} consecutive failures\n`)

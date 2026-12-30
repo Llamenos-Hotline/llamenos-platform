@@ -3,6 +3,7 @@ import { chmodSync, cpSync, mkdirSync, readFileSync, readdirSync, rmSync, writeF
 import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { tmpDir, cleanupTmpDirs } from '../helpers/tmp'
+import { releaseFreezeStatusLine } from '../../orchestrator/src/release-freeze.js'
 
 afterAll(cleanupTmpDirs)
 
@@ -179,6 +180,8 @@ interface Scenario {
   reportTimeout?: string
   timerActive?: 'active' | 'inactive'
   ghFail?: boolean
+  /** What `llamenos-fleet status` prints. */
+  statusOutput?: string
 }
 
 function runWatchdog(s: Scenario): RunResult {
@@ -230,6 +233,7 @@ function runWatchdog(s: Scenario): RunResult {
     ...(s.sshConnectTimeout ? { WATCHDOG_SSH_CONNECT_TIMEOUT: s.sshConnectTimeout } : {}),
     ...(s.reportTimeout ? { WATCHDOG_MAC_REPORT_TIMEOUT: s.reportTimeout } : {}),
     ...(s.timerActive ? { SYSTEMCTL_STUB_TIMER_ACTIVE: s.timerActive } : {}),
+    ...(s.statusOutput ? { FLEET_STUB_STATUS_LINE: s.statusOutput } : {}),
   }
   const r = spawnSync('bash', [SCRIPT], { env, encoding: 'utf8', timeout: 60_000 })
 
@@ -321,6 +325,22 @@ describe('llamenos-fleet-watchdog outcome checks (#1834)', () => {
     const prs = [cleanUnarmed(1), cleanUnarmed(2), cleanUnarmed(3), draftUnarmed(4), blockedUnarmed(5)]
     const r = runWatchdog({ prs, mainDate: isoHoursAgo(1), queue: 0 })
     expectUnhealthy(r, /mergeable but unqueued: 3 open non-draft base-main PRs are CLEAN\/MERGEABLE .* no autoMergeRequest, and the merge queue is empty \(threshold >2\)/)
+  })
+
+  it('a release freeze is not a stall: unarmed PRs and a quiet main dispatch no repair, and the log says why (#4266)', () => {
+    const status = `halted: no\n${releaseFreezeStatusLine({ frozen: true, why: 'FILE=/srv/freeze exists' })}`
+    const r = runWatchdog({
+      prs: [cleanUnarmed(1), cleanUnarmed(2), cleanUnarmed(3)], mainDate: isoHoursAgo(30), queue: 0, statusOutput: status,
+    })
+    expect(r.log).toContain('release freeze: set — FILE=/srv/freeze exists')
+    expect(r.log).toMatch(/ ok$/m)
+    expect(r.stubLog).not.toContain('dispatch ')
+  })
+
+  it('a release freeze hides nothing else: a stopped tick timer still fires (#4266)', () => {
+    const status = `halted: no\n${releaseFreezeStatusLine({ frozen: true, why: 'x' })}`
+    const r = runWatchdog({ statusOutput: status, timerActive: 'inactive' })
+    expect(r.log).toContain('tick timer not active')
   })
 
   it('mergeable-but-unqueued does NOT fire while the merge queue is draining', () => {

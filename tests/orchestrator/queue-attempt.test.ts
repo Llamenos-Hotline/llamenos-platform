@@ -575,6 +575,7 @@ function harness(attemptJobs: RunJob[], opts: HarnessOpts = {}): Harness {
   const readRunJobs = vi.fn(reads.readRunJobs)
   const deps: QueueFeedDeps = {
     checkHalt: async () => ({ halted: false }),
+    checkReleaseFreeze: () => ({ frozen: false }),
     listOpenPrNumbers: async () => [{ number: 100, baseRefName: 'main' }],
     readPr: async () => mkPr(opts.pr),
     readPrFiles: async () => ['apps/worker/routes/x.ts'],
