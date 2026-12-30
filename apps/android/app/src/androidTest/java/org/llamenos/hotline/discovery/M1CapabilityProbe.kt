@@ -327,7 +327,9 @@ class M1CapabilityProbe {
         backdoor("callnote", "test-create-shift", """{"pubkey":"$pubkey","hubId":"$hub"}""")
         ensureActiveHub("callnote", hub)
         val callId = simulateAnsweredCall("callnote", hub, pubkey, "+15555550130")
-        backdoor("callnote", "test-simulate/end-call", """{"callId":"$callId"}""")
+        // The call is on screen before it ends, as it is for the volunteer on it.
+        waitForTag("callnote", "active-call-card", 15_000)
+        endShownCall("callnote", callId)
 
         scrollClick("callnote", "view-call-history")
         waitForAnyTag("callnote", 15_000, "call-history-list", "call-history-title")
@@ -475,7 +477,11 @@ class M1CapabilityProbe {
             "live answer: server answered=$answeredOnServer only-call-2-live=$onlyCall2Live " +
                 "card before answer=$cardBeforeAnswer after=$cardAfterAnswer",
         )
-        backdoor("calls", "test-simulate/end-call", """{"callId":"$call2"}""")
+        if (cardAfterAnswer) {
+            endShownCall("calls", call2)
+        } else {
+            backdoor("calls", "test-simulate/end-call", """{"callId":"$call2"}""")
+        }
 
         scrollClick("calls", "view-call-history")
         waitForAnyTag("calls", 15_000, "call-history-list", "call-history-title")
@@ -926,6 +932,17 @@ class M1CapabilityProbe {
         val call = serverCall(flow, hub, callId)
         check(call?.status == "in-progress" && call.answeredBy == pubkey) { fail(flow, "the server does not list $callId as answered by $pubkey: $call") }
         return callId
+    }
+
+    /**
+     * End [callId], whose card is on screen, and wait for the dashboard to show it over. The
+     * in-call card then gives way to the shorter "Call Ended" card and everything below moves
+     * up, so a tap aimed before that lands where its target used to be (#4258).
+     */
+    private fun endShownCall(flow: String, callId: String) {
+        backdoor(flow, "test-simulate/end-call", """{"callId":"$callId"}""")
+        val over = pollFor(15_000) { has("call-ended-card") && !has("active-call-card") }
+        check(over) { fail(flow, "the dashboard did not show call $callId over; tags=${visibleTags()}") }
     }
 
     /** The dashboard's live call counter; it only moves on a live ring or end event, never on a refresh. */

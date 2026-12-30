@@ -39,6 +39,7 @@ import org.llamenos.hotline.telephony.CallRef
 import org.llamenos.hotline.telephony.EndedCallHold
 import org.llamenos.hotline.telephony.SipRegistrar
 import org.llamenos.protocol.AvailabilityBody
+import org.llamenos.protocol.BanCallResponse
 import org.llamenos.protocol.MyStatusResponse
 import javax.inject.Inject
 
@@ -76,7 +77,10 @@ data class DashboardUiState(
     @StringRes val errorRes: Int? = null,
     /** Why [errorRes] happened, when the server said ("HTTP 502: ..."). */
     val errorDetail: String? = null,
-)
+) {
+    /** The notice says the call has ended, so it waits while a call card is up. */
+    val unsavedBanReasonNotice: String? get() = unsavedBanReason.takeIf { currentCall == null }
+}
 
 /**
  * ViewModel for the dashboard screen.
@@ -102,6 +106,17 @@ class DashboardViewModel @Inject constructor(
 
     private val _uiState = MutableStateFlow(DashboardUiState())
     val uiState: StateFlow<DashboardUiState> = _uiState.asStateFlow()
+
+    // Reads of a hub's active calls overlap (ring, answer, refresh, reconnect) and can answer
+    // out of order, and one sent before a call ended still lists it. A response older than the
+    // last one applied for its hub is dropped (a newer read that fails supersedes nothing), and
+    // a call known to have ended never comes back.
+    private val sentCallReads = mutableMapOf<String, Int>()
+    private val appliedCallReads = mutableMapOf<String, Int>()
+    private val endedCallIds = mutableSetOf<String>()
+
+    /** Calls whose "Call Ended" prompt has been raised: a late read never raises it again. */
+    private val promptedCallIds = mutableSetOf<String>()
 
     init {
         val signingPubkey = cryptoService.signingPubkeyHex ?: ""
@@ -199,6 +214,7 @@ class DashboardViewModel @Inject constructor(
                 viewModelScope.launch { fetchActiveCall(hubId) }
             }
             is LlamenosEvent.CallEnded -> {
+                endedCallIds += event.callId
                 val ended = _uiState.value.currentCall?.takeIf { it.id == event.callId }
                 _uiState.update {
                     it.copy(
@@ -385,7 +401,7 @@ class DashboardViewModel @Inject constructor(
             try {
                 apiService.requestNoContent("POST", callPath(call, "hangup"))
                 _uiState.update { it.copy(currentCall = null, isHangingUp = false) }
-                holdIfOwn(call)
+                endOwnCall(call)
             } catch (e: Exception) {
                 // The caller may still be connected: say so, with the server's reason.
                 _uiState.update {
@@ -420,6 +436,10 @@ class DashboardViewModel @Inject constructor(
     /**
      * Ban the caller and hang up the call.
      *
+     * The server answers 200 with what it did. `hungUp = false`: the provider could not
+     * disconnect the caller, so the call is still live and its card stays. `banned = false`:
+     * the number is not on the ban list. Each is said; a failed hang-up first.
+     *
      * Banning and hanging up never wait on the reason (#3697). It is sealed to the call's own
      * hub's admins before it leaves the phone (#2191); when that cannot be done (the hub has no
      * admin reader, its chain is unverified, the reader list does not load) the ban goes without
@@ -442,11 +462,22 @@ class DashboardViewModel @Inject constructor(
             }
             val reasonDropped = typed.isNotEmpty() && sealed == null
             try {
-                apiService.requestNoContent("POST", callPath(call, "ban"), BanRequest(encryptedReason = sealed))
-                _uiState.update {
-                    it.copy(currentCall = null, isBanning = false, unsavedBanReason = typed.takeIf { reasonDropped })
+                val outcome = apiService.request<BanCallResponse>("POST", callPath(call, "ban"), BanRequest(encryptedReason = sealed))
+                val failure = when {
+                    !outcome.hungUp -> R.string.calls_hangup_failed
+                    !outcome.banned -> R.string.call_actions_ban_failed
+                    else -> null
                 }
-                holdIfOwn(call)
+                _uiState.update {
+                    it.copy(
+                        currentCall = if (outcome.hungUp) null else it.currentCall,
+                        isBanning = false,
+                        unsavedBanReason = typed.takeIf { reasonDropped && outcome.banned },
+                        errorRes = failure ?: it.errorRes,
+                        errorDetail = if (failure == null) it.errorDetail else null,
+                    )
+                }
+                if (outcome.hungUp) endOwnCall(call)
             } catch (e: Exception) {
                 _uiState.update {
                     it.copy(isBanning = false, errorRes = R.string.call_actions_ban_failed, errorDetail = e.failureMessage(e::class.java.simpleName))
@@ -466,6 +497,12 @@ class DashboardViewModel @Inject constructor(
 
     // MARK: - Call Ended prompt
 
+    /** The server has confirmed [call] is disconnected: no read may bring its card back. */
+    private fun endOwnCall(call: ActiveCall) {
+        endedCallIds += call.id
+        holdIfOwn(call)
+    }
+
     /**
      * A call has just left [DashboardUiState.currentCall]. When it was this volunteer's
      * (`answeredBy` is this device's signing key — never inferred from being the first
@@ -476,6 +513,7 @@ class DashboardViewModel @Inject constructor(
     private fun holdIfOwn(call: ActiveCall?) {
         val signingPubkey = _uiState.value.signingPubkey
         if (call == null || signingPubkey.isEmpty() || call.answeredBy != signingPubkey) return
+        promptedCallIds += call.id
         endedCallHold.hold(CallRef(id = call.id, hubId = call.hubId, startedAt = call.startedAt))
     }
 
@@ -507,7 +545,16 @@ class DashboardViewModel @Inject constructor(
             // A call belongs to a hub (#2461): with neither an event's hub nor an active
             // hub there is no hub to ask, so there is nothing to read — never the bare path.
             val fetchedFrom = hubId?.takeUnless { it.isEmpty() } ?: apiService.activeHubIdOrNull() ?: return
+            val read = (sentCallReads[fetchedFrom] ?: 0) + 1
+            sentCallReads[fetchedFrom] = read
             val response = apiService.request<ActiveCallsResponse>("GET", apiService.hubPath(fetchedFrom, "/api/calls/active"))
+            // My call can end before any read of it has answered, so there was no card to turn
+            // into the prompt. A read listing it raises the prompt, however old that read is.
+            response.calls
+                .filter { it.id in endedCallIds && it.id !in promptedCallIds }
+                .forEach { holdIfOwn(it.inHub(fetchedFrom)) }
+            if (read < (appliedCallReads[fetchedFrom] ?: 0)) return
+            appliedCallReads[fetchedFrom] = read
             // The hub lists every live call: ringing ones, and ones other volunteers are on.
             // The in-call card is for the call THIS volunteer answered — never "whichever the
             // hub lists first", which put Hang Up / Ban on a call still ringing for the whole
@@ -515,7 +562,7 @@ class DashboardViewModel @Inject constructor(
             // A ring is the call counter's to show. Same rule as iOS's DashboardViewModel.
             val signingPubkey = _uiState.value.signingPubkey
             val call = response.calls
-                .firstOrNull { signingPubkey.isNotEmpty() && it.answeredBy == signingPubkey && it.status == org.llamenos.protocol.CallRecordStatus.InProgress.value }
+                .firstOrNull { signingPubkey.isNotEmpty() && it.answeredBy == signingPubkey && it.status == org.llamenos.protocol.CallRecordStatus.InProgress.value && it.id !in endedCallIds }
                 ?.inHub(fetchedFrom)
             if (call != null) {
                 AppLog.d("DashboardViewModel", "fetchActiveCall: found call", detail = "id=${call.id} status=${call.status}")
