@@ -98,7 +98,7 @@ That is **one value enabled and one column added**. It is not a second encoding,
 
 In TypeScript, M2 adds the union member. `assertNeverScope` then fails to compile at every unhandled `switch`, and the storage helpers in `apps/worker/lib/owner-scope.ts` gain their organization branch.
 
-Ban hashes need one decision in M2. A scope's ban key is HKDF info `llamenos:ban-key-derive:v1:<suffix>` (`LABEL_BAN_KEY_DERIVE`). The suffix is the hub id for a hub (a `crypto.randomUUID()`) and the literal `platform` for the platform. An organization must use a suffix no hub id can equal, such as `org:<id>` (`apps/worker/lib/crypto.ts` `banKeyScope`).
+Ban hashes need one decision in M2. A scope's ban key is HKDF info `llamenos:ban-key-derive:v1:<suffix>` (`LABEL_BAN_KEY_DERIVE`). The suffix is the hub id for a hub (a `crypto.randomUUID()`) and `:platform` for the platform. Every suffix other than a hub id must be one no hub id can equal; an organization could use `org:<id>` (`apps/worker/lib/crypto.ts` `banKeyScope`).
 
 ## Conventions for a converted row set
 

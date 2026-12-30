@@ -117,7 +117,7 @@ messaging.post('/:channel/webhook',
     const cidrList = cidrs.split(',').map(s => s.trim()).filter(Boolean)
     const clientIp = getClientIp(c.req.raw)
     if (!clientIp || !isIpInCidrs(clientIp, cidrList)) {
-      logger.warn(`Messaging webhook IP not in allowlist for ${channel}`, { clientIp })
+      logger.warn(`Messaging webhook IP not in allowlist for ${channel}`)
       return new Response('Forbidden', { status: 403 })
     }
   }

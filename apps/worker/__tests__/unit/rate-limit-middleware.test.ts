@@ -13,6 +13,7 @@ import { Hono } from 'hono'
 import type { AppEnv } from '@worker/types/infra'
 import '@worker/__tests__/mocks/llamenos-crypto-ffi'
 import { rateLimit, type RateLimitTier } from '@worker/middleware/rate-limit'
+import { hashIP } from '@worker/lib/crypto'
 import { scrapeValue } from '../helpers/metrics-scrape'
 import { fromProxy, trustTestProxy } from '../helpers/trusted-proxy'
 
@@ -33,8 +34,10 @@ function makeApp(
   app.use('*', rateLimit(tier))
   app.get('/test', (c) => c.json({ ok: true }))
 
-  return { app, env: { ENVIRONMENT: 'production', ...env } as unknown as Record<string, string> }
+  return { app, env: { ENVIRONMENT: 'production', HMAC_SECRET: SECRET, ...env } as unknown as Record<string, string> }
 }
+
+const SECRET = 'a'.repeat(64)
 
 describe('rate-limit middleware — client IP trust', () => {
   let checkApiRateLimit: ReturnType<typeof vi.fn>
@@ -52,11 +55,8 @@ describe('rate-limit middleware — client IP trust', () => {
     expect(checkApiRateLimit).toHaveBeenCalledTimes(2)
     const key1 = checkApiRateLimit.mock.calls[0][0] as string
     const key2 = checkApiRateLimit.mock.calls[1][0] as string
-    // Neither spoofed header value appears in the key used — both requests
-    // bucket on whatever getClientIp() falls back to (the test runner's
-    // socket/fingerprint path), not the attacker-controlled header.
-    expect(key1).not.toContain('1.1.1.1')
-    expect(key2).not.toContain('2.2.2.2')
+    // Both requests bucket on whatever getClientIp() falls back to (the test
+    // runner's socket/fingerprint path), not the attacker-controlled header.
     expect(key1).toBe(key2)
   })
 
@@ -68,7 +68,7 @@ describe('rate-limit middleware — client IP trust', () => {
       await app.request(fromProxy(new Request('http://localhost/test', { headers: { 'X-Forwarded-For': '9.9.9.9' } })), undefined, env as never)
 
       const key = checkApiRateLimit.mock.calls[0][0] as string
-      expect(key).toContain('9.9.9.9')
+      expect(key).toBe(`strict:${hashIP('9.9.9.9', SECRET)}`)
     } finally {
       restore()
     }
@@ -90,9 +90,28 @@ describe('rate-limit middleware — client IP trust', () => {
       const key1 = checkApiRateLimit.mock.calls[0][0] as string
       const key2 = checkApiRateLimit.mock.calls[1][0] as string
       expect(key1).toBe(key2)
-      expect(key1).toContain('9.9.9.9')
-      expect(key1).not.toContain('1.1.1.1')
-      expect(key2).not.toContain('2.2.2.2')
+      expect(key1).toBe(`strict:${hashIP('9.9.9.9', SECRET)}`)
+    } finally {
+      restore()
+    }
+  })
+
+  // #4141: the key is stored in api_rate_limits, so it may not carry the address.
+  it.each(['strict', 'webhook', 'poll'] as const)('stores a %s-tier key that is a keyed hash, with no client address in it', async (tier) => {
+    const restore = trustTestProxy()
+    try {
+      const { app, env } = makeApp(checkApiRateLimit, {}, tier)
+      const from = (ip: string) => fromProxy(new Request('http://localhost/test', { headers: { 'X-Forwarded-For': ip } }))
+
+      for (const ip of ['203.0.113.7', '2001:db8::1']) await app.request(from(ip), undefined, env as never)
+      // The TCP peer itself, and the header-built fingerprint of a request with no peer.
+      await app.request(fromProxy(new Request('http://localhost/test'), '198.51.100.9'), undefined, env as never)
+      await app.request('/test', { headers: { 'User-Agent': 'agent-under-test' } }, env as never)
+
+      const keys = checkApiRateLimit.mock.calls.map((call) => call[0] as string)
+      expect(keys).toHaveLength(4)
+      for (const key of keys) expect(key).toMatch(new RegExp(`^${tier}:[0-9a-f]{24}$`))
+      expect(new Set(keys).size).toBe(4)
     } finally {
       restore()
     }

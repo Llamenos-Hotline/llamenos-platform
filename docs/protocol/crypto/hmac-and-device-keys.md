@@ -34,7 +34,7 @@ The digest is an oblivious PRF (RFC 9497, mode `0x00` OPRF, suite `ristretto255-
 
 ```
 banDigest(identifier, scope, ban_hash_key_hex):
-  // scope = the hub id, or the literal "platform"
+  // scope = the hub id, or ":platform" for the platform (not a valid hub id)
   sk_scope = OPRF.DeriveKeyPair(seed = hex_to_bytes(ban_hash_key_hex),
                                 info = UTF-8(LABEL_BAN_KEY_DERIVE + ":" + scope)).skS
   input    = UTF-8(HMAC_BAN_PREFIX + identifier)
@@ -54,6 +54,8 @@ client, for a typed number (refused unless E.164 `^\+\d{7,15}$`; never normalise
 - `BAN_HASH_KEY` is not the key the stored digests were made under (a key file lost and regenerated, or restored wrongly).
 
 The server records `banKeyFingerprint(key) = hex(OPRF.Evaluate(DeriveKeyPair(seed, "LABEL_BAN_KEY_DERIVE:ban-key-fingerprint"), LABEL_BAN_KEY_FINGERPRINT))` (`"llamenos:ban-key-fingerprint:v1"`) in `ban_key_check` and compares it at every boot (`RecordsService.reconcileBanKey`). A different key makes the server **refuse to boot**, naming the operator's way out: restore the original key, or — when the replacement is deliberate — boot once with `BAN_KEY_REPLACED_ACK=<the new key's fingerprint>`. A first boot with no recorded fingerprint and bans already stored is the scheme change. In both acknowledged cases every ban is **moved** from `bans` to `ban_reentries` in one transaction: its digest is dropped, and only the non-identifying context (when, by whom, the admin's note, the cause) is kept. No migration re-digests a ban and no row is left in `bans` that reads as enforced and matches nothing; keeping the old HMAC column to match on either is not an option, as it is the enumerable value the OPRF replaces.
+
+**Exception (#4141): the platform scope suffix.** Changing the platform's suffix from `platform` to `:platform` ends the enforcement of every platform-wide ban stored before the change, and the server does not detect it. `banKeyFingerprint` has a scope of its own, so the fingerprint is unchanged, the server boots and no row is moved to `ban_reentries`. Those rows stay in `bans` and are still listed, but match no call. The only notice is the upgrade note in `docs/OPERATOR_HANDBOOK.md`: remove the old platform-wide bans and add the numbers again. Hub bans are unaffected.
 
 The retired bans reach the admin through the list they already read: `GET /hubs/:hubId/bans` and `GET /admin/bans` carry `reentries[]` (`banReentryResponseSchema`: `id`, `encryptedReason` (the hub ban's sealed reason, §2.20; always `null` for a platform row), `bannedBy`, `bannedAt`, `cause` = `digest-scheme` | `key-replaced`, `retiredAt`), and `DELETE …/bans/reentries/:id` (`bans:delete` / `bans:delete-platform`, audited `banReentryDismissed`) removes one once its number is banned again.
 

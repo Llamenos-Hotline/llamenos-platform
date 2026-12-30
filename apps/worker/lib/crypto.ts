@@ -14,9 +14,10 @@ import {
   banDigestBlindEvaluate,
 } from '@llamenos/crypto/ffi'
 import { hexToBytes, bytesToHex, utf8ToBytes } from '@shared/encoding'
-import { HMAC_PHONE_PREFIX, HMAC_IP_PREFIX, HMAC_ERASED_ACTOR_PREFIX, LABEL_BAN_KEY_FINGERPRINT } from '@shared/crypto-labels'
+import { HMAC_PHONE_PREFIX, HMAC_ERASED_ACTOR_PREFIX, LABEL_BAN_KEY_FINGERPRINT } from '@shared/crypto-labels'
 import type { RecipientEnvelope } from '@shared/types'
 import { assertNeverScope, hubScope, PLATFORM_SCOPE, type OwnerScope } from '@shared/owner-scope'
+import { secretToKey } from './ip-hash'
 
 // getClientIp lives in ./client-ip — it has no crypto/FFI dependency and
 // needs to stay importable from contexts (like the rate-limit middleware)
@@ -24,15 +25,8 @@ import { assertNeverScope, hubScope, PLATFORM_SCOPE, type OwnerScope } from '@sh
 // existing `import { getClientIp } from '../lib/crypto'` call sites keep
 // working unchanged.
 export { getClientIp } from './client-ip'
-
-/** Decode a secret string as hex bytes if valid hex, else as UTF-8 bytes. */
-function secretToKey(secret: string): Uint8Array {
-  try {
-    return hexToBytes(secret)
-  } catch {
-    return utf8ToBytes(secret)
-  }
-}
+// hashIP lives in ./ip-hash for the same reason.
+export { hashIP } from './ip-hash'
 
 /**
  * Hash a phone number for storage (one-way — compare by re-hashing).
@@ -45,16 +39,16 @@ export function hashPhone(phone: string, secret: string): string {
 }
 
 /**
- * The key-derivation suffix of a scope's ban key. A hub's suffix is its hub id and the
- * platform's is the literal `platform`. M2's organization scope needs a suffix no hub id
- * can equal (e.g. `org:<id>`), and must be added here.
+ * The key-derivation suffix of a scope's ban key. A hub's suffix is its hub id. The
+ * platform's is `:platform`, which hubIdSchema refuses, so no hub shares its key (#4141).
+ * M2's organization scope needs such a suffix too (e.g. `org:<id>`), and must be added here.
  */
 function banKeyScope(scope: OwnerScope): string {
   switch (scope.kind) {
     case 'hub':
       return scope.hubId
     case 'platform':
-      return 'platform'
+      return ':platform'
     default:
       return assertNeverScope(scope)
   }
@@ -139,16 +133,6 @@ export function callerRateLimitDigest(phone: string, now: number = Date.now()): 
     callerRateKey = { epoch, key: randomBytes(32) }
   }
   return bytesToHex(hmacSha256(callerRateKey.key, utf8ToBytes(`${HMAC_PHONE_PREFIX}${phone}`))).slice(0, 32)
-}
-
-/**
- * Hash an IP address for storage in audit logs.
- * Uses HMAC-SHA256 with a server secret, truncated to 96 bits.
- */
-export function hashIP(ip: string, secret: string): string {
-  const key = secretToKey(secret)
-  const input = utf8ToBytes(`${HMAC_IP_PREFIX}${ip}`)
-  return bytesToHex(hmacSha256(key, input)).slice(0, 24)
 }
 
 /**

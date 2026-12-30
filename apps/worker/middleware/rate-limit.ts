@@ -8,11 +8,12 @@
 import type { MiddlewareHandler } from 'hono'
 import type { AppEnv } from '../types'
 import { createLogger } from '../lib/logger'
-// Import from client-ip directly so caller-IP handling adds no crypto dependency.
-// The alerting recorder below is not leaf-free: routes/metrics reaches
-// @llamenos/crypto/ffi through middleware/auth, and non-Bun unit harnesses use the
-// existing ffi test alias (#1127).
+// Import from client-ip and ip-hash directly, not lib/crypto, so caller-IP
+// handling adds no crypto FFI dependency. The alerting recorder below is not
+// leaf-free: routes/metrics reaches @llamenos/crypto/ffi through middleware/auth,
+// and non-Bun unit harnesses use the existing ffi test alias (#1127).
 import { getClientIp } from '../lib/client-ip'
+import { hashIP } from '../lib/ip-hash'
 import { devSurfaceRequestAuthorized } from '../lib/dev-surfaces'
 import { recordRateLimitFailOpen } from '../routes/metrics'
 
@@ -36,7 +37,7 @@ export const RATE_LIMIT_TIERS: Record<Exclude<RateLimitTier, 'unlimited'>, { max
 /**
  * Create a rate limiting middleware for the given tier.
  *
- * - `strict`, `webhook` and `poll` tiers key by IP (no auth required)
+ * - `strict`, `webhook` and `poll` tiers key by a keyed hash of the IP (no auth required)
  * - `write` and `read` tiers key by authenticated pubkey
  * - `unlimited` returns a no-op middleware
  */
@@ -81,6 +82,8 @@ export function rateLimit(tier: RateLimitTier): MiddlewareHandler<AppEnv> {
     }
 
     // Determine key: IP-based for strict/webhook/poll, pubkey-based for write/read.
+    // The key is stored in api_rate_limits, so an address goes in only as hashIP's
+    // keyed HMAC, as in the in-route limiters (lib/route-rate-limit.ts).
     // getClientIp() only honors X-Forwarded-For/X-Real-IP when
     // TRUST_PROXY_HEADERS=true (operator confirms a reverse proxy sets
     // them, and strips the ones it does not set); otherwise it falls back
@@ -93,7 +96,7 @@ export function rateLimit(tier: RateLimitTier): MiddlewareHandler<AppEnv> {
     // supposed to be subject to (issue #1127).
     let identifier: string | undefined
     if (tier === 'strict' || tier === 'webhook' || tier === 'poll') {
-      identifier = getClientIp(c.req.raw)
+      identifier = hashIP(getClientIp(c.req.raw), c.env.HMAC_SECRET)
     } else {
       identifier = c.get('pubkey')
       if (!identifier) {
