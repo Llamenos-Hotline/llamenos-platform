@@ -3,6 +3,7 @@ import { deriveKey, encrypt, decrypt, hashIdentifier } from './crypto'
 import labels from './crypto-labels.json'
 import { signalContacts } from './db/schema'
 import { startSweep } from './sweep'
+import { SignalUsername } from './username'
 import type { Db } from './db/connection'
 
 export interface StoredIdentifier {
@@ -72,14 +73,8 @@ export class IdentifierStore {
     return updated.length > 0
   }
 
-  /**
-   * Re-encrypt every row still under the previous key to the current key.
-   * Rows neither key opens are counted, never read out. Safe to re-run.
-   */
-  async rotate(): Promise<{ rotated: number; unreadable: number }> {
-    let rotated = 0
-    let unreadable = 0
-    if (!this.previousKey) return { rotated, unreadable }
+  /** Every row, a page at a time. */
+  private async *pages(): AsyncGenerator<Array<{ hash: string; ciphertext: string }>> {
     const PAGE = 500
     let after = ''
     for (;;) {
@@ -89,15 +84,48 @@ export class IdentifierStore {
         .where(gt(signalContacts.identifierHash, after))
         .orderBy(signalContacts.identifierHash)
         .limit(PAGE)
-      if (rows.length === 0) break
+      if (rows.length === 0) return
+      yield rows
+      after = rows[rows.length - 1].hash
+    }
+  }
+
+  /**
+   * Re-encrypt every row still under the previous key to the current key.
+   * Rows neither key opens are counted, never read out. Safe to re-run.
+   */
+  async rotate(): Promise<{ rotated: number; unreadable: number }> {
+    let rotated = 0
+    let unreadable = 0
+    if (!this.previousKey) return { rotated, unreadable }
+    for await (const rows of this.pages()) {
       for (const row of rows) {
         const opened = this.open(row.hash, row.ciphertext)
         if (opened === null) unreadable++
         else if (opened.rotated && (await this.reseal(row.hash, row.ciphertext, opened.plaintext))) rotated++
       }
-      after = rows[rows.length - 1].hash
     }
     return { rotated, unreadable }
+  }
+
+  /**
+   * Delete every contact that is not a Signal username (#4281), and return how many went. Before,
+   * a contact was filed as whatever the client called it, so a phone number could be stored as a
+   * username: only the value itself says. A row neither key opens is left, and nothing can be
+   * sent to it. Runs at every startup, before anything is served.
+   */
+  async deleteNonUsernames(): Promise<number> {
+    let deleted = 0
+    for await (const rows of this.pages()) {
+      const refused = rows.flatMap((row) => {
+        const opened = this.open(row.hash, row.ciphertext)
+        return opened === null || SignalUsername.safeParse(opened.plaintext).data === opened.plaintext ? [] : [row.hash]
+      })
+      if (refused.length === 0) continue
+      await this.db.delete(signalContacts).where(inArray(signalContacts.identifierHash, refused))
+      deleted += refused.length
+    }
+    return deleted
   }
 
   /**

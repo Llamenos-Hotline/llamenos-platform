@@ -50,8 +50,9 @@ export async function migrate(sql: Sql): Promise<void> {
       )
     `
   })
-  // Contacts are Signal usernames only (#4281). Phone numbers stored before that are deleted, with
-  // the column that told the two apart: it being there is what says this has not been done.
+  // Contacts are Signal usernames only (#4281). Rows filed as a phone number are deleted, with the
+  // column that said so: it being there is what says this has not been done. A number that was
+  // filed as a username is deleted by IdentifierStore.deleteNonUsernames, which can open it.
   await sql.begin(async (tx) => {
     const [{ typed }] = await tx`
       SELECT EXISTS (

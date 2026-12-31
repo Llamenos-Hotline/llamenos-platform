@@ -124,6 +124,28 @@ describe('IdentifierStore (PostgreSQL)', () => {
     })
   })
 
+  describe('deleteNonUsernames: nothing but a username is kept (#4281)', () => {
+    test('deletes a number whatever it was filed as, under either secret, and keeps usernames', async () => {
+      const previous = new IdentifierStore(ctx.db, 'the-old-secret')
+      const numbers = [await store.register('+15551234567'), await store.register('15551234567'), await previous.register('+15551234568')]
+      const usernames = [await store.register('alice.42'), await previous.register('carol.77')]
+      const both = new IdentifierStore(ctx.db, TEST_SECRET, 'the-old-secret')
+
+      expect(await both.deleteNonUsernames()).toBe(3)
+
+      for (const hash of numbers) expect(await both.isRegistered(hash)).toBe(false)
+      for (const hash of usernames) expect(await both.isRegistered(hash)).toBe(true)
+      expect(await both.deleteNonUsernames()).toBe(0)
+    })
+
+    test('keeps a row it cannot open: nothing says what it holds, and nothing is sent to it', async () => {
+      const damaged = await store.register('alice.42')
+      await ctx.db.update(signalContacts).set({ ciphertext: 'damaged' }).where(eq(signalContacts.identifierHash, damaged))
+      expect(await store.deleteNonUsernames()).toBe(0)
+      expect(await store.lookup(damaged)).toBeNull()
+    })
+  })
+
   describe('match', () => {
     test('finds the candidate registered under that username', async () => {
       const carol = await store.register('carol.77')
