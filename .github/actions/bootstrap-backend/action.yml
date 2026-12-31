@@ -146,11 +146,11 @@ runs:
           -f deploy/docker/docker-compose.ci-images.yml \
           up -d --no-build --wait app
 
-    - name: Pull registry-hosted sidecar images (signal-cli, retry/backoff)
+    - name: Pull registry-hosted sidecar images (signal-cli and its filter, retry/backoff)
       if: inputs.with_sidecars == 'true'
       shell: bash
       run: |
-        # Registry-hosted images only (bbernhard/signal-cli-rest-api). sip-bridge,
+        # Registry-hosted images only (signal-cli and the caddy signal-bridge-filter runs). sip-bridge,
         # signal-notifier and asterisk are the run's prebuilt images, loaded and
         # verified by the "Load backend images" step above (asterisk is the vetted
         # andrius/asterisk image plus the resolver module, deploy/docker/
@@ -200,6 +200,9 @@ runs:
           echo "$ok"
         }
         signal_pull_ok=$(pull_one signal-cli signal)
+        if [ "$signal_pull_ok" = "true" ]; then
+          signal_pull_ok=$(pull_one signal-bridge-filter signal)
+        fi
         echo "SIGNAL_PULL_OK=$signal_pull_ok" >> "$GITHUB_ENV"
 
     - name: Start signal sidecar profile

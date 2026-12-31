@@ -1,0 +1,110 @@
+# The allowlist between the app server and the Signal bridge (signal-cli) (#4281).
+#
+# The app and the notifier share one Signal account on one bridge, and the bridge's
+# API has no authentication. Anyone who reaches it can list its contacts, look up
+# which number is behind a username, or link a new device to the account. So the
+# bridge is on a network the app is not on, and this proxy is the only thing on both.
+# The notifier reaches the bridge directly; it does not come through here.
+#
+# Everything not listed is refused with 404. That includes every way to read contacts,
+# identities, groups, profiles or attachments, to search, to receive, and to link or
+# list devices (`/v1/qrcodelink`, `/v1/devices`). The app needs none of them.
+#
+# Adding a route: add it here, and to ALLOWED in
+# deploy/docker/tests/signal-bridge-filter.test.ts, which fails when the two differ or
+# when apps/worker starts making a bridge call neither one mentions. First check that
+# its RESPONSE cannot say which phone number belongs to which username.
+#
+# Rules match the request line as it was sent ({uri}: still percent-encoded, with its
+# query), not a decoded path, so an encoded slash, a `..`, a trailing slash or an extra
+# query string matches nothing. A phone number is `%2B` and digits, as the app sends it.
+#
+# Used as is by docker-compose.yml, docker-compose.dev.yml and the Ansible
+# llamenos-signal role.
+{
+	admin off
+	auto_https off
+	persist_config off
+}
+
+# App -> bridge.
+:8080 {
+	@about {
+		method GET
+		vars_regexp {uri} ^/v1/about$
+	}
+	handle @about {
+		reverse_proxy signal-cli:8080
+	}
+
+	@send {
+		method POST
+		vars_regexp {uri} ^/v2/send$
+	}
+	handle @send {
+		reverse_proxy signal-cli:8080 {
+			# The bridge's error text names the recipient. The app reads only the status.
+			@refused status 4xx 5xx
+			handle_response @refused {
+				respond "" {rp.status_code}
+			}
+		}
+	}
+
+	@register {
+		method POST
+		vars_regexp {uri} ^/v1/register/%2B[1-9][0-9]{4,14}$
+	}
+	handle @register {
+		reverse_proxy signal-cli:8080
+	}
+
+	# The app sends neither of these a body. The bridge would accept one: a
+	# registration PIN here, `delete_account` and `delete_local_data` below.
+	@verify {
+		method POST
+		vars_regexp {uri} ^/v1/register/%2B[1-9][0-9]{4,14}/verify/([0-9]{3,8}|[0-9]{3}-[0-9]{3})$
+	}
+	handle @verify {
+		request_body {
+			max_size 1
+		}
+		reverse_proxy signal-cli:8080
+	}
+
+	@unregister {
+		method POST
+		vars_regexp {uri} ^/v1/unregister/%2B[1-9][0-9]{4,14}$
+	}
+	handle @unregister {
+		request_body {
+			max_size 1
+		}
+		reverse_proxy signal-cli:8080
+	}
+
+	handle {
+		respond "Not allowed by the Signal bridge filter" 404
+	}
+}
+
+# Bridge -> app: the messages the bridge receives, and nothing else the app serves.
+:8081 {
+	@webhook {
+		method POST
+		vars_regexp {uri} ^/api/messaging/signal/webhook(\?hub=[0-9a-z][0-9a-z-]{0,63})?$
+	}
+	handle @webhook {
+		reverse_proxy {$SIGNAL_WEBHOOK_UPSTREAM:app:3000}
+	}
+
+	handle {
+		respond "Not allowed by the Signal bridge filter" 404
+	}
+}
+
+# Container health check. Loopback only, and independent of the bridge being up.
+:8082 {
+	bind 127.0.0.1
+	respond 204
+}

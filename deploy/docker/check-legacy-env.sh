@@ -15,8 +15,8 @@
 # Usage:
 #   bash check-legacy-env.sh [ENV_FILE]     # default: .env next to this script
 #
-# Exit 0: no retired name is set. Exit 1: at least one is, each named on stderr with
-# what to rename it to and what does not work until then. Exit 2: the file cannot be read.
+# Exit 0: no retired name or address is set. Exit 1: at least one is, each named on stderr
+# with what to change it to and what does not work until then. Exit 2: the file cannot be read.
 #
 # A name counts only when it has a value: `NAME=` is nothing lost. The value is never
 # printed, never sourced, and never passed on a command line; the file is read as text.
@@ -56,5 +56,14 @@ done <<<"$RENAMES"
 
 if [ "$found" -ne 0 ]; then
   echo "Nothing forwards a retired name into a container, so its value has no effect." >&2
-  exit 1
 fi
+
+# The bridge can no longer reach the app itself (#4281), so a webhook URL naming it
+# loses every inbound Signal message, with only a connection error in the bridge's log.
+if grep -Eq "^[[:space:]]*(export[[:space:]]+)?SIGNAL_RECEIVE_WEBHOOK_URL[[:space:]]*=.*@app:3000/" "$ENV_FILE"; then
+  echo "ERROR: SIGNAL_RECEIVE_WEBHOOK_URL in ${ENV_FILE} points at app:3000, which the Signal bridge cannot reach: change app:3000 to signal-bridge-filter:8081" >&2
+  echo "  Until it is changed: no Signal message is received." >&2
+  found=1
+fi
+
+exit "$found"

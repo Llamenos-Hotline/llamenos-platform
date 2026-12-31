@@ -70,7 +70,7 @@ metrics_scrape_token: ""
 # guard may reach although they resolve to private addresses. An exemption, not
 # a list of hosts the server may fetch from: every other name must still resolve
 # to a public address. Leave unset and the worker uses the compose service names
-# (signal-cli, signal-notifier, sip-bridge, asterisk) -- never "any host".
+# (signal-bridge-filter, signal-notifier, sip-bridge, asterisk) -- never "any host".
 # Setting it REPLACES that default. Bare DNS names only (a list, or a
 # comma-separated string); an IP literal, localhost, URL, port or wildcard fails
 # the render. Needed only when the sidecars are reached under other names.
@@ -133,9 +133,10 @@ llamenos_transcription_enabled: false
 llamenos_asterisk_enabled: false
 llamenos_signal_enabled: false
 # Where the Signal bridge posts the messages it receives: the app's webhook for one
-# hub, with that hub's Signal webhook secret as the password in the URL. Holds a
-# secret, so keep it in the vault. Empty: nothing is received.
-# llamenos_signal_receive_webhook_url: "http://signal:<secret>@app:3000/api/messaging/signal/webhook?hub=<hub id>"
+# hub, through the bridge filter (the bridge cannot reach the app itself), with that
+# hub's Signal webhook secret as the password in the URL. Holds a secret, so keep it in
+# the vault. Empty: nothing is received.
+# llamenos_signal_receive_webhook_url: "http://signal:<secret>@signal-bridge-filter:8081/api/messaging/signal/webhook?hub=<hub id>"
 
 # ─── Self-hosted telephony image (only used if asterisk is enabled) ─
 # The sip-bridge sidecar's image. The bridge is obtained by WHICHEVER ROUTE

@@ -63,9 +63,15 @@ services:
       - "${STORAGE_CONSOLE_PORT:-9001}:9001"
 
   # ── Signal profile services ────────────────────────────────
-  signal-cli:
+  # The app runs on the runner, so what is published is the filter, never the bridge.
+  # `web`: Docker drops a port mapping on a container with only internal networks.
+  signal-bridge-filter:
     ports:
-      - "${SIGNAL_CLI_PORT:-8080}:8080"
+      - "${SIGNAL_BRIDGE_FILTER_PORT:-8080}:8080"
+    networks:
+      - web
+
+  signal-cli:
     # AUTO_RECEIVE_SCHEDULE is NOT set — incompatible with MODE=json-rpc, see
     # deploy/docker/docker-compose.yml for the full explanation (#944).
     environment:

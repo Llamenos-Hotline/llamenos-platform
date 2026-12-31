@@ -15,8 +15,12 @@ services:
     # The image's supervisor writes under /run; give it one owned by the service user.
     tmpfs:
       - /run:exec,uid=1000,gid=1000
+    # `signal-bridge` for what may talk to it, `signal-egress` to reach Signal's servers.
+    # NEVER llamenos-internal: the app is on it, and this API has no authentication and
+    # lists the account's contacts (#4281).
     networks:
-      - llamenos-internal
+      - signal-bridge
+      - signal-egress
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8080/v1/about"]
       interval: 30s
@@ -29,9 +33,47 @@ services:
         max-size: "10m"
         max-file: "3"
 
+  # The app's only way to the bridge, and the bridge's only way to the app: an allowlist
+  # of the calls the app makes, everything else refused (#4281). In the app's Signal
+  # channel settings the bridge URL is http://signal-bridge-filter:8080.
+  signal-bridge-filter:
+    image: {{ llamenos_caddy_image | default('caddy:2.11.4-alpine@sha256:de23def33b17fb5d1290b0f6c2add1d70780e52341896c00a4c8a2a2fe9d355e') }}
+    restart: unless-stopped
+    user: "65534:65534"
+    read_only: true
+    cap_drop:
+      - ALL
+    # The caddy binary carries this as a file capability, and the kernel refuses to exec
+    # it once that is outside the bounding set.
+    cap_add:
+      - NET_BIND_SERVICE
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+    networks:
+      - llamenos-internal
+      - signal-bridge
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8082/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+    logging:
+      driver: json-file
+      options:
+        max-size: "5m"
+        max-file: "3"
+
 volumes:
   signal-data:
 
 networks:
   llamenos-internal:
     external: true
+  # Named, so a signal-notifier run beside this project can join it. The app must not.
+  signal-bridge:
+    name: llamenos-signal-bridge
+    internal: true
+  signal-egress:
