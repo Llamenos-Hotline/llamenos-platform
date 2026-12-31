@@ -1,0 +1,22 @@
+---
+# Takes the backups the disaster recovery drill is tested on -- LOCALHOST ONLY.
+#
+# Run by scripts/verify-dr-drill.sh, never on its own: it runs the real backup
+# roles against the scratch deployment that script has started, so the drill under
+# test (playbooks/dr-test.yml) restores what a deployment really produces.
+- name: Back up the scratch deployment with the real roles
+  hosts: all
+  gather_facts: true
+  pre_tasks:
+    - name: Refuse any target but the scratch deployment
+      ansible.builtin.assert:
+        that:
+          - inventory_hostname == 'localhost'
+          - ansible_connection | default('') == 'local'
+          - "'llamenos-drill-' in app_dir"
+        fail_msg: "Run deploy/ansible/scripts/verify-dr-drill.sh; this playbook only serves it."
+        quiet: true
+  roles:
+    - role: backup-config
+    - role: backup-postgres
+    - role: backup-rustfs
