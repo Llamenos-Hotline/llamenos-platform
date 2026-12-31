@@ -114,6 +114,12 @@ services:
       - signal-data:/home/.local/share/signal-cli
     networks:
       - signal-bridge
+    # Stopped while the filter is replaced and started once it answers: the bridge offers
+    # each received message once, and loses it when nothing is there to take it.
+    depends_on:
+      signal-bridge-filter:
+        condition: service_healthy
+        restart: true
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8080/v1/about"]
       interval: 30s
@@ -138,12 +144,16 @@ services:
       - "host.docker.internal:host-gateway"
     volumes:
       - ./signal-bridge-filter.ts:/srv/signal-bridge-filter.ts:ro
+    # The file's SHA-256, so that `up` replaces the container when the file changed: Compose
+    # does not look inside a mounted file. signal-bridge-filter.test.ts says when to update it.
+    labels:
+      org.llamenos.filter-sha256: 1009f0eeed7a8c203378a881c92893a4a23c217fd3e6c5e26cccbe69a0b45696
     networks:
       - default
       - signal-bridge
     healthcheck:
       test: ["CMD", "bun", "-e", "fetch('http://127.0.0.1:8082').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
-      interval: 30s
+      interval: 10s
       timeout: 5s
       retries: 3
       start_period: 5s

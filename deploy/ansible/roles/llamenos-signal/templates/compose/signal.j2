@@ -21,6 +21,12 @@ services:
     networks:
       - signal-bridge
       - signal-egress
+    # Stopped while the filter is replaced and started once it answers: the bridge offers
+    # each received message once, and loses it when nothing is there to take it.
+    depends_on:
+      signal-bridge-filter:
+        condition: service_healthy
+        restart: true
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8080/v1/about"]
       interval: 30s
@@ -53,7 +59,7 @@ services:
       - signal-bridge
     healthcheck:
       test: ["CMD", "bun", "-e", "fetch('http://127.0.0.1:8082').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
-      interval: 30s
+      interval: 10s
       timeout: 5s
       retries: 3
       start_period: 5s

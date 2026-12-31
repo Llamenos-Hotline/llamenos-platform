@@ -20,6 +20,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import { spawnSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join, relative, resolve } from 'node:path'
 import { parse } from 'yaml'
@@ -269,12 +270,22 @@ describe('no network is shared by the app and the bridge', () => {
 })
 
 describe('the filter runs as deployed everywhere', () => {
-  const service = (text: string) => yaml(text).services['signal-bridge-filter'] as Service & { command?: string[]; volumes?: string[]; read_only?: boolean; user?: string }
-  const stacks: Array<[string, ReturnType<typeof service>]> = [
-    ['docker-compose.yml', service(read(`${DOCKER}/docker-compose.yml`))],
-    ['docker-compose.dev.yml', service(read(`${DOCKER}/docker-compose.dev.yml`))],
-    ['Ansible', service(jinjaFree(read(ANSIBLE_SIGNAL)))],
+  interface Deployed extends Service {
+    command?: string[]
+    volumes?: string[]
+    read_only?: boolean
+    user?: string
+    labels?: Record<string, string>
+    healthcheck?: { test: string[] }
+    depends_on?: Record<string, { condition: string; restart?: boolean }>
+  }
+  const files: Array<[string, string]> = [
+    ['docker-compose.yml', read(`${DOCKER}/docker-compose.yml`)],
+    ['docker-compose.dev.yml', read(`${DOCKER}/docker-compose.dev.yml`)],
+    ['Ansible', jinjaFree(read(ANSIBLE_SIGNAL))],
   ]
+  const service = (text: string, name: string) => yaml(text).services[name] as Deployed
+  const stacks = files.map(([label, text]) => [label, service(text, 'signal-bridge-filter'), service(text, 'signal-cli')] as const)
   // The notifier's own base image: one pin to review and refresh.
   const image = /^FROM (oven\/bun:\S+@sha256:[0-9a-f]{64}) AS runtime-base$/m.exec(read('signal-notifier/Dockerfile'))?.[1]
 
@@ -284,6 +295,27 @@ describe('the filter runs as deployed everywhere', () => {
     expect(s.command).toEqual(['bun', '/srv/signal-bridge-filter.ts'])
     expect(s.volumes).toEqual(['./signal-bridge-filter.ts:/srv/signal-bridge-filter.ts:ro'])
     expect([s.read_only, s.user]).toEqual([true, '65534:65534'])
+  })
+
+  // The bridge offers each received message once. `restart`: `up` stops it while it replaces the filter.
+  it.each(stacks)('%s: the bridge runs only while the filter answers', (_label, s, bridge) => {
+    expect(s.healthcheck?.test.join(' ')).toContain('http://127.0.0.1:8082')
+    expect(bridge.depends_on?.['signal-bridge-filter']).toEqual({ condition: 'service_healthy', restart: true })
+  })
+
+  it('a changed filter replaces the running one: update org.llamenos.filter-sha256 in both Compose files', () => {
+    const hash = createHash('sha256').update(readFileSync(join(ROOT, DOCKER, 'signal-bridge-filter.ts'))).digest('hex')
+    expect(stacks.slice(0, 2).map(([label, s]) => [label, s.labels?.['org.llamenos.filter-sha256']])).toEqual([
+      ['docker-compose.yml', hash],
+      ['docker-compose.dev.yml', hash],
+    ])
+  })
+
+  it('Ansible replaces both on a change, in that order (`restarted` would leave the bridge running)', () => {
+    const [handler] = parse(read('deploy/ansible/roles/llamenos-signal/handlers/main.yml')) as Array<Record<string, unknown>>
+    expect(handler['community.docker.docker_compose_v2']).toMatchObject({ state: 'present', recreate: 'always' })
+    const tasks = parse(read('deploy/ansible/roles/llamenos-signal/tasks/main.yml')) as Array<Record<string, unknown>>
+    expect(tasks.find((t) => t.name === 'Install the signal bridge filter')?.notify).toBe(handler.name)
   })
 })
 

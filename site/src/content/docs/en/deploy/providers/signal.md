@@ -22,7 +22,7 @@ Llamenos supports Signal messaging via a self-hosted [signal-cli-rest-api](https
 
 The signal-cli bridge runs on your infrastructure and forwards messages to your server via HTTP webhooks. This means you control the entire message path from Signal to your application.
 
-The app and the bridge do not talk to each other directly. The bridge's API has no authentication and can list your contacts or link a new device to your account, so the Compose and Ansible setups put `signal-bridge-filter` between them. It passes on only the calls the app makes, and refuses the rest. It also removes what the app does not need: a delivery receipt reaches the app without the phone number or account ID of the person it came from.
+The app and the bridge do not talk to each other directly. The bridge's API has no authentication and can list your contacts or link a new device to your account, so the Compose and Ansible setups put `signal-bridge-filter` between them. It passes on only the calls the app makes, and refuses the rest. It also removes what the app does not need: a delivery receipt reaches the app without the phone number or account ID of the person it came from. Of what people send, only messages with text or an attachment reach the app. Reactions, typing indicators and edits do not, and neither does a sticker, poll or contact card sent on its own.
 
 ## How a delivery is authenticated
 
@@ -160,5 +160,6 @@ Signal voice messages can be transcribed directly in the volunteer's browser usi
 - **Webhook delivery failures**: `docker compose logs signal-cli` shows the status the app answered. A `403` means the password in `RECEIVE_WEBHOOK_URL` differs from the channel's Webhook Secret; a connection error means the bridge cannot reach the URL. The bundled bridge can reach only `signal-bridge-filter:8081`, not `app:3000`, and does not start with any other address
 - **The app reports `404` from the bridge**: the filter refused the call. Check that the number is in international format (`+` and digits)
 - **The app reports `400` or `413` from the bridge**: `docker compose logs signal-bridge-filter` says when the filter refused a message. It accepts one recipient, and attachments up to 20 MB
+- **The app reports `504` from the bridge**: the bridge did not answer the filter within 30 seconds
 - **Webhook answered with `403` or `503` when you have several hubs**: See [which hub a message belongs to](/docs/deploy/#which-hub-a-message-belongs-to)
 - **Registration issues**: Some phone numbers may need to be unlinked from an existing Signal account first

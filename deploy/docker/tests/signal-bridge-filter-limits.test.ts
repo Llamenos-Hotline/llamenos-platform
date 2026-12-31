@@ -49,7 +49,8 @@ beforeAll(async () => {
     const open = (routes) => new Promise((resolve) => { const s = filter(routes, ${JSON.stringify(to)}, ${TIMEOUT_MS}).listen(0, '127.0.0.1', () => resolve(s.address().port)) })
     console.log(JSON.stringify({ toBridge: await open(ROUTES.appToBridge), toApp: await open(ROUTES.bridgeToApp) }))
   `], { stdio: ['ignore', 'pipe', 'inherit'] })
-  const [line] = await once(createInterface({ input: child.stdout! }), 'line') as [string]
+  if (!child.stdout) throw new Error('no stdout')
+  const [line] = await once(createInterface({ input: child.stdout }), 'line') as [string]
   Object.assign(ports, JSON.parse(line))
 })
 afterAll(() => {

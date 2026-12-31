@@ -201,7 +201,7 @@ flowchart TB
    | Direction | Allowed |
    |---|---|
    | App → bridge | read the bridge's version, send a message to one recipient, and register, verify or unregister a number |
-   | Bridge → app | deliver a message, reaction, typing indicator or receipt to the Signal webhook |
+   | Bridge → app | deliver a message that has text or an attachment, or a receipt, to the Signal webhook |
 
    Contacts, identities, search, groups, attachment downloads, receiving, and listing or linking devices are refused. The notifier reaches the bridge directly. This holds for Docker Compose and Ansible, which refuse to run the bridge with a webhook that bypasses the filter. The Helm chart runs no bridge. A bridge you run yourself is covered only if you put the same filter in front of it, in both directions.
 
@@ -210,11 +210,12 @@ flowchart TB
    - **Whose receipt it is.** A delivery, read or viewed receipt reaches the app server with the hotline's account, the timestamps and the three flags. The sender's number, account ID, name and device are removed. This matters most for the notifier's messages, whose receipts arrive at the same webhook.
    - **Whom a send failed for.** The bridge names the recipient in its reply. The app server gets the status and, on success, the timestamp.
    - **The number behind a username, from anything it can ask for.** No allowed call returns it, and neither does the receipt for a message sent to a username.
-   - **People a message mentions.** Quotes, mentions and shared contacts are removed. Typing indicators and reactions carry an account ID, and a number only when Signal gives no account ID.
+   - **Anyone who has not written to the account.** Only a message with text or an attachment says who sent it. Everything else the bridge reports is dropped: typing indicators, reactions, changed timers, deleted, pinned and edited messages, new profile keys, group changes, votes, calls, stories, and messages it could not decrypt. So is a sticker, poll, payment or contact card on its own, which the app cannot show.
+   - **People a message mentions.** Quotes, mentions and shared contacts are removed.
 
    **What a compromised app server can still do or learn:**
 
-   - **Identify anyone who writes to the account.** A message carries the sender's account ID and profile name, and their number when the bridge knows it: the app needs them to thread and answer it. That includes a person who replies to a notification. So the app server can match a username to a number if it sends to the username and that person writes back.
+   - **Identify anyone who writes to the account.** A message with text or an attachment carries the sender's account ID, profile name and device number, the group it was sent in, and their number when the bridge knows it: the app needs them to thread and answer it. That includes a person who replies to a notification. So the app server can match a username to a number if it sends to the username and that person writes back.
    - **See when notifications are delivered and read.** It knows which contact hash it asked the notifier to reach, and a receipt's timing can tie it to that request. It does not learn the number or username behind the hash.
    - **Act as the hotline's Signal account**: send any message to anyone, or unregister the number, which stops both Signal messaging and notifications.
    - **Take over the number, if it can read the registration code.** Signal sends the code by text or call. If the app also handles texts or calls for that number, the code reaches the app server, which could then register the number again, here or on a device of its own. A registration PIN helps: the code alone is no longer enough, and the app server never sees the PIN. It is not complete protection: Signal drops the lock after seven days without activity on the account, and the app server can unregister the account to cause that. The [Signal guide](../../site/src/content/docs/en/deploy/providers/signal.md) says how to set one.
@@ -841,7 +842,7 @@ Audio from the volunteer's microphone is processed entirely in-browser/in-app:
 
 | Date | Version | Author | Changes |
 |------|---------|--------|---------|
-| 2026-12-31 | 3.2 | Signal bridge filter | The app server reaches the Signal bridge only through an allowlist, on a separate network, and receipts no longer say who sent them (#4281); added trust boundary 8 with what remains |
+| 2026-12-31 | 3.2 | Signal bridge filter | The app server reaches the Signal bridge only through an allowlist, on a separate network, and only a message with text or an attachment says who sent it (#4281); added trust boundary 8 with what remains |
 | 2026-12-27 | 3.1 | Reader groups | Replaced hub-key claims with group epochs; added Hub Vocabulary Under Reader Groups (confidentiality, authorship residual, plaintext slugs, blind indexes as built); corrected claims about shift names, entity type definitions and batch import |
 | 2026-05-18 | 3.0 | EP01-EP09 threat model overhaul | Added attack surfaces for 9 epics: permissions (EP01), device identity/SAS verification (EP02), teams/tags (EP03), blast/broadcast (EP05), CMS entities/evidence chains (EP06), shift management (EP07), account lifecycle/erasure/device wipe (EP08), recovery groups/Shamir (EP09). Updated domain separation label count to 87. Updated trust boundary diagram with blast queue, erasure engine, recovery relay, signal notifier sidecar. Added 11 new protected assets. Expanded subpoena scenarios for blast and new data types. Added blast amplification risk section. Updated departed user section with EP08 4-phase cryptographic cascade. Added co-approver security analysis. Added recovery group pubkey transparency section. |
 | 2026-05-11 | 2.2 | Security docs overhaul | Added Security Gaps cross-references; added certificate pinning residual risk; added SFrame media encryption gap; added iOS DEBUG block risk; added WebAuthn enforcement gap; added audit log verification gap; updated domain separation label count to 69 |

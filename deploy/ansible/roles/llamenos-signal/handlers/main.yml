@@ -2,5 +2,7 @@
 - name: Restart signal service
   community.docker.docker_compose_v2:
     project_src: "{{ app_dir }}/services/signal"
-    state: restarted
+    # Not `restarted`: that leaves the bridge running while the filter is down, and what it
+    # receives then is lost. This stops the bridge first and starts it once the filter answers.
+    state: present
     recreate: always
