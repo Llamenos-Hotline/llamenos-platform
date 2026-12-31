@@ -51,6 +51,7 @@ import {
   sealPushToken,
   sealUserName,
   sealUserPhone,
+  serverSecretFingerprint,
 } from '../../lib/crypto'
 import { parseBackupSecrets, verifyBackupKeys, type BackupSecrets } from '../../services/backup-key-verification'
 import { sealMessagingConfig } from '../../services/messaging-secrets'
@@ -224,16 +225,28 @@ afterAll(async () => {
   await onServer(`DROP DATABASE IF EXISTS ${DB_NAME} WITH (FORCE)`)
 })
 
-/** The verdicts that failed, by secret. */
+/** The secrets the drill would call wrong. An unproven one is not: it fails the drill as itself. */
 async function failures(secrets: BackupSecrets): Promise<Record<string, string>> {
   const verdicts = await verifyBackupKeys(db, secrets)
-  return Object.fromEntries(verdicts.filter(({ ok }) => !ok).map(({ secret: name, detail }) => [name, detail]))
+  expect(verdicts.filter(({ outcome }) => outcome === 'unproven')).toEqual([])
+  return Object.fromEntries(verdicts.filter(({ outcome }) => outcome === 'mismatch').map(({ secret: name, detail }) => [name, detail]))
+}
+
+function runScript(secrets: Record<string, string>, databaseUrl = OWN_URL) {
+  const result = spawnSync('bun', ['--no-env-file', 'scripts/verify-backup-keys.ts'], {
+    cwd: REPO_ROOT,
+    env: { PATH: process.env.PATH, HOME: process.env.HOME, DATABASE_URL: databaseUrl, LLAMENOS_CRYPTO_LIB: process.env.LLAMENOS_CRYPTO_LIB },
+    input: Object.entries(secrets).map(([name, value]) => `${name}=${value}\n`).join(''),
+    encoding: 'utf-8',
+    timeout: 60_000,
+  })
+  return { status: result.status, output: result.stdout + result.stderr }
 }
 
 describe('the secrets every deployment has', () => {
   it('pass when they are the ones the data was made under, and every sealed value was opened', async () => {
     const verdicts = await verifyBackupKeys(db, SECRETS)
-    expect(verdicts.filter(({ ok }) => !ok)).toEqual([])
+    expect(verdicts.filter(({ outcome }) => outcome !== 'match')).toEqual([])
     const detail = (name: string) => verdicts.find((verdict) => verdict.secret === name)?.detail
     // One value per column, and a second provider config.
     expect(detail('SERVER_KEK')).toBe(`matches the recorded fingerprint, opens ${KEK_COLUMNS.length + 1} sealed value(s)`)
@@ -274,12 +287,20 @@ describe('the secrets every deployment has', () => {
     }
   })
 
-  it('a database that recorded no fingerprint fails: nothing was proved', async () => {
+  it('a database that recorded no fingerprint proves nothing, and calls no secret wrong', async () => {
     const recorded = await db.delete(serverSecretChecks).where(eq(serverSecretChecks.secret, 'HMAC_SECRET')).returning()
     const [ban] = await db.delete(banKeyCheck).returning()
     try {
-      const problem = 'the database recorded no fingerprint to check it against'
-      expect(await failures(SECRETS)).toEqual({ HMAC_SECRET: problem, BAN_HASH_KEY: problem })
+      const verdicts = await verifyBackupKeys(db, SECRETS)
+      const detail = 'the database recorded no fingerprint to check it against'
+      expect(verdicts.filter(({ outcome }) => outcome !== 'match')).toEqual([
+        { secret: 'HMAC_SECRET', outcome: 'unproven', detail },
+        { secret: 'BAN_HASH_KEY', outcome: 'unproven', detail },
+      ])
+      const { status, output } = runScript(SECRETS)
+      expect(output).toContain(`UNPROVEN HMAC_SECRET: ${detail}`)
+      expect(output).not.toContain('FAIL')
+      expect(status).toBe(2)
     } finally {
       await db.insert(serverSecretChecks).values(recorded)
       await db.insert(banKeyCheck).values(ban)
@@ -341,17 +362,56 @@ describe('the secrets of optional features', () => {
 })
 
 describe('recordServerSecrets', () => {
-  it('names a secret that changed, once, and records the new one', async () => {
-    try {
-      expect(await recordServerSecrets(db, SECRETS)).toEqual([])
-      const rotated = { ...SECRETS, HMAC_SECRET: secret() }
-      expect(await recordServerSecrets(db, rotated)).toEqual(['HMAC_SECRET'])
-      expect(await recordServerSecrets(db, rotated)).toEqual([])
-      expect(await failures(rotated)).toEqual({})
-      expect(Object.keys(await failures(SECRETS))).toEqual(['HMAC_SECRET'])
-    } finally {
-      await recordServerSecrets(db, SECRETS)
+  const NONE = { unacknowledged: [], acknowledged: [], restored: [] }
+  const UNACKNOWLEDGED = 'the server has run with a changed value that nobody has acknowledged'
+  const HASH_ONLY: ('HMAC_SECRET' | 'MESSAGING_HASH_KEY')[] = ['HMAC_SECRET', 'MESSAGING_HASH_KEY']
+
+  afterEach(async () => {
+    await db.delete(serverSecretChecks)
+    await recordServerSecrets(db, SECRETS)
+  })
+
+  it.each(HASH_ONLY)('a regenerated %s fails the drill at every boot until it is acknowledged', async (name) => {
+    const regenerated = { ...SECRETS, [name]: secret() }
+    const fingerprint = serverSecretFingerprint(name, regenerated[name])
+    // The boots a lost key gets before anyone notices, and the backup taken after them.
+    for (let boot = 0; boot < 3; boot++) {
+      expect(await recordServerSecrets(db, regenerated)).toEqual({ ...NONE, unacknowledged: [{ secret: name, fingerprint }] })
+      expect(await failures(regenerated)).toEqual({ [name]: `is not the secret the data was made under; ${UNACKNOWLEDGED}` })
     }
+    // vars.yml can still hold the original while the server runs with another.
+    expect(await failures(SECRETS)).toEqual({ [name]: UNACKNOWLEDGED })
+
+    expect(await recordServerSecrets(db, regenerated, [fingerprint])).toEqual({ ...NONE, acknowledged: [name] })
+    expect(await failures(regenerated)).toEqual({})
+    expect(await failures(SECRETS)).toEqual({ [name]: 'is not the secret the data was made under' })
+    // The acknowledgement left in place says nothing about the next change.
+    const next = { ...regenerated, [name]: secret() }
+    expect((await recordServerSecrets(db, next, [fingerprint])).unacknowledged.map((change) => change.secret)).toEqual([name])
+  })
+
+  it('an acknowledgement of one secret does not cover another that changed with it', async () => {
+    const regenerated = { ...SECRETS, HMAC_SECRET: secret(), MESSAGING_HASH_KEY: secret() }
+    const { acknowledged, unacknowledged } = await recordServerSecrets(db, regenerated, [
+      serverSecretFingerprint('HMAC_SECRET', regenerated.HMAC_SECRET),
+    ])
+    expect(acknowledged).toEqual(['HMAC_SECRET'])
+    expect(unacknowledged.map((change) => change.secret)).toEqual(['MESSAGING_HASH_KEY'])
+    expect(Object.keys(await failures(regenerated))).toEqual(['MESSAGING_HASH_KEY'])
+  })
+
+  it('putting the original back clears the change, and says so once', async () => {
+    await recordServerSecrets(db, { ...SECRETS, HMAC_SECRET: secret() })
+    expect(await recordServerSecrets(db, SECRETS)).toEqual({ ...NONE, restored: ['HMAC_SECRET'] })
+    expect(await recordServerSecrets(db, SECRETS)).toEqual(NONE)
+    expect(await failures(SECRETS)).toEqual({})
+  })
+
+  it('two pods booting an empty record with different values do not overwrite each other', async () => {
+    await db.delete(serverSecretChecks)
+    const other = { ...SECRETS, HMAC_SECRET: secret() }
+    const reported = await Promise.all([recordServerSecrets(db, SECRETS), recordServerSecrets(db, other)])
+    expect(reported.flatMap(({ unacknowledged }) => unacknowledged.map((change) => change.secret))).toEqual(['HMAC_SECRET'])
   })
 
   it('stores nothing a secret can be read from', async () => {
@@ -373,22 +433,11 @@ describe('parseBackupSecrets', () => {
 })
 
 describe('scripts/verify-backup-keys.ts', () => {
-  function run(secrets: Record<string, string>, databaseUrl = OWN_URL) {
-    const result = spawnSync('bun', ['--no-env-file', 'scripts/verify-backup-keys.ts'], {
-      cwd: REPO_ROOT,
-      env: { PATH: process.env.PATH, HOME: process.env.HOME, DATABASE_URL: databaseUrl, LLAMENOS_CRYPTO_LIB: process.env.LLAMENOS_CRYPTO_LIB },
-      input: Object.entries(secrets).map(([name, value]) => `${name}=${value}\n`).join(''),
-      encoding: 'utf-8',
-      timeout: 60_000,
-    })
-    return { status: result.status, output: result.stdout + result.stderr }
-  }
-
   it('exits 0 on matching secrets, 1 on a mismatch, and prints no secret either way', () => {
     const wrong = secret()
-    const good = run(SECRETS)
-    const bad = run({ ...SECRETS, SERVER_KEK: wrong })
-    expect(good.output).toContain('OK   SERVER_KEK:')
+    const good = runScript(SECRETS)
+    const bad = runScript({ ...SECRETS, SERVER_KEK: wrong })
+    expect(good.output).toContain('OK SERVER_KEK:')
     expect(good.status).toBe(0)
     expect(bad.output).toContain('FAIL SERVER_KEK:')
     expect(bad.status).toBe(1)
@@ -399,8 +448,9 @@ describe('scripts/verify-backup-keys.ts', () => {
   })
 
   it('exits 2 when it cannot read the database: that is not a pass', () => {
-    const { status, output } = run(SECRETS, OWN_URL.replace(DB_NAME, 'no_such_database'))
-    expect(output).toContain('FAIL the check could not run')
+    const { status, output } = runScript(SECRETS, OWN_URL.replace(DB_NAME, 'no_such_database'))
+    expect(output).toContain('NOT RUN: ')
+    expect(output).not.toContain('FAIL')
     expect(status).toBe(2)
   })
 })

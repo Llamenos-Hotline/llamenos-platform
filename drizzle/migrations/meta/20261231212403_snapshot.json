@@ -1,5 +1,5 @@
 {
-  "id": "13eac2e0-3553-4956-b7e4-cf443f4a6d2c",
+  "id": "ffdba6e1-78c8-41a1-97c8-88b0c488ce3a",
   "prevId": "37fa1de5-e042-4302-83d9-d13d14115e4d",
   "prevIds": [
     "37fa1de5-e042-4302-83d9-d13d14115e4d"
@@ -11729,6 +11729,12 @@
           "type": "text",
           "primaryKey": false,
           "notNull": true
+        },
+        "unacknowledged_fingerprint": {
+          "name": "unacknowledged_fingerprint",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
         },
         "recorded_at": {
           "name": "recorded_at",

@@ -255,6 +255,13 @@ ban_hash_key: ""
 # Generate with: openssl rand -hex 32
 messaging_hash_key: ""
 
+# Leave empty. Set for ONE deploy after replacing hmac_secret, server_secret, server_kek
+# or messaging_hash_key on purpose: the fingerprint the app's SECURITY log line prints
+# (several: separate them with commas). Until then the app logs that line at every boot and
+# `just dr-test` fails. If you replaced nothing, a secret was lost: restore the original.
+# See docs/security/KEK_ROTATION.md.
+server_secrets_changed_ack: ""
+
 # ─── PostgreSQL ──────────────────────────────────────────────────
 # Database password (generate with: openssl rand -hex 24). Any value works --
 # templates URL-encode it into DATABASE_URL (filter_plugins/url_userinfo.py) --

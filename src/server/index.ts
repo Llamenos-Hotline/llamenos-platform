@@ -17,7 +17,7 @@ import { createBlobStorage } from '../../apps/worker/lib/blob-storage'
 import { createTranscriptionService } from '../../apps/worker/lib/transcription-client'
 import { validateConfig, readSecretFile } from '../../apps/worker/lib/config'
 import { banKeyFingerprint } from '../../apps/worker/lib/crypto'
-import { recordServerSecrets } from '../../apps/worker/services/server-secret-checks'
+import { CHANGED_SECRET_CONSEQUENCE, recordServerSecrets } from '../../apps/worker/services/server-secret-checks'
 import { getHubTelephonyFromService, getMessagingAdapterFromService } from '../../apps/worker/lib/service-factories'
 import { publishEvent, setEventOutbox, drainOutbox, cleanupOutbox } from '../../apps/worker/lib/ws-events'
 import {
@@ -177,19 +177,34 @@ console.log('[llamenos] Default settings, roles and platform admin ensured')
 
 // --- Which secrets this database's data is made under (#2176) ---
 // Recorded so the disaster recovery drill can prove that a backup of the secrets belongs to a
-// backup of the data. Rotating these is supported, so a change is reported, never refused.
+// backup of the data. A change never stops the boot, but it is reported at every one, and the
+// drill fails, until the operator restores the original or names the new value's fingerprint.
 {
-  const changed = await recordServerSecrets(db, {
-    HMAC_SECRET: hmacSecret,
-    SERVER_SECRET: serverSecret,
-    SERVER_KEK: serverKek,
-    MESSAGING_HASH_KEY: messagingHashKey,
-  })
-  if (changed.length > 0) {
+  const { unacknowledged, acknowledged, restored } = await recordServerSecrets(
+    db,
+    {
+      HMAC_SECRET: hmacSecret,
+      SERVER_SECRET: serverSecret,
+      SERVER_KEK: serverKek,
+      MESSAGING_HASH_KEY: messagingHashKey,
+    },
+    process.env.SERVER_SECRETS_CHANGED_ACK?.split(/[\s,]+/).filter(Boolean),
+  )
+  for (const { secret, fingerprint } of unacknowledged) {
     console.error(
-      `[llamenos] SECURITY: ${changed.join(', ')} changed since this database was last served. ` +
-        'What was hashed or sealed under the old value no longer matches or opens (docs/security/KEK_ROTATION.md). ' +
-        'If this was not a deliberate rotation, restore the original value.',
+      `[llamenos] SECURITY: ${secret} is not the value this database's data was made under. ` +
+        `${CHANGED_SECRET_CONSEQUENCE[secret]} Restore the original value. If it was replaced on purpose, ` +
+        `boot once with SERVER_SECRETS_CHANGED_ACK=${fingerprint} (docs/security/KEK_ROTATION.md). ` +
+        'Until then the recovery drill fails.',
+    )
+  }
+  for (const secret of acknowledged) {
+    console.warn(`[llamenos] SECURITY: the replacement of ${secret} was acknowledged. ${CHANGED_SECRET_CONSEQUENCE[secret]}`)
+  }
+  for (const secret of restored) {
+    console.warn(
+      `[llamenos] SECURITY: ${secret} is the original value again. ` +
+        'What was hashed or sealed while the server ran with the other one does not match or open.',
     )
   }
 }

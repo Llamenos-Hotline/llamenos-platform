@@ -37,9 +37,11 @@ import { BAN_KEY_CHECK_ID } from './records'
  * Read-only, against a restored database, for the disaster recovery drill
  * (`scripts/verify-backup-keys.ts`, `deploy/ansible/playbooks/dr-test.yml`). Two kinds of proof:
  *
- *  - every secret is compared with the fingerprint the database recorded at its last boot. For
- *    a key that only hashes there is no other evidence: no stored hash can be recomputed;
- *  - every value sealed to the server is opened, and the plaintext dropped.
+ *  - every secret is compared with the fingerprint the database recorded. For a key that only
+ *    hashes there is no other evidence: no stored hash can be recomputed. A change the operator
+ *    has not acknowledged fails too, whichever of the two values the backup holds;
+ *  - every value sealed to the server in the DATABASE is opened, and the plaintext dropped. Call
+ *    recordings are in the object store and are not opened: nothing here speaks for them.
  *
  * A verdict names secrets, columns and counts, never a value, a record id or an error's text.
  */
@@ -60,7 +62,8 @@ export type BackupSecrets = Readonly<Partial<Record<string, string>>>
 
 export interface KeyVerdict {
   secret: VerifiedSecret
-  ok: boolean
+  /** `unproven`: nothing contradicts the secret, and nothing in the database could confirm it. */
+  outcome: 'match' | 'mismatch' | 'unproven'
   detail: string
 }
 
@@ -112,7 +115,7 @@ const SEALED_COLUMNS: Record<ServerSealPurpose, SealedColumn[]> = {
   ],
   'device-name': [column('devices.device_name_sealed', devices.id, devices.deviceNameSealed)],
   'invite-contact': [column('invite_codes.contact_sealed', inviteCodes.code, inviteCodes.contactSealed)],
-  // In the object store, not the database. Sealed under SERVER_KEK like the rest, which its fingerprint covers.
+  // In the object store, not the database: NOT checked.
   'call-recording': [],
   'audit-user-key': [column('audit_user_keys.encrypted_key', auditUserKeys.userPubkey, auditUserKeys.encryptedKey)],
   'conversation-contact': [
@@ -166,9 +169,10 @@ const SERVER_SECRET_PURPOSE: ServerSealPurpose = 'audit-user-key'
 
 const HEX_KEY = /^[0-9a-f]{64}$/
 
-/** What is wrong with one secret, and how many sealed values it was tried on. */
+/** What is wrong with one secret, whether anything could confirm it, and how many values it opened. */
 interface Findings {
   problems: string[]
+  unproven?: string
   opened: number
 }
 
@@ -201,14 +205,23 @@ async function verifyRequired(db: Database, name: (typeof REQUIRED)[number], sec
   const findings: Findings = { problems: [], opened: 0 }
   const [recorded] =
     name === 'BAN_HASH_KEY'
-      ? await db.select({ fingerprint: banKeyCheck.fingerprint }).from(banKeyCheck).where(eq(banKeyCheck.id, BAN_KEY_CHECK_ID))
+      ? // A replaced ban key stops the boot, so it is never served with unacknowledged.
+        await db
+          .select({ fingerprint: banKeyCheck.fingerprint, unacknowledged: sql<null>`NULL` })
+          .from(banKeyCheck)
+          .where(eq(banKeyCheck.id, BAN_KEY_CHECK_ID))
       : await db
-          .select({ fingerprint: serverSecretChecks.fingerprint })
+          .select({ fingerprint: serverSecretChecks.fingerprint, unacknowledged: serverSecretChecks.unacknowledgedFingerprint })
           .from(serverSecretChecks)
           .where(eq(serverSecretChecks.secret, name))
   const actual = name === 'BAN_HASH_KEY' ? banKeyFingerprint(secret) : serverSecretFingerprint(name, secret)
-  if (!recorded) findings.problems.push('the database recorded no fingerprint to check it against')
-  else if (recorded.fingerprint !== actual) findings.problems.push('is not the secret the database was last served with')
+  if (!recorded) findings.unproven = 'the database recorded no fingerprint to check it against'
+  else {
+    if (recorded.fingerprint !== actual) findings.problems.push('is not the secret the data was made under')
+    if (recorded.unacknowledged !== null) {
+      findings.problems.push('the server has run with a changed value that nobody has acknowledged')
+    }
+  }
 
   if (name === 'SERVER_KEK' || name === 'SERVER_SECRET') {
     await openServerSeals(db, name === 'SERVER_SECRET', secret, findings)
@@ -256,11 +269,11 @@ async function verifyOptional(db: Database, name: (typeof OPTIONAL)[number], sec
 
 /** One verdict per secret the data depends on. Throws only when the database cannot be read. */
 export async function verifyBackupKeys(db: Database, secrets: BackupSecrets): Promise<KeyVerdict[]> {
-  const verdict = (secret: VerifiedSecret, { problems, opened }: Findings, passed: string): KeyVerdict => ({
-    secret,
-    ok: problems.length === 0,
-    detail: problems.length > 0 ? problems.join('; ') : opened > 0 ? `${passed}, opens ${opened} sealed value(s)` : passed,
-  })
+  const verdict = (secret: VerifiedSecret, { problems, unproven, opened }: Findings, passed: string): KeyVerdict => {
+    if (problems.length > 0) return { secret, outcome: 'mismatch', detail: problems.join('; ') }
+    if (unproven) return { secret, outcome: 'unproven', detail: unproven }
+    return { secret, outcome: 'match', detail: opened > 0 ? `${passed}, opens ${opened} sealed value(s)` : passed }
+  }
   const verdicts: KeyVerdict[] = []
   for (const name of REQUIRED) {
     const secret = secrets[name]
