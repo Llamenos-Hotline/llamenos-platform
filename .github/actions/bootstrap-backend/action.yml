@@ -37,6 +37,12 @@ inputs:
     description: 'Start signal-notifier and sip-bridge sidecars (true/false)'
     required: false
     default: 'false'
+  require_sidecars:
+    description: >-
+      Fail the action when a sidecar does not start or become healthy (true/false). Set it where
+      the tests need the sidecars; elsewhere a sidecar that is down is a warning.
+    required: false
+    default: 'false'
   wait_for_signal:
     description: 'Wait for signal-notifier health (true/false)'
     required: false
@@ -168,8 +174,11 @@ runs:
         # and @telephony BDD steps probe the sidecar's own health endpoint
         # directly and throw if it's unreachable, so a pull/start failure here
         # surfaces as an explicit, loud scenario failure downstream, never a
-        # silent skip or a vacuous pass. Record per-service outcome so the
-        # warning below (and CI logs) name exactly which image failed.
+        # silent skip or a vacuous pass. That tolerance is for the registry only:
+        # with `require_sidecars`, a sidecar whose images are here and which does
+        # not start or become healthy fails the step that saw it. Record
+        # per-service outcome so the warning below (and CI logs) name exactly
+        # which image failed.
         # IMPORTANT: this function's stdout is captured via $(...) by its callers
         # below — that captured value is written verbatim into GITHUB_ENV, which
         # requires a single-line KEY=VALUE. Every diagnostic echo() in here MUST
@@ -205,35 +214,53 @@ runs:
         fi
         echo "SIGNAL_PULL_OK=$signal_pull_ok" >> "$GITHUB_ENV"
 
+    # Both `up`s name the service the tests talk to; compose adds what it depends on. A bare
+    # `up` also starts every service with no profile, so it published caddy on host 443. Some
+    # GitHub-hosted runners have the platform's `outbound-proxy` on 127.0.0.2:443: there the
+    # bind fails and compose abandons the whole `up`, sidecars included.
     - name: Start signal sidecar profile
       if: inputs.with_sidecars == 'true' && env.SIGNAL_PULL_OK == 'true'
       shell: bash
+      env:
+        REQUIRE_SIDECARS: ${{ inputs.require_sidecars }}
       run: |
         if ! $TIMEOUT_CMD 300 docker compose --env-file .env \
             --profile signal \
             -f deploy/docker/docker-compose.yml \
             -f deploy/docker/docker-compose.test.yml \
             -f deploy/docker/docker-compose.ci-images.yml \
-            up -d --no-build --no-recreate; then
+            up -d --no-build --no-recreate signal-notifier; then
+          if [ "$REQUIRE_SIDECARS" = "true" ]; then
+            echo "::error title=Sidecar start failure::The signal sidecars did not start, and this job's @signal scenarios need them. The compose error above is the cause."
+            exit 1
+          fi
           echo "::warning::signal sidecar containers failed to start after a successful pull — continuing without them. @signal BDD scenarios will fail explicitly (they check signal-notifier health directly); the core backend-bdd suite is unaffected."
         fi
 
     - name: Start telephony (asterisk) sidecar profile
       if: inputs.with_sidecars == 'true'
       shell: bash
+      env:
+        REQUIRE_SIDECARS: ${{ inputs.require_sidecars }}
       run: |
         if ! $TIMEOUT_CMD 300 docker compose --env-file .env \
             --profile asterisk \
             -f deploy/docker/docker-compose.yml \
             -f deploy/docker/docker-compose.test.yml \
             -f deploy/docker/docker-compose.ci-images.yml \
-            up -d --no-build --no-recreate; then
+            up -d --no-build --no-recreate sip-bridge; then
+          if [ "$REQUIRE_SIDECARS" = "true" ]; then
+            echo "::error title=Sidecar start failure::The telephony sidecars (asterisk, sip-bridge) did not start, and this job's @telephony scenarios need them. The compose error above is the cause."
+            exit 1
+          fi
           echo "::warning::telephony (asterisk/sip-bridge) sidecar containers failed to start after a successful pull — continuing without them. @telephony BDD scenarios will fail explicitly (they check sip-bridge health directly); the core backend-bdd suite is unaffected."
         fi
 
     - name: Wait for signal-notifier health
       if: inputs.wait_for_signal == 'true'
       shell: bash
+      env:
+        REQUIRE_SIDECARS: ${{ inputs.require_sidecars }}
       run: |
         echo "Waiting for signal-notifier..."
         for i in $(seq 1 30); do
@@ -242,6 +269,10 @@ runs:
             break
           fi
           if [ "$i" -eq 30 ]; then
+            if [ "$REQUIRE_SIDECARS" = "true" ] && [ "$SIGNAL_PULL_OK" = "true" ]; then
+              echo "::error title=Sidecar unhealthy::signal-notifier started but did not answer on :3100, and this job's @signal scenarios need it."
+              exit 1
+            fi
             echo "::warning::signal-notifier did not become healthy — @signal BDD scenarios will fail explicitly (they check sidecar health directly and never pass or skip silently)"
           fi
           sleep 3
@@ -250,6 +281,8 @@ runs:
     - name: Wait for sip-bridge health
       if: inputs.wait_for_sip_bridge == 'true'
       shell: bash
+      env:
+        REQUIRE_SIDECARS: ${{ inputs.require_sidecars }}
       run: |
         echo "Waiting for sip-bridge..."
         for i in $(seq 1 20); do
@@ -258,6 +291,10 @@ runs:
             break
           fi
           if [ "$i" -eq 20 ]; then
+            if [ "$REQUIRE_SIDECARS" = "true" ]; then
+              echo "::error title=Sidecar unhealthy::sip-bridge started but did not answer on :3001, and this job's @telephony scenarios need it."
+              exit 1
+            fi
             echo "::warning::sip-bridge did not become healthy — SIP health check test will fail"
           fi
           sleep 3
