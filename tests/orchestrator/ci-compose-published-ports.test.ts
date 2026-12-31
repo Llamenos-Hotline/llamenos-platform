@@ -1,7 +1,11 @@
-import { describe, it, expect } from 'vitest'
-import { readFileSync } from 'node:fs'
+import { afterAll, describe, it, expect } from 'vitest'
+import { chmodSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { parse as parseYaml } from 'yaml'
+import { cleanupTmpDirs, tmpDir } from '../helpers/tmp'
+import { runShellStep } from './helpers/workflow-shell'
+
+afterAll(cleanupTmpDirs)
 
 /**
  * Docker drops a `ports:` mapping, without an error, for a container whose every
@@ -101,5 +105,119 @@ describe('production-smoke host ports (ci.yml)', () => {
 
   it('leaves a real deployment on 80 and 443', () => {
     expect(compose.services.caddy?.ports).toEqual(['${HTTP_PORT:-80}:80', '${HTTPS_PORT:-443}:443', '${HTTPS_PORT:-443}:443/udp'])
+  })
+})
+
+/**
+ * The bootstrap action started each sidecar profile with a bare `up`, which also starts every
+ * service that has no profile: caddy, on host port 443. Some GitHub-hosted runners have the
+ * platform's own `outbound-proxy` listening on 127.0.0.2:443, so caddy could not bind, compose
+ * aborted the whole `up`, and signal-notifier never started. The step only warned, and the job
+ * failed minutes later in six @signal scenarios (run 53031989656).
+ */
+describe('bootstrap-backend sidecar steps', () => {
+  type Service = ComposeService & { profiles?: string[]; depends_on?: string[] | Record<string, unknown> }
+  type Step = { name?: string; run?: string; env?: Record<string, string>; with?: Record<string, string>; uses?: string }
+  const read = (file: string) => parseYaml(readFileSync(join(process.cwd(), file), 'utf8'), { merge: true })
+  const layers = ['docker-compose.yml', 'docker-compose.test.yml'].map((f) => load(f).services as Record<string, Service>)
+  const steps = (read('.github/actions/bootstrap-backend/action.yml') as { runs: { steps: Step[] } }).runs.steps
+  const script = (name: string): string => {
+    const run = steps.find((s) => s.name === name)?.run
+    if (run === undefined) throw new Error(`bootstrap-backend has no step "${name}"`)
+    return run
+  }
+
+  /** The services each `compose up` in `run` names. An empty list is a bare `up`. */
+  const namedServices = (run: string): string[][] =>
+    run
+      .replace(/\\\n\s*/g, ' ')
+      .split('\n')
+      .flatMap((line) => /docker compose .*?\sup\s+([^;|&]*)/.exec(line)?.[1] ?? [])
+      .map((args) => args.split(/\s+/).filter((a) => a !== '' && !a.startsWith('-')))
+
+  /** What compose starts for `roots`: the services and everything they depend on, in either file. */
+  function started(roots: string[]): string[] {
+    const seen = new Set<string>()
+    const queue = [...roots]
+    for (let name = queue.pop(); name !== undefined; name = queue.pop()) {
+      if (seen.has(name)) continue
+      seen.add(name)
+      for (const layer of layers) {
+        const deps = layer[name]?.depends_on ?? []
+        queue.push(...(Array.isArray(deps) ? deps : Object.keys(deps)))
+      }
+    }
+    return [...seen].sort()
+  }
+
+  const SIDECARS = [
+    { step: 'Start signal sidecar profile', wait: 'Wait for signal-notifier health', profile: 'signal' },
+    { step: 'Start telephony (asterisk) sidecar profile', wait: 'Wait for sip-bridge health', profile: 'asterisk' },
+  ]
+
+  it('names the services in every `up`, and none of them brings up the reverse proxy', () => {
+    const ups = steps.flatMap((s) => namedServices(s.run ?? ''))
+    expect(ups).toHaveLength(3)
+    for (const services of ups) {
+      expect(services).not.toEqual([])
+      expect(started(services)).not.toContain('caddy')
+    }
+  })
+
+  it('reads a bare `up` as naming nothing', () => {
+    expect(namedServices('docker compose --profile signal \\\n  -f a.yml \\\n  up -d --no-build --no-recreate; then')).toEqual([[]])
+  })
+
+  it.each(SIDECARS)('$step still starts every service of its profile', ({ step, profile }) => {
+    const inProfile = Object.entries(layers[0] ?? {}).filter(([, s]) => s.profiles?.includes(profile)).map(([n]) => n)
+    expect(inProfile.length).toBeGreaterThan(0)
+    expect(started(namedServices(script(step)).flat())).toEqual(expect.arrayContaining(inProfile))
+  })
+
+  /** Runs a step with `docker` and `curl` replaced by stubs that exit `code`; `sleep` returns at once. */
+  function runStep(name: string, code: number, env: Record<string, string>) {
+    const bin = tmpDir('bootstrap-stubs-')
+    for (const [tool, body] of [['docker', `exit ${code}`], ['curl', `exit ${code}`], ['sleep', 'exit 0']] as const) {
+      writeFileSync(join(bin, tool), `#!/bin/sh\n${body}\n`)
+      chmodSync(join(bin, tool), 0o755)
+    }
+    return runShellStep(script(name), { PATH: `${bin}:${process.env['PATH'] ?? ''}`, TIMEOUT_CMD: 'timeout', SIGNAL_PULL_OK: 'true', ...env })
+  }
+
+  describe.each(SIDECARS)('$profile', ({ step, wait }) => {
+    it.each([step, wait])('"%s" fails the job when the tests require the sidecar', (name) => {
+      const r = runStep(name, 1, { REQUIRE_SIDECARS: 'true' })
+      expect(r.status).toBe(1)
+      expect(r.stdout).toContain('::error')
+    })
+
+    it.each([step, wait])('"%s" only warns when they do not', (name) => {
+      const r = runStep(name, 1, { REQUIRE_SIDECARS: 'false' })
+      expect(r.status).toBe(0)
+      expect(r.stdout).toContain('::warning::')
+    })
+
+    it.each([step, wait])('"%s" passes quietly when the sidecar is up', (name) => {
+      const r = runStep(name, 0, { REQUIRE_SIDECARS: 'true' })
+      expect(r.status).toBe(0)
+      expect(r.stdout).not.toMatch(/::(error|warning)/)
+    })
+
+    it.each([step, wait])('"%s" takes the requirement from the action input', (name) => {
+      expect(steps.find((s) => s.name === name)?.env?.['REQUIRE_SIDECARS']).toBe('${{ inputs.require_sidecars }}')
+    })
+  })
+
+  it('still tolerates a registry outage: no signal image means a warning, not a failed job', () => {
+    const r = runStep('Wait for signal-notifier health', 1, { REQUIRE_SIDECARS: 'true', SIGNAL_PULL_OK: 'false' })
+    expect(r.status).toBe(0)
+    expect(r.stdout).toContain('::warning::')
+  })
+
+  it('is required by the job that runs the @signal and @telephony scenarios', () => {
+    const { jobs } = read('.github/workflows/ci.yml') as { jobs: Record<string, { steps?: Step[] }> }
+    const callers = Object.entries(jobs).filter(([, j]) =>
+      j.steps?.some((s) => s.uses === './.github/actions/bootstrap-backend' && s.with?.['require_sidecars'] === 'true'))
+    expect(callers.map(([name]) => name)).toEqual(['backend-bdd'])
   })
 })
