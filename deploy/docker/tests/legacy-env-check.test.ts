@@ -158,6 +158,33 @@ describe('first-run.sh runs it', () => {
   })
 })
 
+describe('a webhook address the Signal bridge can no longer reach (#4281)', () => {
+  const url = (host: string) => `SIGNAL_RECEIVE_WEBHOOK_URL=http://signal:${VALUE}@${host}/api/messaging/signal/webhook`
+
+  it.each([
+    ['as documented before the filter', url('app:3000')],
+    ['quoted, with a hub', `SIGNAL_RECEIVE_WEBHOOK_URL="http://signal:${VALUE}@app:3000/api/messaging/signal/webhook?hub=abc"`],
+    ['exported', `export ${url('app:3000')}`],
+    ['without credentials', 'SIGNAL_RECEIVE_WEBHOOK_URL=http://app:3000/api/messaging/signal/webhook'],
+  ])('refuses the app address %s, says what to change, and does not print the secret', (_label, line) => {
+    const r = check(`${line}\n`)
+    expect(r.status).toBe(1)
+    expect(r.out).toContain('change app:3000 to signal-bridge-filter:8081')
+    expect(r.out).toContain('no Signal message is received')
+    expect(r.out.includes(VALUE)).toBe(false)
+  })
+
+  it.each([
+    ['the filter address', url('signal-bridge-filter:8081')],
+    ['a commented old address', `# ${url('app:3000')}`],
+    ['no address', 'SIGNAL_RECEIVE_WEBHOOK_URL='],
+  ])('accepts %s', (_label, line) => {
+    const r = check(`${line}\n`)
+    expect(r.out).toBe('')
+    expect(r.status).toBe(0)
+  })
+})
+
 describe('the operator docs describe what the code does', () => {
   const DOCS = ['docs/OPERATOR_HANDBOOK.md', 'site/src/content/docs/en/deploy/self-hosting.md']
 

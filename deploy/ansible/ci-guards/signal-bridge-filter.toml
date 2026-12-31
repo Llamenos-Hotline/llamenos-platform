@@ -8,4 +8,3 @@ filter on the real docker-compose.yml networks with stubs for the bridge and the
 and fails if either reaches the other directly, or if the filter forwards anything but
 the calls the app makes. Needs Docker.
 """
-scope = "deploy-config"
