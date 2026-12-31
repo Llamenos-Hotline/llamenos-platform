@@ -97,12 +97,12 @@ Hub-scoped: `/api/hubs/:hubId/firehose/*`
 
 ### 4.42 Signal Notifications
 
-A user's Signal identifier (number or username) is stored by the signal-notifier sidecar, encrypted at rest under a key the app server does not hold. The app server holds an opaque `identifierHash` the sidecar issued under a key only the sidecar has: the app server cannot compute one, and there is no route that hands out a hashing key (#2137).
+A user registers their Signal **username** (`name.01`), never a phone number (#4281). It is stored by the signal-notifier sidecar, encrypted at rest under a key the app server does not hold. The app server holds an opaque `identifierHash` the sidecar issued under a key only the sidecar has: the app server cannot compute one, and there is no route that hands out a hashing key (#2137).
 
 **Registering a contact** takes three steps, in this order:
 
 1. `POST /api/signal-notification/contact/sidecar-token` returns a token valid for one registration window, and the sidecar's URL.
-2. The client sends the identifier to `POST {sidecarUrl}/api/register-client`, never to the app server, and receives `identifierHash`. Registering the same identifier twice gives two different hashes.
+2. The client sends the username to `POST {sidecarUrl}/api/register-client`, never to the app server, and receives `identifierHash`. Registering the same username twice gives two different hashes.
 3. The client sends that hash and the encrypted identifier to `PUT /api/signal-notification/contact`. The app server confirms the hash with the sidecar before storing it, and has the sidecar delete the contact it replaces.
 
 A registration the app server never confirms expires after 15 minutes. The sidecar deletes expired ones every 15 minutes, so one is gone within 30.
@@ -112,12 +112,12 @@ A registration the app server never confirms expires after 15 minutes. The sidec
 ```
 GET    /api/signal-notification/contact
 Auth: Required
-Response: { "identifierHash": hex, "identifierCiphertext": hex, "identifierEnvelope": hex, "identifierType": string, "verifiedAt"?: ISO8601, "updatedAt": ISO8601 }
+Response: { "identifierHash": hex, "identifierCiphertext": hex, "identifierEnvelope": hex, "verifiedAt"?: ISO8601, "updatedAt": ISO8601 }
 Error: 404 if not registered
 
 PUT    /api/signal-notification/contact
 Auth: Required
-Body: { "identifierHash": hex, "identifierCiphertext": hex, "identifierEnvelope": hex, "identifierType": string }
+Body: { "identifierHash": hex, "identifierCiphertext": hex, "identifierEnvelope": hex }
 Response: { "ok": true }
 Error: 409 if the sidecar did not issue the hash, or its registration expired
 Error: 502 if the sidecar could not be asked to confirm the hash (the old contact is kept)
@@ -149,18 +149,21 @@ Response: DigestResult
 
 ```
 POST   {sidecar}/api/register-client
-Body: { "token": string, "plaintextIdentifier": string, "identifierType": "phone"|"username" }
+Body: { "token": string, "plaintextIdentifier": username }
 Response: { "ok": true, "identifierHash": hex }
+Error: 400 if it is not a Signal username
 
 POST   {sidecar}/api/confirm/:hash
 Response: { "ok": true }
 Error: 404 if the hash is unknown
 
 POST   {sidecar}/api/match
-Body: { "identifier": string, "candidates": identifierHash[] }
+Body: { "identifier": username, "candidates": identifierHash[] }
 Response: { "identifierHash": hex | null }
 Rate limit: 60/min in total, whoever asks. Every answer is audited, without the identifier.
 ```
 
-`match` exists for account recovery (§4.50), which starts from an identifier somebody typed.
+`match` exists for account recovery (§4.50), which starts from a username somebody typed.
+
+**What a username is.** 3 to 32 ASCII letters, digits and underscores, not starting with a digit; a dot; then at least two digits, with a leading zero only in `01` to `09`. Signal compares usernames without regard to case, so the sidecar stores and compares them in lower case. It also drops a leading `@`. The rule is `SIGNAL_USERNAME_PATTERN` in `packages/protocol/schemas/signal-username.ts`, and `signal-notifier/src/username.ts` holds the same one. It applies wherever a user gives us someone to message on Signal: here, in account recovery (§4.50), in a subscriber import (§4.14) and in `notify-contacts`. People who message or call the hotline are not affected.
 

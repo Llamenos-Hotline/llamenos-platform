@@ -17,7 +17,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { registerSignalContactEverywhere } from './signal'
 import { ApiError } from './client'
 
-const PLAINTEXT = '+15550001234'
+const PLAINTEXT = 'maria_k.42'
 const SIDECAR = 'https://notifier.example.test'
 const APP_ORIGIN = ''
 
@@ -26,7 +26,6 @@ const ISSUED_HASH = 'a'.repeat(64)
 const CONTACT = {
   identifierCiphertext: 'ciphertext-not-the-plaintext',
   identifierEnvelope: [{ recipientPubkey: 'b'.repeat(64), encryptedKey: 'wrapped-key' }],
-  identifierType: 'phone' as const,
 }
 
 interface Recorded {
@@ -115,7 +114,6 @@ describe('registerSignalContactEverywhere', () => {
     expect(JSON.parse(sidecarRequests()[0].body)).toEqual({
       token: 'sidecar-token',
       plaintextIdentifier: PLAINTEXT,
-      identifierType: 'phone',
     })
     expect(JSON.parse(sent[2].body)).toEqual({ ...CONTACT, identifierHash: ISSUED_HASH })
   })

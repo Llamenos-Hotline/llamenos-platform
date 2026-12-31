@@ -336,6 +336,12 @@ services:
 
 **Signal contacts must be registered again (#2137).** Signal contacts are now stored under a key only the `signal-notifier` holds, so contacts registered before this release are discarded and nobody receives Signal notifications until they register again in their settings. Someone who has not registered again cannot start account recovery either, because the recovery code is sent to their registered Signal contact: tell your users before you upgrade. Upgrade the app and `signal-notifier` together; registration and account recovery need both at this release. There is no new setting. A deployment that does not run the `signal` profile needs nothing.
 
+**Signal contacts are usernames only (#4281).** Users register a Signal username (such as `name.01`), not a phone number, for Signal notifications and for account recovery. The upgrade deletes every contact registered by phone number. Tell your users to set a username in Signal (Settings, their profile, Username), leave "Who can see my number" on Nobody (Settings, Privacy, Phone Number), and register the username in the app. Until they do, they get no Signal notifications and cannot start account recovery.
+
+The upgrade also drops the Signal channel from blast subscribers that were imported, or whose Signal channel was added to a phone number's row. People who subscribed by messaging the hotline on Signal stay subscribed. Import Signal subscribers by username from now on. The Signal bridge has no way to remove a contact, so numbers it has already sent to stay in its own data.
+
+Callers, people who message the hotline, the hotline's own Signal number, SMS and WhatsApp are not affected.
+
 Certificates that are no longer trusted (since the first release after 0.22.0):
 
 A private CA installed **only** into a container's distro certificate store (`/etc/ssl`) is no longer trusted by `app`, `signal-notifier` or `sip-bridge`. If a server that one of them connects to (a database, object store, bridge or model endpoint, for example) has a certificate from your internal CA, that outbound connection now fails. The error may not point at the certificate store, so it can look like a network, DNS or application fault.

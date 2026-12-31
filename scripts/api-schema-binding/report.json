@@ -5078,7 +5078,7 @@
     {
       "functionName": "verifyRecoveryCode",
       "file": "src/client/lib/api/recovery.ts",
-      "line": 115,
+      "line": 116,
       "method": "GET",
       "pathPattern": "",
       "body": {
@@ -5092,7 +5092,7 @@
     {
       "functionName": "getRecoveryGroupCandidates",
       "file": "src/client/lib/api/recovery.ts",
-      "line": 148,
+      "line": 149,
       "method": "GET",
       "pathPattern": "/hubs/:param/recovery-group/candidates",
       "body": {
@@ -6459,7 +6459,7 @@
     {
       "functionName": "deleteSignalContact",
       "file": "src/client/lib/api/signal.ts",
-      "line": 131,
+      "line": 130,
       "method": "DELETE",
       "pathPattern": "/signal-notification/contact",
       "serverPath": "/api/signal-notification/contact",
@@ -6473,7 +6473,7 @@
     {
       "functionName": "getSecurityPrefs",
       "file": "src/client/lib/api/signal.ts",
-      "line": 135,
+      "line": 134,
       "method": "GET",
       "pathPattern": "/signal-notification/security-prefs",
       "serverPath": "/api/signal-notification/security-prefs",
@@ -6490,7 +6490,7 @@
     {
       "functionName": "updateSecurityPrefs",
       "file": "src/client/lib/api/signal.ts",
-      "line": 139,
+      "line": 138,
       "method": "PATCH",
       "pathPattern": "/signal-notification/security-prefs",
       "serverPath": "/api/signal-notification/security-prefs",

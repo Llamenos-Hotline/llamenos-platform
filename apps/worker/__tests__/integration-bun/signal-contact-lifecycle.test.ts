@@ -85,10 +85,10 @@ async function makeUser(): Promise<string> {
 }
 
 /** What the client does before it calls the app: register with the notifier, and get a hash. */
-const issue = () => store.register(`+1555${Math.floor(1_000_000 + Math.random() * 8_999_999)}`, 'phone')
+const issue = () => store.register(`user_${randomBytes(6).toString('hex')}.42`)
 
 const contact = (userPubkey: string, identifierHash: string): UpsertSignalContactInput => ({
-  userPubkey, identifierHash, identifierCiphertext: 'dead', identifierEnvelope: [], identifierType: 'phone',
+  userPubkey, identifierHash, identifierCiphertext: 'dead', identifierEnvelope: [],
 })
 const register = (hash: string, who = user) => notifications.registerContact(contact(who, hash))
 

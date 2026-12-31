@@ -10,6 +10,8 @@ import {
 import { useAuth } from '@/lib/auth'
 import { useToast } from '@/lib/toast'
 import { encryptMessage } from '@/lib/platform'
+import { SignalUsernameHelp } from '@/components/signal-username-help'
+import { normalizeSignalUsername } from '@protocol/schemas/signal-username'
 import {
   Dialog,
   DialogContent,
@@ -51,6 +53,11 @@ const IDENTIFIER_TYPES: Array<{ value: IdentifierType; label: string }> = [
   { value: 'email', label: 'Email' },
   { value: 'signal', label: 'Signal' },
 ]
+
+/** We message a contact on Signal by username only, never by phone number (#4281). */
+function isInvalidSignalIdentifier(ident: IdentifierRow): boolean {
+  return ident.type === 'signal' && ident.value.trim() !== '' && normalizeSignalUsername(ident.value) === null
+}
 
 export function CreateContactDialog({ open, onOpenChange, onCreated }: CreateContactDialogProps) {
   const { t } = useTranslation()
@@ -152,7 +159,7 @@ export function CreateContactDialog({ open, onOpenChange, onCreated }: CreateCon
         identifiers: validIdentifiers.map((ident, i) => ({
           id: `${raw.id}-ident-${i}`,
           type: ident.type,
-          value: ident.value.trim(),
+          value: (ident.type === 'signal' ? normalizeSignalUsername(ident.value) : null) ?? ident.value.trim(),
           isPrimary: ident.isPrimary,
         })),
       }
@@ -165,6 +172,9 @@ export function CreateContactDialog({ open, onOpenChange, onCreated }: CreateCon
       setSaving(false)
     }
   }, [displayName, contactType, identifiers, hasDeviceKey, publicKey, toast, t, onCreated, handleClose])
+
+  const signalRows = identifiers.filter(i => i.type === 'signal')
+  const signalValue = (signalRows.find(isInvalidSignalIdentifier) ?? signalRows[0])?.value
 
   return (
     <Dialog open={open} onOpenChange={handleClose}>
@@ -242,7 +252,8 @@ export function CreateContactDialog({ open, onOpenChange, onCreated }: CreateCon
 
                   <Input
                     data-testid="identifier-value-input"
-                    placeholder={ident.type === 'email' ? 'email@example.com' : ident.type === 'phone' ? '+1...' : 'signal...'}
+                    placeholder={ident.type === 'email' ? 'email@example.com' : ident.type === 'phone' ? '+1...' : t('signalNotifications.usernamePlaceholder')}
+                    aria-invalid={isInvalidSignalIdentifier(ident)}
                     value={ident.value}
                     onChange={e => updateIdentifier(ident.tempId, 'value', e.target.value)}
                     className="flex-1"
@@ -274,6 +285,7 @@ export function CreateContactDialog({ open, onOpenChange, onCreated }: CreateCon
                 </div>
               ))}
             </div>
+            {signalValue !== undefined && <SignalUsernameHelp id="contact-signal-help" value={signalValue} />}
           </div>
         </div>
 
@@ -284,7 +296,7 @@ export function CreateContactDialog({ open, onOpenChange, onCreated }: CreateCon
           <Button
             data-testid="create-contact-submit"
             onClick={handleSubmit}
-            disabled={!displayName.trim() || saving}
+            disabled={!displayName.trim() || saving || identifiers.some(isInvalidSignalIdentifier)}
           >
             {saving && <Loader2 className="h-4 w-4 mr-1 animate-spin" />}
             {t('contactDirectory.create', { defaultValue: 'Create Contact' })}

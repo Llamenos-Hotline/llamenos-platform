@@ -84,6 +84,18 @@ Each conversation displays:
 
 To respond, type your message in the reply box at the bottom of the conversation. Your response is sent back through the same channel the person used to contact you.
 
+## Signal notifications
+
+You can get security alerts on Signal: a new device on your account, for example, or a changed PIN. If your hub has a recovery group, the code for recovering your account also goes to the Signal contact you register here.
+
+Register your Signal **username**, such as `name.01`. Phone numbers are not accepted, so that yours stays private.
+
+1. In Signal, open **Settings**, your profile, then **Username**, and set one.
+2. Keep your number private: in Signal, open **Settings**, **Privacy**, **Phone Number**, and leave **Who can see my number** on **Nobody**.
+3. In the app, open **Settings**, find **Signal Notifications**, and register the username.
+
+If you change your username in Signal, register the new one here too.
+
 ## Going on break
 
 Toggle the **break** switch in the sidebar to pause incoming calls without leaving your shift. Calls won't ring your phone while you're on break. Toggle it back when you're ready.

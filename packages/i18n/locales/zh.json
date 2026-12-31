@@ -640,6 +640,7 @@
     "importHelp": "One per line: phone,channel,tag1,tag2",
     "importPlaceholder": "+15551234567,sms,vip\n+15559876543,whatsapp",
     "importResult": "Imported {{imported}}, skipped {{skipped}}",
+    "importSignalHelp": "对于 Signal，请输入用户名（例如 name.01），不要输入电话号码。",
     "importSubscribers": "Import Subscribers",
     "lastAttempt": "Last Attempt",
     "liveUpdating": "Updating live...",
@@ -3354,7 +3355,7 @@
     "initiate": {
       "title": "Account recovery",
       "description": "Lost access to your device? Your recovery contacts can help you regain access to your account.",
-      "identifier": "Your email or phone number",
+      "identifier": "您的 Signal 用户名",
       "selectHub": "Select your organization",
       "submit": "Start recovery",
       "submitting": "Starting…",
@@ -4303,7 +4304,6 @@
     "contactActive": "Active",
     "contactRegistered": "Contact registered",
     "contactRemoved": "Contact removed",
-    "contactTypeLabel": "Type",
     "description": "Receive call and security alerts via Signal",
     "digestCadence": "Digest cadence",
     "disappearingTimer": "Disappearing messages",
@@ -4312,11 +4312,9 @@
     "lastVerified": "Last verified",
     "noContactWarning": "No Signal contact registered",
     "notConfigured": "Signal not configured",
-    "phoneNumber": "Phone number",
-    "phonePlaceholder": "+1 555 000 0000",
     "privacyNote": "Only a hash of your contact info is stored",
     "register": "Register",
-    "registerHelp": "Register your Signal contact to receive notifications",
+    "registerHelp": "注册您的 Signal 用户名以接收通知。",
     "timer1Day": "1 day",
     "timer30Days": "30 days",
     "timer7Days": "7 days",
@@ -4324,9 +4322,14 @@
     "title": "Signal Notifications",
     "useSignalAlerts": "Use Signal alerts",
     "useSignalAlertsHelp": "Receive security alerts via Signal",
-    "username": "Username",
-    "usernamePlaceholder": "@username",
+    "username": "用户名",
+    "usernamePlaceholder": "name.01",
     "yourContact": "Your contact"
+  },
+  "signalUsername": {
+    "howToSet": "设置用户名：打开 Signal，依次进入“设置”、您的个人资料、“用户名”。",
+    "invalid": "请输入 Signal 用户名，例如 name.01。不接受电话号码。",
+    "keepNumberHidden": "保护您的号码：在 Signal 中依次打开“设置”、“隐私”、“手机号码”，并将“谁可以看到我的电话号码”保持为“没有人”。"
   },
   "signalRegisteredMessage": "Signal registered successfully",
   "signalRegistration": {
@@ -4976,6 +4979,7 @@
     }
   },
   "_same_as_en": [
+    "signalNotifications.usernamePlaceholder",
     "userProfile.channelTelegram"
   ],
   "testTools": {

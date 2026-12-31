@@ -124,9 +124,18 @@ Response: { "total": number, "active": number, ... }
 
 POST /api/blasts/subscribers/import
 Auth: Required
-Body: { "subscribers": [...] }
+Body: { "subscribers": [{ "identifier": string, "channel": "sms"|"whatsapp"|"signal",
+                          "language"?: string, "tags"?: string[] }] }
 Response: { "imported": number, ... }
+Error: 400 if a "signal" entry's identifier is not a Signal username (§4.42); nothing is imported
 ```
+
+**Signal subscribers are never phone numbers (#4281).** There are two ways to be one:
+
+- **An admin imports a username.** Like every import, it is not consent: the row starts unverified, and no blast goes to it.
+- **A person sends the hotline the subscribe keyword on Signal.** Signal does not tell us their username, so they are filed under the account id (UUID) that comes with the message, and blasts go to that. A sender for whom Signal gives only a phone number is not subscribed.
+
+A STOP on Signal also carries the account id and not the username, so it cannot find a row filed under a username.
 
 #### Blasts
 

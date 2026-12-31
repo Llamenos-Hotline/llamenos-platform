@@ -2,14 +2,12 @@ import { and, desc, eq, gt, inArray, lt, sql } from 'drizzle-orm'
 import { deriveKey, encrypt, decrypt, hashIdentifier } from './crypto'
 import labels from './crypto-labels.json'
 import { signalContacts } from './db/schema'
-import { normalizeSignalIdentifier } from './normalize'
 import { startSweep } from './sweep'
 import type { Db } from './db/connection'
 
 export interface StoredIdentifier {
   hash: string
   plaintext: string
-  type: 'phone' | 'username'
   createdAt: number
 }
 
@@ -120,13 +118,12 @@ export class IdentifierStore {
     )
   }
 
-  /** Store an identifier and issue its hash. It is swept unless confirm() follows. */
-  async register(identifier: string, type: 'phone' | 'username'): Promise<string> {
-    const plaintext = normalizeSignalIdentifier(identifier.trim(), type)
-    const identifierHash = hashIdentifier(plaintext, this.hashKey)
+  /** Store a username (parsed by SignalUsername) and issue its hash. It is swept unless confirm() follows. */
+  async register(username: string): Promise<string> {
+    const identifierHash = hashIdentifier(username, this.hashKey)
     await this.db
       .insert(signalContacts)
-      .values({ identifierHash, ciphertext: encrypt(plaintext, this.key, identifierHash), type, createdAt: Date.now() })
+      .values({ identifierHash, ciphertext: encrypt(username, this.key, identifierHash), createdAt: Date.now() })
     return identifierHash
   }
 
@@ -153,12 +150,10 @@ export class IdentifierStore {
     return startSweep('unconfirmed registration', () => this.sweepPending(), intervalMs)
   }
 
-  /** Which of `candidates` was registered under this identifier, or null. Opens every one, matched or not. */
-  async match(identifier: string, candidates: string[]): Promise<string | null> {
+  /** Which of `candidates` was registered under this username, or null. Opens every one, matched or not. */
+  async match(username: string, candidates: string[]): Promise<string | null> {
     const rows = await this.db.select().from(signalContacts).where(inArray(signalContacts.identifierHash, candidates))
-    const matches = rows.filter(
-      (row) => this.open(row.identifierHash, row.ciphertext)?.plaintext === normalizeSignalIdentifier(identifier.trim(), row.type),
-    )
+    const matches = rows.filter((row) => this.open(row.identifierHash, row.ciphertext)?.plaintext === username)
     return matches[0]?.identifierHash ?? null
   }
 
@@ -177,7 +172,6 @@ export class IdentifierStore {
     return {
       hash: row.identifierHash,
       plaintext: opened.plaintext,
-      type: row.type,
       createdAt: row.createdAt,
     }
   }

@@ -54,7 +54,6 @@ signalNotificationRoutes.get('/contact',
       identifierHash: contact.identifierHash,
       identifierCiphertext: contact.identifierCiphertext,
       identifierEnvelope: contact.identifierEnvelope,
-      identifierType: contact.identifierType,
       verifiedAt: contact.verifiedAt?.toISOString() ?? null,
       updatedAt: contact.updatedAt.toISOString(),
     })
@@ -70,7 +69,8 @@ signalNotificationRoutes.put('/contact',
     tags: ['Signal Notifications'],
     summary: 'Register or update Signal contact',
     description:
-      'The client registers the identifier with the sidecar first (POST /contact/sidecar-token, ' +
+      'The identifier is a Signal username; phone numbers are not accepted. ' +
+      'The client registers it with the sidecar first (POST /contact/sidecar-token, ' +
       'then POST {sidecarUrl}/api/register-client), and sends here the hash the sidecar issued ' +
       'and the encrypted identifier. The app server never sees the plaintext, and cannot ' +
       'compute the hash. A contact this one replaces is unregistered from the sidecar, at once ' +
@@ -96,7 +96,6 @@ signalNotificationRoutes.put('/contact',
       identifierHash: body.identifierHash,
       identifierCiphertext: body.identifierCiphertext,
       identifierEnvelope: body.identifierEnvelope,
-      identifierType: body.identifierType,
     })
     if (!stored) return c.json({ error: 'Signal contact is not registered with the notifier' }, 409)
 

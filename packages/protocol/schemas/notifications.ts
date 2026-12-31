@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { namesSignalUserByUsername, SIGNAL_RECIPIENT_ISSUE } from './signal-username'
 
 /**
  * Notify contacts request body.
@@ -11,10 +12,11 @@ export const notifyContactsBodySchema = z.object({
   statusLabel: z.string().min(1),
   caseNumber: z.string().optional(),
   recipients: z.array(z.object({
+    /** A phone number for SMS and WhatsApp; a username for Signal. */
     identifier: z.string().min(1),
     channel: z.enum(['sms', 'signal', 'whatsapp']),
     message: z.string().min(1).max(1600), // SMS segment limit
-  })).min(1).max(100),
+  }).refine(namesSignalUserByUsername, SIGNAL_RECIPIENT_ISSUE)).min(1).max(100),
 })
 
 export type NotifyContactsBody = z.infer<typeof notifyContactsBodySchema>

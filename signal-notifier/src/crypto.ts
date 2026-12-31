@@ -14,8 +14,8 @@ export function deriveKey(secret: string, label: string): Buffer {
  * Hash an identifier into the opaque handle the app server stores: HMAC-SHA256 under a key
  * only this sidecar holds.
  *
- * A phone number has too little entropy for the key alone to be enough. The app server can
- * have a guessed number registered, and would recognize the hash that came back. So each
+ * A username is guessable, so the key alone is not enough. The app server can
+ * have a guessed one registered, and would recognize the hash that came back. So each
  * hash also covers a fresh nonce that is not kept: no two are alike, and one can only be
  * resolved by looking up its row.
  */

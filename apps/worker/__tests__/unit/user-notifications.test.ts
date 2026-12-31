@@ -199,7 +199,7 @@ describe('registerContact', () => {
       notifierUrl: 'http://localhost:3100/', notifierApiKey: 'test-key', tokenSecret: 'secret',
     })
     const result = svc.registerContact({
-      userPubkey: 'pk1', identifierHash: 'ab'.repeat(32), identifierCiphertext: 'c', identifierEnvelope: [], identifierType: 'phone',
+      userPubkey: 'pk1', identifierHash: 'ab'.repeat(32), identifierCiphertext: 'c', identifierEnvelope: [],
     })
     return { result, fetchMock, contacts }
   }

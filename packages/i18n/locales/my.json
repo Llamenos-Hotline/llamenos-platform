@@ -250,6 +250,7 @@
     "importHelp": "တစ်လိုင်းလျှင် တစ်ခု: ဖုန်း,ချန်နယ်,tag1,tag2",
     "importPlaceholder": "+15551234567,sms,vip\n+15559876543,whatsapp",
     "importResult": "{{imported}} ခု တင်သွင်းပြီး၊ {{skipped}} ခု ကျော်သွားပြီး",
+    "importSignalHelp": "Signal အတွက် ဖုန်းနံပါတ်မဟုတ်ဘဲ အသုံးပြုသူအမည် (name.01 ကဲ့သို့) ကို ထည့်ပါ။",
     "importSubscribers": "စာရင်းသွင်းသူများ တင်သွင်းမည်",
     "loading": "မက်ဆေ့ချ်များ ဖွင့်နေသည်...",
     "maxPerDay": "တစ်ရက် အများဆုံးမက်ဆေ့ချ်",
@@ -2865,13 +2866,11 @@
   },
   "signalNotifications": {
     "register": "Register",
-    "contactTypeLabel": "အမျိုးအစား",
     "timer7Days": "7 days",
-    "username": "Username",
+    "username": "အသုံးပြုသူအမည်",
     "timer30Days": "30 days",
-    "usernamePlaceholder": "@username",
+    "usernamePlaceholder": "name.01",
     "contactActive": "ဖွင့်ထားသည်",
-    "phoneNumber": "Phone number",
     "alertEvents": "Activity alerts",
     "alertNewDevice": "New device linked",
     "alertPasskeyChange": "Passkey changed",
@@ -2890,15 +2889,19 @@
     "lastVerified": "Last verified",
     "noContactWarning": "No Signal contact registered",
     "notConfigured": "Signal not configured",
-    "phonePlaceholder": "+1 555 000 0000",
     "privacyNote": "Only a hash of your contact info is stored",
-    "registerHelp": "Register your Signal contact to receive notifications",
+    "registerHelp": "အသိပေးချက်များ ရယူရန် သင့် Signal အသုံးပြုသူအမည်ကို မှတ်ပုံတင်ပါ။",
     "timer1Day": "1 day",
     "timerOff": "Off",
     "title": "Signal Notifications",
     "useSignalAlerts": "Use Signal alerts",
     "useSignalAlertsHelp": "Receive security alerts via Signal",
     "yourContact": "Your contact"
+  },
+  "signalUsername": {
+    "howToSet": "အသုံးပြုသူအမည် သတ်မှတ်ရန် Signal ကိုဖွင့်ပြီး ဆက်တင်၊ သင့်ပရိုဖိုင်၊ ထို့နောက် အသုံးပြုသူအမည်သို့ သွားပါ။",
+    "invalid": "name.01 ကဲ့သို့ Signal အသုံးပြုသူအမည်ကို ထည့်ပါ။ ဖုန်းနံပါတ်များကို လက်မခံပါ။",
+    "keepNumberHidden": "သင့်နံပါတ်ကို လျှို့ဝှက်ထားပါ။ Signal တွင် ဆက်တင် (Settings)၊ Privacy၊ Phone Number ကိုဖွင့်ပြီး “Who can see my number” (ကျွန်ုပ်၏နံပါတ်ကို မည်သူမြင်နိုင်သည်) ကို “Nobody” (မည်သူမျှ) တွင် ထားပါ။"
   },
   "apiKeyProvider": {
     "authTokenLabel": "Auth Token",
@@ -4298,7 +4301,7 @@
       "verify": "စစ်ဆေးခြင်း",
       "title": "Account recovery",
       "description": "Lost access to your device? Your recovery contacts can help you regain access to your account.",
-      "identifier": "Your email or phone number",
+      "identifier": "သင့် Signal အသုံးပြုသူအမည်",
       "selectHub": "Select your organization",
       "submit": "Start recovery",
       "submitting": "Starting…",
@@ -4974,6 +4977,7 @@
     }
   },
   "_same_as_en": [
+    "signalNotifications.usernamePlaceholder",
     "userProfile.channelTelegram"
   ],
   "testTools": {

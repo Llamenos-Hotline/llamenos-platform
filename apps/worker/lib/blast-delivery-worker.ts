@@ -20,6 +20,7 @@
 import type { BlastsService } from '../services/blasts'
 import type { MessagingConfigService } from '../services/messaging-config'
 import type { MessagingAdapter, SendResult } from '../messaging/adapter'
+import { isSignalBlastRecipient } from '../messaging/signal/address'
 import type { MessagingChannelType, BlastContent, MultiBlastContent, BlastSettings } from '@shared/types'
 import { DEFAULT_BLAST_SETTINGS, resolveBlastContent } from '@shared/types'
 import { TokenBucketRateLimiter } from './rate-limiter'
@@ -212,7 +213,8 @@ export async function processBlastBatch(deps: BlastDeliveryWorkerDeps, blastId: 
     // Resolve the subscriber's actual identifier (decrypted from encryptedIdentifier)
     const recipientIdentifier = await deps.resolveIdentifier(delivery.subscriberId)
 
-    if (!recipientIdentifier) {
+    // A row filed under a phone number before #4281 is sealed, so no migration could find it.
+    if (!recipientIdentifier || (channel === 'signal' && !isSignalBlastRecipient(recipientIdentifier))) {
       await deps.blastsService.markDeliveryFailed(
         delivery.id,
         'recipient-unresolved',

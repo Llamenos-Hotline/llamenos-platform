@@ -12,6 +12,7 @@ import { messagingContactHash, subscriberHashes } from '../lib/messaging-contact
 import { backgroundTask } from '../lib/hono-compat'
 import type { Services } from '../services'
 import { SignalAdapter } from './signal/adapter'
+import { isSignalUuid } from './signal/address'
 import type { SignalWebhookPayload } from './signal/types'
 import { OPT_IN_KEYWORDS } from '../services/messaging-suppression'
 import { observeFirehoseMessage } from './firehose-observer'
@@ -428,10 +429,16 @@ async function handleEvent(
   if (keyword && !isOptOut(incoming.body)) {
     try {
       const settings = await services.blasts.getBlastSettings(hubId)
-      if (keyword === settings.subscribeKeyword.toUpperCase()) {
+      if (keyword === settings.subscribeKeyword.toUpperCase() && canSubscribe(incoming)) {
         await services.blasts.handleSubscriberKeyword(hubId, {
           identifier: incoming.senderIdentifier,
           ...await subscriberHashesFor(services, incoming, hubId, c.env.MESSAGING_HASH_KEY, { includeRecorded: false }),
+          // On Signal only the row under the sender's account id is theirs to subscribe. One under a
+          // number they happen to show is an SMS or WhatsApp subscription, and adding Signal to it
+          // would send their Signal blasts to that number (#4281).
+          ...(incoming.channelType === 'signal'
+            ? subscriberHashes('signal', [incoming.senderIdentifier], hubId, c.env.MESSAGING_HASH_KEY)
+            : {}),
           externalId: incoming.externalId,
           keyword,
           channel: incoming.channelType,
@@ -587,6 +594,15 @@ async function recordOptOut(
     keyword: 'STOP',
     channel: incoming.channelType,
   })
+}
+
+/**
+ * Signal does not say what a sender's username is, so someone who subscribes by message is filed
+ * under the account id it does send. Without one there is only a phone number, which blasts never
+ * go to on Signal (#4281), so that sender is not subscribed.
+ */
+function canSubscribe(incoming: IncomingMessage): boolean {
+  return incoming.channelType !== 'signal' || isSignalUuid(incoming.senderIdentifier)
 }
 
 /** Every identifier this message itself carries for its sender. */

@@ -47,9 +47,11 @@ Social recovery with Shamir secret sharing. This is the **only** specification o
 **Unauthenticated (rate-limited):**
 ```
 POST /api/recovery-group/initiate
-Body: { "hubId": uuid, "userIdentifier": string, "newDevicePubkey": hex64 }
+Body: { "hubId": uuid, "userIdentifier": username, "newDevicePubkey": hex64 }
 Response: { "sessionId": uuid, "verificationSent": boolean }
-Rate limit: 10/5min per IP. The response is identical whether or not the user
+`userIdentifier` is the Signal username the member registered (§4.42). Anything else
+is a 400, whoever it belongs to.
+Rate limit: 10/5min per IP. The response is otherwise identical whether or not the user
 exists (anti-enumeration): it is sent before the search starts. The app server
 cannot match the identifier itself, so it asks the signal-notifier which of the
 hub's members registered it (§4.42). Without a running notifier no code is sent.

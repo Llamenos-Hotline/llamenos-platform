@@ -80,16 +80,16 @@ async function publicGet(request: APIRequestContext, path: string): Promise<Json
 
 // ── Starting a recovery ─────────────────────────────────────────────
 
-Given('a member of the hub who registered the Signal contact {string}', async ({ request, world }, number: string) => {
+Given('a member of the hub who registered the Signal contact {string}', async ({ request, world }, username: string) => {
   const person = await createUserViaApi(request)
   await addHubMemberViaApi(request, hubOf(world), person.pubkey)
-  await registerSignalContact(request, number, person.seedHex)
+  await registerSignalContact(request, username, person.seedHex)
   getS(world).person = person
 })
 
-Given('someone outside the hub who registered the Signal contact {string}', async ({ request, world }, number: string) => {
+Given('someone outside the hub who registered the Signal contact {string}', async ({ request, world }, username: string) => {
   const person = await createUserViaApi(request)
-  await registerSignalContact(request, number, person.seedHex)
+  await registerSignalContact(request, username, person.seedHex)
   getS(world).person = person
 })
 
@@ -103,8 +103,8 @@ async function startRecovery(request: APIRequestContext, hubId: string, userIden
   })
 }
 
-When('a new device starts a recovery with {string}', async ({ request, world }, number: string) => {
-  setLastResponse(world, await startRecovery(request, hubOf(world), number))
+When('a new device starts a recovery with {string}', async ({ request, world }, username: string) => {
+  setLastResponse(world, await startRecovery(request, hubOf(world), username))
 })
 
 Then("a recovery is waiting for the member's code", async ({ request, world }) => {
@@ -125,7 +125,7 @@ Then('no recovery is waiting for that person', async ({ world }) => {
 })
 
 Then('the answer is the one a contact nobody registered gets', async ({ request, world }) => {
-  const nobody = await startRecovery(request, hubOf(world), '+15550000000')
+  const nobody = await startRecovery(request, hubOf(world), 'nobody_here.42')
   const answer = getSharedState(world).lastResponse as JsonResponse<RecoveryInitiateResponse>
   expect(answer.data.sessionId).toMatch(/^[0-9a-f-]{36}$/)
   // Everything but the random session id, so a code or a "not sent" cannot slip in.

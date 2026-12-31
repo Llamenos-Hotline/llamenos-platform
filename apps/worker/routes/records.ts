@@ -28,6 +28,7 @@ import {
 import { createInteractionBodySchema, listInteractionsQuerySchema, caseInteractionSchema, interactionListResponseSchema, sourceInteractionLookupResponseSchema } from '@protocol/schemas/interactions'
 import { linkReportToCaseBodySchema, reportCaseLinkSchema, reportCaseLinkListResponseSchema } from '@protocol/schemas/report-links'
 import { notifyContactsBodySchema } from '@protocol/schemas/notifications'
+import { normalizeSignalUsername } from '@protocol/schemas/signal-username'
 import type { NotifyContactsResponse, NotificationResultItem } from '@protocol/schemas/notifications'
 import { notifyContactsResponseSchema } from '@protocol/schemas/notifications'
 import { okResponseSchema } from '@protocol/schemas/common'
@@ -1352,7 +1353,8 @@ records.post('/:id/notify-contacts',
       try {
         const adapter = await getMessagingAdapterFromService(recipient.channel, services, services.messagingSuppression)
         const sendResult = await adapter.sendMessage({
-          recipientIdentifier: recipient.identifier,
+          // The body schema lets only a username through on Signal; the bridge takes it without an `@`.
+          recipientIdentifier: (recipient.channel === 'signal' ? normalizeSignalUsername(recipient.identifier) : null) ?? recipient.identifier,
           body: recipient.message,
           conversationId: `notify-${id}-${Date.now()}`,
         })

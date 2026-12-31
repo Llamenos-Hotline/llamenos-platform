@@ -14,6 +14,8 @@ import {
   type EncryptedShareEnvelope,
 } from '@/lib/platform'
 import { PinInput } from '@/components/pin-input'
+import { SignalUsernameHelp } from '@/components/signal-username-help'
+import { normalizeSignalUsername } from '@protocol/schemas/signal-username'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -123,8 +125,10 @@ export function AccountRecoveryFlow({ onBack }: Props) {
     complete()
   }, [step, session, t])
 
+  const username = normalizeSignalUsername(identifier)
+
   async function handleInitiate() {
-    if (!identifier.trim() || !hubId.trim()) return
+    if (!username || !hubId.trim()) return
     setSubmitting(true)
     setError('')
 
@@ -133,7 +137,7 @@ export function AccountRecoveryFlow({ onBack }: Props) {
 
       const result = await initiateRecovery(
         hubId,
-        identifier,
+        username,
         deviceState.encryptionPubkeyHex,
       )
       setSessionId(result.sessionId)
@@ -219,8 +223,11 @@ export function AccountRecoveryFlow({ onBack }: Props) {
                 data-testid="recovery-identifier"
                 value={identifier}
                 onChange={(e) => setIdentifier(e.target.value)}
-                placeholder="email@example.com"
+                placeholder={t('signalNotifications.usernamePlaceholder')}
+                aria-invalid={identifier.trim() !== '' && !username}
+                aria-describedby="recovery-identifier-help"
               />
+              <SignalUsernameHelp id="recovery-identifier-help" value={identifier} />
             </div>
             <div className="space-y-2">
               <Label htmlFor="recovery-hub">
@@ -238,7 +245,7 @@ export function AccountRecoveryFlow({ onBack }: Props) {
               className="w-full"
               data-testid="recovery-submit"
               onClick={handleInitiate}
-              disabled={submitting || !identifier.trim() || !hubId.trim()}
+              disabled={submitting || !username || !hubId.trim()}
             >
               {submitting && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
               {t('recoveryGroup.initiate.submit')}

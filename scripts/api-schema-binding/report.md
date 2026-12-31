@@ -311,8 +311,8 @@ Server mount targets that could not be statically resolved: **0**
 | `contributeShare` | src/client/lib/api/recovery.ts:83 | POST | `/recovery-group/session/:param/contribute` | UNRESOLVED | BOUND | server validates/returns a schema here but no client type could be statically determined<br>body is constructed from an inline object literal or non-identifier expression — no single declared body type |
 | `cancelRecoverySession` | src/client/lib/api/recovery.ts:94 | POST | `/recovery-group/session/:param/cancel` | N/A | BOUND |  |
 | `initiateRecovery` | src/client/lib/api/recovery.ts:98 | GET | `?` | UNRESOLVED | UNRESOLVED | no request() call in function body (custom fetch, pure helper, or delegates elsewhere) |
-| `verifyRecoveryCode` | src/client/lib/api/recovery.ts:115 | GET | `?` | UNRESOLVED | UNRESOLVED | no request() call in function body (custom fetch, pure helper, or delegates elsewhere) |
-| `getRecoveryGroupCandidates` | src/client/lib/api/recovery.ts:148 | GET | `/hubs/:param/recovery-group/candidates` | NO_SERVER_ROUTE | NO_SERVER_ROUTE | no server route matched key "GET /hubs/:param/recovery-group/candidates" |
+| `verifyRecoveryCode` | src/client/lib/api/recovery.ts:116 | GET | `?` | UNRESOLVED | UNRESOLVED | no request() call in function body (custom fetch, pure helper, or delegates elsewhere) |
+| `getRecoveryGroupCandidates` | src/client/lib/api/recovery.ts:149 | GET | `/hubs/:param/recovery-group/candidates` | NO_SERVER_ROUTE | NO_SERVER_ROUTE | no server route matched key "GET /hubs/:param/recovery-group/candidates" |
 | `listReports` | src/client/lib/api/reports.ts:12 | GET | `/reports` | N/A | BOUND |  |
 | `createReport` | src/client/lib/api/reports.ts:21 | POST | `/reports` | BOUND | BOUND |  |
 | `getReport` | src/client/lib/api/reports.ts:28 | GET | `/reports/:param` | N/A | BOUND |  |
@@ -388,9 +388,9 @@ Server mount targets that could not be statically resolved: **0**
 | `registerSignalContact` | src/client/lib/api/signal.ts:77 | PUT | `/signal-notification/contact` | BOUND | BOUND |  |
 | `getSignalSidecarToken` | src/client/lib/api/signal.ts:85 | POST | `/signal-notification/contact/sidecar-token` | N/A | BOUND | body is constructed from an inline object literal or non-identifier expression — no single declared body type |
 | `registerSignalContactEverywhere` | src/client/lib/api/signal.ts:118 | GET | `?` | UNRESOLVED | UNRESOLVED | no request() call in function body (custom fetch, pure helper, or delegates elsewhere) |
-| `deleteSignalContact` | src/client/lib/api/signal.ts:131 | DELETE | `/signal-notification/contact` | N/A | N/A |  |
-| `getSecurityPrefs` | src/client/lib/api/signal.ts:135 | GET | `/signal-notification/security-prefs` | N/A | BOUND |  |
-| `updateSecurityPrefs` | src/client/lib/api/signal.ts:139 | PATCH | `/signal-notification/security-prefs` | BOUND | BOUND |  |
+| `deleteSignalContact` | src/client/lib/api/signal.ts:130 | DELETE | `/signal-notification/contact` | N/A | N/A |  |
+| `getSecurityPrefs` | src/client/lib/api/signal.ts:134 | GET | `/signal-notification/security-prefs` | N/A | BOUND |  |
+| `updateSecurityPrefs` | src/client/lib/api/signal.ts:138 | PATCH | `/signal-notification/security-prefs` | BOUND | BOUND |  |
 | `getSimulatedTelephonyStatus` | src/client/lib/api/simulation.ts:21 | GET | `/simulated-telephony/status` | N/A | BOUND |  |
 | `setSimulatedTelephony` | src/client/lib/api/simulation.ts:25 | PUT | `/simulated-telephony/mock` | BOUND | BOUND |  |
 | `simulateIncomingCall` | src/client/lib/api/simulation.ts:29 | POST | `/simulated-telephony/simulate/incoming-call` | BOUND | BOUND |  |

@@ -491,7 +491,7 @@ When('an unauthenticated client initiates recovery for a nonexistent user in the
   const res = await request.post(`${BASE_URL}/api/recovery-group/initiate`, {
     data: {
       hubId: s.hubId!,
-      userIdentifier: `nonexistent-user-${Date.now()}@nowhere.invalid`,
+      userIdentifier: `nobody_${Date.now()}.42`,
       newDevicePubkey: 'a'.repeat(64),
     },
     headers: { 'Content-Type': 'application/json', ...harnessClientHeaders(simulatedClientIp()) },

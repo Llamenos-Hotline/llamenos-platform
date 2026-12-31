@@ -416,8 +416,8 @@ describe('a STOP carrying one identifier shape unsubscribes the person filed und
   const rowFor = async (hubId: string, identifier: string) =>
     (await subscribersOf(hubId)).find((s) => s.identifierHash === messagingContactHash(identifier, hubId, MESSAGING_HASH_KEY))
 
-  it('imported by phone number, STOP arrives from the Signal UUID: the number is unsubscribed', async () => {
-    await services.blasts.importBulk(HUB_A, [{ identifier: SIGNAL_NUMBER, channel: 'signal' }])
+  it('imported for SMS, STOP arrives from the Signal UUID of someone who shows that number: the number is unsubscribed', async () => {
+    await services.blasts.importBulk(HUB_A, [{ identifier: SIGNAL_NUMBER, channel: 'sms' }])
     const imported = await rowFor(HUB_A, SIGNAL_NUMBER)
     expect(imported!.status).toBe('active')
 
@@ -429,22 +429,27 @@ describe('a STOP carrying one identifier shape unsubscribes the person filed und
     expect(await rowFor(HUB_A, SIGNAL_UUID)).toBeUndefined()
   })
 
-  it('imported by UUID, STOP arrives from the same envelope: the UUID row is unsubscribed', async () => {
-    await services.blasts.importBulk(HUB_B, [{ identifier: SIGNAL_UUID, channel: 'signal' }])
+  it('subscribed by messaging the hotline, STOP arrives from the same account: the UUID row is unsubscribed', async () => {
+    // Their own ids: the STOP above stands for its sender in every hub, and would refuse a JOIN.
+    const uuid = crypto.randomUUID()
+    const aliases = ['+15550100809']
+    await webhook(HUB_B, 'JOIN', uuid, { channelType: 'signal', aliases })
+    expect((await rowFor(HUB_B, uuid))!.status).toBe('active')
 
-    expect((await webhook(HUB_B, 'STOP', SIGNAL_UUID, { channelType: 'signal', aliases: [SIGNAL_NUMBER] })).status).toBe(200)
+    expect((await webhook(HUB_B, 'STOP', uuid, { channelType: 'signal', aliases })).status).toBe(200)
 
-    expect((await rowFor(HUB_B, SIGNAL_UUID))!.status).toBe('unsubscribed')
+    expect((await rowFor(HUB_B, uuid))!.status).toBe('unsubscribed')
   })
 
   it('a person filed under both shapes is unsubscribed under both', async () => {
     const hub = '9f2c1b64-0000-4000-8000-0000000000cc'
-    await services.blasts.importBulk(hub, [
-      { identifier: SIGNAL_UUID, channel: 'signal' },
-      { identifier: SIGNAL_NUMBER, channel: 'signal' },
-    ])
+    const uuid = crypto.randomUUID()
+    const number = '+15550100810'
+    await webhook(hub, 'JOIN', uuid, { channelType: 'signal' })
+    await services.blasts.importBulk(hub, [{ identifier: number, channel: 'sms' }])
+    expect((await subscribersOf(hub)).map((s) => s.status)).toEqual(['active', 'active'])
 
-    expect((await webhook(hub, 'STOP', SIGNAL_UUID, { channelType: 'signal', aliases: [SIGNAL_NUMBER] })).status).toBe(200)
+    expect((await webhook(hub, 'STOP', uuid, { channelType: 'signal', aliases: [number] })).status).toBe(200)
 
     expect((await subscribersOf(hub)).map((s) => s.status)).toEqual(['unsubscribed', 'unsubscribed'])
   })
@@ -461,13 +466,105 @@ describe('a STOP carrying one identifier shape unsubscribes the person filed und
 
   it('does not unsubscribe a different person in the same hub, or the same person in another hub', async () => {
     const other = '+15550100505'
-    await services.blasts.importBulk(HUB_A, [{ identifier: other, channel: 'signal' }])
-    await services.blasts.importBulk(HUB_B, [{ identifier: other, channel: 'signal' }])
+    await services.blasts.importBulk(HUB_A, [{ identifier: other, channel: 'sms' }])
+    await services.blasts.importBulk(HUB_B, [{ identifier: other, channel: 'sms' }])
 
     await webhook(HUB_A, 'STOP', SIGNAL_UUID, { channelType: 'signal', aliases: [SIGNAL_NUMBER] })
 
     expect((await rowFor(HUB_A, other))!.status).toBe('active')
     expect((await rowFor(HUB_B, other))!.status).toBe('active')
+  })
+})
+
+describe('a Signal subscriber is never a phone number (#4281)', () => {
+  const NUMBER = '+15550100303'
+  const newHub = () => crypto.randomUUID()
+  const subscribersOf = (hubId: string) =>
+    fresh.db.select().from(schema.subscribers).where(eq(schema.subscribers.hubId, hubId))
+  const filedUnder = (identifier: string, hubId: string) => messagingContactHash(identifier, hubId, MESSAGING_HASH_KEY)
+
+  /** The identifiers a Signal blast from `hubId` would be sent to. */
+  async function blastRecipients(hubId: string): Promise<Array<string | null>> {
+    const blast = await services.blasts.createBlast({
+      hubId, name: 'signal', content: { text: 'hello' }, targetChannels: ['signal'], createdBy: 'test',
+    })
+    await fresh.db.update(schema.blasts).set({ status: 'sending', sentAt: new Date() }).where(eq(schema.blasts.id, blast.id))
+    await services.blasts.expandBlast(blast.id)
+    const { deliveries } = await services.blasts.getDeliveries(blast.id)
+    return Promise.all(deliveries.map((d) => services.blasts.resolveSubscriberIdentifier(d.subscriberId)))
+  }
+
+  it.each([NUMBER, NUMBER.slice(1), '+1 (555) 010-0303', '0b6f2c1e-1111-4222-8333-444455556666', 'maria'])(
+    'an import of %s is refused, and files nobody from the same list',
+    async (identifier) => {
+      const hub = newHub()
+      const entries = [{ identifier: 'maria.42', channel: 'signal' as const }, { identifier, channel: 'signal' as const }]
+      await expect(services.blasts.importBulk(hub, entries)).rejects.toMatchObject({ status: 400 })
+      expect(await subscribersOf(hub)).toEqual([])
+    },
+  )
+
+  it('an imported username is one row however it is typed, and gets no blast until the person has confirmed', async () => {
+    const hub = newHub()
+    await services.blasts.importBulk(hub, [{ identifier: '@Maria.42', channel: 'signal' }])
+    await services.blasts.importBulk(hub, [{ identifier: 'maria.42', channel: 'signal' }])
+
+    const rows = await subscribersOf(hub)
+    expect(rows.map((r) => r.identifierHash)).toEqual([filedUnder('maria.42', hub)])
+    expect(await services.blasts.resolveSubscriberIdentifier(rows[0]!.id)).toBe('maria.42')
+    expect(await blastRecipients(hub)).toEqual([])
+  })
+
+  it('someone who subscribes by messaging the hotline is reached at their account id, not the number they show', async () => {
+    const hub = newHub()
+    const uuid = crypto.randomUUID()
+    await services.blasts.importBulk(hub, [{ identifier: NUMBER, channel: 'sms' }])
+
+    await webhook(hub, 'JOIN', uuid, { channelType: 'signal', aliases: [NUMBER] })
+
+    const rows = await subscribersOf(hub)
+    expect(rows.find((r) => r.identifierHash === filedUnder(NUMBER, hub))!.channels).toEqual([{ type: 'sms', verified: false }])
+    expect(rows.find((r) => r.identifierHash === filedUnder(uuid, hub))!.channels).toEqual([{ type: 'signal', verified: true }])
+    expect(await blastRecipients(hub)).toEqual([uuid])
+  })
+
+  it('a sender Signal gives only a number for is not subscribed', async () => {
+    const hub = newHub()
+    await webhook(hub, 'JOIN', NUMBER, { channelType: 'signal' })
+    expect(await subscribersOf(hub)).toEqual([])
+  })
+
+  it('the migration drops phone contacts and subscriptions, and keeps the rest', async () => {
+    const hub = newHub()
+    const user = (n: string) => n.repeat(64)
+    for (const pubkey of [user('1'), user('2')]) await fresh.db.insert(schema.users).values({ pubkey })
+    await fresh.raw`
+      INSERT INTO user_signal_contacts (user_pubkey, identifier_hash, notifier_hash, identifier_ciphertext, identifier_envelope, identifier_type)
+      VALUES (${user('1')}, 'app-phone', 'notifier-phone', 'c', '[]', 'phone'),
+             (${user('2')}, 'app-username', 'notifier-username', 'c', '[]', 'username')`
+    const signal = (verified: boolean) => ({ type: 'signal' as const, verified })
+    await fresh.db.insert(schema.subscribers).values([
+      { hubId: hub, identifierHash: 'by-message', channels: [signal(true)] },
+      { hubId: hub, identifierHash: 'imported', channels: [signal(false)] },
+      { hubId: hub, identifierHash: 'number-with-sms', channels: [{ type: 'sms', verified: true }, signal(true)] },
+      { hubId: hub, identifierHash: 'sms-only', channels: [{ type: 'sms', verified: false }] },
+    ])
+
+    const dir = join(import.meta.dirname, '../../../../drizzle/migrations')
+    const file = readdirSync(dir).find((f) => f.endsWith('_signal_usernames_only.sql'))
+    const statements = readFileSync(join(dir, file!), 'utf8').split('--> statement-breakpoint')
+    for (const statement of statements) await fresh.raw.unsafe(statement)
+
+    const contacts = await fresh.raw`SELECT notifier_hash FROM user_signal_contacts WHERE user_pubkey IN (${user('1')}, ${user('2')})`
+    expect(contacts.map((r) => r.notifier_hash)).toEqual(['notifier-username'])
+    const queued = await fresh.db.select().from(schema.signalContactUnregistrations)
+    expect(queued.map((r) => r.identifierHash)).toEqual(['notifier-phone'])
+    const left = (await subscribersOf(hub)).map((r) => [r.identifierHash, r.channels] as const)
+    expect(left.sort(([a], [b]) => a.localeCompare(b))).toEqual([
+      ['by-message', [signal(true)]],
+      ['number-with-sms', [{ type: 'sms', verified: true }]],
+      ['sms-only', [{ type: 'sms', verified: false }]],
+    ])
   })
 })
 
@@ -533,13 +630,14 @@ describe('an opt-out is a fact about the identifier, not a subscriber row (#2286
       ['whatsapp', '+1 (555) 010-1002'],
       ['whatsapp', `whatsapp:${number}`],
       ['sms', number],
-      ['signal', number],
     ] as const) {
       expect((await services.messagingSuppression.getRecord(channel, [written]))?.id, `${channel} ${written}`).toBe(id)
       const hub = crypto.randomUUID()
       await services.blasts.importBulk(hub, [{ identifier: written, channel }])
       expect((await subscriberFor(hub, number))!.status, `${channel} ${written}`).toBe('unsubscribed')
     }
+    // A number a Signal sender shows is the same person too, though none is ever imported there.
+    expect((await services.messagingSuppression.getRecord('signal', [number]))?.id).toBe(id)
     // A Telegram id that happens to be the same digits is a different person.
     expect(await services.messagingSuppression.isSuppressed('telegram', [number.slice(1)])).toBe(false)
 
@@ -553,10 +651,11 @@ describe('an opt-out is a fact about the identifier, not a subscriber row (#2286
     // ...a later STOP from the number alone reuses it rather than opening a second...
     await webhook(HUB_Y, 'STOP', signalNumber, { channelType: 'signal' })
     expect(await suppressionCount()).toBe(beforeSignal + 1)
-    // ...and an import under either shape starts opted out.
-    await services.blasts.importBulk(HUB_Y, [{ identifier: SIGNAL_UUID, channel: 'signal' }, { identifier: signalNumber, channel: 'signal' }])
-    expect((await subscriberFor(HUB_Y, SIGNAL_UUID))!.status).toBe('unsubscribed')
+    // ...the number starts opted out when imported, and the account cannot subscribe again.
+    await services.blasts.importBulk(HUB_Y, [{ identifier: signalNumber, channel: 'sms' }])
     expect((await subscriberFor(HUB_Y, signalNumber))!.status).toBe('unsubscribed')
+    await webhook(HUB_Y, 'JOIN', SIGNAL_UUID, { channelType: 'signal' })
+    expect(await subscriberFor(HUB_Y, SIGNAL_UUID)).toBeUndefined()
   })
 
   it('only START / UNSTOP lifts it: not a reply, not an import, not the hub subscribe keyword', async () => {

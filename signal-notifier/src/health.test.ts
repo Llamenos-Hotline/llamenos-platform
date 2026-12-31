@@ -18,7 +18,7 @@ describe('health endpoint', () => {
 
   test('returns ok:true when PG is healthy (no operational metrics exposed)', async () => {
     const store = new IdentifierStore(ctx.db, 'health-test-secret')
-    await store.register('+15551234567', 'phone')
+    await store.register('alice.42')
 
     const app = buildHealthRoute(() => store.count())
     const res = await app.fetch(new Request('http://localhost/health'))

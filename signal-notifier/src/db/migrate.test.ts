@@ -45,12 +45,28 @@ describe('migrate', () => {
   })
 
   test('running again keeps what was written since', async () => {
-    await ctx.sql`INSERT INTO signal_contacts (identifier_hash, ciphertext, type, created_at) VALUES ('issued', 'sealed', 'phone', 1)`
+    await ctx.sql`INSERT INTO signal_contacts (identifier_hash, ciphertext, created_at) VALUES ('issued', 'sealed', 1)`
     await ctx.sql`INSERT INTO signal_audit_log (action, identifier_hash, success) VALUES ('notify', 'issued', 'true')`
 
     await migrate(ctx.sql)
 
     expect(await ctx.sql`SELECT identifier_hash FROM signal_contacts`).toHaveLength(1)
     expect((await audited()).at(-1)).toEqual({ action: 'notify', identifier_hash: 'issued' })
+  })
+
+  test('contacts registered by phone number are deleted, and usernames kept (#4281)', async () => {
+    await ctx.sql`TRUNCATE signal_contacts`
+    await ctx.sql`ALTER TABLE signal_contacts ADD COLUMN type TEXT NOT NULL CHECK (type IN ('phone', 'username'))`
+    await ctx.sql`
+      INSERT INTO signal_contacts (identifier_hash, ciphertext, type, confirmed, created_at)
+      VALUES ('by-phone', 'sealed', 'phone', true, 1), ('by-username', 'sealed', 'username', true, 1)
+    `
+
+    await migrate(ctx.sql)
+    await migrate(ctx.sql)
+
+    expect((await ctx.sql`SELECT * FROM signal_contacts`).map((r) => ({ ...r }))).toEqual([
+      { identifier_hash: 'by-username', ciphertext: 'sealed', confirmed: true, created_at: '1' },
+    ])
   })
 })

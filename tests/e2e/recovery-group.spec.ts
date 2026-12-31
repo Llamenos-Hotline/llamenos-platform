@@ -188,7 +188,7 @@ test.describe('Recovery Group - Account Recovery Flow', () => {
     await expect(lostDeviceLink).toBeVisible()
   })
 
-  test('should require identifier and hub ID before submitting', async ({ page }) => {
+  test('should require a Signal username and hub ID before submitting', async ({ page }) => {
     await page.goto('/login')
     const lostDeviceLink = page.locator('[data-testid="lost-device-link"]')
     if (!await lostDeviceLink.isVisible({ timeout: 5_000 }).catch(() => false)) {
@@ -200,13 +200,18 @@ test.describe('Recovery Group - Account Recovery Flow', () => {
     // Submit button should be disabled with empty fields
     await expect(page.locator('[data-testid="recovery-submit"]')).toBeDisabled()
 
-    // Fill identifier only — should still be disabled
-    await page.locator('[data-testid="recovery-identifier"]').fill('user@example.com')
+    // A username alone is not enough
+    await page.locator('[data-testid="recovery-identifier"]').fill('maria.42')
     await expect(page.locator('[data-testid="recovery-submit"]')).toBeDisabled()
 
-    // Fill hub ID too — should be enabled
+    // With the hub ID it is
     await page.locator('[data-testid="recovery-hub"]').fill('test-hub')
     await expect(page.locator('[data-testid="recovery-submit"]')).toBeEnabled()
+
+    // A phone number is not a username, and the form says so
+    await page.locator('[data-testid="recovery-identifier"]').fill('+15551234567')
+    await expect(page.locator('[data-testid="signal-username-invalid"]')).toBeVisible()
+    await expect(page.locator('[data-testid="recovery-submit"]')).toBeDisabled()
   })
 })
 
