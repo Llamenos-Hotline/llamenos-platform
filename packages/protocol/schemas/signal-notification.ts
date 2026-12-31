@@ -75,7 +75,7 @@ export type NotificationPayload = z.infer<typeof notificationPayloadSchema>
 export const notifierRegisterPayloadSchema = z.object({
   /** From POST /signal-notification/contact/sidecar-token */
   token: z.string().min(1),
-  plaintextIdentifier: z.string().min(1),
+  plaintextIdentifier: z.string().min(1).max(256),
   identifierType: z.enum(['phone', 'username']),
 })
 

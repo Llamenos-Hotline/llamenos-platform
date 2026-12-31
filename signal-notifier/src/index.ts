@@ -93,6 +93,7 @@ function registerShutdownHandlers(server: ReturnType<typeof Bun.serve>): void {
 // tables that don't exist yet (race condition if server started before migration).
 migrate(pgClient)
   .then(async () => {
+    await store.assertReadable()
     if (config.atRestSecretPrevious) {
       const { rotated, unreadable } = await store.rotate()
       console.log(`[signal-notifier] at-rest rotation: ${rotated} re-encrypted, ${unreadable} unreadable`)
@@ -104,6 +105,6 @@ migrate(pgClient)
     registerShutdownHandlers(server)
   })
   .catch((err) => {
-    console.error('[signal-notifier] migration failed:', err)
+    console.error('[signal-notifier] startup failed:', err)
     process.exit(1)
   })

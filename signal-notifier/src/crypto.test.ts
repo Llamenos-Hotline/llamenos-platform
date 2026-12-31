@@ -6,6 +6,7 @@ import labels from './crypto-labels.json'
 describe('store crypto', () => {
   const secret = 'my-test-secret-for-signal-notifier'
   const key = deriveKey(secret, labels.LABEL_SIGNAL_NOTIFIER_STORE_KEY)
+  const row = 'a'.repeat(64)
 
   test('deriveKey produces a 32-byte key', () => {
     const len = key.length
@@ -14,26 +15,30 @@ describe('store crypto', () => {
 
   test('encrypt + decrypt roundtrip', () => {
     const plaintext = '+15551234567'
-    const ciphertext = encrypt(plaintext, key)
+    const ciphertext = encrypt(plaintext, key, row)
     expect(ciphertext).not.toBe(plaintext)
     expect(ciphertext.length).toBeGreaterThan(plaintext.length)
 
-    const decrypted = decrypt(ciphertext, key)
+    const decrypted = decrypt(ciphertext, key, row)
     expect(decrypted).toBe(plaintext)
   })
 
   test('decrypt returns null for tampered ciphertext', () => {
     const plaintext = '+15551234567'
-    const ciphertext = encrypt(plaintext, key)
+    const ciphertext = encrypt(plaintext, key, row)
     const tampered = ciphertext.slice(0, -4) + 'abcd'
-    expect(decrypt(tampered, key)).toBeNull()
+    expect(decrypt(tampered, key, row)).toBeNull()
   })
 
   test('decrypt returns null for wrong key', () => {
     const plaintext = '+15551234567'
-    const ciphertext = encrypt(plaintext, key)
+    const ciphertext = encrypt(plaintext, key, row)
     const wrongKey = deriveKey('wrong-secret', labels.LABEL_SIGNAL_NOTIFIER_STORE_KEY)
-    expect(decrypt(ciphertext, wrongKey)).toBeNull()
+    expect(decrypt(ciphertext, wrongKey, row)).toBeNull()
+  })
+
+  test('decrypt returns null for a ciphertext that belongs to another row', () => {
+    expect(decrypt(encrypt('+15551234567', key, row), key, 'b'.repeat(64))).toBeNull()
   })
 
   test('one secret gives a different key per label', () => {

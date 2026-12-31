@@ -122,6 +122,21 @@ describe('routeRateLimitClient — the harness names its own bucket', () => {
     expect(key).not.toContain('203.0.113.9')
   })
 
+  it('counts one IPv6 /64 as one client, and an IPv4-mapped address as its IPv4 address', async () => {
+    const app = makeApp(countingLimiter(100), { ...STAGING })
+    const keyOf = async (ip: string) => (await probe(app, { ...STAGING }, {
+      'X-Test-Secret': SECRET,
+      [DEV_SURFACE_CLIENT_ADDRESS_HEADER]: ip,
+    })).key
+
+    const key = await keyOf('2001:db8:1:2::1')
+    expect(key).toBeDefined()
+    expect(await keyOf('2001:DB8:1:2:ffff:ffff:ffff:ffff')).toBe(key)
+    expect(await keyOf('2001:db8:1:3::1')).not.toBe(key)
+    expect(await keyOf('::ffff:203.0.113.9')).toBe(await keyOf('203.0.113.9'))
+    expect(await keyOf('::ffff:203.0.113.10')).not.toBe(await keyOf('203.0.113.9'))
+  })
+
   // --- 2. It is isolation, NOT an exemption: the limiter still fires ---
 
   it('still rate limits the harness inside the bucket it named', async () => {

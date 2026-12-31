@@ -1,5 +1,6 @@
 import { createHmac, timingSafeEqual } from 'node:crypto'
 import { Hono } from 'hono'
+import { bodyLimit } from 'hono/body-limit'
 import { z } from 'zod'
 import type { IdentifierStore } from './store'
 import type { BridgeConfig } from './signal-client'
@@ -8,9 +9,12 @@ import { RateLimiter } from './rate-limiter'
 import type { AuditLogger } from './audit'
 import { clientKey, TrustedProxies } from './client-address'
 
+/** Longer than any phone number or Signal username. */
+const MAX_IDENTIFIER_LENGTH = 256
+
 const RegisterClientSchema = z.object({
   token: z.string().min(1),
-  plaintextIdentifier: z.string().min(1),
+  plaintextIdentifier: z.string().min(1).max(MAX_IDENTIFIER_LENGTH),
   identifierType: z.enum(['phone', 'username']),
 })
 
@@ -22,9 +26,14 @@ const NotifySchema = z.object({
 })
 
 const MatchSchema = z.object({
-  identifier: z.string().min(1).max(256),
+  identifier: z.string().min(1).max(MAX_IDENTIFIER_LENGTH),
   candidates: z.array(z.string().min(1)).min(1).max(10_000),
 })
+
+/** Room for the longest message with every character escaped. */
+const MAX_BODY_BYTES = 32 * 1024
+/** Room for the most candidates /match accepts. */
+const MAX_MATCH_BODY_BYTES = 1024 * 1024
 
 export interface AuthConfig {
   apiKey: string
@@ -110,6 +119,13 @@ export function buildRoutes(
   const confirmLimiter = rateLimiter?.confirm ?? new RateLimiter(100, 60_000)
   const matchLimiter = rateLimiter?.match ?? new RateLimiter(60, 60_000)
   const expirations = new ExpirationTracker()
+
+  const limitBody = (maxSize: number) =>
+    bodyLimit({ maxSize, onError: (c) => c.json({ error: 'Request body too large' }, 413) })
+  const limitSmall = limitBody(MAX_BODY_BYTES)
+  const limitMatch = limitBody(MAX_MATCH_BODY_BYTES)
+  // Before anything reads a body, or checks who sent it.
+  app.use('*', (c, next) => (c.req.path.endsWith('/match') ? limitMatch : limitSmall)(c, next))
 
   app.post('/register-client', async (c) => {
     const clientIp = clientKey(c, trustedProxies)

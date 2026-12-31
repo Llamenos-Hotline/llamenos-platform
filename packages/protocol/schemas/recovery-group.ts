@@ -71,7 +71,7 @@ export type RecoveryGroupInfo = z.infer<typeof recoveryGroupInfoSchema>
 
 export const recoveryInitiateSchema = z.object({
   hubId: z.string().uuid(),
-  userIdentifier: z.string().min(1),
+  userIdentifier: z.string().min(1).max(256),
   newDevicePubkey: z.string(),
 })
 export type RecoveryInitiate = z.infer<typeof recoveryInitiateSchema>

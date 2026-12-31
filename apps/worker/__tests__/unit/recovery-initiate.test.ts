@@ -234,4 +234,15 @@ describe('POST /recovery-group/initiate', () => {
 
     expect(asked).toEqual([{ identifier: NUMBER, candidates: [contact.identifierHash] }])
   })
+
+  it('refuses an identifier longer than any number or username, before asking the sidecar', async () => {
+    const contact = contactOf(MEMBER, HUB)
+    const { asked } = sidecar(contact.identifierHash)
+    const { start, sessions } = setup([contact])
+
+    expect((await start('a'.repeat(257))).status).toBe(400)
+    expect(sessions).toEqual([])
+    expect(asked).toEqual([])
+    expect((await start('a'.repeat(256))).status).toBe(200)
+  })
 })

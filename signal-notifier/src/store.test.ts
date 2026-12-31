@@ -92,6 +92,44 @@ describe('IdentifierStore (PostgreSQL)', () => {
     })
   })
 
+  test('a ciphertext moved to another row does not open there', async () => {
+    const mine = await store.register('+15551234567', 'phone')
+    const other = await store.register('+15550000001', 'phone')
+    const [{ ciphertext }] = await ctx.db.select().from(signalContacts).where(eq(signalContacts.identifierHash, other))
+    await ctx.db.update(signalContacts).set({ ciphertext }).where(eq(signalContacts.identifierHash, mine))
+    expect(await store.lookup(mine)).toBeNull()
+    expect(await store.match('+15550000001', [mine, other])).toBe(other)
+  })
+
+  describe('assertReadable: the at-rest secret is the one the rows were written with', () => {
+    const SECRET_NAME = /SIGNAL_NOTIFIER_AT_REST_SECRET/
+
+    test('passes on an empty store and on rows it can open', async () => {
+      await store.assertReadable()
+      await store.register('+15551234567', 'phone')
+      await store.assertReadable()
+    })
+
+    test('refuses when it opens none of them, and names no identifier', async () => {
+      await store.register('+15551234567', 'phone')
+      const wrong = new IdentifierStore(ctx.db, 'wrong-secret')
+      await expect(wrong.assertReadable()).rejects.toThrow(SECRET_NAME)
+      await expect(wrong.assertReadable()).rejects.not.toThrow(/5551234567/)
+    })
+
+    test('passes when the previous secret opens them', async () => {
+      await store.register('+15551234567', 'phone')
+      await new IdentifierStore(ctx.db, 'the-new-secret', TEST_SECRET).assertReadable()
+    })
+
+    test('one damaged row does not stop the notifier', async () => {
+      const damaged = await store.register('+15551234567', 'phone')
+      await store.register('+15550000001', 'phone')
+      await ctx.db.update(signalContacts).set({ ciphertext: 'damaged' }).where(eq(signalContacts.identifierHash, damaged))
+      await store.assertReadable()
+    })
+  })
+
   describe('match', () => {
     test('finds the candidate registered under that identifier, however it is typed', async () => {
       const other = await store.register('+15550000001', 'phone')

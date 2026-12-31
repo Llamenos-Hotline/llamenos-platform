@@ -146,6 +146,40 @@ describe('notifier routes (PostgreSQL)', () => {
     expect((await app.fetch(post(`/confirm/${hash}`, undefined, 'wrong'))).status).toBe(401)
   })
 
+  describe('what a request may carry', () => {
+    const register = (plaintextIdentifier: string) =>
+      post('/register-client', { token: makeRegistrationToken(), plaintextIdentifier, identifierType: 'username' })
+
+    test('an identifier is at most 256 characters', async () => {
+      expect((await createApp().fetch(register('a'.repeat(256)))).status).toBe(200)
+      expect((await createApp().fetch(register('a'.repeat(257)))).status).toBe(400)
+      expect(await store.count()).toBe(1)
+    })
+
+    test('a body over the limit is a 413 before it is parsed, with or without a declared length', async () => {
+      const big = JSON.stringify({ token: 'x'.repeat(40_000) })
+      const streamed = () => new Request('http://localhost/register-client', {
+        method: 'POST',
+        body: new Blob([big]).stream(),
+        duplex: 'half',
+      } as RequestInit)
+      expect((await createApp().fetch(new Request('http://localhost/register-client', {
+        method: 'POST', body: big, headers: { 'content-length': String(big.length) },
+      }))).status).toBe(413)
+      expect((await createApp().fetch(streamed())).status).toBe(413)
+      expect((await createApp().fetch(post('/notify', { message: big }))).status).toBe(413)
+    })
+
+    test('the longest message and the largest set of candidates the routes accept still fit', async () => {
+      const hash = await store.register('+15551234567', 'phone')
+      const candidates = [hash, ...Array.from({ length: 9_999 }, (_, i) => i.toString(16).padStart(64, '0'))]
+      const matched = await createApp().fetch(post('/match', { identifier: '+15551234567', candidates }))
+      expect(await matched.json()).toEqual({ identifierHash: hash })
+      const notified = await createApp().fetch(post('/notify', { identifierHash: 'f'.repeat(64), message: '\u0001'.repeat(4096) }))
+      expect(notified.status).toBe(404)
+    })
+  })
+
   describe('POST /match', () => {
     test('answers which candidate was registered under the identifier', async () => {
       const app = createApp()
