@@ -3,15 +3,6 @@ import type { Sql } from 'postgres'
 /** Create or update the sidecar's tables. Runs at every startup; safe to repeat. */
 export async function migrate(sql: Sql): Promise<void> {
   await sql`
-    CREATE TABLE IF NOT EXISTS signal_contacts (
-      identifier_hash TEXT PRIMARY KEY,
-      ciphertext TEXT NOT NULL,
-      type TEXT NOT NULL CHECK (type IN ('phone', 'username')),
-      confirmed BOOLEAN NOT NULL DEFAULT false,
-      created_at BIGINT NOT NULL
-    )
-  `
-  await sql`
     CREATE TABLE IF NOT EXISTS signal_audit_log (
       id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
       action TEXT NOT NULL,
@@ -40,13 +31,24 @@ export async function migrate(sql: Sql): Promise<void> {
     UPDATE signal_audit_log SET metadata = split_part(metadata, ':', 1)
     WHERE metadata LIKE '%:%'
   `
-  // `signal_identifiers` was keyed by a hash the app server computed, and could compute again
-  // for a guessed number (#2137). Neither it nor its trace in the audit log is kept: contacts
-  // are registered again. The old table's presence is what says this has not been done yet.
+  // Before `signal_contacts`, contacts were in `signal_identifiers`, keyed by a hash the app server
+  // computed, and could compute again for a guessed number (#2137). Neither that table nor those
+  // hashes in the audit log are kept: contacts are registered again. `signal_contacts` not existing
+  // is what says this has not been done. The old table cannot say it: where the app shares this
+  // schema, its own migration may have dropped that table already.
   await sql.begin(async (tx) => {
-    const [{ legacy }] = await tx`SELECT to_regclass('signal_identifiers') IS NOT NULL AS legacy`
-    if (!legacy) return
+    const [{ done }] = await tx`SELECT to_regclass('signal_contacts') IS NOT NULL AS done`
+    if (done) return
     await tx`UPDATE signal_audit_log SET identifier_hash = NULL WHERE identifier_hash IS NOT NULL`
-    await tx`DROP TABLE signal_identifiers`
+    await tx`DROP TABLE IF EXISTS signal_identifiers`
+    await tx`
+      CREATE TABLE signal_contacts (
+        identifier_hash TEXT PRIMARY KEY,
+        ciphertext TEXT NOT NULL,
+        type TEXT NOT NULL CHECK (type IN ('phone', 'username')),
+        confirmed BOOLEAN NOT NULL DEFAULT false,
+        created_at BIGINT NOT NULL
+      )
+    `
   })
 }

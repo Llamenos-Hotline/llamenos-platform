@@ -7,8 +7,11 @@
 # `llamenos_notifier`, which:
 #   - can log in and nothing else (no superuser, createdb, createrole, replication),
 #   - owns the `signal_notifier` schema and so creates and uses its own tables
-#     (signal_identifiers, signal_audit_log) there, via a search_path set on the role,
+#     (signal_contacts, signal_audit_log) there, via a search_path set on the role,
 #   - has no privilege on `public`, where the app's tables live.
+#
+# It also drops the tables a notifier of an earlier release left in `public`, where the app can
+# read them (#2137). The app's migration does the same, but only where this schema already exists.
 #
 # Idempotent. It re-sets the password every run, so rotating NOTIFIER_DB_PASSWORD is
 # "edit .env, docker compose up". Runs as the database owner (PG* variables); the
@@ -33,6 +36,7 @@ CREATE SCHEMA IF NOT EXISTS signal_notifier AUTHORIZATION llamenos_notifier;
 ALTER SCHEMA signal_notifier OWNER TO llamenos_notifier;
 ALTER ROLE llamenos_notifier SET search_path = signal_notifier;
 REVOKE ALL ON SCHEMA public FROM llamenos_notifier;
+DROP TABLE IF EXISTS public.signal_identifiers, public.signal_audit_log;
 SQL
 
 echo "notifier-db-init: role llamenos_notifier and schema signal_notifier are in place"

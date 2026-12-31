@@ -27,7 +27,13 @@ END
 $$;--> statement-breakpoint
 CREATE OR REPLACE TRIGGER "user_signal_contacts_discard_app_hash" BEFORE INSERT OR UPDATE ON "user_signal_contacts"
   FOR EACH ROW EXECUTE FUNCTION "discard_app_signal_hash"();--> statement-breakpoint
-UPDATE "user_signal_contacts" SET "identifier_hash" = NULL WHERE "identifier_hash" IS NOT NULL;--> statement-breakpoint
+-- In a block because the runner skips a bare UPDATE when it catches up a database from before
+-- its ledger, and this one has to run there too.
+DO $$
+BEGIN
+  UPDATE "user_signal_contacts" SET "identifier_hash" = NULL WHERE "identifier_hash" IS NOT NULL;
+END
+$$;--> statement-breakpoint
 -- The notifier used to share this schema and now has its own (#2147). An installation
 -- that made that move still has the tables it left here, readable by the app's role:
 -- the identifiers, encrypted under a token the app holds, and an audit log that may name
@@ -36,10 +42,14 @@ UPDATE "user_signal_contacts" SET "identifier_hash" = NULL WHERE "identifier_has
 DROP TABLE IF EXISTS "public"."signal_identifiers";--> statement-breakpoint
 DO $$
 BEGIN
-  -- Only where the notifier has moved: a development stack may still run it in this schema.
+  -- Only where the notifier has moved: a development stack may still run it in this schema. There
+  -- the audit log stays, without the old hashes, unless the notifier already cleared them: once it
+  -- has made signal_contacts, the hashes in the log are ones it issued.
   IF EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = 'signal_notifier') THEN
     -- migration-safety: allow table public.signal_audit_log because the app never declared or read it, and the notifier keeps its own in the signal_notifier schema (#2147)
     DROP TABLE IF EXISTS "public"."signal_audit_log";
+  ELSIF to_regclass('public.signal_audit_log') IS NOT NULL AND to_regclass('public.signal_contacts') IS NULL THEN
+    UPDATE "public"."signal_audit_log" SET "identifier_hash" = NULL WHERE "identifier_hash" IS NOT NULL;
   END IF;
 END
 $$;
