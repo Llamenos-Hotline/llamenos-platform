@@ -10,13 +10,21 @@
  * A refused send is a failed `SendResult` with `suppressed: true` and
  * {@link SUPPRESSED_SEND_ERROR}, never a silent no-op: the record counts it, and
  * the caller marks its delivery or queue row terminally.
+ *
+ * On Signal a username is refused too, as {@link OPT_OUT_UNKNOWN_ERROR}: a STOP arrives under the
+ * sender's account id and never names their username, so nothing says whether this one is theirs
+ * (#4281). Notifications a user asked for go through the signal-notifier, not through here.
  */
 import type { MessagingAdapter, SendMessageParams, SendMediaParams, SendResult } from './adapter'
 import type { SendFailure } from './send-failure'
 import type { MessagingChannelType } from '@shared/types'
+import { normalizeSignalUsername } from '@protocol/schemas/signal-username'
 
 /** The error a suppressed send reports — what a delivery, queue row or message shows as its reason. */
 export const SUPPRESSED_SEND_ERROR = 'recipient-suppressed' satisfies SendFailure
+
+/** The error a send reports when no opt-out could ever be matched to its recipient. */
+export const OPT_OUT_UNKNOWN_ERROR = 'opt-out-unknown' satisfies SendFailure
 
 /** What the backstop needs: whether a send to this recipient is refused (and, if so, record the refusal). */
 export interface OutboundSuppression {
@@ -33,14 +41,17 @@ const SUPPRESSED: SendResult = { success: false, error: SUPPRESSED_SEND_ERROR, s
  * send does not happen.
  */
 export function guardOutbound(adapter: MessagingAdapter, suppression: OutboundSuppression): MessagingAdapter {
+  const refusal = async (recipient: string): Promise<SendResult | null> => {
+    if (await suppression.blocksOutbound(adapter.channelType, recipient)) return SUPPRESSED
+    if (adapter.channelType === 'signal' && normalizeSignalUsername(recipient) !== null) {
+      return { success: false, error: OPT_OUT_UNKNOWN_ERROR }
+    }
+    return null
+  }
   const sendMessage = async (params: SendMessageParams): Promise<SendResult> =>
-    (await suppression.blocksOutbound(adapter.channelType, params.recipientIdentifier))
-      ? SUPPRESSED
-      : adapter.sendMessage(params)
+    await refusal(params.recipientIdentifier) ?? adapter.sendMessage(params)
   const sendMediaMessage = async (params: SendMediaParams): Promise<SendResult> =>
-    (await suppression.blocksOutbound(adapter.channelType, params.recipientIdentifier))
-      ? SUPPRESSED
-      : adapter.sendMediaMessage(params)
+    await refusal(params.recipientIdentifier) ?? adapter.sendMediaMessage(params)
 
   return new Proxy(adapter, {
     get(target, prop) {
