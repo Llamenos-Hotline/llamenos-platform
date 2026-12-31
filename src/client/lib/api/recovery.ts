@@ -97,6 +97,7 @@ export async function cancelRecoverySession(sessionId: string) {
 
 export async function initiateRecovery(
   hubId: string,
+  /** The Signal username the member registered. */
   userIdentifier: string,
   newDevicePubkey: string,
 ): Promise<{ sessionId: string; verificationSent: boolean }> {

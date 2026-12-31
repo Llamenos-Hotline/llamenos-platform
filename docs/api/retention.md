@@ -14,7 +14,7 @@ it is created, at the platform default, and the daily purge enforces them with n
 | `messages` | **the whole conversation skeleton**: conversation, messages, contact identifiers, files (blobs first), Signal queue; and messages older than the window in a live conversation | last activity |
 | `audit_log` | the oldest audit entries of a hub's chain, never the newest (see below) | created |
 | `records` | closed case records and their children and files; events and contacts with no remaining case and no activity | closed / last activity |
-| `identities` | Signal identities, subscribers | last seen / last delivery |
+| `identities` | Signal identities, subscribers | last seen / last delivery. A Signal identity is also kept while its account is subscribed to blasts, so that a STOP sent by SMS or WhatsApp from its number stops them |
 | `bans` | bans and re-entry notes (digest and sealed free-text reason) | created |
 | `broadcasts` | blast content, after delivery (counts stay) | delivered |
 | `security` | security events, push reminders | created |

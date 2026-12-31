@@ -45,10 +45,23 @@ export async function migrate(sql: Sql): Promise<void> {
       CREATE TABLE signal_contacts (
         identifier_hash TEXT PRIMARY KEY,
         ciphertext TEXT NOT NULL,
-        type TEXT NOT NULL CHECK (type IN ('phone', 'username')),
         confirmed BOOLEAN NOT NULL DEFAULT false,
         created_at BIGINT NOT NULL
       )
     `
+  })
+  // Contacts are Signal usernames only (#4281). Rows filed as a phone number are deleted, with the
+  // column that said so: it being there is what says this has not been done. A number that was
+  // filed as a username is deleted by IdentifierStore.deleteNonUsernames, which can open it.
+  await sql.begin(async (tx) => {
+    const [{ typed }] = await tx`
+      SELECT EXISTS (
+        SELECT 1 FROM pg_attribute
+        WHERE attrelid = to_regclass('signal_contacts') AND attname = 'type' AND NOT attisdropped
+      ) AS typed
+    `
+    if (!typed) return
+    await tx`DELETE FROM signal_contacts WHERE type <> 'username'`
+    await tx`ALTER TABLE signal_contacts DROP COLUMN type`
   })
 }

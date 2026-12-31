@@ -96,7 +96,7 @@ const SEEDS: Record<string, Seeder> = {
   user_signal_contacts: async u => {
     await db.insert(userSignalContacts).values({
       userPubkey: u, identifierHash: nextId('hash'), identifierCiphertext: 'dead',
-      identifierEnvelope: [{ recipientPubkey: u, encryptedKey: 'aa' }], identifierType: 'phone',
+      identifierEnvelope: [{ recipientPubkey: u, encryptedKey: 'aa' }],
     })
   },
   user_security_prefs: async u => { await db.insert(userSecurityPrefs).values({ userPubkey: u }) },

@@ -402,7 +402,7 @@ The signal-notifier sidecar (`--profile signal`) has been hardened with:
 | **Registration** | HMAC-verified registration tokens with expiry check |
 | **Request size** | Bodies over 32 KB are refused (1 MB for `/match`), and identifiers over 256 characters |
 
-Signal identifiers are encrypted at rest, and hashed for the app, under keys derived from `SIGNAL_NOTIFIER_AT_REST_SECRET`. Never give that secret to the app: it is what keeps the numbers from being recovered from what the app stores. The sidecar checks at startup that it can open its stored contacts, and refuses to start with the wrong secret. To change the secret, set the old value as `SIGNAL_NOTIFIER_AT_REST_SECRET_PREVIOUS`.
+Users' Signal usernames are encrypted at rest, and hashed for the app, under keys derived from `SIGNAL_NOTIFIER_AT_REST_SECRET`. Never give that secret to the app: it is what keeps the usernames from being recovered from what the app stores. The sidecar checks at startup that it can open its stored contacts, and refuses to start with the wrong secret. To change the secret, set the old value as `SIGNAL_NOTIFIER_AT_REST_SECRET_PREVIOUS`.
 
 The sidecar and the app use the same Signal bridge (`signal-cli`), but only the sidecar reaches it directly. The bridge's API has no authentication, so:
 

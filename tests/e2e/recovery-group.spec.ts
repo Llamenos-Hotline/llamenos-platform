@@ -149,64 +149,53 @@ test.describe('Recovery Group - Recovery Requests Dashboard', () => {
 })
 
 test.describe('Recovery Group - Account Recovery Flow', () => {
-  test('should show "I lost my device" link on login when key exists', async ({ page }) => {
+  // The login screen offers recovery only on a device that holds a stored key. The
+  // bootstrap project saves a browser that has one, still locked: a locked-out user.
+  test.use({ storageState: 'tests/storage/admin.json' })
+
+  test.beforeEach(async ({ page }) => {
     await page.goto('/login')
-    // The link appears after PIN entry state is detected
-    const lostDeviceLink = page.locator('[data-testid="lost-device-link"]')
-    if (await lostDeviceLink.isVisible()) {
-      await expect(lostDeviceLink).toBeVisible()
-    }
+    await page.getByTestId('lost-device-link').click()
+    await expect(page.getByTestId('recovery-submit')).toBeVisible()
   })
 
-  test('should open account recovery flow', async ({ page }) => {
-    await page.goto('/login')
-    const lostDeviceLink = page.locator('[data-testid="lost-device-link"]')
-    if (!await lostDeviceLink.isVisible({ timeout: 5_000 }).catch(() => false)) {
-      test.skip()
-      return
-    }
+  test('should open account recovery flow and go back to the login screen', async ({ page }) => {
+    await expect(page.getByTestId('recovery-identifier')).toBeVisible()
+    await expect(page.getByTestId('recovery-hub')).toBeVisible()
 
-    await lostDeviceLink.click()
-    await expect(page.locator('[data-testid="recovery-identifier"]')).toBeVisible()
-    await expect(page.locator('[data-testid="recovery-hub"]')).toBeVisible()
-    await expect(page.locator('[data-testid="recovery-submit"]')).toBeVisible()
-  })
-
-  test('should navigate back from recovery flow', async ({ page }) => {
-    await page.goto('/login')
-    const lostDeviceLink = page.locator('[data-testid="lost-device-link"]')
-    if (!await lostDeviceLink.isVisible({ timeout: 5_000 }).catch(() => false)) {
-      test.skip()
-      return
-    }
-
-    await lostDeviceLink.click()
-    await expect(page.locator('[data-testid="recovery-identifier"]')).toBeVisible()
-
-    // Click the back button (ArrowLeft icon button)
+    // The back button (ArrowLeft icon button)
     await page.locator('button').filter({ has: page.locator('svg') }).first().click()
-    await expect(lostDeviceLink).toBeVisible()
+    await expect(page.getByTestId('lost-device-link')).toBeVisible()
   })
 
-  test('should require identifier and hub ID before submitting', async ({ page }) => {
-    await page.goto('/login')
-    const lostDeviceLink = page.locator('[data-testid="lost-device-link"]')
-    if (!await lostDeviceLink.isVisible({ timeout: 5_000 }).catch(() => false)) {
-      test.skip()
-      return
-    }
+  test('should send the Signal username and hub ID, and only when both are given', async ({ page }) => {
+    const submit = page.getByTestId('recovery-submit')
+    const identifier = page.getByTestId('recovery-identifier')
+    await expect(submit).toBeDisabled()
 
-    await lostDeviceLink.click()
-    // Submit button should be disabled with empty fields
-    await expect(page.locator('[data-testid="recovery-submit"]')).toBeDisabled()
+    // A username alone is not enough
+    await identifier.fill('@Maria.42')
+    await expect(submit).toBeDisabled()
 
-    // Fill identifier only — should still be disabled
-    await page.locator('[data-testid="recovery-identifier"]').fill('user@example.com')
-    await expect(page.locator('[data-testid="recovery-submit"]')).toBeDisabled()
+    // With the hub ID it is
+    await page.getByTestId('recovery-hub').fill('test-hub')
+    await expect(submit).toBeEnabled()
 
-    // Fill hub ID too — should be enabled
-    await page.locator('[data-testid="recovery-hub"]').fill('test-hub')
-    await expect(page.locator('[data-testid="recovery-submit"]')).toBeEnabled()
+    // A phone number is not a username, and the form says so
+    await identifier.fill('+15551234567')
+    await expect(page.getByTestId('signal-username-invalid')).toBeVisible()
+    await expect(submit).toBeDisabled()
+
+    await identifier.fill('@Maria.42')
+    await page.route('**/api/recovery-group/initiate', (route) => route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ sessionId: '6a1f0c52-3a4b-4a55-9f0e-0d8f3b1c7e21', verificationSent: true }),
+    }))
+    const sent = page.waitForRequest('**/api/recovery-group/initiate')
+    await submit.click()
+    expect((await sent).postDataJSON()).toMatchObject({ hubId: 'test-hub', userIdentifier: 'maria.42' })
+    await expect(page.getByTestId('recovery-verification-code')).toBeVisible()
   })
 })
 

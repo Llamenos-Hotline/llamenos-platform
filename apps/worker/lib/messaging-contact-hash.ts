@@ -1,5 +1,6 @@
 import { messagingContactHash as crateMessagingContactHash } from '@llamenos/crypto/ffi'
 import { hexToBytes, bytesToHex } from '@shared/encoding'
+import { normalizeSignalUsername } from '@protocol/schemas/signal-username'
 
 /**
  * The scope of a webhook that carries no `?hub=` — the only path that is not
@@ -32,7 +33,10 @@ export function messagingContactHash(
   )
 }
 
-/** Channels whose identifiers are phone numbers (Signal also carries a UUID, which is never phone-shaped). */
+/**
+ * Channels whose senders can carry a phone number. Signal's does when the sender shows theirs, and
+ * a STOP counts for that number too; a Signal username or UUID is never phone-shaped.
+ */
 const PHONE_CHANNELS: ReadonlySet<string> = new Set(['sms', 'whatsapp', 'signal'])
 
 /** Digits with an optional leading "+" — after formatting separators are removed. */
@@ -48,16 +52,17 @@ function phoneDigits(channel: string, identifier: string): string | null {
 /**
  * The one spelling a blast subscriber is filed under: `+digits` for a phone number
  * (an import's "+1 555-111-0000" and an inbound E.164 "From" are the same person),
- * the identifier untouched otherwise.
+ * lower case without the `@` for a Signal username, the identifier untouched otherwise.
  */
 export function canonicalSubscriberIdentifier(channel: string, identifier: string): string {
   const digits = phoneDigits(channel, identifier)
-  return digits === null ? identifier : `+${digits}`
+  if (digits !== null) return `+${digits}`
+  return (channel === 'signal' ? normalizeSignalUsername(identifier) : null) ?? identifier
 }
 
 /**
  * What the opt-out path looks a sender up by. One person reaches us as more than
- * one identifier: Signal sends a UUID and, usually, the phone number; WhatsApp via
+ * one identifier: Signal sends a UUID and, if the sender shows it, the phone number; WhatsApp via
  * Meta sends bare digits where an admin imported "+digits". A subscriber is filed
  * under whichever shape the admin imported, so a STOP must be tried against every
  * shape the webhook carried — hashing only `senderIdentifier` leaves a person who

@@ -14,7 +14,7 @@ describe('store crypto', () => {
   })
 
   test('encrypt + decrypt roundtrip', () => {
-    const plaintext = '+15551234567'
+    const plaintext = 'alice.42'
     const ciphertext = encrypt(plaintext, key, row)
     expect(ciphertext).not.toBe(plaintext)
     expect(ciphertext.length).toBeGreaterThan(plaintext.length)
@@ -24,21 +24,21 @@ describe('store crypto', () => {
   })
 
   test('decrypt returns null for tampered ciphertext', () => {
-    const plaintext = '+15551234567'
+    const plaintext = 'alice.42'
     const ciphertext = encrypt(plaintext, key, row)
     const tampered = ciphertext.slice(0, -4) + 'abcd'
     expect(decrypt(tampered, key, row)).toBeNull()
   })
 
   test('decrypt returns null for wrong key', () => {
-    const plaintext = '+15551234567'
+    const plaintext = 'alice.42'
     const ciphertext = encrypt(plaintext, key, row)
     const wrongKey = deriveKey('wrong-secret', labels.LABEL_SIGNAL_NOTIFIER_STORE_KEY)
     expect(decrypt(ciphertext, wrongKey, row)).toBeNull()
   })
 
   test('decrypt returns null for a ciphertext that belongs to another row', () => {
-    expect(decrypt(encrypt('+15551234567', key, row), key, 'b'.repeat(64))).toBeNull()
+    expect(decrypt(encrypt('alice.42', key, row), key, 'b'.repeat(64))).toBeNull()
   })
 
   test('one secret gives a different key per label', () => {

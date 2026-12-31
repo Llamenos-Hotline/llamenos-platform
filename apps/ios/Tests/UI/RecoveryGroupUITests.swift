@@ -85,7 +85,10 @@ final class RecoveryGroupUITests: BaseUITest {
         typeText("https://test.example.org", into: hubInput)
         XCTAssertFalse(startButton.isEnabled, "A hub alone is not enough to start recovery")
 
-        typeText("+15551234567", into: identifierInput)
-        XCTAssertTrue(startButton.isEnabled, "Recovery can start once the hub and identifier are filled")
+        // "maria" is not a Signal username until it has its number.
+        typeText("maria", into: identifierInput)
+        XCTAssertFalse(startButton.isEnabled, "Recovery cannot start without a Signal username")
+        typeText(".42", into: identifierInput)
+        XCTAssertTrue(startButton.isEnabled, "Recovery can start once the hub and username are filled")
     }
 }

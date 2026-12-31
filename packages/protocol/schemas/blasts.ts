@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { paginationSchema, paginatedMeta } from './common'
+import { namesSignalUserByUsername, SIGNAL_RECIPIENT_ISSUE } from './signal-username'
 
 // --- Blast content schemas (single-language and multi-language) ---
 
@@ -229,11 +230,12 @@ export const scheduleBlastBodySchema = z.object({
 
 export const importSubscribersBodySchema = z.object({
   subscribers: z.array(z.object({
+    /** A phone number for SMS and WhatsApp; a username for Signal. */
     identifier: z.string().min(1).max(200),
     channel: z.enum(['sms', 'whatsapp', 'signal']),
     tags: z.array(z.string().max(100)).optional(),
     language: z.string().max(10).optional(),
-  })).min(1).max(10000),
+  }).refine(namesSignalUserByUsername, SIGNAL_RECIPIENT_ISSUE)).min(1).max(10000),
 })
 export type ImportSubscribersBody = z.input<typeof importSubscribersBodySchema>
 

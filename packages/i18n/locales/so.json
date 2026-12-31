@@ -250,6 +250,7 @@
     "importHelp": "Mid kasta layn: taleefan,kanaal,summad1,summad2",
     "importPlaceholder": "+15551234567,sms,vip\n+15559876543,whatsapp",
     "importResult": "Waa la soo dejiyay {{imported}}, waa la ka boodday {{skipped}}",
+    "importSignalHelp": "Signal, geli magaca isticmaale (sida name.01), ha gelin lambar taleefan.",
     "importSubscribers": "Soo Dejiso Isdiiwaangeliyayaal",
     "loading": "Waa la soo rarayaa fariimaha guud...",
     "maxPerDay": "Fariimaha Guud Ugu Badan Maalintii",
@@ -2504,14 +2505,12 @@
   },
   "yourPublicKey": "Furuhaaga Dadweynaha",
   "signalNotifications": {
-    "usernamePlaceholder": "@username",
-    "username": "Username",
+    "usernamePlaceholder": "name.01",
+    "username": "Magaca isticmaale",
     "register": "Register",
     "timer30Days": "30 days",
-    "phoneNumber": "Phone number",
     "contactActive": "Firfircoon",
     "timer7Days": "7 days",
-    "contactTypeLabel": "Nooca",
     "alertEvents": "Activity alerts",
     "alertNewDevice": "New device linked",
     "alertPasskeyChange": "Passkey changed",
@@ -2530,15 +2529,19 @@
     "lastVerified": "Last verified",
     "noContactWarning": "No Signal contact registered",
     "notConfigured": "Signal not configured",
-    "phonePlaceholder": "+1 555 000 0000",
     "privacyNote": "Only a hash of your contact info is stored",
-    "registerHelp": "Register your Signal contact to receive notifications",
+    "registerHelp": "Diiwaangeli magacaaga isticmaale ee Signal si aad u hesho ogeysiisyo.",
     "timer1Day": "1 day",
     "timerOff": "Off",
     "title": "Signal Notifications",
     "useSignalAlerts": "Use Signal alerts",
     "useSignalAlertsHelp": "Receive security alerts via Signal",
     "yourContact": "Your contact"
+  },
+  "signalUsername": {
+    "howToSet": "Si aad u dejiso magac isticmaale, fur Signal, tag Settings, astaantaada, kaddibna Username.",
+    "invalid": "Geli magaca isticmaale ee Signal, sida name.01. Lambarrada taleefanka lama aqbalo.",
+    "keepNumberHidden": "Lambarkaaga qari: Signal gudaheeda fur Settings, Privacy, Phone Number, oo “Who can see my number” (yaa arki kara lambarkayga) ku daa “Nobody” (qofna)."
   },
   "yes": "Haa",
   "events": {
@@ -4222,7 +4225,7 @@
       "verify": "Xaqiiji",
       "title": "Account recovery",
       "description": "Lost access to your device? Your recovery contacts can help you regain access to your account.",
-      "identifier": "Your email or phone number",
+      "identifier": "Magacaaga isticmaale ee Signal",
       "selectHub": "Select your organization",
       "submit": "Start recovery",
       "submitting": "Starting…",
@@ -4975,6 +4978,7 @@
   },
   "_same_as_en": [
     "channelAssignments.hub",
+    "signalNotifications.usernamePlaceholder",
     "userProfile.channelTelegram"
   ],
   "testTools": {

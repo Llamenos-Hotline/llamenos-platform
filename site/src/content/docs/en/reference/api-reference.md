@@ -1179,8 +1179,13 @@ POST /api/blasts/subscribers/import
 **Body:**
 
 ```json
-{ "subscribers": [{ "phone": "+1234567890", "tags": ["alerts"] }] }
+{ "subscribers": [
+  { "identifier": "+1234567890", "channel": "sms", "tags": ["alerts"] },
+  { "identifier": "name.01", "channel": "signal" }
+] }
 ```
+
+A Signal subscriber is given by username, never by phone number.
 
 ### Blasts
 

@@ -138,7 +138,7 @@ Also required: `ARI_PASSWORD` and `BRIDGE_SECRET`.
 
 ## Signal notifier sidecar
 
-The `signal-notifier` service runs on port 3100. It resolves Signal contacts via HMAC-hashed identifiers — it never stores plaintext phone numbers. Configure:
+The `signal-notifier` service runs on port 3100. It sends Signal notifications to your users, who register a Signal username, never a phone number. It stores usernames encrypted, under a key the app does not have. Configure:
 
 ```env
 SIGNAL_NOTIFIER_BEARER_TOKEN=your_shared_token  # must match in both app and sidecar

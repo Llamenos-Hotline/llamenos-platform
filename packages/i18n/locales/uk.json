@@ -250,6 +250,7 @@
     "importHelp": "По одному на рядок: телефон,канал,тег1,тег2",
     "importPlaceholder": "+380501234567,sms,vip\n+380509876543,whatsapp",
     "importResult": "Імпортовано {{imported}}, пропущено {{skipped}}",
+    "importSignalHelp": "Для Signal вкажіть ім’я користувача (наприклад, name.01), а не номер телефону.",
     "importSubscribers": "Імпортувати підписників",
     "loading": "Завантаження розсилок...",
     "maxPerDay": "Максимум розсилок на день",
@@ -3839,7 +3840,7 @@
       "verify": "Перевірка",
       "title": "Account recovery",
       "description": "Lost access to your device? Your recovery contacts can help you regain access to your account.",
-      "identifier": "Your email or phone number",
+      "identifier": "Ваше ім’я користувача в Signal",
       "selectHub": "Select your organization",
       "submit": "Start recovery",
       "submitting": "Starting…",
@@ -4351,13 +4352,11 @@
   "inviteStatusActive": "Активні",
   "signalNotifications": {
     "contactActive": "Активні",
-    "contactTypeLabel": "Тип",
-    "username": "Username",
+    "username": "Ім’я користувача",
     "register": "Register",
-    "usernamePlaceholder": "@username",
+    "usernamePlaceholder": "name.01",
     "timer30Days": "30 days",
     "timer7Days": "7 days",
-    "phoneNumber": "Phone number",
     "alertEvents": "Activity alerts",
     "alertNewDevice": "New device linked",
     "alertPasskeyChange": "Passkey changed",
@@ -4376,15 +4375,19 @@
     "lastVerified": "Last verified",
     "noContactWarning": "No Signal contact registered",
     "notConfigured": "Signal not configured",
-    "phonePlaceholder": "+1 555 000 0000",
     "privacyNote": "Only a hash of your contact info is stored",
-    "registerHelp": "Register your Signal contact to receive notifications",
+    "registerHelp": "Зареєструйте своє ім’я користувача в Signal, щоб отримувати сповіщення.",
     "timer1Day": "1 day",
     "timerOff": "Off",
     "title": "Signal Notifications",
     "useSignalAlerts": "Use Signal alerts",
     "useSignalAlertsHelp": "Receive security alerts via Signal",
     "yourContact": "Your contact"
+  },
+  "signalUsername": {
+    "howToSet": "Щоб задати ім’я користувача, відкрийте в Signal «Налаштування», свій профіль і «Ім’я користувача».",
+    "invalid": "Введіть ім’я користувача Signal, наприклад name.01. Номери телефонів не приймаються.",
+    "keepNumberHidden": "Не розкривайте свій номер: у Signal відкрийте «Налаштування», «Конфіденційність», «Номер телефону» і залиште для «Хто може бачити мій номер» значення «Ніхто»."
   },
   "status": {
     "active": "Активні",
@@ -4974,6 +4977,7 @@
     }
   },
   "_same_as_en": [
+    "signalNotifications.usernamePlaceholder",
     "userProfile.channelTelegram"
   ],
   "testTools": {

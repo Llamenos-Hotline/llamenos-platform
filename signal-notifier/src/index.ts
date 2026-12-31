@@ -94,6 +94,8 @@ function registerShutdownHandlers(server: ReturnType<typeof Bun.serve>): void {
 migrate(pgClient)
   .then(async () => {
     await store.assertReadable()
+    const deleted = await store.deleteNonUsernames()
+    if (deleted > 0) console.log(`[signal-notifier] deleted ${deleted} contact(s) that were not a Signal username`)
     if (config.atRestSecretPrevious) {
       const { rotated, unreadable } = await store.rotate()
       console.log(`[signal-notifier] at-rest rotation: ${rotated} re-encrypted, ${unreadable} unreadable`)

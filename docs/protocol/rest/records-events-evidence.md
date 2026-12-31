@@ -114,7 +114,11 @@ Response: { "links": ReportCaseLink[] }
 
 POST   /api/records/:id/notify-contacts
 Permission: cases:update
-Body: { "recipients": [{ "identifier": string, "channel": string, "message": string }] }
+Body: { "statusLabel": string, "caseNumber"?: string,
+        "recipients": [{ "identifier": string, "channel": "sms"|"signal"|"whatsapp", "message": string }] }
+On "signal", `identifier` is a Signal username (§4.42), never a phone number, and the message is
+not sent: its result is `opt-out-unknown`. A STOP on Signal carries the account id and not the
+username, so the server cannot tell whether this person opted out.
 Response: { "recordId": string, "notified": number, "skipped": number, "results": NotificationResultItem[] }
 
 POST   /api/records/merge

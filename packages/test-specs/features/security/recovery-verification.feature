@@ -17,25 +17,25 @@ Feature: Proving who is recovering an account
   @signal
   Scenario: A member can start a recovery with the Signal contact they registered
     Given a recovery group is enrolled for the hub
-    And a member of the hub who registered the Signal contact "+1 (555) 010-7788"
-    When a new device starts a recovery with "+1 555 010 7788"
+    And a member of the hub who registered the Signal contact "@Maria_K.88"
+    When a new device starts a recovery with "maria_k.88"
     Then a recovery is waiting for the member's code
     And the answer is the one a contact nobody registered gets
 
   @signal
   Scenario: The contact of someone outside the hub starts no recovery
     Given a recovery group is enrolled for the hub
-    And someone outside the hub who registered the Signal contact "+1 (555) 010-7799"
-    When a new device starts a recovery with "+1 (555) 010-7799"
+    And someone outside the hub who registered the Signal contact "stranger_k.99"
+    When a new device starts a recovery with "stranger_k.99"
     Then the answer is the one a contact nobody registered gets
     And no recovery is waiting for that person
 
   @signal
   Scenario: A deactivated member's contact starts no recovery
     Given a recovery group is enrolled for the hub
-    And a member of the hub who registered the Signal contact "+1 (555) 010-7711"
+    And a member of the hub who registered the Signal contact "petra_k.11"
     And the member's account is deactivated
-    When a new device starts a recovery with "+1 (555) 010-7711"
+    When a new device starts a recovery with "petra_k.11"
     Then the answer is the one a contact nobody registered gets
     And no recovery is waiting for that person
 

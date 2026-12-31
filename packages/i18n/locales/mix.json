@@ -250,6 +250,7 @@
     "importHelp": "Iin iin línea: teléfono,canal,etiqueta1,etiqueta2",
     "importPlaceholder": "+15551234567,sms,vip\n+15559876543,whatsapp",
     "importResult": "Ni̱ importar {{imported}}, ni̱ sandákua {{skipped}}",
+    "importSignalHelp": "Para Signal, escribe el alias (como name.01), no un número de teléfono.",
     "importSubscribers": "Importar Suscriptor",
     "loading": "Kúni̱ kaa mensaje masivo...",
     "maxPerDay": "Ka̱a Mensaje Masivo iin Ki̱vi̱",
@@ -3339,13 +3340,11 @@
   "actionRetry": "Náku̱ún inka vuelta",
   "retry": "Náku̱ún inka vuelta",
   "signalNotifications": {
-    "phoneNumber": "Phone number",
-    "contactTypeLabel": "Tipo",
-    "usernamePlaceholder": "@username",
+    "usernamePlaceholder": "name.01",
     "timer30Days": "30 days",
     "timer7Days": "7 days",
     "register": "Register",
-    "username": "Username",
+    "username": "Alias",
     "contactActive": "Activo",
     "alertEvents": "Activity alerts",
     "alertNewDevice": "New device linked",
@@ -3365,15 +3364,19 @@
     "lastVerified": "Last verified",
     "noContactWarning": "No Signal contact registered",
     "notConfigured": "Signal not configured",
-    "phonePlaceholder": "+1 555 000 0000",
     "privacyNote": "Only a hash of your contact info is stored",
-    "registerHelp": "Register your Signal contact to receive notifications",
+    "registerHelp": "Registra tu alias de Signal para recibir notificaciones.",
     "timer1Day": "1 day",
     "timerOff": "Off",
     "title": "Signal Notifications",
     "useSignalAlerts": "Use Signal alerts",
     "useSignalAlertsHelp": "Receive security alerts via Signal",
     "yourContact": "Your contact"
+  },
+  "signalUsername": {
+    "howToSet": "Para crear un alias, abre Signal, ve a Ajustes, tu perfil y Alias.",
+    "invalid": "Escribe un alias de Signal, como name.01. No se aceptan números de teléfono.",
+    "keepNumberHidden": "Mantén tu número en privado: en Signal, abre Ajustes, Privacidad, Número de teléfono, y deja «Quién puede ver mi número» en «Nadie»."
   },
   "cms": {
     "fieldType": "Tipo",
@@ -4333,7 +4336,7 @@
       "verify": "Verificar",
       "title": "Account recovery",
       "description": "Lost access to your device? Your recovery contacts can help you regain access to your account.",
-      "identifier": "Your email or phone number",
+      "identifier": "Tu alias de Signal",
       "selectHub": "Select your organization",
       "submit": "Start recovery",
       "submitting": "Starting…",
@@ -4981,6 +4984,7 @@
     "erasure.envelopeRevocationFailed",
     "erasure.envelopeRevocationProcessed",
     "erasure.envelopeRevocationProgress",
+    "signalNotifications.usernamePlaceholder",
     "userProfile.channelTelegram"
   ],
   "testTools": {

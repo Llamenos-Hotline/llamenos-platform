@@ -111,7 +111,6 @@ describe('erasure strips what makes the pubkey a described person', () => {
       identifierHash: nextId('hash'),
       identifierCiphertext: 'deadbeef',
       identifierEnvelope: [{ recipientPubkey: user, encryptedKey: 'aa' }],
-      identifierType: 'phone',
     })
 
     await erasure.executeErasure(user, 'system', 'right to erasure', audit)

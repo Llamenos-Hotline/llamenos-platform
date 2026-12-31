@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { signalUsernameSchema } from './signal-username'
 
 export const recoverySessionStatusSchema = z.enum([
   'pending',
@@ -71,7 +72,8 @@ export type RecoveryGroupInfo = z.infer<typeof recoveryGroupInfoSchema>
 
 export const recoveryInitiateSchema = z.object({
   hubId: z.string().uuid(),
-  userIdentifier: z.string().min(1).max(256),
+  /** The Signal username the member registered; the recovery code goes there. */
+  userIdentifier: signalUsernameSchema,
   newDevicePubkey: z.string(),
 })
 export type RecoveryInitiate = z.infer<typeof recoveryInitiateSchema>

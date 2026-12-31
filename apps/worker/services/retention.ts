@@ -18,7 +18,7 @@
  * then rows. A subject a step cannot delete keeps all its rows, is counted, and
  * is retried on the next run.
  */
-import { eq, and, sql, lt, inArray, count } from 'drizzle-orm'
+import { eq, and, sql, lt, ne, inArray, count } from 'drizzle-orm'
 import type { Database } from '../db'
 import {
   retentionSettings,
@@ -26,7 +26,10 @@ import {
   callRecords,
   callTokens,
   notes,
+  signalIdentities,
+  subscribers as subscribersTable,
 } from '../db/schema'
+import { messagingContactHash } from '../lib/messaging-contact-hash'
 import { ServiceError } from './service-error'
 import { lockAuditChain, readAuditChainTip, type AuditService } from './audit'
 import type { ProviderMediaEraser } from './provider-recordings'
@@ -150,6 +153,7 @@ export class RetentionService {
   constructor(
     protected db: Database,
     private readonly deletion: DeletionService,
+    private readonly messagingHashKey?: string,
   ) {}
 
   // ---------------------------------------------------------------------------
@@ -770,11 +774,6 @@ export class RetentionService {
 
   private async purgeIdentities({ hubId, cutoff }: PurgeContext): Promise<PurgeOutcome> {
     const at = cutoff.toISOString()
-    const signal = (await this.db.execute<{ id: string }>(sql`
-      DELETE FROM signal_identities
-      WHERE hub_id = ${hubId} AND COALESCE(last_seen_at, first_seen_at) < ${at}::timestamptz
-      RETURNING id
-    `)) as unknown as { id: string }[]
     // A subscriber's last activity is the later of subscribing and their latest delivery (blast_deliveries cascade).
     const subscribers = (await this.db.execute<{ id: string }>(sql`
       DELETE FROM subscribers s
@@ -785,7 +784,35 @@ export class RetentionService {
         ) < ${at}::timestamptz
       RETURNING s.id
     `)) as unknown as { id: string }[]
-    return { deleted: signal.length + subscribers.length, kept: 0 }
+    // The number an account has shown is what lets a STOP from that number stop its Signal blasts
+    // (#4281), so it is kept while the account is subscribed: their subscription is activity too.
+    const expired = await this.db
+      .select({ id: signalIdentities.id, uuid: signalIdentities.uuid })
+      .from(signalIdentities)
+      .where(and(eq(signalIdentities.hubId, hubId), lt(signalIdentities.lastSeenAt, cutoff)))
+    let deletedIdentities = 0
+    for (const batch of batches(expired)) {
+      const key = this.messagingHashKey
+      if (!key) throw new ServiceError(500, 'Messaging hash key missing: cannot tell which Signal accounts are subscribed')
+      const hashOf = new Map(batch.map(({ id, uuid }) => [id, messagingContactHash(uuid, hubId, key)]))
+      const active = await this.db
+        .select({ hash: subscribersTable.identifierHash })
+        .from(subscribersTable)
+        .where(and(
+          eq(subscribersTable.hubId, hubId),
+          ne(subscribersTable.status, 'unsubscribed'),
+          inArray(subscribersTable.identifierHash, [...hashOf.values()]),
+        ))
+      const subscribed = new Set(active.map((row) => row.hash))
+      const unused = batch.filter(({ id }) => !subscribed.has(hashOf.get(id)!)).map(({ id }) => id)
+      if (unused.length === 0) continue
+      const gone = await this.db
+        .delete(signalIdentities)
+        .where(and(inArray(signalIdentities.id, unused), lt(signalIdentities.lastSeenAt, cutoff)))
+        .returning({ id: signalIdentities.id })
+      deletedIdentities += gone.length
+    }
+    return { deleted: deletedIdentities + subscribers.length, kept: 0 }
   }
 
   // --- bans -------------------------------------------------------------------

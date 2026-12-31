@@ -247,7 +247,7 @@ export function createServices(db: Database, opts?: ServicesOpts): Services {
     erasure,
     deletion,
     hubBlobs: new HubBlobEraser(db, deletion, callRecordings),
-    retention: new RetentionService(db, deletion),
+    retention: new RetentionService(db, deletion, opts?.messagingHashKey),
     hubShred,
     providerRecordings: new ProviderRecordingsService(db, audit, callRecordings, incidents),
     callRecordings,

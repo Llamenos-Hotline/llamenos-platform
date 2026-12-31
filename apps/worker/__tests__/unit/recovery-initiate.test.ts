@@ -25,7 +25,7 @@ import { hubRecoveryGroups, userSignalContacts } from '@worker/db/schema'
 const HUB = '7d8f3a52-2f0f-4f53-9f43-0d5d0c0a7a11'
 const HMAC_SECRET = 'ab'.repeat(32)
 const BEARER = 'sidecar-bearer'
-const NUMBER = '+15550107788'
+const USERNAME = 'maria_k.42'
 const MEMBER = '11'.repeat(32)
 const roles = [{ id: 'role-volunteer', permissions: ['calls:answer'] }]
 
@@ -33,7 +33,6 @@ function contactOf(userPubkey: string, hubId: string) {
   return {
     userPubkey,
     identifierHash: `handle-${userPubkey}`,
-    identifierType: 'phone' as const,
     roles: [],
     hubRoles: [{ hubId, roleIds: ['role-volunteer'] }],
   }
@@ -94,10 +93,10 @@ function sidecar(registeredHash: string, matchBudget = 10) {
   const delivered: Array<{ recipients: string[]; message: string }> = []
   const timers: Array<{ recipient: string; expiration_in_seconds: number }> = []
   const store = {
-    lookup: async (hash: string) => (hash === registeredHash ? { plaintext: NUMBER, identifierType: 'phone' } : null),
+    lookup: async (hash: string) => (hash === registeredHash ? { plaintext: USERNAME } : null),
     match: async (identifier: string, candidates: string[]) => {
       asked.push({ identifier, candidates })
-      const known = identifier.replace(/[\s().-]/g, '') === NUMBER && candidates.includes(registeredHash)
+      const known = identifier === USERNAME && candidates.includes(registeredHash)
       return known ? registeredHash : null
     },
   } as unknown as IdentifierStore
@@ -127,11 +126,11 @@ describe('POST /recovery-group/initiate', () => {
     const { delivered } = sidecar(contact.identifierHash)
     const { start, sessions } = setup([contactOf('33'.repeat(32), 'another-hub'), contact])
 
-    const { status, body } = await start('+1 (555) 010-7788')
+    const { status, body } = await start('@Maria_K.42')
 
     expect(status).toBe(200)
     await vi.waitFor(() => expect(delivered).toHaveLength(1))
-    expect(delivered[0].recipients).toEqual([NUMBER])
+    expect(delivered[0].recipients).toEqual([USERNAME])
     const code = delivered[0].message.match(/code is: (\d{6})\b/)?.[1]
     expect(code).toBeDefined()
     expect(sessions).toEqual([expect.objectContaining({ sessionId: body.sessionId, userPubkey: MEMBER, status: 'pending' })])
@@ -148,10 +147,10 @@ describe('POST /recovery-group/initiate', () => {
     const { delivered, timers } = sidecar(contact.identifierHash)
     const { start } = setup([contact], undefined, days)
 
-    await start(NUMBER)
+    await start(USERNAME)
 
     await vi.waitFor(() => expect(delivered).toHaveLength(1))
-    expect(timers).toEqual([{ recipient: NUMBER, expiration_in_seconds: seconds }])
+    expect(timers).toEqual([{ recipient: `u:${USERNAME}`, expiration_in_seconds: seconds }])
   })
 
   it("asks the sidecar only about the hub's own members", async () => {
@@ -159,15 +158,15 @@ describe('POST /recovery-group/initiate', () => {
     const { asked, delivered } = sidecar(contact.identifierHash)
     const { start } = setup([contactOf('33'.repeat(32), 'another-hub'), contact])
 
-    await start(NUMBER)
+    await start(USERNAME)
 
     await vi.waitFor(() => expect(delivered).toHaveLength(1))
-    expect(asked).toEqual([{ identifier: NUMBER, candidates: [contact.identifierHash] }])
+    expect(asked).toEqual([{ identifier: USERNAME, candidates: [contact.identifierHash] }])
   })
 
   it.each([
-    ['belongs to nobody', '+15559999999', HUB],
-    ["is another hub's member", NUMBER, 'another-hub'],
+    ['belongs to nobody', 'stranger.99', HUB],
+    ["is another hub's member", USERNAME, 'another-hub'],
   ])('starts nothing and sends nothing when the contact %s', async (_why, identifier, hubOfContact) => {
     const contact = contactOf(MEMBER, hubOfContact)
     const { delivered } = sidecar(contact.identifierHash)
@@ -189,7 +188,7 @@ describe('POST /recovery-group/initiate', () => {
     const { delivered } = sidecar(contact.identifierHash)
     const { start, sessions } = setup([contact], store)
 
-    const { status, body } = await start(NUMBER)
+    const { status, body } = await start(USERNAME)
 
     expect({ status, sent: body.verificationSent }).toEqual({ status: 200, sent: true })
     await vi.waitFor(() => expect(sessions).toHaveLength(1))
@@ -200,10 +199,10 @@ describe('POST /recovery-group/initiate', () => {
     const { start, sessions } = setup([contactOf(MEMBER, HUB)])
 
     mockSafeFetch.mockReturnValue(new Promise(() => {}))
-    expect((await start(NUMBER)).body.verificationSent).toBe(true)
+    expect((await start(USERNAME)).body.verificationSent).toBe(true)
 
     mockSafeFetch.mockRejectedValue(new Error('connection refused'))
-    expect((await start(NUMBER)).body.verificationSent).toBe(true)
+    expect((await start(USERNAME)).body.verificationSent).toBe(true)
     await vi.waitFor(() => expect(mockSafeFetch).toHaveBeenCalledTimes(2))
     expect(sessions).toEqual([])
   })
@@ -213,9 +212,9 @@ describe('POST /recovery-group/initiate', () => {
     const { asked } = sidecar(contact.identifierHash, 1)
     const { start, sessions, settled } = setup([contact])
 
-    await start('+15559999999')
+    await start('stranger.99')
     await settled()
-    expect((await start(NUMBER)).body.verificationSent).toBe(true)
+    expect((await start(USERNAME)).body.verificationSent).toBe(true)
     await settled()
 
     expect(mockSafeFetch).toHaveBeenCalledTimes(2)
@@ -229,20 +228,22 @@ describe('POST /recovery-group/initiate', () => {
     const { asked } = sidecar(contact.identifierHash)
     const { start, settled } = setup([other, contact])
 
-    await start(NUMBER)
+    await start(USERNAME)
     await settled()
 
-    expect(asked).toEqual([{ identifier: NUMBER, candidates: [contact.identifierHash] }])
+    expect(asked).toEqual([{ identifier: USERNAME, candidates: [contact.identifierHash] }])
   })
 
-  it('refuses an identifier longer than any number or username, before asking the sidecar', async () => {
-    const contact = contactOf(MEMBER, HUB)
-    const { asked } = sidecar(contact.identifierHash)
-    const { start, sessions } = setup([contact])
+  it.each(['+15550107788', '+1 (555) 010-7788', 'maria@example.org', 'maria_k'])(
+    'refuses %s, which is not a Signal username, before asking the sidecar (#4281)',
+    async (identifier) => {
+      const contact = contactOf(MEMBER, HUB)
+      const { asked } = sidecar(contact.identifierHash)
+      const { start, sessions } = setup([contact])
 
-    expect((await start('a'.repeat(257))).status).toBe(400)
-    expect(sessions).toEqual([])
-    expect(asked).toEqual([])
-    expect((await start('a'.repeat(256))).status).toBe(200)
-  })
+      expect((await start(identifier)).status).toBe(400)
+      expect(sessions).toEqual([])
+      expect(asked).toEqual([])
+    },
+  )
 })

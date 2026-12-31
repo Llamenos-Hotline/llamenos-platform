@@ -640,6 +640,7 @@
     "importHelp": "One per line: phone,channel,tag1,tag2",
     "importPlaceholder": "+15551234567,sms,vip\n+15559876543,whatsapp",
     "importResult": "Imported {{imported}}, skipped {{skipped}}",
+    "importSignalHelp": "Với Signal, hãy nhập tên người dùng (ví dụ name.01), không nhập số điện thoại.",
     "importSubscribers": "Import Subscribers",
     "lastAttempt": "Last Attempt",
     "liveUpdating": "Updating live...",
@@ -3354,7 +3355,7 @@
     "initiate": {
       "title": "Account recovery",
       "description": "Lost access to your device? Your recovery contacts can help you regain access to your account.",
-      "identifier": "Your email or phone number",
+      "identifier": "Tên người dùng Signal của bạn",
       "selectHub": "Select your organization",
       "submit": "Start recovery",
       "submitting": "Starting…",
@@ -4303,7 +4304,6 @@
     "contactActive": "Active",
     "contactRegistered": "Contact registered",
     "contactRemoved": "Contact removed",
-    "contactTypeLabel": "Type",
     "description": "Receive call and security alerts via Signal",
     "digestCadence": "Digest cadence",
     "disappearingTimer": "Disappearing messages",
@@ -4312,11 +4312,9 @@
     "lastVerified": "Last verified",
     "noContactWarning": "No Signal contact registered",
     "notConfigured": "Signal not configured",
-    "phoneNumber": "Phone number",
-    "phonePlaceholder": "+1 555 000 0000",
     "privacyNote": "Only a hash of your contact info is stored",
     "register": "Register",
-    "registerHelp": "Register your Signal contact to receive notifications",
+    "registerHelp": "Đăng ký tên người dùng Signal của bạn để nhận thông báo.",
     "timer1Day": "1 day",
     "timer30Days": "30 days",
     "timer7Days": "7 days",
@@ -4324,9 +4322,14 @@
     "title": "Signal Notifications",
     "useSignalAlerts": "Use Signal alerts",
     "useSignalAlertsHelp": "Receive security alerts via Signal",
-    "username": "Username",
-    "usernamePlaceholder": "@username",
+    "username": "Tên người dùng",
+    "usernamePlaceholder": "name.01",
     "yourContact": "Your contact"
+  },
+  "signalUsername": {
+    "howToSet": "Để đặt tên người dùng, mở Signal, vào Cài đặt, hồ sơ của bạn, rồi Tên người dùng.",
+    "invalid": "Nhập tên người dùng Signal, ví dụ name.01. Không chấp nhận số điện thoại.",
+    "keepNumberHidden": "Giữ kín số của bạn: trong Signal, mở Cài đặt, Riêng tư, Số điện thoại, và để “Ai Có Thể Thấy Số Điện Thoại Của Tôi” ở “Không ai”."
   },
   "signalRegisteredMessage": "Signal registered successfully",
   "signalRegistration": {
@@ -4977,6 +4980,7 @@
   },
   "_same_as_en": [
     "channelAssignments.hub",
+    "signalNotifications.usernamePlaceholder",
     "userProfile.channelTelegram"
   ],
   "testTools": {

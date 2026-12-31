@@ -8,7 +8,7 @@ Feature: Signal Notification Service
 
   Scenario: Register Signal contact for notifications
     Given the admin is authenticated
-    When the admin registers a Signal contact with number "+15550001111"
+    When the admin registers a Signal contact with username "admin_alerts.11"
     Then the contact should be stored in the notification service
     And the contact registration should succeed
 
