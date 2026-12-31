@@ -28,6 +28,10 @@
 #        non-draft, base-main PRs that are CLEAN/MERGEABLE with NO
 #        autoMergeRequest while the merge queue is empty. This is the #1826
 #        symptom; a sustained non-zero count here went unreported for hours.
+#        Checks 7 and 8 are not reported under a release freeze (#4266), which
+#        stops arming on purpose. A freeze that is only there because its
+#        setting cannot be read suppresses nothing and is itself a failure.
+#        The repair brief never carries the freeze's path or reason.
 #     9. iOS runner headroom — every volume in the disk guard's report on every
 #        WATCHDOG_MAC_HOSTS alias (scripts/ci/mac-runner-disk-guard.sh report),
 #        compared with that report's own
@@ -110,6 +114,17 @@ st=$(timeout 60 llamenos-fleet status 2>&1) || fail+=("llamenos-fleet status exi
 # prints "status: degraded — engine quota exhausted until <ISO>" instead of
 # "halted: no". Both shapes are healthy; anything else is not.
 grep -qE '^(halted: no|status: degraded )' <<<"$st" || fail+=("fleet halted or status unreadable")
+# #4266: under a release freeze nothing is armed on purpose, so checks 7 and 8
+# below are not findings, and a repair agent must not be sent to arm anything.
+# A freeze nobody set — the setting cannot be read — is a fault, and hides
+# nothing. `status` owns the decision; this only reads its line.
+freeze=$(grep -m1 '^release freeze: set' <<<"$st")
+[[ -n $freeze ]] && log "$freeze — merge drought and unqueued PRs are expected, not reported"
+unreadable_freeze=$(grep -m1 '^release freeze: unreadable' <<<"$st")
+if [[ -n $unreadable_freeze ]]; then
+  log "$unreadable_freeze"
+  fail+=("release freeze setting cannot be read, so the fleet arms no auto-merge — the operator's to fix; do not arm or merge by hand")
+fi
 doc=$(timeout 180 llamenos-fleet doctor 2>&1) || fail+=("llamenos-fleet doctor exited non-zero")
 grep -qE '^\s*(FAIL|ERR)' <<<"$doc" && fail+=("doctor reports FAIL")
 res=$(systemctl --user show llamenos-fleet-tick.service -p Result --value)
@@ -177,7 +192,7 @@ else
   fi
   if (( gh_ok )); then
     drought_age_h=$(( ( $(date +%s) - last_merge_epoch ) / 3600 ))
-    if (( mergeable_open > 0 && drought_age_h > MERGE_DROUGHT_HOURS )); then
+    if [[ -z $freeze ]] && (( mergeable_open > 0 && drought_age_h > MERGE_DROUGHT_HOURS )); then
       fail+=("merge drought: no merge to main in ${drought_age_h}h (threshold ${MERGE_DROUGHT_HOURS}h) while ${mergeable_open} open PR(s) are CLEAN/MERGEABLE — fleet is alive but producing nothing. Usually environmental (runner disk, runner offline, a required context absent); do not dispatch a code fix without evidence for one")
     fi
   fi
@@ -196,7 +211,7 @@ else
     fi
   fi
   if (( gh_ok )); then
-    if (( queue_count == 0 && unqueued > UNQUEUED_MAX )); then
+    if [[ -z $freeze ]] && (( queue_count == 0 && unqueued > UNQUEUED_MAX )); then
       fail+=("mergeable but unqueued: ${unqueued} open non-draft base-main PRs are CLEAN/MERGEABLE with green checks but no autoMergeRequest, and the merge queue is empty (threshold >${UNQUEUED_MAX}) — the #1826 stall shape. Check why arming is not happening (tick outcome, review gate), not the PRs themselves")
     fi
   fi
@@ -296,7 +311,11 @@ name="fleet-watchdog-$(date +%m%d%H%M)"
 brief=$D/$name.md
 BRIEF_TEMPLATE="$REPO/orchestrator/systemd/llamenos-fleet-watchdog-brief.md"
 [[ -f $D/brief.md ]] && BRIEF_TEMPLATE="$D/brief.md"
+# The freeze's path and reason are the operator's, and stay in local output:
+# `status` and the tick's journal both print them after the setting's name.
+withhold_freeze(){ sed -E 's/FLEET_RELEASE_FREEZE_FILE=.*/[withheld]/'; }
 { cat "$BRIEF_TEMPLATE"
+  {
   printf '\n### Failing checks\n'; printf -- '- %s\n' "${fail[@]}"
   printf '\n### llamenos-fleet status\n```\n%s\n```\n' "$st"
   printf '\n### llamenos-fleet doctor\n```\n%s\n```\n' "$doc"
@@ -309,6 +328,7 @@ BRIEF_TEMPLATE="$REPO/orchestrator/systemd/llamenos-fleet-watchdog-brief.md"
   for mac_host_evidence in "${mac_evidence[@]}"; do printf '%s\n' "$mac_host_evidence"; done
   printf '```\n'
   printf '\n### last tick journal\n```\n%s\n```\n' "$(journalctl --user -u llamenos-fleet-tick --since -3h --no-pager | grep -v -E 'rejected before dispatch|exhausted 3' | tail -40)"
+  } | withhold_freeze
 } >"$brief"
 touch "$STAMP"
 if "$ISOLATE" "$DISPATCH" "$name" "$brief" 5400 kimi >>"$LOG" 2>&1 9>&-; then log "dispatched $name"

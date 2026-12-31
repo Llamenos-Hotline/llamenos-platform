@@ -274,6 +274,7 @@ describe('RAIL: the arming point refuses a held PR (#2814)', () => {
   function harness(opts: { labels?: string[]; history: QueueHistory | undefined }) {
     const calls: string[] = []
     const deps: ArmAutoMergeDeps = {
+      checkReleaseFreeze: () => ({ frozen: false }),
       readPr: async () => ({ headRefName: 'fleet/roles/2780', labels: opts.labels ?? [] }),
       readQueueHistory: async () => opts.history,
       addQueueClearedLabel: async (pr) => { calls.push(`label+ ${pr}`) },

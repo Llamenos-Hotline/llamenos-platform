@@ -88,6 +88,7 @@ function facts(over: Partial<Omit<PrWhyFacts, 'state'>> & { state?: Partial<PrSt
     files: { ok: true, value: [OWNED_FILE] },
     checks,
     queueRuns: { ok: true, value: [] },
+    freeze: { frozen: false },
     rollup: checks.ok ? { ok: true, value: agreeingRollup(checks.value) } : { ok: false, reason: 'not read in this fixture' },
     headAfter: { ok: true, value: s.headRefOid },
     ...rest,
@@ -300,6 +301,37 @@ describe('automerge-stale / not-queued', () => {
   })
   it('flips: arming it turns not-queued into automerge-stale', () => {
     expect(names(facts({ state: { mergeStateStatus: 'CLEAN', autoMergeRequest: ARMED } }))).not.toContain('not-queued')
+  })
+})
+
+describe('under a release freeze nothing is told to arm (#4266)', () => {
+  const FROZEN = { frozen: true, cause: 'set', why: 'FILE=/srv/freeze exists' } as const
+  const unmergeable = { mergeQueueEntry: { ...QUEUED, state: 'UNMERGEABLE' }, isInMergeQueue: true }
+  const cases: [VerdictName, Partial<PrState>][] = [
+    ['not-queued', { mergeStateStatus: 'CLEAN' }],
+    ['automerge-stale', { mergeStateStatus: 'CLEAN', autoMergeRequest: ARMED }],
+    ['queued-unmergeable', unmergeable],
+  ]
+
+  it.each(cases)('%s: the remedy names the freeze, not an arm, and not the operator path', (name, state) => {
+    for (const freeze of [FROZEN, { ...FROZEN, cause: 'unreadable' } as const]) {
+      const r = expectVerdict(facts({ state, freeze }), name)
+      const text = `${renderPrWhy(r)}\n${renderPrWhyPorcelain(r)}`
+      expect(text).not.toContain('--auto')
+      expect(text).not.toContain('re-arm,')
+      expect(r.verdicts[0]?.remedy).toContain('release freeze')
+      expect(text).not.toContain('/srv/freeze')
+    }
+  })
+
+  it('the stale request is still to be disarmed', () => {
+    const r = expectVerdict(facts({ state: { mergeStateStatus: 'CLEAN', autoMergeRequest: ARMED }, freeze: FROZEN }), 'automerge-stale')
+    expect(r.verdicts[0]?.remedy).toContain('gh pr merge 4242 --disable-auto')
+  })
+
+  it('the freeze is read from the deps', async () => {
+    const f = await gatherPrWhyFacts(fakeDeps({ checkReleaseFreeze: () => FROZEN }), 4242)
+    expect(f.freeze).toEqual(FROZEN)
   })
 })
 
@@ -869,6 +901,7 @@ function fakeDeps(over: Partial<PrWhyDeps> = {}, checks: Partial<MissingChecksDe
     readCodeOwners: async () => `packages/crypto/ @${OWNER}\n`,
     readLiveQueueRuns: async () => [],
     sleep: async () => {},
+    checkReleaseFreeze: () => ({ frozen: false }),
     checks: {
       listPrs: async () => { throw new Error('pr-why never lists PRs') },
       fetchBranchRules: async () => rulesBody,

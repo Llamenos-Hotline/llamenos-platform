@@ -3,6 +3,7 @@ import { execFile } from 'node:child_process'
 import { REPO, gh, ghJson, describeGhFailure, commitSha } from './gh.js'
 import { laneIdFromBranch, QUEUE_CLEARED_LABEL } from './ci.js'
 import { checkHalt } from './killswitch.js'
+import { checkReleaseFreeze, ReleaseFrozenError, type ReleaseFreeze } from './release-freeze.js'
 import {
   MERGE_HOLD_LABEL, decideHold, holdReason, recordHold, readQueueHistory, MergeHeldError,
   type QueueHistory,
@@ -200,6 +201,10 @@ import {
  * Aggregate jobs (`ci-status`, `changes`) never attribute: `ci-status` fails
  * BECAUSE a member failed, so it names no culprit.
  *
+ * RELEASE FREEZE (#4266, release-freeze.ts). While one is set the pass reads
+ * and writes nothing and says why. One that lands during a pass stops each
+ * remaining candidate before its first write.
+ *
  * What this never does: no bypass flag, ever; no arming a PR whose head is
  * not CLEAN; no queueing when the fleet is halted (the halt switches are
  * the operator's one stop for everything the fleet does, and feeding merges
@@ -323,6 +328,8 @@ export interface QueueAttempt {
 
 export interface QueueFeedDeps {
   checkHalt(): Promise<{ halted: boolean; reason?: string }>
+  /** The operator's release freeze (release-freeze.ts). */
+  checkReleaseFreeze(): ReleaseFreeze
   /** Enumeration only — number and base branch. The list form's
    *  `mergeStateStatus` is stale and is never read here. */
   listOpenPrNumbers(): Promise<{ number: number; baseRefName: string }[] | undefined>
@@ -521,6 +528,8 @@ export interface InfraRequeue { pr: number; head: string; runIds: number[]; evid
 export interface QueueFeedResult {
   halted: boolean
   haltReason?: string
+  /** Why, when a release freeze stopped the pass before it read anything. */
+  frozen?: string
   /** A prerequisite read failed (open-PR list, or a branch's queue/ruleset)
    *  — the pass could not decide. Maps to exit 2. */
   undecidable: string[]
@@ -597,6 +606,12 @@ export async function runQueueFeedWith(deps: QueueFeedDeps): Promise<QueueFeedRe
   if (halt.halted) {
     deps.log(`queue-feed: fleet is halted${halt.reason !== undefined ? ` (${halt.reason})` : ''} — not feeding the merge queue`)
     return { halted: true, haltReason: halt.reason, undecidable: [], branches: [] }
+  }
+
+  const freeze = deps.checkReleaseFreeze()
+  if (freeze.frozen) {
+    deps.log(`queue-feed: release freeze set (${freeze.why}) — not feeding the merge queue`)
+    return { halted: false, frozen: freeze.why, undecidable: [], branches: [] }
   }
 
   const open = await deps.listOpenPrNumbers()
@@ -907,6 +922,17 @@ async function feedBranch(
       result.notes.push(`pr ${pr.number}: shares ${merged.files.slice(0, 5).join(', ')}${merged.files.length > 5 ? `, +${merged.files.length - 5} more` : ''} with the queue or this pass's batch, and git merges each cleanly on top of the group — batchable`)
     }
 
+    // A freeze set since the pass began: stop before the first write. The
+    // arming point would refuse too, but only after the re-queue record below
+    // had spent the once-per-head cap.
+    const lateFreeze = deps.checkReleaseFreeze()
+    if (lateFreeze.frozen) {
+      const reason = `release freeze set: ${lateFreeze.why}`
+      result.skipped.push({ pr: pr.number, reason })
+      deps.log(`queue-feed: pr ${pr.number}: NOT armed — ${reason}`)
+      continue
+    }
+
     // The queue guard (fleet-verify.yml, #1894) reads the PR INSIDE the merge
     // group, after GitHub has consumed the auto-merge request, so for a
     // fleet-dispatched branch an armed auto-merge is no longer visible there;
@@ -964,6 +990,12 @@ async function feedBranch(
         await revokeClearance()
         continue
       }
+      if (e instanceof ReleaseFrozenError) {
+        result.skipped.push({ pr: pr.number, reason: e.message })
+        deps.log(`queue-feed: pr ${pr.number}: NOT armed — ${e.message}`)
+        await revokeClearance()
+        continue
+      }
       // Fail-closed: nothing merges, which is the safe direction; the PR
       // simply stays where it was. Counted separately from skips so a
       // systemic arming failure is visible in the summary.
@@ -988,6 +1020,7 @@ export function renderQueueFeed(result: QueueFeedResult): string {
     lines.push(`queue-feed: HALTED${result.haltReason !== undefined ? ` — ${result.haltReason}` : ''} (no PRs queued)`)
     return lines.join('\n')
   }
+  if (result.frozen !== undefined) return `queue-feed: FROZEN — release freeze set: ${result.frozen} (no PRs queued)`
   for (const u of result.undecidable) lines.push(`queue-feed: CANNOT DECIDE — ${u}`)
   for (const b of result.branches) {
     const head = `queue-feed [${b.branch}]: ${b.outcome}` +
@@ -1079,6 +1112,7 @@ export function defaultQueueFeedDeps(
   const [owner, repoName] = REPO.split('/')
   return {
     checkHalt,
+    checkReleaseFreeze,
     listOpenPrNumbers: async () => ghJson<{ number: number; baseRefName: string }[]>(
       ['pr', 'list', '--state', 'open', '--limit', '200', '--json', 'number,baseRefName'], 60_000,
       (d) => log(`queue-feed: listing open PRs failed: ${d}`),

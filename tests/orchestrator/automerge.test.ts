@@ -5,6 +5,7 @@ import {
   armAutoMergeWithQueueClearance,
   type ArmAutoMergeDeps,
 } from '../../orchestrator/src/automerge.js'
+import { ReleaseFrozenError } from '../../orchestrator/src/release-freeze.js'
 import { KNOPE_RELEASE_BRANCH } from '../../orchestrator/src/roles/release.js'
 
 /** Every orchestrator source file, path and text, for the rails below. */
@@ -75,6 +76,7 @@ describe('armAutoMergeWithQueueClearance — every arm clears a fleet PR for the
   function harness(opts: { headRefName: string; labels?: string[]; labelFails?: boolean; armFails?: boolean }) {
     const calls: string[] = []
     const deps: ArmAutoMergeDeps = {
+      checkReleaseFreeze: () => ({ frozen: false }),
       readPr: async () => ({ headRefName: opts.headRefName, labels: opts.labels ?? [] }),
       readQueueHistory: async () => ({ last: null, holdClearedAt: undefined }),
       addHoldLabel: async (pr) => { calls.push(`hold ${pr}`) },
@@ -113,6 +115,38 @@ describe('armAutoMergeWithQueueClearance — every arm clears a fleet PR for the
     }
   })
 
+  it('a release freeze arms nothing and writes nothing, and the log says why (#4266)', async () => {
+    const { calls, deps } = harness({ headRefName: 'fleet/ios/9' })
+    const logs: string[] = []
+    const reads: string[] = []
+    const frozen: ArmAutoMergeDeps = {
+      ...deps,
+      checkReleaseFreeze: () => ({ frozen: true, cause: 'set', why: 'FILE=/srv/freeze exists' }),
+      readPr: async (n) => { reads.push(n); return deps.readPr(n) },
+      log: (m) => { logs.push(m) },
+    }
+    const error = await armAutoMergeWithQueueClearance('9', frozen).catch((e: unknown) => e)
+    expect(error).toBeInstanceOf(ReleaseFrozenError)
+    // The tick puts this message in a PR comment: the operator's path stays in the log.
+    expect((error as Error).message).not.toContain('/srv/freeze')
+    expect(logs.join('\n')).toContain('release freeze set: FILE=/srv/freeze exists')
+    expect(calls).toEqual([])
+    expect(reads).toEqual([])
+  })
+
+  it('lifting the freeze restores arming', async () => {
+    const { calls, deps } = harness({ headRefName: 'fleet/ios/9' })
+    let frozen = true
+    const switched: ArmAutoMergeDeps = {
+      ...deps,
+      checkReleaseFreeze: () => (frozen ? { frozen: true, cause: 'set', why: 'x' } : { frozen: false }),
+    }
+    await expect(armAutoMergeWithQueueClearance('9', switched)).rejects.toThrow(ReleaseFrozenError)
+    frozen = false
+    await armAutoMergeWithQueueClearance('9', switched)
+    expect(calls).toEqual(['label+ 9', 'arm 9'])
+  })
+
   it('fails closed: a label that cannot be applied means the PR is NOT armed', async () => {
     const { calls, deps } = harness({ headRefName: 'fleet/ios/9', labelFails: true })
     await expect(armAutoMergeWithQueueClearance('9', deps)).rejects.toThrow('label denied')
@@ -127,6 +161,7 @@ describe('armAutoMergeWithQueueClearance — every arm clears a fleet PR for the
     const calls: string[] = []
     const seen: number[] = []
     const deps: ArmAutoMergeDeps = {
+      checkReleaseFreeze: () => ({ frozen: false }),
       readPr: async () => ({ headRefName: 'fleet/infra/3065', labels: [] }),
       readQueueHistory: async (n) => { seen.push(n); return { last: null, holdClearedAt: undefined } },
       addHoldLabel: async () => {},
@@ -173,6 +208,8 @@ describe('armAutoMergeWithQueueClearance — every arm clears a fleet PR for the
     const body = text.slice(start, end)
     expect(body).toContain('armAutoMergeWithQueueClearance(')
     expect(body).toContain("'--auto'")
+    // The real freeze switch, not a stub, sits in front of the one arming call (#4266).
+    expect(body).toMatch(/^\s*checkReleaseFreeze,$/m)
 
     for (const { file, text: t } of sources) {
       const occurrences = (t.match(/'--auto'/g) ?? []).length

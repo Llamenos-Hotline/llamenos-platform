@@ -890,6 +890,8 @@ describe('rail: pr-why is read-only (#2469)', () => {
     './ci.js': ['QUEUE_CLEARED_LABEL', 'laneIdFromBranch'],
     // #2480: the queue-branch grammar, pure — shared so the two cannot drift.
     './queue-sweep.js': ['parseQueueBranch'],
+    // #4266: stats one local path, so a remedy never says to arm under a freeze.
+    './release-freeze.js': ['checkReleaseFreeze', 'type ReleaseFreeze'],
   }
   const MUTATING_ARGV = /\[\s*['"`](?:pr|run|issue|label|repo|workflow|release|gist|secret|variable|cache)['"`]\s*,\s*['"`](?:merge|edit|close|reopen|ready|review|cancel|rerun|create|delete|comment|lock|unlock|dispatch|run|set|enable|disable|transfer|add|remove)['"`]/
 
