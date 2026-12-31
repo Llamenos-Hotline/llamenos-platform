@@ -115,7 +115,7 @@ just backup-status
 
 ## Restore Testing
 
-Two different tests. Run both; they prove different things.
+Three different tests. Run them all; they prove different things.
 
 **Monthly — does *this host's actual backup* restore?** Restores the
 latest real backup into a throwaway container on the host and asserts it
@@ -125,6 +125,47 @@ yields a non-empty schema. Non-destructive; production is untouched.
 cd deploy/ansible
 just test-restore
 ```
+
+**Quarterly — could this host's backups *recover the service*?** Restores the
+latest database and object store into a scratch project, checks that the
+backed-up secrets are the ones that data was made under, boots the deployed app
+image on it, and times it. Non-destructive.
+
+```bash
+cd deploy/ansible
+just dr-test
+```
+
+A backup whose secrets do not match its data restores without an error and is
+still useless: the names, numbers and provider credentials in it never open. So
+the drill takes each secret from where a recovery would take it, and fails on
+any that does not match:
+
+| Secret | Taken from | Checked against |
+|---|---|---|
+| `HMAC_SECRET` | newest config backup | the fingerprint the server recorded at boot |
+| `SERVER_SECRET`, `SERVER_KEK` | newest config backup | the fingerprint, and every value in the database sealed under it |
+| `ban_hash_key`, `messaging_hash_key` | `vars.yml` (they are in no backup) | the fingerprint the server recorded at boot |
+| `FIREHOSE_AGENT_SEAL_KEY`, `SIGNAL_NOTIFIER_AT_REST_SECRET` | newest config backup | every value sealed under it; not needed if there is none |
+
+If it fails:
+
+- **"is not the secret the database was last served with"** — the backup, or
+  `vars.yml`, holds another value than the running server had when the database
+  was dumped. After a rotation, take a new backup (`just backup`) and run the
+  drill again. Otherwise find the original value now, while the server that has
+  it is still up.
+- **"does not open N of M in …"** — those rows were sealed under another secret,
+  usually an unfinished rotation: see
+  [KEK_ROTATION.md](../security/KEK_ROTATION.md).
+- **"the check could not run: … server_secret_checks … does not exist"** — the dump
+  is from before the server recorded fingerprints. Update, let the app start once,
+  take a new backup.
+
+The check runs in a one-shot container and gets the secrets on stdin. They are
+never written to disk, put in an environment or logged. What it cannot show is
+that people's own devices can read the end-to-end encrypted data: the server never
+holds those keys.
 
 **On every change — does the *mechanism* still work?** Backs up known
 content, destroys it, runs the real `restore.yml`, asserts the content
@@ -137,10 +178,12 @@ cd deploy/ansible
 just verify-backup-restore
 ```
 
-The second test exists because every defect found in the 2026-09-27 audit
+`just verify-dr-drill <app-image>` does the same for the drill: it must pass on good
+backups and fail for each secret when that one is wrong. CI runs it when the app
+image or the drill changes.
+
+The local tests exist because every defect found in the 2026-09-27 audit
 of this area — a justfile that did not parse, a restore that validated
 against a table dropped years earlier, backups that no deploy installed —
 was found by running the playbooks, and none of them by reading the
-playbooks. Read-only review of this area has a poor track record. Run it.
-
-This provisions a temporary server, restores from backup, runs health checks, and tears down.
+playbooks. Read-only review of this area has a poor track record. Run them.

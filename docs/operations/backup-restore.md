@@ -512,12 +512,15 @@ done
 just backup-status          # is the backup monitor healthy?
 just test-restore           # monthly: restore the host's latest REAL backup
                             # into a scratch container and assert a schema
+just dr-test                # quarterly: restore into a scratch project, check the
+                            # backed-up secrets open the data, boot the app on it
 just verify-backup-restore  # local: full round trip, no host involved
 ```
 
 `just verify-backup-restore` is the one that proves the *mechanism*;
 `just test-restore` is the one that proves *this host's actual backups*
-are restorable. Do both.
+are restorable, and `just dr-test` that the backed-up secrets belong to the
+backed-up data and the app runs on it. Do all three.
 
 ---
 
@@ -527,5 +530,6 @@ are restorable. Do both.
 - `deploy/ansible/playbooks/backup.yml` — backup orchestration, imported by `setup.yml`
 - `deploy/ansible/playbooks/restore.yml` — restore
 - `deploy/ansible/playbooks/test-restore.yml` — on-host restore drill
+- `deploy/ansible/playbooks/dr-test.yml` — on-host recovery drill, including the secrets
 - `deploy/ansible/playbooks/group_vars/all/compose.yml` — canonical per-service Compose paths
 - `docs/runbooks/disaster-recovery.md` — full server-loss recovery

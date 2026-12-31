@@ -27,8 +27,6 @@ Each value is AES-256-GCM under a key derived from `SERVER_KEK` with HKDF and a
 domain-separation label. A value sealed under the old KEK cannot be opened under
 the new one, and nothing in the schema records which KEK sealed a row.
 
-| Table.column | Label | Content |
-|---|---|---|
 | Table.column | Purpose (label) | Record id | Content |
 |---|---|---|---|
 | `provider_configs.credentials` | `provider-credential` (`LABEL_PROVIDER_CREDENTIAL_SEAL`) | the row's hub id, or `platform` | Telephony provider credentials (hex) |
@@ -40,10 +38,37 @@ the new one, and nothing in the schema records which KEK sealed a row.
 | `subscribers.encrypted_identifier` | `blast-subscriber` (`LABEL_BLAST_SUBSCRIBER_SEAL`) | the subscriber id | Blast subscriber address (`enc:` + hex) |
 | `signal_message_queue.recipient_identifier_ciphertext` | `signal-queue-recipient` (`LABEL_SIGNAL_QUEUE_RECIPIENT_SEAL`) | the queue row id | Queued Signal recipient (hex) |
 | `signal_message_queue.encrypted_body` | `signal-queue-body` (`LABEL_SIGNAL_QUEUE_BODY_SEAL`) | the queue row id | Queued Signal body (hex) |
+| `users.name_sealed` | `user-name` (`LABEL_USER_NAME_SEAL`) | the user's pubkey | Volunteer or admin name (hex) |
+| `users.phone_sealed` | `user-phone` (`LABEL_USER_PHONE_SEAL`) | the user's pubkey | Volunteer or admin phone (hex) |
+| `devices.push_token_sealed`, `.voip_token_sealed` | `device-push-token` (`LABEL_DEVICE_PUSH_TOKEN_SEAL`) | the device row id | Push tokens (hex) |
+| `devices.device_name_sealed` | `device-name` (`LABEL_DEVICE_NAME_SEAL`) | the device row id | Device name (hex) |
+| `invite_codes.contact_sealed` | `invite-contact` (`LABEL_INVITE_CONTACT_SEAL`) | the invite code | Invitee's name and phone (hex) |
+| `active_calls.caller_number_sealed` | `caller-number` (`LABEL_CALLER_NUMBER_SEAL`) | the call id | A live caller's number (hex) |
+| Call recordings, in the **object store** | `call-recording` (`LABEL_CALL_RECORDING_SEAL`) | `{hub id}:{call id}` | Recording audio (bytes) |
+
+The database columns are the ones `just dr-test` opens (`SEALED_COLUMNS` in
+`apps/worker/services/backup-key-verification.ts`, which does not compile with a kind of
+seal missing).
 
 Everything else the server stores is either E2EE to readers' devices (notes,
 messages, call records) or sealed under `SERVER_SECRET`-derived keys (the per-user
 audit key copy).
+
+## How the server knows which secrets its data was made under
+
+At every boot the server records a fingerprint of `HMAC_SECRET`, `SERVER_SECRET`,
+`SERVER_KEK` and `MESSAGING_HASH_KEY` in `server_secret_checks`, and of the ban key in
+`ban_key_check`. A fingerprint is an HMAC under the secret itself: it reveals nothing
+about a random 32-byte key. The recovery drill (`just dr-test`) compares the backed-up
+secrets with them.
+
+A changed ban key stops the boot until it is acknowledged. A change to any of the other
+four is logged as `SECURITY: … changed since this database was last served` and the new
+fingerprint is recorded. If you see that line and did not rotate anything, the secret was
+lost and regenerated: restore the original value.
+
+**After rotating any secret, start the app and take a new backup**, so that the newest
+database dump and the newest config backup hold the same one.
 
 ## Rotating `SERVER_KEK`
 
@@ -65,7 +90,8 @@ KEKs.
    `packages/crypto/ffi.ts`); the host has no raw HKDF or AEAD, so the format, label
    and AAD cannot drift. Preserve the `enc:` prefix on contact identifiers.
    Count the rows rewritten per column and compare against `SELECT count(*)`
-   of the non-null rows; the counts must match exactly.
+   of the non-null rows; the counts must match exactly. Rewrite each recording in the
+   object store the same way.
 5. **Change `SERVER_KEK`** in `vars.yml` (Ansible: `server_kek`) or `.env`, redeploy.
 6. **Verify on the new KEK before reopening**: start the app, then check a hub's
    telephony provider status in the admin UI (credentials decrypt) and send a test

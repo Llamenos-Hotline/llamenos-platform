@@ -7,6 +7,10 @@
 # job, which blocks the publish; this workflow is the earlier, PR-time signal.
 # Why the masked-CPU run exists: see the "simdutf kernel pin" block in
 # deploy/docker/Dockerfile and scripts/image-smoke.sh.
+#
+# It also runs the disaster recovery drill (playbooks/dr-test.yml) against that
+# image: once on good backups, and once per server secret with that secret wrong,
+# which must fail (#2176). It is here because the drill needs a built app image.
 name: Image Smoke
 
 on:
@@ -23,6 +27,15 @@ on:
       - 'scripts/lib/migration-graph.ts'
       - 'scripts/check-migration-safety.ts'
       - 'drizzle/migrations/**'
+      - 'scripts/verify-backup-keys.ts'
+      - 'apps/worker/services/backup-key-verification.ts'
+      - 'apps/worker/services/server-secret-checks.ts'
+      - 'signal-notifier/src/crypto.ts'
+      - 'signal-notifier/src/crypto-labels.json'
+      - 'deploy/ansible/playbooks/dr-test.yml'
+      - 'deploy/ansible/playbooks/verify-dr-drill-backup.yml'
+      - 'deploy/ansible/scripts/verify-dr-drill.sh'
+      - 'deploy/ansible/roles/backup-*/**'
       - 'bun.lock'
       - 'scripts/ci/patches/**'
       - '.github/workflows/image-smoke.yml'
@@ -64,6 +77,28 @@ jobs:
         env:
           IMAGE: llamenos-image-smoke:${{ github.sha }}
         run: scripts/image-smoke.sh "$IMAGE"
+
+      - name: Setup Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+
+      - name: Install Ansible
+        run: |
+          pip install --user ansible==14.1.0
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Install age
+        timeout-minutes: 10
+        env:
+          APT_STEP_NAME: Install age
+        run: bash scripts/ci/apt-install-bounded.sh age
+
+      - name: Recovery drill passes on good backups and fails on each wrong secret
+        timeout-minutes: 25
+        env:
+          IMAGE: llamenos-image-smoke:${{ github.sha }}
+        run: deploy/ansible/scripts/verify-dr-drill.sh "$IMAGE"
 
       - name: Enable KVM for the CPUID-masked smoke
         run: |

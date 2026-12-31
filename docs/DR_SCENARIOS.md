@@ -346,7 +346,7 @@ cd deploy/ansible
 just dr-test
 ```
 
-This provisions an isolated Docker environment on port 3333, restores from the latest backup, validates health and data integrity, measures time-to-recovery, and tears down. Results are saved as JSON in the `dr-results/` directory.
+This restores the latest backups into an isolated Docker environment on the host that holds them, checks the restored data against what the backups list, checks that the backed-up secrets open it, boots the app on it, measures time-to-recovery, and tears down. Results are saved as JSON in the `dr-results/` directory.
 
 ### Drill Schedule
 
