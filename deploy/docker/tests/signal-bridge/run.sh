@@ -47,7 +47,6 @@ cat >"$WORK/stub" <<'STUB'
 	respond "REACHED {method} {uri}" 200
 }
 STUB
-BUN="$(sed -n '/^  signal-bridge-filter:$/,/^$/s/^    image: //p' "$DOCKER_DIR/docker-compose.yml")"
 # mktemp's directory is 0700 and the stubs run as nobody.
 chmod 755 "$WORK"; chmod 644 "$WORK/stub"
 
@@ -317,9 +316,9 @@ for i in "${!hook_refused[@]}"; do
 done
 settle
 
-# One line per request a stub got: METHOD URI BODY AUTHORIZATION, tab-separated.
+# One line per request a stub got (parsed in the filter's container, which has Bun): METHOD URI BODY AUTHORIZATION, tab-separated.
 arrived() {
-  docker logs "${cid[$1]}" 2>&1 | docker run --rm -i --network none "$BUN" bun -e '
+  docker logs "${cid[$1]}" 2>&1 | docker exec -i "${cid[signal-bridge-filter]}" bun -e '
     for (const line of (await Bun.stdin.text()).split("\n")) {
       if (!line.includes("\"handled request\"")) continue
       const { request, body, auth } = JSON.parse(line)
