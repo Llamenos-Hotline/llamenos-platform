@@ -71,7 +71,7 @@ export async function drainSignalQueue(opts: SignalQueueDrainWorkerOpts): Promis
       count: batch.length,
     })
     for (const message of batch) {
-      await opts.queue.markFailed(message.id, 'Signal adapter not configured', message.retryCount)
+      await opts.queue.markFailed(message.id, 'not-configured', message.retryCount)
     }
     return batch.length
   }
@@ -79,7 +79,7 @@ export async function drainSignalQueue(opts: SignalQueueDrainWorkerOpts): Promis
   for (const message of batch) {
     try {
       if (await opts.queue.isRateLimited(message.recipientIdentifier)) {
-        await opts.queue.markFailed(message.id, 'Rate limited', message.retryCount)
+        await opts.queue.markFailed(message.id, 'rate-limited', message.retryCount)
         continue
       }
 
@@ -102,16 +102,14 @@ export async function drainSignalQueue(opts: SignalQueueDrainWorkerOpts): Promis
       } else if (result.suppressed) {
         // The recipient opted out after this was queued: dead-letter it now
         // rather than retrying a send the backstop will refuse every time.
-        await opts.queue.markDead(message.id, result.error ?? 'suppressed')
+        await opts.queue.markDead(message.id, result.error ?? 'recipient-suppressed')
       } else {
-        await opts.queue.markFailed(message.id, result.error ?? 'Send failed', message.retryCount)
+        await opts.queue.markFailed(message.id, result.error ?? 'send-failed', message.retryCount)
       }
     } catch (err) {
-      await opts.queue.markFailed(
-        message.id,
-        err instanceof Error ? err.message : String(err),
-        message.retryCount,
-      )
+      // Adapters answer a provider failure themselves; this is one of ours.
+      logger.error('Signal queue send threw', { messageId: message.id, error: err instanceof Error ? err.name : typeof err })
+      await opts.queue.markFailed(message.id, 'send-failed', message.retryCount)
     }
   }
 

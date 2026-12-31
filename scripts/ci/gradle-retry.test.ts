@@ -5,7 +5,8 @@
 // (the last line repeats). A line is `ok`, `resolve-miss` (the exact failure of
 // merge group 44432600870), `timeout`, `test-fail` or `compile-fail`; `utp-miss` is the #2969
 // failure, and `connected-test-fail` / `probe-fail` are test results whose own text looks like
-// a transport error.
+// a transport error. `checksum-missing` / `checksum-mismatch` are Gradle 9.9.4's two
+// dependency-verification failures (#4259), worded as it prints them.
 import { afterEach, beforeEach, describe, expect, test, afterAll } from 'bun:test'
 import { chmodSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -81,6 +82,22 @@ case "$mode" in
     echo "M1 probe FAIL auth"
     echo "> Could not GET 'https://repo.maven.apache.org/x.pom'. Received status code 503 from server: Service Unavailable"
     echo "BUILD FAILED"; exit 1 ;;
+  checksum-missing)
+    echo "* What went wrong:"
+    echo "Error resolving plugin [id: 'io.github.takahirom.roborazzi', version: '1.83.0', apply: false]"
+    echo "> Dependency verification failed for configuration 'detachedConfiguration6'"
+    echo "  One artifact failed verification: io.github.takahirom.roborazzi.gradle.plugin-1.83.0.pom (io.github.takahirom.roborazzi:io.github.takahirom.roborazzi.gradle.plugin:1.83.0) from repository MavenRepo"
+    echo "  If the artifacts are trustworthy, you will need to update the gradle/verification-metadata.xml file."
+    echo "BUILD FAILED in 7s"; exit 1 ;;
+  checksum-mismatch)
+    echo "* What went wrong:"
+    echo "Execution failed for task ':app:compileDebugKotlin'."
+    echo "> Dependency verification failed for configuration ':app:debugCompileClasspath'"
+    echo "  2 artifacts failed verification:"
+    echo "    - lib-1.0.jar (org.ex:lib:1.0) from repository maven"
+    echo "    - lib-1.0.pom (org.ex:lib:1.0) from repository maven"
+    echo "  This can indicate that a dependency has been compromised. Please carefully verify the checksums."
+    echo "BUILD FAILED in 3s"; exit 1 ;;
   test-fail) echo "> Task :app:testDebugUnitTest FAILED"; echo "FooTest > bar FAILED"; echo "BUILD FAILED in 2m"; exit 1 ;;
   compile-fail) echo "e: file:///x/Foo.kt:3:5 Could not compile: unresolved reference: bar"; echo "BUILD FAILED"; exit 1 ;;
 esac
@@ -193,6 +210,26 @@ describe('gradle-retry.sh', () => {
     expect(r.code).toBe(1)
     expect(r.invocations).toHaveLength(1)
     expect(r.out).toContain('not retrying')
+  })
+
+  test('a missing checksum is run once and named, with the command that records it (#4259)', () => {
+    const r = run(['checksum-missing', 'ok'])
+    expect(r.code).toBe(1)
+    expect(r.invocations).toHaveLength(1)
+    expect(r.out).toMatch(/::error title=[^:]*checksums are missing/)
+    expect(r.out).toContain('scripts/ci/android-verification-metadata.sh')
+    expect(r.out).toContain("'Changing a dependency' in apps/android/README.md")
+    expect(r.out).not.toContain('compile, lint or configuration error')
+    const readme = readFileSync(join(import.meta.dir, '../../apps/android/README.md'), 'utf8')
+    expect(readme).toContain('\n## Changing a dependency\n')
+  })
+
+  test('a checksum that does not match is never answered with "regenerate" (#4259)', () => {
+    const r = run(['checksum-mismatch', 'ok'])
+    expect(r.code).toBe(1)
+    expect(r.invocations).toHaveLength(1)
+    expect(r.out).toMatch(/::error title=[^:]*checksum does not match/)
+    expect(r.out).not.toContain('android-verification-metadata.sh')
   })
 
   // #2969: the one invocation that had no guard. The failure arrives at the START of connectedDebugAndroidTest,

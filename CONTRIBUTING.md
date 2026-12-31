@@ -138,6 +138,9 @@ bun run test:android          # Unit tests + lint
 bun run test:android:e2e      # Cucumber BDD E2E on device/emulator
 ```
 
+Changing a dependency version also means regenerating Gradle's checksum list: see
+[Changing a dependency](apps/android/README.md#changing-a-dependency).
+
 ### Crypto (Rust)
 
 The shared crypto crate lives in `packages/crypto/`. The `packages/crypto/rust-toolchain.toml`

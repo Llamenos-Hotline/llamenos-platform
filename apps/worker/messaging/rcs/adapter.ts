@@ -33,6 +33,7 @@ import type {
   RBMSuggestion,
   RBMCardContent,
 } from './types'
+import { caughtSendFailure, sendFailure } from '../send-failure'
 
 const logger = createLogger('messaging:rcs')
 
@@ -183,15 +184,12 @@ export class RCSAdapter implements MessagingAdapter {
       })
 
       if (response.error) {
-        return { success: false, error: response.error.message }
+        return { success: false, error: sendFailure('provider-rejected', response.error.code) }
       }
 
       return { success: true, externalId: agentMessageId(response.name) }
     } catch (err) {
-      return {
-        success: false,
-        error: `RCS send failed: ${err instanceof Error ? err.message : String(err)}`,
-      }
+      return { success: false, error: caughtSendFailure(err) }
     }
   }
 
@@ -209,15 +207,12 @@ export class RCSAdapter implements MessagingAdapter {
       })
 
       if (response.error) {
-        return { success: false, error: response.error.message }
+        return { success: false, error: sendFailure('provider-rejected', response.error.code) }
       }
 
       return { success: true, externalId: agentMessageId(response.name) }
     } catch (err) {
-      return {
-        success: false,
-        error: `RCS media send failed: ${err instanceof Error ? err.message : String(err)}`,
-      }
+      return { success: false, error: caughtSendFailure(err) }
     }
   }
 
@@ -240,15 +235,12 @@ export class RCSAdapter implements MessagingAdapter {
       })
 
       if (response.error) {
-        return { success: false, error: response.error.message }
+        return { success: false, error: sendFailure('provider-rejected', response.error.code) }
       }
 
       return { success: true, externalId: agentMessageId(response.name) }
     } catch (err) {
-      return {
-        success: false,
-        error: `RCS rich card send failed: ${err instanceof Error ? err.message : String(err)}`,
-      }
+      return { success: false, error: caughtSendFailure(err) }
     }
   }
 
@@ -272,15 +264,12 @@ export class RCSAdapter implements MessagingAdapter {
       })
 
       if (response.error) {
-        return { success: false, error: response.error.message }
+        return { success: false, error: sendFailure('provider-rejected', response.error.code) }
       }
 
       return { success: true, externalId: agentMessageId(response.name) }
     } catch (err) {
-      return {
-        success: false,
-        error: `RCS carousel send failed: ${err instanceof Error ? err.message : String(err)}`,
-      }
+      return { success: false, error: caughtSendFailure(err) }
     }
   }
 
@@ -300,15 +289,12 @@ export class RCSAdapter implements MessagingAdapter {
       })
 
       if (response.error) {
-        return { success: false, error: response.error.message }
+        return { success: false, error: sendFailure('provider-rejected', response.error.code) }
       }
 
       return { success: true, externalId: agentMessageId(response.name) }
     } catch (err) {
-      return {
-        success: false,
-        error: `RCS suggestions send failed: ${err instanceof Error ? err.message : String(err)}`,
-      }
+      return { success: false, error: caughtSendFailure(err) }
     }
   }
 

@@ -2,6 +2,7 @@ import { safeFetch } from '../../lib/safe-fetch'
 import { hasValidTwilioSignature, twilioSignedString } from '../../lib/twilio-signature'
 import type { TwilioSendMessageResponse } from './types'
 import { taggedUserId } from './identifier'
+import { ProviderSendError, sendFailure } from '../send-failure'
 
 const TWILIO_API_BASE = 'https://api.twilio.com/2010-04-01/Accounts'
 
@@ -119,8 +120,8 @@ export class TwilioWhatsAppClient {
     )
 
     if (!res.ok) {
-      const errorBody = await res.text()
-      throw new Error(`Twilio WhatsApp send failed (${res.status}): ${errorBody}`)
+      const body = await res.json().catch(() => null) as { code?: unknown } | null
+      throw new ProviderSendError(sendFailure('provider-rejected', body?.code, res.status))
     }
 
     return res.json() as Promise<TwilioSendMessageResponse>

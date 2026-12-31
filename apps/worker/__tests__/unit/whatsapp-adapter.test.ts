@@ -566,12 +566,12 @@ describe('WhatsAppAdapter', () => {
       it('maps failed → failed with error reason', async () => {
         const request = new Request('https://example.com/status', {
           method: 'POST',
-          body: JSON.stringify(makeStatusPayload('failed', [{ message: 'Message undeliverable', title: 'Error' }])),
+          body: JSON.stringify(makeStatusPayload('failed', [{ code: 131026, message: 'Message undeliverable', title: 'Error' }])),
           headers: { 'Content-Type': 'application/json' },
         })
         const result = await adapter.parseStatusWebhook(request)
         expect(result?.status).toBe('failed')
-        expect(result?.failureReason).toContain('Message undeliverable')
+        expect(result?.failureReason).toBe('delivery-failed:131026')
       })
 
       it('returns null for unknown status', async () => {

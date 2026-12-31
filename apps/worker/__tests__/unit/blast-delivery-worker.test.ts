@@ -375,7 +375,7 @@ describe('blast-delivery-worker', () => {
 
       expect(blastsService.markDeliveryFailed).toHaveBeenCalledWith(
         'del-1',
-        'No adapter available for channel: sms',
+        'not-configured',
         0,
       )
     })
@@ -397,7 +397,7 @@ describe('blast-delivery-worker', () => {
 
       expect(blastsService.markDeliveryFailed).toHaveBeenCalledWith(
         'del-1',
-        'Could not resolve subscriber identifier',
+        'recipient-unresolved',
         0,
       )
     })
@@ -430,7 +430,7 @@ describe('blast-delivery-worker', () => {
 
     it('marks delivery failed on adapter send failure', async () => {
       const mockAdapter = createMockAdapter()
-      mockAdapter.sendMessage = vi.fn().mockResolvedValue({ success: false, error: 'Network error' })
+      mockAdapter.sendMessage = vi.fn().mockResolvedValue({ success: false, error: 'provider-unreachable' })
 
       const blastsService = createMockBlastsService({
         getSendingBlasts: vi.fn().mockResolvedValue([{ id: 'blast-1', hubId: 'hub-1' }]),
@@ -451,7 +451,7 @@ describe('blast-delivery-worker', () => {
 
       expect(blastsService.markDeliveryFailed).toHaveBeenCalledWith(
         'del-1',
-        'Network error',
+        'provider-unreachable',
         0,
       )
     })
@@ -479,7 +479,7 @@ describe('blast-delivery-worker', () => {
 
       expect(blastsService.markDeliveryFailed).toHaveBeenCalledWith(
         'del-1',
-        'Boom',
+        'send-failed',
         0,
       )
     })

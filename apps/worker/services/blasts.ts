@@ -36,6 +36,7 @@ import { sealBlastSubscriber } from '../lib/crypto'
 import { messagingContactHash, canonicalSubscriberIdentifier } from '../lib/messaging-contact-hash'
 import { ServiceError } from './service-error'
 import { MessagingSuppressionService } from './messaging-suppression'
+import type { SendFailure } from '../messaging/send-failure'
 
 // ---------------------------------------------------------------------------
 // Types
@@ -947,7 +948,7 @@ export class BlastsService {
    * Mark a delivery as failed with retry scheduling.
    * If max retries exceeded, marks as permanently failed.
    */
-  async markDeliveryFailed(deliveryId: string, error: string, currentAttempts: number): Promise<void> {
+  async markDeliveryFailed(deliveryId: string, error: SendFailure, currentAttempts: number): Promise<void> {
     const decision = computeRetryDecision(currentAttempts)
 
     if (decision.permanentlyFailed) {
@@ -978,7 +979,7 @@ export class BlastsService {
   /**
    * Mark a delivery as opted out (subscriber unsubscribed mid-flight).
    */
-  async markDeliveryOptedOut(deliveryId: string, reason?: string): Promise<void> {
+  async markDeliveryOptedOut(deliveryId: string, reason?: SendFailure): Promise<void> {
     await this.db
       .update(blastDeliveries)
       .set({

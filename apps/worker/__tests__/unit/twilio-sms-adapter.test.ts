@@ -271,7 +271,7 @@ describe('TwilioSMSAdapter', () => {
       })
 
       expect(result.success).toBe(false)
-      expect(result.error).toBe('Invalid phone number')
+      expect(result.error).toBe('provider-rejected:400')
     })
 
     it('returns error on network failure', async () => {
@@ -284,7 +284,7 @@ describe('TwilioSMSAdapter', () => {
       })
 
       expect(result.success).toBe(false)
-      expect(result.error).toContain('Network timeout')
+      expect(result.error).toBe('provider-unreachable')
     })
 
     it('returns error on network failure for sendMediaMessage', async () => {
@@ -299,7 +299,7 @@ describe('TwilioSMSAdapter', () => {
       })
 
       expect(result.success).toBe(false)
-      expect(result.error).toContain('Connection reset')
+      expect(result.error).toBe('provider-unreachable')
     })
   })
 
@@ -342,7 +342,7 @@ describe('TwilioSMSAdapter', () => {
       })
 
       expect(result.success).toBe(false)
-      expect(result.error).toBe('Media URL unreachable')
+      expect(result.error).toBe('provider-rejected:400')
     })
   })
 
@@ -451,7 +451,7 @@ describe('TwilioSMSAdapter', () => {
       })
       const result = await adapter.parseStatusWebhook(request)
       expect(result?.status).toBe('failed')
-      expect(result?.failureReason).toContain('30003')
+      expect(result?.failureReason).toBe('delivery-failed:30003')
     })
 
     it('maps failed → failed', async () => {

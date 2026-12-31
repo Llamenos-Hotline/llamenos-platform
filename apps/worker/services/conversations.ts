@@ -48,6 +48,7 @@ import {
   type ConversationMessage,
   type ConversationMetadata,
 } from '@protocol/schemas/conversations'
+import type { SendFailure } from '../messaging/send-failure'
 
 const logger = createLogger('services.conversations')
 
@@ -248,7 +249,7 @@ export interface AddMessageInput {
   attachmentIds?: string[]
   externalId?: string
   status?: MessageDeliveryStatus
-  failureReason?: string
+  failureReason?: SendFailure
 }
 
 export interface MessagePagination {

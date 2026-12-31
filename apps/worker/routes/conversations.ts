@@ -27,6 +27,7 @@ import { devSurfacesEnabled } from '../lib/dev-surfaces'
 import { ServiceError } from '../services/service-error'
 import { V2RejectedError } from '../services/group-keys'
 import { toConversationResponse, toMessageResponse, type MessageContent } from '../services/conversations'
+import type { SendFailure } from '../messaging/send-failure'
 
 const logger = createLogger('routes.conversations')
 
@@ -413,7 +414,7 @@ conversations.post('/:id/messages',
     // Build the message with initial pending status
     let status: EncryptedMessage['status'] = 'pending'
     let externalId: string | undefined
-    let failureReason: string | undefined
+    let failureReason: SendFailure | undefined
 
     // The carrier is handed the plaintext on every external channel: from here on
     // the reply may reach the contact, so it must also reach the hub's record.
@@ -481,21 +482,22 @@ conversations.post('/:id/messages',
           failureReason = result.error
         }
       } catch (err) {
+        // Same invariant as above: no provider accepted this message. On a
+        // dev-surface host the delivery router substitutes the simulated
+        // provider for an unconfigured channel; anywhere else it, like an open
+        // circuit, is an honest failure.
         const errMsg = err instanceof Error ? err.message : 'Unknown error'
         const isNotConfigured = errMsg.includes('not configured') || errMsg.includes('not enabled')
-            || err instanceof CircuitOpenError
+        status = 'failed'
         if (isNotConfigured) {
-          // Same invariant as above: no provider accepted this message. On a
-          // dev-surface host the delivery router substitutes the simulated
-          // provider and this branch is never reached; anywhere else an
-          // unconfigured channel or an open circuit is an honest failure.
           logger.error(`${conv.channelType} send failed — ${errMsg}`, { conversationId: id })
-          status = 'failed'
-          failureReason = errMsg
+          failureReason = 'not-configured'
+        } else if (err instanceof CircuitOpenError) {
+          logger.error(`${conv.channelType} send failed — ${errMsg}`, { conversationId: id })
+          failureReason = 'provider-unreachable'
         } else {
           logger.error(`Failed to send outbound message via ${conv.channelType}`, err)
-          status = 'failed'
-          failureReason = errMsg
+          failureReason = 'send-failed'
         }
       }
     } else if (conv.channelType === 'web') {

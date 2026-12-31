@@ -25,6 +25,7 @@ import { getClientIp } from '../lib/client-ip'
 import { webhookAuth } from '../middleware/webhook-auth'
 import { WEBHOOK_ACCEPTANCE_SPAN_S } from '../lib/webhook-freshness'
 import { tryAutoAssign } from './auto-assign'
+import type { SendFailure } from './send-failure'
 
 const logger = createLogger('messaging')
 
@@ -628,7 +629,7 @@ async function correlateBlastDeliveryStatus(
   services: Services,
   externalId: string,
   status: import('../types').MessageDeliveryStatus,
-  failureReason?: string,
+  failureReason?: SendFailure,
 ): Promise<void> {
   try {
     const delivery = await services.blasts.findDeliveryByExternalId(externalId)
@@ -642,7 +643,7 @@ async function correlateBlastDeliveryStatus(
       case 'failed':
         await services.blasts.markDeliveryFailed(
           delivery.id,
-          failureReason ?? 'Delivery failed (provider)',
+          failureReason ?? 'delivery-failed',
           delivery.attempts,
         )
         break

@@ -301,7 +301,7 @@ describe('RCSAdapter', () => {
       })
 
       expect(result.success).toBe(false)
-      expect(result.error).toBe('Phone number not RCS capable')
+      expect(result.error).toBe('provider-rejected:400')
     })
 
     it('returns error on network failure', async () => {
@@ -314,7 +314,7 @@ describe('RCSAdapter', () => {
       })
 
       expect(result.success).toBe(false)
-      expect(result.error).toContain('OAuth token fetch failed')
+      expect(result.error).toBe('provider-unreachable')
     })
   })
 
@@ -358,7 +358,7 @@ describe('RCSAdapter', () => {
       })
 
       expect(result.success).toBe(false)
-      expect(result.error).toBe('Media URL not accessible')
+      expect(result.error).toBe('provider-rejected:400')
     })
   })
 
