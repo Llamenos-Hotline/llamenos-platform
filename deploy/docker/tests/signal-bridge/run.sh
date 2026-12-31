@@ -241,7 +241,9 @@ received() { printf '{"jsonrpc":"2.0","method":"receive","params":{"envelope":{%
 passed_on() { printf '{"jsonrpc":"2.0","method":"receive","params":{"account":"+15551234567","envelope":{"timestamp":1700000000005,%s}}}' "$1"; }
 receipt() { printf '"receiptMessage":{"when":1700000000005,"isDelivery":%s,"isRead":%s,"isViewed":%s,"timestamps":[1700000000001,1700000000002]}' "$@"; }
 TYPING='"typingMessage":{"action":"STARTED","timestamp":1700000000005}'
-DATA='"dataMessage":{"timestamp":1700000000005,"message":"hello","expiresInSeconds":0,"attachments":[{"contentType":"image/png","id":"a.png","size":4}]}'
+DATA='"dataMessage":{"timestamp":1700000000005,"message":"hello","attachments":[{"contentType":"image/png","id":"a.png","size":4}]}'
+OTHERS='"expiresInSeconds":0,"quote":{"id":1,"authorNumber":"+15550002222"},"mentions":[{"number":"+15550002222","start":0,"length":1}],"contacts":[{"phone":[{"value":"+15550002222"}]}]'
+REACTION='"reaction":{"emoji":"+","targetAuthor":"+15551234567","targetSentTimestamp":1700000000001,"isRemove":false'
 # name | what the bridge posts | what the app must get
 delivered=(
   "a delivery receipt|$(received "$(receipt true false false)")|$(passed_on "$(receipt true false false)")"
@@ -249,6 +251,8 @@ delivered=(
   "a viewed receipt with extra fields|$(received "$(receipt false false true | sed 's/}$/,"sender":"+15550001111"}/'),$DATA")|$(passed_on "$(receipt false false true)")"
   "a typing indicator|$(received "$TYPING")|$(passed_on "\"source\":\"0a1b2c3d-who\",$TYPING")"
   "a message|$(received "$DATA")|$(passed_on "$WHO,$DATA")"
+  "a message that names other people|$(received "${DATA%\}},$OTHERS}")|$(passed_on "$WHO,$DATA")"
+  "a reaction|$(received "\"dataMessage\":{\"timestamp\":1700000000005,\"message\":null,$REACTION,\"targetAuthorUuid\":\"x\"}}")|$(passed_on "\"source\":\"0a1b2c3d-who\",\"dataMessage\":{\"timestamp\":1700000000005,$REACTION}}")"
 )
 # name | status the bridge gets | what it posts
 undelivered=(
@@ -291,6 +295,9 @@ for i in "${!no_body[@]}"; do
   probe "body-$i" app signal-bridge-filter 8080 POST "${no_body[$i]}" '{"delete_account":true,"pin":"1"}'
 done
 for i in "${!send_refused[@]}"; do probe "send-$i" app signal-bridge-filter 8080 POST /v2/send "${send_refused[$i]}"; done
+REPEATED='{"number":"+15551234567","recipients":["b","c"],"recipients":["x"],"message":"twice"}'
+REBUILT='{"number":"+15551234567","recipients":["x"],"message":"twice"}'
+probe repeated app signal-bridge-filter 8080 POST /v2/send "$REPEATED"
 probe failed-send app signal-bridge-filter 8080 POST /v2/send '{"number":"+15551234567","recipients":["fail-this"],"message":"m"}'
 for i in "${!hook_allowed[@]}"; do probe "hook-$i" signal-cli signal-bridge-filter 8081 POST "${hook_allowed[$i]}" "$(received "$DATA")"; done
 for i in "${!delivered[@]}"; do
@@ -340,10 +347,12 @@ for i in "${!no_body[@]}"; do verdict "$(is_refused "body-$i" 413)" "POST ${no_b
 verdict "$([[ "$(answer failed-send | status)" == 400 && "$(answer failed-send)" != *1555* ]] && echo yes)" "a failed send answers 400 without the bridge's text"
 
 verdict "$([[ "$(answer allowed-1 | status)" == 201 && "$(answer allowed-1 | tail -n 1)" == '{"timestamp":"1700000000001"}' ]] && echo yes)" "a send answers its timestamp, without the recipients the bridge names"
+verdict "$(got bridge POST /v2/send "$REBUILT")" "a send with a repeated field arrives rebuilt, with what was checked"
 for i in "${!send_refused[@]}"; do verdict "$(is_refused "send-$i" 400)" "a send of ${send_refused[$i]} is refused"; done
 # Whatever a refusal answered, nothing refused may have arrived: the control, the readiness
-# loop's GET /v1/about, the allowed calls and the failed send are all there is.
+# loop's GET /v1/about, the allowed calls, the repeated field and the failed send are all.
 expected="$( (printf 'GET\t/v1/contacts/x\t\n'; printf 'POST\t/v2/send\t{"number":"+15551234567","recipients":["fail-this"],"message":"m"}\n'
+  printf 'POST\t/v2/send\t%s\n' "$REBUILT"
   for a in "${allowed[@]}"; do read -r method uri body <<<"$a"; printf '%s\t%s\t%s\n' "$method" "$uri" "$body"; done) | sort -u)"
 verdict "$([[ "$(cut -f1-3 "$WORK/at-bridge" | sort -u)" == "$expected" ]] && echo yes)" "nothing else reached the bridge"
 
@@ -364,5 +373,5 @@ verdict "$([[ "$(grep -c receiptMessage "$WORK/at-app")" == 3 ]] && ! grep recei
 verdict "$([[ "$(docker logs "${cid[signal-bridge-filter]}" 2>&1)" != *1555* ]] && echo yes)" "the filter logs no number"
 
 echo "$checks checks, $failures failed"
-[[ "$checks" -ge 130 ]] || { echo "::error::only $checks checks ran"; exit 2; }
+[[ "$checks" -ge 134 ]] || { echo "::error::only $checks checks ran"; exit 2; }
 [[ "$failures" == 0 ]]

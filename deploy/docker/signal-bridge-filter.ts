@@ -55,6 +55,7 @@ function parseObject(raw: string): Json | null {
 const isObject = (value: unknown): value is Json => typeof value === 'object' && value !== null && !Array.isArray(value)
 const isOptional = (value: unknown, type: 'string' | 'boolean'): boolean => value === undefined || typeof value === type
 const isTimestamp = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 0
+const pick = (value: Json, keys: string[]): Json => Object.fromEntries(keys.filter((key) => key in value).map((key) => [key, value[key]]))
 const onlyHas = (value: Json, keys: string[]): boolean => Object.keys(value).every((key) => keys.includes(key))
 
 /** The app sends no body here. The bridge would accept one: a registration PIN, `delete_account`. */
@@ -121,6 +122,8 @@ export function webhookBody(raw: string): Decision {
     forward: JSON.stringify({ jsonrpc: '2.0', method: 'receive', params: { account, envelope: { timestamp, ...kept } } }),
   })
 
+  // The app shows who is typing or reacted by account ID, or by number when that is all there is.
+  const sender = sourceUuid ?? source
   const { receiptMessage: receipt, typingMessage: typing, dataMessage } = envelope
   if (receipt !== undefined && receipt !== null) {
     if (!isObject(receipt)) return REFUSED
@@ -131,12 +134,24 @@ export function webhookBody(raw: string): Decision {
   }
   if (typing !== undefined && typing !== null) {
     if (!isObject(typing) || typeof typing.action !== 'string' || !isTimestamp(typing.timestamp)) return REFUSED
-    // The app shows who is typing by account ID, or by number when that is all there is.
-    return deliver({ source: sourceUuid ?? source, typingMessage: { action: typing.action, timestamp: typing.timestamp } })
+    return deliver({ source: sender, typingMessage: { action: typing.action, timestamp: typing.timestamp } })
   }
   if (dataMessage !== undefined && dataMessage !== null) {
     if (!isObject(dataMessage)) return REFUSED
-    return deliver({ source, sourceNumber, sourceUuid, sourceName, sourceDevice, dataMessage })
+    const { timestamp: sentAt, message, attachments, groupInfo, reaction } = dataMessage
+    if (isObject(reaction)) {
+      return deliver({ source: sender, dataMessage: { timestamp: sentAt, reaction: pick(reaction, ['emoji', 'targetAuthor', 'targetSentTimestamp', 'isRemove']) } })
+    }
+    // Not passed on: quotes, mentions and shared contacts, which name other people.
+    return deliver({
+      source, sourceNumber, sourceUuid, sourceName, sourceDevice,
+      dataMessage: {
+        timestamp: sentAt,
+        message,
+        attachments: Array.isArray(attachments) ? attachments.filter(isObject).map((a) => pick(a, ['contentType', 'id', 'size'])) : undefined,
+        groupInfo: isObject(groupInfo) ? pick(groupInfo, ['groupId', 'type']) : undefined,
+      },
+    })
   }
   // Calls, edits, stories, sync messages: the app would acknowledge them and do nothing.
   return DROPPED

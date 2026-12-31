@@ -118,6 +118,15 @@ describe('the filter keeps what SignalAdapter needs', () => {
     expect(passed).not.toContain('+15550001111')
   })
 
+  it('a reaction parses to the same thing, without the number', () => {
+    const body = posted({ dataMessage: { timestamp: 5, message: null, reaction: { emoji: '+', targetAuthor: '+15551234567', targetAuthorUuid: 'u', targetSentTimestamp: 1, isRemove: false } } })
+    const read = (text: string) => adapter.parseReaction((JSON.parse(text) as { params: Parameters<typeof adapter.parseReaction>[0] }).params)
+    const passed = forwarded(webhookBody(body))
+    expect(read(passed)).toEqual(read(body))
+    expect(JSON.parse(passed)).toMatchObject({ params: { envelope: { source: 'uuid-who' } } })
+    expect(passed).not.toContain('+15550001111')
+  })
+
   it('a send whose recipient the bridge could not reach still has its timestamp, and names nobody', () => {
     const reply = sendReply(201, JSON.stringify({ timestamp: '17', errors: { unregistered_users: ['+15550001111'] } }))
     expect(JSON.parse(reply)).toEqual({ timestamp: '17' })
