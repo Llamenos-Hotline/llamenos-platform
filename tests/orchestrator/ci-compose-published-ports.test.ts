@@ -1,9 +1,11 @@
-import { describe, it, expect } from 'vitest'
+import { afterAll, describe, it, expect } from 'vitest'
 import { chmodSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { parse as parseYaml } from 'yaml'
-import { tmpDir } from '../helpers/tmp'
+import { cleanupTmpDirs, tmpDir } from '../helpers/tmp'
 import { runShellStep } from './helpers/workflow-shell'
+
+afterAll(cleanupTmpDirs)
 
 /**
  * Docker drops a `ports:` mapping, without an error, for a container whose every
