@@ -18,8 +18,10 @@ $$;--> statement-breakpoint
 -- Signal subscriptions. The identifier is sealed, so its kind is read from how the row came to be:
 -- one a person made by messaging the hotline on Signal is filed under their account id and holds
 -- exactly one verified Signal channel. Every other Signal channel was imported by an admin, or was
--- added to the row of a phone number, and goes; a row with no other channel goes with it. An
--- opt-out is not lost: a STOP is recorded in messaging_suppressions, not on the subscriber.
+-- added to the row of a phone number, and goes; a row with no other channel goes with it. Some of
+-- those rows are the only record of an opt-out: not every earlier one is in
+-- messaging_suppressions. Deleting them messages nobody. Importing the person again files them
+-- unverified, which no blast is sent to, and subscribing by message is new consent.
 DO $$
 BEGIN
   DELETE FROM "subscribers"
