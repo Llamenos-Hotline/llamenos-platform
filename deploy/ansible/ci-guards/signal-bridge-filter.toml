@@ -1,0 +1,11 @@
+name = "Check the app reaches the Signal bridge only through its allowlist"
+run = "bash deploy/docker/tests/signal-bridge/run.sh"
+why = """
+The app and the notifier share one Signal account on one unauthenticated bridge. A
+compromised app server on the bridge's network could list its contacts, look up the
+number behind a username, or link a device to the account (#4281). Starts the real
+filter on the real docker-compose.yml networks with stubs for the bridge and the app,
+and fails if either reaches the other directly, or if the filter forwards anything but
+the calls the app makes. Needs Docker.
+"""
+scope = "deploy-config"
