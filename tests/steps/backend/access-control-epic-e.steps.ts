@@ -33,7 +33,6 @@ import {
   createContactViaApi,
   createRecordViaApi,
   linkContactToRecordViaApi,
-  listBansViaApi,
   sealBanReasonForTest,
   addHubMemberViaApi,
   seededRoleGranting,
@@ -56,6 +55,8 @@ import {
   type TestDevice,
 } from '../../identity-helpers'
 import { validateExternalUrlWithDns } from '@worker/lib/ssrf-guard'
+import type { BanListResponse, CreateBanResponse } from '@protocol/schemas/bans'
+import { expectBanCarriesNoNumber, type SentBan } from '../../helpers/ban-response-check'
 
 // ── State ──────────────────────────────────────────────────────────
 
@@ -88,6 +89,9 @@ interface EpicEState {
   /** The currently-authenticated actor for the next When step. */
   currentActorSeed?: string
   currentHubId?: string
+
+  /** What the ban step sent, to compare the server's answers with. */
+  sentBan?: SentBan
 
   pukUserSeed?: string
   pukUserPubkey?: string
@@ -769,47 +773,37 @@ Given('I am authenticated as an admin with {string} permission', async ({ reques
 
 When('I ban the phone number {string} with reason {string}', async ({ request, world }, phone: string, reason: string) => {
   const s = getS(world)
-  setLastResponse(world, await apiPost(request, `/hubs/${s.currentHubId}/bans`, { phone, encryptedReason: await sealBanReasonForTest(reason) }, s.currentActorSeed!))
+  s.sentBan = { phones: [phone], bannedBy: seedHexToPubkey(s.currentActorSeed!), encryptedReason: await sealBanReasonForTest(reason) }
+  setLastResponse(world, await apiPost(request, `/hubs/${s.currentHubId}/bans`, { phone, encryptedReason: s.sentBan.encryptedReason }, s.currentActorSeed!))
 })
 
-/** Digits that appear in the numbers these scenarios ban (last four of each, and the national number). */
-const BANNED_DIGITS = ['1234', '5678', '2125551234']
-
 Then('the ban response carries no phone number', ({ world }) => {
-  const res = getSharedState(world).lastResponse!
-  const ban = (res.data as { ban?: Record<string, unknown> }).ban
-  expect(ban).toBeDefined()
-  expect(ban).not.toHaveProperty('phone')
-  expect(Object.keys(ban!).sort()).toEqual(['bannedAt', 'bannedBy', 'encryptedReason', 'phoneHash'])
-  // phoneHash and bannedBy are hex strings of random digits: a run like "1234"
-  // appears in one by chance (~1 in 500 responses), which is not the number
-  // leaking. Their shape is pinned instead, and every other field is searched
-  // for the number's digits.
-  const { phoneHash, bannedBy, ...plainFields } = ban!
-  expect(phoneHash).toMatch(/^[0-9a-f]{128}$/)
-  expect(bannedBy).toMatch(/^[0-9a-f]{64}$/)
-  for (const digits of BANNED_DIGITS) expect(JSON.stringify(plainFields)).not.toContain(digits)
+  const { sentBan } = getS(world)
+  if (!sentBan) throw new Error('no ban was sent: there is nothing to compare the response with')
+  const { ban, ...others } = getSharedState(world).lastResponse!.data as CreateBanResponse
+  expect(others).toEqual({})
+  expectBanCarriesNoNumber(ban, sentBan)
 })
 
 When('I bulk ban phones [{string}, {string}]', async ({ request, world }, phone1: string, phone2: string) => {
   const s = getS(world)
+  s.sentBan = { phones: [phone1, phone2], bannedBy: seedHexToPubkey(s.currentActorSeed!), encryptedReason: await sealBanReasonForTest('epic-e bulk ban test') }
   setLastResponse(world, await apiPost(request, `/hubs/${s.currentHubId}/bans/bulk`, {
-    phones: [phone1, phone2],
-    encryptedReason: await sealBanReasonForTest('epic-e bulk ban test'),
+    phones: s.sentBan.phones,
+    encryptedReason: s.sentBan.encryptedReason,
   }, s.currentActorSeed!))
 })
 
 Then('the ban list carries no phone number', async ({ request, world }) => {
   const s = getS(world)
-  if (!s.currentHubId) throw new Error('no current hub: the ban list has no subject')
-  const bans = await listBansViaApi(request, s.currentHubId)
-  expect(bans.length).toBeGreaterThan(0)
-  for (const ban of bans) {
-    expect(ban).not.toHaveProperty('phone')
-    // `reason` is the helper's view of `encryptedReason` opened as the hub admin; the server sends only the sealed one.
-    expect(Object.keys(ban).sort()).toEqual(['bannedAt', 'bannedBy', 'encryptedReason', 'phoneHash', 'reason'])
-  }
-  for (const digits of BANNED_DIGITS) expect(JSON.stringify(bans)).not.toContain(digits)
+  if (!s.currentHubId || !s.sentBan) throw new Error('no ban was sent to a hub: the ban list has no subject')
+  const { status, data } = await apiGet<BanListResponse>(request, `/hubs/${s.currentHubId}/bans`)
+  expect(status).toBe(200)
+  const { bans, ...others } = data
+  expect(others).toEqual({ reentries: [] })
+  // The hub is the scenario's own, so these are its bans and no others.
+  expect(bans).toHaveLength(s.sentBan.phones.length)
+  for (const ban of bans) expectBanCarriesNoNumber(ban, s.sentBan)
 })
 
 // ── HIGH-W6: Recovery-group emergency override approver match ─────────

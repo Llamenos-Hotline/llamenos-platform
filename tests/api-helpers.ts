@@ -848,7 +848,7 @@ export interface CreateBanResult {
 }
 
 /** A ban's reason as the server stores and returns it: sealed to the hub's admins (#2191). */
-type SealedBanReasonBody = { encryptedContent: string; envelopes: Array<{ pubkey: string; ct: string; enc: string }> }
+export type SealedBanReasonBody = { encryptedContent: string; envelopes: Array<{ pubkey: string; ct: string; enc: string }> }
 
 /**
  * A hub ban's reason the way a client sends it: sealed under `LABEL_BAN_REASON` to the hub
