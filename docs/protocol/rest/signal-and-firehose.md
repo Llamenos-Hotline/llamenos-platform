@@ -97,7 +97,7 @@ Hub-scoped: `/api/hubs/:hubId/firehose/*`
 
 ### 4.42 Signal Notifications
 
-A user's Signal identifier (number or username) is known to the signal-notifier sidecar, encrypted at rest, and to nobody else. The app server holds an opaque `identifierHash` the sidecar issued under a key only the sidecar has: the app server cannot compute one, and there is no route that hands out a hashing key (#2137).
+A user's Signal identifier (number or username) is stored by the signal-notifier sidecar, encrypted at rest under a key the app server does not hold. The app server holds an opaque `identifierHash` the sidecar issued under a key only the sidecar has: the app server cannot compute one, and there is no route that hands out a hashing key (#2137).
 
 **Registering a contact** takes three steps, in this order:
 

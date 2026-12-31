@@ -400,8 +400,11 @@ The signal-notifier sidecar (`--profile signal`) has been hardened with:
 | **Audit logging** | All actions (register, unregister, match, notify, notify_failed, rate_limited) logged to `signal_audit_log` with indexed `created_at` and `identifier_hash` |
 | **Auth** | Timing-safe bearer token comparison; supports token rotation (current + previous key for zero-downtime rotation) |
 | **Registration** | HMAC-verified registration tokens with expiry check |
+| **Request size** | Bodies over 32 KB are refused (1 MB for `/match`), and identifiers over 256 characters |
 
-Signal identifiers are encrypted at rest, and hashed for the app, under keys derived from `SIGNAL_NOTIFIER_AT_REST_SECRET`. Never give that secret to the app: it is what keeps the app server from recovering the numbers.
+Signal identifiers are encrypted at rest, and hashed for the app, under keys derived from `SIGNAL_NOTIFIER_AT_REST_SECRET`. Never give that secret to the app: it is what keeps the numbers from being recovered from what the app stores. The sidecar checks at startup that it can open its stored contacts, and refuses to start with the wrong secret. To change the secret, set the old value as `SIGNAL_NOTIFIER_AT_REST_SECRET_PREVIOUS`.
+
+The sidecar and the app use the same Signal bridge (`signal-cli`), on the same network: the app needs it for Signal messaging. Keep the bridge internal: never publish its port.
 
 The sidecar connects to the same PostgreSQL instance as the main app. Ensure `SIGNAL_NOTIFIER_BEARER_TOKEN` matches between the app and sidecar configurations.
 

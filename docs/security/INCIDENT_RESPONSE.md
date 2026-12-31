@@ -151,10 +151,10 @@ The signal-notifier sidecar (port 3100) handles Signal message delivery and cont
    ORDER BY created_at DESC;
    ```
 
-3. **Assess exposure**: The sidecar is the one component that can read users' Signal identifiers, because it addresses the messages.
+3. **Assess exposure**: The sidecar stores users' Signal identifiers, and can read them because it addresses the messages.
    - If the **sidecar or `SIGNAL_NOTIFIER_AT_REST_SECRET`** is compromised, treat every registered Signal identifier as exposed and tell the people affected.
    - If only the **bearer token** is compromised, the identifiers cannot be read with it, but messages can be sent through the sidecar and identifiers checked against it. Look for unexpected `notify` and `match` rows in the audit log.
-   - If only the **app's database** is compromised, the stored hashes reveal nothing by themselves: they are made with a key the app does not hold. A compromised **app server** also holds the bearer token, so the previous point applies.
+   - If only the **app's database** is compromised, the stored hashes reveal nothing by themselves: they are made with a key the app does not hold. A compromised **app server** also holds the bearer token, so the previous point applies. It also uses the same Signal bridge as the sidecar, for Signal messaging, so treat the accounts the bridge has sent to as exposed too, and tell the people affected.
 
 4. **If the app's `HMAC_SECRET` is also compromised**: It does not affect Signal contacts. The attacker can test guessed phone numbers against the hashes the app makes itself. Rotate `HMAC_SECRET` in the app; stored hashes (ban entries, audit IP hashes) stop matching rather than being re-hashed, because the numbers are not stored. `HMAC_SECRET` only hashes (D6): rotating it does not touch provider credentials or any encrypted data. If `SERVER_KEK` is also exposed, follow [KEK_ROTATION.md](KEK_ROTATION.md): it is a re-encrypt, not a restart.
 
