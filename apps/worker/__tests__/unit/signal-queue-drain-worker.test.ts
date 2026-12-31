@@ -166,7 +166,7 @@ describe('drainSignalQueue', () => {
       id: 'm1', hubId: 'hub-1', conversationId: 'conv-1',
       recipientIdentifier: '+15550001', body: 'hi', mediaUrl: null, mediaType: null, retryCount: 0,
     })
-    const adapter = fakeAdapter(async () => ({ success: false, error: 'bridge unreachable' }))
+    const adapter = fakeAdapter(async () => ({ success: false, error: 'provider-unreachable' }))
     const resolveSignalAdapter = async () => adapter
 
     // Pass 1: still pending, retried once.
@@ -184,7 +184,7 @@ describe('drainSignalQueue', () => {
     await drainSignalQueue({ queue: queue as unknown as SignalMessageQueue, resolveSignalAdapter })
     expect(rows.get('m1')!.status).toBe('dead')
     expect(rows.get('m1')!.retryCount).toBe(maxRetries)
-    expect(rows.get('m1')!.lastError).toBe('bridge unreachable')
+    expect(rows.get('m1')!.lastError).toBe('provider-unreachable')
   })
 
   it('dead-letters a message that throws instead of returning a result', async () => {
@@ -198,7 +198,7 @@ describe('drainSignalQueue', () => {
     await drainSignalQueue({ queue: queue as unknown as SignalMessageQueue, resolveSignalAdapter: async () => adapter })
 
     expect(rows.get('m1')!.status).toBe('dead')
-    expect(rows.get('m1')!.lastError).toBe('network error')
+    expect(rows.get('m1')!.lastError).toBe('send-failed')
   })
 
   it('skips sending and reschedules when the recipient is rate limited', async () => {

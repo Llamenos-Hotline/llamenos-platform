@@ -13,6 +13,7 @@ import { receivingNumber } from '../hub-binding'
 import { hasValidVonageJwt, hasValidVonageSmsSignature, vonageSmsSignedString } from './vonage-signature'
 import type { MessageDeliveryStatus } from '../../types'
 import type { MessagingChannelType } from '@shared/types'
+import { caughtSendFailure, sendFailure } from '../send-failure'
 
 /** SMS API webhook: an inbound message, or a delivery receipt (which has `status`). */
 interface VonageSmsApiWebhook {
@@ -39,7 +40,8 @@ interface VonageMessagesWebhook {
   video?: { url: string }
   file?: { url: string }
   status?: string
-  error?: { title?: string; detail?: string }
+  /** `title` is the Messages API's error number, as a number or a string. */
+  error?: { title?: string | number }
   timestamp?: string
   'message-timestamp'?: never
 }
@@ -119,14 +121,13 @@ export class VonageSMSAdapter implements MessagingAdapter {
     const status = data.status === undefined ? undefined : DELIVERY_STATUSES[data.status]
     if (!status) return null
 
-    const failureReason = isMessagesApi(data)
-      ? data.error?.detail ?? data.error?.title
-      : data['err-code'] && `Vonage error ${data['err-code']}`
     return {
       externalId: isMessagesApi(data) ? data.message_uuid : data.messageId,
       status,
       timestamp: data['message-timestamp'] || data.timestamp || new Date().toISOString(),
-      ...(status === 'failed' && { failureReason }),
+      ...(status === 'failed' && {
+        failureReason: sendFailure('delivery-failed', isMessagesApi(data) ? data.error?.title : data['err-code']),
+      }),
     }
   }
 
@@ -179,21 +180,13 @@ export class VonageSMSAdapter implements MessagingAdapter {
         if (message && message.status === '0') {
           return { success: true, externalId: message['message-id'] }
         }
-        return {
-          success: false,
-          error: message?.['error-text'] ?? 'Vonage SMS send failed',
-        }
+        // The SMS API answers 200 and names the refusal in the message's own status.
+        return { success: false, error: sendFailure('provider-rejected', message?.status, res.status) }
       }
 
-      return {
-        success: false,
-        error: `Vonage SMS API returned ${res.status}`,
-      }
+      return { success: false, error: sendFailure('provider-rejected', res.status) }
     } catch (err) {
-      return {
-        success: false,
-        error: err instanceof Error ? err.message : 'Unknown error sending Vonage SMS',
-      }
+      return { success: false, error: caughtSendFailure(err) }
     }
   }
 
@@ -226,16 +219,10 @@ export class VonageSMSAdapter implements MessagingAdapter {
         return { success: true, externalId: data.message_uuid }
       }
 
-      const errorData = await res.json().catch(() => null) as { title?: string; detail?: string } | null
-      return {
-        success: false,
-        error: errorData?.detail ?? errorData?.title ?? `Vonage Messages API returned ${res.status}`,
-      }
+      const errorData = await res.json().catch(() => null) as { title?: unknown } | null
+      return { success: false, error: sendFailure('provider-rejected', errorData?.title, res.status) }
     } catch (err) {
-      return {
-        success: false,
-        error: err instanceof Error ? err.message : 'Unknown error sending Vonage media message',
-      }
+      return { success: false, error: caughtSendFailure(err) }
     }
   }
 
@@ -283,7 +270,6 @@ interface VonageSMSResponse {
   messages?: Array<{
     status: string
     'message-id'?: string
-    'error-text'?: string
   }>
 }
 

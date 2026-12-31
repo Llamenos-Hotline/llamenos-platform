@@ -134,7 +134,7 @@ describe('BlastDeliveryWorker', () => {
     startBlastWorker(deps)
     await vi.advanceTimersByTimeAsync(5000)
 
-    expect(markFailed).toHaveBeenCalledWith('del-3', expect.stringContaining('No adapter'), 0)
+    expect(markFailed).toHaveBeenCalledWith('del-3', 'not-configured', 0)
   })
 
   it('marks delivery failed when identifier cannot be resolved', async () => {
@@ -154,7 +154,7 @@ describe('BlastDeliveryWorker', () => {
     startBlastWorker(deps)
     await vi.advanceTimersByTimeAsync(5000)
 
-    expect(markFailed).toHaveBeenCalledWith('del-4', expect.stringContaining('resolve subscriber'), 0)
+    expect(markFailed).toHaveBeenCalledWith('del-4', 'recipient-unresolved', 0)
   })
 
   it('marks delivery failed when adapter throws', async () => {
@@ -177,7 +177,7 @@ describe('BlastDeliveryWorker', () => {
     startBlastWorker(deps)
     await vi.advanceTimersByTimeAsync(5000)
 
-    expect(markFailed).toHaveBeenCalledWith('del-5', 'Connection refused', 1)
+    expect(markFailed).toHaveBeenCalledWith('del-5', 'send-failed', 1)
   })
 
   it('marks delivery failed when adapter returns success:false', async () => {
@@ -190,7 +190,7 @@ describe('BlastDeliveryWorker', () => {
     ])
 
     const adapter = {
-      sendMessage: vi.fn().mockResolvedValue({ success: false, error: 'Number blocked' }),
+      sendMessage: vi.fn().mockResolvedValue({ success: false, error: 'provider-rejected:21610' }),
       sendMediaMessage: vi.fn(),
     }
     ;(deps.resolveAdapter as ReturnType<typeof vi.fn>).mockResolvedValue(adapter)
@@ -200,7 +200,7 @@ describe('BlastDeliveryWorker', () => {
     startBlastWorker(deps)
     await vi.advanceTimersByTimeAsync(5000)
 
-    expect(markFailed).toHaveBeenCalledWith('del-6', 'Number blocked', 0)
+    expect(markFailed).toHaveBeenCalledWith('del-6', 'provider-rejected:21610', 0)
   })
 
   it('stops processing when blast is cancelled mid-batch', async () => {

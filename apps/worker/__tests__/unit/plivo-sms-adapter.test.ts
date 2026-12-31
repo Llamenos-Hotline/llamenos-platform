@@ -230,7 +230,7 @@ describe('PlivoSMSAdapter', () => {
       })
 
       expect(result.success).toBe(false)
-      expect(result.error).toBe('Invalid phone number')
+      expect(result.error).toBe('provider-rejected:400')
     })
 
     it('returns error on network failure', async () => {
@@ -243,7 +243,7 @@ describe('PlivoSMSAdapter', () => {
       })
 
       expect(result.success).toBe(false)
-      expect(result.error).toContain('Connection refused')
+      expect(result.error).toBe('provider-unreachable')
     })
   })
 
@@ -289,7 +289,7 @@ describe('PlivoSMSAdapter', () => {
       })
 
       expect(result.success).toBe(false)
-      expect(result.error).toBe('Media URL unreachable')
+      expect(result.error).toBe('provider-rejected:400')
     })
   })
 

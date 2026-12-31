@@ -356,7 +356,7 @@ describe('TelegramAdapter', () => {
       })
 
       expect(result.success).toBe(false)
-      expect(result.error).toContain('Invalid Telegram chat ID')
+      expect(result.error).toBe('invalid-recipient')
       expect(fetchMock).not.toHaveBeenCalled()
     })
 
@@ -375,7 +375,7 @@ describe('TelegramAdapter', () => {
       })
 
       expect(result.success).toBe(false)
-      expect(result.error).toContain('chat not found')
+      expect(result.error).toBe('provider-rejected:200')
     })
 
     it('returns error on network failure', async () => {
@@ -388,7 +388,7 @@ describe('TelegramAdapter', () => {
       })
 
       expect(result.success).toBe(false)
-      expect(result.error).toContain('Telegram unreachable')
+      expect(result.error).toBe('provider-unreachable')
     })
   })
 
@@ -457,7 +457,7 @@ describe('TelegramAdapter', () => {
       })
 
       expect(result.success).toBe(false)
-      expect(result.error).toContain('Invalid Telegram chat ID')
+      expect(result.error).toBe('invalid-recipient')
     })
   })
 

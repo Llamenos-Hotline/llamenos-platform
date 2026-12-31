@@ -359,7 +359,7 @@ describe('VonageSMSAdapter', () => {
         'message-timestamp': '2024-01-01 12:00:00',
       })
       expect(await adapter.parseStatusWebhook(json(receipt))).toMatchObject({
-        externalId: 'VON-OUT-001', status: 'failed', failureReason: 'Vonage error 5',
+        externalId: 'VON-OUT-001', status: 'failed', failureReason: 'delivery-failed:5',
       })
       expect(await adapter.deliveryTarget(json(receipt))).toEqual({ number: phoneNumber })
     })
@@ -416,7 +416,7 @@ describe('VonageSMSAdapter', () => {
       })
 
       expect(result.success).toBe(false)
-      expect(result.error).toBe('The message was invalid')
+      expect(result.error).toBe('provider-rejected:6')
     })
 
     it('returns error when API returns non-ok status', async () => {
@@ -431,7 +431,7 @@ describe('VonageSMSAdapter', () => {
       })
 
       expect(result.success).toBe(false)
-      expect(result.error).toContain('500')
+      expect(result.error).toBe('provider-rejected:500')
     })
 
     it('returns error on network failure', async () => {
@@ -444,7 +444,7 @@ describe('VonageSMSAdapter', () => {
       })
 
       expect(result.success).toBe(false)
-      expect(result.error).toContain('Network unreachable')
+      expect(result.error).toBe('provider-unreachable')
     })
   })
 
@@ -489,7 +489,7 @@ describe('VonageSMSAdapter', () => {
       })
 
       expect(result.success).toBe(false)
-      expect(result.error).toBe('Invalid media URL')
+      expect(result.error).toBe('provider-rejected:422')
     })
   })
 

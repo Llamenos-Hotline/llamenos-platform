@@ -98,7 +98,7 @@ describe('POST /conversations/:id/messages — the carrier copy is sealed to the
     expect(stored.content).toEqual({ format: 2, plaintext: 'We hear you. Help is on the way.' })
     // No provider accepted this reply, so it is not `sent` (#2551).
     expect(stored.status).toBe('failed')
-    expect(stored.failureReason).toContain('not configured')
+    expect(stored.failureReason).toBe('not-configured')
   })
 
   it('refuses a reply the hub could not keep readably before the carrier sees it, and stores nothing', async () => {

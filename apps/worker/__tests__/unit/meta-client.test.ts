@@ -54,12 +54,12 @@ describe('MetaDirectClient', () => {
       mockFetch.mockResolvedValueOnce({
         ok: false,
         status: 400,
-        text: async () => '{"error":{"message":"Invalid phone number"}}',
+        json: async () => ({ error: { message: 'Invalid phone number' } }),
       })
 
       await expect(
         client.sendTextMessage('+invalid', 'test'),
-      ).rejects.toThrow('Meta send message failed (400)')
+      ).rejects.toThrow('provider-rejected:400')
     })
 
     it('handles empty message body', async () => {

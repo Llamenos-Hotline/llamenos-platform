@@ -13,6 +13,7 @@ import type {
 import type { MessageDeliveryStatus } from '../../types'
 import type { MessagingChannelType } from '@shared/types'
 import { receivingNumber } from '../hub-binding'
+import { caughtSendFailure, sendFailure } from '../send-failure'
 
 /**
  * TwilioSMSAdapter -- Twilio SMS implementation of MessagingAdapter.
@@ -96,16 +97,10 @@ export class TwilioSMSAdapter implements MessagingAdapter {
         return { success: true, externalId: data.sid }
       }
 
-      const errorData = await res.json().catch(() => null) as { message?: string } | null
-      return {
-        success: false,
-        error: errorData?.message ?? `Twilio SMS API returned ${res.status}`,
-      }
+      const errorData = await res.json().catch(() => null) as { code?: unknown } | null
+      return { success: false, error: sendFailure('provider-rejected', errorData?.code, res.status) }
     } catch (err) {
-      return {
-        success: false,
-        error: err instanceof Error ? err.message : 'Unknown error sending Twilio SMS',
-      }
+      return { success: false, error: caughtSendFailure(err) }
     }
   }
 
@@ -124,16 +119,10 @@ export class TwilioSMSAdapter implements MessagingAdapter {
         return { success: true, externalId: data.sid }
       }
 
-      const errorData = await res.json().catch(() => null) as { message?: string } | null
-      return {
-        success: false,
-        error: errorData?.message ?? `Twilio SMS API returned ${res.status}`,
-      }
+      const errorData = await res.json().catch(() => null) as { code?: unknown } | null
+      return { success: false, error: sendFailure('provider-rejected', errorData?.code, res.status) }
     } catch (err) {
-      return {
-        success: false,
-        error: err instanceof Error ? err.message : 'Unknown error sending Twilio MMS',
-      }
+      return { success: false, error: caughtSendFailure(err) }
     }
   }
 
@@ -205,8 +194,6 @@ export class TwilioSMSAdapter implements MessagingAdapter {
 
       const messageSid = (form.get('MessageSid') as string) || ''
       const messageStatus = (form.get('MessageStatus') as string) || ''
-      const errorCode = form.get('ErrorCode') as string | null
-      const errorMessage = form.get('ErrorMessage') as string | null
 
       if (!messageSid || !messageStatus) {
         return null
@@ -231,9 +218,7 @@ export class TwilioSMSAdapter implements MessagingAdapter {
         externalId: messageSid,
         status,
         timestamp: new Date().toISOString(),
-        failureReason: status === 'failed' && (errorMessage || errorCode)
-          ? `${errorCode || 'ERR'}: ${errorMessage || 'Message delivery failed'}`
-          : undefined,
+        failureReason: status === 'failed' ? sendFailure('delivery-failed', form.get('ErrorCode')) : undefined,
       }
     } catch {
       return null

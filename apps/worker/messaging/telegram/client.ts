@@ -1,3 +1,8 @@
+/** What a send returns. A refusal is Telegram's error number only: its description can quote the chat. */
+export type TelegramSendOutcome =
+  | { ok: true; result?: TelegramMessage }
+  | { ok: false; result?: never; errorCode: number }
+
 /**
  * TelegramBotClient — HTTP client for the Telegram Bot API.
  *
@@ -30,7 +35,7 @@ export class TelegramBotClient {
   async sendMessage(
     chatId: number | string,
     text: string,
-  ): Promise<{ ok: boolean; result?: TelegramMessage; error?: string }> {
+  ): Promise<TelegramSendOutcome> {
     const res = await safeFetch(`${this.baseUrl}/sendMessage`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -39,7 +44,7 @@ export class TelegramBotClient {
 
     const data = await res.json() as TelegramSendMessageResponse
     if (!data.ok) {
-      return { ok: false, error: data.description ?? `HTTP ${res.status}` }
+      return { ok: false, errorCode: data.error_code ?? res.status }
     }
     return { ok: true, result: data.result }
   }
@@ -54,7 +59,7 @@ export class TelegramBotClient {
     chatId: number | string,
     photo: string,
     caption?: string,
-  ): Promise<{ ok: boolean; result?: TelegramMessage; error?: string }> {
+  ): Promise<TelegramSendOutcome> {
     const body: Record<string, unknown> = { chat_id: chatId, photo }
     if (caption) body.caption = caption
 
@@ -66,7 +71,7 @@ export class TelegramBotClient {
 
     const data = await res.json() as TelegramSendMessageResponse
     if (!data.ok) {
-      return { ok: false, error: data.description ?? `HTTP ${res.status}` }
+      return { ok: false, errorCode: data.error_code ?? res.status }
     }
     return { ok: true, result: data.result }
   }
@@ -80,7 +85,7 @@ export class TelegramBotClient {
   async sendVoice(
     chatId: number | string,
     voiceUrl: string,
-  ): Promise<{ ok: boolean; result?: TelegramMessage; error?: string }> {
+  ): Promise<TelegramSendOutcome> {
     const res = await safeFetch(`${this.baseUrl}/sendVoice`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -89,7 +94,7 @@ export class TelegramBotClient {
 
     const data = await res.json() as TelegramSendMessageResponse
     if (!data.ok) {
-      return { ok: false, error: data.description ?? `HTTP ${res.status}` }
+      return { ok: false, errorCode: data.error_code ?? res.status }
     }
     return { ok: true, result: data.result }
   }
@@ -102,7 +107,7 @@ export class TelegramBotClient {
     chatId: number | string,
     documentUrl: string,
     caption?: string,
-  ): Promise<{ ok: boolean; result?: TelegramMessage; error?: string }> {
+  ): Promise<TelegramSendOutcome> {
     const body: Record<string, unknown> = { chat_id: chatId, document: documentUrl }
     if (caption) body.caption = caption
 
@@ -114,7 +119,7 @@ export class TelegramBotClient {
 
     const data = await res.json() as TelegramSendMessageResponse
     if (!data.ok) {
-      return { ok: false, error: data.description ?? `HTTP ${res.status}` }
+      return { ok: false, errorCode: data.error_code ?? res.status }
     }
     return { ok: true, result: data.result }
   }

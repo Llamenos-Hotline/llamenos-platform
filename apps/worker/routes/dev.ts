@@ -1183,7 +1183,7 @@ dev.post('/test-simulate/delivery-status', async (c) => {
     externalId: message.externalId,
     status: body.status,
     timestamp: new Date().toISOString(),
-    failureReason: body.status === 'failed' ? 'Simulated failure' : undefined,
+    failureReason: body.status === 'failed' ? 'delivery-failed' : undefined,
   })
 
   return c.json({ ok: true })
@@ -1375,7 +1375,7 @@ dev.post('/test-simulate/signal-queue/mark-failed', async (c) => {
   const denied = simulationGuard(c)
   if (denied) return denied
 
-  const body = await c.req.json().catch(() => ({})) as { messageId?: string; error?: string }
+  const body = await c.req.json().catch(() => ({})) as { messageId?: string }
   if (!body.messageId) {
     return c.json({ error: 'messageId is required' }, 400)
   }
@@ -1386,7 +1386,7 @@ dev.post('/test-simulate/signal-queue/mark-failed', async (c) => {
     return c.json({ error: 'Message not found' }, 404)
   }
 
-  await queue.markFailed(body.messageId, body.error ?? 'Simulated send failure', before.retryCount)
+  await queue.markFailed(body.messageId, 'provider-unreachable', before.retryCount)
 
   const [after] = await getDb().select().from(signalMessageQueue).where(eq(signalMessageQueue.id, body.messageId))
   return c.json({

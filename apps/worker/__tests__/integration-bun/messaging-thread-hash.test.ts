@@ -34,7 +34,7 @@
 // pg-array-patch must be imported before any schema is loaded.
 import '../../db/pg-array-patch'
 
-import { afterAll, beforeAll, describe, expect, it, mock, vi } from 'bun:test'
+import { afterAll, afterEach, beforeAll, describe, expect, it, mock, vi } from 'bun:test'
 import { spawnSync } from 'node:child_process'
 import postgres from 'postgres'
 import { Hono } from 'hono'
@@ -42,7 +42,7 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { x25519 } from '@noble/curves/ed25519.js'
 import { bytesToHex } from '@shared/encoding'
-import { eq } from 'drizzle-orm'
+import { and, eq } from 'drizzle-orm'
 import * as schema from '../../db/schema'
 import { createServices, type Services } from '../../services'
 import { banHash, hashPhone } from '../../lib/crypto'
@@ -52,6 +52,11 @@ import type { AppEnv } from '../../types'
 import type { MessagingAdapter, IncomingMessage } from '../../messaging/adapter'
 import { guardOutbound, SUPPRESSED_SEND_ERROR } from '../../messaging/suppression-guard'
 import { processBlastBatch } from '../../lib/blast-delivery-worker'
+import { drainSignalQueue } from '../../lib/signal-queue-drain-worker'
+import { SignalAdapter } from '../../messaging/signal/adapter'
+import { SignalMessageQueue } from '../../messaging/signal/queue'
+import { TwilioSMSAdapter } from '../../messaging/sms/twilio'
+import { CRYPTO_FORMAT_V2 } from '@protocol/crypto-format'
 import { foundThreadHub } from '../helpers/hub-founder'
 import { assignChannel } from '../../services/hub-numbers'
 import { requireDatabaseUrl } from '../helpers/database-url'
@@ -660,5 +665,130 @@ describe('an opt-out is a fact about the identifier, not a subscriber row (#2286
     expect(providerSend).not.toHaveBeenCalled()
     const [after] = (await services.blasts.getDeliveries(blast.id)).deliveries.filter((d) => d.id === queued!.id)
     expect(after).toMatchObject({ status: 'opted_out', error: SUPPRESSED_SEND_ERROR })
+  })
+})
+
+describe("a provider's response body never reaches storage (#4260)", () => {
+  /** Stands for anything a provider might quote back. */
+  const MARKER = 'QUOTED-BY-PROVIDER'
+  const realFetch = globalThis.fetch
+  const answer = (status: number, body: unknown) => new Response(JSON.stringify(body), { status })
+  const providerAnswers = (respond: () => Response) => {
+    globalThis.fetch = (async () => respond()) as unknown as typeof fetch
+  }
+  afterEach(() => {
+    globalThis.fetch = realFetch
+    inboundAdapter = null
+  })
+
+  /** A real Twilio adapter whose every send is refused with a body that quotes the marker. */
+  const refusingTwilio = () => {
+    providerAnswers(() => answer(400, { code: 21211, message: MARKER, more_info: MARKER, status: 400 }))
+    return new TwilioSMSAdapter('AC-test', 'token', '+15551234567')
+  }
+
+  /** Posts a Twilio status callback to the router, through the real adapter's parser. */
+  async function failureReceipt(externalId: string): Promise<void> {
+    const adapter = new TwilioSMSAdapter('AC-test', 'token', '+15551234567')
+    adapter.validateWebhook = async () => true
+    adapter.deliveryTarget = async () => ({})
+    inboundAdapter = adapter
+    const { default: messaging } = await import('../../messaging/router')
+    const app = new Hono<AppEnv>()
+    app.use('*', async (c, next) => {
+      c.set('services', services)
+      c.env = { ADMIN_DECRYPTION_PUBKEY, HMAC_SECRET, SERVER_KEK, BAN_HASH_KEY, MESSAGING_HASH_KEY } as unknown as AppEnv['Bindings']
+      await next()
+    })
+    app.route('/api/messaging', messaging)
+    // The router correlates a receipt with blast deliveries after it answers.
+    const afterResponse: Promise<unknown>[] = []
+    const res = await app.request('/api/messaging/sms/webhook', {
+      method: 'POST',
+      body: new URLSearchParams({ MessageSid: externalId, MessageStatus: 'undelivered', ErrorCode: '30003', ErrorMessage: MARKER }),
+    }, undefined, {
+      waitUntil: (task: Promise<unknown>) => { afterResponse.push(task) },
+      passThroughOnException: () => {},
+      props: {},
+    })
+    expect(res.status, await res.clone().text()).toBe(200)
+    await Promise.all(afterResponse)
+  }
+
+  async function sendingBlast(sender: string): Promise<{ blastId: string; deliveryId: string }> {
+    await webhook(HUB_X, 'JOIN', sender)
+    const blast = await services.blasts.createBlast({
+      hubId: HUB_X, name: sender, content: { text: 'hello' }, targetChannels: ['sms'], createdBy: 'test',
+    })
+    await fresh.db.update(schema.blasts).set({ status: 'sending', sentAt: new Date() }).where(eq(schema.blasts.id, blast.id))
+    await services.blasts.expandBlast(blast.id)
+    const [subscriber] = await fresh.db.select().from(schema.subscribers).where(and(
+      eq(schema.subscribers.hubId, HUB_X),
+      eq(schema.subscribers.identifierHash, messagingContactHash(sender, HUB_X, MESSAGING_HASH_KEY)),
+    ))
+    const delivery = (await services.blasts.getDeliveries(blast.id)).deliveries.find((d) => d.subscriberId === subscriber!.id)!
+    return { blastId: blast.id, deliveryId: delivery.id }
+  }
+
+  const deliveryRow = async (id: string) =>
+    (await fresh.db.select().from(schema.blastDeliveries).where(eq(schema.blastDeliveries.id, id)))[0]!
+
+  it('a refused blast delivery, then a failure receipt for one that was accepted', async () => {
+    const refused = await sendingBlast('+15550101111')
+    await processBlastBatch({
+      blastsService: services.blasts,
+      messagingConfigService: services.messagingConfig,
+      resolveAdapter: async () => refusingTwilio(),
+      resolveIdentifier: (id) => services.blasts.resolveSubscriberIdentifier(id),
+    }, refused.blastId, HUB_X)
+    expect((await deliveryRow(refused.deliveryId)).error).toBe('provider-rejected:21211')
+
+    // Unique per run: the router remembers a delivery it has seen.
+    const sid = `SM-${crypto.randomUUID()}`
+    await services.blasts.markDeliverySent(refused.deliveryId, sid)
+    await failureReceipt(sid)
+    expect((await deliveryRow(refused.deliveryId)).error).toBe('delivery-failed:30003')
+
+    expect(await dumpDatabase()).not.toContain(MARKER)
+  })
+
+  it('a failure receipt for a conversation reply', async () => {
+    await webhook(HUB_A, 'need help', '+15550101222')
+    const [conversation] = await fresh.db.select().from(schema.conversations)
+      .where(eq(schema.conversations.contactIdentifierHash, messagingContactHash('+15550101222', HUB_A, MESSAGING_HASH_KEY)))
+    const sid = `SM-${crypto.randomUUID()}`
+    const message = await services.conversations.addMessage({
+      conversationId: conversation!.id,
+      direction: 'outbound',
+      authorPubkey: 'a'.repeat(64),
+      externalId: sid,
+      status: 'sent',
+      content: { format: CRYPTO_FORMAT_V2, plaintext: 'on my way' },
+    })
+
+    await failureReceipt(sid)
+
+    const [row] = await fresh.db.select().from(schema.messages).where(eq(schema.messages.id, message.id))
+    expect(row).toMatchObject({ status: 'failed', failureReason: 'delivery-failed:30003' })
+    expect(await dumpDatabase()).not.toContain(MARKER)
+  })
+
+  it('a refused Signal send in the retry queue', async () => {
+    providerAnswers(() => answer(500, { error: MARKER }))
+    const queue = new SignalMessageQueue(fresh.db, HMAC_SECRET, SERVER_KEK)
+    const id = await queue.enqueue({
+      hubId: HUB_A, conversationId: 'conv-4260', recipientIdentifier: '+15550101333', body: 'hello',
+    })
+
+    await drainSignalQueue({
+      queue,
+      resolveSignalAdapter: async () => new SignalAdapter({
+        bridgeUrl: 'http://bridge.internal', bridgeApiKey: 'k', webhookSecret: 's', registeredNumber: '+15551234567',
+      }),
+    })
+
+    const [row] = await fresh.db.select().from(schema.signalMessageQueue).where(eq(schema.signalMessageQueue.id, id))
+    expect(row!.lastError).toBe('provider-rejected:500')
+    expect(await dumpDatabase()).not.toContain(MARKER)
   })
 })

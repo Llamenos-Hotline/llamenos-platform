@@ -22,6 +22,7 @@ import { createLogger } from '../../lib/logger'
 import { MetaDirectClient } from './meta-client'
 import { userIdIdentifier } from './identifier'
 import { TwilioWhatsAppClient } from './twilio-client'
+import { caughtSendFailure, sendFailure } from '../send-failure'
 
 /** Union type for the underlying client */
 type WhatsAppClient = MetaDirectClient | TwilioWhatsAppClient
@@ -183,10 +184,7 @@ export class WhatsAppAdapter implements MessagingAdapter {
         externalId: res.sid,
       }
     } catch (err) {
-      return {
-        success: false,
-        error: err instanceof Error ? err.message : String(err),
-      }
+      return { success: false, error: caughtSendFailure(err) }
     }
   }
 
@@ -220,10 +218,7 @@ export class WhatsAppAdapter implements MessagingAdapter {
         externalId: res.sid,
       }
     } catch (err) {
-      return {
-        success: false,
-        error: err instanceof Error ? err.message : String(err),
-      }
+      return { success: false, error: caughtSendFailure(err) }
     }
   }
 
@@ -433,9 +428,7 @@ export class WhatsAppAdapter implements MessagingAdapter {
         timestamp: status.timestamp
           ? new Date(parseInt(status.timestamp, 10) * 1000).toISOString()
           : new Date().toISOString(),
-        failureReason: normalizedStatus === 'failed' && status.errors?.length
-          ? status.errors[0].message || status.errors[0].title
-          : undefined,
+        failureReason: normalizedStatus === 'failed' ? sendFailure('delivery-failed', status.errors?.[0]?.code) : undefined,
       }
     } catch {
       return null
@@ -452,8 +445,6 @@ export class WhatsAppAdapter implements MessagingAdapter {
 
       const messageSid = (form.get('MessageSid') as string) || ''
       const messageStatus = (form.get('MessageStatus') as string) || ''
-      const errorCode = form.get('ErrorCode') as string | null
-      const errorMessage = form.get('ErrorMessage') as string | null
 
       if (!messageSid || !messageStatus) return null
 
@@ -475,9 +466,7 @@ export class WhatsAppAdapter implements MessagingAdapter {
         externalId: messageSid,
         status,
         timestamp: new Date().toISOString(),
-        failureReason: status === 'failed' && (errorMessage || errorCode)
-          ? `${errorCode || 'ERR'}: ${errorMessage || 'Message delivery failed'}`
-          : undefined,
+        failureReason: status === 'failed' ? sendFailure('delivery-failed', form.get('ErrorCode')) : undefined,
       }
     } catch {
       return null
