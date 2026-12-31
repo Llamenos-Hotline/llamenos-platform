@@ -24,7 +24,8 @@
  *     `oven/bun:` text in a shape the parser does not recognise fails the
  *     guard rather than passing silently (docs/ holds historical prose and
  *     is exempt; comment lines are prose, not pins);
- *   * the telephony wire scripts' BUN_IMAGE and scripts/update-image-digests.sh's
+ *   * the Compose files' and the Ansible Signal role's `image: oven/bun:`, the
+ *     telephony wire scripts' BUN_IMAGE and scripts/update-image-digests.sh's
  *     oven/bun tags must agree too (Dockerfile.ci-base installs with install.sh,
  *     so its Bun is install.sh's pin).
  *
@@ -106,6 +107,10 @@ const OTHER_PIN_FILES = [
   'deploy/docker/tests/telephony/run-asterisk-wire.sh',
   'deploy/docker/tests/telephony/run-freeswitch-wire.sh',
   'scripts/update-image-digests.sh',
+  // signal-bridge-filter runs the Bun image as it is, with its one source file mounted (#4281).
+  'deploy/docker/docker-compose.yml',
+  'deploy/docker/docker-compose.dev.yml',
+  'deploy/ansible/roles/llamenos-signal/templates/compose/signal.j2',
 ]
 
 /**
@@ -116,6 +121,7 @@ const OTHER_PIN_FILES = [
 const FROM_SHAPE = /^FROM\s+(?:--platform=\S+\s+)?(?:docker\.io\/(?:library\/)?)?oven\/bun:/
 const ARG_SHAPE = /^\s*ARG\s+[A-Za-z_]\w*=["']?(?:docker\.io\/(?:library\/)?)?oven\/bun:/
 const BUN_IMAGE_SHAPE = /\bBUN_IMAGE=["'](?:docker\.io\/(?:library\/)?)?oven\/bun:/
+const COMPOSE_SHAPE = /^\s*image:\s+oven\/bun:/
 const LISTED_SHAPE = /^\s*["'](?:docker\.io\/(?:library\/)?)?oven\/bun:[^"']+["'],?\s*$/
 const OVEN_REF = /(?:docker\.io\/(?:library\/)?)?oven\/bun:([^\s"'@]+)(?:@sha256:([0-9a-f]{64}))?/g
 
@@ -132,7 +138,7 @@ function imageRefs(file: string, text: string): { refs: ImageRef[]; unaccounted:
   const unaccounted: string[] = []
   text.split('\n').forEach((line, i) => {
     if (!line.includes('oven/bun:') || isComment(line)) return
-    const known = FROM_SHAPE.test(line) || ARG_SHAPE.test(line) || BUN_IMAGE_SHAPE.test(line) || LISTED_SHAPE.test(line)
+    const known = FROM_SHAPE.test(line) || ARG_SHAPE.test(line) || BUN_IMAGE_SHAPE.test(line) || COMPOSE_SHAPE.test(line) || LISTED_SHAPE.test(line)
     const matches = known ? [...line.matchAll(OVEN_REF)] : []
     if (matches.length === 0) {
       unaccounted.push(`${file}:${i + 1}: ${line.trim()}`)

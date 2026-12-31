@@ -4,12 +4,13 @@
  * The app and the notifier share one Signal account on one bridge, whose API has no
  * authentication and answers "which number is behind this username", "list the contacts"
  * and "link a device". So the bridge is on a network the app is not on, and
- * `signal-bridge-filter` (Caddyfile.signal-bridge) is the only thing on both.
+ * `signal-bridge-filter` (signal-bridge-filter.ts) is the only thing on both.
  *
  * What this pins, without starting anything:
  *   1. in every stack that runs the bridge, no network is shared by the app and the
  *      bridge, and nothing but the filter and the notifier shares one with the bridge;
- *   2. the filter forwards exactly ALLOWED, and refuses the rest;
+ *   2. the filter forwards exactly ALLOWED, and what it rebuilds still means the same to
+ *      SignalAdapter;
  *   3. every call apps/worker makes to a bridge is either in ALLOWED or in REFUSED with
  *      the reason, so a new call is a decision and not a 404 found in production.
  *
@@ -17,9 +18,12 @@
  * real networks and the real filter against stubs.
  */
 import { describe, expect, it } from 'vitest'
+import { spawnSync } from 'node:child_process'
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join, relative, resolve } from 'node:path'
 import { parse } from 'yaml'
+import { SignalAdapter } from '../../../apps/worker/messaging/signal/adapter'
+import { ROUTES, registerBody, sendBody, sendReply, webhookBody, type Decision, type Route } from '../signal-bridge-filter'
 
 const ROOT = resolve(__dirname, '../../..')
 const read = (rel: string) => readFileSync(join(ROOT, rel), 'utf8')
@@ -58,68 +62,80 @@ const REFUSED: Record<string, string> = {
 
 const WEBHOOK = { method: 'POST', uri: '^/api/messaging/signal/webhook(\\?hub=[0-9a-z][0-9a-z-]{0,63})?$' }
 
-interface Site {
-  matchers: Map<string, { method: string; uri: string }>
-  /** Matcher name of each `handle`, in order; '' for the catch-all. */
-  handles: Array<{ matcher: string; body: string }>
-}
-
-/** One `:port { ... }` block of the filter's Caddyfile. Throws on a shape it does not know. */
-function site(caddyfile: string, port: string): Site {
-  const text = caddyfile.replace(/^\s*#.*$/gm, '')
-  const block = new RegExp(`^${port} \\{\\n([\\s\\S]*?)^\\}`, 'm').exec(text)?.[1]
-  if (!block) throw new Error(`no ${port} site in the filter's Caddyfile`)
-  const matchers: Site['matchers'] = new Map()
-  const handles: Site['handles'] = []
-  const rest = block
-    .replace(/^\t@(\w+) \{\n\t\tmethod (\w+)\n\t\tvars_regexp \{uri\} (\S+)\n\t\}$/gm, (_m, name: string, method: string, uri: string) => {
-      matchers.set(name, { method, uri })
-      return ''
-    })
-    .replace(/^\thandle(?: @(\w+))? \{\n([\s\S]*?)^\t\}$/gm, (_m, matcher: string | undefined, body: string) => {
-      handles.push({ matcher: matcher ?? '', body })
-      return ''
-    })
-  // Anything left over is a directive this test would otherwise silently not judge.
-  if (rest.trim() !== '') throw new Error(`unrecognised directives in the ${port} site: ${rest.trim()}`)
-  return { matchers, handles }
-}
-
-/** The rules of a site that forward anything, as `METHOD regex`. */
-function forwarded(s: Site): string[] {
-  return s.handles.filter((h) => h.body.includes('reverse_proxy')).map((h) => {
-    const rule = s.matchers.get(h.matcher)
-    return rule ? `${rule.method} ${rule.uri}` : 'ANYTHING'
-  }).sort()
-}
-
-const FILTER = 'deploy/docker/Caddyfile.signal-bridge'
-
 describe('the filter forwards the allowlist and nothing else', () => {
-  const app = site(read(FILTER), ':8080')
-  const bridge = site(read(FILTER), ':8081')
+  const rules = (routes: Route[]) => routes.map((r) => `${r.method} ${r.uri.source.replaceAll('\\/', '/')}`).sort()
 
   it('app -> bridge: exactly the allowed calls', () => {
     const want = Object.entries(ALLOWED).map(([route, uri]) => `${route.split(' ')[0]} ${uri}`).sort()
-    expect(forwarded(app)).toEqual(want)
+    expect(rules(ROUTES.appToBridge)).toEqual(want)
   })
 
   it('bridge -> app: the Signal webhook only', () => {
-    expect(forwarded(bridge)).toEqual([`${WEBHOOK.method} ${WEBHOOK.uri}`])
+    expect(rules(ROUTES.bridgeToApp)).toEqual([`${WEBHOOK.method} ${WEBHOOK.uri}`])
+  })
+})
+
+/** What SignalAdapter really sends and reads, through the filter: signal-bridge/run.sh has the refusals. */
+describe('the filter keeps what SignalAdapter needs', () => {
+  const adapter = new SignalAdapter({
+    bridgeUrl: 'http://signal-bridge-filter:8080', bridgeApiKey: 'k', webhookSecret: 'w', registeredNumber: '+15551234567',
+  } as ConstructorParameters<typeof SignalAdapter>[0])
+  const forwarded = (decision: Decision): string => {
+    if (!('forward' in decision) || decision.forward === null) throw new Error(`not forwarded: ${JSON.stringify(decision)}`)
+    return decision.forward
+  }
+  const who = { source: '+15550001111', sourceNumber: '+15550001111', sourceUuid: 'uuid-who', sourceName: 'Some Name', sourceDevice: 2 }
+  const posted = (envelope: object) =>
+    JSON.stringify({ jsonrpc: '2.0', method: 'receive', params: { envelope: { ...who, timestamp: 5, ...envelope }, account: '+15551234567' } })
+  const asRequest = (body: string) => new Request('http://app/api/messaging/signal/webhook', { method: 'POST', body })
+  const events = async (body: string) => adapter.splitDelivery(asRequest(body))
+
+  it.each([
+    ['delivered', { isDelivery: true, isRead: false, isViewed: false }],
+    ['read', { isDelivery: false, isRead: true, isViewed: false }],
+    ['read', { isDelivery: false, isRead: false, isViewed: true }],
+  ])('a receipt still marks its messages %s', async (status, flags) => {
+    const body = posted({ receiptMessage: { when: 5, timestamps: [1, 2], ...flags } })
+    const [before] = await events(body)
+    const [after] = await events(forwarded(webhookBody(body)))
+    expect(await adapter.parseStatusWebhook(after.clone())).toEqual(await adapter.parseStatusWebhook(before.clone()))
+    expect((await adapter.parseStatusWebhook(after.clone())).map((u) => [u.externalId, u.status])).toEqual([['1', status], ['2', status]])
+    expect(await adapter.deliveryTarget(after)).toEqual(await adapter.deliveryTarget(before))
   })
 
-  it.each([['app -> bridge', app], ['bridge -> app', bridge]])('%s: the last handler refuses whatever matched nothing', (_label, s) => {
-    const last = s.handles.at(-1)
-    expect(last?.matcher).toBe('')
-    expect(last?.body.trim()).toMatch(/^respond ".*" 404$/)
+  it('a message parses to the same thing', async () => {
+    const body = posted({ dataMessage: { timestamp: 5, message: 'hi', groupInfo: { groupId: 'g', type: 'DELIVER' }, attachments: [{ contentType: 'image/png', id: 'a', size: 1 }] } })
+    const [before] = await events(body)
+    const [after] = await events(forwarded(webhookBody(body)))
+    expect(await adapter.parseIncomingMessage(after)).toEqual(await adapter.parseIncomingMessage(before))
   })
 
-  it('sees a widened allowlist (the parser is not blind)', () => {
-    const text = read(FILTER)
-    const wider = text.replace('\thandle {\n', '\t@contacts {\n\t\tmethod GET\n\t\tvars_regexp {uri} ^/v1/contacts\n\t}\n\thandle @contacts {\n\t\treverse_proxy signal-cli:8080\n\t}\n\n\thandle {\n')
-    expect(forwarded(site(wider, ':8080'))).toContain('GET ^/v1/contacts')
-    expect(forwarded(site(text.replace('respond "Not allowed by the Signal bridge filter" 404', 'reverse_proxy signal-cli:8080'), ':8080'))).toContain('ANYTHING')
-    expect(() => site(text.replace(':8080 {\n', ':8080 {\n\treverse_proxy signal-cli:8080\n'), ':8080')).toThrow(/unrecognised/)
+  it('a typing indicator parses to the same thing, without the number', async () => {
+    const body = posted({ typingMessage: { action: 'STARTED', timestamp: 5 } })
+    const read = (text: string) => adapter.parseTypingIndicator((JSON.parse(text) as { params: Parameters<typeof adapter.parseTypingIndicator>[0] }).params)
+    const passed = forwarded(webhookBody(body))
+    expect(read(passed)).toEqual(read(body))
+    expect(passed).not.toContain('+15550001111')
+  })
+
+  it('a send whose recipient the bridge could not reach still has its timestamp, and names nobody', () => {
+    const reply = sendReply(201, JSON.stringify({ timestamp: '17', errors: { unregistered_users: ['+15550001111'] } }))
+    expect(JSON.parse(reply)).toEqual({ timestamp: '17' })
+    expect(sendReply(400, '{"error":"+15550001111","timestamp":"17"}')).toBe('')
+    expect(sendReply(201, '{"timestamp":"+15550001111"}')).toBe('')
+  })
+
+  it.each([
+    ['text', { message: 'm' }],
+    ['a picture', { message: 'm', base64_attachments: ['data:image/png;base64,AA=='] }],
+    ['a picture with no text', { base64_attachments: ['data:image/svg+xml;base64,AAAA'] }],
+  ])('sends %s unchanged', (_label, content) => {
+    const body = JSON.stringify({ number: '+15551234567', recipients: ['+15550001111'], ...content })
+    expect(forwarded(sendBody(body))).toBe(body)
+  })
+
+  it.each([[{ use_voice: false }], [{ use_voice: true, captcha: 'signalcaptcha://x' }]])('registers with %j unchanged', (body) => {
+    expect(forwarded(registerBody(JSON.stringify(body)))).toBe(JSON.stringify(body))
   })
 })
 
@@ -239,7 +255,7 @@ describe('no network is shared by the app and the bridge', () => {
   })
 
   it('Ansible installs the same allowlist file', () => {
-    expect(read('deploy/ansible/roles/llamenos-signal/tasks/main.yml')).toContain('/../../../docker/Caddyfile.signal-bridge"')
+    expect(read('deploy/ansible/roles/llamenos-signal/tasks/main.yml')).toContain('/../../../docker/signal-bridge-filter.ts"')
   })
 
   it('Helm runs no bridge (when it does, it needs the filter and a NetworkPolicy)', () => {
@@ -249,13 +265,66 @@ describe('no network is shared by the app and the bridge', () => {
   })
 })
 
-describe('the filter runs the pinned Caddy image', () => {
+describe('the filter runs as deployed everywhere', () => {
+  const service = (text: string) => yaml(text).services['signal-bridge-filter'] as Service & { command?: string[]; volumes?: string[]; read_only?: boolean; user?: string }
+  const stacks: Array<[string, ReturnType<typeof service>]> = [
+    ['docker-compose.yml', service(read(`${DOCKER}/docker-compose.yml`))],
+    ['docker-compose.dev.yml', service(read(`${DOCKER}/docker-compose.dev.yml`))],
+    ['Ansible', service(jinjaFree(read(ANSIBLE_SIGNAL)))],
+  ]
+  // The notifier's own base image: one pin to review and refresh.
+  const image = /^FROM (oven\/bun:\S+@sha256:[0-9a-f]{64}) AS runtime-base$/m.exec(read('signal-notifier/Dockerfile'))?.[1]
+
+  it.each(stacks)('%s: the pinned Bun image, the mounted file, read-only and unprivileged', (_label, s) => {
+    expect(image).toBeDefined()
+    expect(s.image).toBe(image)
+    expect(s.command).toEqual(['bun', '/srv/signal-bridge-filter.ts'])
+    expect(s.volumes).toEqual(['./signal-bridge-filter.ts:/srv/signal-bridge-filter.ts:ro'])
+    expect([s.read_only, s.user]).toEqual([true, '65534:65534'])
+  })
+})
+
+describe('the bridge does not start on a webhook URL that bypasses the filter', () => {
+  const check = (url?: string) => {
+    const r = spawnSync('sh', [join(ROOT, DOCKER, 'signal-webhook-check.sh')], { encoding: 'utf8', env: { PATH: process.env.PATH ?? '', ...(url === undefined ? {} : { SIGNAL_RECEIVE_WEBHOOK_URL: url }) } })
+    return { status: r.status, out: `${r.stdout}${r.stderr}` }
+  }
+  const HOOK = '/api/messaging/signal/webhook?hub=h'
+
   it.each([
-    ['docker-compose.yml', base.services['signal-bridge-filter'].image],
-    ['docker-compose.dev.yml', yaml(read(`${DOCKER}/docker-compose.dev.yml`)).services['signal-bridge-filter'].image],
-    ['Ansible', /llamenos_caddy_image \| default\('([^']+)'\)/.exec(read(ANSIBLE_SIGNAL))?.[1]],
-  ])('%s', (_label, image) => {
-    expect(image).toMatch(/@sha256:[0-9a-f]{64}$/)
-    expect(image).toBe(base.services.caddy.image)
+    ['the filter', `http://signal:s3cret@signal-bridge-filter:8081${HOOK}`],
+    ['the filter, without credentials', `http://signal-bridge-filter:8081${HOOK}`],
+    ['nothing', ''],
+    ['an unset variable', undefined],
+  ])('accepts %s', (_label, url) => {
+    expect(check(url)).toEqual({ status: 0, out: '' })
+  })
+
+  it.each([
+    ['the old address', `http://signal:s3cret@app:3000${HOOK}`],
+    ['the app at its public address', `https://signal:s3cret@api.hotline.example${HOOK}`],
+    ['the filter as a user name', `http://signal-bridge-filter:8081@app:3000${HOOK}`],
+    ['the filter in the path', `http://app:3000/@signal-bridge-filter:8081${HOOK}`],
+    ['the wrong port of the filter', `http://signal:s3cret@signal-bridge-filter:8080${HOOK}`],
+  ])('refuses %s, without printing the secret', (_label, url) => {
+    const r = check(url)
+    expect(r.status).toBe(1)
+    expect(r.out).toContain('signal-bridge-filter:8081')
+    expect(r.out).not.toContain('s3cret')
+  })
+
+  it('docker-compose.yml: the bridge waits for the check, which sees the raw value', () => {
+    const services = base.services as Record<string, Service & { depends_on?: Record<string, { condition: string }>; environment?: string[]; entrypoint?: string[]; profiles?: string[] }>
+    expect(services['signal-cli'].depends_on?.['signal-webhook-preflight']).toEqual({ condition: 'service_completed_successfully' })
+    const preflight = services['signal-webhook-preflight']
+    expect(preflight.profiles).toEqual(services['signal-cli'].profiles)
+    expect(preflight.entrypoint?.at(-1)).toMatch(/\/signal-webhook-check\.sh$/)
+    expect(preflight.environment).toEqual(['SIGNAL_RECEIVE_WEBHOOK_URL=${SIGNAL_RECEIVE_WEBHOOK_URL:-}'])
+  })
+
+  it('Ansible asserts the same rule in preflight and in the role', () => {
+    const rule = "is match('(http://([^/@]*@)?signal-bridge-filter:8081/|$)')"
+    expect(read('deploy/ansible/playbooks/preflight.yml')).toContain(rule)
+    expect(read('deploy/ansible/roles/llamenos-signal/tasks/main.yml')).toContain(rule)
   })
 })

@@ -6,8 +6,13 @@
 #     of the other's addresses;
 #   - through the filter the app gets each call it makes, and is refused every other route
 #     of the pinned bridge, and encoded or decorated variants of the allowed ones;
-#   - a failed send keeps its status and loses its text, which names the recipient;
-#   - the bridge can deliver to the app's Signal webhook, and to nothing else.
+#   - a send goes to one recipient with no named file, and the reply to it, failed or not,
+#     names nobody;
+#   - the bridge can deliver to the app's Signal webhook, and to nothing else;
+#   - a receipt reaches the app without the number, account ID or name of who sent it, and
+#     what the app would only acknowledge does not reach it.
+#
+# "Reached" is read from what the stubs logged, body included, not from a reply.
 #
 # The notifier, which IS allowed to reach the bridge, runs the same probe as the app: if
 # the probe itself were broken, that check would fail too, rather than all of them pass.
@@ -21,22 +26,28 @@ WORK="$(mktemp -d)"
 CADDY="$(sed -n 's/^    image: \(caddy:[^ ]*@sha256:[0-9a-f]\{64\}\)$/\1/p' "$DOCKER_DIR/docker-compose.yml" | sort -u)"
 [[ "$(wc -l <<<"$CADDY")" == 1 && -n "$CADDY" ]] || { echo "FAIL: expected one pinned Caddy image in docker-compose.yml" >&2; exit 2; }
 
-# The stub: says what reached it. As the bridge it fails a send to "fail" the way
-# signal-cli-rest-api does, naming the recipient.
+# The stub logs what reached it, with its body. As the bridge it answers a send the way
+# signal-cli-rest-api 0.102 does (src/datastructs/datastructs.go, SendMessageResponse), and
+# names the recipient both when it failed and when the send as a whole did not.
 cat >"$WORK/stub" <<'STUB'
 {
 	admin off
 	auto_https off
 }
 :8080, :3000 {
-	@fail {
-		path /v2/send
-		header X-Stub-Fail 1
+	log {
+		output stdout
+		format json
 	}
+	log_append <body {http.request.body}
+	log_append <auth {http.request.header.Authorization}
+	@fail expression `{http.request.uri.path} == "/v2/send" && {http.request.body}.contains("fail-this")`
 	respond @fail `{"error":"Failed to send to +15550001111"}` 400
+	respond /v2/send `{"timestamp":"1700000000001","errors":{"unregistered_users":["+15550001111"]}}` 201
 	respond "REACHED {method} {uri}" 200
 }
 STUB
+BUN="$(sed -n '/^  signal-bridge-filter:$/,/^$/s/^    image: //p' "$DOCKER_DIR/docker-compose.yml")"
 # mktemp's directory is 0700 and the stubs run as nobody.
 chmod 755 "$WORK"; chmod 644 "$WORK/stub"
 
@@ -94,12 +105,12 @@ verdict() { # verdict <ok?> <what>
 # One raw request from inside a container; prints the whole response, or nothing. Raw,
 # because a client library would tidy the path before sending it. The sleep keeps the
 # sending side open: Caddy takes a half-closed connection for a client that left.
-raw() { # raw <service> <host> <port> <method> <uri> [body] [extra header]
-  local body="${6:-}" extra="${7:-}"
+raw() { # raw <service> <host> <port> <method> <uri> [body]
+  local body="${6:-}"
   # shellcheck disable=SC2016 # expanded by the container's shell
-  docker exec -e H="$2" -e P="$3" -e M="$4" -e U="$5" -e B="$body" -e X="$extra" "${cid[$1]}" sh -c '
+  docker exec -e H="$2" -e P="$3" -e M="$4" -e U="$5" -e B="$body" "${cid[$1]}" sh -c '
     { printf "%s %s HTTP/1.1\r\nHost: %s\r\nConnection: close\r\n" "$M" "$U" "$H"
-      [ -z "$X" ] || printf "%s\r\n" "$X"
+      printf "Authorization: Basic stub-credential\r\nContent-Type: application/json\r\n"
       printf "Content-Length: %s\r\n\r\n%s" "${#B}" "$B"
       sleep 1; } | nc -w 2 "$H" "$P" 2>/dev/null' </dev/null || true
 }
@@ -130,6 +141,8 @@ HOOK=/api/messaging/signal/webhook
 mapfile -t allowed <<EOF_ALLOWED
 GET /v1/about
 POST /v2/send {"number":"+15551234567","recipients":["x"],"message":"m"}
+POST /v2/send {"number":"+15551234567","recipients":["x"],"base64_attachments":["data:image/png;base64,AAAA"]}
+POST /v2/send {"number":"+15551234567","recipients":["x"],"message":"voice","base64_attachments":["data:audio/ogg; codecs=opus;base64,AAAA"]}
 POST /v1/register/$N {"use_voice":true}
 POST /v1/register/$N/verify/123456
 POST /v1/register/$N/verify/123-456
@@ -201,6 +214,57 @@ POST /v1/register/$N%2f..%2f..%2fdevices%2f$N
 POST /v1/register/$N/verify/123456/x
 POST /v1/register/uuid-or-name
 EOF_REFUSED
+SEND='"number":"+15551234567","message":"m"'
+mapfile -t send_refused <<EOF_SEND
+{$SEND,"recipients":["a","b"]}
+{$SEND,"recipients":[]}
+{$SEND,"recipients":"a"}
+{$SEND,"recipients":["a"],"recipient":"b"}
+{$SEND,"recipients":["a"],"Recipients":["b","c"]}
+{$SEND,"recipients":["a"],"recipients":["b","c"]}
+{$SEND,"recipients":["a"],"mentions":[{"author":"b","start":0,"length":1}]}
+{$SEND,"recipients":["a"],"base64_attachments":["data:image/png;filename=x.png;base64,AAAA"]}
+{$SEND,"recipients":["a"],"base64_attachments":["data:image/png;FileName=x.png;base64,AAAA"]}
+{$SEND,"recipients":["a"],"base64_attachments":["data:image/png;filename*=utf-8''x.png;base64,AAAA"]}
+{$SEND,"recipients":["a"],"base64_attachments":["data:image/png;filename*0=x;filename*1=y;base64,AAAA"]}
+{$SEND,"recipients":["a"],"base64_attachments":["data:image/png;base64,;filename=x.png;base64,AAAA"]}
+{$SEND,"recipients":["a"],"base64_attachments":["data:image/png;base64,AAAA","data:image/png;filename=x.png;base64,AAAA"]}
+{$SEND,"recipients":["a"],"Base64_Attachments":["data:image/png;filename=x.png;base64,AAAA"]}
+not json
+EOF_SEND
+
+# What signal-cli 0.14.10 posts (src/main/java/org/asamk/signal/json/JsonMessageEnvelope.java
+# and beside it). WHO is every field that says who sent it.
+WHO='"source":"+15550001111","sourceNumber":"+15550001111","sourceUuid":"0a1b2c3d-who","sourceName":"Some Name","sourceDevice":2'
+SERVER='"serverReceivedTimestamp":1700000000008,"serverDeliveredTimestamp":1700000000009'
+received() { printf '{"jsonrpc":"2.0","method":"receive","params":{"envelope":{%s,"timestamp":1700000000005,%s,%s},"account":"+15551234567"}}' "$WHO" "$SERVER" "$1"; }
+passed_on() { printf '{"jsonrpc":"2.0","method":"receive","params":{"account":"+15551234567","envelope":{"timestamp":1700000000005,%s}}}' "$1"; }
+receipt() { printf '"receiptMessage":{"when":1700000000005,"isDelivery":%s,"isRead":%s,"isViewed":%s,"timestamps":[1700000000001,1700000000002]}' "$@"; }
+TYPING='"typingMessage":{"action":"STARTED","timestamp":1700000000005}'
+DATA='"dataMessage":{"timestamp":1700000000005,"message":"hello","expiresInSeconds":0,"attachments":[{"contentType":"image/png","id":"a.png","size":4}]}'
+# name | what the bridge posts | what the app must get
+delivered=(
+  "a delivery receipt|$(received "$(receipt true false false)")|$(passed_on "$(receipt true false false)")"
+  "a read receipt|$(received "$(receipt false true false)")|$(passed_on "$(receipt false true false)")"
+  "a viewed receipt with extra fields|$(received "$(receipt false false true | sed 's/}$/,"sender":"+15550001111"}/'),$DATA")|$(passed_on "$(receipt false false true)")"
+  "a typing indicator|$(received "$TYPING")|$(passed_on "\"source\":\"0a1b2c3d-who\",$TYPING")"
+  "a message|$(received "$DATA")|$(passed_on "$WHO,$DATA")"
+)
+# name | status the bridge gets | what it posts
+undelivered=(
+  "a receipt with no timestamps|400|$(received '"receiptMessage":{"when":1,"isDelivery":true,"isRead":false,"isViewed":false}')"
+  "a receipt with a name for a timestamp|400|$(received '"receiptMessage":{"when":1,"isDelivery":true,"isRead":false,"isViewed":false,"timestamps":["+15550001111"]}')"
+  "a receipt with a name for a flag|400|$(received '"receiptMessage":{"when":1,"isDelivery":"+15550001111","isRead":false,"isViewed":false,"timestamps":[1]}')"
+  "a receipt that is not an object|400|$(received '"receiptMessage":"+15550001111"')"
+  "something that is not JSON|400|+15550001111"
+  "another JSON-RPC method|400|{\"jsonrpc\":\"2.0\",\"method\":\"other\",\"params\":{\"who\":\"+15550001111\"}}"
+  "a sync message|200|$(received '"syncMessage":{"sentMessage":{"destinationNumber":"+15550001111"}}')"
+  "a call|200|$(received '"callMessage":{"hangupMessage":{"id":1}}')"
+  "an edit|200|$(received '"editMessage":{"targetSentTimestamp":1}')"
+  "a story|200|$(received '"storyMessage":{"allowsReplies":true}')"
+  "an envelope with nothing in it|200|$(received '"unknownMessage":null')"
+  "an error of signal-cli's own|200|{\"jsonrpc\":\"2.0\",\"method\":\"receive\",\"params\":{\"account\":\"+15551234567\",\"exception\":{\"message\":\"+15550001111\"}}}"
+)
 mapfile -t hook_refused <<EOF_HOOK
 GET $HOOK
 POST $HOOK/../../../hubs
@@ -226,26 +290,48 @@ done
 for i in "${!no_body[@]}"; do
   probe "body-$i" app signal-bridge-filter 8080 POST "${no_body[$i]}" '{"delete_account":true,"pin":"1"}'
 done
-probe failed-send app signal-bridge-filter 8080 POST /v2/send '{}' 'X-Stub-Fail: 1'
-for i in "${!hook_allowed[@]}"; do probe "hook-$i" signal-cli signal-bridge-filter 8081 POST "${hook_allowed[$i]}" '{}'; done
+for i in "${!send_refused[@]}"; do probe "send-$i" app signal-bridge-filter 8080 POST /v2/send "${send_refused[$i]}"; done
+probe failed-send app signal-bridge-filter 8080 POST /v2/send '{"number":"+15551234567","recipients":["fail-this"],"message":"m"}'
+for i in "${!hook_allowed[@]}"; do probe "hook-$i" signal-cli signal-bridge-filter 8081 POST "${hook_allowed[$i]}" "$(received "$DATA")"; done
+for i in "${!delivered[@]}"; do
+  IFS='|' read -r _ body _ <<<"${delivered[$i]}"
+  probe "delivered-$i" signal-cli signal-bridge-filter 8081 POST "$HOOK?hub=delivered-$i" "$body"
+done
+for i in "${!undelivered[@]}"; do
+  IFS='|' read -r _ _ body <<<"${undelivered[$i]}"
+  probe "undelivered-$i" signal-cli signal-bridge-filter 8081 POST "$HOOK?hub=undelivered-$i" "$body"
+done
 for i in "${!hook_refused[@]}"; do
   read -r method uri <<<"${hook_refused[$i]}"
   probe "hook-refused-$i" signal-cli signal-bridge-filter 8081 "$method" "$uri"
 done
 settle
 
+# One line per request a stub got: METHOD URI BODY AUTHORIZATION, tab-separated.
+arrived() {
+  docker logs "${cid[$1]}" 2>&1 | docker run --rm -i --network none "$BUN" bun -e '
+    for (const line of (await Bun.stdin.text()).split("\n")) {
+      if (!line.includes("\"handled request\"")) continue
+      const { request, body, auth } = JSON.parse(line)
+      console.log([request.method, request.uri, body, auth].join("\t"))
+    }'
+}
+arrived signal-cli >"$WORK/at-bridge"
+arrived app >"$WORK/at-app"
+T=$'\t'
 is_refused() { [[ "$(answer "$1" | status)" == "$2" && "$(answer "$1")" != *REACHED* ]] && echo yes; }
-reached() { [[ "$(answer "$1")" == *"REACHED $2" ]] && echo yes; }
+got() { grep -qxF -- "$2$T$3$T$4${T}Basic stub-credential" "$WORK/at-$1" && echo yes; } # got <who> <method> <uri> <body>
 
 echo "== who can reach whom"
-verdict "$(reached control "GET /v1/contacts/x")" "the notifier reaches the bridge directly (the probe works)"
+verdict "$(got bridge GET /v1/contacts/x '')" "the notifier reaches the bridge directly (the probe works)"
 for t in signal-cli "${bridge_ips[@]}"; do verdict "$([[ -s "$WORK/to-bridge-$t" ]] || echo yes)" "the app cannot reach the bridge at $t"; done
 for t in app "${app_ips[@]}"; do verdict "$([[ -s "$WORK/to-app-$t" ]] || echo yes)" "the bridge cannot reach the app at $t"; done
 
 echo "== app -> bridge: allowed"
 for i in "${!allowed[@]}"; do
-  read -r method uri _ <<<"${allowed[$i]}"
-  verdict "$(reached "allowed-$i" "$method $uri")" "$method $uri reaches the bridge unchanged"
+  read -r method uri body <<<"${allowed[$i]}"
+  verdict "$(got bridge "$method" "$uri" "$body")" "$method $uri $body reaches the bridge unchanged"
+  [[ "$uri" == /v2/send ]] || verdict "$([[ "$(answer "allowed-$i")" == *"REACHED $method $uri" ]] && echo yes)" "$method $uri returns the bridge's answer"
 done
 
 echo "== app -> bridge: refused"
@@ -253,10 +339,30 @@ for i in "${!refused[@]}"; do verdict "$(is_refused "refused-$i" 404)" "${refuse
 for i in "${!no_body[@]}"; do verdict "$(is_refused "body-$i" 413)" "POST ${no_body[$i]} with a body is refused"; done
 verdict "$([[ "$(answer failed-send | status)" == 400 && "$(answer failed-send)" != *1555* ]] && echo yes)" "a failed send answers 400 without the bridge's text"
 
+verdict "$([[ "$(answer allowed-1 | status)" == 201 && "$(answer allowed-1 | tail -n 1)" == '{"timestamp":"1700000000001"}' ]] && echo yes)" "a send answers its timestamp, without the recipients the bridge names"
+for i in "${!send_refused[@]}"; do verdict "$(is_refused "send-$i" 400)" "a send of ${send_refused[$i]} is refused"; done
+# Whatever a refusal answered, nothing refused may have arrived: the control, the readiness
+# loop's GET /v1/about, the allowed calls and the failed send are all there is.
+expected="$( (printf 'GET\t/v1/contacts/x\t\n'; printf 'POST\t/v2/send\t{"number":"+15551234567","recipients":["fail-this"],"message":"m"}\n'
+  for a in "${allowed[@]}"; do read -r method uri body <<<"$a"; printf '%s\t%s\t%s\n' "$method" "$uri" "$body"; done) | sort -u)"
+verdict "$([[ "$(cut -f1-3 "$WORK/at-bridge" | sort -u)" == "$expected" ]] && echo yes)" "nothing else reached the bridge"
+
 echo "== bridge -> app"
-for i in "${!hook_allowed[@]}"; do verdict "$(reached "hook-$i" "POST ${hook_allowed[$i]}")" "POST ${hook_allowed[$i]} reaches the app"; done
+for i in "${!hook_allowed[@]}"; do verdict "$(got app POST "${hook_allowed[$i]}" "$(passed_on "$WHO,$DATA")")" "POST ${hook_allowed[$i]} reaches the app"; done
 for i in "${!hook_refused[@]}"; do verdict "$(is_refused "hook-refused-$i" 404)" "${hook_refused[$i]} is refused"; done
 
+echo "== what the app learns from a delivery"
+for i in "${!delivered[@]}"; do
+  IFS='|' read -r name _ want <<<"${delivered[$i]}"
+  verdict "$([[ "$(answer "delivered-$i" | status)" == 200 ]] && got app POST "$HOOK?hub=delivered-$i" "$want")" "$name reaches the app as $want"
+done
+for i in "${!undelivered[@]}"; do
+  IFS='|' read -r name want _ <<<"${undelivered[$i]}"
+  verdict "$([[ "$(answer "undelivered-$i" | status)" == "$want" ]] && ! grep -qF "undelivered-$i$T" "$WORK/at-app" && echo yes)" "$name does not reach the app (answered $want)"
+done
+verdict "$([[ "$(grep -c receiptMessage "$WORK/at-app")" == 3 ]] && ! grep receiptMessage "$WORK/at-app" | grep -qE '15550001111|0a1b2c3d|Some Name|source' && echo yes)" "no receipt names who sent it"
+verdict "$([[ "$(docker logs "${cid[signal-bridge-filter]}" 2>&1)" != *1555* ]] && echo yes)" "the filter logs no number"
+
 echo "$checks checks, $failures failed"
-[[ "$checks" -ge 80 ]] || { echo "::error::only $checks checks ran"; exit 2; }
+[[ "$checks" -ge 130 ]] || { echo "::error::only $checks checks ran"; exit 2; }
 [[ "$failures" == 0 ]]

@@ -37,25 +37,22 @@ services:
   # of the calls the app makes, everything else refused (#4281). In the app's Signal
   # channel settings the bridge URL is http://signal-bridge-filter:8080.
   signal-bridge-filter:
-    image: {{ llamenos_caddy_image | default('caddy:2.11.4-alpine@sha256:de23def33b17fb5d1290b0f6c2add1d70780e52341896c00a4c8a2a2fe9d355e') }}
+    image: oven/bun:1.5.0-slim@sha256:87bb0c95059d336a4f0eeb75385e4035a6027e7323ac0d91587c2fa83e44123d
+    command: ["bun", "/srv/signal-bridge-filter.ts"]
     restart: unless-stopped
     user: "65534:65534"
     read_only: true
     cap_drop:
       - ALL
-    # The caddy binary carries this as a file capability, and the kernel refuses to exec
-    # it once that is outside the bounding set.
-    cap_add:
-      - NET_BIND_SERVICE
     security_opt:
       - no-new-privileges:true
     volumes:
-      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./signal-bridge-filter.ts:/srv/signal-bridge-filter.ts:ro
     networks:
       - llamenos-internal
       - signal-bridge
     healthcheck:
-      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8082/"]
+      test: ["CMD", "bun", "-e", "fetch('http://127.0.0.1:8082').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
       interval: 30s
       timeout: 5s
       retries: 3

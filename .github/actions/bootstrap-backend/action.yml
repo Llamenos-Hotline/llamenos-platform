@@ -150,7 +150,7 @@ runs:
       if: inputs.with_sidecars == 'true'
       shell: bash
       run: |
-        # Registry-hosted images only (signal-cli and the caddy signal-bridge-filter runs). sip-bridge,
+        # Registry-hosted images only (signal-cli and the bun signal-bridge-filter runs). sip-bridge,
         # signal-notifier and asterisk are the run's prebuilt images, loaded and
         # verified by the "Load backend images" step above (asterisk is the vetted
         # andrius/asterisk image plus the resolver module, deploy/docker/

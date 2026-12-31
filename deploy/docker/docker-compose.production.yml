@@ -206,7 +206,7 @@ services:
     deploy:
       resources:
         limits:
-          memory: 64M
+          memory: 512M
           cpus: "0.25"
     logging:
       driver: json-file

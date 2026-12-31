@@ -25,7 +25,7 @@ ships with, and asserts for each:
 
 What "the environment it ships with" means, per kind of config:
 
-  * deploy/docker/Caddyfile*: every service of docker-compose.yml that mounts one, merged with
+  * deploy/docker/Caddyfile*: the `caddy` service of docker-compose.yml, merged with
     each overlay in that directory, exactly as Compose would (the service's `image` or
     `build`, its `volumes` to find which Caddyfile it mounts, its `environment` with
     `${VAR:-default}` / `${VAR:?}` resolved). The container sees ONLY those variables.
@@ -289,56 +289,49 @@ def compose_scenarios(docker_dir: Path) -> ComposeScenarios:
     ]
     seen: set[tuple] = set()
     for stack_name, files in stacks:
-        services: dict[str, dict] = {}
+        caddy: dict = {}
         for f in files:
-            for name, service in (load_compose(f).get("services") or {}).items():
-                services[name] = merge_service(services.get(name, {}), service or {})
-        for name, caddy in services.items():
-            mount = next(
-                (str(v).split(":") for v in caddy.get("volumes", []) if str(v).split(":")[1:2] == [CADDY_CONFIG_IN_CONTAINER]),
-                None,
-            )
-            if mount:
-                add_scenarios(result, seen, docker_dir, stack_name, files, name, caddy, mount[0])
+            service = (load_compose(f).get("services") or {}).get("caddy")
+            if service:
+                caddy = merge_service(caddy, service)
+        mount = next(
+            (str(v).split(":") for v in caddy.get("volumes", []) if str(v).split(":")[1:2] == [CADDY_CONFIG_IN_CONTAINER]),
+            None,
+        )
+        if not mount:
+            continue
+        config = (docker_dir / mount[0]).resolve()
+        if "build" in caddy:
+            build = caddy["build"]
+            dockerfile = (files[-1].parent / build["context"] / build["dockerfile"]).resolve()
+            image = f"build:{dockerfile}|{(files[-1].parent / build['context']).resolve()}|{build.get('target', '')}"
+        else:
+            image = caddy["image"]
+        for variant, operator in (("defaults", {}), ("configured", dict(OPERATOR_ENV))):
+            env: dict[str, str] = {}
+            refused = False
+            for key, value in env_list(caddy.get("environment")).items():
+                resolved = interpolate(value, operator)
+                if resolved is None:
+                    refused = True
+                    missing = re.findall(r"\$\{([A-Za-z0-9_]+):?\?", value)
+                    if variant == "configured":
+                        raise Refusal(
+                            f"{stack_name}: the caddy service requires {', '.join(missing) or key}, which "
+                            "OPERATOR_ENV in check-caddy-adapt.py has no value for. Add it there so this "
+                            "check adapts the config with the variable set."
+                        )
+                    result.skipped.append(f"{config.name} ({stack_name}, {variant}): Compose refuses it without {', '.join(missing)}")
+                    break
+                env[key] = resolved
+            if refused:
+                continue
+            key = (config, tuple(sorted(env.items())), image)
+            if key in seen:
+                continue
+            seen.add(key)
+            result.scenarios.append(Scenario(config, f"{config.name} [{stack_name}, {variant}]", env, image))
     return result
-
-
-def add_scenarios(
-    result: ComposeScenarios, seen: set[tuple], docker_dir: Path, stack_name: str, files: list[Path],
-    name: str, caddy: dict, source: str,
-) -> None:
-    """One service of one stack that mounts a Caddy config, with nothing and with everything configured."""
-    config = (docker_dir / source).resolve()
-    if "build" in caddy:
-        build = caddy["build"]
-        dockerfile = (files[-1].parent / build["context"] / build["dockerfile"]).resolve()
-        image = f"build:{dockerfile}|{(files[-1].parent / build['context']).resolve()}|{build.get('target', '')}"
-    else:
-        image = caddy["image"]
-    for variant, operator in (("defaults", {}), ("configured", dict(OPERATOR_ENV))):
-        env: dict[str, str] = {}
-        refused = False
-        for key, value in env_list(caddy.get("environment")).items():
-            resolved = interpolate(value, operator)
-            if resolved is None:
-                refused = True
-                missing = re.findall(r"\$\{([A-Za-z0-9_]+):?\?", value)
-                if variant == "configured":
-                    raise Refusal(
-                        f"{stack_name}: the {name} service requires {', '.join(missing) or key}, which "
-                        "OPERATOR_ENV in check-caddy-adapt.py has no value for. Add it there so this "
-                        "check adapts the config with the variable set."
-                    )
-                result.skipped.append(f"{config.name} ({stack_name}, {variant}): Compose refuses it without {', '.join(missing)}")
-                break
-            env[key] = resolved
-        if refused:
-            continue
-        key = (config, tuple(sorted(env.items())), image)
-        if key in seen:
-            continue
-        seen.add(key)
-        result.scenarios.append(Scenario(config, f"{config.name} [{stack_name}, {variant}]", env, image))
 
 
 # ───────────────────────── Ansible templates ─────────────────────────

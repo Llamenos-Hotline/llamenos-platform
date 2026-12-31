@@ -169,13 +169,14 @@ describe('a webhook address the Signal bridge can no longer reach (#4281)', () =
   ])('refuses the app address %s, says what to change, and does not print the secret', (_label, line) => {
     const r = check(`${line}\n`)
     expect(r.status).toBe(1)
-    expect(r.out).toContain('change app:3000 to signal-bridge-filter:8081')
-    expect(r.out).toContain('no Signal message is received')
+    expect(r.out).toContain('change its host and port (app:3000 before the filter) to signal-bridge-filter:8081')
+    expect(r.out).toContain('no Signal message is sent or received')
     expect(r.out.includes(VALUE)).toBe(false)
   })
 
   it.each([
     ['the filter address', url('signal-bridge-filter:8081')],
+    ['the filter address, quoted, after an old one it replaces', `${url('app:3000')}\nSIGNAL_RECEIVE_WEBHOOK_URL="${url('signal-bridge-filter:8081').split('URL=')[1]}"`],
     ['a commented old address', `# ${url('app:3000')}`],
     ['no address', 'SIGNAL_RECEIVE_WEBHOOK_URL='],
   ])('accepts %s', (_label, line) => {

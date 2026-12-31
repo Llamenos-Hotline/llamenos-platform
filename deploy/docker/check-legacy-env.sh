@@ -58,11 +58,9 @@ if [ "$found" -ne 0 ]; then
   echo "Nothing forwards a retired name into a container, so its value has no effect." >&2
 fi
 
-# The bridge can no longer reach the app itself (#4281), so a webhook URL naming it
-# loses every inbound Signal message, with only a connection error in the bridge's log.
-if grep -Eq "^[[:space:]]*(export[[:space:]]+)?SIGNAL_RECEIVE_WEBHOOK_URL[[:space:]]*=.*(@|//)app:3000/" "$ENV_FILE"; then
-  echo "ERROR: SIGNAL_RECEIVE_WEBHOOK_URL in ${ENV_FILE} points at app:3000, which the Signal bridge cannot reach: change app:3000 to signal-bridge-filter:8081" >&2
-  echo "  Until it is changed: no Signal message is received." >&2
+# Same rule as signal-webhook-check.sh, which stops the Signal bridge from starting (#4281).
+webhook="$(sed -nE "s/^[[:space:]]*(export[[:space:]]+)?SIGNAL_RECEIVE_WEBHOOK_URL[[:space:]]*=[[:space:]]*//p" "$ENV_FILE" | tail -n 1 | tr -d "\"' ")"
+if ! SIGNAL_RECEIVE_WEBHOOK_URL="$webhook" sh "$SCRIPT_DIR/signal-webhook-check.sh"; then
   found=1
 fi
 

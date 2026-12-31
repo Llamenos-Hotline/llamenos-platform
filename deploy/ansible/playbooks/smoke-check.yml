@@ -49,7 +49,8 @@
 #             PostgreSQL · RustFS · ntfy (local + public vhost) ·
 #             Caddy HTTPS · HSTS · X-Frame-Options · disk space ·
 #             SIP bridge health · SIP TLS listener · Kamailio JSONRPC ·
-#             app readiness reports the SIP bridge dependency ok
+#             app readiness reports the SIP bridge dependency ok ·
+#             Signal bridge filter
 #   ADVISORY  Signal Notifier sidecar · update server ·
 #             app readiness reports no failing dependency
 #
@@ -59,7 +60,8 @@
 # Kamailio that never answered is the call path being down, not a degradation —
 # the same consequence as the SIP bridge probe next to it, which was already
 # fatal. Why Signal and the update server are advisory: the phone still rings
-# without either.
+# without either. Why the Signal bridge filter is fatal all the same: a host with
+# Signal and no filter has the app beside the bridge's unauthenticated API.
 #
 # The DEFAULT is fatal, and so is any unrecognised value — see
 # tasks/record-smoke-result.yml. A check that forgets to declare a severity is
@@ -92,6 +94,7 @@
     # group, because a host that has the service DECLARED must serve it
     # whatever the inventory and the enablement flag say (#1697).
     _smoke_serves_kamailio: "{{ groups.get('llamenos_kamailio', []) | length == 0 or inventory_hostname in groups.get('llamenos_kamailio', []) }}"
+    _smoke_serves_signal: "{{ groups.get('llamenos_signal', []) | length == 0 or inventory_hostname in groups.get('llamenos_signal', []) }}"
     _smoke_serves_coturn: "{{ groups.get('llamenos_coturn', []) | length == 0 or inventory_hostname in groups.get('llamenos_coturn', []) }}"
 
     # ── SIP TLS probe inputs ────────────────────────────────────────────────
@@ -761,6 +764,49 @@
         smoke_check_probe: "{{ signal_notifier_check | default({}) }}"
         smoke_check_pass: "{{ signal_notifier_check.status | default(0) | int == 200 }}"
         smoke_check_detail: "localhost:3100/health returned {{ signal_notifier_check.status | default('no response') }}"
+      tags: always
+
+    # Asked from inside the filter, whose port is not published: the answer comes from the
+    # Signal bridge behind it, so this fails when either is down, or when the filter was
+    # never installed (`just update` does not add it).
+    - name: Check the Signal bridge answers through its filter
+      ansible.builtin.command:
+        argv:
+          - docker
+          - compose
+          - -f
+          - "{{ app_dir }}/services/signal/docker-compose.yml"
+          - exec
+          - -T
+          - signal-bridge-filter
+          - bun
+          - -e
+          - "console.log('signal-bridge-filter', (await fetch('http://127.0.0.1:8080/v1/about')).status)"
+      register: signal_filter_check
+      retries: 5
+      delay: 5
+      until: "'signal-bridge-filter 200' in signal_filter_check.stdout | default('')"
+      changed_when: false
+      ignore_errors: true
+      when:
+        - llamenos_signal_enabled | default(false) | bool
+        - _smoke_serves_signal | bool
+      tags: always
+
+    - name: Record Signal bridge filter result
+      ansible.builtin.include_tasks:
+        file: tasks/record-smoke-result.yml
+        apply:
+          tags: always
+      vars:
+        smoke_check_severity: fatal
+        smoke_check_name: Signal bridge answering through signal-bridge-filter
+        smoke_check_probe: "{{ signal_filter_check | default({}) }}"
+        smoke_check_pass: "{{ 'signal-bridge-filter 200' in signal_filter_check.stdout | default('') }}"
+        smoke_check_detail: >-
+          GET /v1/about through the filter returned
+          "{{ signal_filter_check.stdout | default('', true) | trim | default('no answer', true) }}".
+          If the filter is not installed, run `just deploy-signal`
       tags: always
 
     # ─── Self-hosted telephony ───────────────────────────────────────────────
