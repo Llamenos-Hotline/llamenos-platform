@@ -1437,7 +1437,7 @@ POST /api/setup/test/signal
 **Body:**
 
 ```json
-{ "bridgeUrl": "http://signal-cli:8080", "bridgeApiKey": "secret" }
+{ "bridgeUrl": "http://signal-bridge-filter:8080", "bridgeApiKey": "secret" }
 ```
 
 ```

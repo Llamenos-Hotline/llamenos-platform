@@ -220,6 +220,11 @@ bash check-legacy-env.sh
 
 It names every old setting that still has a value (it never prints the value), says what to rename it to and what stops working until you do, and exits non-zero if it finds any. `first-run.sh` runs the same check and stops before starting the stack.
 
+**Upgrading a deployment that uses Signal to the release that adds the bridge filter needs two changes.** The app and the Signal bridge can no longer reach each other directly. Until both are made, Signal messages are neither sent nor received:
+
+1. In the app's Signal channel settings, change the **Bridge URL** to `http://signal-bridge-filter:8080`.
+2. In `SIGNAL_RECEIVE_WEBHOOK_URL` (Ansible: `llamenos_signal_receive_webhook_url`), change `app:3000` to `signal-bridge-filter:8081`. `check-legacy-env.sh` and the Ansible role both stop on the old address.
+
 Settings that are newly required:
 
 | Setting | Required when | Generate with |

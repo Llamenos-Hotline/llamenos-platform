@@ -404,7 +404,15 @@ The signal-notifier sidecar (`--profile signal`) has been hardened with:
 
 Signal identifiers are encrypted at rest, and hashed for the app, under keys derived from `SIGNAL_NOTIFIER_AT_REST_SECRET`. Never give that secret to the app: it is what keeps the numbers from being recovered from what the app stores. The sidecar checks at startup that it can open its stored contacts, and refuses to start with the wrong secret. To change the secret, set the old value as `SIGNAL_NOTIFIER_AT_REST_SECRET_PREVIOUS`.
 
-The sidecar and the app use the same Signal bridge (`signal-cli`), on the same network: the app needs it for Signal messaging. Keep the bridge internal: never publish its port.
+The sidecar and the app use the same Signal bridge (`signal-cli`), but only the sidecar reaches it directly. The bridge's API has no authentication, so:
+
+- The app goes through `signal-bridge-filter`, which allows only the calls the app makes. The list is `deploy/docker/Caddyfile.signal-bridge`.
+- The bridge is on the `signal-bridge` network. Never attach the app to it, and never put the bridge on a network the app is on (`internal` and `web` in Compose, `llamenos-internal` with Ansible).
+- Never publish the bridge's port.
+- Ansible does not deploy the sidecar. If you run it yourself, attach it to the `llamenos-signal-bridge` network.
+- `SIGNAL_WEBHOOK_IPS`, if you set it, must list the filter's address: received messages now arrive from it.
+
+To check a Compose checkout, run `deploy/docker/tests/signal-bridge/run.sh`. It starts the filter with stand-ins for the app and the bridge, and needs only Docker. What a compromised app server can still learn is in the [threat model](THREAT_MODEL.md#boundary-rules), boundary 8.
 
 The sidecar connects to the same PostgreSQL instance as the main app. Ensure `SIGNAL_NOTIFIER_BEARER_TOKEN` matches between the app and sidecar configurations.
 
@@ -486,6 +494,7 @@ Trust anchor is the **GitHub Release** (not the running application). CI generat
 
 | Date | Version | Changes |
 |------|---------|---------|
+| 2026-12-31 | 2.3 | The app reaches the Signal bridge only through `signal-bridge-filter` (#4281) |
 | 2026-05-18 | 2.2 | EP01–EP09 update: removed stale Strfry/Nostr relay pod from Kubernetes NetworkPolicy section (relay is now built-in WebSocket at /ws, no separate pod); added blast/broadcast rate limiting configuration guidance (maxBlastsPerDay, per-channel limits, security recommendations) |
 | 2026-05-03 | 2.1 | Post-hardening: updated WebSocket section for built-in endpoint (no separate relay); corrected event age limits (300s, not 24h); Signal-first delivery and SMS notification-only mode config; updated hub event encryption cipher (XChaCha20-Poly1305 + epoch rotation) |
 | 2026-05-02 | 2.0 | Complete rewrite: removed Cloudflare Workers section (backend is Bun+PostgreSQL, not CF Workers), updated to match actual deploy/ configs (Ansible roles, Docker Compose overlays, Helm templates, Caddyfile.production), HPKE replaces ECIES, device keys replace nsec, added sigchain/PUK references, added split-origin production Caddyfile, added internal TLS, added security scanning role |

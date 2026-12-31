@@ -22,12 +22,14 @@ Llamenos supports Signal messaging via a self-hosted [signal-cli-rest-api](https
 
 The signal-cli bridge runs on your infrastructure and forwards messages to your server via HTTP webhooks. This means you control the entire message path from Signal to your application.
 
+The app and the bridge do not talk to each other directly. The bridge's API has no authentication and can list your contacts or link a new device to your account, so the Compose and Ansible setups put `signal-bridge-filter` between them. It passes on only the calls the app makes, and refuses the rest.
+
 ## How a delivery is authenticated
 
 The bridge posts each message it receives to the URL in its `RECEIVE_WEBHOOK_URL` setting. It cannot add a header or sign the request, so the shared secret goes in the URL as a password:
 
 ```
-http://signal:<secret>@app:3000/api/messaging/signal/webhook?hub=<hubId>
+http://signal:<secret>@signal-bridge-filter:8081/api/messaging/signal/webhook?hub=<hubId>
 ```
 
 The bridge sends a password in a URL as an HTTP `Authorization: Basic` header, so the secret is not part of the address the server logs. The app compares it with the **Webhook Secret** of its Signal channel and answers `403` to a delivery without it. The user name before the colon is ignored.
@@ -47,7 +49,7 @@ The bridge needs signal-cli-rest-api **0.94 or later** (earlier versions have no
 **Docker Compose** — set the URL in `deploy/docker/.env`, then start the `signal` profile:
 
 ```env
-SIGNAL_RECEIVE_WEBHOOK_URL=http://signal:<secret>@app:3000/api/messaging/signal/webhook?hub=<hubId>
+SIGNAL_RECEIVE_WEBHOOK_URL=http://signal:<secret>@signal-bridge-filter:8081/api/messaging/signal/webhook?hub=<hubId>
 ```
 
 ```bash
@@ -70,7 +72,7 @@ docker run -d \
   bbernhard/signal-cli-rest-api:0.102
 ```
 
-The bridge's own API has no authentication: whoever can reach port 8080 can send as your number. Do not publish it to the internet.
+The bridge's own API has no authentication: whoever can reach port 8080 can send as your number and read your contacts. Do not publish it to the internet, and do not let the app reach it directly: run Caddy with [`Caddyfile.signal-bridge`](https://github.com/Llamenos-Hotline/llamenos-platform/blob/main/deploy/docker/Caddyfile.signal-bridge) in front of it, and give the app that address.
 
 Do not set `AUTO_RECEIVE_SCHEDULE`: the bridge refuses to start with it in `json-rpc` mode.
 
@@ -93,7 +95,7 @@ Restart the bridge afterwards, so that it starts receiving for the new number.
 Navigate to **Admin Settings > Messaging Channels** (or use the setup wizard) and toggle **Signal** on.
 
 Enter the following:
-- **Bridge URL** — the URL of your signal-cli bridge (`http://signal-cli:8080` for the bundled one)
+- **Bridge URL** — the URL of your signal-cli bridge (`http://signal-bridge-filter:8080` for the bundled one, which goes through the filter)
 - **Bridge API Key** — the bearer token the app sends to the bridge. The bridge itself checks none; enter the one your proxy expects, or any value if nothing sits in front of it
 - **Webhook Secret** — the secret from the webhook URL above
 - **Registered Number** — the phone number registered with Signal
@@ -129,6 +131,7 @@ Signal voice messages can be transcribed directly in the volunteer's browser usi
 ## Troubleshooting
 
 - **Bridge not receiving messages**: Check that the phone number is correctly registered with `GET /v1/about`
-- **Webhook delivery failures**: `docker compose logs signal-cli` shows the status the app answered. A `403` means the password in `RECEIVE_WEBHOOK_URL` differs from the channel's Webhook Secret; a connection error means the bridge cannot reach the URL
+- **Webhook delivery failures**: `docker compose logs signal-cli` shows the status the app answered. A `403` means the password in `RECEIVE_WEBHOOK_URL` differs from the channel's Webhook Secret; a connection error means the bridge cannot reach the URL. The bundled bridge can reach only `signal-bridge-filter:8081`, not `app:3000`
+- **The app reports `404` from the bridge**: the filter refused the call. Check that the number is in international format (`+` and digits)
 - **Webhook answered with `403` or `503` when you have several hubs**: See [which hub a message belongs to](/docs/deploy/#which-hub-a-message-belongs-to)
 - **Registration issues**: Some phone numbers may need to be unlinked from an existing Signal account first

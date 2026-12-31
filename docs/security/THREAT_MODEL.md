@@ -136,6 +136,8 @@ flowchart TB
 
     subgraph SIDECAR["🔐 SIDECAR"]
         SignalNotifier["Signal Notifier (port 3100)<br/>HMAC-hashed contact resolution"]
+        SignalFilter["Signal Bridge Filter<br/>allowlist of the app's calls"]
+        SignalBridge["Signal Bridge (signal-cli)<br/>unauthenticated API, holds contacts"]
     end
 
     subgraph TRUSTED["✅ TRUSTED"]
@@ -157,7 +159,10 @@ flowchart TB
     Server -->|E2EE payloads| Client
     Server -->|HPKE-wrapped key blobs| Client
     Server -->|Blast delivery| MsgProviders
-    Server -->|Signal messages| SignalNotifier
+    Server -->|Signal notifications| SignalNotifier
+    Server <-->|Signal messaging| SignalFilter
+    SignalFilter <--> SignalBridge
+    SignalNotifier --> SignalBridge
 
     Server --- API
     API --- DB
@@ -189,9 +194,26 @@ flowchart TB
 
 6. **Messaging Providers → Server**: Inbound messaging webhooks (SMS, WhatsApp, Telegram, RCS) are signature-validated per provider. Server encrypts message content immediately on receipt and discards plaintext. Outbound blast messages pass through providers in plaintext (inherent channel limitation).
 
-7. **Signal Notifier Sidecar**: Stores users' Signal identifiers, encrypted under a key the app server does not hold. It issues the app server an opaque hash per contact, which the app server cannot compute or reverse (#2137). Authenticated via shared bearer token (`SIGNAL_NOTIFIER_BEARER_TOKEN`). **Limit**: this protects what the app server and its database store. It does not extend to the Signal bridge (`signal-cli`) the sidecar sends through. The app server uses the same bridge for Signal messaging and is on the same network, so it is trusted with what the bridge holds, which includes the accounts it has sent to.
+7. **Signal Notifier Sidecar**: Stores users' Signal identifiers, encrypted under a key the app server does not hold. It issues the app server an opaque hash per contact, which the app server cannot compute or reverse (#2137). Authenticated via shared bearer token (`SIGNAL_NOTIFIER_BEARER_TOKEN`). It sends through the Signal bridge (boundary 8).
 
-8. **Recovery Session Relay**: Server stores and relays only HPKE ciphertext during recovery ceremonies. Share contributions are HPKE-sealed directly to the recovering user's new device pubkey. Server cannot read shares, reconstruct the recovery group private key, or access PUK seeds.
+8. **Signal Bridge**: The app server and the notifier share one Signal account on one bridge (`signal-cli`). The bridge's API has no authentication, and it can list the account's contacts, look up the number behind a username, and link a device to the account. So the bridge is on a network the app server is not on, and the app server reaches it only through `signal-bridge-filter` (`deploy/docker/Caddyfile.signal-bridge`), which refuses everything except the calls the app makes (#4281):
+
+   | Direction | Allowed |
+   |---|---|
+   | App → bridge | read the bridge's version, send a message, and register, verify or unregister a number |
+   | Bridge → app | deliver to the Signal webhook |
+
+   Contacts, identities, search, groups, attachments, receiving, and listing or linking devices are refused. The notifier reaches the bridge directly. This holds for Docker Compose and Ansible. The Helm chart runs no bridge. A bridge you run yourself is covered only if you put the same filter in front of it.
+
+   **What a compromised app server can still do or learn:**
+
+   - **Match a username to a phone number, when the bridge knows the number.** Two allowed paths carry it. If a send succeeds as a request but fails for the recipient, the bridge's reply lists that recipient's username, number and account ID. And if the app server sends to a username, the delivery receipt that comes back through the webhook carries the recipient's account ID and number. The bridge knows the number of anyone it was given by number, and of anyone who shares their number with the account. For anyone else, the app server learns only the account ID.
+   - **See who receives notifications.** The bridge has one webhook, so delivery receipts and replies to the notifier's messages reach the app server too, with the account ID and, when known, the number of the person. The app server needs no request of its own for this.
+   - **Act as the hotline's Signal account**: send any message to anyone, or unregister the number, which stops both Signal messaging and notifications.
+
+   The app server needs these calls for Signal messaging. Only a separate Signal account for notifications would remove the first two.
+
+9. **Recovery Session Relay**: Server stores and relays only HPKE ciphertext during recovery ceremonies. Share contributions are HPKE-sealed directly to the recovering user's new device pubkey. Server cannot read shares, reconstruct the recovery group private key, or access PUK seeds.
 
 ## Attack Surface Inventory
 
@@ -514,7 +536,7 @@ Outbound messages via SMS and WhatsApp are **not zero-knowledge**. The server se
 | Telegram outbound | Yes (momentarily) | Yes (Telegram can read) | No — Telegram server-side E2EE only in secret chats |
 | RCS outbound (Google RBM) | Yes (momentarily) | Yes (Google can read) | No |
 
-The Signal notification sidecar (`signal-notifier/` on port 3100) sends over the Signal protocol. The app server names a recipient only by an opaque hash the sidecar issued; the sidecar resolves it to a Signal identifier and passes that to the Signal bridge (see trust boundary 7 for what this does not cover).
+The Signal notification sidecar (`signal-notifier/` on port 3100) sends over the Signal protocol. The app server names a recipient only by an opaque hash the sidecar issued; the sidecar resolves it to a Signal identifier and passes that to the Signal bridge (see trust boundary 8 for what the app server can still learn from the bridge).
 
 ### Blast/Broadcast Amplification Risk (EP05)
 
@@ -813,6 +835,7 @@ Audio from the volunteer's microphone is processed entirely in-browser/in-app:
 
 | Date | Version | Author | Changes |
 |------|---------|--------|---------|
+| 2026-12-31 | 3.2 | Signal bridge filter | The app server reaches the Signal bridge only through an allowlist, on a separate network (#4281); added trust boundary 8 with what remains |
 | 2026-12-27 | 3.1 | Reader groups | Replaced hub-key claims with group epochs; added Hub Vocabulary Under Reader Groups (confidentiality, authorship residual, plaintext slugs, blind indexes as built); corrected claims about shift names, entity type definitions and batch import |
 | 2026-05-18 | 3.0 | EP01-EP09 threat model overhaul | Added attack surfaces for 9 epics: permissions (EP01), device identity/SAS verification (EP02), teams/tags (EP03), blast/broadcast (EP05), CMS entities/evidence chains (EP06), shift management (EP07), account lifecycle/erasure/device wipe (EP08), recovery groups/Shamir (EP09). Updated domain separation label count to 87. Updated trust boundary diagram with blast queue, erasure engine, recovery relay, signal notifier sidecar. Added 11 new protected assets. Expanded subpoena scenarios for blast and new data types. Added blast amplification risk section. Updated departed user section with EP08 4-phase cryptographic cascade. Added co-approver security analysis. Added recovery group pubkey transparency section. |
 | 2026-05-11 | 2.2 | Security docs overhaul | Added Security Gaps cross-references; added certificate pinning residual risk; added SFrame media encryption gap; added iOS DEBUG block risk; added WebAuthn enforcement gap; added audit log verification gap; updated domain separation label count to 69 |
