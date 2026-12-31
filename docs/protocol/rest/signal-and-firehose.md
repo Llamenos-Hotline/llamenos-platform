@@ -105,7 +105,9 @@ A user's Signal identifier (number or username) is known to the signal-notifier 
 2. The client sends the identifier to `POST {sidecarUrl}/api/register-client`, never to the app server, and receives `identifierHash`. Registering the same identifier twice gives two different hashes.
 3. The client sends that hash and the encrypted identifier to `PUT /api/signal-notification/contact`. The app server confirms the hash with the sidecar before storing it, and has the sidecar delete the contact it replaces.
 
-The sidecar deletes a registration that is not confirmed within 15 minutes.
+A registration the app server never confirms expires after 15 minutes. The sidecar deletes expired ones every 15 minutes, so one is gone within 30.
+
+**Removing one.** Whenever a contact is replaced or removed, or its owner's account is erased, the app server queues its hash in the same transaction. It asks the sidecar to delete the identifier at once, and if that fails, again until the sidecar has: every few minutes at first, then hourly. A hash is queued before the sidecar is asked to confirm it, too, so a registration that fails half way is cleaned up the same way.
 
 ```
 GET    /api/signal-notification/contact
@@ -118,7 +120,7 @@ Auth: Required
 Body: { "identifierHash": hex, "identifierCiphertext": hex, "identifierEnvelope": hex, "identifierType": string }
 Response: { "ok": true }
 Error: 409 if the sidecar did not issue the hash, or its registration expired
-Error: 502 if the sidecar is unavailable or did not delete the replaced contact (the old contact is kept)
+Error: 502 if the sidecar could not be asked to confirm the hash (the old contact is kept)
 
 POST   /api/signal-notification/contact/sidecar-token
 Auth: Required
@@ -127,7 +129,6 @@ Response: { "token": string, "sidecarUrl": string }
 DELETE /api/signal-notification/contact
 Auth: Required
 Response: 204 No Content
-Error: 502 if the sidecar did not delete the identifier (the contact is kept, so it can be removed again)
 
 GET    /api/signal-notification/security-prefs
 Auth: Required

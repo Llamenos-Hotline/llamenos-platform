@@ -73,14 +73,15 @@ signalNotificationRoutes.put('/contact',
       'The client registers the identifier with the sidecar first (POST /contact/sidecar-token, ' +
       'then POST {sidecarUrl}/api/register-client), and sends here the hash the sidecar issued ' +
       'and the encrypted identifier. The app server never sees the plaintext, and cannot ' +
-      'compute the hash. A contact this one replaces is unregistered from the sidecar.',
+      'compute the hash. A contact this one replaces is unregistered from the sidecar, at once ' +
+      'or, if the sidecar cannot be reached, as soon as it can.',
     responses: {
       200: {
         description: 'Contact registered',
         content: { 'application/json': { schema: resolver(okResponseSchema) } },
       },
       409: { description: 'The sidecar did not issue this hash, or its registration expired' },
-      502: { description: 'The sidecar could not be reached, or did not delete the replaced contact' },
+      502: { description: 'The sidecar could not be reached to confirm the contact; the old one is kept' },
       ...authErrors,
     },
   }),
@@ -90,28 +91,14 @@ signalNotificationRoutes.put('/contact',
     const services = c.get('services')
     const body = c.req.valid('json')
 
-    const replaced = await services.signalContacts.findByUser(pubkey)
-    if (!(await services.userNotifications.confirmWithSidecar(body.identifierHash))) {
-      return c.json({ error: 'Signal contact is not registered with the notifier' }, 409)
-    }
-
-    // Whichever of the two contacts is not kept, the sidecar must not keep its number. The old
-    // one goes first: once its hash is overwritten, nothing could ask for it to be deleted.
-    const isNew = replaced?.identifierHash !== body.identifierHash
-    try {
-      if (replaced && isNew) await services.userNotifications.unregisterFromSidecar(replaced.identifierHash)
-      await services.signalContacts.upsert({
-        userPubkey: pubkey,
-        identifierHash: body.identifierHash,
-        identifierCiphertext: body.identifierCiphertext,
-        identifierEnvelope: body.identifierEnvelope,
-        identifierType: body.identifierType,
-      })
-    } catch (err) {
-      // The service logs a failure here; what the caller needs to see is the first error.
-      if (isNew) await services.userNotifications.unregisterFromSidecar(body.identifierHash).catch(() => {})
-      throw err
-    }
+    const stored = await services.userNotifications.registerContact({
+      userPubkey: pubkey,
+      identifierHash: body.identifierHash,
+      identifierCiphertext: body.identifierCiphertext,
+      identifierEnvelope: body.identifierEnvelope,
+      identifierType: body.identifierType,
+    })
+    if (!stored) return c.json({ error: 'Signal contact is not registered with the notifier' }, 409)
 
     return c.json({ ok: true })
   }
@@ -158,9 +145,11 @@ signalNotificationRoutes.delete('/contact',
   describeRoute({
     tags: ['Signal Notifications'],
     summary: 'Unregister Signal contact',
+    description:
+      'The sidecar deletes the identifier at once or, if it cannot be reached, as soon as it ' +
+      'can: the server keeps the hash and retries until it has.',
     responses: {
       204: { description: 'Contact removed' },
-      502: { description: 'The sidecar did not delete the identifier; the contact is kept so it can be removed again' },
       ...authErrors,
     },
   }),
@@ -168,13 +157,7 @@ signalNotificationRoutes.delete('/contact',
     const pubkey = c.get('pubkey')
     const services = c.get('services')
 
-    // The row holds the only hash the identifier can be deleted by, so it goes last.
-    const contact = await services.signalContacts.findByUser(pubkey)
-    if (contact) {
-      await services.userNotifications.unregisterFromSidecar(contact.identifierHash)
-    }
-
-    await services.signalContacts.deleteByUser(pubkey)
+    await services.userNotifications.removeContact(pubkey)
     return c.body(null, 204)
   }
 )

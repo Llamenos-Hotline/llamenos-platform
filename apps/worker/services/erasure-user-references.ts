@@ -36,6 +36,7 @@ import type { PgColumn, PgTable } from 'drizzle-orm/pg-core'
 import type { Database } from '../db'
 import { lockIdentityForErasure, markErasedActor } from './erased-actors'
 import { ERASED_ACTOR } from './audit'
+import { releaseSignalContact } from './signal-contacts'
 import {
   conversations,
   devices,
@@ -122,7 +123,9 @@ export const USER_REFERENCE_DECISIONS: readonly UserReferenceDecision[] = [
     table: userSignalContacts,
     column: userSignalContacts.userPubkey,
     decision: 'delete',
-    reason: 'A sealed phone number or Signal username — a person’s identifier.',
+    reason:
+      'A sealed phone number or Signal username — a person’s identifier. `releaseSignalContact` deletes it, ' +
+      'because the notifier holds the identifier too and can only be asked to delete it by the hash in this row.',
   },
   {
     table: setupProgress,
@@ -182,9 +185,10 @@ export const USER_REFERENCE_DECISIONS: readonly UserReferenceDecision[] = [
  * erasure transaction, in both modes, before the users row is touched.
  */
 export async function deleteErasedUserRows(
-  tx: Pick<Database, 'delete'>,
+  tx: Pick<Database, 'delete' | 'insert'>,
   userPubkey: string,
 ): Promise<void> {
+  await releaseSignalContact(tx, userPubkey)
   for (const entry of USER_REFERENCE_DECISIONS) {
     if (entry.decision !== 'delete') continue
     const where: SQL = eq(entry.column, userPubkey)
@@ -315,6 +319,8 @@ export async function removeUserRow(
     .where(eq(sigchainLinks.userPubkey, userPubkey))
     .limit(1)
   if (!link) {
+    // The cascade would delete this row too, and with it the only hash the notifier knows it by.
+    await releaseSignalContact(tx, userPubkey)
     await tx.delete(users).where(eq(users.pubkey, userPubkey))
     return 'deleted'
   }

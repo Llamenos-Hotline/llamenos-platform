@@ -8,6 +8,7 @@ import { describe, it, expect, vi } from 'vitest'
 import { Hono } from 'hono'
 import type { AppEnv } from '@worker/types'
 import signalNotificationRoutes from '@worker/routes/signal-notification'
+import { ServiceError } from '@worker/services/service-error'
 
 // ---------------------------------------------------------------------------
 // Test app factory
@@ -28,8 +29,6 @@ function makeApp(opts: {
 
   const mockSignalContacts = {
     findByUser: vi.fn(),
-    upsert: vi.fn().mockResolvedValue(undefined),
-    deleteByUser: vi.fn().mockResolvedValue(undefined),
   }
 
   const mockSecurityPrefs = {
@@ -40,8 +39,8 @@ function makeApp(opts: {
   const mockUserNotifications = {
     issueRegistrationToken: vi.fn().mockReturnValue('tok-abc'),
     getSidecarUrl: vi.fn().mockReturnValue('https://sidecar.example.com'),
-    unregisterFromSidecar: vi.fn().mockResolvedValue(undefined),
-    confirmWithSidecar: vi.fn().mockResolvedValue(true),
+    registerContact: vi.fn().mockResolvedValue(true),
+    removeContact: vi.fn().mockResolvedValue(undefined),
   }
 
   const mockDigestCron = {
@@ -64,6 +63,7 @@ function makeApp(opts: {
     await next()
   })
   app.route('/', signalNotificationRoutes)
+  app.onError((err, c) => c.json({ error: err.message }, err instanceof ServiceError ? (err.status as 502) : 500))
 
   return {
     app,
@@ -141,76 +141,31 @@ describe('PUT /contact', () => {
     identifierType: 'phone',
   }
 
-  it('upserts contact and returns ok', async () => {
-    const { app, mockSignalContacts } = makeApp()
-
-    const res = await app.request('/contact', {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(validBody),
-    })
-
-    expect(res.status).toBe(200)
-    const json = await res.json() as Record<string, unknown>
-    expect(json.ok).toBe(true)
-    expect(mockSignalContacts.upsert).toHaveBeenCalledWith(
-      expect.objectContaining({
-        userPubkey: 'a'.repeat(64),
-        identifierHash: 'a'.repeat(64),
-      }),
-    )
-  })
-
   const put = (app: ReturnType<typeof makeApp>['app']) => app.request('/contact', {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(validBody),
   })
 
-  it('stores nothing for a hash the sidecar did not issue', async () => {
-    const { app, mockSignalContacts, mockUserNotifications } = makeApp()
-    mockUserNotifications.confirmWithSidecar.mockResolvedValue(false)
+  it('registers the contact for the caller and returns ok', async () => {
+    const { app, mockUserNotifications } = makeApp()
 
+    const res = await put(app)
+    expect(res.status).toBe(200)
+    expect(await res.json()).toEqual({ ok: true })
+    expect(mockUserNotifications.registerContact.mock.calls).toEqual([[{ userPubkey: 'a'.repeat(64), ...validBody }]])
+  })
+
+  it('is a 409 when the contact could not be registered', async () => {
+    const { app, mockUserNotifications } = makeApp()
+    mockUserNotifications.registerContact.mockResolvedValue(false)
     expect((await put(app)).status).toBe(409)
-    expect(mockUserNotifications.confirmWithSidecar).toHaveBeenCalledWith(validBody.identifierHash)
-    expect(mockSignalContacts.upsert).not.toHaveBeenCalled()
   })
 
-  it('unregisters the contact it replaces before its hash is overwritten', async () => {
-    const { app, mockSignalContacts, mockUserNotifications } = makeApp()
-    mockSignalContacts.findByUser.mockResolvedValue(baseContact)
-
-    expect((await put(app)).status).toBe(200)
-    expect(mockUserNotifications.unregisterFromSidecar.mock.calls).toEqual([['hash-abc']])
-    expect(mockUserNotifications.unregisterFromSidecar.mock.invocationCallOrder[0])
-      .toBeLessThan(mockSignalContacts.upsert.mock.invocationCallOrder[0])
-  })
-
-  it('keeps the old contact, and not the new one, when the sidecar did not delete the old one', async () => {
-    const { app, mockSignalContacts, mockUserNotifications } = makeApp()
-    mockSignalContacts.findByUser.mockResolvedValue(baseContact)
-    mockUserNotifications.unregisterFromSidecar.mockRejectedValueOnce(new Error('unavailable'))
-
-    expect((await put(app)).status).toBe(500)
-    expect(mockSignalContacts.upsert).not.toHaveBeenCalled()
-    expect(mockUserNotifications.unregisterFromSidecar.mock.calls).toEqual([['hash-abc'], [validBody.identifierHash]])
-  })
-
-  it('leaves the contact registered when the same one is stored again', async () => {
-    const { app, mockSignalContacts, mockUserNotifications } = makeApp()
-    mockSignalContacts.findByUser.mockResolvedValue({ ...baseContact, identifierHash: validBody.identifierHash })
-
-    expect((await put(app)).status).toBe(200)
-    expect(mockUserNotifications.unregisterFromSidecar).not.toHaveBeenCalled()
-  })
-
-  it('does not leave the identifier with the sidecar when it could not be stored', async () => {
-    const { app, mockSignalContacts, mockUserNotifications } = makeApp()
-    mockSignalContacts.findByUser.mockResolvedValue(baseContact)
-    mockSignalContacts.upsert.mockRejectedValue(new Error('connection terminated'))
-
-    expect((await put(app)).status).toBe(500)
-    expect(mockUserNotifications.unregisterFromSidecar.mock.calls).toEqual([['hash-abc'], [validBody.identifierHash]])
+  it('is a 502 when the sidecar is unavailable', async () => {
+    const { app, mockUserNotifications } = makeApp()
+    mockUserNotifications.registerContact.mockRejectedValue(new ServiceError(502, 'Signal notifier is unavailable'))
+    expect((await put(app)).status).toBe(502)
   })
 
   it('returns 400 when required fields missing', async () => {
@@ -245,33 +200,12 @@ describe('POST /contact/sidecar-token', () => {
 // ---------------------------------------------------------------------------
 
 describe('DELETE /contact', () => {
-  it('unregisters from sidecar and deletes contact', async () => {
-    const { app, mockSignalContacts, mockUserNotifications } = makeApp()
-    mockSignalContacts.findByUser.mockResolvedValue(baseContact)
+  it('removes the caller’s contact', async () => {
+    const { app, mockUserNotifications } = makeApp()
 
     const res = await app.request('/contact', { method: 'DELETE' })
     expect(res.status).toBe(204)
-    expect(mockUserNotifications.unregisterFromSidecar).toHaveBeenCalledWith('hash-abc')
-    expect(mockSignalContacts.deleteByUser).toHaveBeenCalledWith('a'.repeat(64))
-  })
-
-  it('keeps the contact when the sidecar did not delete the identifier, so it can be removed again', async () => {
-    const { app, mockSignalContacts, mockUserNotifications } = makeApp()
-    mockSignalContacts.findByUser.mockResolvedValue(baseContact)
-    mockUserNotifications.unregisterFromSidecar.mockRejectedValue(new Error('unavailable'))
-
-    expect((await app.request('/contact', { method: 'DELETE' })).status).toBe(500)
-    expect(mockSignalContacts.deleteByUser).not.toHaveBeenCalled()
-  })
-
-  it('still deletes when no contact exists (no sidecar call)', async () => {
-    const { app, mockSignalContacts, mockUserNotifications } = makeApp()
-    mockSignalContacts.findByUser.mockResolvedValue(null)
-
-    const res = await app.request('/contact', { method: 'DELETE' })
-    expect(res.status).toBe(204)
-    expect(mockUserNotifications.unregisterFromSidecar).not.toHaveBeenCalled()
-    expect(mockSignalContacts.deleteByUser).toHaveBeenCalledWith('a'.repeat(64))
+    expect(mockUserNotifications.removeContact.mock.calls).toEqual([['a'.repeat(64)]])
   })
 })
 

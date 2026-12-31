@@ -416,8 +416,9 @@ Data stored in PostgreSQL (migrated from SQLite for durability and column encryp
 
 | Data | Classification | Retention | Notes |
 |------|---------------|-----------|-------|
-| Signal identifiers (`signal_contacts.ciphertext`) | Encrypted at rest | Until the user removes or replaces the contact; 15 minutes if the app never confirms it | Readable by the sidecar, which must address the message. Key derived from `SIGNAL_NOTIFIER_AT_REST_SECRET`, which the app server does not hold |
-| Contact hash (`signal_contacts.identifier_hash`) | Hashed (HMAC) | As above | Issued to the app server as its only handle on the contact; keyed by the sidecar and salted per registration, so neither the app server nor a database dump can test a guessed number against it |
+| Signal identifiers (`signal_contacts.ciphertext`) | Encrypted at rest | Until the user removes or replaces the contact, or their account is erased (if the sidecar is unavailable then, until it is back); up to 30 minutes if the app never confirms it | Readable by the sidecar, which must address the message. Key derived from `SIGNAL_NOTIFIER_AT_REST_SECRET`, which the app server does not hold |
+| Contact hash (`signal_contacts.identifier_hash`) | Hashed (HMAC) | As above | Issued to the app server as its only handle on the contact; keyed by the sidecar and salted per registration, so the hash alone does not let anyone test a number against it. The sidecar answers that question for account recovery (`/match`), rate limited and audited |
+| Hashes waiting to be deleted (`signal_contact_unregistrations`, app database) | Hashed (HMAC) | Until the sidecar has deleted the identifier; retried at least hourly | The same opaque hash, with no user named beside it |
 | Audit log (`signal_audit_log`) | Plaintext | 30 days, fixed (`AUDIT_RETENTION_MS` in `signal-notifier/src/audit.ts`; hourly sweep, no setting) | Actions: register, unregister, match, notify, notify_failed, rate_limited; never the identifier; indexed by `created_at` and `identifier_hash` |
 | Rate limit state | In-memory | Request window | Sliding window per-IP: /register-client 10/60s, /notify 120/60s. /match 60/60s in total |
 

@@ -10,7 +10,7 @@
 import { createHmac } from 'node:crypto'
 import { createLogger } from '../lib/logger'
 import { safeFetch } from '../lib/safe-fetch'
-import type { SignalContactsService } from './signal-contacts'
+import type { SignalContactsService, UpsertSignalContactInput } from './signal-contacts'
 import type { SecurityPrefsService } from './security-prefs'
 import type { AuditService } from './audit'
 import { ServiceError } from './service-error'
@@ -122,6 +122,9 @@ export function renderAlertMessage(input: AlertInput, locale = 'en'): string {
 // ---------------------------------------------------------------------------
 
 const MAX_RETRIES = 3
+
+/** Unregistrations one retry pass attempts: under half of what the sidecar accepts in a minute. */
+const UNREGISTER_BATCH = 40
 
 async function sendToNotifier(
   notifierUrl: string,
@@ -254,10 +257,59 @@ export class UserNotificationsService {
   }
 
   /**
+   * Store a contact the client registered with the sidecar. False when the sidecar holds no
+   * registration behind the hash, or the contact could not be tied to it.
+   *
+   * The hash is queued for unregistration before the sidecar is asked to keep it, and leaves
+   * the queue in the transaction that stores the contact. So whichever step fails, the sidecar
+   * is left with no identifier that nothing here can have deleted.
+   */
+  async registerContact(input: UpsertSignalContactInput): Promise<boolean> {
+    await this.signalContacts.reserve(input.identifierHash)
+    if (!(await this.confirmWithSidecar(input.identifierHash))) {
+      await this.signalContacts.finishUnregistration(input.identifierHash)
+      return false
+    }
+    const { stored, replaced } = await this.signalContacts.store(input)
+    if (replaced) await this.unregisterNow(replaced)
+    return stored
+  }
+
+  /** Remove the user's contact. The sidecar deletes the identifier now, or when it is next reachable. */
+  async removeContact(userPubkey: string): Promise<void> {
+    const hash = await this.signalContacts.release(userPubkey)
+    if (hash) await this.unregisterNow(hash)
+  }
+
+  /** Try a queued hash straight away. It is queued either way, so a failure here is not the caller's. */
+  private async unregisterNow(identifierHash: string): Promise<void> {
+    try {
+      await this.unregisterClaimed(await this.signalContacts.claimUnregistrations(1, identifierHash))
+    } catch (err) {
+      log.error('Signal contact not unregistered yet; it stays queued', { err })
+    }
+  }
+
+  /** Have the sidecar delete every queued identifier that is due. Run by the periodic cleanup worker. */
+  async retryUnregistrations(): Promise<{ unregistered: number; failed: number }> {
+    return this.unregisterClaimed(await this.signalContacts.claimUnregistrations(UNREGISTER_BATCH))
+  }
+
+  private async unregisterClaimed(hashes: string[]): Promise<{ unregistered: number; failed: number }> {
+    let unregistered = 0
+    for (const hash of hashes) {
+      if (!(await this.unregisterFromSidecar(hash))) continue
+      await this.signalContacts.finishUnregistration(hash)
+      unregistered++
+    }
+    return { unregistered, failed: hashes.length - unregistered }
+  }
+
+  /**
    * Have the sidecar keep the registration behind a hash it issued; until then it is
    * temporary. False when the sidecar issued no such hash.
    */
-  async confirmWithSidecar(identifierHash: string): Promise<boolean> {
+  private async confirmWithSidecar(identifierHash: string): Promise<boolean> {
     let status: number
     try {
       const res = await safeFetch(`${this.getSidecarUrl()}/api/confirm/${encodeURIComponent(identifierHash)}`, {
@@ -277,11 +329,8 @@ export class UserNotificationsService {
     throw new ServiceError(502, 'Signal notifier is unavailable')
   }
 
-  /**
-   * Remove the user's plaintext identifier from the sidecar.
-   * Called by the API route when a contact is deleted or replaced.
-   */
-  async unregisterFromSidecar(identifierHash: string): Promise<void> {
+  /** Have the sidecar delete the identifier behind a hash. True once it holds none. */
+  private async unregisterFromSidecar(identifierHash: string): Promise<boolean> {
     try {
       const res = await safeFetch(`${this.getSidecarUrl()}/api/unregister/${encodeURIComponent(identifierHash)}`, {
         method: 'DELETE',
@@ -289,11 +338,11 @@ export class UserNotificationsService {
         timeoutMs: 10_000,
         ssrfGuard: false,
       })
-      if (res.ok) return
+      if (res.ok) return true
       log.error('Signal notifier did not unregister a contact', { status: res.status })
     } catch (err) {
       log.error('Signal notifier could not be reached to unregister a contact', { err })
     }
-    throw new ServiceError(502, 'Signal notifier is unavailable')
+    return false
   }
 }

@@ -1,6 +1,7 @@
 /**
  * Signal notification domain tables:
  *   - user_signal_contacts — hashed + encrypted Signal identifiers per user
+ *   - signal_contact_unregistrations — hashes the sidecar still has to delete
  *   - user_security_prefs  — per-user alert channel + disappearing timer settings
  */
 import { index, pgTable, text, boolean, integer, timestamp } from 'drizzle-orm/pg-core'
@@ -62,6 +63,29 @@ export type UserSignalContactRow = typeof userSignalContacts.$inferSelect
 
 /** A contact the sidecar can resolve. */
 export type RegisteredSignalContact = UserSignalContactRow & { identifierHash: string }
+
+// ---------------------------------------------------------------------------
+// signal_contact_unregistrations
+//
+// A hash is the only handle the sidecar can delete an identifier by, so it is never forgotten
+// while the sidecar may still hold one behind it. It is written here in the transaction that
+// takes it out of user_signal_contacts, and before a new registration is confirmed; it leaves
+// when the sidecar has deleted it, or in the transaction that stores the contact.
+//
+// Names no user: after an erasure the opaque hash is all that is left, until it is gone too.
+// ---------------------------------------------------------------------------
+
+export const signalContactUnregistrations = pgTable(
+  'signal_contact_unregistrations',
+  {
+    identifierHash: text('identifier_hash').primaryKey(),
+    /** Above 0 once the sidecar has been asked: the registration may be gone, so it cannot be stored. */
+    attempts: integer('attempts').notNull().default(0),
+    nextAttemptAt: timestamp('next_attempt_at', { withTimezone: true }).notNull().defaultNow(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [index('signal_contact_unregistrations_due_idx').on(table.nextAttemptAt)],
+)
 
 // ---------------------------------------------------------------------------
 // user_security_prefs

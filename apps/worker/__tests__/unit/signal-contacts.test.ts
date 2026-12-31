@@ -4,52 +4,14 @@ import { createMockDb } from './mock-db'
 
 const TEST_PUBKEY = '0'.repeat(64)
 
+// Its writes are transactions, tested against PostgreSQL in
+// integration-bun/signal-contact-lifecycle.test.ts.
 describe('SignalContactsService', () => {
   function setup() {
     const { db } = createMockDb(['userSignalContacts'])
     const service = new SignalContactsService(db as any)
     return { db, service }
   }
-
-  describe('upsert', () => {
-    it('inserts new contact and returns row', async () => {
-      const { db, service } = setup()
-      const row = {
-        userPubkey: TEST_PUBKEY,
-        identifierHash: 'hash123',
-        identifierCiphertext: 'cipher123',
-        identifierEnvelope: [{ recipientPubkey: TEST_PUBKEY, encryptedKey: 'key123' }],
-        identifierType: 'phone' as const,
-        verifiedAt: expect.any(Date),
-        createdAt: expect.any(Date),
-        updatedAt: expect.any(Date),
-      }
-      db.$setInsertResult([row])
-
-      const result = await service.upsert({
-        userPubkey: TEST_PUBKEY,
-        identifierHash: 'hash123',
-        identifierCiphertext: 'cipher123',
-        identifierEnvelope: [{ recipientPubkey: TEST_PUBKEY, encryptedKey: 'key123' }],
-        identifierType: 'phone',
-      })
-
-      expect(result.userPubkey).toBe(TEST_PUBKEY)
-    })
-
-    it('throws if upsert returns no row', async () => {
-      const { db, service } = setup()
-      db.$setInsertResult([])
-
-      await expect(service.upsert({
-        userPubkey: TEST_PUBKEY,
-        identifierHash: 'hash123',
-        identifierCiphertext: 'cipher123',
-        identifierEnvelope: [],
-        identifierType: 'phone',
-      })).rejects.toThrow('Failed to upsert signal contact')
-    })
-  })
 
   describe('findByUser', () => {
     it('returns contact when found', async () => {
@@ -74,13 +36,6 @@ describe('SignalContactsService', () => {
 
       const result = await service.findByUser(TEST_PUBKEY)
       expect(result).toBeNull()
-    })
-  })
-
-  describe('deleteByUser', () => {
-    it('deletes without error', async () => {
-      const { service } = setup()
-      await expect(service.deleteByUser(TEST_PUBKEY)).resolves.toBeUndefined()
     })
   })
 })

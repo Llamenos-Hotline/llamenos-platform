@@ -77,6 +77,7 @@ import type { IdentityService } from './identity'
 import type { HubShredService } from './hub-shred'
 import type { CallsService } from './calls'
 import type { ActiveShiftsService } from './active-shifts'
+import type { UserNotificationsService } from './user-notifications'
 import { createLogger } from '../lib/logger'
 
 const logger = createLogger('services.scheduler')
@@ -131,6 +132,7 @@ export type TaskSchedulerServiceDeps = {
   hubShred: HubShredService
   callsService: CallsService
   activeShiftsService: ActiveShiftsService
+  userNotifications: UserNotificationsService
   incidents: IncidentService
 }
 
@@ -239,7 +241,8 @@ export class TaskScheduler {
     // Periodic cleanup: IdentityService.cleanup() (sessions, WebAuthn
     // challenges, provision rooms, invite codes, auth nonces) and
     // TtlCleanupService.runCleanup() (rate limits, CAPTCHA challenges) plus
-    // the API rate-limit fixed-window purge. See issue #1127 — auth_nonces
+    // the API rate-limit fixed-window purge, and the Signal contacts the notifier
+    // still has to delete. See issue #1127 — auth_nonces
     // gained one row per authenticated request with nothing ever deleting
     // expired ones until this worker existed.
     startPeriodicCleanupWorker({
@@ -247,6 +250,7 @@ export class TaskScheduler {
       ttlCleanupService: deps.ttlCleanupService,
       rateLimitService: deps.rateLimitService,
       sealedFilesService: deps.sealedFilesService,
+      userNotifications: deps.userNotifications,
     })
     started.push('periodic-cleanup')
 

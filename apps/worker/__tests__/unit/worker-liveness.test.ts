@@ -107,6 +107,7 @@ const DRIVERS: Record<SchedulerWorkerName, { start: () => void; stop: () => void
           clearExpiredApiRateLimits: async () => undefined,
         } as never,
         sealedFilesService: { collect: async () => ({ stale: 0, resumed: 0, orphaned: 0 }) } as never,
+        userNotifications: { retryUnregistrations: async () => ({ unregistered: 0, failed: 0 }) },
       }),
     stop: stopPeriodicCleanupWorker,
   },

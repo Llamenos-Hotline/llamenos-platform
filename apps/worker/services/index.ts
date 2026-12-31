@@ -315,6 +315,7 @@ export function schedulerServiceDeps(services: Services): TaskSchedulerServiceDe
     hubShred: services.hubShred,
     callsService: services.calls,
     activeShiftsService: services.activeShifts,
+    userNotifications: services.userNotifications,
     incidents: services.incidents,
     sealedFilesService: services.sealedFiles,
   }

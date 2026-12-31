@@ -233,6 +233,7 @@ no route a user reaches does.
 | `subscribers` | category:identities | C | **D** identifier digest; **K** identifier; **R** channels, language, status, tags |
 | `blast_deliveries` | child | C | **R** per-send status and errors; no number |
 | `user_signal_contacts` | owned:user | V | **D** digest; **E** identifier |
+| `signal_contact_unregistrations` | ttl | V | **D** a hash only the notifier can compute, with no link to the volunteer; kept until the notifier has deleted the identifier |
 | `messaging_suppressions` | owned:platform | C | **R** channel, source hub, counts (an opt-out record; see the next row) |
 | `messaging_suppression_identifiers` | child | C | **D** identifier digest of an opted-out contact |
 | `blasts` | category:broadcasts | V | **R** the message content (plaintext until purged after delivery), targeting, creator pubkey, stats |

@@ -34,12 +34,17 @@ function setup() {
   const sealedFilesService = {
     collect: vi.fn(async () => ({ stale: 0, resumed: 0, orphaned: 0 })),
   }
+  const userNotifications = {
+    retryUnregistrations: vi.fn(async () => ({ unregistered: 0, failed: 0 })),
+  }
   return {
+    userNotifications,
     identityService,
     ttlCleanupService,
     rateLimitService,
     sealedFilesService,
     opts: {
+      userNotifications,
       sealedFilesService: sealedFilesService as unknown as SealedFilesService,
       identityService: identityService as unknown as IdentityService,
       ttlCleanupService: ttlCleanupService as unknown as TtlCleanupService,
@@ -65,6 +70,16 @@ describe('runPeriodicCleanup', () => {
     expect(sealedFilesService.collect).toHaveBeenCalledTimes(1)
 
     sealedFilesService.collect.mockRejectedValueOnce(new Error('bucket down'))
+    await expect(runPeriodicCleanup(opts)).resolves.toBeUndefined()
+    expect(rateLimitService.clearExpiredApiRateLimits).toHaveBeenCalledTimes(2)
+  })
+
+  it('retries Signal contact unregistrations, and a failing pass does not skip the rate-limit purge', async () => {
+    const { opts, userNotifications, rateLimitService } = setup()
+    await runPeriodicCleanup(opts)
+    expect(userNotifications.retryUnregistrations).toHaveBeenCalledTimes(1)
+
+    userNotifications.retryUnregistrations.mockRejectedValueOnce(new Error('db down'))
     await expect(runPeriodicCleanup(opts)).resolves.toBeUndefined()
     expect(rateLimitService.clearExpiredApiRateLimits).toHaveBeenCalledTimes(2)
   })
