@@ -117,6 +117,23 @@ describe('rate-limit middleware — client IP trust', () => {
     }
   })
 
+  // An IPv6 customer is given at least a /64, so counting single addresses counts nothing.
+  it.each(['strict', 'webhook', 'poll'] as const)('counts one IPv6 /64 as one client in the %s tier', async (tier) => {
+    const restore = trustTestProxy()
+    try {
+      const { app, env } = makeApp(checkApiRateLimit, {}, tier)
+      const keyOf = async (ip: string) => {
+        await app.request(fromProxy(new Request('http://localhost/test', { headers: { 'X-Forwarded-For': ip } })), undefined, env as never)
+        return checkApiRateLimit.mock.calls.at(-1)?.[0] as string
+      }
+      const key = await keyOf('2001:db8:1:2::1')
+      expect(await keyOf('2001:db8:1:2:ffff:ffff:ffff:ffff')).toBe(key)
+      expect(await keyOf('2001:db8:1:3::1')).not.toBe(key)
+    } finally {
+      restore()
+    }
+  })
+
   it('skips the rate-limit check entirely in development', async () => {
     const { app, env } = makeApp(checkApiRateLimit, { ENVIRONMENT: 'development' })
 

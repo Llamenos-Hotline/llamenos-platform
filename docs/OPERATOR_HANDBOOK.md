@@ -334,6 +334,8 @@ services:
 
 **Platform-wide bans (#4141).** The platform ban list's key changed, so a platform-wide ban added before this release no longer matches calls. If you have any, remove them and add the numbers again. Hub ban lists are unaffected.
 
+**Signal contacts must be registered again (#2137).** Signal contacts are now stored under a key only the `signal-notifier` holds, so contacts registered before this release are discarded and nobody receives Signal notifications until they register again in their settings. Someone who has not registered again cannot start account recovery either, because the recovery code is sent to their registered Signal contact: tell your users before you upgrade. Upgrade the app and `signal-notifier` together; registration and account recovery need both at this release. There is no new setting. A deployment that does not run the `signal` profile needs nothing.
+
 Certificates that are no longer trusted (since the first release after 0.22.0):
 
 A private CA installed **only** into a container's distro certificate store (`/etc/ssl`) is no longer trusted by `app`, `signal-notifier` or `sip-bridge`. If a server that one of them connects to (a database, object store, bridge or model endpoint, for example) has a certificate from your internal CA, that outbound connection now fails. The error may not point at the certificate store, so it can look like a network, DNS or application fault.

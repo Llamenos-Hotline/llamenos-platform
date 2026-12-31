@@ -101,7 +101,7 @@
       ]
     },
     "identifierHash": {
-      "derivation": "HMAC-SHA256 of the canonical subscriber / signal identifier under the hub's messaging key (messagingContactHash, hashIdentifier) or the signal HMAC key.",
+      "derivation": "HMAC-SHA256 of the canonical subscriber identifier under the hub's messaging key (messagingContactHash). For a user's own Signal contact, an HMAC-SHA256 of a nonce and the identifier under a key only the signal-notifier holds (hashIdentifier in signal-notifier/src/crypto.ts), which clients receive from it (postToSidecar).",
       "producer": {
         "kind": "hmac",
         "file": "apps/worker/lib/messaging-contact-hash.ts",
@@ -110,6 +110,7 @@
       "accepts": [
         "^hash\\(",
         "hashIdentifier",
+        "^await postToSidecar\\(",
         "createHmac\\('sha256'",
         "hmacSha256Hex",
         "senderIdentifierHash",

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { normalizeSignalIdentifier } from '@worker/services/signal-identifier-normalize'
+import { normalizeSignalIdentifier } from './normalize'
 
 describe('normalizeSignalIdentifier', () => {
   describe('phone type', () => {

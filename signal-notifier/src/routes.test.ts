@@ -1,7 +1,7 @@
 import { describe, expect, test, beforeAll, afterAll, beforeEach, vi } from 'vitest'
 import { createHmac } from 'node:crypto'
 import { buildRoutes, type AuthConfig } from './routes'
-import { IdentifierStore } from './store'
+import { IdentifierStore, PENDING_TTL_MS } from './store'
 import { AuditLogger } from './audit'
 import { RateLimiter } from './rate-limiter'
 import { TrustedProxies } from './client-address'
@@ -14,10 +14,8 @@ const TEST_SECRET = 'test-secret-for-routes'
 const API_KEY = 'test-api-key'
 const TOKEN_SECRET = 'test-token-secret'
 
-function makeRegistrationToken(identifierHash: string, expiresAt?: number): string {
-  const payload = Buffer.from(
-    JSON.stringify({ identifierHash, expiresAt: expiresAt ?? Date.now() + 60_000 })
-  ).toString('base64url')
+function makeRegistrationToken(expiresAt = Date.now() + 60_000): string {
+  const payload = Buffer.from(JSON.stringify({ expiresAt })).toString('base64url')
   const sig = createHmac('sha256', TOKEN_SECRET).update(payload).digest('hex')
   return `${payload}.${sig}`
 }
@@ -55,9 +53,9 @@ describe('notifier routes (PostgreSQL)', () => {
   }
 
   test('GET /check/:hash returns registered=true for known hash', async () => {
-    await store.register('hash123', '+15551234567', 'phone')
+    const hash = await store.register('+15551234567', 'phone')
     const app = createApp()
-    const res = await app.fetch(new Request('http://localhost/check/hash123', {
+    const res = await app.fetch(new Request(`http://localhost/check/${hash}`, {
       headers: { authorization: `Bearer ${API_KEY}` },
     }))
     expect(res.status).toBe(200)
@@ -119,7 +117,7 @@ describe('notifier routes (PostgreSQL)', () => {
   })
 
   test('POST /register-client succeeds with valid token', async () => {
-    const token = makeRegistrationToken('hash-abc')
+    const token = makeRegistrationToken()
     const app = createApp()
     const res = await app.fetch(new Request('http://localhost/register-client', {
       method: 'POST',
@@ -127,14 +125,125 @@ describe('notifier routes (PostgreSQL)', () => {
       body: JSON.stringify({ token, plaintextIdentifier: '+15559999999', identifierType: 'phone' }),
     }))
     expect(res.status).toBe(200)
-    expect((await res.json()).ok).toBe(true)
+    const body = await res.json()
+    expect(body).toEqual({ ok: true, identifierHash: expect.stringMatching(/^[0-9a-f]{64}$/) })
+    expect((await store.lookup(body.identifierHash))?.plaintext).toBe('+15559999999')
+  })
 
-    const entry = await store.lookup('hash-abc')
-    expect(entry?.plaintext).toBe('+15559999999')
+  const post = (path: string, body?: unknown, key = API_KEY) =>
+    new Request(`http://localhost${path}`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    })
+
+  test('POST /confirm/:hash keeps a registration, and refuses a hash the notifier never issued', async () => {
+    const app = createApp()
+    const hash = await store.register('+15551234567', 'phone')
+    expect((await app.fetch(post(`/confirm/${hash}`))).status).toBe(200)
+    expect(await store.sweepPending(new Date(Date.now() + PENDING_TTL_MS * 2))).toBe(0)
+    expect((await app.fetch(post(`/confirm/${'0'.repeat(64)}`))).status).toBe(404)
+    expect((await app.fetch(post(`/confirm/${hash}`, undefined, 'wrong'))).status).toBe(401)
+  })
+
+  describe('what a request may carry', () => {
+    const register = (plaintextIdentifier: string) =>
+      post('/register-client', { token: makeRegistrationToken(), plaintextIdentifier, identifierType: 'username' })
+
+    test('an identifier is at most 256 characters', async () => {
+      expect((await createApp().fetch(register('a'.repeat(256)))).status).toBe(200)
+      expect((await createApp().fetch(register('a'.repeat(257)))).status).toBe(400)
+      expect(await store.count()).toBe(1)
+    })
+
+    test('a body over the limit is a 413 before it is parsed, with or without a declared length', async () => {
+      const big = JSON.stringify({ token: 'x'.repeat(40_000) })
+      const streamed = () => new Request('http://localhost/register-client', {
+        method: 'POST',
+        body: new Blob([big]).stream(),
+        duplex: 'half',
+      } as RequestInit)
+      expect((await createApp().fetch(new Request('http://localhost/register-client', {
+        method: 'POST', body: big, headers: { 'content-length': String(big.length) },
+      }))).status).toBe(413)
+      expect((await createApp().fetch(streamed())).status).toBe(413)
+      expect((await createApp().fetch(post('/notify', { message: big }))).status).toBe(413)
+    })
+
+    test('the longest message and the largest set of candidates the routes accept still fit', async () => {
+      const hash = await store.register('+15551234567', 'phone')
+      const candidates = [hash, ...Array.from({ length: 9_999 }, (_, i) => i.toString(16).padStart(64, '0'))]
+      const matched = await createApp().fetch(post('/match', { identifier: '+15551234567', candidates }))
+      expect(await matched.json()).toEqual({ identifierHash: hash })
+      const notified = await createApp().fetch(post('/notify', { identifierHash: 'f'.repeat(64), message: '\u0001'.repeat(4096) }))
+      expect(notified.status).toBe(404)
+    })
+  })
+
+  describe('POST /match', () => {
+    test('answers which candidate was registered under the identifier', async () => {
+      const app = createApp()
+      const hash = await store.register('+15551234567', 'phone')
+      const ask = async (identifier: string, candidates: string[]) => {
+        const res = await app.fetch(post('/match', { identifier, candidates }))
+        return { status: res.status, body: await res.json() }
+      }
+      expect(await ask('+1 555 123 4567', [hash])).toEqual({ status: 200, body: { identifierHash: hash } })
+      expect(await ask('+15559999999', [hash])).toEqual({ status: 200, body: { identifierHash: null } })
+    })
+
+    test('requires the bearer token and a well-formed body', async () => {
+      const app = createApp()
+      expect((await app.fetch(post('/match', { identifier: '+1', candidates: ['h'] }, 'wrong'))).status).toBe(401)
+      expect((await app.fetch(post('/match', { identifier: '+1', candidates: [] }))).status).toBe(400)
+    })
+
+    test('has one budget for everybody, so guesses cannot be spread over addresses', async () => {
+      const app = buildRoutes(
+        auth, TOKEN_SECRET, store,
+        { bridgeUrl: 'http://signal-bridge:8080', bridgeApiKey: '', registeredNumber: '+15550000000' },
+        audit, { match: new RateLimiter(1, 60_000) }
+      )
+      const from = (address: string) =>
+        app.fetch(post('/match', { identifier: '+15559999999', candidates: ['h'] }), { requestIP: () => ({ address }) })
+      expect((await from('203.0.113.5')).status).toBe(200)
+      expect((await from('203.0.113.6')).status).toBe(429)
+    })
+
+    test('is not used up by a handful of addresses starting recoveries', async () => {
+      const app = createApp()
+      const statuses = await Promise.all(
+        Array.from({ length: 40 }, () => app.fetch(post('/match', { identifier: '+15559999999', candidates: ['h'] })))
+      )
+      expect(statuses.filter((res) => res.status !== 200)).toHaveLength(0)
+    })
+
+    test('cannot send so many recovery codes that no security alert gets through', async () => {
+      const app = createApp()
+      const statusesOf = async (count: number, path: string, body: object) =>
+        (await Promise.all(Array.from({ length: count }, () => app.fetch(post(path, body))))).map((res) => res.status)
+      const alert = { identifierHash: 'unknown', message: 'alert' }
+
+      const matched = (await statusesOf(200, '/match', { identifier: '+15559999999', candidates: ['h'] }))
+        .filter((status) => status === 200).length
+      expect(matched).toBeLessThan(200)
+      await statusesOf(matched, '/notify', alert)
+      expect(await statusesOf(30, '/notify', alert)).toEqual(Array(30).fill(404))
+    })
+
+    test('is audited without the identifier', async () => {
+      const app = createApp()
+      const hash = await store.register('+15551234567', 'phone')
+      await app.fetch(post('/match', { identifier: '+15551234567', candidates: [hash] }))
+      await app.fetch(post('/match', { identifier: '+15559999999', candidates: [hash] }))
+      const rows = (await ctx.db.select().from(signalAuditLog)).filter((r) => r.action === 'match')
+      expect(rows.map((r) => [r.success, r.identifierHash])).toEqual([['true', hash], ['false', null]])
+      expect(JSON.stringify(rows)).not.toMatch(/5551234567|5559999999/)
+    })
   })
 
   test('POST /register-client rejects expired token', async () => {
-    const token = makeRegistrationToken('hash-expired', Date.now() - 1000)
+    const token = makeRegistrationToken(Date.now() - 1000)
     const app = createApp()
     const res = await app.fetch(new Request('http://localhost/register-client', {
       method: 'POST',
@@ -165,20 +274,20 @@ describe('notifier routes (PostgreSQL)', () => {
   })
 
   test('DELETE /unregister/:hash removes entry', async () => {
-    await store.register('hash-del', '+15551111111', 'phone')
+    const hash = await store.register('+15551111111', 'phone')
     const app = createApp()
-    const res = await app.fetch(new Request('http://localhost/unregister/hash-del', {
+    const res = await app.fetch(new Request(`http://localhost/unregister/${hash}`, {
       method: 'DELETE',
       headers: { authorization: `Bearer ${API_KEY}` },
     }))
     expect(res.status).toBe(200)
-    expect(await store.isRegistered('hash-del')).toBe(false)
+    expect(await store.isRegistered(hash)).toBe(false)
   })
 
   test('rate limiting on /register-client', async () => {
     const limiter = { register: new RateLimiter(2, 60_000), notify: new RateLimiter(30, 60_000) }
     const app = createApp(undefined, limiter)
-    const token = makeRegistrationToken('hash-rl')
+    const token = makeRegistrationToken()
     const makeReq = () => new Request('http://localhost/register-client', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
@@ -194,13 +303,13 @@ describe('notifier routes (PostgreSQL)', () => {
   })
 
   test('rate limiting on /notify', async () => {
-    await store.register('hash-notify-rl', '+15551234567', 'phone')
+    const hash = await store.register('+15551234567', 'phone')
     const limiter = { register: new RateLimiter(10, 60_000), notify: new RateLimiter(1, 60_000) }
     const app = createApp(undefined, limiter)
     const makeReq = () => new Request('http://localhost/notify', {
       method: 'POST',
       headers: { authorization: `Bearer ${API_KEY}`, 'content-type': 'application/json' },
-      body: JSON.stringify({ identifierHash: 'hash-notify-rl', message: 'test' }),
+      body: JSON.stringify({ identifierHash: hash, message: 'test' }),
     })
 
     // First request will get 502 (bridge not available) but not 429
@@ -230,13 +339,14 @@ describe('notifier routes (PostgreSQL)', () => {
 
     /**
      * Every rate-limited route, each with a request that reaches its limiter. The limiter
-     * runs before the body is read, so an allowed request here is a 200 or a 400, never 429.
+     * runs before the body is read, so an allowed request here is a 200, 400 or 404, never 429.
      */
     const ROUTES = [
       { name: 'register', method: 'POST', path: '/register-client', headers: { 'content-type': 'application/json' }, body: '{}' },
       { name: 'notify', method: 'POST', path: '/notify', headers: { ...bearer, 'content-type': 'application/json' }, body: '{}' },
       { name: 'check', method: 'GET', path: '/check/any-hash', headers: bearer, body: undefined },
       { name: 'unregister', method: 'DELETE', path: '/unregister/any-hash', headers: bearer, body: undefined },
+      { name: 'confirm', method: 'POST', path: '/confirm/any-hash', headers: bearer, body: undefined },
     ] as const
 
     function appFor(route: (typeof ROUTES)[number], max: number, trusted?: TrustedProxies) {
@@ -328,12 +438,12 @@ describe('notifier routes (PostgreSQL)', () => {
   })
 
   test('POST /notify 502 does not expose bridge error text', async () => {
-    await store.register('hash-bridge-err', '+15551234567', 'phone')
+    const hash = await store.register('+15551234567', 'phone')
     const app = createApp()
     const res = await app.fetch(new Request('http://localhost/notify', {
       method: 'POST',
       headers: { authorization: `Bearer ${API_KEY}`, 'content-type': 'application/json' },
-      body: JSON.stringify({ identifierHash: 'hash-bridge-err', message: 'hello' }),
+      body: JSON.stringify({ identifierHash: hash, message: 'hello' }),
     }))
     expect(res.status).toBe(502)
     const data = await res.json()
@@ -396,8 +506,8 @@ describe('notifier routes (PostgreSQL)', () => {
       )
     }
 
-    async function notifyAndReadAudit(hash: string) {
-      await store.register(hash, PHONE, 'phone')
+    async function notifyAndReadAudit() {
+      const hash = await store.register(PHONE, 'phone')
       const res = await appWithBridge().fetch(new Request('http://localhost/notify', {
         method: 'POST',
         headers: { authorization: `Bearer ${API_KEY}`, 'content-type': 'application/json' },
@@ -415,7 +525,7 @@ describe('notifier routes (PostgreSQL)', () => {
       [500, `{"error":"something odd happened to ${PHONE}"}`, 'http_500'],
     ])('bridge %i reply naming the recipient is stored as the code %s', async (status, body, code) => {
       reply = { status, body }
-      const failed = await notifyAndReadAudit('hash-classified')
+      const failed = await notifyAndReadAudit()
       expect(failed).toHaveLength(1)
       expect(failed[0].errorMessage).toBe(code)
       const everything = JSON.stringify(await ctx.db.select().from(signalAuditLog))
@@ -478,8 +588,8 @@ describe('notifier routes (PostgreSQL)', () => {
       }
 
       test('the contacts call precedes the send and the send has no message_timer', async () => {
-        await store.register('hash-timer', PHONE, 'phone')
-        const res = await notify(app(), 'hash-timer', 86400)
+        const hash = await store.register(PHONE, 'phone')
+        const res = await notify(app(), hash, 86400)
         expect(res.status).toBe(200)
         expect(seen.map((r) => `${r.method} ${r.url}`)).toEqual([
           `PUT /v1/contacts/${encodeURIComponent('+15550000000')}`,
@@ -490,33 +600,33 @@ describe('notifier routes (PostgreSQL)', () => {
       })
 
       test('the timer is set once per recipient and again when the configured value changes', async () => {
-        await store.register('hash-once', PHONE, 'phone')
+        const hash = await store.register(PHONE, 'phone')
         const a = app()
-        for (const timer of [3600, 3600, 3600, 7200, 7200]) expect((await notify(a, 'hash-once', timer)).status).toBe(200)
+        for (const timer of [3600, 3600, 3600, 7200, 7200]) expect((await notify(a, hash, timer)).status).toBe(200)
         expect(seen.filter((r) => r.method === 'PUT').map((r) => r.body.expiration_in_seconds)).toEqual([3600, 7200])
         expect(seen.filter((r) => r.method === 'POST')).toHaveLength(5)
       })
 
       test('0 turns the timer off', async () => {
-        await store.register('hash-off', PHONE, 'phone')
-        expect((await notify(app(), 'hash-off', 0)).status).toBe(200)
+        const hash = await store.register(PHONE, 'phone')
+        expect((await notify(app(), hash, 0)).status).toBe(200)
         expect(seen[0].body).toEqual({ recipient: PHONE, expiration_in_seconds: 0 })
       })
 
       test('no configured timer leaves the conversation alone', async () => {
-        await store.register('hash-none', PHONE, 'phone')
-        expect((await notify(app(), 'hash-none')).status).toBe(200)
+        const hash = await store.register(PHONE, 'phone')
+        expect((await notify(app(), hash)).status).toBe(200)
         expect(seen.map((r) => r.method)).toEqual(['POST'])
       })
 
       test('a timer that could not be set is an audited failure and the message is not sent', async () => {
-        await store.register('hash-fail', PHONE, 'phone')
+        const hash = await store.register(PHONE, 'phone')
         putReply = { status: 400, body: `{"error":"Unregistered user ${PHONE}"}` }
         const errors: string[] = []
         const spy = vi.spyOn(console, 'error').mockImplementation((...a: unknown[]) => void errors.push(a.join(' ')))
         let res: Response
         try {
-          res = await notify(app(), 'hash-fail', 86400)
+          res = await notify(app(), hash, 86400)
         } finally {
           spy.mockRestore()
         }
@@ -531,24 +641,24 @@ describe('notifier routes (PostgreSQL)', () => {
       })
 
       test('a failed timer set is retried by the next message', async () => {
-        await store.register('hash-retry', PHONE, 'phone')
+        const hash = await store.register(PHONE, 'phone')
         const a = app()
         putReply = { status: 500, body: '' }
         const spy = vi.spyOn(console, 'error').mockImplementation(() => undefined)
         try {
-          expect((await notify(a, 'hash-retry', 3600)).status).toBe(502)
+          expect((await notify(a, hash, 3600)).status).toBe(502)
         } finally {
           spy.mockRestore()
         }
         putReply = { status: 204, body: '' }
-        expect((await notify(a, 'hash-retry', 3600)).status).toBe(200)
+        expect((await notify(a, hash, 3600)).status).toBe(200)
         expect(seen.map((r) => r.method)).toEqual(['PUT', 'PUT', 'POST'])
       })
     })
 
     test('rotating the bearer token leaves stored identifiers readable', async () => {
       reply = { status: 200, body: '{}' }
-      await store.register('hash-rotate', PHONE, 'phone')
+      const hash = await store.register(PHONE, 'phone')
       // The store is keyed by the at-rest secret, so a new bearer token (old one kept as previous)
       // changes nothing about which rows can be opened.
       const rotated = buildRoutes(
@@ -562,7 +672,7 @@ describe('notifier routes (PostgreSQL)', () => {
         const res = await rotated.fetch(new Request('http://localhost/notify', {
           method: 'POST',
           headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
-          body: JSON.stringify({ identifierHash: 'hash-rotate', message: 'hello' }),
+          body: JSON.stringify({ identifierHash: hash, message: 'hello' }),
         }))
         expect(res.status).toBe(200)
       }
@@ -574,11 +684,11 @@ describe('notifier routes (PostgreSQL)', () => {
         { bridgeUrl: 'http://127.0.0.1:1', bridgeApiKey: '', registeredNumber: '+15550000000' },
         audit
       )
-      await store.register('hash-down', PHONE, 'phone')
+      const hash = await store.register(PHONE, 'phone')
       const res = await app.fetch(new Request('http://localhost/notify', {
         method: 'POST',
         headers: { authorization: `Bearer ${API_KEY}`, 'content-type': 'application/json' },
-        body: JSON.stringify({ identifierHash: 'hash-down', message: 'hello' }),
+        body: JSON.stringify({ identifierHash: hash, message: 'hello' }),
       }))
       expect(res.status).toBe(502)
       const [row] = (await ctx.db.select().from(signalAuditLog)).filter((r) => r.action === 'notify_failed')
@@ -591,6 +701,8 @@ describe('notifier routes (PostgreSQL)', () => {
         notify: new RateLimiter(1, 60_000),
         check: new RateLimiter(1, 60_000),
         unregister: new RateLimiter(1, 60_000),
+        confirm: new RateLimiter(1, 60_000),
+        match: new RateLimiter(1, 60_000),
       }
       const app = buildRoutes(
         auth, TOKEN_SECRET, store,
@@ -603,13 +715,15 @@ describe('notifier routes (PostgreSQL)', () => {
         ['http://localhost/check/h', { headers }],
         ['http://localhost/unregister/h', { method: 'DELETE', headers }],
         ['http://localhost/notify', { method: 'POST', headers: { ...headers, 'content-type': 'application/json' }, body: '{}' }],
+        ['http://localhost/confirm/h', { method: 'POST', headers }],
+        ['http://localhost/match', { method: 'POST', headers: { ...headers, 'content-type': 'application/json' }, body: '{}' }],
       ]
       for (const [url, init] of calls) {
         await app.fetch(new Request(url, init))
         expect((await app.fetch(new Request(url, init))).status).toBe(429)
       }
       const rows = (await ctx.db.select().from(signalAuditLog)).filter((r) => r.action === 'rate_limited')
-      expect(rows.map((r) => r.metadata).sort()).toEqual(['check', 'notify', 'register', 'unregister'])
+      expect(rows.map((r) => r.metadata).sort()).toEqual(['check', 'confirm', 'match', 'notify', 'register', 'unregister'])
       expect(JSON.stringify(rows)).not.toContain('203.0.113.77')
     })
   })

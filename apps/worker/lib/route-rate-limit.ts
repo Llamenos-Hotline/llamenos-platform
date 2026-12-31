@@ -6,7 +6,7 @@
  * `routes/security-events.ts` (`security-events-submit`).
  *
  * All eight derived it the same way, inline: `hashIP(getClientIp(c.req.raw),
- * c.env.HMAC_SECRET)`. They now derive it here, for two reasons.
+ * c.env.HMAC_SECRET)`. They now derive it here, one client per IPv6 /64, for two reasons.
  *
  * One: these are named brute-force controls, not the general API throttle, and
  * none of them is exempt for anybody. The API rate-limit MIDDLEWARE exempts the
@@ -37,7 +37,7 @@
 
 import type { Context } from 'hono'
 import type { AppEnv } from '../types'
-import { hashIP } from './crypto'
+import { hashRateLimitClient } from './ip-hash'
 import { getClientIp } from './client-ip'
 import {
   DEV_SURFACE_CLIENT_ADDRESS_HEADER,
@@ -58,5 +58,5 @@ export function routeRateLimitClient(c: Context<AppEnv>): string {
     c.req.header('X-Test-Secret'),
     c.req.header(DEV_SURFACE_CLIENT_ADDRESS_HEADER),
   )
-  return hashIP(simulated ?? getClientIp(c.req.raw), c.env.HMAC_SECRET)
+  return hashRateLimitClient(simulated ?? getClientIp(c.req.raw), c.env.HMAC_SECRET)
 }

@@ -35,7 +35,7 @@ import type { AppEnv } from '../types'
 import { authErrors, publicErrors, notFoundError } from '../openapi/helpers'
 import { routeRateLimitClient } from '../lib/route-rate-limit'
 import { checkRateLimit } from '../lib/helpers'
-import { NOT_A_SHARE_HOLDER, RecoveryGroupError, type SignalNotifierFn } from '../services/recovery-group'
+import { NOT_A_SHARE_HOLDER, RecoveryGroupError, type SignalMatcherFn, type SignalNotifierFn } from '../services/recovery-group'
 import { formatDisappearingTimerSeconds } from '../services/user-notifications'
 import {
   recoveryGroupEnrollSchema,
@@ -123,6 +123,9 @@ const recoveryCompleteResponseSchema = z.object({
     createdAt: z.string(),
   }),
 })
+
+/** The signal-notifier's answer to POST /api/match. */
+const sidecarMatchSchema = z.object({ identifierHash: z.string().nullable() })
 
 const recoveryUserEnvelopeResponseSchema = z.object({
   envelope: z.string().nullable(),
@@ -772,28 +775,34 @@ publicRoutes.post('/initiate',
 
     const body = c.req.valid('json')
 
+    const askSidecar = (path: string, payload: unknown) =>
+      safeFetch(`${(c.env.SIGNAL_NOTIFIER_URL || 'http://localhost:3100').replace(/\/+$/, '')}/api${path}`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${c.env.SIGNAL_NOTIFIER_BEARER_TOKEN || ''}`,
+        },
+        body: JSON.stringify(payload),
+        timeoutMs: 10_000,
+        ssrfGuard: false,
+      })
+
+    const signalMatcherFn: SignalMatcherFn = async (identifier, candidates) => {
+      const res = await askSidecar('/match', { identifier, candidates })
+      if (!res.ok) throw new Error(`Signal notifier could not match a contact (${res.status})`)
+      return sidecarMatchSchema.parse(await res.json()).identifierHash
+    }
+
     // Signal notifier function — sends verification code via sidecar
     const signalNotifierFn: SignalNotifierFn = async ({ userPubkey, identifierHash }, code) => {
-      const notifierUrl = c.env.SIGNAL_NOTIFIER_URL || 'http://localhost:3100'
-      const notifierToken = c.env.SIGNAL_NOTIFIER_BEARER_TOKEN || ''
-
       try {
         // The code disappears like every other Signal message this person gets:
         // the sidecar sends nothing if it cannot set the timer.
         const { disappearingTimerDays } = await services.securityPrefs.get(userPubkey)
-        const res = await safeFetch(`${notifierUrl.replace(/\/+$/, '')}/api/notify`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'Authorization': `Bearer ${notifierToken}`,
-          },
-          body: JSON.stringify({
-            identifierHash,
-            message: `Your Llamenos recovery verification code is: ${code}\n\nIf you did not request account recovery, please contact your administrator immediately.`,
-            disappearingTimerSeconds: formatDisappearingTimerSeconds(disappearingTimerDays),
-          }),
-          timeoutMs: 10_000,
-          ssrfGuard: false,
+        const res = await askSidecar('/notify', {
+          identifierHash,
+          message: `Your Llamenos recovery verification code is: ${code}\n\nIf you did not request account recovery, please contact your administrator immediately.`,
+          disappearingTimerSeconds: formatDisappearingTimerSeconds(disappearingTimerDays),
         })
         return res.ok
       } catch {
@@ -806,6 +815,7 @@ publicRoutes.post('/initiate',
         hubId: body.hubId,
         userIdentifier: body.userIdentifier,
         newDevicePubkey: body.newDevicePubkey,
+        signalMatcherFn,
         signalNotifierFn,
         hmacSecret: c.env.HMAC_SECRET || '',
       })
