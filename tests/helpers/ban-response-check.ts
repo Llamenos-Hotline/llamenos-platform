@@ -8,7 +8,7 @@
  * digest included: ten digits do not turn up by chance.
  */
 import { expect } from '@playwright/test'
-import type { SealedBanReasonBody } from './api-helpers'
+import type { SealedBanReasonBody } from '../api-helpers'
 
 export interface SentBan {
   /** E.164, North American: the last ten digits are the national number. */

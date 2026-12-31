@@ -56,7 +56,7 @@ import {
 } from '../../identity-helpers'
 import { validateExternalUrlWithDns } from '@worker/lib/ssrf-guard'
 import type { BanListResponse, CreateBanResponse } from '@protocol/schemas/bans'
-import { expectBanCarriesNoNumber, type SentBan } from '../../ban-response-check'
+import { expectBanCarriesNoNumber, type SentBan } from '../../helpers/ban-response-check'
 
 // ── State ──────────────────────────────────────────────────────────
 
