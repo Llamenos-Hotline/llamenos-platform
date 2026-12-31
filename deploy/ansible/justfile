@@ -146,6 +146,10 @@ test-restore *ARGS:
 verify-backup-restore *ARGS:
     scripts/verify-backup-restore.sh {{ARGS}}
 
+# Local: the recovery drill passes on good backups and fails on each mismatched secret (needs a built app image)
+verify-dr-drill IMAGE *ARGS:
+    scripts/verify-dr-drill.sh {{IMAGE}} {{ARGS}}
+
 # ── Observability ─────────────────────────────────────────────────
 
 # Deploy or update the observability stack (Prometheus, Grafana, Loki, etc.)

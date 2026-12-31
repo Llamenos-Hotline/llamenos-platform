@@ -314,6 +314,26 @@ describe('server startup: the ban list and the ban key agree (#2829)', () => {
   }, BOOT_TIMEOUT_MS * 5)
 })
 
+describe('server startup: which secrets the data was made under (#2176)', () => {
+  it('records a fingerprint per secret, and reports a changed one without refusing to boot', async () => {
+    const url = await freshMigratedDatabase()
+    const recorded = () => withDb(url, async (sql) =>
+      Object.fromEntries((await sql<{ secret: string; fingerprint: string }[]>`
+        SELECT secret, fingerprint FROM server_secret_checks`).map((row) => [row.secret, row.fingerprint])))
+
+    expect(await bootServer(url, ADMIN_PUBKEY)).not.toContain('changed since this database was last served')
+    const first = await recorded()
+    expect(Object.keys(first).sort()).toEqual(['HMAC_SECRET', 'MESSAGING_HASH_KEY', 'SERVER_KEK', 'SERVER_SECRET'])
+
+    // Rotating HMAC_SECRET is supported, so the server serves, says so, and records the new one.
+    const rotated = { extraEnv: { HMAC_SECRET: '9a'.repeat(32) } }
+    expect(await bootServer(url, ADMIN_PUBKEY, rotated)).toContain('SECURITY: HMAC_SECRET changed since this database was last served')
+    const second = await recorded()
+    expect(second).toEqual({ ...first, HMAC_SECRET: expect.not.stringMatching(first.HMAC_SECRET) })
+    expect(await bootServer(url, ADMIN_PUBKEY, rotated)).not.toContain('changed since this database was last served')
+  }, BOOT_TIMEOUT_MS * 4)
+})
+
 describe('server startup initialisation', () => {
   it('a never-seeded database boots with the configured admin and the default roles', async () => {
     const url = await freshMigratedDatabase()
