@@ -186,8 +186,8 @@ SIP_EDGE_CONTROL_URL={{ sip_edge_control_url | default('http://kamailio:5070') }
 
   What each state does (read from the guard, not assumed):
     - not rendered / empty -> the guard uses its built-in default, the
-      docker-compose service names (signal-cli, signal-notifier, sip-bridge,
-      asterisk), which are exactly the names this stack's compose files give
+      docker-compose service names (signal-bridge-filter, signal-notifier,
+      sip-bridge, asterisk), which are exactly the names this stack's compose files give
       those sidecars. Nothing broader: an unset value never means "allow any
       host", it means "the stack's own four names".
     - rendered            -> REPLACES that default wholesale.

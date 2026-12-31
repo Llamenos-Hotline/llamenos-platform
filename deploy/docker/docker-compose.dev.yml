@@ -103,25 +103,60 @@ services:
   signal-cli:
     image: bbernhard/signal-cli-rest-api:0.102@sha256:6b35b3527459aec9c459398de33f4f229239b3f17b0989d4bceb5191ad71fca9  # pinned 2026-12-22
     profiles: ["signal"]
-    ports:
-      - "8090:8080"
     # AUTO_RECEIVE_SCHEDULE is NOT set — incompatible with MODE=json-rpc, see
     # deploy/docker/docker-compose.yml for the full explanation (#944).
-    # The app runs on the host here, so the bridge posts received messages to it:
-    #   SIGNAL_RECEIVE_WEBHOOK_URL=http://signal:<secret>@host.docker.internal:3000/api/messaging/signal/webhook?hub=<hub id>
+    # The app runs on the host here; signal-bridge-filter hands it received messages:
+    #   SIGNAL_RECEIVE_WEBHOOK_URL=http://signal:<secret>@signal-bridge-filter:8081/api/messaging/signal/webhook?hub=<hub id>
     environment:
       - MODE=json-rpc
       - "RECEIVE_WEBHOOK_URL=${SIGNAL_RECEIVE_WEBHOOK_URL:-}"
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
     volumes:
       - signal-data:/home/.local/share/signal-cli
+    networks:
+      - signal-bridge
+    # Stopped while the filter is replaced and started once it answers: the bridge offers
+    # each received message once, and loses it when nothing is there to take it.
+    depends_on:
+      signal-bridge-filter:
+        condition: service_healthy
+        restart: true
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8080/v1/about"]
       interval: 30s
       timeout: 5s
       retries: 3
       start_period: 20s
+
+  # The same allowlist as production, published for the app on the host: the bridge URL
+  # is http://localhost:8090. For anything it refuses (registering by hand, say), use
+  # `docker compose exec signal-cli curl http://localhost:8080/...`.
+  signal-bridge-filter:
+    image: oven/bun:1.5.0-slim@sha256:87bb0c95059d336a4f0eeb75385e4035a6027e7323ac0d91587c2fa83e44123d
+    command: ["bun", "/srv/signal-bridge-filter.ts"]
+    profiles: ["signal"]
+    user: "65534:65534"
+    read_only: true
+    ports:
+      - "8090:8080"
+    environment:
+      - SIGNAL_WEBHOOK_UPSTREAM=host.docker.internal:3000
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - ./signal-bridge-filter.ts:/srv/signal-bridge-filter.ts:ro
+    # The file's SHA-256, so that `up` replaces the container when the file changed: Compose
+    # does not look inside a mounted file. signal-bridge-filter.test.ts says when to update it.
+    labels:
+      org.llamenos.filter-sha256: 1009f0eeed7a8c203378a881c92893a4a23c217fd3e6c5e26cccbe69a0b45696
+    networks:
+      - default
+      - signal-bridge
+    healthcheck:
+      test: ["CMD", "bun", "-e", "fetch('http://127.0.0.1:8082').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
 
   signal-notifier:
     profiles: ["signal"]
@@ -143,6 +178,9 @@ services:
       - SIGNAL_BRIDGE_URL=http://signal-cli:8080
       - SIGNAL_BRIDGE_API_KEY=${SIGNAL_BRIDGE_API_KEY:-}
       - SIGNAL_REGISTERED_NUMBER=${SIGNAL_REGISTERED_NUMBER:-}
+    networks:
+      - default
+      - signal-bridge
     depends_on:
       postgres:
         condition: service_healthy
@@ -445,3 +483,7 @@ volumes:
   signal-data:
   ollama-data:
   ntfy-data:
+
+networks:
+  # The Signal bridge and the two services that may reach it (#4281).
+  signal-bridge:

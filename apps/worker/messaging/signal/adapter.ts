@@ -126,7 +126,7 @@ export class SignalAdapter implements MessagingAdapter {
   /**
    * signal-cli-rest-api adds nothing to a delivery but `Content-Type`.
    * Credentials written into its `RECEIVE_WEBHOOK_URL`
-   * (`http://signal:<secret>@app:3000/...`) are sent by its HTTP client as Basic
+   * (`http://signal:<secret>@signal-bridge-filter:8081/...`) are sent by its HTTP client as Basic
    * authentication, which keeps the secret out of the request line and so out of
    * access logs. The password is the webhook secret; the user name is not read.
    */

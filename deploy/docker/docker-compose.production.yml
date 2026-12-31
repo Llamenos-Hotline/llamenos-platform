@@ -202,6 +202,18 @@ services:
         max-size: "10m"
         max-file: "3"
 
+  signal-bridge-filter:
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+          cpus: "0.25"
+    logging:
+      driver: json-file
+      options:
+        max-size: "5m"
+        max-file: "3"
+
   signal-notifier:
     deploy:
       resources:

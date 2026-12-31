@@ -86,7 +86,7 @@ function composeServices(): { docker: Service[]; ansible: Service[] } {
 const { docker, ansible } = composeServices()
 
 /** Not long-running: one-shot checks that run to completion and exit. */
-const ONE_SHOT = /^(secrets-preflight-|tls-preflight$|notifier-db-init$|glitchtip-db-init$|glitchtip-migrate$)/
+const ONE_SHOT = /^(secrets-preflight-|tls-preflight$|signal-webhook-preflight$|notifier-db-init$|glitchtip-db-init$|glitchtip-migrate$)/
 
 /**
  * Services that do not carry `no-new-privileges`, and why. The Docker side has

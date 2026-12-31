@@ -1,5 +1,6 @@
 ---
-# Signal messaging bridge role — deploys the Signal CLI REST API
+# Signal messaging bridge role — deploys the Signal CLI REST API, and the allowlisting
+# filter that is the app's only way to it (#4281)
 #
 # Skips if:
 #   - llamenos_signal_enabled is false
@@ -14,6 +15,18 @@
   when: >
     groups.get('llamenos_signal', []) | length > 0 and
     inventory_hostname not in groups.get('llamenos_signal', [])
+
+# The rule of deploy/docker/signal-webhook-check.sh, which says why. preflight.yml asserts
+# it too; `just deploy-signal` runs no preflight.
+- name: Refuse a Signal webhook URL that bypasses the bridge filter
+  ansible.builtin.assert:
+    that: >-
+      (llamenos_signal_receive_webhook_url | default('', true) | trim)
+      is match('(http://([^/@]*@)?signal-bridge-filter:8081/|$)')
+    fail_msg: >-
+      llamenos_signal_receive_webhook_url does not go through the Signal bridge filter.
+      Change its host and port (app:3000 before the filter) to signal-bridge-filter:8081.
+  # The URL carries the webhook secret; an assert prints only the condition and the message.
 
 - name: Create signal service directory
   ansible.builtin.file:
@@ -32,6 +45,16 @@
     mode: "0640"
   notify: Restart signal service
 
+- name: Install the signal bridge filter
+  ansible.builtin.copy:
+    src: "{{ role_path }}/../../../docker/signal-bridge-filter.ts"
+    dest: "{{ app_dir }}/services/signal/signal-bridge-filter.ts"
+    owner: "{{ deploy_user }}"
+    group: "{{ deploy_group }}"
+    # World-readable: the filter runs as nobody. It holds no secret.
+    mode: "0644"
+  notify: Restart signal service
+
 - name: Template signal environment
   ansible.builtin.template:
     src: env/signal.j2
@@ -43,7 +66,7 @@
   no_log: true
   notify: Restart signal service
 
-- name: Pull signal image
+- name: Pull signal images
   community.docker.docker_compose_v2:
     project_src: "{{ app_dir }}/services/signal"
     pull: always

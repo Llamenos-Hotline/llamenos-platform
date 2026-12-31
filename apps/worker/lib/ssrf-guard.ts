@@ -127,9 +127,10 @@ function isInternalIPv4(ip: string): boolean {
  * hostnames) replaces them wholesale, and the hosts of the sidecar URLs the
  * deploy already hands the app (`SIGNAL_NOTIFIER_URL`, `SIP_BRIDGE_URL`,
  * `SIGNAL_BRIDGE_URL`) are added. No request body, settings row or admin
- * route feeds this list.
+ * route feeds this list. The Signal bridge itself is not on it: the app reaches
+ * the bridge through `signal-bridge-filter` only (#4281).
  */
-const DEFAULT_SIDECAR_HOSTS = ['signal-cli', 'signal-notifier', 'sip-bridge', 'asterisk'] as const
+const DEFAULT_SIDECAR_HOSTS = ['signal-bridge-filter', 'signal-notifier', 'sip-bridge', 'asterisk'] as const
 
 const SIDECAR_URL_ENV_VARS = ['SIGNAL_NOTIFIER_URL', 'SIP_BRIDGE_URL', 'SIGNAL_BRIDGE_URL'] as const
 

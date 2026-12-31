@@ -65,9 +65,9 @@ describe('safeFetch — a name that resolves into internal space', () => {
 
 describe('safeFetch — the deploy-declared sidecar allowlist', () => {
   it('allows a sidecar hostname that resolves to a compose-network address', async () => {
-    dns({ 'signal-cli': ['172.18.0.7'] })
+    dns({ 'signal-bridge-filter': ['172.18.0.7'] })
     fetchMock.mockResolvedValue(ok())
-    const res = await safeFetch('http://signal-cli:8080/v1/about')
+    const res = await safeFetch('http://signal-bridge-filter:8080/v1/about')
     expect(res.status).toBe(200)
     expect(fetchMock.mock.calls[0][0]).toBe('http://172.18.0.7:8080/v1/about')
   })
