@@ -19,6 +19,7 @@ import { LABEL_FIREHOSE_AGENT_SEAL } from '@shared/crypto-labels'
 import { bytesToHex, hexToBytes, utf8ToBytes } from '@shared/encoding'
 import { deriveKey, encrypt } from '../../../../signal-notifier/src/crypto'
 import notifierLabels from '../../../../signal-notifier/src/crypto-labels.json'
+import { migrate as migrateNotifier } from '../../../../signal-notifier/src/db/migrate'
 import { closeDatabase, databaseOptionsFromEnv, openDatabase, type Database } from '../../db'
 import {
   a2pRegistrations,
@@ -298,10 +299,15 @@ describe('the secrets of optional features', () => {
   }
 
   async function addContact(hash: string, atRestSecret: string): Promise<void> {
-    await db.execute(sql`CREATE SCHEMA IF NOT EXISTS signal_notifier`)
-    await db.execute(sql`CREATE TABLE IF NOT EXISTS signal_notifier.signal_contacts (identifier_hash TEXT PRIMARY KEY, ciphertext TEXT NOT NULL)`)
+    const notifier = postgres(OWN_URL, { max: 1, connection: { search_path: 'signal_notifier' }, onnotice: () => {} })
+    try {
+      await notifier`CREATE SCHEMA IF NOT EXISTS signal_notifier`
+      await migrateNotifier(notifier)
+    } finally {
+      await notifier.end()
+    }
     const ciphertext = encrypt('+12125550108', deriveKey(atRestSecret, notifierLabels.LABEL_SIGNAL_NOTIFIER_STORE_KEY), hash)
-    await db.execute(sql`INSERT INTO signal_notifier.signal_contacts VALUES (${hash}, ${ciphertext})`)
+    await db.execute(sql`INSERT INTO signal_notifier.signal_contacts (identifier_hash, ciphertext, type, created_at) VALUES (${hash}, ${ciphertext}, 'phone', 1)`)
   }
 
   it('are not needed while nothing is sealed under them', async () => {
