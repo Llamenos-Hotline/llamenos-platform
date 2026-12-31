@@ -274,7 +274,7 @@ outage_export_dir: ""
 # guard may reach although they resolve to private addresses. An exemption, not
 # a list of hosts the server may fetch from: every other name must still resolve
 # to a public address. Leave unset and the worker uses the compose service names
-# (signal-cli, signal-notifier, sip-bridge, asterisk) -- never "any host".
+# (signal-bridge-filter, signal-notifier, sip-bridge, asterisk) -- never "any host".
 # Setting it REPLACES that default. Bare DNS names only (a list, or a
 # comma-separated string); an IP literal, localhost, URL, port or wildcard fails
 # the render. Needed only when the sidecars are reached under other names.

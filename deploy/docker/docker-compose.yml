@@ -13,6 +13,7 @@
 #   kamailio   - SIP proxy / load balancer (profile: telephony)
 #   coturn     - STUN/TURN relay for WebRTC (profile: telephony)
 #   signal-cli - Signal messaging bridge (profile: signal)
+#   signal-bridge-filter - the only way from the app to that bridge (profile: signal)
 #   glitchtip  - Sentry-compatible error tracking (profile: monitoring)
 #
 # Usage:
@@ -1018,8 +1019,9 @@ services:
     # RECEIVE_WEBHOOK_URL is where the bridge posts each message it receives: the
     # app's webhook for one hub, with that hub's Signal webhook secret as the
     # password in the URL. The bridge sends it as Basic auth, and the app refuses a
-    # delivery without it. In deploy/docker/.env:
-    #   SIGNAL_RECEIVE_WEBHOOK_URL=http://signal:<secret>@app:3000/api/messaging/signal/webhook?hub=<hub id>
+    # delivery without it. It goes through signal-bridge-filter, because the bridge
+    # cannot reach the app. In deploy/docker/.env:
+    #   SIGNAL_RECEIVE_WEBHOOK_URL=http://signal:<secret>@signal-bridge-filter:8081/api/messaging/signal/webhook?hub=<hub id>
     # See the Signal provider guide. Empty: nothing is received.
     environment:
       - MODE=json-rpc
@@ -1033,17 +1035,53 @@ services:
     # nothing added.)
     tmpfs:
       - /run:exec,uid=1000,gid=1000
-    # `internal` to talk to the app, `signal-egress` to reach Signal's servers,
-    # which `internal` (no route out) cannot.
+    # `signal-bridge` for the two services that may talk to it, `signal-egress` to
+    # reach Signal's servers. NEVER a network the app is on (`internal`, `web`): this
+    # API has no authentication and lists the account's contacts (#4281).
     networks:
-      - internal
+      - signal-bridge
       - signal-egress
+    # Stopped while the filter is replaced and started once it answers: the bridge offers
+    # each received message once, and loses it when nothing is there to take it.
+    depends_on:
+      signal-webhook-preflight:
+        condition: service_completed_successfully
+      signal-bridge-filter:
+        condition: service_healthy
+        restart: true
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8080/v1/about"]
       interval: 30s
       timeout: 5s
       retries: 3
       start_period: 20s
+
+  # The app's only way to the bridge, and the bridge's only way to the app: an
+  # allowlist of the calls the app makes, everything else refused (#4281). In the app's
+  # Signal channel settings the bridge URL is http://signal-bridge-filter:8080.
+  signal-bridge-filter:
+    <<: *hardened
+    image: oven/bun:1.5.0-slim@sha256:87bb0c95059d336a4f0eeb75385e4035a6027e7323ac0d91587c2fa83e44123d
+    command: ["bun", "/srv/signal-bridge-filter.ts"]
+    profiles: ["signal"]
+    restart: unless-stopped
+    user: "65534:65534"
+    read_only: true
+    volumes:
+      - ./signal-bridge-filter.ts:/srv/signal-bridge-filter.ts:ro
+    # The file's SHA-256, so that `up` replaces the container when the file changed: Compose
+    # does not look inside a mounted file. signal-bridge-filter.test.ts says when to update it.
+    labels:
+      org.llamenos.filter-sha256: 1009f0eeed7a8c203378a881c92893a4a23c217fd3e6c5e26cccbe69a0b45696
+    networks:
+      - internal
+      - signal-bridge
+    healthcheck:
+      test: ["CMD", "bun", "-e", "fetch('http://127.0.0.1:8082').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
 
   signal-notifier:
     <<: *hardened
@@ -1090,6 +1128,7 @@ services:
       - "SIGNAL_REGISTERED_NUMBER=${SIGNAL_REGISTERED_NUMBER:-}"
     networks:
       - internal
+      - signal-bridge
     depends_on:
       secrets-preflight-signal:
         condition: service_completed_successfully
@@ -1173,6 +1212,16 @@ services:
       - "NOTIFIER_TOKEN_SECRET=${NOTIFIER_TOKEN_SECRET:-}"
       - "SIGNAL_NOTIFIER_AT_REST_SECRET=${SIGNAL_NOTIFIER_AT_REST_SECRET:-}"
       - "NOTIFIER_DB_PASSWORD=${NOTIFIER_DB_PASSWORD:-}"
+
+  # The bridge starts only when what it receives goes through signal-bridge-filter (#4281).
+  signal-webhook-preflight:
+    <<: *secrets-preflight
+    profiles: ["signal"]
+    entrypoint: ["/bin/sh", "/usr/local/share/llamenos/signal-webhook-check.sh"]
+    volumes:
+      - ./signal-webhook-check.sh:/usr/local/share/llamenos/signal-webhook-check.sh:ro
+    environment:
+      - "SIGNAL_RECEIVE_WEBHOOK_URL=${SIGNAL_RECEIVE_WEBHOOK_URL:-}"
 
   # Creates the notifier's own database role and schema (idempotent: it also
   # re-sets the password, so rotating NOTIFIER_DB_PASSWORD is "edit .env, up").
@@ -1266,6 +1315,12 @@ networks:
     driver: bridge
   pbx-egress:
     driver: bridge
+  # Where the Signal bridge's unauthenticated API answers. Only the bridge, the notifier
+  # and signal-bridge-filter are attached, never the app (#4281);
+  # tests/signal-bridge-filter.test.ts fails when that changes.
+  signal-bridge:
+    driver: bridge
+    internal: true
   # The Signal bridge's route to Signal's servers; nothing else is attached.
   signal-egress:
     driver: bridge

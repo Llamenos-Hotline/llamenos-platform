@@ -710,6 +710,17 @@
         success_msg: "signal_notifier_bearer_token: [set, {{ signal_notifier_bearer_token | length }} chars]"
       when: llamenos_signal_enabled | default(false) | bool
 
+    # The role asserts the same, but only after the app is already deployed.
+    - name: Assert the Signal webhook URL goes through the bridge filter
+      ansible.builtin.assert:
+        that: >-
+          (llamenos_signal_receive_webhook_url | default('', true) | trim)
+          is match('(http://([^/@]*@)?signal-bridge-filter:8081/|$)')
+        fail_msg: >-
+          llamenos_signal_receive_webhook_url does not go through the Signal bridge filter.
+          Change its host and port (app:3000 before the filter) to signal-bridge-filter:8081.
+      when: llamenos_signal_enabled | default(false) | bool
+
     # Without this, apps/worker/routes/metrics.ts's /api/metrics/prometheus route
     # has no way to authenticate a scraper that holds no admin session -- the
     # scrape is permanently un-authenticatable and up{job="llamenos-app"} never

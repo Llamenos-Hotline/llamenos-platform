@@ -15,8 +15,8 @@
 # Usage:
 #   bash check-legacy-env.sh [ENV_FILE]     # default: .env next to this script
 #
-# Exit 0: no retired name is set. Exit 1: at least one is, each named on stderr with
-# what to rename it to and what does not work until then. Exit 2: the file cannot be read.
+# Exit 0: no retired name or address is set. Exit 1: at least one is, each named on stderr
+# with what to change it to and what does not work until then. Exit 2: the file cannot be read.
 #
 # A name counts only when it has a value: `NAME=` is nothing lost. The value is never
 # printed, never sourced, and never passed on a command line; the file is read as text.
@@ -56,5 +56,12 @@ done <<<"$RENAMES"
 
 if [ "$found" -ne 0 ]; then
   echo "Nothing forwards a retired name into a container, so its value has no effect." >&2
-  exit 1
 fi
+
+# Same rule as signal-webhook-check.sh, which stops the Signal bridge from starting (#4281).
+webhook="$(sed -nE "s/^[[:space:]]*(export[[:space:]]+)?SIGNAL_RECEIVE_WEBHOOK_URL[[:space:]]*=[[:space:]]*//p" "$ENV_FILE" | tail -n 1 | tr -d "\"' ")"
+if ! SIGNAL_RECEIVE_WEBHOOK_URL="$webhook" sh "$SCRIPT_DIR/signal-webhook-check.sh"; then
+  found=1
+fi
+
+exit "$found"

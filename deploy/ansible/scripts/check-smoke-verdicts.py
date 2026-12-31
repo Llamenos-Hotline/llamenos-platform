@@ -104,6 +104,7 @@ RUSTFS = "RustFS object storage"
 NTFY = "ntfy health endpoint"
 NTFY_PUBLIC = "ntfy public vhost"
 SIGNAL = "Signal Notifier sidecar"
+SIGNAL_FILTER = "Signal bridge answering through signal-bridge-filter"
 SIP = "SIP bridge health"
 ASTERISK_AGREE = "asterisk enablement agrees"
 ASTERISK_SERVICES = "every service the asterisk compose declares"
@@ -238,6 +239,15 @@ JSON
           echo "ERROR: kamcmd: cannot connect to /run/kamailio/kamailio_ctl" >&2
           exit 1
         fi
+        ;;
+      signal-bridge-filter)
+        # A request through the filter prints the status it got: 502 with the bridge
+        # down. A service the project does not have (the filter was never installed)
+        # is an error.
+        case "${FIXTURE_SIGNAL_FILTER:-200}" in
+          absent) echo 'service "signal-bridge-filter" is not running' >&2; exit 1 ;;
+          *)      echo "signal-bridge-filter ${FIXTURE_SIGNAL_FILTER:-200}" ;;
+        esac
         ;;
       rustfs)
         # `curl -sf -o /dev/null http://localhost:9000/` inside the container.
@@ -505,6 +515,7 @@ def cases() -> list[Case]:
         UFW: "PASS", FAIL2BAN: "PASS", CRON: "PASS", DOCKER: "PASS", USERNS: "PASS", SSHD: "PASS",
         SYNCOOKIES: "PASS", CONTAINERS: "PASS", APP_LIVE: "PASS", APP_READY: "PASS",
         APP_HEALTH: "PASS", POSTGRES: "PASS", RUSTFS: "PASS", SIGNAL: "PASS",
+        SIGNAL_FILTER: "PASS",
         SIP: "PASS", DISK: "PASS",
         READY_SIP: "PASS", READY_DEPS: "PASS",
         ASTERISK_AGREE: "PASS", ASTERISK_SERVICES: "PASS",
@@ -530,7 +541,13 @@ def cases() -> list[Case]:
         Case("skip_storage", extra_vars={"llamenos_rustfs_enabled": False},
              expect={RUSTFS: "SKIPPED", APP_LIVE: "PASS"}, expect_result="PASSED"),
         Case("skip_signal", extra_vars={"llamenos_signal_enabled": False},
-             expect={SIGNAL: "SKIPPED"}, expect_result="PASSED"),
+             expect={SIGNAL: "SKIPPED", SIGNAL_FILTER: "SKIPPED"}, expect_result="PASSED"),
+        Case("signal_filter_not_installed", fixture_env={"FIXTURE_SIGNAL_FILTER": "absent"},
+             expect={SIGNAL_FILTER: "FAIL", SIGNAL: "PASS"}, expect_result="FAILED",
+             expect_severity={SIGNAL_FILTER: "fatal"},
+             note="`just update` ran and `just deploy-signal` did not (#4281)"),
+        Case("signal_filter_bridge_down", fixture_env={"FIXTURE_SIGNAL_FILTER": "502"},
+             expect={SIGNAL_FILTER: "FAIL"}, expect_result="FAILED"),
         # `skip_sip` USED TO LIVE HERE, asserting that the SIP probe skips
         # when llamenos_asterisk_enabled is false. That expectation was the
         # defect, not a property worth keeping (issue #1697): the measured

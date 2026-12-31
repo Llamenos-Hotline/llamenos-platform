@@ -15,8 +15,18 @@ services:
     # The image's supervisor writes under /run; give it one owned by the service user.
     tmpfs:
       - /run:exec,uid=1000,gid=1000
+    # `signal-bridge` for what may talk to it, `signal-egress` to reach Signal's servers.
+    # NEVER llamenos-internal: the app is on it, and this API has no authentication and
+    # lists the account's contacts (#4281).
     networks:
-      - llamenos-internal
+      - signal-bridge
+      - signal-egress
+    # Stopped while the filter is replaced and started once it answers: the bridge offers
+    # each received message once, and loses it when nothing is there to take it.
+    depends_on:
+      signal-bridge-filter:
+        condition: service_healthy
+        restart: true
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8080/v1/about"]
       interval: 30s
@@ -29,9 +39,44 @@ services:
         max-size: "10m"
         max-file: "3"
 
+  # The app's only way to the bridge, and the bridge's only way to the app: an allowlist
+  # of the calls the app makes, everything else refused (#4281). In the app's Signal
+  # channel settings the bridge URL is http://signal-bridge-filter:8080.
+  signal-bridge-filter:
+    image: oven/bun:1.5.0-slim@sha256:87bb0c95059d336a4f0eeb75385e4035a6027e7323ac0d91587c2fa83e44123d
+    command: ["bun", "/srv/signal-bridge-filter.ts"]
+    restart: unless-stopped
+    user: "65534:65534"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - ./signal-bridge-filter.ts:/srv/signal-bridge-filter.ts:ro
+    networks:
+      - llamenos-internal
+      - signal-bridge
+    healthcheck:
+      test: ["CMD", "bun", "-e", "fetch('http://127.0.0.1:8082').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+    logging:
+      driver: json-file
+      options:
+        max-size: "5m"
+        max-file: "3"
+
 volumes:
   signal-data:
 
 networks:
   llamenos-internal:
     external: true
+  # Named, so a signal-notifier run beside this project can join it. The app must not.
+  signal-bridge:
+    name: llamenos-signal-bridge
+    internal: true
+  signal-egress:

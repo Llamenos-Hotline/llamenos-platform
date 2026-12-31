@@ -175,7 +175,7 @@ describe('isInternalAddress — IPv6 forms', () => {
 describe('sidecarHostAllowlist', () => {
   it('defaults to the compose service names of the stack\'s own sidecars', () => {
     const hosts = sidecarHostAllowlist({})
-    expect([...hosts].sort()).toEqual(['asterisk', 'signal-cli', 'signal-notifier', 'sip-bridge'])
+    expect([...hosts].sort()).toEqual(['asterisk', 'signal-bridge-filter', 'signal-notifier', 'sip-bridge'])
   })
 
   it('adds the hosts of the sidecar URLs the deploy already hands the app', () => {
@@ -258,13 +258,13 @@ describe('validateExternalUrlWithDns — a name that resolves into internal spac
 describe('validateExternalUrlWithDns — the deploy-declared sidecar allowlist', () => {
   it('allows a sidecar hostname that resolves to a compose-network address', async () => {
     resolvesTo('172.18.0.7')
-    expect(await validateExternalUrlWithDns('http://signal-cli:8080/')).toBeNull()
+    expect(await validateExternalUrlWithDns('http://signal-bridge-filter:8080/')).toBeNull()
     expect(await validateExternalUrlWithDns('http://asterisk:8088/')).toBeNull()
   })
 
   it('does not extend to a look-alike or a sub/parent domain of a sidecar name', async () => {
     resolvesTo('172.18.0.7')
-    expect(await validateExternalUrlWithDns('http://signal-cli.evil.example/')).toContain('internal')
+    expect(await validateExternalUrlWithDns('http://signal-bridge-filter.evil.example/')).toContain('internal')
     expect(await validateExternalUrlWithDns('http://evil-asterisk/')).toContain('internal')
   })
 
@@ -274,13 +274,13 @@ describe('validateExternalUrlWithDns — the deploy-declared sidecar allowlist',
 
   it('an allowlisted name is still refused when it does not resolve (fail-closed)', async () => {
     lookup.mockRejectedValue(new Error('ENOTFOUND'))
-    expect(await validateExternalUrlWithDns('http://signal-cli:8080/')).toContain('DNS')
+    expect(await validateExternalUrlWithDns('http://signal-bridge-filter:8080/')).toContain('DNS')
   })
 
   it('SSRF_SIDECAR_HOSTS retires a default name', async () => {
     vi.stubEnv('SSRF_SIDECAR_HOSTS', 'ari.edge')
     resolvesTo('172.18.0.7')
-    expect(await validateExternalUrlWithDns('http://signal-cli:8080/')).toContain('internal')
+    expect(await validateExternalUrlWithDns('http://signal-bridge-filter:8080/')).toContain('internal')
     expect(await validateExternalUrlWithDns('http://ari.edge:8088/')).toBeNull()
   })
 })
