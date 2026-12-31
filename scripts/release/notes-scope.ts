@@ -389,8 +389,9 @@ const MANIFEST = /(^|\/)(package\.json|Cargo\.toml|libs\.versions\.toml)$/
 /**
  * What Dependabot's `gradle` ecosystem rewrites besides the version catalog: the wrapper's
  * properties, jar and scripts move together, so a toolchain bump is one commit over all of them.
+ * Gradle's verification metadata is its checksum lockfile: a bump carries it too (#4259).
  */
-const LOCKFILE = /(^|\/)(bun\.lockb?|Cargo\.lock|gradle-wrapper\.(properties|jar)|gradlew(\.bat)?)$/
+const LOCKFILE = /(^|\/)(bun\.lockb?|Cargo\.lock|gradle\/verification-metadata\.xml|gradle-wrapper\.(properties|jar)|gradlew(\.bat)?)$/
 const DOCKERFILE = /(^|\/)Dockerfile[^/]*$/
 
 /**

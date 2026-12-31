@@ -33,6 +33,55 @@ bun run test:android:e2e      # Cucumber BDD E2E on connected device/emulator
 ./gradlew assembleDebug             # Build debug APK
 ```
 
+## Changing a dependency
+
+Every file the build downloads is checked against the sha256 recorded in
+`gradle/verification-metadata.xml`. A new version has none, so after a change to the version
+catalog, a plugin or the Gradle wrapper the build can fail with `Dependency verification failed`
+until that file is regenerated.
+
+Regeneration records whatever it downloads, so it is never automatic: you run it and you read
+the diff.
+
+1. Read the release notes of what you are bumping. The command runs the new build plugins on
+   your machine.
+2. On Linux, with Java 17, Bun (`mise install`) and the Android SDK (`ANDROID_HOME` set), from
+   the repository root:
+
+   ```bash
+   scripts/ci/android-verification-metadata.sh
+   ```
+
+   It installs JavaScript dependencies, generates sources, then builds debug and release from an
+   empty Gradle home. It downloads everything, so give it time: one run took 34 minutes.
+3. Read its summary and `git diff`:
+   - Added and removed entries should be the versions you changed and what they pull in. Explain
+     any other before you commit it.
+   - `CHANGED` means a file already recorded for a published version now has a different
+     checksum. The script fails and leaves the committed file as it was. Do not work around it:
+     compare both values with what the publisher releases. Only if the publisher confirms the new
+     file, delete that `<artifact>` element from the XML and run the script again.
+4. Commit the XML with the version change.
+
+### Dependabot's bumps
+
+Dependabot cannot run the script, so a bump of its own that needs new checksums fails
+`android-build-test` and `android-release-logcat`, with an annotation saying so. Do not push to
+the `dependabot/*` branch: the `authorship` check in `ci-status` accepts only Dependabot's
+commits there. Bring the bump onto a branch of your own instead:
+
+```bash
+git fetch origin
+git switch -c android-deps origin/main
+git cherry-pick --no-commit origin/main..origin/dependabot/gradle/<rest of its branch name>
+scripts/ci/android-verification-metadata.sh
+git add apps/android/gradle/verification-metadata.xml
+git commit -m "build: bump the android-gradle group"
+```
+
+`--no-commit` makes the commit yours. Open a pull request with a `build:` title and close
+Dependabot's.
+
 ## Structure
 
 ```

@@ -194,6 +194,15 @@ describe('rail: release workflows build cold (#3583)', () => {
   })
 })
 
+/**
+ * Elements that accept an artifact on something other than its one recorded sha256:
+ * `<trust>` and `<trusted-artifacts>` exempt files from checking, `<also-trust>` adds
+ * a second accepted checksum (#4250).
+ */
+function trustElements(xml: string): string[] {
+  return xml.match(/<(trust|also-trust|trusted-artifacts)\b/g) ?? []
+}
+
 describe('rail: the Android build verifies every dependency it downloads (#3583)', () => {
   const metadataPath = join(ROOT, 'apps', 'android', 'gradle', 'verification-metadata.xml')
 
@@ -212,9 +221,21 @@ describe('rail: the Android build verifies every dependency it downloads (#3583)
       const block = c.slice(0, c.indexOf('</component>'))
       expect(block, block.slice(0, 120)).toMatch(/<sha256 value="[0-9a-f]{64}"/)
     }
-    // A `<trust group=…/>` entry exempts a whole group from checking.
-    expect(xml).not.toMatch(/<trust /)
+    expect(trustElements(xml)).toEqual([])
   })
+
+  for (const [name, element, injectedBefore] of [
+    ['a <trust> split over lines', '<trust\n            group="org.example"/>', '<components>'],
+    ['a <trusted-artifacts> block', '<trusted-artifacts>\n         </trusted-artifacts>', '</configuration>'],
+    ['an <also-trust> checksum', `<also-trust value="${'0'.repeat(64)}"/>`, '</artifact>'],
+  ] as const) {
+    it(`MUTATION: ${name} is caught`, () => {
+      const xml = readFileSync(metadataPath, 'utf8')
+      const mutated = xml.replace(injectedBefore, `${element}\n${injectedBefore}`)
+      expect(mutated).not.toBe(xml)
+      expect(trustElements(mutated)).toHaveLength(1)
+    })
+  }
 
   // aapt2 is one jar per OS. Release builds run on Linux, developers also build on
   // macOS (docs/deployment/local-mobile-deployment.md), and a missing entry fails there.

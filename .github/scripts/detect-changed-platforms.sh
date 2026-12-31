@@ -324,7 +324,8 @@ MIGRATION_TOOLING_RE="^(drizzle/|drizzle\.config\.ts$|scripts/|apps/worker/db/|o
 # scripts/ci/*.test.ts). What those tests read from the repo: the workflows,
 # actions and scripts they assert on (.github/), every dependency manifest and
 # lockfile (audit-dependency-trees), the Android build files robolectric-offline
-# walks, and the whole scripts/ and orchestrator/ trees (mac-runner-disk-guard.test.ts
+# walks, the wrapper and README section the Gradle checksum tests name, and the whole
+# scripts/ and orchestrator/ trees (mac-runner-disk-guard.test.ts
 # walks both for references to the guard). The iOS UI workflow tests also read their
 # ui-tests.py driver and share the orchestrator's GitHub-expression evaluator. The
 # production dependency guard also reads the Docker build definitions and the client
@@ -340,7 +341,7 @@ MIGRATION_TOOLING_RE="^(drizzle/|drizzle\.config\.ts$|scripts/|apps/worker/db/|o
 # The dependency lockfiles of every ecosystem are inputs too: audit-ecosystems.test.ts plans
 # the real repo's, and fails on one nothing audits (#3921); it also holds deny.toml's
 # `unsound` scope, and audit-dependency-trees.test.ts reads every audit.toml (#3941).
-CI_TOOLING_RE="^(scripts/|orchestrator/|deploy/scripts/|deploy/docker/Dockerfile$|deploy/docker/Dockerfile\.ci-base$|deploy/docker/Dockerfile\.asterisk$|signal-notifier/Dockerfile$|sip-bridge/Dockerfile$|src/client/|Dockerfile\.build$|\.github/|apps/android/(app/build\.gradle\.kts|gradle/|gradle\.properties|app/src/test/)|apps/ios/scripts/ui-tests\.py$|tests/orchestrator/helpers/github-expr\.ts$|tests/helpers/tmp\.ts$|packages/crypto/label-registry\.wire\.snapshot$|vitest\.[a-z]+\.config\.ts$|\.mise\.toml$|deny\.toml$|deploy/docker/tests/telephony/|bun\.lock)|(^|/)(package\.json|bun\.lockb?|package-lock\.json|Cargo\.lock|Gemfile\.lock|Package\.resolved|audit\.toml|requirements\.(txt|yml))$"
+CI_TOOLING_RE="^(scripts/|orchestrator/|deploy/scripts/|deploy/docker/Dockerfile$|deploy/docker/Dockerfile\.ci-base$|deploy/docker/Dockerfile\.asterisk$|signal-notifier/Dockerfile$|sip-bridge/Dockerfile$|src/client/|Dockerfile\.build$|\.github/|apps/android/(app/build\.gradle\.kts|gradle/|gradle\.properties|app/src/test/)|apps/android/(gradlew|README\.md)$|apps/ios/scripts/ui-tests\.py$|tests/orchestrator/helpers/github-expr\.ts$|tests/helpers/tmp\.ts$|packages/crypto/label-registry\.wire\.snapshot$|vitest\.[a-z]+\.config\.ts$|\.mise\.toml$|deny\.toml$|deploy/docker/tests/telephony/|bun\.lock)|(^|/)(package\.json|bun\.lockb?|package-lock\.json|Cargo\.lock|Gemfile\.lock|Package\.resolved|audit\.toml|requirements\.(txt|yml))$"
 # Dependency manifests only — deliberately narrower than SHARED_DEPS_RE: a
 # docs- or workflow-only PR must not be blocked by a dependency advisory it
 # could not possibly have introduced.

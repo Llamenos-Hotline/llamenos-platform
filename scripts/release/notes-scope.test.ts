@@ -928,12 +928,20 @@ describe('fail closed: the type must fit what changed', () => {
         'apps/android/gradle/wrapper/gradle-wrapper.jar',
         'apps/android/gradlew',
         'apps/android/gradlew.bat',
+        // Dependabot does not write it, but a person taking the bump over adds it (#4259).
+        'apps/android/gradle/verification-metadata.xml',
       ],
     }
     expect(config.updates.map((u) => u['package-ecosystem']).sort()).toEqual(Object.keys(changes).sort())
     for (const u of config.updates) {
       expect(refused(`${u['commit-message'].prefix}: bump x from 1 to 2`, changes[u['package-ecosystem']])).toEqual([])
     }
+  })
+
+  test("Gradle's checksum list is a lockfile, and only under a gradle directory", () => {
+    expect(refused('build: record checksums', ['apps/android/gradle/verification-metadata.xml'])).toEqual([])
+    expect(shipsSomething(['apps/android/gradle/verification-metadata.xml'])).toBe(true)
+    expect(refused('build: x', ['apps/worker/verification-metadata.xml'])).toEqual(['drops-shipped-change'])
   })
 
   test('the release commit is the one chore that may change what ships, and only over the files knope versions', () => {

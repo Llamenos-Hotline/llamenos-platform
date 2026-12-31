@@ -64,9 +64,10 @@ updates:
       docker-base-images:
         patterns: ["*"]
   # A Gradle bump also needs new checksums in apps/android/gradle/verification-metadata.xml, so
-  # its PR fails the Android build until then. Dependabot cannot write them: a maintainer checks
-  # out the PR branch, runs scripts/ci/android-verification-metadata.sh on Linux, reviews the
-  # diff and pushes it to the PR.
+  # its PR fails the Android build until then, annotated as such. Dependabot cannot write them,
+  # and its branch takes no one else's commits (the `authorship` check): a maintainer brings the
+  # bump onto their own branch and runs scripts/ci/android-verification-metadata.sh there.
+  # Steps: apps/android/README.md, "Changing a dependency".
   - package-ecosystem: "gradle"
     # The Android build: the wrapper (Gradle itself) and the version catalog (AGP, Kotlin, KSP,
     # Hilt, Compose, every library). It sat on March's toolchain for nine months because nothing

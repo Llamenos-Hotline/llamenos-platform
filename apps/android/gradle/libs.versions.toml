@@ -1,6 +1,6 @@
 # Every download is checked against gradle/verification-metadata.xml. After changing a version,
-# run scripts/ci/android-verification-metadata.sh (on Linux) and commit the result; on a
-# Dependabot PR a maintainer does that and pushes it to the PR branch.
+# run scripts/ci/android-verification-metadata.sh (on Linux) and commit the result. A Dependabot
+# bump is taken onto your own branch for that: apps/android/README.md, "Changing a dependency".
 [versions]
 kotlin = "2.5.0"
 ksp = "2.3.16"
