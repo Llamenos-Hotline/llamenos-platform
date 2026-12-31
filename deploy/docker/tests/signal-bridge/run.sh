@@ -9,8 +9,9 @@
 #   - a send goes to one recipient with no named file, and the reply to it, failed or not,
 #     names nobody;
 #   - the bridge can deliver to the app's Signal webhook, and to nothing else;
-#   - a receipt reaches the app without the number, account ID or name of who sent it, and
-#     what the app would only acknowledge does not reach it.
+#   - of what the bridge delivers, the app gets who sent it only with a message that has text
+#     or a file; a receipt reaches it without the number, account ID or name of who sent it,
+#     and nothing else reaches it at all.
 #
 # "Reached" is read from what the stubs logged, body included, not from a reply.
 #
@@ -242,19 +243,19 @@ receipt() { printf '"receiptMessage":{"when":1700000000005,"isDelivery":%s,"isRe
 TYPING='"typingMessage":{"action":"STARTED","timestamp":1700000000005}'
 DATA='"dataMessage":{"timestamp":1700000000005,"message":"hello","attachments":[{"contentType":"image/png","id":"a.png","size":4}]}'
 OTHERS='"expiresInSeconds":0,"quote":{"id":1,"authorNumber":"+15550002222"},"mentions":[{"number":"+15550002222","start":0,"length":1}],"contacts":[{"phone":[{"value":"+15550002222"}]}]'
-REACTION='"reaction":{"emoji":"+","targetSentTimestamp":1700000000001,"isRemove":false,"targetAuthor"'
-reaction() { printf '"dataMessage":{"timestamp":1700000000005,%s:"%s"%s}}' "$REACTION" "$1" "${2:-}"; }
+# A dataMessage as signal-cli writes it: these four are always there, whatever it is about.
+data() { printf '"dataMessage":{"timestamp":1700000000005,"message":%s,"expiresInSeconds":0,"isExpirationUpdate":%s,"isProfileKeyUpdate":%s,"hasProfileKey":true%s}' "$1" "${3:-false}" "${4:-false}" "${2:+,$2}"; }
+PICTURE='"attachments":[{"contentType":"image/png","id":"a.png","size":4}]'
+reaction() { printf '"reaction":{"emoji":"+","targetAuthor":"%s","targetAuthorNumber":"%s","targetAuthorUuid":"some-uuid","targetSentTimestamp":1700000000001,"isRemove":false}' "$1" "$1"; }
 # name | what the bridge posts | what the app must get
 delivered=(
   "a delivery receipt|$(received "$(receipt true false false)")|$(passed_on "$(receipt true false false)")"
   "a read receipt|$(received "$(receipt false true false)")|$(passed_on "$(receipt false true false)")"
   "a viewed receipt with extra fields|$(received "$(receipt false false true | sed 's/}$/,"sender":"+15550001111"}/'),$DATA")|$(passed_on "$(receipt false false true)")"
-  "a typing indicator|$(received "$TYPING")|$(passed_on "\"source\":\"0a1b2c3d-who\",$TYPING")"
   "a message|$(received "$DATA")|$(passed_on "$WHO,$DATA")"
   "a message that names other people|$(received "${DATA%\}},$OTHERS}")|$(passed_on "$WHO,$DATA")"
-  "a reaction to the hotline's message|$(received "$(reaction +15551234567 ',"targetAuthorUuid":"hotline"')")|$(passed_on "\"source\":\"0a1b2c3d-who\",$(reaction +15551234567)")"
-  "a reaction to the sender's own message|$(received "$(reaction +15550001111 ',"targetAuthorUuid":"0a1b2c3d-who"')")|$(passed_on "\"source\":\"0a1b2c3d-who\",$(reaction 0a1b2c3d-who)")"
-  "a reaction to someone else's message|$(received "$(reaction +15550002222 ',"targetAuthorUuid":"other"')")|$(passed_on "\"source\":\"0a1b2c3d-who\",$(reaction other)")"
+  "a picture with no text|$(received "$(data null "$PICTURE")")|$(passed_on "$WHO,$(printf '"dataMessage":{"timestamp":1700000000005,"message":null,%s}' "$PICTURE")")"
+  "text in a group, with a changed timer|$(received "$(data '"hello"' '"groupInfo":{"groupId":"g","groupName":"n","revision":1,"type":"DELIVER"}' true)")|$(passed_on "$WHO,\"dataMessage\":{\"timestamp\":1700000000005,\"message\":\"hello\",\"groupInfo\":{\"groupId\":\"g\",\"type\":\"DELIVER\"}}")"
 )
 # name | status the bridge gets | what it posts
 undelivered=(
@@ -264,6 +265,31 @@ undelivered=(
   "a receipt that is not an object|400|$(received '"receiptMessage":"+15550001111"')"
   "something that is not JSON|400|+15550001111"
   "another JSON-RPC method|400|{\"jsonrpc\":\"2.0\",\"method\":\"other\",\"params\":{\"who\":\"+15550001111\"}}"
+  "a changed timer|200|$(received "$(data null '' true)")"
+  "a new profile key|200|$(received "$(data null '' false true)")"
+  "a deleted message|200|$(received "$(data null '"remoteDelete":{"timestamp":1700000000001}')")"
+  "a message deleted by a group admin|200|$(received "$(data null '"adminDelete":{"targetAuthor":"+15550002222","targetSentTimestamp":1}')")"
+  "a message with nothing in it|200|$(received "$(data null)")"
+  "a message with empty text|200|$(received "$(data '""')")"
+  "a message with only spaces|200|$(received "$(data '" \n "')")"
+  "a message with no attachments in its list|200|$(received "$(data null '"attachments":[]')")"
+  "an attachment that cannot be fetched|200|$(received "$(data null '"attachments":[{"contentType":"image/png","id":null,"size":4}]')")"
+  "a changed group|200|$(received "$(data null '"groupInfo":{"groupId":"g","groupName":"n","revision":2,"type":"UPDATE"}')")"
+  "a group call|200|$(received "$(data null '"groupCallUpdate":{"eraId":"e"}')")"
+  "a reaction to the hotline's message|200|$(received "$(data null "$(reaction +15551234567)")")"
+  "a reaction to the sender's own message|200|$(received "$(data null "$(reaction +15550001111)")")"
+  "a sticker on its own|200|$(received "$(data null '"sticker":{"packId":"p","stickerId":1}')")"
+  "a contact card on its own|200|$(received "$(data null '"contacts":[{"phone":[{"value":"+15550002222"}]}]')")"
+  "a quote with no text|200|$(received "$(data null '"quote":{"id":1,"authorNumber":"+15550002222","text":"t"}')")"
+  "a new poll|200|$(received "$(data null '"pollCreate":{"question":"q","allowMultiple":false,"options":["a","b"]}')")"
+  "a vote|200|$(received "$(data null '"pollVote":{"authorNumber":"+15550002222","targetSentTimestamp":1,"optionIndexes":[0],"voteCount":1}')")"
+  "a closed poll|200|$(received "$(data null '"pollTerminate":{"targetSentTimestamp":1}')")"
+  "a pinned message|200|$(received "$(data null '"pinMessage":{"targetAuthorNumber":"+15550002222","targetSentTimestamp":1}')")"
+  "an unpinned message|200|$(received "$(data null '"unpinMessage":{"targetAuthorNumber":"+15550002222","targetSentTimestamp":1}')")"
+  "a payment|200|$(received "$(data null '"payment":{"note":"n","receipt":"r"}')")"
+  "a message that is not an object|200|$(received '"dataMessage":"+15550001111"')"
+  "a typing indicator|200|$(received "$TYPING")"
+  "a message the bridge could not decrypt|200|{\"jsonrpc\":\"2.0\",\"method\":\"receive\",\"params\":{\"envelope\":{$WHO,\"timestamp\":5},\"account\":\"+15551234567\",\"exception\":{\"message\":\"m\",\"type\":\"t\"}}}"
   "a sync message|200|$(received '"syncMessage":{"sentMessage":{"destinationNumber":"+15550001111"}}')"
   "a call|200|$(received '"callMessage":{"hangupMessage":{"id":1}}')"
   "an edit|200|$(received '"editMessage":{"targetSentTimestamp":1}')"
@@ -375,5 +401,5 @@ verdict "$([[ "$(grep -c receiptMessage "$WORK/at-app")" == 3 ]] && ! grep recei
 verdict "$([[ "$(docker logs "${cid[signal-bridge-filter]}" 2>&1)" != *1555* ]] && echo yes)" "the filter logs no number"
 
 echo "$checks checks, $failures failed"
-[[ "$checks" -ge 136 ]] || { echo "::error::only $checks checks ran"; exit 2; }
+[[ "$checks" -ge 159 ]] || { echo "::error::only $checks checks ran"; exit 2; }
 [[ "$failures" == 0 ]]

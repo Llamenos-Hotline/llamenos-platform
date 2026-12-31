@@ -15,7 +15,8 @@
  *      the reason, so a new call is a decision and not a 404 found in production.
  *
  * That the running containers behave this way is signal-bridge/run.sh, which starts the
- * real networks and the real filter against stubs.
+ * real networks and the real filter against stubs, and has what a delivery may tell the app.
+ * Size limits and timeouts are signal-bridge-filter-limits.test.ts.
  */
 import { describe, expect, it } from 'vitest'
 import { spawnSync } from 'node:child_process'
@@ -110,21 +111,14 @@ describe('the filter keeps what SignalAdapter needs', () => {
     expect(await adapter.parseIncomingMessage(after)).toEqual(await adapter.parseIncomingMessage(before))
   })
 
-  it('a typing indicator parses to the same thing, without the number', async () => {
-    const body = posted({ typingMessage: { action: 'STARTED', timestamp: 5 } })
-    const read = (text: string) => adapter.parseTypingIndicator((JSON.parse(text) as { params: Parameters<typeof adapter.parseTypingIndicator>[0] }).params)
-    const passed = forwarded(webhookBody(body))
-    expect(read(passed)).toEqual(read(body))
-    expect(passed).not.toContain('+15550001111')
-  })
-
-  it('a reaction parses to the same thing, without the number', () => {
-    const body = posted({ dataMessage: { timestamp: 5, message: null, reaction: { emoji: '+', targetAuthor: '+15551234567', targetAuthorUuid: 'u', targetSentTimestamp: 1, isRemove: false } } })
-    const read = (text: string) => adapter.parseReaction((JSON.parse(text) as { params: Parameters<typeof adapter.parseReaction>[0] }).params)
-    const passed = forwarded(webhookBody(body))
-    expect(read(passed)).toEqual(read(body))
-    expect(JSON.parse(passed)).toMatchObject({ params: { envelope: { source: 'uuid-who' } } })
-    expect(passed).not.toContain('+15550001111')
+  it.each([
+    ['a picture with no text', { message: null, attachments: [{ contentType: 'image/png', id: 'a', size: 1 }] }],
+    ['a STOP', { message: 'STOP' }],
+  ])('%s parses to the same thing', async (_label, data) => {
+    const body = posted({ dataMessage: { timestamp: 5, ...data } })
+    const [before] = await events(body)
+    const [after] = await events(forwarded(webhookBody(body)))
+    expect(await adapter.parseIncomingMessage(after)).toEqual(await adapter.parseIncomingMessage(before))
   })
 
   it('a send whose recipient the bridge could not reach still has its timestamp, and names nobody', () => {
