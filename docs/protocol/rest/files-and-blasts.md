@@ -137,6 +137,8 @@ Error: 400 if a "signal" entry's identifier is not a Signal username (§4.42); n
 
 A STOP on Signal also carries the account id and not the username, so it cannot find a row filed under a username.
 
+**A STOP counts for the person, whichever of these channels it comes by.** The server records the number a Signal sender shows beside their account id. A STOP by SMS or WhatsApp from that number also stops blasts to the Signal account, and a STOP from the account also stops the number, whichever hub recorded the pair. A sender who has never shown their number to the hotline has to send STOP on each channel. An opt-in (`START`) lifts only the identifiers its own message carries.
+
 #### Blasts
 
 ```

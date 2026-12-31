@@ -67,7 +67,7 @@ function setup(handleIncoming: ReturnType<typeof vi.fn>) {
     },
     messagingSuppression: { clear: vi.fn().mockResolvedValue(true), suppress: vi.fn().mockResolvedValue(undefined) },
     signalIdentity: {
-      getIdentityByUuid: vi.fn().mockResolvedValue(null),
+      getLinkedIdentifiers: vi.fn().mockResolvedValue([]),
       recordIdentity: vi.fn().mockResolvedValue({ isNew: false, keyChanged: false }),
     },
     firehose: {},

@@ -18,6 +18,7 @@ import { segmentKey } from '@protocol/schemas/sealed-files'
 import { RetentionService } from '../../services/retention'
 import { DeletionService, HubBlobEraser, DELETION_RETRY_BUDGET, ORPHAN_MIN_AGE_MS } from '../../services/deletion'
 import { ContactsService } from '../../services/contacts'
+import { messagingContactHash } from '../../lib/messaging-contact-hash'
 import { IdentityService } from '../../services/identity'
 import { SIP_REVOCATION_EVENT } from '../../telephony/registrar'
 import { RETENTION_STARTING_LIMITS } from '../../services/retention-limits'
@@ -29,6 +30,7 @@ const fresh = freshHubDb('retention_lifetimes')
 beforeAll(fresh.setup, 180_000)
 afterAll(fresh.teardown, 60_000)
 
+const MESSAGING_HASH_KEY = '7'.repeat(64)
 const DAY = 24 * 60 * 60 * 1000
 const ago = (days: number) => new Date(Date.now() - days * DAY)
 
@@ -80,7 +82,7 @@ function build(store: ListableStore, incidents?: { signal: ReturnType<typeof vi.
     blobs: store,
     incidents: (incidents ?? { signal: vi.fn(), signalPlatform: vi.fn() }) as never,
   })
-  return { deletion, retention: new RetentionService(fresh.db, deletion) }
+  return { deletion, retention: new RetentionService(fresh.db, deletion, MESSAGING_HASH_KEY) }
 }
 
 async function setWindow(hubId: string, category: string, days: number) {
@@ -242,7 +244,7 @@ describe('the conversation skeleton goes together, blobs included', () => {
     const store = new ListableStore()
     const seeded = await seedConversation(store, hubId, ago(400))
     const deletion = new DeletionService(fresh.db, {})
-    const retention = new RetentionService(fresh.db, deletion)
+    const retention = new RetentionService(fresh.db, deletion, MESSAGING_HASH_KEY)
     await retention.executePurge(fresh.audit, noProviderMedia)
     expect(await rowCount('conversations', `id = '${seeded.convId}'`)).toBe(1)
   })
@@ -296,6 +298,26 @@ describe('the rest of the table list', () => {
     expect(await rowCount('user_availability_blocks', `hub_id = '${hubId}'`)).toBe(1)
     expect(await rowCount('case_records', `id = '${closed.id}'`)).toBe(0)
     expect(await rowCount('case_records', `id = '${open.id}'`)).toBe(1)
+  })
+
+  it("keeps the number a Signal account has shown while that account is still subscribed, so the number's STOP finds it (#4281)", async () => {
+    const hubId = await createHub()
+    const { retention } = build(new ListableStore())
+    await setWindow(hubId, 'identities', 30)
+    const [subscribed, unsubscribed, never] = [crypto.randomUUID(), crypto.randomUUID(), crypto.randomUUID()]
+    await fresh.db.insert(schema.signalIdentities).values(
+      [subscribed, unsubscribed, never].map((uuid, i) => ({ hubId, number: `+1555000001${i}`, uuid, firstSeenAt: ago(90), lastSeenAt: ago(90) })),
+    )
+    const channels = [{ type: 'signal' as const, verified: true }]
+    await fresh.db.insert(schema.subscribers).values([
+      { hubId, identifierHash: messagingContactHash(subscribed, hubId, MESSAGING_HASH_KEY), channels, status: 'active', subscribedAt: ago(1) },
+      { hubId, identifierHash: messagingContactHash(unsubscribed, hubId, MESSAGING_HASH_KEY), channels, status: 'unsubscribed', subscribedAt: ago(1) },
+    ])
+
+    await retention.executePurge(fresh.audit, noProviderMedia)
+
+    const left = await fresh.db.select({ uuid: schema.signalIdentities.uuid }).from(schema.signalIdentities).where(eq(schema.signalIdentities.hubId, hubId))
+    expect(left).toEqual([{ uuid: subscribed }])
   })
 
   it('applies the platform window to hub-less rows, and a hub cannot move it', async () => {

@@ -8,7 +8,7 @@ import { KIND_MESSAGE_NEW, KIND_MESSAGE_REACTION, KIND_TYPING_INDICATOR } from '
 import { publishEvent } from '../lib/ws-events'
 import { createPushDispatcherFromService } from '../lib/push-dispatch'
 import { createLogger } from '../lib/logger'
-import { messagingContactHash, subscriberHashes } from '../lib/messaging-contact-hash'
+import { canonicalSubscriberIdentifier, messagingContactHash, subscriberHashes } from '../lib/messaging-contact-hash'
 import { backgroundTask } from '../lib/hono-compat'
 import type { Services } from '../services'
 import { SignalAdapter } from './signal/adapter'
@@ -391,22 +391,21 @@ async function handleEvent(
   // /v1/identities polling endpoint, not yet integrated), so fingerprint is
   // omitted here; this call only ever takes the "new identity" branch, never
   // the "key changed" branch, until that polling integration exists.
+  let identityRecorded: Promise<unknown> = Promise.resolve()
   if (channel === 'signal') {
     const sourceNumber = incoming.metadata?.source
     const sourceUuid = incoming.metadata?.sourceUuid
     if (sourceNumber && sourceUuid) {
-      backgroundTask(c,
-        services.messagingConfig.getMessagingConfig()
-          .then(config => services.signalIdentity.recordIdentity({
-            hubId,
-            number: sourceNumber,
-            uuid: sourceUuid,
-            // Honor the admin's configured trust policy (e.g. 'manual' review
-            // for new contacts) instead of silently defaulting to 'tofu'.
-            trustMode: config.signal?.trustMode,
-          }))
-          .then(() => undefined)
-      )
+      identityRecorded = services.messagingConfig.getMessagingConfig()
+        .then(config => services.signalIdentity.recordIdentity({
+          hubId,
+          number: sourceNumber,
+          uuid: sourceUuid,
+          // Honor the admin's configured trust policy (e.g. 'manual' review
+          // for new contacts) instead of silently defaulting to 'tofu'.
+          trustMode: config.signal?.trustMode,
+        }))
+      backgroundTask(c, identityRecorded)
     }
   }
 
@@ -430,15 +429,22 @@ async function handleEvent(
     try {
       const settings = await services.blasts.getBlastSettings(hubId)
       if (keyword === settings.subscribeKeyword.toUpperCase() && canSubscribe(incoming)) {
+        // A later STOP from the number they show finds this account by that record, so nobody is
+        // subscribed without it (a failure is logged by the background task).
+        await identityRecorded
+        const identifiers = carriedIdentifiers(incoming)
         await services.blasts.handleSubscriberKeyword(hubId, {
           identifier: incoming.senderIdentifier,
-          ...await subscriberHashesFor(services, incoming, hubId, c.env.MESSAGING_HASH_KEY, { includeRecorded: false }),
+          identifiers,
           // On Signal only the row under the sender's account id is theirs to subscribe. One under a
           // number they happen to show is an SMS or WhatsApp subscription, and adding Signal to it
           // would send their Signal blasts to that number (#4281).
-          ...(incoming.channelType === 'signal'
-            ? subscriberHashes('signal', [incoming.senderIdentifier], hubId, c.env.MESSAGING_HASH_KEY)
-            : {}),
+          ...subscriberHashes(
+            incoming.channelType,
+            incoming.channelType === 'signal' ? [incoming.senderIdentifier] : identifiers,
+            hubId,
+            c.env.MESSAGING_HASH_KEY,
+          ),
           externalId: incoming.externalId,
           keyword,
           channel: incoming.channelType,
@@ -551,7 +557,7 @@ async function refuseUnbound(
   if (refused && isOptOut(refused.body)) {
     await services.messagingSuppression.suppress({
       channel,
-      identifiers: carriedIdentifiers(refused),
+      identifiers: await optOutIdentifiers(services, refused),
       sourceExternalId: refused.externalId,
     })
   }
@@ -580,16 +586,18 @@ function isOptOut(body: string | undefined): boolean {
   return body?.trim().toUpperCase() === 'STOP'
 }
 
-/** File the sender's STOP: unsubscribe them from blasts and suppress every identifier recorded for them. */
+/** File the sender's STOP: unsubscribe them from blasts and suppress every identifier known for them. */
 async function recordOptOut(
   services: Services,
   incoming: IncomingMessage,
   hubId: string,
   messagingHashKey: string,
 ): Promise<void> {
+  const identifiers = await optOutIdentifiers(services, incoming)
   await services.blasts.handleSubscriberKeyword(hubId, {
     identifier: incoming.senderIdentifier,
-    ...await subscriberHashesFor(services, incoming, hubId, messagingHashKey, { includeRecorded: true }),
+    identifiers,
+    ...subscriberHashes(incoming.channelType, identifiers, hubId, messagingHashKey),
     externalId: incoming.externalId,
     keyword: 'STOP',
     channel: incoming.channelType,
@@ -611,30 +619,20 @@ function carriedIdentifiers(incoming: IncomingMessage): string[] {
 }
 
 /**
- * The hashes a blast subscriber is filed and found under for this sender, and the
- * identifiers they came from (the suppression record is filed, or cleared, under
- * the same ones). Every identifier the webhook carried counts: Signal's UUID and
- * phone number, and, when the envelope hides the number (phone-number privacy),
- * the number a previous message from this UUID recorded. A STOP matched on one
- * shape alone would leave the same person subscribed under the other.
+ * Every identifier a STOP counts for: those the message carries, and those a Signal message to any
+ * hub has linked to one of them. One person is an account id on Signal and a number on SMS and
+ * WhatsApp, and each has a subscriber row of its own, so a STOP from the number has to reach the
+ * account that has shown it, and one from the account a number it has shown before (#4281).
  *
- * The recorded number is server-linked, not carried by this message, so only an
- * opt-out may use it: widening a re-subscribe through it could grant consent to a
- * row the sender never named.
+ * The links are the server's, not this message's, so only an opt-out may use them: widening a
+ * subscribe or an opt-in through them could grant consent the sender never gave.
  */
-async function subscriberHashesFor(
-  services: Services,
-  incoming: IncomingMessage,
-  hubId: string,
-  messagingHashKey: string,
-  { includeRecorded }: { includeRecorded: boolean },
-) {
-  const identifiers = carriedIdentifiers(incoming)
-  if (includeRecorded && incoming.channelType === 'signal' && identifiers.length === 1) {
-    const known = await services.signalIdentity.getIdentityByUuid(hubId, incoming.senderIdentifier)
-    if (known?.number) identifiers.push(known.number)
-  }
-  return { identifiers, ...subscriberHashes(incoming.channelType, identifiers, hubId, messagingHashKey) }
+async function optOutIdentifiers(services: Services, incoming: IncomingMessage): Promise<string[]> {
+  const carried = carriedIdentifiers(incoming)
+  const linked = await services.signalIdentity.getLinkedIdentifiers(
+    carried.map((identifier) => canonicalSubscriberIdentifier(incoming.channelType, identifier)),
+  )
+  return [...new Set([...carried, ...linked])]
 }
 
 /**

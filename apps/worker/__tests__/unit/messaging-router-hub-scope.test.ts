@@ -71,6 +71,8 @@ function makeServices() {
       getBlastSettings: vi.fn().mockResolvedValue({ subscribeKeyword: 'JOIN' }),
       findDeliveryByExternalId: vi.fn().mockResolvedValue(null),
     },
+    messagingSuppression: { suppress: vi.fn().mockResolvedValue('suppression') },
+    signalIdentity: { getLinkedIdentifiers: vi.fn().mockResolvedValue([]) },
     conversations: {
       isIncomingStored: vi.fn().mockResolvedValue(false),
       handleIncoming: vi.fn().mockResolvedValue({
@@ -174,6 +176,29 @@ describe('inbound messaging webhook hub scoping — #1140', () => {
     expect(res.headers.get('Retry-After')).toBe('300')
     expect(await res.json()).toMatchObject({ code: 'hub_archived' })
     expect(services.conversations.handleIncoming).not.toHaveBeenCalled()
+  })
+
+  it("records a STOP it refuses, for the Signal account that has shown the number too (#4281)", async () => {
+    const uuid = '0b6f2c1e-1111-4222-8333-444455556666'
+    const adapter = makeAdapter()
+    vi.mocked(adapter.parseIncomingMessage).mockResolvedValue({ ...incoming, body: 'STOP' })
+    vi.mocked(getMessagingAdapterFromService).mockResolvedValue(adapter)
+    const services = makeServices()
+    vi.mocked(services.hubs.getMessagingAssignment).mockResolvedValueOnce({ held: null, activeHubIds: [HUB, 'other-hub'] } as never)
+    vi.mocked(services.signalIdentity.getLinkedIdentifiers).mockResolvedValue([uuid, incoming.senderIdentifier])
+
+    const res = await (await createApp(services)).request('/api/messaging/sms/webhook', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: 'SM-4281-unassigned' }),
+    })
+
+    expect(res.status).toBe(503)
+    expect(services.messagingSuppression.suppress).toHaveBeenCalledWith({
+      channel: 'sms',
+      identifiers: [incoming.senderIdentifier, uuid],
+      sourceExternalId: incoming.externalId,
+    })
   })
 
   // A receipt for a message sent before its channel moved is the sending hub's. The

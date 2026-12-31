@@ -18,7 +18,8 @@
  *
  *  6. One person reaches the router under several identifiers (a Signal UUID and
  *     phone number, WhatsApp digits with or without "+"); a subscriber filed under
- *     any one of them is unsubscribed by a STOP carrying another.
+ *     any one of them is unsubscribed by a STOP carrying another, or by one from a
+ *     number their Signal account has shown (#4281).
  *  7. A STOP is recorded against the identifier whether or not a subscriber exists
  *     (#2286): import files a suppressed identifier opted out, every shape of it
  *     reaches the one record, only START/UNSTOP lifts it, and the
@@ -526,6 +527,49 @@ describe('a Signal subscriber is never a phone number (#4281)', () => {
     expect(rows.find((r) => r.identifierHash === filedUnder(NUMBER, hub))!.channels).toEqual([{ type: 'sms', verified: false }])
     expect(rows.find((r) => r.identifierHash === filedUnder(uuid, hub))!.channels).toEqual([{ type: 'signal', verified: true }])
     expect(await blastRecipients(hub)).toEqual([uuid])
+  })
+
+  it.each([
+    ['sms', '+15550100311', '+15550100311'],
+    ['whatsapp', '+15550100312', '15550100312'],
+  ] as const)('signed up on Signal showing a number, then STOP by %s from that number: no blast goes to them', async (channelType, number, sender) => {
+    const hub = newHub()
+    const uuid = crypto.randomUUID()
+    await webhook(hub, 'JOIN', uuid, { channelType: 'signal', aliases: [number], metadata: { source: number, sourceUuid: uuid } })
+    expect(await blastRecipients(hub)).toEqual([uuid])
+
+    await webhook(hub, 'STOP', sender, { channelType })
+
+    expect(await blastRecipients(hub)).toEqual([])
+    expect((await subscribersOf(hub)).map((r) => r.status)).toEqual(['unsubscribed'])
+    // One instruction, one record.
+    const record = await services.messagingSuppression.getRecord(channelType, [sender])
+    expect((await services.messagingSuppression.getRecord('signal', [uuid]))?.id).toBe(record!.id)
+  })
+
+  it('signed up on Signal in one hub, then STOP by SMS to another: a queued Signal blast is refused', async () => {
+    const uuid = crypto.randomUUID()
+    const number = '+15550100313'
+    await webhook(HUB_X, 'JOIN', uuid, { channelType: 'signal', aliases: [number], metadata: { source: number, sourceUuid: uuid } })
+
+    await webhook(HUB_Y, 'STOP', number)
+
+    const send = vi.fn().mockResolvedValue({ success: true, externalId: 'sent' })
+    const adapter = guardOutbound({ channelType: 'signal', sendMessage: send } as unknown as MessagingAdapter, services.messagingSuppression)
+    expect(await adapter.sendMessage({ recipientIdentifier: uuid, body: 'hi', conversationId: 'c' })).toMatchObject({ suppressed: true })
+    expect(send).not.toHaveBeenCalled()
+  })
+
+  it('STOP by SMS, then a Signal signup showing that number is refused', async () => {
+    const hub = newHub()
+    const uuid = crypto.randomUUID()
+    const number = '+15550100314'
+    await webhook(hub, 'STOP', number)
+
+    await webhook(hub, 'JOIN', uuid, { channelType: 'signal', aliases: [number], metadata: { source: number, sourceUuid: uuid } })
+
+    expect(await subscribersOf(hub)).toEqual([])
+    expect(await blastRecipients(hub)).toEqual([])
   })
 
   it('a sender Signal gives only a number for is not subscribed', async () => {
