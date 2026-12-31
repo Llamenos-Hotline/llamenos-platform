@@ -108,6 +108,9 @@ export const TABLE_LIFETIMES: Record<string, Lifetime> = {
   ban_reentries: child('bans'),
   ban_key_check: owned('platform'),
 
+  // --- server secrets ------------------------------------------------------
+  server_secret_checks: owned('platform'),
+
   // --- broadcasts ----------------------------------------------------------
   blasts: category('broadcasts'),
   blast_settings: owned('hub'),

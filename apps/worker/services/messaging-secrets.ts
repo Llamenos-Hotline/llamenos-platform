@@ -31,7 +31,7 @@ export type SecretChannel = keyof typeof MESSAGING_SECRET_FIELDS
  * The messaging config is one row for the whole deployment (the sender identity
  * is), so its seal names that scope as its record.
  */
-const MESSAGING_SECRETS_SEAL: CredentialSeal = { purpose: 'messaging-secrets', recordId: 'deployment' }
+export const MESSAGING_SECRETS_SEAL: CredentialSeal = { purpose: 'messaging-secrets', recordId: 'deployment' }
 
 /** The key under which the sealed ciphertext sits in the stored jsonb object. */
 export const SEALED_SECRETS_KEY = 'sealedSecrets'

@@ -110,6 +110,7 @@ The signal-notifier derives both of its keys from its own at-rest secret, which 
 | `HMAC_MESSAGING_CONTACT_PREFIX` | `llamenos:messaging-contact:` | Messaging thread hashing prefix (§2.10 Messaging Thread Hashing) |
 | `HMAC_KEYID_PREFIX` | `llamenos:keyid:` | Key identification hashing prefix |
 | `HMAC_ERASED_ACTOR_PREFIX` | `llamenos:erased-actor:v1:` | Server's erased-actor marker, `HMAC-SHA256(HMAC_SECRET, prefix ‖ pubkey)` |
+| `HMAC_SERVER_SECRET_CHECK_PREFIX` | `llamenos:server-secret-check:v1:` | Fingerprint of a server secret, `HMAC-SHA256(secret, prefix ‖ name)` (§2.10 Server Secret Checks) |
 | `HMAC_SUBSCRIBER` | `llamenos:subscriber` | Retired (#2261): subscribers are hashed under `HMAC_MESSAGING_CONTACT_PREFIX`; the slot stays so the registry keeps its indices |
 | `HMAC_PREFERENCE_TOKEN` | `llamenos:preference-token` | Preference token HMAC key |
 

@@ -119,7 +119,7 @@ export class BanKeyReplacedError extends Error {
 /** Serialises boot-time reconciliation across the pods Helm starts together. Never changes. */
 const BAN_KEY_LOCK = 7_742_010_914_552
 
-const BAN_KEY_CHECK_ID = 'ban'
+export const BAN_KEY_CHECK_ID = 'ban'
 
 // Infer row types from the schema
 type NoteRow = typeof notes.$inferSelect

@@ -163,3 +163,4 @@
 144	llamenos:provider-registration-seal:v1
 145	llamenos:signal-notifier-store-key:v1
 146	llamenos:signal-notifier-handle-key:v1
+147	llamenos:server-secret-check:v1:

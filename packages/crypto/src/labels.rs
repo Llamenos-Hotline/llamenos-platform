@@ -130,6 +130,11 @@ pub const HMAC_PREFERENCE_TOKEN: &str = "llamenos:preference-token";
 /// kept so an erased key still reads as erased. `HMAC_KEYID_PREFIX` is the key fingerprint's alone.
 pub const HMAC_ERASED_ACTOR_PREFIX: &str = "llamenos:erased-actor:v1:";
 
+/// Server secret check (#2176): message prefix of HMAC(secret, prefix || NAME), the
+/// fingerprint of each server secret a database records, so a backup of the secrets can be
+/// proved to belong to a backup of the data. BAN_HASH_KEY has its own (`LABEL_BAN_KEY_FINGERPRINT`).
+pub const HMAC_SERVER_SECRET_CHECK_PREFIX: &str = "llamenos:server-secret-check:v1:";
+
 // --- Recovery / Backup ---
 
 /// Recovery key PBKDF2 fallback salt (legacy)
@@ -868,6 +873,8 @@ pub const LABEL_REGISTRY: &[&str] = &[
     LABEL_SIGNAL_NOTIFIER_STORE_KEY, // 145
     // 146: Signal-notifier identifier hash key (#2137)
     LABEL_SIGNAL_NOTIFIER_HANDLE_KEY, // 146
+    // 147: Fingerprint of a server secret, recorded beside the data (#2176)
+    HMAC_SERVER_SECRET_CHECK_PREFIX, // 147
 ];
 
 /// Look up a label string by its registry index.
@@ -933,6 +940,10 @@ mod tests {
         assert_eq!(HMAC_SUBSCRIBER, "llamenos:subscriber");
         assert_eq!(HMAC_PREFERENCE_TOKEN, "llamenos:preference-token");
         assert_eq!(HMAC_ERASED_ACTOR_PREFIX, "llamenos:erased-actor:v1:");
+        assert_eq!(
+            HMAC_SERVER_SECRET_CHECK_PREFIX,
+            "llamenos:server-secret-check:v1:"
+        );
         assert_eq!(RECOVERY_SALT, "llamenos:recovery");
         assert_eq!(LABEL_BACKUP, "llamenos:backup");
         assert_eq!(LABEL_SERVER_NOSTR_KEY, "llamenos:server-nostr-key");

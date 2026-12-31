@@ -17,6 +17,7 @@ import { createBlobStorage } from '../../apps/worker/lib/blob-storage'
 import { createTranscriptionService } from '../../apps/worker/lib/transcription-client'
 import { validateConfig, readSecretFile } from '../../apps/worker/lib/config'
 import { banKeyFingerprint } from '../../apps/worker/lib/crypto'
+import { recordServerSecrets } from '../../apps/worker/services/server-secret-checks'
 import { getHubTelephonyFromService, getMessagingAdapterFromService } from '../../apps/worker/lib/service-factories'
 import { publishEvent, setEventOutbox, drainOutbox, cleanupOutbox } from '../../apps/worker/lib/ws-events'
 import {
@@ -170,6 +171,25 @@ console.log('[llamenos] Default settings, roles and platform admin ensured')
     console.error(
       `[llamenos] SECURITY: ${banKey.count} stored ban(s) no longer enforce (${banKey.cause}). ` +
         'They were moved to the ban lists\' re-entry section: an admin must ban those numbers again.',
+    )
+  }
+}
+
+// --- Which secrets this database's data is made under (#2176) ---
+// Recorded so the disaster recovery drill can prove that a backup of the secrets belongs to a
+// backup of the data. Rotating these is supported, so a change is reported, never refused.
+{
+  const changed = await recordServerSecrets(db, {
+    HMAC_SECRET: hmacSecret,
+    SERVER_SECRET: serverSecret,
+    SERVER_KEK: serverKek,
+    MESSAGING_HASH_KEY: messagingHashKey,
+  })
+  if (changed.length > 0) {
+    console.error(
+      `[llamenos] SECURITY: ${changed.join(', ')} changed since this database was last served. ` +
+        'What was hashed or sealed under the old value no longer matches or opens (docs/security/KEK_ROTATION.md). ' +
+        'If this was not a deliberate rotation, restore the original value.',
     )
   }
 }

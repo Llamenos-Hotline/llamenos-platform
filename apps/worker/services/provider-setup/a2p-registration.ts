@@ -17,7 +17,7 @@ import { a2pRegistrations } from '../../db/schema'
 import { encryptCredentials, decryptCredentials, type CredentialSeal } from './crypto'
 
 /** A2P registration SIDs are sealed to the hub's registration row, one record per field. */
-function a2pSidSeal(hubId: string, field: 'brand' | 'campaign'): CredentialSeal {
+export function a2pSidSeal(hubId: string, field: 'brand' | 'campaign'): CredentialSeal {
   return { purpose: 'provider-registration', recordId: `${hubId}:${field}` }
 }
 
