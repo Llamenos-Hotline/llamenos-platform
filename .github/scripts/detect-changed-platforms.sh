@@ -337,11 +337,12 @@ MIGRATION_TOOLING_RE="^(drizzle/|drizzle\.config\.ts$|scripts/|apps/worker/db/|o
 # runs .github/actions/setup-bun/install.sh, which `.github/` covers), so a pin change anywhere runs the tier that judges
 # it. Each Dockerfile is named rather than matched by a bare `Dockerfile*` glob: the
 # break-it cases in ci-tooling-inputs.test.ts strike one name out and require the guard
-# to go red, which a catch-all alternative would make vacuous.
+# to go red, which a catch-all alternative would make vacuous. The Compose files and the
+# Ansible Signal template pin the same image, for signal-bridge-filter (#4281).
 # The dependency lockfiles of every ecosystem are inputs too: audit-ecosystems.test.ts plans
 # the real repo's, and fails on one nothing audits (#3921); it also holds deny.toml's
 # `unsound` scope, and audit-dependency-trees.test.ts reads every audit.toml (#3941).
-CI_TOOLING_RE="^(scripts/|orchestrator/|deploy/scripts/|deploy/docker/Dockerfile$|deploy/docker/Dockerfile\.ci-base$|deploy/docker/Dockerfile\.asterisk$|signal-notifier/Dockerfile$|sip-bridge/Dockerfile$|src/client/|Dockerfile\.build$|\.github/|apps/android/(app/build\.gradle\.kts|gradle/|gradle\.properties|app/src/test/)|apps/android/(gradlew|README\.md)$|apps/ios/scripts/ui-tests\.py$|tests/orchestrator/helpers/github-expr\.ts$|tests/helpers/tmp\.ts$|packages/crypto/label-registry\.wire\.snapshot$|vitest\.[a-z]+\.config\.ts$|\.mise\.toml$|deny\.toml$|deploy/docker/tests/telephony/|bun\.lock)|(^|/)(package\.json|bun\.lockb?|package-lock\.json|Cargo\.lock|Gemfile\.lock|Package\.resolved|audit\.toml|requirements\.(txt|yml))$"
+CI_TOOLING_RE="^(scripts/|orchestrator/|deploy/scripts/|deploy/docker/Dockerfile$|deploy/docker/Dockerfile\.ci-base$|deploy/docker/Dockerfile\.asterisk$|signal-notifier/Dockerfile$|sip-bridge/Dockerfile$|src/client/|Dockerfile\.build$|\.github/|apps/android/(app/build\.gradle\.kts|gradle/|gradle\.properties|app/src/test/)|apps/android/(gradlew|README\.md)$|apps/ios/scripts/ui-tests\.py$|tests/orchestrator/helpers/github-expr\.ts$|tests/helpers/tmp\.ts$|packages/crypto/label-registry\.wire\.snapshot$|vitest\.[a-z]+\.config\.ts$|\.mise\.toml$|deny\.toml$|deploy/docker/tests/telephony/|deploy/docker/docker-compose\.yml$|deploy/docker/docker-compose\.dev\.yml$|deploy/ansible/roles/llamenos-signal/templates/compose/signal\.j2$|bun\.lock)|(^|/)(package\.json|bun\.lockb?|package-lock\.json|Cargo\.lock|Gemfile\.lock|Package\.resolved|audit\.toml|requirements\.(txt|yml))$"
 # Dependency manifests only — deliberately narrower than SHARED_DEPS_RE: a
 # docs- or workflow-only PR must not be blocked by a dependency advisory it
 # could not possibly have introduced.
