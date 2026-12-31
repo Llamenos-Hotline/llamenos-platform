@@ -61,7 +61,7 @@ The retired bans reach the admin through the list they already read: `GET /hubs/
 
 #### Server Secret Checks
 
-The server records which of its secrets the stored data was made under, so a backup of the secrets can be proved to belong to a backup of the data (the disaster recovery drill, #2176). At every boot it writes one row per secret to `server_secret_checks`:
+The server records which of its secrets the stored data was made under, so a backup of the secrets can be proved to belong to a backup of the data (the disaster recovery drill, #2176). At its first boot it writes one row per secret to `server_secret_checks`, and it compares them at every later one:
 
 ```
 serverSecretFingerprint(name, secret_hex):
@@ -69,7 +69,7 @@ serverSecretFingerprint(name, secret_hex):
   return hex(HMAC-SHA256(hex_to_bytes(secret_hex), UTF-8(HMAC_SERVER_SECRET_CHECK_PREFIX + name)))
 ```
 
-Each secret is 32 random bytes, so its fingerprint reveals nothing about it, and the name in the input keeps two secrets' fingerprints unrelated. `BAN_HASH_KEY` keeps its own check (`ban_key_check`, above). Unlike that one, a changed secret here does not stop the boot: rotating these is supported, so the server logs which secret changed and records the new fingerprint.
+Each secret is 32 random bytes, so its fingerprint reveals nothing about it, and the name in the input keeps two secrets' fingerprints unrelated. `BAN_HASH_KEY` keeps its own check (`ban_key_check`, above). Unlike that one, a changed secret here does not stop the boot, because rotating these is supported. The recorded `fingerprint` is kept, the new one is stored beside it (`unacknowledged_fingerprint`), and the server logs the change at every boot. The new fingerprint replaces the recorded one only when the operator names it in `SERVER_SECRETS_CHANGED_ACK`; booting on the original value clears it. The drill fails while one is unacknowledged. The first boot records whatever it is given, so it cannot show that a hash-only secret had already been replaced.
 
 #### Messaging Thread Hashing
 

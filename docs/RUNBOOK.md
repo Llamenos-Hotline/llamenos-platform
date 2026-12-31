@@ -1003,7 +1003,7 @@ Regular DR drills verify that backups are restorable and that the team can execu
 
 ### 10.1 Run an Automated DR Drill
 
-On the host that holds the backups, the drill restores the latest database and object-store backups into a scratch Docker Compose project on an internal network (no published ports), checks what was restored against what the backups list, checks that the backed-up secrets open the restored data, boots the deployed app image on it, measures the time taken, and tears everything down. It never touches production data.
+On the host that holds the backups, the drill restores the latest database and object-store backups into a scratch Docker Compose project on an internal network (no published ports), checks what was restored against what the backups list, checks that the backed-up secrets match the restored database, boots the deployed app image on it, measures the time taken, and tears everything down. It never touches production data.
 
 ```bash
 cd deploy/ansible

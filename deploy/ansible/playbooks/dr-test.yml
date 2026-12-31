@@ -383,7 +383,7 @@
             set -euo pipefail
             compose() { docker compose -p {{ dr_project_name }} -f {{ dr_dir.path }}/docker-compose.yml "$@"; }
             # Every schema, not only `public`: the Signal notifier keeps its contacts in its
-            # own. 1259 is pg_class, which only a table's own entry carries (not TABLE DATA).
+            # own. 1259 is pg_class: it marks the entry of the table itself, not its TABLE DATA.
             expected="$({{ dr_read_pg }} | compose exec -T postgres pg_restore --list \
               | grep -c '^[0-9]*; 1259 [0-9]* TABLE ' || true)"
             # pg_restore exits non-zero on warnings it can carry on past; whether the

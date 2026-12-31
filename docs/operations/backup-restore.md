@@ -513,14 +513,14 @@ just backup-status          # is the backup monitor healthy?
 just test-restore           # monthly: restore the host's latest REAL backup
                             # into a scratch container and assert a schema
 just dr-test                # quarterly: restore into a scratch project, check the
-                            # backed-up secrets open the data, boot the app on it
+                            # backed-up secrets match the database, boot the app on it
 just verify-backup-restore  # local: full round trip, no host involved
 ```
 
 `just verify-backup-restore` is the one that proves the *mechanism*;
 `just test-restore` is the one that proves *this host's actual backups*
 are restorable, and `just dr-test` that the backed-up secrets belong to the
-backed-up data and the app runs on it. Do all three.
+backed-up database and the app runs on it. Do all three.
 
 ---
 

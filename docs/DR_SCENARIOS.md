@@ -346,7 +346,7 @@ cd deploy/ansible
 just dr-test
 ```
 
-This restores the latest backups into an isolated Docker environment on the host that holds them, checks the restored data against what the backups list, checks that the backed-up secrets open it, boots the app on it, measures time-to-recovery, and tears down. Results are saved as JSON in the `dr-results/` directory.
+This restores the latest backups into an isolated Docker environment on the host that holds them, checks the restored data against what the backups list, checks that the backed-up secrets match the database, boots the app on it, measures time-to-recovery, and tears down. Results are saved as JSON in the `dr-results/` directory.
 
 ### Drill Schedule
 

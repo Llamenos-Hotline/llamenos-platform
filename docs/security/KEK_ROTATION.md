@@ -7,11 +7,11 @@ provider credentials.
 
 | Secret | Only job | Where it lives | If it leaks | Rotating it |
 |---|---|---|---|---|
-| `HMAC_SECRET` | Hashing: phone/IP hashes, signed IVR media URLs, preference tokens | `.env` | An attacker with the database can test guessed phone numbers against stored hashes | Safe. Hashes stop matching (ban entries, audit IP hashes). Nothing becomes unreadable |
+| `HMAC_SECRET` | Hashing: phone/IP hashes, signed IVR media URLs, preference tokens | `.env` | An attacker with the database can test guessed phone numbers against stored hashes | Nothing becomes unreadable, but **erased accounts are no longer recognised as erased**, and other stored hashes stop matching ([details](#if-you-did-not-change-anything)). Must be acknowledged |
 | `SERVER_KEK` | Encrypts data the server must read back (table below) | `.env` | An attacker with the database reads provider credentials and reply addresses | Needs a re-encrypt (below). **Not** a restart-and-go change |
 | `SERVER_SECRET` | HKDF root for the relay and server identity keys | `.env` | Forged relay events | Re-derives the server identity; clients re-pin |
 | `BAN_HASH_KEY` | Keys the ban-list hash | Secret **file** `/run/secrets/ban-hash-key`; never `.env`, never a config backup | Same as `HMAC_SECRET` but for the ban list | Empties the ban list: the numbers are not stored, so nothing can be re-hashed |
-| `MESSAGING_HASH_KEY` | Keys the per-hub messaging-thread hash | Secret **file** `/run/secrets/messaging-hash-key`; never `.env`, never a config backup | An attacker with the database can test guessed numbers against thread hashes, hub by hub | Every returning contact opens a new thread: the identifiers behind the hashes are sealed, and re-hashing them all would put every contact in memory at once. Messages and reply addresses are untouched |
+| `MESSAGING_HASH_KEY` | Keys the per-hub messaging-thread hash | Secret **file** `/run/secrets/messaging-hash-key`; never `.env`, never a config backup | An attacker with the database can test guessed numbers against thread hashes, hub by hub | **No recorded opt-out (STOP) is recognised** ([details](#if-you-did-not-change-anything)). Every returning contact opens a new thread: the identifiers behind the hashes are sealed, and re-hashing them all would put every contact in memory at once. Messages and reply addresses are untouched. Must be acknowledged |
 | `NOTIFIER_TOKEN_SECRET` | Signs/verifies Signal-notifier registration tokens | Compose env (`signal` profile) | Forged registration tokens | Safe; re-issue tokens |
 | `SIP_REGISTRAR_SECRET` | Master secret for every volunteer's PJSIP endpoint password | `.env` (asterisk only) | Anyone can derive SIP passwords | Rotates every volunteer's SIP credential at once |
 
@@ -48,7 +48,7 @@ the new one, and nothing in the schema records which KEK sealed a row.
 
 The database columns are the ones `just dr-test` opens (`SEALED_COLUMNS` in
 `apps/worker/services/backup-key-verification.ts`, which does not compile with a kind of
-seal missing).
+seal missing). **It does not open call recordings**: a passing drill says nothing about them.
 
 Everything else the server stores is either E2EE to readers' devices (notes,
 messages, call records) or sealed under `SERVER_SECRET`-derived keys (the per-user
@@ -56,19 +56,62 @@ audit key copy).
 
 ## How the server knows which secrets its data was made under
 
-At every boot the server records a fingerprint of `HMAC_SECRET`, `SERVER_SECRET`,
+At its first boot the server records a fingerprint of `HMAC_SECRET`, `SERVER_SECRET`,
 `SERVER_KEK` and `MESSAGING_HASH_KEY` in `server_secret_checks`, and of the ban key in
-`ban_key_check`. A fingerprint is an HMAC under the secret itself: it reveals nothing
-about a random 32-byte key. The recovery drill (`just dr-test`) compares the backed-up
-secrets with them.
+`ban_key_check`, and compares them at every later one. A fingerprint is an HMAC under the
+secret itself: it reveals nothing about a random 32-byte key. The recovery drill
+(`just dr-test`) compares the backed-up secrets with them.
 
-A changed ban key stops the boot until it is acknowledged. A change to any of the other
-four is logged as `SECURITY: … changed since this database was last served` and the new
-fingerprint is recorded. If you see that line and did not rotate anything, the secret was
-lost and regenerated: restore the original value.
+A recorded fingerprint is never replaced without your say-so. For `HMAC_SECRET` and
+`MESSAGING_HASH_KEY` it is the only evidence there is: a stored hash cannot be recomputed, so
+if the new value were simply recorded, a backup of the wrong key would match itself.
 
-**After rotating any secret, start the app and take a new backup**, so that the newest
-database dump and the newest config backup hold the same one.
+**When one of the four changes, the server still boots.** Rotating them is supported, and a
+hotline that does not answer is worse than one that tells you what no longer matches. (The ban
+key is different: a changed one stops the boot until it is acknowledged.) Instead:
+
+- every boot logs `SECURITY: <name> is not the value this database's data was made under`,
+  what that breaks, and the new value's fingerprint;
+- `just dr-test` fails, whichever of the two values the backups hold.
+
+### If you did not change anything
+
+The secret was lost and generated again. **Restore the original value and restart.** The next
+boot logs that the original is back, and the drill passes again. Anything hashed or sealed
+while the server ran with the other value stays unmatched: people who sent STOP in that time,
+for example, are not recognised under the original key.
+
+If the original is gone for good, read what is lost first, then acknowledge the change as below:
+
+| Changed | What no longer works | What to do before acknowledging |
+|---|---|---|
+| `MESSAGING_HASH_KEY` | **No recorded opt-out is recognised.** People who sent STOP can be messaged again: replies are no longer blocked, and importing their number again adds them as an active subscriber, so blasts reach them. (A subscriber already marked unsubscribed stays so until then.) Returning contacts open new threads | Do not send a blast, or import subscribers, until you have rebuilt the list from another record, such as your provider's own opt-out list |
+| `HMAC_SECRET` | **Erased accounts are no longer recognised as erased.** An account can be created again for an erased person's key, and a hub no longer sees that a departed member was erased. IP hashes in the audit log no longer match new ones | Check your own record of erasure requests before you invite or restore anyone |
+| `SERVER_KEK` | Nothing listed under [What `SERVER_KEK` seals](#what-server_kek-seals) opens | See [Rotating `SERVER_KEK`](#rotating-server_kek) |
+| `SERVER_SECRET` | Stored audit log details do not open, and clients see a new server identity | Nothing brings the old details back |
+
+### If you replaced it on purpose
+
+Copy the fingerprint from the log line and boot **once** with it, then remove it:
+
+- Docker Compose: `SERVER_SECRETS_CHANGED_ACK=<fingerprint>` in `.env`;
+- Ansible: `server_secrets_changed_ack` in `vars.yml`, then deploy;
+- Helm: `app.env.SERVER_SECRETS_CHANGED_ACK`.
+
+Separate several with commas. It covers only the values it names, so one left in place does
+not hide a later change. **Then take a new backup** (`just backup`), so that the newest database
+dump and the newest config backup hold the same secret.
+
+### What the first boot after upgrading cannot prove
+
+The first boot of a release that has this check records whatever secrets it is started with. If
+`HMAC_SECRET` or `MESSAGING_HASH_KEY` had **already** been lost and regenerated by then, the
+regenerated value is recorded as the original: the server says nothing, the drill passes, and
+the older opt-outs and erasure markers still match nothing. Nothing stored can show it. Before that
+first boot, compare both with your oldest copy (an earlier config backup for `HMAC_SECRET`, an
+earlier vault or offline copy for `MESSAGING_HASH_KEY`). The same holds for the first boot on a
+database restored from a dump older than this check. `SERVER_KEK` and `SERVER_SECRET` do not
+depend on it: the drill also opens the values sealed under them.
 
 ## Rotating `SERVER_KEK`
 
@@ -92,7 +135,8 @@ KEKs.
    Count the rows rewritten per column and compare against `SELECT count(*)`
    of the non-null rows; the counts must match exactly. Rewrite each recording in the
    object store the same way.
-5. **Change `SERVER_KEK`** in `vars.yml` (Ansible: `server_kek`) or `.env`, redeploy.
+5. **Change `SERVER_KEK`** in `vars.yml` (Ansible: `server_kek`) or `.env`, redeploy, and
+   [acknowledge the change](#if-you-replaced-it-on-purpose) with the fingerprint the app logs.
 6. **Verify on the new KEK before reopening**: start the app, then check a hub's
    telephony provider status in the admin UI (credentials decrypt) and send a test
    reply on an existing conversation (reply address decrypts). A swallowed
@@ -118,8 +162,8 @@ run if a backup path would collect either, and `verify-backup-restore.yml` decry
 config archive and asserts both keys are absent.
 
 The consequence is accepted (A16): a full rebuild without your own copy loses every
-ban (`ban-hash-key`) and splits every returning contact into a new thread
-(`messaging-hash-key`). Keep an offline copy of each: the vault-encrypted `vars.yml` on
-the control node (`ban_hash_key`, `messaging_hash_key`) is that copy for Ansible
-deployments; for Compose, copy `secrets/ban-hash-key` and `secrets/messaging-hash-key`
+ban (`ban-hash-key`), and loses every recorded opt-out and splits every returning
+contact into a new thread (`messaging-hash-key`). Keep an offline copy of each: the
+vault-encrypted `vars.yml` on the control node (`ban_hash_key`, `messaging_hash_key`) is
+that copy for Ansible deployments; for Compose, copy `secrets/ban-hash-key` and `secrets/messaging-hash-key`
 somewhere offline when `first-run.sh` creates them.
