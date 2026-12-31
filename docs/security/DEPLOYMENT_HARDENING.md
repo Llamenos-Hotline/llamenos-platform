@@ -406,9 +406,11 @@ Signal identifiers are encrypted at rest, and hashed for the app, under keys der
 
 The sidecar and the app use the same Signal bridge (`signal-cli`), but only the sidecar reaches it directly. The bridge's API has no authentication, so:
 
-- The app goes through `signal-bridge-filter`, which allows only the calls the app makes. The list is `deploy/docker/Caddyfile.signal-bridge`.
+- The app goes through `signal-bridge-filter`, which allows only the calls the app makes, and passes on only the fields each side needs. The list is in `deploy/docker/signal-bridge-filter.ts`.
 - The bridge is on the `signal-bridge` network. Never attach the app to it, and never put the bridge on a network the app is on (`internal` and `web` in Compose, `llamenos-internal` with Ansible).
 - Never publish the bridge's port.
+- Point the bridge's webhook at the filter, never at the app's public address: the filter is what removes phone numbers from delivery receipts. Compose and Ansible refuse any other address.
+- Set a [registration PIN](../../site/src/content/docs/en/deploy/providers/signal.md#2-register-a-phone-number), above all if the app also receives the number's texts or calls.
 - Ansible does not deploy the sidecar. If you run it yourself, attach it to the `llamenos-signal-bridge` network.
 - `SIGNAL_WEBHOOK_IPS`, if you set it, must list the filter's address: received messages now arrive from it.
 

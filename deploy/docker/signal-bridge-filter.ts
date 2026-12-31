@@ -140,7 +140,13 @@ export function webhookBody(raw: string): Decision {
     if (!isObject(dataMessage)) return REFUSED
     const { timestamp: sentAt, message, attachments, groupInfo, reaction } = dataMessage
     if (isObject(reaction)) {
-      return deliver({ source: sender, dataMessage: { timestamp: sentAt, reaction: pick(reaction, ['emoji', 'targetAuthor', 'targetSentTimestamp', 'isRemove']) } })
+      // Signal names the author of the message reacted to by number when it knows it, and that
+      // can be the sender or another group member. Only the account's own number is passed on.
+      const targetAuthor = reaction.targetAuthor === account ? account : reaction.targetAuthorUuid
+      return deliver({
+        source: sender,
+        dataMessage: { timestamp: sentAt, reaction: { ...pick(reaction, ['emoji', 'targetSentTimestamp', 'isRemove']), targetAuthor } },
+      })
     }
     // Not passed on: quotes, mentions and shared contacts, which name other people.
     return deliver({

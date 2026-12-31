@@ -304,10 +304,15 @@ bash check-legacy-env.sh
 
 It names every old setting that still has a value (never printing the value), says what to rename it to and what stops working until you do, and exits non-zero if it finds any. `first-run.sh` runs it too and stops before starting the stack.
 
-**Upgrading a deployment that uses Signal to the release that adds the bridge filter (#4281) needs two changes.** The app and the Signal bridge can no longer reach each other directly. Until both are made, Signal messages are neither sent nor received:
+**Upgrading a deployment that uses Signal to the release that adds the bridge filter (#4281) needs changes by hand.** The app and the Signal bridge no longer reach each other directly, only through `signal-bridge-filter`. Until every step is done, Signal messages are not all sent and received. Do them in this order:
 
-1. In the app's Signal channel settings, change the **Bridge URL** to `http://signal-bridge-filter:8080`.
-2. In `SIGNAL_RECEIVE_WEBHOOK_URL` (Ansible: `llamenos_signal_receive_webhook_url`), change `app:3000` to `signal-bridge-filter:8081`. `check-legacy-env.sh` and the Ansible role both stop on the old address.
+1. **Change the webhook address.** In `SIGNAL_RECEIVE_WEBHOOK_URL` (Ansible: `llamenos_signal_receive_webhook_url`), change `app:3000` to `signal-bridge-filter:8081`. With any other host the Compose `signal` profile does not start the bridge, and the Ansible preflight and Signal role stop.
+2. **Change the sidecar list, if you set one.** If you set `SSRF_SIDECAR_HOSTS` (Ansible: `ssrf_sidecar_hosts`), your list replaces the default: change `signal-cli` in it to `signal-bridge-filter`.
+3. **Install the filter.**
+   - Docker Compose: start the stack again with your usual `docker compose ... --profile signal up -d`.
+   - Ansible: run `just deploy` (`playbooks/deploy.yml`), or `just deploy-signal` if you skipped step 2. **`just update` is not enough.** It pulls images for the files already on the host, so it neither installs the filter nor moves the bridge off the app's network.
+4. **Reconnect a notifier you run yourself.** Ansible does not deploy `signal-notifier`. If you run it beside the Ansible stack, add the `llamenos-signal-bridge` network to its Compose file as an external network and keep `llamenos-internal`, which the app reaches it on. Without it, Signal notifications stop. The notifier in the Compose `signal` profile needs nothing.
+5. **Change the bridge address, once the filter runs.** In the app's Signal channel settings, set **Bridge URL** to `http://signal-bridge-filter:8080`. Doing this before step 3 stops outgoing Signal messages.
 
 Settings that are newly required:
 
