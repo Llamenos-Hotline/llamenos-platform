@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { listSubscribers, removeSubscriber, importSubscribers, getSubscriberStats } from '@/lib/api'
 import type { Subscriber, SubscriberStatsResponse } from '@/lib/api'
 import type { ImportSubscribersBody } from '@protocol/schemas'
+import { namesSignalUserByUsername } from '@protocol/schemas/signal-username'
 import { useToast } from '@/lib/toast'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
@@ -16,6 +17,9 @@ const IMPORT_CHANNELS: readonly ImportChannel[] = ['sms', 'whatsapp', 'signal']
 function isImportChannel(value: string): value is ImportChannel {
   return (IMPORT_CHANNELS as readonly string[]).includes(value)
 }
+
+/** An import line that names a Signal subscriber by anything but their username. */
+class SignalUsernameRequired extends Error {}
 
 export function SubscriberManager() {
   const { t } = useTranslation()
@@ -63,14 +67,15 @@ export function SubscriberManager() {
       const subs = lines.map(line => {
         const [identifier, channel = 'sms', ...tags] = line.split(',').map(s => s.trim())
         if (!isImportChannel(channel)) throw new Error(`Unsupported channel: ${channel}`)
+        if (!namesSignalUserByUsername({ identifier, channel })) throw new SignalUsernameRequired()
         return { identifier, channel, tags: tags.length > 0 ? tags : undefined }
       })
       const res = await importSubscribers({ subscribers: subs })
       toast(t('blasts.importResult', { imported: res.imported, skipped: res.skipped }), 'success')
       setCsvData('')
       await loadData()
-    } catch {
-      toast(t('common.error'), 'error')
+    } catch (err) {
+      toast(t(err instanceof SignalUsernameRequired ? 'signalUsername.invalid' : 'common.error'), 'error')
     } finally {
       setImporting(false)
     }
@@ -113,7 +118,7 @@ export function SubscriberManager() {
           </CardTitle>
         </CardHeader>
         <CardContent className="space-y-3">
-          <p className="text-xs text-muted-foreground">{t('blasts.importHelp')}</p>
+          <p className="text-xs text-muted-foreground">{t('blasts.importHelp')} {t('blasts.importSignalHelp')}</p>
           <textarea
             value={csvData}
             onChange={(e) => setCsvData(e.target.value)}

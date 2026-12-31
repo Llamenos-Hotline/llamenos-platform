@@ -250,6 +250,7 @@
     "importHelp": "በየመስመሩ አንድ: ስልክ,ቻናል,ታግ1,ታግ2",
     "importPlaceholder": "+15551234567,sms,vip\n+15559876543,whatsapp",
     "importResult": "{{imported}} ገብተዋል፣ {{skipped}} ተዘልለዋል",
+    "importSignalHelp": "ለSignal የተጠቃሚ ስሙን (እንደ name.01) ያስገቡ፣ ስልክ ቁጥር አይደለም።",
     "importSubscribers": "ተመዝጋቢዎች አስመጣ",
     "loading": "የብዙ መልዕክቶችን በመጫን ላይ...",
     "maxPerDay": "ከፍተኛ የብዙ መልዕክቶች በቀን",
@@ -2512,7 +2513,7 @@
       "verify": "አረጋግጥ",
       "title": "Account recovery",
       "description": "Lost access to your device? Your recovery contacts can help you regain access to your account.",
-      "identifier": "Your email or phone number",
+      "identifier": "የSignal የተጠቃሚ ስምዎ",
       "selectHub": "Select your organization",
       "submit": "Start recovery",
       "submitting": "Starting…",
@@ -3544,10 +3545,8 @@
   "inviteStatusActive": "ንቁ",
   "signalNotifications": {
     "contactActive": "ንቁ",
-    "username": "Username",
-    "phoneNumber": "Phone number",
-    "contactTypeLabel": "ዓይነት",
-    "usernamePlaceholder": "@username",
+    "username": "የተጠቃሚ ስም",
+    "usernamePlaceholder": "name.01",
     "register": "Register",
     "timer30Days": "30 days",
     "timer7Days": "7 days",
@@ -3569,15 +3568,19 @@
     "lastVerified": "Last verified",
     "noContactWarning": "No Signal contact registered",
     "notConfigured": "Signal not configured",
-    "phonePlaceholder": "+1 555 000 0000",
     "privacyNote": "Only a hash of your contact info is stored",
-    "registerHelp": "Register your Signal contact to receive notifications",
+    "registerHelp": "ማሳወቂያዎችን ለመቀበል የSignal የተጠቃሚ ስምዎን ያስመዝግቡ።",
     "timer1Day": "1 day",
     "timerOff": "Off",
     "title": "Signal Notifications",
     "useSignalAlerts": "Use Signal alerts",
     "useSignalAlertsHelp": "Receive security alerts via Signal",
     "yourContact": "Your contact"
+  },
+  "signalUsername": {
+    "howToSet": "የተጠቃሚ ስም ለማዘጋጀት Signalን ይክፈቱ፣ ወደ Settings፣ ወደ መገለጫዎ፣ ከዚያም ወደ Username ይሂዱ።",
+    "invalid": "እንደ name.01 ያለ የSignal የተጠቃሚ ስም ያስገቡ። ስልክ ቁጥሮች ተቀባይነት የላቸውም።",
+    "keepNumberHidden": "ቁጥርዎን በሚስጥር ይያዙ፦ በSignal ውስጥ Settings፣ Privacy፣ Phone Number ይክፈቱ፣ “Who can see my number” (ቁጥሬን ማን ማየት ይችላል) የሚለውን “Nobody” (ማንም) ላይ ይተዉት።"
   },
   "status": {
     "active": "ንቁ",
@@ -4974,6 +4977,7 @@
     }
   },
   "_same_as_en": [
+    "signalNotifications.usernamePlaceholder",
     "userProfile.channelTelegram"
   ],
   "testTools": {

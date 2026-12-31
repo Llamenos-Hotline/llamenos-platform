@@ -70,7 +70,7 @@ function assertSidecarReachable(status: number, context: string): void {
 
 interface SignalNotificationState {
   identifierHash?: string
-  contactNumber?: string
+  contactUsername?: string
   registered?: boolean
   notificationDispatched?: boolean
   notificationStatus?: number
@@ -164,7 +164,7 @@ async function notifierHealth(
  */
 export async function registerSignalContact(
   request: import('@playwright/test').APIRequestContext,
-  phoneNumber: string,
+  username: string,
   seed: string,
 ): Promise<string> {
   const { status: tokenStatus, data: tokenData } = await apiPost<{ token: string; sidecarUrl: string }>(
@@ -178,7 +178,7 @@ export async function registerSignalContact(
   const { status: registerStatus, data: registered } = await notifierPost<{ identifierHash: string }>(
     request,
     '/register-client',
-    { token: tokenData.token, plaintextIdentifier: phoneNumber, identifierType: 'phone' },
+    { token: tokenData.token, plaintextIdentifier: username },
     false, // /register-client is token-verified, not bearer-authenticated
   )
   assertSidecarReachable(registerStatus, 'registering a contact via POST /api/register-client')
@@ -197,7 +197,6 @@ export async function registerSignalContact(
       identifierHash,
       identifierCiphertext: `stub-ciphertext-${identifierHash.slice(0, 8)}`,
       identifierEnvelope: [{ recipientPubkey: '00'.repeat(32), encryptedKey: 'stub-envelope-key' }],
-      identifierType: 'phone',
     },
     seed,
   )
@@ -225,9 +224,9 @@ async function registerOwnContact(
   notifState: SignalNotificationState,
 ): Promise<void> {
   const { seedHex } = await createUserViaApi(request)
-  const contactNumber = `+1555${Date.now().toString().slice(-7)}`
-  notifState.identifierHash = await registerSignalContact(request, contactNumber, seedHex)
-  notifState.contactNumber = contactNumber
+  const contactUsername = `user_${crypto.randomUUID().slice(0, 8)}.42`
+  notifState.identifierHash = await registerSignalContact(request, contactUsername, seedHex)
+  notifState.contactUsername = contactUsername
   notifState.registered = true
 }
 
@@ -253,11 +252,11 @@ Given(
 // ── When ─────────────────────────────────────────────────────────────
 
 When(
-  'the admin registers a Signal contact with number {string}',
-  async ({ request, world }, phoneNumber: string) => {
+  'the admin registers a Signal contact with username {string}',
+  async ({ request, world }, username: string) => {
     const notifState = ensureNotifState(world)
-    const identifierHash = await registerSignalContact(request, phoneNumber, ADMIN_SEED)
-    notifState.contactNumber = phoneNumber
+    const identifierHash = await registerSignalContact(request, username, ADMIN_SEED)
+    notifState.contactUsername = username
     notifState.identifierHash = identifierHash
     notifState.registered = true
   },

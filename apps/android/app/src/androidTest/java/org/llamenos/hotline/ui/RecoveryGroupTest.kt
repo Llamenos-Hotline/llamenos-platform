@@ -5,7 +5,11 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
+import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.llamenos.hotline.model.RecoveryGroupInfo
@@ -134,10 +138,11 @@ class RecoveryGroupTest {
     }
 
     @Test
-    fun accountRecovery_startButtonEnabledWithInputs() {
+    fun accountRecovery_startsWithASignalUsernameAndNeverAPhoneNumber() {
+        val started = mutableListOf<String>()
         composeRule.setContent {
             AccountRecoveryScreen(
-                onInitiateRecovery = { _, _ -> },
+                onInitiateRecovery = { identifier, _ -> started += identifier },
                 onVerifyCode = {},
                 onSetPin = {},
                 currentStep = RecoveryStep.IDENTIFIER,
@@ -148,9 +153,13 @@ class RecoveryGroupTest {
                 delayRemainingMs = null,
             )
         }
-        composeRule.onNodeWithTag("recovery-identifier-input").performTextInput("test@example.com")
         composeRule.onNodeWithTag("recovery-hub-input").performTextInput("test-hub-id")
-        composeRule.onNodeWithTag("start-recovery-button").assertIsEnabled()
+        composeRule.onNodeWithTag("recovery-identifier-input").performTextInput("+15551234567")
+        composeRule.onNodeWithTag("start-recovery-button").assertIsNotEnabled()
+
+        composeRule.onNodeWithTag("recovery-identifier-input").performTextReplacement("@Maria.42")
+        composeRule.onNodeWithTag("start-recovery-button").performScrollTo().performClick()
+        assertEquals(listOf("maria.42"), started)
     }
 
     @Test

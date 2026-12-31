@@ -23,7 +23,7 @@ describe('AuditLogger', () => {
     await audit.log({
       action: 'notify_failed',
       success: false,
-      errorCode: 'Bridge 400: Unregistered user +15551234567' as never,
+      errorCode: 'Bridge 400: Unregistered user alice.42' as never,
     })
     const [row] = await ctx.db.select().from(signalAuditLog)
     expect(row.errorMessage).toBe('unclassified')

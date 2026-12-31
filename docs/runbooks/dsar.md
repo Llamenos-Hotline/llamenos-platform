@@ -70,7 +70,7 @@ A volunteer is a row in `users`, and the tables keyed by their public key. What 
 | Security events: logins, device changes (IP digest) | `security_events` | **R** / **D** | Operator |
 | Authorised device chain, per-user key envelopes and group key grants | `sigchain_links`, `puk_envelopes`, `user_role_envelopes`, `group_grants` | **R** (public keys, signatures) / **E** (envelopes and grants) | Operator reads the public part |
 | Shift membership, availability blocks, join requests | `shifts`, `shift_overrides`, `shift_join_requests`, `user_availability_blocks`, `ring_group_members` | **R**, plus **E** for the reason and note text | Operator for the plain part; the volunteer or a hub admin for the sealed text |
-| Their Signal contact for notifications | `user_signal_contacts` | **D** (digest) / **E** (identifier, sealed to the volunteer) | The volunteer, in the app. The operator has the digest only. |
+| Their Signal username for notifications | `user_signal_contacts` | **D** (digest) / **E** (identifier, sealed to the volunteer) | The volunteer, in the app. The operator has the digest only. |
 | Calls they answered | `call_records.answered_by`, `active_calls.answered_by` | **R** (who answered, when, duration) | Operator |
 | Notes and replies they wrote | `notes`, `note_replies` (`author_pubkey` is **R**, the text is **E**) | **E** | The volunteer, in the app. The operator can count them, not read them. |
 | Messages they sent as the assigned volunteer | `messages.author_pubkey` (**R**), text (**E**) | **E** | The volunteer or a hub admin, in the app |
@@ -361,7 +361,9 @@ These are not reachable through the app and are not deleted by the retention pur
   ("Provider-held media and logs") and is returned live by
   `GET /api/hubs/:hubId/settings/telephony-provider/recording-posture` (the `retention` field).
 - **Messaging provider** (SMS, WhatsApp, Telegram, RCS): message records and bodies. This server does not delete them on any provider.
-- **Signal bridge**: the bridge's own account data lives with the bridge; the notifier sidecar keeps HMAC digests only.
+- **Signal bridge**: the bridge's own account data lives with the bridge, and includes the recipients it has sent to. It has
+  no route that removes one, so erasing an account here leaves that volunteer's Signal username on the bridge. The notifier
+  sidecar holds the username encrypted, and deletes it with the account.
 - **Backups**: a backup holds whatever the database held when it was taken, until the backup itself is deleted
   (`docs/operations/backup-restore.md`). Answer for them as well.
 

@@ -14,7 +14,7 @@
  * and stores trust decisions in PostgreSQL for persistence across restarts.
  */
 
-import { eq, and, desc } from 'drizzle-orm'
+import { eq, and, desc, inArray, or } from 'drizzle-orm'
 import type { Database } from '../../db'
 import { signalIdentities } from '../../db/schema'
 import type { SignalConfig, SignalTrustMode } from '@shared/types'
@@ -52,7 +52,7 @@ export class SignalIdentityService {
   private readonly db: Database
 
   constructor(db: Database) {
-    // An opt-out reads this service (router.subscriberHashesFor): a stand-in
+    // An opt-out reads this service (router.optOutIdentifiers): a stand-in
     // db must fail here, not as a TypeError inside a subscriber's STOP (#2447).
     this.db = assertDatabase(db, 'SignalIdentityService')
   }
@@ -104,6 +104,10 @@ export class SignalIdentityService {
         firstSeenAt: now,
         lastSeenAt: now,
         keyChangeCount: 0,
+      }).onConflictDoUpdate({
+        // Another message from the same new contact got here first.
+        target: [signalIdentities.hubId, signalIdentities.uuid],
+        set: { number, lastSeenAt: now },
       })
 
       logger.info('New Signal identity recorded', { uuid: uuid.slice(0, 8), hubId, trustMode, trustLevel: initialTrustLevel })
@@ -278,6 +282,20 @@ export class SignalIdentityService {
    */
   async getUntrustedIdentities(hubId: string): Promise<IdentityRecord[]> {
     return this.getIdentities(hubId, 'UNTRUSTED')
+  }
+
+  /**
+   * Every account id and number recorded together with one of these, in any hub: the
+   * accounts that have shown a number, and the numbers an account has shown. For
+   * opt-outs, which are deployment-wide; a hub is never shown what another recorded.
+   * A number is matched as Signal writes it (`+digits`).
+   */
+  async getLinkedIdentifiers(identifiers: readonly string[]): Promise<string[]> {
+    const rows = await this.db
+      .select({ uuid: signalIdentities.uuid, number: signalIdentities.number })
+      .from(signalIdentities)
+      .where(or(inArray(signalIdentities.uuid, [...identifiers]), inArray(signalIdentities.number, [...identifiers])))
+    return rows.flatMap((row) => [row.uuid, row.number])
   }
 
   /**

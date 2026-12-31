@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { signalUsernameSchema } from './signal-username'
 
 // ---------------------------------------------------------------------------
 // Security preferences — per-user alert settings
@@ -41,7 +42,7 @@ export type SecurityPrefsPatch = z.infer<typeof securityPrefsPatchSchema>
 export const signalContactRegistrationSchema = z.object({
   /** The opaque hash the signal-notifier issued when the client registered the identifier with it */
   identifierHash: z.string().min(64).max(64),
-  /** Encrypted Signal identifier (ECIES envelope, hex) */
+  /** Encrypted Signal username (ECIES envelope, hex) */
   identifierCiphertext: z.string().min(1),
   /** Per-reader key envelopes wrapping the symmetric key */
   identifierEnvelope: z.array(
@@ -50,8 +51,6 @@ export const signalContactRegistrationSchema = z.object({
       encryptedKey: z.string(),
     })
   ),
-  /** Whether the identifier is a phone number (+E.164) or Signal username */
-  identifierType: z.enum(['phone', 'username']),
 })
 
 export type SignalContactRegistration = z.infer<typeof signalContactRegistrationSchema>
@@ -75,8 +74,8 @@ export type NotificationPayload = z.infer<typeof notificationPayloadSchema>
 export const notifierRegisterPayloadSchema = z.object({
   /** From POST /signal-notification/contact/sidecar-token */
   token: z.string().min(1),
-  plaintextIdentifier: z.string().min(1).max(256),
-  identifierType: z.enum(['phone', 'username']),
+  /** A Signal username. The notifier refuses anything else, a phone number included. */
+  plaintextIdentifier: signalUsernameSchema,
 })
 
 export type NotifierRegisterPayload = z.infer<typeof notifierRegisterPayloadSchema>
@@ -138,7 +137,6 @@ export const signalContactRecordSchema = z.object({
       encryptedKey: z.string(),
     })
   ),
-  identifierType: z.enum(['phone', 'username']),
   verifiedAt: z.string().nullable(),
   updatedAt: z.string(),
 })

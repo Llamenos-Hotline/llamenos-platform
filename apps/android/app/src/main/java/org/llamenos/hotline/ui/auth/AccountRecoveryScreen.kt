@@ -44,12 +44,13 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import org.llamenos.hotline.R
+import org.llamenos.hotline.util.SignalUsername
 
 /**
  * Account recovery screen for unauthenticated users.
  *
  * Multi-step flow:
- * 1. IDENTIFIER — enter email/phone + hub
+ * 1. IDENTIFIER — enter Signal username + hub
  * 2. SIGNAL_VERIFICATION — enter Signal verification code
  * 3. WAITING — poll for recovery approvals
  * 4. COMPLETE — recovery succeeded
@@ -156,7 +157,8 @@ private fun IdentifierStep(
     var identifier by remember { mutableStateOf("") }
     var hubId by remember { mutableStateOf("") }
 
-    val isValid = identifier.isNotBlank() && hubId.isNotBlank()
+    val username = SignalUsername.normalize(identifier)
+    val isInvalidUsername = identifier.isNotBlank() && username == null
 
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -169,9 +171,24 @@ private fun IdentifierStep(
                 value = identifier,
                 onValueChange = { identifier = it },
                 label = { Text(stringResource(R.string.recovery_group_initiate_identifier)) },
+                placeholder = { Text(stringResource(R.string.signal_notifications_username_placeholder)) },
+                isError = isInvalidUsername,
+                supportingText = {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        if (isInvalidUsername) {
+                            Text(
+                                stringResource(R.string.signal_username_invalid),
+                                modifier = Modifier.testTag("recovery-identifier-invalid"),
+                            )
+                        }
+                        val helpColor = MaterialTheme.colorScheme.onSurfaceVariant
+                        Text(stringResource(R.string.signal_username_how_to_set), color = helpColor)
+                        Text(stringResource(R.string.signal_username_keep_number_hidden), color = helpColor)
+                    }
+                },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(
-                    keyboardType = KeyboardType.Email,
+                    keyboardType = KeyboardType.Ascii,
                     imeAction = ImeAction.Next,
                 ),
                 modifier = Modifier
@@ -198,8 +215,8 @@ private fun IdentifierStep(
             Spacer(Modifier.height(20.dp))
 
             Button(
-                onClick = { onSubmit(identifier, hubId) },
-                enabled = isValid && !isLoading,
+                onClick = { username?.let { onSubmit(it, hubId) } },
+                enabled = username != null && hubId.isNotBlank() && !isLoading,
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(52.dp)

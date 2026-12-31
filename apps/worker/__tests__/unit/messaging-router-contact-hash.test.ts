@@ -59,7 +59,7 @@ const STORING_TX = {}
 function makeServices() {
   return {
     audit: { log: vi.fn().mockResolvedValue(undefined) },
-    hubs: { getMessagingAssignment: vi.fn().mockResolvedValue({ held: { hubId: HUB }, activeHubIds: [HUB] }) }, messagingConfig: { getMessagingConfig: vi.fn().mockResolvedValue(null) },
+    hubs: { getMessagingAssignment: vi.fn().mockResolvedValue({ held: { hubId: HUB }, activeHubIds: [HUB] }) }, messagingConfig: { getMessagingConfig: vi.fn().mockResolvedValue({}) },
     blasts: {
       handleSubscriberKeyword: vi.fn().mockResolvedValue(undefined),
       getBlastSettings: vi.fn().mockResolvedValue({ subscribeKeyword: 'JOIN' }),
@@ -67,7 +67,7 @@ function makeServices() {
     messagingSuppression: { clear: vi.fn().mockResolvedValue(true) },
     // The router takes the identity service from `services` (#2447), so a test supplies its own.
     signalIdentity: {
-      getIdentityByUuid: vi.fn().mockResolvedValue(null),
+      getLinkedIdentifiers: vi.fn().mockResolvedValue([]),
       recordIdentity: vi.fn().mockResolvedValue({ isNew: false, keyChanged: false }),
     },
     firehose: {},
@@ -281,15 +281,50 @@ describe('STOP is looked up by every identifier shape the sender carried', () =>
       body: 'STOP',
     })))
     const services = makeServices()
-    const lookup = vi.mocked(services.signalIdentity.getIdentityByUuid)
-    lookup.mockResolvedValue({ number: NUMBER, uuid: UUID } as never)
+    const lookup = vi.mocked(services.signalIdentity.getLinkedIdentifiers)
+    lookup.mockResolvedValue([UUID, NUMBER])
 
     await post(await createApp(services), `/api/messaging/signal/webhook?hub=${HUB}`)
 
-    expect(lookup).toHaveBeenCalledWith(HUB, UUID)
+    expect(lookup).toHaveBeenCalledWith([UUID])
     expect(stopData(services).lookupHashes).toContain(messagingContactHash(NUMBER, HUB, KEY))
     // The opt-out is recorded against the recorded number too, so a later import of it is opted out.
     expect(stopData(services).identifiers).toEqual([UUID, NUMBER])
+  })
+
+  it("an SMS or WhatsApp STOP also counts for the Signal account that has shown the number", async () => {
+    for (const [channelType, senderIdentifier] of [['sms', NUMBER], ['whatsapp', NUMBER.slice(1)]] as const) {
+      vi.mocked(getMessagingAdapterFromService).mockResolvedValue(adapterReturning(incomingWith({ channelType, senderIdentifier, body: 'STOP' })))
+      const services = makeServices()
+      const lookup = vi.mocked(services.signalIdentity.getLinkedIdentifiers)
+      lookup.mockResolvedValue([UUID, NUMBER])
+
+      await post(await createApp(services), `/api/messaging/${channelType}/webhook?hub=${HUB}`)
+
+      // Asked for in the spelling Signal's number is recorded in.
+      expect(lookup).toHaveBeenLastCalledWith([NUMBER])
+      const data = vi.mocked(services.blasts.handleSubscriberKeyword).mock.lastCall![1]
+      expect(data.identifiers).toContain(UUID)
+      expect(data.lookupHashes).toContain(messagingContactHash(UUID, HUB, KEY))
+    }
+  })
+
+  it('a Signal signup waits for its number to be recorded, and is not made when that fails', async () => {
+    vi.mocked(getMessagingAdapterFromService).mockResolvedValue(adapterReturning(incomingWith({
+      channelType: 'signal', senderIdentifier: UUID, aliases: [NUMBER], body: 'join', metadata: { source: NUMBER, sourceUuid: UUID },
+    })))
+    const services = makeServices()
+    const record = vi.mocked(services.signalIdentity.recordIdentity)
+    const subscribe = vi.mocked(services.blasts.handleSubscriberKeyword)
+
+    await post(await createApp(services), `/api/messaging/signal/webhook?hub=${HUB}`)
+    expect(subscribe).toHaveBeenCalledTimes(1)
+    expect(record.mock.invocationCallOrder[0]).toBeLessThan(subscribe.mock.invocationCallOrder[0])
+
+    subscribe.mockClear()
+    record.mockRejectedValue(new Error('database gone'))
+    await post(await createApp(services), `/api/messaging/signal/webhook?hub=${HUB}`)
+    expect(subscribe).not.toHaveBeenCalled()
   })
 
   it('a Signal JOIN never widens through the recorded number', async () => {
@@ -299,8 +334,8 @@ describe('STOP is looked up by every identifier shape the sender carried', () =>
       body: 'join',
     })))
     const services = makeServices()
-    const lookup = vi.mocked(services.signalIdentity.getIdentityByUuid)
-    lookup.mockResolvedValue({ number: NUMBER, uuid: UUID } as never)
+    const lookup = vi.mocked(services.signalIdentity.getLinkedIdentifiers)
+    lookup.mockResolvedValue([UUID, NUMBER])
 
     await post(await createApp(services), `/api/messaging/signal/webhook?hub=${HUB}`)
 
@@ -317,8 +352,8 @@ describe('STOP is looked up by every identifier shape the sender carried', () =>
       body: ' Start ',
     })))
     const services = makeServices()
-    const lookup = vi.mocked(services.signalIdentity.getIdentityByUuid)
-    lookup.mockResolvedValue({ number: NUMBER, uuid: UUID } as never)
+    const lookup = vi.mocked(services.signalIdentity.getLinkedIdentifiers)
+    lookup.mockResolvedValue([UUID, NUMBER])
 
     await post(await createApp(services), `/api/messaging/signal/webhook?hub=${HUB}`)
 

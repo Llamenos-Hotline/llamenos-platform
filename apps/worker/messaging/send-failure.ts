@@ -22,6 +22,8 @@ export type SendFailureCode =
   | 'recipient-unresolved'
   /** The recipient opted out (see `suppression-guard.ts`). */
   | 'recipient-suppressed'
+  /** Whether the recipient opted out cannot be known (see `suppression-guard.ts`). */
+  | 'opt-out-unknown'
   | 'rate-limited'
   /** No adapter for the channel. */
   | 'not-configured'

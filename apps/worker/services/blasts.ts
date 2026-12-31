@@ -37,6 +37,7 @@ import { messagingContactHash, canonicalSubscriberIdentifier } from '../lib/mess
 import { ServiceError } from './service-error'
 import { MessagingSuppressionService } from './messaging-suppression'
 import type { SendFailure } from '../messaging/send-failure'
+import { normalizeSignalUsername } from '@protocol/schemas/signal-username'
 
 // ---------------------------------------------------------------------------
 // Types
@@ -256,18 +257,31 @@ export class BlastsService {
     if (result.length === 0) throw new ServiceError(404, 'Subscriber not found')
   }
 
+  /**
+   * File subscribers an admin typed in. A Signal one is a username, never a phone number (#4281).
+   *
+   * An import is not consent, so every row starts unverified and no blast goes to it. On Signal it
+   * must stay that way until the person's account id is known too: Signal delivers a STOP under
+   * that id and never names the username, so nothing would connect the two.
+   */
   async importBulk(
     hubId: string,
     entries: ImportSubscriberEntry[],
   ): Promise<{ imported: number; skipped: number; total: number }> {
     let imported = 0
     let skipped = 0
+    const subscribed = entries.map((entry) => {
+      if (entry.channel !== 'signal') return entry
+      const identifier = normalizeSignalUsername(entry.identifier)
+      if (identifier === null) throw new ServiceError(400, 'A Signal subscriber is imported by username, such as name.01')
+      return { ...entry, identifier }
+    })
 
     // RACE-09 + RACE-13: INSERT...ON CONFLICT DO UPDATE replaces the
     // SELECT→check→INSERT/UPDATE pattern. Concurrent imports with overlapping
     // identifiers are handled atomically at the database level. Channel merge
     // uses SQL-level jsonb_agg to avoid read-modify-write races.
-    for (const entry of entries) {
+    for (const entry of subscribed) {
       // An identifier that sent STOP is imported opted out, whether or not it was
       // ever a subscriber here: importing never grants consent. A re-import of an
       // existing row is unsubscribed for the same reason; one that is not

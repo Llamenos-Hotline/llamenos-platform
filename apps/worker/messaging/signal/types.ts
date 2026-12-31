@@ -66,7 +66,7 @@ export interface SignalAttachment {
 
 export interface SignalSendRequest {
   number: string           // sender (bridge registered number)
-  recipients: string[]     // recipient phone numbers
+  recipients: string[]     // usernames, account ids, or phone numbers of people who wrote to the hotline
   message?: string
   base64_attachments?: string[]
 }

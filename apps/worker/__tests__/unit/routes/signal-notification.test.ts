@@ -79,7 +79,6 @@ const baseContact = {
   identifierHash: 'hash-abc',
   identifierCiphertext: 'cipher-abc',
   identifierEnvelope: 'envelope-abc',
-  identifierType: 'phone',
   verifiedAt: null,
   updatedAt: new Date(),
 }
@@ -107,7 +106,7 @@ describe('GET /contact', () => {
     expect(res.status).toBe(200)
     const json = await res.json() as Record<string, unknown>
     expect(json.identifierHash).toBe('hash-abc')
-    expect(json.identifierType).toBe('phone')
+    expect(json).not.toHaveProperty('identifierType')
     expect(json.verifiedAt).toBeNull()
     expect(typeof json.updatedAt).toBe('string')
   })
@@ -138,8 +137,7 @@ describe('PUT /contact', () => {
     identifierHash: 'a'.repeat(64),
     identifierCiphertext: 'cipher-xyz',
     identifierEnvelope: [{ recipientPubkey: 'a'.repeat(64), encryptedKey: 'key-hex' }],
-    identifierType: 'phone',
-  }
+    }
 
   const put = (app: ReturnType<typeof makeApp>['app']) => app.request('/contact', {
     method: 'PUT',

@@ -1163,7 +1163,10 @@ POST /api/blasts/subscribers/import
 **Gövde:**
 
 ```json
-{ "subscribers": [{ "phone": "+1234567890", "tags": ["alerts"] }] }
+{ "subscribers": [
+  { "identifier": "+1234567890", "channel": "sms", "tags": ["alerts"] },
+  { "identifier": "name.01", "channel": "signal" }
+] }
 ```
 
 ### Yayınlar

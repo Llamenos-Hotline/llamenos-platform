@@ -250,6 +250,7 @@
     "importHelp": "Her satıra bir tane: telefon,kanal,etiket1,etiket2",
     "importPlaceholder": "+15551234567,sms,vip\n+15559876543,whatsapp",
     "importResult": "{{imported}} içe aktarıldı, {{skipped}} atlandı",
+    "importSignalHelp": "Signal için telefon numarası değil, kullanıcı adını (name.01 gibi) girin.",
     "importSubscribers": "Abone İçe Aktar",
     "loading": "Toplu mesajlar yükleniyor...",
     "maxPerDay": "Günlük Maksimum Toplu Mesaj",
@@ -3760,12 +3761,10 @@
     "active": "Aktif"
   },
   "signalNotifications": {
-    "phoneNumber": "Phone number",
-    "contactTypeLabel": "Tür",
     "register": "Register",
-    "username": "Username",
+    "username": "Kullanıcı adı",
     "timer7Days": "7 days",
-    "usernamePlaceholder": "@username",
+    "usernamePlaceholder": "name.01",
     "contactActive": "Aktif",
     "timer30Days": "30 days",
     "alertEvents": "Activity alerts",
@@ -3786,15 +3785,19 @@
     "lastVerified": "Last verified",
     "noContactWarning": "No Signal contact registered",
     "notConfigured": "Signal not configured",
-    "phonePlaceholder": "+1 555 000 0000",
     "privacyNote": "Only a hash of your contact info is stored",
-    "registerHelp": "Register your Signal contact to receive notifications",
+    "registerHelp": "Bildirim almak için Signal kullanıcı adınızı kaydedin.",
     "timer1Day": "1 day",
     "timerOff": "Off",
     "title": "Signal Notifications",
     "useSignalAlerts": "Use Signal alerts",
     "useSignalAlertsHelp": "Receive security alerts via Signal",
     "yourContact": "Your contact"
+  },
+  "signalUsername": {
+    "howToSet": "Kullanıcı adı belirlemek için Signal’de Ayarlar’ı, profilinizi ve ardından Kullanıcı adı’nı açın.",
+    "invalid": "name.01 gibi bir Signal kullanıcı adı girin. Telefon numaraları kabul edilmez.",
+    "keepNumberHidden": "Numaranızı gizli tutun: Signal’de Ayarlar, Gizlilik, Telefon Numarası’nı açın ve “Numaramı Kimler Görebilir?” seçeneğini “Hiç kimse” olarak bırakın."
   },
   "login": {
     "hubUrlLabel": "Merkez URL",
@@ -4164,7 +4167,7 @@
       "verify": "Doğrula",
       "title": "Account recovery",
       "description": "Lost access to your device? Your recovery contacts can help you regain access to your account.",
-      "identifier": "Your email or phone number",
+      "identifier": "Signal kullanıcı adınız",
       "selectHub": "Select your organization",
       "submit": "Start recovery",
       "submitting": "Starting…",
@@ -4975,6 +4978,7 @@
   },
   "_same_as_en": [
     "channelAssignments.hub",
+    "signalNotifications.usernamePlaceholder",
     "sipTrunk.title",
     "userProfile.channelTelegram"
   ],

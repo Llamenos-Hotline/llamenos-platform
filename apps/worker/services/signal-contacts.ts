@@ -3,8 +3,8 @@
  *
  * The app server holds an opaque hash the signal-notifier sidecar issued, and a ciphertext
  * it cannot open. The hash is made with a key only the sidecar holds, so nothing here can
- * compute one or test a guessed number against one (#2137). Resolving a hash to a number,
- * and a typed number to a hash, are both the sidecar's to do.
+ * compute one or test a guessed username against one (#2137). Resolving a hash to a username,
+ * and a typed username to a hash, are both the sidecar's to do.
  *
  * The row and the sidecar's registration live in two databases, so no transaction covers both.
  * What keeps them together is `signal_contact_unregistrations`: every hash the sidecar might
@@ -24,7 +24,6 @@ export interface UpsertSignalContactInput {
   identifierHash: string
   identifierCiphertext: string
   identifierEnvelope: { recipientPubkey: string; encryptedKey: string }[]
-  identifierType: 'phone' | 'username'
 }
 
 /** How long a registration has to be stored before the sidecar is asked to delete it. */

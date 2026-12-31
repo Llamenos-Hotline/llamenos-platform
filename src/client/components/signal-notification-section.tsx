@@ -2,7 +2,7 @@
  * Signal Notification Section — settings for Signal-based security alerts.
  *
  * Lets volunteers:
- *   1. Register their Signal phone number or username
+ *   1. Register their Signal username
  *   2. Choose their notification channel (web_push vs signal)
  *   3. Configure disappearing message timer, digest cadence, and per-alert toggles
  *
@@ -16,6 +16,8 @@ import { useState, useEffect, useCallback } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useAuth } from '@/lib/auth'
 import { useToast } from '@/lib/toast'
+import { normalizeSignalUsername } from '@protocol/schemas/signal-username'
+import { SignalUsernameHelp } from '@/components/signal-username-help'
 import { aesGcmEncrypt, shapeContentAadHex, shapeSeal } from '@/lib/platform'
 import {
   getSignalContact,
@@ -31,14 +33,6 @@ import { Input } from '@/components/ui/input'
 import { Button } from '@/components/ui/button'
 import { Switch } from '@/components/ui/switch'
 import { MessageSquare, Trash2, Loader2, CheckCircle2, AlertCircle } from 'lucide-react'
-
-function normalizeSignalIdentifier(raw: string, type: 'phone' | 'username'): string {
-  if (type === 'phone') {
-    const stripped = raw.replace(/[\s\-().]/g, '')
-    return stripped.startsWith('+') ? stripped : `+${stripped}`
-  }
-  return raw.toLowerCase().replace(/^@/, '')
-}
 
 // ---------------------------------------------------------------------------
 // HPKE envelope encryption for Signal contact identifiers.
@@ -95,7 +89,6 @@ export function SignalNotificationSection({ available = true }: SignalNotificati
 
   // Registration form state
   const [identifier, setIdentifier] = useState('')
-  const [identifierType, setIdentifierType] = useState<'phone' | 'username'>('phone')
   const [registering, setRegistering] = useState(false)
   const [removing, setRemoving] = useState(false)
   const [prefsUpdating, setPrefsUpdating] = useState(false)
@@ -120,21 +113,21 @@ export function SignalNotificationSection({ available = true }: SignalNotificati
     loadData()
   }, [loadData])
 
+  const username = normalizeSignalUsername(identifier)
+
   async function handleRegister() {
-    if (!identifier.trim()) return
+    if (!username) return
     setRegistering(true)
     try {
-      const normalized = normalizeSignalIdentifier(identifier.trim(), identifierType)
-
       // Encrypt identifier with HPKE for admin readers
       const adminPubkeys = adminDecryptionPubkey ? [adminDecryptionPubkey] : []
-      const { ciphertext, envelope } = await encryptIdentifier(normalized, adminPubkeys)
+      const { ciphertext, envelope } = await encryptIdentifier(username, adminPubkeys)
 
       // Hand the plaintext to the sidecar directly, then store the hash it issues and the
       // ciphertext on the app server.
       await registerSignalContactEverywhere(
-        { identifierCiphertext: ciphertext, identifierEnvelope: envelope, identifierType },
-        normalized,
+        { identifierCiphertext: ciphertext, identifierEnvelope: envelope },
+        username,
       )
 
       setIdentifier('')
@@ -215,12 +208,11 @@ export function SignalNotificationSection({ available = true }: SignalNotificati
                   {t('signalNotifications.contactActive', { defaultValue: 'Contact registered' })}
                 </span>
               </div>
-              <p className="text-xs text-muted-foreground">
-                {t('signalNotifications.contactTypeLabel', { defaultValue: 'Type' })}: {contact.identifierType}
-                {contact.verifiedAt && (
-                  <> · {t('signalNotifications.lastVerified', { defaultValue: 'Last verified' })}: {new Date(contact.verifiedAt).toLocaleDateString()}</>
-                )}
-              </p>
+              {contact.verifiedAt && (
+                <p className="text-xs text-muted-foreground">
+                  {t('signalNotifications.lastVerified', { defaultValue: 'Last verified' })}: {new Date(contact.verifiedAt).toLocaleDateString()}
+                </p>
+              )}
               <p className="truncate font-mono text-xs text-muted-foreground">
                 {t('signalNotifications.hashLabel', { defaultValue: 'Hash' })}: {contact.identifierHash.slice(0, 16)}...
               </p>
@@ -241,47 +233,22 @@ export function SignalNotificationSection({ available = true }: SignalNotificati
           </div>
         ) : (
           <div className="space-y-3">
-            <p className="text-sm text-muted-foreground">
-              {t('signalNotifications.registerHelp', {
-                defaultValue:
-                  'Register your Signal phone number or username to receive security alerts. Your identifier is hashed before being stored — the server never sees the plaintext.',
-              })}
-            </p>
-
-            {/* Identifier type toggle */}
-            <div className="flex gap-2">
-              {(['phone', 'username'] as const).map((type) => (
-                <button
-                  key={type}
-                  onClick={() => setIdentifierType(type)}
-                  className={`rounded-md border px-3 py-1.5 text-xs transition-colors ${
-                    identifierType === type
-                      ? 'border-primary bg-primary/10 text-primary font-medium'
-                      : 'border-border hover:border-primary/50'
-                  }`}
-                >
-                  {type === 'phone'
-                    ? t('signalNotifications.phoneNumber', { defaultValue: 'Phone number' })
-                    : t('signalNotifications.username', { defaultValue: 'Username' })}
-                </button>
-              ))}
-            </div>
+            <p className="text-sm text-muted-foreground">{t('signalNotifications.registerHelp')}</p>
 
             <div className="flex gap-2">
               <Input
                 value={identifier}
                 onChange={(e) => setIdentifier(e.target.value)}
-                placeholder={
-                  identifierType === 'phone'
-                    ? t('signalNotifications.phonePlaceholder', { defaultValue: '+1 555 123 4567' })
-                    : t('signalNotifications.usernamePlaceholder', { defaultValue: '@yourname.01' })
-                }
+                placeholder={t('signalNotifications.usernamePlaceholder')}
+                aria-label={t('signalNotifications.username')}
+                aria-invalid={identifier.trim() !== '' && !username}
+                aria-describedby="signal-username-help"
                 data-testid="signal-identifier-input"
                 className="flex-1"
               />
               <Button
                 onClick={handleRegister}
-                disabled={registering || !identifier.trim()}
+                disabled={registering || !username}
                 data-testid="register-signal-contact"
               >
                 {registering ? (
@@ -290,6 +257,7 @@ export function SignalNotificationSection({ available = true }: SignalNotificati
                 {t('signalNotifications.register', { defaultValue: 'Register' })}
               </Button>
             </div>
+            <SignalUsernameHelp id="signal-username-help" value={identifier} />
           </div>
         )}
       </div>

@@ -90,7 +90,7 @@ export async function getSignalSidecarToken() {
 }
 
 /**
- * Hand the plaintext identifier to the sidecar — never to the app server — and
+ * Hand the plaintext username to the sidecar — never to the app server — and
  * return the hash it issues, which is all the app server gets to hold.
  *
  * The app's session credentials are deliberately NOT attached: the sidecar
@@ -110,20 +110,19 @@ async function postToSidecar(sidecarUrl: string, body: NotifierRegisterPayload):
 
 /**
  * Register a Signal contact: with the sidecar first, which alone can hash the
- * identifier, then with the app server under the hash it issued.
+ * username, then with the app server under the hash it issued.
  *
  * A failure at any step leaves the app server as it was. A registration the app
  * server never confirms is deleted by the sidecar, so there is nothing to undo.
  */
 export async function registerSignalContactEverywhere(
   contact: Omit<SignalContactRegistration, 'identifierHash'>,
-  plaintextIdentifier: string,
+  username: string,
 ): Promise<void> {
   const { token, sidecarUrl } = await getSignalSidecarToken()
   const identifierHash = await postToSidecar(sidecarUrl, {
     token,
-    plaintextIdentifier,
-    identifierType: contact.identifierType,
+    plaintextIdentifier: username,
   })
   await registerSignalContact({ ...contact, identifierHash })
 }

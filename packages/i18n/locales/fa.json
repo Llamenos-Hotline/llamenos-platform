@@ -250,6 +250,7 @@
     "importHelp": "هر خط یکی: شماره,کانال,برچسب۱,برچسب۲",
     "importPlaceholder": "+15551234567,sms,vip\n+15559876543,whatsapp",
     "importResult": "{{imported}} وارد شد، {{skipped}} رد شد",
+    "importSignalHelp": "برای سیگنال، نام کاربری (مانند name.01) را وارد کنید، نه شماره تلفن.",
     "importSubscribers": "ورود مشترکین",
     "loading": "در حال بارگذاری پیام‌های همگانی...",
     "maxPerDay": "حداکثر پیام همگانی در روز",
@@ -4091,7 +4092,7 @@
       "verify": "تایید",
       "title": "Account recovery",
       "description": "Lost access to your device? Your recovery contacts can help you regain access to your account.",
-      "identifier": "Your email or phone number",
+      "identifier": "نام کاربری سیگنال شما",
       "selectHub": "Select your organization",
       "submit": "Start recovery",
       "submitting": "Starting…",
@@ -4182,13 +4183,11 @@
     "report": "Report"
   },
   "signalNotifications": {
-    "username": "Username",
+    "username": "نام کاربری",
     "timer7Days": "7 days",
     "timer30Days": "30 days",
-    "usernamePlaceholder": "@username",
-    "contactTypeLabel": "نوع",
+    "usernamePlaceholder": "name.01",
     "register": "Register",
-    "phoneNumber": "Phone number",
     "contactActive": "فعال",
     "alertEvents": "Activity alerts",
     "alertNewDevice": "New device linked",
@@ -4208,15 +4207,19 @@
     "lastVerified": "Last verified",
     "noContactWarning": "No Signal contact registered",
     "notConfigured": "Signal not configured",
-    "phonePlaceholder": "+1 555 000 0000",
     "privacyNote": "Only a hash of your contact info is stored",
-    "registerHelp": "Register your Signal contact to receive notifications",
+    "registerHelp": "برای دریافت اعلان‌ها، نام کاربری سیگنال خود را ثبت کنید.",
     "timer1Day": "1 day",
     "timerOff": "Off",
     "title": "Signal Notifications",
     "useSignalAlerts": "Use Signal alerts",
     "useSignalAlertsHelp": "Receive security alerts via Signal",
     "yourContact": "Your contact"
+  },
+  "signalUsername": {
+    "howToSet": "برای تعیین نام کاربری، در سیگنال به «تنظیمات»، سپس نمایهٔ خود و سپس «نام کاربری» بروید.",
+    "invalid": "یک نام کاربری سیگنال وارد کنید، مانند name.01. شماره تلفن پذیرفته نمی‌شود.",
+    "keepNumberHidden": "شماره‌تان را خصوصی نگه دارید: در سیگنال «تنظیمات»، «حریم خصوصی»، «شماره تلفن» را باز کنید و «چه‌کسی می‌تواند شماره من را ببیند» را روی «هیچ کس» بگذارید."
   },
   "schema": {
     "category": "دسته‌بندی",
@@ -4974,6 +4977,7 @@
     }
   },
   "_same_as_en": [
+    "signalNotifications.usernamePlaceholder",
     "userProfile.channelTelegram"
   ],
   "testTools": {

@@ -402,6 +402,30 @@ describe('blast-delivery-worker', () => {
       )
     })
 
+    it('never sends a Signal blast to a phone number (#4281)', async () => {
+      const mockAdapter = createMockAdapter()
+      const byPhone = '+15551234567'
+      const uuid = '0b6f2c1e-1111-4222-8333-444455556666'
+      const blastsService = createMockBlastsService({
+        getSendingBlasts: vi.fn().mockResolvedValue([{ id: 'blast-1', hubId: 'hub-1' }]),
+        drainDeliveryBatch: vi.fn().mockResolvedValue([
+          { id: 'del-1', subscriberId: byPhone, channel: 'signal', attempts: 0 },
+          { id: 'del-2', subscriberId: uuid, channel: 'signal', attempts: 0 },
+          { id: 'del-3', subscriberId: 'maria.42', channel: 'signal', attempts: 0 },
+        ]),
+      })
+
+      startBlastWorker(createDeps({
+        blastsService,
+        resolveAdapter: vi.fn().mockResolvedValue(mockAdapter),
+        resolveIdentifier: vi.fn(async (subscriberId: string) => subscriberId),
+      }))
+      await vi.advanceTimersByTimeAsync(5000)
+
+      expect(blastsService.markDeliveryFailed).toHaveBeenCalledExactlyOnceWith('del-1', 'recipient-unresolved', 0)
+      expect(vi.mocked(mockAdapter.sendMessage).mock.calls.map(([sent]) => sent.recipientIdentifier)).toEqual([uuid, 'maria.42'])
+    })
+
     it('marks delivery sent on successful adapter send', async () => {
       const mockAdapter = createMockAdapter()
       const blastsService = createMockBlastsService({

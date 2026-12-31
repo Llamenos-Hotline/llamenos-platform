@@ -640,6 +640,7 @@
     "importHelp": "One per line: phone,channel,tag1,tag2",
     "importPlaceholder": "+15551234567,sms,vip\n+15559876543,whatsapp",
     "importResult": "Imported {{imported}}, skipped {{skipped}}",
+    "importSignalHelp": "Para o Signal, informe o nome de usuário (como name.01), não um número de telefone.",
     "importSubscribers": "Import Subscribers",
     "lastAttempt": "Last Attempt",
     "liveUpdating": "Updating live...",
@@ -3354,7 +3355,7 @@
     "initiate": {
       "title": "Account recovery",
       "description": "Lost access to your device? Your recovery contacts can help you regain access to your account.",
-      "identifier": "Your email or phone number",
+      "identifier": "Seu nome de usuário do Signal",
       "selectHub": "Select your organization",
       "submit": "Start recovery",
       "submitting": "Starting…",
@@ -4303,7 +4304,6 @@
     "contactActive": "Active",
     "contactRegistered": "Contact registered",
     "contactRemoved": "Contact removed",
-    "contactTypeLabel": "Type",
     "description": "Receive call and security alerts via Signal",
     "digestCadence": "Digest cadence",
     "disappearingTimer": "Disappearing messages",
@@ -4312,11 +4312,9 @@
     "lastVerified": "Last verified",
     "noContactWarning": "No Signal contact registered",
     "notConfigured": "Signal not configured",
-    "phoneNumber": "Phone number",
-    "phonePlaceholder": "+1 555 000 0000",
     "privacyNote": "Only a hash of your contact info is stored",
     "register": "Register",
-    "registerHelp": "Register your Signal contact to receive notifications",
+    "registerHelp": "Registre seu nome de usuário do Signal para receber notificações.",
     "timer1Day": "1 day",
     "timer30Days": "30 days",
     "timer7Days": "7 days",
@@ -4324,9 +4322,14 @@
     "title": "Signal Notifications",
     "useSignalAlerts": "Use Signal alerts",
     "useSignalAlertsHelp": "Receive security alerts via Signal",
-    "username": "Username",
-    "usernamePlaceholder": "@username",
+    "username": "Nome de usuário",
+    "usernamePlaceholder": "name.01",
     "yourContact": "Your contact"
+  },
+  "signalUsername": {
+    "howToSet": "Para definir um nome de usuário, abra o Signal, vá em Configurações, no seu perfil e em Nome de usuário.",
+    "invalid": "Digite um nome de usuário do Signal, como name.01. Números de telefone não são aceitos.",
+    "keepNumberHidden": "Mantenha seu número privado: no Signal, abra Configurações, Privacidade, Número de telefone, e deixe “Quem pode ver meu número?” em “Ninguém”."
   },
   "signalRegisteredMessage": "Signal registered successfully",
   "signalRegistration": {
@@ -4977,6 +4980,7 @@
   },
   "_same_as_en": [
     "channelAssignments.hub",
+    "signalNotifications.usernamePlaceholder",
     "userProfile.channelTelegram"
   ],
   "testTools": {

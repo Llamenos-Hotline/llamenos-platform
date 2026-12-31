@@ -194,7 +194,7 @@ flowchart TB
 
 6. **Messaging Providers → Server**: Inbound messaging webhooks (SMS, WhatsApp, Telegram, RCS) are signature-validated per provider. Server encrypts message content immediately on receipt and discards plaintext. Outbound blast messages pass through providers in plaintext (inherent channel limitation).
 
-7. **Signal Notifier Sidecar**: Stores users' Signal identifiers, encrypted under a key the app server does not hold. It issues the app server an opaque hash per contact, which the app server cannot compute or reverse (#2137). Authenticated via shared bearer token (`SIGNAL_NOTIFIER_BEARER_TOKEN`). It sends through the Signal bridge (boundary 8).
+7. **Signal Notifier Sidecar**: Stores users' Signal usernames, never their phone numbers (#4281), encrypted under a key the app server does not hold. It issues the app server an opaque hash per contact, which the app server cannot compute or reverse (#2137). Authenticated via shared bearer token (`SIGNAL_NOTIFIER_BEARER_TOKEN`). It sends through the Signal bridge (boundary 8). A username keeps the phone number from us and from the bridge only while its owner leaves "Who can see my number" on Nobody in Signal, which the app tells them to do.
 
 8. **Signal Bridge**: The app server and the notifier share one Signal account on one bridge (`signal-cli`). The bridge's API has no authentication, and it can list the account's contacts, look up the number behind a username, and link a device to the account. So the bridge is on a network the app server is not on, and the app server reaches it only through `signal-bridge-filter` (`deploy/docker/signal-bridge-filter.ts`), which refuses everything except the calls the app makes, and writes every body again from the fields the app needs (#4281):
 
@@ -543,7 +543,7 @@ Outbound messages via SMS and WhatsApp are **not zero-knowledge**. The server se
 | Telegram outbound | Yes (momentarily) | Yes (Telegram can read) | No — Telegram server-side E2EE only in secret chats |
 | RCS outbound (Google RBM) | Yes (momentarily) | Yes (Google can read) | No |
 
-The Signal notification sidecar (`signal-notifier/` on port 3100) sends over the Signal protocol. The app server names a recipient only by an opaque hash the sidecar issued; the sidecar resolves it to a Signal identifier and passes that to the Signal bridge (see trust boundary 8 for what the app server can still learn from the bridge).
+The Signal notification sidecar (`signal-notifier/` on port 3100) sends over the Signal protocol. The app server names a recipient only by an opaque hash the sidecar issued; the sidecar resolves it to a Signal username and passes that to the Signal bridge (see trust boundary 8 for what the app server can still learn from the bridge).
 
 ### Blast/Broadcast Amplification Risk (EP05)
 

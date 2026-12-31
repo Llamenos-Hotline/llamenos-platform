@@ -10,25 +10,25 @@ import {
 } from './signal-client'
 
 describe('classifyBridgeFailure', () => {
-  const PHONE = '+15551234567'
+  const USERNAME = 'alice.42'
 
   test.each([
-    [400, `Unregistered user ${PHONE}`, 'unregistered'],
-    [404, `{"error":"User ${PHONE} is not registered"}`, 'unregistered'],
+    [400, `Unregistered user ${USERNAME}`, 'unregistered'],
+    [404, `{"error":"User ${USERNAME} is not registered"}`, 'unregistered'],
     [429, 'slow down', 'rate_limited'],
-    [400, `Rate Limit Exceeded for ${PHONE}`, 'rate_limited'],
-    [400, `Untrusted Identity for ${PHONE}`, 'untrusted_identity'],
-    [503, `anything naming ${PHONE}`, 'http_503'],
+    [400, `Rate Limit Exceeded for ${USERNAME}`, 'rate_limited'],
+    [400, `Untrusted Identity for ${USERNAME}`, 'untrusted_identity'],
+    [503, `anything naming ${USERNAME}`, 'http_503'],
   ])('%i %s -> %s', (status, body, code) => {
     const got = classifyBridgeFailure(status, body)
     expect(got).toBe(code)
-    expect(got).not.toContain('555')
+    expect(got).not.toContain('alice')
   })
 })
 
 describe('conversation timer against a bridge (#3508)', () => {
   const OWN = '+15550000000'
-  const PEER = '+15551234567'
+  const PEER = 'alice.42'
   interface Seen {
     method: string
     url: string
@@ -78,10 +78,10 @@ describe('conversation timer against a bridge (#3508)', () => {
     expect(seen[0].method).toBe('PUT')
     expect(seen[0].url).toBe(`/v1/contacts/${encodeURIComponent(OWN)}`)
     expect(seen[0].auth).toBe('Bearer bridge-key')
-    expect(seen[0].body).toEqual({ recipient: PEER, expiration_in_seconds: 86400 })
+    expect(seen[0].body).toEqual({ recipient: `u:${PEER}`, expiration_in_seconds: 86400 })
   })
 
-  test('the send carries no timer field: /v2/send has none on bridge 0.92', async () => {
+  test('the send names the username without a prefix, and carries no timer: /v2/send has none on bridge 0.102', async () => {
     expect(await sendSignalMessage(cfg, PEER, 'hello')).toEqual({ ok: true })
     expect(seen).toHaveLength(1)
     expect(seen[0].method).toBe('POST')
@@ -94,7 +94,7 @@ describe('conversation timer against a bridge (#3508)', () => {
     reply = { status: 400, body: `{"error":"Unregistered user ${PEER}"}` }
     const result = await setConversationExpiration(cfg, PEER, 60)
     expect(result).toEqual({ ok: false, code: 'unregistered' })
-    expect(JSON.stringify(result)).not.toContain('5551234567')
+    expect(JSON.stringify(result)).not.toContain('alice.42')
   })
 
   test('an unreachable bridge fails the timer set rather than passing it', async () => {
@@ -112,7 +112,7 @@ describe('conversation timer against a bridge (#3508)', () => {
     test('keeps a separate timer per recipient', async () => {
       const tracker = new ExpirationTracker()
       await tracker.ensure(cfg, 'h1', PEER, 3600)
-      await tracker.ensure(cfg, 'h2', '+15557654321', 3600)
+      await tracker.ensure(cfg, 'h2', 'grace.65', 3600)
       expect(seen.filter((r) => r.method === 'PUT')).toHaveLength(2)
     })
 
@@ -140,7 +140,7 @@ describe('conversation timer against a bridge (#3508)', () => {
       reply = { status: 500, body: `boom ${PEER}` }
       const failed = await tracker.ensure(cfg, 'h1', PEER, 3600)
       expect(failed).toEqual({ ok: false, code: 'expiration_failed', cause: 'http_500' })
-      expect(JSON.stringify(failed)).not.toContain('5551234567')
+      expect(JSON.stringify(failed)).not.toContain('alice.42')
 
       reply = { status: 204, body: '' }
       expect(await tracker.ensure(cfg, 'h1', PEER, 3600)).toEqual({ ok: true })

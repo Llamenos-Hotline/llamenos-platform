@@ -70,6 +70,9 @@ struct AccountRecoveryView: View {
 
     // MARK: - Step 1: Identifier
 
+    /// The username as it is sent, or nil while what is typed is not one.
+    private var signalUsername: String? { SignalUsername.normalize(userIdentifier) }
+
     private var identifierStep: some View {
         ScrollView {
             VStack(spacing: 24) {
@@ -83,19 +86,32 @@ struct AccountRecoveryView: View {
                     .multilineTextAlignment(.center)
 
                 VStack(alignment: .leading, spacing: 8) {
-                    Text(NSLocalizedString("recovery_group_initiate_identifier", comment: "Your email or phone number"))
+                    Text(NSLocalizedString("recovery_group_initiate_identifier", comment: "Your Signal username"))
                         .font(.brand(.caption))
                         .foregroundStyle(.secondary)
                         .textCase(.uppercase)
                     TextField(
-                        NSLocalizedString("recovery_group_initiate_identifier", comment: ""),
+                        NSLocalizedString("signal_notifications_username_placeholder", comment: "name.01"),
                         text: $userIdentifier
                     )
                     .textFieldStyle(.roundedBorder)
                     .autocorrectionDisabled()
                     .textInputAutocapitalization(.never)
-                    .keyboardType(.emailAddress)
+                    .keyboardType(.asciiCapable)
+                    .accessibilityLabel(NSLocalizedString("recovery_group_initiate_identifier", comment: "Your Signal username"))
                     .accessibilityIdentifier("recovery-identifier-input")
+
+                    Group {
+                        if !userIdentifier.isEmpty, signalUsername == nil {
+                            Text(NSLocalizedString("signal_username_invalid", comment: "Not a Signal username"))
+                                .foregroundStyle(Color.brandDestructive)
+                                .accessibilityIdentifier("recovery-identifier-invalid")
+                        }
+                        Text(NSLocalizedString("signal_username_how_to_set", comment: "How to set a Signal username"))
+                        Text(NSLocalizedString("signal_username_keep_number_hidden", comment: "Keep your number private"))
+                    }
+                    .font(.brand(.caption))
+                    .foregroundStyle(Color.brandMutedForeground)
                 }
 
                 VStack(alignment: .leading, spacing: 8) {
@@ -133,7 +149,7 @@ struct AccountRecoveryView: View {
                     }
                 }
                 .buttonStyle(.borderedProminent)
-                .disabled(userIdentifier.isEmpty || selectedHubId.isEmpty || isSubmitting)
+                .disabled(signalUsername == nil || selectedHubId.isEmpty || isSubmitting)
                 .accessibilityIdentifier("start-recovery-button")
             }
         }
@@ -300,6 +316,7 @@ struct AccountRecoveryView: View {
     // MARK: - Actions
 
     private func submitRecoveryRequest() async {
+        guard let signalUsername else { return }
         isSubmitting = true
         errorMessage = nil
         do {
@@ -317,7 +334,7 @@ struct AccountRecoveryView: View {
 
             let response = try await apiService.initiateRecovery(
                 hubId: selectedHubId,
-                userIdentifier: userIdentifier,
+                userIdentifier: signalUsername,
                 newDevicePubkey: pubkey
             )
             sessionId = response.sessionID

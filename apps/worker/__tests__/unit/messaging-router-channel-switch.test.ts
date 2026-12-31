@@ -57,6 +57,7 @@ function makeServices(channelEnabled: boolean) {
       handleSubscriberKeyword: vi.fn().mockResolvedValue(undefined),
       getBlastSettings: vi.fn().mockResolvedValue({ subscribeKeyword: 'JOIN' }),
     },
+    signalIdentity: { getLinkedIdentifiers: vi.fn().mockResolvedValue([]) },
     // The hub's admin reader set (#1034): one hub admin with a registered device.
     identity: { readersFor: vi.fn().mockResolvedValue(['ad'.repeat(32)]) },
     conversations: {

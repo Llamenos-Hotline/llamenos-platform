@@ -8,14 +8,11 @@ import { ExpirationTracker, sendSignalMessage } from './signal-client'
 import { RateLimiter } from './rate-limiter'
 import type { AuditLogger } from './audit'
 import { clientKey, TrustedProxies } from './client-address'
-
-/** Longer than any phone number or Signal username. */
-const MAX_IDENTIFIER_LENGTH = 256
+import { SignalUsername } from './username'
 
 const RegisterClientSchema = z.object({
   token: z.string().min(1),
-  plaintextIdentifier: z.string().min(1).max(MAX_IDENTIFIER_LENGTH),
-  identifierType: z.enum(['phone', 'username']),
+  plaintextIdentifier: SignalUsername,
 })
 
 const NotifySchema = z.object({
@@ -26,7 +23,7 @@ const NotifySchema = z.object({
 })
 
 const MatchSchema = z.object({
-  identifier: z.string().min(1).max(MAX_IDENTIFIER_LENGTH),
+  identifier: SignalUsername,
   candidates: z.array(z.string().min(1)).min(1).max(10_000),
 })
 
@@ -141,13 +138,13 @@ export function buildRoutes(
       return c.json({ error: 'Invalid request body' }, 400)
     }
 
-    const { token, plaintextIdentifier, identifierType } = parseResult.data
+    const { token, plaintextIdentifier } = parseResult.data
 
     if (!verifyRegistrationToken(tokenSecret, token)) {
       return c.json({ error: 'Invalid or expired registration token' }, 401)
     }
 
-    const identifierHash = await store.register(plaintextIdentifier, identifierType)
+    const identifierHash = await store.register(plaintextIdentifier)
     await audit.log({ action: 'register', identifierHash, success: true })
     return c.json({ ok: true, identifierHash })
   })
@@ -243,7 +240,7 @@ export function buildRoutes(
     if (disappearingTimerSeconds !== undefined) {
       const timer = await expirations.ensure(bridgeCfg, identifierHash, entry.plaintext, disappearingTimerSeconds)
       if (!timer.ok) {
-        // Cause is a closed code; the bridge's reply names the number and is never read out.
+        // Cause is a closed code; the bridge's reply names the recipient and is never read out.
         console.error(`[signal-notifier] conversation timer not set (${timer.cause}); message not sent`)
         await audit.log({ action: 'notify_failed', identifierHash, success: false, errorCode: timer.code })
         return c.json({ error: 'Notification delivery failed' }, 502)
@@ -252,8 +249,8 @@ export function buildRoutes(
 
     const result = await sendSignalMessage(bridgeCfg, entry.plaintext, message)
     if (!result.ok) {
-      // Only the classified code is kept. The bridge's reply names the recipient's
-      // number, so it is neither stored nor returned (#2138).
+      // Only the classified code is kept. The bridge's reply names the
+      // recipient, so it is neither stored nor returned (#2138).
       await audit.log({ action: 'notify_failed', identifierHash, success: false, errorCode: result.code })
       return c.json({ error: 'Notification delivery failed' }, 502)
     }

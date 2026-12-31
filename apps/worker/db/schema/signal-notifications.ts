@@ -1,6 +1,6 @@
 /**
  * Signal notification domain tables:
- *   - user_signal_contacts — hashed + encrypted Signal identifiers per user
+ *   - user_signal_contacts — hashed + encrypted Signal username per user
  *   - signal_contact_unregistrations — hashes the sidecar still has to delete
  *   - user_security_prefs  — per-user alert channel + disappearing timer settings
  */
@@ -46,8 +46,10 @@ export const userSignalContacts = pgTable(
       .$type<{ recipientPubkey: string; encryptedKey: string }[]>()
       .default([]),
 
-    /** Whether the identifier is a phone number or Signal username */
-    identifierType: text('identifier_type').notNull().$type<'phone' | 'username'>(),
+    /** Retired (#4281): said whether the identifier was a phone number or a username, and every
+     *  one is a username now. Nothing writes or reads it. Declared for one more release, like
+     *  `identifier_hash` above, then forgotten and dropped. */
+    retiredIdentifierType: text('identifier_type'),
 
     /** Timestamp of last successful verification (sidecar confirmed delivery) */
     verifiedAt: timestamp('verified_at', { withTimezone: true }),

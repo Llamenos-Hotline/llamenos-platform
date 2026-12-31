@@ -250,6 +250,7 @@
     "importHelp": "Her rêz yek: têlefon,kanal,etîket1,etîket2",
     "importPlaceholder": "+15551234567,sms,vip\n+15559876543,whatsapp",
     "importResult": "{{imported}} hatin têxin, {{skipped}} hatin derbaskirin",
+    "importSignalHelp": "Ji bo Signalê navê bikarhêner (wek name.01) binivîse, ne hejmara telefonê.",
     "importSubscribers": "Abonetîyan Têxe",
     "loading": "Peyamên giştî tên barkirin...",
     "maxPerDay": "Herî Zêde Peyamên Giştî Di Rojê de",
@@ -3701,7 +3702,7 @@
       "verify": "Piştrast Bike",
       "title": "Account recovery",
       "description": "Lost access to your device? Your recovery contacts can help you regain access to your account.",
-      "identifier": "Your email or phone number",
+      "identifier": "Navê te yê bikarhêner ê Signalê",
       "selectHub": "Select your organization",
       "submit": "Start recovery",
       "submitting": "Starting…",
@@ -3812,11 +3813,9 @@
   "signalNotifications": {
     "timer7Days": "7 days",
     "register": "Register",
-    "phoneNumber": "Phone number",
-    "usernamePlaceholder": "@username",
-    "contactTypeLabel": "Cure",
+    "usernamePlaceholder": "name.01",
     "timer30Days": "30 days",
-    "username": "Username",
+    "username": "Navê bikarhêner",
     "contactActive": "Çalak",
     "alertEvents": "Activity alerts",
     "alertNewDevice": "New device linked",
@@ -3836,15 +3835,19 @@
     "lastVerified": "Last verified",
     "noContactWarning": "No Signal contact registered",
     "notConfigured": "Signal not configured",
-    "phonePlaceholder": "+1 555 000 0000",
     "privacyNote": "Only a hash of your contact info is stored",
-    "registerHelp": "Register your Signal contact to receive notifications",
+    "registerHelp": "Ji bo wergirtina agahdariyan navê xwe yê bikarhêner ê Signalê tomar bike.",
     "timer1Day": "1 day",
     "timerOff": "Off",
     "title": "Signal Notifications",
     "useSignalAlerts": "Use Signal alerts",
     "useSignalAlertsHelp": "Receive security alerts via Signal",
     "yourContact": "Your contact"
+  },
+  "signalUsername": {
+    "howToSet": "Ji bo danîna navê bikarhêner, Signalê veke, here Settings, profîla xwe û Username.",
+    "invalid": "Navekî bikarhêner ê Signalê binivîse, wek name.01. Hejmarên telefonê nayên qebûlkirin.",
+    "keepNumberHidden": "Hejmara xwe veşartî bihêle: di Signalê de Settings, Privacy, Phone Number veke û “Who can see my number” (kî dikare hejmara min bibîne) li ser “Nobody” (tu kes) bihêle."
   },
   "conversation": {
     "title": "Gotûbêj",
@@ -4975,6 +4978,7 @@
   },
   "_same_as_en": [
     "channelAssignments.hub",
+    "signalNotifications.usernamePlaceholder",
     "userProfile.channelTelegram"
   ],
   "testTools": {
