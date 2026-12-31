@@ -4,6 +4,7 @@ import type {
   SignalRegistrationState,
   SignalAccountInfo,
 } from '@protocol/schemas/setup'
+import { notifierRegisterResponseSchema } from '@protocol/schemas/signal-notification'
 import type {
   SignalIdentityRecord,
   SignalQueueStats,
@@ -12,7 +13,7 @@ import type {
   SidecarTokenResponse,
   NotifierRegisterPayload,
 } from '@protocol/schemas/signal-notification'
-import type { ConnectionTestResponse, HmacKeyResponse, OkResponse, SecurityPrefsPatch, SecurityPrefsResponse, SignalRegisterBody, SignalUnregisterBody, SignalVerifyBody } from '@protocol/schemas'
+import type { ConnectionTestResponse, OkResponse, SecurityPrefsPatch, SecurityPrefsResponse, SignalRegisterBody, SignalUnregisterBody, SignalVerifyBody } from '@protocol/schemas'
 
 export type { SignalRegistrationState }
 export type { SignalAccountInfo }
@@ -88,72 +89,47 @@ export async function getSignalSidecarToken() {
   })
 }
 
-/** Body of the sidecar's `POST /api/register-client` — the one place plaintext is allowed to go. */
-type SidecarRegisterBody = Pick<NotifierRegisterPayload, 'plaintextIdentifier' | 'identifierType'> & {
-  token: string
-}
-
 /**
- * Hand the plaintext identifier to the sidecar — never to the app server. The
- * app server only ever holds the HMAC hash and an HPKE ciphertext of it.
+ * Hand the plaintext identifier to the sidecar — never to the app server — and
+ * return the hash it issues, which is all the app server gets to hold.
  *
  * The app's session credentials are deliberately NOT attached: the sidecar
  * authenticates this call by `token` alone, and the app's `Authorization` header
  * has no business reaching a different service. Goes through `netFetch`, so a
  * packaged build still only reaches an origin the Rust allowlist permits.
  */
-async function postToSidecar(sidecarUrl: string, body: SidecarRegisterBody): Promise<void> {
+async function postToSidecar(sidecarUrl: string, body: NotifierRegisterPayload): Promise<string> {
   const res = await netFetch(`${sidecarUrl.replace(/\/+$/, '')}/api/register-client`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
   })
   if (!res.ok) throw new ApiError(res.status, await res.text())
+  return notifierRegisterResponseSchema.parse(await res.json()).identifierHash
 }
 
 /**
- * Register a Signal contact so that it either ends up registered everywhere or
- * nowhere.
+ * Register a Signal contact: with the sidecar first, which alone can hash the
+ * identifier, then with the app server under the hash it issued.
  *
- * 1. Store the hash + ciphertext on the app server (the sidecar token is bound to
- *    that stored hash, so this has to come first).
- * 2. Get a sidecar token and register the plaintext with the sidecar directly.
- *
- * If step 2 fails for any reason, step 1 is rolled back. Leaving the hash stored
- * would show a contact as "registered" that the sidecar cannot deliver to. If the
- * rollback itself fails the error says so, because the caller is then looking at
- * exactly that half-registered state and must not treat it as a clean failure.
+ * A failure at any step leaves the app server as it was. A registration the app
+ * server never confirms is deleted by the sidecar, so there is nothing to undo.
  */
 export async function registerSignalContactEverywhere(
-  contact: SignalContactRegistration,
+  contact: Omit<SignalContactRegistration, 'identifierHash'>,
   plaintextIdentifier: string,
 ): Promise<void> {
-  await registerSignalContact(contact)
-  try {
-    const { token, sidecarUrl } = await getSignalSidecarToken()
-    await postToSidecar(sidecarUrl, {
-      token,
-      plaintextIdentifier,
-      identifierType: contact.identifierType,
-    })
-  } catch (err) {
-    try {
-      await deleteSignalContact()
-    } catch (rollbackErr) {
-      throw new Error('Signal registration failed and could not be rolled back', {
-        cause: new AggregateError([err, rollbackErr]),
-      })
-    }
-    throw err
-  }
+  const { token, sidecarUrl } = await getSignalSidecarToken()
+  const identifierHash = await postToSidecar(sidecarUrl, {
+    token,
+    plaintextIdentifier,
+    identifierType: contact.identifierType,
+  })
+  await registerSignalContact({ ...contact, identifierHash })
 }
 
 export async function deleteSignalContact() {
   return request<null>('/signal-notification/contact', { method: 'DELETE' })
-}
-
-export async function getSignalHmacKey() {
-  return request<HmacKeyResponse>('/signal-notification/hmac-key')
 }
 
 export async function getSecurityPrefs() {

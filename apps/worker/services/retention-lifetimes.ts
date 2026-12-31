@@ -98,6 +98,8 @@ export const TABLE_LIFETIMES: Record<string, Lifetime> = {
   subscribers: category('identities'),
   blast_deliveries: child('blasts', 'subscribers'),
   user_signal_contacts: owned('user'),
+  // An opaque hash the notifier still has to delete, for a contact row that is already gone (#2137).
+  signal_contact_unregistrations: ttl('periodic cleanup: deleted once the notifier has deleted the identifier'),
   messaging_suppressions: owned('platform'),
   messaging_suppression_identifiers: child('messaging_suppressions'),
 

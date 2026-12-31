@@ -31,10 +31,9 @@
  * does not exist" for any /v2/send in that state, so those scenarios cannot pass without
  * either a provisioned test account or a delivery mock. See feature file comments.
  */
-import { createHmac } from 'node:crypto'
 import { expect } from '@playwright/test'
 import { Given, When, Then, getState, setState } from './fixtures'
-import { ADMIN_SEED, apiGet, apiPost, apiPut, createUserViaApi } from '../../api-helpers'
+import { ADMIN_SEED, apiPost, apiPut, createUserViaApi } from '../../api-helpers'
 
 // ── Constants ────────────────────────────────────────────────────────
 
@@ -150,31 +149,46 @@ async function notifierHealth(
 
 /**
  * Register a Signal contact end-to-end through the real app→sidecar flow:
- *  1. GET the per-user HMAC key from the app (so the identifier is hashed the way a
- *     real client would, never exposing plaintext to the app).
- *  2. PUT the (hash-only, zero-knowledge) contact record to the app.
- *  3. POST for a short-lived, HMAC-signed sidecar registration token — this exercises
+ *  1. POST for a short-lived, HMAC-signed sidecar registration token — this exercises
  *     the real apps/worker/services/user-notifications.ts issueRegistrationToken path.
- *  4. POST that token straight to the sidecar's POST /api/register-client, which is
- *     where the plaintext identifier is actually handed over (app never sees it).
+ *  2. POST that token straight to the sidecar's POST /api/register-client, which is
+ *     where the plaintext identifier is actually handed over (app never sees it). The
+ *     sidecar answers with the hash it issued.
+ *  3. PUT the (hash-only, zero-knowledge) contact record to the app, which confirms the
+ *     hash with the sidecar.
  *
  * Applies the token against SIGNAL_NOTIFIER_URL (this test process's own reachable
  * sidecar address) rather than the app-returned sidecarUrl, which in CI/docker is the
  * compose-internal hostname (http://signal-notifier:3100) the app itself uses for
  * server-to-server calls and that this host-side test process cannot resolve.
  */
-async function registerSignalContact(
+export async function registerSignalContact(
   request: import('@playwright/test').APIRequestContext,
   phoneNumber: string,
   seed: string,
 ): Promise<string> {
-  const { status: hmacStatus, data: hmacData } = await apiGet<{ hmacKey: string }>(
+  const { status: tokenStatus, data: tokenData } = await apiPost<{ token: string; sidecarUrl: string }>(
     request,
-    '/signal-notification/hmac-key',
+    '/signal-notification/contact/sidecar-token',
+    {},
     seed,
   )
-  expect(hmacStatus, 'GET /signal-notification/hmac-key must succeed to register a Signal contact').toBe(200)
-  const identifierHash = createHmac('sha256', hmacData.hmacKey).update(phoneNumber).digest('hex')
+  expect(tokenStatus, 'POST /signal-notification/contact/sidecar-token must succeed to mint a sidecar registration token').toBe(200)
+
+  const { status: registerStatus, data: registered } = await notifierPost<{ identifierHash: string }>(
+    request,
+    '/register-client',
+    { token: tokenData.token, plaintextIdentifier: phoneNumber, identifierType: 'phone' },
+    false, // /register-client is token-verified, not bearer-authenticated
+  )
+  assertSidecarReachable(registerStatus, 'registering a contact via POST /api/register-client')
+  if (registerStatus !== 200 || !registered) {
+    throw new Error(
+      `POST /api/register-client returned ${registerStatus} for a token freshly issued by ` +
+        'the app — this is a real registration failure, not a sidecar-unreachable condition.',
+    )
+  }
+  const { identifierHash } = registered
 
   const { status: putStatus } = await apiPut(
     request,
@@ -189,31 +203,8 @@ async function registerSignalContact(
   )
   expect(putStatus, 'PUT /signal-notification/contact must succeed to register a Signal contact').toBe(200)
 
-  const { status: tokenStatus, data: tokenData } = await apiPost<{ token: string; sidecarUrl: string }>(
-    request,
-    '/signal-notification/contact/sidecar-token',
-    {},
-    seed,
-  )
-  expect(tokenStatus, 'POST /signal-notification/contact/sidecar-token must succeed to mint a sidecar registration token').toBe(200)
-
-  const { status: registerStatus } = await notifierPost(
-    request,
-    '/register-client',
-    { token: tokenData.token, plaintextIdentifier: phoneNumber, identifierType: 'phone' },
-    false, // /register-client is token-verified, not bearer-authenticated
-  )
-  assertSidecarReachable(registerStatus, 'registering a contact via POST /api/register-client')
-  if (registerStatus !== 200) {
-    throw new Error(
-      `POST /api/register-client returned ${registerStatus} for a token freshly issued by ` +
-        'the app — this is a real registration failure, not a sidecar-unreachable condition.',
-    )
-  }
-
-  // The token signs whatever hash the user's one contact row holds when it is
-  // issued. Without this, a registration filed under another hash goes unnoticed
-  // and "an unregistered contact receives nothing" holds for a contact that never was.
+  // Without this, "an unregistered contact receives nothing" would also hold for a
+  // contact the sidecar never kept.
   const { status: checkStatus, data: checkData } = await notifierRequest<{ registered: boolean }>(
     request,
     'get',

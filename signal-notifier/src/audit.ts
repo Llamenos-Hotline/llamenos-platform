@@ -2,6 +2,7 @@ import { lt } from 'drizzle-orm'
 import { signalAuditLog } from './db/schema'
 import type { Db } from './db/connection'
 import type { NotifyFailureCode } from './signal-client'
+import { startSweep } from './sweep'
 
 export type AuditAction =
   | 'register'
@@ -9,13 +10,14 @@ export type AuditAction =
   | 'notify'
   | 'notify_failed'
   | 'lookup'
+  | 'match'
   | 'rate_limited'
 
 /** The only failure reasons the audit log can hold. No free text (#2138). */
 export type AuditErrorCode = 'not_found' | 'unclassified' | NotifyFailureCode
 
 /** The route a rate-limit refusal happened on. The caller's address is never recorded. */
-export type AuditRoute = 'register' | 'check' | 'unregister' | 'notify'
+export type AuditRoute = 'register' | 'confirm' | 'match' | 'check' | 'unregister' | 'notify'
 
 export interface AuditEntry {
   action: AuditAction
@@ -59,18 +61,7 @@ export class AuditLogger {
     return deleted.length
   }
 
-  /**
-   * Sweep now and then on an interval. Returns a stop function. A failed sweep
-   * is logged by class only and retried next tick; it never takes the process down.
-   */
   startSweep(intervalMs: number = AUDIT_SWEEP_INTERVAL_MS): () => void {
-    const run = () =>
-      this.sweepExpired().catch((err) => {
-        console.error('[signal-notifier] audit retention sweep failed:', err instanceof Error ? err.name : 'error')
-      })
-    void run()
-    const timer = setInterval(run, intervalMs)
-    timer.unref()
-    return () => clearInterval(timer)
+    return startSweep('audit retention', () => this.sweepExpired(), intervalMs)
   }
 }

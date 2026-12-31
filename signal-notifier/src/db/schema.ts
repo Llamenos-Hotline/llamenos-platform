@@ -1,9 +1,11 @@
-import { pgTable, text, bigint, timestamp } from 'drizzle-orm/pg-core'
+import { pgTable, text, bigint, boolean, timestamp } from 'drizzle-orm/pg-core'
 
-export const signalIdentifiers = pgTable('signal_identifiers', {
-  hash: text('hash').primaryKey(),
+export const signalContacts = pgTable('signal_contacts', {
+  identifierHash: text('identifier_hash').primaryKey(),
   ciphertext: text('ciphertext').notNull(),
   type: text('type', { enum: ['phone', 'username'] }).notNull(),
+  /** False until the app server has stored the hash; a row nobody confirms is swept. */
+  confirmed: boolean('confirmed').notNull().default(false),
   createdAt: bigint('created_at', { mode: 'number' }).notNull(),
 })
 

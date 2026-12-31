@@ -7,7 +7,6 @@
  * enter one start from a session seeded with a known code. The server hashes it
  * with its own secret, and `POST /initiate/verify` checks it for real.
  */
-import { createHmac } from 'node:crypto'
 import { expect, type APIRequestContext } from '@playwright/test'
 import { ed25519 } from '@noble/curves/ed25519.js'
 import { SIGCHAIN_GENESIS_SEQ } from '@protocol/schemas/sigchain'
@@ -21,7 +20,6 @@ import {
   addHubMemberViaApi,
   apiGet,
   apiPost,
-  apiPut,
   createUserViaApi,
   devPost,
   generateTestKeypair,
@@ -30,6 +28,7 @@ import {
   simulatedClientIp,
   updateUserViaApi,
 } from '../../api-helpers'
+import { registerSignalContact } from './signal-notification.steps'
 import { harnessClientHeaders } from '../../dev-surface-secret'
 import { TestDB } from '../../db-helpers'
 
@@ -81,33 +80,16 @@ async function publicGet(request: APIRequestContext, path: string): Promise<Json
 
 // ── Starting a recovery ─────────────────────────────────────────────
 
-/**
- * Register a Signal contact the way a client does: hash the normalized number
- * with the key the server derives for this user, and send only the hash.
- */
-async function registerSignalContact(request: APIRequestContext, seedHex: string, number: string): Promise<void> {
-  const { status, data } = await apiGet<{ hmacKey: string }>(request, '/signal-notification/hmac-key', seedHex)
-  expect(status).toBe(200)
-  const identifierHash = createHmac('sha256', data.hmacKey).update(number.replace(/[\s().-]/g, '')).digest('hex')
-  const put = await apiPut(request, '/signal-notification/contact', {
-    identifierHash,
-    identifierCiphertext: `ciphertext-${identifierHash.slice(0, 8)}`,
-    identifierEnvelope: [{ recipientPubkey: '00'.repeat(32), encryptedKey: 'envelope' }],
-    identifierType: 'phone',
-  }, seedHex)
-  expect(put.status).toBe(200)
-}
-
 Given('a member of the hub who registered the Signal contact {string}', async ({ request, world }, number: string) => {
   const person = await createUserViaApi(request)
   await addHubMemberViaApi(request, hubOf(world), person.pubkey)
-  await registerSignalContact(request, person.seedHex, number)
+  await registerSignalContact(request, number, person.seedHex)
   getS(world).person = person
 })
 
 Given('someone outside the hub who registered the Signal contact {string}', async ({ request, world }, number: string) => {
   const person = await createUserViaApi(request)
-  await registerSignalContact(request, person.seedHex, number)
+  await registerSignalContact(request, number, person.seedHex)
   getS(world).person = person
 })
 

@@ -1,5 +1,5 @@
 /**
- * Normalize a Signal identifier before hashing.
+ * Normalize a Signal identifier, so one person's is stored and compared in one form.
  *
  * Phone numbers: strip whitespace and dashes, ensure leading +.
  * Usernames: lowercase, strip leading @ if present.

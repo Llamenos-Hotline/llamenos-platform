@@ -134,6 +134,7 @@ function serviceDeps(): TaskSchedulerServiceDeps {
     hubShred: { __svc: 'hubShred' } as never,
     callsService: { __svc: 'calls' } as never,
     activeShiftsService: { __svc: 'activeShifts' } as never,
+    userNotifications: { __svc: 'userNotifications' } as never,
     incidents: { __svc: 'incidents', setNotifier: vi.fn() } as never,
   }
 }
@@ -268,6 +269,7 @@ describe('TaskScheduler', () => {
         ttlCleanupService: d.ttlCleanupService,
         rateLimitService: d.rateLimitService,
         sealedFilesService: d.sealedFilesService,
+        userNotifications: d.userNotifications,
       })
     })
 

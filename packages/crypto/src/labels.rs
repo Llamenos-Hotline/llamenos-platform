@@ -368,6 +368,13 @@ pub const LABEL_MESSAGING_SECRETS_SEAL: &str = "llamenos:messaging-secrets-seal:
 /// Server seal of a Signal/A2P registration's stored value (#3620).
 pub const LABEL_PROVIDER_REGISTRATION_SEAL: &str = "llamenos:provider-registration-seal:v1";
 
+/// HKDF info of the AES-256-GCM key the signal-notifier stores Signal identifiers under (#2137).
+/// Derived from the notifier's own at-rest secret, which the app server never holds.
+pub const LABEL_SIGNAL_NOTIFIER_STORE_KEY: &str = "llamenos:signal-notifier-store-key:v1";
+/// HKDF info of the HMAC key the signal-notifier hashes Signal identifiers with (#2137), from the
+/// same secret. The app server stores the hash and holds nothing it could be recomputed from.
+pub const LABEL_SIGNAL_NOTIFIER_HANDLE_KEY: &str = "llamenos:signal-notifier-handle-key:v1";
+
 /// Per-hub messaging-thread key derivation — HKDF info = `label:hubId` (or `label:global` for
 /// the hub-less webhook path). Derives the HMAC key behind a conversation's contact hash from
 /// the file-only MESSAGING_HASH_KEY, so one hub's thread hashes cannot be compared with another's.
@@ -857,6 +864,10 @@ pub const LABEL_REGISTRY: &[&str] = &[
     LABEL_MESSAGING_SECRETS_SEAL, // 143
     // 144: Server seal of a Signal/A2P registration's stored value (#3620)
     LABEL_PROVIDER_REGISTRATION_SEAL, // 144
+    // 145: Signal-notifier identifier store encryption key (#2137)
+    LABEL_SIGNAL_NOTIFIER_STORE_KEY, // 145
+    // 146: Signal-notifier identifier hash key (#2137)
+    LABEL_SIGNAL_NOTIFIER_HANDLE_KEY, // 146
 ];
 
 /// Look up a label string by its registry index.

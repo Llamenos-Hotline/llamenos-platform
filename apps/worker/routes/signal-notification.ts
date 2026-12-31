@@ -4,7 +4,7 @@
  * GET    /api/signal-notification/contact         — get own contact (ciphertext + envelope)
  * PUT    /api/signal-notification/contact         — register / update contact
  * DELETE /api/signal-notification/contact         — unregister contact
- * GET    /api/signal-notification/hmac-key        — get per-user HMAC key
+ * POST   /api/signal-notification/contact/sidecar-token — authorize one registration with the sidecar
  * GET    /api/signal-notification/security-prefs  — get security prefs
  * PATCH  /api/signal-notification/security-prefs  — update security prefs
  * POST   /api/signal-notification/digest/run      — trigger digest (admin only)
@@ -18,7 +18,6 @@ import { okResponseSchema } from '@protocol/schemas/common'
 import {
   signalContactRegistrationSchema,
   signalContactRecordSchema,
-  hmacKeyResponseSchema,
   securityPrefsPatchSchema,
   digestRunBodySchema,
   securityPrefsResponseSchema,
@@ -71,16 +70,18 @@ signalNotificationRoutes.put('/contact',
     tags: ['Signal Notifications'],
     summary: 'Register or update Signal contact',
     description:
-      'The client hashes the Signal identifier locally using the per-user HMAC key ' +
-      '(fetched from GET /hmac-key) and sends only the hash + encrypted ciphertext. ' +
-      'The plaintext is sent separately to the sidecar POST /api/register endpoint ' +
-      'via the app server proxy.',
+      'The client registers the identifier with the sidecar first (POST /contact/sidecar-token, ' +
+      'then POST {sidecarUrl}/api/register-client), and sends here the hash the sidecar issued ' +
+      'and the encrypted identifier. The app server never sees the plaintext, and cannot ' +
+      'compute the hash. A contact this one replaces is unregistered from the sidecar, at once ' +
+      'or, if the sidecar cannot be reached, as soon as it can.',
     responses: {
       200: {
         description: 'Contact registered',
         content: { 'application/json': { schema: resolver(okResponseSchema) } },
       },
-      502: { description: 'Sidecar registration failed' },
+      409: { description: 'The sidecar did not issue this hash, or its registration expired' },
+      502: { description: 'The sidecar could not be reached to confirm the contact; the old one is kept' },
       ...authErrors,
     },
   }),
@@ -90,14 +91,14 @@ signalNotificationRoutes.put('/contact',
     const services = c.get('services')
     const body = c.req.valid('json')
 
-    // Store the encrypted contact in the main DB (zero-knowledge: no plaintext)
-    await services.signalContacts.upsert({
+    const stored = await services.userNotifications.registerContact({
       userPubkey: pubkey,
       identifierHash: body.identifierHash,
       identifierCiphertext: body.identifierCiphertext,
       identifierEnvelope: body.identifierEnvelope,
       identifierType: body.identifierType,
     })
+    if (!stored) return c.json({ error: 'Signal contact is not registered with the notifier' }, 409)
 
     return c.json({ ok: true })
   }
@@ -116,7 +117,8 @@ signalNotificationRoutes.post('/contact/sidecar-token',
     description:
       'Returns a short-lived HMAC-signed token (5 min) and the sidecar URL. ' +
       'The client calls POST {sidecarUrl}/api/register-client directly with the token ' +
-      'and plaintext identifier. The app server never sees the plaintext.',
+      'and plaintext identifier, and stores the hash it answers with through PUT /contact. ' +
+      'The app server never sees the plaintext.',
     responses: {
       200: {
         description: 'Token issued',
@@ -126,15 +128,9 @@ signalNotificationRoutes.post('/contact/sidecar-token',
     },
   }),
   async (c) => {
-    const pubkey = c.get('pubkey')
     const services = c.get('services')
 
-    const contact = await services.signalContacts.findByUser(pubkey)
-    if (!contact) {
-      return c.json({ error: 'No Signal contact registered for this user' }, 400)
-    }
-
-    const token = services.userNotifications.issueRegistrationToken(contact.identifierHash)
+    const token = services.userNotifications.issueRegistrationToken()
     const sidecarUrl = services.userNotifications.getSidecarUrl()
 
     return c.json({ token, sidecarUrl })
@@ -149,6 +145,9 @@ signalNotificationRoutes.delete('/contact',
   describeRoute({
     tags: ['Signal Notifications'],
     summary: 'Unregister Signal contact',
+    description:
+      'The sidecar deletes the identifier at once or, if it cannot be reached, as soon as it ' +
+      'can: the server keeps the hash and retries until it has.',
     responses: {
       204: { description: 'Contact removed' },
       ...authErrors,
@@ -158,39 +157,8 @@ signalNotificationRoutes.delete('/contact',
     const pubkey = c.get('pubkey')
     const services = c.get('services')
 
-    // Fetch before deleting so we can unregister from sidecar
-    const contact = await services.signalContacts.findByUser(pubkey)
-    if (contact) {
-      await services.userNotifications.unregisterFromSidecar(contact.identifierHash)
-    }
-
-    await services.signalContacts.deleteByUser(pubkey)
+    await services.userNotifications.removeContact(pubkey)
     return c.body(null, 204)
-  }
-)
-
-// ---------------------------------------------------------------------------
-// GET /hmac-key — return per-user HMAC key for client-side hashing
-// ---------------------------------------------------------------------------
-
-signalNotificationRoutes.get('/hmac-key',
-  describeRoute({
-    tags: ['Signal Notifications'],
-    summary: 'Get per-user HMAC key for client-side identifier hashing',
-    responses: {
-      200: {
-        description: 'HMAC key (hex)',
-        content: { 'application/json': { schema: resolver(hmacKeyResponseSchema) } },
-      },
-      ...authErrors,
-    },
-  }),
-  async (c) => {
-    const pubkey = c.get('pubkey')
-    const services = c.get('services')
-
-    const hmacKey = services.signalContacts.getPerUserHmacKey(pubkey)
-    return c.json({ hmacKey })
   }
 )
 

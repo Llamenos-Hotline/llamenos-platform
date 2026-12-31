@@ -53,6 +53,13 @@ The index is the label's pinned identity. A new label is appended at the **end**
 | `HKDF_CONTEXT_EXPORT` | `llamenos:export` | Export encryption context |
 | `LABEL_HUB_EVENT` | `llamenos:hub-event` | Hub event HKDF derivation from hub key |
 
+The signal-notifier derives both of its keys from its own at-rest secret, which the app server does not hold: HKDF-SHA256 with `HKDF_SALT` as the salt and one of these as `info`.
+
+| Constant | Value | Purpose |
+|----------|-------|---------|
+| `LABEL_SIGNAL_NOTIFIER_STORE_KEY` | `llamenos:signal-notifier-store-key:v1` | Key that encrypts Signal identifiers at rest |
+| `LABEL_SIGNAL_NOTIFIER_HANDLE_KEY` | `llamenos:signal-notifier-handle-key:v1` | HMAC-SHA256 key for the `identifierHash` issued to the app server, over a fresh 32-byte nonce (not kept) ‖ the normalized identifier |
+
 #### ECDH Key Agreement
 
 | Constant | Value | Purpose |

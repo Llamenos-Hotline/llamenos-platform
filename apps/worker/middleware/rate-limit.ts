@@ -13,7 +13,7 @@ import { createLogger } from '../lib/logger'
 // leaf-free: routes/metrics reaches @llamenos/crypto/ffi through middleware/auth,
 // and non-Bun unit harnesses use the existing ffi test alias (#1127).
 import { getClientIp } from '../lib/client-ip'
-import { hashIP } from '../lib/ip-hash'
+import { hashRateLimitClient } from '../lib/ip-hash'
 import { devSurfaceRequestAuthorized } from '../lib/dev-surfaces'
 import { recordRateLimitFailOpen } from '../routes/metrics'
 
@@ -82,8 +82,8 @@ export function rateLimit(tier: RateLimitTier): MiddlewareHandler<AppEnv> {
     }
 
     // Determine key: IP-based for strict/webhook/poll, pubkey-based for write/read.
-    // The key is stored in api_rate_limits, so an address goes in only as hashIP's
-    // keyed HMAC, as in the in-route limiters (lib/route-rate-limit.ts).
+    // The key is stored in api_rate_limits, so an address goes in only as a
+    // keyed HMAC, one per IPv6 /64, as in the in-route limiters (lib/route-rate-limit.ts).
     // getClientIp() only honors X-Forwarded-For/X-Real-IP when
     // TRUST_PROXY_HEADERS=true (operator confirms a reverse proxy sets
     // them, and strips the ones it does not set); otherwise it falls back
@@ -96,7 +96,7 @@ export function rateLimit(tier: RateLimitTier): MiddlewareHandler<AppEnv> {
     // supposed to be subject to (issue #1127).
     let identifier: string | undefined
     if (tier === 'strict' || tier === 'webhook' || tier === 'poll') {
-      identifier = hashIP(getClientIp(c.req.raw), c.env.HMAC_SECRET)
+      identifier = hashRateLimitClient(getClientIp(c.req.raw), c.env.HMAC_SECRET)
     } else {
       identifier = c.get('pubkey')
       if (!identifier) {

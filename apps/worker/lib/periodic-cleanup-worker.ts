@@ -14,6 +14,7 @@ import type { IdentityService } from '../services/identity'
 import type { SealedFilesService } from '../services/sealed-files'
 import type { TtlCleanupService } from '../services/ttl-cleanup'
 import type { RateLimitService } from '../services/rate-limits'
+import type { UserNotificationsService } from '../services/user-notifications'
 import { createLogger } from './logger'
 import { trackWorkerTick, WORKER_TICK_INTERVAL_MS } from '../metrics/worker-liveness'
 
@@ -31,6 +32,8 @@ export interface PeriodicCleanupWorkerOpts {
   rateLimitService: RateLimitService
   /** Collects stale uploads and finishes half-done file deletions (#3245). */
   sealedFilesService: Pick<SealedFilesService, 'collect'>
+  /** Has the Signal notifier delete identifiers it could not delete at the time (#2137). */
+  userNotifications: Pick<UserNotificationsService, 'retryUnregistrations'>
 }
 
 let intervalId: ReturnType<typeof setInterval> | null = null
@@ -64,6 +67,13 @@ export async function runPeriodicCleanup(opts: PeriodicCleanupWorkerOpts): Promi
     if (result.stale + result.resumed + result.orphaned > 0) logger.info('Sealed file collection pass complete', result)
   } catch (err) {
     logger.error('Sealed file collection failed', { error: err })
+  }
+
+  try {
+    const result = await opts.userNotifications.retryUnregistrations()
+    if (result.unregistered + result.failed > 0) logger.info('Signal contact unregistration pass complete', result)
+  } catch (err) {
+    logger.error('Signal contact unregistration pass failed', { error: err })
   }
 
   try {

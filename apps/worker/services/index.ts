@@ -178,7 +178,7 @@ export function createServices(db: Database, opts?: ServicesOpts): Services {
 
   const conversations = new ConversationsService(db, opts?.serverKek)
   const firehose = new FirehoseService(db)
-  const signalContacts = new SignalContactsService(db, opts?.hmacSecret ?? '')
+  const signalContacts = new SignalContactsService(db)
   const securityPrefs = new SecurityPrefsService(db)
   const userNotifications = new UserNotificationsService(signalContacts, securityPrefs, audit, {
     notifierUrl: opts?.notifierUrl ?? '',
@@ -315,6 +315,7 @@ export function schedulerServiceDeps(services: Services): TaskSchedulerServiceDe
     hubShred: services.hubShred,
     callsService: services.calls,
     activeShiftsService: services.activeShifts,
+    userNotifications: services.userNotifications,
     incidents: services.incidents,
     sealedFilesService: services.sealedFiles,
   }

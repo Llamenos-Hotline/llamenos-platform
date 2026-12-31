@@ -225,6 +225,7 @@ All domain separation labels are defined in `packages/protocol/crypto-labels.jso
 | 80 | SAS emoji (EP02) | `LABEL_SAS_DERIVE` |
 | 85–87 | Org structure encryption | `LABEL_TEAM_ENCRYPT`, `LABEL_TAG_ENCRYPT`, `LABEL_ENTITY_TYPE_DEFINITION` |
 | 137 | Erased-actor marker | `HMAC_ERASED_ACTOR_PREFIX` (server-keyed HMAC of a deleted account's pubkey, so it stays erased) |
+| 145–146 | Signal notifier | `LABEL_SIGNAL_NOTIFIER_STORE_KEY`, `LABEL_SIGNAL_NOTIFIER_HANDLE_KEY` (derived from the notifier's own at-rest secret; the app server cannot compute or open either) |
 
 **Rule**: Never use raw string literals for crypto contexts. Always use the generated label constants.
 

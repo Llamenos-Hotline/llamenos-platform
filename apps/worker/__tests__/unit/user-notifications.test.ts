@@ -129,21 +129,21 @@ describe('issueRegistrationToken', () => {
       { log: vi.fn() } as never,
       { ...config, tokenSecret: '' },
     )
-    expect(() => svc.issueRegistrationToken('hash123')).toThrow(/NOTIFIER_TOKEN_SECRET/)
+    expect(() => svc.issueRegistrationToken()).toThrow(/NOTIFIER_TOKEN_SECRET/)
   })
 
   it('produces a payload.signature format', () => {
     const svc = makeService()
-    const token = svc.issueRegistrationToken('hash123')
+    const token = svc.issueRegistrationToken()
     expect(token).toMatch(/^[A-Za-z0-9_-]+\.[a-f0-9]+$/)
   })
 
-  it('payload contains identifierHash and expiresAt', () => {
+  it('payload says when it expires, and nothing about the identifier', () => {
     const svc = makeService()
-    const token = svc.issueRegistrationToken('hash-abc')
+    const token = svc.issueRegistrationToken()
     const [payloadB64] = token.split('.')
     const payload = JSON.parse(Buffer.from(payloadB64, 'base64url').toString())
-    expect(payload.identifierHash).toBe('hash-abc')
+    expect(Object.keys(payload)).toEqual(['expiresAt'])
     expect(payload.expiresAt).toBeGreaterThan(Date.now())
     // Expiry should be ~5 minutes from now
     expect(payload.expiresAt).toBeLessThanOrEqual(Date.now() + 5 * 60 * 1000 + 1000)
@@ -151,7 +151,7 @@ describe('issueRegistrationToken', () => {
 
   it('HMAC signature validates with the shared secret', () => {
     const svc = makeService()
-    const token = svc.issueRegistrationToken('hash-xyz')
+    const token = svc.issueRegistrationToken()
     const [payloadB64, sig] = token.split('.')
     const expected = createHmac('sha256', config.tokenSecret)
       .update(payloadB64)
@@ -159,27 +159,74 @@ describe('issueRegistrationToken', () => {
     expect(sig).toBe(expected)
   })
 
-  it('different identifierHashes produce different tokens', () => {
-    const svc = makeService()
-    const t1 = svc.issueRegistrationToken('hash-a')
-    const t2 = svc.issueRegistrationToken('hash-b')
-    expect(t1).not.toBe(t2)
-  })
-
   it('tampered payload fails HMAC verification', () => {
     const svc = makeService()
-    const token = svc.issueRegistrationToken('legit-hash')
+    const token = svc.issueRegistrationToken()
     const [_payloadB64, sig] = token.split('.')
 
     // Tamper with payload
     const fakePayload = Buffer.from(
-      JSON.stringify({ identifierHash: 'evil-hash', expiresAt: Date.now() + 999999999 }),
+      JSON.stringify({ expiresAt: Date.now() + 999999999 }),
     ).toString('base64url')
 
     const expectedSig = createHmac('sha256', config.tokenSecret)
       .update(fakePayload)
       .digest('hex')
     expect(sig).not.toBe(expectedSig) // original sig doesn't match tampered payload
+  })
+})
+
+// ---------------------------------------------------------------------------
+// registerContact: asking the sidecar to keep the registration.
+// What it does to the two databases is in integration-bun/signal-contact-lifecycle.test.ts.
+// ---------------------------------------------------------------------------
+
+describe('registerContact', () => {
+  const originalFetch = globalThis.fetch
+  afterEach(() => {
+    globalThis.fetch = originalFetch
+  })
+
+  function confirm(reply: () => Promise<Response>) {
+    const fetchMock = vi.fn(reply)
+    globalThis.fetch = fetchMock as unknown as typeof fetch
+    const contacts = {
+      reserve: vi.fn().mockResolvedValue(undefined),
+      store: vi.fn().mockResolvedValue({ stored: true, replaced: null }),
+      finishUnregistration: vi.fn().mockResolvedValue(undefined),
+    }
+    const svc = new UserNotificationsService(contacts as never, {} as never, {} as never, {
+      notifierUrl: 'http://localhost:3100/', notifierApiKey: 'test-key', tokenSecret: 'secret',
+    })
+    const result = svc.registerContact({
+      userPubkey: 'pk1', identifierHash: 'ab'.repeat(32), identifierCiphertext: 'c', identifierEnvelope: [], identifierType: 'phone',
+    })
+    return { result, fetchMock, contacts }
+  }
+
+  it('is true for a hash the sidecar issued, false for one it did not', async () => {
+    const { result, fetchMock } = confirm(async () => new Response('{"ok":true}', { status: 200 }))
+    expect(await result).toBe(true)
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit]
+    expect(String(url)).toBe(`http://localhost:3100/api/confirm/${'ab'.repeat(32)}`)
+    expect(init.method).toBe('POST')
+    expect(new Headers(init.headers).get('authorization')).toBe('Bearer test-key')
+
+    const refused = confirm(async () => new Response('{}', { status: 404 }))
+    expect(await refused.result).toBe(false)
+    expect(refused.contacts.store).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['fails', async () => new Response('{}', { status: 500 })],
+    ['is unreachable', async () => { throw new Error('connection refused') }],
+  ])('is a 502, not a "no", when the sidecar %s', async (_why, reply) => {
+    const { result, contacts } = confirm(reply)
+    await expect(result).rejects.toMatchObject({ status: 502 })
+    expect(contacts.store).not.toHaveBeenCalled()
+    // It may have been confirmed all the same, so its hash stays queued.
+    expect(contacts.reserve).toHaveBeenCalledWith('ab'.repeat(32))
+    expect(contacts.finishUnregistration).not.toHaveBeenCalled()
   })
 })
 
@@ -417,53 +464,48 @@ describe('sendAlert', () => {
 })
 
 // ---------------------------------------------------------------------------
-// unregisterFromSidecar
+// removeContact
 // ---------------------------------------------------------------------------
 
-describe('unregisterFromSidecar', () => {
-  beforeEach(() => {
-    vi.restoreAllMocks()
+describe('removeContact', () => {
+  const originalFetch = globalThis.fetch
+  afterEach(() => {
+    globalThis.fetch = originalFetch
   })
+
+  function remove(fetchMock: ReturnType<typeof vi.fn>) {
+    globalThis.fetch = fetchMock as unknown as typeof fetch
+    const contacts = {
+      release: vi.fn().mockResolvedValue('hash-abc'),
+      claimUnregistrations: vi.fn().mockResolvedValue(['hash-abc']),
+      finishUnregistration: vi.fn().mockResolvedValue(undefined),
+    }
+    const svc = new UserNotificationsService(contacts as never, {} as never, {} as never, {
+      notifierUrl: 'http://localhost:3100', notifierApiKey: 'test-key', tokenSecret: 'secret',
+    })
+    return { result: svc.removeContact('pk1'), contacts }
+  }
 
   it('sends DELETE request to sidecar with correct URL', async () => {
     const fetchMock = vi.fn().mockResolvedValue({ ok: true })
-    globalThis.fetch = fetchMock as unknown as typeof fetch
-
-    const svc = new UserNotificationsService(
-      {} as never,
-      {} as never,
-      {} as never,
-      {
-        notifierUrl: 'http://localhost:3100',
-        notifierApiKey: 'test-key',
-        tokenSecret: 'secret',
-      },
-    )
-
-    await svc.unregisterFromSidecar('hash-abc')
+    const { result, contacts } = remove(fetchMock)
+    await result
 
     expect(fetchMock).toHaveBeenCalledOnce()
     const [url, opts] = fetchMock.mock.calls[0]
     expect(url).toBe('http://localhost:3100/api/unregister/hash-abc')
     expect(opts.method).toBe('DELETE')
     expect(opts.headers.authorization).toBe('Bearer test-key')
+    expect(contacts.finishUnregistration).toHaveBeenCalledWith('hash-abc')
   })
 
-  it('does not throw on network error (best-effort)', async () => {
-    globalThis.fetch = vi.fn().mockRejectedValue(new Error('connection refused')) as unknown as typeof fetch
-
-    const svc = new UserNotificationsService(
-      {} as never,
-      {} as never,
-      {} as never,
-      {
-        notifierUrl: 'http://localhost:3100',
-        notifierApiKey: 'key',
-        tokenSecret: 'secret',
-      },
-    )
-
-    // Should not throw
-    await expect(svc.unregisterFromSidecar('hash-abc')).resolves.toBeUndefined()
+  it.each([
+    ['refuses', vi.fn().mockResolvedValue({ ok: false, status: 429 })],
+    ['cannot be reached', vi.fn().mockRejectedValue(new Error('connection refused'))],
+  ])('keeps the hash queued when the sidecar %s, because it may still hold the identifier', async (_, fetchMock) => {
+    const { result, contacts } = remove(fetchMock)
+    await result
+    expect(fetchMock).toHaveBeenCalledOnce()
+    expect(contacts.finishUnregistration).not.toHaveBeenCalled()
   })
 })

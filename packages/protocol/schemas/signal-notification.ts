@@ -39,7 +39,7 @@ export type SecurityPrefsPatch = z.infer<typeof securityPrefsPatchSchema>
 // ---------------------------------------------------------------------------
 
 export const signalContactRegistrationSchema = z.object({
-  /** HMAC hash of the normalized Signal identifier (phone/username) */
+  /** The opaque hash the signal-notifier issued when the client registered the identifier with it */
   identifierHash: z.string().min(64).max(64),
   /** Encrypted Signal identifier (ECIES envelope, hex) */
   identifierCiphertext: z.string().min(1),
@@ -69,26 +69,24 @@ export const notificationPayloadSchema = z.object({
 export type NotificationPayload = z.infer<typeof notificationPayloadSchema>
 
 // ---------------------------------------------------------------------------
-// Sidecar registration payload — app server → signal-notifier /register
+// Sidecar registration — client → signal-notifier POST /api/register-client
 // ---------------------------------------------------------------------------
 
 export const notifierRegisterPayloadSchema = z.object({
-  identifierHash: z.string().min(64).max(64),
-  plaintextIdentifier: z.string().min(1),
+  /** From POST /signal-notification/contact/sidecar-token */
+  token: z.string().min(1),
+  plaintextIdentifier: z.string().min(1).max(256),
   identifierType: z.enum(['phone', 'username']),
 })
 
 export type NotifierRegisterPayload = z.infer<typeof notifierRegisterPayloadSchema>
 
-// ---------------------------------------------------------------------------
-// HMAC key response — returned to the client so it can hash locally before sending
-// ---------------------------------------------------------------------------
-
-export const hmacKeyResponseSchema = z.object({
-  hmacKey: z.string().min(1),
+/** The notifier hashes under a key only it holds, so the hash comes from its answer. */
+export const notifierRegisterResponseSchema = z.object({
+  identifierHash: z.string().min(64).max(64),
 })
 
-export type HmacKeyResponse = z.infer<typeof hmacKeyResponseSchema>
+export type NotifierRegisterResponse = z.infer<typeof notifierRegisterResponseSchema>
 
 // ---------------------------------------------------------------------------
 // Signal identity record — returned by GET /messaging/signal/identities

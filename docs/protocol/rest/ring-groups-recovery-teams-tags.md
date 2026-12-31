@@ -49,8 +49,10 @@ Social recovery with Shamir secret sharing. This is the **only** specification o
 POST /api/recovery-group/initiate
 Body: { "hubId": uuid, "userIdentifier": string, "newDevicePubkey": hex64 }
 Response: { "sessionId": uuid, "verificationSent": boolean }
-Rate limit: 10/5min per IP. The response shape is identical whether or not the
-user exists (anti-enumeration).
+Rate limit: 10/5min per IP. The response is identical whether or not the user
+exists (anti-enumeration): it is sent before the search starts. The app server
+cannot match the identifier itself, so it asks the signal-notifier which of the
+hub's members registered it (§4.42). Without a running notifier no code is sent.
 
 POST /api/recovery-group/initiate/verify
 Body: { "sessionId": uuid, "verificationCode": string }
