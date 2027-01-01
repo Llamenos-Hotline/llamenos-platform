@@ -2788,7 +2788,10 @@
     "scheduleDate": "Send at",
     "statPaused": "Paused",
     "sendConfirmTitle": "ይህ መልእክት አሁን ይላክ?",
-    "sendConfirmMessage": "{{audience}} በ{{channels}}። ልክ እንዳረጋገጡ መላክ ይጀምራል።",
+    "outcomeUnknown": "ከአገልጋዩ ምላሽ አልተገኘም፣ ስለዚህ ተፈጽሞ ሊሆን ወይም ላይሆን ይችላል። እንደገና ከመሞከርዎ በፊት ዝርዝሩን ይመልከቱ።",
+    "scheduleConfirmMessage": "{{hub}}፦ በአሁኑ ጊዜ {{audience}} በ{{channels}}። መላክ የሚጀምረው {{date}} ነው።",
+    "scheduleConfirmTitle": "ይህ መልእክት ለኋላ ይታቀድ?",
+    "sendConfirmMessage": "{{hub}}፦ {{audience}} በ{{channels}}። ልክ እንዳረጋገጡ መላክ ይጀምራል።",
     "notSentDraftKept": "እንደ ረቂቅ ተቀምጧል ግን አልተላከም። {{reason}}",
     "errorDailyLimit": "ይህ ማዕከል የዛሬውን የጅምላ መልእክት ገደብ ደርሷል። ነገ ይሞክሩ ወይም በጅምላ መልእክት ቅንብሮች ውስጥ ገደቡን ይጨምሩ።",
     "errorSchedulePast": "ያ ሰዓት አልፏል። የኋላ ሰዓት ይምረጡ።"

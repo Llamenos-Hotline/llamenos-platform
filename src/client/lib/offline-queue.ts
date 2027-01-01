@@ -92,6 +92,7 @@ export const NEVER_QUEUED_IDENTITY_PATHS: readonly string[] = [
   '/mls',
   '/account/lockdown',
   '/retention',
+  '/blasts', // Messages people outside the hub: a late copy would go out, or go out twice
 ]
 
 /**

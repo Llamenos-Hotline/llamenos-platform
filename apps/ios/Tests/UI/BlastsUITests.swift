@@ -55,11 +55,11 @@ final class BlastsUITests: BaseUITest {
         typeText("Rally moved to 6pm", into: find("blast-message-input"))
     }
 
-    /// Tap Send Now and wait for the question it has to ask first.
-    private func askToSend() -> XCUIElement {
-        tapWhenSettled(scrollToVisible("blast-send-button"))
+    /// Tap Send Now, or Confirm Schedule, and wait for the question it has to ask first.
+    private func askToSend(with button: String = "blast-send-button") -> XCUIElement {
+        tapWhenSettled(scrollToVisible(button))
         let confirmation = app.alerts.firstMatch
-        XCTAssertTrue(confirmation.waitForExistence(timeout: Self.eventBackstop), "Send Now should ask before it sends")
+        XCTAssertTrue(confirmation.waitForExistence(timeout: Self.eventBackstop), "\(button) should ask first")
         return confirmation
     }
 
@@ -107,9 +107,11 @@ final class BlastsUITests: BaseUITest {
             hubId = launchOnFreshHub()
             composeBlast(named: "Later \(UUID().uuidString.prefix(8))")
         }
-        when("I schedule it for the offered time") {
+        when("I schedule it for the offered time and confirm") {
             tapWhenSettled(scrollToVisible("blast-schedule-button"))
-            tapWhenSettled(scrollToVisible("blast-confirm-schedule"))
+            let confirmation = askToSend(with: "blast-confirm-schedule")
+            XCTAssertEqual(serverBlasts(hubId: hubId).count, 0, "Nothing is scheduled before the admin confirms")
+            confirmation.buttons[appString("blast_confirm_schedule")].tap()
         }
         then("the sheet closes and the blast is scheduled, not sent") {
             XCTAssertTrue(find("blast-name-input").waitForNonExistence(timeout: Self.eventBackstop), "The sheet should close")

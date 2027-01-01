@@ -2877,7 +2877,10 @@
     "scheduleDate": "Send at",
     "statPaused": "Paused",
     "sendConfirmTitle": "Vê peyama komî niha bişînin?",
-    "sendConfirmMessage": "{{audience}} bi {{channels}}. Gava hûn piştrast bikin şandin dest pê dike.",
+    "outcomeUnknown": "Server bersiv neda, ji ber vê yekê dibe ku çêbûbe an jî çênebûbe. Berî ku dîsa biceribînin lîsteyê kontrol bikin.",
+    "scheduleConfirmMessage": "{{hub}}: niha {{audience}} bi {{channels}}. Şandin di {{date}} de dest pê dike.",
+    "scheduleConfirmTitle": "Vê peyama komî plan bikin?",
+    "sendConfirmMessage": "{{hub}}: {{audience}} bi {{channels}}. Gava hûn piştrast bikin şandin dest pê dike.",
     "notSentDraftKept": "Wek reşnivîs hate tomarkirin lê nehate şandin. {{reason}}",
     "errorDailyLimit": "Ev navend gihîştiye sînorê peyamên komî yên îro. Sibê dîsa biceribînin an sînor di mîhengan de bilind bikin.",
     "errorSchedulePast": "Ew dem derbas bûye. Demeke paştir hilbijêrin."

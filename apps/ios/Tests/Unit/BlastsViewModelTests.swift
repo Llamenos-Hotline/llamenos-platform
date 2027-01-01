@@ -17,6 +17,8 @@ private final class BlastServerURLProtocol: URLProtocol {
         var blasts: [[String: Any]] = []
         var audience = 3
         var refusals: [Refusal] = []
+        /// Do what is asked on a `"METHOD"` and path ending, but lose the answer.
+        var lostAnswers: [(method: String, suffix: String)] = []
         /// Every request, as `"METHOD /path"`, and the body of each create.
         var seen: [String] = []
         var createBodies: [[String: Any]] = []
@@ -39,6 +41,7 @@ private final class BlastServerURLProtocol: URLProtocol {
         let method = request.httpMethod ?? "GET"
         let path = request.url?.path ?? ""
         let sent = Self.body(of: request)
+        let isLost = Self.change { $0.lostAnswers.contains { $0.method == method && path.hasSuffix($0.suffix) } }
         let (status, answer) = Self.change { server -> (Int, [String: Any]) in
             server.seen.append("\(method) \(path)")
             if let refusal = server.refusals.first(where: { $0.method == method && path.hasSuffix($0.suffix) }) {
@@ -78,6 +81,10 @@ private final class BlastServerURLProtocol: URLProtocol {
             }
         }
 
+        if isLost {
+            client?.urlProtocol(self, didFailWithError: URLError(.networkConnectionLost))
+            return
+        }
         let response = HTTPURLResponse(
             url: request.url!, statusCode: status, httpVersion: "HTTP/1.1",
             headerFields: ["Content-Type": "application/json"]
@@ -108,8 +115,10 @@ private final class BlastServerURLProtocol: URLProtocol {
 final class BlastsViewModelTests: XCTestCase {
 
     private var hubContext = HubContext()
+    private var queue: OfflineQueue?
 
     override func tearDown() async throws {
+        queue?.clear()
         UserDefaults.standard.removeObject(forKey: "activeHubId")
     }
 
@@ -125,16 +134,28 @@ final class BlastsViewModelTests: XCTestCase {
             sessionConfiguration: configuration
         )
         try api.configure(hubURLString: "https://blasts.test")
-        return BlastsViewModel(apiService: api)
+        let queue = OfflineQueue(apiService: api)
+        queue.clear()
+        api.offlineQueue = queue
+        self.queue = queue
+        let names = ["hub-a": "Harbour Line", "hub-b": "Valley Line"]
+        return BlastsViewModel(apiService: api) { names[$0] }
     }
 
     private var writes: [String] {
         BlastServerURLProtocol.change { $0.seen.filter { $0.hasPrefix("POST ") } }
     }
 
-    private func compose(_ viewModel: BlastsViewModel) async {
-        viewModel.showCreateSheet = true
-        await viewModel.requestSend(name: "Shift update", message: "Starts at six", channels: [.sms, .signal])
+    /// Open the sheet, fill it in and tap Send Now — or Confirm Schedule, given a time.
+    private func compose(_ viewModel: BlastsViewModel, scheduledAt: Date? = nil) async {
+        viewModel.openCreateSheet()
+        await ask(viewModel, scheduledAt: scheduledAt)
+    }
+
+    private func ask(_ viewModel: BlastsViewModel, scheduledAt: Date? = nil) async {
+        await viewModel.requestSend(
+            name: "Shift update", message: "Starts at six", channels: [.sms, .signal], scheduledAt: scheduledAt
+        )
     }
 
     func testSendNowAsksWithTheAudienceSizeAndStoresNothingYet() async throws {
@@ -145,6 +166,7 @@ final class BlastsViewModelTests: XCTestCase {
         XCTAssertEqual(viewModel.confirmation?.recipients, 3)
         XCTAssertEqual(viewModel.confirmation?.channels, ["sms", "signal"])
         XCTAssertTrue(viewModel.confirmation?.message.contains("3") == true)
+        XCTAssertTrue(viewModel.confirmation?.message.contains("Harbour Line") == true, "The confirmation names the hub")
         XCTAssertEqual(writes, [])
     }
 
@@ -199,30 +221,159 @@ final class BlastsViewModelTests: XCTestCase {
         XCTAssertEqual(viewModel.blasts.map(\.status), [.draft])
     }
 
-    func testSchedulingIsOneCreateCallCarryingTheTime() async throws {
+    /// A switch while composing: the sheet still writes to the hub it was opened in, and says so.
+    func testAHubSwitchWhileComposingStillSendsToTheHubTheSheetWasOpenedIn() async throws {
+        let viewModel = try makeViewModel()
+        await viewModel.loadBlasts()
+        viewModel.openCreateSheet()
+
+        hubContext.setActiveHub("hub-b")
+        await viewModel.refresh()
+        await ask(viewModel)
+        let pending = try XCTUnwrap(viewModel.confirmation)
+        XCTAssertTrue(pending.message.contains("Harbour Line"), pending.message)
+        XCTAssertFalse(pending.message.contains("Valley Line"), pending.message)
+        await viewModel.confirmSend(pending)
+
+        XCTAssertEqual(writes, ["POST /api/hubs/hub-a/blasts", "POST /api/hubs/hub-a/blasts/blast-1/send"])
+        let counted = BlastServerURLProtocol.change { $0.seen.filter { $0.hasSuffix("/audience") } }
+        XCTAssertEqual(counted, ["GET /api/hubs/hub-a/blasts/audience"])
+    }
+
+    func testAHubSwitchWhileComposingStillSchedulesInTheHubTheSheetWasOpenedIn() async throws {
+        let viewModel = try makeViewModel()
+        await viewModel.loadBlasts()
+        viewModel.openCreateSheet()
+
+        hubContext.setActiveHub("hub-b")
+        await viewModel.refresh()
+        await ask(viewModel, scheduledAt: Date(timeIntervalSince1970: 1_900_000_000))
+        let pending = try XCTUnwrap(viewModel.confirmation)
+        XCTAssertTrue(pending.message.contains("Harbour Line"), pending.message)
+        await viewModel.confirmSend(pending)
+
+        XCTAssertEqual(writes, ["POST /api/hubs/hub-a/blasts"])
+    }
+
+    /// The question is the sheet's, so a switch while it is up neither drops nor redirects it.
+    func testAHubSwitchKeepsTheSheetsQuestion() async throws {
+        let viewModel = try makeViewModel()
+        await viewModel.loadBlasts()
+        await compose(viewModel)
+
+        hubContext.setActiveHub("hub-b")
+        await viewModel.refresh()
+
+        XCTAssertEqual(viewModel.confirmation?.hubId, "hub-a")
+        XCTAssertTrue(viewModel.showCreateSheet)
+    }
+
+    func testAHubSwitchDropsAQuestionAboutADraftOfTheHubLeft() async throws {
+        let viewModel = try makeViewModel()
+        BlastServerURLProtocol.change { $0.refusals = [.init(method: "POST", suffix: "/send", status: 429, code: "blast_daily_limit")] }
+        await compose(viewModel)
+        await viewModel.confirmSend(try XCTUnwrap(viewModel.confirmation))
+        await viewModel.requestSend(draft: try XCTUnwrap(viewModel.blasts.first))
+        XCTAssertEqual(viewModel.confirmation?.hubId, "hub-a")
+
+        hubContext.setActiveHub("hub-b")
+        await viewModel.refresh()
+
+        XCTAssertNil(viewModel.confirmation)
+    }
+
+    func testSchedulingAsksWithTheAudienceAndTheTimeAndStoresNothingYet() async throws {
         let viewModel = try makeViewModel()
         let time = Date(timeIntervalSince1970: 1_900_000_000)
 
-        let scheduled = await viewModel.schedule(name: "Later", message: "See you then", channels: [.sms], at: time)
+        await compose(viewModel, scheduledAt: time)
 
-        XCTAssertTrue(scheduled)
+        let pending = try XCTUnwrap(viewModel.confirmation)
+        XCTAssertEqual(pending.recipients, 3)
+        XCTAssertEqual(pending.title, NSLocalizedString("blast_schedule_confirm_title", comment: ""))
+        XCTAssertTrue(pending.message.contains(time.formatted(date: .abbreviated, time: .shortened)), pending.message)
+        XCTAssertEqual(writes, [])
+    }
+
+    func testAConfirmedScheduleIsOneCreateCallCarryingTheTime() async throws {
+        let viewModel = try makeViewModel()
+        let time = Date(timeIntervalSince1970: 1_900_000_000)
+        await compose(viewModel, scheduledAt: time)
+
+        await viewModel.confirmSend(try XCTUnwrap(viewModel.confirmation))
+
         XCTAssertEqual(writes, ["POST /api/hubs/hub-a/blasts"])
         let body = BlastServerURLProtocol.change { $0.createBodies.first }
         XCTAssertEqual((body?["scheduledAt"] as? String).flatMap(WireDate.parse), time)
         XCTAssertEqual(viewModel.blasts.map(\.status), [.scheduled])
+        XCTAssertFalse(viewModel.showCreateSheet)
     }
 
     func testARefusedScheduleIsShownAndTheSheetStays() async throws {
         let viewModel = try makeViewModel()
-        viewModel.showCreateSheet = true
         BlastServerURLProtocol.change { $0.refusals = [.init(method: "POST", suffix: "/blasts", status: 400, code: "blast_schedule_past")] }
+        await compose(viewModel, scheduledAt: Date())
 
-        let scheduled = await viewModel.schedule(name: "Late", message: "Too late", channels: [.sms], at: Date())
+        await viewModel.confirmSend(try XCTUnwrap(viewModel.confirmation))
 
-        XCTAssertFalse(scheduled)
         XCTAssertEqual(viewModel.actionError, NSLocalizedString("blast_error_schedule_past", comment: ""))
         XCTAssertTrue(viewModel.showCreateSheet)
         XCTAssertEqual(viewModel.blasts.count, 0)
+    }
+
+    // MARK: - A lost answer
+
+    /// The send reached the server and its answer was lost: nothing is queued to send it again,
+    /// the list shows what the server holds, and the admin is not told it was not sent.
+    func testASendWhoseAnswerIsLostIsNotQueuedAndIsSaidToBeUnknown() async throws {
+        let viewModel = try makeViewModel()
+        BlastServerURLProtocol.change { $0.lostAnswers = [(method: "POST", suffix: "/send")] }
+        await compose(viewModel)
+
+        await viewModel.confirmSend(try XCTUnwrap(viewModel.confirmation))
+
+        XCTAssertEqual(queue?.pendingCount, 0)
+        XCTAssertEqual(viewModel.actionError, NSLocalizedString("blast_outcome_unknown", comment: ""))
+        XCTAssertEqual(viewModel.blasts.map(\.status), [.sending], "The list was read again")
+        XCTAssertEqual(writes, ["POST /api/hubs/hub-a/blasts", "POST /api/hubs/hub-a/blasts/blast-1/send"])
+    }
+
+    /// The same for a scheduled create, where a second copy would be a second message.
+    func testAScheduledCreateWhoseAnswerIsLostIsNotQueuedAndIsSaidToBeUnknown() async throws {
+        let viewModel = try makeViewModel()
+        BlastServerURLProtocol.change { $0.lostAnswers = [(method: "POST", suffix: "/blasts")] }
+        await compose(viewModel, scheduledAt: Date(timeIntervalSince1970: 1_900_000_000))
+
+        await viewModel.confirmSend(try XCTUnwrap(viewModel.confirmation))
+
+        XCTAssertEqual(queue?.pendingCount, 0)
+        XCTAssertEqual(viewModel.actionError, NSLocalizedString("blast_outcome_unknown", comment: ""))
+        XCTAssertEqual(viewModel.blasts.map(\.status), [.scheduled], "The list was read again")
+        XCTAssertEqual(writes, ["POST /api/hubs/hub-a/blasts"])
+
+        // Closing the sheet to look at the list keeps the warning on it.
+        viewModel.closeCreateSheet()
+        XCTAssertEqual(viewModel.actionError, NSLocalizedString("blast_outcome_unknown", comment: ""))
+    }
+
+    /// Send Now whose create got no answer never reached the send: it is a failure, not a maybe.
+    func testASendNowWhoseCreateAnswerIsLostIsNotSent() async throws {
+        let viewModel = try makeViewModel()
+        BlastServerURLProtocol.change { $0.lostAnswers = [(method: "POST", suffix: "/blasts")] }
+        await compose(viewModel)
+
+        await viewModel.confirmSend(try XCTUnwrap(viewModel.confirmation))
+
+        XCTAssertEqual(queue?.pendingCount, 0)
+        XCTAssertEqual(viewModel.actionError, NSLocalizedString("errors_server_unavailable", comment: ""))
+        XCTAssertEqual(writes, ["POST /api/hubs/hub-a/blasts"])
+    }
+
+    func testNoBlastWriteMayBeQueued() {
+        for path in ["/blasts", "/blasts/b1/send", "/blasts/b1/schedule", "/blasts/b1/cancel", "/blasts/settings"] {
+            XCTAssertFalse(OfflineQueue.isQueueable(path: "/api/hubs/hub-a" + path, method: "POST"), path)
+        }
+        XCTAssertTrue(OfflineQueue.isQueueable(path: "/api/hubs/hub-a/notes", method: "POST"))
     }
 
     func testSubscriberNumbersDecodeAsTheServerSendsThem() async throws {
@@ -237,7 +388,8 @@ final class BlastsViewModelTests: XCTestCase {
 
     func testAFailedReReadIsReportedWhileTheListStaysUp() async throws {
         let viewModel = try makeViewModel()
-        _ = await viewModel.schedule(name: "Later", message: "Soon", channels: [.sms], at: .distantFuture)
+        await compose(viewModel, scheduledAt: .distantFuture)
+        await viewModel.confirmSend(try XCTUnwrap(viewModel.confirmation))
         BlastServerURLProtocol.change { $0.refusals = [.init(method: "GET", suffix: "/blasts", status: 500, code: "boom")] }
 
         await viewModel.loadBlasts()

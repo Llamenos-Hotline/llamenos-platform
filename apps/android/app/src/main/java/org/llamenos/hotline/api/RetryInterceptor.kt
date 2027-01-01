@@ -30,7 +30,11 @@ import javax.inject.Singleton
  * Backoff schedule: 1s → 2s → 4s (3 attempts max, then propagates the error).
  * Respects `Retry-After` header from 429 responses (capped at 30s).
  *
- * Non-retryable errors (4xx client errors, network IOException) are propagated immediately.
+ * Non-retryable errors (4xx client errors) are propagated immediately.
+ *
+ * A blast write is sent once. An answer that was lost, or that is the server's own failure, says
+ * nothing about whether the blast was stored, and a second copy would be a second message to
+ * everyone it reaches.
  */
 @Singleton
 class RetryInterceptor @Inject constructor() : Interceptor {
@@ -44,6 +48,8 @@ class RetryInterceptor @Inject constructor() : Interceptor {
 
     override fun intercept(chain: Interceptor.Chain): Response {
         val request = chain.request()
+        if (request.method != "GET" && "blasts" in request.url.pathSegments) return chain.proceed(request)
+
         var lastResponse: Response? = null
         var waitedMs = 0L
 

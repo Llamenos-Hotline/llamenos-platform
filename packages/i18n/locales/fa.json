@@ -2822,7 +2822,10 @@
     "scheduleDate": "Send at",
     "statPaused": "Paused",
     "sendConfirmTitle": "این پیام همگانی اکنون ارسال شود؟",
-    "sendConfirmMessage": "{{audience}} از طریق {{channels}}. ارسال به محض تأیید شما آغاز می‌شود.",
+    "outcomeUnknown": "پاسخی از سرور نرسید، بنابراین ممکن است انجام شده یا نشده باشد. پیش از تلاش دوباره فهرست را بررسی کنید.",
+    "scheduleConfirmMessage": "{{hub}}: در حال حاضر {{audience}} از طریق {{channels}}. ارسال در {{date}} آغاز می‌شود.",
+    "scheduleConfirmTitle": "این پیام همگانی زمان‌بندی شود؟",
+    "sendConfirmMessage": "{{hub}}: {{audience}} از طریق {{channels}}. ارسال به محض تأیید شما آغاز می‌شود.",
     "notSentDraftKept": "به‌عنوان پیش‌نویس ذخیره شد اما ارسال نشد. {{reason}}",
     "errorDailyLimit": "این مرکز به سقف پیام همگانی امروز رسیده است. فردا دوباره تلاش کنید یا سقف را در تنظیمات پیام همگانی افزایش دهید.",
     "errorSchedulePast": "آن زمان گذشته است. زمان دیرتری انتخاب کنید."

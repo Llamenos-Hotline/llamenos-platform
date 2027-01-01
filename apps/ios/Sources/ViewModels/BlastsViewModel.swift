@@ -2,11 +2,13 @@ import Foundation
 
 // MARK: - BlastSendConfirmation
 
-/// A send waiting for the admin's answer: what would be sent, in which hub, and how many
-/// subscribers it reaches. Bound to that hub, so switching hubs cannot redirect the send.
+/// A send, now or at a set time, waiting for the admin's answer: what would be sent, in which
+/// hub, and how many subscribers it reaches. Bound to that hub, so switching hubs cannot
+/// redirect it.
 struct BlastSendConfirmation: Sendable {
     enum Source: Sendable {
-        /// The blast on the create screen. Nothing is stored until the admin confirms.
+        /// The blast on the create screen, scheduled if it carries a time. Nothing is stored
+        /// until the admin confirms.
         case compose(CreateBlastBody)
         /// A draft already in the list.
         case draft(BlastResponse)
@@ -14,6 +16,7 @@ struct BlastSendConfirmation: Sendable {
 
     let source: Source
     let hubId: String
+    let hubName: String
     let recipients: Int
 
     /// The wire names of the channels it goes out on.
@@ -24,17 +27,41 @@ struct BlastSendConfirmation: Sendable {
         }
     }
 
-    /// Names the audience size and the channels.
+    /// When it goes out, or nil for now.
+    var scheduledAt: Date? {
+        if case .compose(let body) = source { return body.scheduledAt }
+        return nil
+    }
+
+    var title: String {
+        scheduledAt == nil
+            ? NSLocalizedString("blast_send_confirm_title", comment: "Send this blast now?")
+            : NSLocalizedString("blast_schedule_confirm_title", comment: "Schedule this blast?")
+    }
+
+    var confirmLabel: String {
+        scheduledAt == nil
+            ? NSLocalizedString("blast_send_now", comment: "Send Now")
+            : NSLocalizedString("blast_confirm_schedule", comment: "Confirm Schedule")
+    }
+
+    /// Names the hub, the audience size, the channels and, for a scheduled one, the time.
     var message: String {
         let audience = recipients == 1
             ? NSLocalizedString("blast_recipient_count_one", comment: "1 recipient")
             : L10n.format("blast_recipient_count", comment: "N recipients", recipients)
-        let names = channels.map { ChannelEnum(rawValue: $0)?.displayName ?? $0 }
+        let names = channels.map { ChannelEnum(rawValue: $0)?.displayName ?? $0 }.formatted(.list(type: .and))
+        guard let scheduledAt else {
+            return L10n.format(
+                "blast_send_confirm_message",
+                comment: "Hub, audience and channels of a send",
+                hubName, audience, names
+            )
+        }
         return L10n.format(
-            "blast_send_confirm_message",
-            comment: "Audience and channels of a send",
-            audience,
-            names.formatted(.list(type: .and))
+            "blast_schedule_confirm_message",
+            comment: "Hub, audience, channels and time of a scheduled send",
+            hubName, audience, names, scheduledAt.formatted(date: .abbreviated, time: .shortened)
         )
     }
 }
@@ -50,6 +77,7 @@ struct BlastSendConfirmation: Sendable {
 @Observable
 final class BlastsViewModel {
     private let apiService: APIService
+    private let hubName: @MainActor (String) -> String?
 
     var blasts: [BlastResponse] = []
     var subscriberStats: SubscriberStatsResponse?
@@ -58,16 +86,40 @@ final class BlastsViewModel {
     var isSending = false
     /// Why the list or the subscriber numbers could not be read.
     var errorMessage: String?
-    /// Why the last send, schedule or create did not happen.
+    /// Why the last send, schedule or create did not happen, or that nobody knows whether it did.
     var actionError: String?
     var confirmation: BlastSendConfirmation?
-    var showCreateSheet = false
+    /// The hub the create sheet was opened in, and so the one it writes to whatever is browsed
+    /// by then; nil while the sheet is closed.
+    private(set) var createHubId: String?
+    var showCreateSheet: Bool { createHubId != nil }
 
     /// The hub the rows were read from: another hub's are never shown under this one.
     private var loadedHubId: String?
 
-    init(apiService: APIService) {
+    /// - Parameter hubName: the name of one of the user's hubs, or nil if it is not known.
+    init(apiService: APIService, hubName: @escaping @MainActor (String) -> String?) {
         self.apiService = apiService
+        self.hubName = hubName
+    }
+
+    // MARK: - Create sheet
+
+    func openCreateSheet() {
+        actionError = nil
+        do {
+            createHubId = try apiService.activeHubIdOrThrow()
+        } catch {
+            actionError = Self.reason(error)
+        }
+    }
+
+    /// Close the sheet, and drop what it had to say with it — except that a blast may have gone
+    /// through, which is for the list now showing to answer.
+    func closeCreateSheet() {
+        createHubId = nil
+        confirmation = nil
+        if actionError != Self.outcomeUnknown { actionError = nil }
     }
 
     // MARK: - Load
@@ -79,8 +131,7 @@ final class BlastsViewModel {
             // must not clear what a send that ran before it had to say.
             blasts = []
             subscriberStats = nil
-            actionError = nil
-            confirmation = nil
+            dropListMessages()
         } else if isLoading && loadedHubId == hubId {
             return
         }
@@ -120,39 +171,66 @@ final class BlastsViewModel {
     }
 
     func refresh() async {
-        actionError = nil
+        dropListMessages()
         await loadBlasts()
         await loadSubscriberStats()
     }
 
+    /// Forget what the list had to say or ask. While the create sheet is open both belong to
+    /// the sheet, which stays on its own hub when another is browsed.
+    private func dropListMessages() {
+        guard !showCreateSheet else { return }
+        actionError = nil
+        confirmation = nil
+    }
+
     // MARK: - Send
 
-    /// Count who the composed blast reaches, then wait for the admin's answer.
-    func requestSend(name: String, message: String, channels: [ChannelEnum]) async {
-        let body = Self.body(name: name, message: message, channels: channels, scheduledAt: nil)
-        await askToSend(.compose(body), channels: channels.map(\.rawValue))
+    /// Count who the composed blast reaches, then wait for the admin's answer. With
+    /// `scheduledAt` it is to go out then, not now.
+    func requestSend(name: String, message: String, channels: [ChannelEnum], scheduledAt: Date? = nil) async {
+        guard let createHubId else { return }
+        let body = Self.body(name: name, message: message, channels: channels, scheduledAt: scheduledAt)
+        await askToSend(.compose(body), channels: channels.map(\.rawValue), hubId: createHubId) {
+            self.createHubId == createHubId
+        }
     }
 
     /// Count who a draft reaches, then wait for the admin's answer.
     func requestSend(draft: BlastResponse) async {
-        await askToSend(.draft(draft), channels: draft.targetChannels)
+        // The hub the row was read from, which the browsed one may no longer be.
+        guard let loadedHubId else { return }
+        await askToSend(.draft(draft), channels: draft.targetChannels, hubId: loadedHubId) {
+            self.apiService.activeHubId == loadedHubId
+        }
     }
 
-    private func askToSend(_ source: BlastSendConfirmation.Source, channels: [String]) async {
+    /// - Parameter isStillAsked: whether the screen that asked is still there for the answer.
+    private func askToSend(
+        _ source: BlastSendConfirmation.Source,
+        channels: [String],
+        hubId: String,
+        isStillAsked: () -> Bool
+    ) async {
         guard !isSending else { return }
         isSending = true
         defer { isSending = false }
         actionError = nil
 
         do {
-            let hubId = try apiService.activeHubIdOrThrow()
             let audience: BlastAudienceResponse = try await apiService.request(
                 method: "GET",
                 path: APIService.hubPath(hubId, "/api/blasts/audience?channels=\(channels.joined(separator: ","))")
             )
-            guard hubId == apiService.activeHubId else { return }
-            confirmation = BlastSendConfirmation(source: source, hubId: hubId, recipients: audience.recipients)
+            guard isStillAsked() else { return }
+            confirmation = BlastSendConfirmation(
+                source: source,
+                hubId: hubId,
+                hubName: hubName(hubId) ?? hubId,
+                recipients: audience.recipients
+            )
         } catch {
+            guard isStillAsked() else { return }
             actionError = Self.reason(error)
         }
     }
@@ -161,8 +239,8 @@ final class BlastsViewModel {
         confirmation = nil
     }
 
-    /// Send what the admin confirmed. Takes the value the alert showed: SwiftUI clears the
-    /// alert's binding as the button is tapped.
+    /// Send, or schedule, what the admin confirmed. Takes the value the alert showed: SwiftUI
+    /// clears the alert's binding as the button is tapped.
     func confirmSend(_ pending: BlastSendConfirmation) async {
         guard !isSending else { return }
         isSending = true
@@ -174,30 +252,13 @@ final class BlastsViewModel {
         case .draft(let blast):
             await send(blast.id, hubId: pending.hubId) { $0 }
         case .compose(let body):
+            // A scheduled blast is one call, so a refused time leaves nothing behind.
             guard let created = await create(body, hubId: pending.hubId) else { return }
-            showCreateSheet = false
+            closeCreateSheet()
+            guard body.scheduledAt == nil else { return }
             await send(created.id, hubId: pending.hubId) { reason in
                 L10n.format("blast_not_sent_draft_kept", comment: "Saved, not sent, and why", reason)
             }
-        }
-    }
-
-    // MARK: - Schedule
-
-    /// Create the blast already scheduled: one call, so a refused time leaves nothing behind.
-    func schedule(name: String, message: String, channels: [ChannelEnum], at date: Date) async -> Bool {
-        guard !isSending else { return false }
-        isSending = true
-        defer { isSending = false }
-        actionError = nil
-
-        do {
-            let hubId = try apiService.activeHubIdOrThrow()
-            let body = Self.body(name: name, message: message, channels: channels, scheduledAt: date)
-            return await create(body, hubId: hubId) != nil
-        } catch {
-            actionError = Self.reason(error)
-            return false
         }
     }
 
@@ -213,7 +274,11 @@ final class BlastsViewModel {
             show(envelope.blast, from: hubId)
             return envelope.blast
         } catch {
-            actionError = Self.reason(error)
+            // A plain create sends nothing, whether or not the draft was stored. A scheduled one
+            // that was stored will go out, so trying again could send it twice.
+            let mayGoOut = body.scheduledAt != nil && Self.isOutcomeUnknown(error)
+            actionError = mayGoOut ? Self.outcomeUnknown : Self.reason(error)
+            await loadBlasts()
             return nil
         }
     }
@@ -226,7 +291,7 @@ final class BlastsViewModel {
             )
             show(envelope.blast, from: hubId)
         } catch {
-            actionError = failure(Self.reason(error))
+            actionError = Self.isOutcomeUnknown(error) ? Self.outcomeUnknown : failure(Self.reason(error))
             await loadBlasts()
         }
     }
@@ -250,6 +315,20 @@ final class BlastsViewModel {
             name: name,
             scheduledAt: scheduledAt
         )
+    }
+
+    private static var outcomeUnknown: String {
+        NSLocalizedString("blast_outcome_unknown", comment: "No answer: it may or may not have gone through")
+    }
+
+    /// Whether a write that failed this way may still have been done: the answer was lost,
+    /// unreadable or the server's own failure, rather than a refusal.
+    private static func isOutcomeUnknown(_ error: Error) -> Bool {
+        switch error as? APIError {
+        case .networkError, .decodingError: return true
+        case .requestFailed(let status, _): return status == 0 || status == 408 || status >= 500
+        default: return false
+        }
     }
 
     /// The server's own refusals in the admin's words; anything else as `APIError` says it.

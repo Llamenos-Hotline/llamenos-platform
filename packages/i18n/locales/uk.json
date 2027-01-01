@@ -3693,7 +3693,10 @@
     "scheduleDate": "Send at",
     "statPaused": "Paused",
     "sendConfirmTitle": "Надіслати цю розсилку зараз?",
-    "sendConfirmMessage": "{{audience}}, канали: {{channels}}. Надсилання почнеться одразу після підтвердження.",
+    "outcomeUnknown": "Сервер не відповів, тому невідомо, чи дію виконано. Перевірте список, перш ніж спробувати знову.",
+    "scheduleConfirmMessage": "{{hub}}: зараз {{audience}}, канали: {{channels}}. Надсилання почнеться {{date}}.",
+    "scheduleConfirmTitle": "Запланувати цю розсилку?",
+    "sendConfirmMessage": "{{hub}}: {{audience}}, канали: {{channels}}. Надсилання почнеться одразу після підтвердження.",
     "notSentDraftKept": "Збережено як чернетку, але не надіслано. {{reason}}",
     "errorDailyLimit": "Цей центр вичерпав сьогоднішній ліміт розсилок. Спробуйте завтра або збільште ліміт у налаштуваннях розсилок.",
     "errorSchedulePast": "Цей час уже минув. Виберіть пізніший."

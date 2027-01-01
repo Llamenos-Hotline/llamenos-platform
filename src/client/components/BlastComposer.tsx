@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { createBlast } from '@/lib/api'
+import { createBlast, isNetworkError } from '@/lib/api'
 import type { Blast } from '@/lib/api'
 import type { CreateBlastBody } from '@protocol/schemas'
 import { useToast } from '@/lib/toast'
@@ -16,6 +16,8 @@ import { TEXT_INPUT_PRIVACY_PROPS } from '@/lib/text-input-privacy'
 
 interface BlastComposerProps {
   onCreated: (blast: Blast) => void
+  /** The create got no answer, so the blast may be stored: re-read the list. */
+  onOutcomeUnknown: () => void
   onCancel: () => void
 }
 
@@ -34,7 +36,7 @@ function isValidMediaUrl(url: string): boolean {
   }
 }
 
-export function BlastComposer({ onCreated, onCancel }: BlastComposerProps) {
+export function BlastComposer({ onCreated, onOutcomeUnknown, onCancel }: BlastComposerProps) {
   const { t } = useTranslation()
   const { toast } = useToast()
   const [name, setName] = useState('')
@@ -134,8 +136,13 @@ export function BlastComposer({ onCreated, onCancel }: BlastComposerProps) {
       })
       onCreated(res.blast)
       toast(t('common.success'), 'success')
-    } catch {
-      toast(t('common.error'), 'error')
+    } catch (err) {
+      if (isNetworkError(err)) {
+        toast(t('blast.outcomeUnknown'), 'error')
+        onOutcomeUnknown()
+      } else {
+        toast(t('common.error'), 'error')
+      }
     } finally {
       setSaving(false)
     }

@@ -1,5 +1,6 @@
 package org.llamenos.hotline.ui.messaging
 
+import androidx.annotation.StringRes
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -12,12 +13,15 @@ import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
+import org.llamenos.hotline.R
+import org.llamenos.hotline.api.ApiException
 import org.llamenos.hotline.api.ApiService
 import org.llamenos.hotline.hub.ActiveHubState
 import org.llamenos.protocol.BlastContentResponseValue
 import org.llamenos.protocol.BlastEnvelopeResponse
 import org.llamenos.protocol.BlastListResponse
 import org.llamenos.protocol.BlastResponse
+import java.io.IOException
 import java.time.Instant
 import javax.inject.Inject
 
@@ -59,6 +63,8 @@ data class BlastsUiState(
     val isLoading: Boolean = false,
     val isSaving: Boolean = false,
     val error: String? = null,
+    /** Shown instead of [error]: nobody knows whether the last write was done. */
+    @StringRes val errorRes: Int? = null,
     val showCreateDialog: Boolean = false,
 )
 
@@ -81,13 +87,17 @@ class BlastsViewModel @Inject constructor(
     init {
         activeHubState.activeHubId
             .filterNotNull()
-            .onEach { loadBlasts() }
+            .onEach {
+                // A blast composed for one hub must not go to the one browsed next.
+                dismissCreateDialog()
+                loadBlasts()
+            }
             .launchIn(viewModelScope)
     }
 
     fun loadBlasts() {
         viewModelScope.launch {
-            _uiState.update { it.copy(isLoading = true, error = null) }
+            _uiState.update { it.copy(isLoading = true, error = null, errorRes = null) }
             fetchBlasts()
         }
     }
@@ -110,7 +120,7 @@ class BlastsViewModel @Inject constructor(
     }
 
     fun showCreateDialog() {
-        _uiState.update { it.copy(showCreateDialog = true) }
+        _uiState.update { it.copy(showCreateDialog = true, error = null, errorRes = null) }
     }
 
     fun dismissCreateDialog() {
@@ -130,12 +140,16 @@ class BlastsViewModel @Inject constructor(
         sendNow: Boolean,
         scheduledAt: Instant? = null,
     ) {
+        // One hub for both calls, whatever is browsed by the second.
+        val blastsPath = apiService.hp("/api/blasts")
         viewModelScope.launch {
-            _uiState.update { it.copy(isSaving = true, error = null) }
+            _uiState.update { it.copy(isSaving = true, error = null, errorRes = null) }
+            // A plain create sends nothing even if it was stored; a scheduled one goes out.
+            var mayGoOut = scheduledAt != null
             try {
                 val created = apiService.request<BlastEnvelopeResponse>(
                     "POST",
-                    apiService.hp("/api/blasts"),
+                    blastsPath,
                     CreateBlastRequest(
                         name = name.trim(),
                         content = BlastMessageContent(body = message),
@@ -145,12 +159,11 @@ class BlastsViewModel @Inject constructor(
                 )
                 _uiState.update { it.copy(showCreateDialog = false) }
                 if (sendNow) {
-                    apiService.request<BlastEnvelopeResponse>(
-                        "POST", apiService.hp("/api/blasts/${created.blast.id}/send"),
-                    )
+                    mayGoOut = true
+                    apiService.request<BlastEnvelopeResponse>("POST", "$blastsPath/${created.blast.id}/send")
                 }
             } catch (e: Exception) {
-                _uiState.update { it.copy(error = e.message ?: "Failed to create blast") }
+                showFailure(e, mayGoOut, "Failed to create blast")
             }
             fetchBlasts()
             _uiState.update { it.copy(isSaving = false) }
@@ -160,14 +173,26 @@ class BlastsViewModel @Inject constructor(
     /** Send an existing draft. */
     fun sendBlast(id: String) {
         viewModelScope.launch {
-            _uiState.update { it.copy(isSaving = true, error = null) }
+            _uiState.update { it.copy(isSaving = true, error = null, errorRes = null) }
             try {
                 apiService.request<BlastEnvelopeResponse>("POST", apiService.hp("/api/blasts/$id/send"))
             } catch (e: Exception) {
-                _uiState.update { it.copy(error = e.message ?: "Failed to send blast") }
+                showFailure(e, mayGoOut = true, "Failed to send blast")
             }
             fetchBlasts()
             _uiState.update { it.copy(isSaving = false) }
+        }
+    }
+
+    /**
+     * Say why a write failed — or, when the blast [mayGoOut] and its answer was lost or is the
+     * server's own failure, that it may have been done all the same.
+     */
+    private fun showFailure(e: Exception, mayGoOut: Boolean, fallback: String) {
+        val unanswered = e is IOException || (e is ApiException && (e.code >= 500 || e.code == 408))
+        _uiState.update {
+            if (mayGoOut && unanswered) it.copy(errorRes = R.string.blast_outcome_unknown)
+            else it.copy(error = e.message ?: fallback)
         }
     }
 }

@@ -446,6 +446,7 @@ class OfflineQueue @Inject constructor(
             "/mls",
             "/account/lockdown",
             "/retention",
+            "/blasts", // Messages people outside the hub: a late copy would go out, or go out twice
         )
 
         /**

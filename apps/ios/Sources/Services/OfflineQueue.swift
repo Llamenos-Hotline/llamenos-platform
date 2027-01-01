@@ -366,6 +366,7 @@ final class OfflineQueue {
         "/mls",
         "/account/lockdown",
         "/retention",
+        "/blasts", // Messages people outside the hub: a late copy would go out, or go out twice
     ]
 
     /// Whether `path` is an identity-class route (`neverQueuedIdentityPaths`). Each entry is

@@ -3314,7 +3314,10 @@
     "scheduleDate": "Send at",
     "statPaused": "Paused",
     "sendConfirmTitle": "Ma hadda la diraa farriintan guud?",
-    "sendConfirmMessage": "{{audience}} oo loo marayo {{channels}}. Dirintu waxay bilaabmaysaa markaad xaqiijiso.",
+    "outcomeUnknown": "Server-ku ma jawaabin, markaa way dhici kartaa inay fushay ama aanay fulin. Hubi liiska ka hor intaadan mar kale isku dayin.",
+    "scheduleConfirmMessage": "{{hub}}: hadda {{audience}} oo loo marayo {{channels}}. Dirintu waxay bilaabmaysaa {{date}}.",
+    "scheduleConfirmTitle": "Ma la jadwaleeyaa farriintan guud?",
+    "sendConfirmMessage": "{{hub}}: {{audience}} oo loo marayo {{channels}}. Dirintu waxay bilaabmaysaa markaad xaqiijiso.",
     "notSentDraftKept": "Waxaa loo keydiyay qabyo ahaan laakiin lama dirin. {{reason}}",
     "errorDailyLimit": "Xaruntani waxay gaartay xadka farriimaha guud ee maanta. Isku day berri ama kordhi xadka dejinta.",
     "errorSchedulePast": "Waqtigaas wuu dhaafay. Dooro waqti dambe."

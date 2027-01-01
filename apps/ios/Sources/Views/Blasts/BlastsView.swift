@@ -34,7 +34,7 @@ struct BlastsView: View {
             ToolbarItem(placement: .primaryAction) {
                 if canSend {
                     Button {
-                        openCreateSheet(vm: vm)
+                        vm.openCreateSheet()
                     } label: {
                         Image(systemName: "plus.circle.fill")
                             .font(.brand(.body))
@@ -45,7 +45,7 @@ struct BlastsView: View {
         }
         .sheet(isPresented: Binding(
             get: { vm.showCreateSheet },
-            set: { vm.showCreateSheet = $0 }
+            set: { if !$0 { vm.closeCreateSheet() } }
         )) {
             CreateBlastView(viewModel: vm, canSchedule: appState.hasPermission("blasts:schedule"))
         }
@@ -60,11 +60,6 @@ struct BlastsView: View {
     }
 
     private var canSend: Bool { appState.hasPermission("blasts:send") }
-
-    private func openCreateSheet(vm: BlastsViewModel) {
-        vm.actionError = nil
-        vm.showCreateSheet = true
-    }
 
     // MARK: - Blasts List
 
@@ -132,7 +127,7 @@ struct BlastsView: View {
         } actions: {
             if canSend {
                 Button {
-                    openCreateSheet(vm: vm)
+                    vm.openCreateSheet()
                 } label: {
                     Text(NSLocalizedString("blasts_create_first", comment: "Create First Blast"))
                 }
@@ -202,7 +197,10 @@ struct BlastsView: View {
 
     private var resolvedViewModel: BlastsViewModel {
         if let existing = viewModelBox.value { return existing }
-        let vm = BlastsViewModel(apiService: appState.apiService)
+        let membership = appState.hubMembershipService
+        let vm = BlastsViewModel(apiService: appState.apiService) { hubId in
+            membership.memberHubs.first { $0.id == hubId }?.name
+        }
         viewModelBox.value = vm
         return vm
     }
@@ -326,17 +324,17 @@ struct BlastFailureBanner: View {
 // MARK: - Send confirmation
 
 extension View {
-    /// Asks before anything is sent, naming how many it reaches.
+    /// Asks before anything is sent or scheduled, naming the hub and how many it reaches.
     func blastSendConfirmationAlert(_ viewModel: BlastsViewModel, isActive: Bool) -> some View {
         alert(
-            NSLocalizedString("blast_send_confirm_title", comment: "Send this blast now?"),
+            viewModel.confirmation?.title ?? "",
             isPresented: Binding(
                 get: { isActive && viewModel.confirmation != nil },
                 set: { if !$0 { viewModel.cancelSend() } }
             ),
             presenting: viewModel.confirmation
         ) { pending in
-            Button(NSLocalizedString("blast_send_now", comment: "Send Now")) {
+            Button(pending.confirmLabel) {
                 Task { await viewModel.confirmSend(pending) }
             }
             Button(NSLocalizedString("cancel", comment: "Cancel"), role: .cancel) {

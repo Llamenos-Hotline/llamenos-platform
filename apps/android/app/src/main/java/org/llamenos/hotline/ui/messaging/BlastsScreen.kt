@@ -89,9 +89,11 @@ fun BlastsScreen(
 ) {
     val uiState by viewModel.uiState.collectAsState()
 
+    val failure = uiState.errorRes?.let { stringResource(it) } ?: uiState.error
     if (uiState.showCreateDialog) {
         CreateBlastDialog(
             isSaving = uiState.isSaving,
+            failure = failure,
             onDismiss = { viewModel.dismissCreateDialog() },
             onCreate = { name, message, channels, sendNow, scheduledAt ->
                 viewModel.createBlast(name, message, channels, sendNow, scheduledAt)
@@ -201,7 +203,7 @@ fun BlastsScreen(
                 }
             }
 
-            if (uiState.error != null) {
+            if (failure != null) {
                 Card(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -212,7 +214,7 @@ fun BlastsScreen(
                     ),
                 ) {
                     Text(
-                        text = uiState.error ?: "",
+                        text = failure,
                         modifier = Modifier.padding(16.dp),
                         color = MaterialTheme.colorScheme.onErrorContainer,
                     )
@@ -371,6 +373,7 @@ private fun BlastCard(
 @Composable
 private fun CreateBlastDialog(
     isSaving: Boolean,
+    failure: String?,
     onDismiss: () -> Unit,
     onCreate: (name: String, message: String, channels: List<String>, sendNow: Boolean, scheduledAt: Instant?) -> Unit,
 ) {
@@ -481,6 +484,16 @@ private fun CreateBlastDialog(
 
                 scheduleTime?.let { time ->
                     BlastSchedulePicker(time = time, onChange = { scheduleTime = it })
+                }
+
+                // The dialog covers the screen's own message.
+                failure?.let {
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        text = it,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.testTag("blast-create-error"),
+                    )
                 }
             }
         },

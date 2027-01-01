@@ -3326,7 +3326,10 @@
     "scheduleDate": "Send at",
     "statPaused": "Paused",
     "sendConfirmTitle": "¿La kataq wa taqonem kamik?",
-    "sendConfirmMessage": "{{audience}} pa {{channels}}. Kamajir ri taqik are chi' kajikiba' uq'ij.",
+    "outcomeUnknown": "Man xtzalix ta uwach rumal ri servidor, rumal ri' wene xb'anik o man xb'an taj. Chawila' ri cholaj nab'ey chi katija chi jumul.",
+    "scheduleConfirmMessage": "{{hub}}: {{audience}} pa {{channels}} kamik. Kamajir ri taqik pa {{date}}.",
+    "scheduleConfirmTitle": "¿La kacholmax wa taqonem?",
+    "sendConfirmMessage": "{{hub}}: {{audience}} pa {{channels}}. Kamajir ri taqik are chi' kajikiba' uq'ij.",
     "notSentDraftKept": "Xk'olik je nab'ey tz'ib'axik, xa man xtaq taj. {{reason}}",
     "errorDailyLimit": "Wa nik'ajb'al xuriqa ri uk'isb'al taqonem rech kamik. Chatija chi jumul chweq.",
     "errorSchedulePast": "Ri q'otaj ri' ik'owinaq chik. Chacha' jun chik q'otaj petinaq."

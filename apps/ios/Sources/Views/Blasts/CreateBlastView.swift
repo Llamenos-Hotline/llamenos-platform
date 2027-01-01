@@ -129,13 +129,12 @@ struct CreateBlastView: View {
                     if showSchedulePicker {
                         Button {
                             Task {
-                                let scheduled = await viewModel.schedule(
+                                await viewModel.requestSend(
                                     name: trimmedName,
                                     message: trimmedMessage,
                                     channels: selectedChannels,
-                                    at: scheduledDate
+                                    scheduledAt: scheduledDate
                                 )
-                                if scheduled { dismiss() }
                             }
                         } label: {
                             Label(
@@ -154,7 +153,6 @@ struct CreateBlastView: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button(NSLocalizedString("cancel", comment: "Cancel")) {
-                        viewModel.actionError = nil
                         dismiss()
                     }
                     .accessibilityIdentifier("cancel-blast-create")
