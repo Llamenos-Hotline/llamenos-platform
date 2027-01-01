@@ -138,22 +138,36 @@ final class TriageViewModel {
             .filter { $0.category == .categoryCase && !$0.isArchived }
     }
 
-    /// Convert a triage report to a case of `entityTypeId`, atomically
-    /// (`POST /api/records/convert-from-report`). Throws why it was not converted.
+    /// Convert a triage report to a case of `entityType`, atomically
+    /// (`POST /api/records/convert-from-report`). The case's summary — the report's title —
+    /// is sealed here: the server cannot make one, and a case without one cannot be opened.
+    /// Throws why it was not converted.
     ///
     /// The queue is not reloaded here: the report leaves it, and the caller is still
     /// showing that report until it has closed its screen.
-    func convertToCase(report: ReportConversation, entityTypeId: String) async throws {
+    func convertToCase(report: ReportConversation, entityType: EntityType) async throws {
         isActionInProgress = true
         defer { isActionInProgress = false }
 
+        let summary = try await SealedCaseSummary.seal(
+            title: report.metadata.reportTitle ?? reportTypeLabel(for: report.metadata.reportTypeID) ?? entityType.label,
+            description: "",
+            entityType: entityType,
+            assignedTo: [],
+            apiService: apiService,
+            cryptoService: cryptoService
+        )
         try await apiService.request(
             method: "POST",
             path: try apiService.activeHubPath("/api/records/convert-from-report"),
             body: ConvertFromReportBody(
                 additionalFields: [:],
-                entityTypeID: entityTypeId,
-                reportID: report.id
+                encryptedSummary: summary.encryptedContent,
+                entityTypeID: entityType.id,
+                reportID: report.id,
+                summaryEnvelopes: summary.envelopes.map {
+                    SharedAdminEnvelope(ct: $0.ct, enc: $0.enc, pubkey: $0.pubkey)
+                }
             )
         )
     }

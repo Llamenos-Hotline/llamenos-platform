@@ -287,11 +287,13 @@ final class APIServiceWireFormatTests: XCTestCase {
             ("assignReport", AssignReportBody(assignedTo: Self.pubkey)),
 
             // POST /api/records/convert-from-report — convertFromReportBodySchema needs the
-            // report and the id of the case type the user picked.
+            // report, the id of the case type the user picked, and the sealed summary.
             ("convertFromReport", ConvertFromReportBody(
                 additionalFields: [:],
+                encryptedSummary: Self.ct,
                 entityTypeID: "44444444-4444-4444-8444-444444444444",
-                reportID: "55555555-5555-4555-8555-555555555555"
+                reportID: "55555555-5555-4555-8555-555555555555",
+                summaryEnvelopes: [Self.admin]
             )),
 
             // PATCH /api/records/:id — updateRecordBodySchema is `.partial()` and strict.

@@ -301,10 +301,10 @@ struct ConvertToCaseSheet: View {
     }
 
     private func convert() async {
-        guard let selectedTypeId else { return }
+        guard let type = caseTypes?.first(where: { $0.id == selectedTypeId }) else { return }
         convertError = nil
         do {
-            try await viewModel.convertToCase(report: report, entityTypeId: selectedTypeId)
+            try await viewModel.convertToCase(report: report, entityType: type)
             onConverted()
         } catch {
             convertError = error.localizedDescription

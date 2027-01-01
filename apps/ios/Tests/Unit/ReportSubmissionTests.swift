@@ -3,7 +3,8 @@ import XCTest
 @testable import Llamenos
 
 /// Reports the server accepts and other clients can open, and a triage queue that sends
-/// only values the contract has (#4321, #4322, #4323, #2034).
+/// only values the contract has (#4321, #4322, #4323, #2034). That a conversion reaches the
+/// server and opens as a case is `TriageUITests`, against a live hub.
 @MainActor
 final class ReportSubmissionTests: XCTestCase {
 
@@ -169,32 +170,24 @@ final class ReportSubmissionTests: XCTestCase {
         XCTAssertEqual(offered.map(\.id), ["et-case"])
     }
 
-    func testConvertingSendsTheChosenCaseType() async throws {
-        MockURLProtocol.requestHandler = { _ in (201, Data("{}".utf8)) }
-        let crypto = CryptoService()
+    /// Sealing the case's summary needs the hub's verified authority chain; with none the
+    /// conversion is refused before anything is sent, never made without a summary.
+    func testAConversionWhoseSummaryCannotBeSealedThrowsAndSendsNoConversion() async throws {
+        let (crypto, _, _) = try makeAuthorAndAdminKeys()
         let viewModel = TriageViewModel(apiService: makeAPIService(cryptoService: crypto), cryptoService: crypto)
-
-        try await viewModel.convertToCase(report: try report(), entityTypeId: "et-case")
-
-        XCTAssertEqual(
-            MockURLProtocol.capturedRequests.map { $0.url?.path ?? "?" },
-            ["/api/hubs/\(hubId)/records/convert-from-report"]
-        )
-        let sent = try XCTUnwrap(MockURLProtocol.capturedBodies.first)
-        let json = try XCTUnwrap(try JSONSerialization.jsonObject(with: sent) as? [String: Any])
-        XCTAssertEqual(json["entityTypeId"] as? String, "et-case")
-        XCTAssertEqual(json["reportId"] as? String, "report-1")
-    }
-
-    func testARefusedConversionThrows() async throws {
-        MockURLProtocol.requestHandler = { _ in (403, Data(#"{"error":"Forbidden"}"#.utf8)) }
-        let crypto = CryptoService()
-        let viewModel = TriageViewModel(apiService: makeAPIService(cryptoService: crypto), cryptoService: crypto)
+        let types = ProtocolFixtures.entityTypeListJSON([
+            ProtocolFixtures.entityTypeJSON(id: "et-case", name: "arrest_case", category: "case"),
+        ])
+        MockURLProtocol.requestHandler = { _ in (200, Data(types.utf8)) }
+        let offered = try await viewModel.fetchCaseTypes()
+        let caseType = try XCTUnwrap(offered.first)
 
         do {
-            try await viewModel.convertToCase(report: try report(), entityTypeId: "et-case")
-            XCTFail("a refused conversion must not report success")
-        } catch {}
+            try await viewModel.convertToCase(report: try report(), entityType: caseType)
+            XCTFail("a conversion that was not sent must not report success")
+        } catch {
+            XCTAssertEqual(MockURLProtocol.capturedRequests.filter { $0.httpMethod == "POST" }.count, 0)
+        }
     }
 
     // MARK: - Helpers
