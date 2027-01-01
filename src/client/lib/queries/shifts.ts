@@ -34,7 +34,6 @@ import {
   getMyShiftStatus,
   getMyShiftStatusIn,
   getActiveHub,
-  type Shift,
   type ShiftStatus,
 } from '@/lib/api'
 import { z } from 'zod'
