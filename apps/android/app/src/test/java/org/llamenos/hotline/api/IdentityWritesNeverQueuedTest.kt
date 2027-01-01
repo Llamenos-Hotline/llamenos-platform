@@ -178,6 +178,9 @@ class IdentityWritesNeverQueuedTest {
             "DELETE" to "/api/users/user-1",
             "PATCH" to "/api/hubs/hub-a/retention",
             "POST" to "/api/hubs/hub-a/blasts/b1/send",
+            "POST" to "/api/hubs/hub-a/records/r1/notify-contacts",
+            "PATCH" to "/api/hubs/hub-a/settings/roles/role-1",
+            "POST" to "/api/invites",
         )
         for ((method, path) in writes) {
             dropTheConnection()

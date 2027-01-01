@@ -127,6 +127,11 @@ describe('a real-time or irreversible write is never queued offline', () => {
     saveRetention: () => request('/hubs/hub-1/retention', { method: 'PATCH', body: '{}' }),
     mergeRecords: () => request('/hubs/hub-1/records/merge', { method: 'POST', body: '{}' }),
     sendBlast: () => request('/hubs/hub-1/blasts/b1/send', { method: 'POST' }),
+    retryBlast: () => request('/hubs/hub-1/blasts/b1/retry-failed', { method: 'POST' }),
+    notifyContacts: () => request('/hubs/hub-1/records/r1/notify-contacts', { method: 'POST', body: '{}' }),
+    editRole: () => request('/hubs/hub-1/settings/roles/role-1', { method: 'PATCH', body: '{}' }),
+    addTeamMembers: () => request('/hubs/hub-1/teams/t1/members', { method: 'POST', body: '{}' }),
+    createInvite: () => request('/invites', { method: 'POST', body: '{}' }),
   }
 
   for (const [name, send] of Object.entries(WRITES)) {

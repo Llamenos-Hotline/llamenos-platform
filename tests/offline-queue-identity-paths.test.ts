@@ -181,6 +181,41 @@ describe('the irreversible list (#4247)', () => {
   })
 })
 
+describe('the irreversible list: sends and access (#4247)', () => {
+  const uncovered = (routes: string[]) => routes.filter(r => !coveredByList(r.split(' ')[1], irreversible))
+
+  it('covers every route that sends to people outside the hub', () => {
+    const sends = mountedWriteRoutes().filter(r => /\/(send|schedule|retry|retry-failed|notify-contacts)(\/|$)/.test(r.split(' ')[1]))
+    for (const named of [
+      'POST /hubs/:hubId/blasts/:id/send',
+      'POST /hubs/:hubId/blasts/:id/schedule',
+      'POST /hubs/:hubId/blasts/:id/retry-failed',
+      'POST /hubs/:hubId/blasts/:id/deliveries/:deliveryId/retry',
+      'POST /hubs/:hubId/messaging/signal/queue/retry/:id',
+      'POST /hubs/:hubId/records/:id/notify-contacts',
+    ]) expect(sends).toContain(named)
+    expect(uncovered(sends)).toEqual([])
+  })
+
+  it('covers every route that changes who may do what: roles, team members, invites', () => {
+    const access = mountedWriteRoutes().filter(r => /\/(roles|teams\/:[^/]+\/members|invites|pending-members)(\/|$)/.test(r.split(' ')[1]))
+    for (const named of [
+      'PATCH /hubs/:hubId/settings/roles/:id',
+      'POST /hubs/:hubId/teams/:teamId/members',
+      'POST /invites',
+      'DELETE /invites/:code',
+      'DELETE /hubs/:hubId/pending-members/:pubkey',
+    ]) expect(access).toContain(named)
+    expect(uncovered(access)).toEqual([])
+  })
+
+  it('leaves drafting a blast, editing a team and writing a record queueable', () => {
+    for (const route of ['/hubs/:hubId/blasts', '/hubs/:hubId/blasts/:id', '/hubs/:hubId/teams/:teamId', '/hubs/:hubId/records/:id', '/hubs/:hubId/settings/spam']) {
+      expect(coveredByList(route, irreversible), route).toBe(false)
+    }
+  })
+})
+
 describe('NEVER_QUEUED_IDENTITY_PATHS (#4083)', () => {
   it('covers the mount of every identity-class route module', () => {
     const app = read('apps/worker/app.ts')

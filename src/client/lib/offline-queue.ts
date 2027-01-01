@@ -124,12 +124,15 @@ export const NEVER_QUEUED_REALTIME_PATHS: readonly string[] = [
  * failed, so they may have decided against it, or done it again, by the time a
  * copy is replayed:
  * - account erasure, its configuration, and wiping a device (`/erasure`);
- * - account writes: deleting one runs the same erasure, and an old edit would
- *   give back access that was taken away since (`/users`, `/volunteers`);
+ * - account writes: deleting one runs the same erasure, and an edit sets the
+ *   account's roles (`/users`, `/volunteers`);
  * - retention: a late copy would put a shorter window back, and the next purge
  *   would delete what the hub was told it keeps (#3507);
  * - merging records or contacts, and emptying a firehose buffer;
- * - sending a blast, which reaches its subscribers whenever it runs.
+ * - anything that sends to people outside the hub, who get it whenever it runs: sending,
+ *   scheduling or retrying a blast, retrying a Signal message, notifying a record's contacts;
+ * - who may do what: roles, team members, invites and pending members. An old copy would
+ *   give back access that was taken away since.
  */
 export const NEVER_QUEUED_IRREVERSIBLE_PATHS: readonly string[] = [
   '/erasure',
@@ -140,6 +143,15 @@ export const NEVER_QUEUED_IRREVERSIBLE_PATHS: readonly string[] = [
   '/directory/merge',
   '/firehose/*/buffer',
   '/blasts/*/send',
+  '/blasts/*/schedule',
+  '/blasts/*/retry-failed',
+  '/blasts/*/deliveries/*/retry',
+  '/messaging/signal/queue/retry',
+  '/records/*/notify-contacts',
+  '/settings/roles',
+  '/teams/*/members',
+  '/invites',
+  '/pending-members',
 ]
 
 /** Whether `path`'s route starts with one of `patterns`, matched segment by segment. */
