@@ -191,6 +191,18 @@ struct LlamenosApp: App {
                 Button(NSLocalizedString("common_ok", comment: "OK")) {}
                     .accessibilityIdentifier("wipe-incomplete-notice-ok")
             }
+            // The PIN limit, or a wipe still owed, removed the identity: the PIN screen is gone,
+            // so the signed-out screen says why (#4295).
+            .alert(
+                Text(appState.wipeNotice ?? ""),
+                isPresented: Binding(
+                    get: { appState.wipeNotice != nil },
+                    set: { if !$0 { appState.wipeNotice = nil } }
+                )
+            ) {
+                Button(NSLocalizedString("common_ok", comment: "OK")) {}
+                    .accessibilityIdentifier("identity-wiped-notice-ok")
+            }
             .environment(pressHold)
             .background(PressHoldInstaller(pressHold: pressHold))
         }
@@ -522,16 +534,20 @@ extension AppDelegate: UNUserNotificationCenterDelegate {
 
     /// Routing logic for notification tap responses. Extracted for testability.
     /// Switches the active hub to match the notification's hubId, and handles deep link routing.
+    ///
+    /// With no identity on the device the tap only opens the app: the notification was for one
+    /// that has been removed, and its hub must not become the next one's (#4295).
     func handleNotificationResponse(userInfo: [AnyHashable: Any]) {
+        guard let appState, appState.authStatus != .unauthenticated else { return }
         // The incident push opens the incident view, which lists every member hub: there
         // is no hub to switch to, and none is switched.
         if userInfo["deepLinkType"] as? String == Self.incidentWakeType {
             // Presenting the view is what fetches (IncidentsView's .task).
-            appState?.incidentService.isIncidentViewPresented = true
+            appState.incidentService.isIncidentViewPresented = true
             return
         }
         if let hubId = userInfo["hubId"] as? String {
-            appState?.hubContext.setActiveHub(hubId)
+            appState.hubContext.setActiveHub(hubId)
         }
 
         if let deepLinkType = userInfo["deepLinkType"] as? String,

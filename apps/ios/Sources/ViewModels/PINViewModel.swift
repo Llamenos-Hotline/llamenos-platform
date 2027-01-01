@@ -65,8 +65,10 @@ final class PINViewModel {
     private let authService: AuthService
     private let keychainService: KeychainService
     private let onSuccess: () -> Void
-    /// A wipe that was outstanding took during an unlock attempt: the keys are gone.
-    private let onWiped: () -> Void
+    /// The identity was removed during an unlock attempt (the attempt limit, or a wipe that
+    /// was outstanding): the keys are gone. Passed the message that says why, because the PIN
+    /// screen showing ``errorMessage`` goes with them.
+    private let onWiped: (String) -> Void
 
     /// Current mode (set or unlock).
     let mode: PINMode
@@ -160,7 +162,7 @@ final class PINViewModel {
         mode: PINMode,
         authService: AuthService,
         keychainService: KeychainService? = nil,
-        onWiped: @escaping () -> Void = {},
+        onWiped: @escaping (String) -> Void = { _ in },
         onSuccess: @escaping () -> Void
     ) {
         self.mode = mode
@@ -279,8 +281,7 @@ final class PINViewModel {
     private func refusedForOutstandingWipe() -> Bool {
         if let done = authService.finishOutstandingWipe() {
             if done {
-                errorMessage = NSLocalizedString("panic_wipe_message", comment: "All data has been wiped")
-                onWiped()
+                reportWiped(NSLocalizedString("panic_wipe_message", comment: "All data has been wiped"))
             } else {
                 errorMessage = NSLocalizedString(
                     "one_tap_wipe_incomplete",
@@ -297,10 +298,10 @@ final class PINViewModel {
     /// Apply escalating lockout policy after a failed PIN attempt (H7).
     private func handleFailedAttempt() {
         if PINLockout.shouldWipeKeys(forAttempts: failedAttempts) {
-            // Terminal: wipe all keys. The keys go first (logout also clears the lockout
-            // state): the attempt counter must never reset while the keys it protects are
-            // still on the device — so a wipe whose Keychain delete did not take keeps it,
-            // and says the keys remain instead of "wiped" (#4065).
+            // Terminal: remove the identity, exactly as a logout or a panic wipe does (#4295).
+            // The attempt counter goes with the keys and never before them: a wipe whose
+            // Keychain delete did not take keeps both, and says the keys remain instead of
+            // "wiped" (#4065).
             guard authService.logout() else {
                 errorMessage = NSLocalizedString(
                     "one_tap_wipe_incomplete",
@@ -308,11 +309,10 @@ final class PINViewModel {
                 )
                 return
             }
-            errorMessage = NSLocalizedString(
+            reportWiped(NSLocalizedString(
                 "error_pin_wiped",
                 comment: "Too many failed attempts. All keys have been wiped for security."
-            )
-            clearLockoutState()
+            ))
             return
         }
 
@@ -326,6 +326,11 @@ final class PINViewModel {
         } else {
             errorMessage = NSLocalizedString("error_pin_incorrect", comment: "Incorrect PIN. Please try again.")
         }
+    }
+
+    private func reportWiped(_ message: String) {
+        errorMessage = message
+        onWiped(message)
     }
 
     // MARK: - Biometric Unlock (C5)

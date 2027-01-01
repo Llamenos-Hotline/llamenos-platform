@@ -72,6 +72,20 @@ final class DeviceAccessMonitorTests: XCTestCase {
         XCTAssertEqual(relaunched.refusals, 1)
     }
 
+    /// #4295: the Keychain is emptied right after the reset, so a key stored then would stay.
+    func testAnAnswerForARemovedIdentityStoresNothing() {
+        let h = Harness()
+        h.monitor.record(status: 200, signer: signer, path: me)
+        h.stored = nil
+        h.monitor.reset()
+
+        h.monitor.record(status: 200, signer: signer, path: me, isCurrent: { false })
+        XCTAssertNil(h.stored)
+
+        h.monitor.record(status: 401, signer: signer, path: me)
+        XCTAssertEqual(h.refusals, 0, "the removed identity's acceptance is forgotten")
+    }
+
     func testSignerIsReadFromTheBearerToken() {
         var request = URLRequest(url: URL(string: "https://hub.example/api/auth/me")!)
         XCTAssertNil(DeviceAccessMonitor.signer(of: request))

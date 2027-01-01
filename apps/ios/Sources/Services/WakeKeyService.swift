@@ -252,9 +252,13 @@ final class WakeKeyService {
     }
 
     /// Stop any pending attempt. Called on lock and logout: the next unlock starts afresh.
-    func cancelRegistration() {
-        registrationTask?.cancel()
+    /// Answers the task it stopped, so a test can wait for it to end.
+    @discardableResult
+    func cancelRegistration() -> Task<Void, Never>? {
+        let stopped = registrationTask
+        stopped?.cancel()
         registrationTask = nil
+        return stopped
     }
 
     /// Whether a registration attempt (or a wait between two) is currently scheduled.
@@ -275,6 +279,9 @@ final class WakeKeyService {
                 // Locked mid-flight; the next unlock registers.
                 return
             } catch {
+                // A lock or a removal stopped this attempt, which fails its request with an
+                // ordinary network error: nothing went wrong that the user should be told.
+                if Task.isCancelled { return }
                 registrationError = error.localizedDescription
                 Self.log.error("Device registration failed: \(error.localizedDescription, privacy: .public)")
                 if Self.isPermanent(error) { return }
@@ -340,6 +347,9 @@ final class WakeKeyService {
         } catch APIError.requestFailed(let statusCode, _) where statusCode == 400 || statusCode == 422 {
             // The status, not the body: the body is server text and is never shown.
             throw WakeKeyError.registrationRejected("HTTP \(statusCode)")
+        } catch let removed as CancellationError {
+            // The identity was removed while the server answered: not a failed registration.
+            throw removed
         } catch {
             throw WakeKeyError.registrationFailed(error.localizedDescription)
         }
