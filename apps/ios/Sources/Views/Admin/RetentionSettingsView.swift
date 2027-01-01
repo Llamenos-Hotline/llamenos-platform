@@ -53,7 +53,10 @@ struct RetentionSettingsView: View {
                     .disabled(!viewModel.canEditRetention)
             }
 
-            if let error = viewModel.errorMessage {
+            if viewModel.retentionSettings.isEmpty {
+                // Nothing was read: say why and offer the read again.
+                LoadFailureSection(message: viewModel.errorMessage) { await viewModel.loadRetentionSettings() }
+            } else if let error = viewModel.errorMessage {
                 Section {
                     Text(error)
                         .font(.brand(.footnote))

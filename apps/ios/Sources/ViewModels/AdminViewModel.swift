@@ -90,16 +90,16 @@ final class AdminViewModel {
     /// Search text for user filtering.
     var userSearchText: String = ""
 
-    /// Whether users are loading.
-    var isLoadingUsers: Bool = false
+    /// The read of the browsed hub's members.
+    private(set) var usersLoad = ScreenLoad()
 
     // MARK: - Ban List State
 
     /// All ban entries from the server.
     var bans: [BanListResponseBan] = []
 
-    /// Whether bans are loading.
-    var isLoadingBans: Bool = false
+    /// The read of the browsed hub's ban list.
+    private(set) var bansLoad = ScreenLoad()
 
     /// Whether the add ban sheet is showing.
     var showAddBanSheet: Bool = false
@@ -119,8 +119,8 @@ final class AdminViewModel {
     /// Total count of audit entries for pagination.
     var auditTotal: Int = 0
 
-    /// Whether audit entries are loading.
-    var isLoadingAudit: Bool = false
+    /// The read of the browsed hub's audit chain (its first page).
+    private(set) var auditLoad = ScreenLoad()
 
     /// Whether more audit entries are loading (pagination).
     var isLoadingMoreAudit: Bool = false
@@ -137,8 +137,8 @@ final class AdminViewModel {
     /// All invite codes from the server.
     var invites: [Invite] = []
 
-    /// Whether invites are loading.
-    var isLoadingInvites: Bool = false
+    /// The read of the invite list.
+    private(set) var invitesLoad = ScreenLoad()
 
     /// Whether the create invite sheet is showing.
     var showCreateInviteSheet: Bool = false
@@ -157,8 +157,8 @@ final class AdminViewModel {
     /// All custom field definitions.
     var customFields: [CustomFieldsBodyField] = []
 
-    /// Whether custom fields are loading.
-    var isLoadingFields: Bool = false
+    /// The read of the custom fields, made under the browsed hub.
+    private(set) var fieldsLoad = ScreenLoad()
 
     /// Whether the field editor sheet is showing.
     var showFieldEditor: Bool = false
@@ -171,8 +171,8 @@ final class AdminViewModel {
     /// All report categories from the server.
     var reportCategories: [ReportCategory] = []
 
-    /// Whether report categories are loading.
-    var isLoadingReportCategories: Bool = false
+    /// The read of the report categories.
+    private(set) var categoriesLoad = ScreenLoad()
 
     /// Whether the new category alert is showing.
     var showNewCategoryAlert: Bool = false
@@ -202,8 +202,8 @@ final class AdminViewModel {
     var telephonyAuthToken: String = ""
     var telephonyPhoneNumber: String = ""
 
-    /// Whether telephony settings are loading.
-    var isLoadingTelephony: Bool = false
+    /// The read of the browsed hub's telephony provider.
+    private(set) var telephonyLoad = ScreenLoad()
 
     /// Whether telephony settings are being saved.
     var isSavingTelephony: Bool = false
@@ -236,8 +236,8 @@ final class AdminViewModel {
     /// outside it is rejected by `callSettingsSchema` before it is stored.
     static let callSecondsRange: ClosedRange<Double> = 30...300
 
-    /// Whether call settings are loading.
-    var isLoadingCallSettings: Bool = false
+    /// The read of the browsed hub's call settings.
+    private(set) var callSettingsLoad = ScreenLoad()
 
     /// Whether call settings are being saved.
     var isSavingCallSettings: Bool = false
@@ -256,8 +256,8 @@ final class AdminViewModel {
     /// undefined` at `enabledLanguages`. See #1724.
     var ivrEnabledLanguages: [String] = []
 
-    /// Whether IVR languages are loading.
-    var isLoadingIvrLanguages: Bool = false
+    /// The read of the browsed hub's IVR languages.
+    private(set) var ivrLoad = ScreenLoad()
 
     /// Whether IVR languages are being saved.
     var isSavingIvrLanguages: Bool = false
@@ -271,8 +271,8 @@ final class AdminViewModel {
     var transcriptionGlobalEnabled: Bool = false
     var transcriptionAllowUserOptOut: Bool = false
 
-    /// Whether transcription settings are loading.
-    var isLoadingTranscription: Bool = false
+    /// The read of the transcription settings.
+    private(set) var transcriptionLoad = ScreenLoad()
 
     /// Whether transcription settings are being saved.
     var isSavingTranscription: Bool = false
@@ -301,8 +301,8 @@ final class AdminViewModel {
     static let maxCallsPerMinuteRange = 1...100
     static let blockDurationMinutesRange = 1...1440
 
-    /// Whether spam settings are loading.
-    var isLoadingSpamSettings: Bool = false
+    /// The read of the browsed hub's spam settings.
+    private(set) var spamLoad = ScreenLoad()
 
     /// Whether spam settings are being saved.
     var isSavingSpamSettings: Bool = false
@@ -312,16 +312,16 @@ final class AdminViewModel {
     /// Current system health data.
     var systemHealth: SystemHealthResponse?
 
-    /// Whether system health is loading.
-    var isLoadingHealth: Bool = false
+    /// The read of the system health report.
+    private(set) var healthLoad = ScreenLoad()
 
     // MARK: - Erasure Queue State
 
     /// Pending erasure requests from the API.
     var erasureRequests: [SharedRequest] = []
 
-    /// Whether erasure requests are loading.
-    var isLoadingErasure: Bool = false
+    /// The read of the browsed hub's erasure queue.
+    private(set) var erasureLoad = ScreenLoad()
 
     /// Filter for erasure queue (nil = all).
     var erasureStatusFilter: String?
@@ -357,8 +357,8 @@ final class AdminViewModel {
     /// Platform-scoped bans from the API.
     var platformBans: [PlatformBanListResponseBan] = []
 
-    /// Whether platform bans are loading.
-    var isLoadingPlatformBans: Bool = false
+    /// The read of the platform ban list.
+    private(set) var platformBansLoad = ScreenLoad()
 
     /// Whether the add platform ban sheet is showing.
     var showAddPlatformBanSheet: Bool = false
@@ -373,7 +373,8 @@ final class AdminViewModel {
 
     // MARK: - Shared State
 
-    /// Error message from the last failed operation.
+    /// Why the last action failed. Only actions write it: a list's failed read is in its
+    /// ``ScreenLoad``, so re-reading a list never clears what an action just reported (#4310).
     var errorMessage: String?
 
     /// Success message for completed actions.
@@ -386,31 +387,107 @@ final class AdminViewModel {
         self.cryptoService = cryptoService
     }
 
+    // MARK: - Screen Phases
+
+    var usersPhase: ListPhase { usersLoad.phase(isEmpty: users.isEmpty) }
+    var bansPhase: ListPhase { bansLoad.phase(isEmpty: bans.isEmpty) }
+    var auditPhase: ListPhase { auditLoad.phase(isEmpty: auditEntries.isEmpty) }
+    var invitesPhase: ListPhase {
+        invitesLoad.phase(isEmpty: invites.isEmpty && pendingReviews.isEmpty && pendingLoadError == nil)
+    }
+    var fieldsPhase: ListPhase { fieldsLoad.phase(isEmpty: customFields.isEmpty) }
+    var categoriesPhase: ListPhase { categoriesLoad.phase(isEmpty: reportCategories.isEmpty) }
+    var erasurePhase: ListPhase { erasureLoad.phase(isEmpty: erasureRequests.isEmpty) }
+    var platformBansPhase: ListPhase { platformBansLoad.phase(isEmpty: platformBans.isEmpty) }
+
+    /// Forgets what the last action reported, as a screen is opened.
+    func clearActionMessages() {
+        errorMessage = nil
+        successMessage = nil
+    }
+
+    // MARK: - Reading and saving
+
+    /// Runs one screen's read. A `hubOwned` read belongs to the browsed hub: on another hub
+    /// `clear` drops what was held before anything is asked, and an answer for a hub no longer
+    /// browsed, or overtaken by a newer read, is dropped.
+    private func read<Value>(
+        _ load: ReferenceWritableKeyPath<AdminViewModel, ScreenLoad>,
+        hubOwned: Bool = false,
+        clear: () -> Void = {},
+        fetch: () async throws -> Value,
+        adopt: (Value) -> Void
+    ) async {
+        let (ticket, hubChanged) = self[keyPath: load].begin(hubId: hubOwned ? apiService.activeHubId : nil)
+        if hubChanged {
+            clearActionMessages()
+            clear()
+        }
+        do {
+            let value = try await fetch()
+            guard !hubOwned || ticket.hubId == apiService.activeHubId,
+                  self[keyPath: load].finish(ticket, failure: nil) else { return }
+            adopt(value)
+        } catch {
+            guard !hubOwned || ticket.hubId == apiService.activeHubId else { return }
+            _ = self[keyPath: load].finish(ticket, failure: error.localizedDescription)
+        }
+    }
+
+    /// Saves a hub's settings form to the hub it was read from, and to nothing else: not to
+    /// another hub, and never to the deployment default behind the unscoped route (#4309).
+    private func saveHubSettings<Value>(
+        _ load: KeyPath<AdminViewModel, ScreenLoad>,
+        saving: ReferenceWritableKeyPath<AdminViewModel, Bool>,
+        success: String,
+        send: (_ hubId: String) async throws -> Value,
+        adopt: (Value) -> Void
+    ) async {
+        errorMessage = nil
+        successMessage = nil
+        guard let hubId = self[keyPath: load].hubId, self[keyPath: load].isLoaded,
+              hubId == apiService.activeHubId else {
+            errorMessage = self[keyPath: load].failure
+                ?? NSLocalizedString("contacts_error_title", comment: "Unable to Load")
+            return
+        }
+        self[keyPath: saving] = true
+        let result: Result<Value, Error>
+        do {
+            result = .success(try await send(hubId))
+        } catch {
+            result = .failure(error)
+        }
+        // Another hub's form is on screen: its own flags were reset when it was read.
+        guard self[keyPath: load].hubId == hubId else { return }
+        self[keyPath: saving] = false
+        guard hubId == apiService.activeHubId else { return }
+        switch result {
+        case .success(let value):
+            adopt(value)
+            UINotificationFeedbackGenerator().notificationOccurred(.success)
+            successMessage = success
+        case .failure(let error):
+            errorMessage = error.localizedDescription
+        }
+    }
+
     // MARK: - Users
 
     /// Load all users from the API.
     func loadUsers() async {
-        guard !isLoadingUsers else { return }
-        isLoadingUsers = true
-        errorMessage = nil
-
-        do {
-            let response: UsersListResponse = try await apiService.request(
-                method: "GET",
-                path: "/api/identity/members"
-            )
-            users = response.members.sorted { lhs, rhs in
+        await read(\.usersLoad, hubOwned: true, clear: { users = [] }, fetch: {
+            // The browsed hub's members; no hub is no members.
+            try await apiService.getHubOwned("/api/identity/members", as: UsersListResponse.self)
+        }, adopt: { read in
+            users = read.rows(\.members).sorted { lhs, rhs in
                 // Admins first, then by display name
                 if lhs.role != rhs.role {
                     return lhs.userRole == .admin
                 }
                 return (lhs.displayName ?? lhs.pubkey) < (rhs.displayName ?? rhs.pubkey)
             }
-        } catch {
-            errorMessage = error.localizedDescription
-        }
-
-        isLoadingUsers = false
+        })
     }
 
     /// The key fingerprint an admin compares with a member before signing their grants
@@ -428,7 +505,8 @@ final class AdminViewModel {
             // A hub role is a link this device signs on the hub's authority
             // chain (#3133) — the server has no unsigned role write.
             guard let hubChain = apiService.hubChain else { throw HubChainService.ChainError.sealingStopped(hubId: "") }
-            let hubId = try apiService.activeHubIdOrThrow()
+            // The hub the row was read from: a hub switch meanwhile must not sign for another.
+            let hubId = try usersLoad.hubId ?? apiService.activeHubIdOrThrow()
             // A revoke re-keys in the same action; what it could not finish is said.
             let unfinished = try await hubChain.setMemberBundles(hubId: hubId, user: pubkey, bundleIds: [newRole.roleId])
 
@@ -449,23 +527,16 @@ final class AdminViewModel {
 
     /// Load the ban list from the API.
     func loadBans() async {
-        guard !isLoadingBans else { return }
-        isLoadingBans = true
-        errorMessage = nil
-
-        do {
-            let response: BanListResponse = try await apiService.request(
+        await read(\.bansLoad, hubOwned: true, clear: { bans = [] }, fetch: {
+            try await apiService.request(
                 method: "GET",
                 path: apiService.activeHubPath("/api/bans")
-            )
+            ) as BanListResponse
+        }, adopt: { response in
             bans = response.bans.sorted { lhs, rhs in
                 (lhs.bannedDate ?? Date.distantPast) > (rhs.bannedDate ?? Date.distantPast)
             }
-        } catch {
-            errorMessage = error.localizedDescription
-        }
-
-        isLoadingBans = false
+        })
     }
 
     /// Add a new ban entry. The reason, when there is one, is sealed in Rust to this
@@ -521,9 +592,11 @@ final class AdminViewModel {
         successMessage = nil
 
         do {
+            // The hub the row was read from.
+            let hubId = try bansLoad.hubId ?? apiService.activeHubIdOrThrow()
             try await apiService.request(
                 method: "DELETE",
-                path: apiService.activeHubPath("/api/bans/\(id)")
+                path: APIService.hubPath(hubId, "/api/bans/\(id)")
             )
 
             let generator = UINotificationFeedbackGenerator()
@@ -540,41 +613,43 @@ final class AdminViewModel {
 
     /// Load the first page of audit log entries.
     func loadAuditLog() async {
-        guard !isLoadingAudit else { return }
-        isLoadingAudit = true
-        errorMessage = nil
-        auditPage = 1
-
-        do {
+        await read(\.auditLoad, hubOwned: true, clear: {
+            auditEntries = []
+            auditTotal = 0
+            hasMoreAudit = false
+            isLoadingMoreAudit = false
+        }, fetch: {
             // No hub is an empty chain — never the last hub's (#2461, #2478).
-            let read = try await apiService.getHubOwned("/api/audit?page=1&limit=\(auditPageSize)", as: AuditListResponse.self)
+            try await apiService.getHubOwned("/api/audit?page=1&limit=\(auditPageSize)", as: AuditListResponse.self)
+        }, adopt: { read in
+            auditPage = 1
             auditEntries = read.rows(\.entries)
             auditTotal = read.response.map { Int($0.total) } ?? 0
             hasMoreAudit = auditEntries.count < auditTotal
-        } catch {
-            errorMessage = error.localizedDescription
-        }
-
-        isLoadingAudit = false
+        })
     }
 
     /// Load the next page of audit log entries.
     func loadMoreAuditEntries() async {
-        guard !isLoadingMoreAudit, hasMoreAudit else { return }
+        guard !isLoadingMoreAudit, hasMoreAudit, let hubId = auditLoad.hubId else { return }
         isLoadingMoreAudit = true
+        errorMessage = nil
 
         let nextPage = auditPage + 1
 
         do {
             let response: AuditListResponse = try await apiService.request(
                 method: "GET",
-                path: apiService.activeHubPath("/api/audit") + "?page=\(nextPage)&limit=\(auditPageSize)"
+                path: APIService.hubPath(hubId, "/api/audit") + "?page=\(nextPage)&limit=\(auditPageSize)"
             )
+            // A page of the hub that was browsed, never appended to another's.
+            guard hubId == auditLoad.hubId else { return }
             auditEntries.append(contentsOf: response.entries)
             auditPage = nextPage
             auditTotal = Int(response.total)
             hasMoreAudit = auditEntries.count < Int(response.total)
         } catch {
+            guard hubId == auditLoad.hubId else { return }
             errorMessage = error.localizedDescription
         }
 
@@ -585,25 +660,15 @@ final class AdminViewModel {
 
     /// Load all invite codes from the API.
     func loadInvites() async {
-        guard !isLoadingInvites else { return }
-        isLoadingInvites = true
-        errorMessage = nil
-
-        do {
+        await read(\.invitesLoad, fetch: {
             // Not hp(): the server mounts invites at /api/invites only,
             // unscoped (#1701).
-            let response: InviteListResponse = try await apiService.request(
-                method: "GET",
-                path: "/api/invites"
-            )
+            try await apiService.request(method: "GET", path: "/api/invites") as InviteListResponse
+        }, adopt: { response in
             invites = response.invites.sorted { lhs, rhs in
                 (lhs.createdDate ?? Date.distantPast) > (rhs.createdDate ?? Date.distantPast)
             }
-        } catch {
-            errorMessage = error.localizedDescription
-        }
-
-        isLoadingInvites = false
+        })
     }
 
     // MARK: - Pending members (#3142)
@@ -615,31 +680,53 @@ final class AdminViewModel {
     /// The pubkey being approved or rejected, so its buttons disable.
     var pendingBusy: String?
 
-    /// Set when approving or rejecting failed; the sheet shows it.
+    /// Set when approving or rejecting failed; the list shows it.
     var pendingError: String?
+
+    /// Set when who is waiting could not be read or checked.
+    var pendingLoadError: String?
+
+    /// The hub ``pendingReviews`` were read from: the one they are decided in.
+    private var pendingHubId: String?
 
     /// Reload the members awaiting a decision in the browsed hub.
     func loadPendingReviews() async {
-        guard let hubChain = apiService.hubChain, let signer = cryptoService.signingPubkeyHex,
-              let hubId = try? apiService.activeHubIdOrThrow() else { return }
-        guard case .verified? = try? await hubChain.load(hubId: hubId),
-              let verified = hubChain.verified(hubId: hubId),
-              (try? hubChain.managesRoles(verified.state, user: signer)) == true else {
+        let hubId = apiService.activeHubId
+        if hubId != pendingHubId {
+            pendingHubId = hubId
             pendingReviews = []
-            return
+            pendingError = nil
+            pendingLoadError = nil
         }
-        // Could not ask or check: keep what was shown.
-        guard let reviews = try? await AdminJobRunner.review(
-            hubChain: hubChain, apiService: apiService, hubId: hubId
-        ) else { return }
-        pendingReviews = reviews
+        guard let hubChain = apiService.hubChain, let signer = cryptoService.signingPubkeyHex,
+              let hubId else { return }
+        do {
+            guard case .verified = try await hubChain.load(hubId: hubId),
+                  let verified = hubChain.verified(hubId: hubId),
+                  (try? hubChain.managesRoles(verified.state, user: signer)) == true else {
+                guard hubId == pendingHubId else { return }
+                pendingReviews = []
+                pendingLoadError = nil
+                return
+            }
+            let reviews = try await AdminJobRunner.review(
+                hubChain: hubChain, apiService: apiService, hubId: hubId
+            )
+            guard hubId == pendingHubId else { return }
+            pendingReviews = reviews
+            pendingLoadError = nil
+        } catch {
+            // Could not ask or check: keep what was shown, and say so.
+            guard hubId == pendingHubId else { return }
+            pendingLoadError = error.localizedDescription
+        }
     }
 
     /// Approve a pending member: sign exactly the bundles the admin looked at.
     func approvePending(_ review: AdminJobRunner.Review) async {
         guard case .approval(let bundles) = review.decision,
               let hubChain = apiService.hubChain, let signer = cryptoService.signingPubkeyHex,
-              let hubId = try? apiService.activeHubIdOrThrow() else { return }
+              let hubId = pendingHubId else { return }
         pendingBusy = review.member.pubkey
         pendingError = nil
         do {
@@ -656,7 +743,7 @@ final class AdminViewModel {
 
     /// Reject a pending member: their invite is void and no admin device will sign them in.
     func rejectPending(_ review: AdminJobRunner.Review) async {
-        guard let hubId = try? apiService.activeHubIdOrThrow() else { return }
+        guard let hubId = pendingHubId else { return }
         pendingBusy = review.member.pubkey
         pendingError = nil
         do {
@@ -722,57 +809,68 @@ final class AdminViewModel {
 
     /// Load custom field definitions from the API.
     func loadCustomFields() async {
-        guard !isLoadingFields else { return }
-        isLoadingFields = true
-        errorMessage = nil
-
-        do {
-            let response: CustomFieldsListResponse = try await apiService.request(
+        await read(\.fieldsLoad, hubOwned: true, clear: {
+            customFields = []
+            showFieldEditor = false
+            editingField = nil
+        }, fetch: {
+            // Under the hub: a hub admin with no deployment role reads the fields there (#4309).
+            try await apiService.request(
                 method: "GET",
-                path: "/api/settings/custom-fields?role=admin"
-            )
-            // `GET` returns whole stored rows; the editor works in the PUT
-            // shape, which is the subset `customFieldsBodySchema` accepts.
-            customFields = response.fields
-                .sorted { $0.order < $1.order }
-                .map(\.bodyField)
-        } catch {
-            errorMessage = error.localizedDescription
-        }
-
-        isLoadingFields = false
+                path: apiService.activeHubPath("/api/settings/custom-fields?role=admin")
+            ) as CustomFieldsListResponse
+        }, adopt: { response in
+            customFields = Self.editable(response)
+        })
     }
 
-    /// Save the entire custom fields list (PUT replaces all).
-    func saveCustomFields() async {
+    /// `GET` returns whole stored rows; the editor works in the PUT shape, which is the
+    /// subset `customFieldsBodySchema` accepts.
+    private static func editable(_ response: CustomFieldsListResponse) -> [CustomFieldsBodyField] {
+        response.fields.sorted { $0.order < $1.order }.map(\.bodyField)
+    }
+
+    /// Applies one change to the deployment's field list and saves it. The custom fields are
+    /// the deployment's, and `PUT` replaces them all, so the change is made to a fresh read of
+    /// the route that is written: never to a list a hub's permissions filtered or a failed
+    /// load left empty. What is on screen changes only once the server has accepted it.
+    private func changeCustomFields(_ change: (inout [CustomFieldsBodyField]) -> Void) async -> Bool {
         errorMessage = nil
         successMessage = nil
 
         do {
-            let body = CustomFieldsBody(fields: customFields)
+            var fields = Self.editable(try await apiService.request(
+                method: "GET",
+                path: "/api/settings/custom-fields"
+            ) as CustomFieldsListResponse)
+            change(&fields)
             try await apiService.request(
                 method: "PUT",
                 path: "/api/settings/custom-fields",
-                body: body
+                body: CustomFieldsBody(fields: fields)
             )
+            customFields = fields
 
-            let generator = UINotificationFeedbackGenerator()
-            generator.notificationOccurred(.success)
+            UINotificationFeedbackGenerator().notificationOccurred(.success)
 
             successMessage = NSLocalizedString("admin_fields_saved", comment: "Custom fields saved")
+            return true
         } catch {
             errorMessage = error.localizedDescription
+            return false
         }
     }
 
-    /// Add or update a field in the local list, then save to server.
+    /// Add or update a field, then save. The editor stays open, with why, when the save fails.
     func saveField(_ field: CustomFieldsBodyField) async {
-        if let index = customFields.firstIndex(where: { $0.name == field.name }) {
-            customFields[index] = field
-        } else {
-            customFields.append(field)
+        let saved = await changeCustomFields { fields in
+            if let index = fields.firstIndex(where: { $0.name == field.name }) {
+                fields[index] = field
+            } else {
+                fields.append(field)
+            }
         }
-        await saveCustomFields()
+        guard saved else { return }
         showFieldEditor = false
         editingField = nil
     }
@@ -783,31 +881,22 @@ final class AdminViewModel {
             errorMessage = DeletionConfirmed.mismatchMessage
             return
         }
-        customFields.removeAll { $0.name == name }
-        await saveCustomFields()
+        _ = await changeCustomFields { fields in
+            fields.removeAll { $0.name == name }
+        }
     }
 
     // MARK: - Report Categories
 
     /// Load all report categories from the API.
     func loadReportCategories() async {
-        guard !isLoadingReportCategories else { return }
-        isLoadingReportCategories = true
-        errorMessage = nil
-
-        do {
-            let response: ReportTypesResponse = try await apiService.request(
-                method: "GET",
-                path: "/api/settings/report-types"
-            )
+        await read(\.categoriesLoad, fetch: {
+            try await apiService.request(method: "GET", path: "/api/settings/report-types") as ReportTypesResponse
+        }, adopt: { response in
             reportCategories = response.reportTypes.sorted { lhs, rhs in
                 lhs.name.localizedCaseInsensitiveCompare(rhs.name) == .orderedAscending
             }
-        } catch {
-            errorMessage = error.localizedDescription
-        }
-
-        isLoadingReportCategories = false
+        })
     }
 
     /// Create a new report category.
@@ -877,36 +966,30 @@ final class AdminViewModel {
 
     // MARK: - Telephony Settings
 
-    /// Load the configured telephony provider.
+    /// Load the browsed hub's telephony provider.
     ///
-    /// `GET /api/settings/telephony-provider` — the path the server mounts, and
-    /// the one the desktop client reads. The screen used to call
-    /// `GET /api/settings/telephony`, which answers 404; there is no
-    /// `/telephony` route and never has been.
+    /// `GET /api/hubs/{hubId}/settings/telephony-provider` — the hub's own provider, as the
+    /// desktop client reads it. The unscoped route holds the deployment default.
     ///
     /// The response is `TelephonyProvider?`: the route answers a bare `null`
     /// when no provider has been configured yet, which is the empty form.
     func loadTelephonySettings() async {
-        guard !isLoadingTelephony else { return }
-        isLoadingTelephony = true
-        errorMessage = nil
-
-        do {
-            let stored: TelephonyProvider? = try await apiService.request(
+        await read(\.telephonyLoad, hubOwned: true, clear: {
+            apply(nil as TelephonyProvider?)
+            isSavingTelephony = false
+        }, fetch: {
+            try await apiService.request(
                 method: "GET",
-                path: "/api/settings/telephony-provider"
-            )
+                path: apiService.activeHubPath("/api/settings/telephony-provider")
+            ) as TelephonyProvider?
+        }, adopt: { stored in
             apply(stored)
-        } catch {
-            errorMessage = error.localizedDescription
-        }
-
-        isLoadingTelephony = false
+        })
     }
 
-    /// Save the telephony provider.
+    /// Save the hub's telephony provider.
     ///
-    /// `POST /api/provider-setup/configure`, which is the only write path for a
+    /// `POST /api/hubs/{hubId}/provider-setup/configure`, which is the only write path for a
     /// provider: `PATCH /api/settings/telephony-provider` exists but answers
     /// 400 `updateTelephonyProvider is deprecated — use POST
     /// /provider-setup/configure which encrypts credentials at rest`, so it is
@@ -917,51 +1000,48 @@ final class AdminViewModel {
     /// screen re-reads it and shows what the server actually holds — which for
     /// this screen is the only way to see that a credential was accepted.
     func saveTelephonySettings() async {
-        isSavingTelephony = true
-        errorMessage = nil
-        successMessage = nil
+        var credentials: [String: String] = [:]
+        if !telephonyAccountSid.isEmpty { credentials["accountSid"] = telephonyAccountSid }
+        if !telephonyAuthToken.isEmpty { credentials["authToken"] = telephonyAuthToken }
+        let body = ConfigureProviderRequest(
+            credentials: credentials.isEmpty ? nil : credentials,
+            hubID: nil,
+            phoneNumber: telephonyPhoneNumber.isEmpty ? nil : telephonyPhoneNumber,
+            phoneNumbers: nil,
+            provider: telephonyProvider
+        )
 
-        do {
-            var credentials: [String: String] = [:]
-            if !telephonyAccountSid.isEmpty { credentials["accountSid"] = telephonyAccountSid }
-            if !telephonyAuthToken.isEmpty { credentials["authToken"] = telephonyAuthToken }
-
-            let _: EmptyResponse = try await apiService.request(
-                method: "POST",
-                path: "/api/provider-setup/configure",
-                body: ConfigureProviderRequest(
-                    credentials: credentials.isEmpty ? nil : credentials,
-                    hubID: nil,
-                    phoneNumber: telephonyPhoneNumber.isEmpty ? nil : telephonyPhoneNumber,
-                    phoneNumbers: nil,
-                    provider: telephonyProvider
+        await saveHubSettings(
+            \.telephonyLoad,
+            saving: \.isSavingTelephony,
+            success: NSLocalizedString("admin_telephony_saved", comment: "Telephony settings saved"),
+            send: { hubId in
+                let _: EmptyResponse = try await apiService.request(
+                    method: "POST",
+                    path: APIService.hubPath(hubId, "/api/provider-setup/configure"),
+                    body: body
                 )
-            )
-
-            let stored: TelephonyProvider? = try await apiService.request(
-                method: "GET",
-                path: "/api/settings/telephony-provider"
-            )
-            apply(stored)
-
-            let generator = UINotificationFeedbackGenerator()
-            generator.notificationOccurred(.success)
-
-            successMessage = NSLocalizedString(
-                "admin_telephony_saved",
-                comment: "Telephony settings saved"
-            )
-        } catch {
-            errorMessage = error.localizedDescription
-        }
-
-        isSavingTelephony = false
+                return try await apiService.request(
+                    method: "GET",
+                    path: APIService.hubPath(hubId, "/api/settings/telephony-provider")
+                ) as TelephonyProvider?
+            },
+            adopt: { stored in
+                apply(stored)
+            }
+        )
     }
 
     /// Adopt the server's copy of the provider configuration. `nil` means no
-    /// provider is configured, which leaves the form at its empty state.
+    /// provider is configured, which is the empty form.
     private func apply(_ provider: TelephonyProvider?) {
-        guard let provider else { return }
+        guard let provider else {
+            telephonyProvider = .twilio
+            telephonyAccountSid = ""
+            telephonyAuthToken = ""
+            telephonyPhoneNumber = ""
+            return
+        }
         telephonyProvider = provider.type
         telephonyAccountSid = provider.accountSid ?? ""
         telephonyAuthToken = provider.authToken ?? ""
@@ -970,26 +1050,23 @@ final class AdminViewModel {
 
     // MARK: - Call Settings
 
-    /// Load call settings from the API.
+    /// Load the browsed hub's call settings.
     func loadCallSettings() async {
-        guard !isLoadingCallSettings else { return }
-        isLoadingCallSettings = true
-        errorMessage = nil
-
-        do {
-            let settings: CallSettings = try await apiService.request(
+        await read(\.callSettingsLoad, hubOwned: true, clear: {
+            queueTimeoutSeconds = Self.defaultQueueTimeoutSeconds
+            voicemailMaxSeconds = Self.defaultVoicemailMaxSeconds
+            isSavingCallSettings = false
+        }, fetch: {
+            try await apiService.request(
                 method: "GET",
-                path: "/api/settings/call"
-            )
+                path: apiService.activeHubPath("/api/settings/call")
+            ) as CallSettings
+        }, adopt: { settings in
             apply(settings)
-        } catch {
-            errorMessage = error.localizedDescription
-        }
-
-        isLoadingCallSettings = false
+        })
     }
 
-    /// Save call settings to the API.
+    /// Save the hub's call settings.
     ///
     /// `PATCH`, which is the only write method the server mounts on this path
     /// (`settings.patch('/call', ...)`); the `PUT` this used to send answered
@@ -999,36 +1076,28 @@ final class AdminViewModel {
     /// so the response is applied back onto the sliders: what the screen shows
     /// afterwards is what the server actually holds, not what was requested.
     func saveCallSettings() async {
-        isSavingCallSettings = true
-        errorMessage = nil
-        successMessage = nil
-
-        do {
-            let stored: CallSettings = try await apiService.request(
-                method: "PATCH",
-                path: "/api/settings/call",
-                body: CallSettings(
-                    queueTimeoutSeconds: queueTimeoutSeconds,
-                    // nil is omitted from the PATCH body: this screen edits the two
-                    // timeouts only and must leave the hub's recording opt-in as it is.
-                    recordCalls: nil,
-                    voicemailMaxSeconds: voicemailMaxSeconds
-                )
-            )
-            apply(stored)
-
-            let generator = UINotificationFeedbackGenerator()
-            generator.notificationOccurred(.success)
-
-            successMessage = NSLocalizedString(
-                "admin_call_settings_saved",
-                comment: "Call settings saved"
-            )
-        } catch {
-            errorMessage = error.localizedDescription
-        }
-
-        isSavingCallSettings = false
+        let body = CallSettings(
+            queueTimeoutSeconds: queueTimeoutSeconds,
+            // nil is omitted from the PATCH body: this screen edits the two
+            // timeouts only and must leave the hub's recording opt-in as it is.
+            recordCalls: nil,
+            voicemailMaxSeconds: voicemailMaxSeconds
+        )
+        await saveHubSettings(
+            \.callSettingsLoad,
+            saving: \.isSavingCallSettings,
+            success: NSLocalizedString("admin_call_settings_saved", comment: "Call settings saved"),
+            send: { hubId in
+                try await apiService.request(
+                    method: "PATCH",
+                    path: APIService.hubPath(hubId, "/api/settings/call"),
+                    body: body
+                ) as CallSettings
+            },
+            adopt: { stored in
+                apply(stored)
+            }
+        )
     }
 
     /// Adopt a server copy of the call settings, keeping the current value for
@@ -1047,21 +1116,17 @@ final class AdminViewModel {
     /// that said two languages were enabled while the server held ten — and
     /// saving from that view would have disabled the other eight.
     func loadIvrLanguages() async {
-        guard !isLoadingIvrLanguages else { return }
-        isLoadingIvrLanguages = true
-        errorMessage = nil
-
-        do {
-            let stored: IvrLanguages = try await apiService.request(
+        await read(\.ivrLoad, hubOwned: true, clear: {
+            ivrEnabledLanguages = []
+            isSavingIvrLanguages = false
+        }, fetch: {
+            try await apiService.request(
                 method: "GET",
-                path: "/api/settings/ivr-languages"
-            )
+                path: apiService.activeHubPath("/api/settings/ivr-languages")
+            ) as IvrLanguages
+        }, adopt: { stored in
             ivrEnabledLanguages = stored.enabledLanguages
-        } catch {
-            errorMessage = error.localizedDescription
-        }
-
-        isLoadingIvrLanguages = false
+        })
     }
 
     /// Enable or disable one IVR language.
@@ -1077,37 +1142,29 @@ final class AdminViewModel {
         }
     }
 
-    /// Save the IVR languages.
+    /// Save the hub's IVR languages.
     ///
     /// `PATCH`, the only write method on this path; the `PUT` this used to send
     /// answered 404. The route validates the list against the configured
     /// provider's voice catalog and answers with what it stored, so the
     /// response is applied back onto the toggles.
     func saveIvrLanguages() async {
-        isSavingIvrLanguages = true
-        errorMessage = nil
-        successMessage = nil
-
-        do {
-            let stored: IvrLanguages = try await apiService.request(
-                method: "PATCH",
-                path: "/api/settings/ivr-languages",
-                body: IvrLanguages(enabledLanguages: ivrEnabledLanguages)
-            )
-            ivrEnabledLanguages = stored.enabledLanguages
-
-            let generator = UINotificationFeedbackGenerator()
-            generator.notificationOccurred(.success)
-
-            successMessage = NSLocalizedString(
-                "admin_ivr_saved",
-                comment: "IVR language settings saved"
-            )
-        } catch {
-            errorMessage = error.localizedDescription
-        }
-
-        isSavingIvrLanguages = false
+        let body = IvrLanguages(enabledLanguages: ivrEnabledLanguages)
+        await saveHubSettings(
+            \.ivrLoad,
+            saving: \.isSavingIvrLanguages,
+            success: NSLocalizedString("admin_ivr_saved", comment: "IVR language settings saved"),
+            send: { hubId in
+                try await apiService.request(
+                    method: "PATCH",
+                    path: APIService.hubPath(hubId, "/api/settings/ivr-languages"),
+                    body: body
+                ) as IvrLanguages
+            },
+            adopt: { stored in
+                ivrEnabledLanguages = stored.enabledLanguages
+            }
+        )
     }
 
     /// Every locale a caller can be offered, with the language's own name —
@@ -1150,23 +1207,14 @@ final class AdminViewModel {
 
     // MARK: - Transcription Settings
 
-    /// Load transcription settings from the API.
+    /// Load transcription settings from the API. One setting for the whole deployment: the
+    /// server mounts no hub route for it (#2367).
     func loadTranscriptionSettings() async {
-        guard !isLoadingTranscription else { return }
-        isLoadingTranscription = true
-        errorMessage = nil
-
-        do {
-            let stored: TranscriptionSettings = try await apiService.request(
-                method: "GET",
-                path: "/api/settings/transcription"
-            )
+        await read(\.transcriptionLoad, fetch: {
+            try await apiService.request(method: "GET", path: "/api/settings/transcription") as TranscriptionSettings
+        }, adopt: { stored in
             apply(stored)
-        } catch {
-            errorMessage = error.localizedDescription
-        }
-
-        isLoadingTranscription = false
+        })
     }
 
     /// Save transcription settings.
@@ -1214,61 +1262,52 @@ final class AdminViewModel {
 
     // MARK: - Spam Settings
 
-    /// Load spam settings from the API.
+    /// Load the browsed hub's spam settings.
     func loadSpamSettings() async {
-        guard !isLoadingSpamSettings else { return }
-        isLoadingSpamSettings = true
-        errorMessage = nil
-
-        do {
-            let stored: SpamSettings = try await apiService.request(
+        await read(\.spamLoad, hubOwned: true, clear: {
+            spamVoiceCaptchaEnabled = false
+            spamRateLimitEnabled = true
+            spamMaxCallsPerMinute = Self.defaultMaxCallsPerMinute
+            spamBlockDurationMinutes = Self.defaultBlockDurationMinutes
+            isSavingSpamSettings = false
+        }, fetch: {
+            try await apiService.request(
                 method: "GET",
-                path: "/api/settings/spam"
-            )
+                path: apiService.activeHubPath("/api/settings/spam")
+            ) as SpamSettings
+        }, adopt: { stored in
             apply(stored)
-        } catch {
-            errorMessage = error.localizedDescription
-        }
-
-        isLoadingSpamSettings = false
+        })
     }
 
-    /// Save spam settings.
+    /// Save the hub's spam settings.
     ///
     /// `PATCH`, the only write method the server mounts on this path; the `PUT`
     /// this used to send answered 404. The route answers with the stored
     /// settings and they are applied back onto the controls.
     func saveSpamSettings() async {
-        isSavingSpamSettings = true
-        errorMessage = nil
-        successMessage = nil
-
-        do {
-            let stored: SpamSettings = try await apiService.request(
-                method: "PATCH",
-                path: "/api/settings/spam",
-                body: SpamSettingsPatch(
-                    blockDurationMinutes: spamBlockDurationMinutes,
-                    maxCallsPerMinute: spamMaxCallsPerMinute,
-                    overLimitAction: nil,
-                    rateLimitEnabled: spamRateLimitEnabled,
-                    voiceCAPTCHAEnabled: spamVoiceCaptchaEnabled
-                )
-            )
-            apply(stored)
-
-            let generator = UINotificationFeedbackGenerator()
-            generator.notificationOccurred(.success)
-
-            successMessage = NSLocalizedString(
-                "admin_spam_saved",
-                comment: "Spam settings saved"
-            )
-        } catch {
-            errorMessage = error.localizedDescription
-        }
-
-        isSavingSpamSettings = false
+        let body = SpamSettingsPatch(
+            blockDurationMinutes: spamBlockDurationMinutes,
+            maxCallsPerMinute: spamMaxCallsPerMinute,
+            overLimitAction: nil,
+            rateLimitEnabled: spamRateLimitEnabled,
+            voiceCAPTCHAEnabled: spamVoiceCaptchaEnabled
+        )
+        await saveHubSettings(
+            \.spamLoad,
+            saving: \.isSavingSpamSettings,
+            success: NSLocalizedString("admin_spam_saved", comment: "Spam settings saved"),
+            send: { hubId in
+                try await apiService.request(
+                    method: "PATCH",
+                    path: APIService.hubPath(hubId, "/api/settings/spam"),
+                    body: body
+                ) as SpamSettings
+            },
+            adopt: { stored in
+                apply(stored)
+            }
+        )
     }
 
     /// Adopt a server copy of the spam settings, keeping the current value for
@@ -1284,49 +1323,29 @@ final class AdminViewModel {
 
     /// Load system health data from the API.
     func loadSystemHealth() async {
-        guard !isLoadingHealth else { return }
-        isLoadingHealth = true
-        errorMessage = nil
-
-        do {
-            let health: SystemHealthResponse = try await apiService.request(
-                method: "GET",
-                path: "/api/system/health"
-            )
+        await read(\.healthLoad, fetch: {
+            try await apiService.request(method: "GET", path: "/api/system/health") as SystemHealthResponse
+        }, adopt: { health in
             systemHealth = health
-        } catch {
-            errorMessage = error.localizedDescription
-        }
-
-        isLoadingHealth = false
+        })
     }
 
     // MARK: - Erasure Queue
 
     /// Load erasure requests from the API.
     func loadErasureRequests() async {
-        guard !isLoadingErasure else { return }
-        isLoadingErasure = true
-        errorMessage = nil
-
-        do {
+        await read(\.erasureLoad, hubOwned: true, clear: { erasureRequests = [] }, fetch: {
             var path = apiService.hp("/api/erasure/requests")
             if let filter = erasureStatusFilter {
                 path += "?status=\(filter)"
             }
-            let response: ErasureRequestListResponse = try await apiService.request(
-                method: "GET",
-                path: path
-            )
+            return try await apiService.request(method: "GET", path: path) as ErasureRequestListResponse
+        }, adopt: { response in
             erasureRequests = response.requests.sorted {
                 (DateFormatting.parseISO($0.requestedAt) ?? .distantPast)
                     > (DateFormatting.parseISO($1.requestedAt) ?? .distantPast)
             }
-        } catch {
-            errorMessage = error.localizedDescription
-        }
-
-        isLoadingErasure = false
+        })
     }
 
     /// Execute immediate erasure for a user.
@@ -1491,23 +1510,13 @@ final class AdminViewModel {
 
     /// Load platform-scoped bans.
     func loadPlatformBans() async {
-        guard !isLoadingPlatformBans else { return }
-        isLoadingPlatformBans = true
-        errorMessage = nil
-
-        do {
-            let response: PlatformBanListResponse = try await apiService.request(
-                method: "GET",
-                path: "/api/admin/bans"
-            )
+        await read(\.platformBansLoad, fetch: {
+            try await apiService.request(method: "GET", path: "/api/admin/bans") as PlatformBanListResponse
+        }, adopt: { response in
             platformBans = response.bans.sorted {
                 ($0.bannedDate ?? Date.distantPast) > ($1.bannedDate ?? Date.distantPast)
             }
-        } catch {
-            errorMessage = error.localizedDescription
-        }
-
-        isLoadingPlatformBans = false
+        })
     }
 
     /// The server's evaluation did not cover what was asked: an element per number, a hub and the platform.

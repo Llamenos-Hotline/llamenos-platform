@@ -2,31 +2,12 @@ import SwiftUI
 
 struct DeviceListView: View {
     @Environment(AppState.self) private var appState
-    @State private var devices: [SharedDevice] = []
-    @State private var loading = true
 
     var body: some View {
-        List {
-            if loading {
-                ProgressView()
-            } else {
-                ForEach(devices, id: \.id) { device in
-                    DeviceRow(device: device)
-                }
-            }
+        SecurityList(id: \SharedDevice.id, makeViewModel: { .devices(appState.apiService) }) { device in
+            DeviceRow(device: device)
         }
         .navigationTitle(String(localized: "security_devices_title"))
-        .task { await loadDevices() }
-    }
-
-    private func loadDevices() async {
-        do {
-            let response: DeviceDetailListResponse = try await appState.apiService.request(method: "GET", path: "/api/devices")
-            self.devices = response.devices
-        } catch {
-            // Handle error
-        }
-        loading = false
     }
 }
 

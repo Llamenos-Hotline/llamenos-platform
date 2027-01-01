@@ -11,21 +11,29 @@ struct UsersView: View {
 
     var body: some View {
         ZStack {
-            if viewModel.isLoadingUsers && viewModel.users.isEmpty {
+            switch viewModel.usersPhase {
+            case .loading:
                 loadingState
-            } else if viewModel.filteredUsers.isEmpty {
+            case .failed(let message):
+                LoadFailedView(message: message) { await viewModel.loadUsers() }
+            case .empty:
                 emptyState
-            } else {
-                usersList
+            case .content:
+                // Members, none matching the search.
+                if viewModel.filteredUsers.isEmpty {
+                    emptyState
+                } else {
+                    usersList
+                }
             }
         }
+        .actionFailureAlert($viewModel.errorMessage)
         .searchable(
             text: $viewModel.userSearchText,
             placement: .navigationBarDrawer(displayMode: .always),
             prompt: NSLocalizedString("admin_search_users", comment: "Search volunteers...")
         )
         .refreshable {
-            viewModel.isLoadingUsers = false
             await viewModel.loadUsers()
         }
         .task(id: hubContext.browsing) {
@@ -37,6 +45,8 @@ struct UsersView: View {
 
     private var usersList: some View {
         List {
+            LoadFailureSection(message: viewModel.usersLoad.failure) { await viewModel.loadUsers() }
+
             // Stats header
             Section {
                 HStack {

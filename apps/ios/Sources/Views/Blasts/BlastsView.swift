@@ -42,7 +42,7 @@ struct BlastsView: View {
         .refreshable {
             await vm.refresh()
         }
-        .task {
+        .task(id: appState.hubContext.browsing) {
             await vm.refresh()
         }
     }

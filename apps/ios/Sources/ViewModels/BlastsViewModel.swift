@@ -19,6 +19,9 @@ final class BlastsViewModel {
     var errorMessage: String?
     var showCreateSheet = false
 
+    /// The hub the rows were read from: another hub's are never shown under this one (#4309).
+    private var loadedHubId: String?
+
     init(apiService: APIService) {
         self.apiService = apiService
     }
@@ -26,7 +29,14 @@ final class BlastsViewModel {
     // MARK: - Load Blasts
 
     func loadBlasts() async {
-        guard !isLoading else { return }
+        let hubId = apiService.activeHubId
+        if hubId != loadedHubId {
+            loadedHubId = hubId
+            blasts = []
+            subscriberStats = nil
+        } else if isLoading {
+            return
+        }
         isLoading = true
         errorMessage = nil
 
@@ -35,8 +45,11 @@ final class BlastsViewModel {
                 method: "GET",
                 path: apiService.hp("/api/blasts")
             )
+            // A read for a hub browsed since owns the list and the spinner.
+            guard hubId == apiService.activeHubId else { return }
             blasts = response.blasts
         } catch {
+            guard hubId == apiService.activeHubId else { return }
             if blasts.isEmpty {
                 errorMessage = error.localizedDescription
             }
@@ -48,11 +61,14 @@ final class BlastsViewModel {
     // MARK: - Load Subscriber Stats
 
     func loadSubscriberStats() async {
+        let hubId = apiService.activeHubId
         do {
-            subscriberStats = try await apiService.request(
+            let stats: BlastSubscriberStats = try await apiService.request(
                 method: "GET",
                 path: apiService.hp("/api/blasts/subscribers/stats")
             )
+            guard hubId == apiService.activeHubId else { return }
+            subscriberStats = stats
         } catch {
             // Non-critical — stats may not be available
         }

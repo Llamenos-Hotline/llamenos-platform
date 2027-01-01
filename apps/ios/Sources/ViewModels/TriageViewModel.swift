@@ -47,6 +47,9 @@ final class TriageViewModel {
     var isActionInProgress = false
     var errorMessage: String?
 
+    /// The hub the rows were read from: another hub's are never shown under this one (#4309).
+    private var loadedHubId: String?
+
     /// There was no hub to ask, so an empty `reports` is not an empty queue (#4183).
     var noActiveHub = false
 
@@ -72,7 +75,14 @@ final class TriageViewModel {
     // MARK: - Load Triage Reports
 
     func loadReports() async {
-        guard !isLoading else { return }
+        let hubId = apiService.activeHubId
+        if hubId != loadedHubId {
+            loadedHubId = hubId
+            reports = []
+            total = 0
+        } else if isLoading {
+            return
+        }
         isLoading = true
         errorMessage = nil
 
@@ -82,10 +92,13 @@ final class TriageViewModel {
         await reportsResult
         await typesResult
 
+        // A read for a hub browsed since owns the spinner.
+        guard hubId == loadedHubId else { return }
         isLoading = false
     }
 
     private func fetchReports() async {
+        let hubId = apiService.activeHubId
         do {
             var path = "/api/reports?conversionEnabled=true&limit=50"
             if selectedFilter != .all {
@@ -93,11 +106,12 @@ final class TriageViewModel {
             }
             // No hub is an empty queue — never the last hub's (#2461, #2478).
             let read = try await apiService.getHubOwned(path, as: ReportListResponse.self)
+            guard hubId == apiService.activeHubId else { return }
             noActiveHub = read.isNoHub
             reports = read.rows(\.conversations)
             total = read.response.map { Int($0.total) } ?? 0
         } catch {
-            if reports.isEmpty {
+            if hubId == apiService.activeHubId, reports.isEmpty {
                 errorMessage = error.localizedDescription
             }
         }

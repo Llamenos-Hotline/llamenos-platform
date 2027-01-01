@@ -34,7 +34,7 @@ struct TriageListView: View {
         .refreshable {
             await vm.refresh()
         }
-        .task {
+        .task(id: appState.hubContext.browsing) {
             await vm.loadReports()
         }
         .navigationDestination(for: String.self) { reportId in

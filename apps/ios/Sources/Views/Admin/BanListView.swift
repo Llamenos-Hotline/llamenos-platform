@@ -11,14 +11,18 @@ struct BanListView: View {
 
     var body: some View {
         ZStack {
-            if viewModel.isLoadingBans && viewModel.bans.isEmpty {
+            switch viewModel.bansPhase {
+            case .loading:
                 loadingState
-            } else if viewModel.bans.isEmpty {
+            case .failed(let message):
+                LoadFailedView(message: message) { await viewModel.loadBans() }
+            case .empty:
                 emptyState
-            } else {
+            case .content:
                 banList
             }
         }
+        .actionFailureAlert($viewModel.errorMessage, isSuppressed: viewModel.showAddBanSheet)
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Button {
@@ -32,11 +36,10 @@ struct BanListView: View {
                 .accessibilityLabel(NSLocalizedString("admin_add_ban", comment: "Add Ban"))
             }
         }
-        .sheet(isPresented: $viewModel.showAddBanSheet) {
+        .sheet(isPresented: $viewModel.showAddBanSheet, onDismiss: { viewModel.errorMessage = nil }) {
             addBanSheet
         }
         .refreshable {
-            viewModel.isLoadingBans = false
             await viewModel.loadBans()
         }
         .task(id: hubContext.browsing) {
@@ -51,6 +54,8 @@ struct BanListView: View {
 
     private var banList: some View {
         List {
+            LoadFailureSection(message: viewModel.bansLoad.failure) { await viewModel.loadBans() }
+
             Section {
                 ForEach(viewModel.bans) { ban in
                     let reason = viewModel.reason(of: ban)

@@ -32,6 +32,9 @@ final class ContactsViewModel {
         contacts
     }
 
+    /// The hub the rows were read from: another hub's are never shown under this one (#4309).
+    private var loadedHubId: String?
+
     init(apiService: APIService) {
         self.apiService = apiService
     }
@@ -39,7 +42,15 @@ final class ContactsViewModel {
     // MARK: - Load Contacts
 
     func loadContacts() async {
-        guard !isLoading else { return }
+        let hubId = apiService.activeHubId
+        if hubId != loadedHubId {
+            loadedHubId = hubId
+            contacts = []
+            total = 0
+            currentPage = 1
+        } else if isLoading {
+            return
+        }
         isLoading = true
         errorMessage = nil
 
@@ -51,10 +62,13 @@ final class ContactsViewModel {
             }
             // No hub is no contacts — never the last hub's (#2461, #2478).
             let read = try await apiService.getHubOwned(path, as: ContactTimelineListResponse.self)
+            // A read for a hub browsed since owns the list and the spinner.
+            guard hubId == apiService.activeHubId else { return }
             contacts = read.rows(\.contacts)
             total = read.response.map { Int($0.total) } ?? 0
             currentPage = 1
         } catch {
+            guard hubId == apiService.activeHubId else { return }
             if contacts.isEmpty {
                 errorMessage = error.localizedDescription
             }

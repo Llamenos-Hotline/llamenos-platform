@@ -9,14 +9,18 @@ struct PlatformBansView: View {
 
     var body: some View {
         ZStack {
-            if viewModel.isLoadingPlatformBans && viewModel.platformBans.isEmpty {
+            switch viewModel.platformBansPhase {
+            case .loading:
                 loadingState
-            } else if viewModel.platformBans.isEmpty {
+            case .failed(let message):
+                LoadFailedView(message: message) { await viewModel.loadPlatformBans() }
+            case .empty:
                 emptyState
-            } else {
+            case .content:
                 banList
             }
         }
+        .actionFailureAlert($viewModel.errorMessage, isSuppressed: viewModel.showAddPlatformBanSheet)
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
                 Button {
@@ -36,11 +40,10 @@ struct PlatformBansView: View {
         .onSubmit(of: .search) {
             Task { await viewModel.searchPlatformBans() }
         }
-        .sheet(isPresented: $viewModel.showAddPlatformBanSheet) {
+        .sheet(isPresented: $viewModel.showAddPlatformBanSheet, onDismiss: { viewModel.errorMessage = nil }) {
             addPlatformBanSheet
         }
         .refreshable {
-            viewModel.isLoadingPlatformBans = false
             await viewModel.loadPlatformBans()
         }
         .task {
@@ -58,6 +61,8 @@ struct PlatformBansView: View {
 
     private var banList: some View {
         List {
+            LoadFailureSection(message: viewModel.platformBansLoad.failure) { await viewModel.loadPlatformBans() }
+
             if !viewModel.platformBanSearchResults.isEmpty {
                 Section(header: Text(NSLocalizedString("platform_bans_search_title", comment: "Search Results"))) {
                     ForEach(viewModel.platformBanSearchResults) { (ban: SearchBansResponseBan) in
@@ -121,6 +126,14 @@ struct PlatformBansView: View {
                         comment: "Bans that apply across all hubs"
                     ))
                     .font(.brand(.caption))
+                }
+
+                if let error = viewModel.errorMessage {
+                    Section {
+                        Text(error)
+                            .font(.brand(.footnote))
+                            .foregroundStyle(Color.brandDestructive)
+                    }
                 }
             }
             .navigationTitle(NSLocalizedString("platform_bans_create_button", comment: "Create Platform Ban"))

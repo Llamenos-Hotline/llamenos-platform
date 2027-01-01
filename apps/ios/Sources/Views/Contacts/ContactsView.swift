@@ -58,7 +58,7 @@ struct ContactsView: View {
         .refreshable {
             await vm.refresh()
         }
-        .task {
+        .task(id: appState.hubContext.browsing) {
             await vm.loadContacts()
         }
         .navigationDestination(for: ContactNavDestination.self) { destination in
