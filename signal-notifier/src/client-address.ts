@@ -9,10 +9,11 @@ import type { Context } from 'hono'
  * (SIGNAL_NOTIFIER_TRUSTED_PROXIES), and then ONLY the one header the operator named
  * (SIGNAL_NOTIFIER_TRUSTED_PROXY_HEADER) — a proxy that overwrites one of
  * `X-Forwarded-For` / `X-Real-IP` leaves the other under the client's control, so the
- * other is never read, not even as a fallback (#4147). The supported deployments put no
- * proxy in front of this sidecar (it sits on the internal network; the app server and
- * clients reach it directly). Without the setting, a forwarded header is never read, so
- * a caller cannot pick its own bucket by varying it.
+ * other is never read, not even as a fallback (#4147). Docker Compose trusts the one
+ * network that only its Caddy shares with this sidecar, which forwards clients'
+ * /register-client (#4282); the app server reaches it on another network and is not believed.
+ * Without the setting, a forwarded header is never read, so a caller cannot pick its own
+ * bucket by varying it.
  */
 
 /** Shared bucket for a request whose peer address is unavailable (never a caller choice). */

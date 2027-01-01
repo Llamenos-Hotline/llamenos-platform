@@ -1,4 +1,26 @@
 {{- if .Values.ingress.enabled }}
+{{- /* /notifier is where a client sends a Signal username (#4282). This chart deploys no
+       signal-notifier, and the path must not reach the app. An Ingress cannot answer 404 itself,
+       so the path goes to a Service on a port nothing listens on and the ingress controller
+       answers 502. It selects the app's pods so that it has endpoints whenever the app does: a
+       controller may drop a rule whose Service has none, and "/" would then take the path. */}}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "llamenos.fullname" . }}-refused
+  labels:
+    {{- include "llamenos.labels" . | nindent 4 }}
+spec:
+  type: ClusterIP
+  ports:
+    - name: refused
+      port: 9
+      targetPort: 9
+      protocol: TCP
+  selector:
+    {{- include "llamenos.selectorLabels" . | nindent 4 }}
+    app.kubernetes.io/component: app
+---
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
@@ -28,6 +50,13 @@ spec:
     - host: {{ .host | quote }}
       http:
         paths:
+          - path: /notifier
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ include "llamenos.fullname" $ }}-refused
+                port:
+                  number: 9
           {{- range .paths }}
           - path: {{ .path }}
             pathType: {{ .pathType }}

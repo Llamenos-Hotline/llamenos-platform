@@ -4036,6 +4036,16 @@ jobs:
           backend_images: ${{ needs.backend-images.outputs.images }}
           github_token: ${{ github.token }}
 
+      # For the packaged-client check below, which runs the desktop client's own code.
+      - name: Setup Bun
+        uses: ./.github/actions/setup-bun
+
+      - name: Install dependencies
+        uses: ./.github/actions/bun-install
+
+      - name: Run codegen
+        run: bun run codegen
+
       # Every value a production bring-up requires. Generated, never real: this
       # stack is destroyed at the end of the job and never reachable off-runner.
       # The admin keys are a real derived pair, not two placeholders: ADMIN_PUBKEY is
@@ -4280,6 +4290,13 @@ jobs:
             exit 1
           }
           echo "  ok    GET http://localhost:$http_port/ -> $code"
+
+      # A packaged desktop build may reach its backend's origin and nothing else, so the
+      # ingress is its only way to the notifier (#4282). This registers a Signal contact
+      # with the client's own code through that ingress, and checks what else of the
+      # notifier is reachable there (nothing).
+      - name: Assert a packaged client can register a Signal contact
+        run: deploy/docker/tests/notifier-route/run.sh smoke
 
       - name: List the host's listening sockets after a failure
         if: failure()

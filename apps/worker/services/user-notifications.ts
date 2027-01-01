@@ -251,8 +251,8 @@ export class UserNotificationsService {
     return `${payload}.${sig}`
   }
 
-  /** Base URL of the signal-notifier sidecar (for returning to clients). */
-  getSidecarUrl(): string {
+  /** Where this server reaches the sidecar. Never sent to clients: see NOTIFIER_REGISTER_PATH. */
+  private getSidecarUrl(): string {
     return this.config.notifierUrl.replace(/\/+$/, '')
   }
 

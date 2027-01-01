@@ -368,6 +368,8 @@ services:
         # Pinned: the app believes X-Forwarded-For only from this address
         # (TRUSTED_PROXY_ADDRESSES, #4148).
         ipv4_address: ${CADDY_WEB_IP:-172.30.254.10}
+      # Only for the one notifier path the Caddyfile forwards (#4282).
+      notifier-edge: {}
     # Caddy's admin API listens on the loopback only, and answers once the config
     # is loaded.
     healthcheck:
@@ -1114,12 +1116,14 @@ services:
       # new one, and the sidecar re-encrypts the store at boot.
       - "SIGNAL_NOTIFIER_AT_REST_SECRET=${SIGNAL_NOTIFIER_AT_REST_SECRET:-}"
       - SIGNAL_NOTIFIER_AT_REST_SECRET_PREVIOUS=${SIGNAL_NOTIFIER_AT_REST_SECRET_PREVIOUS:-}
-      # Peers whose forwarded client address the rate limiter may believe (IPs or
-      # CIDRs). Empty = trust none: it keys on the connection's peer address (#3555).
-      # The header is the ONE those peers overwrite (x-forwarded-for | x-real-ip);
-      # required when the list is not empty, and the other header is never read (#4147).
-      - SIGNAL_NOTIFIER_TRUSTED_PROXIES=${SIGNAL_NOTIFIER_TRUSTED_PROXIES:-}
-      - SIGNAL_NOTIFIER_TRUSTED_PROXY_HEADER=${SIGNAL_NOTIFIER_TRUSTED_PROXY_HEADER:-}
+      # Peers whose forwarded client address the rate limiter may believe (IPs or CIDRs,
+      # #3555): by default `notifier-edge`, where the only other container is Caddy, which
+      # overwrites X-Forwarded-For and X-Real-IP. Without it everyone registering a contact through Caddy
+      # would share one allowance. The app is not on that network, so it is not believed.
+      # The header is the ONE those peers overwrite (x-forwarded-for | x-real-ip); the
+      # other is never read (#4147).
+      - SIGNAL_NOTIFIER_TRUSTED_PROXIES=${SIGNAL_NOTIFIER_TRUSTED_PROXIES:-${NOTIFIER_EDGE_SUBNET:-172.30.253.0/28}}
+      - SIGNAL_NOTIFIER_TRUSTED_PROXY_HEADER=${SIGNAL_NOTIFIER_TRUSTED_PROXY_HEADER:-x-forwarded-for}
       # Its OWN database role (#2147), not the owner the app uses: llamenos_notifier
       # owns the signal_notifier schema and nothing else, so a compromised sidecar
       # — the one service that holds decryptable volunteer Signal identifiers —
@@ -1133,6 +1137,7 @@ services:
     networks:
       - internal
       - signal-bridge
+      - notifier-edge
     depends_on:
       secrets-preflight-signal:
         condition: service_completed_successfully
@@ -1325,6 +1330,16 @@ networks:
   signal-bridge:
     driver: bridge
     internal: true
+  # Caddy's way to the notifier, and nothing else's (#4282): Caddy is not on `internal`, and
+  # the notifier is not on `web`, which has a route out. The subnet is fixed because the
+  # notifier believes the client address Caddy reports only from it. Two Compose projects on
+  # one host cannot share it: give each its own NOTIFIER_EDGE_SUBNET.
+  notifier-edge:
+    driver: bridge
+    internal: true
+    ipam:
+      config:
+        - subnet: ${NOTIFIER_EDGE_SUBNET:-172.30.253.0/28}
   # The Signal bridge's route to Signal's servers; nothing else is attached.
   signal-egress:
     driver: bridge
