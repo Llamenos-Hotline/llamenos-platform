@@ -17,9 +17,9 @@ import postgres from 'postgres'
 import { serverSeal, type ServerSealPurpose } from '@llamenos/crypto/ffi'
 import { LABEL_FIREHOSE_AGENT_SEAL } from '@shared/crypto-labels'
 import { bytesToHex, hexToBytes, utf8ToBytes } from '@shared/encoding'
-import { deriveKey, encrypt } from '../../../../signal-notifier/src/crypto'
-import notifierLabels from '../../../../signal-notifier/src/crypto-labels.json'
+import { createConnection as connectNotifier } from '../../../../signal-notifier/src/db/connection'
 import { migrate as migrateNotifier } from '../../../../signal-notifier/src/db/migrate'
+import { IdentifierStore } from '../../../../signal-notifier/src/store'
 import { closeDatabase, databaseOptionsFromEnv, openDatabase, type Database } from '../../db'
 import {
   a2pRegistrations,
@@ -319,16 +319,18 @@ describe('the secrets of optional features', () => {
     await db.insert(firehoseConnections).values({ id: 'agent-1', hubId: HUB, reportTypeId: 'type', agentPubkey: pubkey, sealedAgentKey })
   }
 
-  async function addContact(hash: string, atRestSecret: string): Promise<void> {
-    const notifier = postgres(OWN_URL, { max: 1, connection: { search_path: 'signal_notifier' }, onnotice: () => {} })
+  /** Registered by the notifier's own code, in its own table: its shape is not restated here. */
+  async function addContact(username: string, atRestSecret: string): Promise<void> {
+    const notifierUrl = new URL(OWN_URL)
+    notifierUrl.searchParams.set('search_path', 'signal_notifier')
+    const notifier = connectNotifier(notifierUrl.toString())
     try {
-      await notifier`CREATE SCHEMA IF NOT EXISTS signal_notifier`
-      await migrateNotifier(notifier)
+      await db.execute(sql`CREATE SCHEMA IF NOT EXISTS signal_notifier`)
+      await migrateNotifier(notifier.sql)
+      await new IdentifierStore(notifier.db, atRestSecret).register(username)
     } finally {
-      await notifier.end()
+      await notifier.sql.end()
     }
-    const ciphertext = encrypt('+12125550108', deriveKey(atRestSecret, notifierLabels.LABEL_SIGNAL_NOTIFIER_STORE_KEY), hash)
-    await db.execute(sql`INSERT INTO signal_notifier.signal_contacts (identifier_hash, ciphertext, type, created_at) VALUES (${hash}, ${ciphertext}, 'phone', 1)`)
   }
 
   it('are not needed while nothing is sealed under them', async () => {
@@ -348,8 +350,8 @@ describe('the secrets of optional features', () => {
 
   it('SIGNAL_NOTIFIER_AT_REST_SECRET must open every notifier contact, with the previous one during a rotation', async () => {
     const previous = secret()
-    await addContact('hash-1', NOTIFIER_SECRET)
-    await addContact('hash-2', previous)
+    await addContact('maria.01', NOTIFIER_SECRET)
+    await addContact('juan.02', previous)
     const both = { ...SECRETS, SIGNAL_NOTIFIER_AT_REST_SECRET: NOTIFIER_SECRET, SIGNAL_NOTIFIER_AT_REST_SECRET_PREVIOUS: previous }
     expect(await failures(both)).toEqual({})
     expect(await failures({ ...SECRETS, SIGNAL_NOTIFIER_AT_REST_SECRET: NOTIFIER_SECRET })).toEqual({
