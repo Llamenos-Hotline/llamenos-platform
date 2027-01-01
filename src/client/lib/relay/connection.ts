@@ -5,13 +5,14 @@
  * - WebSocket connection to the server relay endpoint
  * - Ed25519 challenge-response authentication (via Rust CryptoState)
  * - Subscription management
- * - Event decryption and routing
+ * - Event decryption and routing, refetching the event keys when a frame arrives
+ *   under a day or hub whose key is not held (#4298)
  * - Verified remote wipe (top-level `device:wipe` frames only)
  * - Reconnection with exponential backoff + jitter
  * - Time-bucketed event deduplication
  */
 
-import { signWsChallenge, ed25519Verify, openServerEvent } from '../platform'
+import { signWsChallenge, ed25519Verify, openServerEvent, type ServerEventOpening } from '../platform'
 import { createRelaySocket } from '../net'
 import { bytesToHex, utf8ToBytes } from '@shared/encoding'
 import { wsServerMessageSchema } from '@protocol/schemas/ws-messages'
@@ -27,6 +28,8 @@ export interface RelayConnectionOptions {
   serverPubkey: string
   /** Device signing pubkey (Ed25519 hex) from CryptoState */
   devicePubkey: string
+  /** Fetch the current relay-event keys from the server and hold them in Rust CryptoState */
+  refreshEventKeys: () => Promise<void>
   onStateChange?: (state: RelayState) => void
 }
 
@@ -41,6 +44,9 @@ const MAX_RECONNECT_DELAY = 30_000
 const BASE_RECONNECT_DELAY = 1_000
 const MAX_RECONNECT_ATTEMPTS = 20
 const MAX_DEDUP_AGE = 5 * 60 * 1000
+/** The shortest time between two event-key requests */
+export const EVENT_KEY_REFRESH_INTERVAL_MS = 30_000
+const MAX_EVENTS_AWAITING_KEYS = 64
 
 /**
  * Time-bucketed event deduplicator.
@@ -95,6 +101,12 @@ export class RelayConnection {
   private devicePubkey: string
   private relayUrl: string
   private onStateChange?: (state: RelayState) => void
+  private refreshEventKeys: () => Promise<void>
+  /** Events that arrived with no key held, oldest first, waiting for the next request */
+  private eventsAwaitingKeys: WsEventMessage[] = []
+  private keyRefreshScheduled = false
+  private keyRefreshTimer: ReturnType<typeof setTimeout> | null = null
+  private lastKeyRefresh = 0
   private subscriptions = new Map<string, Subscription>()
   private pendingSubscriptions: Subscription[] = []
   private deduplicator = new EventDeduplicator()
@@ -112,6 +124,7 @@ export class RelayConnection {
     this.serverPubkey = options.serverPubkey
     this.devicePubkey = options.devicePubkey
     this.onStateChange = options.onStateChange
+    this.refreshEventKeys = options.refreshEventKeys
   }
 
   getState(): RelayState {
@@ -205,6 +218,11 @@ export class RelayConnection {
       clearTimeout(this.reconnectTimer)
       this.reconnectTimer = null
     }
+    if (this.keyRefreshTimer) {
+      clearTimeout(this.keyRefreshTimer)
+      this.keyRefreshTimer = null
+    }
+    this.eventsAwaitingKeys = []
     this.subscriptions.clear()
     this.pendingSubscriptions = []
     this.deduplicator.destroy()
@@ -322,13 +340,53 @@ export class RelayConnection {
     const dedupKey = `${msg.hubId}:${msg.kind}:${msg.ts}:${msg.sig.slice(0, 16)}`
     if (!this.deduplicator.isNew(dedupKey, msg.ts)) return
 
+    if (await this.openAndRoute(msg) === 'no_event_key') this.awaitKeys(msg)
+  }
+
+  /**
+   * Keep an event no key opens, and ask for the keys: at once, or when the
+   * interval since the last request has passed. Events arriving meanwhile wait
+   * for the same request.
+   */
+  private awaitKeys(msg: WsEventMessage): void {
+    if (this.destroyed) return
+    this.eventsAwaitingKeys.push(msg)
+    if (this.eventsAwaitingKeys.length > MAX_EVENTS_AWAITING_KEYS) this.eventsAwaitingKeys.shift()
+    if (this.keyRefreshScheduled) return
+    this.keyRefreshScheduled = true
+    const wait = Math.max(0, this.lastKeyRefresh + EVENT_KEY_REFRESH_INTERVAL_MS - Date.now())
+    this.keyRefreshTimer = setTimeout(() => {
+      this.keyRefreshTimer = null
+      void this.refreshKeysAndOpenWaiting()
+    }, wait)
+  }
+
+  private async refreshKeysAndOpenWaiting(): Promise<void> {
+    this.lastKeyRefresh = Date.now()
+    try {
+      await this.refreshEventKeys()
+    } catch (err) {
+      console.error('[relay] Event key refresh failed:', err)
+    }
+    const waiting = this.eventsAwaitingKeys
+    this.eventsAwaitingKeys = []
+    this.keyRefreshScheduled = false
+    // Tried even after a failed request: another `/auth/me` may have stored the
+    // keys. An event that still has none is dropped.
+    for (const msg of waiting) {
+      if (this.destroyed) return
+      await this.openAndRoute(msg)
+    }
+  }
+
+  private async openAndRoute(msg: WsEventMessage): Promise<ServerEventOpening['status']> {
     // Open via Rust CryptoState: the key is the frame's hub's, and the AAD binds
     // its hub, kind and epoch (#2999).
-    const decrypted = await openServerEvent(msg.hubId, msg.kind, msg.epoch, msg.payload)
-    if (!decrypted) return
+    const opening = await openServerEvent(msg.hubId, msg.kind, msg.epoch, msg.payload)
+    if (opening.status !== 'opened') return opening.status
 
-    const content = parseEventContent(decrypted, msg.kind)
-    if (!content) return
+    const content = parseEventContent(opening.json, msg.kind)
+    if (!content) return 'failed'
 
     // Route to matching subscribers
     for (const sub of this.subscriptions.values()) {
@@ -340,6 +398,7 @@ export class RelayConnection {
         }
       }
     }
+    return 'opened'
   }
 
   /**

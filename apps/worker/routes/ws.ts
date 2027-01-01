@@ -29,6 +29,9 @@ const AUTH_TIMESTAMP_WINDOW_MS = 10_000
 /** Interval at which authenticated connections re-validate user status and hub memberships */
 export const MEMBERSHIP_REVALIDATION_INTERVAL_MS = 5 * 60 * 1000 // 5 minutes
 
+/** The shortest time between two membership re-reads a connection can cause by subscribing */
+export const SUBSCRIBE_REVALIDATION_MIN_INTERVAL_MS = 1_000
+
 export interface WsConnectionData {
   nonce: string
   nonceCreatedAt: number
@@ -37,6 +40,10 @@ export interface WsConnectionData {
   authTimeout: ReturnType<typeof setTimeout> | null
   /** Periodic interval that re-validates the user's account status and hub memberships */
   validationInterval: ReturnType<typeof setInterval> | null
+  /** The membership re-read a `subscribe` started, while it runs */
+  membershipRefresh: Promise<void> | null
+  /** When a `subscribe` last started one */
+  membershipRefreshedAt: number
   lookupUser: (pubkey: string) => Promise<{ hubs: string[] } | null>
 }
 
@@ -55,6 +62,8 @@ export function createConnectionData(
     connState: null,
     authTimeout: null,
     validationInterval: null,
+    membershipRefresh: null,
+    membershipRefreshedAt: 0,
     lookupUser,
   }
 }
@@ -132,13 +141,9 @@ export function createWsHandler() {
         // socket — see ConnectionManager.publishToHub for why delivery is not
         // filtered per connection (#1655).
         case 'subscribe': {
-          // Validate hub membership — the isolation boundary for delivery
-          if (!data.connState.hubs.has(msg.hubId)) {
-            ws.sendText(JSON.stringify({ type: 'error', code: 'not_member', message: `Not a member of hub ${msg.hubId}` }))
-            return
-          }
-          manager.subscribe(data.connState, msg.hubId, msg.kinds)
-          ws.sendText(JSON.stringify({ type: 'subscribed', hubId: msg.hubId, kinds: msg.kinds }))
+          handleSubscribe(ws, data, msg).catch((err) => {
+            log.error('Subscribe error', { error: err instanceof Error ? err.message : String(err) })
+          })
           break
         }
 
@@ -269,6 +274,59 @@ async function handleAuth(
       log.error('Membership revalidation error', { error: err instanceof Error ? err.message : String(err) })
     })
   }, MEMBERSHIP_REVALIDATION_INTERVAL_MS)
+}
+
+/**
+ * Subscribe the connection's user to a hub they are a member of.
+ *
+ * Membership is read at authentication, and a hub can be gained afterwards: a
+ * hub the user just created, or one an admin has just confirmed them into. So a
+ * hub the connection does not list is looked up again before it is refused, on
+ * the same channel and without a reconnect (#4299). A hub already listed is
+ * subscribed at once.
+ */
+async function handleSubscribe(
+  ws: import('bun').ServerWebSocket<WsConnectionData>,
+  data: WsConnectionData,
+  msg: { hubId: string; kinds: number[] },
+): Promise<void> {
+  const connState = data.connState
+  if (!connState) return
+
+  if (!connState.hubs.has(msg.hubId)) {
+    await revalidateForSubscribe(ws, data)
+    // The lookup can close the socket (account deactivated), or the client can.
+    if (ws.readyState !== WebSocket.OPEN) return
+  }
+
+  // Validate hub membership — the isolation boundary for delivery
+  if (!connState.hubs.has(msg.hubId)) {
+    ws.sendText(JSON.stringify({ type: 'error', code: 'not_member', message: `Not a member of hub ${msg.hubId}` }))
+    return
+  }
+  const manager = getConnectionManager()
+  if (!manager) return
+  manager.subscribe(connState, msg.hubId, msg.kinds)
+  ws.sendText(JSON.stringify({ type: 'subscribed', hubId: msg.hubId, kinds: msg.kinds }))
+}
+
+/**
+ * Re-read membership for a `subscribe`. Subscribes that arrive together share
+ * one read, and a connection cannot cause reads faster than
+ * {@link SUBSCRIBE_REVALIDATION_MIN_INTERVAL_MS}.
+ */
+function revalidateForSubscribe(
+  ws: import('bun').ServerWebSocket<WsConnectionData>,
+  data: WsConnectionData,
+): Promise<void> {
+  if (data.membershipRefresh) return data.membershipRefresh
+  const now = Date.now()
+  if (now - data.membershipRefreshedAt < SUBSCRIBE_REVALIDATION_MIN_INTERVAL_MS) return Promise.resolve()
+  data.membershipRefreshedAt = now
+  data.membershipRefresh = revalidateMembership(ws, data).finally(() => {
+    data.membershipRefresh = null
+  })
+  return data.membershipRefresh
 }
 
 /**

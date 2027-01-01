@@ -102,7 +102,14 @@ Clients connect to the WebSocket endpoint provided by `GET /api/config`:
 - `wsUrl`: WebSocket URL (e.g., `wss://api.example.com/ws` or relative `/ws`)
 - If `wsUrl` is null, WebSocket real-time is not configured.
 
-Clients authenticate and then receive events for their subscribed hubs:
+Clients authenticate and then receive events for their subscribed hubs.
+
+The server admits a `subscribe` only for a hub the user is a member of, and answers
+`error` with `code: "not_member"` otherwise. The `authenticated` reply lists the
+memberships at that moment; for a hub outside that list the server reads membership
+again before refusing, so a hub gained while the socket is open (one just created, or
+one an admin has just confirmed the user into) is subscribed on the same socket. A
+client subscribes it when its hub list first names it; it does not reconnect.
 
 ```json
 {

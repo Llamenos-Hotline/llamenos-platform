@@ -223,6 +223,10 @@ final class AppState {
         wipe.endSession = { [weak self] in self?.endSession() }
         // A wipe the server signed for this device runs at once (#4294).
         ws.onDeviceWipe = { [weak self] command in self?.handleDeviceWipe(reason: command.reason) }
+        // The relay asks for the event keys when a frame arrives under one it lacks (#4298),
+        // and follows every hub list this session reads (#4299).
+        ws.refreshEventKeys = { [weak self] in await self?.refetchEventKeys() ?? false }
+        hubMembershipService.onLoad = { [weak ws] hubs in ws?.syncMemberHubs(hubs.map(\.id)) }
 
         // Wire offline queue into API service for automatic enqueue on network errors
         api.offlineQueue = offline
@@ -776,6 +780,26 @@ final class AppState {
         }
     }
 
+    /// This user's hubs may have changed — one created, or an admin has confirmed them into
+    /// one: re-read the hubs (the relay follows the list, and each chain's keys are loaded)
+    /// and the permissions and event keys (#4299).
+    func membershipDidChange() {
+        loadMemberHubs()
+        fetchUserRole()
+    }
+
+    /// A hub list was read outside the membership load (Settings → Hubs, or a hub just
+    /// created). One that differs from the session's is a membership change.
+    func hubsListed(_ hubs: [SharedHub]) {
+        guard Set(hubs.map(\.id)) != Set(hubMembershipService.memberHubs.map(\.id)) else { return }
+        membershipDidChange()
+    }
+
+    /// Ask which hubs still wait for an admin, and reload once one no longer does.
+    func refreshPendingAccess() async {
+        if await hubMembershipService.refreshPendingHubs() { membershipDidChange() }
+    }
+
     /// Re-read every member hub's open incidents — when the incident view opens, which is
     /// also what tapping the content-free incident push does.
     func refreshIncidents() async {
@@ -834,14 +858,40 @@ final class AppState {
             case .loaded(let response):
                 syncDisplayRole()
 
-                // Relay-event keys per (hub, epoch), for every hub this user
-                // belongs to (#2999), held in Rust CryptoState.
-                if let keys = response.serverEventKeys, !keys.isEmpty {
-                    try? cryptoService.setServerEventKeys(keys.map {
-                        ServerEventKey(hubId: $0.hubID, epoch: UInt64($0.epoch), keyHex: $0.keyHex)
-                    })
-                }
+                storeEventKeys(response)
             }
+        }
+    }
+
+    /// Hold the relay-event keys per (hub, epoch), for every hub this user belongs to
+    /// (#2999), in Rust CryptoState. False when the answer carried none or they were refused.
+    @discardableResult
+    private func storeEventKeys(_ response: AuthMeResponse) -> Bool {
+        guard let keys = response.serverEventKeys, !keys.isEmpty else { return false }
+        do {
+            try cryptoService.setServerEventKeys(keys.map {
+                ServerEventKey(hubId: $0.hubID, epoch: UInt64($0.epoch), keyHex: $0.keyHex)
+            })
+            return true
+        } catch {
+            logger.error("The server's event keys were refused: \(error.localizedDescription, privacy: .private)")
+            return false
+        }
+    }
+
+    /// Fetch today's event keys for the relay (#4298): the server hands out the current and
+    /// previous UTC day's, so a session open past midnight meets a day it holds none for.
+    /// Keys only — permissions stay as `fetchUserRole` left them. A locked app cannot sign.
+    private func refetchEventKeys() async -> Bool {
+        guard cryptoService.isUnlocked, let signer = cryptoService.signingPubkeyHex else { return false }
+        do {
+            let response: AuthMeResponse = try await apiService.request(method: "GET", path: "/api/auth/me")
+            // An answer that lands after the identity went stores nothing.
+            guard !Task.isCancelled, cryptoService.signingPubkeyHex == signer else { return false }
+            return storeEventKeys(response)
+        } catch {
+            logger.warning("Event key refresh failed: \(error.localizedDescription, privacy: .private)")
+            return false
         }
     }
 

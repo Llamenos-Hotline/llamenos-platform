@@ -1,0 +1,116 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { createConnectionData, createWsHandler, SUBSCRIBE_REVALIDATION_MIN_INTERVAL_MS } from '../../routes/ws'
+import type { WsConnectionData } from '../../routes/ws'
+import { initConnectionManager } from '../../lib/ws-manager'
+import type { ConnectionManager } from '../../lib/ws-manager'
+import { KIND_CALL_RING } from '@shared/event-kinds'
+
+/**
+ * A hub gained after the socket authenticated — created by the user, or one an
+ * admin just confirmed them into — is subscribed on the same channel (#4299).
+ * Driven through the real message handler and the real ConnectionManager, and
+ * asserted through delivery.
+ */
+
+const PUBKEY = 'a'.repeat(64)
+const handler = createWsHandler()
+let manager: ConnectionManager
+
+beforeEach(() => {
+  manager = initConnectionManager(new Uint8Array(32).fill(1))
+})
+
+/** An authenticated socket whose membership at authentication was `hubs`. */
+function connect(hubs: string[], membership: () => Promise<{ hubs: string[] } | null>) {
+  const lookupUser = vi.fn(membership)
+  const frames: Array<Record<string, unknown>> = []
+  const data = createConnectionData(lookupUser)
+  const socket = {
+    data,
+    readyState: 1,
+    sendText: (text: string) => { frames.push(JSON.parse(text) as Record<string, unknown>) },
+    send: (text: string) => { frames.push(JSON.parse(text) as Record<string, unknown>) },
+    close: vi.fn(() => { socket.readyState = 3 }),
+  }
+  const ws = socket as unknown as import('bun').ServerWebSocket<WsConnectionData>
+  data.authenticated = true
+  data.connState = { pubkey: PUBKEY, ws: ws as unknown as WebSocket, hubs: new Set(hubs), lastReplayAt: 0 }
+  manager.register(data.connState)
+  const subscribe = (hubId: string) =>
+    handler.message(ws, JSON.stringify({ type: 'subscribe', hubId, kinds: [KIND_CALL_RING] }))
+  const replies = (type: string) => frames.filter(f => f.type === type).map(f => f.hubId)
+  /** Let the membership read and the reply that follows it finish. */
+  const settle = async () => {
+    await data.membershipRefresh
+    await new Promise<void>(resolve => setImmediate(resolve))
+  }
+  return { socket, frames, lookupUser, subscribe, settle, replies }
+}
+
+describe('subscribing to a hub gained after authentication', () => {
+  it('admits it and delivers its events on the same socket', async () => {
+    const c = connect(['hub-1'], async () => ({ hubs: ['hub-1', 'hub-2'] }))
+
+    c.subscribe('hub-2')
+    await c.settle()
+    manager.publishToHub('hub-2', KIND_CALL_RING, 'payload', 1)
+
+    expect(c.replies('subscribed')).toEqual(['hub-2'])
+    expect(c.replies('event')).toEqual(['hub-2'])
+    expect(c.socket.close).not.toHaveBeenCalled()
+  })
+
+  it('refuses a hub the user is not a member of, after one shared read for a burst', async () => {
+    const c = connect(['hub-1'], async () => ({ hubs: ['hub-1'] }))
+
+    c.subscribe('hub-2')
+    c.subscribe('hub-3')
+    await c.settle()
+    manager.publishToHub('hub-2', KIND_CALL_RING, 'payload', 1)
+
+    expect(c.frames.filter(f => f.type === 'error').map(f => f.code)).toEqual(['not_member', 'not_member'])
+    expect(c.replies('event')).toEqual([])
+    expect(c.lookupUser).toHaveBeenCalledTimes(1)
+  })
+
+  it('reads membership again only after the minimum interval', async () => {
+    let member = false
+    const c = connect(['hub-1'], async () => ({ hubs: member ? ['hub-1', 'hub-2'] : ['hub-1'] }))
+    const now = vi.spyOn(Date, 'now').mockReturnValue(1_000_000)
+    c.subscribe('hub-2')
+    await c.settle()
+
+    member = true
+    c.subscribe('hub-2')
+    await c.settle()
+    expect(c.lookupUser).toHaveBeenCalledTimes(1)
+
+    now.mockReturnValue(1_000_000 + SUBSCRIBE_REVALIDATION_MIN_INTERVAL_MS)
+    c.subscribe('hub-2')
+    await c.settle()
+    now.mockRestore()
+
+    expect(c.lookupUser).toHaveBeenCalledTimes(2)
+    expect(c.replies('subscribed')).toEqual(['hub-2'])
+  })
+
+  it('subscribes nothing when the read finds the account gone', async () => {
+    const c = connect(['hub-1'], async () => null)
+
+    c.subscribe('hub-2')
+    await c.settle()
+    manager.publishToHub('hub-2', KIND_CALL_RING, 'payload', 1)
+
+    expect(c.socket.close).toHaveBeenCalledWith(4001, 'Account deactivated')
+    expect(c.frames).toEqual([])
+  })
+
+  it('subscribes a hub listed at authentication without reading membership', () => {
+    const c = connect(['hub-1'], async () => ({ hubs: ['hub-1'] }))
+
+    c.subscribe('hub-1')
+
+    expect(c.replies('subscribed')).toEqual(['hub-1'])
+    expect(c.lookupUser).not.toHaveBeenCalled()
+  })
+})
