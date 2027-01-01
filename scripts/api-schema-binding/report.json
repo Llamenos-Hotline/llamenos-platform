@@ -1225,9 +1225,23 @@
       "unresolvedReason": "no request() call in function body (custom fetch, pure helper, or delegates elsewhere)"
     },
     {
+      "functionName": "isOutcomeUnknown",
+      "file": "src/client/lib/api/client.ts",
+      "line": 379,
+      "method": "GET",
+      "pathPattern": "",
+      "body": {
+        "verdict": "UNRESOLVED"
+      },
+      "response": {
+        "verdict": "UNRESOLVED"
+      },
+      "unresolvedReason": "no request() call in function body (custom fetch, pure helper, or delegates elsewhere)"
+    },
+    {
       "functionName": "isDeferredRequest",
       "file": "src/client/lib/api/client.ts",
-      "line": 383,
+      "line": 391,
       "method": "GET",
       "pathPattern": "",
       "body": {
@@ -1241,7 +1255,7 @@
     {
       "functionName": "setActiveHub",
       "file": "src/client/lib/api/client.ts",
-      "line": 402,
+      "line": 410,
       "method": "GET",
       "pathPattern": "",
       "body": {
@@ -1255,7 +1269,7 @@
     {
       "functionName": "getActiveHub",
       "file": "src/client/lib/api/client.ts",
-      "line": 407,
+      "line": 415,
       "method": "GET",
       "pathPattern": "",
       "body": {
@@ -1269,7 +1283,7 @@
     {
       "functionName": "subscribeActiveHub",
       "file": "src/client/lib/api/client.ts",
-      "line": 414,
+      "line": 422,
       "method": "GET",
       "pathPattern": "",
       "body": {
@@ -1283,7 +1297,7 @@
     {
       "functionName": "hp",
       "file": "src/client/lib/api/client.ts",
-      "line": 420,
+      "line": 428,
       "method": "GET",
       "pathPattern": "",
       "body": {
@@ -1297,7 +1311,7 @@
     {
       "functionName": "activeHubPath",
       "file": "src/client/lib/api/client.ts",
-      "line": 438,
+      "line": 446,
       "method": "GET",
       "pathPattern": "",
       "body": {
@@ -1311,7 +1325,7 @@
     {
       "functionName": "hubPath",
       "file": "src/client/lib/api/client.ts",
-      "line": 448,
+      "line": 456,
       "method": "GET",
       "pathPattern": "",
       "body": {
@@ -1325,7 +1339,7 @@
     {
       "functionName": "getConfig",
       "file": "src/client/lib/api/client.ts",
-      "line": 459,
+      "line": 467,
       "method": "GET",
       "pathPattern": "",
       "body": {
