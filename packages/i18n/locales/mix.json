@@ -5077,9 +5077,9 @@
     "wipeIncomplete": "Ñá ni̱ kúu xíta ndiꞌi. Llave miíún ña proteger PIN táká íyo nu̱ú dispositivo yóꞌo. Nune dispositivo miíún ta náku̱ún inka vuelta. Tú ñá kúu ndiꞌi, ka̱ꞌa̱n xíꞌín administrador miíún."
   },
   "iosPermission": {
-    "microphone": "Llamenos uses the microphone for calls, and to turn speech into text on this device.",
-    "speechRecognition": "Llamenos turns speech into text on this device, for call transcripts and report fields. Your audio is not sent to a speech recognition server.",
-    "location": "Llamenos does not ask for or use your location. iOS requires this text because the calling library inside the app refers to location services.",
-    "faceId": "Llamenos uses Face ID to unlock the app."
+    "microphone": "Llamenos kuniñúꞌú micrófono ña llamada, ta ña ndasaa tu̱ꞌun ka̱ꞌa̱n ña tu̱ꞌun tee nuu dispositivo yóꞌo.",
+    "speechRecognition": "Llamenos ndasaa tu̱ꞌun ka̱ꞌa̱n ña tu̱ꞌun tee nuu dispositivo yóꞌo, ña transcripción llamada ta ña campo informe. Audio miíún ña kúu chindaa nuu servidor reconocimiento de voz.",
+    "location": "Llamenos ña ndúkú ni ña kuniñúꞌú ubicación miíún. iOS ndúkú tu̱ꞌun yóꞌo chi biblioteca llamada ña íyo ini app ka̱ꞌa̱n xa̱ꞌa̱ servicios ubicación.",
+    "faceId": "Llamenos kuniñúꞌú Face ID ña desbloquear app."
   }
 }
