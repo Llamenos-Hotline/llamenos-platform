@@ -101,6 +101,8 @@ final class AdminSettingsUITests: BaseUITest {
     /// only write path, since `PATCH /api/settings/telephony-provider` answers
     /// 400 "updateTelephonyProvider is deprecated".
     func testTelephonySaveStoresTheProvider() throws {
+        // The save gives the class hub a phone number, so the hub needs a roster first.
+        TestAdminAPI.rosterAdminOffHours(hubId: testHubId, baseURL: testHubURL)
         try openAdminScreen("admin-telephony-settings", renderedWhenLoaded: "telephony-phone-number")
 
         // A value the server cannot already be holding, so a save that quietly does nothing
