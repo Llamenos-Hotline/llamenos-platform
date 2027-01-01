@@ -105,4 +105,11 @@ final class HubActivityService {
         states[hubId] = s
         stateLock.unlock()
     }
+
+    /// Forget every hub's activity, when the identity that belonged to those hubs is removed.
+    func reset() {
+        stateLock.lock()
+        states = [:]
+        stateLock.unlock()
+    }
 }

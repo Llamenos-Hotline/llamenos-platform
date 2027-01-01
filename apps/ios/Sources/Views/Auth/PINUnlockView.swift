@@ -163,9 +163,9 @@ struct PINUnlockView: View {
         let vm = PINViewModel(
             mode: .unlock,
             authService: appState.authService,
-            onWiped: {
-                // An outstanding panic or remote wipe took (#4065): no identity is left.
-                appState.resolveAuthStatus()
+            onWiped: { notice in
+                // The PIN limit was reached, or a wipe still owed took: no identity is left.
+                appState.identityWasWiped(notice: notice)
             },
             onSuccess: {
                 appState.didUnlock()

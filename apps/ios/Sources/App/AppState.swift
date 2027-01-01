@@ -90,6 +90,10 @@ final class AppState {
     /// A wipe, logout or identity reset whose Keychain delete did not take, even on its
     /// retry: the PIN-encrypted keys are still on this device (#4065). Shown until dismissed.
     var showWipeIncompleteNotice: Bool = false
+    /// Why the identity went, when an unlock attempt removed it (the PIN limit, or a wipe still
+    /// owed). Shown over the signed-out screen until dismissed: the PIN screen that would say
+    /// it is gone (#4295).
+    var wipeNotice: String?
 
     /// The user dismissed the lock-failure notice: forget it.
     func dismissLockFailureNotice() {
@@ -151,10 +155,15 @@ final class AppState {
     /// `keychainService` is the app's Keychain; tests pass their own, pointing where an
     /// unfinished wipe is recorded (the Library file and the Keychain item) somewhere of their
     /// own, or making a read fail as it does on a launch while the device is locked.
-    init(hubContext: HubContext, keychainService keychain: KeychainService = KeychainService()) {
+    /// `sessionConfiguration` is the API client's; tests pass one that answers from a stub.
+    init(
+        hubContext: HubContext,
+        keychainService keychain: KeychainService = KeychainService(),
+        sessionConfiguration: URLSessionConfiguration = .default
+    ) {
         self.hubContext = hubContext
         let crypto = CryptoService()
-        let api = APIService(cryptoService: crypto, hubContext: hubContext)
+        let api = APIService(cryptoService: crypto, hubContext: hubContext, sessionConfiguration: sessionConfiguration)
         let accessMonitor = DeviceAccessMonitor(keychain: keychain)
         api.accessMonitor = accessMonitor
         let auth = AuthService(cryptoService: crypto, keychainService: keychain)
@@ -202,13 +211,18 @@ final class AppState {
             offlineQueue: offline,
             crashReportingService: crashReporting,
             webSocketService: ws,
+            linphoneService: linphone,
             authMeLoader: authMe,
             permissionService: permission
         )
         self.wipeService = wipe
-        // A wipe still owed when an unlock or a new identity meets it runs the complete wipe a
-        // panic or remote wipe runs, the wake key and every on-disk step included (#4075).
-        auth.finishOwedWipe = { [weak wipe] in wipe?.wipeAll() ?? false }
+        // Every removal of the identity goes through `AuthService` to this one list (#4295).
+        auth.wipe = { [weak wipe] keepingEnrolment in
+            wipe?.wipeAll(keepingEnrolment: keepingEnrolment) ?? false
+        }
+        wipe.endSession = { [weak self] in self?.endSession() }
+        // A wipe the server signed for this device runs at once (#4294).
+        ws.onDeviceWipe = { [weak self] command in self?.handleDeviceWipe(reason: command.reason) }
 
         // Wire offline queue into API service for automatic enqueue on network errors
         api.offlineQueue = offline
@@ -251,9 +265,7 @@ final class AppState {
         // run here, so a stale record never deletes an identity created since: the unlock path
         // refuses it and reads both again.
         if keychain.owedWipe() == .owed {
-            let wiped = wipeService.wipeAll()
-            auth.loadPersistedState()
-            if !wiped {
+            if !auth.logout() {
                 logger.error("An interrupted wipe still does not clear the Keychain; the stored keys remain")
                 showWipeIncompleteNotice = true
                 isLocked = true
@@ -275,7 +287,7 @@ final class AppState {
         if args.contains("--reset-keychain") {
             keychainService.deleteAll()
             // AuthService cached hasStoredKeys/hubURL from init — reset stale values
-            authService.logout()
+            authService.loadPersistedState()
             // The active hub lives in UserDefaults, which survives relaunches on the
             // same simulator — without this a test inherits the previous test's hub.
             hubContext.clearActiveHub()
@@ -569,10 +581,21 @@ final class AppState {
         }
     }
 
+    /// Start the SIP Core again after the removal of an identity stopped it (#4295), so the one
+    /// signing in now can register. Does nothing while it runs.
+    private func restartCalling() {
+        do {
+            try linphoneService.restart()
+        } catch {
+            logger.error("The SIP Core did not start again: \(error.localizedDescription, privacy: .private)")
+        }
+    }
+
     /// Called after successful PIN/biometric unlock.
     func didUnlock() {
         isLocked = false
         authStatus = .unlocked
+        restartCalling()
         connectWebSocketIfConfigured()
         fetchUserRole()
         loadMemberHubs()
@@ -610,6 +633,7 @@ final class AppState {
     func didCompleteOnboarding() {
         isLocked = false
         authStatus = .unlocked
+        restartCalling()
 
         // Configure API with the stored hub URL
         if let hubURL = authService.hubURL {
@@ -626,21 +650,71 @@ final class AppState {
         Task { await SecurityEventService.shared.flush() }
     }
 
-    /// Handle a device wipe command from the server.
-    func handleDeviceWipe(reason: String) {
-        let wiped = wipeService.wipeAll()
-        threadKeysService.reset()
-        hubChainService.groupKeys.reset()
-        shiftClockService.reset()
-        inviteEnrollment.reset()
-        // No wipe receipt for a wipe that left the keys in the Keychain (#4065).
-        guard wiped else {
-            logger.error("The remote wipe did not clear the Keychain; the stored keys remain")
+    // MARK: - Removing the Identity (#4295)
+
+    /// Remove this device's identity and show the signed-out screen: what a logout, a panic
+    /// wipe and a remote wipe all run, and the PIN limit runs through `AuthService.logout()`.
+    /// Does not tell the server — use `logOut()` for a user-initiated logout.
+    ///
+    /// Answers whether it took. One whose Keychain delete did not is never shown as done: the
+    /// app shows itself locked and says the keys remain (#4065).
+    @discardableResult
+    func removeIdentity() -> Bool {
+        guard authService.logout() else {
+            logger.error("Removing the identity did not clear the Keychain; the stored keys remain")
             wipeDidNotComplete()
-            return
+            return false
         }
+        isLocked = false
+        resolveAuthStatus()
+        return true
+    }
+
+    /// An unlock attempt removed the identity: show the signed-out screen, and why.
+    func identityWasWiped(notice: String) {
+        wipeNotice = notice
+        isLocked = false
+        resolveAuthStatus()
+    }
+
+    /// Obey a remote wipe the relay client has verified (``DeviceWipeVerifier``), then show the
+    /// receipt. No receipt for a wipe that left the keys in the Keychain (#4065).
+    private func handleDeviceWipe(reason: String) {
+        guard removeIdentity() else { return }
         deviceWipeReason = reason
         isDeviceWiped = true
+    }
+
+    /// Stop every task that works for the signed-in user and forget what the app holds in
+    /// memory about them: ``IdentityStore/session``, run by every removal of an identity.
+    ///
+    /// The tasks go first: an answer that lands afterwards must not refill what is reset here,
+    /// set an active hub again or reconnect the relay.
+    private func endSession() {
+        cancelRoleFetch()
+        eventListenerTask?.cancel()
+        eventListenerTask = nil
+        relayConnectTask?.cancel()
+        relayConnectTask = nil
+        membershipLoadTask?.cancel()
+        membershipLoadTask = nil
+        hubMembershipService.reset()
+        incidentService.reset()
+        hubActivityService.reset()
+        deviceIdentityService.reset()
+        hubChainService.reset()
+        threadKeysService.reset()
+        shiftClockService.reset()
+        inviteEnrollment.reset()
+        transcriptionService.reset()
+        hubContext.clearActiveHub()
+        apiService.configure(baseURL: nil)
+        // After the line above, which is what makes an answer still on its way out of date.
+        deviceAccessMonitor.reset()
+        SecurityEventService.shared.configure(baseURL: nil)
+        refusedSigner = nil
+        userRole = .volunteer
+        unreadConversationCount = 0
     }
 
     /// Stop the permission refresh. Permissions are left as they are: a locked app that
@@ -654,7 +728,7 @@ final class AppState {
     /// Log out: end the session on the server, then wipe local state.
     ///
     /// The server call comes first because it is signed by the device key that
-    /// `didLogout()` locks away, and because it is what takes a user who has left
+    /// `removeIdentity()` destroys, and because it is what takes a user who has left
     /// off the ringing roster (#2205). A server that cannot be reached must not trap
     /// the user in the app, so the local logout proceeds regardless; the failure is
     /// logged, not swallowed.
@@ -664,41 +738,7 @@ final class AppState {
         } catch {
             logger.error("Logout did not reach the server; continuing locally: \(error.localizedDescription)")
         }
-        didLogout()
-    }
-
-    /// Wipe local state after logout / identity reset. Does not tell the server —
-    /// use `logOut()` for a user-initiated logout.
-    func didLogout() {
-        wipeService.logout()
-        cancelRoleFetch()
-        eventListenerTask?.cancel()
-        eventListenerTask = nil
-        relayConnectTask?.cancel()
-        relayConnectTask = nil
-        // Cancel any in-flight membership load before resetting: a response that
-        // lands after logout must not re-populate membership or re-set an active hub.
-        membershipLoadTask?.cancel()
-        membershipLoadTask = nil
-        hubMembershipService.reset()
-        incidentService.reset()
-        threadKeysService.reset()
-        hubChainService.groupKeys.reset()
-        shiftClockService.reset()
-        inviteEnrollment.reset()
-        let cleared = authService.logout()
-        refusedSigner = nil
-        if cleared {
-            isLocked = false
-            authStatus = .unauthenticated
-        } else {
-            // A logout whose Keychain delete did not take is not shown as done (#4065).
-            logger.error("Logout did not clear the Keychain; the stored keys remain")
-            wipeDidNotComplete()
-        }
-        userRole = .volunteer
-        permissionService.clear()
-        unreadConversationCount = 0
+        removeIdentity()
     }
 
     // MARK: - Hub Membership
@@ -844,15 +884,16 @@ final class AppState {
         relayConnectTask?.cancel()
         relayConnectTask = Task { [weak self] in
             guard let self else { return }
-            guard let relayURL = await resolveRelayURL(hubBaseURL: hubBaseURL) else { return }
-            await webSocketService.connect(to: relayURL)
+            guard let relay = await resolveRelay(hubBaseURL: hubBaseURL), !Task.isCancelled else { return }
+            await webSocketService.connect(to: relay.url, serverPubkey: relay.serverPubkey)
         }
     }
 
-    /// Fetch the server-advertised relay endpoint, retrying with backoff while the
-    /// server is unreachable. Returns nil if the server advertises no relay, advertises
-    /// one that fails the transport rule, or stays unreachable.
-    private func resolveRelayURL(hubBaseURL: URL) async -> URL? {
+    /// Fetch the server-advertised relay endpoint, and the key the server signs remote wipes
+    /// with (#4294), retrying with backoff while the server is unreachable. Returns nil if the
+    /// server advertises no relay, advertises one that fails the transport rule, or stays
+    /// unreachable.
+    private func resolveRelay(hubBaseURL: URL) async -> (url: URL, serverPubkey: String?)? {
         let maxAttempts = 5
         for attempt in 0..<maxAttempts {
             do {
@@ -861,7 +902,7 @@ final class AppState {
                     logger.error("Relay unavailable: server advertised wsRelayUrl=\(config.wsRelayUrl ?? "nil", privacy: .public)")
                     return nil
                 }
-                return url
+                return (url, config.serverPubkey)
             } catch {
                 if Task.isCancelled { return nil }
                 logger.warning("Relay config fetch failed (attempt \(attempt + 1)): \(error.localizedDescription)")

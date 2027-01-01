@@ -167,7 +167,7 @@ private struct WsChallengeFields: Decodable {
 /// let config = try await apiService.fetchAppConfig()
 /// guard let url = WebSocketService.relayURL(hubBaseURL: base, advertised: config.wsRelayUrl) else { return }
 /// ws.subscribeToMemberHubs(kinds: [1000, 1001, 20000])
-/// await ws.connect(to: url)
+/// await ws.connect(to: url, serverPubkey: config.serverPubkey)
 /// for await event in ws.attributedEvents {
 ///     handleEvent(event)
 /// }
@@ -248,6 +248,16 @@ final class WebSocketService {
     private var receiveTask: Task<Void, Never>?
     private var reconnectTask: Task<Void, Never>?
     private var authenticated: Bool = false
+    /// The signing key this socket answered the relay's challenge with: the key the server
+    /// routes frames to it by, and so the only target a remote wipe may name.
+    private var authenticatedPubkey: String?
+    /// The server's Ed25519 key, advertised beside the relay URL. Without it no remote wipe
+    /// can be verified, and none is obeyed.
+    private var serverPubkey: String?
+
+    /// A remote wipe aimed at this device that passed ``DeviceWipeVerifier`` (#4294). A frame
+    /// that did not is logged and dropped, never reported here.
+    @ObservationIgnored var onDeviceWipe: (@MainActor (DeviceWipeCommand) -> Void)?
 
     /// Hub subscriptions this device wants: hubId → kind list. Retained across reconnects.
     /// Wanted, not held — `acknowledgedKinds` is what the server confirmed.
@@ -343,9 +353,13 @@ final class WebSocketService {
     /// Only `wss://`/`https://` (and `ws://` on a loopback host) are accepted; all
     /// others are rejected to prevent cleartext relay connections that would expose
     /// auth tokens.
-    func connect(to url: URL) async {
+    ///
+    /// `serverPubkey` is the key the same server advertises (`GET /api/config`): what a
+    /// remote wipe's signature is checked against.
+    func connect(to url: URL, serverPubkey: String?) async {
         guard Self.isAllowedRelayURL(url) else { return }
         relayURL = url
+        self.serverPubkey = serverPubkey
         isIntentionalDisconnect = false
         reconnectAttempt = 0
         await performConnect()
@@ -410,7 +424,8 @@ final class WebSocketService {
 
     // MARK: - Disconnect
 
-    /// Gracefully disconnect from the relay.
+    /// Gracefully disconnect from the relay, and forget what the connection was for: which
+    /// relay, which server and which hubs. Only the end of an identity disconnects.
     func disconnect() {
         isIntentionalDisconnect = true
         reconnectTask?.cancel()
@@ -418,6 +433,12 @@ final class WebSocketService {
         webSocketTask?.cancel(with: .normalClosure, reason: nil)
         webSocketTask = nil
         markUnauthenticated()
+        relayURL = nil
+        serverPubkey = nil
+        memberHubIds = []
+        desiredSubscriptions = [:]
+        pendingSubscriptions = []
+        memberHubKinds = nil
         connectionState = .disconnected
     }
 
@@ -494,6 +515,9 @@ final class WebSocketService {
             guard let hubId = obj["hubId"] as? String else { return }
             handleUnsubscribed(hubId: hubId, reason: obj["reason"] as? String)
 
+        case "device:wipe":
+            handleDeviceWipe(obj)
+
         case "pong":
             break
 
@@ -521,6 +545,7 @@ final class WebSocketService {
                 messageHex: msgData.map { String(format: "%02x", $0) }.joined()
             )
         else { return }
+        authenticatedPubkey = pubkey
 
         let authPayload: [String: Any] = [
             "type": "auth",
@@ -563,6 +588,26 @@ final class WebSocketService {
         flushPendingSubscriptions()
     }
 
+    // MARK: - Remote Wipe (#4294)
+
+    /// A remote wipe frame. It is a top-level relay frame signed by the server, never an
+    /// ordinary hub event: a wipe is obeyed only once ``DeviceWipeVerifier`` accepts it.
+    private func handleDeviceWipe(_ frame: [String: Any]) {
+        guard let command = DeviceWipeVerifier.verify(
+            frame: frame,
+            devicePubkey: authenticatedPubkey,
+            serverPubkey: serverPubkey,
+            nowMs: Int64(Date().timeIntervalSince1970 * 1000),
+            verifySignature: { [cryptoService] message, signature, pubkey in
+                (try? cryptoService.ed25519Verify(messageHex: message, signatureHex: signature, pubkeyHex: pubkey)) ?? false
+            }
+        ) else {
+            logger.error("Rejected a device:wipe frame that could not be verified")
+            return
+        }
+        onDeviceWipe?(command)
+    }
+
     // MARK: - Subscription Acknowledgements
 
     /// The server confirmed a subscription: from here an event published to `hubId` in any of
@@ -602,6 +647,7 @@ final class WebSocketService {
     /// The socket is not authenticated: nothing is subscribed on it any more.
     private func markUnauthenticated() {
         authenticated = false
+        authenticatedPubkey = nil
         acknowledgedKinds = [:]
     }
 
