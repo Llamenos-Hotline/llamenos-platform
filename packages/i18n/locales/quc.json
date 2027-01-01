@@ -3320,16 +3320,16 @@
     "namePlaceholder": "Blast name",
     "noContent": "No message content",
     "progressLabel": "Delivery Progress",
-    "recipientCount": "{{count}} recipients",
+    "recipientCount": "{{count}} winaq kak'ul",
     "retryFailed": "Retry Failed",
     "retryingAll": "Retrying all failed...",
     "scheduleDate": "Send at",
     "statPaused": "Paused",
-    "sendConfirmTitle": "Send this blast now?",
-    "sendConfirmMessage": "{{audience}} on {{channels}}. Sending starts as soon as you confirm.",
-    "notSentDraftKept": "Saved as a draft but not sent. {{reason}}",
-    "errorDailyLimit": "This hub has reached today's blast limit. Try again tomorrow or raise the limit in blast settings.",
-    "errorSchedulePast": "That time has already passed. Pick a later time."
+    "sendConfirmTitle": "¿La kataq wa taqonem kamik?",
+    "sendConfirmMessage": "{{audience}} pa {{channels}}. Kamajir ri taqik are chi' kajikiba' uq'ij.",
+    "notSentDraftKept": "Xk'olik je nab'ey tz'ib'axik, xa man xtaq taj. {{reason}}",
+    "errorDailyLimit": "Wa nik'ajb'al xuriqa ri uk'isb'al taqonem rech kamik. Chatija chi jumul chweq.",
+    "errorSchedulePast": "Ri q'otaj ri' ik'owinaq chik. Chacha' jun chik q'otaj petinaq."
   },
   "connectionFailed": "Man xtikir ta ri okem",
   "cms": {
