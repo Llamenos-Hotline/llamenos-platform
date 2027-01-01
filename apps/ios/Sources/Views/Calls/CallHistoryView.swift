@@ -89,39 +89,7 @@ final class CallHistoryViewModel {
         do {
             // No hub is no call history — never the last hub's (#2461, #2478).
             let read = try await apiService.getHubOwned("/api/calls/history?limit=50", as: ProtocolCallHistoryResponse.self)
-            calls = read.rows(\.calls).map { dto in
-                let status: CallStatus
-                switch dto.status {
-                case .some(.completed), .some(.inProgress): status = .answered
-                default: status = .missed
-                }
-
-                // Attempt E2EE decryption of call metadata (admin envelope)
-                var callerNumber: String?
-                var answeredBy = dto.answeredBy
-
-                if let encryptedContent = dto.encryptedContent,
-                   let envelopes = dto.adminEnvelopes, !envelopes.isEmpty {
-                    let tuples = envelopes.map { (pubkey: $0.pubkey, enc: $0.enc, ct: $0.ct) }
-                    if let decrypted = cryptoService.decryptCallMetadata(
-                        encryptedContent: encryptedContent,
-                        adminEnvelopes: tuples
-                    ) {
-                        callerNumber = decrypted.callerNumber
-                        answeredBy = decrypted.answeredBy
-                    }
-                }
-
-                return CallHistoryEntry(
-                    id: dto.id,
-                    hubId: dto.hubID ?? hubId,
-                    callerNumber: callerNumber,
-                    status: status,
-                    duration: dto.duration.map { Int($0) },
-                    startedAt: DateFormatting.parseISO(dto.startedAt) ?? Date(),
-                    answeredBy: answeredBy
-                )
-            }
+            calls = read.rows(\.calls).map { entry(from: $0, hubId: hubId) }
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -132,6 +100,55 @@ final class CallHistoryViewModel {
     func refresh(hubId: String?) async {
         isLoading = false
         await loadCallHistory(hubId: hubId)
+    }
+
+    /// The call `id` of a hub, for a link to one call (#4301): from the history page, else
+    /// asked for by id. Nil when the server has no such call.
+    func findCall(id: String, hubId: String) async throws -> CallHistoryEntry? {
+        await loadCallHistory(hubId: hubId)
+        if let call = calls.first(where: { $0.id == id }) { return call }
+        do {
+            let dto: SharedCall = try await apiService.request(
+                method: "GET", path: APIService.hubPath(hubId, "/api/calls/\(id)")
+            )
+            return entry(from: dto, hubId: hubId)
+        } catch APIError.requestFailed(statusCode: 404, body: _) {
+            return nil
+        }
+    }
+
+    private func entry(from dto: SharedCall, hubId: String?) -> CallHistoryEntry {
+        let status: CallStatus
+        switch dto.status {
+        case .some(.completed), .some(.inProgress): status = .answered
+        default: status = .missed
+        }
+
+        // Attempt E2EE decryption of call metadata (admin envelope)
+        var callerNumber: String?
+        var answeredBy = dto.answeredBy
+
+        if let encryptedContent = dto.encryptedContent,
+           let envelopes = dto.adminEnvelopes, !envelopes.isEmpty {
+            let tuples = envelopes.map { (pubkey: $0.pubkey, enc: $0.enc, ct: $0.ct) }
+            if let decrypted = cryptoService.decryptCallMetadata(
+                encryptedContent: encryptedContent,
+                adminEnvelopes: tuples
+            ) {
+                callerNumber = decrypted.callerNumber
+                answeredBy = decrypted.answeredBy
+            }
+        }
+
+        return CallHistoryEntry(
+            id: dto.id,
+            hubId: dto.hubID ?? hubId,
+            callerNumber: callerNumber,
+            status: status,
+            duration: dto.duration.map { Int($0) },
+            startedAt: DateFormatting.parseISO(dto.startedAt) ?? Date(),
+            answeredBy: answeredBy
+        )
     }
 }
 
@@ -214,11 +231,17 @@ struct CallHistoryView: View {
             .refreshable {
                 await vm.refresh(hubId: hubContext.activeHubId)
             }
-            .task(id: hubContext.browsing) {
+            // Permissions can arrive after the screen does, when a link opened it (#4301).
+            .task(id: LoadKey(browsing: hubContext.browsing, canView: canViewHistory)) {
                 guard canViewHistory else { return }
                 await vm.loadCallHistory(hubId: hubContext.activeHubId)
             }
         }
+    }
+
+    private struct LoadKey: Equatable {
+        let browsing: HubContext.Browsing
+        let canView: Bool
     }
 
     private var canViewHistory: Bool {

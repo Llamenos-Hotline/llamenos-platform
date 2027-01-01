@@ -424,6 +424,25 @@ final class CaseManagementViewModel {
         await loadInteractions(for: record.id)
     }
 
+    /// Select the active hub's case `id`, for a link to one case (#4301). Answers it with
+    /// its entity type; nil when there is none to show. A failed load throws.
+    func openRecord(id: String) async throws -> (SharedRecordListResponseRecord, EntityType)? {
+        await loadInitial()
+        if case .failed(let message) = loadState { throw LinkedItemLoadFailure(errorDescription: message) }
+        guard loadState == .ready else { return nil }
+        let record: SharedRecordListResponseRecord
+        do {
+            record = try await apiService.request(
+                method: "GET", path: apiService.activeHubPath("/api/records/\(id)")
+            )
+        } catch APIError.requestFailed(statusCode: 404, body: _) {
+            return nil
+        }
+        await decryptRecordSummaries([record])
+        await selectRecord(record)
+        return selectedEntityType.map { (record, $0) }
+    }
+
     /// Refresh all data. A screen that never became ready retries its readiness load
     /// rather than fetching records it has no entity types to show.
     func refresh() async {

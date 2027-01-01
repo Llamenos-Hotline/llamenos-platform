@@ -41,6 +41,9 @@ enum Tab: String, CaseIterable, Sendable {
 ///
 /// Each tab has its own `NavigationStack` so navigation state is preserved
 /// when switching between tabs.
+///
+/// It also shows where a notification tap or `llamenos://` link leads (#4301): the tab,
+/// and over it the item, as a ``LinkedScreenView``.
 struct MainTabView: View {
     @Environment(AppState.self) private var appState
     @Environment(Router.self) private var router
@@ -48,6 +51,8 @@ struct MainTabView: View {
     @State private var conversationsViewModel: ConversationsViewModel?
     /// The one-time dictation / keyboard privacy notice (#3168), shown until dismissed.
     @State private var showDictationNotice = !DictationNoticeStore().isAcknowledged
+    /// The item or screen a tap or link opened over its tab.
+    @State private var linkedScreen: DeepLink?
 
     var body: some View {
         @Bindable var incidentService = appState.incidentService
@@ -73,6 +78,7 @@ struct MainTabView: View {
             .holdHeightWhilePressed()
             tabs
                 .accessibilityIdentifier("main-tab-view")
+                .sheet(item: $linkedScreen) { LinkedScreenView(link: $0) }
         }
         .sheet(isPresented: $incidentService.isIncidentViewPresented) {
             IncidentsView()
@@ -80,6 +86,26 @@ struct MainTabView: View {
         .task(id: appState.hubContext.browsing) {
             await fetchUnreadCount()
         }
+        // Runs when the tabs appear, so a link held through a lock opens after unlock.
+        .task(id: router.pendingDeepLink) {
+            await openPendingDeepLink()
+        }
+        // The incident view is its own sheet: a tap on its push must not find ours in the way.
+        .onChange(of: incidentService.isIncidentViewPresented) { _, presented in
+            if presented { linkedScreen = nil }
+        }
+    }
+
+    private func openPendingDeepLink() async {
+        guard let pending = router.pendingDeepLink else { return }
+        let link = await pending.follow(
+            hubContext: appState.hubContext, membership: appState.hubMembershipService
+        )
+        guard !Task.isCancelled, router.pendingDeepLink == pending else { return }
+        appState.incidentService.isIncidentViewPresented = false
+        selectedTab = link.tab
+        linkedScreen = link.presentsScreen ? link : nil
+        router.pendingDeepLink = nil
     }
 
     private var tabs: some View {

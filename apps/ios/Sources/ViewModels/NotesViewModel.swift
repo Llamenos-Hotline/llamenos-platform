@@ -91,6 +91,19 @@ final class NotesViewModel {
         await loadNotes()
     }
 
+    /// The active hub's note `id`, for a link to one note (#4301): pages until it is found.
+    /// The server has no route for a single note. Nil when no page holds one this device
+    /// can read; `errorMessage` says when a page could not be loaded.
+    func findNote(id: String) async -> DecryptedNote? {
+        await loadNotes()
+        while errorMessage == nil, hasMore, !notes.contains(where: { $0.id == id }) {
+            let held = encryptedNotes.count
+            await loadMoreNotes()
+            guard encryptedNotes.count > held else { break }
+        }
+        return notes.first { $0.id == id }
+    }
+
     // MARK: - Note Creation
 
     /// Encrypt and create a new note using HPKE envelope encryption.

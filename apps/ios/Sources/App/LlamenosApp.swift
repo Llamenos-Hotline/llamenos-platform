@@ -244,11 +244,9 @@ struct LlamenosApp: App {
     private func handleDeepLink(_ url: URL) {
         guard url.scheme == "llamenos" else { return }
 
-        let host = url.host ?? ""
-        let pathComponents = url.pathComponents.filter { $0 != "/" }
         let queryItems = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems
 
-        switch host {
+        switch url.host {
         case "hub-invite":
             // Fill the login screen's invite field, anchor and all, so the enrolment flow
             // can pick it up. Does not require authentication — a new volunteer may tap
@@ -256,64 +254,35 @@ struct LlamenosApp: App {
             // hub when they continue, not trusted from the link (#3975).
             appState.inviteEnrollment.receive(deepLink: url)
 
-        default:
-            // All remaining destinations require a fully authenticated and unlocked session.
+        case "oauth":
+            // llamenos://oauth/callback?status=success|error&error=<message>&csrf_state=<state>
             guard appState.authStatus == .unlocked else { return }
+            let status = queryItems?.first(where: { $0.name == "status" })?.value
+            let errorMsg = queryItems?.first(where: { $0.name == "error" })?.value
+            let csrfState = queryItems?.first(where: { $0.name == "csrf_state" })?.value
+            NotificationCenter.default.post(
+                name: .llamenos_oauthCallback,
+                object: nil,
+                userInfo: [
+                    "status": status ?? "error",
+                    "error": errorMsg as Any,
+                    "csrf_state": csrfState as Any
+                ]
+            )
 
-            switch host {
-            case "cases":
-                if let caseId = pathComponents.first {
-                    router.navigate(to: .caseDetail(id: caseId))
-                } else {
-                    router.navigate(to: .cases)
-                }
-            case "notes":
-                if let noteId = pathComponents.first {
-                    router.navigate(to: .noteDetail(id: noteId))
-                } else {
-                    router.navigate(to: .notes)
-                }
-            case "calls":
-                if let callId = pathComponents.first {
-                    router.navigate(to: .callDetail(id: callId))
-                } else {
-                    router.navigate(to: .callHistory)
-                }
-            case "conversations":
-                if let conversationId = pathComponents.first {
-                    router.navigate(to: .conversationDetail(id: conversationId))
-                } else {
-                    router.navigate(to: .conversations)
-                }
-            case "reports":
-                if let reportId = pathComponents.first {
-                    router.navigate(to: .reportDetail(id: reportId))
-                } else {
-                    router.navigate(to: .reports)
-                }
-            case "settings":
-                router.navigate(to: .settings)
-            case "admin":
-                if appState.isAdmin {
-                    router.navigate(to: .admin)
-                }
-            case "oauth":
-                // llamenos://oauth/callback?status=success|error&error=<message>&csrf_state=<state>
-                let status = queryItems?.first(where: { $0.name == "status" })?.value
-                let errorMsg = queryItems?.first(where: { $0.name == "error" })?.value
-                let csrfState = queryItems?.first(where: { $0.name == "csrf_state" })?.value
-                NotificationCenter.default.post(
-                    name: .llamenos_oauthCallback,
-                    object: nil,
-                    userInfo: [
-                        "status": status ?? "error",
-                        "error": errorMsg as Any,
-                        "csrf_state": csrfState as Any
-                    ]
-                )
-            default:
-                break
-            }
+        #if UI_TESTING
+        case "test-notification-tap":
+            // A UI test cannot tap a system notification: it hands the tap handler the
+            // `userInfo` the extension would have written.
+            let pairs = (queryItems ?? []).compactMap { item in item.value.map { (item.name, $0) } }
+            appDelegate.handleNotificationResponse(userInfo: Dictionary(uniqueKeysWithValues: pairs))
+        #endif
+
+        default:
+            // A screen. Kept while the app is locked and shown after unlock; with no
+            // identity there is nothing to show.
+            guard appState.authStatus != .unauthenticated, let link = DeepLink(url: url) else { return }
+            router.open(link)
         }
     }
 
@@ -352,12 +321,10 @@ struct LlamenosApp: App {
 /// UIKit-based AppDelegate for handling APNs push notification callbacks.
 /// SwiftUI's `@UIApplicationDelegateAdaptor` bridges this into the app lifecycle.
 final class AppDelegate: NSObject, UIApplicationDelegate {
-    /// Wake type of the content-free incident push (B-INCIDENTS): `{hubId, type}` only.
-    static let incidentWakeType = "incident"
-
     /// Injected by LlamenosApp on appear so the delegate can forward push tokens.
     var appState: AppState? {
         didSet {
+            followPendingTap()
             guard let appState, let token = pendingPushToken else { return }
             pendingPushToken = nil
             appState.wakeKeyService.updatePushToken(token)
@@ -366,7 +333,17 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     /// An APNs token that arrived before `appState` was injected.
     private var pendingPushToken: String?
     /// Injected by LlamenosApp on appear for notification tap → deep link navigation.
-    var router: Router?
+    var router: Router? {
+        didSet { followPendingTap() }
+    }
+    /// The tap that launched the app, which can arrive before both of the above are injected.
+    private var pendingTap: [AnyHashable: Any]?
+
+    private func followPendingTap() {
+        guard appState != nil, router != nil, let tap = pendingTap else { return }
+        pendingTap = nil
+        handleNotificationResponse(userInfo: tap)
+    }
 
     #if DEBUG
     /// Overrides wake-payload decryption in unit tests. If set, the closure is called
@@ -416,18 +393,15 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         // non-fatal
     }
 
+    /// A push is also an alert, which the system shows itself: the notification service
+    /// extension writes its text (#4300), so the app posts nothing of its own. All it takes
+    /// from a push here is which hub an incoming call belongs to.
     func application(
         _ application: UIApplication,
         didReceiveRemoteNotification userInfo: [AnyHashable: Any],
         fetchCompletionHandler completionHandler: @escaping (UIBackgroundFetchResult) -> Void
     ) {
-        guard let appState else {
-            completionHandler(.noData)
-            return
-        }
-
-        // Decrypt the HPKE-encrypted wake payload if present
-        guard let encryptedHex = userInfo["encrypted"] as? String else {
+        guard let appState, let encryptedHex = userInfo["encrypted"] as? String else {
             completionHandler(.noData)
             return
         }
@@ -443,68 +417,16 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
             #else
             let decryptedJSON = try decryptWakePayloadAuto(appState.wakeKeyService, payload: encryptedHex)
             #endif
+            let payload = try WakePayload(json: Data(decryptedJSON.utf8))
 
-            // Parse the decrypted payload and post a local notification
-            if let data = decryptedJSON.data(using: .utf8),
-               let payload = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-               payload["type"] as? String == Self.incidentWakeType {
-                // The content-free incident push (B-INCIDENTS): generic text only — no
-                // category, count or hub. Its hubId is NOT copied into userInfo, so the
-                // tap opens the incident view (every member hub) without switching hub.
-                let content = UNMutableNotificationContent()
-                content.title = NSLocalizedString("app_name", comment: "Llamenos")
-                content.body = NSLocalizedString("incident_push", comment: "There is activity on your hotline that needs a look.")
-                content.sound = .default
-                content.userInfo["deepLinkType"] = Self.incidentWakeType
-                UNUserNotificationCenter.current().add(UNNotificationRequest(
-                    identifier: UUID().uuidString,
-                    content: content,
-                    trigger: nil
-                ))
-            } else if let data = decryptedJSON.data(using: .utf8),
-               let payload = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
-                let content = UNMutableNotificationContent()
-                content.title = payload["title"] as? String
-                    ?? NSLocalizedString("notification_incoming_call", comment: "Incoming Call")
-                content.body = payload["body"] as? String
-                    ?? NSLocalizedString("notification_call_body", comment: "A caller needs assistance")
-                content.sound = .default
-
-                if let hubId = payload["hubId"] as? String {
-                    // Store hubId in notification userInfo so the TAP handler can switch
-                    // UI context (userNotificationCenter(_:didReceive:)). Background push
-                    // must NEVER call setActiveHub — that silently hijacks the volunteer's
-                    // browsing context and breaks multi-hub operation.
-                    content.userInfo["hubId"] = hubId
-
-                    // For incoming calls, record the call→hub mapping so LinphoneService can
-                    // switch context when the call is ANSWERED with the app unlocked — never
-                    // on the ring.
-                    if let type = payload["type"] as? String, type == "incoming_call",
-                       // The push's call reference is the call's opaque pushRef, never a
-                       // SIP Call-ID — LinphoneService joins it to the INVITE by header.
-                       let pushRef = payload["callId"] as? String, !pushRef.isEmpty,
-                       !hubId.isEmpty {
-                        appState.linphoneService.handleVoipPush(pushRef: pushRef, hubId: hubId)
-                    }
-                }
-
-                // Attach deep link data for navigation on tap
-                if let type = payload["type"] as? String {
-                    content.userInfo["deepLinkType"] = type
-                }
-                if let entityId = payload["entityId"] as? String {
-                    content.userInfo["deepLinkEntityId"] = entityId
-                }
-
-                let request = UNNotificationRequest(
-                    identifier: UUID().uuidString,
-                    content: content,
-                    trigger: nil
-                )
-                UNUserNotificationCenter.current().add(request)
+            // Record the call→hub mapping so LinphoneService can switch context when the
+            // call is ANSWERED with the app unlocked — never on the ring. A background push
+            // must NEVER call setActiveHub: that silently hijacks the volunteer's browsing
+            // context. The push's call reference is the call's opaque pushRef, never a SIP
+            // Call-ID — LinphoneService joins it to the INVITE by header.
+            if payload.type == "incoming_call", let pushRef = payload.callId, let hubId = payload.hubId {
+                appState.linphoneService.handleVoipPush(pushRef: pushRef, hubId: hubId)
             }
-
             completionHandler(.newData)
         } catch {
             completionHandler(.failed)
@@ -521,8 +443,7 @@ private func decryptWakePayloadAuto(_ service: WakeKeyService, payload: String) 
 // MARK: - UNUserNotificationCenterDelegate (Notification Tap Routing)
 
 extension AppDelegate: UNUserNotificationCenterDelegate {
-    /// Called when the user taps a delivered notification while the app is foregrounded or from the lock screen.
-    /// Reads `hubId` from `userInfo`, switches the active hub, then navigates to the entity.
+    /// Called when the user taps a delivered notification.
     func userNotificationCenter(
         _ center: UNUserNotificationCenter,
         didReceive response: UNNotificationResponse,
@@ -533,43 +454,28 @@ extension AppDelegate: UNUserNotificationCenterDelegate {
     }
 
     /// Routing logic for notification tap responses. Extracted for testability.
-    /// Switches the active hub to match the notification's hubId, and handles deep link routing.
+    /// Hands the destination, and the hub the notification named, to the router; the hub is
+    /// switched when the destination is shown (``PendingDeepLink/follow(hubContext:membership:)``).
     ///
     /// With no identity on the device the tap only opens the app: the notification was for one
     /// that has been removed, and its hub must not become the next one's (#4295).
     func handleNotificationResponse(userInfo: [AnyHashable: Any]) {
-        guard let appState, appState.authStatus != .unauthenticated else { return }
+        guard let appState, let router else {
+            pendingTap = userInfo
+            return
+        }
+        guard appState.authStatus != .unauthenticated,
+              let type = userInfo["deepLinkType"] as? String else { return }
         // The incident push opens the incident view, which lists every member hub: there
         // is no hub to switch to, and none is switched.
-        if userInfo["deepLinkType"] as? String == Self.incidentWakeType {
+        if type == PushNotificationContent.incidentDeepLinkType {
             // Presenting the view is what fetches (IncidentsView's .task).
             appState.incidentService.isIncidentViewPresented = true
             return
         }
-        if let hubId = userInfo["hubId"] as? String {
-            appState.hubContext.setActiveHub(hubId)
-        }
-
-        if let deepLinkType = userInfo["deepLinkType"] as? String,
-           let entityId = userInfo["deepLinkEntityId"] as? String {
-            Task { @MainActor in
-                guard let router else { return }
-                switch deepLinkType {
-                case "incoming_call", "call":
-                    router.navigate(to: .callDetail(id: entityId))
-                case "message", "conversation":
-                    router.navigate(to: .conversationDetail(id: entityId))
-                case "note":
-                    router.navigate(to: .noteDetail(id: entityId))
-                case "report":
-                    router.navigate(to: .reportDetail(id: entityId))
-                case "case":
-                    router.navigate(to: .caseDetail(id: entityId))
-                default:
-                    break
-                }
-            }
-        }
+        let entityId = userInfo["deepLinkEntityId"] as? String
+        guard let link = DeepLink(notificationType: type, entityId: entityId) else { return }
+        router.open(link, hubId: userInfo["hubId"] as? String)
     }
 
     /// Allow notifications to display as banners even when the app is in the foreground.

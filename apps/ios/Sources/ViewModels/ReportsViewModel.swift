@@ -118,6 +118,20 @@ final class ReportsViewModel {
         await loadReports()
     }
 
+    /// The active hub's report `id`, for a link to one report (#4301): from the list, else
+    /// asked for by id. Nil when the server has no such report.
+    func findReport(id: String) async throws -> ReportConversation? {
+        await loadReports()
+        if let report = reports.first(where: { $0.id == id }) { return report }
+        do {
+            return try await apiService.request(
+                method: "GET", path: apiService.activeHubPath("/api/reports/\(id)")
+            ) as ReportConversation
+        } catch APIError.requestFailed(statusCode: 404, body: _) {
+            return nil
+        }
+    }
+
     /// The hub's report types and free-text categories — what the create form is built from.
     /// A failure is reported, never read as "this hub has none".
     func fetchFormOptions() async {

@@ -2,7 +2,7 @@ import SwiftUI
 
 // MARK: - Route
 
-/// All navigable destinations in the app.
+/// The screens of the sign-in stack. Destinations inside the signed-in app are ``DeepLink``s.
 enum Route: Hashable {
     /// Login screen: hub URL entry, create identity or link device.
     case login
@@ -12,38 +12,6 @@ enum Route: Hashable {
     case pinUnlock
     /// Main dashboard: shift status, active calls, recent notes.
     case dashboard
-    /// Note detail view: full decrypted note.
-    case noteDetail(id: String)
-    /// Note creation form.
-    case noteCreate
-    /// Conversations list.
-    case conversations
-    /// Conversation detail: messages in a single conversation.
-    case conversationDetail(id: String)
-    /// Reports list.
-    case reports
-    /// Report detail view.
-    case reportDetail(id: String)
-    /// Contacts list (admin only).
-    case contacts
-    /// Contact timeline detail.
-    case contactTimeline(hash: String, displayIdentifier: String)
-    /// Message blasts (admin only).
-    case blasts
-    /// Call history list.
-    case callHistory
-    /// Call detail view.
-    case callDetail(id: String)
-    /// Cases list.
-    case cases
-    /// Case detail view.
-    case caseDetail(id: String)
-    /// Notes list (deep link target).
-    case notes
-    /// Settings screen (deep link target).
-    case settings
-    /// Admin management screens.
-    case admin
 }
 
 // MARK: - Router
@@ -64,6 +32,18 @@ final class Router {
 
     /// The root route, determined by auth status. Not part of the path stack.
     var rootRoute: Route = .login
+
+    /// Where the last notification tap or `llamenos://` link leads, until `MainTabView`
+    /// shows it (#4301). Kept across a lock, so it opens after unlock.
+    var pendingDeepLink: PendingDeepLink?
+
+    // MARK: - Deep Links
+
+    /// Open `link` as soon as the signed-in app is on screen. `hubId` is the hub a tapped
+    /// notification named.
+    func open(_ link: DeepLink, hubId: String? = nil) {
+        pendingDeepLink = PendingDeepLink(link: link, hubId: hubId)
+    }
 
     // MARK: - Navigation
 
@@ -95,6 +75,8 @@ final class Router {
         switch status {
         case .unauthenticated:
             rootRoute = .login
+            // A tap or link for an identity that is gone leads nowhere for the next one.
+            pendingDeepLink = nil
         case .locked:
             rootRoute = .pinUnlock
         case .unlocked:
