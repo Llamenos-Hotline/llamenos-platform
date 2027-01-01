@@ -397,7 +397,7 @@ final class SecurityEventService: @unchecked Sendable {
         min(baseRetryDelay * pow(2.0, Double(max(attempt, 0))), maxRetryDelay)
     }
 
-    // MARK: - Test / Diagnostic Access
+    // MARK: - Queue Access
 
     /// Current queue snapshot. Exposed for tests; not for production UI use.
     func getQueue() -> [SecurityEventRecord] {
@@ -406,7 +406,8 @@ final class SecurityEventService: @unchecked Sendable {
         return queue
     }
 
-    /// Remove all queued events and their on-disk state. Exposed for tests.
+    /// Remove all queued events and their on-disk state: they were for the hub this device
+    /// has just left (``WipeService``).
     func clear() {
         queueLock.lock()
         queue.removeAll()

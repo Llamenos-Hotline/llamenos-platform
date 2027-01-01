@@ -62,6 +62,9 @@ final class HubMembershipService {
         return memberHubs.first(where: { $0.id == activeId })?.timezone
     }
 
+    /// Counts ended sessions, so a hub list asked for in one is never applied after it.
+    @ObservationIgnored private var session = 0
+
     // MARK: - Init
 
     init(
@@ -88,6 +91,7 @@ final class HubMembershipService {
     /// - Returns: true when the hub list was fetched and applied.
     @discardableResult
     func loadMembership() async -> Bool {
+        let mine = session
         let hubs: [SharedHub]
         do {
             let response: HubsListResponse = try await apiService.request(
@@ -98,15 +102,15 @@ final class HubMembershipService {
             logger.warning("Hub membership load failed: \(error.localizedDescription, privacy: .public)")
             // A load the session cancelled (logout, or a newer load) failed nothing. With
             // no hub URL there is no hub to ask, which is "no hub", not a failure.
-            if !Task.isCancelled && !APIError.isNoHub(error) {
+            if !Task.isCancelled && mine == session && !APIError.isNoHub(error) {
                 hubContext.recordMembershipLoad(failure: error)
             }
             return false
         }
 
-        // A logout cancels the calling task while the fetch is in flight; never
-        // apply membership to a session that has since ended.
-        guard !Task.isCancelled else { return false }
+        // A session that has since ended never gets this answer: a logout cancels the load
+        // `AppState` started, and `reset()` outdates one a screen asked for.
+        guard !Task.isCancelled, mine == session else { return false }
 
         memberHubs = hubs
         hasLoaded = true
@@ -118,6 +122,7 @@ final class HubMembershipService {
     /// Forget the membership snapshot. Called on logout so a stale list never
     /// leaks into the next session.
     func reset() {
+        session += 1
         memberHubs = []
         hasLoaded = false
         hubContext.recordMembershipLoad(failure: nil)

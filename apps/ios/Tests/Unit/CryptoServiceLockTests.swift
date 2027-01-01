@@ -169,8 +169,21 @@ struct KeychainDeleteFailureTests {
 @Suite("App state after a lock or logout that did not take")
 struct AppStateSecurityFailureTests {
 
+    /// A Keychain whose record of an unfinished wipe is this test's own, so a wipe made to fail
+    /// here is never owed by the app or another test.
+    private static func keychain() -> KeychainService {
+        let keychain = KeychainService()
+        keychain.pendingWipe = PendingWipe(
+            marker: FileManager.default.temporaryDirectory
+                .appendingPathComponent(UUID().uuidString, isDirectory: true)
+                .appendingPathComponent("pending-wipe")
+        )
+        keychain.pendingWipeAccount = "test-pending-wipe-\(UUID().uuidString)"
+        return keychain
+    }
+
     private func appState() -> AppState {
-        let state = AppState(hubContext: HubContext())
+        let state = AppState(hubContext: HubContext(), keychainService: Self.keychain())
         state.cryptoService.lockFailureNotice = LockFailureNotice(
             marker: FileManager.default.temporaryDirectory
                 .appendingPathComponent(UUID().uuidString, isDirectory: true)
@@ -211,9 +224,14 @@ struct AppStateSecurityFailureTests {
 
     @Test func aLogoutWhoseKeychainDeleteFailsIsNotShownLoggedOutAndTheUserIsTold() {
         let state = appState()
+        defer {
+            state.keychainService.secItemDelete = { SecItemDelete($0) }
+            state.removeIdentity()
+            state.keychainService.clearPendingWipeItem()
+        }
         state.keychainService.secItemDelete = { _ in errSecInteractionNotAllowed }
 
-        state.didLogout()
+        #expect(!state.removeIdentity(), "it is not reported as done")
 
         #expect(state.showWipeIncompleteNotice, "the user is told the keys remain")
         #expect(state.authStatus == .locked, "the keys are still stored: locked, not logged out")
@@ -237,6 +255,12 @@ struct LockoutWipeFailureTests {
                 .appendingPathComponent("lock-failure-notice")
         )
         let keychain = KeychainService()
+        keychain.pendingWipe = PendingWipe(
+            marker: FileManager.default.temporaryDirectory
+                .appendingPathComponent(UUID().uuidString, isDirectory: true)
+                .appendingPathComponent("pending-wipe")
+        )
+        keychain.pendingWipeAccount = "test-pending-wipe-\(UUID().uuidString)"
         let auth = AuthService(cryptoService: crypto, keychainService: keychain)
         _ = try auth.createNewIdentity(pin: pin, enableBiometric: false)
         crypto.lock()
@@ -244,6 +268,7 @@ struct LockoutWipeFailureTests {
             keychain.secItemDelete = { SecItemDelete($0) }
             auth.logout()
             keychain.clearLockoutState()
+            keychain.clearPendingWipeItem()
         }
         // The attempt limit was reached, and from here on the Keychain refuses to delete.
         keychain.setLockoutAttempts(PINLockout.maxAttempts)
@@ -326,7 +351,7 @@ struct PendingWipeTests {
         keychain.secItemDelete = { SecItemDelete($0) }
         var wiped = false
         let next = PINViewModel(
-            mode: .unlock, authService: auth, keychainService: keychain, onWiped: { wiped = true }
+            mode: .unlock, authService: auth, keychainService: keychain, onWiped: { _ in wiped = true }
         ) { unlocked = true }
 
         next.onPINComplete(pin)

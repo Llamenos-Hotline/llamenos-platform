@@ -9,6 +9,7 @@ import org.llamenos.hotline.api.WebSocketService
 import org.llamenos.hotline.crypto.CryptoService
 import org.llamenos.hotline.crypto.KeystoreService
 import org.llamenos.hotline.service.OfflineQueue
+import org.llamenos.hotline.telephony.SipRegistrar
 import org.llamenos.hotline.ui.components.SensitiveClipboard
 
 /**
@@ -30,6 +31,7 @@ fun DeviceWipeEffect(
     keystoreService: KeystoreService,
     cryptoService: CryptoService,
     offlineQueue: OfflineQueue,
+    sipRegistrar: SipRegistrar,
     onWiped: (reason: String) -> Unit,
 ) {
     val context = LocalContext.current
@@ -38,6 +40,8 @@ fun DeviceWipeEffect(
             // The relay goes first, as on logout: nothing it delivers after this point may
             // act for the identity being destroyed.
             webSocketService.disconnect()
+            // Its SIP accounts and calls next, so the PBX stops ringing this device (#4295).
+            sipRegistrar.signOut()
             if (wipeLocalState(context, keystoreService, cryptoService, offlineQueue)) onWiped(command.reason)
         }
     }

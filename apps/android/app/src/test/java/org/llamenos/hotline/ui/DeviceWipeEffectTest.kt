@@ -21,6 +21,7 @@ import org.llamenos.hotline.api.WipeTestRelay
 import org.llamenos.hotline.crypto.KeystoreService
 import org.llamenos.hotline.screenshots.ScreenshotTestApp
 import org.llamenos.hotline.service.OfflineQueue
+import org.llamenos.hotline.telephony.SipRegistrar
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
@@ -45,10 +46,11 @@ class DeviceWipeEffectTest {
         WipeTestRelay().use { relay ->
             val keystore = mockk<KeystoreService>(relaxed = true)
             val queue = mockk<OfflineQueue>(relaxed = true)
+            val sipRegistrar = mockk<SipRegistrar>(relaxed = true)
             every { keystore.wipeAll() } returns true
             var wipedReason: String? = null
             composeRule.setContent {
-                DeviceWipeEffect(relay.service, keystore, relay.crypto, queue) { wipedReason = it }
+                DeviceWipeEffect(relay.service, keystore, relay.crypto, queue, sipRegistrar) { wipedReason = it }
             }
             composeRule.waitForIdle()
 
@@ -62,6 +64,7 @@ class DeviceWipeEffectTest {
             composeRule.waitForIdle()
             verify(exactly = 0) { keystore.wipeAll() }
             verify(exactly = 0) { relay.crypto.lock() }
+            verify(exactly = 0) { sipRegistrar.signOut() }
             assertNull(wipedReason)
 
             relay.service.handleServerMessage(
@@ -72,6 +75,8 @@ class DeviceWipeEffectTest {
             assertEquals("user-erasure", wipedReason)
             verify(exactly = 1) { keystore.wipeAll() }
             verify(exactly = 1) { relay.crypto.lock() }
+            // The calling account goes too, or this device keeps ringing (#4295).
+            verify(exactly = 1) { sipRegistrar.signOut() }
             // The disk is wiped before the lock: a lock whose native clear fails ends the
             // process (#4065), and nothing on disk may outlive the wipe.
             verifyOrder {
@@ -93,10 +98,11 @@ class DeviceWipeEffectTest {
             // The store's own notice tells the user the keys remain (KeystoreServiceWipeFailureTest).
             val keystore = mockk<KeystoreService>(relaxed = true)
             val queue = mockk<OfflineQueue>(relaxed = true)
+            val sipRegistrar = mockk<SipRegistrar>(relaxed = true)
             every { keystore.wipeAll() } returns false
             var wipedReason: String? = null
             composeRule.setContent {
-                DeviceWipeEffect(relay.service, keystore, relay.crypto, queue) { wipedReason = it }
+                DeviceWipeEffect(relay.service, keystore, relay.crypto, queue, sipRegistrar) { wipedReason = it }
             }
             composeRule.waitForIdle()
 
@@ -111,6 +117,7 @@ class DeviceWipeEffectTest {
 
             verify(exactly = 1) { keystore.wipeAll() }
             verify(exactly = 1) { queue.clear() }
+            verify(exactly = 1) { sipRegistrar.signOut() }
             assertNull("no wipe receipt: the keys are still on the device", wipedReason)
         }
     }

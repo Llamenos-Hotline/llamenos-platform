@@ -94,6 +94,22 @@ class CallNotificationTapTest {
         coVerify(exactly = 0) { hubRepository.switchToMemberHub(any()) }
     }
 
+    /** #4295: they name the hubs of an identity that is being removed. */
+    @Test
+    fun `clearing the notifications takes down the ones a push posted too`() {
+        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        // An id the notifier itself never uses, as PushService posts.
+        manager.notify(1004, PushService.buildCallNotification(context, "hub-c", "Incoming call"))
+        val ring = RingingCallInfo(callId = "sip-call-1", remoteAddress = "sip:x@y", remoteDisplayName = null, hubId = "hub-b")
+        val notifier = IncomingCallNotifier(context, mockk(relaxed = true))
+        notifier.showIncomingCall(ring)
+        assertEquals(2, shadowOf(manager).size())
+
+        notifier.cancelAll()
+
+        assertEquals(0, shadowOf(manager).size())
+    }
+
     @Test
     fun `an intent that is not a call notification tap switches nothing, whatever it carries`() {
         val forged = Intent(Intent.ACTION_VIEW).putExtra(CallNotificationTap.EXTRA_HUB_ID, "hub-evil")

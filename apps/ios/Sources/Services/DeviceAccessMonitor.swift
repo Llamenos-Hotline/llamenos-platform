@@ -59,10 +59,22 @@ final class DeviceAccessMonitor: @unchecked Sendable {
         )
     }
 
+    /// Forget the accepted key: the identity it belonged to is being removed (#4295). Waits for
+    /// an answer being recorded, so what that answer saved is there for the Keychain delete
+    /// that follows.
+    func reset() {
+        lock.withLock { acceptedSigner = nil }
+    }
+
     /// Record the server's answer to a request to `path` signed by `signer`. Only a real
     /// server response belongs here.
-    func record(status: Int, signer: String, path: String) {
+    ///
+    /// `isCurrent` says whether the identity that sent the request is still here. It is asked
+    /// under the lock ``reset()`` takes: an answer arriving after a removal would otherwise
+    /// write the removed key back to the Keychain.
+    func record(status: Int, signer: String, path: String, isCurrent: () -> Bool = { true }) {
         let refused: Bool = lock.withLock {
+            guard isCurrent() else { return false }
             switch status {
             case 200...299:
                 if path == Self.acceptingPath && acceptedSigner != signer {

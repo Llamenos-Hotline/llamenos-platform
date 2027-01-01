@@ -14,6 +14,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import org.llamenos.hotline.telephony.LinphoneService
+import org.llamenos.hotline.telephony.SipRegistrar
 import org.llamenos.hotline.telephony.rememberMicrophoneRequest
 import androidx.hilt.navigation.compose.hiltViewModel
 import org.llamenos.hotline.api.VersionChecker
@@ -443,6 +444,7 @@ fun LlamenosNavigation(
     offlineQueue: OfflineQueue,
     versionChecker: VersionChecker,
     linphoneService: LinphoneService,
+    sipRegistrar: SipRegistrar,
     pendingDeepLink: DeepLinkDestination? = null,
     onDeepLinkConsumed: () -> Unit = {},
     modifier: Modifier = Modifier,
@@ -475,6 +477,7 @@ fun LlamenosNavigation(
         keystoreService = keystoreService,
         cryptoService = cryptoService,
         offlineQueue = offlineQueue,
+        sipRegistrar = sipRegistrar,
         onWiped = { reason ->
             isDeviceWiped = true
             deviceWipeReason = reason
