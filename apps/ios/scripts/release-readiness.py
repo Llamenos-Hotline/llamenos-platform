@@ -66,6 +66,11 @@ PURPOSE_STRING_SYMBOLS = {
     "NSUserTrackingUsageDescription": {"ATTrackingManager"},
 }
 
+# Needed only by the DEVICE slice of a bundled library (linphone.framework links
+# CLLocationManager there and not in its simulator slice), so a simulator build
+# cannot show the need. A device build, the release archive, is judged both ways.
+DEVICE_ONLY_KEYS = {"NSLocationWhenInUseUsageDescription"}
+
 MACHO_MAGIC = {
     b"\xfe\xed\xfa\xce", b"\xfe\xed\xfa\xcf", b"\xce\xfa\xed\xfe", b"\xcf\xfa\xed\xfe",
     b"\xca\xfe\xba\xbe", b"\xca\xfe\xba\xbf",
@@ -194,11 +199,12 @@ def check_app(app, repo=REPO, symbols_of=imported_symbols):
         if not any(bundle == e or e in bundle.parents for e in extensions):
             classes |= imported
     declared_keys = usage_keys(info)
+    simulator = info.get("DTPlatformName") == "iphonesimulator"
     for key, apis in sorted(PURPOSE_STRING_SYMBOLS.items()):
         found = sorted(apis & classes)
         if found and key not in declared_keys:
             problems.append(f"the app links {', '.join(found)} but Info.plist has no {key}")
-        if not found and key in declared_keys:
+        if not found and key in declared_keys and not (simulator and key in DEVICE_ONLY_KEYS):
             problems.append(f"Info.plist declares {key} but nothing in the app links an API that needs it")
     for key in sorted(declared_keys - set(PURPOSE_STRING_SYMBOLS)):
         problems.append(f"{key} is declared but this script has no rule for which API needs it")

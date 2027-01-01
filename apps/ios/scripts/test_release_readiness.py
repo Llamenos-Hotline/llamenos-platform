@@ -131,6 +131,15 @@ class AppTests(unittest.TestCase):
         self.symbols["Llamenos"] = set()
         self.assert_one("declares " + MIC)
 
+    def test_only_a_simulator_build_excuses_the_device_only_location_string(self):
+        location = "NSLocationWhenInUseUsageDescription"
+        info = {"CFBundleShortVersionString": "1.2.3", MIC: "Mic.", location: "Loc."}
+        write_plist(self.app / "en.lproj/InfoPlist.strings", {MIC: "Mic.", location: "Loc."})
+        write_plist(self.app / "Info.plist", {**info, "DTPlatformName": "iphonesimulator"})
+        self.assertEqual(self.check(), [])
+        write_plist(self.app / "Info.plist", {**info, "DTPlatformName": "iphoneos"})
+        self.assert_one("declares " + location)
+
     def test_a_missing_translation_fails(self):
         write_plist(self.app / "en.lproj/InfoPlist.strings", {})
         self.assert_one("en.lproj has no " + MIC)
