@@ -4912,6 +4912,17 @@ public func mobileOpenCase(purpose: CasePurpose, encryptedContent: String, envel
 })
 }
 /**
+ * Open an offline write queue sealed by [`mobile_seal_offline_queue`]. Fails for
+ * another device's queue, and for a truncated or altered one.
+ */
+public func mobileOpenOfflineQueue(packed: Data)throws  -> Data  {
+    return try  FfiConverterData.lift(try rustCallWithError(FfiConverterTypeCryptoError_lift) {
+    uniffi_llamenos_core_fn_func_mobile_open_offline_queue(
+        FfiConverterData.lower(packed),$0
+    )
+})
+}
+/**
  * Open the content of `shape` in one call: unwrap the content key from
  * `envelope` with the device key, then open `ciphertext_hex`. The content key
  * never leaves Rust. Returns the plaintext as hex. A PUK seed shape
@@ -5137,6 +5148,19 @@ public func mobileSealCase(purpose: CasePurpose, plaintext: String, readerPubkey
         FfiConverterTypeCasePurpose_lower(purpose),
         FfiConverterString.lower(plaintext),
         FfiConverterSequenceString.lower(readerPubkeys),$0
+    )
+})
+}
+/**
+ * Seal the offline write queue for this device only, under the key desktop uses
+ * (`encryption::seal_device_local`, `LABEL_OFFLINE_QUEUE`, from the loaded device's
+ * X25519 seed). Returns `nonce_12 ‖ ciphertext ‖ tag_16` as bytes. Needs the device
+ * unlocked; the caller names no label, so it cannot seal under another purpose.
+ */
+public func mobileSealOfflineQueue(plaintext: Data)throws  -> Data  {
+    return try  FfiConverterData.lift(try rustCallWithError(FfiConverterTypeCryptoError_lift) {
+    uniffi_llamenos_core_fn_func_mobile_seal_offline_queue(
+        FfiConverterData.lower(plaintext),$0
     )
 })
 }
@@ -5579,6 +5603,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_llamenos_core_checksum_func_mobile_open_case() != 8292) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_llamenos_core_checksum_func_mobile_open_offline_queue() != 53849) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_llamenos_core_checksum_func_mobile_open_sealed_content() != 53470) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -5622,6 +5649,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_llamenos_core_checksum_func_mobile_seal_case() != 38711) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_llamenos_core_checksum_func_mobile_seal_offline_queue() != 41992) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_llamenos_core_checksum_func_mobile_seal_shift_field() != 23967) {

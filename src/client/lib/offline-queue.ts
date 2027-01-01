@@ -34,6 +34,15 @@
  * reported as `unreadable` exactly like an unopenable queue of one's own, and
  * stays in storage until the user discards it — in the meantime it remains
  * available to the identity that did seal it.
+ *
+ * A write belongs to the identity that made it (#4296): one whose request fails
+ * after another identity has unlocked is not queued, and a replay sends each
+ * write signed by its author or not at all.
+ *
+ * A write leaves the queue when the server applied it, or when its author
+ * discards one the server refused (#4353). A refusal is any 4xx but 401, 408,
+ * 426 and 429, the same rule as on iOS and Android: it is kept with its content,
+ * never resent on its own, and shown until the author retries or dismisses it.
  */
 
 import { getApiUrl } from './api-config'
@@ -56,20 +65,16 @@ import * as platform from './platform'
  * the chain names). Such a request fails instead, and the step that sent it is
  * retried from the server's current state.
  *
- * Retention writes are on the list too (#3507), though they are not identity
- * steps: a save the admin was told had failed, replayed after a longer window
- * was saved, would put the shorter one back and the next purge would delete
- * what the hub was told it keeps.
- *
  * Each entry is matched segment by segment against the start of the route, with
  * `/api` and a `/hubs/<id>` scope in front of a route below it removed; `*`
- * matches any one segment. So `/hubs` holds back the hub writes themselves
+ * matches any one segment, and a trailing `$` holds back the route itself but
+ * nothing below it. So `/hubs` holds back the hub writes themselves
  * (`POST /hubs` carries the hub chain's genesis) while everything under a hub
  * is judged by its route below the scope, and `/chain` is a hub's chain.
  *
- * The list is mirrored, entry for entry, in iOS `OfflineQueue.neverQueuedIdentityPaths`
- * and Android `OfflineQueue.NEVER_QUEUED_IDENTITY_PATHS`;
- * `tests/offline-queue-identity-paths.test.ts` fails when the three drift.
+ * This list and the two below are mirrored, entry for entry, in iOS and Android
+ * `OfflineQueue`; `tests/offline-queue-identity-paths.test.ts` fails when the
+ * three clients drift.
  */
 export const NEVER_QUEUED_IDENTITY_PATHS: readonly string[] = [
   '/auth',
@@ -91,7 +96,6 @@ export const NEVER_QUEUED_IDENTITY_PATHS: readonly string[] = [
   '/files/*/share',
   '/mls',
   '/account/lockdown',
-  '/retention',
 ]
 
 /**
@@ -106,39 +110,88 @@ function routeSegments(path: string): string[] {
   return segments.length >= 3 && segments[0] === 'hubs' ? segments.slice(2) : segments
 }
 
-/** Whether `path` is an identity-class route ({@link NEVER_QUEUED_IDENTITY_PATHS}). */
-export function isIdentityPath(path: string): boolean {
+/**
+ * Real-time actions, which mean something only at the moment they are made
+ * (#4297): everything on a live call (answer, hang up, ban, report spam),
+ * clocking in and out, and the heartbeat that says "still here, now". Replayed
+ * after a reconnect, a clock-in would ring a volunteer who has left, and a
+ * clock-out would end a shift started since. Setup steps and file uploads are
+ * here too: each is a sequence that resumes from the server's state.
+ */
+export const NEVER_QUEUED_REALTIME_PATHS: readonly string[] = [
+  '/calls',
+  '/telephony',
+  '/shifts/clock-in',
+  '/shifts/clock-out',
+  '/shifts/heartbeat',
+  '/setup',
+  '/uploads',
+  '/files',
+]
+
+/**
+ * Writes that cannot be taken back (#4247). Each was reported to its author as
+ * failed, so they may have decided against it, or done it again, by the time a
+ * copy is replayed:
+ * - account erasure, its configuration, and wiping a device (`/erasure`);
+ * - account writes: deleting one runs the same erasure, and an edit sets the
+ *   account's roles (`/users`, `/volunteers`);
+ * - retention: a late copy would put a shorter window back, and the next purge
+ *   would delete what the hub was told it keeps (#3507);
+ * - merging records or contacts, and emptying a firehose buffer;
+ * - anything that sends to people outside the hub, who get it whenever it runs: every blast
+ *   write (creating one with a date schedules it), retrying a Signal message, notifying a
+ *   record's contacts;
+ * - who may do or see what: roles, team members, invites, pending members, and who a record,
+ *   report or conversation is assigned to. An old copy would give back access that was taken away
+ *   since. `/conversations/*$` is the update that reassigns, releases, closes or reopens a thread;
+ *   the messages below it stay queueable;
+ * - setting up a provider or a hub's channels (`/provider-setup`, `/onboard`): it buys phone
+ *   numbers, registers with carriers and Signal, and creates a sub-account each time it runs.
+ */
+export const NEVER_QUEUED_IRREVERSIBLE_PATHS: readonly string[] = [
+  '/erasure',
+  '/users',
+  '/volunteers',
+  '/retention',
+  '/records/merge',
+  '/directory/merge',
+  '/firehose/*/buffer',
+  '/blasts',
+  '/messaging/signal/queue/retry',
+  '/records/*/notify-contacts',
+  '/settings/roles',
+  '/teams/*/members',
+  '/invites',
+  '/pending-members',
+  '/records/*/assign',
+  '/records/*/unassign',
+  '/reports/*/assign',
+  '/conversations/*$',
+  '/provider-setup',
+  '/onboard',
+]
+
+/** Whether `path`'s route starts with one of `patterns` (or is it, for one ending in `$`), matched segment by segment. */
+function matchesAny(path: string, patterns: readonly string[]): boolean {
   const segments = routeSegments(path)
-  return NEVER_QUEUED_IDENTITY_PATHS.some(pattern => {
-    const want = pattern.split('/').filter(Boolean)
-    return want.length <= segments.length && want.every((part, i) => part === '*' || part === segments[i])
+  return patterns.some(pattern => {
+    const exact = pattern.endsWith('$')
+    const want = (exact ? pattern.slice(0, -1) : pattern).split('/').filter(Boolean)
+    return (exact ? want.length === segments.length : want.length <= segments.length) && want.every((part, i) => part === '*' || part === segments[i])
   })
 }
 
-/**
- * Other routes whose writes are never queued: real-time actions a late replay
- * would make harmful (answering a call), reads, and uploads with retry logic of
- * their own. Matched as a prefix of the route under any `/hubs/<id>` scope.
- */
-const NEVER_QUEUED_REALTIME_PATHS = [
-  '/config',
-  '/setup/',
-  '/calls/active',
-  '/calls/today-count',
-  '/calls/presence',
-  '/calls/', // Call answer/hangup must be real-time — stale actions are harmful
-  '/telephony/',
-  '/uploads/', // Chunked uploads have their own retry logic
-  '/files/',
-]
+/** Whether `path` is an identity-class route ({@link NEVER_QUEUED_IDENTITY_PATHS}). */
+export function isIdentityPath(path: string): boolean {
+  return matchesAny(path, NEVER_QUEUED_IDENTITY_PATHS)
+}
 
-/** Whether a write to `path` may be queued for replay. */
+/** Whether a write to `path` may be queued for replay: it is on none of the three never-queue lists. */
 export function isQueueablePath(path: string): boolean {
-  if (isIdentityPath(path)) return false
-  // Hub-scoped paths (`/hubs/<id>/calls/…`) are judged by the path under the hub prefix,
-  // otherwise `/calls/` would never match and an offline answer/hangup would be queued.
-  const unscoped = path.replace(/^\/hubs\/[^/]+/, '')
-  return !NEVER_QUEUED_REALTIME_PATHS.some(prefix => unscoped.startsWith(prefix))
+  return !isIdentityPath(path)
+    && !matchesAny(path, NEVER_QUEUED_REALTIME_PATHS)
+    && !matchesAny(path, NEVER_QUEUED_IRREVERSIBLE_PATHS)
 }
 
 /** {@link OfflineQueue.enqueue} was handed a write that must never be queued ({@link isQueueablePath}). */
@@ -164,6 +217,15 @@ export type QueuedOperationType =
   | 'ban:remove'
   | 'generic:write'
 
+/**
+ * The server's answer to a queued write it will not accept. Only the status and
+ * the error code are kept: the body's message is English prose, never shown.
+ */
+export interface Refusal {
+  status: number
+  code?: string
+}
+
 export interface QueuedOperation {
   id: string
   type: QueuedOperationType
@@ -179,7 +241,12 @@ export interface QueuedOperation {
   attempts: number
   /** Last error message from a failed replay attempt */
   lastError: string | null
+  /** Set once the server refuses the write: it is then kept, and not resent until its author asks */
+  refusal?: Refusal
 }
+
+/** Signs a replayed request as `author`, and rejects if it cannot. */
+export type ReplayHeaders = (method: string, path: string, author: string) => Record<string, string> | Promise<Record<string, string>>
 
 type QueueChangeListener = (queue: QueuedOperation[]) => void
 type UnreadableListener = (error: OfflineQueueStorageError | null) => void
@@ -222,6 +289,32 @@ function isQueuedOperation(value: unknown): value is QueuedOperation {
     && typeof op.queuedAt === 'string'
     && typeof op.attempts === 'number'
     && (op.lastError === null || typeof op.lastError === 'string')
+    && (op.refusal === undefined || isRefusal(op.refusal))
+}
+
+function isRefusal(value: unknown): value is Refusal {
+  if (typeof value !== 'object' || value === null) return false
+  const refusal = value as Record<string, unknown>
+  return typeof refusal.status === 'number' && (refusal.code === undefined || typeof refusal.code === 'string')
+}
+
+/** 4xx answers that say nothing about the write: sign in again, wait, or update the app; then resend. */
+const RETRYABLE_CLIENT_ERRORS: ReadonlySet<number> = new Set([401, 408, 426, 429])
+
+/** Whether the server refused the write for good. A 409 is a refusal too: the write was not applied. */
+function isPermanentRefusal(status: number): boolean {
+  return status >= 400 && status < 500 && !RETRYABLE_CLIENT_ERRORS.has(status)
+}
+
+/** The refusal in an error answer: its status, and the `code` of its JSON body if it has one. */
+async function readRefusal(res: Response): Promise<Refusal> {
+  try {
+    const { code } = JSON.parse(await res.text()) as { code?: unknown }
+    if (typeof code === 'string') return { status: res.status, code }
+  } catch {
+    // No body, or not JSON: the status alone names it.
+  }
+  return { status: res.status }
 }
 
 /** Parse an opened queue; throws if it is not a list of queued operations. */
@@ -243,7 +336,6 @@ export function offlineQueueStorageKey(owner: string): string {
   return `${STORAGE_KEY_PREFIX}:${owner}`
 }
 
-const MAX_ATTEMPTS = 10
 const BASE_RETRY_DELAY = 1_000
 const MAX_RETRY_DELAY = 60_000
 
@@ -287,12 +379,13 @@ export class OfflineQueue {
   private writes: Promise<void> = Promise.resolve()
   private readonly sealer: OfflineQueueSealer
   private readonly storage: Storage
+  /** The identity unlocked now, or null while the device key is locked. */
   private readonly identity: () => string | null
 
   constructor(options: { sealer?: OfflineQueueSealer; storage?: Storage; identity?: () => string | null } = {}) {
     this.sealer = options.sealer ?? platformSealer
     this.storage = options.storage ?? localStorage
-    this.identity = options.identity ?? getPublicKeyHex
+    this.identity = options.identity ?? (() => (isUnlocked() ? getPublicKeyHex() : null))
     window.addEventListener('online', this.handleOnline)
     window.addEventListener('offline', this.handleOffline)
   }
@@ -336,9 +429,17 @@ export class OfflineQueue {
     return [...this.queue]
   }
 
-  /** Number of pending operations */
+  /** Number of operations waiting to be sent; the refused ones are not */
   get pendingCount(): number {
-    return this.queue.length
+    return this.queue.filter(op => !op.refusal).length
+  }
+
+  /**
+   * Who a request made now is made as: read it before the request is sent, and
+   * hand it to `enqueue` if the request fails. Null while the key is locked.
+   */
+  author(): string | null {
+    return this.identity()
   }
 
   /** Whether the device is currently online */
@@ -350,15 +451,20 @@ export class OfflineQueue {
    * Enqueue a write operation for later replay, and persist it.
    * Resolves with the queued operation ID once the operation is sealed to
    * storage. Rejects with an `OfflineQueueStorageError` — and leaves the
-   * operation out of the queue — if it could not be persisted.
+   * operation out of the queue — if it could not be persisted, or if `author`
+   * (who the request was made as) is not the identity the queue belongs to now.
    */
-  async enqueue(path: string, method: string, body: string | null): Promise<string> {
-    // The queue itself refuses, whoever the caller: no route of the identity
-    // class is ever held for a later replay (#4083).
+  async enqueue(path: string, method: string, body: string | null, author: string | null = this.author()): Promise<string> {
+    // The queue itself refuses, whoever the caller: no route on a never-queue
+    // list is ever held for a later replay (#4083, #4247, #4297).
     if (!isQueueablePath(path)) throw new NotQueueableError(path, method)
-    if (this.bind() === null) {
-      // No device identity has unlocked, so there is no key to seal this under.
+    const owner = this.bind()
+    if (owner === null || author === null) {
+      // No device identity had unlocked, so the write has no author and no key to seal it under.
       throw new OfflineQueueStorageError('Could not seal the offline queue', new Error('the device key is locked'))
+    }
+    if (owner !== author) {
+      throw new OfflineQueueStorageError('Could not seal the offline queue', new Error('another identity has unlocked since the write was made'))
     }
     const op: QueuedOperation = {
       id: crypto.randomUUID(),
@@ -388,6 +494,21 @@ export class OfflineQueue {
   async remove(id: string): Promise<void> {
     await this.hydrate()
     this.queue = this.queue.filter(op => op.id !== id)
+    this.notifyListeners()
+    await this.persist()
+  }
+
+  /**
+   * Put a refused operation back at the end of the queue, for an author who
+   * expects the refusal to have been fixed (a permission granted, a record
+   * restored). The next `replay` sends it.
+   */
+  async retryRefused(id: string): Promise<void> {
+    await this.hydrate()
+    const op = this.queue.find(o => o.id === id && o.refusal)
+    if (!op) return
+    const { refusal: _refusal, ...rest } = op
+    this.queue = [...this.queue.filter(o => o.id !== id), { ...rest, attempts: 0, lastError: null }]
     this.notifyListeners()
     await this.persist()
   }
@@ -427,57 +548,69 @@ export class OfflineQueue {
   }
 
   /**
-   * Attempt to replay all queued operations in FIFO order.
-   * Uses exponential backoff on failures.
-   * Provides a callback for auth headers (since those depend on current session).
+   * Attempt to replay the pending operations in FIFO order.
+   *
+   * - Applied (2xx): removed.
+   * - Refused (`isPermanentRefusal`): kept with its `refusal`, not resent.
+   * - Anything that says nothing about the write (401, 408, 426, 429, 5xx):
+   *   stays pending, after an exponential backoff. A network error ends the pass.
+   *
+   * Each result is saved before the next request, so an app that dies mid-pass
+   * does not send an applied write again. Sent only while the identity that
+   * queued them is unlocked; `getHeaders` must sign as the author it is given.
    */
-  async replay(getHeaders: (method: string, path: string) => Record<string, string> | Promise<Record<string, string>>): Promise<{
+  async replay(getHeaders: ReplayHeaders): Promise<{
     succeeded: number
     failed: number
     remaining: number
   }> {
     if (this.replaying) {
-      return { succeeded: 0, failed: 0, remaining: this.queue.length }
+      return { succeeded: 0, failed: 0, remaining: this.pendingCount }
     }
     // Claimed before the first await, so a concurrent call cannot also start.
     this.replaying = true
     try {
       // A restart's persisted operations replay too, not only this session's.
       await this.hydrate()
-      if (this.queue.length === 0) {
-        return { succeeded: 0, failed: 0, remaining: 0 }
-      }
       return await this.replayHydrated(getHeaders)
     } finally {
       this.replaying = false
     }
   }
 
-  private async replayHydrated(getHeaders: (method: string, path: string) => Record<string, string> | Promise<Record<string, string>>): Promise<{
+  private async replayHydrated(getHeaders: ReplayHeaders): Promise<{
     succeeded: number
     failed: number
     remaining: number
   }> {
     let succeeded = 0
     let failed = 0
-    const toRemove: string[] = []
+    const author = this.bind()
+    const tried = new Set<string>()
+    // Everything in the queue is `author`'s only while that identity is the one unlocked.
+    const ownerIsUnlocked = () => this.identity() === author && this.bind() === author
 
-    for (const op of [...this.queue]) {
-      if (!navigator.onLine) break
-      // An identity-class write stored by an earlier build is dropped, never
-      // sent: replayed now it would run out of order with the protocol steps
-      // that have run since (#4083).
+    while (author !== null && navigator.onLine && ownerIsUnlocked()) {
+      // Read afresh each time: an operation can be removed while another is in flight.
+      const op = this.queue.find(o => !o.refusal && !tried.has(o.id))
+      if (!op) break
+      tried.add(op.id)
+      // A never-queued write stored by an earlier build is dropped, never sent:
+      // its author was told it failed, and its moment has passed.
       if (!isQueueablePath(op.path)) {
         console.warn(`[offline-queue] dropped a stored ${op.method} ${op.path}: it is never replayed`)
-        toRemove.push(op.id)
+        await this.settle(op.id, null)
         continue
       }
 
+      let res: Response
       try {
         const headers: Record<string, string> = {
           'Content-Type': 'application/json',
-          ...await getHeaders(op.method, op.path),
+          ...await getHeaders(op.method, op.path, author),
         }
+        // Signing takes a moment, in which the key can lock or change hands.
+        if (!ownerIsUnlocked()) break
 
         const init: RequestInit = {
           method: op.method,
@@ -487,50 +620,47 @@ export class OfflineQueue {
           init.body = op.body
         }
 
-        const res = await netFetch(getApiUrl(op.path), init)
-
-        if (res.ok) {
-          toRemove.push(op.id)
-          succeeded++
-        } else if (res.status === 409) {
-          // Conflict — operation already applied (idempotent), remove from queue
-          toRemove.push(op.id)
-          succeeded++
-        } else if (res.status >= 400 && res.status < 500 && res.status !== 401 && res.status !== 429) {
-          // Client error (not auth or rate limit) — permanent failure, remove
-          op.lastError = `HTTP ${res.status}: ${await res.text().catch(() => 'unknown')}`
-          op.attempts++
-          if (op.attempts >= MAX_ATTEMPTS) {
-            toRemove.push(op.id)
-          }
-          failed++
-        } else {
-          // Server error, auth error, or rate limit — keep in queue for retry
-          op.lastError = `HTTP ${res.status}`
-          op.attempts++
-          failed++
-          // Apply exponential backoff before next attempt
-          const delay = Math.min(
-            BASE_RETRY_DELAY * Math.pow(2, op.attempts),
-            MAX_RETRY_DELAY,
-          )
-          await new Promise(resolve => setTimeout(resolve, delay))
-        }
+        res = await netFetch(getApiUrl(op.path), init)
       } catch (err) {
-        // Network error — stop processing, will retry when online again
-        op.lastError = err instanceof Error ? err.message : 'Network error'
-        op.attempts++
+        // Network error, or nothing could sign as the author — stop processing,
+        // will retry when online and unlocked again
         failed++
+        if (this.bind() === author) {
+          await this.settle(op.id, { ...op, attempts: op.attempts + 1, lastError: err instanceof Error ? err.message : 'Network error' })
+        }
         break
+      }
+
+      const refusal = isPermanentRefusal(res.status) ? await readRefusal(res) : undefined
+      if (res.ok) succeeded++
+      else failed++
+      // Another identity unlocked while the request was out: the queue in memory is
+      // theirs, and nothing can be written to the author's without the author's key.
+      if (this.bind() !== author) break
+      const attempts = op.attempts + 1
+      await this.settle(op.id, res.ok ? null : { ...op, attempts, lastError: `HTTP ${res.status}`, refusal })
+
+      if (!res.ok && !refusal) {
+        // Apply exponential backoff before next attempt
+        const delay = Math.min(
+          BASE_RETRY_DELAY * Math.pow(2, attempts),
+          MAX_RETRY_DELAY,
+        )
+        await new Promise(resolve => setTimeout(resolve, delay))
       }
     }
 
-    // Remove successfully replayed operations, and persist the attempt counts
-    this.queue = this.queue.filter(op => !toRemove.includes(op.id))
+    return { succeeded, failed, remaining: this.pendingCount }
+  }
+
+  /**
+   * Save what a replay did to an operation: gone (`null`), or its new state. One
+   * removed or cleared while its request was in flight stays removed.
+   */
+  private async settle(id: string, result: QueuedOperation | null): Promise<void> {
+    this.queue = this.queue.flatMap(op => (op.id !== id ? [op] : result ? [result] : []))
     this.notifyListeners()
     await this.persist()
-
-    return { succeeded, failed, remaining: this.queue.length }
   }
 
   /** Whether we're currently replaying */
@@ -617,11 +747,14 @@ export class OfflineQueue {
       'Could not seal the offline queue',
       new Error('the device identity changed before the queue was saved'),
     )
-    if (owner === null || owner !== this.owner) throw changed()
+    // The seal uses whichever key is loaded, so it must be `owner`'s and not only
+    // `owner`'s queue: another identity may have unlocked without `bind()` running yet.
+    const isOwners = () => owner !== null && owner === this.owner && [owner, null].includes(this.identity())
+    if (owner === null || !isOwners()) throw changed()
     // A persisted queue not yet read must be merged first, or this write
     // would replace operations from the previous session.
     await this.openSealed()
-    if (owner !== this.owner) throw changed()
+    if (!isOwners()) throw changed()
     const storageKey = offlineQueueStorageKey(owner)
     if (this.queue.length === 0) {
       this.storage.removeItem(storageKey)
@@ -634,7 +767,7 @@ export class OfflineQueue {
     } catch (cause) {
       throw new OfflineQueueStorageError('Could not seal the offline queue', cause)
     }
-    if (owner !== this.owner) throw changed()
+    if (!isOwners()) throw changed()
     this.storage.setItem(storageKey, sealed)
     this.dropResolvedLegacy()
   }

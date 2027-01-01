@@ -476,6 +476,7 @@ describe('request retry logic', () => {
   it('queues offline on network error for write operations', async () => {
     const fetchMock = vi.mocked(globalThis.fetch)
     fetchMock.mockRejectedValue(new TypeError('Failed to fetch'))
+    keyManager.markUnlocked('test-pubkey')
 
     Object.defineProperty(navigator, 'onLine', { value: false, writable: true, configurable: true })
 
@@ -485,9 +486,21 @@ describe('request retry logic', () => {
     Object.defineProperty(navigator, 'onLine', { value: true, writable: true, configurable: true })
   })
 
+  it('does not queue a write for an identity that unlocked after it was sent (#4296)', async () => {
+    keyManager.markUnlocked('author-pubkey')
+    vi.mocked(globalThis.fetch).mockImplementation(async () => {
+      keyManager.markUnlocked('next-pubkey')
+      throw new TypeError('Failed to fetch')
+    })
+
+    await expect(request('/notes', { method: 'POST', body: '{}' })).rejects.toBeInstanceOf(OfflineQueueStorageError)
+    expect(offlineQueue.getQueue()).toEqual([])
+  })
+
   it('reports the write as failed, not queued, when the queue cannot be sealed', async () => {
     const fetchMock = vi.mocked(globalThis.fetch)
     fetchMock.mockRejectedValue(new TypeError('Failed to fetch'))
+    keyManager.markUnlocked('test-pubkey')
     vi.mocked(platform.sealOfflineQueue).mockRejectedValueOnce(new Error('Device key is locked. Enter PIN to unlock.'))
 
     Object.defineProperty(navigator, 'onLine', { value: false, writable: true, configurable: true })
@@ -906,14 +919,25 @@ describe('getAuthHeadersForReplay', () => {
     keyManager.lock()
   })
 
-  it('returns session auth when token exists', async () => {
+  const signedBy = (pubkey: string) =>
+    vi.mocked(platform.createAuthToken).mockResolvedValueOnce(JSON.stringify({ pubkey, timestamp: 1, token: 'sig' }))
+
+  it('signs with the author\'s device key, never with a session, which does not say whose it is', async () => {
     sessionStorage.setItem('llamenos-session-token', 'replay-token')
-    const headers = await getAuthHeadersForReplay('POST', '/notes')
-    expect(headers['Authorization']).toBe('Session replay-token')
+    keyManager.markUnlocked('author-pubkey')
+    signedBy('author-pubkey')
+    const headers = await getAuthHeadersForReplay('POST', '/notes', 'author-pubkey')
+    expect(headers['Authorization']).toMatch(/^Bearer .*"author-pubkey"/)
   })
 
-  it('returns empty when locked and no session', async () => {
-    const headers = await getAuthHeadersForReplay('POST', '/notes')
-    expect(Object.keys(headers).length).toBe(0)
+  it('throws when the key that signed is another identity\'s', async () => {
+    keyManager.markUnlocked('author-pubkey')
+    signedBy('next-pubkey')
+    await expect(getAuthHeadersForReplay('POST', '/notes', 'author-pubkey')).rejects.toThrow(/no longer belongs to the author/)
+  })
+
+  it('throws when locked, session or not', async () => {
+    sessionStorage.setItem('llamenos-session-token', 'replay-token')
+    await expect(getAuthHeadersForReplay('POST', '/notes', 'author-pubkey')).rejects.toBeInstanceOf(NoSessionError)
   })
 })

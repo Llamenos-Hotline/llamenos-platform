@@ -1,13 +1,14 @@
 // @suite: repo
 /**
- * One list of routes no offline queue may hold, on all three platforms (#4083).
+ * The routes no offline queue may hold, the same on all three platforms:
+ * identity steps (#4083), real-time actions (#4297) and writes that cannot be
+ * taken back (#4247).
  *
  * Desktop (`src/client/lib/offline-queue.ts`), iOS (`OfflineQueue.swift`) and
- * Android (`OfflineQueue.kt`) each carry `NEVER_QUEUED_IDENTITY_PATHS`; each
- * platform's own unit tests prove its queue refuses them. This file proves the
- * three lists are the same, entry for entry, and that every server route module
- * of the identity class is mounted at a path the list covers — so moving one of
- * those mounts, or dropping an entry on one platform, fails here.
+ * Android (`OfflineQueue.kt`) each carry the three lists; each platform's own
+ * unit tests prove its queue refuses them. This file proves the lists are the
+ * same, entry for entry, and that they cover every server route of their class
+ * — so moving a mount, or dropping an entry on one platform, fails here.
  *
  * The lists are read as text: importing the desktop module would pull in Tauri.
  */
@@ -33,13 +34,24 @@ function listAfter(source: string, name: string, path: string): string[] {
   return [...body.matchAll(/"([^"]*)"|'([^']*)'/g)].map(m => m[1] ?? m[2])
 }
 
-const desktop = listAfter(read('src/client/lib/offline-queue.ts'), 'export const NEVER_QUEUED_IDENTITY_PATHS', 'offline-queue.ts')
-const ios = listAfter(read('apps/ios/Sources/Services/OfflineQueue.swift'), 'static let neverQueuedIdentityPaths', 'OfflineQueue.swift')
-const android = listAfter(
-  read('apps/android/app/src/main/java/org/llamenos/hotline/service/OfflineQueue.kt'),
-  'val NEVER_QUEUED_IDENTITY_PATHS',
-  'OfflineQueue.kt',
-)
+const DESKTOP = 'src/client/lib/offline-queue.ts'
+const IOS = 'apps/ios/Sources/Services/OfflineQueue.swift'
+const ANDROID = 'apps/android/app/src/main/java/org/llamenos/hotline/service/OfflineQueue.kt'
+
+/** The three never-queue lists, by the name each client declares them under. */
+const LISTS = {
+  identity: ['NEVER_QUEUED_IDENTITY_PATHS', 'neverQueuedIdentityPaths'],
+  realtime: ['NEVER_QUEUED_REALTIME_PATHS', 'neverQueuedRealtimePaths'],
+  irreversible: ['NEVER_QUEUED_IRREVERSIBLE_PATHS', 'neverQueuedIrreversiblePaths'],
+} as const
+const listsOf = ([constant, swift]: readonly [string, string]) => ({
+  desktop: listAfter(read(DESKTOP), `export const ${constant}`, DESKTOP),
+  ios: listAfter(read(IOS), `static let ${swift}`, IOS),
+  android: listAfter(read(ANDROID), `val ${constant}`, ANDROID),
+})
+const { desktop } = listsOf(LISTS.identity)
+const realtime = listsOf(LISTS.realtime).desktop
+const irreversible = listsOf(LISTS.irreversible).desktop
 
 /**
  * The server's identity-class route modules (apps/worker/app.ts): what each
@@ -77,13 +89,15 @@ const KEY_SEGMENT_EXEMPT: Record<string, string> = {
   'POST /test-simulate/signal-unknown-envelope': 'dev-only simulation of an inbound Signal delivery; "envelope" is the Signal message, not key material',
 }
 
-/** Mirrors `routeSegments` + `isIdentityPath` (src/client/lib/offline-queue.ts), with `:param` as `*`. */
-function coveredByList(route: string): boolean {
+/** Mirrors `routeSegments` + `matchesAny` (src/client/lib/offline-queue.ts), with `:param` as `*`. */
+function coveredByList(route: string, list: readonly string[] = desktop): boolean {
   let segments = route.split('/').filter(Boolean).map(s => (s.startsWith(':') ? '*' : s))
   if (segments.length >= 3 && segments[0] === 'hubs') segments = segments.slice(2)
-  return desktop.some(pattern => {
-    const want = pattern.split('/').filter(Boolean)
-    return want.length <= segments.length && want.every((part, i) => part === '*' || segments[i] === '*' || part === segments[i])
+  return list.some(pattern => {
+    const exact = pattern.endsWith('$')
+    const want = pattern.replace(/\$$/, '').split('/').filter(Boolean)
+    return (exact ? want.length === segments.length : want.length <= segments.length)
+      && want.every((part, i) => part === '*' || part === segments[i])
   })
 }
 
@@ -101,19 +115,134 @@ function mountedWriteRoutes(workerDir = join(ROOT, 'apps/worker')): string[] {
 const keyMaterialWrites = (routes: string[]) =>
   routes.filter(r => r.split(' ')[1].split('/').some(seg => !seg.startsWith(':') && KEY_MATERIAL_SEGMENT.test(seg)))
 
-describe('NEVER_QUEUED_IDENTITY_PATHS (#4083)', () => {
+describe.each(Object.entries(LISTS))('the %s never-queue list', (_name, names) => {
+  const lists = listsOf(names)
+
   it('is a non-empty list on desktop', () => {
-    expect(desktop.length).toBeGreaterThan(0)
+    expect(lists.desktop.length).toBeGreaterThan(0)
   })
 
   it('is the same list, in the same order, on iOS', () => {
-    expect(ios).toEqual(desktop)
+    expect(lists.ios).toEqual(lists.desktop)
   })
 
   it('is the same list, in the same order, on Android', () => {
-    expect(android).toEqual(desktop)
+    expect(lists.android).toEqual(lists.desktop)
   })
 
+  it('names only routes the server has: an entry for a route that moved would protect nothing', () => {
+    // Reads too: /admin/devices has no write yet, and is held back before it gets one.
+    const routes = [...mountedApi(join(ROOT, 'apps/worker')).routes].map(r => r.replace(/^\/api/, ''))
+    expect(lists.desktop.filter(entry => !routes.some(route => coveredByList(route, [entry])))).toEqual([])
+  })
+})
+
+describe('the real-time list (#4297)', () => {
+  it('covers every write on a live call, and clocking in, out and the heartbeat', () => {
+    const live = mountedWriteRoutes().filter(r => {
+      const segments = r.split(' ')[1].split('/')
+      return segments.includes('calls') || segments.some(s => /^(clock-in|clock-out|heartbeat)$/.test(s))
+    })
+    for (const named of [
+      'POST /hubs/:hubId/calls/:callId/answer',
+      'POST /hubs/:hubId/calls/:callId/hangup',
+      'POST /hubs/:hubId/calls/:callId/ban',
+      'POST /hubs/:hubId/calls/:callId/spam',
+      'POST /hubs/:hubId/shifts/clock-in',
+      'POST /hubs/:hubId/shifts/clock-out',
+      'POST /hubs/:hubId/shifts/heartbeat',
+    ]) expect(live).toContain(named)
+    expect(live.filter(r => !coveredByList(r.split(' ')[1], realtime))).toEqual([])
+  })
+
+  it('leaves the shift schedule and the ban list queueable', () => {
+    for (const route of ['/hubs/:hubId/shifts', '/hubs/:hubId/shifts/availability', '/hubs/:hubId/bans']) {
+      expect(coveredByList(route, realtime), route).toBe(false)
+    }
+  })
+})
+
+describe('the irreversible list (#4247)', () => {
+  it('covers every erasure, device wipe, account deletion, retention, merge and buffer-delete route', () => {
+    const IRREVERSIBLE_SEGMENT = /^(erasure|wipe-device|retention|merge|buffer)$/
+    const writes = mountedWriteRoutes()
+    const irreversibleWrites = writes.filter(r => r.split(' ')[1].split('/').some(s => IRREVERSIBLE_SEGMENT.test(s))
+      || /^DELETE .*\/(users|volunteers)\/:[^/]+$/.test(r))
+    for (const named of [
+      'POST /hubs/:hubId/erasure/:userId',
+      'POST /hubs/:hubId/erasure/:userId/wipe-device/:devicePubkey',
+      'POST /erasure/me/emergency',
+      'DELETE /users/:targetPubkey',
+      'DELETE /hubs/:hubId/volunteers/:targetPubkey',
+      // Both clients' retention saves and the orphan delete (#3507).
+      'PATCH /hubs/:hubId/retention',
+      'PATCH /hubs/:hubId/retention/platform-floors',
+      'POST /hubs/:hubId/retention/orphans/delete',
+    ]) expect(irreversibleWrites).toContain(named)
+    expect(irreversibleWrites.filter(r => !coveredByList(r.split(' ')[1], irreversible))).toEqual([])
+  })
+})
+
+describe('the irreversible list: sends and access (#4247)', () => {
+  const uncovered = (routes: string[]) => routes.filter(r => !coveredByList(r.split(' ')[1], irreversible))
+
+  it('covers every route that sends to people outside the hub', () => {
+    const sends = mountedWriteRoutes().filter(r => /\/(blasts|send|schedule|retry|retry-failed|notify-contacts)(\/|$)/.test(r.split(' ')[1]))
+    for (const named of [
+      // Creating a blast with `scheduledAt` schedules it.
+      'POST /hubs/:hubId/blasts',
+      'POST /hubs/:hubId/blasts/:id/send',
+      'POST /hubs/:hubId/blasts/:id/schedule',
+      'POST /hubs/:hubId/blasts/:id/retry-failed',
+      'POST /hubs/:hubId/blasts/:id/deliveries/:deliveryId/retry',
+      'POST /hubs/:hubId/messaging/signal/queue/retry/:id',
+      'POST /hubs/:hubId/records/:id/notify-contacts',
+    ]) expect(sends).toContain(named)
+    expect(uncovered(sends)).toEqual([])
+  })
+
+  it('covers every route that changes who may do or see what: roles, team members, invites, assignment', () => {
+    const access = mountedWriteRoutes().filter(r => /\/(roles|teams\/:[^/]+\/members|invites|pending-members|assign|unassign)(\/|$)/.test(r.split(' ')[1]))
+    for (const named of [
+      'PATCH /hubs/:hubId/settings/roles/:id',
+      'POST /hubs/:hubId/teams/:teamId/members',
+      'POST /invites',
+      'DELETE /invites/:code',
+      'DELETE /hubs/:hubId/pending-members/:pubkey',
+      'POST /hubs/:hubId/records/:id/assign',
+      'POST /hubs/:hubId/reports/:id/assign',
+    ]) expect(access).toContain(named)
+    expect(uncovered(access)).toEqual([])
+  })
+
+  it('covers the conversation update, which reassigns a thread, and no message below it', () => {
+    const update = mountedWriteRoutes().filter(r => /\/conversations\/:[^/]+$/.test(r.split(' ')[1]))
+    expect(update).toEqual(['PATCH /hubs/:hubId/conversations/:id'])
+    expect(uncovered(update)).toEqual([])
+    expect(mountedWriteRoutes()).toContain('POST /hubs/:hubId/conversations/:id/messages')
+    expect(coveredByList('/hubs/:hubId/conversations/:id/messages', irreversible)).toBe(false)
+  })
+
+  it('covers every provider and hub channel setup write: numbers, carriers, Signal, sub-accounts', () => {
+    const setup = mountedWriteRoutes().filter(r => /\/(provider-setup|onboard)(\/|$)/.test(r.split(' ')[1]))
+    for (const named of [
+      'POST /hubs/:hubId/provider-setup/phone-numbers/provision',
+      'POST /provider-setup/configure',
+      'POST /provider-setup/a2p/brand',
+      'POST /provider-setup/signal/register',
+      'POST /hubs/:hubId/onboard/sub-account',
+    ]) expect(setup).toContain(named)
+    expect(uncovered(setup)).toEqual([])
+  })
+
+  it('leaves editing a team, writing a record or report and other hub settings queueable', () => {
+    for (const route of ['/hubs/:hubId/teams/:teamId', '/hubs/:hubId/records/:id', '/hubs/:hubId/reports', '/hubs/:hubId/settings/spam']) {
+      expect(coveredByList(route, irreversible), route).toBe(false)
+    }
+  })
+})
+
+describe('NEVER_QUEUED_IDENTITY_PATHS (#4083)', () => {
   it('covers the mount of every identity-class route module', () => {
     const app = read('apps/worker/app.ts')
     const covered = (mount: string) => {
@@ -153,17 +282,6 @@ describe('NEVER_QUEUED_IDENTITY_PATHS (#4083)', () => {
     expect(coveredByList('/hubs')).toBe(true)
     expect(coveredByList('/hubs/:hubId/notes')).toBe(false)
     expect(coveredByList('/hubs/:hubId/chain')).toBe(true)
-  })
-
-  it('covers every retention write: a late copy would undo the windows saved since and purge data (#3507)', () => {
-    const retentionWrites = mountedWriteRoutes().filter(r => r.split(' ')[1].split('/').includes('retention'))
-    // Both clients' saves and the orphan delete, so a parser that stops finding them fails here.
-    for (const named of [
-      'PATCH /hubs/:hubId/retention',
-      'PATCH /hubs/:hubId/retention/platform-floors',
-      'POST /hubs/:hubId/retention/orphans/delete',
-    ]) expect(retentionWrites).toContain(named)
-    expect(retentionWrites.filter(r => !coveredByList(r.split(' ')[1]))).toEqual([])
   })
 
   it('names the invite redemption, the one identity write of a public route module', () => {

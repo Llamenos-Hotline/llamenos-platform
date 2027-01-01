@@ -216,14 +216,93 @@ describe('OfflineQueue', () => {
       expect(result.remaining).toBe(0)
     })
 
-    it('succeeds on 409 conflict and removes from queue', async () => {
-      await queue.enqueue('/notes', 'POST', '{}')
+    it.each([400, 403, 404, 409, 410, 422])('keeps a write refused with %i, and does not send it again', async (status) => {
+      const body = '{"encryptedContent":"keep-me"}'
+      const id = await queue.enqueue('/notes', 'POST', body)
       const fetchMock = vi.mocked(globalThis.fetch)
-      fetchMock.mockResolvedValue(new Response('Conflict', { status: 409 }))
+      fetchMock.mockImplementation(async () => new Response('{"error":"SERVER ENGLISH","code":"note_conflict"}', { status }))
 
-      const result = await queue.replay(async () => ({}))
-      expect(result.succeeded).toBe(1)
-      expect(result.remaining).toBe(0)
+      expect(await queue.replay(async () => ({}))).toEqual({ succeeded: 0, failed: 1, remaining: 0 })
+      for (let i = 0; i < 12; i++) await queue.replay(async () => ({}))
+
+      expect(fetchMock).toHaveBeenCalledTimes(1)
+      expect(queue.pendingCount).toBe(0)
+      expect(queue.getQueue()).toMatchObject([{ id, body, attempts: 1, refusal: { status, code: 'note_conflict' } }])
+      expect(JSON.stringify(queue.getQueue())).not.toContain('SERVER ENGLISH')
+
+      // The author has not seen it yet: it outlives the app.
+      const relaunched = new OfflineQueue({ sealer, identity: () => OWNER })
+      await relaunched.hydrate()
+      expect(relaunched.getQueue()).toEqual(queue.getQueue())
+      relaunched.destroy()
+    })
+
+    it('names a refusal without a code by its status alone', async () => {
+      await queue.enqueue('/notes', 'POST', '{}')
+      vi.mocked(globalThis.fetch).mockResolvedValue(new Response('Conflict', { status: 409 }))
+      await queue.replay(async () => ({}))
+      expect(queue.getQueue()[0].refusal).toEqual({ status: 409 })
+    })
+
+    it.each([401, 408, 426, 429, 500, 503])('keeps a write answered with %i waiting, and sends it again', async (status) => {
+      vi.useFakeTimers()
+      try {
+        await queue.enqueue('/notes', 'POST', '{}')
+        const fetchMock = vi.mocked(globalThis.fetch)
+        fetchMock.mockResolvedValueOnce(new Response(null, { status }))
+
+        const first = queue.replay(async () => ({}))
+        await vi.runAllTimersAsync()
+        expect(await first).toEqual({ succeeded: 0, failed: 1, remaining: 1 })
+        expect(queue.getQueue()[0].refusal).toBeUndefined()
+
+        fetchMock.mockResolvedValueOnce(new Response(null, { status: 200 }))
+        expect(await queue.replay(async () => ({}))).toEqual({ succeeded: 1, failed: 0, remaining: 0 })
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it('sends a refused write again with the same content when its author retries it', async () => {
+      const body = '{"encryptedContent":"keep-me"}'
+      const id = await queue.enqueue('/notes', 'POST', body)
+      const fetchMock = vi.mocked(globalThis.fetch)
+      fetchMock.mockResolvedValueOnce(new Response(null, { status: 403 }))
+      await queue.replay(async () => ({}))
+
+      await queue.retryRefused(id)
+      expect(queue.pendingCount).toBe(1)
+      fetchMock.mockResolvedValueOnce(new Response(null, { status: 201 }))
+      expect(await queue.replay(async () => ({}))).toEqual({ succeeded: 1, failed: 0, remaining: 0 })
+      expect((fetchMock.mock.calls[1][1] as RequestInit).body).toBe(body)
+      expect(queue.getQueue()).toEqual([])
+    })
+
+    it('saves each applied write as gone before it sends the next', async () => {
+      await queue.enqueue('/notes', 'POST', '{}')
+      const second = await queue.enqueue('/messages', 'POST', '{}')
+      const savedAtSend: string[][] = []
+      vi.mocked(globalThis.fetch).mockImplementation(async () => {
+        // What the app would find on disk if it died during this request.
+        const saved = JSON.parse(await sealer.open(localStorage.getItem(STORAGE_KEY)!)) as Array<{ id: string }>
+        savedAtSend.push(saved.map(op => op.id))
+        return new Response(null, { status: 200 })
+      })
+
+      await queue.replay(async () => ({}))
+      expect(savedAtSend).toHaveLength(2)
+      expect(savedAtSend[1]).toEqual([second])
+    })
+
+    it('does not bring back a write cleared while its request was out', async () => {
+      await queue.enqueue('/notes', 'POST', '{}')
+      vi.mocked(globalThis.fetch).mockImplementation(async () => {
+        await queue.clear()
+        return new Response(null, { status: 409 })
+      })
+      await queue.replay(async () => ({}))
+      expect(queue.getQueue()).toEqual([])
+      expect(localStorage.getItem(STORAGE_KEY)).toBeNull()
     })
 
     it('increments attempts on 500 and keeps in queue', async () => {
@@ -259,28 +338,6 @@ describe('OfflineQueue', () => {
       expect(result.remaining).toBe(1)
     })
 
-    it('increments attempts on permanent client error (400) but keeps in queue', async () => {
-      await queue.enqueue('/notes', 'POST', '{}')
-      const fetchMock = vi.mocked(globalThis.fetch)
-      fetchMock.mockResolvedValue(new Response('Bad Request', { status: 400 }))
-
-      const result = await queue.replay(async () => ({}))
-      expect(result.failed).toBe(1)
-      expect(result.remaining).toBe(1)
-      expect(queue.getQueue()[0].attempts).toBe(1)
-    })
-
-    it('increments attempts on permanent client error (403) but keeps in queue', async () => {
-      await queue.enqueue('/notes', 'POST', '{}')
-      const fetchMock = vi.mocked(globalThis.fetch)
-      fetchMock.mockResolvedValue(new Response('Forbidden', { status: 403 }))
-
-      const result = await queue.replay(async () => ({}))
-      expect(result.failed).toBe(1)
-      expect(result.remaining).toBe(1)
-      expect(queue.getQueue()[0].attempts).toBe(1)
-    })
-
     it('keeps in queue on 401 (auth error, retryable)', async () => {
       await queue.enqueue('/notes', 'POST', '{}')
       const fetchMock = vi.mocked(globalThis.fetch)
@@ -288,17 +345,6 @@ describe('OfflineQueue', () => {
 
       const result = await queue.replay(async () => ({}))
       expect(result.remaining).toBe(1)
-    })
-
-    it('removes after MAX_ATTEMPTS permanent failures', async () => {
-      await queue.enqueue('/notes', 'POST', '{}')
-      const fetchMock = vi.mocked(globalThis.fetch)
-      fetchMock.mockResolvedValue(new Response('Bad Request', { status: 400 }))
-
-      for (let i = 0; i < 10; i++) {
-        await queue.replay(async () => ({}))
-      }
-      expect(queue.pendingCount).toBe(0)
     })
 
     it('stops replay on network error and keeps remaining items', async () => {
@@ -663,6 +709,96 @@ describe('OfflineQueue', () => {
       await shared.hydrate()
       expect(shared.getQueue().map(op => op.id)).toEqual([aId])
       shared.destroy()
+    })
+
+    describe('a write belongs to the identity that made it (#4296)', () => {
+      const A = 'owner-pubkey-a'
+      const B = 'owner-pubkey-b'
+      let unlocked: string | null
+      let shared: OfflineQueue
+      const fetchMock = vi.fn<typeof fetch>()
+
+      beforeEach(() => {
+        unlocked = A
+        shared = new OfflineQueue({ sealer, identity: () => unlocked })
+        fetchMock.mockReset().mockImplementation(async () => new Response(null, { status: 200 }))
+        vi.stubGlobal('fetch', fetchMock)
+      })
+
+      afterEach(() => {
+        shared.destroy()
+        vi.unstubAllGlobals()
+      })
+
+      const savedFor = async (owner: string) => {
+        const blob = localStorage.getItem(offlineQueueStorageKey(owner))
+        return blob === null ? null : (JSON.parse(await sealer.open(blob)) as Array<{ id: string }>).map(op => op.id)
+      }
+
+      it('is not queued for another identity that unlocked before it failed', async () => {
+        const author = shared.author()
+        unlocked = B
+        await expect(shared.enqueue('/notes', 'POST', '{}', author)).rejects.toBeInstanceOf(OfflineQueueStorageError)
+        expect(shared.getQueue()).toEqual([])
+        expect(await savedFor(A)).toBeNull()
+        expect(await savedFor(B)).toBeNull()
+      })
+
+      it('is not queued if nobody had unlocked when it was sent', async () => {
+        unlocked = null
+        const author = shared.author()
+        unlocked = A
+        await expect(shared.enqueue('/notes', 'POST', '{}', author)).rejects.toBeInstanceOf(OfflineQueueStorageError)
+        expect(shared.pendingCount).toBe(0)
+      })
+
+      it('is signed for its author', async () => {
+        await shared.enqueue('/notes', 'POST', '{}')
+        const sign = vi.fn(async () => ({}))
+        await shared.replay(sign)
+        expect(sign).toHaveBeenCalledWith('POST', '/notes', A)
+      })
+
+      it.each([['another identity unlocks', B], ['the key locks', null]])('is not sent when %s while it is being signed', async (_what, next) => {
+        const id = await shared.enqueue('/notes', 'POST', '{}')
+        await shared.replay(async () => { unlocked = next; return {} })
+        expect(fetchMock).not.toHaveBeenCalled()
+        expect(await savedFor(A)).toEqual([id])
+        expect(await savedFor(B)).toBeNull()
+      })
+
+      it('is not sent when another identity unlocks during the pass, and neither queue is mixed into the other', async () => {
+        await shared.enqueue('/notes', 'POST', '{}')
+        const second = await shared.enqueue('/messages', 'POST', '{}')
+        fetchMock.mockImplementationOnce(async () => new Response(null, { status: 200 }))
+        fetchMock.mockImplementationOnce(async () => { unlocked = B; return new Response(null, { status: 409 }) })
+        await shared.enqueue('/reports', 'POST', '{}')
+
+        await shared.replay(async () => ({}))
+
+        expect(fetchMock).toHaveBeenCalledTimes(2)
+        expect(shared.getQueue()).toEqual([])
+        expect(await savedFor(B)).toBeNull()
+        expect(await savedFor(A)).toHaveLength(2)
+        expect((await savedFor(A))![0]).toBe(second)
+      })
+
+      it('is not sent while the key is locked', async () => {
+        await shared.enqueue('/notes', 'POST', '{}')
+        unlocked = null
+        expect(await shared.replay(async () => ({}))).toEqual({ succeeded: 0, failed: 0, remaining: 1 })
+        expect(fetchMock).not.toHaveBeenCalled()
+      })
+
+      it('is not sealed under the key of an identity that unlocked while it was being saved', async () => {
+        const slow = new OfflineQueue({
+          sealer: { ...sealer, seal: async json => { const blob = await sealer.seal(json); unlocked = B; return blob } },
+          identity: () => unlocked,
+        })
+        await expect(slow.enqueue('/notes', 'POST', '{}')).rejects.toBeInstanceOf(OfflineQueueStorageError)
+        expect(await savedFor(A)).toBeNull()
+        slow.destroy()
+      })
     })
 
     it('refuses to queue a write while no device identity has unlocked', async () => {

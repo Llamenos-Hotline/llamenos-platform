@@ -200,6 +200,15 @@ private func ffiMobileOpenServerEvent(hubId: String, kind: UInt32, epoch: UInt64
     try mobileOpenServerEvent(hubId: hubId, kind: kind, epoch: epoch, payloadHex: payloadHex)
 }
 
+// Offline write queue, sealed under a key derived from the device key in Rust
+private func ffiMobileSealOfflineQueue(plaintext: Data) throws -> Data {
+    try mobileSealOfflineQueue(plaintext: plaintext)
+}
+
+private func ffiMobileOpenOfflineQueue(packed: Data) throws -> Data {
+    try mobileOpenOfflineQueue(packed: packed)
+}
+
 // MARK: - CryptoService
 
 enum CryptoServiceError: LocalizedError, Equatable {
@@ -354,6 +363,20 @@ final class CryptoService: @unchecked Sendable {
         guard isUnlocked else { throw CryptoServiceError.noKeyLoaded }
         let timestamp = UInt64(Date().timeIntervalSince1970 * 1000)
         return try ffiMobileCreateAuthToken(timestamp: timestamp, method: method, path: path)
+    }
+
+    // MARK: - Offline queue at rest (#4296)
+
+    /// Seal the offline write queue for this device. Only this device's key opens it again.
+    func sealOfflineQueue(_ plaintext: Data) throws -> Data {
+        guard isUnlocked else { throw CryptoServiceError.noKeyLoaded }
+        return try ffiMobileSealOfflineQueue(plaintext: plaintext)
+    }
+
+    /// Open what `sealOfflineQueue` sealed.
+    func openOfflineQueue(_ sealed: Data) throws -> Data {
+        guard isUnlocked else { throw CryptoServiceError.noKeyLoaded }
+        return try ffiMobileOpenOfflineQueue(packed: sealed)
     }
 
     // MARK: - Note Encryption (HPKE)

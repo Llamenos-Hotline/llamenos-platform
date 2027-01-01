@@ -159,4 +159,50 @@ class IdentityWritesNeverQueuedTest {
             "/api/hubs/h1/conversations/c1/messages", "/api/hubs/h1/reports/r1/messages", "/api/hubs/h1/reports", "/api/account",
         )) assertFalse(path, OfflineQueue.isIdentityPath(path))
     }
+
+    /** #4297: a call action or a clock-in acts on the moment it is made, so it fails at once. */
+    @Test
+    fun `real-time and irreversible writes the network drops fail and are never queued`() = runTest {
+        val writes = listOf(
+            "POST" to "/api/hubs/hub-a/calls/c1/answer",
+            "POST" to "/api/hubs/hub-a/calls/c1/hangup",
+            "POST" to "/api/hubs/hub-a/calls/c1/ban",
+            "POST" to "/api/hubs/hub-a/calls/c1/spam",
+            "POST" to "/api/hubs/hub-a/shifts/clock-in",
+            "POST" to "/api/hubs/hub-a/shifts/clock-out",
+            "POST" to "/api/hubs/hub-a/shifts/heartbeat",
+            // #4247: erasure, device wipe and the account deletion that runs the same erasure.
+            "POST" to "/api/hubs/hub-a/erasure/user-1",
+            "POST" to "/api/hubs/hub-a/erasure/user-1/wipe-device/${"ab".repeat(32)}",
+            "DELETE" to "/api/erasure/me",
+            "DELETE" to "/api/users/user-1",
+            "PATCH" to "/api/hubs/hub-a/retention",
+            "POST" to "/api/hubs/hub-a/blasts/b1/send",
+            "POST" to "/api/hubs/hub-a/records/r1/notify-contacts",
+            "PATCH" to "/api/hubs/hub-a/settings/roles/role-1",
+            "POST" to "/api/invites",
+            "POST" to "/api/hubs/hub-a/records/r1/assign",
+            "PATCH" to "/api/hubs/hub-a/conversations/c1",
+            "POST" to "/api/hubs/hub-a/provider-setup/phone-numbers/provision",
+            "POST" to "/api/provider-setup/configure",
+            "POST" to "/api/provider-setup/a2p/brand",
+            "POST" to "/api/provider-setup/signal/register",
+            "POST" to "/api/hubs/hub-a/onboard/sub-account",
+        )
+        for ((method, path) in writes) {
+            dropTheConnection()
+            expectIOException { apiService.requestNoContent(method, path) }
+            assertNull("$path handed straight to the queue", queue.enqueue(path, method, "{}"))
+        }
+        assertEquals(emptyList<String>(), queue.getQueue().map { it.path })
+    }
+
+    @Test
+    fun `writes beside the real-time and irreversible ones are still queued`() {
+        for (path in listOf(
+            "/api/hubs/h1/bans", "/api/hubs/h1/shifts", "/api/hubs/h1/shifts/availability",
+            "/api/hubs/h1/records/r1", "/api/hubs/h1/notes/n1",
+            "/api/conversations/c1/messages", "/api/hubs/h1/conversations/c1/messages",
+        )) assertTrue(path, OfflineQueue.isQueueable(path, "POST"))
+    }
 }

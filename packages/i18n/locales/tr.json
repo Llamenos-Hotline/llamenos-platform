@@ -395,6 +395,7 @@
     "recording": "Kayıt",
     "reportSpam": "Spam Olarak Bildir",
     "resume": "Devam Et",
+    "spamFailed": "Spam bildirimi gönderilemedi. Tekrar deneyin.",
     "transcription": "Transkripsiyon",
     "transferToVoicemail": "Sesli Mesaja Gönder",
     "unknown": "Bilinmeyen Numara",

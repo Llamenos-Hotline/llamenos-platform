@@ -16,6 +16,7 @@ import {
   type HubCall,
   type ShiftStatus,
   type HubConversation,
+  ApiError,
   NoSessionError,
 } from './api'
 import {
@@ -202,7 +203,7 @@ export function useCallFeed() {
   // --- Call actions via REST, always against the call's own hub ---
 
   /**
-   * Both `answerCall` and `hangupCall` throw when the server refuses, after putting
+   * `answerCall` and `hangupCall` throw when the server refuses, after putting
    * local state back as it was: the caller owns telling the user, because only it
    * knows whether to say "someone else picked up" or "try again".
    */
@@ -255,15 +256,18 @@ export function useCallFeed() {
 
   const reportSpam = useCallback(async (callId: string) => {
     const hubId = hubOf(callId)
-    const current = currentCallRef.current
-    if (current?.id === callId) endCurrentCall(current)
-    else setCurrentCall(null)
     if (!hubId) return
     try {
       await apiReportSpam(callId, hubId)
-    } catch {
-      // Report may fail if call already ended — safe to ignore
+    } catch (err) {
+      // A 404 means the call already ended, which is safe to ignore. Any other answer,
+      // or none, means the report was not made, and it is not queued (#4297): it throws
+      // with the call still on screen, so the volunteer is told and can report it again.
+      if (!(err instanceof ApiError && err.status === 404)) throw err
     }
+    const current = currentCallRef.current
+    if (current?.id === callId) endCurrentCall(current)
+    else setCurrentCall(null)
   }, [hubOf, endCurrentCall])
 
   const ringingCalls = useMemo(() => calls.filter(c => c.status === 'ringing'), [calls])

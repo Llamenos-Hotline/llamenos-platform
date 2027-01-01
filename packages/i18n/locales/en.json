@@ -787,6 +787,7 @@
     "recording": "Recording",
     "reportSpam": "Report as Spam",
     "resume": "Resume",
+    "spamFailed": "Couldn't send the spam report. Try again.",
     "transcription": "Transcription",
     "transferToVoicemail": "Send to Voicemail",
     "unknown": "Unknown Number",

@@ -797,6 +797,7 @@
     "recording": "Recording",
     "reportSpam": "举报为垃圾电话",
     "resume": "继续",
+    "spamFailed": "无法发送垃圾电话举报。请重试。",
     "transcription": "Transcription",
     "transferToVoicemail": "转至语音信箱",
     "unknown": "未知号码",

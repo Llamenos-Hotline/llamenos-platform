@@ -758,6 +758,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Short
     external fun uniffi_llamenos_core_checksum_func_mobile_open_case(
     ): Short
+    external fun uniffi_llamenos_core_checksum_func_mobile_open_offline_queue(
+    ): Short
     external fun uniffi_llamenos_core_checksum_func_mobile_open_sealed_content(
     ): Short
     external fun uniffi_llamenos_core_checksum_func_mobile_open_server_event(
@@ -787,6 +789,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_llamenos_core_checksum_func_mobile_seal_ban_reason(
     ): Short
     external fun uniffi_llamenos_core_checksum_func_mobile_seal_case(
+    ): Short
+    external fun uniffi_llamenos_core_checksum_func_mobile_seal_offline_queue(
     ): Short
     external fun uniffi_llamenos_core_checksum_func_mobile_seal_shift_field(
     ): Short
@@ -1034,6 +1038,8 @@ external fun uniffi_llamenos_core_fn_func_mobile_open_ban_reason(`encryptedConte
 ): RustBuffer.ByValue
 external fun uniffi_llamenos_core_fn_func_mobile_open_case(`purpose`: RustBuffer.ByValue,`encryptedContent`: RustBuffer.ByValue,`envelopes`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
+external fun uniffi_llamenos_core_fn_func_mobile_open_offline_queue(`packed`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+): RustBuffer.ByValue
 external fun uniffi_llamenos_core_fn_func_mobile_open_sealed_content(`shape`: RustBuffer.ByValue,`ciphertextHex`: RustBuffer.ByValue,`envelope`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
 external fun uniffi_llamenos_core_fn_func_mobile_open_server_event(`hubId`: RustBuffer.ByValue,`kind`: Int,`epoch`: Long,`payloadHex`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
@@ -1063,6 +1069,8 @@ external fun uniffi_llamenos_core_fn_func_mobile_restore_backup_and_load(`backup
 external fun uniffi_llamenos_core_fn_func_mobile_seal_ban_reason(`plaintext`: RustBuffer.ByValue,`readerPubkeys`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
 external fun uniffi_llamenos_core_fn_func_mobile_seal_case(`purpose`: RustBuffer.ByValue,`plaintext`: RustBuffer.ByValue,`readerPubkeys`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+): RustBuffer.ByValue
+external fun uniffi_llamenos_core_fn_func_mobile_seal_offline_queue(`plaintext`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
 external fun uniffi_llamenos_core_fn_func_mobile_seal_shift_field(`purpose`: RustBuffer.ByValue,`plaintext`: RustBuffer.ByValue,`readerPubkeys`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
@@ -1399,6 +1407,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_llamenos_core_checksum_func_mobile_open_case() != 8292.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if (lib.uniffi_llamenos_core_checksum_func_mobile_open_offline_queue() != 53849.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_llamenos_core_checksum_func_mobile_open_sealed_content() != 53470.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1442,6 +1453,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_llamenos_core_checksum_func_mobile_seal_case() != 38711.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_llamenos_core_checksum_func_mobile_seal_offline_queue() != 41992.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_llamenos_core_checksum_func_mobile_seal_shift_field() != 23967.toShort()) {
@@ -6107,6 +6121,21 @@ public object FfiConverterSequenceTypeSigchainVerifiedState: FfiConverterRustBuf
     
 
         /**
+         * Open an offline write queue sealed by [`mobile_seal_offline_queue`]. Fails for
+         * another device's queue, and for a truncated or altered one.
+         */
+    @Throws(CryptoException::class) fun `mobileOpenOfflineQueue`(`packed`: kotlin.ByteArray): kotlin.ByteArray {
+            return FfiConverterByteArray.lift(
+    uniffiRustCallWithError(CryptoException) { _status ->
+    UniffiLib.uniffi_llamenos_core_fn_func_mobile_open_offline_queue(
+    
+        FfiConverterByteArray.lower(`packed`),_status)
+}
+    )
+    }
+    
+
+        /**
          * Open the content of `shape` in one call: unwrap the content key from
          * `envelope` with the device key, then open `ciphertext_hex`. The content key
          * never leaves Rust. Returns the plaintext as hex. A PUK seed shape
@@ -6372,6 +6401,23 @@ public object FfiConverterSequenceTypeSigchainVerifiedState: FfiConverterRustBuf
     UniffiLib.uniffi_llamenos_core_fn_func_mobile_seal_case(
     
         FfiConverterTypeCasePurpose.lower(`purpose`),FfiConverterString.lower(`plaintext`),FfiConverterSequenceString.lower(`readerPubkeys`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * Seal the offline write queue for this device only, under the key desktop uses
+         * (`encryption::seal_device_local`, `LABEL_OFFLINE_QUEUE`, from the loaded device's
+         * X25519 seed). Returns `nonce_12 ‖ ciphertext ‖ tag_16` as bytes. Needs the device
+         * unlocked; the caller names no label, so it cannot seal under another purpose.
+         */
+    @Throws(CryptoException::class) fun `mobileSealOfflineQueue`(`plaintext`: kotlin.ByteArray): kotlin.ByteArray {
+            return FfiConverterByteArray.lift(
+    uniffiRustCallWithError(CryptoException) { _status ->
+    UniffiLib.uniffi_llamenos_core_fn_func_mobile_seal_offline_queue(
+    
+        FfiConverterByteArray.lower(`plaintext`),_status)
 }
     )
     }

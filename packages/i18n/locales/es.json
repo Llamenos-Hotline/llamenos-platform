@@ -797,6 +797,7 @@
     "recording": "Recording",
     "reportSpam": "Reportar como Spam",
     "resume": "Reanudar",
+    "spamFailed": "No se pudo enviar el reporte de spam. Inténtalo de nuevo.",
     "transcription": "Transcription",
     "transferToVoicemail": "Enviar a Buzón de Voz",
     "unknown": "Número Desconocido",
