@@ -88,6 +88,33 @@ final class ContactsViewModelTests: XCTestCase {
         )
     }
 
+    // MARK: - Hub switch
+
+    /// Another hub's contacts are gone even when the new hub's list cannot be read (#4309).
+    func testSwitchingHubDropsThePreviousHubsContacts() async throws {
+        ContactsStubURLProtocol.reset(responses: [
+            "GET /api/hubs/\(hubId)/contacts": #"{"contacts":[\#(summaryJSON("aaaa1111"))],"total":1}"#,
+        ])
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [ContactsStubURLProtocol.self]
+        let hubContext = HubContext()
+        hubContext.setActiveHub(hubId)
+        addTeardownBlock { UserDefaults.standard.removeObject(forKey: "activeHubId") }
+        let api = APIService(
+            cryptoService: CryptoService(), hubContext: hubContext, sessionConfiguration: configuration
+        )
+        try api.configure(hubURLString: "https://contacts.test")
+        let viewModel = ContactsViewModel(apiService: api)
+        await viewModel.loadContacts()
+        XCTAssertEqual(viewModel.contacts.map(\.contactHash), ["aaaa1111"])
+
+        hubContext.setActiveHub("hub-other")
+        await viewModel.loadContacts()
+
+        XCTAssertTrue(viewModel.contacts.isEmpty)
+        XCTAssertNotNil(viewModel.errorMessage)
+    }
+
     // MARK: - Search
 
     /// There is no contact search route. The search must find a contact whose

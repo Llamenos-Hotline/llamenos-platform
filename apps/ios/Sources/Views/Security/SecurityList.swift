@@ -5,7 +5,7 @@ import SwiftUI
 /// The list behind each security screen: loading, failed with retry, empty, or the rows.
 struct SecurityList<Row, Content: View>: View {
     let id: KeyPath<Row, String>
-    let makeViewModel: () -> SecurityListViewModel<Row>
+    let makeViewModel: @MainActor () -> SecurityListViewModel<Row>
     @ViewBuilder let row: (Row) -> Content
     @State private var box = ViewModelBox<SecurityListViewModel<Row>>()
 
