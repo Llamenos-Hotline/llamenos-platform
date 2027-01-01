@@ -322,8 +322,8 @@ final class APIService: @unchecked Sendable {
     /// removed since: queued then, the next identity would replay it (#4295). On the main
     /// actor, where a removal runs, so neither can happen half-way through the other.
     @MainActor
-    private func queueOffline(path: String, method: String, body: Data?, hub: URL, signer: String?) {
-        guard baseURL == hub, cryptoService.signingPubkeyHex == signer else { return }
+    private func queueOffline(path: String, method: String, body: Data?, session: Int) {
+        guard session == identitySession else { return }
         offlineQueue?.enqueue(path: path, method: method.uppercased(), body: body.flatMap { String(data: $0, encoding: .utf8) })
     }
 
@@ -450,8 +450,16 @@ final class APIService: @unchecked Sendable {
     /// Set or update the hub base URL, or clear it once the identity that used it is gone:
     /// with none, every request fails before it is sent.
     func configure(baseURL: URL?) {
+        if baseURL == nil { identitySessionLock.withLock { identitySessionCount += 1 } }
         self.baseURL = baseURL
     }
+
+    /// Counts removed identities. A request keeps the value it began with; neither the signing
+    /// key, which a lock keeps in memory, nor the hub, which the next identity may share, tells
+    /// it that the identity has gone.
+    private var identitySession: Int { identitySessionLock.withLock { identitySessionCount } }
+    private var identitySessionCount = 0
+    private let identitySessionLock = NSLock()
 
     /// Set the base URL from a string, validating it first.
     /// H6: Rejects http:// URLs — only HTTPS is allowed for hub connections.
@@ -596,6 +604,7 @@ final class APIService: @unchecked Sendable {
         path: String,
         body: (any Encodable)? = nil
     ) async throws -> T {
+        let identity = identitySession
         guard let baseURL else { throw APIError.noBaseURL }
 
         let target = try Self.resolve(path: path, against: baseURL)
@@ -625,7 +634,6 @@ final class APIService: @unchecked Sendable {
         urlRequest.setValue("application/json", forHTTPHeaderField: "Accept")
 
         // Execute request
-        let signer = cryptoService.signingPubkeyHex
         let data: Data
         let response: URLResponse
         do {
@@ -634,7 +642,7 @@ final class APIService: @unchecked Sendable {
             // On network error for write operations, enqueue for offline replay — never an
             // identity-class write, which fails and is retried from the server's state (#4083).
             if OfflineQueue.isQueueable(path: path, method: method) {
-                await queueOffline(path: path, method: method, body: urlRequest.httpBody, hub: baseURL, signer: signer)
+                await queueOffline(path: path, method: method, body: urlRequest.httpBody, session: identity)
             }
             throw APIError.networkError(error)
         }
@@ -679,6 +687,7 @@ final class APIService: @unchecked Sendable {
         path: String,
         rawBody: Data
     ) async throws -> T {
+        let identity = identitySession
         guard let baseURL else { throw APIError.noBaseURL }
 
         let target = try Self.resolve(path: path, against: baseURL)
@@ -704,7 +713,6 @@ final class APIService: @unchecked Sendable {
         urlRequest.httpBody = rawBody
 
         // Execute request
-        let signer = cryptoService.signingPubkeyHex
         let data: Data
         let response: URLResponse
         do {
@@ -713,7 +721,7 @@ final class APIService: @unchecked Sendable {
             // On network error for write operations, enqueue for offline replay — never an
             // identity-class write, which fails and is retried from the server's state (#4083).
             if OfflineQueue.isQueueable(path: path, method: method) {
-                await queueOffline(path: path, method: method, body: rawBody, hub: baseURL, signer: signer)
+                await queueOffline(path: path, method: method, body: rawBody, session: identity)
             }
             throw APIError.networkError(error)
         }

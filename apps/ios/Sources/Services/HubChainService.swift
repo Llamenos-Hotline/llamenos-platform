@@ -264,12 +264,17 @@ final class HubChainService: @unchecked Sendable {
     private var inFlight: [String: Task<Status, Error>] = [:]
     /// How to cancel each piece of chain work still queued or running.
     private var running: [UUID: @Sendable () -> Void] = [:]
+    /// Counts removed identities, under `lock`. Work that starts outside a hub's queue (an
+    /// invite, a founding) is not in `running`: it keeps the value it began with instead.
+    private var identitySession = 0
 
     /// Stop all chain work and forget every hub, when the identity is removed (#4295). The
     /// chains name every member of each hub: work that lands after this must not store one
-    /// again. Every store checks for cancellation under `lock`, so once this returns none can.
+    /// again. Every store checks for cancellation, or the session, under `lock`, so once this
+    /// returns none can.
     func reset() {
         lock.withLock {
+            identitySession += 1
             running.values.forEach { $0() }
             running = [:]
             queues = [:]
@@ -283,10 +288,14 @@ final class HubChainService: @unchecked Sendable {
     }
 
     /// Run `step` after everything already queued for `hubId`: a verification
-    /// and every append that moves the anchor are one critical section per hub.
-    private func serialised<T: Sendable>(_ hubId: String, _ step: @escaping @Sendable () async throws -> T) async throws -> T {
+    /// and every append that moves the anchor are one critical section per hub. Work that began
+    /// before it reached the queue passes its `session`, and is refused once that identity is gone.
+    private func serialised<T: Sendable>(
+        _ hubId: String, session: Int? = nil, _ step: @escaping @Sendable () async throws -> T
+    ) async throws -> T {
         let id = UUID()
-        let task: Task<T, Error> = lock.withLock {
+        let task: Task<T, Error> = try lock.withLock {
+            if let session, session != identitySession { throw CancellationError() }
             let prior = queues[hubId]
             let task = Task<T, Error> {
                 await prior?.value
@@ -759,7 +768,7 @@ final class HubChainService: @unchecked Sendable {
     /// A server restored from a backup — its copy of this user's chain a strict prefix of
     /// the one this device verified — is given the lost links back first (#3729), so this
     /// device signs on its real head; the verified chain is then held for the next restore.
-    private func ownHead(user: String) async throws -> Head {
+    private func ownHead(user: String, session: Int) async throws -> Head {
         var served = try await userChain(of: user)
         if try await ownChain.resubmitLost(user: user, served: served) { served = try await userChain(of: user) }
         // Never sign on a chain that does not extend the one this device verified.
@@ -771,6 +780,7 @@ final class HubChainService: @unchecked Sendable {
         if state.headSeq == served.count, state.headHash == Self.linkHash(served[served.count - 1]) {
             try lock.withLock {
                 try Task.checkCancellation()
+                guard session == identitySession else { throw CancellationError() }
                 try ownChain.store(user: user, links: served)
             }
         }
@@ -835,6 +845,7 @@ final class HubChainService: @unchecked Sendable {
         signer: String,
         intents: @Sendable (HubChainVerified) async throws -> [[String: Any]]
     ) async throws -> HubChainVerified {
+        let session = lock.withLock { identitySession }
         for attempt in 1...Self.appendAttempts {
             let status = try await loadNow(hubId: hubId)
             guard case .verified = status, let verified = self.verified(hubId: hubId) else {
@@ -842,7 +853,7 @@ final class HubChainService: @unchecked Sendable {
             }
             let wanted = try await intents(verified)
             if wanted.isEmpty { return verified }
-            let signerHead = try await ownHead(user: signer)
+            let signerHead = try await ownHead(user: signer, session: session)
             var prev = Head(seq: verified.head.seq, hash: verified.head.hash)
             do {
                 for intent in wanted {
@@ -904,6 +915,7 @@ final class HubChainService: @unchecked Sendable {
         signer: String,
         next: @Sendable (HubChainVerified, Head) async throws -> Any?
     ) async throws -> HubChainVerified {
+        let session = lock.withLock { identitySession }
         var lost = 0
         var appended = 0
         while true {
@@ -911,7 +923,7 @@ final class HubChainService: @unchecked Sendable {
             guard case .verified = status, let verified = self.verified(hubId: hubId) else {
                 throw WriteRefused(hubId: hubId, status: status)
             }
-            guard let rotation = try await next(verified, try await ownHead(user: signer)) else { return verified }
+            guard let rotation = try await next(verified, try await ownHead(user: signer, session: session)) else { return verified }
             guard let answer = rotation as? [String: Any], let link = answer["link"] else {
                 throw KeyringRotationMalformed(hubId: hubId)
             }
@@ -1196,9 +1208,10 @@ final class HubChainService: @unchecked Sendable {
     /// builds the record from the intent and hashes the code; nothing is assembled here.
     func signInvite(hubId: String, bundleIds: [String]) async throws -> SignedInviteFields {
         guard let signer = cryptoService.signingPubkeyHex else { throw CryptoServiceError.noKeyLoaded }
+        let session = lock.withLock { identitySession }
         let anchor = try await inviteAnchor(hubId: hubId, bundleIds: bundleIds)
         let code = UUID().uuidString.lowercased()
-        let head = try await ownHead(user: signer)
+        let head = try await ownHead(user: signer, session: session)
         let intent: [String: Any] = [
             "hub": hubId,
             "code": code,
@@ -1276,11 +1289,12 @@ final class HubChainService: @unchecked Sendable {
     /// the create sheet does not wait on them (#4000).
     func foundHub(fields: [String: Any]) async throws -> (hubId: String, created: String) {
         guard let founder = cryptoService.signingPubkeyHex else { throw CryptoServiceError.noKeyLoaded }
+        let session = lock.withLock { identitySession }
         let founding: HubFoundingResponse = try await apiService.request(method: "GET", path: "/api/hubs/founding")
         // The crate pins the newest catalogue it knows in the genesis it builds; the
         // founder bundles must be expanded at that same version (#3648, #3949).
         try Self.assertSignable(founding.bundles, servedAt: founding.catalogVersion, catalogVersion: try vocabulary().catalogVersion)
-        let head = try await ownHead(user: founder)
+        let head = try await ownHead(user: founder, session: session)
         let hubId = UUID().uuidString.lowercased()
         let genesis = try sign(
             hubId: hubId, prev: nil, signer: founder, signerHead: head,
@@ -1297,7 +1311,7 @@ final class HubChainService: @unchecked Sendable {
         let bundles = founding.bundles
         let genesisHead = genesis.head
         let genesisLink = genesis.link
-        try await serialised(hubId) {
+        try await serialised(hubId, session: session) {
             // This device's own genesis is the first link it holds.
             try self.rememberVerified(hubId: hubId, links: [genesisLink], head: genesisHead, userChains: [])
             var prev = genesisHead
