@@ -229,8 +229,13 @@ final class ShiftAdminUITests: BaseUITest {
             let hourWheel = app.pickerWheels.element(boundBy: 0)
             XCTAssertTrue(hourWheel.waitForExistence(timeout: 5), "The time wheels should open")
             hourWheel.adjust(toPickerWheelValue: "10")
-            // Closes the time popover without touching the form behind it.
-            app.otherElements["PopoverDismissRegion"].firstMatch.tap()
+            // Closes the time popover. The dismiss region is a full-screen button: its
+            // centre lies under the popover, and a tap low down reaches the weekday row
+            // behind it, so tap the empty strip between the sheet's toolbar and the form.
+            app.buttons["PopoverDismissRegion"]
+                .coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.16))
+                .tap()
+            XCTAssertTrue(hourWheel.waitForNonExistence(timeout: 5), "The time wheels should close")
             scrollAndTap("shift-form-day-1")
             find("shift-form-save").tap()
         }
