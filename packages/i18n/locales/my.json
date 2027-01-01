@@ -1610,7 +1610,7 @@
       "since": "Clocked in since {{time}}",
       "title": "Active Volunteers"
     },
-    "assignUsers": "Assign Volunteers",
+    "assignUsers": "စေတနာ့ဝန်ထမ်းများ သတ်မှတ်ရန်",
     "availability": {
       "create": "Add Availability Block",
       "delete": "Remove Availability Block",

@@ -2,7 +2,7 @@ import SwiftUI
 
 // MARK: - ShiftAdminView
 
-/// Admin hub for shift management: ring groups, the fallback group, shift
+/// Admin hub for shift management: the schedule, ring groups, the fallback group, shift
 /// overrides, and join/leave request review. Reached from the Shifts tab's
 /// Manage button, which is itself permission-gated; each row here is gated
 /// again so an admin holding only some of the shift permissions sees exactly
@@ -16,6 +16,18 @@ struct ShiftAdminView: View {
         let vm = resolvedViewModel
 
         List {
+            if ShiftAdminView.canEditSchedule(appState) {
+                NavigationLink {
+                    ShiftScheduleView(viewModel: vm)
+                } label: {
+                    Label(
+                        NSLocalizedString("shifts_schedule", comment: "Schedule"),
+                        systemImage: "calendar"
+                    )
+                }
+                .accessibilityIdentifier("shift-admin-schedule-link")
+            }
+
             if appState.hasPermission("shifts:manage-ring-groups") {
                 NavigationLink {
                     RingGroupsView(viewModel: vm)
@@ -68,6 +80,13 @@ struct ShiftAdminView: View {
         .navigationTitle(NSLocalizedString("shifts_manage", comment: "Manage"))
         .navigationBarTitleDisplayMode(.inline)
         .accessibilityIdentifier("shift-admin-view")
+    }
+
+    /// Whether any part of the schedule can be changed by this user.
+    static func canEditSchedule(_ appState: AppState) -> Bool {
+        appState.hasPermission("shifts:create")
+            || appState.hasPermission("shifts:update")
+            || appState.hasPermission("shifts:delete")
     }
 
     private var resolvedViewModel: ShiftAdminViewModel {

@@ -408,7 +408,8 @@ struct ShiftsView: View {
     /// desktop's admin-only tabs: visible when the user holds at least one of
     /// the shift administration permissions for the active hub.
     private var canManageShifts: Bool {
-        appState.hasPermission("shifts:manage-ring-groups")
+        ShiftAdminView.canEditSchedule(appState)
+            || appState.hasPermission("shifts:manage-ring-groups")
             || appState.hasPermission("shifts:manage-overrides")
             || appState.hasPermission("shifts:approve-requests")
             || appState.hasPermission("shifts:manage-fallback")
