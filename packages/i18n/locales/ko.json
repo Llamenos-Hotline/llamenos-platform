@@ -3445,7 +3445,9 @@
     "fileE2ee": "Files are encrypted before upload",
     "fileAccessDenied": "Cannot access this file",
     "bodyHint": "사건을 자세히 설명하세요...",
-    "closeConfirmMessage": "이 보고서를 닫으시겠습니까? 이 작업은 되돌릴 수 없습니다."
+    "closeConfirmMessage": "이 보고서를 닫으시겠습니까? 이 작업은 되돌릴 수 없습니다.",
+    "titleNotEncrypted": "제목은 암호화되지 않습니다. 이름이나 누군가를 식별할 수 있는 정보는 쓰지 마세요.",
+    "typesLoadFailed": "보고서 옵션을 불러오지 못했습니다: {{reason}}"
   },
   "reportLinks": {
     "alreadyLinked": "이 보고서는 이미 이 사건에 연결되어 있습니다.",
@@ -4659,9 +4661,6 @@
     "converted": "Converted to entity",
     "convertError": "Failed to convert report",
     "convertToEntity": "Convert to Entity",
-    "statusReviewing": "Reviewing",
-    "statusConverted": "Converted",
-    "statusDismissed": "Dismissed",
     "noReportsHint": "No reports match this filter.",
     "reportDetail": "Report Detail",
     "filter": "Filter",

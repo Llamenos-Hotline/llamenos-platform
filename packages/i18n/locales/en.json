@@ -3278,7 +3278,9 @@
     "untitled": "Untitled Report",
     "validationErrors": "Please fix the errors above before submitting.",
     "bodyHint": "Describe the incident in detail...",
-    "closeConfirmMessage": "Are you sure you want to close this report? This cannot be undone."
+    "closeConfirmMessage": "Are you sure you want to close this report? This cannot be undone.",
+    "titleNotEncrypted": "The title is not encrypted. Leave out names and other details that could identify anyone.",
+    "typesLoadFailed": "Couldn't load report options: {{reason}}"
   },
   "reportLinks": {
     "alreadyLinked": "This report is already linked to this case.",
@@ -4495,9 +4497,6 @@
     "converted": "Converted to entity",
     "convertError": "Failed to convert report",
     "convertToEntity": "Convert to Entity",
-    "statusReviewing": "Reviewing",
-    "statusConverted": "Converted",
-    "statusDismissed": "Dismissed",
     "noReportsHint": "No reports match this filter.",
     "reportDetail": "Report Detail",
     "filter": "Filter",

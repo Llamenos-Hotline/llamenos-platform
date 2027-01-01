@@ -3445,7 +3445,9 @@
     "fileE2ee": "Files are encrypted before upload",
     "fileAccessDenied": "Cannot access this file",
     "bodyHint": "Descreva o incidente em detalhes...",
-    "closeConfirmMessage": "Tem certeza de que deseja fechar este relatório? Esta ação não pode ser desfeita."
+    "closeConfirmMessage": "Tem certeza de que deseja fechar este relatório? Esta ação não pode ser desfeita.",
+    "titleNotEncrypted": "O título não é criptografado. Não inclua nomes nem outros detalhes que possam identificar alguém.",
+    "typesLoadFailed": "Não foi possível carregar as opções de relatório: {{reason}}"
   },
   "reportLinks": {
     "alreadyLinked": "Este relatório já está vinculado a este caso.",
@@ -4659,9 +4661,6 @@
     "converted": "Converted to entity",
     "convertError": "Failed to convert report",
     "convertToEntity": "Convert to Entity",
-    "statusReviewing": "Reviewing",
-    "statusConverted": "Converted",
-    "statusDismissed": "Dismissed",
     "noReportsHint": "No reports match this filter.",
     "reportDetail": "Report Detail",
     "filter": "Filter",

@@ -113,9 +113,21 @@
       "path": "/api/reports/:id/assign",
       "module": "@protocol/schemas/reports",
       "schema": "assignReportBodySchema",
-      "swiftType": "ReportAssignRequest",
+      "swiftType": "AssignReportBody",
       "callSite": "apps/ios/Sources/ViewModels/ReportsViewModel.swift",
       "optionalKeys": []
+    },
+    {
+      "id": "convertFromReport",
+      "method": "POST",
+      "path": "/api/records/convert-from-report",
+      "module": "@protocol/schemas/records",
+      "schema": "convertFromReportBodySchema",
+      "swiftType": "ConvertFromReportBody",
+      "callSite": "apps/ios/Sources/ViewModels/TriageViewModel.swift",
+      "optionalKeys": [
+        "additionalFields"
+      ]
     },
     {
       "id": "updateRecord",
@@ -447,6 +459,18 @@
       },
       "wire": {
         "assignedTo": "abababababababababababababababababababababababababababababababab"
+      }
+    },
+    "convertFromReport": {
+      "legacySnakeCase": {
+        "additional_fields": {},
+        "entity_type_id": "44444444-4444-4444-8444-444444444444",
+        "report_id": "55555555-5555-4555-8555-555555555555"
+      },
+      "wire": {
+        "additionalFields": {},
+        "entityTypeId": "44444444-4444-4444-8444-444444444444",
+        "reportId": "55555555-5555-4555-8555-555555555555"
       }
     },
     "updateRecord": {

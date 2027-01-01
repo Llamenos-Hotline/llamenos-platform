@@ -6,7 +6,8 @@ import SwiftUI
 /// and a multi-line body. The body is E2EE encrypted before submission.
 struct ReportCreateView: View {
     let categories: [String]
-    let onSave: (String, String?, String) async -> Bool
+    /// Saves the report, or throws why it was not saved.
+    let onSave: (String, String?, String) async throws -> Void
 
     @Environment(\.dismiss) private var dismiss
 
@@ -28,6 +29,9 @@ struct ReportCreateView: View {
                     .accessibilityIdentifier("report-title-input")
                 } header: {
                     Text(NSLocalizedString("report_title_label", comment: "Title"))
+                } footer: {
+                    Text(NSLocalizedString("report_title_not_encrypted", comment: "The title is not encrypted."))
+                        .accessibilityIdentifier("report-title-not-encrypted")
                 }
 
                 // Category section
@@ -128,9 +132,10 @@ struct ReportCreateView: View {
         errorMessage = nil
 
         let category = selectedCategory.isEmpty ? nil : selectedCategory
-        let success = await onSave(trimmedTitle, category, trimmedBody)
-
-        if !success {
+        do {
+            try await onSave(trimmedTitle, category, trimmedBody)
+        } catch {
+            errorMessage = error.localizedDescription
             isSaving = false
         }
     }
@@ -142,7 +147,7 @@ struct ReportCreateView: View {
 #Preview("Create Report") {
     ReportCreateView(
         categories: ["Legal", "Medical", "Housing", "Safety"],
-        onSave: { _, _, _ in true }
+        onSave: { _, _, _ in }
     )
 }
 #endif
