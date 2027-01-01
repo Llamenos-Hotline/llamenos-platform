@@ -149,7 +149,7 @@ final class DashboardCallsTests: XCTestCase {
             cryptoService: crypto,
             webSocketService: ws,
             hubContext: hubContext,
-            shiftClockService: ShiftClockService(apiService: api),
+            shiftClockService: ShiftClockService(apiService: api, linphoneService: MockLinphoneService()),
             // The hub's admin readers, answered here: resolving them for real consults a
             // verified hub chain, which these tests do not stand up. This device stands in
             // as the one admin reader, so the sealed reason can be opened back.

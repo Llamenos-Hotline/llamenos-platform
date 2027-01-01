@@ -357,8 +357,8 @@ describe('shifts routes', () => {
       const other = 'b'.repeat(64)
       const listSpy = vi.fn().mockResolvedValue({
         shifts: [
-          { id: 's1', encryptedName: 'Morning', startTime: '09:00', endTime: '12:00', days: [1], userPubkeys: [other, self], ringGroupId: null, createdAt: new Date().toISOString() },
-          { id: 's2', encryptedName: 'Evening', startTime: '18:00', endTime: '22:00', days: [1], userPubkeys: [other], ringGroupId: null, createdAt: new Date().toISOString() },
+          { id: 's1', encryptedName: 'Morning', startTime: '09:00', endTime: '12:00', days: [1], userPubkeys: [other, self], ringGroupId: null, createdBy: self, createdAt: new Date().toISOString() },
+          { id: 's2', encryptedName: 'Evening', startTime: '18:00', endTime: '22:00', days: [1], userPubkeys: [other], ringGroupId: null, createdBy: other, createdAt: new Date().toISOString() },
         ],
       })
       const { app } = createTestApp({
@@ -369,8 +369,9 @@ describe('shifts routes', () => {
 
       const res = await app.request('/shifts')
       expect(res.status).toBe(200)
-      const json = await res.json() as { shifts: Array<{ id: string; userPubkeys: string[] }> }
-      expect(json.shifts.map(s => [s.id, s.userPubkeys])).toEqual([['s1', [self]], ['s2', []]])
+      const json = await res.json() as { shifts: Array<{ id: string; userPubkeys: string[]; createdBy: string | null }> }
+      // Neither who else is on a shift nor who else made it.
+      expect(json.shifts.map(s => [s.id, s.userPubkeys, s.createdBy])).toEqual([['s1', [self], self], ['s2', [], null]])
     })
 
     it('requires shifts:read or shifts:read-own — an unrelated permission is refused', async () => {

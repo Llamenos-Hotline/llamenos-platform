@@ -1847,8 +1847,8 @@
     "contacts": "Contacts",
     "contactsSubtitle": "View caller interaction history",
     "currentShift": "Ouvèti Aktyèl",
-    "endBreak": "End Break",
-    "errorBreak": "Failed to update break status",
+    "endBreak": "Fini pòz la",
+    "errorBreak": "Nou pa t kapab mete estati pòz la ajou",
     "errorClockIn": "Failed to clock in",
     "errorClockOut": "Failed to clock out",
     "errorInAppCallsUnavailable": "Ou kòmanse sèvis ou, men aparèy sa a pa ka resevwa apèl nan aplikasyon an. Eseye kòmanse sèvis la ankò.",
@@ -1866,7 +1866,7 @@
     "notes": "Notes",
     "offShift": "Off Shift",
     "offline": "Òflayn",
-    "onBreak": "On Break",
+    "onBreak": "An pòz",
     "onCall": "Nan yon apèl",
     "onShift": "An Sèvis",
     "ready": "Pare pou apèl",
@@ -4170,10 +4170,10 @@
       "reject": "Reject",
       "statusApproved": "Approved",
       "statusDenied": "Denied",
-      "statusPending": "Pending",
+      "statusPending": "An atant",
       "title": "Shift Requests",
-      "typeJoin": "Join request",
-      "typeLeave": "Leave request"
+      "typeJoin": "Demann pou antre",
+      "typeLeave": "Demann pou soti"
     },
     "ringGroups": {
       "addMembers": "Add Members",
@@ -4194,8 +4194,8 @@
     "searchUsers": "Chèche volontè...",
     "selectedCount": "{{count}} chwazi",
     "shiftName": "Non Ouvèti",
-    "signUp": "Sign Up",
-    "signedUp": "Signed up for {{shift}}",
+    "signUp": "Enskri",
+    "signedUp": "Ou enskri pou {{shift}}",
     "since": "Since",
     "startTime": "Lè Kòmansman",
     "startsAt": "kòmanse a",
@@ -4208,7 +4208,10 @@
     "clockOutMessage": "Ou p ap resevwa apèl k ap antre ankò.",
     "deleteConfirmTitle": "Efase ekip travay sa a?",
     "deleteConfirmMessage": "Volontè nan ekip travay sa a pap resevwa apèl ankò pandan lè li yo. Sof si yon lòt ekip kouvri lè sa yo, apèl yo ap ale nan gwoup ranplasman an, oswa yo pap jwenn repons si pa gen okenn. Pa gen fason pou defèt sa.",
-    "noAdminReader": "Pa kapab anrejistre tèks sa a: pa gen okenn administratè nan hub sa a ki gen yon aparèy anrejistre, kidonk okenn administratè pa t ap janm kapab li l. Mande yon administratè hub la pou l konekte sou yon aparèy."
+    "noAdminReader": "Pa kapab anrejistre tèks sa a: pa gen okenn administratè nan hub sa a ki gen yon aparèy anrejistre, kidonk okenn administratè pa t ap janm kapab li l. Mande yon administratè hub la pou l konekte sou yon aparèy.",
+    "askToLeave": "Mande pou retire m",
+    "askedToLeave": "Ou mande pou retire w nan {{shift}}",
+    "keepAppOpen": "Kite Llamenos louvri pou w rete an sèvis. Antre w ap fini si aplikasyon an rete fèmen oswa sispann."
   },
   "shortcuts": {
     "answerCall": "Reponn apèl",

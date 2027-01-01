@@ -143,26 +143,39 @@ struct ShiftDraft: Equatable, Sendable {
     }
 
     /// Only the fields that differ from `shift`, or nil when none does. An omitted field is
-    /// left as the server holds it, so a rename cannot put back a roster that a join request
-    /// changed meanwhile, and the ring group, which this editor does not offer, is never sent.
+    /// left as the server holds it, and the roster is sent as who joined and who left since the
+    /// editor opened, so a change made meanwhile (an approved join request, another admin) is
+    /// kept. The ring group, which this editor does not offer, is never sent.
     func updateBody(from shift: Shift) -> UpdateShiftBody? {
         let old = ShiftDraft(shift)
         let newName = trimmedName == old.name ? nil : trimmedName
         let newStart = startTime == old.startTime ? nil : startTime
         let newEnd = endTime == old.endTime ? nil : endTime
         let newDays = days == old.days ? nil : days.sorted()
-        let newRoster = userPubkeys == old.userPubkeys ? nil : userPubkeys.sorted()
-        if newName == nil, newStart == nil, newEnd == nil, newDays == nil, newRoster == nil {
+        let added = userPubkeys.subtracting(old.userPubkeys).sorted()
+        let removed = old.userPubkeys.subtracting(userPubkeys).sorted()
+        if newName == nil, newStart == nil, newEnd == nil, newDays == nil, added.isEmpty, removed.isEmpty {
             return nil
         }
         return UpdateShiftBody(
+            addUserPubkeys: added.isEmpty ? nil : added,
             days: newDays,
             encryptedName: newName,
             endTime: newEnd,
+            removeUserPubkeys: removed.isEmpty ? nil : removed,
             ringGroupID: nil,
-            startTime: newStart,
-            userPubkeys: newRoster
+            startTime: newStart
         )
+    }
+}
+
+// MARK: - Who May Change a Shift
+
+extension Shift {
+    /// Whether the server lets this user edit or delete the shift (with the matching
+    /// `shifts:update` / `shifts:delete`): its creator, or a holder of `shifts:manage`.
+    func mayBeChanged(by pubkey: String?, holdsManage: Bool) -> Bool {
+        holdsManage || (createdBy != nil && createdBy == pubkey)
     }
 }
 

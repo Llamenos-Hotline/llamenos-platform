@@ -5,7 +5,8 @@ import SwiftUI
 /// Admin editing of the hub's shift schedule — what decides who is rung. Parity with
 /// desktop's schedule tab (`src/client/routes/shifts.tsx`) and Android's `ShiftScheduleTab`:
 /// create, edit and delete shifts, and say who is on each. Each action is offered only to a
-/// user holding its permission; the server checks the same ones.
+/// user holding its permission, and changing or deleting a shift only to its creator or a
+/// holder of `shifts:manage`; the server checks the same things.
 struct ShiftScheduleView: View {
     @Bindable var viewModel: ShiftAdminViewModel
     @Environment(AppState.self) private var appState
@@ -89,6 +90,13 @@ struct ShiftScheduleView: View {
         }
     }
 
+    private func mayChange(_ shift: Shift) -> Bool {
+        shift.mayBeChanged(
+            by: appState.cryptoService.signingPubkeyHex,
+            holdsManage: appState.hasPermission("shifts:manage")
+        )
+    }
+
     private func shiftRow(_ shift: Shift) -> some View {
         HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
@@ -115,7 +123,7 @@ struct ShiftScheduleView: View {
                 style: .subtle
             )
 
-            if appState.hasPermission("shifts:update") {
+            if appState.hasPermission("shifts:update"), mayChange(shift) {
                 Button {
                     editor = ShiftEditorTarget(shift: shift)
                 } label: {
@@ -127,7 +135,7 @@ struct ShiftScheduleView: View {
                 .accessibilityLabel(NSLocalizedString("shifts_edit", comment: "Edit Shift"))
             }
 
-            if appState.hasPermission("shifts:delete") {
+            if appState.hasPermission("shifts:delete"), mayChange(shift) {
                 Button {
                     pendingDeletion = PendingDeletion(
                         .shift,

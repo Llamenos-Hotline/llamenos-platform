@@ -1848,7 +1848,7 @@
     "contactsSubtitle": "View caller interaction history",
     "currentShift": "Aktuelle Schicht",
     "endBreak": "Pause beenden",
-    "errorBreak": "Failed to update break status",
+    "errorBreak": "Pausenstatus konnte nicht aktualisiert werden",
     "errorClockIn": "Failed to clock in",
     "errorClockOut": "Failed to clock out",
     "errorInAppCallsUnavailable": "Schicht begonnen, aber dieses Gerät kann keine Anrufe in der App empfangen. Versuche erneut, die Schicht zu beginnen.",
@@ -4170,10 +4170,10 @@
       "reject": "Reject",
       "statusApproved": "Approved",
       "statusDenied": "Denied",
-      "statusPending": "Pending",
+      "statusPending": "Ausstehend",
       "title": "Shift Requests",
-      "typeJoin": "Join request",
-      "typeLeave": "Leave request"
+      "typeJoin": "Beitrittsanfrage",
+      "typeLeave": "Austrittsanfrage"
     },
     "ringGroups": {
       "addMembers": "Add Members",
@@ -4194,8 +4194,8 @@
     "searchUsers": "Freiwillige suchen...",
     "selectedCount": "{{count}} ausgewählt",
     "shiftName": "Schichtname",
-    "signUp": "Sign Up",
-    "signedUp": "Signed up for {{shift}}",
+    "signUp": "Eintragen",
+    "signedUp": "Für {{shift}} eingetragen",
     "since": "Since",
     "startTime": "Startzeit",
     "startsAt": "beginnt um",
@@ -4208,7 +4208,10 @@
     "clockOutMessage": "You will stop receiving incoming calls.",
     "deleteConfirmTitle": "Diese Schicht löschen?",
     "deleteConfirmMessage": "Freiwillige in dieser Schicht erhalten während der Schichtzeiten keine Anrufe mehr. Sofern keine andere Schicht diese Zeiten abdeckt, gehen Anrufe an die Ersatzgruppe oder bleiben unbeantwortet, wenn keine festgelegt ist. Das lässt sich nicht rückgängig machen.",
-    "noAdminReader": "Dieser Text kann nicht gespeichert werden: Kein Administrator dieses Hubs hat ein registriertes Gerät, daher könnte ihn nie ein Administrator lesen. Bitten Sie einen Hub-Administrator, sich auf einem Gerät anzumelden."
+    "noAdminReader": "Dieser Text kann nicht gespeichert werden: Kein Administrator dieses Hubs hat ein registriertes Gerät, daher könnte ihn nie ein Administrator lesen. Bitten Sie einen Hub-Administrator, sich auf einem Gerät anzumelden.",
+    "askToLeave": "Austritt beantragen",
+    "askedToLeave": "Austritt aus {{shift}} beantragt",
+    "keepAppOpen": "Lassen Sie Llamenos geöffnet, um in der Schicht zu bleiben. Ihre Anmeldung endet, wenn die App geschlossen oder angehalten bleibt."
   },
   "shortcuts": {
     "answerCall": "Anruf annehmen",

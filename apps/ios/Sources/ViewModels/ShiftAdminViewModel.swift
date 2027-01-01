@@ -14,6 +14,9 @@ import UIKit
 /// methods always re-read from the server after a mutation rather than trusting
 /// the mutation response.
 ///
+/// A read's answer is applied only while the hub it was asked of is still the browsed one,
+/// and changing hub drops the previous hub's rows: one hub's never appear under another.
+///
 /// `@MainActor` because this is `@Observable` state that SwiftUI reads on the main
 /// thread. Unannotated, every `async` method ran on the global executor and wrote
 /// `ringGroups`, `isLoading`, `errorMessage`… from a GCD worker while the view body read
@@ -56,15 +59,15 @@ final class ShiftAdminViewModel {
     /// Shifts of the active hub (the schedule, override scope picker, request shift names).
     var shifts: [Shift] = []
 
-    /// The hub `shifts` was last asked of, so one hub's schedule is never shown under another.
-    private var scheduleHubId: String?
+    /// Every member's display name, deactivated members' included, for naming who filed a request.
+    private(set) var memberNames: [String: String] = [:]
+
+    /// The hub the rows above were read from.
+    private var loadedHubId: String?
 
     /// Why the member list could not be read. Kept apart from `errorMessage` so the shift
     /// editor can say so rather than showing a hub with no volunteers.
     private(set) var usersError: String?
-
-    /// The hub `users` was last asked of: another hub's members are never offered.
-    private var usersHubId: String?
 
     /// Inclusive date range filtering the overrides list. Defaults to the next
     /// 60 days, matching the desktop panel's "today through end of next month".
@@ -91,21 +94,57 @@ final class ShiftAdminViewModel {
         self.hubContext = hubContext
     }
 
+    // MARK: - Hub Scoping
+
+    private func dropOtherHubsRows() {
+        guard loadedHubId != hubContext.activeHubId else { return }
+        loadedHubId = hubContext.activeHubId
+        ringGroups = []
+        ringGroupDetail = nil
+        overrides = []
+        openedNotes = [:]
+        requests = []
+        fallbackPubkeys = []
+        users = []
+        memberNames = [:]
+        usersError = nil
+        shifts = []
+    }
+
+    /// Run one read for the browsed hub. Nil when the hub changed while it was in flight, so
+    /// the caller drops the answer — and the failure, which was the other hub's.
+    private func browsedHubRead<T>(_ read: () async throws -> T) async throws -> T? {
+        dropOtherHubsRows()
+        let hubId = hubContext.activeHubId
+        do {
+            let answer = try await read()
+            guard hubContext.activeHubId == hubId else {
+                dropOtherHubsRows()
+                return nil
+            }
+            return answer
+        } catch {
+            if hubContext.activeHubId != hubId {
+                dropOtherHubsRows()
+                return nil
+            }
+            if Task.isCancelled { return nil }
+            throw error
+        }
+    }
+
     // MARK: - Users (member pickers)
 
-    /// Load active hub members for the ring group / fallback / substitute pickers.
+    /// Load hub members for the ring group / fallback / substitute pickers and for names.
     func loadUsers() async {
-        if usersHubId != hubContext.activeHubId {
-            users = []
-            usersError = nil
-            usersHubId = hubContext.activeHubId
-        }
         do {
-            let response: UserListResponse = try await apiService.request(
-                method: "GET",
-                path: apiService.hp("/api/users")
-            )
+            let path = apiService.hp("/api/users")
+            let answer: UserListResponse? = try await browsedHubRead {
+                try await apiService.request(method: "GET", path: path)
+            }
+            guard let response = answer else { return }
             users = response.users.filter { $0.active }
+            memberNames = Dictionary(response.users.map { ($0.pubkey, $0.name) }, uniquingKeysWith: { first, _ in first })
             usersError = nil
         } catch {
             if Task.isCancelled { return }
@@ -120,7 +159,10 @@ final class ShiftAdminViewModel {
     func loadShifts() async {
         do {
             // No hub is no shifts — never the last hub's (#2461, #2478).
-            shifts = try await apiService.getHubOwned("/api/shifts", as: ShiftsListResponse.self).rows(\.shifts)
+            let answer = try await browsedHubRead {
+                try await apiService.getHubOwned("/api/shifts", as: ShiftsListResponse.self)
+            }
+            if let answer { shifts = answer.rows(\.shifts) }
         } catch {
             if Task.isCancelled { return }
             if errorMessage == nil { errorMessage = error.localizedDescription }
@@ -136,10 +178,6 @@ final class ShiftAdminViewModel {
     // MARK: - Schedule
 
     func loadSchedule() async {
-        if scheduleHubId != hubContext.activeHubId {
-            shifts = []
-            scheduleHubId = hubContext.activeHubId
-        }
         isLoading = true
         errorMessage = nil
         await loadShifts()
@@ -205,7 +243,10 @@ final class ShiftAdminViewModel {
         errorMessage = nil
         do {
             // No hub is no ring groups — never the last hub's (#2461, #2478).
-            ringGroups = try await apiService.getHubOwned("/api/ring-groups", as: RingGroupListResponse.self).rows(\.ringGroups)
+            let answer = try await browsedHubRead {
+                try await apiService.getHubOwned("/api/ring-groups", as: RingGroupListResponse.self)
+            }
+            if let answer { ringGroups = answer.rows(\.ringGroups) }
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -287,11 +328,11 @@ final class ShiftAdminViewModel {
     func loadRingGroupDetail(id: String) async {
         errorMessage = nil
         do {
-            let detail: RingGroupDetailResponse = try await apiService.request(
-                method: "GET",
-                path: try apiService.activeHubPath("/api/ring-groups/\(id)")
-            )
-            ringGroupDetail = detail
+            let path = try apiService.activeHubPath("/api/ring-groups/\(id)")
+            let detail: RingGroupDetailResponse? = try await browsedHubRead {
+                try await apiService.request(method: "GET", path: path)
+            }
+            if let detail { ringGroupDetail = detail }
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -337,7 +378,10 @@ final class ShiftAdminViewModel {
         errorMessage = nil
         do {
             // No hub is no fallback group — never the last hub's (#2461, #2478).
-            fallbackPubkeys = try await apiService.getHubOwned("/api/shifts/fallback", as: FallbackGroup.self).rows(\.userPubkeys)
+            let answer = try await browsedHubRead {
+                try await apiService.getHubOwned("/api/shifts/fallback", as: FallbackGroup.self)
+            }
+            if let answer { fallbackPubkeys = answer.rows(\.userPubkeys) }
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -372,12 +416,16 @@ final class ShiftAdminViewModel {
             let from = DateFormatting.wireDateString(from: overrideFrom)
             let to = DateFormatting.wireDateString(from: overrideTo)
             // No hub is no overrides — never the last hub's (#2461, #2478).
-            overrides = try await apiService
-                .getHubOwned("/api/shifts/overrides?from=\(from)&to=\(to)", as: ShiftOverrideListResponse.self)
-                .rows(\.overrides)
-                .sorted { $0.date < $1.date }
-            openedNotes = overrides.reduce(into: [:]) { opened, override in
-                opened[override.id] = OpenedShiftField.open(override.encryptedNote, as: .overrideNote, with: cryptoService)
+            let answer = try await browsedHubRead {
+                try await apiService.getHubOwned(
+                    "/api/shifts/overrides?from=\(from)&to=\(to)", as: ShiftOverrideListResponse.self
+                )
+            }
+            if let answer {
+                overrides = answer.rows(\.overrides).sorted { $0.date < $1.date }
+                openedNotes = overrides.reduce(into: [:]) { opened, override in
+                    opened[override.id] = OpenedShiftField.open(override.encryptedNote, as: .overrideNote, with: cryptoService)
+                }
             }
         } catch {
             errorMessage = error.localizedDescription
@@ -462,7 +510,10 @@ final class ShiftAdminViewModel {
         errorMessage = nil
         do {
             // No hub is no requests — never the last hub's (#2461, #2478).
-            requests = try await apiService.getHubOwned("/api/shifts/requests", as: ShiftJoinRequestListResponse.self).rows(\.requests)
+            let answer = try await browsedHubRead {
+                try await apiService.getHubOwned("/api/shifts/requests", as: ShiftJoinRequestListResponse.self)
+            }
+            if let answer { requests = answer.rows(\.requests) }
         } catch {
             errorMessage = error.localizedDescription
         }

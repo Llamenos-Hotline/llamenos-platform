@@ -1848,7 +1848,7 @@
     "contactsSubtitle": "View caller interaction history",
     "currentShift": "المناوبة الحالية",
     "endBreak": "إنهاء الاستراحة",
-    "errorBreak": "Failed to update break status",
+    "errorBreak": "تعذّر تحديث حالة الاستراحة",
     "errorClockIn": "Failed to clock in",
     "errorClockOut": "Failed to clock out",
     "errorInAppCallsUnavailable": "تم بدء المناوبة، لكن هذا الجهاز لا يمكنه استقبال المكالمات داخل التطبيق. حاول بدء المناوبة مرة أخرى.",
@@ -4170,10 +4170,10 @@
       "reject": "Reject",
       "statusApproved": "Approved",
       "statusDenied": "Denied",
-      "statusPending": "Pending",
+      "statusPending": "قيد الانتظار",
       "title": "Shift Requests",
-      "typeJoin": "Join request",
-      "typeLeave": "Leave request"
+      "typeJoin": "طلب انضمام",
+      "typeLeave": "طلب مغادرة"
     },
     "ringGroups": {
       "addMembers": "Add Members",
@@ -4194,8 +4194,8 @@
     "searchUsers": "البحث عن متطوعين...",
     "selectedCount": "{{count}} محدد",
     "shiftName": "اسم المناوبة",
-    "signUp": "Sign Up",
-    "signedUp": "Signed up for {{shift}}",
+    "signUp": "التسجيل",
+    "signedUp": "تم التسجيل في {{shift}}",
     "since": "Since",
     "startTime": "وقت البدء",
     "startsAt": "تبدأ في",
@@ -4208,7 +4208,10 @@
     "clockOutMessage": "ستتوقف عن تلقي المكالمات الواردة.",
     "deleteConfirmTitle": "هل تريد حذف هذه المناوبة؟",
     "deleteConfirmMessage": "سيتوقف المتطوعون في هذه المناوبة عن تلقي المكالمات خلال ساعاتها. وما لم تغطِّ مناوبة أخرى هذه الساعات، ستذهب المكالمات إلى المجموعة الاحتياطية أو تبقى دون رد إن لم تُحدَّد مجموعة. لا يمكن التراجع عن هذا الإجراء.",
-    "noAdminReader": "يتعذّر حفظ هذا النص: لا يملك أي مشرف في هذا المركز جهازًا مسجّلًا، لذلك لن يتمكن أي مشرف من قراءته أبدًا. اطلب من مشرف المركز تسجيل الدخول على جهاز."
+    "noAdminReader": "يتعذّر حفظ هذا النص: لا يملك أي مشرف في هذا المركز جهازًا مسجّلًا، لذلك لن يتمكن أي مشرف من قراءته أبدًا. اطلب من مشرف المركز تسجيل الدخول على جهاز.",
+    "askToLeave": "طلب المغادرة",
+    "askedToLeave": "تم طلب مغادرة {{shift}}",
+    "keepAppOpen": "أبقِ تطبيق Llamenos مفتوحًا لتبقى في المناوبة. ينتهي تسجيل حضورك إذا ظل التطبيق مغلقًا أو معلّقًا."
   },
   "shortcuts": {
     "answerCall": "الرد على المكالمة",

@@ -78,6 +78,19 @@ Feature: Simulated telephony
 
   # The ring outcome (volunteersNotified) is server state: the count of volunteers the ringing
   # service actually selected, not anything the test remembers. See #1055.
+  # #4304: a break pauses ringing; ending it resumes ringing with nothing else to redo.
+  @backend @simulated-telephony @calls
+  Scenario: A volunteer on break is not rung, and is rung again once the break ends
+    Given 1 volunteers are on shift
+    And every on-shift volunteer is on break
+    And the hub uses the mock telephony provider
+    When the admin simulates an incoming call
+    Then the response status should be 422
+    When every on-shift volunteer ends their break
+    And the admin simulates an incoming call
+    Then the response status should be 200
+    And the simulated call should have notified 1 volunteers
+
   @backend @simulated-telephony @calls
   Scenario: The fallback group rings when everyone on shift is on break
     Given 1 volunteers are on shift

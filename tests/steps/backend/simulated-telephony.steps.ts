@@ -95,6 +95,12 @@ Given('every on-shift volunteer is on break', async ({ request, world }) => {
   for (const vol of volunteers) await setOnBreak(request, vol.deviceKey, true)
 })
 
+When('every on-shift volunteer ends their break', async ({ request, world }) => {
+  const { volunteers } = getScenarioState(world)
+  expect(volunteers.length).toBeGreaterThan(0)
+  for (const vol of volunteers) await setOnBreak(request, vol.deviceKey, false)
+})
+
 Given('a volunteer who is not on shift is in the hub fallback group', async ({ request, world }) => {
   const state = getScenarioState(world)
   const fallback = await createVolunteerViaApi(request, { name: `BDD Fallback ${Date.now()}` })

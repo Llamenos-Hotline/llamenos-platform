@@ -48,6 +48,9 @@ final class DashboardViewModel {
     /// volunteer the server was not ringing (#2204, the iOS counterpart of #2108).
     var readiness: ShiftReadiness? { shiftClockService.readiness(across: callHubIds) }
 
+    /// Whether a hub this volunteer is clocked in to cannot ring this device.
+    var inAppCallsUnavailable: Bool { !shiftClockService.unreachableHubIds.isEmpty }
+
     /// When the volunteer started being rung, for the elapsed timer.
     var shiftStartedAt: Date? { shiftClockService.readySince(across: callHubIds) }
 
