@@ -6,9 +6,11 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -259,6 +261,7 @@ data class AdminUiState(
     val telephonyAuthToken: String = "",
     val telephonyPhoneNumber: String = "",
     val isLoadingTelephony: Boolean = false,
+    val telephonyHubId: String? = null,
     val telephonyError: String? = null,
 
     // Call settings — the two the server has (`callSettingsSchema`), both in
@@ -268,12 +271,14 @@ data class AdminUiState(
     val queueTimeoutSeconds: Int = DEFAULT_QUEUE_TIMEOUT_SECONDS,
     val voicemailMaxSeconds: Int = DEFAULT_VOICEMAIL_MAX_SECONDS,
     val isLoadingCallSettings: Boolean = false,
+    val callSettingsHubId: String? = null,
     val callSettingsError: String? = null,
 
     // IVR languages, in the order callers hear them — position decides the
     // keypad digit, which a Map<String, Boolean> could not express.
     val ivrEnabledLanguages: List<String> = emptyList(),
     val isLoadingIvrLanguages: Boolean = false,
+    val ivrHubId: String? = null,
     val ivrLanguagesError: String? = null,
 
     // Spam settings — the four of `spamSettingsSchema`. The rate limit is per
@@ -285,6 +290,7 @@ data class AdminUiState(
     val maxCallsPerMinute: Int = DEFAULT_MAX_CALLS_PER_MINUTE,
     val blockDurationMinutes: Int = DEFAULT_BLOCK_DURATION_MINUTES,
     val isLoadingSpamSettings: Boolean = false,
+    val spamHubId: String? = null,
     val spamSettingsError: String? = null,
 
     // System health
@@ -435,16 +441,20 @@ class AdminViewModel @Inject constructor(
     private var retentionLoadJob: Job? = null
     private var retentionSaveJob: Job? = null
 
+    /** Reads and writes of the browsed hub's rows and settings: a hub change cancels them (#4309). */
+    private val hubJobs = mutableListOf<Job>()
+
+    private val sectionArg: String? = savedStateHandle[SECTION_ARG]
+
     init {
-        val section = savedStateHandle.get<String>(SECTION_ARG)
-        if (section != null) selectAdminSection(section) else loadVolunteers()
+        if (sectionArg != null) selectAdminSection(sectionArg) else loadVolunteers()
         activeHubState.launchOnBrowsingChange(viewModelScope) { onBrowsingChanged() }
     }
 
     /**
-     * The Shifts tab shows one hub's schedule: when the browsed hub changes (or the hub list
-     * settles after the tab was opened) the previous hub's rows are dropped and, if the tab is
-     * the one on screen, read again.
+     * Everything here but the deployment's own settings belongs to one hub: when the browsed
+     * hub changes (or the hub list settles after the screen was opened) the previous hub's rows
+     * and settings are dropped and what is on screen is read again.
      */
     private fun onBrowsingChanged() {
         adminShiftsJob?.cancel()
@@ -454,8 +464,10 @@ class AdminViewModel @Inject constructor(
         fallbackSaveJob?.cancel()
         retentionLoadJob?.cancel()
         retentionSaveJob?.cancel()
+        hubJobs.forEach(Job::cancel)
+        hubJobs.clear()
         _uiState.update {
-            it.copy(
+            it.withoutHubData().copy(
                 retentionCategories = emptyList(),
                 retentionHubId = null,
                 isLoadingRetention = false,
@@ -473,9 +485,76 @@ class AdminViewModel @Inject constructor(
                 isSavingFallback = false,
             )
         }
-        if (_uiState.value.selectedTab == AdminTab.SHIFTS) loadShiftsTab()
-        if (_uiState.value.selectedAdminSection == "retention") loadRetentionSettings()
+        val shown = _uiState.value
+        when {
+            shown.selectedTab == AdminTab.SHIFTS -> loadShiftsTab()
+            sectionArg == null -> selectTab(shown.selectedTab)
+        }
+        selectAdminSection(shown.selectedAdminSection)
     }
+
+    private fun AdminUiState.withoutHubData() = copy(
+        volunteers = emptyList(),
+        isLoadingVolunteers = false,
+        volunteersError = null,
+        bans = emptyList(),
+        banReasons = emptyMap(),
+        isLoadingBans = false,
+        bansError = null,
+        auditEntries = emptyList(),
+        isLoadingAudit = false,
+        auditError = null,
+        auditPage = 1,
+        auditTotal = 0,
+        hasMoreAuditPages = false,
+        customFields = emptyList(),
+        isLoadingFields = false,
+        fieldsError = null,
+        fieldsSaved = false,
+        showCreateFieldDialog = false,
+        editingField = null,
+        telephonyHubId = null,
+        telephonyProvider = TelephonyProviderType.Twilio,
+        telephonyAccountSid = "",
+        telephonyAuthToken = "",
+        telephonyPhoneNumber = "",
+        isLoadingTelephony = false,
+        telephonyError = null,
+        callSettingsHubId = null,
+        queueTimeoutSeconds = DEFAULT_QUEUE_TIMEOUT_SECONDS,
+        voicemailMaxSeconds = DEFAULT_VOICEMAIL_MAX_SECONDS,
+        isLoadingCallSettings = false,
+        callSettingsError = null,
+        ivrHubId = null,
+        ivrEnabledLanguages = emptyList(),
+        isLoadingIvrLanguages = false,
+        ivrLanguagesError = null,
+        spamHubId = null,
+        voiceCaptchaEnabled = false,
+        rateLimitEnabled = true,
+        maxCallsPerMinute = DEFAULT_MAX_CALLS_PER_MINUTE,
+        blockDurationMinutes = DEFAULT_BLOCK_DURATION_MINUTES,
+        isLoadingSpamSettings = false,
+        spamSettingsError = null,
+    )
+
+    private fun launchForHub(block: suspend CoroutineScope.() -> Unit) {
+        hubJobs += viewModelScope.launch(block = block)
+    }
+
+    /** A request a hub change cancelled has nothing to say about the next hub's screen. */
+    private suspend fun rethrowIfCancelled(e: Exception) {
+        if (e is CancellationException) throw e
+        currentCoroutineContext().ensureActive()
+    }
+
+    /**
+     * The hub a settings form may be saved to: the one it was read from, while that is still the
+     * browsed one. Never another hub, and never the deployment default behind the unscoped
+     * route (#4309).
+     */
+    private fun saveTarget(readFrom: String?): String? =
+        readFrom?.takeIf { it == activeHubState.activeHubId.value }
 
     /**
      * Switch to a different admin tab and load its data.
@@ -523,7 +602,7 @@ class AdminViewModel @Inject constructor(
     // ---- Users ----
 
     fun loadVolunteers() {
-        viewModelScope.launch {
+        launchForHub {
             _uiState.update {
                 it.copy(isLoadingVolunteers = true, volunteersError = null)
             }
@@ -537,6 +616,7 @@ class AdminViewModel @Inject constructor(
                     )
                 }
             } catch (e: Exception) {
+                rethrowIfCancelled(e)
                 _uiState.update {
                     it.copy(
                         isLoadingVolunteers = false,
@@ -567,7 +647,7 @@ class AdminViewModel @Inject constructor(
     // ---- Ban List ----
 
     fun loadBans() {
-        viewModelScope.launch {
+        launchForHub {
             _uiState.update { it.copy(isLoadingBans = true, bansError = null) }
 
             try {
@@ -591,6 +671,7 @@ class AdminViewModel @Inject constructor(
                     )
                 }
             } catch (e: Exception) {
+                rethrowIfCancelled(e)
                 _uiState.update {
                     it.copy(
                         isLoadingBans = false,
@@ -657,7 +738,7 @@ class AdminViewModel @Inject constructor(
     // ---- Audit Log ----
 
     fun loadAuditLog(page: Int = 1) {
-        viewModelScope.launch {
+        launchForHub {
             _uiState.update { it.copy(isLoadingAudit = true, auditError = null) }
 
             try {
@@ -686,6 +767,7 @@ class AdminViewModel @Inject constructor(
                     it.copy(auditEntries = emptyList(), isLoadingAudit = false, auditTotal = 0, hasMoreAuditPages = false)
                 }
             } catch (e: Exception) {
+                rethrowIfCancelled(e)
                 _uiState.update {
                     it.copy(
                         isLoadingAudit = false,
@@ -930,17 +1012,19 @@ class AdminViewModel @Inject constructor(
     // ---- Custom Fields ----
 
     fun loadCustomFields() {
-        viewModelScope.launch {
+        launchForHub {
             _uiState.update { it.copy(isLoadingFields = true, fieldsError = null) }
             try {
-                // `/api/settings/custom-fields`, not `/api/admin/custom-fields` (#1149).
+                // `settings/custom-fields`, not `/api/admin/custom-fields` (#1149), under the
+                // hub: a hub admin with no deployment role reads the fields there (#4309).
                 val response = apiService.request<CustomFieldsResponse>(
-                    "GET", "/api/settings/custom-fields",
+                    "GET", apiService.activeHubPath("/api/settings/custom-fields"),
                 )
                 _uiState.update {
                     it.copy(customFields = response.fields, isLoadingFields = false)
                 }
             } catch (e: Exception) {
+                rethrowIfCancelled(e)
                 _uiState.update {
                     it.copy(isLoadingFields = false, fieldsError = e.message ?: "Failed to load fields")
                 }
@@ -966,15 +1050,13 @@ class AdminViewModel @Inject constructor(
                 it.copy(showCreateFieldDialog = false, editingField = null, fieldsError = null, fieldsSaved = false)
             }
             try {
-                val currentFields = _uiState.value.customFields.toMutableList()
-                val existingIndex = currentFields.indexOfFirst { it.id == field.id }
-                if (existingIndex >= 0) {
-                    currentFields[existingIndex] = field
-                } else {
-                    currentFields.add(field)
+                changeCustomFields { current ->
+                    if (current.none { it.id == field.id }) {
+                        current + field
+                    } else {
+                        current.map { if (it.id == field.id) field else it }
+                    }
                 }
-                val request = UpdateCustomFieldsRequest(fields = currentFields)
-                apiService.requestNoContent("PUT", "/api/settings/custom-fields", request)
                 _uiState.update { it.copy(fieldsSaved = true) }
                 loadCustomFields()
             } catch (e: Exception) {
@@ -990,9 +1072,7 @@ class AdminViewModel @Inject constructor(
         viewModelScope.launch {
             _uiState.update { it.copy(fieldsError = null, fieldsSaved = false) }
             try {
-                val updatedFields = _uiState.value.customFields.filter { it.id != fieldId }
-                val request = UpdateCustomFieldsRequest(fields = updatedFields)
-                apiService.requestNoContent("PUT", "/api/settings/custom-fields", request)
+                changeCustomFields { current -> current.filter { it.id != fieldId } }
                 _uiState.update { it.copy(fieldsSaved = true) }
                 loadCustomFields()
             } catch (e: Exception) {
@@ -1001,6 +1081,20 @@ class AdminViewModel @Inject constructor(
                 }
             }
         }
+    }
+
+    /**
+     * The custom fields are the deployment's, and `PUT` replaces them all, so a change is made to
+     * a fresh read of the route that is written: never to a list a hub's permissions filtered or
+     * a failed load left empty.
+     */
+    private suspend fun changeCustomFields(change: (List<CustomFieldDef>) -> List<CustomFieldDef>) {
+        val current = apiService.request<CustomFieldsResponse>("GET", "/api/settings/custom-fields").fields
+        apiService.requestNoContent(
+            "PUT",
+            "/api/settings/custom-fields",
+            UpdateCustomFieldsRequest(fields = change(current)),
+        )
     }
 
     // ---- Admin Shift Management ----
@@ -1381,8 +1475,8 @@ class AdminViewModel @Inject constructor(
     /**
      * Load the configured telephony provider.
      *
-     * `GET /api/settings/telephony-provider` — the path the server mounts and
-     * the one the desktop client reads. `/api/settings/telephony` has never
+     * `GET /api/hubs/{id}/settings/telephony-provider` — the browsed hub's own
+     * provider, as the desktop client reads it. `/api/settings/telephony` has never
      * existed and answers 404 on every verb, so this screen showed an empty
      * form however the hub was configured (#1724).
      *
@@ -1390,14 +1484,16 @@ class AdminViewModel @Inject constructor(
      * which is the empty form and not an error.
      */
     fun loadTelephonySettings() {
-        viewModelScope.launch {
+        launchForHub {
             _uiState.update { it.copy(isLoadingTelephony = true, telephonyError = null) }
             try {
+                val hubId = apiService.activeHubIdOrThrow()
                 val stored = apiService.request<TelephonyProviderConfig?>(
-                    "GET", "/api/settings/telephony-provider",
+                    "GET", apiService.hubPath(hubId, "/api/settings/telephony-provider"),
                 )
-                _uiState.update { it.applying(stored).copy(isLoadingTelephony = false) }
+                _uiState.update { it.applying(stored).copy(isLoadingTelephony = false, telephonyHubId = hubId) }
             } catch (e: Exception) {
+                rethrowIfCancelled(e)
                 _uiState.update {
                     it.copy(
                         isLoadingTelephony = false,
@@ -1427,7 +1523,7 @@ class AdminViewModel @Inject constructor(
     /**
      * Save the telephony provider.
      *
-     * `POST /api/provider-setup/configure`, which is the only write path for a
+     * `POST /api/hubs/{id}/provider-setup/configure`, which is the only write path for a
      * provider: `PATCH /api/settings/telephony-provider` is mounted but answers
      * 400 "updateTelephonyProvider is deprecated — use POST
      * /provider-setup/configure which encrypts credentials at rest". The
@@ -1439,17 +1535,20 @@ class AdminViewModel @Inject constructor(
      * a credential was accepted.
      */
     fun saveTelephonySettings() {
-        viewModelScope.launch {
-            _uiState.update { it.copy(telephonyError = null) }
+        val state = _uiState.value
+        val hubId = saveTarget(state.telephonyHubId) ?: return _uiState.update {
+            it.copy(telephonyError = it.telephonyError ?: "Failed to save telephony settings")
+        }
+        _uiState.update { it.copy(telephonyError = null) }
+        launchForHub {
             try {
-                val state = _uiState.value
                 val credentials = buildMap {
                     if (state.telephonyAccountSid.isNotEmpty()) put("accountSid", state.telephonyAccountSid)
                     if (state.telephonyAuthToken.isNotEmpty()) put("authToken", state.telephonyAuthToken)
                 }
                 apiService.requestNoContent(
                     "POST",
-                    "/api/provider-setup/configure",
+                    apiService.hubPath(hubId, "/api/provider-setup/configure"),
                     ConfigureProviderRequest(
                         provider = state.telephonyProvider,
                         credentials = credentials.ifEmpty { null },
@@ -1457,10 +1556,11 @@ class AdminViewModel @Inject constructor(
                     ),
                 )
                 val stored = apiService.request<TelephonyProviderConfig?>(
-                    "GET", "/api/settings/telephony-provider",
+                    "GET", apiService.hubPath(hubId, "/api/settings/telephony-provider"),
                 )
                 _uiState.update { it.applying(stored) }
             } catch (e: Exception) {
+                rethrowIfCancelled(e)
                 _uiState.update {
                     it.copy(telephonyError = e.message ?: "Failed to save telephony settings")
                 }
@@ -1471,14 +1571,16 @@ class AdminViewModel @Inject constructor(
     // ---- Call Settings ----
 
     fun loadCallSettings() {
-        viewModelScope.launch {
+        launchForHub {
             _uiState.update { it.copy(isLoadingCallSettings = true, callSettingsError = null) }
             try {
+                val hubId = apiService.activeHubIdOrThrow()
                 val stored = apiService.request<CallSettings>(
-                    "GET", "/api/settings/call",
+                    "GET", apiService.hubPath(hubId, "/api/settings/call"),
                 )
-                _uiState.update { it.applying(stored).copy(isLoadingCallSettings = false) }
+                _uiState.update { it.applying(stored).copy(isLoadingCallSettings = false, callSettingsHubId = hubId) }
             } catch (e: Exception) {
+                rethrowIfCancelled(e)
                 _uiState.update {
                     it.copy(
                         isLoadingCallSettings = false,
@@ -1507,13 +1609,16 @@ class AdminViewModel @Inject constructor(
      * is applied back onto the sliders.
      */
     fun saveCallSettings() {
-        viewModelScope.launch {
-            _uiState.update { it.copy(callSettingsError = null) }
+        val state = _uiState.value
+        val hubId = saveTarget(state.callSettingsHubId) ?: return _uiState.update {
+            it.copy(callSettingsError = it.callSettingsError ?: "Failed to save call settings")
+        }
+        _uiState.update { it.copy(callSettingsError = null) }
+        launchForHub {
             try {
-                val state = _uiState.value
                 val stored = apiService.request<CallSettings>(
                     "PATCH",
-                    "/api/settings/call",
+                    apiService.hubPath(hubId, "/api/settings/call"),
                     CallSettings(
                         queueTimeoutSeconds = state.queueTimeoutSeconds,
                         voicemailMaxSeconds = state.voicemailMaxSeconds,
@@ -1521,6 +1626,7 @@ class AdminViewModel @Inject constructor(
                 )
                 _uiState.update { it.applying(stored) }
             } catch (e: Exception) {
+                rethrowIfCancelled(e)
                 _uiState.update {
                     it.copy(callSettingsError = e.message ?: "Failed to save call settings")
                 }
@@ -1531,19 +1637,22 @@ class AdminViewModel @Inject constructor(
     // ---- IVR Languages ----
 
     fun loadIvrLanguages() {
-        viewModelScope.launch {
+        launchForHub {
             _uiState.update { it.copy(isLoadingIvrLanguages = true, ivrLanguagesError = null) }
             try {
+                val hubId = apiService.activeHubIdOrThrow()
                 val stored = apiService.request<IvrLanguages>(
-                    "GET", "/api/settings/ivr-languages",
+                    "GET", apiService.hubPath(hubId, "/api/settings/ivr-languages"),
                 )
                 _uiState.update {
                     it.copy(
                         ivrEnabledLanguages = stored.enabledLanguages,
+                        ivrHubId = hubId,
                         isLoadingIvrLanguages = false,
                     )
                 }
             } catch (e: Exception) {
+                rethrowIfCancelled(e)
                 _uiState.update {
                     it.copy(
                         isLoadingIvrLanguages = false,
@@ -1582,16 +1691,21 @@ class AdminViewModel @Inject constructor(
      * and answers with what it stored, so the response is applied back.
      */
     fun saveIvrLanguages() {
-        viewModelScope.launch {
-            _uiState.update { it.copy(ivrLanguagesError = null) }
+        val state = _uiState.value
+        val hubId = saveTarget(state.ivrHubId) ?: return _uiState.update {
+            it.copy(ivrLanguagesError = it.ivrLanguagesError ?: "Failed to save IVR languages")
+        }
+        _uiState.update { it.copy(ivrLanguagesError = null) }
+        launchForHub {
             try {
                 val stored = apiService.request<IvrLanguages>(
                     "PATCH",
-                    "/api/settings/ivr-languages",
-                    IvrLanguages(enabledLanguages = _uiState.value.ivrEnabledLanguages),
+                    apiService.hubPath(hubId, "/api/settings/ivr-languages"),
+                    IvrLanguages(enabledLanguages = state.ivrEnabledLanguages),
                 )
                 _uiState.update { it.copy(ivrEnabledLanguages = stored.enabledLanguages) }
             } catch (e: Exception) {
+                rethrowIfCancelled(e)
                 _uiState.update {
                     it.copy(ivrLanguagesError = e.message ?: "Failed to save IVR languages")
                 }
@@ -1602,14 +1716,16 @@ class AdminViewModel @Inject constructor(
     // ---- Spam Settings ----
 
     fun loadSpamSettings() {
-        viewModelScope.launch {
+        launchForHub {
             _uiState.update { it.copy(isLoadingSpamSettings = true, spamSettingsError = null) }
             try {
+                val hubId = apiService.activeHubIdOrThrow()
                 val stored = apiService.request<SpamSettings>(
-                    "GET", "/api/settings/spam",
+                    "GET", apiService.hubPath(hubId, "/api/settings/spam"),
                 )
-                _uiState.update { it.applying(stored).copy(isLoadingSpamSettings = false) }
+                _uiState.update { it.applying(stored).copy(isLoadingSpamSettings = false, spamHubId = hubId) }
             } catch (e: Exception) {
+                rethrowIfCancelled(e)
                 _uiState.update {
                     it.copy(
                         isLoadingSpamSettings = false,
@@ -1644,13 +1760,16 @@ class AdminViewModel @Inject constructor(
      * they are applied back onto the controls.
      */
     fun saveSpamSettings() {
-        viewModelScope.launch {
-            _uiState.update { it.copy(spamSettingsError = null) }
+        val state = _uiState.value
+        val hubId = saveTarget(state.spamHubId) ?: return _uiState.update {
+            it.copy(spamSettingsError = it.spamSettingsError ?: "Failed to save spam settings")
+        }
+        _uiState.update { it.copy(spamSettingsError = null) }
+        launchForHub {
             try {
-                val state = _uiState.value
                 val stored = apiService.request<SpamSettings>(
                     "PATCH",
-                    "/api/settings/spam",
+                    apiService.hubPath(hubId, "/api/settings/spam"),
                     SpamSettings(
                         blockDurationMinutes = state.blockDurationMinutes,
                         maxCallsPerMinute = state.maxCallsPerMinute,
@@ -1663,6 +1782,7 @@ class AdminViewModel @Inject constructor(
                 )
                 _uiState.update { it.applying(stored) }
             } catch (e: Exception) {
+                rethrowIfCancelled(e)
                 _uiState.update {
                     it.copy(spamSettingsError = e.message ?: "Failed to save spam settings")
                 }

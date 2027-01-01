@@ -142,6 +142,8 @@ class AdminBansAndFieldsRoutesTest {
                 bans.removeAll { it.getValue("phoneHash").jsonPrimitive.content == call.params["phoneHash"] }
                 json("""{"ok":true}""")
             },
+            // Read under the hub; written to the deployment's route from a fresh read of it.
+            Route("GET", "/api/hubs/:hubId/settings/custom-fields") { json("""{"fields":$fields}""") },
             Route("GET", "/api/settings/custom-fields") { json("""{"fields":$fields}""") },
             Route("PUT", "/api/settings/custom-fields") { call ->
                 val body = Json.parseToJsonElement(call.body).jsonObject
