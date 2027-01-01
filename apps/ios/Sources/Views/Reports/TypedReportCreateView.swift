@@ -1045,7 +1045,7 @@ struct TypedReportCreateView: View {
             templateId: nil, templateVersion: nil, closedStatuses: nil,
             createdAt: nil, updatedAt: nil
         ),
-        onSubmit: { _, _ in true }
+        onSubmit: { _, _ in }
     )
 }
 #endif
