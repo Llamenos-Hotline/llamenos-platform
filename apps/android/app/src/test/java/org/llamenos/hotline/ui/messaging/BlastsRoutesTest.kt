@@ -23,6 +23,7 @@ import org.llamenos.hotline.MountedRoutes
 import org.llamenos.hotline.MountedRoutes.Companion.json
 import org.llamenos.hotline.MountedRoutes.Route
 import org.llamenos.hotline.MountedServer
+import org.llamenos.protocol.BlastStatus
 import java.time.Instant
 
 /**
@@ -115,7 +116,7 @@ class BlastsRoutesTest {
         val blast = state.blasts.single()
         assertEquals("Multi-language", blast.name)
         assertEquals("Hola", blast.messagePreview)
-        assertEquals("sent", blast.status)
+        assertEquals(BlastStatus.Sent, blast.status)
         assertTrue(routes.seen().contains("GET /api/hubs/hub-a/blasts"))
     }
 
@@ -138,7 +139,7 @@ class BlastsRoutesTest {
         val listed = state.blasts.single()
         assertEquals("Shift update", listed.name)
         assertEquals("Evening shift starts at 6", listed.messagePreview)
-        assertEquals("sending", listed.status)
+        assertEquals(BlastStatus.Sending, listed.status)
     }
 
     @Test
@@ -150,12 +151,12 @@ class BlastsRoutesTest {
         advanceUntilIdle()
 
         assertTrue(routes.seen().none { it.endsWith("/send") })
-        assertEquals("draft", vm.uiState.value.blasts.single().status)
+        assertEquals(BlastStatus.Draft, vm.uiState.value.blasts.single().status)
 
         vm.sendBlast("blast-1")
         advanceUntilIdle()
 
-        assertEquals("sending", vm.uiState.value.blasts.single().status)
+        assertEquals(BlastStatus.Sending, vm.uiState.value.blasts.single().status)
     }
 
     @Test
@@ -174,7 +175,7 @@ class BlastsRoutesTest {
         val state = vm.uiState.value
         assertNull(state.error)
         val listed = state.blasts.single()
-        assertEquals("scheduled", listed.status)
+        assertEquals(BlastStatus.Scheduled, listed.status)
         assertEquals("2031-03-04T15:00:00Z", listed.scheduledAt)
     }
 
