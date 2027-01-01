@@ -396,11 +396,32 @@ The signal-notifier sidecar (`--profile signal`) has been hardened with:
 | Feature | Configuration |
 |---------|--------------|
 | **Database** | PostgreSQL (migrated from SQLite) — auto-creates `signal_contacts` and `signal_audit_log` tables, in its own schema under its own role |
-| **Rate limiting** | Sliding window per-IP: `/register-client` 10 req/60s, `/notify` 120 req/60s, `/confirm`, `/unregister` and `/check` 100 req/60s. `/match` 60 req/60s in total |
+| **Rate limiting** | Sliding window per-IP: `/register-client` 20 req/60s (a registration makes two), `/notify` 120 req/60s, `/confirm`, `/unregister` and `/check` 100 req/60s. `/match` 60 req/60s in total |
 | **Audit logging** | All actions (register, unregister, match, notify, notify_failed, rate_limited) logged to `signal_audit_log` with indexed `created_at` and `identifier_hash` |
 | **Auth** | Timing-safe bearer token comparison; supports token rotation (current + previous key for zero-downtime rotation) |
 | **Registration** | HMAC-verified registration tokens with expiry check |
 | **Request size** | Bodies over 32 KB are refused (1 MB for `/match`), and identifiers over 256 characters |
+
+**What is reachable from outside.** One path: `/notifier/register-client` on your domain, where clients register a Signal username. Caddy sends it straight to the sidecar, past the app, and answers 404 for anything else under `/notifier`.
+
+- **Docker Compose** does this for you. Caddy and the sidecar share a network of their own, `notifier-edge`. The sidecar believes the client address Caddy forwards, and only from that network. Never attach the app to it. Set `NOTIFIER_EDGE_SUBNET` if its default, `172.30.253.0/28`, is already used on the host.
+- **Ansible and Helm** deploy no sidecar. The Ansible Caddy answers 404 under `/notifier`. The Helm ingress passes it to the app, which has no such route.
+- **With your own proxy, or a sidecar you run yourself:** send exactly that path to the sidecar as `/api/register-client`, and refuse the rest of `/notifier`. With the Ansible Caddy, replace the `handle /notifier*` block in its `caddy.j2`. In Caddy:
+
+  ```caddyfile
+  handle /notifier/register-client {
+      rewrite * /api/register-client
+      reverse_proxy <sidecar>:3100
+  }
+  handle /notifier* {
+      respond 404
+  }
+  ```
+
+  Never let the path fall through to the app: that would hand it the usernames this design keeps from it. Put the proxy and the sidecar on a network the app is not on. Then set `SIGNAL_NOTIFIER_TRUSTED_PROXIES` to your proxy's address and `SIGNAL_NOTIFIER_TRUSTED_PROXY_HEADER` to the header it overwrites. Without them every client shares one rate limit.
+- **Never publish the sidecar's port.**
+
+To check a throwaway Compose stack, run `deploy/docker/tests/notifier-route/run.sh <project>`; its header says what it needs.
 
 Users' Signal usernames are encrypted at rest, and hashed for the app, under keys derived from `SIGNAL_NOTIFIER_AT_REST_SECRET`. Never give that secret to the app: it is what keeps the usernames from being recovered from what the app stores. The sidecar checks at startup that it can open its stored contacts, and refuses to start with the wrong secret. To change the secret, set the old value as `SIGNAL_NOTIFIER_AT_REST_SECRET_PREVIOUS`.
 
