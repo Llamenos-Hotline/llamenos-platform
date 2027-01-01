@@ -6,7 +6,7 @@ import XCTest
 /// one minted for that action on that row (#2540, #2575).
 ///
 /// What the compiler already guarantees — there is no argument-less form of `removeBan`,
-/// `removePlatformBan`, `deleteField`, `deleteReportCategory`, `deleteOverride` or
+/// `removePlatformBan`, `deleteField`, `deleteReportCategory`, `deleteShift`, `deleteOverride` or
 /// `deleteRingGroup`, and `DeletionConfirmed.init` is `fileprivate` to the file whose alert
 /// button mints it — is not retested here. What is tested is the runtime half: a confirmation
 /// minted for another row, or for another action, sends nothing; and the one minted for the

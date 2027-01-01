@@ -1610,7 +1610,7 @@
       "since": "Clocked in since {{time}}",
       "title": "Active Volunteers"
     },
-    "assignUsers": "Assign Volunteers",
+    "assignUsers": "ፈቃደኞችን መድብ",
     "availability": {
       "create": "Add Availability Block",
       "delete": "Remove Availability Block",
