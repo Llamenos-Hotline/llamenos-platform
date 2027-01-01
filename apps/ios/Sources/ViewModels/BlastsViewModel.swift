@@ -74,15 +74,17 @@ final class BlastsViewModel {
 
     func loadBlasts() async {
         let hubId = apiService.activeHubId
-        if hubId != loadedHubId {
-            loadedHubId = hubId
+        if let loadedHubId, loadedHubId != hubId {
+            // Another hub's rows and messages go. The first read has none to drop, and
+            // must not clear what a send that ran before it had to say.
             blasts = []
             subscriberStats = nil
             actionError = nil
             confirmation = nil
-        } else if isLoading {
+        } else if isLoading && loadedHubId == hubId {
             return
         }
+        loadedHubId = hubId
         isLoading = true
         errorMessage = nil
 

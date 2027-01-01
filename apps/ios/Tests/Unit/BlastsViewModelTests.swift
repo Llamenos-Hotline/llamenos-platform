@@ -201,16 +201,14 @@ final class BlastsViewModelTests: XCTestCase {
 
     func testSchedulingIsOneCreateCallCarryingTheTime() async throws {
         let viewModel = try makeViewModel()
+        let time = Date(timeIntervalSince1970: 1_900_000_000)
 
-        let scheduled = await viewModel.schedule(
-            name: "Later", message: "See you then", channels: [.sms],
-            at: Date(timeIntervalSince1970: 1_900_000_000)
-        )
+        let scheduled = await viewModel.schedule(name: "Later", message: "See you then", channels: [.sms], at: time)
 
         XCTAssertTrue(scheduled)
         XCTAssertEqual(writes, ["POST /api/hubs/hub-a/blasts"])
         let body = BlastServerURLProtocol.change { $0.createBodies.first }
-        XCTAssertEqual(body?["scheduledAt"] as? String, "2030-03-17T17:46:40Z")
+        XCTAssertEqual((body?["scheduledAt"] as? String).flatMap(WireDate.parse), time)
         XCTAssertEqual(viewModel.blasts.map(\.status), [.scheduled])
     }
 
