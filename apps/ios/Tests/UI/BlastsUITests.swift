@@ -36,6 +36,122 @@ final class BlastsUITests: BaseUITest {
         XCTAssertTrue(find("blast-name-input").waitForExistence(timeout: 5), "The create sheet should open")
     }
 
+    /// The hub's blasts as the server holds them.
+    private func serverBlasts(hubId: String, file: StaticString = #filePath, line: UInt = #line) -> [[String: Any]] {
+        guard let data = TestAdminAPI.send("GET", "/api/hubs/\(hubId)/blasts", baseURL: testHubURL, file: file, line: line),
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let blasts = object["blasts"] as? [[String: Any]]
+        else {
+            XCTFail("The server should answer with the hub's blasts", file: file, line: line)
+            return []
+        }
+        return blasts
+    }
+
+    /// Open the create sheet and give the blast a name and a message.
+    private func composeBlast(named name: String) {
+        openCreateSheet()
+        typeText(name, into: find("blast-name-input"))
+        typeText("Rally moved to 6pm", into: find("blast-message-input"))
+    }
+
+    /// Tap Send Now and wait for the question it has to ask first.
+    private func askToSend() -> XCUIElement {
+        tapWhenSettled(scrollToVisible("blast-send-button"))
+        let confirmation = app.alerts.firstMatch
+        XCTAssertTrue(confirmation.waitForExistence(timeout: Self.eventBackstop), "Send Now should ask before it sends")
+        return confirmation
+    }
+
+    // MARK: - Scenario: Send Now sends after a confirmation
+
+    func testSendNowConfirmsTheAudienceThenSends() {
+        var hubId = ""
+        let name = "Send \(UUID().uuidString.prefix(8))"
+        var confirmation: XCUIElement!
+        given("I have composed a blast on a hub with no subscribers") {
+            hubId = launchOnFreshHub()
+            composeBlast(named: name)
+        }
+        when("I tap Send Now") {
+            confirmation = askToSend()
+        }
+        then("I am told how many it reaches before anything is stored") {
+            let audience = String(format: appString("blast_recipient_count"), "0")
+            XCTAssertTrue(
+                confirmation.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", audience)).firstMatch.exists,
+                "The confirmation should name the audience size"
+            )
+            XCTAssertEqual(serverBlasts(hubId: hubId).count, 0, "Nothing is stored before the admin confirms")
+        }
+        and("confirming sends it, and the list shows it sending") {
+            confirmation.buttons[appString("blast_send_now")].tap()
+            XCTAssertTrue(find("blast-name-input").waitForNonExistence(timeout: Self.eventBackstop), "The sheet should close")
+
+            let blasts = serverBlasts(hubId: hubId)
+            XCTAssertEqual(blasts.compactMap { $0["name"] as? String }, [name])
+            let status = blasts.first?["status"] as? String
+            // With nobody to deliver to, the delivery worker may already have finished it.
+            XCTAssertTrue(status == "sending" || status == "sent", "The blast should have been sent, not saved: \(status ?? "nil")")
+            let badge = find("blast-status-\(blasts.first?["id"] as? String ?? "")")
+            XCTAssertTrue(badge.waitForExistence(timeout: Self.eventBackstop))
+            XCTAssertTrue(badge.label.contains(appString("blast_status_sending")), "Shown as: \(badge.label)")
+        }
+    }
+
+    // MARK: - Scenario: Scheduling is part of the create call
+
+    func testScheduledBlastIsListedAsScheduled() {
+        var hubId = ""
+        given("I have composed a blast") {
+            hubId = launchOnFreshHub()
+            composeBlast(named: "Later \(UUID().uuidString.prefix(8))")
+        }
+        when("I schedule it for the offered time") {
+            tapWhenSettled(scrollToVisible("blast-schedule-button"))
+            tapWhenSettled(scrollToVisible("blast-confirm-schedule"))
+        }
+        then("the sheet closes and the blast is scheduled, not sent") {
+            XCTAssertTrue(find("blast-name-input").waitForNonExistence(timeout: Self.eventBackstop), "The sheet should close")
+            let blast = serverBlasts(hubId: hubId).first
+            XCTAssertEqual(blast?["status"] as? String, "scheduled")
+            XCTAssertNotNil(blast?["scheduledAt"] as? String)
+            XCTAssertTrue(find("blast-scheduled-at-\(blast?["id"] as? String ?? "")").waitForExistence(timeout: Self.eventBackstop))
+        }
+    }
+
+    // MARK: - Scenario: A refused send is shown
+
+    func testRefusedSendIsShownAndKeepsTheDraft() {
+        var hubId = ""
+        let name = "Refused \(UUID().uuidString.prefix(8))"
+        given("a hub that has already sent all the blasts it may today") {
+            hubId = launchOnFreshHub()
+            TestAdminAPI.send("PATCH", "/api/hubs/\(hubId)/blasts/settings", ["maxBlastsPerDay": 1], baseURL: testHubURL)
+            let first = TestAdminAPI.send(
+                "POST", "/api/hubs/\(hubId)/blasts",
+                ["name": "First", "content": ["body": "Hello"], "channels": ["sms"]], baseURL: testHubURL
+            )
+            let envelope = first.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+            let id = (envelope?["blast"] as? [String: Any])?["id"] as? String ?? ""
+            TestAdminAPI.send("POST", "/api/hubs/\(hubId)/blasts/\(id)/send", baseURL: testHubURL)
+        }
+        when("I send another and confirm") {
+            composeBlast(named: name)
+            askToSend().buttons[appString("blast_send_now")].tap()
+        }
+        then("I am told it was saved and not sent") {
+            let failure = find("blast-action-error")
+            XCTAssertTrue(failure.waitForExistence(timeout: Self.eventBackstop), "A refused send must be shown")
+            XCTAssertTrue(
+                failure.label.contains(appString("blast_error_daily_limit")),
+                "The refusal should say why: \(failure.label)"
+            )
+            let draft = serverBlasts(hubId: hubId).first { $0["name"] as? String == name }
+            XCTAssertEqual(draft?["status"] as? String, "draft")
+        }
+    }
+
     // MARK: - Scenario: Blasts quick action visible for admin
 
     func testBlastsQuickActionVisibleForAdmin() {
