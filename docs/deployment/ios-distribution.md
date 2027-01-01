@@ -127,7 +127,9 @@ fastlane does not build, archive or sign anything, and there is no `match`
    different file, or a digest that does not match stops the lane with an error and
    nothing is sent to Apple. `IPA_PATH` may be set instead of `ipa:`.
 
-`bundle exec fastlane lanes` lists what exists: `beta`, `release` and `screenshots`.
+`bundle exec fastlane lanes` lists what exists: `beta` and `release`.
+Screenshots are not a lane: `ScreenshotAuditTests` takes them and
+`scripts/extract-ios-screenshots.sh` copies them out (its header has the command).
 
 ## Notification service extension (#747)
 
