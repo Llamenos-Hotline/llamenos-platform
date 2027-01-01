@@ -132,8 +132,11 @@ final class OfflineQueueTests: XCTestCase {
 
     func testTheQueueRefusesEveryRealtimeAndIrreversibleRouteWhoeverEnqueuesIt() {
         for pattern in OfflineQueue.neverQueuedRealtimePaths + OfflineQueue.neverQueuedIrreversiblePaths {
-            let route = pattern.replacingOccurrences(of: "*", with: "x")
-            for path in [route, "/api" + route + "/more", "/api/hubs/hub-1" + route, "/api" + route + "?hub=h1"] {
+            // A pattern ending in `$` names the route itself, and nothing below it.
+            let exact = pattern.hasSuffix("$")
+            let route = pattern.replacingOccurrences(of: "*", with: "x").replacingOccurrences(of: "$", with: "")
+            XCTAssertEqual(OfflineQueue.isNeverQueued("/api" + route + "/more"), !exact, pattern)
+            for path in [route, "/api/hubs/hub-1" + route, "/api" + route + "?hub=h1"] {
                 XCTAssertNil(queue.enqueue(path: path, method: "POST", body: "{}"), path)
                 XCTAssertFalse(OfflineQueue.isQueueable(path: path, method: "DELETE"), path)
             }
@@ -149,6 +152,9 @@ final class OfflineQueueTests: XCTestCase {
             "/api/hubs/h1/retention", "/api/hubs/h1/blasts/b1/send", "/api/hubs/h1/records/r1/notify-contacts",
             "/api/hubs/h1/settings/roles/role-1", "/api/hubs/h1/teams/t1/members", "/api/invites",
             "/api/hubs/h1/blasts", "/api/hubs/h1/records/r1/assign",
+            "/api/hubs/h1/conversations/c1", "/api/hubs/h1/provider-setup/phone-numbers/provision",
+            "/api/provider-setup/configure", "/api/provider-setup/a2p/brand", "/api/provider-setup/signal/register",
+            "/api/hubs/h1/onboard/sub-account",
         ]
         for path in held { XCTAssertTrue(OfflineQueue.isNeverQueued(path), path) }
         let queued = [
@@ -275,10 +281,10 @@ final class OfflineQueueTests: XCTestCase {
         let write = Task {
             let _: OkResponse = try await gatedAPI.request(method: "POST", path: "/api/notes", rawBody: Data(#"{"n":1}"#.utf8))
         }
-        let arrived = await Task.detached { GatedReplayURLProtocol.firstRequestArrived.wait(timeout: .now() + 10) }.value
+        let arrived = await Task.detached { GatedReplayURLProtocol.heldRequestArrived.wait(timeout: .now() + 10) }.value
         XCTAssertEqual(arrived, .success, "the write was never sent")
         let outcome = Result { try meanwhile(gatedQueue) }
-        GatedReplayURLProtocol.releaseFirstRequest.signal()
+        GatedReplayURLProtocol.releaseHeldRequest.signal()
         do {
             try await write.value
             XCTFail("the write was answered")
@@ -295,9 +301,16 @@ final class OfflineQueueTests: XCTestCase {
         await refusingQueue.replay()
         refusingQueue.enqueue(path: "/api/messages", method: "POST", body: #"{"marker":"queued-marker"}"#)
 
-        let saved = try XCTUnwrap(String(data: Data(contentsOf: OfflineQueue.fileURL), encoding: .utf8))
-        for plaintext in ["marker", "/api/", "notes", "messages"] {
-            XCTAssertFalse(saved.contains(plaintext), "\(plaintext) is readable in the saved queue")
+        let saved = try Data(contentsOf: OfflineQueue.fileURL)
+        let file = try XCTUnwrap(JSONSerialization.jsonObject(with: saved) as? [String: String])
+        XCTAssertEqual(Set(file.keys), ["identity", "sealed"], "nothing else is saved in the clear")
+        // The file holds the sealed bytes as base64, which hides the plaintext whether or not it
+        // is sealed: what has to be unreadable is the bytes themselves.
+        let sealed = try XCTUnwrap(Data(base64Encoded: XCTUnwrap(file["sealed"])))
+        let opened = try crypto.openOfflineQueue(sealed)
+        for plaintext in ["refused-marker", "queued-marker", "notes", "messages"] {
+            XCTAssertNil(sealed.range(of: Data(plaintext.utf8)), "\(plaintext) is readable in the saved queue")
+            XCTAssertNotNil(opened.range(of: Data(plaintext.utf8)), "\(plaintext) is not in the opened queue")
         }
         let onDisk = try FileManager.default.contentsOfDirectory(atPath: OfflineQueue.directory.path)
         XCTAssertEqual(onDisk, [OfflineQueue.fileURL.lastPathComponent], "nothing is written beside the sealed file")
@@ -476,18 +489,55 @@ final class OfflineQueueTests: XCTestCase {
         gatedQueue.enqueue(path: "/api/notes", method: "POST", body: #"{"n":2}"#)
 
         let replay = Task { await gatedQueue.replay() }
-        let arrived = await Task.detached { GatedReplayURLProtocol.firstRequestArrived.wait(timeout: .now() + 10) }.value
+        let arrived = await Task.detached { GatedReplayURLProtocol.heldRequestArrived.wait(timeout: .now() + 10) }.value
         XCTAssertEqual(arrived, .success, "replay() never sent the first queued operation")
 
         // The user logs out while that request is in flight.
         gatedQueue.clear()
-        GatedReplayURLProtocol.releaseFirstRequest.signal()
+        GatedReplayURLProtocol.releaseHeldRequest.signal()
         await replay.value
 
         XCTAssertEqual(GatedReplayURLProtocol.requestCount(), 1, "an operation cleared before its turn must not be sent")
         XCTAssertTrue(gatedQueue.getQueue().isEmpty, "replay() must not resurrect operations cleared while it ran")
         XCTAssertEqual(gatedQueue.pendingCount, 0)
         XCTAssertFalse(gatedQueue.isReplaying)
+    }
+
+    /// The app can die during a replay: what the server applied by then must not be sent again.
+    func testAnAppliedWriteIsGoneFromDiskBeforeTheNextOneIsSent() async throws {
+        let (gatedQueue, gatedAPI) = try makeGatedQueue(answering: 201, holdingRequest: 2)
+        gatedQueue.enqueue(path: "/api/notes", method: "POST", body: #"{"n":1}"#)
+        let second = try XCTUnwrap(gatedQueue.enqueue(path: "/api/notes", method: "POST", body: #"{"n":2}"#))
+
+        let replay = Task { await gatedQueue.replay() }
+        let arrived = await Task.detached { GatedReplayURLProtocol.heldRequestArrived.wait(timeout: .now() + 10) }.value
+        XCTAssertEqual(arrived, .success, "the second write was never sent")
+        // What a relaunch would find if the app died now.
+        let relaunched = OfflineQueue(apiService: gatedAPI).getQueue().map(\.id)
+        GatedReplayURLProtocol.releaseHeldRequest.signal()
+        await replay.value
+
+        XCTAssertEqual(relaunched, [second])
+        XCTAssertEqual(gatedQueue.pendingCount, 0)
+    }
+
+    /// Another identity signs in while a replay is out: its key must not seal what this one queued.
+    func testAReplayOvertakenByAnotherIdentityDoesNotSaveUnderItsKey() async throws {
+        let (gatedQueue, _) = try makeGatedQueue(answering: 201)
+        gatedQueue.enqueue(path: "/api/notes", method: "POST", body: #"{"n":1}"#)
+        gatedQueue.enqueue(path: "/api/notes", method: "POST", body: #"{"n":2}"#)
+        let saved = try Data(contentsOf: OfflineQueue.fileURL)
+
+        let replay = Task { await gatedQueue.replay() }
+        let arrived = await Task.detached { GatedReplayURLProtocol.heldRequestArrived.wait(timeout: .now() + 10) }.value
+        XCTAssertEqual(arrived, .success)
+        let signIn = Result { try crypto.generateDeviceKeys(deviceId: UUID().uuidString, pin: pin) }
+        GatedReplayURLProtocol.releaseHeldRequest.signal()
+        await replay.value
+        _ = try signIn.get()
+
+        XCTAssertEqual(GatedReplayURLProtocol.requestCount(), 1, "the second write must not be sent signed as someone else")
+        XCTAssertEqual(try Data(contentsOf: OfflineQueue.fileURL), saved)
     }
 
     // MARK: - Permanent refusals (#2208)
@@ -591,11 +641,11 @@ final class OfflineQueueTests: XCTestCase {
 
         gatedQueue.enqueue(path: "/api/notes", method: "POST", body: #"{"n":1}"#)
         let replay = Task { await gatedQueue.replay() }
-        let arrived = await Task.detached { GatedReplayURLProtocol.firstRequestArrived.wait(timeout: .now() + 10) }.value
+        let arrived = await Task.detached { GatedReplayURLProtocol.heldRequestArrived.wait(timeout: .now() + 10) }.value
         XCTAssertEqual(arrived, .success)
 
         gatedQueue.clear()
-        GatedReplayURLProtocol.releaseFirstRequest.signal()
+        GatedReplayURLProtocol.releaseHeldRequest.signal()
         await replay.value
 
         XCTAssertTrue(gatedQueue.rejected.isEmpty, "a late 400 must not put a logged-out user's write back on disk")
@@ -603,16 +653,18 @@ final class OfflineQueueTests: XCTestCase {
 
     // MARK: - Helpers
 
-    /// A queue whose first request is held until the test releases it, then fails with `error`,
-    /// or is answered 400.
-    private func makeGatedQueue(failingWith error: URLError? = nil) throws -> (OfflineQueue, APIService) {
+    /// A queue whose request number `held` is held until the test releases it. Every request
+    /// fails with `error`, or is answered with `status`.
+    private func makeGatedQueue(
+        failingWith error: URLError? = nil, answering status: Int = 400, holdingRequest held: Int = 1
+    ) throws -> (OfflineQueue, APIService) {
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [GatedReplayURLProtocol.self]
         let gatedAPI = APIService(cryptoService: crypto, hubContext: HubContext(), sessionConfiguration: config)
         try gatedAPI.configure(hubURLString: "https://offline-queue.test")
         let gatedQueue = OfflineQueue(apiService: gatedAPI)
         gatedQueue.clear()
-        GatedReplayURLProtocol.reset(failingWith: error)
+        GatedReplayURLProtocol.reset(failingWith: error, status: status, held: held)
         return (gatedQueue, gatedAPI)
     }
 
@@ -702,22 +754,26 @@ private final class StatusURLProtocol: URLProtocol {
 
 // MARK: - GatedReplayURLProtocol
 
-/// Holds the first request until the test releases it, then answers 400 — a permanent
-/// client error, which `replay()` moves to `rejected` (unless it was cleared meanwhile) — or
-/// fails with the network error it was given.
+/// Holds one request (the first, unless told otherwise) until the test releases it. Answers 400 —
+/// a permanent client error, which `replay()` moves to `rejected` (unless it was cleared
+/// meanwhile) — or the status it was given, or fails with the network error it was given.
 /// Registered per-session through `protocolClasses`, never globally.
 private final class GatedReplayURLProtocol: URLProtocol {
-    static let firstRequestArrived = DispatchSemaphore(value: 0)
-    static let releaseFirstRequest = DispatchSemaphore(value: 0)
+    static let heldRequestArrived = DispatchSemaphore(value: 0)
+    static let releaseHeldRequest = DispatchSemaphore(value: 0)
     private static let lock = NSLock()
     private static var count = 0
 
     private static var error: URLError?
+    private static var status = 400
+    private static var held = 1
 
-    static func reset(failingWith error: URLError? = nil) {
+    static func reset(failingWith error: URLError?, status: Int, held: Int) {
         lock.withLock {
             count = 0
             self.error = error
+            self.status = status
+            self.held = held
         }
     }
 
@@ -729,19 +785,19 @@ private final class GatedReplayURLProtocol: URLProtocol {
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
 
     override func startLoading() {
-        let ordinal = Self.lock.withLock { () -> Int in
+        let (isHeld, status) = Self.lock.withLock { () -> (Bool, Int) in
             Self.count += 1
-            return Self.count
+            return (Self.count == Self.held, Self.status)
         }
-        if ordinal == 1 {
-            Self.firstRequestArrived.signal()
-            Self.releaseFirstRequest.wait()
+        if isHeld {
+            Self.heldRequestArrived.signal()
+            Self.releaseHeldRequest.wait()
         }
         if let error = Self.lock.withLock({ Self.error }) {
             client?.urlProtocol(self, didFailWithError: error)
             return
         }
-        let response = HTTPURLResponse(url: request.url!, statusCode: 400, httpVersion: "HTTP/1.1", headerFields: nil)!
+        let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: "HTTP/1.1", headerFields: nil)!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: Data("{}".utf8))
         client?.urlProtocolDidFinishLoading(self)

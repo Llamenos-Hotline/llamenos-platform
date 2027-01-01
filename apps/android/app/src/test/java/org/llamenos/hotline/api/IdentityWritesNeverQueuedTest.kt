@@ -182,6 +182,12 @@ class IdentityWritesNeverQueuedTest {
             "PATCH" to "/api/hubs/hub-a/settings/roles/role-1",
             "POST" to "/api/invites",
             "POST" to "/api/hubs/hub-a/records/r1/assign",
+            "PATCH" to "/api/hubs/hub-a/conversations/c1",
+            "POST" to "/api/hubs/hub-a/provider-setup/phone-numbers/provision",
+            "POST" to "/api/provider-setup/configure",
+            "POST" to "/api/provider-setup/a2p/brand",
+            "POST" to "/api/provider-setup/signal/register",
+            "POST" to "/api/hubs/hub-a/onboard/sub-account",
         )
         for ((method, path) in writes) {
             dropTheConnection()
@@ -196,6 +202,7 @@ class IdentityWritesNeverQueuedTest {
         for (path in listOf(
             "/api/hubs/h1/bans", "/api/hubs/h1/shifts", "/api/hubs/h1/shifts/availability",
             "/api/hubs/h1/records/r1", "/api/hubs/h1/notes/n1",
+            "/api/conversations/c1/messages", "/api/hubs/h1/conversations/c1/messages",
         )) assertTrue(path, OfflineQueue.isQueueable(path, "POST"))
     }
 }
