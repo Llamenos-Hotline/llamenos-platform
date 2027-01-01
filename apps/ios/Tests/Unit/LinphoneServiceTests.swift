@@ -425,4 +425,53 @@ struct LinphoneServiceCoreTests {
         }
         #expect(svc.registrationForTesting(hubId: "hub-uuid-001") == nil)
     }
+
+    // MARK: - Removing the identity (#4295)
+
+    @Test func shutdownForgetsEveryAccountCredentialAndCall() throws {
+        let svc = LinphoneService()
+        try svc.initialize(hubContext: HubContext())
+        let token = try SipTokenFixture.token()
+        try svc.registerHubAccount(hubId: "hub-uuid-001", sipParams: token)
+        svc.handleVoipPush(pushRef: "push-ref", hubId: "hub-uuid-001")
+        #expect(svc.holdsIdentityForTesting)
+
+        svc.shutdown()
+
+        #expect(!svc.holdsIdentityForTesting)
+        #expect(svc.registrationForTesting(hubId: "hub-uuid-001") == nil)
+        #expect(svc.pushedCallHubIdForTesting("push-ref") == nil)
+        #expect(throws: LinphoneError.self, "nothing registers once the identity is gone") {
+            try svc.registerHubAccount(hubId: "hub-uuid-001", sipParams: token)
+        }
+    }
+
+    /// The next identity gets a clean Core: no account of the last one, and the trust anchor its
+    /// own credential carries is installed again.
+    @Test func restartStartsACleanCoreThatCanRegisterAgain() throws {
+        let svc = LinphoneService()
+        // The Core holds the context weakly, as the app's own outlives it.
+        let hubContext = HubContext()
+        try svc.initialize(hubContext: hubContext)
+        defer { svc.shutdown() }
+        let token = try SipTokenFixture.token()
+        try svc.registerHubAccount(hubId: "hub-uuid-001", sipParams: token)
+        svc.shutdown()
+
+        try svc.restart()
+
+        #expect(svc.coreConfigurationForTesting() != nil, "a Core is running again")
+        #expect(svc.registrationForTesting(hubId: "hub-uuid-001") == nil, "without the last identity's account")
+        try svc.registerHubAccount(hubId: "hub-uuid-002", sipParams: token)
+        #expect(svc.registrationForTesting(hubId: "hub-uuid-002")?.hasAuthInfo == true)
+        withExtendedLifetime(hubContext) {}
+    }
+
+    @Test func restartDoesNothingBeforeTheAppHasStartedACore() throws {
+        let svc = LinphoneService()
+
+        try svc.restart()
+
+        #expect(svc.coreConfigurationForTesting() == nil)
+    }
 }

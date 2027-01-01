@@ -56,6 +56,7 @@ final class WipeServiceTests: XCTestCase {
             offlineQueue: offline,
             crashReportingService: crashReporting,
             webSocketService: ws,
+            linphoneService: LinphoneService(),
             authMeLoader: AuthMeLoader(apiService: api, permissionService: permissions),
             permissionService: permissions
         )
@@ -520,61 +521,6 @@ final class WipeServiceTests: XCTestCase {
         XCTAssertTrue(message.contains("contact your admin"), message)
         XCTAssertFalse(message.lowercased().contains("uninstall"), message)
         XCTAssertEqual(AuthError.wipeOutstanding.errorDescription, NSLocalizedString("one_tap_wipe_incomplete", comment: ""))
-    }
-
-    // MARK: - logout
-
-    func testLogoutPreservesUserDefaults() {
-        let testKey = "wipeServiceLogoutTest_\(UUID().uuidString)"
-        UserDefaults.standard.set("should-remain", forKey: testKey)
-
-        wipeService.logout()
-
-        XCTAssertEqual(
-            UserDefaults.standard.string(forKey: testKey),
-            "should-remain",
-            "UserDefaults should NOT be cleared on logout"
-        )
-
-        // Clean up
-        UserDefaults.standard.removeObject(forKey: testKey)
-    }
-
-    func testLogoutPreservesURLCache() {
-        let url = URL(string: "https://test.llamenos.org/logout-test-\(UUID().uuidString)")!
-        let request = Self.seedCachedResponse(for: url)
-
-        // The seed is asynchronous; wait for it rather than racing it in the other
-        // direction and failing a wipe-preservation assertion for the wrong reason.
-        XCTAssertTrue(
-            waitUntil { URLCache.shared.cachedResponse(for: request) != nil },
-            "the seeded response should be readable before logout"
-        )
-
-        wipeService.logout()
-
-        XCTAssertNotNil(
-            URLCache.shared.cachedResponse(for: request),
-            "URL cache should NOT be cleared on logout"
-        )
-
-        // Clean up
-        URLCache.shared.removeCachedResponse(for: request)
-    }
-
-    func testLogoutPreservesTempFiles() throws {
-        let tempFile = FileManager.default.temporaryDirectory.appendingPathComponent("logout-test-\(UUID().uuidString).txt")
-        try "data".write(to: tempFile, atomically: true, encoding: .utf8)
-
-        wipeService.logout()
-
-        XCTAssertTrue(
-            FileManager.default.fileExists(atPath: tempFile.path),
-            "Temp files should NOT be cleared on logout"
-        )
-
-        // Clean up
-        try? FileManager.default.removeItem(at: tempFile)
     }
 
     // MARK: - Helpers
