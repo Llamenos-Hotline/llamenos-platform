@@ -56,7 +56,7 @@ private final class ShiftStubURLProtocol: URLProtocol {
         let key = "\(request.httpMethod ?? "GET") \(request.url?.path ?? "")"
         Self.lock.lock()
         Self.requested.append(key)
-        Self.bodies[key] = Self.read(request.httpBodyStream)
+        Self.bodies[key] = request.httpBody.map { String(decoding: $0, as: UTF8.self) } ?? Self.read(request.httpBodyStream)
         let canned = Self.responses[key]
         Self.lock.unlock()
 
