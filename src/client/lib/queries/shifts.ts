@@ -1,6 +1,7 @@
 import type { DeletionConfirmed } from '@/lib/admin-deletion'
 import { useMemo } from 'react'
 import { useMutation, useQueries, useQueryClient } from '@tanstack/react-query'
+import type { UpdateShiftBody } from '@protocol/schemas/shifts'
 import type { CreateShiftOverrideBody } from '@protocol/schemas/shift-override'
 import type { CreateAvailabilityBlockBody } from '@protocol/schemas/shift-availability'
 import {
@@ -211,7 +212,7 @@ export function useCreateShift() {
 export function useUpdateShift() {
   const queryClient = useQueryClient()
   return useMutation({
-    mutationFn: ({ id, data }: { id: string; data: Partial<Shift> }) => updateShift(id, data),
+    mutationFn: ({ id, data }: { id: string; data: UpdateShiftBody }) => updateShift(id, data),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: shiftKeys.list() })
       queryClient.invalidateQueries({ queryKey: shiftKeys.myStatus() })

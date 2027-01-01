@@ -96,6 +96,11 @@ export function shiftWallClock(now: Date, timeZone: string): { day: number; time
 type ShiftRow = typeof shifts.$inferSelect
 type ShiftInsert = Omit<typeof shifts.$inferInsert, 'id' | 'createdAt' | 'hubId' | 'createdBy'>
 type CallerContext = { callerPubkey: string; permissions: string[] }
+type ShiftUpdate = Partial<Pick<ShiftInsert, 'encryptedName' | 'startTime' | 'endTime' | 'days' | 'ringGroupId'>> & {
+  /** Who joins and who leaves; applied to the roster as it is now, not as the caller read it. */
+  addUserPubkeys?: string[]
+  removeUserPubkeys?: string[]
+}
 
 export class ShiftsService {
   constructor(protected db: Database) {}
@@ -166,54 +171,58 @@ export class ShiftsService {
     return row
   }
 
-  /** Update specific fields on a shift */
+  /**
+   * Update specific fields on a shift. The row is locked while the roster change is
+   * applied to it, so concurrent changes to who is on the shift all survive.
+   */
   async update(
     hubId: string,
     shiftId: string,
-    data: Partial<Pick<ShiftInsert, 'encryptedName' | 'startTime' | 'endTime' | 'days' | 'userPubkeys' | 'ringGroupId'>>,
+    data: ShiftUpdate,
     caller?: CallerContext,
   ): Promise<ShiftRow> {
-    if (data.startTime && !isValidTimeFormat(data.startTime)) {
+    const { addUserPubkeys = [], removeUserPubkeys = [], ...fields } = data
+    const changesRoster = addUserPubkeys.length > 0 || removeUserPubkeys.length > 0
+    if (fields.startTime && !isValidTimeFormat(fields.startTime)) {
       throw new ServiceError(400, 'Invalid time format — expected HH:MM (00:00-23:59)')
     }
-    if (data.endTime && !isValidTimeFormat(data.endTime)) {
+    if (fields.endTime && !isValidTimeFormat(fields.endTime)) {
       throw new ServiceError(400, 'Invalid time format — expected HH:MM (00:00-23:59)')
     }
-    // Without shifts:read the caller was served each roster narrowed to themselves
-    // (GET /shifts), so a roster sent back would remove everyone they cannot see.
-    if (caller && data.userPubkeys !== undefined && !permissionGranted(caller.permissions, 'shifts:read')) {
+    // Without shifts:read the caller is served each roster narrowed to themselves
+    // (GET /shifts): who is on a shift is not theirs to see, nor to change.
+    if (caller && changesRoster && !permissionGranted(caller.permissions, 'shifts:read')) {
       throw new ServiceError(403, 'Changing who is on a shift needs permission to see its whole roster (shifts:read)')
     }
-    await this.assertRingGroupInHub(hubId, data.ringGroupId)
+    await this.assertRingGroupInHub(hubId, fields.ringGroupId)
 
-    if (caller) {
-      const [existing] = await this.db
-        .select({ createdBy: shifts.createdBy })
-        .from(shifts)
-        .where(and(eq(shifts.id, shiftId), eq(shifts.hubId, hubId)))
-        .limit(1)
-
+    const thisShift = and(eq(shifts.id, shiftId), eq(shifts.hubId, hubId))
+    return await this.db.transaction(async (tx) => {
+      const [existing] = await tx.select().from(shifts).where(thisShift).for('update')
       if (!existing) {
         throw new ServiceError(404, 'Shift not found')
       }
+      if (caller) this.assertMayChange(existing, caller)
 
-      const isAdmin = permissionGranted(caller.permissions, 'shifts:manage')
-      if (existing.createdBy !== caller.callerPubkey && !isAdmin) {
-        throw new ServiceError(403, 'Only the shift creator or an admin can modify this shift')
+      const changes: Partial<typeof shifts.$inferInsert> = { ...fields }
+      if (changesRoster) {
+        const roster = new Set(existing.userPubkeys)
+        for (const pubkey of removeUserPubkeys) roster.delete(pubkey)
+        for (const pubkey of addUserPubkeys) roster.add(pubkey)
+        changes.userPubkeys = [...roster]
       }
+      if (Object.keys(changes).length === 0) return existing
+
+      const [row] = await tx.update(shifts).set(changes).where(thisShift).returning()
+      return row
+    })
+  }
+
+  /** Only the shift's creator, or a holder of `shifts:manage`, may change or delete it. */
+  private assertMayChange(shift: Pick<ShiftRow, 'createdBy'>, caller: CallerContext): void {
+    if (shift.createdBy !== caller.callerPubkey && !permissionGranted(caller.permissions, 'shifts:manage')) {
+      throw new ServiceError(403, 'Only the shift creator or an admin can modify this shift')
     }
-
-    const [row] = await this.db
-      .update(shifts)
-      .set(data)
-      .where(and(eq(shifts.id, shiftId), eq(shifts.hubId, hubId)))
-      .returning()
-
-    if (!row) {
-      throw new ServiceError(404, 'Shift not found')
-    }
-
-    return row
   }
 
   /** Delete a shift */
@@ -228,11 +237,7 @@ export class ShiftsService {
       if (!existing) {
         throw new ServiceError(404, 'Shift not found')
       }
-
-      const isAdmin = permissionGranted(caller.permissions, 'shifts:manage')
-      if (existing.createdBy !== caller.callerPubkey && !isAdmin) {
-        throw new ServiceError(403, 'Only the shift creator or an admin can modify this shift')
-      }
+      this.assertMayChange(existing, caller)
     }
 
     const result = await this.db

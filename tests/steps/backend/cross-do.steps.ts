@@ -464,8 +464,9 @@ When('the admin removes the first volunteer from the shift', async ({ request, w
   // Never a silent no-op: a scenario this step cannot act on is a broken scenario.
   expect(state.shiftIds.length, 'no shift to remove the volunteer from').toBeGreaterThan(0)
   expect(state.volunteers.length, 'the shift needs a second volunteer to keep').toBeGreaterThan(1)
-  const keep = state.volunteers.slice(1).map(v => v.pubkey)
-  const res = await apiPatch(request, `/hubs/${state.hubId}/shifts/${state.shiftIds[0]}`, { userPubkeys: keep })
+  const res = await apiPatch(request, `/hubs/${state.hubId}/shifts/${state.shiftIds[0]}`, {
+    removeUserPubkeys: [state.volunteers[0].pubkey],
+  })
   expect(res.status, `update the shift: ${JSON.stringify(res.data)}`).toBe(200)
 })
 

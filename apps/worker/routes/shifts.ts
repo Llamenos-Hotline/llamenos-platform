@@ -552,7 +552,8 @@ shifts.put('/fallback',
 //
 // `shifts:read` still sees the full roster. `shifts:read-own` sees the same
 // schedule — so a volunteer can find a shift to ask to join — with each shift's
-// roster narrowed to the caller, so no volunteer learns who else is on shift.
+// roster and creator narrowed to the caller, so no volunteer learns who else is
+// on shift.
 // That distinction is the point: the fix must not turn a schedule view into a
 // directory of who works when.
 //
@@ -579,6 +580,7 @@ shifts.get('/',
       shifts: result.shifts.map(shift => ({
         ...shift,
         userPubkeys: shift.userPubkeys.filter(pk => pk === pubkey),
+        createdBy: shift.createdBy === pubkey ? pubkey : null,
       })),
     })
   },

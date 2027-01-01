@@ -121,6 +121,23 @@ describe('shifts route validation', () => {
       expect(res.status).toBe(400)
     })
 
+    it('accepts who joins and who leaves', async () => {
+      const app = createApp()
+      const res = await sendJSON(app, '/shifts/shift-1', {
+        addUserPubkeys: [VALID_PUBKEY],
+        removeUserPubkeys: [],
+      }, 'PATCH')
+      expect(res.status).not.toBe(400)
+    })
+
+    it('refuses a whole roster rather than ignoring it', async () => {
+      const app = createApp()
+      const res = await sendJSON(app, '/shifts/shift-1', {
+        userPubkeys: [VALID_PUBKEY],
+      }, 'PATCH')
+      expect(res.status).toBe(400)
+    })
+
     it('accepts valid partial update', async () => {
       const app = createApp()
       const res = await sendJSON(app, '/shifts/shift-1', {

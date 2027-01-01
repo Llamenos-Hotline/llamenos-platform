@@ -84,6 +84,7 @@ describe('ShiftsService', () => {
     it('updates a shift', async () => {
       const { db, service } = setup()
       const updated = makeShift({ encryptedName: 'Updated' })
+      db.$setSelectResults([[makeShift()]])
       db.$setUpdateResult([updated])
 
       const result = await service.update('hub-1', 'shift-1', { encryptedName: 'Updated' })
@@ -92,7 +93,7 @@ describe('ShiftsService', () => {
 
     it('throws 404 if shift not found', async () => {
       const { db, service } = setup()
-      db.$setUpdateResult([])
+      db.$setSelectResults([[]])
 
       await expect(service.update('hub-1', 'shift-1', { encryptedName: 'Updated' }))
         .rejects.toThrow('Shift not found')
