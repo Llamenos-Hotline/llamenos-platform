@@ -80,25 +80,25 @@ Server mount targets that could not be statically resolved: **0**
 | `notifyHubGone` | src/client/lib/api/client.ts:27 | GET | `?` | UNRESOLVED | UNRESOLVED | no request() call in function body (custom fetch, pure helper, or delegates elsewhere) |
 | `holdsSession` | src/client/lib/api/client.ts:50 | GET | `?` | UNRESOLVED | UNRESOLVED | no request() call in function body (custom fetch, pure helper, or delegates elsewhere) |
 | `getAuthHeaders` | src/client/lib/api/client.ts:55 | GET | `?` | UNRESOLVED | UNRESOLVED | no request() call in function body (custom fetch, pure helper, or delegates elsewhere) |
-| `getAuthHeadersForReplay` | src/client/lib/api/client.ts:79 | GET | `?` | UNRESOLVED | UNRESOLVED | no request() call in function body (custom fetch, pure helper, or delegates elsewhere) |
-| `setOnApiActivity` | src/client/lib/api/client.ts:85 | GET | `?` | UNRESOLVED | UNRESOLVED | no request() call in function body (custom fetch, pure helper, or delegates elsewhere) |
-| `notifyApiActivity` | src/client/lib/api/client.ts:88 | GET | `?` | UNRESOLVED | UNRESOLVED | no request() call in function body (custom fetch, pure helper, or delegates elsewhere) |
-| `isRetryable` | src/client/lib/api/client.ts:104 | GET | `?` | UNRESOLVED | UNRESOLVED | no request() call in function body (custom fetch, pure helper, or delegates elsewhere) |
-| `retryAfterMs` | src/client/lib/api/client.ts:113 | GET | `?` | UNRESOLVED | UNRESOLVED | no request() call in function body (custom fetch, pure helper, or delegates elsewhere) |
-| `retryDelayMs` | src/client/lib/api/client.ts:127 | GET | `?` | UNRESOLVED | UNRESOLVED | no request() call in function body (custom fetch, pure helper, or delegates elsewhere) |
-| `isAuthUnavailableAnswer` | src/client/lib/api/client.ts:141 | GET | `?` | UNRESOLVED | UNRESOLVED | no request() call in function body (custom fetch, pure helper, or delegates elsewhere) |
-| `request` | src/client/lib/api/client.ts:173 | GET | `?` | UNRESOLVED | UNRESOLVED | no request() call in function body (custom fetch, pure helper, or delegates elsewhere) |
-| `isHubNotFound` | src/client/lib/api/client.ts:319 | GET | `?` | UNRESOLVED | UNRESOLVED | no request() call in function body (custom fetch, pure helper, or delegates elsewhere) |
-| `getApiErrorCode` | src/client/lib/api/client.ts:330 | GET | `?` | UNRESOLVED | UNRESOLVED | no request() call in function body (custom fetch, pure helper, or delegates elsewhere) |
-| `isNetworkError` | src/client/lib/api/client.ts:371 | GET | `?` | UNRESOLVED | UNRESOLVED | no request() call in function body (custom fetch, pure helper, or delegates elsewhere) |
-| `isDeferredRequest` | src/client/lib/api/client.ts:383 | GET | `?` | UNRESOLVED | UNRESOLVED | no request() call in function body (custom fetch, pure helper, or delegates elsewhere) |
-| `setActiveHub` | src/client/lib/api/client.ts:402 | GET | `?` | UNRESOLVED | UNRESOLVED | no request() call in function body (custom fetch, pure helper, or delegates elsewhere) |
-| `getActiveHub` | src/client/lib/api/client.ts:407 | GET | `?` | UNRESOLVED | UNRESOLVED | no request() call in function body (custom fetch, pure helper, or delegates elsewhere) |
-| `subscribeActiveHub` | src/client/lib/api/client.ts:414 | GET | `?` | UNRESOLVED | UNRESOLVED | no request() call in function body (custom fetch, pure helper, or delegates elsewhere) |
-| `hp` | src/client/lib/api/client.ts:420 | GET | `?` | UNRESOLVED | UNRESOLVED | no request() call in function body (custom fetch, pure helper, or delegates elsewhere) |
-| `activeHubPath` | src/client/lib/api/client.ts:438 | GET | `?` | UNRESOLVED | UNRESOLVED | no request() call in function body (custom fetch, pure helper, or delegates elsewhere) |
-| `hubPath` | src/client/lib/api/client.ts:448 | GET | `?` | UNRESOLVED | UNRESOLVED | no request() call in function body (custom fetch, pure helper, or delegates elsewhere) |
-| `getConfig` | src/client/lib/api/client.ts:459 | GET | `?` | UNRESOLVED | UNRESOLVED | no request() call in function body (custom fetch, pure helper, or delegates elsewhere) |
+| `getAuthHeadersForReplay` | src/client/lib/api/client.ts:81 | GET | `?` | UNRESOLVED | UNRESOLVED | no request() call in function body (custom fetch, pure helper, or delegates elsewhere) |
+| `setOnApiActivity` | src/client/lib/api/client.ts:90 | GET | `?` | UNRESOLVED | UNRESOLVED | no request() call in function body (custom fetch, pure helper, or delegates elsewhere) |
+| `notifyApiActivity` | src/client/lib/api/client.ts:93 | GET | `?` | UNRESOLVED | UNRESOLVED | no request() call in function body (custom fetch, pure helper, or delegates elsewhere) |
+| `isRetryable` | src/client/lib/api/client.ts:109 | GET | `?` | UNRESOLVED | UNRESOLVED | no request() call in function body (custom fetch, pure helper, or delegates elsewhere) |
+| `retryAfterMs` | src/client/lib/api/client.ts:118 | GET | `?` | UNRESOLVED | UNRESOLVED | no request() call in function body (custom fetch, pure helper, or delegates elsewhere) |
+| `retryDelayMs` | src/client/lib/api/client.ts:132 | GET | `?` | UNRESOLVED | UNRESOLVED | no request() call in function body (custom fetch, pure helper, or delegates elsewhere) |
+| `isAuthUnavailableAnswer` | src/client/lib/api/client.ts:146 | GET | `?` | UNRESOLVED | UNRESOLVED | no request() call in function body (custom fetch, pure helper, or delegates elsewhere) |
+| `request` | src/client/lib/api/client.ts:178 | GET | `?` | UNRESOLVED | UNRESOLVED | no request() call in function body (custom fetch, pure helper, or delegates elsewhere) |
+| `isHubNotFound` | src/client/lib/api/client.ts:328 | GET | `?` | UNRESOLVED | UNRESOLVED | no request() call in function body (custom fetch, pure helper, or delegates elsewhere) |
+| `getApiErrorCode` | src/client/lib/api/client.ts:339 | GET | `?` | UNRESOLVED | UNRESOLVED | no request() call in function body (custom fetch, pure helper, or delegates elsewhere) |
+| `isNetworkError` | src/client/lib/api/client.ts:380 | GET | `?` | UNRESOLVED | UNRESOLVED | no request() call in function body (custom fetch, pure helper, or delegates elsewhere) |
+| `isDeferredRequest` | src/client/lib/api/client.ts:392 | GET | `?` | UNRESOLVED | UNRESOLVED | no request() call in function body (custom fetch, pure helper, or delegates elsewhere) |
+| `setActiveHub` | src/client/lib/api/client.ts:411 | GET | `?` | UNRESOLVED | UNRESOLVED | no request() call in function body (custom fetch, pure helper, or delegates elsewhere) |
+| `getActiveHub` | src/client/lib/api/client.ts:416 | GET | `?` | UNRESOLVED | UNRESOLVED | no request() call in function body (custom fetch, pure helper, or delegates elsewhere) |
+| `subscribeActiveHub` | src/client/lib/api/client.ts:423 | GET | `?` | UNRESOLVED | UNRESOLVED | no request() call in function body (custom fetch, pure helper, or delegates elsewhere) |
+| `hp` | src/client/lib/api/client.ts:429 | GET | `?` | UNRESOLVED | UNRESOLVED | no request() call in function body (custom fetch, pure helper, or delegates elsewhere) |
+| `activeHubPath` | src/client/lib/api/client.ts:447 | GET | `?` | UNRESOLVED | UNRESOLVED | no request() call in function body (custom fetch, pure helper, or delegates elsewhere) |
+| `hubPath` | src/client/lib/api/client.ts:457 | GET | `?` | UNRESOLVED | UNRESOLVED | no request() call in function body (custom fetch, pure helper, or delegates elsewhere) |
+| `getConfig` | src/client/lib/api/client.ts:468 | GET | `?` | UNRESOLVED | UNRESOLVED | no request() call in function body (custom fetch, pure helper, or delegates elsewhere) |
 | `listCmsReportTypes` | src/client/lib/api/cms-report-types.ts:11 | GET | `/settings/cms/report-types` | N/A | BOUND |  |
 | `getCmsReportType` | src/client/lib/api/cms-report-types.ts:15 | GET | `/settings/cms/report-types/:param` | N/A | BOUND |  |
 | `createCmsReportType` | src/client/lib/api/cms-report-types.ts:19 | POST | `/settings/cms/report-types` | BOUND | BOUND |  |
