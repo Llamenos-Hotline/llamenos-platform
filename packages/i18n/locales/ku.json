@@ -2243,7 +2243,7 @@
     "telephonyProviderHeader": "Voice Provider",
     "telephonySave": "Save Telephony Settings",
     "telephonySaved": "Telephony settings saved",
-    "telephonyTwilioOnly": "This screen can only save Twilio, with both the Account SID and the Auth Token filled in. Use Provider Setup for other providers.",
+    "telephonyTwilioOnly": "Ev dîmen tenê dikare Twilio tomar bike, dema ku hem Account SID hem jî Auth Token hatine dagirtin. Ji bo pêşkêşkerên din Provider Setup bi kar bîne.",
     "totalMembers": "{{count}} total members",
     "transcriptionEnabledDesc": "Automatically transcribe calls using on-device Whisper",
     "transcriptionOptout": "Allow Volunteer Opt-Out",

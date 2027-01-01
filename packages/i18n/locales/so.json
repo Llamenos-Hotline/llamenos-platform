@@ -2969,7 +2969,7 @@
     "telephonyProviderHeader": "Voice Provider",
     "telephonySave": "Save Telephony Settings",
     "telephonySaved": "Telephony settings saved",
-    "telephonyTwilioOnly": "This screen can only save Twilio, with both the Account SID and the Auth Token filled in. Use Provider Setup for other providers.",
+    "telephonyTwilioOnly": "Shaashaddani waxay kaydin kartaa Twilio oo keliya, marka Account SID iyo Auth Token labadaba la buuxiyo. Bixiyeyaasha kale u isticmaal Provider Setup.",
     "totalMembers": "{{count}} total members",
     "transcriptionEnabledDesc": "Automatically transcribe calls using on-device Whisper",
     "transcriptionOptout": "Allow Volunteer Opt-Out",
