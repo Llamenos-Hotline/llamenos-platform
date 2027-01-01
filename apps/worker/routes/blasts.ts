@@ -2,8 +2,8 @@ import { Hono } from 'hono'
 import { describeRoute, resolver } from 'hono-openapi'
 import { validator } from '../openapi/validator'
 import type { AppEnv } from '../types'
-import { requirePermission } from '../middleware/permission-guard'
-import { listBlastsQuerySchema, listSubscribersQuerySchema, listDeliveriesQuerySchema, createBlastBodySchema, updateBlastBodySchema, scheduleBlastBodySchema, importSubscribersBodySchema, updateBlastSettingsBodySchema, blastResponseSchema, blastEnvelopeResponseSchema, subscriberStatsResponseSchema, blastStatsSchema, blastSettingsResponseSchema, subscriberListResponseSchema, blastListResponseSchema, blastDeliveryListResponseSchema, importSubscribersResponseSchema, retryDeliveryResponseSchema, retryFailedResponseSchema } from '@protocol/schemas/blasts'
+import { checkPermission, requirePermission } from '../middleware/permission-guard'
+import { listBlastsQuerySchema, listSubscribersQuerySchema, listDeliveriesQuerySchema, createBlastBodySchema, updateBlastBodySchema, scheduleBlastBodySchema, importSubscribersBodySchema, updateBlastSettingsBodySchema, blastResponseSchema, blastEnvelopeResponseSchema, blastAudienceQuerySchema, blastAudienceResponseSchema, subscriberStatsResponseSchema, blastStatsSchema, blastSettingsResponseSchema, subscriberListResponseSchema, blastListResponseSchema, blastDeliveryListResponseSchema, importSubscribersResponseSchema, retryDeliveryResponseSchema, retryFailedResponseSchema } from '@protocol/schemas/blasts'
 import { toStorageContent, toWireBlast } from '../lib/blast-content'
 import { okResponseSchema } from '@protocol/schemas/common'
 import { authErrors } from '../openapi/helpers'
@@ -11,6 +11,7 @@ import { createLogger } from '../lib/logger'
 import { backgroundTask } from '../lib/hono-compat'
 import { publishEvent } from '../lib/ws-events'
 import { KIND_BLAST_PROGRESS } from '@shared/event-kinds'
+import type { MessagingChannelType } from '@shared/types'
 import { assertInHub, resourceInPathHub } from '../lib/hub-scope'
 import { ServiceError } from '../services/service-error'
 
@@ -24,7 +25,7 @@ const blasts = new Hono<AppEnv>()
 // share the id's position and are not resources.
 const blastInPathHub = resourceInPathHub({
   param: 'id',
-  skip: new Set(['settings', 'subscribers']),
+  skip: new Set(['audience', 'settings', 'subscribers']),
   load: async (services, id, hubId) => assertInHub(await services.blasts.getBlast(id), hubId, 'Blast not found'),
 })
 blasts.use('/:id/*', blastInPathHub)
@@ -207,6 +208,36 @@ blasts.patch('/settings',
   },
 )
 
+// --- Audience preview (BEFORE /:id wildcard) ---
+blasts.get('/audience',
+  describeRoute({
+    tags: ['Blasts'],
+    summary: 'Count the subscribers a blast on these channels would reach',
+    responses: {
+      200: {
+        description: 'Audience size',
+        content: {
+          'application/json': {
+            schema: resolver(blastAudienceResponseSchema),
+          },
+        },
+      },
+      ...authErrors,
+    },
+  }),
+  requirePermission('blasts:send'),
+  validator('query', blastAudienceQuerySchema),
+  async (c) => {
+    const services = c.get('services')
+    const hubId = c.get('hubId')
+    // A count with no hub would span every hub's subscribers (#2404).
+    if (!hubId) return c.json({ error: 'A hub is required' }, 400)
+    const channels = c.req.valid('query').channels.split(',') as MessagingChannelType[]
+    const recipients = await services.blasts.countAudience(hubId, { targetChannels: channels })
+    return c.json({ recipients })
+  },
+)
+
 // --- Blasts ---
 blasts.get('/',
   describeRoute({
@@ -270,17 +301,19 @@ blasts.post('/',
     const hubId = c.get('hubId')
     const pubkey = c.get('pubkey')
     const body = c.req.valid('json')
-    let blast = await services.blasts.createBlast({
+    // A time in the body does what `POST /:id/schedule` does, so it takes the same permission.
+    if (body.scheduledAt && !checkPermission(c.get('permissions'), 'blasts:schedule')) {
+      return c.json({ error: 'Forbidden', required: 'blasts:schedule' }, 403)
+    }
+    const blast = await services.blasts.createBlast({
       hubId,
       name: body.name,
       content: toStorageContent(body.content),
       defaultLanguage: body.defaultLanguage,
       targetChannels: body.channels,
       createdBy: pubkey,
+      scheduledAt: body.scheduledAt,
     })
-    if (body.scheduledAt) {
-      blast = await services.blasts.schedule(blast.id, body.scheduledAt)
-    }
     return c.json({ blast: toWireBlast(blast) }, 201)
   },
 )

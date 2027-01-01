@@ -3293,7 +3293,7 @@
     "deliveryStatusSent": "La diray",
     "statusSent": "La diray",
     "channelSignal": "Signal",
-    "recipientCountOne": "1 qaabile",
+    "recipientCountOne": "1 qaate",
     "schedule": "Dambe u Jadwal",
     "retryDelivery": "Mar kale isku day",
     "statusSending": "Waa la dirayaa",
@@ -3308,11 +3308,16 @@
     "namePlaceholder": "Blast name",
     "noContent": "No message content",
     "progressLabel": "Delivery Progress",
-    "recipientCount": "{{count}} recipients",
+    "recipientCount": "{{count}} qaatayaal",
     "retryFailed": "Retry Failed",
     "retryingAll": "Retrying all failed...",
     "scheduleDate": "Send at",
-    "statPaused": "Paused"
+    "statPaused": "Paused",
+    "sendConfirmTitle": "Ma hadda la diraa farriintan guud?",
+    "sendConfirmMessage": "{{audience}} oo loo marayo {{channels}}. Dirintu waxay bilaabmaysaa markaad xaqiijiso.",
+    "notSentDraftKept": "Waxaa loo keydiyay qabyo ahaan laakiin lama dirin. {{reason}}",
+    "errorDailyLimit": "Xaruntani waxay gaartay xadka farriimaha guud ee maanta. Isku day berri ama kordhi xadka dejinta.",
+    "errorSchedulePast": "Waqtigaas wuu dhaafay. Dooro waqti dambe."
   },
   "capturePolicy": {
     "hiddenWhileCaptured": "Nuxurka waa qarsoon yahay inta shaashaddaada la duubayo, la muraayadeynayo ama la wadaagayo.",

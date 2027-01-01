@@ -35,6 +35,7 @@ import { HMAC_PREFERENCE_TOKEN } from '@shared/crypto-labels'
 import { sealBlastSubscriber } from '../lib/crypto'
 import { messagingContactHash, canonicalSubscriberIdentifier } from '../lib/messaging-contact-hash'
 import { ServiceError } from './service-error'
+import { blastErrorCodeSchema } from '@protocol/schemas/blasts'
 import { MessagingSuppressionService } from './messaging-suppression'
 import type { SendFailure } from '../messaging/send-failure'
 import { normalizeSignalUsername } from '@protocol/schemas/signal-username'
@@ -61,6 +62,15 @@ export interface CreateBlastInput {
   targetTags?: string[]
   targetLanguages?: string[]
   createdBy: string
+  /** Create it already scheduled. A time that is not in the future creates nothing. */
+  scheduledAt?: string
+}
+
+/** Who a blast is addressed to. */
+export interface BlastTarget {
+  targetChannels: MessagingChannelType[]
+  targetTags?: string[]
+  targetLanguages?: string[]
 }
 
 export interface UpdateBlastInput {
@@ -581,6 +591,8 @@ export class BlastsService {
   // --- Blast CRUD ---
 
   async createBlast(input: CreateBlastInput): Promise<BlastRow> {
+    // Refused before the insert, so a refused create leaves no draft behind to be sent by mistake.
+    const scheduledAt = input.scheduledAt === undefined ? undefined : this.futureDate(input.scheduledAt)
     const [row] = await this.db
       .insert(blasts)
       .values({
@@ -588,7 +600,8 @@ export class BlastsService {
         name: input.name,
         content: input.content,
         defaultLanguage: input.defaultLanguage ?? 'en',
-        status: 'draft',
+        status: scheduledAt ? 'scheduled' : 'draft',
+        scheduledAt,
         targetChannels: input.targetChannels,
         targetTags: input.targetTags ?? [],
         targetLanguages: input.targetLanguages ?? [],
@@ -679,7 +692,7 @@ export class BlastsService {
       )
 
     if (sentTodayRow.count >= (settings.maxBlastsPerDay ?? 10)) {
-      throw new ServiceError(429, 'Daily blast limit reached')
+      throw new ServiceError(429, 'Daily blast limit reached', blastErrorCodeSchema.enum.blast_daily_limit)
     }
 
     // RACE-04: Atomic status transition — WHERE clause ensures only draft/scheduled
@@ -716,16 +729,12 @@ export class BlastsService {
       throw new ServiceError(400, 'Can only schedule draft blasts')
     }
 
-    const scheduledTime = new Date(scheduledAt).getTime()
-    if (isNaN(scheduledTime) || scheduledTime <= Date.now()) {
-      throw new ServiceError(400, 'scheduledAt must be a future date')
-    }
-
+    const when = this.futureDate(scheduledAt)
     const [row] = await this.db
       .update(blasts)
       .set({
         status: 'scheduled',
-        scheduledAt: new Date(scheduledAt),
+        scheduledAt: when,
         updatedAt: new Date(),
       })
       .where(eq(blasts.id, id))
@@ -760,37 +769,52 @@ export class BlastsService {
 
   // --- Blast delivery processing ---
 
+  /** `scheduledAt` as a date, refused unless it is still to come. */
+  private futureDate(scheduledAt: string): Date {
+    const when = new Date(scheduledAt)
+    if (isNaN(when.getTime()) || when.getTime() <= Date.now()) {
+      throw new ServiceError(400, 'scheduledAt must be a future date', blastErrorCodeSchema.enum.blast_schedule_past)
+    }
+    return when
+  }
+
   /**
-   * Count subscribers matching a blast's target criteria.
+   * The subscribers a blast reaches: active, confirmed, and verified on one of
+   * its channels, narrowed by its tags and languages. The one definition behind
+   * both the expansion into deliveries and the count shown before sending.
    */
-  private async countTargetSubscribers(blast: BlastRow, hubId?: string): Promise<number> {
-    const conditions = [eq(subscribers.status, 'active')]
+  private audienceConditions(target: BlastTarget, hubId: string | null | undefined) {
+    const conditions = [
+      eq(subscribers.status, 'active'),
+      eq(subscribers.doubleOptInConfirmed, true),
+    ]
     if (hubId) conditions.push(eq(subscribers.hubId, hubId))
 
-    const targetChannels = (blast.targetChannels ?? []) as string[]
-    if (targetChannels.length > 0) {
-      // Filter subscribers who have at least one verified channel matching the target
-      const channelConditions = targetChannels.map(
-        (ch) =>
-          sql`EXISTS (SELECT 1 FROM jsonb_array_elements(${subscribers.channels}) elem WHERE elem->>'type' = ${ch} AND (elem->>'verified')::boolean = true)`,
-      )
-      conditions.push(sql`(${sql.join(channelConditions, sql` OR `)})`)
+    const onChannel = target.targetChannels.map(
+      (ch) =>
+        sql`EXISTS (SELECT 1 FROM jsonb_array_elements(${subscribers.channels}) elem WHERE elem->>'type' = ${ch} AND (elem->>'verified')::boolean = true)`,
+    )
+    if (onChannel.length > 0) conditions.push(sql`(${sql.join(onChannel, sql` OR `)})`)
+
+    const tags = target.targetTags ?? []
+    if (tags.length > 0) {
+      conditions.push(sql`${subscribers.tags} && ${sql`ARRAY[${sql.join(tags.map(t => sql`${t}`), sql`,`)}]::text[]`}`)
     }
 
-    const targetTags = (blast.targetTags ?? []) as string[]
-    if (targetTags.length > 0) {
-      conditions.push(sql`${subscribers.tags} && ${sql`ARRAY[${sql.join(targetTags.map(t => sql`${t}`), sql`,`)}]::text[]`}`)
+    const languages = target.targetLanguages ?? []
+    if (languages.length > 0) {
+      conditions.push(inArray(subscribers.language, languages))
     }
 
-    const targetLanguages = (blast.targetLanguages ?? []) as string[]
-    if (targetLanguages.length > 0) {
-      conditions.push(inArray(subscribers.language, targetLanguages))
-    }
+    return and(...conditions)
+  }
 
+  /** How many of a hub's subscribers a blast with this target would reach now. */
+  async countAudience(hubId: string, target: BlastTarget): Promise<number> {
     const [result] = await this.db
       .select({ count: count() })
       .from(subscribers)
-      .where(and(...conditions))
+      .where(this.audienceConditions(target, hubId))
 
     return result.count
   }
@@ -814,28 +838,15 @@ export class BlastsService {
       throw new ServiceError(400, 'Blast has no target channels')
     }
 
-    // Build subscriber query conditions — only active, double-opt-in confirmed subscribers
-    const conditions = [
-      eq(subscribers.status, 'active'),
-      eq(subscribers.doubleOptInConfirmed, true),
-    ]
-    if (blast.hubId) conditions.push(eq(subscribers.hubId, blast.hubId))
-
-    const targetTags = (blast.targetTags ?? []) as string[]
-    if (targetTags.length > 0) {
-      conditions.push(sql`${subscribers.tags} && ${sql`ARRAY[${sql.join(targetTags.map(t => sql`${t}`), sql`,`)}]::text[]`}`)
-    }
-
-    const targetLanguages = (blast.targetLanguages ?? []) as string[]
-    if (targetLanguages.length > 0) {
-      conditions.push(inArray(subscribers.language, targetLanguages))
-    }
-
     // Fetch matching subscribers
     const matchingSubscribers = await this.db
       .select()
       .from(subscribers)
-      .where(and(...conditions))
+      .where(this.audienceConditions({
+        targetChannels,
+        targetTags: (blast.targetTags ?? []) as string[],
+        targetLanguages: (blast.targetLanguages ?? []) as string[],
+      }, blast.hubId))
 
     // Create delivery rows — one per subscriber per matching verified channel
     let deliveryCount = 0

@@ -2782,11 +2782,16 @@
     "namePlaceholder": "Blast name",
     "noContent": "No message content",
     "progressLabel": "Delivery Progress",
-    "recipientCount": "{{count}} recipients",
+    "recipientCount": "{{count}} ተቀባዮች",
     "retryFailed": "Retry Failed",
     "retryingAll": "Retrying all failed...",
     "scheduleDate": "Send at",
-    "statPaused": "Paused"
+    "statPaused": "Paused",
+    "sendConfirmTitle": "ይህ መልእክት አሁን ይላክ?",
+    "sendConfirmMessage": "{{audience}} በ{{channels}}። ልክ እንዳረጋገጡ መላክ ይጀምራል።",
+    "notSentDraftKept": "እንደ ረቂቅ ተቀምጧል ግን አልተላከም። {{reason}}",
+    "errorDailyLimit": "ይህ ማዕከል የዛሬውን የጅምላ መልእክት ገደብ ደርሷል። ነገ ይሞክሩ ወይም በጅምላ መልእክት ቅንብሮች ውስጥ ገደቡን ይጨምሩ።",
+    "errorSchedulePast": "ያ ሰዓት አልፏል። የኋላ ሰዓት ይምረጡ።"
   },
   "message": {
     "outbound": "ተልኳል",

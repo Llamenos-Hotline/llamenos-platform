@@ -3139,11 +3139,16 @@
     "namePlaceholder": "Blast name",
     "noContent": "No message content",
     "progressLabel": "Delivery Progress",
-    "recipientCount": "{{count}} recipients",
+    "recipientCount": "လက်ခံသူ {{count}} ဦး",
     "retryFailed": "Retry Failed",
     "retryingAll": "Retrying all failed...",
     "scheduleDate": "Send at",
-    "statPaused": "Paused"
+    "statPaused": "Paused",
+    "sendConfirmTitle": "ဤအစုလိုက်စာကို ယခုပို့မလား။",
+    "sendConfirmMessage": "{{channels}} ဖြင့် {{audience}}။ သင်အတည်ပြုသည်နှင့် စတင်ပို့ပါမည်။",
+    "notSentDraftKept": "မူကြမ်းအဖြစ် သိမ်းထားသော်လည်း မပို့ရသေးပါ။ {{reason}}",
+    "errorDailyLimit": "ဤဗဟိုဌာနသည် ယနေ့အစုလိုက်စာ ကန့်သတ်ချက်သို့ ရောက်ပြီ။ မနက်ဖြန် ထပ်ကြိုးစားပါ သို့မဟုတ် ဆက်တင်တွင် ကန့်သတ်ချက်ကို တိုးပါ။",
+    "errorSchedulePast": "ထိုအချိန် ကျော်လွန်သွားပြီ။ နောက်ပိုင်းအချိန်ကို ရွေးပါ။"
   },
   "back": "နောက်သို့",
   "navigation": {
