@@ -188,6 +188,13 @@ Feature: Case Management
     And I click the "Timeline" tab
     Then at least one timeline item should show type "Comment"
 
+  Scenario: Timeline names the entry a report conversion writes
+    Given an arrest case converted from a report exists
+    When I navigate to the "Cases" page
+    And I click the first case card
+    And I click the "Timeline" tab
+    Then at least one timeline item should show type "Converted from report"
+
   Scenario: Timeline sort toggle reverses order
     Given an arrest case with multiple interactions exists
     When I navigate to the "Cases" page

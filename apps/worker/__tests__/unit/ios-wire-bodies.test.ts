@@ -32,6 +32,7 @@ import type { ZodType } from 'zod'
 
 import * as notes from '@protocol/schemas/notes'
 import * as conversations from '@protocol/schemas/conversations'
+import * as interactions from '@protocol/schemas/interactions'
 import * as contactsV2 from '@protocol/schemas/contacts-v2'
 import * as reports from '@protocol/schemas/reports'
 import * as records from '@protocol/schemas/records'
@@ -48,6 +49,8 @@ import * as reportTypes from '@protocol/schemas/report-types'
 const MODULES: Record<string, Record<string, unknown>> = {
   '@protocol/schemas/notes': notes,
   '@protocol/schemas/conversations': conversations,
+  // #4324 — the case timeline, which one type outside the contract emptied.
+  '@protocol/schemas/interactions': interactions,
   '@protocol/schemas/contacts-v2': contactsV2,
   '@protocol/schemas/reports': reports,
   '@protocol/schemas/records': records,

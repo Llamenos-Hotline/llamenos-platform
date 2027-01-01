@@ -32,6 +32,7 @@ import org.llamenos.hotline.model.InteractionsResponse
 import org.llamenos.hotline.model.RecordsListResponse
 import org.llamenos.hotline.model.RecordContactsResponse
 import org.llamenos.hotline.model.UpdateRecordRequest
+import org.llamenos.protocol.ClientInteractionType
 import org.llamenos.protocol.CreateInteractionBody
 import org.llamenos.hotline.model.CreateInteractionBodyContentEnvelope
 import org.llamenos.hotline.model.EntityTypeDefinition
@@ -572,7 +573,7 @@ class CaseManagementViewModel @Inject constructor(
                     )
                 }
                 val request = CreateInteractionBody(
-                    interactionType = InteractionType.Comment,
+                    interactionType = ClientInteractionType.Comment,
                     encryptedContent = encrypted.ciphertextHex,
                     contentEnvelopes = envelopes,
                     interactionTypeHash = "comment",
