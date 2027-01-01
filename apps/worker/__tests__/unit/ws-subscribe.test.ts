@@ -1,5 +1,5 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { createConnectionData, createWsHandler, SUBSCRIBE_REVALIDATION_MIN_INTERVAL_MS } from '../../routes/ws'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { createConnectionData, createWsHandler, MEMBERSHIP_READ_MIN_INTERVAL_MS } from '../../routes/ws'
 import type { WsConnectionData } from '../../routes/ws'
 import { initConnectionManager } from '../../lib/ws-manager'
 import type { ConnectionManager } from '../../lib/ws-manager'
@@ -17,7 +17,12 @@ const handler = createWsHandler()
 let manager: ConnectionManager
 
 beforeEach(() => {
+  vi.useFakeTimers()
   manager = initConnectionManager(new Uint8Array(32).fill(1))
+})
+
+afterEach(() => {
+  vi.useRealTimers()
 })
 
 /** An authenticated socket whose membership at authentication was `hubs`. */
@@ -39,11 +44,8 @@ function connect(hubs: string[], membership: () => Promise<{ hubs: string[] } | 
   const subscribe = (hubId: string) =>
     handler.message(ws, JSON.stringify({ type: 'subscribe', hubId, kinds: [KIND_CALL_RING] }))
   const replies = (type: string) => frames.filter(f => f.type === type).map(f => f.hubId)
-  /** Let the membership read and the reply that follows it finish. */
-  const settle = async () => {
-    await data.membershipRefresh
-    await new Promise<void>(resolve => setImmediate(resolve))
-  }
+  /** Run any membership read that is due, and the reply that follows it. */
+  const settle = async () => { await vi.advanceTimersByTimeAsync(0) }
   return { socket, frames, lookupUser, subscribe, settle, replies }
 }
 
@@ -73,25 +75,38 @@ describe('subscribing to a hub gained after authentication', () => {
     expect(c.lookupUser).toHaveBeenCalledTimes(1)
   })
 
-  it('reads membership again only after the minimum interval', async () => {
+  it('admits a hub gained just after a read, once the minimum interval has passed', async () => {
     let member = false
     const c = connect(['hub-1'], async () => ({ hubs: member ? ['hub-1', 'hub-2'] : ['hub-1'] }))
-    const now = vi.spyOn(Date, 'now').mockReturnValue(1_000_000)
-    c.subscribe('hub-2')
+    c.subscribe('global')
     await c.settle()
 
     member = true
     c.subscribe('hub-2')
-    await c.settle()
+    await vi.advanceTimersByTimeAsync(MEMBERSHIP_READ_MIN_INTERVAL_MS - 1)
     expect(c.lookupUser).toHaveBeenCalledTimes(1)
+    expect(c.replies('subscribed')).toEqual([])
 
-    now.mockReturnValue(1_000_000 + SUBSCRIBE_REVALIDATION_MIN_INTERVAL_MS)
-    c.subscribe('hub-2')
-    await c.settle()
-    now.mockRestore()
-
+    await vi.advanceTimersByTimeAsync(1)
     expect(c.lookupUser).toHaveBeenCalledTimes(2)
     expect(c.replies('subscribed')).toEqual(['hub-2'])
+  })
+
+  it('answers a subscribe sent during a read from a later read', async () => {
+    let answer: (hubs: string[]) => void = () => {}
+    const c = connect(['hub-1'], () => new Promise(resolve => { answer = hubs => resolve({ hubs }) }))
+    c.subscribe('hub-2')
+    await c.settle()
+
+    // hub-3 is gained after the first read began, so that read cannot list it.
+    c.subscribe('hub-3')
+    answer(['hub-1', 'hub-2'])
+    await vi.advanceTimersByTimeAsync(MEMBERSHIP_READ_MIN_INTERVAL_MS)
+    answer(['hub-1', 'hub-2', 'hub-3'])
+    await c.settle()
+
+    expect(c.replies('subscribed')).toEqual(['hub-2', 'hub-3'])
+    expect(c.lookupUser).toHaveBeenCalledTimes(2)
   })
 
   it('reads again when a membership is revoked while it is reading', async () => {

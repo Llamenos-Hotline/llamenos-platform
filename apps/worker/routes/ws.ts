@@ -29,8 +29,8 @@ const AUTH_TIMESTAMP_WINDOW_MS = 10_000
 /** Interval at which authenticated connections re-validate user status and hub memberships */
 export const MEMBERSHIP_REVALIDATION_INTERVAL_MS = 5 * 60 * 1000 // 5 minutes
 
-/** The shortest time between two membership re-reads a connection can cause by subscribing */
-export const SUBSCRIBE_REVALIDATION_MIN_INTERVAL_MS = 1_000
+/** The shortest time between the starts of two membership reads for one connection */
+export const MEMBERSHIP_READ_MIN_INTERVAL_MS = 1_000
 
 export interface WsConnectionData {
   nonce: string
@@ -40,10 +40,12 @@ export interface WsConnectionData {
   authTimeout: ReturnType<typeof setTimeout> | null
   /** Periodic interval that re-validates the user's account status and hub memberships */
   validationInterval: ReturnType<typeof setInterval> | null
-  /** The membership re-read a `subscribe` started, while it runs */
-  membershipRefresh: Promise<void> | null
-  /** When a `subscribe` last started one */
-  membershipRefreshedAt: number
+  /** The membership read that has been asked for and has not started */
+  queuedMembershipRead: Promise<void> | null
+  /** The last membership read started; settled once its answer is applied */
+  runningMembershipRead: Promise<void>
+  /** When it started */
+  membershipReadAt: number
   lookupUser: (pubkey: string) => Promise<{ hubs: string[] } | null>
 }
 
@@ -62,8 +64,9 @@ export function createConnectionData(
     connState: null,
     authTimeout: null,
     validationInterval: null,
-    membershipRefresh: null,
-    membershipRefreshedAt: 0,
+    queuedMembershipRead: null,
+    runningMembershipRead: Promise.resolve(),
+    membershipReadAt: 0,
     lookupUser,
   }
 }
@@ -270,9 +273,7 @@ async function handleAuth(
   // Periodically re-validate the user's account status and hub memberships.
   // If the account is deactivated or hubs change, terminate or update accordingly.
   data.validationInterval = setInterval(() => {
-    revalidateMembership(ws, data).catch((err) => {
-      log.error('Membership revalidation error', { error: err instanceof Error ? err.message : String(err) })
-    })
+    void readMembership(ws, data)
   }, MEMBERSHIP_REVALIDATION_INTERVAL_MS)
 }
 
@@ -294,7 +295,7 @@ async function handleSubscribe(
   if (!connState) return
 
   if (!connState.hubs.has(msg.hubId)) {
-    await revalidateForSubscribe(ws, data)
+    await readMembership(ws, data)
     // The lookup can close the socket (account deactivated), or the client can.
     if (ws.readyState !== WebSocket.OPEN) return
   }
@@ -311,22 +312,29 @@ async function handleSubscribe(
 }
 
 /**
- * Re-read membership for a `subscribe`. Subscribes that arrive together share
- * one read, and a connection cannot cause reads faster than
- * {@link SUBSCRIBE_REVALIDATION_MIN_INTERVAL_MS}.
+ * Re-read this connection's membership. The answer comes from a read that
+ * starts after the call, so a membership gained just before it is seen. Calls
+ * made while a read is still waiting to start share it; reads run one at a
+ * time, so an older answer never lands on a newer one, and start no closer than
+ * {@link MEMBERSHIP_READ_MIN_INTERVAL_MS} apart. A failed read is logged and
+ * leaves the membership as it was.
  */
-function revalidateForSubscribe(
+function readMembership(
   ws: import('bun').ServerWebSocket<WsConnectionData>,
   data: WsConnectionData,
 ): Promise<void> {
-  if (data.membershipRefresh) return data.membershipRefresh
-  const now = Date.now()
-  if (now - data.membershipRefreshedAt < SUBSCRIBE_REVALIDATION_MIN_INTERVAL_MS) return Promise.resolve()
-  data.membershipRefreshedAt = now
-  data.membershipRefresh = revalidateMembership(ws, data).finally(() => {
-    data.membershipRefresh = null
-  })
-  return data.membershipRefresh
+  data.queuedMembershipRead ??= (async () => {
+    await data.runningMembershipRead
+    const wait = data.membershipReadAt + MEMBERSHIP_READ_MIN_INTERVAL_MS - Date.now()
+    await new Promise(resolve => setTimeout(resolve, Math.max(0, wait)))
+    data.queuedMembershipRead = null
+    data.membershipReadAt = Date.now()
+    data.runningMembershipRead = revalidateMembership(ws, data).catch((err) => {
+      log.error('Membership revalidation error', { error: err instanceof Error ? err.message : String(err) })
+    })
+    await data.runningMembershipRead
+  })()
+  return data.queuedMembershipRead
 }
 
 /**

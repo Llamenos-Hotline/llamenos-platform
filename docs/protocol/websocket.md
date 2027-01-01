@@ -109,7 +109,8 @@ The server admits a `subscribe` only for a hub the user is a member of, and answ
 memberships at that moment; for a hub outside that list the server reads membership
 again before refusing, so a hub gained while the socket is open (one just created, or
 one an admin has just confirmed the user into) is subscribed on the same socket. A
-client subscribes it when its hub list first names it; it does not reconnect.
+client subscribes it when its hub list first names it; it does not reconnect. Reads
+for one connection start at least a second apart, so such an answer can take that long.
 
 ```json
 {
