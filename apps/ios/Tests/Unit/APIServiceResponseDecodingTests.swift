@@ -354,4 +354,27 @@ final class APIServiceResponseDecodingTests: XCTestCase {
         XCTAssertEqual(response.contacts[0].recordID, "11111111-1111-4111-8111-111111111111")
         XCTAssertEqual(response.contacts[0].role, "legal_observer")
     }
+
+    // MARK: - Reports (#2033)
+
+    /// The rows are a live server's answer for the `jail-support` template. Every key the
+    /// generated type requires has to be in them, or the whole list is `keyNotFound`.
+    func testReportTypesFromTheServerDecodeWithTheirSettings() throws {
+        let response = try decoder.decode(CMSReportTypeListResponse.self, from: try payload("cmsReportTypes"))
+
+        let type = try XCTUnwrap(response.reportTypes.first)
+        XCTAssertEqual(type.name, "lo_arrest_report")
+        XCTAssertEqual(type.numberPrefix, "AR")
+        XCTAssertTrue(type.numberingEnabled)
+        XCTAssertTrue(type.allowFileAttachments)
+        XCTAssertFalse(type.fields.isEmpty)
+    }
+
+    func testAReportListFromTheServerDecodes() throws {
+        let response = try decoder.decode(ReportListResponse.self, from: try payload("reportList"))
+
+        let report = try XCTUnwrap(response.conversations.first)
+        XCTAssertEqual(report.metadata.reportTitle, "Wire probe")
+        XCTAssertEqual(report.metadata.conversionStatus, .pending)
+    }
 }
