@@ -1848,12 +1848,12 @@
     "contactsSubtitle": "View caller interaction history",
     "currentShift": "Kasalukuyang Shift",
     "endBreak": "Tapusin ang Break",
-    "errorBreak": "Failed to update break status",
+    "errorBreak": "Hindi ma-update ang status ng break",
     "errorClockIn": "Failed to clock in",
     "errorClockOut": "Failed to clock out",
     "errorInAppCallsUnavailable": "Naka-clock in ka na, pero hindi makakatanggap ng tawag sa app ang device na ito. Subukang mag-clock in muli.",
     "errorRefresh": "Failed to refresh",
-    "goOnBreak": "Go On Break",
+    "goOnBreak": "Mag-break",
     "help": "Help",
     "hub": "Hub",
     "identity": "Identity",
@@ -4170,10 +4170,10 @@
       "reject": "Reject",
       "statusApproved": "Approved",
       "statusDenied": "Denied",
-      "statusPending": "Pending",
+      "statusPending": "Nakabinbin",
       "title": "Shift Requests",
-      "typeJoin": "Join request",
-      "typeLeave": "Leave request"
+      "typeJoin": "Kahilingang sumali",
+      "typeLeave": "Kahilingang umalis"
     },
     "ringGroups": {
       "addMembers": "Add Members",
@@ -4194,8 +4194,8 @@
     "searchUsers": "Maghanap ng mga boluntaryo...",
     "selectedCount": "{{count}} ang napili",
     "shiftName": "Pangalan ng Shift",
-    "signUp": "Sign Up",
-    "signedUp": "Signed up for {{shift}}",
+    "signUp": "Mag-sign up",
+    "signedUp": "Naka-sign up sa {{shift}}",
     "since": "Since",
     "startTime": "Oras ng Simula",
     "startsAt": "magsisimula sa",
@@ -4208,7 +4208,10 @@
     "clockOutMessage": "You will stop receiving incoming calls.",
     "deleteConfirmTitle": "Burahin ang shift na ito?",
     "deleteConfirmMessage": "Titigil sa pagtanggap ng tawag ang mga boluntaryo sa shift na ito sa oras nito. Kung walang ibang shift na sasalo sa mga oras na iyon, mapupunta ang mga tawag sa fallback group, o hindi masasagot kung walang itinakda. Hindi na ito maibabalik.",
-    "noAdminReader": "Hindi mase-save ang tekstong ito: walang admin ng hub na ito ang may nakarehistrong device, kaya walang admin ang makakabasa nito. Hilingin sa isang admin ng hub na mag-sign in sa isang device."
+    "noAdminReader": "Hindi mase-save ang tekstong ito: walang admin ng hub na ito ang may nakarehistrong device, kaya walang admin ang makakabasa nito. Hilingin sa isang admin ng hub na mag-sign in sa isang device.",
+    "askToLeave": "Humiling na umalis",
+    "askedToLeave": "Humiling na umalis sa {{shift}}",
+    "keepAppOpen": "Panatilihing bukas ang Llamenos para manatili sa shift. Matatapos ang iyong pag-clock in kapag nanatiling sarado o suspendido ang app."
   },
   "shortcuts": {
     "answerCall": "Sagutin ang tawag",

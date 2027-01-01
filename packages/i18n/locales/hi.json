@@ -1848,12 +1848,12 @@
     "contactsSubtitle": "View caller interaction history",
     "currentShift": "वर्तमान शिफ्ट",
     "endBreak": "ब्रेक समाप्त करें",
-    "errorBreak": "Failed to update break status",
+    "errorBreak": "ब्रेक की स्थिति अपडेट नहीं हो सकी",
     "errorClockIn": "Failed to clock in",
     "errorClockOut": "Failed to clock out",
     "errorInAppCallsUnavailable": "शिफ़्ट शुरू हो गई, लेकिन यह डिवाइस ऐप में कॉल प्राप्त नहीं कर सकता। फिर से शिफ़्ट शुरू करने का प्रयास करें।",
     "errorRefresh": "Failed to refresh",
-    "goOnBreak": "Go On Break",
+    "goOnBreak": "ब्रेक लें",
     "help": "Help",
     "hub": "Hub",
     "identity": "Identity",
@@ -4170,10 +4170,10 @@
       "reject": "Reject",
       "statusApproved": "Approved",
       "statusDenied": "Denied",
-      "statusPending": "Pending",
+      "statusPending": "लंबित",
       "title": "Shift Requests",
-      "typeJoin": "Join request",
-      "typeLeave": "Leave request"
+      "typeJoin": "शामिल होने का अनुरोध",
+      "typeLeave": "हटने का अनुरोध"
     },
     "ringGroups": {
       "addMembers": "Add Members",
@@ -4194,8 +4194,8 @@
     "searchUsers": "स्वयंसेवकों को खोजें...",
     "selectedCount": "{{count}} चयनित",
     "shiftName": "शिफ्ट का नाम",
-    "signUp": "Sign Up",
-    "signedUp": "Signed up for {{shift}}",
+    "signUp": "साइन अप करें",
+    "signedUp": "{{shift}} के लिए साइन अप किया गया",
     "since": "Since",
     "startTime": "शुरू का समय",
     "startsAt": "शुरू होती है",
@@ -4208,7 +4208,10 @@
     "clockOutMessage": "आपको आने वाली कॉल मिलना बंद हो जाएगा।",
     "deleteConfirmTitle": "यह शिफ़्ट हटाएँ?",
     "deleteConfirmMessage": "इस शिफ़्ट के स्वयंसेवकों को इसके समय के दौरान कॉल मिलना बंद हो जाएगा। यदि कोई और शिफ़्ट उन घंटों को कवर नहीं करती, तो कॉल बैकअप समूह को जाएँगी, या समूह न होने पर अनुत्तरित रहेंगी। इसे पूर्ववत नहीं किया जा सकता।",
-    "noAdminReader": "यह पाठ सहेजा नहीं जा सकता: इस हब के किसी भी एडमिन का कोई पंजीकृत डिवाइस नहीं है, इसलिए कोई एडमिन इसे कभी पढ़ नहीं सकेगा। हब के किसी एडमिन से किसी डिवाइस पर साइन इन करने को कहें।"
+    "noAdminReader": "यह पाठ सहेजा नहीं जा सकता: इस हब के किसी भी एडमिन का कोई पंजीकृत डिवाइस नहीं है, इसलिए कोई एडमिन इसे कभी पढ़ नहीं सकेगा। हब के किसी एडमिन से किसी डिवाइस पर साइन इन करने को कहें।",
+    "askToLeave": "हटने का अनुरोध करें",
+    "askedToLeave": "{{shift}} से हटने का अनुरोध किया गया",
+    "keepAppOpen": "शिफ्ट पर बने रहने के लिए Llamenos खुला रखें। ऐप बंद या निलंबित रहने पर आपका क्लॉक-इन समाप्त हो जाता है।"
   },
   "shortcuts": {
     "answerCall": "कॉल का उत्तर दें",

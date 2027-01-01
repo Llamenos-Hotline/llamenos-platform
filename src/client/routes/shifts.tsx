@@ -249,7 +249,11 @@ function ScheduleTab({ isAdmin, toast, t }: { isAdmin: boolean; toast: ReturnTyp
           onSave={async (data) => {
             try {
               if (editingShift) {
-                await updateShiftMutation.mutateAsync({ id: editingShift.id, data })
+                const { userPubkeys = [], ...fields } = data
+                await updateShiftMutation.mutateAsync({
+                  id: editingShift.id,
+                  data: { ...fields, ...rosterChange(editingShift.userPubkeys, userPubkeys) },
+                })
               } else {
                 await createShiftMutation.mutateAsync({ ...data, id: crypto.randomUUID() } as z.infer<typeof createShiftBodySchema>)
               }
@@ -938,6 +942,19 @@ function ShiftTimer({ startedAt }: { startedAt: Date }) {
       {elapsed}
     </span>
   )
+}
+
+/**
+ * Who joined and who left between the roster the form opened with and the one saved. Only
+ * these are sent: writing the whole roster back would undo a change made meanwhile.
+ */
+function rosterChange(opened: readonly string[], saved: readonly string[]) {
+  const added = saved.filter(pubkey => !opened.includes(pubkey))
+  const removed = opened.filter(pubkey => !saved.includes(pubkey))
+  return {
+    ...(added.length > 0 && { addUserPubkeys: added }),
+    ...(removed.length > 0 && { removeUserPubkeys: removed }),
+  }
 }
 
 // ============================================================================

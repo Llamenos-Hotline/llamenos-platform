@@ -9,6 +9,8 @@ import Testing
 final class MockLinphoneService: LinphoneServiceProtocol {
     private(set) var registeredHubIds: [String] = []
     private(set) var unregisteredHubIds: [String] = []
+    /// The hubs that have an account now.
+    private(set) var heldHubIds: Set<String> = []
     var shouldThrowOnRegister: Bool = false
     var identitySession = 0
 
@@ -17,42 +19,105 @@ final class MockLinphoneService: LinphoneServiceProtocol {
             throw LinphoneError.accountRegistrationFailed("mock error")
         }
         registeredHubIds.append(hubId)
+        heldHubIds.insert(hubId)
     }
 
     func unregisterHubAccount(hubId: String) {
         unregisteredHubIds.append(hubId)
+        heldHubIds.remove(hubId)
     }
 
+    func isRegistered(hubId: String) -> Bool { heldHubIds.contains(hubId) }
+
     func handleVoipPush(pushRef: String, hubId: String) {
-        // Not exercised in ShiftsViewModel tests
+        // Not exercised here
     }
 }
 
-// MARK: - ClockInStubURLProtocol
+// MARK: - ClockStubURLProtocol
 
-/// A server that accepts a clock-in and issues a SIP token, running `beforeToken` first.
+/// A server that holds clock-ins for two hubs and issues SIP tokens.
 /// Registered per-session (protocolClasses), never globally.
-private final class ClockInStubURLProtocol: URLProtocol {
-    static var token = Data()
+private final class ClockStubURLProtocol: URLProtocol {
+    struct Server {
+        var clockedIn: Set<String> = []
+        var callPreference = "browser"
+        var tokenStatus = 200
+        var token = Data()
+        var holdsToken = false
+        var requests: [String] = []
+    }
+
+    private static let lock = NSLock()
+    private static var server = Server()
+    private static var held: ClockStubURLProtocol?
+    /// Runs while the SIP token is on its way.
     static var beforeToken: @MainActor () -> Void = {}
+
+    static func reset(_ server: Server) {
+        lock.withLock {
+            self.server = server
+            held = nil
+        }
+        beforeToken = {}
+    }
+
+    static func update(_ change: (inout Server) -> Void) { lock.withLock { change(&server) } }
+    static var requests: [String] { lock.withLock { server.requests } }
+    static var isHoldingToken: Bool { lock.withLock { held != nil } }
+
+    static func releaseToken() {
+        let (request, token) = lock.withLock { () -> (ClockStubURLProtocol?, Data) in
+            defer { held = nil }
+            return (held, server.token)
+        }
+        request?.answer(200, token)
+    }
 
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
 
     override func startLoading() {
         let path = request.url?.path ?? ""
-        if path == "/api/telephony/sip-token" {
+        // /api/hubs/{hubId}/shifts/...
+        let parts = path.split(separator: "/").map(String.init)
+        let hubId = parts.count > 2 ? parts[2] : ""
+        let server = Self.lock.withLock { () -> Server in
+            Self.server.requests.append("\(request.httpMethod ?? "GET") \(path)")
+            if path.hasSuffix("/clock-in") { Self.server.clockedIn.insert(hubId) }
+            if path.hasSuffix("/clock-out") { Self.server.clockedIn.remove(hubId) }
+            if path == "/api/telephony/sip-token", Self.server.holdsToken { Self.held = self }
+            return Self.server
+        }
+
+        switch path {
+        case "/api/telephony/sip-token":
+            if server.holdsToken { return }
             DispatchQueue.main.sync { MainActor.assumeIsolated { Self.beforeToken() } }
-            answer(200, Self.token)
-        } else if path.hasSuffix("/clock-in") {
+            answer(server.tokenStatus, server.tokenStatus == 200 ? server.token : Data(#"{"error":"no"}"#.utf8))
+        case "/api/auth/me":
+            answer(200, Data(#"{"pubkey":"ab","roles":[],"onBreak":false,"callPreference":"\#(server.callPreference)"}"#.utf8))
+        case "/api/hubs":
+            let hubs = ["hub-A", "hub-B", "hub-C"].map {
+                #"{"id":"\#($0)","name":"n","slug":"s","status":"active","timezone":"UTC","createdAt":"2026-01-01T00:00:00.000Z","createdBy":"aa","updatedAt":"2026-01-01T00:00:00.000Z"}"#
+            }.joined(separator: ",")
+            answer(200, Data(#"{"hubs":[\#(hubs)]}"#.utf8))
+        case _ where path.hasSuffix("/my-status"):
+            let clockedIn = server.clockedIn.contains(hubId)
+            let at = clockedIn ? #""2026-10-20T09:30:00.000Z""# : "null"
+            answer(200, Data(#"{"onShift":true,"clockedIn":\#(clockedIn),"clockedInAt":\#(at),"currentShift":null,"nextShift":null}"#.utf8))
+        case _ where path.hasSuffix("/heartbeat"):
+            answer(server.clockedIn.contains(hubId) ? 200 : 404, Data(#"{"ok":true}"#.utf8))
+        default:
             answer(200, Data(#"{"ok":true}"#.utf8))
-        } else {
-            answer(404, Data("{}".utf8))
         }
     }
 
     private func answer(_ status: Int, _ body: Data) {
-        let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: "HTTP/1.1", headerFields: nil)!
+        let response = HTTPURLResponse(
+            url: request.url!, statusCode: status, httpVersion: "HTTP/1.1",
+            headerFields: ["Content-Type": "application/json"]
+        )!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: body)
         client?.urlProtocolDidFinishLoading(self)
@@ -63,115 +128,167 @@ private final class ClockInStubURLProtocol: URLProtocol {
 
 // MARK: - ShiftViewModelLinphoneTests
 
-/// Tests that ShiftsViewModel correctly integrates with LinphoneService on clock in/out.
-/// Uses MockLinphoneService to verify SIP registration calls without network or Linphone Core.
-/// `.serialized`: the clock-in tests share `ClockInStubURLProtocol`'s static state.
+/// A volunteer who is clocked in can be rung in the app: clocking in, a relaunch that finds a
+/// clock-in, and a retry all register the hub, and every way a clock-in ends unregisters it.
+/// `.serialized`: the tests share `ClockStubURLProtocol`'s static state.
 @MainActor
 @Suite(.serialized)
 struct ShiftViewModelLinphoneTests {
+    private let mock = MockLinphoneService()
+    private let hubContext = HubContext()
+    private let service: ShiftClockService
+    private let vm: ShiftsViewModel
 
-    // Creates a ShiftsViewModel wired with the given mock, using a stub APIService and HubContext.
-    private func makeViewModel(
-        mock: MockLinphoneService,
-        hubId: String? = "hub-uuid-001",
-        sessionConfiguration: URLSessionConfiguration = .default
-    ) -> (ShiftsViewModel, HubContext) {
-        let hubContext = HubContext()
-        if let hubId {
-            hubContext.setActiveHub(hubId)
-        }
-        let crypto = CryptoService()
-        let api = APIService(cryptoService: crypto, hubContext: hubContext, sessionConfiguration: sessionConfiguration)
-        api.configure(baseURL: URL(string: "https://shift-start.test"))
-        let vm = ShiftsViewModel(
-            apiService: api,
-            cryptoService: crypto,
-            hubContext: hubContext,
-            linphoneService: mock,
-            shiftClockService: ShiftClockService(apiService: api)
-        )
-        return (vm, hubContext)
-    }
-
-    @Test func shiftStartRegistersLinphoneAccountForHub() async throws {
-        let mock = MockLinphoneService()
-        let (vm, _) = makeViewModel(mock: mock)
-        // From the server's recorded bytes. This test used to build
-        // `SipTokenResponse(username:domain:password:transport:expiry:)` in Swift and
-        // passed for the whole life of a model that could not decode a single real
-        // response (#1659) — see `SipTokenFixture`.
-        await vm.onShiftStarted(hubId: "hub-uuid-001", sipParams: try SipTokenFixture.token())
-        #expect(mock.registeredHubIds == ["hub-uuid-001"])
-        #expect(vm.sipRegistrationError == nil)
-    }
-
-    /// Clock in against a server that answers, running `beforeToken` while the SIP token is on its way.
-    private func clockIn(_ mock: MockLinphoneService, beforeToken: @escaping @MainActor () -> Void) async throws {
-        ClockInStubURLProtocol.token = try SipTokenFixture.bytes("sipTokenWithTurn")
-        ClockInStubURLProtocol.beforeToken = beforeToken
+    init() throws {
+        ClockStubURLProtocol.reset(.init(token: try SipTokenFixture.bytes("sipTokenWithTurn")))
         let config = URLSessionConfiguration.ephemeral
-        config.protocolClasses = [ClockInStubURLProtocol.self]
-        let (vm, _) = makeViewModel(mock: mock, sessionConfiguration: config)
-        await vm.clockIn()
+        config.protocolClasses = [ClockStubURLProtocol.self]
+        let crypto = CryptoService()
+        let api = APIService(cryptoService: crypto, hubContext: hubContext, sessionConfiguration: config)
+        api.configure(baseURL: URL(string: "https://shift-start.test"))
+        hubContext.setActiveHub("hub-A")
+        // Short, so a test sees the next round; what it waits for is the outcome, not the time.
+        service = ShiftClockService(apiService: api, linphoneService: mock, heartbeatInterval: .milliseconds(20))
+        vm = ShiftsViewModel(apiService: api, cryptoService: crypto, hubContext: hubContext, shiftClockService: service)
     }
 
-    @Test func clockingInRegistersTheHubWithTheTokenTheServerIssued() async throws {
-        let mock = MockLinphoneService()
-        try await clockIn(mock) {}
-        #expect(mock.registeredHubIds == ["hub-uuid-001"])
+    /// Run what the unlocked app runs, until `condition` holds.
+    private func holdClockIns(until condition: @MainActor () -> Bool) async -> Bool {
+        let loop = Task { await service.holdClockIns() }
+        let held = await waitForCondition(timeout: 10, condition)
+        loop.cancel()
+        await loop.value
+        return held
+    }
+
+    private var tokenRequests: Int {
+        ClockStubURLProtocol.requests.filter { $0 == "GET /api/telephony/sip-token" }.count
+    }
+
+    // MARK: - The Clock In button
+
+    @Test func clockingInRegistersTheHubWithTheTokenTheServerIssued() async {
+        await vm.clockIn()
+
+        #expect(mock.registeredHubIds == ["hub-A"])
+        #expect(!vm.inAppCallsUnavailable)
+    }
+
+    @Test func clockingOutUnregistersThatHubOnly() async {
+        await vm.clockIn()
+        hubContext.setActiveHub("hub-B")
+        await vm.clockIn()
+
+        await vm.clockOut()
+
+        #expect(mock.unregisteredHubIds == ["hub-B"])
+        #expect(mock.heldHubIds == ["hub-A"])
+    }
+
+    @Test func aFailedRegistrationIsReportedAndTheShiftStands() async {
+        mock.shouldThrowOnRegister = true
+
+        await vm.clockIn()
+
+        #expect(vm.errorMessage == nil)
+        #expect(vm.isClockedIn)
+        #expect(vm.inAppCallsUnavailable, "a volunteer who cannot be rung must be told")
+
+        mock.shouldThrowOnRegister = false
+        await vm.clockIn()
+        #expect(!vm.inAppCallsUnavailable, "a stale failure would keep reporting a working shift as broken")
     }
 
     /// #4295: the Core already runs for the next identity, which would be rung for both.
-    @Test func aTokenForAnIdentityRemovedMeanwhileIsNotRegistered() async throws {
-        let mock = MockLinphoneService()
-        try await clockIn(mock) { mock.identitySession += 1 }
+    @Test func aTokenForAnIdentityRemovedMeanwhileIsNotRegistered() async {
+        ClockStubURLProtocol.beforeToken = { [mock] in mock.identitySession += 1 }
+
+        await vm.clockIn()
+
+        #expect(tokenRequests == 1)
         #expect(mock.registeredHubIds.isEmpty)
+        #expect(service.unreachableHubIds.isEmpty, "nor is its failure the next identity's")
     }
 
-    @Test func shiftEndUnregistersLinphoneAccountForHub() {
-        let mock = MockLinphoneService()
-        let (vm, _) = makeViewModel(mock: mock)
-        vm.onShiftEnded(hubId: "hub-uuid-001")
-        #expect(mock.unregisteredHubIds == ["hub-uuid-001"])
-    }
+    @Test func aHubClockedOutOfWhileItsTokenIsOnItsWayIsNotRegistered() async {
+        ClockStubURLProtocol.update { $0.holdsToken = true }
+        let clockIn = Task { await vm.clockIn() }
+        #expect(await waitForCondition { ClockStubURLProtocol.isHoldingToken })
 
-    @Test func multipleHubsRegisteredAndUnregisteredIndependently() async throws {
-        let mock = MockLinphoneService()
-        let (vm, _) = makeViewModel(mock: mock)
-        let params = try SipTokenFixture.token()
-        await vm.onShiftStarted(hubId: "hub-aaa", sipParams: params)
-        await vm.onShiftStarted(hubId: "hub-bbb", sipParams: params)
-        vm.onShiftEnded(hubId: "hub-aaa")
-        #expect(mock.registeredHubIds == ["hub-aaa", "hub-bbb"])
-        #expect(mock.unregisteredHubIds == ["hub-aaa"])
-    }
-
-    @Test func shiftStartRecordsARegistrationFailureInsteadOfDiscardingIt() async throws {
-        // This test used to assert the opposite — that the error is swallowed — and that
-        // is exactly how a volunteer ends up on shift, shown as clocked in, and
-        // unreachable. `registerHubAccount` now refuses an unencryptable media leg and an
-        // unverifiable TLS chain, so the refusal has to survive to somewhere observable.
-        let mock = MockLinphoneService()
-        mock.shouldThrowOnRegister = true
-        let (vm, _) = makeViewModel(mock: mock)
-
-        // Still does not throw: clock-in itself succeeded, and the shift stands.
-        await vm.onShiftStarted(hubId: "hub-uuid-001", sipParams: try SipTokenFixture.token())
+        try? await service.clockOut(hubId: "hub-A")
+        ClockStubURLProtocol.releaseToken()
+        await clockIn.value
 
         #expect(mock.registeredHubIds.isEmpty)
-        #expect(vm.sipRegistrationError != nil, "a volunteer who cannot be rung must not look registered")
+        #expect(service.unreachableHubIds.isEmpty)
     }
 
-    @Test func aSucceedingRegistrationClearsAPreviousFailure() async throws {
-        let mock = MockLinphoneService()
-        mock.shouldThrowOnRegister = true
-        let (vm, _) = makeViewModel(mock: mock)
-        let params = try SipTokenFixture.token()
-        await vm.onShiftStarted(hubId: "hub-uuid-001", sipParams: params)
-        #expect(vm.sipRegistrationError != nil)
+    // MARK: - A relaunch mid-shift (#4355 review)
 
-        mock.shouldThrowOnRegister = false
-        await vm.onShiftStarted(hubId: "hub-uuid-001", sipParams: params)
-        #expect(vm.sipRegistrationError == nil, "a stale failure would keep reporting a working shift as broken")
+    /// The server still holds the clock-ins; the new process has no SIP account. Beating without
+    /// registering would count the volunteer as available and never ring them.
+    @Test func aRelaunchRegistersEveryHubTheServerHasClockedIn() async {
+        ClockStubURLProtocol.update { $0.clockedIn = ["hub-A", "hub-B"] }
+
+        #expect(await holdClockIns { mock.heldHubIds == ["hub-A", "hub-B"] })
+
+        #expect(mock.registeredHubIds.sorted() == ["hub-A", "hub-B"], "once each, and not the hub not clocked in to")
+        #expect(!ClockStubURLProtocol.requests.contains { $0.hasSuffix("/clock-in") })
+        #expect(hubContext.activeHubId == "hub-A", "nothing on a timer chooses the active hub")
+    }
+
+    @Test func aRelaunchThatCannotRegisterSaysSoAndTriesAgain() async {
+        ClockStubURLProtocol.update {
+            $0.clockedIn = ["hub-A"]
+            $0.tokenStatus = 503
+        }
+        #expect(await holdClockIns { vm.inAppCallsUnavailable && tokenRequests > 1 }, "told, and asked again")
+        #expect(mock.registeredHubIds.isEmpty)
+
+        ClockStubURLProtocol.update { $0.tokenStatus = 200 }
+        #expect(await holdClockIns { mock.heldHubIds == ["hub-A"] })
+        #expect(!vm.inAppCallsUnavailable)
+    }
+
+    @Test func aRelaunchRegistersNothingForAnIdentityRemovedMeanwhile() async {
+        ClockStubURLProtocol.update { $0.clockedIn = ["hub-A"] }
+        ClockStubURLProtocol.beforeToken = { [mock] in mock.identitySession += 1 }
+
+        #expect(await holdClockIns { tokenRequests > 1 }, "the first token was answered, then the next round asked")
+
+        #expect(mock.registeredHubIds.isEmpty)
+        #expect(service.unreachableHubIds.isEmpty)
+    }
+
+    /// The server refuses a phone-only volunteer a credential and rings their phone: nothing is wrong.
+    @Test func aVolunteerWhoTakesCallsByPhoneOnlyIsNotToldAnythingIsWrong() async {
+        ClockStubURLProtocol.update {
+            $0.clockedIn = ["hub-A"]
+            $0.callPreference = "phone"
+            $0.tokenStatus = 400
+        }
+        func beats() -> Int { ClockStubURLProtocol.requests.filter { $0.hasSuffix("/heartbeat") }.count }
+
+        #expect(await holdClockIns { beats() > 2 })
+        #expect(tokenRequests == 0)
+        #expect(!vm.inAppCallsUnavailable)
+
+        // Changed in Settings mid-shift: the next round registers.
+        ClockStubURLProtocol.update {
+            $0.callPreference = "both"
+            $0.tokenStatus = 200
+        }
+        #expect(await holdClockIns { mock.heldHubIds == ["hub-A"] })
+    }
+
+    @Test func aClockInLostOnOneHubLeavesTheOthersRegistered() async {
+        ClockStubURLProtocol.update { $0.clockedIn = ["hub-A", "hub-B"] }
+        #expect(await holdClockIns { mock.heldHubIds == ["hub-A", "hub-B"] })
+
+        ClockStubURLProtocol.update { $0.clockedIn = ["hub-B"] }
+        await service.sendHeartbeats()
+
+        #expect(mock.unregisteredHubIds == ["hub-A"])
+        #expect(mock.heldHubIds == ["hub-B"])
     }
 }

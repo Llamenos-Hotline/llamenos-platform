@@ -218,13 +218,23 @@ final class APIServiceWireFormatTests: XCTestCase {
             // PATCH /api/hubs/:hubId/shifts/:id — updateShiftBodySchema, every field optional:
             // snake_cased, the rename, hours and roster were dropped and the write still succeeded.
             ("updateShift", UpdateShiftBody(
+                addUserPubkeys: [String(repeating: "ab", count: 32)],
                 days: [1, 2],
                 encryptedName: "Nights",
                 endTime: "06:00",
+                removeUserPubkeys: [String(repeating: "cd", count: 32)],
                 ringGroupID: nil,
-                startTime: "22:00",
-                userPubkeys: [String(repeating: "ab", count: 32)]
+                startTime: "22:00"
             )),
+
+            // POST /api/hubs/:hubId/shifts/requests — createShiftJoinRequestBodySchema.
+            ("createShiftJoinRequest", CreateShiftJoinRequestBody(
+                shiftID: "44444444-4444-4444-8444-444444444444",
+                type: .leave
+            )),
+
+            // PATCH /api/auth/me/availability — availabilityBodySchema (start or end a break).
+            ("updateAvailability", AvailabilityBody(onBreak: true)),
 
             // POST /api/notes — createNoteBodySchema. authorEnvelope and adminEnvelopes
             // are `.optional()`: snake_cased, they were dropped rather than rejected.

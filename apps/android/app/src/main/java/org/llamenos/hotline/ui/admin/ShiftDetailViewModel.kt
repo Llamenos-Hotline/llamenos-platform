@@ -109,6 +109,16 @@ class ShiftDetailViewModel @Inject constructor(
 
     fun saveAssignments() {
         val shift = _uiState.value.shift ?: return
+        // Only who joined and who left is sent: writing the whole roster back would undo a
+        // change made since it was loaded (another admin, an approved join request).
+        val opened = shift.userPubkeys.toSet()
+        val saved = _uiState.value.assignedPubkeys
+        val added = (saved - opened).toList()
+        val removed = (opened - saved).toList()
+        if (added.isEmpty() && removed.isEmpty()) {
+            _uiState.update { it.copy(saveSuccess = true) }
+            return
+        }
         viewModelScope.launch {
             _uiState.update { it.copy(isSaving = true, error = null) }
             try {
@@ -117,7 +127,8 @@ class ShiftDetailViewModel @Inject constructor(
                 // this screen (see issue #1149: a resend-everything update silently
                 // rewrote recurrence from this same code path before).
                 val request = UpdateShiftBody(
-                    userPubkeys = _uiState.value.assignedPubkeys.toList(),
+                    addUserPubkeys = added.ifEmpty { null },
+                    removeUserPubkeys = removed.ifEmpty { null },
                 )
                 // PATCH — see AdminViewModel.updateShift: `PUT /api/shifts/:id`
                 // is not mounted and answered 404, so saving a roster from this

@@ -1848,7 +1848,7 @@
     "contactsSubtitle": "View caller interaction history",
     "currentShift": "Quart actuel",
     "endBreak": "Fin de pause",
-    "errorBreak": "Failed to update break status",
+    "errorBreak": "Impossible de mettre à jour la pause",
     "errorClockIn": "Failed to clock in",
     "errorClockOut": "Failed to clock out",
     "errorInAppCallsUnavailable": "Service commencé, mais cet appareil ne peut pas recevoir d'appels dans l'application. Réessayez de commencer votre service.",
@@ -4170,10 +4170,10 @@
       "reject": "Reject",
       "statusApproved": "Approved",
       "statusDenied": "Denied",
-      "statusPending": "Pending",
+      "statusPending": "En attente",
       "title": "Shift Requests",
-      "typeJoin": "Join request",
-      "typeLeave": "Leave request"
+      "typeJoin": "Demande d’ajout",
+      "typeLeave": "Demande de retrait"
     },
     "ringGroups": {
       "addMembers": "Add Members",
@@ -4194,8 +4194,8 @@
     "searchUsers": "Rechercher des bénévoles...",
     "selectedCount": "{{count}} sélectionnés",
     "shiftName": "Nom du quart",
-    "signUp": "Sign Up",
-    "signedUp": "Signed up for {{shift}}",
+    "signUp": "S’inscrire",
+    "signedUp": "Inscription à {{shift}} envoyée",
     "since": "Since",
     "startTime": "Heure de début",
     "startsAt": "commence à",
@@ -4208,7 +4208,10 @@
     "clockOutMessage": "Vous ne recevrez plus d'appels entrants.",
     "deleteConfirmTitle": "Supprimer cette garde ?",
     "deleteConfirmMessage": "Les bénévoles de cette garde cesseront de recevoir des appels pendant ses horaires. Sauf si une autre garde couvre ces heures, les appels iront au groupe de secours, ou resteront sans réponse s'il n'y en a pas. Cette action est irréversible.",
-    "noAdminReader": "Impossible d’enregistrer ce texte : aucun administrateur de ce hub n’a d’appareil enregistré, donc aucun administrateur ne pourrait jamais le lire. Demandez à un administrateur du hub de se connecter sur un appareil."
+    "noAdminReader": "Impossible d’enregistrer ce texte : aucun administrateur de ce hub n’a d’appareil enregistré, donc aucun administrateur ne pourrait jamais le lire. Demandez à un administrateur du hub de se connecter sur un appareil.",
+    "askToLeave": "Demander à quitter",
+    "askedToLeave": "Demande de retrait de {{shift}} envoyée",
+    "keepAppOpen": "Gardez Llamenos ouvert pour rester en service. Votre pointage prend fin si l’application reste fermée ou suspendue."
   },
   "shortcuts": {
     "answerCall": "Répondre à l'appel",

@@ -21,7 +21,7 @@ struct DashboardNoteDecryptTests {
             cryptoService: cryptoService,
             webSocketService: WebSocketService(cryptoService: cryptoService),
             hubContext: hubContext,
-            shiftClockService: ShiftClockService(apiService: apiService)
+            shiftClockService: ShiftClockService(apiService: apiService, linphoneService: MockLinphoneService())
         )
     }
 

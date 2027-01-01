@@ -9,6 +9,10 @@ import SwiftUI
 struct ContentView: View {
     @Environment(AppState.self) private var appState
     @Environment(Router.self) private var router
+    @Environment(\.scenePhase) private var scenePhase
+
+    /// Bumped on every return to the foreground, so the clock-ins are read and beaten at once.
+    @State private var foregrounds = 0
 
     var body: some View {
         @Bindable var router = router
@@ -17,7 +21,15 @@ struct ContentView: View {
         case .dashboard:
             // MainTabView has its own NavigationStack per tab — no outer wrapper needed.
             // Wrapping it in another NavigationStack suppresses inner nav bars and toolbars.
+            // The dashboard exists exactly while the app is unlocked, which is when a
+            // heartbeat can be signed; lock and logout cancel the task (#2885).
             MainTabView()
+                .task(id: foregrounds) {
+                    await appState.shiftClockService.holdClockIns()
+                }
+                .onChange(of: scenePhase) { _, phase in
+                    if phase == .active { foregrounds += 1 }
+                }
         default:
             // Login, PIN unlock, and onboarding flows use a shared NavigationStack for push navigation.
             NavigationStack(path: $router.path) {

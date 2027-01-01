@@ -169,6 +169,8 @@ struct DashboardView: View {
                                 .accessibilityIdentifier("shift-readiness-explanation")
                         }
 
+                        if vm.inAppCallsUnavailable { InAppCallsUnavailableNotice() }
+
                         if vm.readiness?.isRingTarget == true {
                             Text(vm.elapsedTimeDisplay)
                                 .font(.brandMono(.title2))

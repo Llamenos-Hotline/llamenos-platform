@@ -1848,7 +1848,7 @@
     "contactsSubtitle": "View caller interaction history",
     "currentShift": "Ca trực hiện tại",
     "endBreak": "Kết thúc nghỉ",
-    "errorBreak": "Failed to update break status",
+    "errorBreak": "Không cập nhật được trạng thái nghỉ",
     "errorClockIn": "Failed to clock in",
     "errorClockOut": "Failed to clock out",
     "errorInAppCallsUnavailable": "Đã vào ca, nhưng thiết bị này không thể nhận cuộc gọi trong ứng dụng. Hãy thử vào ca lại.",
@@ -4170,10 +4170,10 @@
       "reject": "Reject",
       "statusApproved": "Approved",
       "statusDenied": "Denied",
-      "statusPending": "Pending",
+      "statusPending": "Đang chờ",
       "title": "Shift Requests",
-      "typeJoin": "Join request",
-      "typeLeave": "Leave request"
+      "typeJoin": "Yêu cầu tham gia",
+      "typeLeave": "Yêu cầu rời ca"
     },
     "ringGroups": {
       "addMembers": "Add Members",
@@ -4194,8 +4194,8 @@
     "searchUsers": "Tìm tình nguyện viên...",
     "selectedCount": "Đã chọn {{count}}",
     "shiftName": "Tên ca trực",
-    "signUp": "Sign Up",
-    "signedUp": "Signed up for {{shift}}",
+    "signUp": "Đăng ký",
+    "signedUp": "Đã đăng ký {{shift}}",
     "since": "Since",
     "startTime": "Giờ bắt đầu",
     "startsAt": "bắt đầu lúc",
@@ -4208,7 +4208,10 @@
     "clockOutMessage": "Bạn sẽ ngừng nhận cuộc gọi đến.",
     "deleteConfirmTitle": "Xóa ca trực này?",
     "deleteConfirmMessage": "Các tình nguyện viên trong ca này sẽ không nhận cuộc gọi trong giờ của ca. Nếu không có ca nào khác phủ các giờ đó, cuộc gọi sẽ chuyển đến nhóm dự phòng, hoặc không được trả lời nếu chưa đặt nhóm nào. Không thể hoàn tác.",
-    "noAdminReader": "Không thể lưu văn bản này: không quản trị viên nào của hub này có thiết bị đã đăng ký, nên không quản trị viên nào có thể đọc được. Hãy nhờ một quản trị viên hub đăng nhập trên một thiết bị."
+    "noAdminReader": "Không thể lưu văn bản này: không quản trị viên nào của hub này có thiết bị đã đăng ký, nên không quản trị viên nào có thể đọc được. Hãy nhờ một quản trị viên hub đăng nhập trên một thiết bị.",
+    "askToLeave": "Xin rút khỏi ca",
+    "askedToLeave": "Đã xin rút khỏi {{shift}}",
+    "keepAppOpen": "Hãy để Llamenos mở để tiếp tục trực. Phiên vào ca của bạn sẽ kết thúc nếu ứng dụng bị đóng hoặc tạm ngưng."
   },
   "shortcuts": {
     "answerCall": "Trả lời cuộc gọi",
