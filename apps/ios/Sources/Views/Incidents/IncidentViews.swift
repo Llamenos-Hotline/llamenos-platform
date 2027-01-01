@@ -7,13 +7,15 @@ import SwiftUI
 /// incident. Tapping it opens the incident view; it never switches hub.
 struct IncidentBanner: View {
     @Environment(AppState.self) private var appState
+    @Environment(Router.self) private var router
 
     var body: some View {
         let incidentService = appState.incidentService
         let rows = incidentService.rows(activeHubId: appState.hubContext.activeHubId)
         if !rows.isEmpty {
+            // Through the router, so it also wins over an older tap still being followed.
             Button {
-                incidentService.isIncidentViewPresented = true
+                router.open(.incidents)
             } label: {
                 VStack(alignment: .leading, spacing: 6) {
                     ForEach(rows) { row in

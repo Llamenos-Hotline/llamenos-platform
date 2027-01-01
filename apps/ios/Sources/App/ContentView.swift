@@ -70,40 +70,6 @@ struct ContentView: View {
             PINUnlockView()
         case .dashboard:
             MainTabView()
-        case .noteDetail, .noteCreate:
-            // These are handled within the Notes tab's own NavigationStack
-            EmptyView()
-        case .reports:
-            ReportsView()
-        case .reportDetail:
-            // Handled within the Reports view's own NavigationStack
-            EmptyView()
-        case .contacts:
-            ContactsView()
-        case .contactTimeline(let hash, let displayIdentifier):
-            ContactTimelineView(contactHash: hash, displayIdentifier: displayIdentifier)
-        case .blasts:
-            BlastsView()
-        case .conversations:
-            ConversationsView()
-        case .conversationDetail(let id):
-            ConversationDetailView(conversationId: id)
-        case .callHistory:
-            CallHistoryView()
-        case .callDetail:
-            // Handled within CallHistoryView's own NavigationStack
-            EmptyView()
-        case .cases:
-            CaseListView()
-        case .caseDetail:
-            // Handled within CaseListView's own NavigationStack
-            EmptyView()
-        case .notes:
-            NotesView()
-        case .settings:
-            SettingsView()
-        case .admin:
-            AdminTabView()
         }
     }
 }

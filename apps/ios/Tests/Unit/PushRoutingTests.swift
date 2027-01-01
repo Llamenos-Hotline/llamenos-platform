@@ -7,8 +7,8 @@ import UserNotifications
 //
 // Verifies the multi-hub push routing axiom:
 //   Background APNs push must NEVER call setActiveHub.
-//   Only the user-initiated tap handler (userNotificationCenter(_:didReceive:)) may
-//   switch UI browsing context. Background push routes incoming_call pushes to
+//   Only a destination the user tapped may switch UI browsing context, and only once it is
+//   shown (`Router.followPendingDeepLink`). Background push routes incoming_call pushes to
 //   LinphoneService.handleVoipPush(pushRef:hubId:) so the call→hub mapping is
 //   available when onCallStateChanged fires.
 //
@@ -142,57 +142,80 @@ final class PushRoutingTests: XCTestCase {
         )
     }
 
-    // MARK: - Test 4: Tap handler MUST switch active hub
+    // MARK: - Test 4: A tap hands its destination and hub to the router
 
-    /// The user-initiated tap handler (userNotificationCenter(_:didReceive:)) must still
-    /// call setActiveHub — it is the correct path for UI context switching.
-    func testTapHandlerDoesSetActiveHub() throws {
+    /// The handler itself switches nothing: the hub is switched when the destination is shown,
+    /// once the app is unlocked and membership is known (`DeepLinkTests`).
+    func testTapHandsTheDestinationAndItsHubToTheRouter() {
+        let router = Router()
+        appDelegate.router = router
         appState.authStatus = .unlocked
-        XCTAssertEqual(hubContext.activeHubId, "hub-A", "Precondition: active hub is A")
-        appDelegate.handleNotificationResponse(userInfo: ["hubId": "hub-B"])
-        XCTAssertEqual(hubContext.activeHubId, "hub-B",
-                       "Notification tap handler must switch active hub via handleNotificationResponse")
+
+        appDelegate.handleNotificationResponse(
+            userInfo: ["hubId": "hub-B", "deepLinkType": "message", "deepLinkEntityId": "conv-1"]
+        )
+
+        XCTAssertEqual(router.pendingDeepLink, PendingDeepLink(link: .conversations(id: "conv-1"), hubId: "hub-B"))
+        XCTAssertEqual(hubContext.activeHubId, "hub-A")
+    }
+
+    /// The tap that launched the app can arrive before anything is injected into the delegate.
+    func testATapThatLaunchedTheAppIsFollowedOnceTheAppIsThere() {
+        let delegate = AppDelegate()
+        delegate.handleNotificationResponse(userInfo: ["deepLinkType": "shift_reminder", "hubId": "hub-A"])
+
+        let router = Router()
+        appState.authStatus = .locked
+        delegate.appState = appState
+        delegate.router = router
+
+        XCTAssertEqual(router.pendingDeepLink, PendingDeepLink(link: .shifts, hubId: "hub-A"))
     }
 
     // MARK: - A tap with no identity (#4295)
 
-    /// What a tap on a notification naming hub B, and its incident twin, did to the app.
-    private func tapBothKinds() async -> (hub: String?, path: [Route], incidents: Bool) {
-        let router = Router()
-        appDelegate.router = router
+    private func tapNote() {
         appDelegate.handleNotificationResponse(
             userInfo: ["hubId": "hub-B", "deepLinkType": "note", "deepLinkEntityId": "note-1"]
         )
+    }
+
+    private func tapIncident() {
         appDelegate.handleNotificationResponse(userInfo: ["deepLinkType": "incident"])
-        // The tap navigates in a main-actor task; this one runs after it.
-        await Task { @MainActor in }.value
-        return (hubContext.activeHubId, router.path, appState.incidentService.isIncidentViewPresented)
     }
 
     /// A notification left from a removed identity moves nothing: no hub, no screen.
-    func testATapWithNoIdentityIgnoresItsHubAndLink() async {
+    func testATapWithNoIdentityIgnoresItsHubAndLink() {
+        let router = Router()
+        appDelegate.router = router
         hubContext.clearActiveHub()
         appState.authStatus = .unauthenticated
 
-        let result = await tapBothKinds()
+        tapNote()
+        tapIncident()
 
-        XCTAssertNil(result.hub)
-        XCTAssertEqual(result.path, [])
-        XCTAssertFalse(result.incidents)
+        XCTAssertNil(hubContext.activeHubId)
+        XCTAssertNil(router.pendingDeepLink)
+        XCTAssertFalse(appState.incidentService.isIncidentViewPresented)
     }
 
-    /// The same taps with an identity do all three, locked or not.
-    func testATapWithAnIdentityFollowsItsHubAndLink() async {
+    /// With an identity the newest tap is the one kept for the app to show, locked or not,
+    /// whichever kind the older one was.
+    func testTheNewestTapWins() {
+        let router = Router()
+        appDelegate.router = router
         for status in [AuthStatus.locked, .unlocked] {
-            hubContext.setActiveHub("hub-A")
-            appState.incidentService.isIncidentViewPresented = false
             appState.authStatus = status
 
-            let result = await tapBothKinds()
+            tapNote()
+            tapIncident()
+            XCTAssertEqual(router.pendingDeepLink, PendingDeepLink(link: .incidents), "\(status)")
 
-            XCTAssertEqual(result.hub, "hub-B", "\(status)")
-            XCTAssertEqual(result.path, [.noteDetail(id: "note-1")], "\(status)")
-            XCTAssertTrue(result.incidents, "\(status)")
+            tapNote()
+            XCTAssertEqual(
+                router.pendingDeepLink, PendingDeepLink(link: .notes(id: "note-1"), hubId: "hub-B"), "\(status)"
+            )
+            XCTAssertEqual(hubContext.activeHubId, "hub-A", "\(status)")
         }
     }
 
@@ -241,13 +264,15 @@ final class PushRoutingTests: XCTestCase {
                        "Receiving the push presents nothing; only the user's tap opens the view")
     }
 
-    /// Tapping the incident push opens the incident view — which lists every member hub —
-    /// and switches no hub, even if a hubId were present.
-    func testIncidentPushTapOpensIncidentViewWithoutSwitchingHub() {
+    /// Tapping the incident push leads to the incident view — which lists every member hub —
+    /// and names no hub, even if a hubId were present.
+    func testIncidentPushTapLeadsToTheIncidentViewWithoutAHub() {
+        let router = Router()
+        appDelegate.router = router
         appState.authStatus = .unlocked
         appDelegate.handleNotificationResponse(userInfo: ["deepLinkType": "incident", "hubId": "hub-B"])
 
-        XCTAssertTrue(appState.incidentService.isIncidentViewPresented)
+        XCTAssertEqual(router.pendingDeepLink, PendingDeepLink(link: .incidents))
         XCTAssertEqual(hubContext.activeHubId, "hub-A")
     }
 }

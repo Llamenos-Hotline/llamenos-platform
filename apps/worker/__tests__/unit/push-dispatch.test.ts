@@ -11,7 +11,21 @@ import {
   getTestPushLog,
   clearTestPushLog,
 } from '@worker/lib/push-dispatch'
-import type { WakePayload, FullPushPayload, Env } from '@worker/types/infra'
+import type { PushNotificationType, WakePayload, FullPushPayload, Env } from '@worker/types/infra'
+import en from '../../../../packages/i18n/locales/en.json'
+
+// What would go to Apple: the real payload builder, with only the network send replaced.
+const apnsSent = vi.hoisted(() => [] as Array<{ aps: Record<string, unknown>; [key: string]: unknown }>)
+vi.mock('@fivesheepco/cloudflare-apns2', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@fivesheepco/cloudflare-apns2')>()
+  class ApnsClient {
+    async send(notification: InstanceType<typeof actual.Notification>) {
+      apnsSent.push(notification.buildApnsOptions())
+      return notification
+    }
+  }
+  return { ...actual, ApnsClient }
+})
 
 // Mock push-encryption (not needed for unit tests)
 vi.mock('@worker/lib/push-encryption', () => ({
@@ -280,5 +294,70 @@ describe('ServicePushDispatcher with desktop devices in the device list', () => 
     const { NtfyClient } = await import('@worker/lib/ntfy-client')
     expect(NtfyClient.prototype.send).not.toHaveBeenCalled()
     expect(cleanupDevices).not.toHaveBeenCalled()
+  })
+})
+
+// ---------------------------------------------------------------------------
+// The APNs payload (#4300)
+// ---------------------------------------------------------------------------
+
+describe('APNs push', () => {
+  beforeEach(() => {
+    apnsSent.length = 0
+  })
+
+  // Keyed by the type, so a new push type does not compile until it is listed.
+  const types: Record<PushNotificationType, true> = {
+    message: true,
+    voicemail: true,
+    shift_reminder: true,
+    assignment: true,
+    incident: true,
+  }
+
+  /** The iOS string keys the catalogue generates: `notification.newActivity` → `notification_new_activity`. */
+  const iosStringKeys = new Set(
+    Object.entries(en).flatMap(([namespace, strings]) =>
+      Object.keys(strings).map((key) =>
+        `${namespace}_${key}`.replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase(),
+      ),
+    ),
+  )
+
+  async function send(type: PushNotificationType) {
+    const identity = {
+      getDevices: vi.fn().mockResolvedValue({
+        devices: [{ platform: 'ios', pushToken: 'apns-token', wakeKeyPublic: 'wake', x25519Pubkey: 'x' }],
+      }),
+      cleanupDevices: vi.fn(),
+    } as never
+    const dispatcher = createPushDispatcherFromService(
+      { ENVIRONMENT: 'production', APNS_KEY_P8: 'key', APNS_KEY_ID: 'kid', APNS_TEAM_ID: 'team' } as Env,
+      identity,
+      { getCurrentVolunteers: vi.fn() } as never,
+    )
+    const wake: WakePayload = { hubId: 'hub-secret', type, conversationId: 'conversation-secret' }
+    await dispatcher.sendToVolunteer('user-pk', wake, { ...wake, previewText: 'preview-secret' })
+    expect(apnsSent).toHaveLength(1)
+    return apnsSent[0]
+  }
+
+  // iOS runs the notification service extension only for a push that carries an alert.
+  it.each(Object.keys(types) as PushNotificationType[])(
+    'sends a %s push as a generic alert the extension may replace',
+    async (type) => {
+      const payload = await send(type)
+
+      expect(payload.aps['mutable-content']).toBe(1)
+      expect(payload.aps.alert).toEqual({ 'title-loc-key': 'app_name', 'loc-key': 'notification_new_activity' })
+      // Nothing outside the sealed tiers, and nothing of the push in what Apple can read.
+      expect(Object.keys(payload).sort()).toEqual(['aps', 'encrypted', 'encryptedFull'])
+      expect(JSON.stringify(payload.aps)).not.toMatch(/secret|message|voicemail|shift|assignment|incident/)
+    },
+  )
+
+  it('names alert strings the app has, so the fallback is never a raw key', () => {
+    expect(iosStringKeys).toContain('app_name')
+    expect(iosStringKeys).toContain('notification_new_activity')
   })
 })
