@@ -41,6 +41,7 @@ import org.llamenos.hotline.crypto.KeystoreService
 import org.llamenos.hotline.hub.ActiveHubState
 import org.llamenos.hotline.hub.HubMembership
 import java.util.Collections
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.CoroutineContext
@@ -92,7 +93,8 @@ class AdminViewModelShiftsTest {
     private var putResponse = 200
     private var savedFallbackBody: String? = null
     private val viewModels = mutableListOf<AdminViewModel>()
-    private val requests: MutableList<RecordedRequest> = Collections.synchronizedList(mutableListOf())
+    /** Read while the server is still adding to it, which a synchronized list does not allow. */
+    private val requests = CopyOnWriteArrayList<RecordedRequest>()
     private val bodies: MutableMap<String, String> = Collections.synchronizedMap(mutableMapOf())
 
     /**
