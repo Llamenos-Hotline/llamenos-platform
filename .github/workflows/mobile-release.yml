@@ -602,7 +602,9 @@ jobs:
 
           # CFBundleShortVersionString is managed by knope — do not patch here.
           # CFBundleVersion (build number) is monotonic (GitHub run_number) so store submission never collides.
-          sed -i '' "s|<key>CFBundleVersion</key>[[:space:]]*<string>[^<]*</string>|<key>CFBundleVersion</key>\n\t<string>${RUN_NUMBER}</string>|" apps/ios/Sources/App/Info.plist
+          # PlistBuddy, not sed: the key and its value are on separate lines, so a
+          # line-based substitution matches nothing and the build ships number 1.
+          /usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${RUN_NUMBER}" apps/ios/Sources/App/Info.plist
 
       - name: Setup Apple signing
         if: env.HAS_APPLE_CERTIFICATE == 'true'
@@ -719,6 +721,25 @@ jobs:
       # failing the build, so read them back from the SIGNED archive rather than trusting
       # the sources: the extension is embedded, versioned like the app, entitled to the
       # wake group and nothing else, and the app lists its own group first.
+      # Read back from the archive: it carries the version being released and this
+      # run's build number, and its privacy manifests and permission prompts match
+      # what its binaries use (#4342, #2794).
+      - name: Verify the archive's version, privacy manifests and prompts
+        working-directory: apps/ios
+        env:
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          set -euo pipefail
+          APP="build/Llamenos.xcarchive/Products/Applications/Llamenos.app"
+          for pair in "CFBundleShortVersionString=${VERSION}" "CFBundleVersion=${RUN_NUMBER}"; do
+            built=$(/usr/libexec/PlistBuddy -c "Print :${pair%%=*}" "${APP}/Info.plist")
+            if [ "$built" != "${pair#*=}" ]; then
+              echo "::error::the archive has ${pair%%=*} '${built}', this release needs '${pair#*=}'"
+              exit 1
+            fi
+          done
+          python3 scripts/release-readiness.py app "$APP"
+
       - name: Verify the notification service extension in the archive
         working-directory: apps/ios
         env:
