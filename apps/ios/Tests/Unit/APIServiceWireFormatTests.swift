@@ -205,6 +205,27 @@ final class APIServiceWireFormatTests: XCTestCase {
     /// `(fixtureId, body)` — mirrors the `cases[].id` in ios-request-bodies.json.
     private func fixtureBodies() -> [(String, any Encodable)] {
         [
+            // POST /api/hubs/:hubId/shifts — createShiftBodySchema (#2206).
+            ("createShift", CreateShiftBody(
+                days: [1, 2],
+                encryptedName: "Nights",
+                endTime: "06:00",
+                id: "55555555-5555-4555-8555-555555555555",
+                ringGroupID: nil,
+                startTime: "22:00",
+                userPubkeys: [String(repeating: "ab", count: 32)]
+            )),
+            // PATCH /api/hubs/:hubId/shifts/:id — updateShiftBodySchema, every field optional:
+            // snake_cased, the rename, hours and roster were dropped and the write still succeeded.
+            ("updateShift", UpdateShiftBody(
+                days: [1, 2],
+                encryptedName: "Nights",
+                endTime: "06:00",
+                ringGroupID: nil,
+                startTime: "22:00",
+                userPubkeys: [String(repeating: "ab", count: 32)]
+            )),
+
             // POST /api/notes — createNoteBodySchema. authorEnvelope and adminEnvelopes
             // are `.optional()`: snake_cased, they were dropped rather than rejected.
             ("createNote", CreateNoteBody(
