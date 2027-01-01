@@ -208,7 +208,9 @@ final class DeepLinkUITests: BaseUITest {
 
     /// A tap or link while locked opens after unlock, and shows nothing before it.
     func testATapOrLinkWhileLockedOpensAfterUnlock() {
-        // A real identity: only one with a stored PIN can be unlocked again.
+        // A real identity: only one with a stored PIN can be unlocked again. Its hub is a
+        // URL nothing answers, which onboarding accepts only when told to.
+        app.launchArguments.append("--test-skip-hub-validation")
         launchClean()
         // Every field here is submitted with Return: the link field takes height above the
         // screen, so what a button or a tap outside a field would reach is not the same.
