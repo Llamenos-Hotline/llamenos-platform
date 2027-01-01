@@ -114,6 +114,8 @@ struct ShiftsView: View {
                             .accessibilityIdentifier("shift-readiness-explanation")
                     }
 
+                    if vm.inAppCallsUnavailable { InAppCallsUnavailableNotice() }
+
                     // Active call count when the server is ringing this volunteer
                     if vm.readiness?.isRingTarget == true, let hubId = hubContext.activeHubId {
                         let callCount = appState.hubActivityService.state(for: hubId).activeCallCount
@@ -472,7 +474,6 @@ struct ShiftsView: View {
             apiService: appState.apiService,
             cryptoService: appState.cryptoService,
             hubContext: hubContext,
-            linphoneService: appState.linphoneService,
             shiftClockService: appState.shiftClockService
         )
         viewModelBox.value = vm

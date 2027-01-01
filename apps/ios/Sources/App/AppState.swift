@@ -202,10 +202,7 @@ final class AppState {
         self.permissionService = permission
         let authMe = AuthMeLoader(apiService: api, permissionService: permission)
         self.authMeLoader = authMe
-        self.shiftClockService = ShiftClockService(
-            apiService: api,
-            onClockInLost: { linphone.unregisterHubAccount(hubId: $0) }
-        )
+        self.shiftClockService = ShiftClockService(apiService: api, linphoneService: linphone)
         self.inviteEnrollment = InviteEnrollmentService(apiService: api, cryptoService: crypto)
         let wipe = WipeService(
             keychainService: keychain,
@@ -928,6 +925,7 @@ struct AuthMeResponse: Decodable {
     let name: String?
     let profileCompleted: Bool?
     let onBreak: Bool?
+    let callPreference: SharedCallPreference?
     /// One relay-event key per (hub, epoch), the generated protocol type (#2999).
     let serverEventKeys: [RelayEventKey]?
 }

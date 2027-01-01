@@ -12,10 +12,26 @@ private final class ShiftStubURLProtocol: URLProtocol {
     static var bodies: [String: String] = [:]
     /// Runs while a request is on its way, before it is answered.
     static var beforeAnswer: (() -> Void)?
+    /// The key whose next request is left unanswered until `release`, and that request.
+    private static var holding: String?
+    private static var held: ShiftStubURLProtocol?
     private static let lock = NSLock()
+
+    static func hold(_ key: String) { lock.withLock { holding = key } }
+    static var isHolding: Bool { lock.withLock { held != nil } }
+
+    static func release(_ response: (Int, String)) {
+        let request = lock.withLock { () -> ShiftStubURLProtocol? in
+            defer { held = nil }
+            return held
+        }
+        request?.answer(response)
+    }
 
     static func reset(_ responses: [String: (Int, String)]) {
         lock.lock(); defer { lock.unlock() }
+        holding = nil
+        held = nil
         self.responses = responses
         requested = []
         bodies = [:]
@@ -60,10 +76,20 @@ private final class ShiftStubURLProtocol: URLProtocol {
         Self.requested.append(key)
         Self.bodies[key] = request.httpBody.map { String(decoding: $0, as: UTF8.self) } ?? Self.read(request.httpBodyStream)
         let canned = Self.responses[key]
+        let hold = Self.holding == key
+        if hold {
+            Self.holding = nil
+            Self.held = self
+        }
         Self.lock.unlock()
+        if hold { return }
 
         Self.beforeAnswer?()
-        let (status, body) = canned ?? (404, #"{"error":"Not Found"}"#)
+        answer(canned ?? (404, #"{"error":"Not Found"}"#))
+    }
+
+    private func answer(_ canned: (Int, String)) {
+        let (status, body) = canned
         let response = HTTPURLResponse(
             url: request.url!,
             statusCode: status,
@@ -115,7 +141,7 @@ final class ShiftReadinessTests: XCTestCase {
         let api = APIService(cryptoService: CryptoService(), hubContext: HubContext(), sessionConfiguration: config)
         try api.configure(hubURLString: "https://hub.example.org")
         ShiftStubURLProtocol.reset(responses)
-        return (ShiftClockService(apiService: api), api)
+        return (ShiftClockService(apiService: api, linphoneService: MockLinphoneService()), api)
     }
 
     private func myStatus(_ hubId: String) -> String { "GET /api/hubs/\(hubId)/shifts/my-status" }
@@ -336,23 +362,67 @@ final class ShiftReadinessTests: XCTestCase {
 
     func testARefusedHeartbeatEndsThatClockInAndIsNotRetried() async throws {
         for code in [404, 403] {
-            var lost: [String] = []
+            let calls = MockLinphoneService()
             let (_, api) = try makeService([
                 myStatus("hub-A"): (200, status(onShift: true, clockedIn: true)),
                 myStatus("hub-B"): (200, status(onShift: true, clockedIn: true)),
                 heartbeat("hub-A"): (code, #"{"error":"no"}"#),
                 heartbeat("hub-B"): (200, ok),
             ])
-            let service = ShiftClockService(apiService: api, onClockInLost: { lost.append($0) })
+            let service = ShiftClockService(apiService: api, linphoneService: calls)
             await service.refresh(hubIds: ["hub-A", "hub-B"])
 
             await service.sendHeartbeats()
             await service.sendHeartbeats()
 
-            XCTAssertEqual(lost, ["hub-A"], "\(code)")
+            XCTAssertEqual(calls.unregisteredHubIds, ["hub-A"], "\(code)")
             XCTAssertEqual(service.clockedInHubIds, ["hub-B"], "\(code)")
             XCTAssertEqual(heartbeats.filter { $0 == heartbeat("hub-A") }.count, 1, "\(code) is final")
         }
+    }
+
+    /// #4355 review: a 403 takes the permission to beat, not the server's row, so the status read
+    /// after it still says clocked in, or fails.
+    func testARefusedHeartbeatNeverLeavesTheScreenShowingAnActiveShift() async throws {
+        for after in [(200, status(onShift: true, clockedIn: true)), (500, #"{"error":"boom"}"#)] {
+            let (service, _) = try makeService([
+                myStatus("hub-A"): (200, status(onShift: true, clockedIn: true)),
+                heartbeat("hub-A"): (403, #"{"error":"no"}"#),
+            ])
+            await service.refresh(hubIds: ["hub-A"])
+            XCTAssertTrue(service.isClockedIn(to: "hub-A"))
+            ShiftStubURLProtocol.set(myStatus("hub-A"), after)
+
+            await service.sendHeartbeats()
+
+            XCTAssertFalse(service.isClockedIn(to: "hub-A"), "\(after.0)")
+            XCTAssertNil(service.clockedInAt(for: "hub-A"), "\(after.0)")
+            XCTAssertNotEqual(service.readiness(for: "hub-A"), .ready, "\(after.0)")
+
+            await service.refresh(hubIds: ["hub-A"])
+            XCTAssertFalse(service.isClockedIn(to: "hub-A"), "a later read does not bring it back")
+        }
+    }
+
+    /// The screen asked before the refusal, and its answer lands after it.
+    func testAnAnswerToAReadOlderThanTheRefusalIsDropped() async throws {
+        let (service, _) = try makeService([
+            myStatus("hub-A"): (200, status(onShift: true, clockedIn: true)),
+            heartbeat("hub-A"): (404, #"{"error":"no"}"#),
+        ])
+        await service.refresh(hubIds: ["hub-A"])
+        ShiftStubURLProtocol.hold(myStatus("hub-A"))
+        let older = Task { await service.refresh(hubIds: ["hub-A"]) }
+        let asked = await waitForCondition { ShiftStubURLProtocol.isHolding }
+        XCTAssertTrue(asked, "the older read was never sent")
+        ShiftStubURLProtocol.set(myStatus("hub-A"), (200, status(onShift: true, clockedIn: false)))
+
+        await service.sendHeartbeats()
+        ShiftStubURLProtocol.release((200, status(onShift: true, clockedIn: true)))
+        _ = await older.value
+
+        XCTAssertFalse(service.isClockedIn(to: "hub-A"))
+        XCTAssertEqual(service.clockedInHubIds, [])
     }
 
     func testAHeartbeatThatGetsNoVerdictIsSentAgain() async throws {
@@ -370,14 +440,14 @@ final class ShiftReadinessTests: XCTestCase {
     }
 
     func testClockingInStartsTheHeartbeatAndClockingOutEndsIt() async throws {
-        var lost: [String] = []
+        let calls = MockLinphoneService()
         let (_, api) = try makeService([
             myStatus("hub-A"): (200, status(onShift: true, clockedIn: true)),
             "POST /api/hubs/hub-A/shifts/clock-in": (200, ok),
             "POST /api/hubs/hub-A/shifts/clock-out": (200, ok),
             heartbeat("hub-A"): (200, ok),
         ])
-        let service = ShiftClockService(apiService: api, onClockInLost: { lost.append($0) })
+        let service = ShiftClockService(apiService: api, linphoneService: calls)
 
         try await service.clockIn(hubId: "hub-A")
         await service.sendHeartbeats()
@@ -386,7 +456,7 @@ final class ShiftReadinessTests: XCTestCase {
         await service.sendHeartbeats()
 
         XCTAssertEqual(heartbeats, [heartbeat("hub-A")])
-        XCTAssertEqual(lost, [], "the user's own clock-out is not a lost clock-in")
+        XCTAssertEqual(calls.unregisteredHubIds, ["hub-A"])
     }
 
     func testAnUnansweredStatusReadDoesNotStopTheHeartbeat() async throws {
@@ -422,7 +492,7 @@ final class ShiftReadinessTests: XCTestCase {
             heartbeat("hub-B"): (200, ok),
         ])
         // An interval no test waits for: the first beat cannot be a timer firing.
-        let service = ShiftClockService(apiService: api, heartbeatInterval: .seconds(3600))
+        let service = ShiftClockService(apiService: api, linphoneService: MockLinphoneService(), heartbeatInterval: .seconds(3600))
 
         let beaten = XCTNSPredicateExpectation(
             predicate: NSPredicate { _, _ in !ShiftStubURLProtocol.requests().filter { $0.hasSuffix("/heartbeat") }.isEmpty },
@@ -493,8 +563,7 @@ final class ShiftReadinessTests: XCTestCase {
             apiService: api,
             cryptoService: crypto,
             hubContext: hubContext,
-            linphoneService: MockLinphoneService(),
-            shiftClockService: ShiftClockService(apiService: api)
+            shiftClockService: ShiftClockService(apiService: api, linphoneService: MockLinphoneService())
         )
         func shift(_ userPubkeys: [String]) -> Shift {
             Shift(
@@ -537,7 +606,7 @@ final class ShiftReadinessTests: XCTestCase {
         ])
         let ws = WebSocketService(cryptoService: CryptoService())
         ws.receiveServerMessageForTesting(#"{"type":"authenticated","hubs":["hub-A","hub-B","global"]}"#)
-        let service = ShiftClockService(apiService: api)
+        let service = ShiftClockService(apiService: api, linphoneService: MockLinphoneService())
         let vm = DashboardViewModel(
             apiService: api,
             cryptoService: CryptoService(),

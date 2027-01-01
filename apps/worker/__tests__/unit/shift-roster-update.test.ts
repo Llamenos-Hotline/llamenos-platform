@@ -2,7 +2,7 @@
  * A caller without `shifts:read` is served every roster narrowed to themselves: who is on
  * a shift is not theirs to see, so not theirs to change either (#2206). What a permitted
  * change does to the roster is covered against the database in
- * `__tests__/integration/shift-roster-changes.test.ts`.
+ * `__tests__/integration-gated/shift-roster-changes.test.ts`.
  */
 import { describe, it, expect } from 'vitest'
 import type { Database } from '@worker/db'

@@ -6,9 +6,7 @@ import UIKit
 /// View model for the Shifts tab. Manages shift schedule display, clock in/out toggle,
 /// and shift signup. Groups shifts by day for the weekly calendar view.
 ///
-/// SIP integration: when the volunteer clocks in, `onShiftStarted` fetches a short-lived
-/// SIP token from the hub and registers a Linphone account. On clock out, `onShiftEnded`
-/// unregisters the account so the volunteer stops receiving VoIP calls.
+/// Registering for in-app calls belongs to the clock-in itself: see `ShiftClockService`.
 ///
 /// `@MainActor` because this is `@Observable` state that SwiftUI reads on the main
 /// thread. Without it every `async` method ran on the global executor and wrote
@@ -24,7 +22,6 @@ final class ShiftsViewModel {
     private let apiService: APIService
     private let cryptoService: CryptoService
     private let hubContext: HubContext
-    private let linphoneService: any LinphoneServiceProtocol
     private let shiftClockService: ShiftClockService
 
     // MARK: - Public State
@@ -52,6 +49,12 @@ final class ShiftsViewModel {
     var readiness: ShiftReadiness? {
         guard let hubId = hubContext.activeHubId else { return nil }
         return shiftClockService.readiness(for: hubId)
+    }
+
+    /// Whether the active hub is clocked in to but its in-app calls cannot ring this device.
+    var inAppCallsUnavailable: Bool {
+        guard let hubId = hubContext.activeHubId else { return false }
+        return shiftClockService.unreachableHubIds.contains(hubId)
     }
 
     /// When the server says this volunteer clocked in to the active hub, for the elapsed timer.
@@ -126,41 +129,12 @@ final class ShiftsViewModel {
         apiService: APIService,
         cryptoService: CryptoService,
         hubContext: HubContext,
-        linphoneService: any LinphoneServiceProtocol,
         shiftClockService: ShiftClockService
     ) {
         self.apiService = apiService
         self.cryptoService = cryptoService
         self.hubContext = hubContext
-        self.linphoneService = linphoneService
         self.shiftClockService = shiftClockService
-    }
-
-    // MARK: - SIP Account Lifecycle
-
-    /// Why in-app audio is unavailable for this shift, when it is. Nil when the SIP
-    /// account registered, and nil on a hub that never asked for one.
-    ///
-    /// Recorded rather than swallowed: `registerHubAccount` refuses an unencryptable
-    /// media leg and an unverifiable TLS chain, and each refusal means this volunteer
-    /// will not be rung in the app. Discarding it is how a volunteer ends up believing
-    /// they are reachable. Not yet rendered — that needs a localized string in
-    /// packages/i18n (follow-up); this makes it observable and testable now.
-    var sipRegistrationError: String?
-
-    /// Register a SIP account with Linphone for the given hub. Called after clock-in succeeds.
-    func onShiftStarted(hubId: String, sipParams: SipTokenResponse) async {
-        do {
-            try linphoneService.registerHubAccount(hubId: hubId, sipParams: sipParams)
-            sipRegistrationError = nil
-        } catch {
-            sipRegistrationError = error.localizedDescription
-        }
-    }
-
-    /// Unregister the SIP account for the given hub. Called after clock-out succeeds.
-    func onShiftEnded(hubId: String) {
-        linphoneService.unregisterHubAccount(hubId: hubId)
     }
 
     // MARK: - Data Loading
@@ -199,29 +173,9 @@ final class ShiftsViewModel {
         errorMessage = nil
         successMessage = nil
 
-        let identity = linphoneService.identitySession
         do {
             try await shiftClockService.clockIn(hubId: hubId)
             syncTimer()
-
-            // Register a SIP account so the volunteer receives VoIP calls for this hub.
-            //
-            // `try?` is gone: it is what hid #1659 for the whole life of this code. The
-            // token could not decode on any build, `getSipToken` threw on every call, and
-            // the discarded error meant clock-in reported success with no SIP
-            // registration and nothing anywhere recording why. The failure is now
-            // observable state (`sipRegistrationError`) that the unit tests pin; putting
-            // it on screen needs a localized string in packages/i18n and is follow-up —
-            // but it can no longer be lost.
-            do {
-                let sipParams = try await apiService.getSipToken()
-                // The Core already runs for the next identity if this one was removed while the
-                // token was on its way: registering it would ring this device for both (#4295).
-                guard identity == linphoneService.identitySession else { throw CancellationError() }
-                await onShiftStarted(hubId: hubId, sipParams: sipParams)
-            } catch {
-                sipRegistrationError = error.localizedDescription
-            }
 
             let generator = UIImpactFeedbackGenerator(style: .medium)
             generator.impactOccurred()
@@ -248,9 +202,6 @@ final class ShiftsViewModel {
         do {
             try await shiftClockService.clockOut(hubId: hubId)
             syncTimer()
-
-            // Unregister the SIP account so the volunteer stops receiving VoIP calls.
-            onShiftEnded(hubId: hubId)
 
             let generator = UIImpactFeedbackGenerator(style: .light)
             generator.impactOccurred()

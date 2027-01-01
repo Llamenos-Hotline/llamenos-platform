@@ -355,8 +355,7 @@ final class MembershipUnavailableListTests: XCTestCase {
             apiService: api,
             cryptoService: CryptoService(),
             hubContext: hubContext,
-            linphoneService: MockLinphoneService(),
-            shiftClockService: ShiftClockService(apiService: api)
+            shiftClockService: ShiftClockService(apiService: api, linphoneService: MockLinphoneService())
         )
     }
 

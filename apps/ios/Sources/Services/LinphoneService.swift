@@ -14,6 +14,8 @@ protocol LinphoneServiceProtocol: AnyObject {
     var identitySession: Int { get }
     func registerHubAccount(hubId: String, sipParams: SipTokenResponse) throws
     func unregisterHubAccount(hubId: String)
+    /// Whether `hubId` has a SIP account here, so its calls can ring this device.
+    func isRegistered(hubId: String) -> Bool
     func handleVoipPush(pushRef: String, hubId: String)
 }
 
@@ -233,7 +235,8 @@ struct SipIceServer: Decodable, Equatable, CustomStringConvertible {
 
 /// Manages a Linphone SIP core instance for real-time VoIP call handling.
 ///
-/// One SIP account is registered per hub the volunteer is on-shift for.
+/// Every hub the volunteer is clocked in to is registered; hubs that share a SIP identity share
+/// one account, which lasts until the last of them is clocked out.
 ///
 /// Multi-hub axiom: a ring is a background event — it arrives from any member hub, whether
 /// or not the volunteer is looking — so it never switches the active hub. The hub is
@@ -284,15 +287,22 @@ final class LinphoneService: LinphoneServiceProtocol {
 
     #if canImport(linphonesw)
     private var core: Core?
-    private var hubAccounts: [String: Account] = [:]
-    /// The AuthInfos each hub's registration owns: the SIP password, and the TURN
-    /// credential when a relay was issued. Tracked so clock-out can remove them from the
-    /// Core instead of leaving a clocked-out volunteer's credentials resident in it.
-    private var hubAuthInfos: [String: (sip: AuthInfo, turn: AuthInfo?)] = [:]
-    /// `username@domain;transport=…` per hub, so a rotated credential on a DIFFERENT
-    /// identity replaces its account rather than adding a second registration — two
-    /// registrations for one AOR fork every INVITE to two contacts on this device.
-    private var registeredIdentities: [String: String] = [:]
+    /// One SIP identity registered with the PBX, and the hubs it stands for. The server issues
+    /// a credential per volunteer, not per hub, so every hub normally shares one.
+    private struct Registration {
+        let account: Account
+        /// The credential as issued, and the AuthInfos made from it: the SIP password, and the
+        /// TURN credential when a relay was issued. Tracked so the last clock-out can remove
+        /// them instead of leaving a clocked-out volunteer's credentials in the Core.
+        var sip: SipAccountParams
+        var authInfo: AuthInfo
+        var turnAuthInfo: AuthInfo?
+        var hubIds: Set<String>
+    }
+    /// By `identityKey`. Two registrations for one identity would fork every INVITE to two
+    /// contacts on this device, and removing one would take the other's credential with it:
+    /// liblinphone finds the AuthInfo to remove by username and domain.
+    private var registrations: [String: Registration] = [:]
     /// The trust anchor currently installed on the Core. Tracked because
     /// `Core.rootCaData` is a `willSet`-only stored property on the Swift wrapper and
     /// does not read back from liblinphone.
@@ -474,9 +484,7 @@ final class LinphoneService: LinphoneServiceProtocol {
         #if canImport(linphonesw)
         core?.stop()
         core = nil
-        hubAccounts.removeAll()
-        hubAuthInfos.removeAll()
-        registeredIdentities.removeAll()
+        registrations.removeAll()
         // The next Core starts with the SDK's own anchors: one remembered here would be
         // taken as installed on it, and its first registration would then fail.
         appliedTrustAnchor = nil
@@ -526,7 +534,9 @@ final class LinphoneService: LinphoneServiceProtocol {
 
     // MARK: - SIP Account Management
 
-    /// Register a SIP account for the given hub. Called when the volunteer clocks in.
+    /// Register the given hub for calls: on the SIP account its identity already has, or on a
+    /// new one. Called for every hub the volunteer is clocked in to. Calling it again applies a
+    /// newly issued credential to the same account.
     ///
     /// Every field of the issued credential is applied, which is the point: before
     /// #1659 this set only the identity and server addresses, so even a response that
@@ -547,13 +557,8 @@ final class LinphoneService: LinphoneServiceProtocol {
         try applyTlsTrustAnchor(core: core, sip: sip)
 
         let identityKey = Self.identityKey(sip)
-        if let existing = hubAccounts[hubId], registeredIdentities[hubId] != identityKey {
-            // Rotated onto a different identity: drop the old account first, or this
-            // device holds two registrations and every INVITE forks to both contacts.
-            core.removeAccount(account: existing)
-            releaseAuthInfo(core: core, hubId: hubId)
-            hubAccounts[hubId] = nil
-        }
+        // Moved to a different identity: this hub leaves the old one first.
+        if registrations[identityKey]?.hubIds.contains(hubId) != true { unregisterHubAccount(hubId: hubId) }
 
         let authInfo = try Factory.Instance.createAuthInfo(
             username: sip.username,
@@ -563,13 +568,36 @@ final class LinphoneService: LinphoneServiceProtocol {
             realm: nil,
             domain: sip.domain
         )
-        core.addAuthInfo(info: authInfo)
-
         // liblinphone resolves the TURN password through a SECOND AuthInfo keyed on the
         // TURN username (which is what `NatPolicy.stunServerUsername` names), so the
         // relay credential never has to be held on the policy itself.
         let turnAuthInfo = try turnAuthInfo(for: sip)
-        turnAuthInfo.map { core.addAuthInfo(info: $0) }
+        // The issued ICE servers. Without a NAT policy liblinphone offers host candidates
+        // only, and Asterisk's endpoint has `ice_support: yes` waiting for the other half.
+        let natPolicy = try natPolicy(core: core, sip: sip)
+
+        if var registration = registrations[identityKey] {
+            if registration.sip != sip {
+                // A new credential for the same identity, its relay half time-limited. Applied in
+                // place: a second account would be a second contact. The old AuthInfos go first,
+                // because removing one removes whichever matches its username and domain.
+                removeAuthInfos(of: registration, from: core)
+                core.addAuthInfo(info: authInfo)
+                turnAuthInfo.map { core.addAuthInfo(info: $0) }
+                registration.sip = sip
+                registration.authInfo = authInfo
+                registration.turnAuthInfo = turnAuthInfo
+                if let params = registration.account.params?.clone() {
+                    params.natPolicy = natPolicy
+                    registration.account.params = params
+                }
+                registration.account.refreshRegister()
+            }
+            registration.hubIds.insert(hubId)
+            registrations[identityKey] = registration
+            pendingCallLock.withLock { _ = registeredHubIds.insert(hubId) }
+            return
+        }
 
         let params = try core.createAccountParams()
         let identity = try Factory.Instance.createAddress(
@@ -582,48 +610,57 @@ final class LinphoneService: LinphoneServiceProtocol {
         try params.setServeraddress(newValue: server)
         params.expires = Self.registerExpiresSeconds
         params.registerEnabled = true
-        // The issued ICE servers, finally applied. Without a NAT policy liblinphone
-        // offers host candidates only, and Asterisk's endpoint has `ice_support: yes`
-        // waiting for the other half.
-        params.natPolicy = try natPolicy(core: core, sip: sip)
+        params.natPolicy = natPolicy
 
-        let account = try core.createAccount(params: params)
+        let registration = Registration(
+            account: try core.createAccount(params: params),
+            sip: sip,
+            authInfo: authInfo,
+            turnAuthInfo: turnAuthInfo,
+            hubIds: [hubId]
+        )
+        core.addAuthInfo(info: authInfo)
+        turnAuthInfo.map { core.addAuthInfo(info: $0) }
         do {
-            try core.addAccount(account: account)
+            try core.addAccount(account: registration.account)
         } catch {
-            core.removeAuthInfo(info: authInfo)
-            turnAuthInfo.map { core.removeAuthInfo(info: $0) }
+            removeAuthInfos(of: registration, from: core)
             throw LinphoneError.accountRegistrationFailed("\(error)")
         }
-        if let previous = hubAccounts[hubId] { core.removeAccount(account: previous) }
-        hubAccounts[hubId] = account
-        hubAuthInfos[hubId] = (authInfo, turnAuthInfo)
-        registeredIdentities[hubId] = identityKey
+        registrations[identityKey] = registration
         pendingCallLock.withLock { _ = registeredHubIds.insert(hubId) }
         #else
         _ = (hubId, sipParams)
         #endif
     }
 
-    /// Unregister the SIP account for the given hub. Called when the volunteer clocks out.
+    /// Stop taking the given hub's calls. Called when its clock-in ends. The SIP account and its
+    /// credential go with the last hub that uses them.
     func unregisterHubAccount(hubId: String) {
         pendingCallLock.withLock { _ = registeredHubIds.remove(hubId) }
         #if canImport(linphonesw)
-        registeredIdentities[hubId] = nil
-        guard let core, let account = hubAccounts.removeValue(forKey: hubId) else { return }
+        guard let core, let key = registrations.first(where: { $0.value.hubIds.contains(hubId) })?.key,
+              var registration = registrations.removeValue(forKey: key) else { return }
+        registration.hubIds.remove(hubId)
+        if !registration.hubIds.isEmpty {
+            registrations[key] = registration
+            return
+        }
         // Removing a registered account makes liblinphone send REGISTER with Expires: 0.
-        core.removeAccount(account: account)
-        releaseAuthInfo(core: core, hubId: hubId)
+        core.removeAccount(account: registration.account)
+        removeAuthInfos(of: registration, from: core)
         #endif
     }
 
+    func isRegistered(hubId: String) -> Bool {
+        pendingCallLock.withLock { registeredHubIds.contains(hubId) }
+    }
+
     #if canImport(linphonesw)
-    /// Drop the AuthInfos this hub's registration owned, so a clocked-out volunteer's
-    /// SIP password and relay credential stop living in the Core.
-    private func releaseAuthInfo(core: Core, hubId: String) {
-        guard let (authInfo, turnAuthInfo) = hubAuthInfos.removeValue(forKey: hubId) else { return }
-        core.removeAuthInfo(info: authInfo)
-        turnAuthInfo.map { core.removeAuthInfo(info: $0) }
+    /// Drop a registration's SIP password and relay credential from the Core.
+    private func removeAuthInfos(of registration: Registration, from core: Core) {
+        core.removeAuthInfo(info: registration.authInfo)
+        registration.turnAuthInfo.map { core.removeAuthInfo(info: $0) }
     }
 
     /// The media encryption the credential names, applied — refusing anything this
@@ -871,10 +908,18 @@ final class LinphoneService: LinphoneServiceProtocol {
             !pushedCallHubIds.isEmpty || !ringingCallHubIds.isEmpty || !registeredHubIds.isEmpty
         }
         #if canImport(linphonesw)
-        return calls || core != nil || !hubAccounts.isEmpty || !hubAuthInfos.isEmpty
-            || !registeredIdentities.isEmpty || appliedTrustAnchor != nil
+        return calls || core != nil || !registrations.isEmpty || appliedTrustAnchor != nil
         #else
         return calls
+        #endif
+    }
+
+    /// Whose credentials liblinphone holds. For unit tests only.
+    var authInfoUsernamesForTesting: [String] {
+        #if canImport(linphonesw)
+        return core?.authInfoList.compactMap(\.username) ?? []
+        #else
+        return []
         #endif
     }
 
@@ -1002,17 +1047,19 @@ final class LinphoneService: LinphoneServiceProtocol {
 
     func registrationForTesting(hubId: String) -> RegistrationSnapshot? {
         #if canImport(linphonesw)
-        guard let core, let account = hubAccounts[hubId] else { return nil }
-        let params = account.params
+        guard let core,
+              let registration = registrations.values.first(where: { $0.hubIds.contains(hubId) }) else { return nil }
+        let params = registration.account.params
         let policy = params?.natPolicy
-        let authInfos = hubAuthInfos[hubId]
         return RegistrationSnapshot(
             identityAddress: params?.identityAddress?.asStringUriOnly(),
             serverAddress: params?.serverAddress?.asStringUriOnly(),
             registerEnabled: params?.registerEnabled ?? false,
             expires: params?.expires ?? 0,
-            hasAuthInfo: authInfos?.sip != nil && core.authInfoList.contains { $0.username == params?.identityAddress?.username },
-            hasTurnAuthInfo: authInfos?.turn != nil,
+            hasAuthInfo: core.authInfoList.contains { $0.username == params?.identityAddress?.username },
+            hasTurnAuthInfo: registration.turnAuthInfo.map { turn in
+                core.authInfoList.contains { $0.username == turn.username }
+            } ?? false,
             mediaEncryption: core.mediaEncryption.rawValue,
             mediaEncryptionMandatory: core.isMediaEncryptionMandatory,
             iceEnabled: policy?.iceEnabled ?? false,

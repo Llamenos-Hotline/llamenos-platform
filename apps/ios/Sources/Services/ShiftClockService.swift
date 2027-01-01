@@ -2,7 +2,8 @@ import Foundation
 
 // MARK: - ShiftClockService
 
-/// The volunteer's shift state per hub, as the server holds it, plus clock-in / clock-out.
+/// The volunteer's shift state per hub, as the server holds it, plus clock-in / clock-out, and
+/// this device's SIP registration for every hub clocked in to.
 ///
 /// Nothing here is a local notion of "on shift". Every hub's state is the server's
 /// `GET /api/hubs/{hubId}/shifts/my-status` (`MyStatusResponse`: scheduled-now `onShift`,
@@ -34,6 +35,14 @@ import Foundation
 /// or audio session exists to prevent suspension. The next return to the foreground reads the
 /// server's state back, so the screen says the shift ended instead of claiming it is live.
 ///
+/// ## Being reachable while clocked in
+///
+/// A clock-in that is beaten counts as available, which also keeps the fallback group from being
+/// tried. So every hub beaten is also registered for in-app calls, however the clock-in was
+/// learnt of: the Clock In button, or a relaunch that found it on the server.
+/// ``holdClockIns()`` tries again at each interval, and ``unreachableHubIds`` names the hubs it
+/// could not register, for the screens to say so.
+///
 /// `@MainActor` (#1920 audit): SwiftUI reads this `@Observable` state on the main thread,
 /// so every write has to land there too. Unisolated, each `async` method ran on the global
 /// executor under Swift 5.9 and wrote state from a GCD worker mid-render — the data race
@@ -46,7 +55,7 @@ final class ShiftClockService {
     static let heartbeatInterval: Duration = .milliseconds(30_000)
 
     private let apiService: APIService
-    private let onClockInLost: (String) -> Void
+    private let linphoneService: any LinphoneServiceProtocol
     private let interval: Duration
 
     /// hubId → the server's answer for this user in that hub. A hub whose request failed
@@ -61,8 +70,15 @@ final class ShiftClockService {
     /// unanswered question is not a clock-out.
     private(set) var clockedInHubIds: Set<String> = []
 
-    /// Hubs that refused a heartbeat. Not beaten again until the server reports no clock-in
-    /// there, or the user clocks in again.
+    /// The clocked-in hubs whose calls cannot ring this device although the volunteer takes
+    /// calls in the app: no SIP account could be set up. Tried again at every interval.
+    private(set) var unreachableHubIds: Set<String> = []
+
+    /// How the volunteer takes calls, as last answered. Nil until it has been.
+    private var callPreference: SharedCallPreference?
+
+    /// Hubs that refused a heartbeat. Shown as clocked out and not beaten again until the server
+    /// reports no clock-in there, or the user clocks in again.
     private var refusedHubIds: Set<String> = []
 
     /// Bumped by every clock-in/out and break change, so an answer to an older question
@@ -73,15 +89,13 @@ final class ShiftClockService {
     /// Bumped by `reset()`.
     private var generation = 0
 
-    /// - Parameter onClockInLost: called with a hub whose clock-in ended without this device
-    ///   clocking out of it: refused, lapsed or no longer a member.
     init(
         apiService: APIService,
-        onClockInLost: @escaping (String) -> Void = { _ in },
+        linphoneService: any LinphoneServiceProtocol,
         heartbeatInterval: Duration = ShiftClockService.heartbeatInterval
     ) {
         self.apiService = apiService
-        self.onClockInLost = onClockInLost
+        self.linphoneService = linphoneService
         self.interval = heartbeatInterval
     }
 
@@ -128,7 +142,7 @@ final class ShiftClockService {
         let asked = revisions
         let askedGeneration = generation
         let askedBreak = breakRevision
-        async let breakResult: Bool? = fetchOnBreak()
+        async let me: AuthMeResponse? = fetchMe()
         let answers = await withTaskGroup(of: (hubId: String, result: Result<MyStatusResponse, Error>).self) { group in
             for hubId in hubIds {
                 group.addTask { [apiService] in
@@ -139,7 +153,7 @@ final class ShiftClockService {
             for await answer in group { collected.append(answer) }
             return collected
         }
-        let breakAnswer = await breakResult
+        let breakAnswer = await me?.onBreak
         // A cancelled request is not the server failing to answer, and an answer that arrived
         // before a `reset()` is about an identity that is gone.
         guard !Task.isCancelled, generation == askedGeneration else { return CancellationError() }
@@ -149,18 +163,23 @@ final class ShiftClockService {
         for answer in answers where revisions[answer.hubId] == asked[answer.hubId] {
             switch answer.result {
             case .success(let status):
-                statuses[answer.hubId] = status
-                if status.clockedIn {
-                    if !refusedHubIds.contains(answer.hubId) { clockedInHubIds.insert(answer.hubId) }
+                if status.clockedIn, refusedHubIds.contains(answer.hubId) {
+                    // The server still holds the row, but takes no heartbeat for it.
+                    statuses[answer.hubId] = status.clockedOut
                 } else {
-                    refusedHubIds.remove(answer.hubId)
-                    lose(answer.hubId)
+                    statuses[answer.hubId] = status
+                    if status.clockedIn {
+                        clockedInHubIds.insert(answer.hubId)
+                    } else {
+                        refusedHubIds.remove(answer.hubId)
+                        endClockIn(answer.hubId)
+                    }
                 }
             case .failure(let error):
                 statuses[answer.hubId] = nil
                 firstFailure = firstFailure ?? error
                 if case APIError.requestFailed(let code, _) = error, code == 403 || code == 404 {
-                    lose(answer.hubId)
+                    endClockIn(answer.hubId)
                 }
             }
         }
@@ -174,12 +193,15 @@ final class ShiftClockService {
         onBreak = nil
         clockedInHubIds = []
         refusedHubIds = []
+        unreachableHubIds = []
+        callPreference = nil
     }
 
     // MARK: - Heartbeat
 
     /// Beat every clock-in until the calling task is cancelled: read the member hubs' state,
     /// beat at once (so a relaunch mid-shift re-asserts its clock-in), then once per interval.
+    /// Each round also registers the clocked-in hubs that have no SIP account.
     ///
     /// Reads the member hubs directly rather than through `HubMembershipService`, which also
     /// chooses the active hub — nothing running on a timer may do that.
@@ -188,6 +210,7 @@ final class ShiftClockService {
         while !Task.isCancelled {
             if !synced { synced = await syncMemberHubs() }
             await sendHeartbeats()
+            await registerForCalls()
             try? await Task.sleep(for: interval)
         }
     }
@@ -217,7 +240,11 @@ final class ShiftClockService {
         guard !lost.isEmpty else { return }
         for hubId in lost {
             refusedHubIds.insert(hubId)
-            lose(hubId)
+            // At once, not when the read below answers: it may fail, or never be applied. An
+            // answer to an older read must not bring the clock-in back either.
+            revisions[hubId, default: 0] += 1
+            statuses[hubId] = statuses[hubId]?.clockedOut
+            endClockIn(hubId)
         }
         await refresh(hubIds: lost)
     }
@@ -230,13 +257,51 @@ final class ShiftClockService {
         let hubIds = response.hubs.map(\.id)
         for hubId in clockedInHubIds.subtracting(hubIds) {
             statuses[hubId] = nil
-            lose(hubId)
+            endClockIn(hubId)
         }
         return await refresh(hubIds: hubIds) == nil
     }
 
-    private func lose(_ hubId: String) {
-        if clockedInHubIds.remove(hubId) != nil { onClockInLost(hubId) }
+    /// The clock-in to `hubId` is over, however it ended: stop beating it and taking its calls.
+    private func endClockIn(_ hubId: String) {
+        guard clockedInHubIds.remove(hubId) != nil else { return }
+        unreachableHubIds.remove(hubId)
+        linphoneService.unregisterHubAccount(hubId: hubId)
+    }
+
+    // MARK: - In-app calls
+
+    /// Register every clocked-in hub that has no SIP account. Asks nothing when there is none.
+    ///
+    /// Never throws: the clock-in stands either way. A volunteer who takes calls by phone only
+    /// needs no account; for anyone else a failure leaves the hub in ``unreachableHubIds``.
+    private func registerForCalls() async {
+        guard !unregisteredHubIds.isEmpty else { return }
+        // A credential or a failure that arrives after the identity was removed is not the next
+        // one's: the Core already runs for it, and would ring this device for both (#4295).
+        let identity = linphoneService.identitySession
+        let preference = await fetchMe()?.callPreference
+        guard identity == linphoneService.identitySession, !Task.isCancelled else { return }
+        callPreference = preference ?? callPreference
+        if callPreference == .phone {
+            unreachableHubIds = []
+            return
+        }
+        do {
+            let credential = try await apiService.getSipToken()
+            guard identity == linphoneService.identitySession else { return }
+            // Read again: a hub may have been clocked out of meanwhile.
+            for hubId in unregisteredHubIds {
+                try linphoneService.registerHubAccount(hubId: hubId, sipParams: credential)
+            }
+        } catch {
+            guard identity == linphoneService.identitySession, !Task.isCancelled else { return }
+        }
+        unreachableHubIds = unregisteredHubIds
+    }
+
+    private var unregisteredHubIds: Set<String> {
+        clockedInHubIds.filter { !linphoneService.isRegistered(hubId: $0) }
     }
 
     // MARK: - Break
@@ -249,13 +314,13 @@ final class ShiftClockService {
             body: AvailabilityBody(onBreak: value)
         )
         breakRevision += 1
-        onBreak = await fetchOnBreak() ?? value
+        onBreak = await fetchMe()?.onBreak ?? value
     }
 
     // MARK: - Clock in / out
 
-    /// Clock in to `hubId`, then read back what the server now holds. Clocking in again is
-    /// idempotent server-side and keeps the original start.
+    /// Clock in to `hubId`, read back what the server now holds, and register the hub for in-app
+    /// calls. Clocking in again is idempotent server-side and keeps the original start.
     func clockIn(hubId: String) async throws {
         let _: OkResponse = try await apiService.request(
             method: "POST",
@@ -265,6 +330,7 @@ final class ShiftClockService {
         refusedHubIds.remove(hubId)
         clockedInHubIds.insert(hubId)
         await refresh(hubIds: [hubId])
+        await registerForCalls()
     }
 
     /// Clock out of `hubId`, then read back what the server now holds. The backend answers
@@ -280,7 +346,7 @@ final class ShiftClockService {
             // Already clocked out server-side — the end state the caller asked for.
         }
         revisions[hubId, default: 0] += 1
-        clockedInHubIds.remove(hubId)
+        endClockIn(hubId)
         await refresh(hubIds: [hubId])
     }
 
@@ -298,8 +364,16 @@ final class ShiftClockService {
         }
     }
 
-    private func fetchOnBreak() async -> Bool? {
-        let me: AuthMeResponse? = try? await apiService.request(method: "GET", path: "/api/auth/me")
-        return me?.onBreak
+    private func fetchMe() async -> AuthMeResponse? {
+        try? await apiService.request(method: "GET", path: "/api/auth/me")
+    }
+}
+
+private extension MyStatusResponse {
+    /// The same answer for a clock-in this device no longer holds.
+    var clockedOut: MyStatusResponse {
+        MyStatusResponse(
+            clockedIn: false, clockedInAt: nil, currentShift: currentShift, nextShift: nextShift, onShift: onShift
+        )
     }
 }

@@ -205,7 +205,7 @@ final class RelayMultiHubTests: XCTestCase {
             cryptoService: crypto,
             webSocketService: ws,
             hubContext: ctx,
-            shiftClockService: ShiftClockService(apiService: api)
+            shiftClockService: ShiftClockService(apiService: api, linphoneService: MockLinphoneService())
         )
         XCTAssertEqual(vm.callHubIds, ["hub-A", "hub-B"], "Calls are polled on every member hub, active hub first")
 
