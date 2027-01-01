@@ -319,9 +319,9 @@ final class HubFoundingGroupsTests: XCTestCase {
         )
         let founded = try await service.foundHub(fields: ["name": "New hub", "timezone": "UTC"])
         XCTAssertNotEqual(try chainRecords(founded.hubId), [], "the founded hub's chain is held")
-        // The removal runs on the stub's thread, and its first step cancels the work awaited below:
-        // that returns while the removal is still deleting, so what is left is read after both.
-        let removed = expectation(description: "the removal has finished")
+        // The removal runs on the stub's thread and its first step cancels the append, so the work
+        // below can return before the records are deleted: read them once the removal is over.
+        let removed = expectation(description: "the identity is removed")
         FoundingStubURLProtocol.onKeyringAppend = {
             Self.remove(service)
             removed.fulfill()

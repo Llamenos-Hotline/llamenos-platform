@@ -525,12 +525,10 @@ class BaseUITest: XCTestCase {
     func navigateToAdminPanel() {
         navigateToSettings()
 
-        let adminLink = scrollToFind("settings-admin-link", maxSwipes: 5)
-        guard adminLink.exists else {
-            XCTFail("Admin panel link should exist for admin users")
+        guard scrollAndTapPrecisely("settings-admin-link") else {
+            XCTFail("Admin panel link should be on screen for admin users")
             return
         }
-        adminLink.tap()
 
         // The app presents AdminTabView here. (AdminSidebarView — the
         // "admin-sidebar-list" this used to probe for first, at the cost of a
@@ -546,12 +544,23 @@ class BaseUITest: XCTestCase {
     func navigateToAdminSettingsScreen(_ linkIdentifier: String) {
         navigateToAdminPanel()
 
-        let link = scrollToFind(linkIdentifier)
-        guard link.exists else {
-            XCTFail("\(linkIdentifier) should exist in admin panel")
-            return
+        if !scrollAndTapPrecisely(linkIdentifier) {
+            XCTFail("\(linkIdentifier) should be on screen in the admin panel")
         }
-        link.tap()
+    }
+
+    /// Scroll to a row with held drags, tap it once it is still, and say whether it got there.
+    ///
+    /// `scrollToFind` stops as soon as the row exists, which after a flick is while the list is
+    /// still moving: the tap goes to a row that is no longer there, or that stopped under the
+    /// navigation bar, and nothing opens. Whether a flick was needed depended on what was above
+    /// the list: one incident banner pushed the admin link out of the rendered rows, and the
+    /// admin panel then opened on some runs and not on others (merge group 53156624484).
+    func scrollAndTapPrecisely(_ identifier: String, file: StaticString = #filePath, line: UInt = #line) -> Bool {
+        let row = find(identifier)
+        guard scroll(to: row, maxSwipes: 8, hittable: true, precise: true) else { return false }
+        tapWhenSettled(row, file: file, line: line)
+        return true
     }
 
     func navigateToAccountSettings() {
