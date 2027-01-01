@@ -46,8 +46,8 @@ export interface NotifierConfig {
   registeredNumber: string
   /**
    * Peers (IPs or CIDR ranges) whose forwarded client address the rate limiter may
-   * believe. Empty by default: the sidecar is not behind a proxy in a supported
-   * deployment, so the transport peer address is the client (#3555).
+   * believe (#3555). Empty by default: the transport peer address is the client. Docker
+   * Compose sets it to the network its Caddy reaches the sidecar on (#4282).
    */
   trustedProxies: string[]
   /** The one header those proxies overwrite; the other is never read (#4147). Set iff `trustedProxies` is non-empty. */

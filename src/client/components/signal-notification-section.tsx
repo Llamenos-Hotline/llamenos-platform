@@ -20,6 +20,7 @@ import { normalizeSignalUsername } from '@protocol/schemas/signal-username'
 import { SignalUsernameHelp } from '@/components/signal-username-help'
 import { aesGcmEncrypt, shapeContentAadHex, shapeSeal } from '@/lib/platform'
 import {
+  NotifierUnavailableError,
   getSignalContact,
   registerSignalContactEverywhere,
   deleteSignalContact,
@@ -133,8 +134,8 @@ export function SignalNotificationSection({ available = true }: SignalNotificati
       setIdentifier('')
       toast(t('signalNotifications.contactRegistered', { defaultValue: 'Signal contact registered' }), 'success')
       await loadData()
-    } catch {
-      toast(t('common.error'), 'error')
+    } catch (err) {
+      toast(t(err instanceof NotifierUnavailableError ? 'signalNotifications.notConfigured' : 'common.error'), 'error')
       // The contact may have been stored even though its answer was lost; show what is there.
       await loadData()
     } finally {

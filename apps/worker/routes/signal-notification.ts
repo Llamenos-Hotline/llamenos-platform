@@ -71,7 +71,7 @@ signalNotificationRoutes.put('/contact',
     description:
       'The identifier is a Signal username; phone numbers are not accepted. ' +
       'The client registers it with the sidecar first (POST /contact/sidecar-token, ' +
-      'then POST {sidecarUrl}/api/register-client), and sends here the hash the sidecar issued ' +
+      'then POST /notifier/register-client, which the proxy sends to the sidecar), and sends here the hash the sidecar issued ' +
       'and the encrypted identifier. The app server never sees the plaintext, and cannot ' +
       'compute the hash. A contact this one replaces is unregistered from the sidecar, at once ' +
       'or, if the sidecar cannot be reached, as soon as it can.',
@@ -114,9 +114,10 @@ signalNotificationRoutes.post('/contact/sidecar-token',
     tags: ['Signal Notifications'],
     summary: 'Issue a sidecar registration token for direct client→sidecar registration',
     description:
-      'Returns a short-lived HMAC-signed token (5 min) and the sidecar URL. ' +
-      'The client calls POST {sidecarUrl}/api/register-client directly with the token ' +
-      'and plaintext identifier, and stores the hash it answers with through PUT /contact. ' +
+      'Returns a short-lived HMAC-signed token (5 min). ' +
+      'The client sends the token and the plaintext identifier to POST /notifier/register-client on ' +
+      'this origin, which the proxy sends to the sidecar and not to the app server, ' +
+      'and stores the hash it answers with through PUT /contact. ' +
       'The app server never sees the plaintext.',
     responses: {
       200: {
@@ -129,10 +130,7 @@ signalNotificationRoutes.post('/contact/sidecar-token',
   async (c) => {
     const services = c.get('services')
 
-    const token = services.userNotifications.issueRegistrationToken()
-    const sidecarUrl = services.userNotifications.getSidecarUrl()
-
-    return c.json({ token, sidecarUrl })
+    return c.json({ token: services.userNotifications.issueRegistrationToken() })
   }
 )
 

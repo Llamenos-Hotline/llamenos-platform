@@ -30,6 +30,10 @@ spec:
       ports:
         - protocol: TCP
           port: {{ .Values.app.port }}
+        # Nothing listens here: /notifier is sent to it to be refused (templates/ingress.yaml).
+        # Let through, the connection is refused at once; dropped, the client waits out a timeout.
+        - protocol: TCP
+          port: 9
   egress:
     # Allow DNS
     - to:

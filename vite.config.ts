@@ -1,4 +1,4 @@
-import { defineConfig, runnerImport, type Plugin } from 'vite'
+import { defineConfig, runnerImport, type Plugin, type ProxyOptions } from 'vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 import { tanstackRouter } from '@tanstack/router-plugin/vite'
@@ -59,6 +59,20 @@ const buildVersion = JSON.parse(readFileSync('./package.json', 'utf-8')).version
  */
 function apiProxyTarget(): string {
   return process.env.API_URL || process.env.TEST_HUB_URL || 'http://localhost:3000'
+}
+
+/**
+ * The notifier's one public path, which the deployed proxies also send past the app server
+ * (NOTIFIER_REGISTER_PATH in packages/protocol/schemas/signal-notification.ts, #4282).
+ */
+function notifierProxy(): Record<string, ProxyOptions> {
+  return {
+    '^/notifier/register-client$': {
+      target: process.env.SIGNAL_NOTIFIER_URL || 'http://localhost:3100',
+      changeOrigin: true,
+      rewrite: () => '/api/register-client',
+    },
+  }
 }
 
 function wsProxyTarget(): string {
@@ -153,6 +167,7 @@ export default defineConfig({
     // Only skip in Tauri production builds (frontendDist bundled, no dev server).
     ...(isTestBuild || !process.env.TAURI_ENV_PLATFORM || process.env.TAURI_ENV_DEBUG ? {
       proxy: {
+        ...notifierProxy(),
         '/api': {
           target: apiProxyTarget(),
           changeOrigin: true,
@@ -173,6 +188,7 @@ export default defineConfig({
   // Preview proxy (for `vite preview` used by Playwright tests)
   preview: {
     proxy: {
+      ...notifierProxy(),
       '/api': {
         target: apiProxyTarget(),
         changeOrigin: true,
