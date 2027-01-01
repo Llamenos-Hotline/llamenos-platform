@@ -14,7 +14,8 @@ struct HubManagementView: View {
         let vm = HubManagementViewModel(
             apiService: appState.apiService,
             hubContext: appState.hubContext,
-            hubChain: appState.hubChainService
+            hubChain: appState.hubChainService,
+            onHubsListed: { [weak appState] hubs in appState?.hubsListed(hubs) }
         )
         viewModelBox.value = vm
         return vm

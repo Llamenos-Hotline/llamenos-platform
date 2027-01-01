@@ -3,18 +3,14 @@ import SwiftUI
 /// The pending member's view (#3133): for each hub this user redeemed an invite
 /// into and no admin device has signed them into yet, "waiting for an admin to
 /// confirm your access" — the waiting state, not a stripped UI. It re-asks every
-/// 30 seconds, so the notice goes once an admin's device signs them in.
+/// 30 seconds; once an admin's device signs them in, the notice goes and the app
+/// reloads their hubs, permissions and keys (`AppState.refreshPendingAccess`).
 struct PendingAccessBanner: View {
-    let apiService: APIService
-    /// For the fingerprint the member reads to the admin approving them (#3971).
-    let cryptoService: CryptoService
-    let deviceIdentityService: DeviceIdentityService
-
-    @State private var pending: [PendingHub] = []
+    let appState: AppState
 
     var body: some View {
         VStack(spacing: 0) {
-            ForEach(pending, id: \.hubID) { hub in
+            ForEach(appState.hubMembershipService.pendingHubs, id: \.hubID) { hub in
                 HStack(alignment: .top, spacing: 12) {
                     Image(systemName: "hourglass").foregroundStyle(.secondary).accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 4) {
@@ -23,7 +19,11 @@ struct PendingAccessBanner: View {
                         Text(L10n.format("hub_chain_pending_body", comment: "You joined a hub; an admin's device will confirm your access", hub.hubName))
                             .font(.footnote)
                             .foregroundStyle(.secondary)
-                        OwnKeyFingerprintView(cryptoService: cryptoService, deviceIdentityService: deviceIdentityService)
+                        // The fingerprint the member reads to the admin approving them (#3971).
+                        OwnKeyFingerprintView(
+                            cryptoService: appState.cryptoService,
+                            deviceIdentityService: appState.deviceIdentityService
+                        )
                     }
                     Spacer()
                 }
@@ -35,9 +35,7 @@ struct PendingAccessBanner: View {
         }
         .task {
             while !Task.isCancelled {
-                if let response: MyPendingHubsResponse = try? await apiService.request(method: "GET", path: "/api/hubs/pending") {
-                    pending = response.pending
-                }
+                await appState.refreshPendingAccess()
                 try? await Task.sleep(for: .seconds(30))
             }
         }
