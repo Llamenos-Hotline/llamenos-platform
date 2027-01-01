@@ -38,7 +38,6 @@ function makeApp(opts: {
 
   const mockUserNotifications = {
     issueRegistrationToken: vi.fn().mockReturnValue('tok-abc'),
-    getSidecarUrl: vi.fn().mockReturnValue('https://sidecar.example.com'),
     registerContact: vi.fn().mockResolvedValue(true),
     removeContact: vi.fn().mockResolvedValue(undefined),
   }
@@ -184,12 +183,12 @@ describe('PUT /contact', () => {
 // ---------------------------------------------------------------------------
 
 describe('POST /contact/sidecar-token', () => {
-  it('returns a token and the sidecar URL before any contact exists: the sidecar issues the hash', async () => {
+  it('returns a token before any contact exists, and no address: the client knows where the sidecar answers', async () => {
     const { app } = makeApp()
 
     const res = await app.request('/contact/sidecar-token', { method: 'POST' })
     expect(res.status).toBe(200)
-    expect(await res.json()).toEqual({ token: 'tok-abc', sidecarUrl: 'https://sidecar.example.com' })
+    expect(await res.json()).toEqual({ token: 'tok-abc' })
   })
 })
 

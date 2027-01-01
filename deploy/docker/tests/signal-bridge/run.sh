@@ -80,6 +80,7 @@ grep -oE '\$\{[A-Z_0-9]+:\?' "$DOCKER_DIR/docker-compose.yml" | sort -u | sed -E
 octets="10.$((RANDOM % 200 + 20)).$((RANDOM % 256))"
 echo "WEB_NETWORK_SUBNET=$octets.0/24" >>"$WORK/env"
 echo "WEB_NETWORK_IP_RANGE=$octets.128/25" >>"$WORK/env"
+echo "NOTIFIER_EDGE_SUBNET=10.$((RANDOM % 30 + 220)).$((RANDOM % 256)).0/28" >>"$WORK/env"
 
 compose() {
   docker compose -p "$PROJECT" --env-file "$WORK/env" --profile signal \

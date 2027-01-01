@@ -196,6 +196,13 @@ flowchart TB
 
 7. **Signal Notifier Sidecar**: Stores users' Signal usernames, never their phone numbers (#4281), encrypted under a key the app server does not hold. It issues the app server an opaque hash per contact, which the app server cannot compute or reverse (#2137). Authenticated via shared bearer token (`SIGNAL_NOTIFIER_BEARER_TOKEN`). It sends through the Signal bridge (boundary 8). A username keeps the phone number from us and from the bridge only while its owner leaves "Who can see my number" on Nobody in Signal, which the app tells them to do.
 
+   **Registering a username.** The client sends it to one fixed path on the backend's own origin, `/notifier/register-client`, and the reverse proxy there hands that path straight to the notifier (#4282). The path is built into the client, which takes no address from the app server.
+
+   - **A compromised app server process** never receives the request where the shipped Docker Compose Caddy is used, and cannot point the client elsewhere.
+   - **Whoever controls the host or the reverse proxy** can read the username as it passes, because TLS ends there.
+   - **The client cannot yet prove that the notifier is what answers.** It asks first, without the username, which catches a proxy that does not route the path. A compromised app server behind such a proxy could fake the answer and receive the username. The shipped Ansible Caddy and Helm ingress refuse the path. Closing it needs a notifier key the client can check without the app server's word, to which the username would be sealed (#4281).
+   - **From the internet** only that path is reachable. It takes GET and POST only, needs a registration token the app server issued to a signed-in user, and is rate limited per client address. Requests without a valid token are counted apart, so they do not use up a token holder's allowance.
+
 8. **Signal Bridge**: The app server and the notifier share one Signal account on one bridge (`signal-cli`). The bridge's API has no authentication, and it can list the account's contacts, look up the number behind a username, and link a device to the account. So the bridge is on a network the app server is not on, and the app server reaches it only through `signal-bridge-filter` (`deploy/docker/signal-bridge-filter.ts`), which refuses everything except the calls the app makes, and writes every body again from the fields the app needs (#4281):
 
    | Direction | Allowed |

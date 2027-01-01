@@ -133,6 +133,15 @@ jobs:
             exit 1
           fi
 
+      # /notifier is where a client sends a Signal username (#4282). This chart deploys no
+      # signal-notifier, so the ingress sends the path to a Service on a port nothing listens on.
+      - name: Verify the ingress never sends /notifier to the app
+        run: |
+          helm template llamenos-ci "$CHART" -f "$CHART/ci-values.yaml" -s templates/ingress.yaml > /tmp/ingress.yaml
+          grep -A6 -- '- path: /notifier$' /tmp/ingress.yaml | grep -q 'name: llamenos-ci-refused$'
+          grep -A6 -- '- path: /notifier$' /tmp/ingress.yaml | grep -q 'number: 9$'
+          grep -q 'targetPort: 9$' /tmp/ingress.yaml
+
       # The webhook IP allowlist posture (#1622). Production must say whether the
       # allowlist is on (app.webhookIps) or deliberately off
       # (app.env.WEBHOOK_IP_ALLOWLIST=disabled); the app refuses to boot with

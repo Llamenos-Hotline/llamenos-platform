@@ -137,6 +137,12 @@
         respond 404
     }
 
+    # Where a client registers a Signal contact. Ansible deploys no signal-notifier, so this
+    # is refused here: passed on, it would put Signal usernames in the app server's hands (#4282).
+    handle /notifier* {
+        respond 404
+    }
+
     reverse_proxy app:3000 {
         import client_ip_headers
     }
@@ -153,6 +159,12 @@
     # The app's internal routes (the SIP edge's carrier list) are for the
     # internal network only: no public request reaches them (#3240).
     handle /internal* {
+        respond 404
+    }
+
+    # Where a client registers a Signal contact. Ansible deploys no signal-notifier, so this
+    # is refused here: passed on, it would put Signal usernames in the app server's hands (#4282).
+    handle /notifier* {
         respond 404
     }
 

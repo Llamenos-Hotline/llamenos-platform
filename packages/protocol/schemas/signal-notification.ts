@@ -68,8 +68,20 @@ export const notificationPayloadSchema = z.object({
 export type NotificationPayload = z.infer<typeof notificationPayloadSchema>
 
 // ---------------------------------------------------------------------------
-// Sidecar registration — client → signal-notifier POST /api/register-client
+// Sidecar registration — client → signal-notifier
 // ---------------------------------------------------------------------------
+
+/**
+ * Where the notifier answers on the backend's own origin: the proxy in front sends this one
+ * path to the notifier's /api/register-client and never to the app server (#4282). Clients
+ * use this path and nothing the app server tells them, so it cannot redirect a username.
+ */
+export const NOTIFIER_REGISTER_PATH = '/notifier/register-client'
+
+/** GET: the notifier is there and accepts the token. Checked before a username is sent. */
+export const notifierPresenceResponseSchema = z.object({
+  service: z.literal('signal-notifier'),
+})
 
 export const notifierRegisterPayloadSchema = z.object({
   /** From POST /signal-notification/contact/sidecar-token */
@@ -149,7 +161,6 @@ export type SignalContactRecord = z.infer<typeof signalContactRecordSchema>
 
 export const sidecarTokenResponseSchema = z.object({
   token: z.string(),
-  sidecarUrl: z.string(),
 })
 
 export type SidecarTokenResponse = z.infer<typeof sidecarTokenResponseSchema>
