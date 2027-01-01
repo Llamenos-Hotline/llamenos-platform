@@ -713,21 +713,30 @@ class BaseUITest: XCTestCase {
     /// 9pt correction opened the report form's agency menu, and the next one chose an agency.
     private static let shortestDrag: CGFloat = 60
 
-    /// The vertical stretch of the window a tap can reach: below the lowest navigation bar in the
-    /// top third, above the tab bar when it is on screen (a sheet covers it, and then it is not
-    /// hittable) and above the keyboard when one is up.
+    /// The vertical stretch of the window a tap, or the start of a drag, can reach: below the
+    /// lowest navigation bar in the top third, above the tab bar and above the keyboard when one
+    /// is up. Each edge is what is actually in front:
+    ///
+    /// - A sheet leaves the bars of the screen it covers in the hierarchy, lower than its own, so
+    ///   only a hittable bar counts. Counted as the top, they put the band half a screen down.
+    /// - `keyboards` is the key plane alone. The QuickType bar above it (y 546–590 on a 874 pt
+    ///   phone) belongs to the keyboard's `inputView`, and a drag that starts there scrolls
+    ///   nothing: every step of a long scroll in a sheet did, until the steps ran out.
     private func visibleBand() -> (top: CGFloat, bottom: CGFloat) {
         let window = app.windows.firstMatch.frame
         let top = app.navigationBars.allElementsBoundByIndex
-            .map(\.frame)
-            .filter { $0.maxY < window.height / 3 }
-            .map(\.maxY)
+            .filter { $0.frame.maxY < window.height / 3 && $0.isHittable }
+            .map(\.frame.maxY)
             .max() ?? window.minY
         var bottom = window.maxY
         let tabBar = app.tabBars.firstMatch
         if tabBar.exists, tabBar.isHittable { bottom = min(bottom, tabBar.frame.minY) }
         let keyboard = app.keyboards.firstMatch
-        if keyboard.exists { bottom = min(bottom, keyboard.frame.minY) }
+        if keyboard.exists {
+            bottom = min(bottom, keyboard.frame.minY)
+            let inputView = app.otherElements["inputView"].firstMatch
+            if inputView.exists { bottom = min(bottom, inputView.frame.minY) }
+        }
         return (top, bottom)
     }
 
@@ -742,9 +751,8 @@ class BaseUITest: XCTestCase {
     /// confined to the band itself: a drag that starts on a bar scrolls nothing. A shortfall
     /// larger than the band is covered over several calls.
     ///
-    /// The element can also be inside the band and covered: the keyboard's frame leaves out its
-    /// suggestion bar. The shortfall is then only a few points, and `shortestDrag` is what
-    /// carries the element clear.
+    /// The element can also be inside the band and still not hittable, under something the band
+    /// does not know about. `shortestDrag` keeps that small correction a scroll.
     private func bringIntoBand(_ element: XCUIElement) {
         let band = visibleBand()
         let window = app.windows.firstMatch.frame
@@ -765,9 +773,10 @@ class BaseUITest: XCTestCase {
     /// from 70% to 30% of the screen height at the default speed, then holds still before it
     /// lifts, so the release velocity is zero and the scroll view has nothing to decelerate.
     /// Both ends are in the middle column, over row labels and clear of a row's switch and of
-    /// the tab bar.
+    /// the tab bar. With a keyboard up 70% is on it, so the finger starts inside the band.
     private func dragUpAndHold() {
-        let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7))
+        let lowest = (visibleBand().bottom - Self.bandMargin) / app.windows.firstMatch.frame.height
+        let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: min(0.7, lowest)))
         let to = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
         from.press(forDuration: 0.1, thenDragTo: to, withVelocity: .default, thenHoldForDuration: 0.5)
     }
@@ -803,14 +812,22 @@ class BaseUITest: XCTestCase {
     /// Scroll until an element is hittable (visible on screen), then tap it.
     /// Use this for elements deep in scrollable lists that may exist in the
     /// hierarchy but are off-screen and can't be tapped.
-    func scrollAndTap(_ identifier: String, maxSwipes: Int = 8) {
+    ///
+    /// An element the scroll never reached is not tapped: the touch lands on whatever is over it
+    /// (the keyboard, a bar), the test carries on, and it fails later on something else.
+    func scrollAndTap(
+        _ identifier: String, maxSwipes: Int = 8, file: StaticString = #filePath, line: UInt = #line
+    ) {
         let element = find(identifier)
-        if scroll(to: element, maxSwipes: maxSwipes, hittable: true) || element.exists {
-            // Last resort when it exists but never became hittable: tap it anyway.
-            element.tap()
-        } else {
-            XCTFail("Element '\(identifier)' not found after \(maxSwipes) swipes")
+        guard scroll(to: element, maxSwipes: maxSwipes, hittable: true) else {
+            let seen = element.exists ? "at \(element.frame), reachable band \(visibleBand())" : "not rendered"
+            XCTFail(
+                "'\(identifier)' was not scrolled to where a tap reaches it in \(maxSwipes) steps: \(seen)",
+                file: file, line: line
+            )
+            return
         }
+        element.tap()
     }
 }
 
