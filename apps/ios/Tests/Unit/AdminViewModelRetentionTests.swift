@@ -299,7 +299,7 @@ final class AdminViewModelRetentionTests: XCTestCase {
     /// The view model, and the app's real offline queue behind the API service it uses, unlocked:
     /// the queue holds nothing for a locked app (#4296).
     private func makeViewModelWithQueue() throws -> (AdminViewModel, APIService, OfflineQueue) {
-        _ = try cryptoService.generateDeviceKeys(deviceId: UUID().uuidString, pin: "123456")
+        _ = try cryptoService.generateDeviceKeys(deviceId: UUID().uuidString, pin: "12345678")
         addTeardownBlock { [cryptoService] in cryptoService.lock() }
         let (viewModel, _, apiService) = try makeViewModelAndService()
         let queue = OfflineQueue(apiService: apiService)

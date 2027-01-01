@@ -35,7 +35,7 @@ final class OfflineQueueTests: XCTestCase {
     private var api: APIService!
     private var crypto: CryptoService!
     private var deviceKeys: EncryptedDeviceKeys!
-    private let pin = "123456"
+    private let pin = "12345678"
 
     override func setUpWithError() throws {
         try super.setUpWithError()
