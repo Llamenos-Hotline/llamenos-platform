@@ -264,9 +264,27 @@ final class PushNotificationContentTests: XCTestCase {
         XCTAssertNil(content.routing["deepLinkEntityId"])
     }
 
-    func testRoutingKeysAreTheOnesTheAppsTapHandlerReads() {
-        // AppDelegate.handleNotificationResponse reads exactly these userInfo keys.
-        XCTAssertEqual(PushNotificationContent.incidentDeepLinkType, AppDelegate.incidentWakeType)
+    /// What the extension writes is what the app's tap handler opens (#4301): every type the
+    /// server sends leads somewhere, with the item where the push names one.
+    func testEveryPushTypeRoutesToADestination() throws {
+        let cases: [(type: String, extra: [String: String], destination: DeepLink)] = [
+            ("message", ["conversationId": "c1"], .conversations(id: "c1")),
+            ("assignment", ["conversationId": "c2"], .conversations(id: "c2")),
+            ("voicemail", [:], .calls(id: nil)),
+            ("shift_reminder", ["shiftId": "s1"], .shifts),
+            ("incoming_call", ["callId": "ref-1"], .dashboard),
+        ]
+        for (type, extra, destination) in cases {
+            let routing = PushNotificationContent.make(for: try payload(type, extra: extra)).routing
+            let link = DeepLink(
+                notificationType: try XCTUnwrap(routing["deepLinkType"], type),
+                entityId: routing["deepLinkEntityId"]
+            )
+            XCTAssertEqual(link, destination, type)
+        }
+        // The incident push is not a DeepLink: the tap handler opens the cross-hub incident view.
+        let incident = PushNotificationContent.make(for: try payload("incident"))
+        XCTAssertEqual(incident.routing["deepLinkType"], PushNotificationContent.incidentDeepLinkType)
     }
 
     /// No value out of the payload — hub, conversation, channel, shift, time, call ref —

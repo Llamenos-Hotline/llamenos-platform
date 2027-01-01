@@ -53,7 +53,8 @@ enum DeepLink: Hashable, Sendable, Identifiable {
     /// not screens (`hub-invite`, `oauth`).
     init?(url: URL) {
         guard url.scheme == "llamenos" else { return nil }
-        let id = Self.itemID(url.pathComponents.first { $0 != "/" })
+        // The whole decoded path, so that `a/b`, encoded or not, is no id rather than `a`.
+        let id = Self.itemID(String(url.path.drop { $0 == "/" }))
         switch url.host {
         case "cases": self = .cases(id: id)
         case "notes": self = .notes(id: id)
