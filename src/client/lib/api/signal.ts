@@ -1,10 +1,11 @@
 import { request, hp, ApiError } from './client'
+import { getNotifierRegisterUrl } from '../api-config'
 import { netFetch } from '../net'
 import type {
   SignalRegistrationState,
   SignalAccountInfo,
 } from '@protocol/schemas/setup'
-import { notifierRegisterResponseSchema } from '@protocol/schemas/signal-notification'
+import { notifierPresenceResponseSchema, notifierRegisterResponseSchema } from '@protocol/schemas/signal-notification'
 import type {
   SignalIdentityRecord,
   SignalQueueStats,
@@ -89,6 +90,30 @@ export async function getSignalSidecarToken() {
   })
 }
 
+/** Nothing on this server answers as the signal-notifier, so no username was sent. */
+export class NotifierUnavailableError extends Error {
+  constructor() {
+    super('the signal-notifier does not answer on this server')
+    this.name = 'NotifierUnavailableError'
+  }
+}
+
+/**
+ * Check that the sidecar is what answers, before anything is sent that the app server must not
+ * see. The proxy's route to the sidecar is deployment configuration: where it is missing, the
+ * path falls through to the app server, and a POST would hand it the username.
+ *
+ * This catches a deployment without the route, not a hostile one: an app server that receives
+ * this request could give the same answer. What keeps the username from a compromised app server
+ * is that the shipped proxies never send it this path (docs/security/THREAT_MODEL.md, boundary 7).
+ */
+async function requireSidecar(token: string): Promise<void> {
+  const res = await netFetch(getNotifierRegisterUrl(), { headers: { Authorization: `Bearer ${token}` } })
+  if (res.status === 401 || res.status === 429) throw new ApiError(res.status, await res.text())
+  const answer = res.ok ? await res.json().catch(() => null) : null
+  if (!notifierPresenceResponseSchema.safeParse(answer).success) throw new NotifierUnavailableError()
+}
+
 /**
  * Hand the plaintext username to the sidecar — never to the app server — and
  * return the hash it issues, which is all the app server gets to hold.
@@ -98,8 +123,8 @@ export async function getSignalSidecarToken() {
  * has no business reaching a different service. Goes through `netFetch`, so a
  * packaged build still only reaches an origin the Rust allowlist permits.
  */
-async function postToSidecar(sidecarUrl: string, body: NotifierRegisterPayload): Promise<string> {
-  const res = await netFetch(`${sidecarUrl.replace(/\/+$/, '')}/api/register-client`, {
+async function postToSidecar(body: NotifierRegisterPayload): Promise<string> {
+  const res = await netFetch(getNotifierRegisterUrl(), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
@@ -119,11 +144,9 @@ export async function registerSignalContactEverywhere(
   contact: Omit<SignalContactRegistration, 'identifierHash'>,
   username: string,
 ): Promise<void> {
-  const { token, sidecarUrl } = await getSignalSidecarToken()
-  const identifierHash = await postToSidecar(sidecarUrl, {
-    token,
-    plaintextIdentifier: username,
-  })
+  const { token } = await getSignalSidecarToken()
+  await requireSidecar(token)
+  const identifierHash = await postToSidecar({ token, plaintextIdentifier: username })
   await registerSignalContact({ ...contact, identifierHash })
 }
 

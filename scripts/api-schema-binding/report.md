@@ -377,20 +377,20 @@ Server mount targets that could not be statically resolved: **0**
 | `createShiftRequest` | src/client/lib/api/shifts.ts:137 | POST | `/shifts/requests` | BOUND | BOUND |  |
 | `approveShiftRequest` | src/client/lib/api/shifts.ts:144 | POST | `/shifts/requests/:param/approve` | UNRESOLVED | BOUND | server validates/returns a schema here but no client type could be statically determined<br>body is constructed from an inline object literal or non-identifier expression — no single declared body type |
 | `rejectShiftRequest` | src/client/lib/api/shifts.ts:151 | POST | `/shifts/requests/:param/reject` | UNRESOLVED | BOUND | server validates/returns a schema here but no client type could be statically determined<br>body is constructed from an inline object literal or non-identifier expression — no single declared body type |
-| `signalRegister` | src/client/lib/api/signal.ts:26 | POST | `/setup/signal/register` | BOUND | BOUND |  |
-| `signalVerify` | src/client/lib/api/signal.ts:33 | POST | `/setup/signal/verify` | BOUND | BOUND |  |
-| `signalUnregister` | src/client/lib/api/signal.ts:40 | POST | `/setup/signal/unregister` | BOUND | BOUND |  |
-| `getSignalAccountInfo` | src/client/lib/api/signal.ts:47 | GET | `/setup/signal/account` | N/A | BOUND |  |
-| `getSignalIdentities` | src/client/lib/api/signal.ts:51 | GET | `/messaging/signal/identities` | N/A | N/A |  |
-| `updateSignalIdentityTrust` | src/client/lib/api/signal.ts:55 | POST | `/messaging/signal/identities/trust` | UNRESOLVED | N/A | server validates/returns a schema here but no client type could be statically determined<br>body is constructed from an inline object literal or non-identifier expression — no single declared body type |
-| `getSignalQueueStats` | src/client/lib/api/signal.ts:62 | GET | `/messaging/signal/queue/stats` | N/A | BOUND |  |
-| `getSignalContact` | src/client/lib/api/signal.ts:68 | GET | `/signal-notification/contact` | N/A | BOUND |  |
-| `registerSignalContact` | src/client/lib/api/signal.ts:77 | PUT | `/signal-notification/contact` | BOUND | BOUND |  |
-| `getSignalSidecarToken` | src/client/lib/api/signal.ts:85 | POST | `/signal-notification/contact/sidecar-token` | N/A | BOUND | body is constructed from an inline object literal or non-identifier expression — no single declared body type |
-| `registerSignalContactEverywhere` | src/client/lib/api/signal.ts:118 | GET | `?` | UNRESOLVED | UNRESOLVED | no request() call in function body (custom fetch, pure helper, or delegates elsewhere) |
-| `deleteSignalContact` | src/client/lib/api/signal.ts:130 | DELETE | `/signal-notification/contact` | N/A | N/A |  |
-| `getSecurityPrefs` | src/client/lib/api/signal.ts:134 | GET | `/signal-notification/security-prefs` | N/A | BOUND |  |
-| `updateSecurityPrefs` | src/client/lib/api/signal.ts:138 | PATCH | `/signal-notification/security-prefs` | BOUND | BOUND |  |
+| `signalRegister` | src/client/lib/api/signal.ts:27 | POST | `/setup/signal/register` | BOUND | BOUND |  |
+| `signalVerify` | src/client/lib/api/signal.ts:34 | POST | `/setup/signal/verify` | BOUND | BOUND |  |
+| `signalUnregister` | src/client/lib/api/signal.ts:41 | POST | `/setup/signal/unregister` | BOUND | BOUND |  |
+| `getSignalAccountInfo` | src/client/lib/api/signal.ts:48 | GET | `/setup/signal/account` | N/A | BOUND |  |
+| `getSignalIdentities` | src/client/lib/api/signal.ts:52 | GET | `/messaging/signal/identities` | N/A | N/A |  |
+| `updateSignalIdentityTrust` | src/client/lib/api/signal.ts:56 | POST | `/messaging/signal/identities/trust` | UNRESOLVED | N/A | server validates/returns a schema here but no client type could be statically determined<br>body is constructed from an inline object literal or non-identifier expression — no single declared body type |
+| `getSignalQueueStats` | src/client/lib/api/signal.ts:63 | GET | `/messaging/signal/queue/stats` | N/A | BOUND |  |
+| `getSignalContact` | src/client/lib/api/signal.ts:69 | GET | `/signal-notification/contact` | N/A | BOUND |  |
+| `registerSignalContact` | src/client/lib/api/signal.ts:78 | PUT | `/signal-notification/contact` | BOUND | BOUND |  |
+| `getSignalSidecarToken` | src/client/lib/api/signal.ts:86 | POST | `/signal-notification/contact/sidecar-token` | N/A | BOUND | body is constructed from an inline object literal or non-identifier expression — no single declared body type |
+| `registerSignalContactEverywhere` | src/client/lib/api/signal.ts:143 | GET | `?` | UNRESOLVED | UNRESOLVED | no request() call in function body (custom fetch, pure helper, or delegates elsewhere) |
+| `deleteSignalContact` | src/client/lib/api/signal.ts:153 | DELETE | `/signal-notification/contact` | N/A | N/A |  |
+| `getSecurityPrefs` | src/client/lib/api/signal.ts:157 | GET | `/signal-notification/security-prefs` | N/A | BOUND |  |
+| `updateSecurityPrefs` | src/client/lib/api/signal.ts:161 | PATCH | `/signal-notification/security-prefs` | BOUND | BOUND |  |
 | `getSimulatedTelephonyStatus` | src/client/lib/api/simulation.ts:21 | GET | `/simulated-telephony/status` | N/A | BOUND |  |
 | `setSimulatedTelephony` | src/client/lib/api/simulation.ts:25 | PUT | `/simulated-telephony/mock` | BOUND | BOUND |  |
 | `simulateIncomingCall` | src/client/lib/api/simulation.ts:29 | POST | `/simulated-telephony/simulate/incoming-call` | BOUND | BOUND |  |

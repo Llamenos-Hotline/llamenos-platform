@@ -6265,7 +6265,7 @@
     {
       "functionName": "signalRegister",
       "file": "src/client/lib/api/signal.ts",
-      "line": 26,
+      "line": 27,
       "method": "POST",
       "pathPattern": "/setup/signal/register",
       "serverPath": "/api/setup/signal/register",
@@ -6285,7 +6285,7 @@
     {
       "functionName": "signalVerify",
       "file": "src/client/lib/api/signal.ts",
-      "line": 33,
+      "line": 34,
       "method": "POST",
       "pathPattern": "/setup/signal/verify",
       "serverPath": "/api/setup/signal/verify",
@@ -6305,7 +6305,7 @@
     {
       "functionName": "signalUnregister",
       "file": "src/client/lib/api/signal.ts",
-      "line": 40,
+      "line": 41,
       "method": "POST",
       "pathPattern": "/setup/signal/unregister",
       "serverPath": "/api/setup/signal/unregister",
@@ -6325,7 +6325,7 @@
     {
       "functionName": "getSignalAccountInfo",
       "file": "src/client/lib/api/signal.ts",
-      "line": 47,
+      "line": 48,
       "method": "GET",
       "pathPattern": "/setup/signal/account",
       "serverPath": "/api/setup/signal/account",
@@ -6342,7 +6342,7 @@
     {
       "functionName": "getSignalIdentities",
       "file": "src/client/lib/api/signal.ts",
-      "line": 51,
+      "line": 52,
       "method": "GET",
       "pathPattern": "/messaging/signal/identities",
       "serverPath": "/api/hubs/:hubId/messaging/signal/identities",
@@ -6356,7 +6356,7 @@
     {
       "functionName": "updateSignalIdentityTrust",
       "file": "src/client/lib/api/signal.ts",
-      "line": 55,
+      "line": 56,
       "method": "POST",
       "pathPattern": "/messaging/signal/identities/trust",
       "serverPath": "/api/hubs/:hubId/messaging/signal/identities/trust",
@@ -6373,7 +6373,7 @@
     {
       "functionName": "getSignalQueueStats",
       "file": "src/client/lib/api/signal.ts",
-      "line": 62,
+      "line": 63,
       "method": "GET",
       "pathPattern": "/messaging/signal/queue/stats",
       "serverPath": "/api/hubs/:hubId/messaging/signal/queue/stats",
@@ -6390,7 +6390,7 @@
     {
       "functionName": "getSignalContact",
       "file": "src/client/lib/api/signal.ts",
-      "line": 68,
+      "line": 69,
       "method": "GET",
       "pathPattern": "/signal-notification/contact",
       "serverPath": "/api/signal-notification/contact",
@@ -6407,7 +6407,7 @@
     {
       "functionName": "registerSignalContact",
       "file": "src/client/lib/api/signal.ts",
-      "line": 77,
+      "line": 78,
       "method": "PUT",
       "pathPattern": "/signal-notification/contact",
       "serverPath": "/api/signal-notification/contact",
@@ -6427,7 +6427,7 @@
     {
       "functionName": "getSignalSidecarToken",
       "file": "src/client/lib/api/signal.ts",
-      "line": 85,
+      "line": 86,
       "method": "POST",
       "pathPattern": "/signal-notification/contact/sidecar-token",
       "serverPath": "/api/signal-notification/contact/sidecar-token",
@@ -6445,7 +6445,7 @@
     {
       "functionName": "registerSignalContactEverywhere",
       "file": "src/client/lib/api/signal.ts",
-      "line": 118,
+      "line": 143,
       "method": "GET",
       "pathPattern": "",
       "body": {
@@ -6459,7 +6459,7 @@
     {
       "functionName": "deleteSignalContact",
       "file": "src/client/lib/api/signal.ts",
-      "line": 130,
+      "line": 153,
       "method": "DELETE",
       "pathPattern": "/signal-notification/contact",
       "serverPath": "/api/signal-notification/contact",
@@ -6473,7 +6473,7 @@
     {
       "functionName": "getSecurityPrefs",
       "file": "src/client/lib/api/signal.ts",
-      "line": 134,
+      "line": 157,
       "method": "GET",
       "pathPattern": "/signal-notification/security-prefs",
       "serverPath": "/api/signal-notification/security-prefs",
@@ -6490,7 +6490,7 @@
     {
       "functionName": "updateSecurityPrefs",
       "file": "src/client/lib/api/signal.ts",
-      "line": 138,
+      "line": 161,
       "method": "PATCH",
       "pathPattern": "/signal-notification/security-prefs",
       "serverPath": "/api/signal-notification/security-prefs",

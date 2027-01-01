@@ -10,9 +10,7 @@
  * POST /signal-notification/contact/sidecar-token route (exercising the real
  * app→sidecar HMAC token flow — see apps/worker/services/user-notifications.ts
  * issueRegistrationToken), then applies that token directly against
- * SIGNAL_NOTIFIER_URL (not the app-returned sidecarUrl, which is the docker-internal
- * hostname the app uses for its own server-to-server calls and is not reachable from
- * this host-side test process).
+ * SIGNAL_NOTIFIER_URL, because no proxy runs in front of this test process.
  *
  * The sidecar is available at SIGNAL_NOTIFIER_URL (default: http://localhost:3100).
  * In CI the sidecar is started via the --profile signal docker compose flag and is
@@ -157,17 +155,16 @@ async function notifierHealth(
  *  3. PUT the (hash-only, zero-knowledge) contact record to the app, which confirms the
  *     hash with the sidecar.
  *
- * Applies the token against SIGNAL_NOTIFIER_URL (this test process's own reachable
- * sidecar address) rather than the app-returned sidecarUrl, which in CI/docker is the
- * compose-internal hostname (http://signal-notifier:3100) the app itself uses for
- * server-to-server calls and that this host-side test process cannot resolve.
+ * Applies the token against SIGNAL_NOTIFIER_URL, this test process's own address for the
+ * sidecar: no proxy runs here. The path a client takes, through the shipped proxy, is
+ * deploy/docker/tests/notifier-route/.
  */
 export async function registerSignalContact(
   request: import('@playwright/test').APIRequestContext,
   username: string,
   seed: string,
 ): Promise<string> {
-  const { status: tokenStatus, data: tokenData } = await apiPost<{ token: string; sidecarUrl: string }>(
+  const { status: tokenStatus, data: tokenData } = await apiPost<{ token: string }>(
     request,
     '/signal-notification/contact/sidecar-token',
     {},
