@@ -662,6 +662,11 @@ RustBuffer uniffi_llamenos_core_fn_func_mobile_open_ban_reason(RustBuffer encryp
 RustBuffer uniffi_llamenos_core_fn_func_mobile_open_case(RustBuffer purpose, RustBuffer encrypted_content, RustBuffer envelopes, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LLAMENOS_CORE_FN_FUNC_MOBILE_OPEN_OFFLINE_QUEUE
+#define UNIFFI_FFIDEF_UNIFFI_LLAMENOS_CORE_FN_FUNC_MOBILE_OPEN_OFFLINE_QUEUE
+RustBuffer uniffi_llamenos_core_fn_func_mobile_open_offline_queue(RustBuffer packed, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_LLAMENOS_CORE_FN_FUNC_MOBILE_OPEN_SEALED_CONTENT
 #define UNIFFI_FFIDEF_UNIFFI_LLAMENOS_CORE_FN_FUNC_MOBILE_OPEN_SEALED_CONTENT
 RustBuffer uniffi_llamenos_core_fn_func_mobile_open_sealed_content(RustBuffer shape, RustBuffer ciphertext_hex, RustBuffer envelope, RustCallStatus *_Nonnull out_status
@@ -736,6 +741,11 @@ RustBuffer uniffi_llamenos_core_fn_func_mobile_seal_ban_reason(RustBuffer plaint
 #ifndef UNIFFI_FFIDEF_UNIFFI_LLAMENOS_CORE_FN_FUNC_MOBILE_SEAL_CASE
 #define UNIFFI_FFIDEF_UNIFFI_LLAMENOS_CORE_FN_FUNC_MOBILE_SEAL_CASE
 RustBuffer uniffi_llamenos_core_fn_func_mobile_seal_case(RustBuffer purpose, RustBuffer plaintext, RustBuffer reader_pubkeys, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LLAMENOS_CORE_FN_FUNC_MOBILE_SEAL_OFFLINE_QUEUE
+#define UNIFFI_FFIDEF_UNIFFI_LLAMENOS_CORE_FN_FUNC_MOBILE_SEAL_OFFLINE_QUEUE
+RustBuffer uniffi_llamenos_core_fn_func_mobile_seal_offline_queue(RustBuffer plaintext, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_LLAMENOS_CORE_FN_FUNC_MOBILE_SEAL_SHIFT_FIELD
@@ -1450,6 +1460,12 @@ uint16_t uniffi_llamenos_core_checksum_func_mobile_open_case(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LLAMENOS_CORE_CHECKSUM_FUNC_MOBILE_OPEN_OFFLINE_QUEUE
+#define UNIFFI_FFIDEF_UNIFFI_LLAMENOS_CORE_CHECKSUM_FUNC_MOBILE_OPEN_OFFLINE_QUEUE
+uint16_t uniffi_llamenos_core_checksum_func_mobile_open_offline_queue(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_LLAMENOS_CORE_CHECKSUM_FUNC_MOBILE_OPEN_SEALED_CONTENT
 #define UNIFFI_FFIDEF_UNIFFI_LLAMENOS_CORE_CHECKSUM_FUNC_MOBILE_OPEN_SEALED_CONTENT
 uint16_t uniffi_llamenos_core_checksum_func_mobile_open_sealed_content(void
@@ -1537,6 +1553,12 @@ uint16_t uniffi_llamenos_core_checksum_func_mobile_seal_ban_reason(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_LLAMENOS_CORE_CHECKSUM_FUNC_MOBILE_SEAL_CASE
 #define UNIFFI_FFIDEF_UNIFFI_LLAMENOS_CORE_CHECKSUM_FUNC_MOBILE_SEAL_CASE
 uint16_t uniffi_llamenos_core_checksum_func_mobile_seal_case(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LLAMENOS_CORE_CHECKSUM_FUNC_MOBILE_SEAL_OFFLINE_QUEUE
+#define UNIFFI_FFIDEF_UNIFFI_LLAMENOS_CORE_CHECKSUM_FUNC_MOBILE_SEAL_OFFLINE_QUEUE
+uint16_t uniffi_llamenos_core_checksum_func_mobile_seal_offline_queue(void
     
 );
 #endif

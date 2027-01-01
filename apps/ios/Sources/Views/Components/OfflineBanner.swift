@@ -67,6 +67,9 @@ struct OfflineBanner: View {
 /// Each row names the kind of write and offers Retry (their content is still held by the
 /// queue and is sent again) and Dismiss (discard it). Nothing here clears itself: a
 /// refused write stays until the author acts on it.
+///
+/// It also says when the saved queue will not open (#4296), and offers to discard it: until
+/// then no write on any tab is saved for later.
 struct RejectedWritesBanner: View {
     @Environment(AppState.self) private var appState
 
@@ -74,8 +77,11 @@ struct RejectedWritesBanner: View {
         let queue = appState.offlineQueue
         let rejected = queue.rejected
 
-        if !rejected.isEmpty {
+        if queue.isUnreadable || !rejected.isEmpty {
             VStack(spacing: 6) {
+                if queue.isUnreadable {
+                    unreadableRow(queue: queue)
+                }
                 ForEach(rejected) { op in
                     row(op, queue: queue)
                 }
@@ -88,7 +94,24 @@ struct RejectedWritesBanner: View {
             .accessibilityIdentifier("offline-rejected-banner")
             .transition(.move(edge: .top).combined(with: .opacity))
             .animation(.easeInOut(duration: 0.3), value: rejected.count)
+            .animation(.easeInOut(duration: 0.3), value: queue.isUnreadable)
         }
+    }
+
+    private func unreadableRow(queue: OfflineQueue) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(.caption2)
+            Text(NSLocalizedString("offline_queue_unreadable", comment: "The saved offline actions cannot be read"))
+            Spacer(minLength: 8)
+            Button(NSLocalizedString("offline_discard_queue", comment: "Discard saved actions")) {
+                queue.clear()
+            }
+            .accessibilityIdentifier("offline-discard-queue")
+        }
+        .font(.brand(.caption))
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("offline-queue-unreadable")
     }
 
     private func row(_ op: QueuedOperation, queue: OfflineQueue) -> some View {

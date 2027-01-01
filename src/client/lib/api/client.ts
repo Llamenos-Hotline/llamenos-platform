@@ -73,11 +73,16 @@ export async function getAuthHeaders(method: string, apiPath: string): Promise<R
 }
 
 /**
- * Get auth headers for offline queue replay.
- * Exported so the replay mechanism can authenticate requests.
+ * Auth headers for a write the offline queue replays: signed by `author`'s device
+ * key, or none at all. A session token is never used, because it does not say
+ * whose session it is. Throws while the key is locked, and if the key that signed
+ * is another identity's.
  */
-export function getAuthHeadersForReplay(method: string, path: string): Promise<Record<string, string>> {
-  return getAuthHeaders(method, path)
+export async function getAuthHeadersForReplay(method: string, path: string, author: string): Promise<Record<string, string>> {
+  if (!keyManager.isUnlocked()) throw new NoSessionError(path)
+  const token = await createAuthToken(monotoneNow(), method, getApiPath(path.split('?')[0]))
+  if (JSON.parse(token).pubkey !== author) throw new Error(`The device key no longer belongs to the author of ${method} ${path}`)
+  return { 'Authorization': `Bearer ${token}` }
 }
 
 // Activity tracking callback — set by AuthProvider
@@ -179,6 +184,10 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
   // to repeat whatever its method, so a write — answering a call — rides out an
   // outage of the auth backend instead of failing on it.
   const maxRefusedRetries = options.retries ?? MAX_RETRIES
+
+  // Whose write this is, read before it is signed: by the time it fails, another
+  // identity may have unlocked, and it must not be queued for them.
+  const author = offlineQueue.author()
 
   // Strip query params from path for auth token signing (server uses url.pathname)
   const pathOnly = path.split('?')[0]
@@ -287,7 +296,7 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
         const body = options.body ? (typeof options.body === 'string' ? options.body : null) : null
         // Rejects (and the operation is not queued) if it cannot be persisted —
         // that error reaches the caller instead of a false "queued".
-        await offlineQueue.enqueue(path, method, body)
+        await offlineQueue.enqueue(path, method, body, author)
         throw new OfflineQueuedError(path, method)
       }
       throw new NetworkError(lastError.message, lastError)

@@ -395,6 +395,7 @@
     "recording": "Tomarkirin",
     "reportSpam": "Wekî Spam Rapor Bike",
     "resume": "Bidomîne",
+    "spamFailed": "Rapora spamê nehat şandin. Dîsa biceribîne.",
     "transcription": "Transkrîpsîyon",
     "transferToVoicemail": "Bişîne Peyama Dengî",
     "unknown": "Jimareya Nenas",
@@ -3300,7 +3301,9 @@
     },
     "validationErrors": "Please fix the errors above before submitting.",
     "bodyHint": "Describe the incident in detail...",
-    "closeConfirmMessage": "Are you sure you want to close this report? This cannot be undone."
+    "closeConfirmMessage": "Are you sure you want to close this report? This cannot be undone.",
+    "titleNotEncrypted": "Sernav nehatiye şîfrekirin. Navan û agahiyên din ên ku dikarin kesekî nas bikin tê de nenivîsin.",
+    "typesLoadFailed": "Vebijarkên raporê nehatin barkirin: {{reason}}"
   },
   "hubOnboarding": {
     "a2pStatus": "A2P Registration",
@@ -3690,9 +3693,6 @@
     "converted": "Converted to entity",
     "convertError": "Failed to convert report",
     "convertToEntity": "Convert to Entity",
-    "statusReviewing": "Reviewing",
-    "statusConverted": "Converted",
-    "statusDismissed": "Dismissed",
     "noReportsHint": "No reports match this filter.",
     "reportDetail": "Report Detail",
     "filter": "Filter",

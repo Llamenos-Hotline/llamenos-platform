@@ -798,6 +798,7 @@
     "recording": "Recording",
     "reportSpam": "Rapòte kòm Spam",
     "resume": "Rekòmanse",
+    "spamFailed": "Nou pa t ka voye rapò spam lan. Eseye ankò.",
     "transcription": "Transcription",
     "transferToVoicemail": "Voye nan Bwat Mesaj",
     "unknown": "Nimewo Enkoni",
@@ -3446,7 +3447,9 @@
     "fileE2ee": "Files are encrypted before upload",
     "fileAccessDenied": "Cannot access this file",
     "bodyHint": "Dekri ensidan an an detay...",
-    "closeConfirmMessage": "Èske ou sèten ou vle fèmen rapò sa a? Ou p ap ka anile aksyon sa a."
+    "closeConfirmMessage": "Èske ou sèten ou vle fèmen rapò sa a? Ou p ap ka anile aksyon sa a.",
+    "titleNotEncrypted": "Tit la pa kode. Pa mete non oswa lòt detay ki ka idantifye yon moun.",
+    "typesLoadFailed": "Nou pa t kapab chaje opsyon rapò yo: {{reason}}"
   },
   "reportLinks": {
     "alreadyLinked": "Rapò sa a deja lye ak dosye sa a.",
@@ -4660,9 +4663,6 @@
     "converted": "Converted to entity",
     "convertError": "Failed to convert report",
     "convertToEntity": "Convert to Entity",
-    "statusReviewing": "Reviewing",
-    "statusConverted": "Converted",
-    "statusDismissed": "Dismissed",
     "noReportsHint": "No reports match this filter.",
     "reportDetail": "Report Detail",
     "filter": "Filter",

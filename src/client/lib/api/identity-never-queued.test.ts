@@ -14,6 +14,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as identityApi from './identity'
 import { enrollRecoveryGroup, submitLivenessProof, contributeShare, cancelRecoverySession } from './recovery'
 import { postGrants, postHeaderWork, postRewrap } from './group-keys'
+import { answerCall, hangupCall, reportCallSpam } from './calls'
+import { banAndHangup } from './bans'
+import { updateConversation } from './conversations'
+import { provisionSubAccount } from './hub-onboard'
+import { clockIn, clockOut } from './shifts'
 import { NetworkError, request, setActiveHub } from './client'
 import { NEVER_QUEUED_IDENTITY_PATHS, NotQueueableError, isIdentityPath, isQueueablePath, offlineQueue } from '../offline-queue'
 import * as keyManager from '../key-manager'
@@ -102,6 +107,56 @@ describe('an identity-class write is never queued offline (#4083)', () => {
     const err = await settle(() => request('/hubs/hub-1/notes', { method: 'POST', body: '{}' }))
     expect(err).toMatchObject({ name: 'OfflineQueuedError' })
     expect(offlineQueue.pendingCount).toBe(1)
+  })
+})
+
+/**
+ * A call action or a clock-in acts on the moment it is made (#4297), and an erasure or a device
+ * wipe cannot be taken back (#4247): with the network down each one fails at once.
+ */
+describe('a real-time or irreversible write is never queued offline', () => {
+  const WRITES: Record<string, () => Promise<unknown>> = {
+    answerCall: () => answerCall('call-1', 'hub-1'),
+    hangupCall: () => hangupCall('call-1', 'hub-1'),
+    banAndHangup: () => banAndHangup('call-1', 'hub-1'),
+    reportCallSpam: () => reportCallSpam('call-1', 'hub-1'),
+    clockIn: () => clockIn(),
+    clockOut: () => clockOut(),
+    heartbeat: () => request('/hubs/hub-1/shifts/heartbeat', { method: 'POST' }),
+    eraseUser: () => request('/hubs/hub-1/erasure/user-1', { method: 'POST', body: '{}' }),
+    wipeDevice: () => request(`/hubs/hub-1/erasure/user-1/wipe-device/${'ab'.repeat(32)}`, { method: 'POST' }),
+    deleteUser: () => request('/hubs/hub-1/users/user-1', { method: 'DELETE' }),
+    saveRetention: () => request('/hubs/hub-1/retention', { method: 'PATCH', body: '{}' }),
+    mergeRecords: () => request('/hubs/hub-1/records/merge', { method: 'POST', body: '{}' }),
+    sendBlast: () => request('/hubs/hub-1/blasts/b1/send', { method: 'POST' }),
+    createBlast: () => request('/hubs/hub-1/blasts', { method: 'POST', body: '{"scheduledAt":"2027-01-01T00:00:00Z"}' }),
+    assignRecord: () => request('/hubs/hub-1/records/r1/assign', { method: 'POST', body: '{}' }),
+    retryBlast: () => request('/hubs/hub-1/blasts/b1/retry-failed', { method: 'POST' }),
+    notifyContacts: () => request('/hubs/hub-1/records/r1/notify-contacts', { method: 'POST', body: '{}' }),
+    editRole: () => request('/hubs/hub-1/settings/roles/role-1', { method: 'PATCH', body: '{}' }),
+    addTeamMembers: () => request('/hubs/hub-1/teams/t1/members', { method: 'POST', body: '{}' }),
+    createInvite: () => request('/invites', { method: 'POST', body: '{}' }),
+    reassignConversation: () => updateConversation('hub-1', 'conv-1', { assignedTo: 'ab'.repeat(32) }),
+    provisionPhoneNumber: () => request('/hubs/hub-1/provider-setup/phone-numbers/provision', { method: 'POST', body: '{}' }),
+    configureProvider: () => request('/provider-setup/configure', { method: 'POST', body: '{}' }),
+    registerA2pBrand: () => request('/provider-setup/a2p/brand', { method: 'POST', body: '{}' }),
+    registerSignal: () => request('/provider-setup/signal/register', { method: 'POST', body: '{}' }),
+    provisionSubAccount: () => provisionSubAccount('hub-1', 'config-1'),
+  }
+
+  for (const [name, send] of Object.entries(WRITES)) {
+    it(`${name} fails as a NetworkError with the network down, and leaves the queue empty`, async () => {
+      setActiveHub('hub-1')
+      expect(await settle(send)).toBeInstanceOf(NetworkError)
+      expect(offlineQueue.pendingCount).toBe(0)
+    })
+  }
+
+  it('leaves the writes beside them queueable', () => {
+    for (const path of ['/hubs/h1/bans', '/hubs/h1/shifts', '/hubs/h1/shifts/availability', '/hubs/h1/records/r1',
+      '/conversations/c1/messages', '/hubs/h1/conversations/c1/messages']) {
+      expect(isQueueablePath(path), path).toBe(true)
+    }
   })
 })
 

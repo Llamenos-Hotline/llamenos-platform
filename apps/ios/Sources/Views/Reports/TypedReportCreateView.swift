@@ -27,11 +27,13 @@ struct FileAttachment {
 /// - Default values from field definitions
 struct TypedReportCreateView: View {
     let reportType: CMSReportTypeListResponseReportType
-    let onSubmit: (String, [String: AnyCodableValue]) async -> Bool
+    /// Saves the report under the entered title (empty for the default one), or throws why not.
+    let onSubmit: (String, [String: AnyCodableValue]) async throws -> Void
 
     @Environment(\.dismiss) private var dismiss
     @Environment(AppState.self) private var appState
 
+    @State private var title: String = ""
     @State private var fieldValues: [String: AnyCodableValue] = [:]
     @State private var multiselectValues: [String: Set<String>] = [:]
     @State private var dateValues: [String: Date] = [:]
@@ -73,6 +75,17 @@ struct TypedReportCreateView: View {
     var body: some View {
         NavigationStack {
             Form {
+                // The title is its own field: nothing typed into the form below is put in it.
+                Section {
+                    TextField(reportType.label, text: $title)
+                        .accessibilityIdentifier("typed-report-title-input")
+                } header: {
+                    Text(NSLocalizedString("report_title_label", comment: "Title"))
+                } footer: {
+                    Text(NSLocalizedString("report_title_not_encrypted", comment: "The title is not encrypted."))
+                        .accessibilityIdentifier("report-title-not-encrypted")
+                }
+
                 ForEach(Array(fieldSections.enumerated()), id: \.offset) { _, group in
                     Section {
                         ForEach(group.fields) { field in
@@ -314,6 +327,9 @@ struct TypedReportCreateView: View {
                 }
             }
         }
+        // A container: without it SwiftUI stamps this identifier on every element in the
+        // field, replacing the dictation button's and the options' own.
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("field-\(field.name)")
     }
 
@@ -893,40 +909,13 @@ struct TypedReportCreateView: View {
         isSaving = true
         errorMessage = nil
 
-        // Derive title from first text/textarea field or report type label
-        let title = deriveTitle()
-
-        let success = await onSubmit(title, fieldValues)
-
-        if success {
+        do {
+            try await onSubmit(title, fieldValues)
             dismiss()
-        } else {
+        } catch {
+            errorMessage = error.localizedDescription
             isSaving = false
         }
-    }
-
-    /// Derive a title from the first text or textarea field value, or fall back to
-    /// the report type label with a timestamp.
-    private func deriveTitle() -> String {
-        // Try first text/textarea field as title
-        for field in sortedFields {
-            if field.fieldType == .text || field.fieldType == .textarea {
-                if case .string(let val) = fieldValues[field.name], !val.isEmpty {
-                    let trimmed = val.trimmingCharacters(in: .whitespacesAndNewlines)
-                    // Use first 100 chars as title
-                    if trimmed.count > 100 {
-                        return String(trimmed.prefix(100))
-                    }
-                    return trimmed
-                }
-            }
-        }
-
-        // Fallback: report type label + date
-        let formatter = DateFormatter()
-        formatter.dateStyle = .short
-        formatter.timeStyle = .short
-        return "\(reportType.label) - \(formatter.string(from: Date()))"
     }
 }
 
@@ -1059,7 +1048,7 @@ struct TypedReportCreateView: View {
             templateId: nil, templateVersion: nil, closedStatuses: nil,
             createdAt: nil, updatedAt: nil
         ),
-        onSubmit: { _, _ in true }
+        onSubmit: { _, _ in }
     )
 }
 #endif

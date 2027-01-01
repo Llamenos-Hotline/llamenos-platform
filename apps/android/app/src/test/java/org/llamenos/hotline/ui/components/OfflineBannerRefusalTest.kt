@@ -52,6 +52,20 @@ class OfflineBannerRefusalTest {
         return queue
     }
 
+    @Test
+    fun `a saved queue that cannot be read is shown until it is discarded`() {
+        val store = InMemoryKeyValueStore().also { it.store("offline-queue", "not a queue") }
+        val queue = OfflineQueue(store, networkMonitor, signedInAs("identity-a"))
+        compose.setContent { OfflineBanner(networkMonitor, queue) }
+
+        compose.onNodeWithText(string(R.string.offline_queue_unreadable), useUnmergedTree = true).assertIsDisplayed()
+
+        compose.onNodeWithTag("offline-queue-discard").performClick()
+
+        compose.onNodeWithTag("offline-queue-unreadable").assertDoesNotExist()
+        assertEquals(null, store.retrieve("offline-queue"))
+    }
+
     private fun assertReason(expected: String) {
         compose.onNodeWithTag("offline-refused-reason", useUnmergedTree = true)
             .assertIsDisplayed()

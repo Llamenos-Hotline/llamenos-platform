@@ -18,7 +18,7 @@ struct TriageListView: View {
                 errorState(error, vm: vm)
             } else if vm.noActiveHub {
                 errorState(APIError.noActiveHub.localizedDescription, vm: vm)
-            } else if vm.filteredReports.isEmpty {
+            } else if vm.reports.isEmpty {
                 emptyState(vm: vm)
             } else {
                 triageList(vm: vm)
@@ -63,7 +63,7 @@ struct TriageListView: View {
         } label: {
             Image(systemName: "line.3.horizontal.decrease.circle")
                 .font(.brand(.body))
-                .symbolVariant(vm.selectedFilter != .pending ? .fill : .none)
+                .symbolVariant(vm.selectedFilter != .status(.pending) ? .fill : .none)
         }
         .accessibilityIdentifier("triage-filter-button")
     }
@@ -73,7 +73,7 @@ struct TriageListView: View {
     @ViewBuilder
     private func triageList(vm: TriageViewModel) -> some View {
         List {
-            ForEach(vm.filteredReports) { report in
+            ForEach(vm.reports) { report in
                 NavigationLink(value: report.id) {
                     TriageRowView(
                         report: report,

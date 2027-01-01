@@ -421,6 +421,10 @@ records.post('/convert-from-report',
 
     const hubId = pathHubId(c)
 
+    // As for a created record: a summary no admin can open is refused before
+    // anything is numbered or stored.
+    await assertSealedTiersReadable(services, c.env, hubId, recordTiers(body), { authorPubkey: pubkey })
+
     // Entity type for numbering and autoAssign. It must be
     // one of THIS hub's: a type that is another hub's, or does not exist, is a
     // 404 — never "proceed with defaults", which would also have applied the

@@ -12,13 +12,15 @@ final class TriageUITests: BaseUITest {
 
     // MARK: - Helpers
 
-    private func launchOnTriageHub() {
+    @discardableResult
+    private func launchOnTriageHub() -> String? {
         guard let hubId = TestAdminAPI.createHub(
             name: "ios-triage-\(UUID().uuidString.prefix(8))", baseURL: testHubURL
-        ) else { return }
+        ) else { return nil }
         TestAdminAPI.setCaseManagement(enabled: true, hubId: hubId, baseURL: testHubURL)
         TestAdminAPI.applyTemplate("jail-support", hubId: hubId, baseURL: testHubURL)
         launchAsAdminWithAPI(hubId: hubId)
+        return hubId
     }
 
     /// Navigate to the triage screen via the dashboard quick action card and wait for it to
@@ -32,12 +34,32 @@ final class TriageUITests: BaseUITest {
         XCTAssertFalse(find("triage-loading").exists, "The triage queue should have finished loading")
     }
 
-    /// Skip a scenario that needs a triage-eligible report. Triage lists reports of a type that
-    /// allows case conversion, and such a report can only be submitted through the typed report
-    /// form — which iOS cannot open while it cannot decode the hub's report types (#2033).
-    /// Delete this helper and its calls when #2033 is fixed; the bodies are the assertions to keep.
-    private func requireTriageReport() throws {
-        throw XCTSkip("A triage-eligible report needs the typed report form, unreachable on iOS (#2033)")
+    /// Launch on a triage hub holding one arrest report, submitted through the typed form
+    /// like any reporter's, then start again on the dashboard.
+    private func launchOnTriageHubWithReport(titled title: String = "Arrests at the march") {
+        guard let hubId = launchOnTriageHub() else { return }
+        scrollAndTap("dashboard-reports-action")
+        tapWhenSettled(find("create-report-button"), timeout: Self.eventBackstop)
+        tapWhenSettled(find("report-type-lo_arrest_report"), timeout: Self.eventBackstop)
+        XCTAssertTrue(find("typed-report-submit").waitForExistence(timeout: Self.eventBackstop))
+        typeText(title, into: find("typed-report-title-input"))
+        for (field, value) in [
+            ("field-location", "5th and Main"),
+            ("field-time", "9:40 pm"),
+            ("field-arrestee_details", "Two people"),
+        ] {
+            let container = scrollToVisible(field)
+            let textField = container.textFields.firstMatch
+            let textView = container.textViews.firstMatch
+            typeText(value, into: textField.exists ? textField : (textView.exists ? textView : container))
+        }
+        app.buttons["typed-report-submit"].tap()
+        XCTAssertTrue(
+            find("typed-report-submit").waitForNonExistence(timeout: Self.eventBackstop),
+            "The report should be saved"
+        )
+        app.terminate()
+        launchAsAdminWithAPI(hubId: hubId)
     }
 
     private func firstTriageRow() -> XCUIElement {
@@ -49,10 +71,9 @@ final class TriageUITests: BaseUITest {
     // MARK: - Scenario: Triage list shows reports or empty state
 
     /// A report that allows case conversion is in the queue as a row.
-    func testTriageListShowsReports() throws {
-        try requireTriageReport()
+    func testTriageListShowsReports() {
         given("a hub with one arrest report awaiting triage") {
-            launchOnTriageHub()
+            launchOnTriageHubWithReport()
         }
         when("I open the triage queue") {
             navigateToTriage()
@@ -67,10 +88,9 @@ final class TriageUITests: BaseUITest {
     // MARK: - Scenario: Triage list shows report cards
 
     /// Exactly one row per eligible report.
-    func testTriageListShowsReportCards() throws {
-        try requireTriageReport()
+    func testTriageListShowsReportCards() {
         given("a hub with one arrest report awaiting triage") {
-            launchOnTriageHub()
+            launchOnTriageHubWithReport()
         }
         when("I open the triage queue") {
             navigateToTriage()
@@ -101,16 +121,17 @@ final class TriageUITests: BaseUITest {
             filter.tap()
         }
         then("it offers every status") {
-            for status in ["All", "Pending", "Reviewing", "Converted", "Dismissed", "In Progress", "Completed"] {
+            for status in ["All", "Pending", "In Progress", "Completed"] {
                 XCTAssertTrue(
                     app.buttons[status].waitForExistence(timeout: 5),
                     "The filter should offer '\(status)'"
                 )
             }
+            for status in ["Reviewing", "Converted", "Dismissed"] {
+                XCTAssertFalse(app.buttons[status].exists, "The server has no '\(status)' status to filter by")
+            }
         }
         when("I choose In Progress") {
-            // Reviewing, Converted and Dismissed are offered too but the server rejects them
-            // with a 400 and the queue lands on its error screen (#2034).
             app.buttons["In Progress"].tap()
         }
         then("the empty queue says there are no in progress reports") {
@@ -127,10 +148,9 @@ final class TriageUITests: BaseUITest {
     // MARK: - Scenario: Triage detail shows report info
 
     /// Opening a queued report shows its title, status and metadata.
-    func testTriageDetailShowsInfo() throws {
-        try requireTriageReport()
+    func testTriageDetailShowsInfo() {
         given("a hub with one arrest report awaiting triage") {
-            launchOnTriageHub()
+            launchOnTriageHubWithReport()
             navigateToTriage()
         }
         when("I tap the report") {
@@ -149,10 +169,9 @@ final class TriageUITests: BaseUITest {
     // MARK: - Scenario: Convert to case
 
     /// A report whose type allows case conversion offers Convert to Case.
-    func testConvertToCaseButtonVisible() throws {
-        try requireTriageReport()
+    func testConvertToCaseButtonVisible() {
         given("an arrest report (case conversion allowed) is open in triage") {
-            launchOnTriageHub()
+            launchOnTriageHubWithReport()
             navigateToTriage()
             let row = firstTriageRow()
             XCTAssertTrue(row.waitForExistence(timeout: 10))
@@ -166,13 +185,46 @@ final class TriageUITests: BaseUITest {
         }
     }
 
+    // MARK: - Scenario: Convert a report and open the case
+
+    /// Converting asks for one of the hub's case types, and the new case opens with the
+    /// report's title — which only this device and the hub's readers can decrypt.
+    func testConvertingAReportCreatesACaseThatOpens() {
+        let title = "Arrests \(UUID().uuidString.prefix(6))"
+        given("an arrest report is open in triage") {
+            launchOnTriageHubWithReport(titled: title)
+            navigateToTriage()
+            tapWhenSettled(firstTriageRow(), timeout: Self.eventBackstop)
+        }
+        when("I convert it to an arrest case") {
+            _ = scrollToFind("triage-convert-button", maxSwipes: 3)
+            tapWhenSettled(find("triage-convert-button"), timeout: Self.eventBackstop)
+            tapWhenSettled(find("triage-convert-type-arrest_case"), timeout: Self.eventBackstop)
+            tapWhenSettled(find("triage-convert-confirm"), timeout: Self.eventBackstop)
+            XCTAssertTrue(
+                find("triage-convert-confirm").waitForNonExistence(timeout: Self.eventBackstop),
+                "The sheet should close once the case is made"
+            )
+            XCTAssertFalse(find("triage-convert-error").exists)
+        }
+        then("the new case is listed and opens under the report's title") {
+            navigateToCases()
+            let row = app.descendants(matching: .any)
+                .matching(NSPredicate(format: "identifier BEGINSWITH 'case-list-row-'"))
+                .firstMatch
+            tapWhenSettled(row, timeout: Self.eventBackstop)
+            let caseTitle = find("case-detail-title")
+            XCTAssertTrue(caseTitle.waitForExistence(timeout: Self.eventBackstop), "The case should open")
+            XCTAssertEqual(caseTitle.label, title)
+        }
+    }
+
     // MARK: - Scenario: Triage report type label
 
     /// A typed report names its type in the detail.
-    func testTriageReportTypeLabelVisible() throws {
-        try requireTriageReport()
+    func testTriageReportTypeLabelVisible() {
         given("an arrest report is open in triage") {
-            launchOnTriageHub()
+            launchOnTriageHubWithReport()
             navigateToTriage()
             let row = firstTriageRow()
             XCTAssertTrue(row.waitForExistence(timeout: 10))

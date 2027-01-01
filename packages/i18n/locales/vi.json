@@ -798,6 +798,7 @@
     "recording": "Recording",
     "reportSpam": "Báo cáo spam",
     "resume": "Tiếp tục",
+    "spamFailed": "Không thể gửi báo cáo spam. Vui lòng thử lại.",
     "transcription": "Transcription",
     "transferToVoicemail": "Chuyển đến hộp thư thoại",
     "unknown": "Số không xác định",
@@ -3446,7 +3447,9 @@
     "fileE2ee": "Files are encrypted before upload",
     "fileAccessDenied": "Cannot access this file",
     "bodyHint": "Mô tả chi tiết sự việc...",
-    "closeConfirmMessage": "Bạn có chắc chắn muốn đóng báo cáo này? Không thể hoàn tác thao tác này."
+    "closeConfirmMessage": "Bạn có chắc chắn muốn đóng báo cáo này? Không thể hoàn tác thao tác này.",
+    "titleNotEncrypted": "Tiêu đề không được mã hóa. Đừng ghi tên hoặc chi tiết khác có thể nhận dạng ai đó.",
+    "typesLoadFailed": "Không tải được tùy chọn báo cáo: {{reason}}"
   },
   "reportLinks": {
     "alreadyLinked": "Báo cáo này đã liên kết với hồ sơ này.",
@@ -4660,9 +4663,6 @@
     "converted": "Converted to entity",
     "convertError": "Failed to convert report",
     "convertToEntity": "Convert to Entity",
-    "statusReviewing": "Reviewing",
-    "statusConverted": "Converted",
-    "statusDismissed": "Dismissed",
     "noReportsHint": "No reports match this filter.",
     "reportDetail": "Report Detail",
     "filter": "Filter",

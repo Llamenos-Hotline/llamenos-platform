@@ -12,6 +12,7 @@ struct ReportDetailView: View {
     @Environment(\.dismiss) private var dismiss
 
     @State private var showCloseConfirmation: Bool = false
+    @State private var actionError: String?
 
     var body: some View {
         ScrollView {
@@ -44,10 +45,7 @@ struct ReportDetailView: View {
         ) {
             Button(NSLocalizedString("cancel", comment: "Cancel"), role: .cancel) {}
             Button(NSLocalizedString("report_close_confirm_action", comment: "Close"), role: .destructive) {
-                Task {
-                    await viewModel.closeReport(id: report.id)
-                    dismiss()
-                }
+                perform { try await viewModel.closeReport(id: report.id) }
             }
         } message: {
             Text(NSLocalizedString(
@@ -55,7 +53,27 @@ struct ReportDetailView: View {
                 comment: "Are you sure you want to close this report? This cannot be undone."
             ))
         }
+        .alert(
+            NSLocalizedString("common_error", comment: "Error"),
+            isPresented: Binding(get: { actionError != nil }, set: { if !$0 { actionError = nil } })
+        ) {
+            Button(NSLocalizedString("common_ok", comment: "OK"), role: .cancel) {}
+        } message: {
+            Text(actionError ?? "")
+        }
         .accessibilityIdentifier("report-detail-view")
+    }
+
+    /// Run a report action and leave the screen only if it worked.
+    private func perform(_ action: @escaping () async throws -> Void) {
+        Task {
+            do {
+                try await action()
+                dismiss()
+            } catch {
+                actionError = error.localizedDescription
+            }
+        }
     }
 
     // MARK: - Status Row
@@ -183,10 +201,7 @@ struct ReportDetailView: View {
             // Claim button — visible when report is waiting
             if report.statusEnum == .waiting {
                 Button {
-                    Task {
-                        await viewModel.claimReport(id: report.id)
-                        dismiss()
-                    }
+                    perform { try await viewModel.claimReport(id: report.id) }
                 } label: {
                     Label(
                         NSLocalizedString("report_claim", comment: "Claim Report"),

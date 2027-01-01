@@ -41,6 +41,7 @@ import * as settings from '@protocol/schemas/settings'
 import * as shifts from '@protocol/schemas/shifts'
 import * as uploads from '@protocol/schemas/uploads'
 import * as providerSetupApi from '@protocol/schemas/provider-setup/api'
+import * as reportTypes from '@protocol/schemas/report-types'
 
 const MODULES: Record<string, Record<string, unknown>> = {
   '@protocol/schemas/notes': notes,
@@ -60,6 +61,8 @@ const MODULES: Record<string, Record<string, unknown>> = {
   // #2462 — the report form's file upload: a discriminated-union owner and nested
   // envelope types, where a wrong generated type ships a body the route rejects.
   '@protocol/schemas/uploads': uploads,
+  // #2033 — the report types the report and triage screens read.
+  '@protocol/schemas/report-types': reportTypes,
 }
 
 const FIXTURE = join(__dirname, '../../../../apps/ios/Tests/Wire/ios-request-bodies.json')

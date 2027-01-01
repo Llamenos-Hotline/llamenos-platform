@@ -395,6 +395,7 @@
     "recording": "Kayıt",
     "reportSpam": "Spam Olarak Bildir",
     "resume": "Devam Et",
+    "spamFailed": "Spam bildirimi gönderilemedi. Tekrar deneyin.",
     "transcription": "Transkripsiyon",
     "transferToVoicemail": "Sesli Mesaja Gönder",
     "unknown": "Bilinmeyen Numara",
@@ -2887,7 +2888,9 @@
     },
     "validationErrors": "Please fix the errors above before submitting.",
     "bodyHint": "Olayı ayrıntılı olarak açıklayın...",
-    "closeConfirmMessage": "Bu raporu kapatmak istediğinizden emin misiniz? Bu işlem geri alınamaz."
+    "closeConfirmMessage": "Bu raporu kapatmak istediğinizden emin misiniz? Bu işlem geri alınamaz.",
+    "titleNotEncrypted": "Başlık şifrelenmez. İsim veya birini tanımlayabilecek başka ayrıntılar yazmayın.",
+    "typesLoadFailed": "Rapor seçenekleri yüklenemedi: {{reason}}"
   },
   "caseManagement": {
     "general": "Genel",
@@ -3213,9 +3216,6 @@
     "converted": "Converted to entity",
     "convertError": "Failed to convert report",
     "convertToEntity": "Convert to Entity",
-    "statusReviewing": "Reviewing",
-    "statusConverted": "Converted",
-    "statusDismissed": "Dismissed",
     "noReportsHint": "No reports match this filter.",
     "reportDetail": "Report Detail",
     "filter": "Filter",

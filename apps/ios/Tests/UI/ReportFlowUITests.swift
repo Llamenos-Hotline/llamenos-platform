@@ -29,16 +29,6 @@ final class ReportFlowUITests: BaseUITest {
         launchAsAdminWithAPI(hubId: hubId)
     }
 
-    /// Skip a scenario that needs typed reports while the app cannot load the hub's report
-    /// types. `GET /settings/cms/report-types` omits `allowFileAttachments`, which the iOS
-    /// model requires, so the decode throws and every hub falls back to the legacy form
-    /// (#2033). The skip reports these as not run, where they used to pass by finding no
-    /// typed form. Delete this helper and its calls when #2033 is fixed; the bodies are
-    /// the assertions to keep.
-    private func requireTypedReports() throws {
-        throw XCTSkip("iOS cannot decode the hub's CMS report types, so the typed form is unreachable (#2033)")
-    }
-
     /// The states the Reports screen settles on once it has decided what to show.
     private static let settledStates = ["reports-list", "reports-empty-state", "reports-error"]
 
@@ -196,12 +186,46 @@ final class ReportFlowUITests: BaseUITest {
         }
     }
 
+    // MARK: - Scenario: Submit a free-text report
+
+    /// On a hub with no report types, a free-text report is accepted by the server and listed.
+    func testFreeTextReportIsAcceptedAndListed() {
+        let title = "Broken gate \(UUID().uuidString.prefix(6))"
+        given("I am authenticated as admin on a hub with no report types") {
+            guard let hubId = TestAdminAPI.createHub(
+                name: "ios-reports-\(UUID().uuidString.prefix(8))", baseURL: testHubURL
+            ) else { return }
+            launchAsAdminWithAPI(hubId: hubId)
+        }
+        when("I write a report and submit it") {
+            navigateToReports()
+            let createButton = find("create-report-button")
+            XCTAssertTrue(createButton.waitForExistence(timeout: 10))
+            createButton.tap()
+            XCTAssertTrue(find("report-title-input").waitForExistence(timeout: 10))
+            typeText(title, into: find("report-title-input"))
+            fillTextArea("report-body-input", with: "The gate on the north side is broken.")
+            find("report-submit-button").tap()
+        }
+        then("the form closes and the report is in the list under its title") {
+            XCTAssertTrue(
+                find("report-body-input").waitForNonExistence(timeout: 30),
+                "The form should close once the report is saved"
+            )
+            XCTAssertTrue(reportRow(titled: title).waitForExistence(timeout: 15), "The report should be listed")
+        }
+        and("tapping it opens that report") {
+            tapWhenSettled(reportRow(titled: title))
+            XCTAssertTrue(find("report-detail-view").waitForExistence(timeout: 10), "The report should open")
+            XCTAssertEqual(find("report-title").label, title)
+        }
+    }
+
     // MARK: - Scenario: Report type picker shows types (API-connected)
 
     /// With report types configured on the hub, create opens the type picker with a card for
     /// each mobile-optimized type — not the legacy free-text form.
-    func testReportTypePickerShowsTypes() throws {
-        try requireTypedReports()
+    func testReportTypePickerShowsTypes() {
         given("I am authenticated as admin on a hub with report types") {
             launchOnHubWithReportTypes()
         }
@@ -226,8 +250,7 @@ final class ReportFlowUITests: BaseUITest {
 
     /// Choosing a type opens a form with that type's fields; Submit stays off until the
     /// required ones are filled and goes live when they are.
-    func testTypedReportFormRendersFields() throws {
-        try requireTypedReports()
+    func testTypedReportFormRendersFields() {
         given("I am authenticated as admin on a hub with report types") {
             launchOnHubWithReportTypes()
         }
@@ -250,13 +273,14 @@ final class ReportFlowUITests: BaseUITest {
     // MARK: - Scenario: Submit a typed report
 
     /// A filled-in report is accepted by the server and listed.
-    func testSubmittedReportAppearsInList() throws {
-        try requireTypedReports()
+    func testSubmittedReportAppearsInList() {
+        let title = "Arrests \(UUID().uuidString.prefix(6))"
         given("I am authenticated as admin on a hub with report types, and open an arrest report") {
             launchOnHubWithReportTypes()
             openTypedForm(type: "lo_arrest_report")
         }
-        when("I fill the required fields and submit") {
+        when("I give it a title, fill the required fields and submit") {
+            typeText(title, into: find("typed-report-title-input"))
             fillTextField("field-location", with: "5th and Main")
             fillTextField("field-time", with: "9:40 pm")
             fillTextArea("field-arrestee_details", with: "Two people, red jacket and blue backpack")
@@ -270,9 +294,10 @@ final class ReportFlowUITests: BaseUITest {
                 "The form should close once the report is saved"
             )
             XCTAssertFalse(find("typed-report-error").exists, "Saving should not report an error")
-            let row = app.descendants(matching: .any)
-                .matching(NSPredicate(format: "identifier BEGINSWITH 'report-row-'")).firstMatch
-            XCTAssertTrue(row.waitForExistence(timeout: 15), "The submitted report should be listed")
+            XCTAssertTrue(
+                reportRow(titled: title).waitForExistence(timeout: 15),
+                "The submitted report should be listed under the title I gave it"
+            )
             XCTAssertFalse(find("reports-empty-state").exists)
         }
     }
@@ -280,8 +305,7 @@ final class ReportFlowUITests: BaseUITest {
     // MARK: - Scenario: Cancel typed report form
 
     /// Cancelling the typed form leaves the reports screen as it was: no report added.
-    func testCancelTypedReportForm() throws {
-        try requireTypedReports()
+    func testCancelTypedReportForm() {
         given("I am authenticated as admin on a hub with report types, and open an arrest report") {
             launchOnHubWithReportTypes()
             openTypedForm(type: "lo_arrest_report")
@@ -302,26 +326,61 @@ final class ReportFlowUITests: BaseUITest {
 
     // MARK: - Scenario: Audio input button visible on textarea fields
 
-    /// Only textarea fields that opt in (`supportAudioInput`) get a dictation button:
-    /// lo_arrest_report's arrestee_details does, its notes field does not.
-    func testAudioInputButtonVisibleOnTextareaFields() throws {
-        try requireTypedReports()
+    /// Both of lo_arrest_report's textareas opt in to dictation (`supportAudioInput`), and each
+    /// gets a button of its own.
+    func testAudioInputButtonVisibleOnTextareaFields() {
         given("I am authenticated as admin on a hub with report types, and open an arrest report") {
             launchOnHubWithReportTypes()
             openTypedForm(type: "lo_arrest_report")
         }
-        then("exactly one dictation button is offered") {
-            _ = scrollToFind("field-notes", maxSwipes: 6)
-            let buttons = app.descendants(matching: .any).matching(identifier: "audio-input-button")
-            XCTAssertTrue(buttons.firstMatch.waitForExistence(timeout: 5), "arrestee_details supports audio input")
+        then("each field that opts in offers one dictation button") {
+            for field in ["arrestee_details", "notes"] {
+                XCTAssertTrue(scrollToFind("field-\(field)", maxSwipes: 6).exists, "The form should have \(field)")
+                XCTAssertTrue(
+                    audioInputButtons(in: field).firstMatch.waitForExistence(timeout: 5),
+                    "\(field) supports audio input"
+                )
+                XCTAssertEqual(audioInputButtons(in: field).count, 1, "\(field) needs only one dictation button")
+            }
+        }
+    }
+
+    /// A textarea that does not opt in gets no dictation button: lo_misconduct_report's
+    /// badge_numbers does not, its description does.
+    func testAudioInputButtonAbsentWhereNotSupported() {
+        given("I am authenticated as admin on a hub with report types, and open a misconduct report") {
+            launchOnHubWithReportTypes()
+            openTypedForm(type: "lo_misconduct_report")
+        }
+        then("the badge numbers textarea offers no dictation, and the description does") {
+            let badgeNumbers = scrollToFind("field-badge_numbers", maxSwipes: 6)
+            XCTAssertTrue(
+                badgeNumbers.textViews.firstMatch.waitForExistence(timeout: 5),
+                "badge_numbers should be a textarea on the form"
+            )
             XCTAssertEqual(
-                buttons.count, 1,
-                "Only the field with supportAudioInput should offer dictation, not every textarea"
+                audioInputButtons(in: "badge_numbers").count, 0,
+                "Only a field with supportAudioInput should offer dictation, not every textarea"
+            )
+            XCTAssertTrue(scrollToFind("field-description", maxSwipes: 6).exists, "The form should have a description")
+            XCTAssertTrue(
+                audioInputButtons(in: "description").firstMatch.waitForExistence(timeout: 5),
+                "description supports audio input"
             )
         }
     }
 
     // MARK: - Helpers
+
+    private func audioInputButtons(in field: String) -> XCUIElementQuery {
+        find("field-\(field)").descendants(matching: .any).matching(identifier: "audio-input-button")
+    }
+
+    private func reportRow(titled title: String) -> XCUIElement {
+        app.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier BEGINSWITH 'report-row-' AND label CONTAINS %@", title))
+            .firstMatch
+    }
 
     private func openTypedForm(type: String) {
         navigateToReports()

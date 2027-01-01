@@ -1,10 +1,8 @@
 import Foundation
 
 // MARK: - Report type UI extensions
-// CMS report type definitions decode to generated
-// `CMSReportTypeListResponseReportType` (both `GET /api/settings/cms/report-types`
-// and the legacy `GET /api/reports/types` return full definitions from the same
-// settings store) and their fields to generated `SharedField`
+// CMS report type definitions (`GET /api/settings/cms/report-types`) decode to generated
+// `CMSReportTypeListResponseReportType` and their fields to generated `SharedField`
 // (packages/protocol/schemas/report-types.ts). Only the display helpers below
 // are client-side.
 
