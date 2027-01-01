@@ -354,7 +354,9 @@ Callers, people who message the hotline, the hotline's own Signal number, SMS an
 
 **Registering a Signal contact now goes through your domain (#4282).** Before this release the packaged desktop app could not register one at all. It now uses `/notifier/register-client` on your domain, which the reverse proxy sends to `signal-notifier`. Upgrade the app, `signal-notifier` and the desktop app together.
 
-- **Docker Compose with the shipped Caddyfile** needs no new setting. Recreate the stack with `up -d` so Caddy joins the new `notifier-edge` network. Set `NOTIFIER_EDGE_SUBNET` in `.env` if `172.30.253.0/28` is already used on the host, or if you run a second stack on it. If you set `SIGNAL_NOTIFIER_TRUSTED_PROXIES` yourself, your value replaces the default: add that subnet to it.
+**Every Docker Compose deployment has a new network.** Caddy joins `notifier-edge`, subnet `172.30.253.0/28`, with or without the `signal` profile: set `NOTIFIER_EDGE_SUBNET` in `.env` before you upgrade if that range is already used on the host, or if you run a second stack on it.
+
+- **Docker Compose with the shipped Caddyfile** needs no new setting otherwise. Recreate the stack with `up -d` so Caddy joins the network. If you set `SIGNAL_NOTIFIER_TRUSTED_PROXIES` yourself, your value replaces the default: add that subnet to it.
 - **Your own reverse proxy, or a notifier you run beside the Ansible or Helm stack,** needs that one path routed. [Signal-Notifier Hardening](security/DEPLOYMENT_HARDENING.md#signal-notifier-hardening) has the rule. Until then the app shows "Signal not configured" when someone tries to register.
 
 Certificates that are no longer trusted (since the first release after 0.22.0):

@@ -107,6 +107,12 @@ describe('what the proxy exposes of the notifier', () => {
     expect((await send(ROUTE, { method: 'POST', body, headers: { 'content-type': 'application/json' } })).status).toBe(401)
   })
 
+  // The notifier answers any other method with its app-server credential check, which is not
+  // rate limited. HEAD is a GET to it.
+  it.each(['HEAD', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'])('no %s of the one path', async (method) => {
+    expect(await send(ROUTE, { method })).toMatchObject({ status: 404, body: '' })
+  })
+
   it.each([
     '/notifier', '/notifier/', '/notifier/health', '/notifier/match', '/notifier/api/match', '/notifier/notify',
     `${ROUTE}/`, `${ROUTE}/../match`, '/Notifier/match', '//notifier/match', '/%6eotifier/match',

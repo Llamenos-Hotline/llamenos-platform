@@ -1,6 +1,6 @@
 import { describe, expect, test, beforeAll, afterAll, beforeEach, vi } from 'vitest'
 import { createHmac } from 'node:crypto'
-import { buildRoutes, type AuthConfig } from './routes'
+import { buildRoutes, type AuthConfig, type RateLimiters } from './routes'
 import { IdentifierStore, PENDING_TTL_MS } from './store'
 import { AuditLogger } from './audit'
 import { RateLimiter } from './rate-limiter'
@@ -41,7 +41,7 @@ describe('notifier routes (PostgreSQL)', () => {
     await ctx.cleanup()
   })
 
-  function createApp(authOverride?: AuthConfig, limiter?: { register: RateLimiter; notify: RateLimiter }) {
+  function createApp(authOverride?: AuthConfig, limiter?: Partial<RateLimiters>) {
     return buildRoutes(
       authOverride ?? auth,
       TOKEN_SECRET,
@@ -109,7 +109,7 @@ describe('notifier routes (PostgreSQL)', () => {
     const res = await app.fetch(new Request('http://localhost/register-client', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ token: '', plaintextIdentifier: 'alice.42' }),
+      body: JSON.stringify({ token: makeRegistrationToken(), plaintextIdentifier: '' }),
     }))
     expect(res.status).toBe(400)
     const data = await res.json()
@@ -345,8 +345,32 @@ describe('notifier routes (PostgreSQL)', () => {
     })
   })
 
+  test('requests without a valid token, from any number of addresses, do not use up a token holder’s allowance', async () => {
+    // Two keys fill each limiter; every later address shares its overflow bucket.
+    const app = createApp(undefined, {
+      register: new RateLimiter(1, 60_000, 2),
+      unauthenticated: new RateLimiter(1, 60_000, 2),
+    })
+    const send = (address: string, init: RequestInit) =>
+      app.fetch(new Request('http://localhost/register-client', init), { requestIP: () => ({ address }) })
+    const post = (token: string): RequestInit => ({
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ token, plaintextIdentifier: 'bob.11' }),
+    })
+    const statuses: number[] = []
+    for (let i = 1; i <= 8; i++) {
+      statuses.push((await send(`203.0.113.${i}`, i % 2 ? {} : post(i % 4 ? 'e30.00' : makeRegistrationToken(Date.now() - 1)))).status)
+    }
+    expect(statuses).toEqual([401, 401, 401, 429, 429, 429, 429, 429])
+
+    const token = makeRegistrationToken()
+    expect((await send('198.51.100.1', { headers: { authorization: `Bearer ${token}` } })).status).toBe(200)
+    expect((await send('198.51.100.2', post(token))).status).toBe(200)
+  })
+
   test('a flood at /register-client, which anyone can reach, does not fill the audit log', async () => {
-    const app = createApp(undefined, { register: new RateLimiter(1, 60_000), notify: new RateLimiter(30, 60_000) })
+    const app = createApp(undefined, { unauthenticated: new RateLimiter(1, 60_000) })
     const flood = await Promise.all(Array.from({ length: 50 }, () => app.fetch(new Request('http://localhost/register-client', { method: 'POST', body: '{}' }))))
     expect(flood.filter((r) => r.status === 429)).toHaveLength(49)
     const rows = await ctx.db.select().from(signalAuditLog)
@@ -389,11 +413,13 @@ describe('notifier routes (PostgreSQL)', () => {
     const bearer = { authorization: `Bearer ${API_KEY}` }
 
     /**
-     * Every rate-limited route, each with a request that reaches its limiter. The limiter
-     * runs before the body is read, so an allowed request here is a 200, 400 or 404, never 429.
+     * Every rate limiter, each with a request that reaches it. An allowed request here is a
+     * 200, 400, 401 or 404, never 429.
      */
+    const registration = JSON.stringify({ token: makeRegistrationToken(Date.now() + 3_600_000), plaintextIdentifier: 'bob.11' })
     const ROUTES = [
-      { name: 'register', method: 'POST', path: '/register-client', headers: { 'content-type': 'application/json' }, body: '{}' },
+      { name: 'register', method: 'POST', path: '/register-client', headers: { 'content-type': 'application/json' }, body: registration },
+      { name: 'unauthenticated', method: 'POST', path: '/register-client', headers: { 'content-type': 'application/json' }, body: '{}' },
       { name: 'notify', method: 'POST', path: '/notify', headers: { ...bearer, 'content-type': 'application/json' }, body: '{}' },
       { name: 'check', method: 'GET', path: '/check/any-hash', headers: bearer, body: undefined },
       { name: 'unregister', method: 'DELETE', path: '/unregister/any-hash', headers: bearer, body: undefined },
@@ -480,7 +506,7 @@ describe('notifier routes (PostgreSQL)', () => {
     const res = await app.fetch(new Request('http://localhost/register-client', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ token: '', plaintextIdentifier: 'alice.42' }),
+      body: JSON.stringify({ token: makeRegistrationToken(), plaintextIdentifier: '' }),
     }))
     expect(res.status).toBe(400)
     const data = await res.json()
@@ -748,7 +774,7 @@ describe('notifier routes (PostgreSQL)', () => {
 
     test('rate_limited audit rows name the route only — no client address', async () => {
       const limiter = {
-        register: new RateLimiter(1, 60_000),
+        unauthenticated: new RateLimiter(1, 60_000),
         notify: new RateLimiter(1, 60_000),
         check: new RateLimiter(1, 60_000),
         unregister: new RateLimiter(1, 60_000),

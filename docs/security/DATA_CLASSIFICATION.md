@@ -421,7 +421,7 @@ Data stored in PostgreSQL (migrated from SQLite for durability and column encryp
 | Recipients the Signal bridge has sent to (`signal-cli` account data) | Plaintext on the bridge's volume | **Until the bridge's data is deleted.** The bridge has no route that removes a contact, so removing a Signal contact or erasing an account does not remove the username here | Sending to a username makes the bridge look up, and keep, the account id behind it |
 | Hashes waiting to be deleted (`signal_contact_unregistrations`, app database) | Hashed (HMAC) | Until the sidecar has deleted the identifier; retried at least hourly | The same opaque hash, with no user named beside it |
 | Audit log (`signal_audit_log`) | Plaintext | 30 days, fixed (`AUDIT_RETENTION_MS` in `signal-notifier/src/audit.ts`; hourly sweep, no setting) | Actions: register, unregister, match, notify, notify_failed, rate_limited; never the identifier; indexed by `created_at` and `identifier_hash` |
-| Rate limit state | In-memory | Request window | Sliding window per-IP: /register-client 20/60s, /notify 120/60s. /match 60/60s in total |
+| Rate limit state | In-memory | Request window | Sliding window per-IP: /register-client 20/60s (and 20/60s apart for requests without a valid token), /notify 120/60s. /match 60/60s in total |
 
 #### Transcription (Client-Side WASM Whisper)
 

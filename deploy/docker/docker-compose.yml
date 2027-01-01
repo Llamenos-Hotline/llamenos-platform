@@ -1114,7 +1114,7 @@ services:
       - SIGNAL_NOTIFIER_AT_REST_SECRET_PREVIOUS=${SIGNAL_NOTIFIER_AT_REST_SECRET_PREVIOUS:-}
       # Peers whose forwarded client address the rate limiter may believe (IPs or CIDRs,
       # #3555): by default `notifier-edge`, where the only other container is Caddy, which
-      # overwrites X-Forwarded-For. Without it everyone registering a contact through Caddy
+      # overwrites X-Forwarded-For and X-Real-IP. Without it everyone registering a contact through Caddy
       # would share one allowance. The app is not on that network, so it is not believed.
       # The header is the ONE those peers overwrite (x-forwarded-for | x-real-ip); the
       # other is never read (#4147).

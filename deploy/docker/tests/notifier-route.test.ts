@@ -4,8 +4,8 @@
  *
  * A packaged desktop build may reach only its backend's origin, so the proxy there sends one
  * path to the notifier. What this pins, without starting anything:
- *   1. every shipped proxy site that serves the app either sends that path to the notifier or
- *      refuses it, and never passes anything under /notifier to the app server, which would
+ *   1. every shipped proxy site that serves the app either sends that path (GET and POST, with
+ *      the client's address overwritten) to the notifier or refuses it, and never passes anything under /notifier to the app server, which would
  *      then hold the username in the clear;
  *   2. Caddy and the notifier meet on a network of their own, and the notifier believes a
  *      forwarded client address only from there;
@@ -41,7 +41,11 @@ const appSites = caddyConfigs.flatMap((file) =>
     .map((block) => ({ file: relative(DEPLOY, file), site: block.split('\n')[0], config: normalise(block) })),
 )
 
-const FORWARDED = `handle ${NOTIFIER_REGISTER_PATH} { rewrite * /api/register-client reverse_proxy signal-notifier:3100 }`
+// GET and POST only, and no header naming a client address is the client's own: Caddy overwrites
+// X-Forwarded-For unasked, X-Real-IP only when told to.
+const FORWARDED =
+  `@register-client { path ${NOTIFIER_REGISTER_PATH} method GET POST } ` +
+  'handle @register-client { rewrite * /api/register-client reverse_proxy signal-notifier:3100 { header_up X-Real-IP {remote_host} } }'
 const REFUSED = 'handle /notifier* { respond 404 }'
 
 describe('the proxies', () => {
@@ -95,6 +99,21 @@ describe('docker-compose.yml', () => {
     expect(env).toContain(`SIGNAL_NOTIFIER_TRUSTED_PROXIES=\${SIGNAL_NOTIFIER_TRUSTED_PROXIES:-${subnet}}`)
     expect(env).toContain('SIGNAL_NOTIFIER_TRUSTED_PROXY_HEADER=${SIGNAL_NOTIFIER_TRUSTED_PROXY_HEADER:-x-forwarded-for}')
   })
+})
+
+it('the Helm ingress sends /notifier to a port nothing listens on, not to the app', () => {
+  const ingress = normalise(read('helm/llamenos/templates/ingress.yaml'))
+  expect(ingress).toContain('- path: /notifier pathType: Prefix backend: service: name: {{ include "llamenos.fullname" $ }}-refused port: number: 9')
+  expect(ingress).toContain('- name: refused port: 9 targetPort: 9')
+  const values = parse(read('helm/llamenos/values.yaml')) as { app: { port: number } }
+  expect(values.app.port).not.toBe(9)
+})
+
+it('the notifier-edge subnet is documented for every Compose deployment, not only Signal ones', () => {
+  const webBlock = read('docker/.env.example').split('\n\n').find((block) => block.includes('WEB_NETWORK_SUBNET='))
+  expect(webBlock).toContain('NOTIFIER_EDGE_SUBNET=')
+  expect(webBlock).toContain('with or without the `signal` profile')
+  expect(read('../docs/OPERATOR_HANDBOOK.md')).toMatch(/with or without the `signal` profile[^\n]*NOTIFIER_EDGE_SUBNET/)
 })
 
 it('Ansible and Helm deploy no notifier', () => {

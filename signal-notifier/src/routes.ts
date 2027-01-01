@@ -1,5 +1,5 @@
 import { createHmac, timingSafeEqual } from 'node:crypto'
-import { Hono } from 'hono'
+import { Hono, type Context } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { z } from 'zod'
 import type { IdentifierStore } from './store'
@@ -94,6 +94,8 @@ function verifyBearer(authHeader: string | undefined, auth: AuthConfig): boolean
  */
 export interface RateLimiters {
   register: RateLimiter
+  /** /register-client requests without a valid registration token. */
+  unauthenticated: RateLimiter
   notify: RateLimiter
   check: RateLimiter
   unregister: RateLimiter
@@ -113,6 +115,9 @@ export function buildRoutes(
   const app = new Hono()
   // A registration is two requests: GET to find the notifier, then POST.
   const registerLimiter = rateLimiter?.register ?? new RateLimiter(20, 60_000)
+  // Anyone can send a request without a token, from any number of addresses, and a full limiter
+  // puts new addresses in one shared bucket: these are counted apart from token holders'.
+  const unauthenticatedLimiter = rateLimiter?.unauthenticated ?? new RateLimiter(20, 60_000)
   // Anyone on the internet can be refused at /register-client, so what that writes is bounded.
   const refusalAuditLimiter = new RateLimiter(10, 60_000)
   // The app server is one address, so this is its whole budget. Twice the match budget: every
@@ -131,38 +136,38 @@ export function buildRoutes(
   // Before anything reads a body, or checks who sent it.
   app.use('*', (c, next) => (c.req.path.endsWith('/match') ? limitMatch : limitSmall)(c, next))
 
-  app.on(['GET', 'POST'], '/register-client', async (c, next) => {
-    if (!registerLimiter.check(clientKey(c, trustedProxies))) {
+  /** The answer that turns a /register-client request away, or null to let it through. */
+  async function refuseRegistration(c: Context, token: string): Promise<Response | null> {
+    const valid = verifyRegistrationToken(tokenSecret, token)
+    const limiter = valid ? registerLimiter : unauthenticatedLimiter
+    if (!limiter.check(clientKey(c, trustedProxies))) {
       if (refusalAuditLimiter.check('register')) {
         await audit.log({ action: 'rate_limited', success: false, route: 'register' })
       }
       return c.json({ error: 'Rate limit exceeded' }, 429)
     }
-    await next()
-  })
+    return valid ? null : c.json({ error: 'Invalid or expired registration token' }, 401)
+  }
 
   // A client asks this before it sends a username. Where a proxy has no route to the notifier
   // the request lands on the app server, which must not be sent one.
-  app.get('/register-client', (c) => {
+  app.get('/register-client', async (c) => {
     const token = (c.req.header('authorization') ?? '').replace(/^Bearer\s+/i, '')
-    if (!verifyRegistrationToken(tokenSecret, token)) {
-      return c.json({ error: 'Invalid or expired registration token' }, 401)
-    }
-    return c.json({ service: SERVICE })
+    return (await refuseRegistration(c, token)) ?? c.json({ service: SERVICE })
   })
 
   app.post('/register-client', async (c) => {
-    const parseResult = RegisterClientSchema.safeParse(await c.req.json().catch(() => null))
+    const body: unknown = await c.req.json().catch(() => null)
+    const token = RegisterClientSchema.pick({ token: true }).safeParse(body).data?.token ?? ''
+    const refusal = await refuseRegistration(c, token)
+    if (refusal) return refusal
+
+    const parseResult = RegisterClientSchema.safeParse(body)
     if (!parseResult.success) {
-      // Do not return Zod issue details — they reveal schema structure to unauthenticated callers
+      // Do not return Zod issue details — they reveal schema structure
       return c.json({ error: 'Invalid request body' }, 400)
     }
-
-    const { token, plaintextIdentifier } = parseResult.data
-
-    if (!verifyRegistrationToken(tokenSecret, token)) {
-      return c.json({ error: 'Invalid or expired registration token' }, 401)
-    }
+    const { plaintextIdentifier } = parseResult.data
 
     const identifierHash = await store.register(plaintextIdentifier)
     await audit.log({ action: 'register', identifierHash, success: true })

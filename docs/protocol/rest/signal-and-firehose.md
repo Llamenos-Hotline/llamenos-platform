@@ -106,7 +106,7 @@ A user registers their Signal **username** (`name.01`), never a phone number (#4
 3. The client sends the username to `POST {origin}/notifier/register-client`, never to the app server, and receives `identifierHash`. Registering the same username twice gives two different hashes.
 4. The client sends that hash and the encrypted identifier to `PUT /api/signal-notification/contact`. The app server confirms the hash with the sidecar before storing it, and has the sidecar delete the contact it replaces.
 
-`{origin}` is the backend origin the client is configured with: a packaged client can reach no other host. The reverse proxy on that origin sends this one path straight to the sidecar, as `/api/register-client`, so the app server's process never receives it. The path is a constant in the client (`NOTIFIER_REGISTER_PATH`). The app server does not supply an address, and a client must not accept one from it: an app server that chose the address could have the username sent to itself (#4282).
+`{origin}` is the backend origin the client is configured with: a packaged client can reach no other host. The reverse proxy on that origin sends GET and POST of this one path straight to the sidecar, as `/api/register-client`, so the app server's process never receives it. The path is a constant in the client (`NOTIFIER_REGISTER_PATH`). The app server does not supply an address, and a client must not accept one from it: an app server that chose the address could have the username sent to itself (#4282).
 
 Step 2 is there for a proxy that does not route the path and passes it to the app server instead. The client then stops before it sends the username. It is a check for misconfiguration, not proof of who answers: see boundary 7 of the [threat model](../../security/THREAT_MODEL.md#boundary-rules).
 
@@ -163,7 +163,7 @@ Body: { "token": string, "plaintextIdentifier": username }
 Response: { "ok": true, "identifierHash": hex }
 Error: 400 if it is not a Signal username
 Error: 401 if the token is invalid or expired
-Rate limit: 20/min per client address, GET and POST together
+Rate limit: 20/min per client address, GET and POST together. Requests without a valid token are counted apart, also 20/min, and answered 401 (even a POST with a bad username).
 
 POST   {sidecar}/api/confirm/:hash
 Response: { "ok": true }

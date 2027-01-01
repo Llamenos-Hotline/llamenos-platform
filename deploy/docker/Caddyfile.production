@@ -110,10 +110,18 @@
 	# Registering a Signal contact goes straight to the signal-notifier (profile: signal), so
 	# the username in it never reaches the app server (#4282). This one path only: the
 	# notifier's other routes are the app server's, and the rest is refused here because the
-	# catch-all below would hand it to the app. Without the profile this answers 502.
-	handle /notifier/register-client {
+	# catch-all below would hand it to the app. Only GET and POST are passed on: they are what
+	# the notifier rate limits here. Without the profile this answers 502.
+	@register-client {
+		path /notifier/register-client
+		method GET POST
+	}
+	handle @register-client {
 		rewrite * /api/register-client
-		reverse_proxy signal-notifier:3100
+		reverse_proxy signal-notifier:3100 {
+			# Caddy overwrites X-Forwarded-For by itself, but passes a client's X-Real-IP on.
+			header_up X-Real-IP {remote_host}
+		}
 	}
 	handle /notifier* {
 		respond 404
