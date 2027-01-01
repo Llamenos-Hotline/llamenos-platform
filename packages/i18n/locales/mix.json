@@ -2824,6 +2824,7 @@
     "telephonyProviderHeader": "Voice Provider",
     "telephonySave": "Save Telephony Settings",
     "telephonySaved": "Telephony settings saved",
+    "telephonyTwilioOnly": "Esta pantalla solo puede guardar Twilio, con el Account SID y el Auth Token completos. Usa Provider Setup para otros proveedores.",
     "totalMembers": "{{count}} total members",
     "transcriptionEnabledDesc": "Automatically transcribe calls using on-device Whisper",
     "transcriptionOptout": "Allow Volunteer Opt-Out",

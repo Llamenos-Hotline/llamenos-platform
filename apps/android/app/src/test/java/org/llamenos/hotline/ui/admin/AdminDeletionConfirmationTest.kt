@@ -16,6 +16,7 @@ import kotlinx.coroutines.test.setMain
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -92,9 +93,15 @@ class AdminDeletionConfirmationTest {
                 shifts.removeAll { it.getValue("id").jsonPrimitive.content == call.params["id"] }
                 json("""{"ok":true}""")
             },
+            Route("GET", "/api/hubs/:hubId/settings/custom-fields") { json("""{"fields":$fields}""") },
             Route("GET", "/api/settings/custom-fields") { json("""{"fields":$fields}""") },
             Route("PUT", "/api/settings/custom-fields") { call ->
-                fields = Json.parseToJsonElement(call.body).jsonObject.getValue("fields").jsonArray
+                // As the server stores them: the body's `id` is dropped and a new one is made (#4320).
+                fields = JsonArray(
+                    Json.parseToJsonElement(call.body).jsonObject.getValue("fields").jsonArray.map {
+                        JsonObject(it.jsonObject + ("id" to JsonPrimitive("new-${it.jsonObject["name"]}")))
+                    },
+                )
                 json("""{"fields":$fields}""")
             },
             Route("GET", "/api/settings/report-types") { json("""{"reportTypes":${JsonArray(reportTypes)}}""") },
@@ -165,6 +172,21 @@ class AdminDeletionConfirmationTest {
         assertTrue("expected DELETE of the ban, saw ${routes.seen()}", routes.seen().contains("DELETE /api/hubs/hub-a/bans/$h"))
         assertTrue("the server must no longer hold the ban", bans.isEmpty())
         assertTrue("the reloaded list must be empty", vm.uiState.value.bans.isEmpty())
+    }
+
+    @Test
+    fun `a hub change withdraws the question about the last hub's ban`() {
+        val h = seedBan()
+        val vm = viewModel().also { it.loadBans() }
+        composeRule.setContent { LlamenosTheme { BanListTab(viewModel = vm) } }
+        composeRule.onNodeWithTag("remove-ban-$h").performClick()
+        composeRule.onNodeWithTag("remove-ban-dialog").assertIsDisplayed()
+
+        bans.clear()
+        server.hubFlow.value = "hub-b"
+
+        composeRule.onNodeWithTag("remove-ban-dialog").assertDoesNotExist()
+        assertTrue(deletesSent().isEmpty())
     }
 
     // ── platform ban ─────────────────────────────────────────────────────────
@@ -317,6 +339,21 @@ class AdminDeletionConfirmationTest {
             "the 404 admin prefix must not be touched: ${routes.seen()}",
             routes.seen().none { it.contains("/api/admin/") },
         )
+    }
+
+    @Test
+    fun `a field is deleted though another save has given it a new id since the list was read`() {
+        seedFields()
+        val vm = viewModel().also { it.loadCustomFields() }
+        composeRule.setContent { LlamenosTheme { CustomFieldsTab(viewModel = vm) } }
+        fields = JsonArray(
+            fields.map { JsonObject(it.jsonObject + ("id" to JsonPrimitive("new-${it.jsonObject["name"]}"))) },
+        )
+
+        composeRule.onNodeWithTag("delete-field-f1").performClick()
+        composeRule.onNodeWithTag("confirm-delete-field-button").performClick()
+
+        assertEquals(listOf("city"), fieldNames())
     }
 
     // ── report category ──────────────────────────────────────────────────────

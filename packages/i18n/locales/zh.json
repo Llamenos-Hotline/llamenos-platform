@@ -191,6 +191,7 @@
     "telephonyProviderHeader": "Voice Provider",
     "telephonySave": "Save Telephony Settings",
     "telephonySaved": "Telephony settings saved",
+    "telephonyTwilioOnly": "此页面只能保存 Twilio，且必须同时填写 Account SID 和 Auth Token。其他服务商请使用 Provider Setup。",
     "telephonySettings": "Telephony Provider",
     "title": "Admin",
     "totalMembers": "{{count}} total members",

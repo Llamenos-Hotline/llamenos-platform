@@ -10,16 +10,19 @@ struct AuditLogView: View {
 
     var body: some View {
         ZStack {
-            if viewModel.isLoadingAudit && viewModel.auditEntries.isEmpty {
+            switch viewModel.auditPhase {
+            case .loading:
                 loadingState
-            } else if viewModel.auditEntries.isEmpty {
+            case .failed(let message):
+                LoadFailedView(message: message) { await viewModel.loadAuditLog() }
+            case .empty:
                 emptyState
-            } else {
+            case .content:
                 auditList
             }
         }
+        .actionFailureAlert($viewModel.errorMessage)
         .refreshable {
-            viewModel.isLoadingAudit = false
             await viewModel.loadAuditLog()
         }
         .task(id: hubContext.browsing) {
@@ -31,6 +34,8 @@ struct AuditLogView: View {
 
     private var auditList: some View {
         List {
+            LoadFailureSection(message: viewModel.auditLoad.failure) { await viewModel.loadAuditLog() }
+
             // Summary header
             Section {
                 HStack {

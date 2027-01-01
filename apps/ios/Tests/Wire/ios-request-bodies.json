@@ -244,7 +244,7 @@
     {
       "id": "patchSpamSettings",
       "method": "PATCH",
-      "path": "/api/settings/spam",
+      "path": "/api/hubs/:hubId/settings/spam",
       "module": "@protocol/schemas/settings",
       "schema": "spamSettingsPatchSchema",
       "swiftType": "SpamSettingsPatch",
@@ -260,7 +260,7 @@
     {
       "id": "patchIvrLanguages",
       "method": "PATCH",
-      "path": "/api/settings/ivr-languages",
+      "path": "/api/hubs/:hubId/settings/ivr-languages",
       "module": "@protocol/schemas/settings",
       "schema": "ivrLanguagesSchema",
       "swiftType": "IvrLanguages",
@@ -270,7 +270,7 @@
     {
       "id": "configureTelephonyProvider",
       "method": "POST",
-      "path": "/api/provider-setup/configure",
+      "path": "/api/hubs/:hubId/provider-setup/configure",
       "module": "@protocol/schemas/provider-setup/api",
       "schema": "configureProviderRequestSchema",
       "swiftType": "ConfigureProviderRequest",

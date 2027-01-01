@@ -191,6 +191,7 @@
     "telephonyProviderHeader": "Voice Provider",
     "telephonySave": "Save Telephony Settings",
     "telephonySaved": "Telephony settings saved",
+    "telephonyTwilioOnly": "यह स्क्रीन केवल Twilio को सहेज सकती है, जब Account SID और Auth Token दोनों भरे हों। अन्य प्रदाताओं के लिए Provider Setup का उपयोग करें।",
     "telephonySettings": "Telephony Provider",
     "title": "Admin",
     "totalMembers": "{{count}} total members",

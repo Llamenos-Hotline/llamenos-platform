@@ -127,6 +127,7 @@ fun AdminSettingsTab(
                     phoneNumber = uiState.telephonyPhoneNumber,
                     isLoading = uiState.isLoadingTelephony,
                     error = uiState.telephonyError,
+                    canSave = uiState.canSaveTelephony,
                     onProviderChange = { viewModel.updateTelephonyProvider(it) },
                     onAccountSidChange = { viewModel.updateTelephonyAccountSid(it) },
                     onAuthTokenChange = { viewModel.updateTelephonyAuthToken(it) },
@@ -404,6 +405,7 @@ internal fun TelephonySection(
     phoneNumber: String,
     isLoading: Boolean,
     error: String?,
+    canSave: Boolean,
     onProviderChange: (TelephonyProviderType) -> Unit,
     onAccountSidChange: (String) -> Unit,
     onAuthTokenChange: (String) -> Unit,
@@ -514,8 +516,19 @@ internal fun TelephonySection(
 
                 Spacer(Modifier.height(12.dp))
 
+                if (!canSave) {
+                    Text(
+                        text = stringResource(R.string.admin_telephony_twilio_only),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.testTag("telephony-twilio-only"),
+                    )
+                    Spacer(Modifier.height(8.dp))
+                }
+
                 Button(
                     onClick = onSave,
+                    enabled = canSave,
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("telephony-save-button"),

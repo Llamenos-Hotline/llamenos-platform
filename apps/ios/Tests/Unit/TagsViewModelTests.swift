@@ -122,7 +122,7 @@ struct TagsViewModelTests {
         mock.listTagsResult = .success([makeTag()])
         let vm = makeViewModel(mock, crypto: StubHubValueCrypto(), activeHubId: nil)
         await vm.loadTags()
-        #expect(vm.errorMessage != nil)
+        #expect(vm.load.failure != nil)
         #expect(vm.tags.isEmpty)
         #expect(vm.isLoading == false)
         await #expect(throws: TagsViewModelError.self) { try await vm.deleteTag("tag-1") }
@@ -225,13 +225,32 @@ struct TagsViewModelTests {
         #expect(vm.errorMessage == nil)
     }
 
-    @Test func loadTagsSetsErrorOnFailure() async {
+    @Test func aListThatCouldNotBeReadIsNotAHubWithNoTags() async {
         let mock = MockTagsAPIService()
         mock.listTagsResult = .failure(URLError(.notConnectedToInternet))
         let vm = makeViewModel(mock, crypto: StubHubValueCrypto(), activeHubId: "tags-fail")
         await vm.loadTags()
-        #expect(vm.errorMessage != nil)
         #expect(vm.tags.isEmpty)
+        #expect(vm.phase != .empty)
+        #expect(vm.phase == .failed(URLError(.notConnectedToInternet).localizedDescription))
+
+        // The retry that succeeds is the only thing that says there are none.
+        mock.listTagsResult = .success([])
+        await vm.loadTags()
+        #expect(vm.phase == .empty)
+    }
+
+    @Test func aRefusedDeleteKeepsTheTagAndSaysWhy() async {
+        let mock = MockTagsAPIService()
+        mock.listTagsResult = .success([makeTag()])
+        mock.deleteTagResult = .failure(URLError(.notConnectedToInternet))
+        let vm = makeViewModel(mock, crypto: StubHubValueCrypto(), activeHubId: "tags-delete-refused")
+        await vm.loadTags()
+
+        await vm.removeTag("tag-1")
+
+        #expect(vm.tags.map(\.id) == ["tag-1"])
+        #expect(vm.errorMessage != nil)
     }
 
     @Test func deleteTagRemovesItFromTheList() async throws {

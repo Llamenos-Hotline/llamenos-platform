@@ -191,6 +191,7 @@
     "telephonyProviderHeader": "Voice Provider",
     "telephonySave": "Save Telephony Settings",
     "telephonySaved": "Telephony settings saved",
+    "telephonyTwilioOnly": "Ekran sa a ka sèlman anrejistre Twilio, lè Account SID ak Auth Token tou de ranpli. Sèvi ak Provider Setup pou lòt founisè yo.",
     "telephonySettings": "Telephony Provider",
     "title": "Admin",
     "totalMembers": "{{count}} total members",

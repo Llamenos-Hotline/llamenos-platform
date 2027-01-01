@@ -2474,6 +2474,7 @@
     "telephonyProviderHeader": "Voice Provider",
     "telephonySave": "Save Telephony Settings",
     "telephonySaved": "Telephony settings saved",
+    "telephonyTwilioOnly": "ይህ ማያ ገጽ Twilioን ብቻ ማስቀመጥ ይችላል፤ Account SID እና Auth Token ሁለቱም መሞላት አለባቸው። ለሌሎች አቅራቢዎች Provider Setupን ይጠቀሙ።",
     "totalMembers": "{{count}} total members",
     "transcriptionEnabledDesc": "Automatically transcribe calls using on-device Whisper",
     "transcriptionOptout": "Allow Volunteer Opt-Out",

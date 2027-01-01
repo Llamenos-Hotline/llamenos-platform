@@ -24,6 +24,10 @@ final class AdminSettingsUITests: BaseUITest {
         launchAsAdminWithAPI()
     }
 
+    /// The routes the screens read and write: the test hub's own, never the deployment
+    /// default behind `/api/settings` (#4309). Transcription is the deployment's.
+    private var hubSettingsPath: String { "/api/hubs/\(testHubId)/settings" }
+
     // MARK: - Admin Settings Navigation Links
 
     func testAdminSettingsSectionExists() {
@@ -79,7 +83,7 @@ final class AdminSettingsUITests: BaseUITest {
 
         XCTAssertEqual(
             try fieldText("telephony-phone-number"), stored["phoneNumber"] as? String ?? "",
-            "The phone number field should show what GET /api/settings/telephony-provider returned"
+            "The phone number field should show what GET {hub}/settings/telephony-provider returned"
         )
         XCTAssertFalse(
             find("telephony-settings-error").exists,
@@ -92,30 +96,38 @@ final class AdminSettingsUITests: BaseUITest {
     /// Replaces `testTelephonySettingsHasSaveButton`. The old test could not
     /// have caught any of this: the screen read and wrote
     /// `/api/settings/telephony`, which answers 404 on every verb — the server
-    /// mounts `/api/settings/telephony-provider` for the read and
-    /// `POST /api/provider-setup/configure` for the write, which is also the
+    /// mounts `settings/telephony-provider` for the read and
+    /// `POST provider-setup/configure` for the write, which is also the
     /// only write path, since `PATCH /api/settings/telephony-provider` answers
     /// 400 "updateTelephonyProvider is deprecated".
     func testTelephonySaveStoresTheProvider() throws {
         try openAdminScreen("admin-telephony-settings", renderedWhenLoaded: "telephony-phone-number")
 
-        // A value the server cannot already be holding, so a save that quietly
-        // does nothing cannot satisfy the assertion below. Digits only: the
-        // field carries `.phonePad`, and a leading "+" is not reliably typeable
-        // through it. The server stores whatever string it is given here —
-        // `configureProviderRequestSchema.phoneNumber` is a plain
-        // `z.string().optional()`, with no E.164 shape of its own.
-        let wanted = "555\(Int(Date().timeIntervalSince1970) % 1_000_000)"
-        try replaceFieldText("telephony-phone-number", with: wanted)
+        // A value the server cannot already be holding, so a save that quietly does nothing
+        // cannot satisfy the assertion below. The server stores a hub's number only in E.164
+        // form, and the field carries `.phonePad`, where a "+" is not reliably typeable: it
+        // reads the international prefix "00" as "+".
+        let subscriber = String(format: "%07d", Int(Date().timeIntervalSince1970) % 10_000_000)
+        let typed = "001555\(subscriber)"
+        let wanted = "+1555\(subscriber)"
+        try replaceFieldText("telephony-phone-number", with: typed)
         XCTAssertEqual(
-            try fieldText("telephony-phone-number"), wanted,
+            try fieldText("telephony-phone-number"), typed,
             "The phone number field must hold the new value, or the save assertion proves nothing"
         )
+
+        // A save replaces the whole credential set, so the screen saves only with both filled
+        // in. Each ends with Return, which closes the keyboard: its Passwords bar covers the
+        // field below and lies outside the keyboard's frame, so `scrollToVisible` cannot tell
+        // that the form has to move.
+        try replaceFieldText("telephony-account-sid", with: "ACuitest\n")
+        let token = scrollToVisible("telephony-auth-token")
+        typeText("uitesttoken\n", into: token)
 
         tapSave("telephony-save-button")
 
         let persisted = try waitForStored(
-            "/api/settings/telephony-provider", key: "phoneNumber", toEqual: wanted
+            "\(hubSettingsPath)/telephony-provider", key: "phoneNumber", toEqual: wanted
         )
         XCTAssertEqual(
             persisted, wanted,
@@ -141,11 +153,11 @@ final class AdminSettingsUITests: BaseUITest {
 
         XCTAssertEqual(
             try displayedSeconds("queue-timeout-value"), stored.queueTimeout,
-            "The queue timeout slider should show what GET /api/settings/call returned"
+            "The queue timeout slider should show what GET {hub}/settings/call returned"
         )
         XCTAssertEqual(
             try displayedSeconds("voicemail-max-value"), stored.voicemailMax,
-            "The voicemail length slider should show what GET /api/settings/call returned"
+            "The voicemail length slider should show what GET {hub}/settings/call returned"
         )
     }
 
@@ -212,7 +224,7 @@ final class AdminSettingsUITests: BaseUITest {
     /// `call-settings-view` is on the Form itself, so it exists while the Form
     /// is showing only a ProgressView — waiting on it does not mean a single
     /// control has rendered. The value label does: it is inside the section
-    /// that replaces the ProgressView when `GET /api/settings/call` returns.
+    /// that replaces the ProgressView when `GET {hub}/settings/call` returns.
     private func openCallSettings(file: StaticString = #filePath, line: UInt = #line) throws {
         navigateToAdminSettingsScreen("admin-call-settings")
         guard find("queue-timeout-value").waitForExistence(timeout: 20) else {
@@ -221,16 +233,16 @@ final class AdminSettingsUITests: BaseUITest {
         }
     }
 
-    /// `GET /api/settings/call`, signed as the test admin.
+    /// `GET {hub}/settings/call`, signed as the test admin.
     private func callSettingsFromServer(
         file: StaticString = #filePath, line: UInt = #line
     ) throws -> AdminCallSettings {
-        guard let data = TestAdminAPI.send("GET", "/api/settings/call", baseURL: testHubURL,
+        guard let data = TestAdminAPI.send("GET", "\(hubSettingsPath)/call", baseURL: testHubURL,
                                           file: file, line: line),
               let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
               let queueTimeout = json["queueTimeoutSeconds"] as? Int,
               let voicemailMax = json["voicemailMaxSeconds"] as? Int else {
-            throw CallSettingsProbeError.unreadable("GET /api/settings/call returned no call settings")
+            throw CallSettingsProbeError.unreadable("GET {hub}/settings/call returned no call settings")
         }
         return AdminCallSettings(queueTimeout: queueTimeout, voicemailMax: voicemailMax)
     }
@@ -254,7 +266,7 @@ final class AdminSettingsUITests: BaseUITest {
         return seen
     }
 
-    /// Poll `GET /api/settings/call` until the queue timeout reaches `expected`,
+    /// Poll `GET {hub}/settings/call` until the queue timeout reaches `expected`,
     /// returning whatever it holds when the wait runs out. The Save button
     /// fires its request without awaiting it, so a single read right after the
     /// tap races the save.
@@ -291,7 +303,7 @@ final class AdminSettingsUITests: BaseUITest {
 
         XCTAssertEqual(
             try labelText("ivr-enabled-order"), stored.joined(separator: ","),
-            "The screen should show the languages GET /api/settings/ivr-languages returned, in order"
+            "The screen should show the languages GET {hub}/settings/ivr-languages returned, in order"
         )
     }
 
@@ -400,23 +412,23 @@ final class AdminSettingsUITests: BaseUITest {
 
     /// The screen must show the settings the server holds.
     func testSpamSettingsShowTheStoredValues() throws {
-        let stored = try settingsJSON("/api/settings/spam")
+        let stored = try settingsJSON("\(hubSettingsPath)/spam")
         try openAdminScreen("admin-spam-settings", renderedWhenLoaded: "spam-max-calls-value")
 
         XCTAssertEqual(
             try numberLabel("spam-max-calls-value"),
             try XCTUnwrap(stored["maxCallsPerMinute"] as? Int),
-            "The rate limit should show what GET /api/settings/spam returned"
+            "The rate limit should show what GET {hub}/settings/spam returned"
         )
         XCTAssertEqual(
             try numberLabel("spam-block-duration-value"),
             try XCTUnwrap(stored["blockDurationMinutes"] as? Int),
-            "The block duration should show what GET /api/settings/spam returned"
+            "The block duration should show what GET {hub}/settings/spam returned"
         )
         XCTAssertEqual(
             try switchValue("spam-captcha-toggle"),
             try XCTUnwrap(stored["voiceCaptchaEnabled"] as? Bool),
-            "The CAPTCHA switch should show what GET /api/settings/spam returned"
+            "The CAPTCHA switch should show what GET {hub}/settings/spam returned"
         )
     }
 
@@ -427,9 +439,9 @@ final class AdminSettingsUITests: BaseUITest {
     /// `knownNumberBypass`: the server's limit is per *minute*, and it has no
     /// known-number bypass at all.
     func testSpamSaveStoresTheRateLimit() throws {
-        let before = try settingsJSON("/api/settings/spam")
+        let before = try settingsJSON("\(hubSettingsPath)/spam")
         let stored = try XCTUnwrap(
-            before["maxCallsPerMinute"] as? Int, "GET /api/settings/spam returned no rate limit"
+            before["maxCallsPerMinute"] as? Int, "GET {hub}/settings/spam returned no rate limit"
         )
 
         try openAdminScreen("admin-spam-settings", renderedWhenLoaded: "spam-max-calls-value")
@@ -449,7 +461,7 @@ final class AdminSettingsUITests: BaseUITest {
         tapSave("spam-save-button")
 
         let persisted = try waitForStored(
-            "/api/settings/spam", key: "maxCallsPerMinute", toEqual: pending
+            "\(hubSettingsPath)/spam", key: "maxCallsPerMinute", toEqual: pending
         )
         XCTAssertEqual(
             persisted, Self.describe(pending),
@@ -486,15 +498,15 @@ final class AdminSettingsUITests: BaseUITest {
         return json
     }
 
-    /// `GET /api/settings/telephony-provider`, which answers a bare `null` when
+    /// `GET {hub}/settings/telephony-provider`, which answers a bare `null` when
     /// no provider is configured — an empty dictionary here, not a failure.
     private func storedTelephony(
         file: StaticString = #filePath, line: UInt = #line
     ) throws -> [String: Any] {
         guard let data = TestAdminAPI.send(
-            "GET", "/api/settings/telephony-provider", baseURL: testHubURL, file: file, line: line
+            "GET", "\(hubSettingsPath)/telephony-provider", baseURL: testHubURL, file: file, line: line
         ) else {
-            throw SettingsProbeError.unreadable("GET /api/settings/telephony-provider failed")
+            throw SettingsProbeError.unreadable("GET {hub}/settings/telephony-provider failed")
         }
         return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
     }
@@ -503,9 +515,9 @@ final class AdminSettingsUITests: BaseUITest {
         file: StaticString = #filePath, line: UInt = #line
     ) throws -> [String] {
         guard let languages = try settingsJSON(
-            "/api/settings/ivr-languages", file: file, line: line
+            "\(hubSettingsPath)/ivr-languages", file: file, line: line
         )["enabledLanguages"] as? [String] else {
-            throw SettingsProbeError.unreadable("GET /api/settings/ivr-languages returned no list")
+            throw SettingsProbeError.unreadable("GET {hub}/settings/ivr-languages returned no list")
         }
         return languages
     }

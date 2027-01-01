@@ -94,7 +94,7 @@ final class BlastsViewModel {
     private(set) var createHubId: String?
     var showCreateSheet: Bool { createHubId != nil }
 
-    /// The hub the rows were read from: another hub's are never shown under this one.
+    /// The hub the rows were read from: another hub's are never shown under this one (#4309).
     private var loadedHubId: String?
 
     /// - Parameter hubName: the name of one of the user's hubs, or nil if it is not known.

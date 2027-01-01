@@ -18,7 +18,8 @@ struct AdminTranscriptionSettingsView: View {
 
     var body: some View {
         Form {
-            if viewModel.isLoadingTranscription {
+            switch viewModel.transcriptionLoad.formPhase {
+            case .loading, .empty:
                 Section {
                     HStack {
                         Spacer()
@@ -26,7 +27,11 @@ struct AdminTranscriptionSettingsView: View {
                         Spacer()
                     }
                 }
-            } else {
+            case .failed(let message):
+                LoadFailureSection(message: message) { await viewModel.loadTranscriptionSettings() }
+            case .content:
+                LoadFailureSection(message: viewModel.transcriptionLoad.failure) { await viewModel.loadTranscriptionSettings() }
+
                 transcriptionSection
                 optOutSection
                 saveSection
@@ -53,6 +58,7 @@ struct AdminTranscriptionSettingsView: View {
         .navigationTitle(NSLocalizedString("admin_transcription_settings", comment: "Transcription"))
         .navigationBarTitleDisplayMode(.inline)
         .task {
+            viewModel.clearActionMessages()
             await viewModel.loadTranscriptionSettings()
         }
         .accessibilityIdentifier("transcription-settings-view")

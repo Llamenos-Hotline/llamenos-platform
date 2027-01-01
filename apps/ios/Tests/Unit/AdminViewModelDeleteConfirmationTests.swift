@@ -61,6 +61,14 @@ final class AdminViewModelDeleteConfirmationTests: XCTestCase {
 
     func testConfirmedCustomFieldDeletionRemovesItAndSavesTheDefinitions() async throws {
         stubAnyRequest()
+        MockURLProtocol.requestHandler = { request in
+            guard request.httpMethod == "GET" else { return (200, Data(#"{"ok":true}"#.utf8)) }
+            let rows = ["keep", "drop"].map { name in
+                #"{"id":"\#(name)","name":"\#(name)","label":"\#(name)","type":"text","required":false,"order":0,"# +
+                    #""context":"call-notes","visibleToUsers":true,"editableByUsers":true,"createdAt":"2026-01-01T00:00:00Z"}"#
+            }
+            return (200, Data(#"{"fields":[\#(rows.joined(separator: ","))]}"#.utf8))
+        }
         let (viewModel, _) = makeAdminViewModel()
         viewModel.customFields = [Self.field("keep"), Self.field("drop")]
 
