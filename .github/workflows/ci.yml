@@ -3842,6 +3842,7 @@ jobs:
             "packages/protocol/generated/"
             "packages/i18n/generated/"
             "apps/ios/Resources/Localizable/"
+            "apps/ios/Resources/InfoPlist/"
             "apps/android/app/src/main/res/values/strings.xml"
             "apps/android/app/src/main/res/values-*/strings.xml"
             "apps/android/app/src/main/java/org/llamenos/i18n/I18n.kt"

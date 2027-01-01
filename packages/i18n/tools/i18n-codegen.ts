@@ -48,6 +48,7 @@ const GENERATED_DIR = resolve(__dirname, '../generated')
 
 // Direct output paths for mobile apps (no manual copy needed)
 const IOS_RESOURCES_DIR = resolve(__dirname, '../../../apps/ios/Resources/Localizable')
+const IOS_INFOPLIST_DIR = resolve(__dirname, '../../../apps/ios/Resources/InfoPlist')
 const ANDROID_RESOURCES_DIR = resolve(__dirname, '../../../apps/android/app/src/main/res')
 const ANDROID_I18N_DIR = resolve(__dirname, '../../../apps/android/app/src/main/java/org/llamenos/i18n')
 const REPO_ROOT = resolve(__dirname, '../../..')
@@ -56,8 +57,10 @@ const REPO_ROOT = resolve(__dirname, '../../..')
 // also holds tracked, hand-written resources -- only strings.xml is ours.
 const LPROJ_STRINGS = /^[^/]+\.lproj\/Localizable\.strings$/
 const VALUES_STRINGS = /^values[^/]*\/strings\.xml$/
+const LPROJ_INFOPLIST = /^[^/]+\.lproj\/InfoPlist\.strings$/
 const OUTPUT_ROOTS: OutputRoot[] = [
   { dir: IOS_RESOURCES_DIR, owns: rel => LPROJ_STRINGS.test(rel) },
+  { dir: IOS_INFOPLIST_DIR, owns: rel => LPROJ_INFOPLIST.test(rel) },
   { dir: ANDROID_RESOURCES_DIR, owns: rel => VALUES_STRINGS.test(rel) },
   { dir: ANDROID_I18N_DIR, owns: rel => rel === 'I18n.kt' },
   { dir: join(GENERATED_DIR, 'ios'), owns: rel => LPROJ_STRINGS.test(rel) },
@@ -263,6 +266,23 @@ function generateIOS(keys: Record<string, string>, enKeys: Record<string, string
   return lines.join('\n') + '\n'
 }
 
+// The Info.plist keys iOS shows in its permission prompts -> the locale key that
+// translates each. apps/ios/scripts/release-readiness.py reads the same file.
+const IOS_PERMISSION_PROMPTS: Record<string, string> = JSON.parse(
+  readFileSync(join(__dirname, 'ios-permission-prompts.json'), 'utf-8')
+)
+
+// Generate iOS InfoPlist.strings (the localized permission prompts)
+function generateInfoPlist(data: Record<string, unknown>): string {
+  const keys = flattenKeysDotted(data)
+  const lines = Object.entries(IOS_PERMISSION_PROMPTS).map(([plistKey, localeKey]) => {
+    const value = keys[localeKey]
+    if (value === undefined) throw new Error(`permission prompt ${plistKey} needs the locale key ${localeKey}`)
+    return `"${plistKey}" = "${escapeIOSString(value)}";`
+  })
+  return lines.join('\n') + '\n'
+}
+
 // Generate Android strings.xml
 function generateAndroid(keys: Record<string, string>, enKeys: Record<string, string>): string {
   const entries = Object.entries(keys)
@@ -453,6 +473,7 @@ function main() {
     // packages/i18n/generated (CI validation) and the iOS app resources directly
     outputs.set(join(GENERATED_DIR, 'ios', `${iosLocale}.lproj`, 'Localizable.strings'), iosContent)
     outputs.set(join(IOS_RESOURCES_DIR, `${iosLocale}.lproj`, 'Localizable.strings'), iosContent)
+    outputs.set(join(IOS_INFOPLIST_DIR, `${iosLocale}.lproj`, 'InfoPlist.strings'), generateInfoPlist(data))
 
     const androidValues = locale === 'en' ? 'values' : `values-${ANDROID_LOCALE_MAP[locale] || locale}`
     const androidContent = generateAndroid(keys, enKeys)

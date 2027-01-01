@@ -22,6 +22,9 @@ struct LlamenosApp: App {
     @State private var captureMonitor = ScreenCaptureMonitor()
 
     init() {
+        // First, before anything reads a launch argument or touches the keychain.
+        BuildSafety.verifyProductionIntegrity()
+
         // Before any service exists that could perform a request: no HTTP response
         // body may ever be written to a cache on this device (#1658).
         ResponseCachePolicy.installNonCachingSharedCache()
@@ -113,8 +116,6 @@ struct LlamenosApp: App {
                 }
             }
             .onAppear {
-                // Defense-in-depth: verify no DEBUG code leaked into production
-                BuildSafety.verifyProductionIntegrity()
                 // Sync router to initial auth state (onChange only fires on subsequent changes)
                 router.resetForAuthStatus(appState.authStatus)
                 // Check API version compatibility on launch

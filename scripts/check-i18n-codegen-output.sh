@@ -23,6 +23,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 LOCALES_DIR="$ROOT/packages/i18n/locales"
 IOS_DIR="$ROOT/apps/ios/Resources/Localizable"
+IOS_INFOPLIST_DIR="$ROOT/apps/ios/Resources/InfoPlist"
 ANDROID_RES="$ROOT/apps/android/app/src/main/res"
 
 errors=0
@@ -61,6 +62,25 @@ for d in $ios_dirs; do
   n=$(grep -c '^".*" = ".*";$' "$f" || true)
   if [ "$n" -ne "$en_ios_n" ]; then
     fail "iOS $name has $n strings, English has $en_ios_n"
+  fi
+done
+
+# Permission prompts: every locale has an InfoPlist.strings with as many as English.
+en_plist="$IOS_INFOPLIST_DIR/en.lproj/InfoPlist.strings"
+en_plist_n=0
+if [ -f "$en_plist" ]; then
+  en_plist_n=$(grep -c '^".*" = ".*";$' "$en_plist" || true)
+fi
+if [ "$en_plist_n" -eq 0 ]; then
+  fail "iOS en.lproj/InfoPlist.strings is missing or has no permission prompts"
+fi
+for d in $ios_dirs; do
+  name=$(basename "$d")
+  f="$IOS_INFOPLIST_DIR/$name/InfoPlist.strings"
+  if [ ! -f "$f" ]; then fail "iOS $name has no InfoPlist.strings"; continue; fi
+  n=$(grep -c '^".*" = ".*";$' "$f" || true)
+  if [ "$n" -ne "$en_plist_n" ]; then
+    fail "iOS $name has $n permission prompts, English has $en_plist_n"
   fi
 done
 

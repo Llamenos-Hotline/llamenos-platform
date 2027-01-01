@@ -21,7 +21,7 @@ pre-commit:
         # Block commits that include generated files.
         # These paths are gitignored, but can sneak in during merge conflict resolution
         # (git add -A, manual staging, or IDE auto-staging).
-        PATTERN="packages/protocol/generated/|packages/i18n/generated/|apps/ios/Resources/Localizable/|apps/android/app/src/main/res/values.*/strings\.xml|apps/android/app/src/main/java/org/llamenos/i18n/I18n\.kt|\.features-gen/|\.features-gen-backend/|packages/protocol/openapi-snapshot\.json"
+        PATTERN="packages/protocol/generated/|packages/i18n/generated/|apps/ios/Resources/Localizable/|apps/ios/Resources/InfoPlist/|apps/android/app/src/main/res/values.*/strings\.xml|apps/android/app/src/main/java/org/llamenos/i18n/I18n\.kt|\.features-gen/|\.features-gen-backend/|packages/protocol/openapi-snapshot\.json"
         STAGED=$(git diff --cached --name-only | grep -E "$PATTERN" || true)
         if [ -n "$STAGED" ]; then
           echo "ERROR: Generated files staged for commit:"
@@ -77,11 +77,12 @@ pre-commit:
       glob: "{packages/i18n/locales/*.json,packages/i18n/tools/*.ts}"
       run: bun run packages/i18n/tools/i18n-codegen.ts --check
     no-generated-files:
-      glob: "{apps/ios/Resources/Localizable/**/*.strings,apps/android/app/src/main/res/values*/strings.xml,apps/android/app/src/main/java/org/llamenos/i18n/I18n.kt,apps/ios/Sources/Generated/LlamenosCore.swift,packages/protocol/generated/**}"
+      glob: "{apps/ios/Resources/Localizable/**/*.strings,apps/ios/Resources/InfoPlist/**/*.strings,apps/android/app/src/main/res/values*/strings.xml,apps/android/app/src/main/java/org/llamenos/i18n/I18n.kt,apps/ios/Sources/Generated/LlamenosCore.swift,packages/protocol/generated/**}"
       run: |
         # Only block additions/modifications of generated files, not deletions (git rm --cached is fine)
         added=$(git diff --cached --diff-filter=d --name-only -- \
           'apps/ios/Resources/Localizable/' \
+          'apps/ios/Resources/InfoPlist/' \
           'apps/android/app/src/main/res/values*/strings.xml' \
           'apps/android/app/src/main/java/org/llamenos/i18n/I18n.kt' \
           'apps/ios/Sources/Generated/LlamenosCore.swift' \

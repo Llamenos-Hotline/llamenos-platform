@@ -5075,5 +5075,11 @@
     "banNotStarted": "Man xjaqataj ta ri Tq'atex xuquje' tiq'at. Tapitz'a' chi jumul.",
     "lockFailedClosed": "Ri app xtz'apix toq xutz'apij rib', rumal ri' rajawaxik man xtz'apix ta. Ri utz'apixik xusach ri awe laweem pa ri na'tab'al.",
     "wipeIncomplete": "Man xkꞌis ta ri ruyujik. Ri awetal chajital rikꞌ ri PIN kꞌa kꞌo na pa re kꞌuxlabꞌal reꞌ. Chajaqa ri akꞌuxlabꞌal xuqujeʼ tatojtobꞌej chik. We man kꞌis ta na, chachʼabꞌej ri awajchak ri administrador."
+  },
+  "iosPermission": {
+    "microphone": "Llamenos uses the microphone for calls, and to turn speech into text on this device.",
+    "speechRecognition": "Llamenos turns speech into text on this device, for call transcripts and report fields. Your audio is not sent to a speech recognition server.",
+    "location": "Llamenos does not ask for or use your location. iOS requires this text because the calling library inside the app refers to location services.",
+    "faceId": "Llamenos uses Face ID to unlock the app."
   }
 }

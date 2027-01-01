@@ -183,11 +183,9 @@
     },
     "projectYml": {
       "Llamenos": {
-        "appTransportSecurity": {
-          "NSAllowsArbitraryLoads": false
-        },
+        "appTransportSecurity": null,
         "configFiles": null,
-        "infoPath": "Sources/App/Info.plist",
+        "infoPath": null,
         "infoPlistSettings": {
           "GENERATE_INFOPLIST_FILE": false,
           "INFOPLIST_FILE": "Sources/App/Info.plist"
