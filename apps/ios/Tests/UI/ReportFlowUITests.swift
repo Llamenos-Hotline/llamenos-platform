@@ -214,6 +214,11 @@ final class ReportFlowUITests: BaseUITest {
             )
             XCTAssertTrue(reportRow(titled: title).waitForExistence(timeout: 15), "The report should be listed")
         }
+        and("tapping it opens that report") {
+            tapWhenSettled(reportRow(titled: title))
+            XCTAssertTrue(find("report-detail-view").waitForExistence(timeout: 10), "The report should open")
+            XCTAssertEqual(find("report-title").label, title)
+        }
     }
 
     // MARK: - Scenario: Report type picker shows types (API-connected)
