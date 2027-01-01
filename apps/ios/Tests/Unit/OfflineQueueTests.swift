@@ -2,31 +2,6 @@ import Foundation
 import XCTest
 @testable import Llamenos
 
-// MARK: - HeldFailureURLProtocol
-
-/// Holds the one request it gets, then fails it as a lost connection when told to.
-/// Registered per-session (protocolClasses), never globally.
-private final class HeldFailureURLProtocol: URLProtocol {
-    private static let lock = NSLock()
-    private static var held: HeldFailureURLProtocol?
-
-    static var isHolding: Bool { lock.withLock { held != nil } }
-
-    static func failHeldRequest() {
-        let request = lock.withLock { () -> HeldFailureURLProtocol? in
-            defer { held = nil }
-            return held
-        }
-        guard let request else { return }
-        request.client?.urlProtocol(request, didFailWithError: URLError(.networkConnectionLost))
-    }
-
-    override class func canInit(with request: URLRequest) -> Bool { true }
-    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
-    override func startLoading() { Self.lock.withLock { Self.held = self } }
-    override func stopLoading() {}
-}
-
 /// `@MainActor`: `OfflineQueue` is main-actor isolated (#1920 audit).
 @MainActor
 final class OfflineQueueTests: XCTestCase {
@@ -58,46 +33,6 @@ final class OfflineQueueTests: XCTestCase {
         crypto = nil
         deviceKeys = nil
         super.tearDown()
-    }
-
-    // MARK: - A write that fails after its identity was removed (#4295)
-
-    private static let hub = URL(string: "https://offline-queue.test")!
-
-    /// Send a write that fails on the network only after `meanwhile` has run.
-    private func failAWrite(after meanwhile: (APIService) -> Void) async {
-        let config = URLSessionConfiguration.ephemeral
-        config.protocolClasses = [HeldFailureURLProtocol.self]
-        let api = APIService(cryptoService: CryptoService(), hubContext: HubContext(), sessionConfiguration: config)
-        api.configure(baseURL: Self.hub)
-        api.offlineQueue = queue
-        let write = Task {
-            let _: [String: String] = try await api.request(method: "POST", path: "/api/hubs/1/notes", body: ["a": "b"])
-        }
-        let sent = await waitForCondition { HeldFailureURLProtocol.isHolding }
-        XCTAssertTrue(sent, "the write is on its way")
-
-        meanwhile(api)
-        HeldFailureURLProtocol.failHeldRequest()
-
-        if case .success = await write.result { XCTFail("the write must fail") }
-    }
-
-    func testAWriteThatFailsOnTheNetworkIsQueued() async {
-        await failAWrite { _ in }
-
-        XCTAssertEqual(queue.getQueue().map(\.path), ["/api/hubs/1/notes"])
-    }
-
-    /// Queued now, it would be replayed as the next identity, which may use the same hub.
-    func testAWriteThatFailsAfterItsIdentityWasRemovedIsNotQueued() async {
-        await failAWrite { api in
-            api.configure(baseURL: nil)
-            api.configure(baseURL: Self.hub)
-        }
-
-        XCTAssertEqual(queue.getQueue().map(\.path), [])
-        XCTAssertEqual(queue.pendingCount, 0)
     }
 
     // MARK: - classifyOperation
@@ -302,7 +237,7 @@ final class OfflineQueueTests: XCTestCase {
 
     /// The write is in flight when the user logs out, and fails afterwards.
     func testAWriteThatFailsAfterLogoutIsNeverQueued() async throws {
-        let gatedQueue = try await failAWrite { queue in
+        let gatedQueue = try await failAWrite { queue, _ in
             queue.clear()
             self.crypto.lock()
         }
@@ -311,7 +246,7 @@ final class OfflineQueueTests: XCTestCase {
     }
 
     func testAWriteThatFailsAfterTheSameIdentitySignedInAgainIsNotQueued() async throws {
-        let gatedQueue = try await failAWrite { queue in
+        let gatedQueue = try await failAWrite { queue, _ in
             queue.clear()
             self.crypto.lock()
             _ = try self.crypto.unlockWithPin(data: self.deviceKeys, pin: self.pin)
@@ -320,7 +255,7 @@ final class OfflineQueueTests: XCTestCase {
     }
 
     func testAWriteThatFailsAfterAnotherIdentitySignedInIsNotQueued() async throws {
-        let gatedQueue = try await failAWrite { _ in
+        let gatedQueue = try await failAWrite { _, _ in
             _ = try self.crypto.generateDeviceKeys(deviceId: UUID().uuidString, pin: self.pin)
         }
         XCTAssertEqual(gatedQueue.pendingCount, 0)
@@ -328,7 +263,7 @@ final class OfflineQueueTests: XCTestCase {
 
     /// A lock is not a logout: the write is held in memory, and saved and sendable at the unlock.
     func testAWriteThatFailsWhileLockedIsSavedAtTheNextUnlock() async throws {
-        let gatedQueue = try await failAWrite { _ in self.crypto.lock() }
+        let gatedQueue = try await failAWrite { _, _ in self.crypto.lock() }
         XCTAssertEqual(gatedQueue.pendingCount, 1)
         XCTAssertFalse(FileManager.default.fileExists(atPath: OfflineQueue.fileURL.path), "a locked app cannot seal it")
 
@@ -339,8 +274,25 @@ final class OfflineQueueTests: XCTestCase {
         XCTAssertEqual(OfflineQueue(apiService: api).getQueue().map(\.path), ["/api/notes"])
     }
 
+    func testAWriteThatFailsOnTheNetworkIsQueued() async throws {
+        let gatedQueue = try await failAWrite { _, _ in }
+        XCTAssertEqual(gatedQueue.getQueue().map(\.path), ["/api/notes"])
+    }
+
+    /// Queued now, it would be replayed as the next identity, which may use the same hub (#4295).
+    /// Only the API's own session has ended here: the queue and the signing key are untouched.
+    func testAWriteThatFailsAfterItsIdentityWasRemovedIsNotQueued() async throws {
+        let gatedQueue = try await failAWrite { _, api in
+            let hub = api.baseURL
+            api.configure(baseURL: nil)
+            api.configure(baseURL: hub)
+        }
+        XCTAssertEqual(gatedQueue.getQueue().map(\.path), [])
+        XCTAssertEqual(gatedQueue.pendingCount, 0)
+    }
+
     /// Send a note, run `meanwhile` while the request is out, then let the request fail.
-    private func failAWrite(meanwhile: (OfflineQueue) throws -> Void) async throws -> OfflineQueue {
+    private func failAWrite(meanwhile: (OfflineQueue, APIService) throws -> Void) async throws -> OfflineQueue {
         let (gatedQueue, gatedAPI) = try makeGatedQueue(failingWith: URLError(.notConnectedToInternet))
         gatedAPI.offlineQueue = gatedQueue
         let write = Task {
@@ -348,7 +300,7 @@ final class OfflineQueueTests: XCTestCase {
         }
         let arrived = await Task.detached { GatedReplayURLProtocol.heldRequestArrived.wait(timeout: .now() + 10) }.value
         XCTAssertEqual(arrived, .success, "the write was never sent")
-        let outcome = Result { try meanwhile(gatedQueue) }
+        let outcome = Result { try meanwhile(gatedQueue, gatedAPI) }
         GatedReplayURLProtocol.releaseHeldRequest.signal()
         do {
             try await write.value
