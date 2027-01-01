@@ -961,6 +961,39 @@ class SipRegistrationTest {
         assertEquals(emptySet<String>(), linphoneService.registeredHubIds())
     }
 
+    /** liblinphone cannot go back to its bundled anchors, so only a new Core can. */
+    @Test
+    fun `signing out leaves no trust anchor for the next server`() {
+        shiftsViewModel().clockIn()
+        assertEquals(listOf(TRUST_ANCHOR_PEM), installedRootCas)
+        val nextCore = mockk<Core>(relaxed = true)
+        every { nextCore.audioPayloadTypes } returns emptyArray()
+        every { nextCore.isMediaEncryptionSupported(any()) } returns true
+        every { nextCore.isMediaEncryptionMandatory } returns true
+        every { factory.createCore(any(), any(), any()) } returns nextCore
+
+        sipRegistrar.signOut()
+
+        verify(exactly = 1) { core.stop() }
+        verify(exactly = 1) { nextCore.start() }
+        verify { nextCore.verifyServerCertificates(true) }
+        // The same anchor again, for an identity on the same server: it goes on the new Core.
+        linphoneService.registerHubAccount(HUB_A, sipParams(SIP_USERNAME, SIP_PASSWORD))
+        verify(exactly = 1) { nextCore.setRootCaData(TRUST_ANCHOR_PEM) }
+        assertEquals(setOf(HUB_A), linphoneService.registeredHubIds())
+    }
+
+    @Test
+    fun `signing out keeps the core when no trust anchor was installed`() {
+        sipTokenResponse = sipTokenOk(trustAnchor = null)
+        shiftsViewModel().clockIn()
+
+        sipRegistrar.signOut()
+
+        verify(exactly = 0) { core.stop() }
+        verify(exactly = 1) { factory.createCore(any(), any(), any()) }
+    }
+
     @Test
     fun `signing out stops the renewal timer`() {
         sipTokenResponse = sipTokenOk(iceServers = expiringTurnIceServers())

@@ -704,6 +704,8 @@ final class AppState {
         transcriptionService.reset()
         hubContext.clearActiveHub()
         apiService.configure(baseURL: nil)
+        // After the line above, which is what makes an answer still on its way out of date.
+        deviceAccessMonitor.reset()
         SecurityEventService.shared.configure(baseURL: nil)
         refusedSigner = nil
         userRole = .volunteer

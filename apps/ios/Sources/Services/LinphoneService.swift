@@ -9,6 +9,9 @@ import linphonesw
 /// Protocol for SIP account lifecycle operations. Implemented by `LinphoneService` for
 /// production and by test doubles in unit tests.
 protocol LinphoneServiceProtocol: AnyObject {
+    /// Counts removed identities. Whoever fetches a credential to register compares it before
+    /// and after: a credential fetched for a removed identity must not be registered.
+    var identitySession: Int { get }
     func registerHubAccount(hubId: String, sipParams: SipTokenResponse) throws
     func unregisterHubAccount(hubId: String)
     func handleVoipPush(pushRef: String, hubId: String)
@@ -262,6 +265,7 @@ final class LinphoneService: LinphoneServiceProtocol {
     private weak var hubContext: HubContext?
     /// Whether the app is unlocked right now. The answer path switches the hub only then.
     private let isAppUnlocked: () -> Bool
+    private(set) var identitySession = 0
 
     /// SIP header carrying the call's push ref on an in-app ring leg. Set by the bridge
     /// (sip-bridge/src/command-handler.ts `PUSH_REF_HEADER`); rename all three together.
@@ -461,6 +465,7 @@ final class LinphoneService: LinphoneServiceProtocol {
     /// build without the SDK so that callers — including the tests whose whole job is to
     /// FAIL when the SDK is missing — still compile and reach their assertion.
     func shutdown() {
+        identitySession += 1
         pendingCallLock.withLock {
             pushedCallHubIds.removeAll()
             ringingCallHubIds.removeAll()

@@ -285,7 +285,11 @@ final class APIService: @unchecked Sendable {
     ///
     /// Each server answer to a signed request is reported to `accessMonitor`, which
     /// notices when the server stops accepting this device (#3945).
-    private func data(for request: URLRequest, on session: URLSession) async throws -> (Data, URLResponse) {
+    ///
+    /// `identity` is the session the request began with, for a request sent as the signed-in user.
+    private func data(
+        for request: URLRequest, on session: URLSession, identity: Int? = nil
+    ) async throws -> (Data, URLResponse) {
         #if DEBUG
         let label = "\(request.httpMethod ?? "GET") \(request.url?.path ?? "?")"
         let started = ContinuousClock.now
@@ -305,7 +309,9 @@ final class APIService: @unchecked Sendable {
         if let accessMonitor,
            let status = (result.1 as? HTTPURLResponse)?.statusCode,
            let signer = DeviceAccessMonitor.signer(of: request) {
-            accessMonitor.record(status: status, signer: signer, path: request.url?.path ?? "")
+            accessMonitor.record(status: status, signer: signer, path: request.url?.path ?? "") {
+                identity == nil || identity == identitySession
+            }
         }
         return result
     }
@@ -637,7 +643,7 @@ final class APIService: @unchecked Sendable {
         let data: Data
         let response: URLResponse
         do {
-            (data, response) = try await self.data(for: urlRequest, on: session)
+            (data, response) = try await self.data(for: urlRequest, on: session, identity: identity)
         } catch {
             // On network error for write operations, enqueue for offline replay — never an
             // identity-class write, which fails and is retried from the server's state (#4083).
@@ -646,6 +652,9 @@ final class APIService: @unchecked Sendable {
             }
             throw APIError.networkError(error)
         }
+        // An answer to an identity that has been removed since is nobody's: whoever asked would
+        // store it for the next one (#4295).
+        guard identity == identitySession else { throw CancellationError() }
 
         guard let httpResponse = response as? HTTPURLResponse else {
             throw APIError.requestFailed(statusCode: 0, body: "Non-HTTP response")
@@ -716,7 +725,7 @@ final class APIService: @unchecked Sendable {
         let data: Data
         let response: URLResponse
         do {
-            (data, response) = try await self.data(for: urlRequest, on: session)
+            (data, response) = try await self.data(for: urlRequest, on: session, identity: identity)
         } catch {
             // On network error for write operations, enqueue for offline replay — never an
             // identity-class write, which fails and is retried from the server's state (#4083).
@@ -725,6 +734,9 @@ final class APIService: @unchecked Sendable {
             }
             throw APIError.networkError(error)
         }
+        // An answer to an identity that has been removed since is nobody's: whoever asked would
+        // store it for the next one (#4295).
+        guard identity == identitySession else { throw CancellationError() }
 
         guard let httpResponse = response as? HTTPURLResponse else {
             throw APIError.requestFailed(statusCode: 0, body: "Non-HTTP response")

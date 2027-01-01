@@ -239,8 +239,7 @@ final class IdentityRemovalTests: XCTestCase {
         "authMeLoader": .permissions,
         "shiftClockService": .session,
         "inviteEnrollment": .session,
-        // Remembers the signing key the server accepted: the Keychain holds it.
-        "deviceAccessMonitor": .keychain,
+        "deviceAccessMonitor": .session,
         // Keep nothing between calls.
         "adminJobRunner": nil,
         "wipeService": nil,

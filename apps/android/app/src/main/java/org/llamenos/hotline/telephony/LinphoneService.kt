@@ -435,11 +435,26 @@ class LinphoneService @Inject constructor(
     fun signOut() {
         bestEffort("end calls") { core?.terminateAllCalls() }
         bestEffort("unregister") { unregisterAll() }
+        replaceCoreIfAnchored()
         ringingCallHandle = null
         ringingCallHubIds.clear()
         pushedCallHubIds.clear()
         incomingCallTracker.clear()
         bestEffort("cancel the call notification") { incomingCallNotifier.cancel() }
+    }
+
+    /**
+     * Start a new Core when this one holds a server's trust anchor. liblinphone cannot return to
+     * its bundled anchors, so the next identity's server would be checked against the last one's:
+     * one that publishes no anchor would never register, and the last server's CA could stand in
+     * for it.
+     */
+    private fun replaceCoreIfAnchored() {
+        if (appliedTrustAnchor == null) return
+        bestEffort("stop the core") { core?.stop() }
+        core = null
+        appliedTrustAnchor = null
+        initialize()
     }
 
     private fun bestEffort(what: String, step: () -> Unit) {

@@ -435,9 +435,11 @@ struct LinphoneServiceCoreTests {
         try svc.registerHubAccount(hubId: "hub-uuid-001", sipParams: token)
         svc.handleVoipPush(pushRef: "push-ref", hubId: "hub-uuid-001")
         #expect(svc.holdsIdentityForTesting)
+        let identity = svc.identitySession
 
         svc.shutdown()
 
+        #expect(svc.identitySession != identity, "a token still on its way is told apart")
         #expect(!svc.holdsIdentityForTesting)
         #expect(svc.registrationForTesting(hubId: "hub-uuid-001") == nil)
         #expect(svc.pushedCallHubIdForTesting("push-ref") == nil)
