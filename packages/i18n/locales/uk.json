@@ -1611,7 +1611,7 @@
       "since": "Clocked in since {{time}}",
       "title": "Active Volunteers"
     },
-    "assignUsers": "Assign Volunteers",
+    "assignUsers": "Призначити волонтерів",
     "availability": {
       "create": "Add Availability Block",
       "delete": "Remove Availability Block",

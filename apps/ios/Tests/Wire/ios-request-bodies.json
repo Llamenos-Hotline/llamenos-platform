@@ -27,6 +27,35 @@
   ],
   "cases": [
     {
+      "id": "createShift",
+      "method": "POST",
+      "path": "/api/hubs/:hubId/shifts",
+      "module": "@protocol/schemas/shifts",
+      "schema": "createShiftBodySchema",
+      "swiftType": "CreateShiftBody",
+      "callSite": "apps/ios/Sources/ViewModels/ShiftAdminViewModel.swift",
+      "optionalKeys": [
+        "ringGroupId"
+      ]
+    },
+    {
+      "id": "updateShift",
+      "method": "PATCH",
+      "path": "/api/hubs/:hubId/shifts/:id",
+      "module": "@protocol/schemas/shifts",
+      "schema": "updateShiftBodySchema",
+      "swiftType": "UpdateShiftBody",
+      "callSite": "apps/ios/Sources/ViewModels/ShiftAdminViewModel.swift",
+      "optionalKeys": [
+        "encryptedName",
+        "startTime",
+        "endTime",
+        "days",
+        "ringGroupId",
+        "userPubkeys"
+      ]
+    },
+    {
       "id": "createNote",
       "method": "POST",
       "path": "/api/notes",
@@ -217,6 +246,60 @@
     }
   ],
   "bodies": {
+    "createShift": {
+      "wire": {
+        "days": [
+          1,
+          2
+        ],
+        "encryptedName": "Nights",
+        "endTime": "06:00",
+        "startTime": "22:00",
+        "userPubkeys": [
+          "abababababababababababababababababababababababababababababababab"
+        ],
+        "id": "55555555-5555-4555-8555-555555555555"
+      },
+      "legacySnakeCase": {
+        "days": [
+          1,
+          2
+        ],
+        "encrypted_name": "Nights",
+        "end_time": "06:00",
+        "start_time": "22:00",
+        "user_pubkeys": [
+          "abababababababababababababababababababababababababababababababab"
+        ],
+        "id": "55555555-5555-4555-8555-555555555555"
+      }
+    },
+    "updateShift": {
+      "wire": {
+        "days": [
+          1,
+          2
+        ],
+        "encryptedName": "Nights",
+        "endTime": "06:00",
+        "startTime": "22:00",
+        "userPubkeys": [
+          "abababababababababababababababababababababababababababababababab"
+        ]
+      },
+      "legacySnakeCase": {
+        "days": [
+          1,
+          2
+        ],
+        "encrypted_name": "Nights",
+        "end_time": "06:00",
+        "start_time": "22:00",
+        "user_pubkeys": [
+          "abababababababababababababababababababababababababababababababab"
+        ]
+      }
+    },
     "createNote": {
       "legacySnakeCase": {
         "admin_envelopes": [

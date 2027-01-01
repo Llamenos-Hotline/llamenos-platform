@@ -3,8 +3,8 @@ import UIKit
 
 // MARK: - ShiftAdminViewModel
 
-/// View model backing the shift admin surfaces (ring groups, fallback group,
-/// overrides, join/leave requests). Mirrors the desktop admin sections
+/// View model backing the shift admin surfaces (the schedule, ring groups, fallback
+/// group, overrides, join/leave requests). Mirrors the desktop admin sections
 /// (`admin-sections/ring-groups-section.tsx`, `shift-overrides-section.tsx` and
 /// the requests/availability tabs of `src/client/routes/shifts.tsx`).
 ///
@@ -53,8 +53,18 @@ final class ShiftAdminViewModel {
     /// Active members of the active hub, for member pickers.
     var users: [UserListResponseUser] = []
 
-    /// Shifts of the active hub (override scope picker, request shift names).
+    /// Shifts of the active hub (the schedule, override scope picker, request shift names).
     var shifts: [Shift] = []
+
+    /// The hub `shifts` was last asked of, so one hub's schedule is never shown under another.
+    private var scheduleHubId: String?
+
+    /// Why the member list could not be read. Kept apart from `errorMessage` so the shift
+    /// editor can say so rather than showing a hub with no volunteers.
+    private(set) var usersError: String?
+
+    /// The hub `users` was last asked of: another hub's members are never offered.
+    private var usersHubId: String?
 
     /// Inclusive date range filtering the overrides list. Defaults to the next
     /// 60 days, matching the desktop panel's "today through end of next month".
@@ -85,13 +95,21 @@ final class ShiftAdminViewModel {
 
     /// Load active hub members for the ring group / fallback / substitute pickers.
     func loadUsers() async {
+        if usersHubId != hubContext.activeHubId {
+            users = []
+            usersError = nil
+            usersHubId = hubContext.activeHubId
+        }
         do {
             let response: UserListResponse = try await apiService.request(
                 method: "GET",
                 path: apiService.hp("/api/users")
             )
             users = response.users.filter { $0.active }
+            usersError = nil
         } catch {
+            if Task.isCancelled { return }
+            usersError = error.localizedDescription
             // A picker without the users:read permission stays empty rather than
             // masking the screen's own error with a secondary one.
             if errorMessage == nil { errorMessage = error.localizedDescription }
@@ -104,6 +122,7 @@ final class ShiftAdminViewModel {
             // No hub is no shifts — never the last hub's (#2461, #2478).
             shifts = try await apiService.getHubOwned("/api/shifts", as: ShiftsListResponse.self).rows(\.shifts)
         } catch {
+            if Task.isCancelled { return }
             if errorMessage == nil { errorMessage = error.localizedDescription }
         }
     }
@@ -112,6 +131,71 @@ final class ShiftAdminViewModel {
     func shiftName(for shiftId: String) -> String {
         guard let shift = shifts.first(where: { $0.id == shiftId }) else { return shiftId }
         return shift.encryptedName.isEmpty ? shift.timeRangeDisplay : shift.encryptedName
+    }
+
+    // MARK: - Schedule
+
+    func loadSchedule() async {
+        if scheduleHubId != hubContext.activeHubId {
+            shifts = []
+            scheduleHubId = hubContext.activeHubId
+        }
+        isLoading = true
+        errorMessage = nil
+        await loadShifts()
+        isLoading = false
+    }
+
+    /// Create a shift, or change `existing`. The server rings from this schedule as soon as it
+    /// is written; the list is then re-read rather than trusting the response.
+    func saveShift(_ draft: ShiftDraft, editing existing: Shift?) async -> Bool {
+        guard draft.canSave, !isSaving else { return false }
+        isSaving = true
+        defer { isSaving = false }
+        errorMessage = nil
+        successMessage = nil
+        do {
+            if let existing {
+                guard let body = draft.updateBody(from: existing) else { return true }
+                try await apiService.request(
+                    method: "PATCH",
+                    path: try apiService.activeHubPath("/api/shifts/\(existing.id)"),
+                    wireBody: body
+                )
+            } else {
+                try await apiService.request(
+                    method: "POST",
+                    path: try apiService.activeHubPath("/api/shifts"),
+                    wireBody: draft.createBody(id: UUID().uuidString)
+                )
+            }
+            successMessage = NSLocalizedString("common_success", comment: "Success")
+            await loadSchedule()
+            return true
+        } catch {
+            errorMessage = error.localizedDescription
+            return false
+        }
+    }
+
+    /// Delete a shift. Needs the confirmation only its dialog mints (#2575).
+    func deleteShift(id: String, confirmed: DeletionConfirmed) async {
+        guard confirmed.authorises(.shift, id) else {
+            errorMessage = DeletionConfirmed.mismatchMessage
+            return
+        }
+        errorMessage = nil
+        successMessage = nil
+        do {
+            let _: OkResponse = try await apiService.request(
+                method: "DELETE",
+                path: try apiService.activeHubPath("/api/shifts/\(id)")
+            )
+            successMessage = NSLocalizedString("common_deleted", comment: "Deleted")
+            await loadSchedule()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
     }
 
     // MARK: - Ring Groups

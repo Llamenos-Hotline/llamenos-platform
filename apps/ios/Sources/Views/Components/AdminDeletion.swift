@@ -8,8 +8,6 @@ import SwiftUI
 /// consequence *is* the point (the caller the hub excluded can reach the hotline again).
 /// The two routing deletes Android does not expose (a shift override and a ring group) reuse
 /// copy that already existed for them.
-///
-/// iOS has no shift delete: the shift editor is read-only here, so there is nothing to confirm.
 enum AdminDeletion: CaseIterable, Sendable {
     /// Remove a hub ban: the caller can reach the hotline again.
     case ban
@@ -19,6 +17,8 @@ enum AdminDeletion: CaseIterable, Sendable {
     case customField
     /// Archive a report category (the server archives; it never removes the row).
     case reportCategory
+    /// Delete a shift: its hours may be left with nobody on shift.
+    case shift
     /// Delete a shift override: the date goes back to the regular schedule.
     case shiftOverride
     /// Delete a ring group: its members stop being rung as that group.
@@ -35,6 +35,8 @@ enum AdminDeletion: CaseIterable, Sendable {
             return ("field_delete", "custom_fields_delete_confirm", "field_delete")
         case .reportCategory:
             return ("report_types_archive_title", "report_types_archive_confirm", "report_types_archive_action")
+        case .shift:
+            return ("shifts_delete_confirm_title", "shifts_delete_confirm_message", "shifts_delete")
         case .shiftOverride:
             return ("shifts_overrides_delete", "shifts_overrides_delete_confirm", "shifts_overrides_delete")
         case .ringGroup:
@@ -53,6 +55,7 @@ enum AdminDeletion: CaseIterable, Sendable {
         case .platformBan: return "remove-platform-ban"
         case .customField: return "delete-field"
         case .reportCategory: return "delete-category"
+        case .shift: return "delete-shift"
         case .shiftOverride: return "delete-override"
         case .ringGroup: return "delete-ring-group"
         }
@@ -79,7 +82,7 @@ struct PendingDeletion: Identifiable, Sendable, Equatable {
 /// Proof that the admin confirmed one specific deletion.
 ///
 /// The destructive view-model calls (`removeBan`, `removePlatformBan`, `deleteField`,
-/// `deleteReportCategory`, `deleteOverride`, `deleteRingGroup`) each take one, so no screen
+/// `deleteReportCategory`, `deleteShift`, `deleteOverride`, `deleteRingGroup`) each take one, so no screen
 /// can delete without asking: there is no argument-less form to call by mistake, and a new
 /// caller does not compile until it routes through `deletionConfirmation`. The guarantee
 /// belongs to the action, not to whichever screen remembered to ask — the same mechanism as
