@@ -77,6 +77,17 @@ describe('changing who is on a shift', () => {
     expect(await roster()).toEqual([pubkey('a'), pubkey('b')])
   })
 
+  it('answers a change from a caller without shifts:read with neither the roster nor a foreign creator', async () => {
+    const shifts = new ShiftsService(fresh.db)
+    const caller = { callerPubkey: pubkey('a'), permissions: ['shifts:read-own', 'shifts:update', 'shifts:manage'] }
+    for (const change of [{ encryptedName: 'Late' }, {}]) {
+      const row = await shifts.update(hubId, shiftId, change, caller)
+      expect(row.userPubkeys).toEqual([pubkey('a')])
+      expect(row.createdBy).toBeNull()
+    }
+    expect(await roster()).toEqual([pubkey('a'), pubkey('b')])
+  })
+
   it("refuses another hub's shift", async () => {
     await expect(
       new ShiftsService(fresh.db).update('hub-elsewhere', shiftId, { addUserPubkeys: [pubkey('c')] }),

@@ -30,6 +30,7 @@ import { z } from 'zod/v4'
 import { hubOnly, pathHubId } from '../lib/hub-scope'
 import { assertAdminCanRead } from '../lib/admin-envelopes'
 import { sealedFieldFromColumns } from '../lib/sealed-shift-field'
+import { narrowShiftTo } from '../services/shifts'
 import type { RecipientEnvelope } from '@protocol/schemas/common'
 
 const shifts = new Hono<AppEnv>()
@@ -576,13 +577,7 @@ shifts.get('/',
     const result = await services.shifts.list(hubId)
     if (holds(c, 'shifts:read')) return c.json(result)
     const pubkey = c.get('pubkey')
-    return c.json({
-      shifts: result.shifts.map(shift => ({
-        ...shift,
-        userPubkeys: shift.userPubkeys.filter(pk => pk === pubkey),
-        createdBy: shift.createdBy === pubkey ? pubkey : null,
-      })),
-    })
+    return c.json({ shifts: result.shifts.map(shift => narrowShiftTo(shift, pubkey)) })
   },
 )
 

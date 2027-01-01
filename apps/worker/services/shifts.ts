@@ -94,6 +94,18 @@ export function shiftWallClock(now: Date, timeZone: string): { day: number; time
 }
 
 type ShiftRow = typeof shifts.$inferSelect
+
+/**
+ * A shift as a caller without `shifts:read` may see it: neither who else is on it nor who
+ * else made it. Every response carrying a shift to such a caller goes through this.
+ */
+export function narrowShiftTo(shift: ShiftRow, pubkey: string): ShiftRow {
+  return {
+    ...shift,
+    userPubkeys: shift.userPubkeys.filter(pk => pk === pubkey),
+    createdBy: shift.createdBy === pubkey ? pubkey : null,
+  }
+}
 type ShiftInsert = Omit<typeof shifts.$inferInsert, 'id' | 'createdAt' | 'hubId' | 'createdBy'>
 type CallerContext = { callerPubkey: string; permissions: string[] }
 type ShiftUpdate = Partial<Pick<ShiftInsert, 'encryptedName' | 'startTime' | 'endTime' | 'days' | 'ringGroupId'>> & {
@@ -197,7 +209,7 @@ export class ShiftsService {
     await this.assertRingGroupInHub(hubId, fields.ringGroupId)
 
     const thisShift = and(eq(shifts.id, shiftId), eq(shifts.hubId, hubId))
-    return await this.db.transaction(async (tx) => {
+    const updated = await this.db.transaction(async (tx) => {
       const [existing] = await tx.select().from(shifts).where(thisShift).for('update')
       if (!existing) {
         throw new ServiceError(404, 'Shift not found')
@@ -216,6 +228,9 @@ export class ShiftsService {
       const [row] = await tx.update(shifts).set(changes).where(thisShift).returning()
       return row
     })
+    return caller && !permissionGranted(caller.permissions, 'shifts:read')
+      ? narrowShiftTo(updated, caller.callerPubkey)
+      : updated
   }
 
   /** Only the shift's creator, or a holder of `shifts:manage`, may change or delete it. */
