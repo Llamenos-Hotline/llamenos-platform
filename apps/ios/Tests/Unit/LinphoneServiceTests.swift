@@ -451,7 +451,8 @@ struct LinphoneServiceCoreTests {
 
         svc.unregisterHubAccount(hubId: "hub-B")
         #expect(svc.coreConfigurationForTesting()?.accountCount == 0)
-        #expect(svc.authInfoUsernamesForTesting == [], "no credential outlives the last clock-out")
+        let left = svc.authInfoUsernamesForTesting
+        #expect(left.isEmpty, "a credential outlived the last clock-out: \(left)")
     }
 
     /// Each token carries a new relay credential, so the second hub's differs from the first's.
@@ -477,9 +478,10 @@ struct LinphoneServiceCoreTests {
             #expect(applied.udpTurnTransportEnabled)
             #expect(applied.stunServerUsername == "2000000000:\(first.sip.username)")
         }
+        let held = svc.authInfoUsernamesForTesting.sorted()
         #expect(
-            svc.authInfoUsernamesForTesting.sorted() == ["2000000000:\(first.sip.username)", first.sip.username],
-            "the replaced relay credential is gone"
+            held == ["2000000000:\(first.sip.username)", first.sip.username],
+            "the replaced relay credential is still held, or the new one is not: \(held)"
         )
     }
 

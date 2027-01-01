@@ -300,8 +300,7 @@ final class LinphoneService: LinphoneServiceProtocol {
         var hubIds: Set<String>
     }
     /// By `identityKey`. Two registrations for one identity would fork every INVITE to two
-    /// contacts on this device, and removing one would take the other's credential with it:
-    /// liblinphone finds the AuthInfo to remove by username and domain.
+    /// contacts on this device, and share one AuthInfo: the Core keeps one per username and domain.
     private var registrations: [String: Registration] = [:]
     /// The trust anchor currently installed on the Core. Tracked because
     /// `Core.rootCaData` is a `willSet`-only stored property on the Swift wrapper and
@@ -580,7 +579,7 @@ final class LinphoneService: LinphoneServiceProtocol {
             if registration.sip != sip {
                 // A new credential for the same identity, its relay half time-limited. Applied in
                 // place: a second account would be a second contact. The old AuthInfos go first,
-                // because removing one removes whichever matches its username and domain.
+                // because the new ones may have the same username and domain.
                 removeAuthInfos(of: registration, from: core)
                 core.addAuthInfo(info: authInfo)
                 turnAuthInfo.map { core.addAuthInfo(info: $0) }
@@ -658,9 +657,15 @@ final class LinphoneService: LinphoneServiceProtocol {
 
     #if canImport(linphonesw)
     /// Drop a registration's SIP password and relay credential from the Core.
+    ///
+    /// `addAuthInfo` stores a copy, and `removeAuthInfo` ignores any object but the Core's own
+    /// (measured on 5.5.23: "is not known by Core"), so the Core's entries are looked up.
     private func removeAuthInfos(of registration: Registration, from core: Core) {
-        core.removeAuthInfo(info: registration.authInfo)
-        registration.turnAuthInfo.map { core.removeAuthInfo(info: $0) }
+        for added in [registration.authInfo, registration.turnAuthInfo].compactMap({ $0 }) {
+            for held in core.authInfoList where held.username == added.username && held.domain == added.domain {
+                core.removeAuthInfo(info: held)
+            }
+        }
     }
 
     /// The media encryption the credential names, applied — refusing anything this
