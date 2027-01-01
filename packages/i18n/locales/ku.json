@@ -3300,8 +3300,8 @@
     "validationErrors": "Please fix the errors above before submitting.",
     "bodyHint": "Describe the incident in detail...",
     "closeConfirmMessage": "Are you sure you want to close this report? This cannot be undone.",
-    "titleNotEncrypted": "The title is not encrypted. Leave out names and other details that could identify anyone.",
-    "typesLoadFailed": "Couldn't load report options: {{reason}}"
+    "titleNotEncrypted": "Sernav nehatiye şîfrekirin. Navan û agahiyên din ên ku dikarin kesekî nas bikin tê de nenivîsin.",
+    "typesLoadFailed": "Vebijarkên raporê nehatin barkirin: {{reason}}"
   },
   "hubOnboarding": {
     "a2pStatus": "A2P Registration",

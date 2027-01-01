@@ -2933,8 +2933,8 @@
     "validationErrors": "Please fix the errors above before submitting.",
     "bodyHint": "Describe the incident in detail...",
     "closeConfirmMessage": "Are you sure you want to close this report? This cannot be undone.",
-    "titleNotEncrypted": "The title is not encrypted. Leave out names and other details that could identify anyone.",
-    "typesLoadFailed": "Couldn't load report options: {{reason}}"
+    "titleNotEncrypted": "Ri rub'i' man ewan ta. Matz'ib'aj ri b'i' o nik'aj chik ruch'ab'al ri kuya' ketamax jun winaq.",
+    "typesLoadFailed": "Man xtikir ta xeqasax ri taq cha'oj rech rutzijol: {{reason}}"
   },
   "events": {
     "eventType": "Ruwach B'antajik",
