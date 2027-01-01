@@ -21,7 +21,7 @@ import { simulateCallForNote } from './simulation-helpers'
 import { ed25519 } from '@noble/curves/ed25519.js'
 import { hexToBytes, bytesToHex, utf8ToBytes } from '@shared/encoding'
 import { sha256 } from '@noble/hashes/sha2.js'
-import type { FileOwner, UploadCompleteResponse } from '@protocol/schemas'
+import type { FileOwner, UpdateShiftBody, UploadCompleteResponse } from '@protocol/schemas'
 import { LABEL_NOTE_KEY, LABEL_FILE_KEY, LABEL_FILE_METADATA, LABEL_BAN_REASON } from '@shared/crypto-labels'
 import { buildAuthMessage, randomAuthNonce } from '@shared/auth-message'
 import { openCaseMock, sealCaseMock, type CasePurposeMock } from './mocks/case-record-mock'
@@ -1023,7 +1023,7 @@ export async function listShiftsViaApi(
 export async function updateShiftViaApi(
   request: APIRequestContext,
   id: string,
-  updates: { encryptedName?: string; startTime?: string; endTime?: string; days?: number[]; userPubkeys?: string[] },
+  updates: UpdateShiftBody,
   hubId: string,
 ): Promise<void> {
   const { status } = await apiPatch(request, hubOwnedPath(`/shifts/${id}`, hubId), updates)

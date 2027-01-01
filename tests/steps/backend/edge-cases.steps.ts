@@ -424,7 +424,7 @@ Then('the volunteer appears in both the shift and fallback group', async ({ requ
 
 When('the admin removes the volunteer from the shift', async ({ request, world }) => {
   const hubId = getScenarioState(world).hubId
-  await updateShiftViaApi(request, getEdgeState(world).shiftId!, { userPubkeys: [] }, hubId)
+  await updateShiftViaApi(request, getEdgeState(world).shiftId!, { removeUserPubkeys: [getEdgeState(world).volunteerPubkey!] }, hubId)
 })
 
 Then('the volunteer still appears in the fallback group', async ({ request, world }) => {

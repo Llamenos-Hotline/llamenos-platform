@@ -431,7 +431,9 @@ final class IdentityRemovalTests: XCTestCase {
             notifications.delivered = ["a call on hub-A"]
             notifications.pending = ["a shift on hub-A"]
         case .offlineQueue:
-            state.offlineQueue.enqueue(path: "/api/hubs/hub-A/notes", method: "POST", body: "{}")
+            state.offlineQueue.enqueue(
+                path: "/api/hubs/hub-A/notes", method: "POST", body: "{}", author: state.offlineQueue.author()
+            )
         case .crashLogs:
             let crashes = Self.directory(.applicationSupportDirectory).appendingPathComponent("crashes", isDirectory: true)
             try FileManager.default.createDirectory(at: crashes, withIntermediateDirectories: true)
@@ -497,7 +499,8 @@ final class IdentityRemovalTests: XCTestCase {
             check(!notifications.pending.isEmpty, "pending notifications")
         case .offlineQueue:
             check(state.offlineQueue.pendingCount != 0, "queued writes")
-            check(OfflineQueue(apiService: state.apiService).pendingCount != 0, "queued writes on disk")
+            // The file, not a second queue reading it: a locked app opens no saved queue (#4296).
+            check(FileManager.default.fileExists(atPath: OfflineQueue.fileURL.path), "queued writes on disk")
         case .crashLogs:
             check(!state.crashReportingService.getCrashLogs().isEmpty, "crash logs")
         case .securityEvents:

@@ -133,6 +133,31 @@
         "activeCallCount",
         "recentNoteCount"
       ]
+    },
+    {
+      "id": "cmsReportTypes",
+      "endpoint": "GET /api/hubs/:hubId/settings/cms/report-types",
+      "module": "@protocol/schemas/report-types",
+      "schema": "cmsReportTypeListResponseSchema",
+      "swiftType": "CMSReportTypeListResponse",
+      "swiftFile": "apps/ios/Sources/ViewModels/ReportsViewModel.swift",
+      "requiredSwiftKeys": [
+        "reportTypes"
+      ],
+      "absentFromServer": []
+    },
+    {
+      "id": "reportList",
+      "endpoint": "GET /api/reports",
+      "module": "@protocol/schemas/reports",
+      "schema": "reportListResponseSchema",
+      "swiftType": "ReportListResponse",
+      "swiftFile": "apps/ios/Sources/ViewModels/ReportsViewModel.swift",
+      "requiredSwiftKeys": [
+        "conversations",
+        "total"
+      ],
+      "absentFromServer": []
     }
   ],
   "responses": {
@@ -219,6 +244,211 @@
         "endTime": "23:59",
         "day": 2
       }
+    },
+    "cmsReportTypes": {
+      "reportTypes": [
+        {
+          "id": "6b2703ab-32e9-4139-bd63-1ee38eaa2fc5",
+          "hubId": "22222222-2222-4222-8222-222222222222",
+          "name": "lo_arrest_report",
+          "label": "LO Arrest Report",
+          "labelPlural": "LO Arrest Reports",
+          "description": "Legal observer field report documenting arrests. Freeform textarea for arrestee details, supports photo/video attachments.",
+          "icon": "clipboard-list",
+          "color": "#ef4444",
+          "category": "report",
+          "fields": [
+            {
+              "id": "24fe1cfc-519c-4410-af72-5b2fce1ed909",
+              "name": "location",
+              "type": "location",
+              "label": "Location",
+              "order": 1,
+              "helpText": "Intersection or landmark where arrests occurred.",
+              "required": true,
+              "createdAt": "2027-01-01T03:16:19.494Z",
+              "indexType": "none",
+              "indexable": false,
+              "templateId": "jail-support",
+              "accessLevel": "all",
+              "hubEditable": true,
+              "visibleToUsers": true,
+              "editableByUsers": true,
+              "supportAudioInput": false
+            },
+            {
+              "id": "1a4065c6-2ae1-4389-a793-db4074c7b065",
+              "name": "time",
+              "type": "text",
+              "label": "Time of Arrests",
+              "order": 2,
+              "helpText": "Approximate time arrests began.",
+              "required": true,
+              "createdAt": "2027-01-01T03:16:19.494Z",
+              "indexType": "none",
+              "indexable": false,
+              "templateId": "jail-support",
+              "accessLevel": "all",
+              "hubEditable": true,
+              "visibleToUsers": true,
+              "editableByUsers": true,
+              "supportAudioInput": false
+            },
+            {
+              "id": "dd4862c4-6563-4c97-991f-fa16cc679d4c",
+              "name": "agency",
+              "type": "select",
+              "label": "Arresting Agency",
+              "order": 3,
+              "options": [
+                {
+                  "key": "local_pd",
+                  "label": "Local PD"
+                },
+                {
+                  "key": "state_police",
+                  "label": "State Police"
+                },
+                {
+                  "key": "federal",
+                  "label": "Federal"
+                },
+                {
+                  "key": "multiple",
+                  "label": "Multiple Agencies"
+                }
+              ],
+              "required": false,
+              "createdAt": "2027-01-01T03:16:19.494Z",
+              "indexType": "none",
+              "indexable": false,
+              "templateId": "jail-support",
+              "accessLevel": "all",
+              "hubEditable": true,
+              "visibleToUsers": true,
+              "editableByUsers": true,
+              "supportAudioInput": false
+            },
+            {
+              "id": "fc2856b6-a82b-4a7e-b13d-1d3cafdb33be",
+              "name": "count",
+              "type": "number",
+              "label": "Number Arrested",
+              "order": 4,
+              "helpText": "Approximate count of people arrested.",
+              "required": false,
+              "createdAt": "2027-01-01T03:16:19.494Z",
+              "indexType": "none",
+              "indexable": false,
+              "templateId": "jail-support",
+              "accessLevel": "all",
+              "hubEditable": true,
+              "visibleToUsers": true,
+              "editableByUsers": true,
+              "supportAudioInput": false
+            },
+            {
+              "id": "12802c54-11fd-4f5a-8d73-3cb70a3f1918",
+              "name": "arrestee_details",
+              "type": "textarea",
+              "label": "Arrestee Details",
+              "order": 5,
+              "helpText": "List all arrestees — one per line. Include name, physical description, clothing. LOs: dictate if you cannot type.",
+              "required": true,
+              "createdAt": "2027-01-01T03:16:19.494Z",
+              "indexType": "none",
+              "indexable": false,
+              "templateId": "jail-support",
+              "accessLevel": "all",
+              "hubEditable": true,
+              "visibleToUsers": true,
+              "editableByUsers": true,
+              "supportAudioInput": true
+            },
+            {
+              "id": "1d527d35-4926-4a70-8dc9-cfcf25bf6bd8",
+              "name": "notes",
+              "type": "textarea",
+              "label": "Additional Notes",
+              "order": 6,
+              "helpText": "Anything else relevant — conditions, police behavior, etc.",
+              "required": false,
+              "createdAt": "2027-01-01T03:16:19.494Z",
+              "indexType": "none",
+              "indexable": false,
+              "templateId": "jail-support",
+              "accessLevel": "all",
+              "hubEditable": true,
+              "visibleToUsers": true,
+              "editableByUsers": true,
+              "supportAudioInput": true
+            }
+          ],
+          "statuses": [
+            {
+              "color": "#f59e0b",
+              "label": "Submitted",
+              "order": 1,
+              "value": "submitted"
+            },
+            {
+              "color": "#3b82f6",
+              "label": "In Review",
+              "order": 2,
+              "value": "in_review"
+            },
+            {
+              "color": "#8b5cf6",
+              "label": "Triaged",
+              "order": 3,
+              "value": "triaged"
+            },
+            {
+              "color": "#6b7280",
+              "label": "Closed",
+              "order": 4,
+              "value": "closed",
+              "isClosed": true
+            }
+          ],
+          "defaultStatus": "submitted",
+          "closedStatuses": [
+            "closed"
+          ],
+          "numberPrefix": "AR",
+          "numberingEnabled": true,
+          "allowFileAttachments": true,
+          "allowCaseConversion": true,
+          "mobileOptimized": true,
+          "templateId": "jail-support",
+          "templateVersion": "1.2.0",
+          "isArchived": false,
+          "isSystem": false,
+          "createdAt": "2027-01-01T03:16:19.494Z",
+          "updatedAt": "2027-01-01T03:16:19.494Z"
+        }
+      ]
+    },
+    "reportList": {
+      "conversations": [
+        {
+          "id": "fd09c3b9-fad4-4173-b509-c85c95f1d81c",
+          "channelType": "web",
+          "contactIdentifierHash": "abababababababababababababababababababababababababababababababab",
+          "status": "waiting",
+          "createdAt": "2027-01-01T03:16:19.539Z",
+          "updatedAt": "2027-01-01T03:16:19.539Z",
+          "lastMessageAt": "2027-01-01T03:16:19.548Z",
+          "messageCount": 0,
+          "metadata": {
+            "type": "report",
+            "reportTitle": "Wire probe",
+            "reportTypeId": "6b2703ab-32e9-4139-bd63-1ee38eaa2fc5",
+            "conversionStatus": "pending"
+          }
+        }
+      ],
+      "total": 1
     }
   }
 }

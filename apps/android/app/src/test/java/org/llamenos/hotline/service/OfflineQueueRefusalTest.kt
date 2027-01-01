@@ -4,6 +4,7 @@ import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.buildJsonObject
@@ -150,6 +151,26 @@ class OfflineQueueRefusalTest {
 
         assertEquals(emptyList<QueuedOperation>(), queue.getQueue())
         assertEquals("the chain append is never sent; the note is", listOf(notePath), backend.sent.map { it.path })
+    }
+
+    /** #4297, #4247: what an earlier build queued is not acted on hours later either. */
+    @Test
+    fun `a hang-up and a device wipe an earlier build stored are dropped unsent`() = runTest {
+        val stored = listOf("/api/hubs/hub-a/calls/c1/hangup", "/api/hubs/hub-a/erasure/u1/wipe-device/d1", notePath)
+            .mapIndexed { i, path ->
+                QueuedOperation(
+                    id = "op-$i", path = path, method = "POST", body = null,
+                    queuedAt = "2026-12-01T00:00:0${i}Z", identity = "identity-a",
+                )
+            }
+        store.store("offline-queue", Json.encodeToString(stored))
+        val backend = ScriptedBackend { Answer(200, "{}") }
+        val queue = queueAgainst(backend)
+
+        queue.replay()
+
+        assertEquals(listOf(notePath), backend.sent.map { it.path })
+        assertEquals(emptyList<QueuedOperation>(), queue.getQueue())
     }
 
     @Test

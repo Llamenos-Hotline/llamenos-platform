@@ -395,6 +395,7 @@
     "recording": "ቅጂ",
     "reportSpam": "እንደ አይፈለጌ አሳውቅ",
     "resume": "ቀጥል",
+    "spamFailed": "የአይፈለጌ ሪፖርቱን መላክ አልተቻለም። እንደገና ይሞክሩ።",
     "transcription": "ግልባጭ",
     "transferToVoicemail": "ወደ ድምጽ መልዕክት ላክ",
     "unknown": "ያልታወቀ ቁጥር",
@@ -1601,8 +1602,8 @@
       "statusApproved": "Approved",
       "statusDenied": "Denied",
       "title": "Shift Requests",
-      "typeJoin": "Join request",
-      "typeLeave": "Leave request"
+      "typeJoin": "የመቀላቀል ጥያቄ",
+      "typeLeave": "የመውጣት ጥያቄ"
     },
     "active": {
       "empty": "No volunteers currently clocked in",
@@ -1627,7 +1628,10 @@
     "clockOutMessage": "You will stop receiving incoming calls.",
     "deleteConfirmTitle": "ይህ ፈረቃ ይሰረዝ?",
     "deleteConfirmMessage": "በዚህ ፈረቃ ላይ ያሉ ፈቃደኞች በፈረቃው ሰዓታት ጥሪ መቀበል ያቆማሉ። ሌላ ፈረቃ እነዚያን ሰዓታት ካልሸፈነ፣ ጥሪዎች ወደ ተተኪ ቡድን ይሄዳሉ፤ ተተኪ ቡድን ካልተመደበ ደግሞ ያለ መልስ ይቀራሉ። ይህ ሊመለስ አይችልም።",
-    "noAdminReader": "ይህን ጽሑፍ ማስቀመጥ አይቻልም፦ የዚህ ማዕከል አስተዳዳሪ የተመዘገበ መሣሪያ የለውም፣ ስለዚህ ማንም አስተዳዳሪ ሊያነበው አይችልም። የማዕከሉን አስተዳዳሪ በአንድ መሣሪያ እንዲገባ ይጠይቁ።"
+    "noAdminReader": "ይህን ጽሑፍ ማስቀመጥ አይቻልም፦ የዚህ ማዕከል አስተዳዳሪ የተመዘገበ መሣሪያ የለውም፣ ስለዚህ ማንም አስተዳዳሪ ሊያነበው አይችልም። የማዕከሉን አስተዳዳሪ በአንድ መሣሪያ እንዲገባ ይጠይቁ።",
+    "askToLeave": "ለመውጣት ጠይቅ",
+    "askedToLeave": "ከ {{shift}} ለመውጣት ተጠይቋል",
+    "keepAppOpen": "በፈረቃ ላይ ለመቆየት Llamenos ክፍት ይሁን። መተግበሪያው ለረጅም ጊዜ ከተዘጋ ወይም ከቆመ የፈረቃ መግቢያዎ ያበቃል።"
   },
   "shortcuts": {
     "answerCall": "ጥሪ መልስ",
@@ -2855,7 +2859,9 @@
     },
     "validationErrors": "Please fix the errors above before submitting.",
     "bodyHint": "Describe the incident in detail...",
-    "closeConfirmMessage": "Are you sure you want to close this report? This cannot be undone."
+    "closeConfirmMessage": "Are you sure you want to close this report? This cannot be undone.",
+    "titleNotEncrypted": "ርዕሱ አልተመሰጠረም። ስሞችን እና ማንንም ሊለዩ የሚችሉ ሌሎች ዝርዝሮችን አያስገቡ።",
+    "typesLoadFailed": "የሪፖርት አማራጮችን መጫን አልተቻለም፦ {{reason}}"
   },
   "hubOnboarding": {
     "channelSms": "SMS",
@@ -3898,9 +3904,6 @@
     "converted": "Converted to entity",
     "convertError": "Failed to convert report",
     "convertToEntity": "Convert to Entity",
-    "statusReviewing": "Reviewing",
-    "statusConverted": "Converted",
-    "statusDismissed": "Dismissed",
     "noReportsHint": "No reports match this filter.",
     "reportDetail": "Report Detail",
     "filter": "Filter",

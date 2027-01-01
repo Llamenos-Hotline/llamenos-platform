@@ -395,6 +395,7 @@
     "recording": "ضبط",
     "reportSpam": "گزارش هرزنامه",
     "resume": "ادامه",
+    "spamFailed": "ارسال گزارش هرزنامه ممکن نشد. دوباره تلاش کنید.",
     "transcription": "رونویسی",
     "transferToVoicemail": "انتقال به پیام صوتی",
     "unknown": "شماره ناشناس",
@@ -1571,8 +1572,8 @@
       "statusApproved": "Approved",
       "statusDenied": "Denied",
       "title": "Shift Requests",
-      "typeJoin": "Join request",
-      "typeLeave": "Leave request"
+      "typeJoin": "درخواست پیوستن",
+      "typeLeave": "درخواست خروج"
     },
     "ringGroups": {
       "addMembers": "Add Members",
@@ -1627,7 +1628,10 @@
     "clockOutMessage": "دیگر تماس‌های ورودی را دریافت نخواهید کرد.",
     "deleteConfirmTitle": "این شیفت حذف شود؟",
     "deleteConfirmMessage": "داوطلبان این شیفت در ساعات آن دیگر تماسی دریافت نخواهند کرد. اگر شیفت دیگری این ساعات را پوشش ندهد، تماس‌ها به گروه پشتیبان می‌روند یا اگر گروهی تعیین نشده باشد بی‌پاسخ می‌مانند. این کار قابل بازگشت نیست.",
-    "noAdminReader": "ذخیره این متن ممکن نیست: هیچ مدیری در این مرکز دستگاه ثبت‌شده‌ای ندارد، بنابراین هیچ مدیری هرگز نمی‌تواند آن را بخواند. از یکی از مدیران مرکز بخواهید روی یک دستگاه وارد شود."
+    "noAdminReader": "ذخیره این متن ممکن نیست: هیچ مدیری در این مرکز دستگاه ثبت‌شده‌ای ندارد، بنابراین هیچ مدیری هرگز نمی‌تواند آن را بخواند. از یکی از مدیران مرکز بخواهید روی یک دستگاه وارد شود.",
+    "askToLeave": "درخواست خروج",
+    "askedToLeave": "درخواست خروج از {{shift}} ثبت شد",
+    "keepAppOpen": "برای ماندن در شیفت، Llamenos را باز نگه دارید. اگر برنامه بسته یا متوقف بماند، ورود شما به شیفت پایان می‌یابد."
   },
   "shortcuts": {
     "answerCall": "پاسخ به تماس",
@@ -2062,7 +2066,9 @@
     },
     "validationErrors": "Please fix the errors above before submitting.",
     "bodyHint": "رویداد را با جزئیات شرح دهید...",
-    "closeConfirmMessage": "آیا مطمئن هستید که می‌خواهید این گزارش را ببندید؟ این کار قابل بازگشت نیست."
+    "closeConfirmMessage": "آیا مطمئن هستید که می‌خواهید این گزارش را ببندید؟ این کار قابل بازگشت نیست.",
+    "titleNotEncrypted": "عنوان رمزگذاری نمی‌شود. نام‌ها یا جزئیات دیگری را که می‌تواند کسی را شناسایی کند ننویسید.",
+    "typesLoadFailed": "گزینه‌های گزارش بارگیری نشد: {{reason}}"
   },
   "help": {
     "adminAuditDetail": "Every action is logged in a tamper-evident chain. View who answered calls, created notes, and made changes. The hash chain ensures logs cannot be modified after the fact.",
@@ -3071,9 +3077,6 @@
     "converted": "Converted to entity",
     "convertError": "Failed to convert report",
     "convertToEntity": "Convert to Entity",
-    "statusReviewing": "Reviewing",
-    "statusConverted": "Converted",
-    "statusDismissed": "Dismissed",
     "noReportsHint": "No reports match this filter.",
     "reportDetail": "Report Detail",
     "filter": "Filter",

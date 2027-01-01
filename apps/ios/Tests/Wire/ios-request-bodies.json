@@ -52,8 +52,29 @@
         "endTime",
         "days",
         "ringGroupId",
-        "userPubkeys"
+        "addUserPubkeys",
+        "removeUserPubkeys"
       ]
+    },
+    {
+      "id": "createShiftJoinRequest",
+      "method": "POST",
+      "path": "/api/hubs/:hubId/shifts/requests",
+      "module": "@protocol/schemas/shift-request",
+      "schema": "createShiftJoinRequestBodySchema",
+      "swiftType": "CreateShiftJoinRequestBody",
+      "callSite": "apps/ios/Sources/ViewModels/ShiftsViewModel.swift",
+      "optionalKeys": []
+    },
+    {
+      "id": "updateAvailability",
+      "method": "PATCH",
+      "path": "/api/auth/me/availability",
+      "module": "@protocol/schemas/auth",
+      "schema": "availabilityBodySchema",
+      "swiftType": "AvailabilityBody",
+      "callSite": "apps/ios/Sources/Services/ShiftClockService.swift",
+      "optionalKeys": []
     },
     {
       "id": "createNote",
@@ -142,9 +163,23 @@
       "path": "/api/reports/:id/assign",
       "module": "@protocol/schemas/reports",
       "schema": "assignReportBodySchema",
-      "swiftType": "ReportAssignRequest",
+      "swiftType": "AssignReportBody",
       "callSite": "apps/ios/Sources/ViewModels/ReportsViewModel.swift",
       "optionalKeys": []
+    },
+    {
+      "id": "convertFromReport",
+      "method": "POST",
+      "path": "/api/records/convert-from-report",
+      "module": "@protocol/schemas/records",
+      "schema": "convertFromReportBodySchema",
+      "swiftType": "ConvertFromReportBody",
+      "callSite": "apps/ios/Sources/ViewModels/TriageViewModel.swift",
+      "optionalKeys": [
+        "additionalFields",
+        "encryptedSummary",
+        "summaryEnvelopes"
+      ]
     },
     {
       "id": "updateRecord",
@@ -276,28 +311,52 @@
     },
     "updateShift": {
       "wire": {
+        "addUserPubkeys": [
+          "abababababababababababababababababababababababababababababababab"
+        ],
         "days": [
           1,
           2
         ],
         "encryptedName": "Nights",
         "endTime": "06:00",
-        "startTime": "22:00",
-        "userPubkeys": [
-          "abababababababababababababababababababababababababababababababab"
-        ]
+        "removeUserPubkeys": [
+          "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"
+        ],
+        "startTime": "22:00"
       },
       "legacySnakeCase": {
+        "add_user_pubkeys": [
+          "abababababababababababababababababababababababababababababababab"
+        ],
         "days": [
           1,
           2
         ],
         "encrypted_name": "Nights",
         "end_time": "06:00",
-        "start_time": "22:00",
-        "user_pubkeys": [
-          "abababababababababababababababababababababababababababababababab"
-        ]
+        "remove_user_pubkeys": [
+          "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"
+        ],
+        "start_time": "22:00"
+      }
+    },
+    "createShiftJoinRequest": {
+      "wire": {
+        "shiftId": "44444444-4444-4444-8444-444444444444",
+        "type": "leave"
+      },
+      "legacySnakeCase": {
+        "shift_id": "44444444-4444-4444-8444-444444444444",
+        "type": "leave"
+      }
+    },
+    "updateAvailability": {
+      "wire": {
+        "onBreak": true
+      },
+      "legacySnakeCase": {
+        "on_break": true
       }
     },
     "createNote": {
@@ -530,6 +589,34 @@
       },
       "wire": {
         "assignedTo": "abababababababababababababababababababababababababababababababab"
+      }
+    },
+    "convertFromReport": {
+      "legacySnakeCase": {
+        "additional_fields": {},
+        "encrypted_summary": "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90",
+        "entity_type_id": "44444444-4444-4444-8444-444444444444",
+        "report_id": "55555555-5555-4555-8555-555555555555",
+        "summary_envelopes": [
+          {
+            "ct": "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90",
+            "enc": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+            "pubkey": "abababababababababababababababababababababababababababababababab"
+          }
+        ]
+      },
+      "wire": {
+        "additionalFields": {},
+        "encryptedSummary": "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90",
+        "entityTypeId": "44444444-4444-4444-8444-444444444444",
+        "reportId": "55555555-5555-4555-8555-555555555555",
+        "summaryEnvelopes": [
+          {
+            "ct": "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90",
+            "enc": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+            "pubkey": "abababababababababababababababababababababababababababababababab"
+          }
+        ]
       }
     },
     "updateRecord": {

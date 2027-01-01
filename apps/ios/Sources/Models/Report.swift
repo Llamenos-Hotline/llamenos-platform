@@ -79,32 +79,6 @@ extension ReportConversation {
     }
 }
 
-// MARK: - CreateReportRequest
-
-/// Request body for `POST /api/reports`.
-struct CreateReportRequest: Encodable, Sendable {
-    let title: String
-    let category: String?
-    let encryptedContent: String
-    let authorEnvelope: KeyEnvelope
-    let adminEnvelopes: [RecipientEnvelope]
-}
-
-// ReportCategoriesResponse is defined in the generated Types.swift (protocol codegen).
-// No hand-written definition needed — shape is identical: `categories: [String]`.
-
-// MARK: - ReportAssignRequest
-
-/// Request body for `POST /api/reports/:id/assign`.
-struct ReportAssignRequest: Encodable, Sendable {
-    /// #1633: `assignReportBodySchema` names this `assignedTo`, and requires it.
-    /// It was `assignTo` here — a key the schema does not declare.
-    let assignedTo: String
-}
-
-// MARK: - ReportUpdateRequest
-
-/// Request body for `PATCH /api/reports/:id`.
-struct ReportUpdateRequest: Encodable, Sendable {
-    let status: String
-}
+// MARK: - Requests and responses
+// `CreateReportBody`, `AssignReportBody`, `UpdateReportBody` and
+// `ReportCategoriesResponse` are generated from packages/protocol/schemas/reports.ts.

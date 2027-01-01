@@ -427,7 +427,7 @@ class DashboardViewModel @Inject constructor(
                 _uiState.update { it.copy(isReportingSpam = false) }
             } catch (e: Exception) {
                 _uiState.update {
-                    it.copy(isReportingSpam = false, errorRes = R.string.call_actions_ban_failed, errorDetail = e.failureMessage(e::class.java.simpleName))
+                    it.copy(isReportingSpam = false, errorRes = R.string.calls_spam_failed, errorDetail = e.failureMessage(e::class.java.simpleName))
                 }
             }
         }

@@ -8,7 +8,8 @@ struct DashboardView: View {
     @Environment(Router.self) private var router
     @Environment(HubContext.self) private var hubContext
     @State private var viewModelBox = ViewModelBox<DashboardViewModel>()
-    @State private var quickActionDestination: QuickActionDestination?
+    /// The open screen that has a `NavigationStack` of its own (`hasOwnStack`).
+    @State private var ownStackDestination: QuickActionDestination?
     /// The call a note is being written for, while the note editor is open.
     @State private var noteCall: CallReference?
 
@@ -122,24 +123,8 @@ struct DashboardView: View {
                 .padding(.vertical, 10)
                 .background(.bar)
             }
-            .navigationDestination(item: $quickActionDestination) { destination in
-                switch destination {
-                case .reports:
-                    ReportsView()
-                case .cases:
-                    CaseListView()
-                case .contacts:
-                    ContactsView()
-                case .blasts:
-                    BlastsView()
-                case .help:
-                    HelpView()
-                case .triage:
-                    TriageListView()
-                case .callHistory:
-                    CallHistoryView()
-                }
-            }
+            .navigationDestination(for: QuickActionDestination.self) { quickActionScreen($0) }
+            .navigationDestination(item: $ownStackDestination) { quickActionScreen($0) }
             // Keyed on the hubs the dashboard reads, not only the active one: shift state and
             // calls come from every member hub, and the member list arrives after launch.
             .task(id: vm.callHubIds) {
@@ -183,6 +168,8 @@ struct DashboardView: View {
                                 .foregroundStyle(Color.brandMutedForeground)
                                 .accessibilityIdentifier("shift-readiness-explanation")
                         }
+
+                        if vm.inAppCallsUnavailable { InAppCallsUnavailableNotice() }
 
                         if vm.readiness?.isRingTarget == true {
                             Text(vm.elapsedTimeDisplay)
@@ -334,34 +321,73 @@ struct DashboardView: View {
             .map { $0.action }
     }
 
+    @ViewBuilder
+    private func quickActionScreen(_ destination: QuickActionDestination) -> some View {
+        switch destination {
+        case .reports:
+            ReportsView()
+        case .cases:
+            CaseListView()
+        case .contacts:
+            ContactsView()
+        case .blasts:
+            BlastsView()
+        case .help:
+            HelpView()
+        case .triage:
+            TriageListView()
+        case .callHistory:
+            CallHistoryView()
+        }
+    }
+
+    /// A card that opens `destination`.
+    ///
+    /// The screen is pushed as a value, like the rows inside it. Pushed by an item binding, it
+    /// was pushed again on top of every row opened from it, so no report, triage report or
+    /// contact could be opened from here. A screen with a stack of its own is the reverse:
+    /// pushed as a value it never appears, and it pushes its rows on its own stack.
+    @ViewBuilder
     private func quickActionCard(title: String, icon: String, destination: QuickActionDestination, accessibilityID: String) -> some View {
-        Button {
-            quickActionDestination = destination
-        } label: {
-            VStack(spacing: 8) {
-                Image(systemName: icon)
-                    .font(.title2)
-                    .foregroundStyle(Color.brandPrimary)
-                Text(title)
-                    .font(.brand(.caption))
-                    .fontWeight(.medium)
-                    .foregroundStyle(Color.brandForeground)
+        Group {
+            if destination.hasOwnStack {
+                Button {
+                    ownStackDestination = destination
+                } label: {
+                    quickActionLabel(title: title, icon: icon)
+                }
+            } else {
+                NavigationLink(value: destination) {
+                    quickActionLabel(title: title, icon: icon)
+                }
             }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 16)
-            .padding(.horizontal, 16)
-            .background(
-                RoundedRectangle(cornerRadius: 12)
-                    .fill(Color.brandCard)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 12)
-                    .stroke(Color.brandBorder, lineWidth: 1)
-            )
-            .shadow(color: .black.opacity(0.04), radius: 2, y: 1)
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier(accessibilityID)
+    }
+
+    private func quickActionLabel(title: String, icon: String) -> some View {
+        VStack(spacing: 8) {
+            Image(systemName: icon)
+                .font(.title2)
+                .foregroundStyle(Color.brandPrimary)
+            Text(title)
+                .font(.brand(.caption))
+                .fontWeight(.medium)
+                .foregroundStyle(Color.brandForeground)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 16)
+        .padding(.horizontal, 16)
+        .background(
+            RoundedRectangle(cornerRadius: 12)
+                .fill(Color.brandCard)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 12)
+                .stroke(Color.brandBorder, lineWidth: 1)
+        )
+        .shadow(color: .black.opacity(0.04), radius: 2, y: 1)
     }
 
     // MARK: - Identity & Connection Strip
@@ -479,6 +505,14 @@ struct DashboardView: View {
         case help
         case triage
         case callHistory
+
+        /// Whether the screen's body is a `NavigationStack`.
+        var hasOwnStack: Bool {
+            switch self {
+            case .cases, .callHistory: return true
+            case .reports, .contacts, .blasts, .help, .triage: return false
+            }
+        }
     }
 
     // MARK: - Shift Status Badge

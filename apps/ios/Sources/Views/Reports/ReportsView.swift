@@ -25,6 +25,11 @@ struct ReportsView: View {
                 reportsList(vm: vm)
             }
         }
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if let error = vm.formOptionsError {
+                formOptionsErrorBanner(error, vm: vm)
+            }
+        }
         .navigationTitle(NSLocalizedString("reports_title", comment: "Reports"))
         .navigationBarTitleDisplayMode(.large)
         .toolbar {
@@ -46,15 +51,8 @@ struct ReportsView: View {
             ReportCreateView(
                 categories: vm.categories,
                 onSave: { title, category, body in
-                    let success = await vm.createReport(
-                        title: title,
-                        category: category,
-                        body: body
-                    )
-                    if success {
-                        vm.showCreateSheet = false
-                    }
-                    return success
+                    try await vm.createReport(title: title, category: category, body: body)
+                    vm.showCreateSheet = false
                 }
             )
         }
@@ -76,8 +74,8 @@ struct ReportsView: View {
             TypedReportCreateView(
                 reportType: reportType,
                 onSubmit: { title, fieldValues in
-                    await vm.createTypedReport(
-                        reportTypeId: reportType.id,
+                    try await vm.createTypedReport(
+                        reportType: reportType,
                         title: title,
                         fieldValues: fieldValues
                     )
@@ -289,6 +287,26 @@ struct ReportsView: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("reports-error")
+    }
+
+    // MARK: - Form Options Error
+
+    private func formOptionsErrorBanner(_ error: String, vm: ReportsViewModel) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .foregroundStyle(Color.brandDestructive)
+            Text(error)
+                .font(.brand(.footnote))
+                .accessibilityIdentifier("report-types-error")
+            Spacer()
+            Button(NSLocalizedString("retry", comment: "Retry")) {
+                Task { await vm.fetchFormOptions() }
+            }
+            .buttonStyle(.bordered)
+            .accessibilityIdentifier("report-types-retry")
+        }
+        .padding(12)
+        .background(Color.brandCard)
     }
 
     // MARK: - ViewModel Resolution

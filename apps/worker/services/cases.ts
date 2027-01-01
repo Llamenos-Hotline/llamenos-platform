@@ -1950,6 +1950,8 @@ export class CasesService {
     reportId: string
     entityTypeId: string
     additionalFields: Record<string, unknown>
+    encryptedSummary?: string
+    summaryEnvelopes?: CreateRecordBody['summaryEnvelopes']
     hubId: string
     createdBy: string
     caseNumber?: string
@@ -1972,7 +1974,7 @@ export class CasesService {
       }
       const report = reportRows[0]
 
-      // 2. Create entity record (server-side skeleton — client updates with encrypted content via PATCH)
+      // 2. Create the entity record with the summary the client sealed
       const [newRecord] = await tx
         .insert(caseRecords)
         .values({
@@ -1981,7 +1983,8 @@ export class CasesService {
           caseNumber: caseNumber ?? null,
           assignedTo: [],
           blindIndexes: {},
-          summaryEnvelopes: [],
+          encryptedSummary: params.encryptedSummary,
+          summaryEnvelopes: params.summaryEnvelopes ?? [],
           contactCount: 0,
           interactionCount: 0,
           fileCount: 0,

@@ -426,6 +426,98 @@ struct LinphoneServiceCoreTests {
         #expect(svc.registrationForTesting(hubId: "hub-uuid-001") == nil)
     }
 
+    // MARK: - Hubs that share one SIP identity (#4355 review)
+
+    /// The server issues one credential per volunteer, so two hubs are one SIP identity. Losing
+    /// one hub must leave the account, and the credential it answers challenges with, to the other.
+    @Test func losingOneHubLeavesTheIdentityRegisteredForTheOther() throws {
+        let svc = LinphoneService()
+        try svc.initialize(hubContext: HubContext())
+        defer { svc.shutdown() }
+        let token = try SipTokenFixture.token()
+        try svc.registerHubAccount(hubId: "hub-A", sipParams: token)
+        try svc.registerHubAccount(hubId: "hub-B", sipParams: token)
+        #expect(svc.coreConfigurationForTesting()?.accountCount == 1, "two would ring this device twice")
+
+        svc.unregisterHubAccount(hubId: "hub-A")
+
+        #expect(!svc.isRegistered(hubId: "hub-A"))
+        #expect(svc.isRegistered(hubId: "hub-B"))
+        #expect(svc.coreConfigurationForTesting()?.accountCount == 1)
+        let kept = try #require(svc.registrationForTesting(hubId: "hub-B"))
+        #expect(kept.hasAuthInfo, "without it the next REGISTER is answered 401")
+        #expect(kept.hasTurnAuthInfo)
+        #expect(kept.registerEnabled)
+
+        svc.unregisterHubAccount(hubId: "hub-B")
+        #expect(svc.coreConfigurationForTesting()?.accountCount == 0)
+        let left = svc.authInfoUsernamesForTesting
+        #expect(left.isEmpty, "a credential outlived the last clock-out: \(left)")
+    }
+
+    /// Each token carries a new relay credential, so the second hub's differs from the first's.
+    @Test func aNewCredentialForTheSameIdentityIsAppliedToItsOneAccount() throws {
+        let svc = LinphoneService()
+        try svc.initialize(hubContext: HubContext())
+        defer { svc.shutdown() }
+        let first = try SipTokenFixture.token()
+        let relay = try #require(first.sip.iceServers.first { $0.isTurnRelay })
+        let later = Self.token(first, iceServers: [
+            SipIceServer(url: relay.url, username: "2000000000:\(first.sip.username)", credential: "later"),
+        ])
+        try svc.registerHubAccount(hubId: "hub-A", sipParams: first)
+
+        try svc.registerHubAccount(hubId: "hub-B", sipParams: later)
+
+        #expect(svc.coreConfigurationForTesting()?.accountCount == 1)
+        for hubId in ["hub-A", "hub-B"] {
+            let applied = try #require(svc.registrationForTesting(hubId: hubId))
+            #expect(applied.hasAuthInfo)
+            #expect(applied.hasTurnAuthInfo)
+            #expect(applied.turnEnabled)
+            #expect(applied.udpTurnTransportEnabled)
+            #expect(applied.stunServerUsername == "2000000000:\(first.sip.username)")
+        }
+        let held = svc.authInfoUsernamesForTesting.sorted()
+        #expect(
+            held == ["2000000000:\(first.sip.username)", first.sip.username],
+            "the replaced relay credential is still held, or the new one is not: \(held)"
+        )
+    }
+
+    @Test func aHubThatMovesToAnotherIdentityLeavesTheFirstToTheOthers() throws {
+        let svc = LinphoneService()
+        try svc.initialize(hubContext: HubContext())
+        defer { svc.shutdown() }
+        let first = try SipTokenFixture.token()
+        try svc.registerHubAccount(hubId: "hub-A", sipParams: first)
+        try svc.registerHubAccount(hubId: "hub-B", sipParams: first)
+
+        try svc.registerHubAccount(hubId: "hub-A", sipParams: Self.token(first, username: "vol_other"))
+
+        #expect(svc.coreConfigurationForTesting()?.accountCount == 2)
+        #expect(svc.registrationForTesting(hubId: "hub-A")?.identityAddress == "sip:vol_other@\(first.sip.domain)")
+        #expect(svc.registrationForTesting(hubId: "hub-B")?.identityAddress == "sip:\(first.sip.username)@\(first.sip.domain)")
+    }
+
+    /// The recorded token with one part changed.
+    private static func token(
+        _ token: SipTokenResponse, username: String? = nil, iceServers: [SipIceServer]? = nil
+    ) -> SipTokenResponse {
+        SipTokenResponse(
+            provider: token.provider,
+            sip: SipAccountParams(
+                domain: token.sip.domain,
+                transport: token.sip.transport,
+                username: username ?? token.sip.username,
+                password: token.sip.password,
+                mediaEncryption: token.sip.mediaEncryption,
+                iceServers: iceServers ?? token.sip.iceServers,
+                tlsTrustAnchorPem: token.sip.tlsTrustAnchorPem
+            )
+        )
+    }
+
     // MARK: - Removing the identity (#4295)
 
     @Test func shutdownForgetsEveryAccountCredentialAndCall() throws {

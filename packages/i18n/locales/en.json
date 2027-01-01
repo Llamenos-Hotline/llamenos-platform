@@ -795,6 +795,7 @@
     "recording": "Recording",
     "reportSpam": "Report as Spam",
     "resume": "Resume",
+    "spamFailed": "Couldn't send the spam report. Try again.",
     "transcription": "Transcription",
     "transferToVoicemail": "Send to Voicemail",
     "unknown": "Unknown Number",
@@ -3286,7 +3287,9 @@
     "untitled": "Untitled Report",
     "validationErrors": "Please fix the errors above before submitting.",
     "bodyHint": "Describe the incident in detail...",
-    "closeConfirmMessage": "Are you sure you want to close this report? This cannot be undone."
+    "closeConfirmMessage": "Are you sure you want to close this report? This cannot be undone.",
+    "titleNotEncrypted": "The title is not encrypted. Leave out names and other details that could identify anyone.",
+    "typesLoadFailed": "Couldn't load report options: {{reason}}"
   },
   "reportLinks": {
     "alreadyLinked": "This report is already linked to this case.",
@@ -4049,7 +4052,10 @@
     "clockOutMessage": "You will stop receiving incoming calls.",
     "deleteConfirmTitle": "Delete this shift?",
     "deleteConfirmMessage": "Volunteers on this shift will stop receiving calls during its hours. Unless another shift covers those hours, calls will go to the fallback group, or go unanswered if none is set. This cannot be undone.",
-    "noAdminReader": "Cannot save this text: no admin of this hub has a registered device, so no admin could ever read it. Ask a hub administrator to sign in on a device."
+    "noAdminReader": "Cannot save this text: no admin of this hub has a registered device, so no admin could ever read it. Ask a hub administrator to sign in on a device.",
+    "askToLeave": "Ask to Leave",
+    "askedToLeave": "Asked to leave {{shift}}",
+    "keepAppOpen": "Keep Llamenos open to stay on shift. Your clock-in ends if the app stays closed or suspended."
   },
   "shortcuts": {
     "answerCall": "Answer call",
@@ -4503,9 +4509,6 @@
     "converted": "Converted to entity",
     "convertError": "Failed to convert report",
     "convertToEntity": "Convert to Entity",
-    "statusReviewing": "Reviewing",
-    "statusConverted": "Converted",
-    "statusDismissed": "Dismissed",
     "noReportsHint": "No reports match this filter.",
     "reportDetail": "Report Detail",
     "filter": "Filter",

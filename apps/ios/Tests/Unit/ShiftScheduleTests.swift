@@ -7,6 +7,7 @@ final class ShiftDraftTests: XCTestCase {
 
     private let shift = Shift(
         createdAt: "2026-01-01T00:00:00.000Z",
+        createdBy: "cc",
         days: [1, 3],
         encryptedName: "Evenings",
         endTime: "23:00",
@@ -58,17 +59,38 @@ final class ShiftDraftTests: XCTestCase {
         XCTAssertNil(body.encryptedName)
         XCTAssertNil(body.endTime)
         XCTAssertNil(body.days)
-        XCTAssertNil(body.userPubkeys, "an untouched roster must not be written back")
+        XCTAssertNil(body.addUserPubkeys, "an untouched roster must not be written back")
+        XCTAssertNil(body.removeUserPubkeys)
         XCTAssertNil(body.ringGroupID, "the editor never changes the ring group")
     }
 
-    func testRemovingEveryVolunteerSendsAnEmptyRosterNotAnOmittedOne() throws {
+    /// A whole roster written back from the copy the editor opened with would undo a
+    /// change made meanwhile; the difference does not.
+    func testARosterEditNamesOnlyWhoJoinedAndWhoLeft() throws {
+        var draft = ShiftDraft(shift)
+        draft.userPubkeys = ["aa", "dd"]
+
+        let body = try XCTUnwrap(draft.updateBody(from: shift))
+
+        XCTAssertEqual(body.addUserPubkeys, ["dd"])
+        XCTAssertEqual(body.removeUserPubkeys, ["bb"])
+    }
+
+    func testRemovingEveryVolunteerNamesThemAll() throws {
         var draft = ShiftDraft(shift)
         draft.userPubkeys = []
 
         let body = try XCTUnwrap(draft.updateBody(from: shift))
 
-        XCTAssertEqual(body.userPubkeys, [])
+        XCTAssertNil(body.addUserPubkeys)
+        XCTAssertEqual(body.removeUserPubkeys, ["aa", "bb"])
+    }
+
+    func testOnlyTheCreatorOrAShiftManagerMayChangeAShift() {
+        XCTAssertTrue(shift.mayBeChanged(by: "cc", holdsManage: false))
+        XCTAssertFalse(shift.mayBeChanged(by: "aa", holdsManage: false), "being on the roster is not enough")
+        XCTAssertTrue(shift.mayBeChanged(by: "aa", holdsManage: true))
+        XCTAssertFalse(shift.mayBeChanged(by: nil, holdsManage: false))
     }
 
     /// Every minute of the day survives the trip through the picker's `Date`.
@@ -90,6 +112,7 @@ final class ShiftScheduleRequestTests: XCTestCase {
     private let hubId = "hub-1"
     private let shift = Shift(
         createdAt: "2026-01-01T00:00:00.000Z",
+        createdBy: nil,
         days: [1],
         encryptedName: "Days",
         endTime: "17:00",
@@ -159,6 +182,40 @@ final class ShiftScheduleRequestTests: XCTestCase {
 
         await viewModel.deleteShift(id: "shift-1", confirmed: .mintedForTesting(.shift, "shift-1"))
         XCTAssertEqual(writes, ["DELETE /api/hubs/hub-1/shifts/shift-1"])
+    }
+
+    // MARK: - A hub change while a read is in flight
+
+    private static let scheduleBody = #"{"shifts":[{"id":"shift-9","encryptedName":"Days","startTime":"09:00","endTime":"17:00","days":[1],"userPubkeys":[],"createdAt":"2026-01-01T00:00:00.000Z","createdBy":null,"ringGroupId":null}]}"#
+    private static let usersBody = #"{"users":[{"pubkey":"aa","name":"Ana","phone":"","roles":[],"active":true,"createdAt":"2026-01-01T00:00:00.000Z"},{"pubkey":"bb","name":"Bo","phone":"","roles":[],"active":false,"createdAt":"2026-01-01T00:00:00.000Z"}]}"#
+
+    func testAScheduleOrMemberListThatArrivesAfterTheHubChangedIsDropped() async {
+        let (viewModel, hubContext) = makeViewModel()
+        defer { hubContext.clearActiveHub() }
+        var switchHubMidFlight = false
+        MockURLProtocol.requestHandler = { request in
+            if switchHubMidFlight { hubContext.setActiveHub("hub-2") }
+            let isUsers = request.url?.path.hasSuffix("/users") == true
+            return (200, Data((isUsers ? Self.usersBody : Self.scheduleBody).utf8))
+        }
+
+        // The control: the same answers are applied when the hub holds still.
+        hubContext.setActiveHub(hubId)
+        await viewModel.loadSchedule()
+        await viewModel.loadUsers()
+        XCTAssertEqual(viewModel.shifts.map(\.id), ["shift-9"])
+        XCTAssertEqual(viewModel.users.map(\.pubkey), ["aa"], "pickers offer active members")
+        XCTAssertEqual(viewModel.memberNames["bb"], "Bo", "a deactivated member's request is still named")
+
+        switchHubMidFlight = true
+        await viewModel.loadSchedule()
+        XCTAssertEqual(viewModel.shifts.map(\.id), [], "hub 1's schedule must not show under hub 2")
+        XCTAssertEqual(viewModel.memberNames, [:])
+
+        hubContext.setActiveHub(hubId)
+        await viewModel.loadUsers()
+        XCTAssertEqual(viewModel.users.map(\.pubkey), [], "hub 1's members must not be offered in hub 2")
+        XCTAssertNil(viewModel.errorMessage)
     }
 
     // MARK: - Helpers

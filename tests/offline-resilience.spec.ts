@@ -39,7 +39,7 @@ test.describe('Offline Resilience', () => {
 
   test('a queued write survives a reload, sealed for this device', async ({ page, consoleWatch }) => {
     // After the reload the app replays the queue on its first successful
-    // request; the probe route does not exist, so the write stays queued.
+    // request; the probe route does not exist, so the write is kept as refused.
     consoleWatch.expect({
       message: /^Failed to load resource: the server responded with a status of 404 \(Not Found\)$/,
       source: /\/api\/offline-queue-probe(\?|$)/,

@@ -395,6 +395,7 @@
     "recording": "Запис",
     "reportSpam": "Позначити як спам",
     "resume": "Повернутися",
+    "spamFailed": "Не вдалося надіслати скаргу на спам. Спробуйте ще раз.",
     "transcription": "Транскрипція",
     "transferToVoicemail": "Перевести на голосову пошту",
     "unknown": "Невідомий номер",
@@ -1601,8 +1602,8 @@
       "statusApproved": "Approved",
       "statusDenied": "Denied",
       "title": "Shift Requests",
-      "typeJoin": "Join request",
-      "typeLeave": "Leave request"
+      "typeJoin": "Запит на участь",
+      "typeLeave": "Запит на вихід"
     },
     "active": {
       "empty": "No volunteers currently clocked in",
@@ -1627,7 +1628,10 @@
     "clockOutMessage": "Ви перестанете отримувати вхідні дзвінки.",
     "deleteConfirmTitle": "Видалити цю зміну?",
     "deleteConfirmMessage": "Волонтери цієї зміни перестануть отримувати дзвінки в її години. Якщо ці години не покриває інша зміна, дзвінки підуть до резервної групи або залишаться без відповіді, якщо її не задано. Цю дію неможливо скасувати.",
-    "noAdminReader": "Неможливо зберегти цей текст: жоден адміністратор цього хабу не має зареєстрованого пристрою, тож жоден адміністратор ніколи не зможе його прочитати. Попросіть адміністратора хабу увійти на пристрої."
+    "noAdminReader": "Неможливо зберегти цей текст: жоден адміністратор цього хабу не має зареєстрованого пристрою, тож жоден адміністратор ніколи не зможе його прочитати. Попросіть адміністратора хабу увійти на пристрої.",
+    "askToLeave": "Попросити прибрати зі зміни",
+    "askedToLeave": "Надіслано запит на вихід із «{{shift}}»",
+    "keepAppOpen": "Тримайте Llamenos відкритим, щоб залишатися на зміні. Якщо застосунок довго закритий або призупинений, ваш вхід на зміну завершується."
   },
   "shortcuts": {
     "answerCall": "Відповісти на дзвінок",
@@ -2581,9 +2585,6 @@
     "converted": "Converted to entity",
     "convertError": "Failed to convert report",
     "convertToEntity": "Convert to Entity",
-    "statusReviewing": "Reviewing",
-    "statusConverted": "Converted",
-    "statusDismissed": "Dismissed",
     "noReportsHint": "No reports match this filter.",
     "reportDetail": "Report Detail",
     "filter": "Filter",
@@ -3525,7 +3526,9 @@
     },
     "validationErrors": "Please fix the errors above before submitting.",
     "bodyHint": "Детально опишіть інцидент...",
-    "closeConfirmMessage": "Ви впевнені, що хочете закрити цей звіт? Цю дію неможливо скасувати."
+    "closeConfirmMessage": "Ви впевнені, що хочете закрити цей звіт? Цю дію неможливо скасувати.",
+    "titleNotEncrypted": "Заголовок не шифрується. Не вказуйте імена та інші відомості, за якими можна впізнати людину.",
+    "typesLoadFailed": "Не вдалося завантажити параметри звіту: {{reason}}"
   },
   "notificationChannelCalls": "Дзвінки",
   "permissions": {

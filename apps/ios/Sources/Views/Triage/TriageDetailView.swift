@@ -11,7 +11,8 @@ struct TriageDetailView: View {
     @Environment(AppState.self) private var appState
     @Environment(\.dismiss) private var dismiss
 
-    @State private var showConvertConfirmation: Bool = false
+    @State private var showConvertSheet: Bool = false
+    @State private var converted: Bool = false
 
     var body: some View {
         ScrollView {
@@ -40,26 +41,20 @@ struct TriageDetailView: View {
         }
         .navigationTitle(NSLocalizedString("triage_detail_title", comment: "Triage Report"))
         .navigationBarTitleDisplayMode(.inline)
-        .alert(
-            NSLocalizedString("triage_convert_confirm_title", comment: "Convert to Case"),
-            isPresented: $showConvertConfirmation
-        ) {
-            Button(NSLocalizedString("cancel", comment: "Cancel"), role: .cancel) {}
-            Button(NSLocalizedString("triage_convert_confirm_action", comment: "Convert"), role: .none) {
-                Task {
-                    let success = await viewModel.convertToEntity(report: report, entityTypeId: "case")
-                    if success {
-                        dismiss()
-                    }
-                }
+        .sheet(isPresented: $showConvertSheet, onDismiss: leaveIfConverted) {
+            ConvertToCaseSheet(report: report, viewModel: viewModel) {
+                converted = true
+                showConvertSheet = false
             }
-        } message: {
-            Text(NSLocalizedString(
-                "triage_convert_confirm_message",
-                comment: "This will create a new case record from this report. The report will be linked to the new case."
-            ))
         }
         .accessibilityIdentifier("triage-detail-view")
+    }
+
+    /// The converted report leaves the queue, so leave its screen and reload the queue.
+    private func leaveIfConverted() {
+        guard converted else { return }
+        dismiss()
+        Task { await viewModel.refresh() }
     }
 
     // MARK: - Status Row
@@ -69,6 +64,7 @@ struct TriageDetailView: View {
             // Report status badge
             HStack(spacing: 4) {
                 Image(systemName: report.statusEnum.icon)
+                    .accessibilityHidden(true)
                     .font(.brand(.caption))
                 Text(report.statusEnum.displayName)
                     .font(.brand(.caption))
@@ -80,12 +76,14 @@ struct TriageDetailView: View {
             .background(
                 Capsule().fill(report.statusEnum.color.opacity(0.12))
             )
+            .accessibilityElement(children: .combine)
             .accessibilityIdentifier("triage-report-status")
 
             // Report type badge
             if let typeLabel = viewModel.reportTypeLabel(for: report.reportTypeId) {
                 HStack(spacing: 4) {
                     Image(systemName: "doc.text.fill")
+                        .accessibilityHidden(true)
                         .font(.brand(.caption))
                     Text(typeLabel)
                         .font(.brand(.caption))
@@ -97,6 +95,7 @@ struct TriageDetailView: View {
                 .background(
                     Capsule().fill(Color.brandPrimary.opacity(0.12))
                 )
+                .accessibilityElement(children: .combine)
                 .accessibilityIdentifier("triage-report-type")
             }
 
@@ -175,6 +174,7 @@ struct TriageDetailView: View {
             RoundedRectangle(cornerRadius: 12)
                 .stroke(Color.brandBorder, lineWidth: 1)
         )
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("triage-metadata")
     }
 
@@ -182,7 +182,7 @@ struct TriageDetailView: View {
 
     private var convertButton: some View {
         Button {
-            showConvertConfirmation = true
+            showConvertSheet = true
         } label: {
             Label(
                 NSLocalizedString("triage_convert_to_case", comment: "Convert to Case"),
@@ -195,6 +195,125 @@ struct TriageDetailView: View {
         .tint(.brandPrimary)
         .disabled(viewModel.isActionInProgress)
         .accessibilityIdentifier("triage-convert-button")
+    }
+}
+
+// MARK: - ConvertToCaseSheet
+
+/// Confirms a conversion and asks which of the hub's case types the report becomes.
+struct ConvertToCaseSheet: View {
+    let report: ReportConversation
+    let viewModel: TriageViewModel
+    let onConverted: () -> Void
+
+    @Environment(\.dismiss) private var dismiss
+
+    /// nil while loading.
+    @State private var caseTypes: [EntityType]?
+    @State private var loadError: String?
+    @State private var selectedTypeId: String?
+    @State private var convertError: String?
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    caseTypeRows
+                } header: {
+                    Text(NSLocalizedString("cases_select_type", comment: "Select Case Type"))
+                } footer: {
+                    Text(NSLocalizedString(
+                        "triage_convert_confirm_message",
+                        comment: "This will create a new case record from this report. The report will be linked to the new case."
+                    ))
+                }
+
+                if let convertError {
+                    Section {
+                        Text(convertError)
+                            .font(.brand(.footnote))
+                            .foregroundStyle(Color.brandDestructive)
+                            .accessibilityIdentifier("triage-convert-error")
+                    }
+                }
+            }
+            .navigationTitle(NSLocalizedString("triage_convert_to_case", comment: "Convert to Case"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(NSLocalizedString("cancel", comment: "Cancel")) { dismiss() }
+                        .accessibilityIdentifier("triage-convert-cancel")
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(NSLocalizedString("triage_convert_confirm_action", comment: "Convert")) {
+                        Task { await convert() }
+                    }
+                    .disabled(selectedTypeId == nil || viewModel.isActionInProgress)
+                    .accessibilityIdentifier("triage-convert-confirm")
+                }
+            }
+            .task { await loadCaseTypes() }
+        }
+    }
+
+    @ViewBuilder
+    private var caseTypeRows: some View {
+        if let loadError {
+            Text(loadError)
+                .foregroundStyle(Color.brandDestructive)
+                .accessibilityIdentifier("triage-convert-types-error")
+            Button(NSLocalizedString("retry", comment: "Retry")) {
+                Task { await loadCaseTypes() }
+            }
+        } else if let caseTypes {
+            if caseTypes.isEmpty {
+                Text(NSLocalizedString("cases_no_entity_types_hint", comment: "No case types"))
+                    .foregroundStyle(.secondary)
+                    .accessibilityIdentifier("triage-convert-no-types")
+            }
+            ForEach(caseTypes) { type in
+                Button {
+                    selectedTypeId = type.id
+                } label: {
+                    HStack {
+                        Text(type.label)
+                            .foregroundStyle(Color.brandForeground)
+                        Spacer()
+                        if selectedTypeId == type.id {
+                            Image(systemName: "checkmark")
+                                .foregroundStyle(Color.brandPrimary)
+                        }
+                    }
+                }
+                .accessibilityIdentifier("triage-convert-type-\(type.name)")
+                .accessibilityAddTraits(selectedTypeId == type.id ? .isSelected : [])
+            }
+        } else {
+            ProgressView()
+        }
+    }
+
+    private func loadCaseTypes() async {
+        loadError = nil
+        do {
+            let types = try await viewModel.fetchCaseTypes()
+            caseTypes = types
+            // A hub with exactly one case type needs no choice.
+            if types.count == 1 { selectedTypeId = types.first?.id }
+        } catch {
+            loadError = error.localizedDescription
+        }
+    }
+
+    private func convert() async {
+        guard let type = caseTypes?.first(where: { $0.id == selectedTypeId }) else { return }
+        convertError = nil
+        do {
+            try await viewModel.convertToCase(report: report, entityType: type)
+            onConverted()
+        } catch {
+            convertError = error.localizedDescription
+        }
     }
 }
 

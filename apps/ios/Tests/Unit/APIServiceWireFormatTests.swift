@@ -218,13 +218,23 @@ final class APIServiceWireFormatTests: XCTestCase {
             // PATCH /api/hubs/:hubId/shifts/:id — updateShiftBodySchema, every field optional:
             // snake_cased, the rename, hours and roster were dropped and the write still succeeded.
             ("updateShift", UpdateShiftBody(
+                addUserPubkeys: [String(repeating: "ab", count: 32)],
                 days: [1, 2],
                 encryptedName: "Nights",
                 endTime: "06:00",
+                removeUserPubkeys: [String(repeating: "cd", count: 32)],
                 ringGroupID: nil,
-                startTime: "22:00",
-                userPubkeys: [String(repeating: "ab", count: 32)]
+                startTime: "22:00"
             )),
+
+            // POST /api/hubs/:hubId/shifts/requests — createShiftJoinRequestBodySchema.
+            ("createShiftJoinRequest", CreateShiftJoinRequestBody(
+                shiftID: "44444444-4444-4444-8444-444444444444",
+                type: .leave
+            )),
+
+            // PATCH /api/auth/me/availability — availabilityBodySchema (start or end a break).
+            ("updateAvailability", AvailabilityBody(onBreak: true)),
 
             // POST /api/notes — createNoteBodySchema. authorEnvelope and adminEnvelopes
             // are `.optional()`: snake_cased, they were dropped rather than rejected.
@@ -305,7 +315,17 @@ final class APIServiceWireFormatTests: XCTestCase {
             )),
 
             // POST /api/reports/:id/assign — assignReportBodySchema requires `assignedTo`.
-            ("assignReport", ReportAssignRequest(assignedTo: Self.pubkey)),
+            ("assignReport", AssignReportBody(assignedTo: Self.pubkey)),
+
+            // POST /api/records/convert-from-report — convertFromReportBodySchema needs the
+            // report, the id of the case type the user picked, and the sealed summary.
+            ("convertFromReport", ConvertFromReportBody(
+                additionalFields: [:],
+                encryptedSummary: Self.ct,
+                entityTypeID: "44444444-4444-4444-8444-444444444444",
+                reportID: "55555555-5555-4555-8555-555555555555",
+                summaryEnvelopes: [Self.admin]
+            )),
 
             // PATCH /api/records/:id — updateRecordBodySchema is `.partial()` and strict.
             // A status change re-seals the summary; the server is told only that one

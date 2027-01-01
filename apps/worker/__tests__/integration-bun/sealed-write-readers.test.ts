@@ -20,7 +20,7 @@ import { eq, inArray } from 'drizzle-orm'
 import { Hono } from 'hono'
 import '../../db/pg-array-patch'
 import { createDatabase } from '../../db'
-import { caseNumberSequences, caseRecords, contacts, devices, entityTypeDefinitions, events, hubs, users } from '../../db/schema'
+import { caseInteractions, caseNumberSequences, caseRecords, contacts, conversations, devices, entityTypeDefinitions, events, hubs, reportCases, users } from '../../db/schema'
 import { AuditService } from '../../services/audit'
 import { CasesService } from '../../services/cases'
 import { ContactsService } from '../../services/contacts'
@@ -186,6 +186,10 @@ beforeAll(async () => {
 
 afterAll(async () => {
   const hubIds = [HUB, OTHER_HUB, EMPTY_HUB]
+  const caseIds = (await db.select({ id: caseRecords.id }).from(caseRecords).where(inArray(caseRecords.hubId, hubIds))).map(r => r.id)
+  await db.delete(caseInteractions).where(inArray(caseInteractions.caseId, caseIds))
+  await db.delete(reportCases).where(inArray(reportCases.caseId, caseIds))
+  await db.delete(conversations).where(inArray(conversations.hubId, hubIds))
   await db.delete(caseRecords).where(inArray(caseRecords.hubId, hubIds))
   await db.delete(events).where(inArray(events.hubId, hubIds))
   await db.delete(contacts).where(inArray(contacts.hubId, hubIds))
@@ -252,6 +256,34 @@ describe('records', () => {
     })
     expect(res.status).toBe(422)
   })
+
+  // A case made from a report carries the converting client's sealed summary (#4323).
+  const convert = async (keys: string[]) => {
+    const [report] = await db.insert(conversations).values({
+      hubId: HUB, channelType: 'web', contactIdentifierHash: 'f1'.repeat(32), metadata: { type: 'report' },
+    }).returning()
+    return call(ADMIN, HUB, 'POST', '/records/convert-from-report', {
+      reportId: report.id, entityTypeId: typeId, encryptedSummary: 'ct', summaryEnvelopes: sealedTo(...keys),
+    })
+  }
+
+  it('accepts a conversion whose summary is sealed to a registered admin device', async () => {
+    const before = await recordCount()
+    const res = await convert([ADMIN_DEVICE])
+    expect(res.status).toBe(201)
+    expect(await recordCount()).toBe(before + 1)
+  })
+
+  for (const [label, keys] of NOT_ADMIN) {
+    it(`REFUSES (422) a conversion sealed to ${label}, storing and numbering nothing`, async () => {
+      const records = await recordCount()
+      const seq = await sequence()
+      const res = await convert(keys)
+      expect(res.status).toBe(422)
+      expect(await recordCount()).toBe(records)
+      expect(await sequence()).toEqual(seq)
+    })
+  }
 
   it('REFUSES (503) in a hub whose admin registered no device and set no escrow key', async () => {
     const res = await call(BARE_ADMIN, EMPTY_HUB, 'POST', '/records', body([ADMIN_DEVICE]))

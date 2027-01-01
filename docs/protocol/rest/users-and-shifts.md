@@ -94,13 +94,14 @@ Response: { "shifts": Shift[] }
 
 POST /api/shifts
 Permission: shifts:create
-Body: { "name", "startTime", "endTime", "days": number[], "volunteerPubkeys": string[] }
+Body: { "id": uuid, "encryptedName", "startTime", "endTime", "days": number[], "ringGroupId"?: string | null, "userPubkeys": string[] }
 Response: Shift
 
 PATCH /api/shifts/:id
 Permission: shifts:update; a shift someone else created also needs shifts:manage
-Body: partial Shift
-Response: Shift
+Body: { "encryptedName"?, "startTime"?, "endTime"?, "days"?: number[], "ringGroupId"?: string | null,
+        "addUserPubkeys"?: string[], "removeUserPubkeys"?: string[] }
+Response: Shift   // without shifts:read, "userPubkeys" and "createdBy" name the caller or nobody
 
 DELETE /api/shifts/:id
 Permission: shifts:delete; a shift someone else created also needs shifts:manage
@@ -138,6 +139,8 @@ Response: { "ok": true }
 ```
 
 Hub-scoped: All shift endpoints are also available at `/api/hubs/:hubId/shifts/*`.
+
+**Changing who is on a shift.** `PATCH` names who joins (`addUserPubkeys`) and who leaves (`removeUserPubkeys`); the server applies both to the roster as it is now, so an edit never undoes a concurrent one. The body is strict: a whole roster (`userPubkeys`) or any other unknown field is refused with 400.
 
 **Clock-in, heartbeat and who rings (#1142).** A call rings the volunteers who are *scheduled now* **and** *clocked in* to that hub (`scheduled_now ∩ clocked_in`); when that set is empty the hub's fallback group rings. A clock-in only counts while its heartbeat is fresh:
 

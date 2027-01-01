@@ -805,6 +805,7 @@
     "recording": "Recording",
     "reportSpam": "Пожаловаться на спам",
     "resume": "Продолжить",
+    "spamFailed": "Не удалось отправить жалобу на спам. Попробуйте ещё раз.",
     "transcription": "Transcription",
     "transferToVoicemail": "Перевести на голосовую почту",
     "unknown": "Неизвестный номер",
@@ -1855,7 +1856,7 @@
     "contactsSubtitle": "View caller interaction history",
     "currentShift": "Текущая смена",
     "endBreak": "Завершить перерыв",
-    "errorBreak": "Failed to update break status",
+    "errorBreak": "Не удалось обновить статус перерыва",
     "errorClockIn": "Failed to clock in",
     "errorClockOut": "Failed to clock out",
     "errorInAppCallsUnavailable": "Смена начата, но это устройство не может принимать звонки в приложении. Попробуйте начать смену снова.",
@@ -3453,7 +3454,9 @@
     "fileE2ee": "Files are encrypted before upload",
     "fileAccessDenied": "Cannot access this file",
     "bodyHint": "Подробно опишите инцидент...",
-    "closeConfirmMessage": "Вы уверены, что хотите закрыть этот отчёт? Это действие нельзя отменить."
+    "closeConfirmMessage": "Вы уверены, что хотите закрыть этот отчёт? Это действие нельзя отменить.",
+    "titleNotEncrypted": "Заголовок не шифруется. Не указывайте имена и другие сведения, по которым можно узнать человека.",
+    "typesLoadFailed": "Не удалось загрузить параметры отчёта: {{reason}}"
   },
   "reportLinks": {
     "alreadyLinked": "Этот отчёт уже привязан к этому делу.",
@@ -4175,10 +4178,10 @@
       "reject": "Reject",
       "statusApproved": "Approved",
       "statusDenied": "Denied",
-      "statusPending": "Pending",
+      "statusPending": "Ожидает",
       "title": "Shift Requests",
-      "typeJoin": "Join request",
-      "typeLeave": "Leave request"
+      "typeJoin": "Запрос на участие",
+      "typeLeave": "Запрос на выход"
     },
     "ringGroups": {
       "addMembers": "Add Members",
@@ -4199,8 +4202,8 @@
     "searchUsers": "Поиск волонтёров...",
     "selectedCount": "Выбрано: {{count}}",
     "shiftName": "Название смены",
-    "signUp": "Sign Up",
-    "signedUp": "Signed up for {{shift}}",
+    "signUp": "Записаться",
+    "signedUp": "Вы записались на {{shift}}",
     "since": "Since",
     "startTime": "Время начала",
     "startsAt": "начинается в",
@@ -4213,7 +4216,10 @@
     "clockOutMessage": "Вы перестанете получать входящие звонки.",
     "deleteConfirmTitle": "Удалить эту смену?",
     "deleteConfirmMessage": "Волонтёры этой смены перестанут получать звонки в её часы. Если эти часы не покрывает другая смена, звонки пойдут в резервную группу или останутся без ответа, если она не задана. Это действие нельзя отменить.",
-    "noAdminReader": "Невозможно сохранить этот текст: ни у одного администратора этого хаба нет зарегистрированного устройства, поэтому ни один администратор не сможет его прочитать. Попросите администратора хаба войти в систему на устройстве."
+    "noAdminReader": "Невозможно сохранить этот текст: ни у одного администратора этого хаба нет зарегистрированного устройства, поэтому ни один администратор не сможет его прочитать. Попросите администратора хаба войти в систему на устройстве.",
+    "askToLeave": "Попросить убрать из смены",
+    "askedToLeave": "Запрос на выход из «{{shift}}» отправлен",
+    "keepAppOpen": "Держите Llamenos открытым, чтобы оставаться на смене. Если приложение долго закрыто или приостановлено, ваша отметка о начале смены прекращается."
   },
   "shortcuts": {
     "answerCall": "Ответить на звонок",
@@ -4667,9 +4673,6 @@
     "converted": "Converted to entity",
     "convertError": "Failed to convert report",
     "convertToEntity": "Convert to Entity",
-    "statusReviewing": "Reviewing",
-    "statusConverted": "Converted",
-    "statusDismissed": "Dismissed",
     "noReportsHint": "No reports match this filter.",
     "reportDetail": "Report Detail",
     "filter": "Filter",

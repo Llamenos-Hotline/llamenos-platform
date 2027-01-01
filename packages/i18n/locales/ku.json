@@ -395,6 +395,7 @@
     "recording": "Tomarkirin",
     "reportSpam": "Wekî Spam Rapor Bike",
     "resume": "Bidomîne",
+    "spamFailed": "Rapora spamê nehat şandin. Dîsa biceribîne.",
     "transcription": "Transkrîpsîyon",
     "transferToVoicemail": "Bişîne Peyama Dengî",
     "unknown": "Jimareya Nenas",
@@ -1601,8 +1602,8 @@
       "statusApproved": "Approved",
       "statusDenied": "Denied",
       "title": "Shift Requests",
-      "typeJoin": "Join request",
-      "typeLeave": "Leave request"
+      "typeJoin": "Daxwaza tevlîbûnê",
+      "typeLeave": "Daxwaza derketinê"
     },
     "active": {
       "empty": "No volunteers currently clocked in",
@@ -1627,7 +1628,10 @@
     "clockOutMessage": "You will stop receiving incoming calls.",
     "deleteConfirmTitle": "Ev şift were jêbirin?",
     "deleteConfirmMessage": "Xwebexşên di vê şiftê de dê di saetên wê de bangan wernegirin. Heke şifteke din wan saetan nepêçe, bang dê biçin Koma Bêserûber, an jî heke tune be bê bersiv bimînin. Ev nayê paşve standin.",
-    "noAdminReader": "Ev nivîs nayê tomarkirin: tu rêveberê vî hubê amûrek tomarkirî nîne, ji ber vê yekê tu rêveber nikare wê bixwîne. Ji rêveberekî hubê bixwazin ku li ser amûrekê têkeve."
+    "noAdminReader": "Ev nivîs nayê tomarkirin: tu rêveberê vî hubê amûrek tomarkirî nîne, ji ber vê yekê tu rêveber nikare wê bixwîne. Ji rêveberekî hubê bixwazin ku li ser amûrekê têkeve.",
+    "askToLeave": "Daxwaza derketinê bike",
+    "askedToLeave": "Daxwaza derketina ji {{shift}} hat kirin",
+    "keepAppOpen": "Ji bo ku di şiftê de bimînî Llamenos vekirî bihêle. Heke sepan girtî an rawestandî bimîne, têketina te ya şiftê diqede."
   },
   "shortcuts": {
     "answerCall": "Bangê bersiv bide",
@@ -3307,7 +3311,9 @@
     },
     "validationErrors": "Please fix the errors above before submitting.",
     "bodyHint": "Describe the incident in detail...",
-    "closeConfirmMessage": "Are you sure you want to close this report? This cannot be undone."
+    "closeConfirmMessage": "Are you sure you want to close this report? This cannot be undone.",
+    "titleNotEncrypted": "Sernav nehatiye şîfrekirin. Navan û agahiyên din ên ku dikarin kesekî nas bikin tê de nenivîsin.",
+    "typesLoadFailed": "Vebijarkên raporê nehatin barkirin: {{reason}}"
   },
   "hubOnboarding": {
     "a2pStatus": "A2P Registration",
@@ -3697,9 +3703,6 @@
     "converted": "Converted to entity",
     "convertError": "Failed to convert report",
     "convertToEntity": "Convert to Entity",
-    "statusReviewing": "Reviewing",
-    "statusConverted": "Converted",
-    "statusDismissed": "Dismissed",
     "noReportsHint": "No reports match this filter.",
     "reportDetail": "Report Detail",
     "filter": "Filter",

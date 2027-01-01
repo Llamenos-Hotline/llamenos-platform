@@ -395,6 +395,7 @@
     "recording": "Grabación",
     "reportSpam": "Kaꞌan xa̱ꞌa̱ spam",
     "resume": "Kuaꞌan noꞌó",
+    "spamFailed": "Ñá ni̱ kúu tají reporte xa̱ꞌa̱ spam. Náku̱ún inka vuelta.",
     "transcription": "Transcripción",
     "transferToVoicemail": "Tají nu̱ú Voicemail",
     "unknown": "Número ña xíni̱",
@@ -1585,8 +1586,8 @@
       "statusApproved": "Approved",
       "statusDenied": "Denied",
       "title": "Shift Requests",
-      "typeJoin": "Join request",
-      "typeLeave": "Leave request"
+      "typeJoin": "Ndukú ki̱ꞌvi",
+      "typeLeave": "Ndukú keta"
     },
     "removeUser": "Tava {{name}}",
     "overrides": {
@@ -1627,7 +1628,10 @@
     "clockOutMessage": "You will stop receiving incoming calls.",
     "deleteConfirmTitle": "¿Xíta turno yóꞌo?",
     "deleteConfirmMessage": "Los voluntarios de este turno dejarán de recibir llamadas durante sus horas. A menos que otro turno cubra esas horas, las llamadas irán al Grupo de Respaldo, o quedarán sin respuesta si no hay ninguno. Esto no se puede deshacer.",
-    "noAdminReader": "No se puede guardar este texto: ningún administrador de este centro tiene un dispositivo registrado, por lo que ningún administrador podría leerlo nunca. Pida a un administrador del centro que inicie sesión en un dispositivo."
+    "noAdminReader": "No se puede guardar este texto: ningún administrador de este centro tiene un dispositivo registrado, por lo que ningún administrador podría leerlo nunca. Pida a un administrador del centro que inicie sesión en un dispositivo.",
+    "askToLeave": "Ndukú keeo",
+    "askedToLeave": "Ni̱ ndukú keeo nu̱ú {{shift}}",
+    "keepAppOpen": "Síso̱ Llamenos nuna̱ ña̱ kindoo ún nu̱ú tiñu. Tu nakasi app á kindee ta, ndiꞌi ña̱ ni̱ ki̱ꞌviún."
   },
   "shortcuts": {
     "answerCall": "Nakuiin llamada",
@@ -3160,7 +3164,9 @@
     },
     "validationErrors": "Please fix the errors above before submitting.",
     "bodyHint": "Describe the incident in detail...",
-    "closeConfirmMessage": "Are you sure you want to close this report? This cannot be undone."
+    "closeConfirmMessage": "Are you sure you want to close this report? This cannot be undone.",
+    "titleNotEncrypted": "Título ñá íyo cifrado. Ñá chikaa sivi ni inka detalle ña kúu nakuni iin ñayivi.",
+    "typesLoadFailed": "Ñá ni̱ kúu ndaskíꞌin opción de reporte: {{reason}}"
   },
   "triage": {
     "emptyTitle": "Ñá Íyo Reporte",
@@ -3212,9 +3218,6 @@
     "converted": "Converted to entity",
     "convertError": "Failed to convert report",
     "convertToEntity": "Convert to Entity",
-    "statusReviewing": "Reviewing",
-    "statusConverted": "Converted",
-    "statusDismissed": "Dismissed",
     "noReportsHint": "No reports match this filter.",
     "reportDetail": "Report Detail",
     "filter": "Filter",

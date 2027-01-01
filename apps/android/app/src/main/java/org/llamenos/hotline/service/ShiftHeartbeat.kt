@@ -56,7 +56,7 @@ import javax.inject.Singleton
  * rather than leaving the screen claiming a shift that is no longer live. A deployment whose
  * volunteers are mobile-only can widen the window (`ACTIVE_SHIFT_STALE_AFTER_MINUTES`).
  *
- * A heartbeat that cannot be delivered is never queued for replay ([OfflineQueue.isLivenessSignal]):
+ * A heartbeat that cannot be delivered is never queued for replay ([OfflineQueue.NEVER_QUEUED_REALTIME_PATHS]):
  * replayed late it would assert a moment that has passed.
  */
 @Singleton

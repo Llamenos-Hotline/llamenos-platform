@@ -12,6 +12,7 @@ import XCTest
 /// operator sets, and a window below the platform floor. Either fails the whole request.
 @MainActor
 final class AdminViewModelRetentionTests: XCTestCase {
+    private let cryptoService = CryptoService()
 
     private let offered = [
         "audit_log", "bans", "broadcasts", "call_records", "identities",
@@ -295,8 +296,11 @@ final class AdminViewModelRetentionTests: XCTestCase {
         return (viewModel, hubContext)
     }
 
-    /// The view model, and the app's real offline queue behind the API service it uses.
+    /// The view model, and the app's real offline queue behind the API service it uses, unlocked:
+    /// the queue holds nothing for a locked app (#4296).
     private func makeViewModelWithQueue() throws -> (AdminViewModel, APIService, OfflineQueue) {
+        _ = try cryptoService.generateDeviceKeys(deviceId: UUID().uuidString, pin: "12345678")
+        addTeardownBlock { [cryptoService] in cryptoService.lock() }
         let (viewModel, _, apiService) = try makeViewModelAndService()
         let queue = OfflineQueue(apiService: apiService)
         queue.clear()
@@ -309,7 +313,6 @@ final class AdminViewModelRetentionTests: XCTestCase {
         config.protocolClasses = [RetentionServerURLProtocol.self]
         let hubContext = HubContext()
         hubContext.setActiveHub("hub-1")
-        let cryptoService = CryptoService()
         let apiService = APIService(
             cryptoService: cryptoService,
             hubContext: hubContext,

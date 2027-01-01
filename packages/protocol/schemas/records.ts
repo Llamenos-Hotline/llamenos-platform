@@ -218,6 +218,13 @@ export const convertFromReportBodySchema = z.object({
   reportId: z.string().uuid(),
   entityTypeId: z.string().uuid(),
   additionalFields: z.record(z.string(), z.unknown()).optional().default({}),
+  // The new case's summary, sealed by the converting client. The server cannot make
+  // one, and without it the case holds no summary any client can open (#4323).
+  encryptedSummary: z.string().min(1).optional(),
+  summaryEnvelopes: z.array(recipientEnvelopeSchema).min(1).optional(),
+}).refine(b => (b.encryptedSummary === undefined) === (b.summaryEnvelopes === undefined), {
+  message: 'encryptedSummary and summaryEnvelopes are sent together',
+  path: ['summaryEnvelopes'],
 })
 
 export const convertFromReportResponseSchema = z.object({

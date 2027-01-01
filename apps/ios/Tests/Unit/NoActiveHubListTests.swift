@@ -102,6 +102,7 @@ final class NoActiveHubListTests: XCTestCase {
 
         XCTAssertNil(viewModel.errorMessage, "No hub is nothing to load, not a failure — ReportsView renders reports-error otherwise")
         XCTAssertTrue(viewModel.reports.isEmpty)
+        XCTAssertNil(viewModel.formOptionsError, "With no hub there are no report types to fail to load")
         XCTAssertFalse(viewModel.isLoading)
         assertNoUnscopedHubOwnedRequest()
     }
@@ -214,9 +215,12 @@ final class NoActiveHubListTests: XCTestCase {
     func testClosingAReportWithNoHubSaysNoHubIsSelected() async throws {
         let viewModel = ReportsViewModel(apiService: try makeAPI(), cryptoService: CryptoService())
 
-        await viewModel.closeReport(id: "report-1")
-
-        XCTAssertEqual(viewModel.errorMessage, APIError.noActiveHub.errorDescription)
+        do {
+            try await viewModel.closeReport(id: "report-1")
+            XCTFail("closing a report with no hub has no path to write to")
+        } catch {
+            XCTAssertTrue(APIError.isNoHub(error), "got \(error)")
+        }
         assertNoUnscopedHubOwnedRequest()
     }
 }
@@ -355,8 +359,7 @@ final class MembershipUnavailableListTests: XCTestCase {
             apiService: api,
             cryptoService: CryptoService(),
             hubContext: hubContext,
-            linphoneService: MockLinphoneService(),
-            shiftClockService: ShiftClockService(apiService: api)
+            shiftClockService: ShiftClockService(apiService: api, linphoneService: MockLinphoneService())
         )
     }
 
