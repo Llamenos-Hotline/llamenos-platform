@@ -136,6 +136,23 @@ final class ShiftReadinessTests: XCTestCase {
         XCTAssertNil(service.readiness(for: "hub-A"))
     }
 
+    func testAResetDuringARefreshDropsWhatItWasAbout() async throws {
+        let (service, _) = try makeService([
+            myStatus("hub-A"): (200, status(onShift: true, clockedIn: true)),
+            "GET /api/auth/me": (200, me(onBreak: true)),
+        ])
+        ShiftStubURLProtocol.beforeAnswer = {
+            DispatchQueue.main.sync { MainActor.assumeIsolated { service.reset() } }
+        }
+        defer { ShiftStubURLProtocol.beforeAnswer = nil }
+
+        await service.refresh(hubIds: ["hub-A"])
+
+        XCTAssertNil(service.readiness(for: "hub-A"))
+        XCTAssertNil(service.onBreak)
+        XCTAssertTrue(service.clockedInHubIds.isEmpty)
+    }
+
     // MARK: - The readiness matrix (mirrors src/client/lib/call-readiness.ts)
 
     func testReadinessCombinesScheduleClockAndBreakTheWayTheRingSetDoes() {

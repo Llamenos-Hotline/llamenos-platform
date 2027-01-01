@@ -70,6 +70,9 @@ final class ShiftClockService {
     private var revisions: [String: Int] = [:]
     private var breakRevision = 0
 
+    /// Bumped by `reset()`.
+    private var generation = 0
+
     /// - Parameter onClockInLost: called with a hub whose clock-in ended without this device
     ///   clocking out of it: refused, lapsed or no longer a member.
     init(
@@ -123,6 +126,7 @@ final class ShiftClockService {
     @discardableResult
     func refresh(hubIds: [String]) async -> Error? {
         let asked = revisions
+        let askedGeneration = generation
         let askedBreak = breakRevision
         async let breakResult: Bool? = fetchOnBreak()
         let answers = await withTaskGroup(of: (hubId: String, result: Result<MyStatusResponse, Error>).self) { group in
@@ -136,8 +140,9 @@ final class ShiftClockService {
             return collected
         }
         let breakAnswer = await breakResult
-        // A cancelled request is not the server failing to answer.
-        guard !Task.isCancelled else { return CancellationError() }
+        // A cancelled request is not the server failing to answer, and an answer that arrived
+        // before a `reset()` is about an identity that is gone.
+        guard !Task.isCancelled, generation == askedGeneration else { return CancellationError() }
         if let breakAnswer, breakRevision == askedBreak { onBreak = breakAnswer }
 
         var firstFailure: Error?
@@ -164,6 +169,7 @@ final class ShiftClockService {
 
     /// Forget everything — on logout or wipe, so the next user never sees this one's state.
     func reset() {
+        generation += 1
         statuses = [:]
         onBreak = nil
         clockedInHubIds = []
