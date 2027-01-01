@@ -72,6 +72,9 @@ final class GroupKeysService: @unchecked Sendable {
     private var memberlessAt: [String: Int] = [:]
     /// Serialises every read-modify-write of the outbox record.
     private let outboxLock = NSLock()
+    /// Counts removed identities, under `outboxLock`: work that began for one never writes
+    /// its grants back after the removal deleted the record (#4295).
+    private var identitySession = 0
     /// Per hub, the groups whose grants sit in the outbox (shown by the banner).
     private var awaiting: [String: Set<String>] = [:]
     /// Per hub, the key work this device's jobs left unfinished (shown by the banner).
@@ -158,8 +161,12 @@ final class GroupKeysService: @unchecked Sendable {
     }
 
     /// Forget everything ``reset()`` does, and the grants still to be stored: their record
-    /// goes with the identity, where a lock keeps both.
+    /// goes with the identity, where a lock keeps both. Once this returns, no work begun
+    /// before it can store a grant or an erasure notice. `HubChainService.reset()` has already
+    /// cancelled the chain work, which is the only work that records a notice.
     func forgetIdentity() {
+        outboxLock.withLock { identitySession += 1 }
+        erasureNoticeLock.withLock {}
         reset()
         lock.withLock { awaiting.removeAll() }
     }
@@ -296,6 +303,7 @@ final class GroupKeysService: @unchecked Sendable {
 
     private func changeErasureNotices(hubId: String, _ change: (inout [String: [String]]) -> Void) {
         let changed: Bool = erasureNoticeLock.withLock {
+            guard !Task.isCancelled else { return false }
             let before = storedErasureNotices()
             var all = before
             change(&all)
@@ -377,6 +385,7 @@ final class GroupKeysService: @unchecked Sendable {
         hubId: String, chain: [String: Any], state: HubChainState? = nil, served: ServedGrants? = nil
     ) async throws -> ServedGrants? {
         guard cryptoService.isUnlocked else { return nil }
+        let session = outboxLock.withLock { identitySession }
         let me = cryptoService.signingPubkeyHex
         lock.withLock {
             if let head = state?.head.seq { heads[hubId] = head }
@@ -407,7 +416,7 @@ final class GroupKeysService: @unchecked Sendable {
         // An outbox grant of an epoch this device does not hold opens nothing here: the
         // chain never signed it, or it no longer verifies. Every other one stays until stored.
         let heldKeys = Set(try held(hubId: hubId).map { "\($0.group):\($0.epoch)" })
-        try updateOutbox(hubId: hubId) { entries in entries.filter { heldKeys.contains(Self.groupEpoch($0)) } }
+        try updateOutbox(hubId: hubId, session: session) { entries in entries.filter { heldKeys.contains(Self.groupEpoch($0)) } }
         return nil
     }
 
@@ -458,8 +467,10 @@ final class GroupKeysService: @unchecked Sendable {
         lock.withLock { awaiting[hubId] ?? [] }
     }
 
-    private func updateOutbox(hubId: String, _ change: ([Any]) -> [Any]) throws {
+    /// Change `hubId`'s outbox, for work that began in `session`.
+    private func updateOutbox(hubId: String, session: Int, _ change: ([Any]) -> [Any]) throws {
         let next: [Any] = try outboxLock.withLock {
+            guard session == identitySession else { throw CancellationError() }
             var all = try outboxes()
             var seen = Set<String>()
             let kept = change(all[hubId] ?? []).filter { seen.insert(Self.key($0)).inserted }
@@ -742,7 +753,7 @@ final class GroupKeysService: @unchecked Sendable {
 
     /// This hub's grants still to upload, with this user's own written to the outbox
     /// first. An outbox grant the server's index lists is stored, and leaves it.
-    private func prepareGrants(hubId: String) async throws -> [Any] {
+    private func prepareGrants(hubId: String, session: Int) async throws -> [Any] {
         guard let me = cryptoService.signingPubkeyHex else { throw CryptoServiceError.noKeyLoaded }
         let existing = try await grantIndex(hubId: hubId)
         let answer = try JSONSerialization.jsonObject(with: try cryptoService.v2Call([
@@ -755,7 +766,7 @@ final class GroupKeysService: @unchecked Sendable {
         let stored = Set(existing.map(Self.key))
         let own = grants.filter { Self.field($0, "ownerUser") as? String == me }
         let ownKeys = Set(own.map(Self.key))
-        try updateOutbox(hubId: hubId) { entries in
+        try updateOutbox(hubId: hubId, session: session) { entries in
             entries.filter { !stored.contains(Self.key($0)) && !ownKeys.contains(Self.key($0)) } + own
         }
         return grants
@@ -771,7 +782,8 @@ final class GroupKeysService: @unchecked Sendable {
     /// restart, and the next run retries. It is never logged and forgotten.
     @discardableResult
     func grantPendingEpochs(hubId: String) async throws -> Int {
-        let grants = try await prepareGrants(hubId: hubId)
+        let session = outboxLock.withLock { identitySession }
+        let grants = try await prepareGrants(hubId: hubId, session: session)
         var stored = 0
         var start = 0
         while start < grants.count {
@@ -785,7 +797,7 @@ final class GroupKeysService: @unchecked Sendable {
             let response = try JSONSerialization.jsonObject(with: Data(reply.utf8)) as? [String: Any]
             stored += response?["stored"] as? Int ?? 0
             let sent = Set(batch.map(Self.key))
-            try updateOutbox(hubId: hubId) { entries in entries.filter { !sent.contains(Self.key($0)) } }
+            try updateOutbox(hubId: hubId, session: session) { entries in entries.filter { !sent.contains(Self.key($0)) } }
         }
         return stored
     }

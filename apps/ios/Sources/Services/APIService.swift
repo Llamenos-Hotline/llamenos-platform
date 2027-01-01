@@ -318,6 +318,15 @@ final class APIService: @unchecked Sendable {
     /// automatically enqueued for replay when connectivity is restored.
     var offlineQueue: OfflineQueue?
 
+    /// Queue a write that failed on the network, unless the identity it was sent for has been
+    /// removed since: queued then, the next identity would replay it (#4295). On the main
+    /// actor, where a removal runs, so neither can happen half-way through the other.
+    @MainActor
+    private func queueOffline(path: String, method: String, body: Data?, hub: URL, signer: String?) {
+        guard baseURL == hub, cryptoService.signingPubkeyHex == signer else { return }
+        offlineQueue?.enqueue(path: path, method: method.uppercased(), body: body.flatMap { String(data: $0, encoding: .utf8) })
+    }
+
     /// Certificate pinning delegate (H14). Retained by the URLSession.
     private let pinningDelegate = CertificatePinningDelegate()
 
@@ -616,6 +625,7 @@ final class APIService: @unchecked Sendable {
         urlRequest.setValue("application/json", forHTTPHeaderField: "Accept")
 
         // Execute request
+        let signer = cryptoService.signingPubkeyHex
         let data: Data
         let response: URLResponse
         do {
@@ -624,13 +634,7 @@ final class APIService: @unchecked Sendable {
             // On network error for write operations, enqueue for offline replay — never an
             // identity-class write, which fails and is retried from the server's state (#4083).
             if OfflineQueue.isQueueable(path: path, method: method) {
-                let bodyString: String?
-                if let httpBody = urlRequest.httpBody {
-                    bodyString = String(data: httpBody, encoding: .utf8)
-                } else {
-                    bodyString = nil
-                }
-                await offlineQueue?.enqueue(path: path, method: method.uppercased(), body: bodyString)
+                await queueOffline(path: path, method: method, body: urlRequest.httpBody, hub: baseURL, signer: signer)
             }
             throw APIError.networkError(error)
         }
@@ -700,6 +704,7 @@ final class APIService: @unchecked Sendable {
         urlRequest.httpBody = rawBody
 
         // Execute request
+        let signer = cryptoService.signingPubkeyHex
         let data: Data
         let response: URLResponse
         do {
@@ -708,8 +713,7 @@ final class APIService: @unchecked Sendable {
             // On network error for write operations, enqueue for offline replay — never an
             // identity-class write, which fails and is retried from the server's state (#4083).
             if OfflineQueue.isQueueable(path: path, method: method) {
-                let bodyString = String(data: rawBody, encoding: .utf8)
-                await offlineQueue?.enqueue(path: path, method: method.uppercased(), body: bodyString)
+                await queueOffline(path: path, method: method, body: rawBody, hub: baseURL, signer: signer)
             }
             throw APIError.networkError(error)
         }

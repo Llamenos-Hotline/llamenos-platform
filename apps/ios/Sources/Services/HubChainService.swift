@@ -769,7 +769,10 @@ final class HubChainService: @unchecked Sendable {
             throw CryptoServiceError.noKeyLoaded
         }
         if state.headSeq == served.count, state.headHash == Self.linkHash(served[served.count - 1]) {
-            try ownChain.store(user: user, links: served)
+            try lock.withLock {
+                try Task.checkCancellation()
+                try ownChain.store(user: user, links: served)
+            }
         }
         return Head(seq: state.headSeq, hash: state.headHash)
     }
