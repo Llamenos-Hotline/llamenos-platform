@@ -32,6 +32,9 @@ export const MEMBERSHIP_REVALIDATION_INTERVAL_MS = 5 * 60 * 1000 // 5 minutes
 /** The shortest time between the starts of two membership reads for one connection */
 export const MEMBERSHIP_READ_MIN_INTERVAL_MS = 1_000
 
+/** How long a membership lookup may take before its answer is discarded */
+export const MEMBERSHIP_READ_TIMEOUT_MS = 10_000
+
 export interface WsConnectionData {
   nonce: string
   nonceCreatedAt: number
@@ -325,7 +328,8 @@ function readMembership(
 ): Promise<void> {
   data.queuedMembershipRead ??= (async () => {
     await data.runningMembershipRead
-    const wait = data.membershipReadAt + MEMBERSHIP_READ_MIN_INTERVAL_MS - Date.now()
+    // Capped, so a clock stepped backwards cannot postpone the read.
+    const wait = Math.min(data.membershipReadAt + MEMBERSHIP_READ_MIN_INTERVAL_MS - Date.now(), MEMBERSHIP_READ_MIN_INTERVAL_MS)
     await new Promise(resolve => setTimeout(resolve, Math.max(0, wait)))
     data.queuedMembershipRead = null
     data.membershipReadAt = Date.now()
@@ -335,6 +339,19 @@ function readMembership(
     await data.runningMembershipRead
   })()
   return data.queuedMembershipRead
+}
+
+/**
+ * `data.lookupUser`, rejected after {@link MEMBERSHIP_READ_TIMEOUT_MS}. Reads
+ * run one at a time, so one that never answered would otherwise stop every later
+ * one, and with them the periodic check for a deactivated account.
+ */
+function lookupWithDeadline(data: WsConnectionData, pubkey: string): Promise<{ hubs: string[] } | null> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const deadline = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error('membership lookup timed out')), MEMBERSHIP_READ_TIMEOUT_MS)
+  })
+  return Promise.race([data.lookupUser(pubkey), deadline]).finally(() => clearTimeout(timer))
 }
 
 /**
@@ -355,7 +372,7 @@ async function revalidateMembership(
   // A read that a revocation overtook may still list the revoked hub: read again.
   do {
     revocations = manager?.revocationCount(pubkey)
-    updated = await data.lookupUser(pubkey)
+    updated = await lookupWithDeadline(data, pubkey)
   } while (manager?.revocationCount(pubkey) !== revocations)
 
   if (!updated) {

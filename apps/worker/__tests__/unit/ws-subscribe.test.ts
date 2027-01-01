@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { createConnectionData, createWsHandler, MEMBERSHIP_READ_MIN_INTERVAL_MS } from '../../routes/ws'
+import { createConnectionData, createWsHandler, MEMBERSHIP_READ_MIN_INTERVAL_MS, MEMBERSHIP_READ_TIMEOUT_MS } from '../../routes/ws'
 import type { WsConnectionData } from '../../routes/ws'
 import { initConnectionManager } from '../../lib/ws-manager'
 import type { ConnectionManager } from '../../lib/ws-manager'
@@ -107,6 +107,21 @@ describe('subscribing to a hub gained after authentication', () => {
 
     expect(c.replies('subscribed')).toEqual(['hub-2', 'hub-3'])
     expect(c.lookupUser).toHaveBeenCalledTimes(2)
+  })
+
+  it('gives up on a lookup that never answers and reads again', async () => {
+    let answers = false
+    const c = connect(['hub-1'], () => answers
+      ? Promise.resolve({ hubs: ['hub-1', 'hub-2'] })
+      : new Promise(() => {}))
+    c.subscribe('hub-2')
+    await vi.advanceTimersByTimeAsync(MEMBERSHIP_READ_TIMEOUT_MS)
+    expect(c.frames.filter(f => f.type === 'error').map(f => f.code)).toEqual(['not_member'])
+
+    answers = true
+    c.subscribe('hub-2')
+    await vi.advanceTimersByTimeAsync(MEMBERSHIP_READ_MIN_INTERVAL_MS)
+    expect(c.replies('subscribed')).toEqual(['hub-2'])
   })
 
   it('reads again when a membership is revoked while it is reading', async () => {
