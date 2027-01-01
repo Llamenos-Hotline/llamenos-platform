@@ -3437,6 +3437,13 @@ jobs:
         working-directory: apps/ios
         run: xcodegen generate
 
+      # `xcodegen generate` rewrites any plist project.yml has an `info:` block for,
+      # which reset the app's knope-managed version to 1.0 (#2794).
+      - name: Check the generated project left the Info.plists and version alone
+        run: |
+          git diff --exit-code -- apps/ios/Sources/App/Info.plist apps/ios/NotificationService/Info.plist
+          python3 apps/ios/scripts/release-readiness.py source
+
       # No DerivedData cache, deliberately: a restored DerivedData carries an
       # .xctestrun from whatever build wrote it, so the bundle assertion
       # below would pass on a stale plist without proving this compile
@@ -3470,6 +3477,14 @@ jobs:
           grep -q "LlamenosTests" "$XCTESTRUN" || { echo "::error::LlamenosTests bundle missing from $XCTESTRUN"; exit 1; }
           grep -q "LlamenosUITests" "$XCTESTRUN" || { echo "::error::LlamenosUITests bundle missing from $XCTESTRUN — the #168 scheme shape"; exit 1; }
           echo "both test bundles present in $XCTESTRUN"
+
+      # Privacy manifests against the APIs each binary imports, permission prompts
+      # against the APIs that need them and in every locale, and the version (#4342).
+      - name: Check the built app's privacy manifests, permission prompts and version
+        run: |
+          APP=$(find "$RUNNER_TEMP/llamenos-build/Build/Products" -maxdepth 2 -name Llamenos.app -print -quit)
+          test -n "$APP" || { echo "::error::build-for-testing produced no Llamenos.app"; exit 1; }
+          python3 apps/ios/scripts/release-readiness.py app "$APP"
 
       # A self-hosted runner keeps what a job leaves behind; ios-build-test
       # removes its DerivedData the same way.

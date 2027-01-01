@@ -140,7 +140,7 @@ function tsClosure(entry: string): Input[] {
   return out
 }
 
-const SCRIPT_REF = /(?:^|[\s"'`=(/:}])((?:\.github\/(?:scripts|actions)|(?:packages\/[a-z0-9-]+\/)?scripts|packages\/[a-z0-9-]+\/tools)\/[A-Za-z0-9_./-]+\.(?:sh|py|ts|mjs|js))/g
+const SCRIPT_REF = /(?:^|[\s"'`=(/:}])((?:\.github\/(?:scripts|actions)|(?:packages\/[a-z0-9-]+\/)?scripts|packages\/[a-z0-9-]+\/tools)\/[A-Za-z0-9_./-]+\.(?:sh|py|ts|mjs|js))(?![A-Za-z0-9])/g
 
 function resolveRef(ref: string, fromDir: string): string | undefined {
   const clean = ref.replace(/^\.\//, '')

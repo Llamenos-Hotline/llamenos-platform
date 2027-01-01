@@ -99,6 +99,15 @@ class AppTests(unittest.TestCase):
     def test_a_matching_app_passes(self):
         self.assertEqual(self.check(), [])
 
+    def test_what_xcode_adds_only_for_testing_is_ignored(self):
+        for relative in ("Frameworks/XCTest.framework/XCTest", "Frameworks/libXCTestBundleInject.dylib",
+                         "PlugIns/LlamenosTests.xctest/LlamenosTests"):
+            binary = self.app / relative
+            binary.parent.mkdir(parents=True, exist_ok=True)
+            binary.write_bytes(MACHO)
+            self.symbols[binary.name] = {"_statfs", "_OBJC_CLASS_$_AVCaptureDevice"}
+        self.assertEqual(self.check(), [])
+
     def test_a_framework_without_a_manifest_fails_even_if_the_app_declares_it(self):
         (self.framework / "PrivacyInfo.xcprivacy").unlink()
         write_plist(self.app / "PrivacyInfo.xcprivacy", manifest(TIMESTAMP))

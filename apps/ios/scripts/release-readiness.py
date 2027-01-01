@@ -17,6 +17,7 @@ Info.plist is the en.json string i18n codegen translates.
 
 import json
 import plistlib
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -70,6 +71,8 @@ MACHO_MAGIC = {
     b"\xca\xfe\xba\xbe", b"\xca\xfe\xba\xbf",
 }
 BUNDLE_SUFFIXES = (".app", ".appex", ".framework")
+# What Xcode copies into an app built for testing and never into an archive.
+TEST_SUPPORT = re.compile(r"\.xctest$|^(lib)?XC.*\.(framework|dylib)$|^Testing\.framework$|^_Testing_|^lib_Testing")
 
 
 def load_plist(path):
@@ -138,6 +141,8 @@ def bundle_usage(app, symbols_of):
     used = {}
     for path in sorted(app.rglob("*")):
         if path.is_symlink() or not path.is_file() or not is_macho(path):
+            continue
+        if any(TEST_SUPPORT.search(part) for part in path.relative_to(app).parts):
             continue
         symbols = symbols_of(path)
         content = path.read_bytes()
