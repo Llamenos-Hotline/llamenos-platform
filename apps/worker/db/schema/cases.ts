@@ -15,7 +15,7 @@ import {
   uniqueIndex,
 } from 'drizzle-orm/pg-core'
 import type { RecipientEnvelope } from '@protocol/schemas/common'
-import { interactionTypeSchema, type InteractionType } from '@protocol/schemas/interactions'
+import type { InteractionType } from '@protocol/schemas/interactions'
 import { jsonb } from '../bun-jsonb'
 import { files } from './conversations'
 import { cryptoFormatCheck, cryptoFormatColumn, CRYPTO_FORMAT_V1 } from '../crypto-format'
@@ -209,6 +209,23 @@ export const reportCases = pgTable(
 // case_interactions
 // ---------------------------------------------------------------------------
 
+/**
+ * The contract's interaction types, for the CHECK below. Keyed by the contract's type, so one
+ * added or removed there fails the typecheck here. Spelled out rather than read off the zod
+ * schema: the migration tooling loads this schema without the protocol's modules.
+ */
+const CONTRACT_INTERACTION_TYPES: Record<InteractionType, true> = {
+  note: true,
+  call: true,
+  message: true,
+  status_change: true,
+  referral: true,
+  assessment: true,
+  file_upload: true,
+  comment: true,
+  report_conversion: true,
+}
+
 export const caseInteractions = pgTable(
   'case_interactions',
   {
@@ -233,7 +250,7 @@ export const caseInteractions = pgTable(
     // row outside it fails a case's whole timeline (#4324).
     check(
       'case_interactions_interaction_type_check',
-      sql`${table.interactionType} IN (${sql.raw(interactionTypeSchema.options.map((type) => `'${type}'`).join(', '))})`,
+      sql`${table.interactionType} IN (${sql.raw(Object.keys(CONTRACT_INTERACTION_TYPES).map((type) => `'${type}'`).join(', '))})`,
     ),
     index('case_interactions_case_id_created_at_idx').on(
       table.caseId,
