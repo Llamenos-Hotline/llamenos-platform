@@ -2969,6 +2969,7 @@
     "telephonyProviderHeader": "Voice Provider",
     "telephonySave": "Save Telephony Settings",
     "telephonySaved": "Telephony settings saved",
+    "telephonyTwilioOnly": "This screen can only save Twilio, with both the Account SID and the Auth Token filled in. Use Provider Setup for other providers.",
     "totalMembers": "{{count}} total members",
     "transcriptionEnabledDesc": "Automatically transcribe calls using on-device Whisper",
     "transcriptionOptout": "Allow Volunteer Opt-Out",

@@ -191,6 +191,7 @@
     "telephonyProviderHeader": "Voice Provider",
     "telephonySave": "Save Telephony Settings",
     "telephonySaved": "Telephony settings saved",
+    "telephonyTwilioOnly": "Esta pantalla solo puede guardar Twilio, con el Account SID y el Auth Token completos. Usa Provider Setup para otros proveedores.",
     "telephonySettings": "Telephony Provider",
     "title": "Admin",
     "totalMembers": "{{count}} total members",

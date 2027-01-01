@@ -100,6 +100,7 @@ fun AdminSectionHost(
                 phoneNumber = uiState.telephonyPhoneNumber,
                 isLoading = uiState.isLoadingTelephony,
                 error = uiState.telephonyError,
+                canSave = uiState.canSaveTelephony,
                 onProviderChange = { viewModel.updateTelephonyProvider(it) },
                 onAccountSidChange = { viewModel.updateTelephonyAccountSid(it) },
                 onAuthTokenChange = { viewModel.updateTelephonyAuthToken(it) },

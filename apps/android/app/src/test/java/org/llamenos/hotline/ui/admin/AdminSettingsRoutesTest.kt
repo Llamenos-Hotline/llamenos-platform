@@ -5,9 +5,11 @@ import org.llamenos.hotline.crypto.CryptoService
 import androidx.lifecycle.SavedStateHandle
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
@@ -24,6 +26,7 @@ import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.RecordedRequest
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -87,9 +90,10 @@ class AdminSettingsRoutesTest {
     private val hubFlow = MutableStateFlow<String?>("hub-a")
     private var storedTranscription = """{"globalEnabled":false,"allowUserOptOut":false}"""
     private var storedSpam =
-        """{"voiceCaptchaEnabled":false,"rateLimitEnabled":true,"maxCallsPerMinute":3,"blockDurationMinutes":30}"""
+        """{"voiceCaptchaEnabled":false,"rateLimitEnabled":true,"maxCallsPerMinute":3,"blockDurationMinutes":30,"overLimitAction":"reject"}"""
     private var storedIvr = """{"enabledLanguages":["es","en","zh"]}"""
     private var storedProvider = "null"
+    private var storedErasure: () -> String = { erasureQueue("request-a") }
 
     /**
      * Every method/path pair the worker mounts for these five screens, from
@@ -118,6 +122,7 @@ class AdminSettingsRoutesTest {
             "PATCH /api/hubs/hub-a/settings/spam" -> ({ merge(storedSpam, body).also { storedSpam = it } })
             "GET /api/hubs/hub-a/settings/ivr-languages" -> ({ storedIvr })
             "PATCH /api/hubs/hub-a/settings/ivr-languages" -> ({ body.also { storedIvr = it } })
+            "GET /api/hubs/hub-a/erasure/requests" -> storedErasure
             "GET /api/hubs/hub-a/settings/telephony-provider" -> ({ storedProvider })
             "POST /api/hubs/hub-a/provider-setup/configure" -> ({ configure(body) })
             else -> null
@@ -140,11 +145,11 @@ class AdminSettingsRoutesTest {
         val provider = sent["provider"]?.jsonPrimitive?.content ?: "twilio"
         val phone = sent["phoneNumber"]?.jsonPrimitive?.content
         val credentials = sent["credentials"]?.jsonObject.orEmpty()
-        val accountSid = credentials["accountSid"]?.jsonPrimitive?.content
         storedProvider = buildString {
             append("""{"type":"$provider"""")
             if (phone != null) append(""","phoneNumber":"$phone"""")
-            if (accountSid != null) append(""","accountSid":"$accountSid"""")
+            // The whole set is replaced: what the request leaves out is gone (`ProviderSetup.configure`).
+            credentials.forEach { (name, value) -> append(""","$name":$value""") }
             append("}")
         }
         return """{"ok":true}"""
@@ -179,7 +184,10 @@ class AdminSettingsRoutesTest {
         every { it.membership } returns MutableStateFlow(HubMembership.Loaded)
     }
 
-    private fun apiService(activeHubState: ActiveHubState = browsedHub()): ApiService {
+    private fun apiService(
+        activeHubState: ActiveHubState = browsedHub(),
+        io: CoroutineDispatcher = UnconfinedTestDispatcher(),
+    ): ApiService {
         val store = InMemoryKeyValueStore()
         store.store(KeystoreService.KEY_HUB_URL, server.url("/").toString().trimEnd('/'))
         return ApiService(
@@ -189,13 +197,13 @@ class AdminSettingsRoutesTest {
             activeHubState = activeHubState,
         ).also {
             it.client = OkHttpClient()
-            it.ioDispatcher = UnconfinedTestDispatcher()
+            it.ioDispatcher = io
         }
     }
 
-    private fun newViewModel(): AdminViewModel {
+    private fun newViewModel(io: CoroutineDispatcher = UnconfinedTestDispatcher()): AdminViewModel {
         val activeHubState = browsedHub()
-        return AdminViewModel(apiService(activeHubState), SavedStateHandle(), CryptoService(), TEST_INVITE_ANCHORS, mockk<SessionState>(relaxed = true), mockk(), activeHubState)
+        return AdminViewModel(apiService(activeHubState, io), SavedStateHandle(), CryptoService(), TEST_INVITE_ANCHORS, mockk<SessionState>(relaxed = true), mockk(), activeHubState)
     }
 
     private fun seen() = requests.map { "${it.method} ${it.path?.substringBefore('?')}" }
@@ -367,6 +375,12 @@ class AdminSettingsRoutesTest {
                 "the server has no known-number bypass at all",
                 "knownNumberBypass" !in body,
             )
+            // Not on this screen, so not in the request: the hub keeps the action it chose (#1643).
+            assertTrue("overLimitAction must not be sent: $body", "overLimitAction" !in body)
+            assertEquals(
+                "reject",
+                Json.parseToJsonElement(storedSpam).jsonObject.getValue("overLimitAction").jsonPrimitive.content,
+            )
             assertEquals(7, vm.uiState.value.maxCallsPerMinute)
             assertNull(vm.uiState.value.spamSettingsError)
         }
@@ -436,8 +450,8 @@ class AdminSettingsRoutesTest {
             assertNull(vm.uiState.value.telephonyError)
             assertEquals("", vm.uiState.value.telephonyAccountSid)
 
-            vm.updateTelephonyProvider(TelephonyProviderType.Signalwire)
             vm.updateTelephonyAccountSid("AC" + "a".repeat(32))
+            vm.updateTelephonyAuthToken("token-1")
             vm.updateTelephonyPhoneNumber("+15550001111")
             vm.saveTelephonySettings()
             advanceUntilIdle()
@@ -462,17 +476,100 @@ class AdminSettingsRoutesTest {
             val body = Json.parseToJsonElement(
                 sentBody("POST /api/hubs/hub-a/provider-setup/configure"),
             ).jsonObject
-            assertEquals("signalwire", body.getValue("provider").jsonPrimitive.content)
+            assertEquals("twilio", body.getValue("provider").jsonPrimitive.content)
             assertEquals("+15550001111", body.getValue("phoneNumber").jsonPrimitive.content)
             assertEquals(
-                "AC" + "a".repeat(32),
-                body.getValue("credentials").jsonObject.getValue("accountSid").jsonPrimitive.content,
+                mapOf("accountSid" to "AC" + "a".repeat(32), "authToken" to "token-1"),
+                body.getValue("credentials").jsonObject.mapValues { it.value.jsonPrimitive.content },
             )
 
             // The write is read back, so the screen shows what the server stored.
-            assertEquals(TelephonyProviderType.Signalwire, vm.uiState.value.telephonyProvider)
+            assertEquals(TelephonyProviderType.Twilio, vm.uiState.value.telephonyProvider)
             assertEquals("+15550001111", vm.uiState.value.telephonyPhoneNumber)
             assertNull(vm.uiState.value.telephonyError)
+        }
+
+    /** A save replaces the whole credential set, and this form holds only two of its fields. */
+    @Test
+    fun `a provider this form cannot fill is never saved over`() =
+        runTest(UnconfinedTestDispatcher()) {
+            val stored =
+                """{"type":"signalwire","accountSid":"project-1","authToken":"token-1","signalwireSpace":"example","phoneNumber":"+15550001111"}"""
+            storedProvider = stored
+            val vm = newViewModel()
+            vm.loadTelephonySettings()
+            advanceUntilIdle()
+
+            vm.updateTelephonyPhoneNumber("+15550002222")
+            assertFalse(vm.uiState.value.canSaveTelephony)
+            vm.saveTelephonySettings()
+            // Nor may a provider be switched to with fields this form has no place for.
+            vm.updateTelephonyProvider(TelephonyProviderType.Vonage)
+            vm.saveTelephonySettings()
+            advanceUntilIdle()
+
+            assertTrue("nothing may be written: ${seen()}", seen().none { it.startsWith("POST") })
+            assertEquals(stored, storedProvider)
+        }
+
+    @Test
+    fun `a Twilio save with a credential missing is never sent`() =
+        runTest(UnconfinedTestDispatcher()) {
+            storedProvider = """{"type":"twilio","accountSid":"AC1","authToken":"token-1","phoneNumber":"+15550001111"}"""
+            val vm = newViewModel()
+            vm.loadTelephonySettings()
+            advanceUntilIdle()
+            assertTrue(vm.uiState.value.canSaveTelephony)
+
+            vm.updateTelephonyAuthToken("")
+            vm.saveTelephonySettings()
+            advanceUntilIdle()
+
+            assertTrue("nothing may be written: ${seen()}", seen().none { it.startsWith("POST") })
+        }
+
+    // ── Erasure queue ────────────────────────────────────────────────
+
+    private fun erasureQueue(id: String) =
+        """{"requests":[{"id":"$id","userId":"user-of-$id","status":"pending","requestedAt":"2026-12-01T00:00:00.000Z",""" +
+            """"executeAt":"2026-12-04T00:00:00.000Z","requestedBy":"${"aa".repeat(32)}","emergencyOverride":false}],"total":1}"""
+
+    @Test
+    fun `an erasure queue answered after a hub change is not shown under the next hub`() =
+        runTest(UnconfinedTestDispatcher()) {
+            // Requests suspend, as they do on a device, so the hub can change while one is out.
+            val vm = newViewModel(io = StandardTestDispatcher(testScheduler))
+            storedErasure = {
+                hubFlow.value = "hub-b"
+                erasureQueue("request-a")
+            }
+
+            vm.loadErasureRequests()
+            advanceUntilIdle()
+
+            assertTrue(seen().contains("GET /api/hubs/hub-a/erasure/requests"))
+            assertEquals("hub-b", hubFlow.value)
+            assertEquals(emptyList<ErasureRequestEntry>(), vm.uiState.value.erasureRequests)
+            assertFalse(vm.uiState.value.isLoadingErasure)
+        }
+
+    @Test
+    fun `a hub change drops the erasure queue and the erasure being confirmed`() =
+        runTest(UnconfinedTestDispatcher()) {
+            val vm = newViewModel()
+            vm.loadErasureRequests()
+            advanceUntilIdle()
+            assertEquals(listOf("request-a"), vm.uiState.value.erasureRequests.map { it.id })
+            vm.showImmediateErasureDialog("user-of-request-a")
+            vm.updateImmediateErasureJustification("asked in writing")
+
+            hubFlow.value = "hub-b"
+            vm.executeImmediateErasure()
+            advanceUntilIdle()
+
+            assertTrue(vm.uiState.value.erasureRequests.isEmpty())
+            assertNull(vm.uiState.value.showImmediateErasureDialog)
+            assertTrue("nobody is erased in hub-b: ${seen()}", seen().none { it.startsWith("POST") })
         }
 
     @Test

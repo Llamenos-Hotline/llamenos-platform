@@ -2555,6 +2555,7 @@
     "telephonyProviderHeader": "Voice Provider",
     "telephonySave": "Save Telephony Settings",
     "telephonySaved": "Telephony settings saved",
+    "telephonyTwilioOnly": "این صفحه فقط می‌تواند Twilio را ذخیره کند، آن هم وقتی شناسه حساب و توکن احراز هویت هر دو پر شده باشند. برای ارائه‌دهندگان دیگر از Provider Setup استفاده کنید.",
     "totalMembers": "{{count}} total members",
     "transcriptionEnabledDesc": "Automatically transcribe calls using on-device Whisper",
     "transcriptionOptout": "Allow Volunteer Opt-Out",

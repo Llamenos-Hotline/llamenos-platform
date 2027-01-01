@@ -191,6 +191,7 @@
     "telephonyProviderHeader": "Voice Provider",
     "telephonySave": "Save Telephony Settings",
     "telephonySaved": "Telephony settings saved",
+    "telephonyTwilioOnly": "Màn hình này chỉ lưu được Twilio khi đã điền cả Account SID và Auth Token. Hãy dùng Provider Setup cho các nhà cung cấp khác.",
     "telephonySettings": "Telephony Provider",
     "title": "Admin",
     "totalMembers": "{{count}} total members",

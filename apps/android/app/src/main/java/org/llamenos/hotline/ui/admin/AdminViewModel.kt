@@ -53,6 +53,9 @@ import org.llamenos.protocol.UpdateShiftBody
 import org.llamenos.hotline.model.ReportCategory
 import org.llamenos.hotline.model.ReportTypesResponse
 import org.llamenos.hotline.model.SpamSettings
+import org.llamenos.protocol.ErasureRequestListResponse
+import org.llamenos.protocol.SealedShiftField
+import org.llamenos.protocol.SpamSettingsPatch
 import org.llamenos.hotline.model.SystemHealth
 import org.llamenos.hotline.model.ConfigureProviderRequest
 import org.llamenos.hotline.model.TelephonyProviderConfig
@@ -196,6 +199,8 @@ data class AdminUiState(
     val bansError: String? = null,
     val showAddBanDialog: Boolean = false,
     val showBulkImportDialog: Boolean = false,
+    /** The hub the open add or import dialog was opened in: the one its bans are sealed for and sent to. */
+    val banDialogHubId: String? = null,
 
     // Audit log
     val auditEntries: List<SharedEntry> = emptyList(),
@@ -318,6 +323,14 @@ data class AdminUiState(
     val platformBanSearchQuery: String = "",
     val platformBanSearchResults: List<SearchBansResponseBan> = emptyList(),
 ) {
+    /**
+     * A save replaces every credential the hub has stored, and this form holds only Twilio's two. Any
+     * other provider, or one left blank, would be saved with credentials missing.
+     */
+    val canSaveTelephony: Boolean
+        get() = telephonyProvider == TelephonyProviderType.Twilio &&
+            telephonyAccountSid.isNotBlank() && telephonyAuthToken.isNotBlank()
+
     /** A load or a save in flight replaces the rows with its answer, over anything typed meanwhile. */
     val canEditRetention: Boolean
         get() = !isLoadingRetention && !isSavingRetention
@@ -501,6 +514,9 @@ class AdminViewModel @Inject constructor(
         banReasons = emptyMap(),
         isLoadingBans = false,
         bansError = null,
+        showAddBanDialog = false,
+        showBulkImportDialog = false,
+        banDialogHubId = null,
         auditEntries = emptyList(),
         isLoadingAudit = false,
         auditError = null,
@@ -529,6 +545,11 @@ class AdminViewModel @Inject constructor(
         ivrEnabledLanguages = emptyList(),
         isLoadingIvrLanguages = false,
         ivrLanguagesError = null,
+        erasureRequests = emptyList(),
+        isLoadingErasure = false,
+        erasureError = null,
+        showImmediateErasureDialog = null,
+        immediateErasureJustification = "",
         spamHubId = null,
         voiceCaptchaEnabled = false,
         rateLimitEnabled = true,
@@ -547,6 +568,12 @@ class AdminViewModel @Inject constructor(
         if (e is CancellationException) throw e
         currentCoroutineContext().ensureActive()
     }
+
+    /**
+     * Whether the outcome of an action sent to [hubId] still belongs on screen. The action itself is
+     * never cancelled by a hub change: it was asked for, and it goes to the hub it was asked in.
+     */
+    private fun isBrowsing(hubId: String?): Boolean = activeHubState.activeHubId.value == hubId
 
     /**
      * The hub a settings form may be saved to: the one it was read from, while that is still the
@@ -683,7 +710,7 @@ class AdminViewModel @Inject constructor(
     }
 
     fun showAddBanDialog() {
-        _uiState.update { it.copy(showAddBanDialog = true) }
+        _uiState.update { it.copy(showAddBanDialog = true, banDialogHubId = apiService.activeHubIdOrNull()) }
     }
 
     fun dismissAddBanDialog() {
@@ -691,29 +718,50 @@ class AdminViewModel @Inject constructor(
     }
 
     /**
-     * Ban one number. The server takes the E.164 number itself (`createBanBodySchema`)
-     * and hashes it with its own key — the client never sends, or computes, a hash.
+     * Ban one number, in the hub the dialog was opened in. The server takes the E.164 number itself
+     * (`createBanBodySchema`) and hashes it with its own key — the client never sends, or computes,
+     * a hash.
      */
     fun addBan(phone: String, reason: String?) {
+        if (!_uiState.value.showAddBanDialog) return
+        sendBans("Failed to add ban", reason) { hubId, encryptedReason ->
+            apiService.requestNoContent(
+                "POST",
+                apiService.hubPath(hubId, "/api/bans"),
+                CreateBanBody(phone = phone.trim(), encryptedReason = encryptedReason),
+            )
+        }
+    }
+
+    /**
+     * Seals [reason] to the admins of the hub the open dialog belongs to and has [send] post to that
+     * same hub: sealing takes requests of its own, and the browsed hub can change during them (#4309).
+     */
+    private fun sendBans(
+        failure: String,
+        reason: String?,
+        send: suspend (hubId: String, encryptedReason: SealedShiftField?) -> Unit,
+    ) {
+        val openedIn = _uiState.value.banDialogHubId
         viewModelScope.launch {
             _uiState.update { it.copy(bansError = null) }
 
             try {
+                val hubId = openedIn ?: throw NoActiveHubException()
                 // The reason leaves the phone sealed to this device and the hub's admins (#2191).
-                val request = CreateBanBody(
-                    phone = phone.trim(),
-                    encryptedReason = BanReason.seal(reason.orEmpty(), cryptoService) {
-                        sessionState.adminReaders(apiService)
-                    },
-                )
-                apiService.requestNoContent("POST", apiService.activeHubPath("/api/bans"), request)
+                val encryptedReason = BanReason.seal(reason.orEmpty(), cryptoService) {
+                    sessionState.adminReaders(apiService, hubId)
+                }
+                send(hubId, encryptedReason)
+                if (!isBrowsing(openedIn)) return@launch
                 // Closed only once it is stored: a reason no admin could read keeps the dialog open.
-                _uiState.update { it.copy(showAddBanDialog = false) }
+                _uiState.update {
+                    it.copy(showAddBanDialog = false, showBulkImportDialog = false, banDialogHubId = null)
+                }
                 loadBans()
             } catch (e: Exception) {
-                _uiState.update {
-                    it.copy(bansError = e.message ?: "Failed to add ban")
-                }
+                if (!isBrowsing(openedIn)) return@launch
+                _uiState.update { it.copy(bansError = e.message ?: failure) }
             }
         }
     }
@@ -964,7 +1012,7 @@ class AdminViewModel @Inject constructor(
     // ---- Bulk Ban Import ----
 
     fun showBulkImportDialog() {
-        _uiState.update { it.copy(showBulkImportDialog = true) }
+        _uiState.update { it.copy(showBulkImportDialog = true, banDialogHubId = apiService.activeHubIdOrNull()) }
     }
 
     fun dismissBulkImportDialog() {
@@ -972,23 +1020,13 @@ class AdminViewModel @Inject constructor(
     }
 
     fun bulkImportBans(phones: List<String>, reason: String?) {
-        viewModelScope.launch {
-            _uiState.update { it.copy(bansError = null) }
-            try {
-                val request = BulkBanRequest(
-                    phones = phones,
-                    encryptedReason = BanReason.seal(reason.orEmpty(), cryptoService) {
-                        sessionState.adminReaders(apiService)
-                    },
-                )
-                apiService.requestNoContent("POST", apiService.activeHubPath("/api/bans/bulk"), request)
-                _uiState.update { it.copy(showBulkImportDialog = false) }
-                loadBans()
-            } catch (e: Exception) {
-                _uiState.update {
-                    it.copy(bansError = e.message ?: "Failed to import bans")
-                }
-            }
+        if (!_uiState.value.showBulkImportDialog) return
+        sendBans("Failed to import bans", reason) { hubId, encryptedReason ->
+            apiService.requestNoContent(
+                "POST",
+                apiService.hubPath(hubId, "/api/bans/bulk"),
+                BulkBanRequest(phones = phones, encryptedReason = encryptedReason),
+            )
         }
     }
 
@@ -1044,17 +1082,23 @@ class AdminViewModel @Inject constructor(
         _uiState.update { it.copy(showCreateFieldDialog = false, editingField = null) }
     }
 
+    /**
+     * A field is its `name`: the server gives every field a new `id` on each save (#4320), so an id
+     * read before someone's last save matches nothing. A new field is always appended, so one whose
+     * name is taken is refused by the server instead of replacing the field that has it.
+     */
     fun saveCustomField(field: CustomFieldDef) {
+        val edited = _uiState.value.editingField?.name
         viewModelScope.launch {
             _uiState.update {
                 it.copy(showCreateFieldDialog = false, editingField = null, fieldsError = null, fieldsSaved = false)
             }
             try {
                 changeCustomFields { current ->
-                    if (current.none { it.id == field.id }) {
+                    if (edited == null || current.none { it.name == edited }) {
                         current + field
                     } else {
-                        current.map { if (it.id == field.id) field else it }
+                        current.map { if (it.name == edited) field else it }
                     }
                 }
                 _uiState.update { it.copy(fieldsSaved = true) }
@@ -1067,12 +1111,13 @@ class AdminViewModel @Inject constructor(
         }
     }
 
-    fun deleteCustomField(fieldId: String, confirmation: DeletionConfirmed) {
-        confirmation.requireFor(AdminDeletion.CUSTOM_FIELD, fieldId)
+    /** Delete a field by its `name`, for the reason [saveCustomField] gives. */
+    fun deleteCustomField(name: String, confirmation: DeletionConfirmed) {
+        confirmation.requireFor(AdminDeletion.CUSTOM_FIELD, name)
         viewModelScope.launch {
             _uiState.update { it.copy(fieldsError = null, fieldsSaved = false) }
             try {
-                changeCustomFields { current -> current.filter { it.id != fieldId } }
+                changeCustomFields { current -> current.filter { it.name != name } }
                 _uiState.update { it.copy(fieldsSaved = true) }
                 loadCustomFields()
             } catch (e: Exception) {
@@ -1530,28 +1575,30 @@ class AdminViewModel @Inject constructor(
      * credentials travel in the request's `credentials` map and the service
      * encrypts them before storing.
      *
+     * It replaces the whole stored set, so nothing is sent unless [AdminUiState.canSaveTelephony].
+     *
      * That route answers `{ ok: true }` rather than the stored provider, so the
      * screen re-reads it — which, for this screen, is the only way to see that
      * a credential was accepted.
      */
     fun saveTelephonySettings() {
         val state = _uiState.value
+        if (!state.canSaveTelephony) return
         val hubId = saveTarget(state.telephonyHubId) ?: return _uiState.update {
             it.copy(telephonyError = it.telephonyError ?: "Failed to save telephony settings")
         }
         _uiState.update { it.copy(telephonyError = null) }
         launchForHub {
             try {
-                val credentials = buildMap {
-                    if (state.telephonyAccountSid.isNotEmpty()) put("accountSid", state.telephonyAccountSid)
-                    if (state.telephonyAuthToken.isNotEmpty()) put("authToken", state.telephonyAuthToken)
-                }
                 apiService.requestNoContent(
                     "POST",
                     apiService.hubPath(hubId, "/api/provider-setup/configure"),
                     ConfigureProviderRequest(
                         provider = state.telephonyProvider,
-                        credentials = credentials.ifEmpty { null },
+                        credentials = mapOf(
+                            "accountSid" to state.telephonyAccountSid,
+                            "authToken" to state.telephonyAuthToken,
+                        ),
                         phoneNumber = state.telephonyPhoneNumber.ifEmpty { null },
                     ),
                 )
@@ -1770,7 +1817,9 @@ class AdminViewModel @Inject constructor(
                 val stored = apiService.request<SpamSettings>(
                     "PATCH",
                     apiService.hubPath(hubId, "/api/settings/spam"),
-                    SpamSettings(
+                    // The patch type, not `SpamSettings`: that one defaults `overLimitAction`, which
+                    // `encodeDefaults` sends, resetting a choice this screen does not show (#1643).
+                    SpamSettingsPatch(
                         blockDurationMinutes = state.blockDurationMinutes,
                         maxCallsPerMinute = state.maxCallsPerMinute,
                         rateLimitEnabled = state.rateLimitEnabled,
@@ -1814,29 +1863,29 @@ class AdminViewModel @Inject constructor(
     }
 
     fun loadErasureRequests() {
-        viewModelScope.launch {
+        launchForHub {
             _uiState.update { it.copy(isLoadingErasure = true, erasureError = null) }
             try {
-                val response = apiService.request<Map<String, Any?>>(
+                val response = apiService.request<ErasureRequestListResponse>(
                     "GET", apiService.hp("/api/erasure/requests"),
                 )
-                val requests = (response["requests"] as? List<*>)?.mapNotNull { rawEntry ->
-                    val entry = rawEntry as? Map<*, *> ?: return@mapNotNull null
+                val requests = response.requests.map { request ->
                     ErasureRequestEntry(
-                        id = entry["id"] as? String ?: "",
-                        userId = entry["userId"] as? String ?: "",
-                        status = entry["status"] as? String ?: "",
-                        requestedAt = entry["requestedAt"] as? String,
-                        executeAt = entry["executeAt"] as? String,
-                        requestedBy = entry["requestedBy"] as? String,
-                        justification = entry["justification"] as? String,
-                        emergencyOverride = entry["emergencyOverride"] as? Boolean ?: false,
+                        id = request.id,
+                        userId = request.userID,
+                        status = request.status.value,
+                        requestedAt = request.requestedAt,
+                        executeAt = request.executeAt,
+                        requestedBy = request.requestedBy,
+                        justification = request.justification,
+                        emergencyOverride = request.emergencyOverride,
                     )
-                } ?: emptyList()
+                }
                 _uiState.update {
                     it.copy(isLoadingErasure = false, erasureRequests = requests)
                 }
             } catch (e: Exception) {
+                rethrowIfCancelled(e)
                 _uiState.update {
                     it.copy(
                         isLoadingErasure = false,
@@ -1876,12 +1925,14 @@ class AdminViewModel @Inject constructor(
             }
 
             _uiState.update { it.copy(erasureError = null) }
+            val hubId = apiService.activeHubIdOrNull()
             try {
                 apiService.requestNoContent(
                     "POST",
-                    apiService.hp("/api/erasure/$userId"),
+                    apiService.hubPath(hubId, "/api/erasure/$userId"),
                     AdminErasureBody(justification = justification),
                 )
+                if (!isBrowsing(hubId)) return@launch
                 _uiState.update {
                     it.copy(
                         showImmediateErasureDialog = null,
@@ -1890,6 +1941,7 @@ class AdminViewModel @Inject constructor(
                 }
                 loadErasureRequests()
             } catch (e: Exception) {
+                if (!isBrowsing(hubId)) return@launch
                 _uiState.update {
                     it.copy(erasureError = e.message ?: "Failed to execute erasure")
                 }
@@ -1900,13 +1952,16 @@ class AdminViewModel @Inject constructor(
     fun remoteWipeDevice(userId: String, devicePubkey: String) {
         viewModelScope.launch {
             _uiState.update { it.copy(erasureError = null) }
+            val hubId = apiService.activeHubIdOrNull()
             try {
                 apiService.requestNoContent(
                     "POST",
-                    apiService.hp("/api/erasure/$userId/wipe-device/$devicePubkey"),
+                    apiService.hubPath(hubId, "/api/erasure/$userId/wipe-device/$devicePubkey"),
                 )
+                if (!isBrowsing(hubId)) return@launch
                 loadErasureRequests()
             } catch (e: Exception) {
+                if (!isBrowsing(hubId)) return@launch
                 _uiState.update {
                     it.copy(erasureError = e.message ?: "Failed to send remote wipe")
                 }

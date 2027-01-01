@@ -2379,6 +2379,7 @@
     "telephonyProviderHeader": "Voice Provider",
     "telephonySave": "Save Telephony Settings",
     "telephonySaved": "Telephony settings saved",
+    "telephonyTwilioOnly": "На цьому екрані можна зберегти лише Twilio, якщо заповнено Account SID і Auth Token. Для інших провайдерів використовуйте Provider Setup.",
     "totalMembers": "{{count}} total members",
     "transcriptionEnabledDesc": "Automatically transcribe calls using on-device Whisper",
     "transcriptionOptout": "Allow Volunteer Opt-Out",

@@ -2243,6 +2243,7 @@
     "telephonyProviderHeader": "Voice Provider",
     "telephonySave": "Save Telephony Settings",
     "telephonySaved": "Telephony settings saved",
+    "telephonyTwilioOnly": "Bu ekran yalnızca Twilio'yu kaydedebilir; Hesap SID ve Kimlik Doğrulama Jetonu dolu olmalıdır. Diğer sağlayıcılar için Provider Setup'ı kullanın.",
     "totalMembers": "{{count}} total members",
     "transcriptionEnabledDesc": "Automatically transcribe calls using on-device Whisper",
     "transcriptionOptout": "Allow Volunteer Opt-Out",
