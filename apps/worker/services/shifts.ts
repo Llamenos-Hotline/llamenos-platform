@@ -179,6 +179,11 @@ export class ShiftsService {
     if (data.endTime && !isValidTimeFormat(data.endTime)) {
       throw new ServiceError(400, 'Invalid time format — expected HH:MM (00:00-23:59)')
     }
+    // Without shifts:read the caller was served each roster narrowed to themselves
+    // (GET /shifts), so a roster sent back would remove everyone they cannot see.
+    if (caller && data.userPubkeys !== undefined && !permissionGranted(caller.permissions, 'shifts:read')) {
+      throw new ServiceError(403, 'Changing who is on a shift needs permission to see its whole roster (shifts:read)')
+    }
     await this.assertRingGroupInHub(hubId, data.ringGroupId)
 
     if (caller) {

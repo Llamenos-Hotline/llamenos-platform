@@ -63,6 +63,9 @@ final class ShiftAdminViewModel {
     /// editor can say so rather than showing a hub with no volunteers.
     private(set) var usersError: String?
 
+    /// The hub `users` was last asked of: another hub's members are never offered.
+    private var usersHubId: String?
+
     /// Inclusive date range filtering the overrides list. Defaults to the next
     /// 60 days, matching the desktop panel's "today through end of next month".
     var overrideFrom: Date = Date()
@@ -92,6 +95,11 @@ final class ShiftAdminViewModel {
 
     /// Load active hub members for the ring group / fallback / substitute pickers.
     func loadUsers() async {
+        if usersHubId != hubContext.activeHubId {
+            users = []
+            usersError = nil
+            usersHubId = hubContext.activeHubId
+        }
         do {
             let response: UserListResponse = try await apiService.request(
                 method: "GET",
@@ -100,6 +108,7 @@ final class ShiftAdminViewModel {
             users = response.users.filter { $0.active }
             usersError = nil
         } catch {
+            if Task.isCancelled { return }
             usersError = error.localizedDescription
             // A picker without the users:read permission stays empty rather than
             // masking the screen's own error with a secondary one.
@@ -113,6 +122,7 @@ final class ShiftAdminViewModel {
             // No hub is no shifts — never the last hub's (#2461, #2478).
             shifts = try await apiService.getHubOwned("/api/shifts", as: ShiftsListResponse.self).rows(\.shifts)
         } catch {
+            if Task.isCancelled { return }
             if errorMessage == nil { errorMessage = error.localizedDescription }
         }
     }
