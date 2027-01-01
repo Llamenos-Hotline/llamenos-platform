@@ -74,6 +74,7 @@ class SessionLockEffectTest {
             mockk<PushRegistrationManager>(relaxed = true),
             mockk<WebSocketService>(relaxed = true),
             mockk(relaxed = true),
+            mockk(relaxed = true),
         )
     }
 

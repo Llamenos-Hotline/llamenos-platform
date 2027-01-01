@@ -33,6 +33,9 @@ class SipRegistrar @Inject constructor(
     /** Pending re-fetch of the SIP token before its TURN credentials expire. */
     private var credentialRefresh: Job? = null
 
+    /** Counts sign-outs: a registration that began before one must not finish after it. */
+    private var identitySession = 0
+
     sealed interface Result {
         /** Every hub in [hubIds] is bound to a SIP registration. */
         data class Registered(val hubIds: Set<String>) : Result
@@ -49,6 +52,7 @@ class SipRegistrar @Inject constructor(
 
     /** Register a SIP account for every hub the user is a member of. */
     suspend fun registerMemberHubs(): Result {
+        val session = identitySession
         return try {
             val params = try {
                 apiService.getSipConnectionParams()
@@ -60,6 +64,9 @@ class SipRegistrar @Inject constructor(
                 throw e
             }
             val hubIds = apiService.getHubs().hubs.map { it.id }.toSet()
+            // Nothing suspends from here on, so a sign-out cannot come between this and the
+            // registrations: it ran before, or it will undo them.
+            if (session != identitySession) return Result.NotAvailable("signed out")
             hubIds.forEach { hubId -> linphoneService.registerHubAccount(hubId, params.sip) }
             linphoneService.retainHubAccounts(hubIds)
             scheduleCredentialRefresh(params.sip)
@@ -77,6 +84,18 @@ class SipRegistrar @Inject constructor(
         credentialRefresh?.cancel()
         credentialRefresh = null
         linphoneService.unregisterAll()
+    }
+
+    /**
+     * The identity is being removed: every path that does it (log out, panic wipe, PIN lockout,
+     * remote wipe) calls this (#4295). Ends its calls, drops its accounts and credentials, and
+     * stops what would fetch or register them again.
+     */
+    fun signOut() {
+        identitySession++
+        credentialRefresh?.cancel()
+        credentialRefresh = null
+        linphoneService.signOut()
     }
 
     /**

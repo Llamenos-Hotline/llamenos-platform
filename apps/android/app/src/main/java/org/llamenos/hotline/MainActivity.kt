@@ -20,6 +20,7 @@ import org.llamenos.hotline.crypto.LockFailureNotice
 import org.llamenos.hotline.service.OfflineQueue
 import org.llamenos.hotline.service.ShiftHeartbeat
 import org.llamenos.hotline.telephony.LinphoneService
+import org.llamenos.hotline.telephony.SipRegistrar
 import org.llamenos.hotline.ui.DeepLinkDestination
 import org.llamenos.hotline.ui.LlamenosNavigation
 import org.llamenos.hotline.ui.KeyWipeIncompleteDialog
@@ -50,6 +51,9 @@ class MainActivity : ComponentActivity() {
 
     @Inject
     lateinit var linphoneService: LinphoneService
+
+    @Inject
+    lateinit var sipRegistrar: SipRegistrar
 
     @Inject
     lateinit var shiftHeartbeat: ShiftHeartbeat
@@ -83,6 +87,7 @@ class MainActivity : ComponentActivity() {
                     offlineQueue = offlineQueue,
                     versionChecker = versionChecker,
                     linphoneService = linphoneService,
+                    sipRegistrar = sipRegistrar,
                     pendingDeepLink = pendingDeepLink,
                     onDeepLinkConsumed = { pendingDeepLink = null },
                 )
