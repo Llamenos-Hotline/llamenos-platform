@@ -325,8 +325,8 @@ final class BlastsViewModel {
     /// unreadable or the server's own failure, rather than a refusal.
     private static func isOutcomeUnknown(_ error: Error) -> Bool {
         switch error as? APIError {
-        case .networkError, .decodingError: return true
-        case .requestFailed(let status, _): return status == 0 || status == 408 || status >= 500
+        case .networkError?, .decodingError?: return true
+        case .requestFailed(let status, _)?: return status == 0 || status == 408 || status >= 500
         default: return false
         }
     }
