@@ -127,6 +127,8 @@ describe('a real-time or irreversible write is never queued offline', () => {
     saveRetention: () => request('/hubs/hub-1/retention', { method: 'PATCH', body: '{}' }),
     mergeRecords: () => request('/hubs/hub-1/records/merge', { method: 'POST', body: '{}' }),
     sendBlast: () => request('/hubs/hub-1/blasts/b1/send', { method: 'POST' }),
+    createBlast: () => request('/hubs/hub-1/blasts', { method: 'POST', body: '{"scheduledAt":"2027-01-01T00:00:00Z"}' }),
+    assignRecord: () => request('/hubs/hub-1/records/r1/assign', { method: 'POST', body: '{}' }),
     retryBlast: () => request('/hubs/hub-1/blasts/b1/retry-failed', { method: 'POST' }),
     notifyContacts: () => request('/hubs/hub-1/records/r1/notify-contacts', { method: 'POST', body: '{}' }),
     editRole: () => request('/hubs/hub-1/settings/roles/role-1', { method: 'PATCH', body: '{}' }),
@@ -143,7 +145,7 @@ describe('a real-time or irreversible write is never queued offline', () => {
   }
 
   it('leaves the writes beside them queueable', () => {
-    for (const path of ['/hubs/h1/bans', '/hubs/h1/shifts', '/hubs/h1/shifts/availability', '/hubs/h1/records/r1', '/hubs/h1/blasts/b1']) {
+    for (const path of ['/hubs/h1/bans', '/hubs/h1/shifts', '/hubs/h1/shifts/availability', '/hubs/h1/records/r1']) {
       expect(isQueueablePath(path), path).toBe(true)
     }
   })

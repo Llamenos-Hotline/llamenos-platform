@@ -185,8 +185,10 @@ describe('the irreversible list: sends and access (#4247)', () => {
   const uncovered = (routes: string[]) => routes.filter(r => !coveredByList(r.split(' ')[1], irreversible))
 
   it('covers every route that sends to people outside the hub', () => {
-    const sends = mountedWriteRoutes().filter(r => /\/(send|schedule|retry|retry-failed|notify-contacts)(\/|$)/.test(r.split(' ')[1]))
+    const sends = mountedWriteRoutes().filter(r => /\/(blasts|send|schedule|retry|retry-failed|notify-contacts)(\/|$)/.test(r.split(' ')[1]))
     for (const named of [
+      // Creating a blast with `scheduledAt` schedules it.
+      'POST /hubs/:hubId/blasts',
       'POST /hubs/:hubId/blasts/:id/send',
       'POST /hubs/:hubId/blasts/:id/schedule',
       'POST /hubs/:hubId/blasts/:id/retry-failed',
@@ -197,20 +199,22 @@ describe('the irreversible list: sends and access (#4247)', () => {
     expect(uncovered(sends)).toEqual([])
   })
 
-  it('covers every route that changes who may do what: roles, team members, invites', () => {
-    const access = mountedWriteRoutes().filter(r => /\/(roles|teams\/:[^/]+\/members|invites|pending-members)(\/|$)/.test(r.split(' ')[1]))
+  it('covers every route that changes who may do or see what: roles, team members, invites, assignment', () => {
+    const access = mountedWriteRoutes().filter(r => /\/(roles|teams\/:[^/]+\/members|invites|pending-members|assign|unassign)(\/|$)/.test(r.split(' ')[1]))
     for (const named of [
       'PATCH /hubs/:hubId/settings/roles/:id',
       'POST /hubs/:hubId/teams/:teamId/members',
       'POST /invites',
       'DELETE /invites/:code',
       'DELETE /hubs/:hubId/pending-members/:pubkey',
+      'POST /hubs/:hubId/records/:id/assign',
+      'POST /hubs/:hubId/reports/:id/assign',
     ]) expect(access).toContain(named)
     expect(uncovered(access)).toEqual([])
   })
 
-  it('leaves drafting a blast, editing a team and writing a record queueable', () => {
-    for (const route of ['/hubs/:hubId/blasts', '/hubs/:hubId/blasts/:id', '/hubs/:hubId/teams/:teamId', '/hubs/:hubId/records/:id', '/hubs/:hubId/settings/spam']) {
+  it('leaves editing a team, writing a record or report and other hub settings queueable', () => {
+    for (const route of ['/hubs/:hubId/teams/:teamId', '/hubs/:hubId/records/:id', '/hubs/:hubId/reports', '/hubs/:hubId/settings/spam']) {
       expect(coveredByList(route, irreversible), route).toBe(false)
     }
   })

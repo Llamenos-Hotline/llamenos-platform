@@ -129,10 +129,11 @@ export const NEVER_QUEUED_REALTIME_PATHS: readonly string[] = [
  * - retention: a late copy would put a shorter window back, and the next purge
  *   would delete what the hub was told it keeps (#3507);
  * - merging records or contacts, and emptying a firehose buffer;
- * - anything that sends to people outside the hub, who get it whenever it runs: sending,
- *   scheduling or retrying a blast, retrying a Signal message, notifying a record's contacts;
- * - who may do what: roles, team members, invites and pending members. An old copy would
- *   give back access that was taken away since.
+ * - anything that sends to people outside the hub, who get it whenever it runs: every blast
+ *   write (creating one with a date schedules it), retrying a Signal message, notifying a
+ *   record's contacts;
+ * - who may do or see what: roles, team members, invites, pending members, and who a record or
+ *   report is assigned to. An old copy would give back access that was taken away since.
  */
 export const NEVER_QUEUED_IRREVERSIBLE_PATHS: readonly string[] = [
   '/erasure',
@@ -142,16 +143,16 @@ export const NEVER_QUEUED_IRREVERSIBLE_PATHS: readonly string[] = [
   '/records/merge',
   '/directory/merge',
   '/firehose/*/buffer',
-  '/blasts/*/send',
-  '/blasts/*/schedule',
-  '/blasts/*/retry-failed',
-  '/blasts/*/deliveries/*/retry',
+  '/blasts',
   '/messaging/signal/queue/retry',
   '/records/*/notify-contacts',
   '/settings/roles',
   '/teams/*/members',
   '/invites',
   '/pending-members',
+  '/records/*/assign',
+  '/records/*/unassign',
+  '/reports/*/assign',
 ]
 
 /** Whether `path`'s route starts with one of `patterns`, matched segment by segment. */

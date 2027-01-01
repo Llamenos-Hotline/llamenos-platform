@@ -148,10 +148,11 @@ final class OfflineQueueTests: XCTestCase {
             "/api/hubs/h1/erasure/u1/wipe-device/d1", "/api/hubs/h1/erasure/u1", "/api/erasure/me/emergency", "/api/users/u1",
             "/api/hubs/h1/retention", "/api/hubs/h1/blasts/b1/send", "/api/hubs/h1/records/r1/notify-contacts",
             "/api/hubs/h1/settings/roles/role-1", "/api/hubs/h1/teams/t1/members", "/api/invites",
+            "/api/hubs/h1/blasts", "/api/hubs/h1/records/r1/assign",
         ]
         for path in held { XCTAssertTrue(OfflineQueue.isNeverQueued(path), path) }
         let queued = [
-            "/api/hubs/h1/notes", "/api/hubs/h1/bans", "/api/hubs/h1/shifts", "/api/hubs/h1/blasts/b1",
+            "/api/hubs/h1/notes", "/api/hubs/h1/bans", "/api/hubs/h1/shifts",
             "/api/hubs/h1/records/r1", "/api/hubs/h1/conversations/c1/messages",
         ]
         for path in queued { XCTAssertFalse(OfflineQueue.isNeverQueued(path), path) }

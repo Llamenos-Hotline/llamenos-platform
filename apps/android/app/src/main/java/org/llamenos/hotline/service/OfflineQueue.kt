@@ -460,9 +460,10 @@ class OfflineQueue @Inject constructor(
          * away since (`/users`, `/volunteers`); retention, because a late copy would put a shorter
          * window back and the next purge would delete what the hub was told it keeps (#3507);
          * merging records or contacts, and emptying a firehose buffer; anything that sends to
-         * people outside the hub, who get it whenever it runs (blasts, Signal retries, notifying a
-         * record's contacts); and roles, team members, invites and pending members, where an old
-         * copy would give back access taken away since.
+         * people outside the hub, who get it whenever it runs (every blast write, since creating
+         * one with a date schedules it, Signal retries, notifying a record's contacts); and roles,
+         * team members, invites, pending members and who a record or report is assigned to, where
+         * an old copy would give back access taken away since.
          */
         val NEVER_QUEUED_IRREVERSIBLE_PATHS: List<String> = listOf(
             "/erasure",
@@ -472,16 +473,16 @@ class OfflineQueue @Inject constructor(
             "/records/merge",
             "/directory/merge",
             "/firehose/*/buffer",
-            "/blasts/*/send",
-            "/blasts/*/schedule",
-            "/blasts/*/retry-failed",
-            "/blasts/*/deliveries/*/retry",
+            "/blasts",
             "/messaging/signal/queue/retry",
             "/records/*/notify-contacts",
             "/settings/roles",
             "/teams/*/members",
             "/invites",
             "/pending-members",
+            "/records/*/assign",
+            "/records/*/unassign",
+            "/reports/*/assign",
         )
 
         /**

@@ -181,6 +181,7 @@ class IdentityWritesNeverQueuedTest {
             "POST" to "/api/hubs/hub-a/records/r1/notify-contacts",
             "PATCH" to "/api/hubs/hub-a/settings/roles/role-1",
             "POST" to "/api/invites",
+            "POST" to "/api/hubs/hub-a/records/r1/assign",
         )
         for ((method, path) in writes) {
             dropTheConnection()
@@ -194,7 +195,7 @@ class IdentityWritesNeverQueuedTest {
     fun `writes beside the real-time and irreversible ones are still queued`() {
         for (path in listOf(
             "/api/hubs/h1/bans", "/api/hubs/h1/shifts", "/api/hubs/h1/shifts/availability",
-            "/api/hubs/h1/records/r1", "/api/hubs/h1/blasts/b1", "/api/hubs/h1/notes/n1",
+            "/api/hubs/h1/records/r1", "/api/hubs/h1/notes/n1",
         )) assertTrue(path, OfflineQueue.isQueueable(path, "POST"))
     }
 }
