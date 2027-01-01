@@ -52,8 +52,29 @@
         "endTime",
         "days",
         "ringGroupId",
-        "userPubkeys"
+        "addUserPubkeys",
+        "removeUserPubkeys"
       ]
+    },
+    {
+      "id": "createShiftJoinRequest",
+      "method": "POST",
+      "path": "/api/hubs/:hubId/shifts/requests",
+      "module": "@protocol/schemas/shift-request",
+      "schema": "createShiftJoinRequestBodySchema",
+      "swiftType": "CreateShiftJoinRequestBody",
+      "callSite": "apps/ios/Sources/ViewModels/ShiftsViewModel.swift",
+      "optionalKeys": []
+    },
+    {
+      "id": "updateAvailability",
+      "method": "PATCH",
+      "path": "/api/auth/me/availability",
+      "module": "@protocol/schemas/auth",
+      "schema": "availabilityBodySchema",
+      "swiftType": "AvailabilityBody",
+      "callSite": "apps/ios/Sources/Services/ShiftClockService.swift",
+      "optionalKeys": []
     },
     {
       "id": "createNote",
@@ -290,28 +311,52 @@
     },
     "updateShift": {
       "wire": {
+        "addUserPubkeys": [
+          "abababababababababababababababababababababababababababababababab"
+        ],
         "days": [
           1,
           2
         ],
         "encryptedName": "Nights",
         "endTime": "06:00",
-        "startTime": "22:00",
-        "userPubkeys": [
-          "abababababababababababababababababababababababababababababababab"
-        ]
+        "removeUserPubkeys": [
+          "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"
+        ],
+        "startTime": "22:00"
       },
       "legacySnakeCase": {
+        "add_user_pubkeys": [
+          "abababababababababababababababababababababababababababababababab"
+        ],
         "days": [
           1,
           2
         ],
         "encrypted_name": "Nights",
         "end_time": "06:00",
-        "start_time": "22:00",
-        "user_pubkeys": [
-          "abababababababababababababababababababababababababababababababab"
-        ]
+        "remove_user_pubkeys": [
+          "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"
+        ],
+        "start_time": "22:00"
+      }
+    },
+    "createShiftJoinRequest": {
+      "wire": {
+        "shiftId": "44444444-4444-4444-8444-444444444444",
+        "type": "leave"
+      },
+      "legacySnakeCase": {
+        "shift_id": "44444444-4444-4444-8444-444444444444",
+        "type": "leave"
+      }
+    },
+    "updateAvailability": {
+      "wire": {
+        "onBreak": true
+      },
+      "legacySnakeCase": {
+        "on_break": true
       }
     },
     "createNote": {

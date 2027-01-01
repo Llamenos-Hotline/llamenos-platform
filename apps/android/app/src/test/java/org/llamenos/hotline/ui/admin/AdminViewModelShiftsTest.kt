@@ -251,7 +251,7 @@ class AdminViewModelShiftsTest {
         }
 
     @Test
-    fun `updating a shift omits userPubkeys so the volunteer roster is never wiped by a rename`() =
+    fun `updating a shift names no volunteers so a rename never changes the roster`() =
         runTest(UnconfinedTestDispatcher()) {
             val vm = newViewModel()
             advanceUntilIdle()
@@ -260,8 +260,8 @@ class AdminViewModelShiftsTest {
             advanceUntilIdle()
 
             assertTrue(
-                "userPubkeys must be omitted (not null-serialized) so the server's .optional() leaves it untouched",
-                !shiftUpdateBody().contains("userPubkeys"),
+                "the roster fields must be omitted (not null-serialized) so the server leaves it untouched",
+                !shiftUpdateBody().contains("UserPubkeys"),
             )
         }
 

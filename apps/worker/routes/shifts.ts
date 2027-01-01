@@ -30,6 +30,7 @@ import { z } from 'zod/v4'
 import { hubOnly, pathHubId } from '../lib/hub-scope'
 import { assertAdminCanRead } from '../lib/admin-envelopes'
 import { sealedFieldFromColumns } from '../lib/sealed-shift-field'
+import { narrowShiftTo } from '../services/shifts'
 import type { RecipientEnvelope } from '@protocol/schemas/common'
 
 const shifts = new Hono<AppEnv>()
@@ -552,7 +553,8 @@ shifts.put('/fallback',
 //
 // `shifts:read` still sees the full roster. `shifts:read-own` sees the same
 // schedule — so a volunteer can find a shift to ask to join — with each shift's
-// roster narrowed to the caller, so no volunteer learns who else is on shift.
+// roster and creator narrowed to the caller, so no volunteer learns who else is
+// on shift.
 // That distinction is the point: the fix must not turn a schedule view into a
 // directory of who works when.
 //
@@ -575,12 +577,7 @@ shifts.get('/',
     const result = await services.shifts.list(hubId)
     if (holds(c, 'shifts:read')) return c.json(result)
     const pubkey = c.get('pubkey')
-    return c.json({
-      shifts: result.shifts.map(shift => ({
-        ...shift,
-        userPubkeys: shift.userPubkeys.filter(pk => pk === pubkey),
-      })),
-    })
+    return c.json({ shifts: result.shifts.map(shift => narrowShiftTo(shift, pubkey)) })
   },
 )
 

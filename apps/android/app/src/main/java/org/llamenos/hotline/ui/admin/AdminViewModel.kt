@@ -1281,9 +1281,8 @@ class AdminViewModel @Inject constructor(
      * Update an existing shift. [days] is always sent explicitly (never defaulted) —
      * the edit dialog pre-fills it from the shift being edited, so saving an unrelated
      * field (name, time) never silently rewrites recurrence (issue #1149).
-     * [volunteerIds] defaults to null (omitted from the request) so that saving from
-     * this dialog — which doesn't surface volunteer assignment — never wipes the
-     * existing roster; volunteer assignment happens via [ShiftDetailViewModel].
+     * This dialog doesn't surface volunteer assignment, so it never names anyone to add
+     * or remove; that happens via [ShiftDetailViewModel].
      */
     fun updateShift(
         shiftId: String,
@@ -1291,7 +1290,6 @@ class AdminViewModel @Inject constructor(
         startTime: String,
         endTime: String,
         days: List<Int>,
-        volunteerIds: List<String>? = null,
     ) {
         viewModelScope.launch {
             _uiState.update { it.copy(showCreateShiftDialog = false, editingShift = null, adminShiftsError = null) }
@@ -1301,7 +1299,6 @@ class AdminViewModel @Inject constructor(
                     startTime = startTime,
                     endTime = endTime,
                     days = days.map { it.toLong() },
-                    userPubkeys = volunteerIds,
                 )
                 // PATCH, the only update verb the server mounts on this path
                 // (`shifts.patch('/:id')`). The `PUT` sent here before answered

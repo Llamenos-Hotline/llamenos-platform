@@ -1,5 +1,6 @@
 package org.llamenos.hotline.ui.admin
 
+import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
@@ -7,6 +8,10 @@ import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -29,6 +34,7 @@ class ShiftDetailViewModelTest {
     private val member = "ab".repeat(32)
     private var shiftsStatus = 200
     private var directoryStatus = 200
+    private val patches = CopyOnWriteArrayList<String>()
     private lateinit var server: MountedServer
 
     private val shift =
@@ -40,6 +46,10 @@ class ShiftDetailViewModelTest {
         server = MountedServer(
             MountedRoutes(
                 MountedRoutes.Route("GET", "/api/hubs/hub-a/shifts") { _ -> json("""{"shifts":[$shift]}""", shiftsStatus) },
+                MountedRoutes.Route("PATCH", "/api/hubs/hub-a/shifts/shift-1") { request ->
+                    patches.add(request.body)
+                    json(shift)
+                },
                 MountedRoutes.Route("GET", "/api/hubs/hub-a/identity/members") { _ ->
                     json(
                         """{"members":[{"id":"u1","pubkey":"$member","displayName":"Rosa","role":"volunteer","status":"active","createdAt":"2026-01-01T00:00:00Z"}]}""",
@@ -107,5 +117,35 @@ class ShiftDetailViewModelTest {
         server.hubFlow.value = "hub-a"
 
         assertEquals("shift-1", vm.uiState.first { it.shift != null }.shift?.id)
+    }
+
+    @Test
+    fun `saving the roster sends who joined and who left, never the whole list`() = runTest(UnconfinedTestDispatcher()) {
+        val joiner = "cd".repeat(32)
+        val vm = viewModel()
+        vm.loadShift("shift-1")
+        vm.settled()
+
+        vm.toggleVolunteer(member)
+        vm.toggleVolunteer(joiner)
+        vm.saveAssignments()
+        vm.uiState.first { it.saveSuccess }
+
+        val body = Json.parseToJsonElement(patches.single()).jsonObject
+        assertEquals(setOf("addUserPubkeys", "removeUserPubkeys"), body.keys)
+        assertEquals(listOf(joiner), body.getValue("addUserPubkeys").jsonArray.map { it.jsonPrimitive.content })
+        assertEquals(listOf(member), body.getValue("removeUserPubkeys").jsonArray.map { it.jsonPrimitive.content })
+    }
+
+    @Test
+    fun `saving an untouched roster writes nothing`() = runTest(UnconfinedTestDispatcher()) {
+        val vm = viewModel()
+        vm.loadShift("shift-1")
+        vm.settled()
+
+        vm.saveAssignments()
+        vm.uiState.first { it.saveSuccess }
+
+        assertTrue(patches.isEmpty())
     }
 }

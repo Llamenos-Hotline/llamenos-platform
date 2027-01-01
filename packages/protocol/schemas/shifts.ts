@@ -36,6 +36,11 @@ export const shiftResponseSchema = z.object({
   ringGroupId: z.string().nullable(),
   userPubkeys: z.array(z.string()),
   createdAt: z.string(),
+  /**
+   * Who created the shift: only that user, or a holder of `shifts:manage`, may change or
+   * delete it. Without `shifts:read` the list names the caller here or nobody.
+   */
+  createdBy: z.string().nullable(),
 })
 
 export type Shift = z.infer<typeof shiftResponseSchema>
@@ -85,13 +90,20 @@ export const createShiftBodySchema = z.object({
 
 export type CreateShiftBody = z.infer<typeof createShiftBodySchema>
 
-export const updateShiftBodySchema = z.object({
+/**
+ * A change to a shift. Who is on it is changed by naming who joins and who leaves, never by
+ * sending the whole roster: a roster sent back from an earlier read would undo whatever
+ * changed it since (another admin, an approved join request). Strict, so a client still
+ * sending `userPubkeys` is refused rather than silently ignored.
+ */
+export const updateShiftBodySchema = z.strictObject({
   encryptedName: z.string().min(1).max(200).optional(),
   startTime: z.string().optional(),
   endTime: z.string().optional(),
   days: z.array(z.number().int().min(0).max(6)).optional(),
   ringGroupId: z.string().nullable().optional(),
-  userPubkeys: z.array(pubkeySchema).optional(),
+  addUserPubkeys: z.array(pubkeySchema).optional(),
+  removeUserPubkeys: z.array(pubkeySchema).optional(),
 })
 export type UpdateShiftBody = z.input<typeof updateShiftBodySchema>
 

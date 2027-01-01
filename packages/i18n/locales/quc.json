@@ -1587,8 +1587,8 @@
       "statusApproved": "Approved",
       "statusDenied": "Denied",
       "title": "Shift Requests",
-      "typeJoin": "Join request",
-      "typeLeave": "Leave request"
+      "typeJoin": "Tz'onoj rech okem",
+      "typeLeave": "Tz'onoj rech elem"
     },
     "overrides": {
       "date": "Q'ij",
@@ -1628,7 +1628,10 @@
     "clockOutMessage": "You will stop receiving incoming calls.",
     "deleteConfirmTitle": "¿Tiyuj re samaj re'?",
     "deleteConfirmMessage": "Ri aj samajela' pa re samaj re' man kekoj ta chik oyonem chupam ri q'ij re'. We man k'o jun chik samaj kakoj chupam ri q'ij, ri oyonem kebe pa Molaj rech K'ayewal, o man k'o ta jun kataqe we man k'o. Man kakiq'ax ta chik wa'.",
-    "noAdminReader": "No se puede guardar este texto: ningún administrador de este centro tiene un dispositivo registrado, por lo que ningún administrador podría leerlo nunca. Pida a un administrador del centro que inicie sesión en un dispositivo."
+    "noAdminReader": "No se puede guardar este texto: ningún administrador de este centro tiene un dispositivo registrado, por lo que ningún administrador podría leerlo nunca. Pida a un administrador del centro que inicie sesión en un dispositivo.",
+    "askToLeave": "Tatz'onoj elem",
+    "askedToLeave": "Xtz'onox elem pa {{shift}}",
+    "keepAppOpen": "Chajapa' Llamenos rech katkanaj kan pa ri chak. We ri app tz'apital o tak'atoj, kik'is ri okem awe."
   },
   "shortcuts": {
     "answerCall": "Tik'ulux oyonik",
