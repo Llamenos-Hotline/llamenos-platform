@@ -26,6 +26,18 @@
 		respond 404
 	}
 
+	# Registering a Signal contact goes straight to the signal-notifier (profile: signal), so
+	# the username in it never reaches the app server (#4282). This one path only: the
+	# notifier's other routes are the app server's, and the rest is refused here because the
+	# catch-all below would hand it to the app. Without the profile this answers 502.
+	handle /notifier/register-client {
+		rewrite * /api/register-client
+		reverse_proxy signal-notifier:3100
+	}
+	handle /notifier* {
+		respond 404
+	}
+
 	# API, telephony, and messaging routes → app
 	handle /api/* {
 		reverse_proxy app:3000

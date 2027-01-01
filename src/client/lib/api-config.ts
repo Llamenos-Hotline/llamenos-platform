@@ -32,6 +32,7 @@
  * host served the request.
  */
 
+import { NOTIFIER_REGISTER_PATH } from '@protocol/schemas/signal-notification'
 import { clearConfiguredApiBase, getConfiguredApiBase, persistApiBase } from './platform'
 
 const useTauri = typeof window !== 'undefined' &&
@@ -173,6 +174,15 @@ export async function resetApiBase(): Promise<void> {
 /** Full request URL — origin (if configured) + the fixed `/api` prefix + `path`. */
 export function getApiUrl(path: string): string {
   return `${cachedApiBase}/api${path}`
+}
+
+/**
+ * Where the signal-notifier answers: a fixed path on the configured origin, the only origin a
+ * packaged build may reach. Never taken from a server response, so the app server cannot point
+ * it anywhere else (#4282).
+ */
+export function getNotifierRegisterUrl(): string {
+  return `${cachedApiBase}${NOTIFIER_REGISTER_PATH}`
 }
 
 /**

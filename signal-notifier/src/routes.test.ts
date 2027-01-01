@@ -311,6 +311,48 @@ describe('notifier routes (PostgreSQL)', () => {
     expect(r3.status).toBe(429)
   })
 
+  describe('GET /register-client: a client finds the notifier before it sends a username', () => {
+    const ask = (app: ReturnType<typeof createApp>, token?: string) =>
+      app.fetch(new Request('http://localhost/register-client', { headers: token ? { authorization: `Bearer ${token}` } : {} }))
+
+    test('says who it is to a holder of a registration token', async () => {
+      const res = await ask(createApp(), makeRegistrationToken())
+      expect(res.status).toBe(200)
+      expect(await res.json()).toEqual({ service: 'signal-notifier' })
+    })
+
+    test.each([
+      ['no token', () => undefined],
+      ['an expired token', () => makeRegistrationToken(Date.now() - 1)],
+      ['a forged token', () => `${makeRegistrationToken().split('.')[0]}.${'0'.repeat(64)}`],
+      ["the app server's own credential", () => API_KEY],
+    ])('refuses %s', async (_name, token) => {
+      const res = await ask(createApp(), token())
+      expect(res.status).toBe(401)
+      expect(await res.text()).not.toContain('signal-notifier')
+    })
+
+    test('shares one allowance with the registration itself', async () => {
+      const app = createApp(undefined, { register: new RateLimiter(2, 60_000), notify: new RateLimiter(30, 60_000) })
+      const token = makeRegistrationToken()
+      expect((await ask(app, token)).status).toBe(200)
+      expect((await ask(app, token)).status).toBe(200)
+      expect((await app.fetch(new Request('http://localhost/register-client', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ token, plaintextIdentifier: 'bob.11' }),
+      }))).status).toBe(429)
+    })
+  })
+
+  test('a flood at /register-client, which anyone can reach, does not fill the audit log', async () => {
+    const app = createApp(undefined, { register: new RateLimiter(1, 60_000), notify: new RateLimiter(30, 60_000) })
+    const flood = await Promise.all(Array.from({ length: 50 }, () => app.fetch(new Request('http://localhost/register-client', { method: 'POST', body: '{}' }))))
+    expect(flood.filter((r) => r.status === 429)).toHaveLength(49)
+    const rows = await ctx.db.select().from(signalAuditLog)
+    expect(rows.filter((r) => r.action === 'rate_limited')).toHaveLength(10)
+  })
+
   test('rate limiting on /notify', async () => {
     const hash = await store.register('alice.42')
     const limiter = { register: new RateLimiter(10, 60_000), notify: new RateLimiter(1, 60_000) }

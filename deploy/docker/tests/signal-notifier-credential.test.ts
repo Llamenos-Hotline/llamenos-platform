@@ -289,9 +289,10 @@ describe('Signal notifier credential and address: one name each, end to end (#33
   describe('every variable the sidecar reads is deployed (#3422)', () => {
     /**
      * Read with a working default: the sidecar starts without them. SIGNAL_NOTIFIER_TRUSTED_PROXIES
-     * and SIGNAL_NOTIFIER_TRUSTED_PROXY_HEADER are two: empty (the default) is the secure
-     * setting, the limiter keys on the peer address and believes no forwarded header; it is an address list, not a secret, so nothing may
-     * generate or demand a value. The base compose file still passes it (checked above).
+     * and SIGNAL_NOTIFIER_TRUSTED_PROXY_HEADER are two: unset, the limiter keys on the peer
+     * address and believes no forwarded header. The base compose file sets both, to the
+     * network its Caddy is on (notifier-route.test.ts). They are not secrets, so nothing may
+     * generate or demand a value.
      */
     const OPTIONAL = new Set([
       'PORT',

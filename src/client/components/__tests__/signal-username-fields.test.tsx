@@ -43,6 +43,7 @@ vi.mock('@/lib/platform', async (importActual) => ({
 import { AccountRecoveryFlow } from '../account-recovery-flow'
 import { SignalNotificationSection } from '../signal-notification-section'
 import { SubscriberManager } from '../SubscriberManager'
+import { NotifierUnavailableError } from '@/lib/api/signal'
 
 const NUMBER = '+15551234567'
 const type = (el: HTMLElement, value: string) => fireEvent.change(el, { target: { value } })
@@ -83,6 +84,16 @@ describe('Signal alerts', () => {
     const [contact, username] = api.registerSignalContactEverywhere.mock.calls[0] as unknown as [object, string]
     expect(username).toBe('maria.42')
     expect(contact).not.toHaveProperty('identifierType')
+  })
+})
+
+describe('Signal alerts on a server with no notifier', () => {
+  it('says Signal is not configured', async () => {
+    api.registerSignalContactEverywhere.mockRejectedValueOnce(new NotifierUnavailableError())
+    render(<SignalNotificationSection />)
+    type(await screen.findByTestId('signal-identifier-input'), 'maria.42')
+    fireEvent.click(screen.getByTestId('register-signal-contact'))
+    await waitFor(() => expect(toast).toHaveBeenCalledWith(en.signalNotifications.notConfigured, 'error'))
   })
 })
 

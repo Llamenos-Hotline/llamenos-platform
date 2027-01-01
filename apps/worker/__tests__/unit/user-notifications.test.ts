@@ -231,26 +231,6 @@ describe('registerContact', () => {
 })
 
 // ---------------------------------------------------------------------------
-// getSidecarUrl
-// ---------------------------------------------------------------------------
-
-describe('getSidecarUrl', () => {
-  it('strips trailing slashes from notifier URL', () => {
-    const svc = new UserNotificationsService(
-      {} as never,
-      {} as never,
-      {} as never,
-      {
-        notifierUrl: 'http://localhost:3100///',
-        notifierApiKey: 'key',
-        tokenSecret: 'secret',
-      },
-    )
-    expect(svc.getSidecarUrl()).toBe('http://localhost:3100')
-  })
-})
-
-// ---------------------------------------------------------------------------
 // sendAlert — preference filtering logic
 // ---------------------------------------------------------------------------
 

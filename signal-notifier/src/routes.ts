@@ -27,6 +27,9 @@ const MatchSchema = z.object({
   candidates: z.array(z.string().min(1)).min(1).max(10_000),
 })
 
+/** What GET /register-client answers, so a client can tell it from whatever else may answer there. */
+const SERVICE = 'signal-notifier'
+
 /** Room for the longest message with every character escaped. */
 const MAX_BODY_BYTES = 32 * 1024
 /** Room for the most candidates /match accepts. */
@@ -86,7 +89,8 @@ function verifyBearer(authHeader: string | undefined, auth: AuthConfig): boolean
 /**
  * Build the notifier router.
  * - Bearer token routes: app-server-only (confirm, match, notify, unregister, check)
- * - Token-based route: client-direct registration (/register-client)
+ * - Token-based route: client-direct registration (/register-client), the only one the public
+ *   proxy forwards (#4282)
  */
 export interface RateLimiters {
   register: RateLimiter
@@ -107,7 +111,10 @@ export function buildRoutes(
   trustedProxies: TrustedProxies = new TrustedProxies()
 ): Hono {
   const app = new Hono()
-  const registerLimiter = rateLimiter?.register ?? new RateLimiter(10, 60_000)
+  // A registration is two requests: GET to find the notifier, then POST.
+  const registerLimiter = rateLimiter?.register ?? new RateLimiter(20, 60_000)
+  // Anyone on the internet can be refused at /register-client, so what that writes is bounded.
+  const refusalAuditLimiter = new RateLimiter(10, 60_000)
   // The app server is one address, so this is its whole budget. Twice the match budget: every
   // match can send a recovery code, and those must not use up what security alerts need.
   const notifyLimiter = rateLimiter?.notify ?? new RateLimiter(120, 60_000)
@@ -124,14 +131,27 @@ export function buildRoutes(
   // Before anything reads a body, or checks who sent it.
   app.use('*', (c, next) => (c.req.path.endsWith('/match') ? limitMatch : limitSmall)(c, next))
 
-  app.post('/register-client', async (c) => {
-    const clientIp = clientKey(c, trustedProxies)
-
-    if (!registerLimiter.check(clientIp)) {
-      await audit.log({ action: 'rate_limited', success: false, route: 'register' })
+  app.on(['GET', 'POST'], '/register-client', async (c, next) => {
+    if (!registerLimiter.check(clientKey(c, trustedProxies))) {
+      if (refusalAuditLimiter.check('register')) {
+        await audit.log({ action: 'rate_limited', success: false, route: 'register' })
+      }
       return c.json({ error: 'Rate limit exceeded' }, 429)
     }
+    await next()
+  })
 
+  // A client asks this before it sends a username. Where a proxy has no route to the notifier
+  // the request lands on the app server, which must not be sent one.
+  app.get('/register-client', (c) => {
+    const token = (c.req.header('authorization') ?? '').replace(/^Bearer\s+/i, '')
+    if (!verifyRegistrationToken(tokenSecret, token)) {
+      return c.json({ error: 'Invalid or expired registration token' }, 401)
+    }
+    return c.json({ service: SERVICE })
+  })
+
+  app.post('/register-client', async (c) => {
     const parseResult = RegisterClientSchema.safeParse(await c.req.json().catch(() => null))
     if (!parseResult.success) {
       // Do not return Zod issue details — they reveal schema structure to unauthenticated callers
