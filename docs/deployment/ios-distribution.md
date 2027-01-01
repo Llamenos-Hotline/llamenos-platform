@@ -132,7 +132,11 @@ fastlane does not build, archive or sign anything, and there is no `match`
 ## Notification service extension (#747)
 
 `NotificationService.appex` is embedded in the app (`PlugIns/`). iOS runs it before an
-alert push is shown, when the push carries `mutable-content: 1` **and an `alert`**. It
+alert push is shown, when the push carries `mutable-content: 1` **and an `alert`**. The
+server sends every APNs push with both (`apps/worker/lib/push-dispatch.ts`): the alert is the
+same for every type and holds no content, only the keys of strings the app localizes itself
+(`app_name`, `notification_new_activity`), so it is what the user sees if the extension cannot
+run. The app posts no notification of its own for a push, so there is one per push. It
 decrypts the push's `encrypted` field (the push-wake tier, `Shape.pushWake`) with the
 device's wake key and shows localized, *generic* text chosen by the push's type — "You have
 a new message", "You have a new voicemail", and so on. It never shows `previewText`, and it
@@ -169,14 +173,6 @@ and entitled to the wake group and nothing else.
 
 ### What this does not do yet
 
-- **The server does not send an `alert`.** `apps/worker/lib/push-dispatch.ts` sends the
-  wake-only APNs payload with `mutable-content` and `content-available` but no `alert`,
-  and iOS only invokes a notification service extension for a push that has one. Until the
-  server adds a generic placeholder alert, the extension is built, signed and tested but
-  never runs on a real push. The same change has to settle the app's own
-  `didReceiveRemoteNotification` path, which builds a local notification from `encrypted`
-  and would otherwise show a second one. Both are outside this change (backend wire and
-  `LlamenosApp.swift`).
 - **No on-device proof.** Keychain access-group enforcement, the extension's real memory
   and time budget, and delivery through APNs need a physical device and TestFlight; that
   is operator-side work (#745). PushKit / CallKit incoming-call handling is #748.

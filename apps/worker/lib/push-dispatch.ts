@@ -6,7 +6,7 @@
  * display, device key for full content.
  *
  * Android uses self-hosted ntfy (UnifiedPush) — no Google/Firebase dependency.
- * iOS uses APNs (platform requirement) with wake-only encrypted payloads.
+ * iOS uses APNs (platform requirement): a generic alert plus the encrypted tiers.
  */
 
 import type { Env, DeviceRecord, WakePayload, FullPushPayload } from '../types'
@@ -292,10 +292,12 @@ class ServicePushDispatcher implements PushDispatcher {
       defaultTopic: getApnsBundleId(this.env),
     })
 
-    // Wake-only APNs payload: NO plaintext title/body/category.
-    // The encrypted payload contains all notification content.
-    // The app decrypts locally and posts a local notification.
+    // The alert says nothing about the push: it is the same for every type, and it names strings the
+    // app localizes itself. It has to be there — iOS runs the notification service extension only for
+    // an alert push with `mutable-content` — and the extension replaces it with the type's own generic
+    // text after decrypting the wake tier. Where the extension cannot, this is what the user sees.
     const notification = new Notification(deviceToken, {
+      aps: { alert: { 'title-loc-key': 'app_name', 'loc-key': 'notification_new_activity' } },
       badge: 1,
       sound: 'default',
       mutableContent: true,
@@ -347,6 +349,5 @@ class ServicePushDispatcher implements PushDispatcher {
   }
 }
 
-// Notification content helpers removed — all push payloads are encrypted.
-// The app decrypts locally and generates notification content from the
-// wake-tier payload (title, body, category) on the device.
+// There are no server-side notification content helpers: what a notification says about a push is
+// decided on the device, from the decrypted wake tier.
