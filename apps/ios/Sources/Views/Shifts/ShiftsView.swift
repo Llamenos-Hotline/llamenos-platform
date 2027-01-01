@@ -407,7 +407,7 @@ struct ShiftsView: View {
             )
 
             let leaving = vm.requestType(for: shift) == .leave
-            let requestIdentifier = "\(leaving ? "leave" : "signup")-shift-\(shift.id)"
+            let requestIdentifier = leaving ? "leave-shift-\(shift.id)" : "signup-shift-\(shift.id)"
             if vm.isRequestPending(for: shift) {
                 Text(NSLocalizedString("shifts_requests_status_pending", comment: "Pending"))
                     .font(.brand(.caption))
