@@ -21,6 +21,8 @@ private final class FoundingStubURLProtocol: URLProtocol {
     private static var hubBundles: [String: Any]?
     /// Called as each `group_epoch` append arrives, before it is stored.
     static var onKeyringAppend: (@Sendable () -> Void)?
+    /// Called as the create request arrives, before the hub is stored.
+    static var onCreate: (@Sendable () -> Void)?
 
     static func reset(userChains: [String: [Any]], bundles: [[String: Any]], catalogVersion: Int, refuseKeyringAppends: Int = 0) {
         lock.lock(); defer { lock.unlock() }
@@ -33,6 +35,7 @@ private final class FoundingStubURLProtocol: URLProtocol {
         grants = []
         hubBundles = nil
         onKeyringAppend = nil
+        onCreate = nil
     }
 
     /// Serve `bundles`, said to be expanded at `catalogVersion`, from the created hub's
@@ -76,6 +79,7 @@ private final class FoundingStubURLProtocol: URLProtocol {
         if path == "/api/hubs/founding" {
             reply = ["bundles": Self.bundles, "catalogVersion": Self.catalogVersion]
         } else if path == "/api/hubs", method == "POST" {
+            Self.onCreate?()
             Self.hubId = sent["id"] as? String ?? ""
             Self.links = [sent["genesis"] as? [String: Any] ?? [:]]
             status = 201
@@ -264,6 +268,63 @@ final class HubFoundingGroupsTests: XCTestCase {
         await runner.run(hubIds: [hubId], signer: signer)
         XCTAssertEqual(FoundingStubURLProtocol.linkTypes.filter { $0 == "group_epoch" }.count, try purposeGroupCount(service, hubId))
         XCTAssertNil(notice(service.groupKeys, hubId))
+    }
+
+    // MARK: - #4295: an identity removed part-way
+
+    /// What a removal leaves of hub chains and grants in the Keychain: nothing, so whatever is
+    /// there afterwards was written by work that should have stopped.
+    private func chainRecords(_ hubId: String) throws -> [String] {
+        let keychain = KeychainService()
+        return try [
+            KeychainKey.hubChainAnchors, KeychainKey.hubChainHeldPrefix + hubId,
+            KeychainKey.ownUserChain, KeychainKey.groupKeyGrantOutbox,
+        ].filter { try keychain.retrieve(key: $0) != nil }
+    }
+
+    /// Remove the identity as a wipe does: stop the work, then delete what it kept.
+    private static func remove(_ service: HubChainService) {
+        service.reset()
+        let keychain = KeychainService()
+        keychain.deleteHubChainRecords()
+        keychain.delete(key: KeychainKey.groupKeyGrantOutbox)
+    }
+
+    /// The identity goes while the server is creating the hub. The founding is not in any hub's
+    /// queue yet, so it must find out for itself that it may not record the new chain.
+    func testAFoundingWhoseIdentityWasRemovedMeanwhileStoresNothing() async throws {
+        let (service, _, _, userChains) = try makeService()
+        FoundingStubURLProtocol.reset(
+            userChains: userChains, bundles: try founderBundles(service),
+            catalogVersion: try service.vocabulary().catalogVersion
+        )
+        FoundingStubURLProtocol.onCreate = { Self.remove(service) }
+
+        do {
+            _ = try await service.foundHub(fields: ["name": "New hub", "timezone": "UTC"])
+            XCTFail("A founding must not go on for an identity that is gone")
+        } catch is CancellationError {}
+
+        XCTAssertEqual(try chainRecords(FoundingStubURLProtocol.hubId), [])
+        XCTAssertNil(service.verified(hubId: FoundingStubURLProtocol.hubId))
+    }
+
+    /// The identity goes while the new hub's reader groups are being made: neither the chain nor
+    /// a grant still to upload is written back.
+    func testReaderGroupWorkCutShortByARemovalStoresNothing() async throws {
+        let (service, _, _, userChains) = try makeService()
+        FoundingStubURLProtocol.reset(
+            userChains: userChains, bundles: try founderBundles(service),
+            catalogVersion: try service.vocabulary().catalogVersion
+        )
+        let founded = try await service.foundHub(fields: ["name": "New hub", "timezone": "UTC"])
+        XCTAssertNotEqual(try chainRecords(founded.hubId), [], "the founded hub's chain is held")
+        FoundingStubURLProtocol.onKeyringAppend = { Self.remove(service) }
+
+        await service.createFoundingGroups(hubId: founded.hubId)
+
+        XCTAssertEqual(try chainRecords(founded.hubId), [])
+        XCTAssertNil(service.verified(hubId: founded.hubId))
     }
 
     // MARK: - #3949: founding signs only the crate's catalogue and the shipped role's own set

@@ -7,6 +7,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.verify
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -24,6 +25,7 @@ import org.llamenos.hotline.crypto.KeystoreService
 import org.llamenos.hotline.mockPushRegistrationManager
 import org.llamenos.hotline.screenshots.ScreenshotTestApp
 import org.llamenos.hotline.service.OfflineQueue
+import org.llamenos.hotline.telephony.SipRegistrar
 import org.llamenos.hotline.service.QueuedOperation
 import org.llamenos.hotline.signedInAs
 import org.llamenos.hotline.ui.dashboard.DashboardScreen
@@ -57,6 +59,7 @@ class IdentityDestructionTest {
     private lateinit var keyValueStore: InMemoryKeyValueStore
     private lateinit var viewModel: AuthViewModel
     private lateinit var offlineQueue: OfflineQueue
+    private val sipRegistrar = mockk<SipRegistrar>(relaxed = true)
 
     /** Whether the device keys were still stored at each moment the relay was closed. */
     private val keysStoredAtRelayClose = mutableListOf<Boolean>()
@@ -86,6 +89,7 @@ class IdentityDestructionTest {
                 }
             },
             offlineQueue,
+            sipRegistrar,
         )
     }
 
@@ -193,10 +197,14 @@ class IdentityDestructionTest {
         composeRule.onNodeWithTag("settings-logout-button").performScrollTo().performClick()
         assertEquals(emptyList<Boolean>(), keysStoredAtRelayClose)
 
+        verify(exactly = 0) { sipRegistrar.signOut() }
+
         composeRule.onNodeWithTag("confirm-logout-button").performClick()
 
         assertEquals(listOf(true), keysStoredAtRelayClose)
         assertKeysDestroyed()
+        // #4295: the calling account goes with the identity, or this device keeps ringing.
+        verify(exactly = 1) { sipRegistrar.signOut() }
     }
 
     /**
@@ -251,6 +259,7 @@ class IdentityDestructionTest {
         composeRule.onNodeWithTag("confirm-panic-wipe-button").performClick()
 
         assertKeysDestroyed()
+        verify(exactly = 1) { sipRegistrar.signOut() }
     }
 
     // ---- PIN screen: Reset Identity asks first ----

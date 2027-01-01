@@ -10,6 +10,8 @@ private final class ShiftStubURLProtocol: URLProtocol {
     static var responses: [String: (Int, String)] = [:]
     static var requested: [String] = []
     static var bodies: [String: String] = [:]
+    /// Runs while a request is on its way, before it is answered.
+    static var beforeAnswer: (() -> Void)?
     private static let lock = NSLock()
 
     static func reset(_ responses: [String: (Int, String)]) {
@@ -60,6 +62,7 @@ private final class ShiftStubURLProtocol: URLProtocol {
         let canned = Self.responses[key]
         Self.lock.unlock()
 
+        Self.beforeAnswer?()
         let (status, body) = canned ?? (404, #"{"error":"Not Found"}"#)
         let response = HTTPURLResponse(
             url: request.url!,
@@ -116,6 +119,22 @@ final class ShiftReadinessTests: XCTestCase {
     }
 
     private func myStatus(_ hubId: String) -> String { "GET /api/hubs/\(hubId)/shifts/my-status" }
+
+    // MARK: - An answer for a removed identity
+
+    /// #4295: the next identity may use the same hub, and would be shown as on shift in it.
+    func testAnAnswerForARemovedIdentityIsDropped() async throws {
+        let (service, api) = try makeService([myStatus("hub-A"): (200, status(onShift: true, clockedIn: true))])
+        ShiftStubURLProtocol.beforeAnswer = {
+            api.configure(baseURL: nil)
+            api.configure(baseURL: URL(string: "https://hub.example.org"))
+        }
+        defer { ShiftStubURLProtocol.beforeAnswer = nil }
+
+        await service.refresh(hubIds: ["hub-A"])
+
+        XCTAssertNil(service.readiness(for: "hub-A"))
+    }
 
     // MARK: - The readiness matrix (mirrors src/client/lib/call-readiness.ts)
 
@@ -255,15 +274,12 @@ final class ShiftReadinessTests: XCTestCase {
     }
 
     func testResetForgetsTheStateOfTheUserWhoLeft() async throws {
-        var dropped: [String] = []
-        let (_, api) = try makeService([
+        let (service, _) = try makeService([
             myStatus("hub-A"): (200, status(onShift: true, clockedIn: true)),
             "GET /api/auth/me": (200, me(onBreak: true)),
         ])
-        let service = ShiftClockService(apiService: api, onClockInLost: { dropped.append($0) })
         await service.refresh(hubIds: ["hub-A"])
         service.reset()
-        XCTAssertEqual(dropped, ["hub-A"], "the departed user's phone registration is dropped")
         XCTAssertNil(service.readiness(for: "hub-A"))
         XCTAssertNil(service.onBreak)
         XCTAssertEqual(service.clockedInHubIds, [], "the next user's device beats nothing of this one's")

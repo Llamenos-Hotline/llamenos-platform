@@ -1,14 +1,59 @@
 import Foundation
+import UserNotifications
 
-/// Centralized data wipe service — single source of truth for all destructive cleanup.
-/// Used by panic wipe, remote device wipe, and logout flows.
+/// Every place this app keeps something that belongs to the identity on this device, in the
+/// order ``WipeService/wipeAll(keepingEnrolment:)`` clears them (#4295).
 ///
-/// Three wipe levels:
-/// - `wipeAll()`: Full destructive wipe (panic wipe, remote device wipe). Clears everything.
-/// - `logout()`: Session cleanup only. Preserves device keys, crash logs, and caches for re-login.
+/// This is the one list. Logout, the PIN limit, a panic wipe and a remote wipe all clear
+/// exactly these, so a store missing here is missing from all of them. Add a case for a new
+/// store: the switch in ``WipeService`` and the ones in `IdentityRemovalTests` stop compiling
+/// until it is cleared, seeded and checked on every path.
+enum IdentityStore: CaseIterable {
+    /// What the app holds in memory for the signed-in user, and the tasks that refill it
+    /// (`AppState`). First, so nothing still running can write back what a later step removes.
+    case session
+    /// The relay socket, its server and its hubs.
+    case relay
+    /// The signed-in user's permissions, and the refresh that keeps them.
+    case permissions
+    /// Device keys, PIN data, hub URL, hub chains, wake key: every Keychain item.
+    case keychain
+    /// The SIP accounts, credentials and calls.
+    case calling
+    /// The wake key's in-memory state and the device registration it retries.
+    case wakeKey
+    /// Notifications on the lock screen and those still to be shown: they name the identity's
+    /// hubs. After ``wakeKey``, without which no further push can be opened into one.
+    case notifications
+    /// Writes waiting for the network.
+    case offlineQueue
+    case crashLogs
+    /// Certificate-pin events queued for the hub being left.
+    case securityEvents
+    case responseCache
+    case cookies
+    /// Everything in the temporary, Caches, Application Support and Documents directories.
+    case files
+    /// All of UserDefaults.
+    case preferences
+    /// The device secrets, event keys and keyring in Rust memory. Last: a lock that cannot
+    /// clear them ends the process (#4065), so every deletion must already have run.
+    case cryptoSession
+}
+
+/// What a wipe asks of the system's notification center.
+protocol NotificationClearing {
+    func removeAllDeliveredNotifications()
+    func removeAllPendingNotificationRequests()
+}
+
+extension UNUserNotificationCenter: NotificationClearing {}
+
+/// Removes an identity from this device: the single path behind logout, the PIN limit, a
+/// panic wipe and a remote wipe.
 ///
 /// `@MainActor` (#1920 audit): it disconnects the main-actor `WebSocketService`, and its
-/// callers — the panic-wipe view and `AppState.handleDeviceWipe(reason:)` — run there.
+/// callers, `AuthService` and `AppState`, run there.
 @MainActor
 final class WipeService {
     private let keychainService: KeychainService
@@ -17,8 +62,17 @@ final class WipeService {
     private let offlineQueue: OfflineQueue
     private let crashReportingService: CrashReportingService
     private let webSocketService: WebSocketService
+    private let linphoneService: LinphoneService
     private let authMeLoader: AuthMeLoader
     private let permissionService: PermissionService
+
+    /// Clears ``IdentityStore/session``. `AppState` owns those tasks and services, and sets
+    /// this when it builds the service.
+    var endSession: () -> Void = {}
+
+    /// Holds ``IdentityStore/notifications``. Tests pass their own: the system's accepts nothing
+    /// until the user has allowed notifications.
+    var notificationCenter: any NotificationClearing = UNUserNotificationCenter.current()
 
     init(
         keychainService: KeychainService,
@@ -27,6 +81,7 @@ final class WipeService {
         offlineQueue: OfflineQueue,
         crashReportingService: CrashReportingService,
         webSocketService: WebSocketService,
+        linphoneService: LinphoneService,
         authMeLoader: AuthMeLoader,
         permissionService: PermissionService
     ) {
@@ -36,112 +91,94 @@ final class WipeService {
         self.offlineQueue = offlineQueue
         self.crashReportingService = crashReportingService
         self.webSocketService = webSocketService
+        self.linphoneService = linphoneService
         self.authMeLoader = authMeLoader
         self.permissionService = permissionService
     }
 
-    /// Full destructive wipe — used by panic wipe and remote device wipe.
-    /// Clears ALL sensitive data from all storage locations.
+    /// Clear every ``IdentityStore``.
     ///
     /// Answers whether the Keychain delete took (it is tried twice). When it did not, the
     /// PIN-encrypted keys are still on the device: the caller tells the user, and never
     /// reports the wipe as done (#4065). A ``PendingWipe`` marker then refuses every unlock,
     /// and each launch and unlock attempt retries the delete. Every other step runs either way.
+    ///
+    /// - Parameter keepingEnrolment: an owed wipe met while a new identity is being created
+    ///   leaves ``IdentityStore/session`` alone: nobody is signed in, and it holds the hub and
+    ///   the invite the user has just entered.
     @discardableResult
-    func wipeAll() -> Bool {
-        // 1. Keychain — delete ALL items (device keys, PIN data, biometric, wake keys). Until
-        // this takes, a marker refuses every unlock and the next launch retries it.
-        let keychainCleared = keychainService.deleteAllForWipe()
-
-        // 2. Wake key service (the Rust lock is the last step) — remove registered wake keypair
-        wakeKeyService.cleanup()
-
-        // 4. Offline queue — stop monitoring and delete queued operations
-        offlineQueue.stopMonitoring()
-        offlineQueue.clear()
-
-        // 5. Crash logs — delete all crash report files
-        crashReportingService.clearCrashLogs()
-
-        // 6. URL cache — delete the cached responses, then leave behind a cache that
-        // cannot store another one.
-        //
-        // Replacing `URLCache.shared` with a fresh instance deletes nothing: an
-        // instance built with `diskPath: nil` inherits the *same* default on-disk
-        // store, so every cached response survives the swap and is served again the
-        // moment that store is consulted. It only looked like a clear because
-        // `storeCachedResponse(_:for:)` is asynchronous — on an idle device the write
-        // had not reached the store yet, so the next lookup missed for the wrong
-        // reason (#1658).
-        //
-        // So: delete through the instance that owns the store, then install a cache
-        // that is incapable of storing a write which was already in flight when the
-        // wipe ran. That ordering is what removes the race, rather than narrowing it.
-        URLCache.shared.removeAllCachedResponses()
-        ResponseCachePolicy.installNonCachingSharedCache()
-
-        // 7. HTTP cookies — remove all cookies
-        if let cookies = HTTPCookieStorage.shared.cookies {
-            cookies.forEach { HTTPCookieStorage.shared.deleteCookie($0) }
+    func wipeAll(keepingEnrolment: Bool = false) -> Bool {
+        var keychainCleared = true
+        for store in IdentityStore.allCases where !(keepingEnrolment && store == .session) {
+            switch store {
+            case .session:
+                endSession()
+            case .relay:
+                webSocketService.disconnect()
+            case .permissions:
+                // The refresh's keys are about to go: it could only fail for ever.
+                authMeLoader.cancel()
+                permissionService.clear()
+            case .keychain:
+                // Until this takes, a marker refuses every unlock and the next launch retries it.
+                keychainCleared = keychainService.deleteAllForWipe()
+            case .calling:
+                // Before the files: the running Core has its databases open.
+                linphoneService.shutdown()
+            case .wakeKey:
+                wakeKeyService.cleanup()
+            case .notifications:
+                notificationCenter.removeAllDeliveredNotifications()
+                notificationCenter.removeAllPendingNotificationRequests()
+            case .offlineQueue:
+                offlineQueue.stopMonitoring()
+                offlineQueue.clear()
+            case .crashLogs:
+                crashReportingService.clearCrashLogs()
+            case .securityEvents:
+                SecurityEventService.shared.clear()
+            case .responseCache:
+                clearResponseCache()
+            case .cookies:
+                HTTPCookieStorage.shared.cookies?.forEach { HTTPCookieStorage.shared.deleteCookie($0) }
+            case .files:
+                clearDirectory(FileManager.default.temporaryDirectory)
+                for directory: FileManager.SearchPathDirectory in [
+                    .cachesDirectory, .applicationSupportDirectory, .documentDirectory,
+                ] {
+                    if let url = FileManager.default.urls(for: directory, in: .userDomainMask).first {
+                        clearDirectory(url)
+                    }
+                }
+            case .preferences:
+                if let bundleId = Bundle.main.bundleIdentifier {
+                    UserDefaults.standard.removePersistentDomain(forName: bundleId)
+                }
+            case .cryptoSession:
+                cryptoService.lock()
+            }
         }
-
-        // 8. Temp directory — remove all temporary files
-        clearDirectory(FileManager.default.temporaryDirectory)
-
-        // 9. Caches directory — remove all cached data
-        if let cachesDir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first {
-            clearDirectory(cachesDir)
-        }
-
-        // 10. Application Support (offline queue file, crash logs already cleared above, other app data)
-        if let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first {
-            clearDirectory(appSupport)
-        }
-
-        // 11. Documents directory — exhaustive wipe covers any future file attachments or exports
-        if let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first {
-            clearDirectory(documents)
-        }
-
-        // 12. WebSocket — disconnect from relay
-        webSocketService.disconnect()
-
-        // 13. Permissions — stop the retrying `/api/auth/me` refresh (its keys are gone, it
-        // could only fail forever) and drop the permission set it was keeping.
-        authMeLoader.cancel()
-        permissionService.clear()
-
-        // 14. UserDefaults — remove all app preferences
-        if let bundleId = Bundle.main.bundleIdentifier {
-            UserDefaults.standard.removePersistentDomain(forName: bundleId)
-        }
-
-        // Last: Rust crypto state — lock zeroizes device secrets and the format-2 keyring. A
-        // lock that cannot clear them ends the process (#4065), so every step above that
-        // removes something from disk must already have run.
-        cryptoService.lock()
         return keychainCleared
     }
 
-    /// Logout cleanup — less aggressive, preserves device keys for re-login.
-    /// Does NOT clear: keychain (device keys), crash logs, URL cache, cookies, temp/caches dirs.
-    func logout() {
-        // Clean up wake key registration
-        wakeKeyService.cleanup()
-
-        // Stop and clear offline queue
-        offlineQueue.stopMonitoring()
-        offlineQueue.clear()
-
-        // Disconnect WebSocket
-        webSocketService.disconnect()
-
-        // No lock here: `AuthService.logout()`, which `AppState.didLogout()` runs after this,
-        // locks as its last step, once the Keychain is empty. A lock that cannot clear the
-        // keys ends the process (#4065), so it must come after every deletion.
-    }
-
     // MARK: - Private
+
+    /// Delete the cached responses, then leave behind a cache that cannot store another one.
+    ///
+    /// Replacing `URLCache.shared` with a fresh instance deletes nothing: an instance built
+    /// with `diskPath: nil` inherits the *same* default on-disk store, so every cached
+    /// response survives the swap and is served again the moment that store is consulted. It
+    /// only looked like a clear because `storeCachedResponse(_:for:)` is asynchronous — on an
+    /// idle device the write had not reached the store yet, so the next lookup missed for the
+    /// wrong reason (#1658).
+    ///
+    /// So: delete through the instance that owns the store, then install a cache that is
+    /// incapable of storing a write which was already in flight when the wipe ran. That
+    /// ordering is what removes the race, rather than narrowing it.
+    private func clearResponseCache() {
+        URLCache.shared.removeAllCachedResponses()
+        ResponseCachePolicy.installNonCachingSharedCache()
+    }
 
     private func clearDirectory(_ url: URL) {
         let fm = FileManager.default

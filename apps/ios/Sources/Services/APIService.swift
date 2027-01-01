@@ -200,7 +200,7 @@ enum VersionStatus: Equatable {
 // MARK: - App Config Response
 
 /// Response from `GET /api/config` — only the fields the client reads before login:
-/// version compatibility and the relay endpoint.
+/// version compatibility, the relay endpoint and the server's signing key.
 struct AppConfig: Decodable {
     let hotlineName: String
     let apiVersion: Int
@@ -209,6 +209,9 @@ struct AppConfig: Decodable {
     /// May be a path relative to the hub URL or an absolute URL. `nil` when the server
     /// has no relay configured.
     let wsRelayUrl: String?
+    /// The server's Ed25519 public key (hex), which its remote wipes are signed with. `nil`
+    /// when the server has no signing key configured: no remote wipe can be verified then.
+    let serverPubkey: String?
 }
 
 // MARK: - Recovery Group Response Types
@@ -282,7 +285,13 @@ final class APIService: @unchecked Sendable {
     ///
     /// Each server answer to a signed request is reported to `accessMonitor`, which
     /// notices when the server stops accepting this device (#3945).
-    private func data(for request: URLRequest, on session: URLSession) async throws -> (Data, URLResponse) {
+    ///
+    /// `identity` is the session the request began with. A signed request always passes it: an
+    /// answer that lands after the identity was removed must not be recorded for it. Nil only for
+    /// a request that carries no signature. No default, so each caller says which it is.
+    private func data(
+        for request: URLRequest, on session: URLSession, identity: Int?
+    ) async throws -> (Data, URLResponse) {
         #if DEBUG
         let label = "\(request.httpMethod ?? "GET") \(request.url?.path ?? "?")"
         let started = ContinuousClock.now
@@ -302,7 +311,9 @@ final class APIService: @unchecked Sendable {
         if let accessMonitor,
            let status = (result.1 as? HTTPURLResponse)?.statusCode,
            let signer = DeviceAccessMonitor.signer(of: request) {
-            accessMonitor.record(status: status, signer: signer, path: request.url?.path ?? "")
+            accessMonitor.record(status: status, signer: signer, path: request.url?.path ?? "") {
+                identity == nil || identity == identitySession
+            }
         }
         return result
     }
@@ -314,6 +325,15 @@ final class APIService: @unchecked Sendable {
     /// When a write request fails with a network error, the operation is
     /// automatically enqueued for replay when connectivity is restored.
     var offlineQueue: OfflineQueue?
+
+    /// Queue a write that failed on the network, unless the identity it was sent for has been
+    /// removed since: queued then, the next identity would replay it (#4295). On the main
+    /// actor, where a removal runs, so neither can happen half-way through the other.
+    @MainActor
+    private func queueOffline(path: String, method: String, body: Data?, session: Int) {
+        guard session == identitySession else { return }
+        offlineQueue?.enqueue(path: path, method: method.uppercased(), body: body.flatMap { String(data: $0, encoding: .utf8) })
+    }
 
     /// Certificate pinning delegate (H14). Retained by the URLSession.
     private let pinningDelegate = CertificatePinningDelegate()
@@ -435,10 +455,19 @@ final class APIService: @unchecked Sendable {
         bootstrapSession.finishTasksAndInvalidate()
     }
 
-    /// Set or update the hub base URL.
-    func configure(baseURL: URL) {
+    /// Set or update the hub base URL, or clear it once the identity that used it is gone:
+    /// with none, every request fails before it is sent.
+    func configure(baseURL: URL?) {
+        if baseURL == nil { identitySessionLock.withLock { identitySessionCount += 1 } }
         self.baseURL = baseURL
     }
+
+    /// Counts removed identities. A request keeps the value it began with; neither the signing
+    /// key, which a lock keeps in memory, nor the hub, which the next identity may share, tells
+    /// it that the identity has gone.
+    private var identitySession: Int { identitySessionLock.withLock { identitySessionCount } }
+    private var identitySessionCount = 0
+    private let identitySessionLock = NSLock()
 
     /// Set the base URL from a string, validating it first.
     /// H6: Rejects http:// URLs — only HTTPS is allowed for hub connections.
@@ -561,7 +590,7 @@ final class APIService: @unchecked Sendable {
         var request = URLRequest(url: healthURL, timeoutInterval: 5)
         request.httpMethod = "GET"
         do {
-            let (_, response) = try await self.data(for: request, on: session)
+            let (_, response) = try await self.data(for: request, on: session, identity: nil)
             if let httpResponse = response as? HTTPURLResponse {
                 return (200...499).contains(httpResponse.statusCode)
             }
@@ -583,6 +612,7 @@ final class APIService: @unchecked Sendable {
         path: String,
         body: (any Encodable)? = nil
     ) async throws -> T {
+        let identity = identitySession
         guard let baseURL else { throw APIError.noBaseURL }
 
         let target = try Self.resolve(path: path, against: baseURL)
@@ -615,21 +645,18 @@ final class APIService: @unchecked Sendable {
         let data: Data
         let response: URLResponse
         do {
-            (data, response) = try await self.data(for: urlRequest, on: session)
+            (data, response) = try await self.data(for: urlRequest, on: session, identity: identity)
         } catch {
             // On network error for write operations, enqueue for offline replay — never an
             // identity-class write, which fails and is retried from the server's state (#4083).
             if OfflineQueue.isQueueable(path: path, method: method) {
-                let bodyString: String?
-                if let httpBody = urlRequest.httpBody {
-                    bodyString = String(data: httpBody, encoding: .utf8)
-                } else {
-                    bodyString = nil
-                }
-                await offlineQueue?.enqueue(path: path, method: method.uppercased(), body: bodyString)
+                await queueOffline(path: path, method: method, body: urlRequest.httpBody, session: identity)
             }
             throw APIError.networkError(error)
         }
+        // An answer to an identity that has been removed since is nobody's: whoever asked would
+        // store it for the next one (#4295).
+        guard identity == identitySession else { throw CancellationError() }
 
         guard let httpResponse = response as? HTTPURLResponse else {
             throw APIError.requestFailed(statusCode: 0, body: "Non-HTTP response")
@@ -671,6 +698,7 @@ final class APIService: @unchecked Sendable {
         path: String,
         rawBody: Data
     ) async throws -> T {
+        let identity = identitySession
         guard let baseURL else { throw APIError.noBaseURL }
 
         let target = try Self.resolve(path: path, against: baseURL)
@@ -699,16 +727,18 @@ final class APIService: @unchecked Sendable {
         let data: Data
         let response: URLResponse
         do {
-            (data, response) = try await self.data(for: urlRequest, on: session)
+            (data, response) = try await self.data(for: urlRequest, on: session, identity: identity)
         } catch {
             // On network error for write operations, enqueue for offline replay — never an
             // identity-class write, which fails and is retried from the server's state (#4083).
             if OfflineQueue.isQueueable(path: path, method: method) {
-                let bodyString = String(data: rawBody, encoding: .utf8)
-                await offlineQueue?.enqueue(path: path, method: method.uppercased(), body: bodyString)
+                await queueOffline(path: path, method: method, body: rawBody, session: identity)
             }
             throw APIError.networkError(error)
         }
+        // An answer to an identity that has been removed since is nobody's: whoever asked would
+        // store it for the next one (#4295).
+        guard identity == identitySession else { throw CancellationError() }
 
         guard let httpResponse = response as? HTTPURLResponse else {
             throw APIError.requestFailed(statusCode: 0, body: "Non-HTTP response")
@@ -759,7 +789,7 @@ final class APIService: @unchecked Sendable {
         let data: Data
         let response: URLResponse
         do {
-            (data, response) = try await self.data(for: urlRequest, on: session)
+            (data, response) = try await self.data(for: urlRequest, on: session, identity: nil)
         } catch {
             throw APIError.networkError(error)
         }
@@ -914,7 +944,7 @@ final class APIService: @unchecked Sendable {
         request.httpMethod = "GET"
         request.setValue("application/json", forHTTPHeaderField: "Accept")
 
-        let (data, response) = try await self.data(for: request, on: bootstrapSession)
+        let (data, response) = try await self.data(for: request, on: bootstrapSession, identity: nil)
         guard let httpResponse = response as? HTTPURLResponse else {
             throw APIError.requestFailed(statusCode: 0, body: "Non-HTTP response")
         }
@@ -938,7 +968,9 @@ final class APIService: @unchecked Sendable {
     ///   - path: API path relative to the base URL.
     ///   - body: Pre-serialized JSON body string, or nil.
     /// - Returns: `(statusCode, responseBody)` tuple.
+    /// - Throws: `CancellationError` when the identity was removed before the answer came.
     func rawRequest(method: String, path: String, body: String?) async throws -> (Int, String) {
+        let identity = identitySession
         guard let baseURL else { throw APIError.noBaseURL }
 
         let target = try Self.resolve(path: path, against: baseURL)
@@ -964,7 +996,8 @@ final class APIService: @unchecked Sendable {
             urlRequest.httpBody = body.data(using: .utf8)
         }
 
-        let (data, response) = try await self.data(for: urlRequest, on: session)
+        let (data, response) = try await self.data(for: urlRequest, on: session, identity: identity)
+        guard identity == identitySession else { throw CancellationError() }
 
         guard let httpResponse = response as? HTTPURLResponse else {
             throw APIError.requestFailed(statusCode: 0, body: "Non-HTTP response")
@@ -1095,6 +1128,7 @@ extension APIService {
 
     /// PUT one chunk as raw bytes — the JSON request helpers cannot carry a binary body.
     private func putUploadChunk(_ chunk: Data, uploadID: String, index: Int) async throws {
+        let identity = identitySession
         guard let baseURL else { throw APIError.noBaseURL }
         let target = try Self.resolve(path: try activeHubPath("/api/uploads/\(uploadID)/chunks/\(index)"), against: baseURL)
         var urlRequest = URLRequest(url: target.url)
@@ -1110,7 +1144,8 @@ extension APIService {
         """
         urlRequest.setValue("Bearer \(authJSON)", forHTTPHeaderField: "Authorization")
 
-        let (data, response) = try await self.data(for: urlRequest, on: session)
+        let (data, response) = try await self.data(for: urlRequest, on: session, identity: identity)
+        guard identity == identitySession else { throw CancellationError() }
         guard let httpResponse = response as? HTTPURLResponse,
               (200...299).contains(httpResponse.statusCode) else {
             let bodyString = String(data: data, encoding: .utf8) ?? "<binary>"

@@ -13,6 +13,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.TestCoroutineScheduler
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -87,6 +88,9 @@ class SipRegistrationTest {
     private val requests = Collections.synchronizedList(mutableListOf<String>())
     @Volatile private var sipTokenResponse: FakeResponse = sipTokenOk()
 
+    /** Runs as the server answers the hub list, before the app has the answer. */
+    @Volatile private var onHubsRequest: () -> Unit = {}
+
     /** A backend answer: status code and JSON body. */
     private data class FakeResponse(val code: Int, val body: String)
 
@@ -105,7 +109,10 @@ class SipRegistrationTest {
             path.endsWith("/shifts/my-status") ->
                 FakeResponse(200, """{"onShift":false,"currentShift":null,"nextShift":null}""")
             path.endsWith("/shifts") -> FakeResponse(200, """{"shifts":[]}""")
-            path == "/api/hubs" -> FakeResponse(200, HUBS_JSON)
+            path == "/api/hubs" -> {
+                onHubsRequest()
+                FakeResponse(200, HUBS_JSON)
+            }
             path == "/api/telephony/sip-token" -> sipTokenResponse
             else -> FakeResponse(404, """{"error":"Not Found"}""")
         }
@@ -137,6 +144,7 @@ class SipRegistrationTest {
         every { it.activeHubId } returns activeHubId
     }
     private val cryptoService = mockk<CryptoService>(relaxed = true)
+    private val notifier = mockk<IncomingCallNotifier>(relaxed = true)
 
     /**
      * ONE virtual clock for the main dispatcher and the application scope. [SipRegistrar] arms
@@ -224,7 +232,7 @@ class SipRegistrationTest {
             activeHubState,
             cryptoService,
             IncomingCallTracker(),
-            mockk<IncomingCallNotifier>(relaxed = true),
+            notifier,
             appScope,
         )
         linphoneService.initialize()
@@ -918,6 +926,99 @@ class SipRegistrationTest {
         coreListener.captured.onCallStateChanged(core, call, Call.State.Connected, "")
 
         coVerify(exactly = 0) { activeHubState.setActiveHub(any()) }
+    }
+
+    // ---- Removing the identity (#4295) ----
+
+    @Test
+    fun `signing out ends calls, unregisters every account and drops its credentials`() {
+        shiftsViewModel().clockIn()
+        linphoneService.storePendingCallHub(PUSH_REF, HUB_B)
+        linphoneService.storePendingCallHub("another-push", HUB_A)
+        val call = incomingCall(SIP_CALL_ID, PUSH_REF)
+        coreListener.captured.onCallStateChanged(core, call, Call.State.IncomingReceived, "")
+        assertEquals(HUB_B, linphoneService.ringingCallHubIdForTesting(SIP_CALL_ID))
+
+        sipRegistrar.signOut()
+
+        verify(exactly = 1) { core.terminateAllCalls() }
+        verify(exactly = 1) { core.removeAccount(accounts.single()) }
+        authInfos.forEach { created -> verify(exactly = 1) { core.removeAuthInfo(created.authInfo) } }
+        assertEquals(emptySet<String>(), linphoneService.registeredHubIds())
+        assertEquals(emptyMap<String, RegistrationState>(), linphoneService.registrationStates.value)
+        assertNull("no announced call is kept", linphoneService.pushedCallHubIdForTesting("another-push"))
+        assertNull("nor a ringing one", linphoneService.ringingCallHubIdForTesting(SIP_CALL_ID))
+        assertFalse("there is nothing left to answer", linphoneService.acceptIncomingCall())
+        verify(exactly = 1) { notifier.cancelAll() }
+    }
+
+    @Test
+    fun `signing out still unregisters when liblinphone fails to end the calls`() {
+        shiftsViewModel().clockIn()
+        every { core.terminateAllCalls() } throws IllegalStateException("native failure")
+
+        sipRegistrar.signOut()
+
+        verify(exactly = 1) { core.removeAccount(accounts.single()) }
+        assertEquals(emptySet<String>(), linphoneService.registeredHubIds())
+    }
+
+    /** liblinphone cannot go back to its bundled anchors, so only a new Core can. */
+    @Test
+    fun `signing out leaves no trust anchor for the next server`() {
+        shiftsViewModel().clockIn()
+        assertEquals(listOf(TRUST_ANCHOR_PEM), installedRootCas)
+        val nextCore = mockk<Core>(relaxed = true)
+        every { nextCore.audioPayloadTypes } returns emptyArray()
+        every { nextCore.isMediaEncryptionSupported(any()) } returns true
+        every { nextCore.isMediaEncryptionMandatory } returns true
+        every { factory.createCore(any(), any(), any()) } returns nextCore
+
+        sipRegistrar.signOut()
+
+        verify(exactly = 1) { core.stop() }
+        verify(exactly = 1) { nextCore.start() }
+        verify { nextCore.verifyServerCertificates(true) }
+        // The same anchor again, for an identity on the same server: it goes on the new Core.
+        linphoneService.registerHubAccount(HUB_A, sipParams(SIP_USERNAME, SIP_PASSWORD))
+        verify(exactly = 1) { nextCore.setRootCaData(TRUST_ANCHOR_PEM) }
+        assertEquals(setOf(HUB_A), linphoneService.registeredHubIds())
+    }
+
+    @Test
+    fun `signing out keeps the core when no trust anchor was installed`() {
+        sipTokenResponse = sipTokenOk(trustAnchor = null)
+        shiftsViewModel().clockIn()
+
+        sipRegistrar.signOut()
+
+        verify(exactly = 0) { core.stop() }
+        verify(exactly = 1) { factory.createCore(any(), any(), any()) }
+    }
+
+    @Test
+    fun `signing out stops the renewal timer`() {
+        sipTokenResponse = sipTokenOk(iceServers = expiringTurnIceServers())
+        shiftsViewModel().clockIn()
+        val afterClockIn = sipTokenFetches()
+
+        sipRegistrar.signOut()
+        scheduler.advanceTimeBy(SipRegistrar.MIN_REFRESH_DELAY_MS * 4)
+        scheduler.runCurrent()
+
+        assertEquals("no renewal for an identity that is gone", afterClockIn, sipTokenFetches())
+    }
+
+    /** The server's answer is on its way when the identity goes: it must not register it again. */
+    @Test
+    fun `a registration under way when the identity is removed registers nothing`() {
+        onHubsRequest = { sipRegistrar.signOut() }
+
+        val result = runBlocking { sipRegistrar.registerMemberHubs() }
+
+        assertTrue("$result", result is SipRegistrar.Result.NotAvailable)
+        assertEquals(emptyList<Account>(), accounts)
+        assertEquals(emptySet<String>(), linphoneService.registeredHubIds())
     }
 
     private companion object {

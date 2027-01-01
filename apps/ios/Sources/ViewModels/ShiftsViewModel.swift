@@ -199,6 +199,7 @@ final class ShiftsViewModel {
         errorMessage = nil
         successMessage = nil
 
+        let identity = linphoneService.identitySession
         do {
             try await shiftClockService.clockIn(hubId: hubId)
             syncTimer()
@@ -213,7 +214,11 @@ final class ShiftsViewModel {
             // it on screen needs a localized string in packages/i18n and is follow-up —
             // but it can no longer be lost.
             do {
-                await onShiftStarted(hubId: hubId, sipParams: try await apiService.getSipToken())
+                let sipParams = try await apiService.getSipToken()
+                // The Core already runs for the next identity if this one was removed while the
+                // token was on its way: registering it would ring this device for both (#4295).
+                guard identity == linphoneService.identitySession else { throw CancellationError() }
+                await onShiftStarted(hubId: hubId, sipParams: sipParams)
             } catch {
                 sipRegistrationError = error.localizedDescription
             }

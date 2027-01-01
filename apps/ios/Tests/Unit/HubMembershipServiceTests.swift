@@ -59,6 +59,22 @@ private final class FailingHubListAPI: HubAPIServiceProtocol {
     }
 }
 
+// MARK: - HeldHubListAPI
+
+/// API mock that answers the hub-list request only once released.
+private final class HeldHubListAPI: HubAPIServiceProtocol {
+    let asked = AsyncStream<Void>.makeStream()
+    let release = AsyncStream<Void>.makeStream()
+
+    func hp(_ path: String) -> String { path }
+    func activeHubPath(_ path: String) throws -> String { throw APIError.noActiveHub }
+    func request<T: Decodable>(method: String, path: String, body: (any Encodable)?) async throws -> T {
+        asked.continuation.yield()
+        for await _ in release.stream { break }
+        return try APIService.makeResponseDecoder().decode(T.self, from: Data(hubListJSON(["hub-A"]).utf8))
+    }
+}
+
 // MARK: - Helpers
 
 private func makeMemberHub(id: String) -> SharedHub {
@@ -324,6 +340,25 @@ final class HubMembershipServiceTests: XCTestCase {
 
         XCTAssertFalse(service.hasLoaded)
         XCTAssertTrue(service.memberHubs.isEmpty)
+    }
+
+    /// The identity was removed while its hub list was on the way: the answer must not name its
+    /// hubs, nor make one active, for whoever signs in next (#4295).
+    func testAHubListThatArrivesAfterTheSessionEndedIsDropped() async throws {
+        let ctx = HubContext()
+        let api = HeldHubListAPI()
+        let service = HubMembershipService(apiService: api, hubContext: ctx)
+        let load = Task { await service.loadMembership() }
+        for await _ in api.asked.stream { break }
+
+        service.reset()
+        api.release.continuation.yield()
+
+        let loaded = await load.value
+        XCTAssertFalse(loaded)
+        XCTAssertFalse(service.hasLoaded)
+        XCTAssertTrue(service.memberHubs.isEmpty)
+        XCTAssertNil(ctx.activeHubId)
     }
 
     // MARK: - Hub time zone (#2625)
