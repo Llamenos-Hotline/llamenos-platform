@@ -524,10 +524,9 @@ object SimulationClient {
     /**
      * Authenticated `PATCH`, signed with the admin identity above.
      *
-     * Used to restore a setting to its pre-scenario value after a
-     * save-and-verify assertion: settings are platform-wide, so a scenario
-     * that leaves its probe value behind would poison the next scenario's
-     * starting state.
+     * Used to restore a deployment-wide setting to its pre-scenario value after a
+     * save-and-verify assertion: a scenario that leaves its probe value behind
+     * would poison the next scenario's starting state.
      */
     fun authorizedPatch(path: String, jsonBody: String): String {
         return authorizedRequest("PATCH", path, jsonBody)
@@ -592,11 +591,19 @@ object SimulationClient {
         val allowUserOptOut: Boolean,
     )
 
-    fun getCallSettings(): CallSettingsResponse =
-        json.decodeFromString(authorizedGet("/api/settings/call"))
+    /**
+     * The call settings in force for [hubId] (its own values over the deployment's),
+     * or with no hub the deployment's values.
+     */
+    fun getCallSettings(hubId: String? = null): CallSettingsResponse =
+        json.decodeFromString(authorizedGet("${settingsRoute(hubId)}/call"))
 
-    fun getSpamSettings(): SpamSettingsResponse =
-        json.decodeFromString(authorizedGet("/api/settings/spam"))
+    /** [getCallSettings], for the spam settings. */
+    fun getSpamSettings(hubId: String? = null): SpamSettingsResponse =
+        json.decodeFromString(authorizedGet("${settingsRoute(hubId)}/spam"))
+
+    private fun settingsRoute(hubId: String?): String =
+        if (hubId == null) "/api/settings" else "/api/hubs/$hubId/settings"
 
     fun getTranscriptionSettings(): TranscriptionSettingsResponse =
         json.decodeFromString(authorizedGet("/api/settings/transcription"))

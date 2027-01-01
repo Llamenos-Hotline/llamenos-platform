@@ -8,14 +8,18 @@ struct ErasureQueueView: View {
 
     var body: some View {
         ZStack {
-            if viewModel.isLoadingErasure && viewModel.erasureRequests.isEmpty {
+            switch viewModel.erasurePhase {
+            case .loading:
                 loadingState
-            } else if viewModel.erasureRequests.isEmpty {
+            case .failed(let message):
+                LoadFailedView(message: message) { await viewModel.loadErasureRequests() }
+            case .empty:
                 emptyState
-            } else {
+            case .content:
                 requestList
             }
         }
+        .actionFailureAlert($viewModel.errorMessage, isSuppressed: viewModel.showImmediateErasureDialog)
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Menu {
@@ -44,11 +48,10 @@ struct ErasureQueueView: View {
                 .accessibilityIdentifier("erasure-filter-menu")
             }
         }
-        .sheet(isPresented: $viewModel.showImmediateErasureDialog) {
+        .sheet(isPresented: $viewModel.showImmediateErasureDialog, onDismiss: { viewModel.errorMessage = nil }) {
             immediateErasureSheet
         }
         .refreshable {
-            viewModel.isLoadingErasure = false
             await viewModel.loadErasureRequests()
         }
         .task(id: hubContext.browsing) {
@@ -60,6 +63,8 @@ struct ErasureQueueView: View {
 
     private var requestList: some View {
         List {
+            LoadFailureSection(message: viewModel.erasureLoad.failure) { await viewModel.loadErasureRequests() }
+
             ForEach(viewModel.erasureRequests) { request in
                 ErasureRequestRow(request: request) {
                     viewModel.immediateErasureTargetId = request.userID

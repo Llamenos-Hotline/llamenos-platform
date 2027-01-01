@@ -15,10 +15,12 @@ import SwiftUI
 /// undefined`. See #1724.
 struct IvrSettingsView: View {
     @Bindable var viewModel: AdminViewModel
+    @Environment(HubContext.self) private var hubContext
 
     var body: some View {
         Form {
-            if viewModel.isLoadingIvrLanguages {
+            switch viewModel.ivrLoad.formPhase {
+            case .loading, .empty:
                 Section {
                     HStack {
                         Spacer()
@@ -26,7 +28,11 @@ struct IvrSettingsView: View {
                         Spacer()
                     }
                 }
-            } else {
+            case .failed(let message):
+                LoadFailureSection(message: message) { await viewModel.loadIvrLanguages() }
+            case .content:
+                LoadFailureSection(message: viewModel.ivrLoad.failure) { await viewModel.loadIvrLanguages() }
+
                 enabledSection
                 languagesSection
                 saveSection
@@ -52,7 +58,8 @@ struct IvrSettingsView: View {
         }
         .navigationTitle(NSLocalizedString("admin_ivr_settings", comment: "IVR Languages"))
         .navigationBarTitleDisplayMode(.inline)
-        .task {
+        .task(id: hubContext.browsing) {
+            viewModel.clearActionMessages()
             await viewModel.loadIvrLanguages()
         }
         .accessibilityIdentifier("ivr-settings-view")
@@ -63,7 +70,7 @@ struct IvrSettingsView: View {
     /// The enabled languages in the order the caller hears them, each with the
     /// digit that selects it. The whole list is also exposed as one string on
     /// `ivr-enabled-order`, which is what a test compares against
-    /// `GET /api/settings/ivr-languages`: the order is a setting in its own
+    /// `GET /api/hubs/{id}/settings/ivr-languages`: the order is a setting in its own
     /// right, and a per-row assertion would not see it move.
     private var enabledSection: some View {
         Section {

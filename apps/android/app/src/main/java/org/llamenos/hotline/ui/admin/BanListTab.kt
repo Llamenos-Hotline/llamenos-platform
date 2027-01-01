@@ -32,6 +32,7 @@ import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -63,6 +64,11 @@ fun BanListTab(
 ) {
     val uiState by viewModel.uiState.collectAsState()
     var banToRemove by remember { mutableStateOf<BanEntry?>(null) }
+
+    // A hub change empties the list: a question about the last hub's ban must not be answered here.
+    LaunchedEffect(uiState.bans) {
+        if (banToRemove !in uiState.bans) banToRemove = null
+    }
 
     // Removing a ban re-admits the caller the hub excluded: ask first (#2540). The dialog is the
     // only thing that mints the confirmation `removeBan` requires.

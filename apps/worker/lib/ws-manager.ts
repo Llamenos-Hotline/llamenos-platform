@@ -100,6 +100,9 @@ export class ConnectionManager {
    */
   private subscribedHubsByUser = new Map<string, Set<string>>()
 
+  /** pubkey → how many hub memberships of theirs have been revoked while running */
+  private revocations = new Map<string, number>()
+
   /** hubId → ring buffer of recent durable events */
   private eventBuffers = new Map<string, RingBuffer<WsEventMessage>>()
 
@@ -305,6 +308,7 @@ export class ConnectionManager {
     // Drops the subscription for the whole user, so no connection of theirs
     // receives another event for this hub.
     this.removeSubscription(pubkey, hubId)
+    this.revocations.set(pubkey, this.revocationCount(pubkey) + 1)
 
     const conns = this.connections.get(pubkey)
     if (!conns) return
@@ -323,6 +327,15 @@ export class ConnectionManager {
         // Connection might already be closed
       }
     }
+  }
+
+  /**
+   * How many of a user's memberships have been revoked. A membership read that
+   * began before one may still list the hub, so a reader compares the count
+   * from before its read with the count after.
+   */
+  revocationCount(pubkey: string): number {
+    return this.revocations.get(pubkey) ?? 0
   }
 
   /** Get count of active connections (for monitoring). */

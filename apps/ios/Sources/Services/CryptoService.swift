@@ -781,10 +781,10 @@ final class CryptoService: @unchecked Sendable {
     }
 
     /// Open a relay frame with the key Rust holds for its hub and epoch. The
-    /// frame's hub, kind and epoch are bound in its AAD. Returns nil when it does
-    /// not open — including a frame of a hub this user holds no key for.
-    func openServerEvent(hubId: String, kind: Int, epoch: Int, payloadHex: String) -> String? {
-        try? ffiMobileOpenServerEvent(hubId: hubId, kind: UInt32(kind), epoch: UInt64(epoch), payloadHex: payloadHex)
+    /// frame's hub, kind and epoch are bound in its AAD. Throws `CryptoError.NoEventKey`
+    /// when no key is held for that hub and epoch.
+    func openServerEvent(hubId: String, kind: Int, epoch: Int, payloadHex: String) throws -> String {
+        try ffiMobileOpenServerEvent(hubId: hubId, kind: UInt32(kind), epoch: UInt64(epoch), payloadHex: payloadHex)
     }
 
     // MARK: - Shamir Secret Sharing

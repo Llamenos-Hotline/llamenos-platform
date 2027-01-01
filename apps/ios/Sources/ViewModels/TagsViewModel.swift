@@ -61,8 +61,13 @@ final class TagsViewModel {
     private let hubIdProvider: () -> String?
 
     var tags: [DecryptedTag] = []
-    var isLoading = false
+    private(set) var load = ScreenLoad()
+    /// Why the last action failed. A failed read is ``load``'s, so the list is never
+    /// shown as having no tags (#4310).
     var errorMessage: String?
+
+    var isLoading: Bool { load.isLoading }
+    var phase: ListPhase { load.phase(isEmpty: tags.isEmpty) }
 
     /// `refreshKeyring` re-verifies a hub's chain and adopts the grants made to this
     /// device since (`HubChainService.refreshKeyring`), and throws unless the chain
@@ -105,24 +110,27 @@ final class TagsViewModel {
     }
 
     func loadTags() async {
-        guard !isLoading else { return }
-        guard let hubId = hubIdProvider() else {
-            errorMessage = TagsViewModelError.noActiveHub.localizedDescription
+        let (ticket, hubChanged) = load.begin(hubId: hubIdProvider())
+        if hubChanged {
+            tags = []
+            errorMessage = nil
+        }
+        guard let hubId = ticket.hubId else {
+            _ = load.finish(ticket, failure: TagsViewModelError.noActiveHub.localizedDescription)
             return
         }
-        isLoading = true
-        errorMessage = nil
         // A chain that does not verify opens nothing new; the keyring keeps what it
         // held, and each tag it cannot open shows its slug ("waiting for an admin").
         try? await refreshKeyring(hubId)
         do {
-            tags = try await tagsAPI.listTags(hubId: hubId).map {
+            let listed = try await tagsAPI.listTags(hubId: hubId)
+            guard load.finish(ticket, failure: nil) else { return }
+            tags = listed.map {
                 decrypt($0.id, name: $0.name, color: $0.color, createdAt: $0.createdAt, sealed: $0.sealed, hubId: hubId)
             }
         } catch {
-            errorMessage = error.localizedDescription
+            _ = load.finish(ticket, failure: error.localizedDescription)
         }
-        isLoading = false
     }
 
     /// Slug for a display label, matching the desktop `useCreateTag` mutation:
@@ -154,6 +162,16 @@ final class TagsViewModel {
         tags.append(decrypted)
         tags.sort { $0.label < $1.label }
         return decrypted
+    }
+
+    /// Deletes a tag, saying so on this screen when it cannot.
+    func removeTag(_ tagId: String) async {
+        errorMessage = nil
+        do {
+            try await deleteTag(tagId)
+        } catch {
+            errorMessage = error.localizedDescription
+        }
     }
 
     func deleteTag(_ tagId: String) async throws {

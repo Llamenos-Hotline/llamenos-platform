@@ -16,10 +16,12 @@ import SwiftUI
 /// (#1724).
 struct SpamSettingsView: View {
     @Bindable var viewModel: AdminViewModel
+    @Environment(HubContext.self) private var hubContext
 
     var body: some View {
         Form {
-            if viewModel.isLoadingSpamSettings {
+            switch viewModel.spamLoad.formPhase {
+            case .loading, .empty:
                 Section {
                     HStack {
                         Spacer()
@@ -27,7 +29,11 @@ struct SpamSettingsView: View {
                         Spacer()
                     }
                 }
-            } else {
+            case .failed(let message):
+                LoadFailureSection(message: message) { await viewModel.loadSpamSettings() }
+            case .content:
+                LoadFailureSection(message: viewModel.spamLoad.failure) { await viewModel.loadSpamSettings() }
+
                 rateLimitSection
                 captchaSection
                 saveSection
@@ -53,7 +59,8 @@ struct SpamSettingsView: View {
         }
         .navigationTitle(NSLocalizedString("admin_spam_settings", comment: "Spam Settings"))
         .navigationBarTitleDisplayMode(.inline)
-        .task {
+        .task(id: hubContext.browsing) {
+            viewModel.clearActionMessages()
             await viewModel.loadSpamSettings()
         }
         .accessibilityIdentifier("spam-settings-view")

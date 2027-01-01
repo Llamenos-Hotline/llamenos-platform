@@ -107,6 +107,14 @@ Feature: Real-Time Relay Event Delivery
     When an incoming call arrives in the second hub
     Then the first channel should receive a kind 1000 event for the second hub within 5 seconds
 
+  @relay @calls
+  Scenario: A hub joined after a channel authenticated is delivered on that channel
+    Given a volunteer whose channel is subscribed to the scenario hub
+    When that volunteer joins a second hub
+    And that volunteer's channel subscribes to the second hub
+    And an incoming call arrives in the second hub
+    Then the first channel should receive a kind 1000 event for the second hub within 5 seconds
+
   # --- Hub isolation ---
 
   @relay @security

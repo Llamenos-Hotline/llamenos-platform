@@ -15,10 +15,13 @@ struct TagsAdminView: View {
         let vm = resolvedViewModel
 
         ZStack {
-            if vm.isLoading && vm.tags.isEmpty {
+            switch vm.phase {
+            case .loading:
                 ProgressView()
                     .accessibilityIdentifier("tags-loading")
-            } else if vm.tags.isEmpty {
+            case .failed(let message):
+                LoadFailedView(message: message) { await vm.loadTags() }
+            case .empty:
                 ContentUnavailableView {
                     Label(
                         NSLocalizedString("tags_no_tags", comment: "No tags yet. Create your first tag."),
@@ -26,8 +29,10 @@ struct TagsAdminView: View {
                     )
                 }
                 .accessibilityIdentifier("tags-empty-state")
-            } else {
+            case .content:
                 List {
+                    LoadFailureSection(message: vm.load.failure) { await vm.loadTags() }
+
                     ForEach(vm.tags) { tag in
                         HStack(spacing: 12) {
                             Circle()
@@ -81,10 +86,9 @@ struct TagsAdminView: View {
             }
         }
         .refreshable {
-            vm.isLoading = false
             await vm.loadTags()
         }
-        .task {
+        .task(id: appState.hubContext.browsing) {
             await vm.loadTags()
         }
         .sheet(isPresented: $showCreateSheet) {
@@ -102,7 +106,7 @@ struct TagsAdminView: View {
             }
             Button(NSLocalizedString("common_delete", comment: "Delete"), role: .destructive) {
                 if let target = deleteTarget {
-                    Task { try? await vm.deleteTag(target.id) }
+                    Task { await vm.removeTag(target.id) }
                 }
                 deleteTarget = nil
             }

@@ -37,14 +37,12 @@ final class HubSwitchUITests: BaseUITest {
             XCTFail("Hub name field must appear in the create hub form")
             return slug
         }
-        typeText("Test Hub \(slug)", into: nameField)
-        dismissKeyboard()
-
-        // The slug is typed explicitly: the generated one stops after a character (#2035).
+        // The slug is written first: one the admin wrote does not follow the name (#2035).
         let slugField = find("hub-slug-field")
         XCTAssertTrue(slugField.waitForExistence(timeout: 5), "The create hub form should have a slug field")
-        let existing = (slugField.value as? String) ?? ""
-        typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: existing.count) + "test-\(slug)", into: slugField)
+        typeText("test-\(slug)", into: slugField)
+        dismissKeyboard()
+        typeText("Test Hub \(slug)", into: nameField)
         dismissKeyboard()
 
         let submitButton = find("hub-create-submit")

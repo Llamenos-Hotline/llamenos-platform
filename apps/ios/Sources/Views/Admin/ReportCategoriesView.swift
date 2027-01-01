@@ -10,14 +10,18 @@ struct ReportCategoriesView: View {
 
     var body: some View {
         ZStack {
-            if viewModel.isLoadingReportCategories && viewModel.reportCategories.isEmpty {
+            switch viewModel.categoriesPhase {
+            case .loading:
                 loadingState
-            } else if viewModel.reportCategories.isEmpty {
+            case .failed(let message):
+                LoadFailedView(message: message) { await viewModel.loadReportCategories() }
+            case .empty:
                 emptyState
-            } else {
+            case .content:
                 categoriesList
             }
         }
+        .actionFailureAlert($viewModel.errorMessage)
         .navigationTitle(NSLocalizedString("admin_report_categories", comment: "Report Categories"))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -59,7 +63,6 @@ struct ReportCategoriesView: View {
             ))
         }
         .refreshable {
-            viewModel.isLoadingReportCategories = false
             await viewModel.loadReportCategories()
         }
         .task {
@@ -75,6 +78,8 @@ struct ReportCategoriesView: View {
 
     private var categoriesList: some View {
         List {
+            LoadFailureSection(message: viewModel.categoriesLoad.failure) { await viewModel.loadReportCategories() }
+
             Section {
                 ForEach(viewModel.reportCategories) { category in
                     HStack {

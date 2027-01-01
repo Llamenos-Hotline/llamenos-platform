@@ -50,6 +50,16 @@ final class HubMembershipService {
     /// Whether at least one load has succeeded since launch or the last reset.
     private(set) var hasLoaded: Bool = false
 
+    /// Hubs this user redeemed an invite into and no admin device has signed them into yet
+    /// (#3133), from the last successful `refreshPendingHubs()`.
+    private(set) var pendingHubs: [PendingHub] = []
+
+    /// A hub left `pendingHubs` and the membership has not been re-read since.
+    @ObservationIgnored private var admissionAwaitsLoad = false
+
+    /// Told every hub list a load applies.
+    @ObservationIgnored var onLoad: (@MainActor ([SharedHub]) -> Void)?
+
     /// The IANA zone of the hub being browsed, from the hub's own record (#2625).
     ///
     /// A shift's `startTime`/`endTime`/`days` are wall-clock values in THIS zone, not the
@@ -114,9 +124,31 @@ final class HubMembershipService {
 
         memberHubs = hubs
         hasLoaded = true
+        admissionAwaitsLoad = false
         hubContext.recordMembershipLoad(failure: nil)
         reconcileActiveHub(hubs: hubs)
+        onLoad?(hubs)
         return true
+    }
+
+    /// Ask which hubs still wait for an admin's device. A failed request changes nothing.
+    ///
+    /// - Returns: true while a hub that was waiting no longer is — confirmed (or turned
+    ///   away) — and the membership has not been re-read since, so the caller reloads it.
+    func refreshPendingHubs() async -> Bool {
+        let mine = session
+        let response: MyPendingHubsResponse
+        do {
+            response = try await apiService.request(method: "GET", path: "/api/hubs/pending", body: nil)
+        } catch {
+            logger.warning("Pending hub check failed: \(error.localizedDescription, privacy: .public)")
+            return admissionAwaitsLoad
+        }
+        guard !Task.isCancelled, mine == session else { return false }
+        let waiting = Set(response.pending.map(\.hubID))
+        if pendingHubs.contains(where: { !waiting.contains($0.hubID) }) { admissionAwaitsLoad = true }
+        pendingHubs = response.pending
+        return admissionAwaitsLoad
     }
 
     /// Forget the membership snapshot. Called on logout so a stale list never
@@ -125,6 +157,8 @@ final class HubMembershipService {
         session += 1
         memberHubs = []
         hasLoaded = false
+        pendingHubs = []
+        admissionAwaitsLoad = false
         hubContext.recordMembershipLoad(failure: nil)
     }
 

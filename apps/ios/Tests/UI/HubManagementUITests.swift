@@ -162,11 +162,8 @@ final class HubManagementUITests: BaseUITest {
 
     // MARK: - Scenario: Slug follows the name
 
-    /// The slug is generated from the name as it is typed. Skipped while #2035 stands: the
-    /// slug handler marks the generated value as hand-edited, so it stops after one character.
-    /// Delete the `XCTSkipIf` line when it is fixed.
-    func testHubSlugFollowsName() throws {
-        try XCTSkipIf(true, "The slug stops following the name after the first character (#2035)")
+    /// The slug is generated from the name as it is typed (#2035).
+    func testHubSlugFollowsName() {
         launchAsAdminWithAPI()
         navigateToHubs()
         openCreateHubForm()
@@ -186,13 +183,11 @@ final class HubManagementUITests: BaseUITest {
         }
         when("I create a hub") {
             openCreateHubForm()
-            let name = find("hub-name-field")
-            typeText("Created hub", into: name)
-            // The slug is typed explicitly: the generated one stops after a character (#2035).
+            // The slug is written first: one the admin wrote does not follow the name (#2035).
             let slugField = find("hub-slug-field")
             XCTAssertTrue(slugField.waitForExistence(timeout: 5), "The create form should have a slug field")
-            let existing = (slugField.value as? String) ?? ""
-            typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: existing.count) + slug, into: slugField)
+            typeText(slug, into: slugField)
+            typeText("Created hub", into: find("hub-name-field"))
             app.buttons["hub-create-submit"].tap()
         }
         then("the form closes and the new hub is listed") {

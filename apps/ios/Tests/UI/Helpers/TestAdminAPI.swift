@@ -36,17 +36,45 @@ enum TestAdminAPI {
     /// same `POST /api/devices/register`, idempotent per `pushToken`.
     static func registerDevice(baseURL: String,
                                file: StaticString = #filePath, line: UInt = #line) {
-        guard let key = try? Curve25519.Signing.PrivateKey(rawRepresentation: Data(hexString: seedHex)) else {
-            XCTFail("The test admin seed is not a valid Ed25519 key", file: file, line: line)
-            return
-        }
+        guard let signingHex = signingPubkeyHex(file: file, line: line) else { return }
         send("POST", "/api/devices/register", [
             "platform": "ios",
             "pushToken": "test-device-ui-admin",
             "wakeKeyPublic": x25519Hex,
-            "ed25519Pubkey": key.publicKey.rawRepresentation.hexString,
+            "ed25519Pubkey": signingHex,
             "x25519Pubkey": x25519Hex,
             "deviceName": "ios-ui-tests admin",
+        ], baseURL: baseURL, file: file, line: line)
+    }
+
+    /// The Ed25519 pubkey the test admin signs as, which is how a roster names them.
+    private static func signingPubkeyHex(file: StaticString, line: UInt) -> String? {
+        guard let key = try? Curve25519.Signing.PrivateKey(rawRepresentation: Data(hexString: seedHex)) else {
+            XCTFail("The test admin seed is not a valid Ed25519 key", file: file, line: line)
+            return nil
+        }
+        return key.publicKey.rawRepresentation.hexString
+    }
+
+    /// Put the admin on a shift three days from now. Call it before giving a hub a phone number.
+    ///
+    /// A hub with a number and nobody on any shift is a hotline no caller can reach, and the
+    /// server says so: its five-minute check opens a "Calls reaching nobody" incident, which the
+    /// app shows above every tab whichever hub is being browsed. The admin tests launch as a
+    /// super-admin, who is told about every hub, so one such hub puts that banner on the screen
+    /// of every admin test that runs after it. A schedule with no shift right now raises nothing.
+    static func rosterAdminOffHours(hubId: String, baseURL: String,
+                                    file: StaticString = #filePath, line: UInt = #line) {
+        guard let signingHex = signingPubkeyHex(file: file, line: line) else { return }
+        // Three days away is another day in every time zone the hub could be in.
+        let today = Calendar(identifier: .gregorian).component(.weekday, from: Date()) - 1
+        send("POST", "/api/hubs/\(hubId)/shifts", [
+            "id": UUID().uuidString.lowercased(),
+            "encryptedName": "Off-hours cover",
+            "startTime": "09:00",
+            "endTime": "17:00",
+            "days": [(today + 3) % 7],
+            "userPubkeys": [signingHex],
         ], baseURL: baseURL, file: file, line: line)
     }
 

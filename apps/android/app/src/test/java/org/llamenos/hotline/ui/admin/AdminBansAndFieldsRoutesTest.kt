@@ -11,6 +11,7 @@ import org.llamenos.hotline.crypto.OpenedBanReason
 import org.llamenos.protocol.RecipientEnvelope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
@@ -20,6 +21,8 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -67,6 +70,7 @@ class AdminBansAndFieldsRoutesTest {
 
     private val bans = mutableListOf<JsonObject>()
     private var fields: JsonArray = JsonArray(emptyList())
+    private var saves = 0
 
     /** The server's keyed ban hash stands in as a stable 64-hex digest of the number; the response carries no digits of it. */
     private fun hashOf(phone: String) = "%064x".format(phone.filter { it.isDigit() }.toBigInteger())
@@ -101,8 +105,14 @@ class AdminBansAndFieldsRoutesTest {
 
     private var adminReaders: suspend () -> List<String> = { listOf(adminReader) }
 
+    /** The hub each reader lookup named; null would mean "whichever hub is browsed by then". */
+    private val readersAskedFor = mutableListOf<String?>()
+
     private val sessionState: SessionState = mockk<SessionState>().also { s ->
-        coEvery { s.adminReaders(any(), any()) } coAnswers { adminReaders() }
+        coEvery { s.adminReaders(any(), any()) } coAnswers {
+            readersAskedFor += secondArg<String?>()
+            adminReaders()
+        }
     }
 
     @Before
@@ -142,8 +152,11 @@ class AdminBansAndFieldsRoutesTest {
                 bans.removeAll { it.getValue("phoneHash").jsonPrimitive.content == call.params["phoneHash"] }
                 json("""{"ok":true}""")
             },
+            // Read under the hub; written to the deployment's route from a fresh read of it.
+            Route("GET", "/api/hubs/:hubId/settings/custom-fields") { json("""{"fields":$fields}""") },
             Route("GET", "/api/settings/custom-fields") { json("""{"fields":$fields}""") },
             Route("PUT", "/api/settings/custom-fields") { call ->
+                saves++
                 val body = Json.parseToJsonElement(call.body).jsonObject
                 val sent = body["fields"]?.jsonArray
                 val valid = sent != null && sent.all {
@@ -152,8 +165,15 @@ class AdminBansAndFieldsRoutesTest {
                 }
                 if (!valid) {
                     json("""{"error":"Each field must have name, label, and type"}""", 400)
+                } else if (sent!!.map { it.jsonObject.getValue("name") }.let { it.size != it.toSet().size }) {
+                    json("""{"error":"Duplicate field name"}""", 400)
                 } else {
-                    fields = sent!!
+                    // As the server stores them: the body's `id` is dropped and a new one is made (#4320).
+                    fields = JsonArray(
+                        sent.mapIndexed { i, f ->
+                            JsonObject(f.jsonObject + ("id" to JsonPrimitive("save-$saves-$i")))
+                        },
+                    )
                     json("""{"fields":$fields}""")
                 }
             },
@@ -176,6 +196,7 @@ class AdminBansAndFieldsRoutesTest {
         runTest(UnconfinedTestDispatcher()) {
             val vm = viewModel()
 
+            vm.showAddBanDialog()
             vm.addBan("+15551234567", "harassing calls")
             advanceUntilIdle()
 
@@ -212,6 +233,7 @@ class AdminBansAndFieldsRoutesTest {
     fun `a ban with no reason posts none and shows none`() = runTest(UnconfinedTestDispatcher()) {
         val vm = viewModel()
 
+        vm.showAddBanDialog()
         vm.addBan("+15551234568", "   ")
         advanceUntilIdle()
 
@@ -241,6 +263,7 @@ class AdminBansAndFieldsRoutesTest {
     fun `bulk import posts the phones and every one is banned`() = runTest(UnconfinedTestDispatcher()) {
         val vm = viewModel()
 
+        vm.showBulkImportDialog()
         vm.bulkImportBans(listOf("+15550000001", "+15550000002"), "list from partner org")
         advanceUntilIdle()
 
@@ -259,6 +282,7 @@ class AdminBansAndFieldsRoutesTest {
     fun `a number the server rejects is reported, not shown as banned`() = runTest(UnconfinedTestDispatcher()) {
         val vm = viewModel()
 
+        vm.showAddBanDialog()
         vm.addBan("not-a-number", null)
         advanceUntilIdle()
 
@@ -269,6 +293,63 @@ class AdminBansAndFieldsRoutesTest {
         )
         assertTrue(vm.uiState.value.bans.isEmpty())
     }
+
+    // ── A ban belongs to the hub its dialog was opened in ────────────────────
+
+    /** The browsed hub changes while the reason is being sealed, which takes requests of its own. */
+    private fun switchHubWhileSealing() {
+        adminReaders = {
+            server.hubFlow.value = "hub-b"
+            listOf(adminReader)
+        }
+    }
+
+    @Test
+    fun `a ban goes to the hub its dialog was opened in when the hub changes while it is sealed`() =
+        runTest(UnconfinedTestDispatcher()) {
+            switchHubWhileSealing()
+            val vm = viewModel()
+            vm.showAddBanDialog()
+
+            vm.addBan("+15551234567", "harassing calls")
+            advanceUntilIdle()
+
+            assertEquals(listOf<String?>("hub-a"), readersAskedFor)
+            assertEquals(1, routes.bodiesSentTo("POST /api/hubs/hub-a/bans").size)
+            assertTrue("nothing for hub-b: ${routes.seen()}", "POST /api/hubs/hub-b/bans" !in routes.seen())
+        }
+
+    @Test
+    fun `an import goes to the hub its dialog was opened in when the hub changes while it is sealed`() =
+        runTest(UnconfinedTestDispatcher()) {
+            switchHubWhileSealing()
+            val vm = viewModel()
+            vm.showBulkImportDialog()
+
+            vm.bulkImportBans(listOf("+15550000001"), "list from partner org")
+            advanceUntilIdle()
+
+            assertEquals(listOf<String?>("hub-a"), readersAskedFor)
+            assertEquals(1, routes.bodiesSentTo("POST /api/hubs/hub-a/bans/bulk").size)
+            assertTrue("nothing for hub-b: ${routes.seen()}", "POST /api/hubs/hub-b/bans/bulk" !in routes.seen())
+        }
+
+    @Test
+    fun `a hub change closes both ban dialogs and a late tap on one sends nothing`() =
+        runTest(UnconfinedTestDispatcher()) {
+            val vm = viewModel()
+            vm.showAddBanDialog()
+            vm.showBulkImportDialog()
+
+            server.hubFlow.value = "hub-b"
+            advanceUntilIdle()
+
+            assertTrue(!vm.uiState.value.showAddBanDialog && !vm.uiState.value.showBulkImportDialog)
+            vm.addBan("+15551234567", "harassing calls")
+            vm.bulkImportBans(listOf("+15550000001"), null)
+            advanceUntilIdle()
+            assertTrue("nothing may be sent: ${routes.seen()}", routes.seen().none { it.startsWith("POST") })
+        }
 
     // ── Custom fields ────────────────────────────────────────────────────────
 
@@ -296,6 +377,46 @@ class AdminBansAndFieldsRoutesTest {
             assertEquals("age", fields.single().jsonObject.getValue("name").jsonPrimitive.content)
             // The screen reloaded what the server now holds.
             assertEquals(listOf("age"), vm.uiState.value.customFields.map { it.name })
+        }
+
+    /** Another admin saves the list after this screen read it, so every id it holds is out of date. */
+    private fun TestScope.fieldsReadThenSavedElsewhere(): AdminViewModel {
+        fields = JsonArray(listOf("age", "city").map { Json.encodeToJsonElement(sampleField("old-$it", it)) })
+        val vm = viewModel()
+        vm.loadCustomFields()
+        advanceUntilIdle()
+        fields = JsonArray(fields.map { JsonObject(it.jsonObject + ("id" to JsonPrimitive("new-${it.jsonObject["name"]}"))) })
+        return vm
+    }
+
+    private fun stored(key: String) = fields.map { it.jsonObject.getValue(key).jsonPrimitive.content }
+
+    @Test
+    fun `an edit replaces the field of that name though the server has given it a new id`() =
+        runTest(UnconfinedTestDispatcher()) {
+            val vm = fieldsReadThenSavedElsewhere()
+            val age = vm.uiState.value.customFields.first { it.name == "age" }
+
+            vm.showEditFieldDialog(age)
+            vm.saveCustomField(age.copy(label = "Age range"))
+            advanceUntilIdle()
+
+            assertNull(vm.uiState.value.fieldsError)
+            assertEquals(listOf("age", "city"), stored("name"))
+            assertEquals(listOf("Age range", "City"), stored("label"))
+        }
+
+    @Test
+    fun `a new field with a taken name is refused and replaces nothing`() =
+        runTest(UnconfinedTestDispatcher()) {
+            val vm = fieldsReadThenSavedElsewhere()
+
+            vm.showCreateFieldDialog()
+            vm.saveCustomField(sampleField("age", "age").copy(label = "Another"))
+            advanceUntilIdle()
+
+            assertEquals(listOf("Age", "City"), stored("label"))
+            assertTrue(vm.uiState.value.fieldsError?.isNotBlank() == true)
         }
 }
 

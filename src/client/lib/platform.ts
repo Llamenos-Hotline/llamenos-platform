@@ -844,6 +844,13 @@ export async function setServerEventKeys(keys: readonly RelayEventKey[]): Promis
   throw new Error('set_server_event_keys requires the Tauri runtime')
 }
 
+/** What came of opening a relay frame. */
+export type ServerEventOpening =
+  | { status: 'opened'; json: string }
+  /** No key is held for the frame's hub and epoch. */
+  | { status: 'no_event_key' }
+  | { status: 'failed' }
+
 /**
  * Open one relay frame with the key Rust CryptoState holds for its hub and epoch
  * (spec D9). The frame's hub, kind and epoch are bound in its AAD, so a frame
@@ -854,17 +861,20 @@ export async function openServerEvent(
   kind: number,
   epoch: number,
   payloadHex: string,
-): Promise<string | null> {
+): Promise<ServerEventOpening> {
   if (useTauri) {
     try {
-      return await tauriInvoke<string>('open_server_event', { hubId, kind, epoch, payloadHex })
+      const json = await tauriInvoke<string>('open_server_event', { hubId, kind, epoch, payloadHex })
+      return { status: 'opened', json }
     } catch (err) {
       // A frame for an epoch whose key this client no longer holds is routine
       // around rotation; anything else is a defect. Either way it must leave a
-      // trace: a silent null here once hid that NO relay event decoded on
+      // trace: a silent failure here once hid that NO relay event decoded on
       // desktop (#2046), because REST polling papered over every one.
-      console.warn(`[relay] event (hub ${hubId}, kind ${kind}, epoch ${epoch}) did not open — ${ipcErrorMessage(err)}`)
-      return null
+      const message = ipcErrorMessage(err)
+      console.warn(`[relay] event (hub ${hubId}, kind ${kind}, epoch ${epoch}) did not open — ${message}`)
+      // The command rejects with `<crate error code>: <description>`.
+      return { status: message.startsWith('no_event_key') ? 'no_event_key' : 'failed' }
     }
   }
   throw new Error('open_server_event requires the Tauri runtime')

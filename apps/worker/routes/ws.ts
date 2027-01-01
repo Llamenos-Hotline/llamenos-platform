@@ -29,6 +29,12 @@ const AUTH_TIMESTAMP_WINDOW_MS = 10_000
 /** Interval at which authenticated connections re-validate user status and hub memberships */
 export const MEMBERSHIP_REVALIDATION_INTERVAL_MS = 5 * 60 * 1000 // 5 minutes
 
+/** The shortest time between the starts of two membership reads for one connection */
+export const MEMBERSHIP_READ_MIN_INTERVAL_MS = 1_000
+
+/** How long a membership lookup may take before its answer is discarded */
+export const MEMBERSHIP_READ_TIMEOUT_MS = 10_000
+
 export interface WsConnectionData {
   nonce: string
   nonceCreatedAt: number
@@ -37,6 +43,12 @@ export interface WsConnectionData {
   authTimeout: ReturnType<typeof setTimeout> | null
   /** Periodic interval that re-validates the user's account status and hub memberships */
   validationInterval: ReturnType<typeof setInterval> | null
+  /** The membership read that has been asked for and has not started */
+  queuedMembershipRead: Promise<void> | null
+  /** The last membership read started; settled once its answer is applied */
+  runningMembershipRead: Promise<void>
+  /** When it started */
+  membershipReadAt: number
   lookupUser: (pubkey: string) => Promise<{ hubs: string[] } | null>
 }
 
@@ -55,6 +67,9 @@ export function createConnectionData(
     connState: null,
     authTimeout: null,
     validationInterval: null,
+    queuedMembershipRead: null,
+    runningMembershipRead: Promise.resolve(),
+    membershipReadAt: 0,
     lookupUser,
   }
 }
@@ -132,13 +147,9 @@ export function createWsHandler() {
         // socket — see ConnectionManager.publishToHub for why delivery is not
         // filtered per connection (#1655).
         case 'subscribe': {
-          // Validate hub membership — the isolation boundary for delivery
-          if (!data.connState.hubs.has(msg.hubId)) {
-            ws.sendText(JSON.stringify({ type: 'error', code: 'not_member', message: `Not a member of hub ${msg.hubId}` }))
-            return
-          }
-          manager.subscribe(data.connState, msg.hubId, msg.kinds)
-          ws.sendText(JSON.stringify({ type: 'subscribed', hubId: msg.hubId, kinds: msg.kinds }))
+          handleSubscribe(ws, data, msg).catch((err) => {
+            log.error('Subscribe error', { error: err instanceof Error ? err.message : String(err) })
+          })
           break
         }
 
@@ -265,10 +276,82 @@ async function handleAuth(
   // Periodically re-validate the user's account status and hub memberships.
   // If the account is deactivated or hubs change, terminate or update accordingly.
   data.validationInterval = setInterval(() => {
-    revalidateMembership(ws, data).catch((err) => {
+    void readMembership(ws, data)
+  }, MEMBERSHIP_REVALIDATION_INTERVAL_MS)
+}
+
+/**
+ * Subscribe the connection's user to a hub they are a member of.
+ *
+ * Membership is read at authentication, and a hub can be gained afterwards: a
+ * hub the user just created, or one an admin has just confirmed them into. So a
+ * hub the connection does not list is looked up again before it is refused, on
+ * the same channel and without a reconnect (#4299). A hub already listed is
+ * subscribed at once.
+ */
+async function handleSubscribe(
+  ws: import('bun').ServerWebSocket<WsConnectionData>,
+  data: WsConnectionData,
+  msg: { hubId: string; kinds: number[] },
+): Promise<void> {
+  const connState = data.connState
+  if (!connState) return
+
+  if (!connState.hubs.has(msg.hubId)) {
+    await readMembership(ws, data)
+    // The lookup can close the socket (account deactivated), or the client can.
+    if (ws.readyState !== WebSocket.OPEN) return
+  }
+
+  // Validate hub membership — the isolation boundary for delivery
+  if (!connState.hubs.has(msg.hubId)) {
+    ws.sendText(JSON.stringify({ type: 'error', code: 'not_member', message: `Not a member of hub ${msg.hubId}` }))
+    return
+  }
+  const manager = getConnectionManager()
+  if (!manager) return
+  manager.subscribe(connState, msg.hubId, msg.kinds)
+  ws.sendText(JSON.stringify({ type: 'subscribed', hubId: msg.hubId, kinds: msg.kinds }))
+}
+
+/**
+ * Re-read this connection's membership. The answer comes from a read that
+ * starts after the call, so a membership gained just before it is seen. Calls
+ * made while a read is still waiting to start share it; reads run one at a
+ * time, so an older answer never lands on a newer one, and start no closer than
+ * {@link MEMBERSHIP_READ_MIN_INTERVAL_MS} apart. A failed read is logged and
+ * leaves the membership as it was.
+ */
+function readMembership(
+  ws: import('bun').ServerWebSocket<WsConnectionData>,
+  data: WsConnectionData,
+): Promise<void> {
+  data.queuedMembershipRead ??= (async () => {
+    await data.runningMembershipRead
+    // Capped, so a clock stepped backwards cannot postpone the read.
+    const wait = Math.min(data.membershipReadAt + MEMBERSHIP_READ_MIN_INTERVAL_MS - Date.now(), MEMBERSHIP_READ_MIN_INTERVAL_MS)
+    await new Promise(resolve => setTimeout(resolve, Math.max(0, wait)))
+    data.queuedMembershipRead = null
+    data.membershipReadAt = Date.now()
+    data.runningMembershipRead = revalidateMembership(ws, data).catch((err) => {
       log.error('Membership revalidation error', { error: err instanceof Error ? err.message : String(err) })
     })
-  }, MEMBERSHIP_REVALIDATION_INTERVAL_MS)
+    await data.runningMembershipRead
+  })()
+  return data.queuedMembershipRead
+}
+
+/**
+ * `data.lookupUser`, rejected after {@link MEMBERSHIP_READ_TIMEOUT_MS}. Reads
+ * run one at a time, so one that never answered would otherwise stop every later
+ * one, and with them the periodic check for a deactivated account.
+ */
+function lookupWithDeadline(data: WsConnectionData, pubkey: string): Promise<{ hubs: string[] } | null> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const deadline = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error('membership lookup timed out')), MEMBERSHIP_READ_TIMEOUT_MS)
+  })
+  return Promise.race([data.lookupUser(pubkey), deadline]).finally(() => clearTimeout(timer))
 }
 
 /**
@@ -283,7 +366,14 @@ async function revalidateMembership(
   if (!data.authenticated || !data.connState) return
 
   const pubkey = data.connState.pubkey
-  const updated = await data.lookupUser(pubkey)
+  const manager = getConnectionManager()
+  let revocations: number | undefined
+  let updated: { hubs: string[] } | null
+  // A read that a revocation overtook may still list the revoked hub: read again.
+  do {
+    revocations = manager?.revocationCount(pubkey)
+    updated = await lookupWithDeadline(data, pubkey)
+  } while (manager?.revocationCount(pubkey) !== revocations)
 
   if (!updated) {
     // User account deactivated or deleted — terminate connection
@@ -292,7 +382,6 @@ async function revalidateMembership(
     return
   }
 
-  const manager = getConnectionManager()
   const newHubs = new Set(updated.hubs)
   const currentHubs = data.connState.hubs
 

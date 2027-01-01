@@ -11,18 +11,22 @@ struct BanListView: View {
 
     var body: some View {
         ZStack {
-            if viewModel.isLoadingBans && viewModel.bans.isEmpty {
+            switch viewModel.bansPhase {
+            case .loading:
                 loadingState
-            } else if viewModel.bans.isEmpty {
+            case .failed(let message):
+                LoadFailedView(message: message) { await viewModel.loadBans() }
+            case .empty:
                 emptyState
-            } else {
+            case .content:
                 banList
             }
         }
+        .actionFailureAlert($viewModel.errorMessage, isSuppressed: viewModel.showAddBanSheet)
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Button {
-                    viewModel.showAddBanSheet = true
+                    viewModel.openAddBanSheet()
                 } label: {
                     Image(systemName: "plus.circle.fill")
                         .font(.body)
@@ -32,12 +36,15 @@ struct BanListView: View {
                 .accessibilityLabel(NSLocalizedString("admin_add_ban", comment: "Add Ban"))
             }
         }
-        .sheet(isPresented: $viewModel.showAddBanSheet) {
+        .sheet(isPresented: $viewModel.showAddBanSheet, onDismiss: { viewModel.errorMessage = nil }) {
             addBanSheet
         }
         .refreshable {
-            viewModel.isLoadingBans = false
             await viewModel.loadBans()
+        }
+        .onChange(of: hubContext.browsing) {
+            // A question about the last hub's ban must not be answered in this one.
+            pendingDeletion = nil
         }
         .task(id: hubContext.browsing) {
             await viewModel.loadBans()
@@ -51,6 +58,8 @@ struct BanListView: View {
 
     private var banList: some View {
         List {
+            LoadFailureSection(message: viewModel.bansLoad.failure) { await viewModel.loadBans() }
+
             Section {
                 ForEach(viewModel.bans) { ban in
                     let reason = viewModel.reason(of: ban)
@@ -132,9 +141,7 @@ struct BanListView: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button(NSLocalizedString("cancel", comment: "Cancel")) {
-                        viewModel.newBanPhone = ""
-                        viewModel.newBanReason = ""
-                        viewModel.showAddBanSheet = false
+                        viewModel.closeAddBanSheet()
                     }
                     .accessibilityIdentifier("cancel-add-ban")
                 }
@@ -170,7 +177,7 @@ struct BanListView: View {
             ))
         } actions: {
             Button {
-                viewModel.showAddBanSheet = true
+                viewModel.openAddBanSheet()
             } label: {
                 Text(NSLocalizedString("admin_add_first_ban", comment: "Add First Ban"))
             }

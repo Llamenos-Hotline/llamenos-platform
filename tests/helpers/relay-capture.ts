@@ -118,6 +118,26 @@ export class RelayCapture {
     })
   }
 
+  /** Subscribe this already-authenticated channel to another hub; rejects if refused. */
+  async subscribe(hubId: string, kinds: number[] = ALL_TEST_KINDS): Promise<void> {
+    return new Promise((resolve, reject) => {
+      const done = (error?: Error) => {
+        clearTimeout(timeout)
+        this.ws.off('message', onReply)
+        if (error) reject(error)
+        else resolve()
+      }
+      const onReply = (raw: WebSocket.RawData) => {
+        const msg = JSON.parse(raw.toString())
+        if (msg.type === 'subscribed' && msg.hubId === hubId) done()
+        else if (msg.type === 'error') done(new Error(`Relay error: ${msg.code} — ${msg.message}`))
+      }
+      const timeout = setTimeout(() => done(new Error(`Relay subscribe timeout: ${hubId}`)), 15_000)
+      this.ws.on('message', onReply)
+      this.ws.send(JSON.stringify({ type: 'subscribe', hubId, kinds }))
+    })
+  }
+
   private listen(): void {
     this.ws.on('message', (raw) => {
       try {

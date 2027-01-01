@@ -197,6 +197,18 @@ impl CryptoState {
         self.secrets.lock().map(|g| g.is_some()).unwrap_or(false)
     }
 
+    /// Replace the relay-event keyring. Refused while locked: locking empties
+    /// it, and a list fetched before or after the lock must not refill it. The
+    /// secrets mutex is held across the write so `lock()` cannot fall between.
+    fn hold_event_keys(&self, keys: &[ServerEventKey]) -> Result<(), String> {
+        let secrets = lock_mutex(&self.secrets)?;
+        if secrets.is_none() {
+            return Err(locked_err());
+        }
+        *lock_mutex(&self.event_keys)? = EventKeyring::from_keys(keys).map_err(err_str)?;
+        Ok(())
+    }
+
     /// Zeroize secrets and lock.
     /// Uses `unwrap_or_else(|e| e.into_inner())` to recover from poisoned mutexes so that
     /// zeroization succeeds even if another thread panicked while holding a lock.
@@ -1679,8 +1691,7 @@ pub fn set_server_event_keys(
     state: tauri::State<'_, CryptoState>,
     keys: Vec<ServerEventKey>,
 ) -> Result<(), String> {
-    *lock_mutex(&state.event_keys)? = EventKeyring::from_keys(&keys).map_err(err_str)?;
-    Ok(())
+    state.hold_event_keys(&keys)
 }
 
 /// Open one relay frame with the key held for its hub and epoch (spec D9). The
@@ -2724,6 +2735,28 @@ mod v2_vector_tests {
             verified["activeDeviceKeys"][0]["encryptionPubkey"],
             serde_json::json!(ds.kem_pubkey_hex)
         );
+    }
+
+    #[test]
+    fn event_keys_are_held_only_while_unlocked() {
+        let f = load("server-event.json");
+        let keys: Vec<ServerEventKey> = serde_json::from_value(f["heldKeys"].clone()).unwrap();
+        let state = CryptoState::new();
+        assert_eq!(state.hold_event_keys(&keys), Err(locked_err()));
+
+        state.generate_ephemeral("temp").unwrap();
+        state.hold_event_keys(&keys).unwrap();
+        state.lock();
+        assert_eq!(state.hold_event_keys(&keys), Err(locked_err()));
+
+        let frame = &f["frames"][0];
+        let opened = state.open_server_event_json(
+            frame["hubId"].as_str().unwrap(),
+            frame["kind"].as_u64().unwrap() as u32,
+            frame["epoch"].as_u64().unwrap(),
+            frame["payload"].as_str().unwrap(),
+        );
+        assert!(opened.unwrap_err().starts_with("no_event_key"));
     }
 
     #[test]
