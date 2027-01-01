@@ -314,6 +314,34 @@ describe('server startup: the ban list and the ban key agree (#2829)', () => {
   }, BOOT_TIMEOUT_MS * 5)
 })
 
+describe('server startup: which secrets the data was made under (#2176)', () => {
+  it('serves on a changed secret, says so at every boot, and keeps the original fingerprint until it is acknowledged', async () => {
+    const url = await freshMigratedDatabase()
+    const recorded = () => withDb(url, async (sql) =>
+      Object.fromEntries((await sql<{ secret: string; fingerprint: string; unacknowledged_fingerprint: string | null }[]>`
+        SELECT secret, fingerprint, unacknowledged_fingerprint FROM server_secret_checks`)
+        .map((row) => [row.secret, [row.fingerprint, row.unacknowledged_fingerprint]])))
+
+    expect(await bootServer(url, ADMIN_PUBKEY)).not.toContain("this database's data was made under")
+    const first = await recorded()
+    expect(Object.keys(first).sort()).toEqual(['HMAC_SECRET', 'MESSAGING_HASH_KEY', 'SERVER_KEK', 'SERVER_SECRET'])
+
+    const changed = { HMAC_SECRET: '9a'.repeat(32) }
+    let fingerprint = ''
+    for (let boot = 0; boot < 2; boot++) {
+      const output = await bootServer(url, ADMIN_PUBKEY, { extraEnv: changed })
+      expect(output).toContain("SECURITY: HMAC_SECRET is not the value this database's data was made under")
+      fingerprint = output.match(/SERVER_SECRETS_CHANGED_ACK=([0-9a-f]{64})/)?.[1] ?? ''
+      expect(await recorded()).toEqual({ ...first, HMAC_SECRET: [first.HMAC_SECRET[0], fingerprint] })
+    }
+
+    // The value the log gave is the way out, and only for that change.
+    const acknowledged = await bootServer(url, ADMIN_PUBKEY, { extraEnv: { ...changed, SERVER_SECRETS_CHANGED_ACK: fingerprint } })
+    expect(acknowledged).toContain('the replacement of HMAC_SECRET was acknowledged')
+    expect(await recorded()).toEqual({ ...first, HMAC_SECRET: [fingerprint, null] })
+  }, BOOT_TIMEOUT_MS * 5)
+})
+
 describe('server startup initialisation', () => {
   it('a never-seeded database boots with the configured admin and the default roles', async () => {
     const url = await freshMigratedDatabase()

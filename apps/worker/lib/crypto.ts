@@ -14,7 +14,7 @@ import {
   banDigestBlindEvaluate,
 } from '@llamenos/crypto/ffi'
 import { hexToBytes, bytesToHex, utf8ToBytes } from '@shared/encoding'
-import { HMAC_PHONE_PREFIX, HMAC_ERASED_ACTOR_PREFIX, LABEL_BAN_KEY_FINGERPRINT } from '@shared/crypto-labels'
+import { HMAC_PHONE_PREFIX, HMAC_ERASED_ACTOR_PREFIX, HMAC_SERVER_SECRET_CHECK_PREFIX, LABEL_BAN_KEY_FINGERPRINT } from '@shared/crypto-labels'
 import type { RecipientEnvelope } from '@shared/types'
 import { assertNeverScope, hubScope, PLATFORM_SCOPE, type OwnerScope } from '@shared/owner-scope'
 import { secretToKey } from './ip-hash'
@@ -92,6 +92,19 @@ export function banBlindEvaluate(blindedElementHex: string, scope: OwnerScope, b
  */
 export function banKeyFingerprint(banHashKey: string): string {
   return bytesToHex(banDigestEvaluate(hexToBytes(banHashKey), 'ban-key-fingerprint', LABEL_BAN_KEY_FINGERPRINT))
+}
+
+/** The server secrets a database records a fingerprint of. BAN_HASH_KEY has its own, above. */
+export const CHECKED_SERVER_SECRETS = ['HMAC_SECRET', 'SERVER_SECRET', 'SERVER_KEK', 'MESSAGING_HASH_KEY'] as const
+export type CheckedServerSecret = (typeof CHECKED_SERVER_SECRETS)[number]
+
+/**
+ * A fingerprint of a server secret, recorded beside the data made under it (#2176):
+ * HMAC-SHA256(secret, HMAC_SERVER_SECRET_CHECK_PREFIX || name). The secret is 32 random bytes,
+ * so this says nothing about it; the name keeps two secrets' fingerprints unrelated.
+ */
+export function serverSecretFingerprint(name: CheckedServerSecret, secretHex: string): string {
+  return bytesToHex(hmacSha256(hexToBytes(secretHex), utf8ToBytes(`${HMAC_SERVER_SECRET_CHECK_PREFIX}${name}`)))
 }
 
 /** One ban-list lookup: a number hashed under one scope's key, matched only against that scope's rows. */
@@ -325,7 +338,7 @@ export function openServerSealedAuditKey(encryptedKey: string, userPubkey: strin
 // before M2 (#3263), so this is a format change without a migration.
 
 /** The prefix a sealed contact identifier is stored with; a value without it was never sealed. */
-const SEALED_IDENTIFIER_PREFIX = 'enc:'
+export const SEALED_IDENTIFIER_PREFIX = 'enc:'
 
 function sealIdentifier(purpose: ServerSealPurpose, recordId: string, identifier: string, serverKek: string): string {
   return SEALED_IDENTIFIER_PREFIX + sealText(purpose, recordId, identifier, serverKek)

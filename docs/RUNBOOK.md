@@ -1003,14 +1003,14 @@ Regular DR drills verify that backups are restorable and that the team can execu
 
 ### 10.1 Run an Automated DR Drill
 
-The DR test playbook provisions a fresh, isolated Docker environment (port 3333, project name `llamenos-dr-test`), restores from the latest backup, validates all services, measures time-to-recovery, and tears down. It never touches production data.
+On the host that holds the backups, the drill restores the latest database and object-store backups into a scratch Docker Compose project on an internal network (no published ports), checks what was restored against what the backups list, checks that the backed-up secrets match the restored database, boots the deployed app image on it, measures the time taken, and tears everything down. It never touches production data.
 
 ```bash
 cd deploy/ansible
 just dr-test
 ```
 
-The playbook supports both encrypted (`.age`) and unencrypted (`.sql.gz`) backups. Results are saved as JSON in the `dr-results/` directory for historical tracking.
+It needs `backup_age_private_key_path` (the config backup is always encrypted), `ban_hash_key` and `messaging_hash_key` in `vars.yml`. A failed secrets check names the secret: see [Restore Testing](runbooks/disaster-recovery.md#restore-testing). Results are saved as JSON in the `dr-results/` directory for historical tracking.
 
 ### 10.2 Review DR History
 

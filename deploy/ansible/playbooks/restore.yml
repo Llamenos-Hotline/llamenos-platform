@@ -354,12 +354,14 @@
         # exit code cannot decide whether the restore is good. What can: the
         # dump's table of contents says how many tables it holds, and the side
         # database must hold exactly that many. A restore that silently dropped
-        # a table (an error mid-restore) is refused before the swap.
+        # a table (an error mid-restore) is refused before the swap. Every schema counts:
+        # the Signal notifier's contacts are not in `public`. (1259 is pg_class, which only
+        # a table's own entry carries, not its TABLE DATA.)
         - name: Count the tables the dump says it holds, and the tables the side database holds
           ansible.builtin.shell: |
             set -euo pipefail
-            expected="$(docker compose -f {{ llamenos_compose_postgres }} exec -T postgres               pg_restore --list < {{ restore_tmpdir.path }}/pg.dump | grep -c '^[0-9]*; [0-9]* [0-9]* TABLE public ' || true)"
-            actual="$(docker compose -f {{ llamenos_compose_postgres }} exec -T postgres               psql -U llamenos -d llamenos_restore -tAc               "SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public' AND c.relkind IN ('r','p')")"
+            expected="$(docker compose -f {{ llamenos_compose_postgres }} exec -T postgres               pg_restore --list < {{ restore_tmpdir.path }}/pg.dump | grep -c '^[0-9]*; 1259 [0-9]* TABLE ' || true)"
+            actual="$(docker compose -f {{ llamenos_compose_postgres }} exec -T postgres               psql -U llamenos -d llamenos_restore -tAc               "SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname !~ '^pg_' AND n.nspname <> 'information_schema' AND c.relkind IN ('r','p')")"
             echo "${expected} ${actual}"
           args:
             executable: /bin/bash

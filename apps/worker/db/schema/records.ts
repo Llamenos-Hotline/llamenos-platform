@@ -198,6 +198,28 @@ export const banKeyCheck = pgTable('ban_key_check', {
 })
 
 // ---------------------------------------------------------------------------
+// server_secret_checks
+// ---------------------------------------------------------------------------
+
+/**
+ * A fingerprint of each server secret this database's data was made under (#2176), one row per
+ * secret (`secret` is its variable name), written at boot by `recordServerSecrets`. The disaster
+ * recovery drill compares the backed-up secrets with it: without a record, a config backup
+ * holding the wrong HMAC_SECRET is only found out in a real disaster.
+ *
+ * `fingerprint` is replaced only when the operator acknowledges the change. Until then
+ * `unacknowledged_fingerprint` holds the one the server last ran with, and the drill fails.
+ */
+export const serverSecretChecks = pgTable('server_secret_checks', {
+  secret: text('secret').primaryKey(),
+  fingerprint: text('fingerprint').notNull(),
+  unacknowledgedFingerprint: text('unacknowledged_fingerprint'),
+  recordedAt: timestamp('recorded_at', { withTimezone: true })
+    .notNull()
+    .defaultNow(),
+})
+
+// ---------------------------------------------------------------------------
 // contact_metadata
 // ---------------------------------------------------------------------------
 

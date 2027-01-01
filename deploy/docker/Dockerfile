@@ -156,6 +156,11 @@ COPY --chown=llamenos:llamenos scripts/reset-app-database.ts scripts/reset-app-d
 COPY --chown=llamenos:llamenos scripts/verify-runtime.ts scripts/verify-runtime.ts
 # Operator lookup: a provider's call id -> the ref our logs carry in its place (#2333)
 COPY --chown=llamenos:llamenos scripts/provider-ref.ts scripts/provider-ref.ts
+# The disaster recovery drill's one-shot check that the backed-up secrets open the
+# backed-up data (deploy/ansible/playbooks/dr-test.yml, #2176). The notifier's cipher
+# comes with it: its contacts are in the same database dump.
+COPY --chown=llamenos:llamenos scripts/verify-backup-keys.ts scripts/verify-backup-keys.ts
+COPY --chown=llamenos:llamenos signal-notifier/src/crypto.ts signal-notifier/src/crypto-labels.json signal-notifier/src/
 
 # Copy entrypoint (runs migrations then starts the app)
 COPY --chown=llamenos:llamenos deploy/docker/docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh

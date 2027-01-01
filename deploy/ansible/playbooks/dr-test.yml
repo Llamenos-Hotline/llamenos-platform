@@ -7,26 +7,44 @@
 #   1. restore the newest PostgreSQL dump and RustFS archive into an ISOLATED
 #      scratch Compose project (its own network with no route out, no published
 #      ports, throwaway credentials, its own volumes);
-#   2. require the restored database to hold exactly the tables the dump lists
-#      and the restored object store exactly the files the archive lists;
-#   3. boot the DEPLOYED app image against them and require /api/health/ready to
-#      report ready -- which runs the image's migrations over the restored
-#      ledger, so it also proves the newest image can start on the newest data;
-#   4. record the time each stage took against the RTO target and FAIL if it is
+#   2. require the restored database to hold exactly the tables the dump lists, in
+#      every schema (the Signal notifier has its own), and the restored object store
+#      exactly the files the archive lists;
+#   3. require the backed-up SECRETS to belong to the backed-up DATABASE: a one-shot
+#      check loads the newest config backup's secrets, compares each with the
+#      fingerprint the database recorded, and opens every database value sealed to
+#      the server (scripts/verify-backup-keys.ts). It also fails while the server runs
+#      with a changed secret that nobody has acknowledged (docs/security/KEK_ROTATION.md);
+#   4. boot the DEPLOYED app image against the restored data and require
+#      /api/health/ready to report ready -- which runs the image's migrations over
+#      the restored ledger, so it also proves the newest image can start on the
+#      newest data;
+#   5. record the time each stage took against the RTO target and FAIL if it is
 #      missed;
-#   5. always tear the scratch project, its volumes and its directory down.
+#   6. always tear the scratch project, its volumes and its directory down.
 #
 # Every check fails the play when it fails. There is no ignore_errors, no
 # "PASS" printed because a result merely exists, and nothing here can pass when
 # the backup cannot be restored.
 #
-# What it deliberately does NOT prove: that the restored data can be DECRYPTED.
-# The scratch app gets throwaway secrets, never the deployment's. That is
+# The scratch APP gets throwaway secrets, never the deployment's. That is
 # intentional -- an app holding the real keys, booted on restored production data,
 # could act on it (deliver queued messages, call provider APIs with decrypted
-# credentials). Decryptability is the key-escrow question, not a drill's. And the
-# time measured is the data-restore and app-boot part of recovery; provisioning a
-# replacement host is on top of it.
+# credentials). Only the one-shot check of step 3 holds the real ones: it reads the
+# scratch database and exits. They reach it on stdin, so they are never in a file, an
+# environment, an argument list or a log.
+#
+# Where those secrets come from is where a recovery would take them from:
+#   HMAC_SECRET, SERVER_SECRET, SERVER_KEK, and the keys of optional features the
+#   data needs    -> the newest config backup (the service .env files)
+#   ban_hash_key, messaging_hash_key
+#                 -> vars.yml. They are kept OUT of every backup on purpose
+#                    (group_vars/all/compose.yml), so the vault is their only copy.
+#
+# What it does NOT prove: that people's own devices can read the end-to-end encrypted
+# data (the server never holds those keys), or that call recordings open: they are in the
+# object store, whose files are counted and never opened. And the time measured is the
+# data-restore and app-boot part of recovery; provisioning a replacement host is on top.
 #
 # The decrypted data is streamed (pipes), never written to a host directory and
 # never bind-mounted into a container: Docker userns-remap (harden.yml) maps a
@@ -60,6 +78,13 @@
     dr_rustfs_image: "{{ llamenos_rustfs_image | default('rustfs/rustfs:latest@sha256:378642b05b7dcb4849fb77ebe6aca4ced1c3f66e7e504247df95a5c9018d3358') }}"
     dr_helper_image: "{{ backup_rustfs_helper_image | default('alpine:3.22@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f') }}"
     dr_encrypted: "{{ backup_age_public_key | default('') | length > 0 }}"
+    # The host whose config backup holds the app's .env: this one, unless the
+    # inventory places the app elsewhere (each host archives only its own services).
+    dr_config_host: >-
+      {{ inventory_hostname
+         if (groups.get('llamenos_app', []) | length == 0
+             or inventory_hostname in groups.get('llamenos_app', []))
+         else groups.get('llamenos_app', []) | first }}
     # Same placement rule as roles/backup-postgres and roles/backup-rustfs: a host
     # that does not hold the database (or object store) has no backup of it.
     dr_holds_postgres: >-
@@ -84,12 +109,16 @@
       ansible.builtin.assert:
         that:
           - llamenos_app_image | default('') | length > 0
-          - (not (dr_encrypted | bool)) or (backup_age_private_key_path | default('') | length > 0)
+          - backup_age_private_key_path | default('') | length > 0
+          - ban_hash_key | default('') | length > 0
+          - messaging_hash_key | default('') | length > 0
         fail_msg: >-
           The drill boots the deployed app image against the restored data, so
-          llamenos_app_image must be set; and with encrypted backups
-          (backup_age_public_key set) it needs backup_age_private_key_path -- a
-          path on THIS host to the age private key, as test-restore.yml does.
+          llamenos_app_image must be set. It needs backup_age_private_key_path -- a
+          path on THIS host to the age private key, as test-restore.yml does --
+          because the config backup is always encrypted. And it needs ban_hash_key and
+          messaging_hash_key, which are in no backup: vars.yml holds the only copy a
+          recovery could use.
         quiet: true
       tags: always
 
@@ -97,7 +126,6 @@
       ansible.builtin.stat:
         path: "{{ backup_age_private_key_path }}"
       register: dr_age_key
-      when: dr_encrypted | bool
       tags: always
 
     - name: Fail if the age private key is not there
@@ -106,7 +134,7 @@
           {{ backup_age_private_key_path }} does not exist on {{ inventory_hostname }}.
           The newest backups are age-encrypted and cannot be restored without it.
           Put it there for the drill and remove it afterwards.
-      when: dr_encrypted | bool and not dr_age_key.stat.exists
+      when: not dr_age_key.stat.exists
       tags: always
 
     - name: Find the newest PostgreSQL backup
@@ -126,14 +154,24 @@
       when: dr_holds_rustfs | bool
       tags: always
 
+    - name: Find the newest config backup
+      ansible.builtin.find:
+        paths: "{{ app_dir }}/backups/config/daily"
+        patterns: "llamenos-config-*.tar.gz.age"
+        file_type: file
+      register: dr_config_files
+      delegate_to: "{{ dr_config_host }}"
+      tags: always
+
     - name: Assert there is something to restore
       ansible.builtin.assert:
         that:
           - dr_pg_files.matched > 0
           - (not (dr_holds_rustfs | bool)) or dr_rustfs_files.matched > 0
+          - dr_config_files.matched > 0
         fail_msg: >-
           No backup to drill against under {{ app_dir }}/backups
-          (PostgreSQL: {{ dr_pg_files.matched }}
+          (PostgreSQL: {{ dr_pg_files.matched }}, config on {{ dr_config_host }}: {{ dr_config_files.matched }}
           {%- if dr_holds_rustfs | bool %}, RustFS: {{ dr_rustfs_files.matched | default(0) }}{% endif %}).
           A drill that finds nothing to restore has proved nothing, so it fails.
         quiet: true
@@ -142,6 +180,7 @@
     - name: Record what will be restored
       ansible.builtin.set_fact:
         dr_pg_file: "{{ (dr_pg_files.files | sort(attribute='mtime') | last).path }}"
+        dr_config_file: "{{ (dr_config_files.files | sort(attribute='mtime') | last).path }}"
         dr_rustfs_file: "{{ ((dr_rustfs_files.files | default([])) | sort(attribute='mtime') | last).path | default('') if (dr_holds_rustfs | bool) else '' }}"
       tags: always
 
@@ -163,6 +202,7 @@
           Disaster recovery drill on {{ inventory_hostname }}
             PostgreSQL backup: {{ dr_pg_file | basename }}
             RustFS backup:     {{ (dr_rustfs_file | basename) if (dr_holds_rustfs | bool) else '(this host holds no object store)' }}
+            Config backup:     {{ dr_config_file | basename }} (from {{ dr_config_host }})
             App image:         {{ llamenos_app_image }}
             RTO target:        {{ dr_rto_target }}s
       tags: always
@@ -283,6 +323,26 @@
                     - /tmp:size=64M
                   networks: [drill]
 
+                # The one container that is handed the deployment's real secrets: on
+                # stdin, for one run that reads the scratch database and exits. Behind
+                # a profile so `up` never starts it. No container log and no core file.
+                verify-keys:
+                  image: {{ llamenos_app_image }}
+                  profiles: [verify-keys]
+                  entrypoint: ["bun", "scripts/verify-backup-keys.ts"]
+                  environment:
+                    DATABASE_URL: postgresql://llamenos:{{ dr_pg_password }}@postgres:5432/llamenos
+                  read_only: true
+                  tmpfs:
+                    - /tmp:size=64M
+                  cap_drop: [ALL]
+                  security_opt: ["no-new-privileges:true"]
+                  ulimits:
+                    core: 0
+                  logging:
+                    driver: none
+                  networks: [drill]
+
               secrets:
                 ban-hash-key:
                   file: ./ban-hash-key
@@ -322,14 +382,16 @@
           ansible.builtin.shell: |
             set -euo pipefail
             compose() { docker compose -p {{ dr_project_name }} -f {{ dr_dir.path }}/docker-compose.yml "$@"; }
+            # Every schema, not only `public`: the Signal notifier keeps its contacts in its
+            # own. 1259 is pg_class: it marks the entry of the table itself, not its TABLE DATA.
             expected="$({{ dr_read_pg }} | compose exec -T postgres pg_restore --list \
-              | grep -c '^[0-9]*; [0-9]* [0-9]* TABLE public ' || true)"
+              | grep -c '^[0-9]*; 1259 [0-9]* TABLE ' || true)"
             # pg_restore exits non-zero on warnings it can carry on past; whether the
             # restore is good is decided below, from what the database holds.
             {{ dr_read_pg }} | compose exec -T postgres \
               pg_restore -U llamenos -d llamenos --no-owner --no-privileges || true
             actual="$(compose exec -T postgres psql -U llamenos -d llamenos -tAc \
-              "SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public' AND c.relkind IN ('r','p')")"
+              "SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname !~ '^pg_' AND n.nspname <> 'information_schema' AND c.relkind IN ('r','p')")"
             echo "${expected} ${actual}"
           args:
             executable: /bin/bash
@@ -380,6 +442,84 @@
               This backup does not restore.
             success_msg: "RustFS: {{ (dr_rustfs_counts.stdout | trim).split()[1] }} files restored, as the archive lists"
           when: dr_holds_rustfs | bool
+
+        # On a split inventory the app's .env is in another host's config backup. Only
+        # the encrypted archive crosses over; it is opened in the check below.
+        - name: Read the config backup from the app host
+          ansible.builtin.slurp:
+            src: "{{ dr_config_file }}"
+          register: dr_config_remote
+          delegate_to: "{{ dr_config_host }}"
+          when: dr_config_host != inventory_hostname
+
+        - name: Put the encrypted config backup in the scratch directory
+          ansible.builtin.shell:
+            cmd: base64 -d > {{ (dr_dir.path ~ '/config.tar.gz.age') | quote }}
+            stdin: "{{ dr_config_remote.content }}"
+          changed_when: true
+          when: dr_config_host != inventory_hostname
+
+        # Before the app boots, because the app rewrites what this reads.
+        #
+        # no_log keeps the module arguments (stdin holds the two vault keys) out of the
+        # output and out of the host's syslog, where Ansible otherwise records them.
+        # Pipelining keeps them out of a temporary module file. The config archive is
+        # decrypted into a pipe. What the check prints is safe to show: secret names,
+        # column names and counts.
+        #
+        # The exit status is printed, not returned: a failed no_log task shows nothing,
+        # and the assert below says which secret does not match, or why nothing was checked.
+        # The archive is read first, into this shell's memory: a config backup that cannot be
+        # read must not reach the check as one whose secrets are missing.
+        - name: Check the backed-up secrets against the restored data
+          ansible.builtin.shell:
+            executable: /bin/bash
+            cmd: |
+              set -uo pipefail
+              if ! env_files="$(age -d -i {{ backup_age_private_key_path | quote }} {{ (dr_config_file if dr_config_host == inventory_hostname else dr_dir.path ~ '/config.tar.gz.age') | quote }} < /dev/null \
+                  | tar -xzf - --wildcards --to-command='cat; echo' {{ ('.' ~ llamenos_services_dir ~ '/*/.env*') | quote }})"; then
+                echo "NOT RUN: the .env files could not be read from the config backup"
+                echo "key check exit 2"
+                exit 0
+              fi
+              { cat; printf '%s\n' "${env_files}"; } | docker compose -p {{ dr_project_name }} -f {{ dr_dir.path }}/docker-compose.yml \
+                run --rm -T --no-deps verify-keys
+              echo "key check exit $?"
+            stdin: |
+              BAN_HASH_KEY={{ ban_hash_key }}
+              MESSAGING_HASH_KEY={{ messaging_hash_key }}
+          vars:
+            ansible_pipelining: true
+          register: dr_key_check
+          changed_when: false
+          no_log: true
+
+        - name: The backed-up secrets must open the backed-up data
+          ansible.builtin.assert:
+            that:
+              - dr_key_check.stdout_lines | last == 'key check exit 0'
+            fail_msg: |-
+              {% if dr_key_check.stdout_lines | select('match', 'FAIL ') | list | length > 0 %}
+              The secrets do not match the data: {{ dr_config_file | basename }} (and vars.yml, for the ban and
+              messaging keys) against {{ dr_pg_file | basename }}. A recovery from these backups would lose data.
+              {% else %}
+              The secrets check did not finish, so it is not known whether {{ dr_config_file | basename }} matches
+              {{ dr_pg_file | basename }}. No secret was found to be wrong. Why it did not finish:
+              {% endif %}
+              {{ (dr_key_check.stdout_lines | select('match', '(FAIL|UNPROVEN|NOT RUN)') | list
+                  + dr_key_check.stderr_lines | reject('match', '\s*(Container|Network|Volume) ') | list) | join('\n') }}
+            success_msg: "{{ dr_key_check.stdout_lines | select('match', 'OK') | list }}"
+
+        # The app refuses to boot on a ban key other than the one its bans were made
+        # under (#2829), and the drill's is a throwaway. The real one has just been
+        # checked, so drop the scratch copy's record of it, and of the other secrets,
+        # which the app would otherwise report as changed in the log a failed drill prints.
+        - name: Let the scratch app boot on its throwaway ban key
+          ansible.builtin.command:
+            cmd: >-
+              docker compose -p {{ dr_project_name }} -f {{ dr_dir.path }}/docker-compose.yml
+              exec -T postgres psql -U llamenos -d llamenos -v ON_ERROR_STOP=1 -c "DELETE FROM ban_key_check" -c "DELETE FROM server_secret_checks"
+          changed_when: true
 
         - name: Start the scratch object store and the deployed app image
           ansible.builtin.command:
@@ -438,6 +578,8 @@
               encrypted: "{{ dr_encrypted | bool }}"
               tables_restored: "{{ (dr_pg_counts.stdout | trim).split()[1] | int }}"
               files_restored: "{{ ((dr_rustfs_counts.stdout | trim).split()[1] | int) if (dr_holds_rustfs | bool) else 0 }}"
+              config_backup: "{{ dr_config_file | basename }}"
+              secrets_match_data: true
               app_ready: true
               timing:
                 provision_seconds: "{{ dr_time_provision | int }}"
@@ -456,6 +598,7 @@
               DISASTER RECOVERY DRILL: restored and booted
                 PostgreSQL: {{ (dr_pg_counts.stdout | trim).split()[1] }} tables from {{ dr_pg_file | basename }}
                 RustFS:     {{ ((dr_rustfs_counts.stdout | trim).split()[1] ~ ' files from ' ~ (dr_rustfs_file | basename)) if (dr_holds_rustfs | bool) else 'not held on this host' }}
+                Secrets:    {{ dr_config_file | basename }} and vars.yml match the restored database (call recordings are not opened)
                 App:        ready on the restored data
               TIMING  provision {{ dr_time_provision }}s  restore {{ dr_time_restore }}s  validate {{ dr_time_validate }}s  total {{ dr_time_total }}s
               RTO target {{ dr_rto_target }}s: {{ 'MET' if (dr_time_total | int) <= (dr_rto_target | int) else 'MISSED' }}

@@ -7,6 +7,15 @@
 # job, which blocks the publish; this workflow is the earlier, PR-time signal.
 # Why the masked-CPU run exists: see the "simdutf kernel pin" block in
 # deploy/docker/Dockerfile and scripts/image-smoke.sh.
+#
+# It also runs the disaster recovery drill (playbooks/dr-test.yml) against that
+# image: once on good backups, and once per server secret with that secret wrong,
+# which must fail (#2176). It is here because the drill needs a built app image.
+#
+# The drill is a PR-time signal, NOT a merge gate: this workflow is not a required
+# check, it does not run in the merge queue or in release.yml, and it only starts
+# when a path below changes. The paths are what the image, the drill and its secrets
+# check are built from; the worker's other source is deliberately not listed.
 name: Image Smoke
 
 on:
@@ -23,7 +32,37 @@ on:
       - 'scripts/lib/migration-graph.ts'
       - 'scripts/check-migration-safety.ts'
       - 'drizzle/migrations/**'
+      - 'scripts/verify-backup-keys.ts'
+      - 'apps/worker/services/backup-key-verification.ts'
+      - 'apps/worker/services/server-secret-checks.ts'
+      # What the check opens values with, and the code that seals them.
+      - 'apps/worker/services/messaging-secrets.ts'
+      - 'apps/worker/services/provider-setup/a2p-registration.ts'
+      - 'apps/worker/services/provider-setup/crypto.ts'
+      - 'apps/worker/services/records.ts'
+      - 'apps/worker/db/**'
+      - 'apps/worker/lib/agent-identity.ts'
+      - 'apps/worker/lib/config.ts'
+      - 'apps/worker/lib/crypto.ts'
+      - 'src/server/index.ts'
+      - 'packages/crypto/**'
+      - 'packages/protocol/crypto-labels.json'
+      - 'packages/shared/crypto-labels.ts'
+      - 'packages/shared/crypto-shapes.ts'
+      - 'packages/shared/encoding.ts'
+      - 'signal-notifier/src/crypto.ts'
+      - 'signal-notifier/src/crypto-labels.json'
+      - 'signal-notifier/src/db/migrate.ts'
+      - 'deploy/ansible/ansible.cfg'
+      - 'deploy/ansible/playbooks/dr-test.yml'
+      - 'deploy/ansible/playbooks/group_vars/**'
+      - 'deploy/ansible/playbooks/tasks/skip-unencrypted-host.yml'
+      - 'deploy/ansible/playbooks/verify-dr-drill-backup.yml'
+      - 'deploy/ansible/scripts/verify-dr-drill.sh'
+      - 'deploy/ansible/roles/backup-*/**'
       - 'bun.lock'
+      - 'scripts/ci/apt-install-bounded.sh'
+      - 'scripts/ci/check-server-production-deps.ts'
       - 'scripts/ci/patches/**'
       - '.github/workflows/image-smoke.yml'
   workflow_dispatch:
@@ -64,6 +103,28 @@ jobs:
         env:
           IMAGE: llamenos-image-smoke:${{ github.sha }}
         run: scripts/image-smoke.sh "$IMAGE"
+
+      - name: Setup Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+
+      - name: Install Ansible
+        run: |
+          pip install --user ansible==14.1.0
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Install age
+        timeout-minutes: 10
+        env:
+          APT_STEP_NAME: Install age
+        run: bash scripts/ci/apt-install-bounded.sh age
+
+      - name: Recovery drill passes on good backups and fails on each wrong secret
+        timeout-minutes: 25
+        env:
+          IMAGE: llamenos-image-smoke:${{ github.sha }}
+        run: deploy/ansible/scripts/verify-dr-drill.sh "$IMAGE"
 
       - name: Enable KVM for the CPUID-masked smoke
         run: |

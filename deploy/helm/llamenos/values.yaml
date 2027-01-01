@@ -78,6 +78,10 @@ app:
     # Set for ONE boot to acknowledge a deliberately replaced ban-hash-key (#2829); the app's
     # refusal prints the value. Leave empty otherwise.
     BAN_KEY_REPLACED_ACK: ""
+    # Set for ONE boot to acknowledge a deliberately replaced HMAC_SECRET, SERVER_SECRET,
+    # SERVER_KEK or messaging-hash-key (#2176); the app logs the value at every boot until
+    # then. Several: separate them with commas. Leave empty otherwise.
+    SERVER_SECRETS_CHANGED_ACK: ""
     # What a caller gets while this server is down (#2170). Both empty: no fallback.
     # FALLBACK_BASE_URL is the https:// origin of a SECOND host, outside this
     # deployment, that serves the exported documents.

@@ -31,6 +31,7 @@
     "HMAC_SUBSCRIBER": "llamenos:subscriber",
     "HMAC_PREFERENCE_TOKEN": "llamenos:preference-token",
     "HMAC_ERASED_ACTOR_PREFIX": "llamenos:erased-actor:v1:",
+    "HMAC_SERVER_SECRET_CHECK_PREFIX": "llamenos:server-secret-check:v1:",
     "RECOVERY_SALT": "llamenos:recovery",
     "LABEL_BACKUP": "llamenos:backup",
     "LABEL_SERVER_NOSTR_KEY": "llamenos:server-nostr-key",

@@ -59,6 +59,18 @@ The server records `banKeyFingerprint(key) = hex(OPRF.Evaluate(DeriveKeyPair(see
 
 The retired bans reach the admin through the list they already read: `GET /hubs/:hubId/bans` and `GET /admin/bans` carry `reentries[]` (`banReentryResponseSchema`: `id`, `encryptedReason` (the hub ban's sealed reason, §2.20; always `null` for a platform row), `bannedBy`, `bannedAt`, `cause` = `digest-scheme` | `key-replaced`, `retiredAt`), and `DELETE …/bans/reentries/:id` (`bans:delete` / `bans:delete-platform`, audited `banReentryDismissed`) removes one once its number is banned again.
 
+#### Server Secret Checks
+
+The server records which of its secrets the stored data was made under, so a backup of the secrets can be proved to belong to a backup of the data (the disaster recovery drill, #2176). At its first boot it writes one row per secret to `server_secret_checks`, and it compares them at every later one:
+
+```
+serverSecretFingerprint(name, secret_hex):
+  // name = "HMAC_SECRET" | "SERVER_SECRET" | "SERVER_KEK" | "MESSAGING_HASH_KEY"
+  return hex(HMAC-SHA256(hex_to_bytes(secret_hex), UTF-8(HMAC_SERVER_SECRET_CHECK_PREFIX + name)))
+```
+
+Each secret is 32 random bytes, so its fingerprint reveals nothing about it, and the name in the input keeps two secrets' fingerprints unrelated. `BAN_HASH_KEY` keeps its own check (`ban_key_check`, above). Unlike that one, a changed secret here does not stop the boot, because rotating these is supported. The recorded `fingerprint` is kept, the new one is stored beside it (`unacknowledged_fingerprint`), and the server logs the change at every boot. The new fingerprint replaces the recorded one only when the operator names it in `SERVER_SECRETS_CHANGED_ACK`; booting on the original value clears it. The drill fails while one is unacknowledged. The first boot records whatever it is given, so it cannot show that a hash-only secret had already been replaced.
+
 #### Messaging Thread Hashing
 
 A messaging conversation is identified by a per-hub keyed hash of the sender's identifier (`conversations.contact_identifier_hash`). `MESSAGING_HASH_KEY` is a file-only secret (`/run/secrets/messaging-hash-key`; never in the database, `.env` or a config backup) and is a key of its own: the only other value hashed under it is the blast subscriber's `identifier_hash` (below), which is the same hash by design. No ban or audit hash of the same number can be compared with a thread hash.

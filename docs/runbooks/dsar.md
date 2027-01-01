@@ -246,6 +246,7 @@ no route a user reaches does.
 | `bans` | category:bans | C | **D** ban digest (`banHash`); **R** the admin's free-text reason, who banned, when |
 | `ban_reentries` | child | C | **R** reason, who banned, when. Carries no digest. |
 | `ban_key_check` | owned:platform | n | **R** key fingerprint |
+| `server_secret_checks` | owned:platform | n | **R** fingerprint of each server secret |
 
 ### Security and devices
 

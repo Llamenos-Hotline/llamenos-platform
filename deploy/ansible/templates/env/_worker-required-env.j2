@@ -420,6 +420,14 @@ APP_DOWNLOAD_URL={{ (app_download_url | trim) if (app_download_url | trim) is ma
 DEFAULT_PHONE_COUNTRY={{ (default_phone_country | trim | upper) if (default_phone_country | trim) is match('^[A-Za-z]{2}$') else undef(hint='default_phone_country must be a two-letter ISO 3166-1 alpha-2 country code such as US, GB or MX (got: ' ~ (default_phone_country | trim) ~ ') — or leave it empty to accept only numbers typed with a + country code') }}
 {% endif %}
 {#
+  SERVER_SECRETS_CHANGED_ACK — says a replaced HMAC_SECRET, SERVER_SECRET, SERVER_KEK or
+  messaging-hash-key was replaced on purpose (#2176). Set for one deploy, to the fingerprint
+  the app logs. Absent otherwise.
+#}
+{% if (server_secrets_changed_ack | default('', true)) | trim | length > 0 %}
+SERVER_SECRETS_CHANGED_ACK={{ server_secrets_changed_ack | trim }}
+{% endif %}
+{#
   FALLBACK_BASE_URL / OUTAGE_EXPORT_DIR — what a caller gets while this server is
   down (#2170). Always assigned: empty is the supported "fallback off" state, and
   the app logs it at boot.

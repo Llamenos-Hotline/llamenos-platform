@@ -227,6 +227,11 @@ spec:
             - name: BAN_KEY_REPLACED_ACK
               value: {{ . | quote }}
             {{- end }}
+            {{- with .Values.app.env.SERVER_SECRETS_CHANGED_ACK }}
+            {{- /* One-boot acknowledgement of other deliberately replaced server secrets (#2176). */}}
+            - name: SERVER_SECRETS_CHANGED_ACK
+              value: {{ . | quote }}
+            {{- end }}
           livenessProbe:
             httpGet:
               path: /api/health/live

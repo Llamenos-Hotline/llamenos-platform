@@ -199,6 +199,10 @@ services:
       # refuses to boot on a key other than the one the stored bans were made under, and
       # its refusal prints this value. Remove it after the one boot.
       - BAN_KEY_REPLACED_ACK=${BAN_KEY_REPLACED_ACK:-}
+      # Set ONLY to acknowledge a deliberately replaced HMAC_SECRET, SERVER_SECRET, SERVER_KEK
+      # or messaging-hash-key (#2176): the app boots, logs the value to set here at every boot,
+      # and the recovery drill fails until it is set. Remove it after the one boot.
+      - SERVER_SECRETS_CHANGED_ACK=${SERVER_SECRETS_CHANGED_ACK:-}
       # Signal notification sidecar (profile: signal)
       # Points at the sidecar the `signal` profile starts. Keeping this
       # default is what makes `--profile signal` work without extra operator
