@@ -144,6 +144,7 @@ class SipRegistrationTest {
         every { it.activeHubId } returns activeHubId
     }
     private val cryptoService = mockk<CryptoService>(relaxed = true)
+    private val notifier = mockk<IncomingCallNotifier>(relaxed = true)
 
     /**
      * ONE virtual clock for the main dispatcher and the application scope. [SipRegistrar] arms
@@ -231,7 +232,7 @@ class SipRegistrationTest {
             activeHubState,
             cryptoService,
             IncomingCallTracker(),
-            mockk<IncomingCallNotifier>(relaxed = true),
+            notifier,
             appScope,
         )
         linphoneService.initialize()
@@ -948,6 +949,7 @@ class SipRegistrationTest {
         assertNull("no announced call is kept", linphoneService.pushedCallHubIdForTesting("another-push"))
         assertNull("nor a ringing one", linphoneService.ringingCallHubIdForTesting(SIP_CALL_ID))
         assertFalse("there is nothing left to answer", linphoneService.acceptIncomingCall())
+        verify(exactly = 1) { notifier.cancelAll() }
     }
 
     @Test

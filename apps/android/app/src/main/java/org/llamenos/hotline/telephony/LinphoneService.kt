@@ -428,9 +428,9 @@ class LinphoneService @Inject constructor(
 
     /**
      * The identity is being removed (#4295): end every call, forget every call announced or
-     * ringing, and unregister every account, so the PBX stops ringing this device and nothing of
-     * the identity is left for the next one. A liblinphone failure never stops the removal it is
-     * part of: each step runs whatever the one before it did.
+     * ringing, clear every notification, and unregister every account, so the PBX stops ringing
+     * this device and nothing of the identity is left for the next one. A liblinphone failure
+     * never stops the removal it is part of: each step runs whatever the one before it did.
      */
     fun signOut() {
         bestEffort("end calls") { core?.terminateAllCalls() }
@@ -440,7 +440,7 @@ class LinphoneService @Inject constructor(
         ringingCallHubIds.clear()
         pushedCallHubIds.clear()
         incomingCallTracker.clear()
-        bestEffort("cancel the call notification") { incomingCallNotifier.cancel() }
+        bestEffort("clear the notifications") { incomingCallNotifier.cancelAll() }
     }
 
     /**

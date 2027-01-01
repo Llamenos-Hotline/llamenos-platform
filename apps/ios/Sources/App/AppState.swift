@@ -155,10 +155,15 @@ final class AppState {
     /// `keychainService` is the app's Keychain; tests pass their own, pointing where an
     /// unfinished wipe is recorded (the Library file and the Keychain item) somewhere of their
     /// own, or making a read fail as it does on a launch while the device is locked.
-    init(hubContext: HubContext, keychainService keychain: KeychainService = KeychainService()) {
+    /// `sessionConfiguration` is the API client's; tests pass one that answers from a stub.
+    init(
+        hubContext: HubContext,
+        keychainService keychain: KeychainService = KeychainService(),
+        sessionConfiguration: URLSessionConfiguration = .default
+    ) {
         self.hubContext = hubContext
         let crypto = CryptoService()
-        let api = APIService(cryptoService: crypto, hubContext: hubContext)
+        let api = APIService(cryptoService: crypto, hubContext: hubContext, sessionConfiguration: sessionConfiguration)
         let accessMonitor = DeviceAccessMonitor(keychain: keychain)
         api.accessMonitor = accessMonitor
         let auth = AuthService(cryptoService: crypto, keychainService: keychain)

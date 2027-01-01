@@ -1,4 +1,5 @@
 import Foundation
+import UserNotifications
 
 /// Every place this app keeps something that belongs to the identity on this device, in the
 /// order ``WipeService/wipeAll(keepingEnrolment:)`` clears them (#4295).
@@ -21,6 +22,9 @@ enum IdentityStore: CaseIterable {
     case calling
     /// The wake key's in-memory state and the device registration it retries.
     case wakeKey
+    /// Notifications on the lock screen and those still to be shown: they name the identity's
+    /// hubs. After ``wakeKey``, without which no further push can be opened into one.
+    case notifications
     /// Writes waiting for the network.
     case offlineQueue
     case crashLogs
@@ -36,6 +40,14 @@ enum IdentityStore: CaseIterable {
     /// clear them ends the process (#4065), so every deletion must already have run.
     case cryptoSession
 }
+
+/// What a wipe asks of the system's notification center.
+protocol NotificationClearing {
+    func removeAllDeliveredNotifications()
+    func removeAllPendingNotificationRequests()
+}
+
+extension UNUserNotificationCenter: NotificationClearing {}
 
 /// Removes an identity from this device: the single path behind logout, the PIN limit, a
 /// panic wipe and a remote wipe.
@@ -57,6 +69,10 @@ final class WipeService {
     /// Clears ``IdentityStore/session``. `AppState` owns those tasks and services, and sets
     /// this when it builds the service.
     var endSession: () -> Void = {}
+
+    /// Holds ``IdentityStore/notifications``. Tests pass their own: the system's accepts nothing
+    /// until the user has allowed notifications.
+    var notificationCenter: any NotificationClearing = UNUserNotificationCenter.current()
 
     init(
         keychainService: KeychainService,
@@ -111,6 +127,9 @@ final class WipeService {
                 linphoneService.shutdown()
             case .wakeKey:
                 wakeKeyService.cleanup()
+            case .notifications:
+                notificationCenter.removeAllDeliveredNotifications()
+                notificationCenter.removeAllPendingNotificationRequests()
             case .offlineQueue:
                 offlineQueue.stopMonitoring()
                 offlineQueue.clear()

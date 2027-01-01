@@ -3,6 +3,87 @@ import Security
 import XCTest
 @testable import Llamenos
 
+// MARK: - HubStubURLProtocol
+
+/// The hub's API as these tests need it: it lists one hub, and answers `GET /api/auth/me` with
+/// the status it is given, or holds it until told. Everything else fails at once, as a hub that
+/// cannot be reached. Registered per session (protocolClasses), never globally.
+private final class HubStubURLProtocol: URLProtocol {
+    private static let lock = NSLock()
+    private static var authMeStatus: Int?
+    private static var holding = false
+    private static var held: [HubStubURLProtocol] = []
+
+    static func reset() {
+        lock.withLock { authMeStatus = nil; holding = false; held = [] }
+    }
+
+    /// Answer `GET /api/auth/me` with `status`, or nil for no answer at all.
+    static func answerAuthMe(with status: Int?) {
+        lock.withLock { authMeStatus = status }
+    }
+
+    static func holdAuthMe() {
+        lock.withLock { holding = true }
+    }
+
+    static var isHolding: Bool { lock.withLock { !held.isEmpty } }
+
+    static func releaseAuthMe(with status: Int) {
+        let waiting = lock.withLock { () -> [HubStubURLProtocol] in
+            defer { holding = false; held = [] }
+            return held
+        }
+        waiting.forEach { $0.answer(status, "{}") }
+    }
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        switch request.url?.path {
+        case "/api/hubs":
+            answer(200, #"{"hubs":[{"createdAt":"2026-01-01T00:00:00Z","createdBy":"pub001","description":null,"# +
+                #""id":"hub-A","name":"Hub A","phoneNumber":null,"slug":"hub-a","status":"active","# +
+                #""timezone":"UTC","updatedAt":"2026-01-01T00:00:00Z"}]}"#)
+        case DeviceAccessMonitor.acceptingPath:
+            let (isHeld, status) = Self.lock.withLock { () -> (Bool, Int?) in
+                if Self.holding { Self.held.append(self) }
+                return (Self.holding, Self.authMeStatus)
+            }
+            if isHeld { return }
+            if let status { answer(status, "{}") } else { fail() }
+        default:
+            fail()
+        }
+    }
+
+    override func stopLoading() {}
+
+    private func fail() {
+        client?.urlProtocol(self, didFailWithError: URLError(.cannotConnectToHost))
+    }
+
+    private func answer(_ status: Int, _ body: String) {
+        let response = HTTPURLResponse(
+            url: request.url!, statusCode: status, httpVersion: "HTTP/1.1",
+            headerFields: ["Content-Type": "application/json"]
+        )!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(body.utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+}
+
+/// The notification center as a wipe sees it. The system's own takes nothing until the user has
+/// allowed notifications, which nobody does on a test simulator.
+private final class FakeNotificationCenter: NotificationClearing {
+    var delivered: [String] = []
+    var pending: [String] = []
+    func removeAllDeliveredNotifications() { delivered = [] }
+    func removeAllPendingNotificationRequests() { pending = [] }
+}
+
 /// Logout, a panic wipe, a remote wipe and the PIN limit all remove the identity through one
 /// list, ``IdentityStore`` (#4295), and a remote wipe runs only when the server signed it for
 /// this device (#4294).
@@ -17,12 +98,13 @@ final class IdentityRemovalTests: XCTestCase {
     private let pin = "12345678"
     private let wrongPIN = "87654321"
     private let server = RemoteWipeSigner()
-    /// Nothing listens here, and nothing leaves the machine: requests fail at once.
+    /// Nothing listens here, and nothing leaves the machine: the API is ``HubStubURLProtocol``.
     private let hubURL = "http://127.0.0.1:9"
     private let relayURL = URL(string: "ws://127.0.0.1:9/ws")!
 
     private var state: AppState!
     private var keychain: KeychainService!
+    private var notifications: FakeNotificationCenter!
     private var previousCache: URLCache!
     /// What a path must sweep without knowing its name.
     private var sentinel = ""
@@ -39,7 +121,12 @@ final class IdentityRemovalTests: XCTestCase {
         keychain.pendingWipeAccount = "test-pending-wipe-\(UUID().uuidString)"
         keychain.deleteAll()
         self.keychain = keychain
-        state = AppState(hubContext: HubContext(), keychainService: keychain)
+        HubStubURLProtocol.reset()
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [HubStubURLProtocol.self]
+        state = AppState(hubContext: HubContext(), keychainService: keychain, sessionConfiguration: config)
+        notifications = FakeNotificationCenter()
+        state.wipeService.notificationCenter = notifications
     }
 
     override func tearDown() {
@@ -49,6 +136,8 @@ final class IdentityRemovalTests: XCTestCase {
         keychain.clearPendingWipeItem()
         state = nil
         keychain = nil
+        notifications = nil
+        HubStubURLProtocol.reset()
         URLCache.shared = previousCache
         previousCache = nil
         super.tearDown()
@@ -195,6 +284,47 @@ final class IdentityRemovalTests: XCTestCase {
         XCTAssertEqual(sent, [])
     }
 
+    /// An access check is sent, the identity goes, and only then does the server accept the key:
+    /// saved now, it would stay in the Keychain that was just emptied.
+    func testAnAnswerToARequestHeldAcrossARemovalSavesNothing() async throws {
+        let asked = try await holdAnAccessCheck()
+
+        state.removeIdentity()
+        HubStubURLProtocol.releaseAuthMe(with: 200)
+
+        do {
+            _ = try await asked.value
+            XCTFail("the answer is for an identity that is gone")
+        } catch is CancellationError {
+            // expected
+        }
+        XCTAssertEqual(try storedAccounts(), [])
+    }
+
+    /// The same answer while the identity is here is saved, so the test above can fail.
+    func testAnAnswerToAHeldRequestIsSavedWhileTheIdentityIsHere() async throws {
+        let asked = try await holdAnAccessCheck()
+
+        HubStubURLProtocol.releaseAuthMe(with: 200)
+
+        let status = try await asked.value
+        XCTAssertEqual(status, 200)
+        XCTAssertTrue(try storedAccounts().contains(KeychainKey.acceptedSigningPubkey))
+    }
+
+    /// Sign in far enough to send the access check, and nothing else, and leave it unanswered.
+    private func holdAnAccessCheck() async throws -> Task<Int, Error> {
+        _ = try state.authService.createNewIdentity(pin: pin, enableBiometric: false)
+        try state.apiService.configure(hubURLString: hubURL)
+        HubStubURLProtocol.holdAuthMe()
+        let asked = Task { [api = state.apiService] in
+            try await api.rawRequest(method: "GET", path: DeviceAccessMonitor.acceptingPath, body: nil).0
+        }
+        let sent = await waitForCondition { HubStubURLProtocol.isHolding }
+        XCTAssertTrue(sent, "the access check was never sent")
+        return asked
+    }
+
     /// A new identity can sign in after a removal and register for calls.
     func testAnIdentityCreatedAfterARemovalStartsClean() async throws {
         try await fillEveryStore()
@@ -260,11 +390,20 @@ final class IdentityRemovalTests: XCTestCase {
         _ = try state.authService.createNewIdentity(pin: pin, enableBiometric: false)
         try state.authService.setHubURL(hubURL)
         try state.linphoneService.initialize(hubContext: state.hubContext)
+        // The server refuses the key. Before the app starts asking who the user is, so that this
+        // refusal answers nothing else.
+        try state.apiService.configure(hubURLString: hubURL)
+        HubStubURLProtocol.answerAuthMe(with: 401)
+        await state.checkDeviceAccess()
+        HubStubURLProtocol.answerAuthMe(with: nil)
         state.didCompleteOnboarding()
+        await state.hubMembershipService.loadMembership()
         await state.webSocketService.connect(to: relayURL, serverPubkey: server.pubkeyHex)
         for store in IdentityStore.allCases {
             try fill(store)
-            XCTAssertNotEqual(try leftovers(store), [], "\(store) holds nothing, so clearing it would prove nothing")
+            let (held, empty) = try inspect(store)
+            XCTAssertNotEqual(held, [], "\(store) holds nothing, so clearing it would prove nothing")
+            XCTAssertEqual(empty, [], "\(store): not filled, so its check after a removal could not fail")
         }
     }
 
@@ -288,6 +427,9 @@ final class IdentityRemovalTests: XCTestCase {
             state.linphoneService.handleVoipPush(pushRef: "ref", hubId: "hub-A")
         case .wakeKey:
             try WakeKeyStore(accessGroup: nil).writeKey(String(repeating: "ab", count: 32))
+        case .notifications:
+            notifications.delivered = ["a call on hub-A"]
+            notifications.pending = ["a shift on hub-A"]
         case .offlineQueue:
             state.offlineQueue.enqueue(path: "/api/hubs/hub-A/notes", method: "POST", body: "{}")
         case .crashLogs:
@@ -318,9 +460,13 @@ final class IdentityRemovalTests: XCTestCase {
     }
 
     /// What `store` still holds, by name. Empty once it is clear.
-    private func leftovers(_ store: IdentityStore) throws -> [String] {
+    private func leftovers(_ store: IdentityStore) throws -> [String] { try inspect(store).held }
+
+    /// Every check on `store`, by name: those that find something, and those that find nothing.
+    private func inspect(_ store: IdentityStore) throws -> (held: [String], empty: [String]) {
         var found: [String] = []
-        func check(_ held: Bool, _ what: String) { if held { found.append(what) } }
+        var empty: [String] = []
+        func check(_ held: Bool, _ what: String) { if held { found.append(what) } else { empty.append(what) } }
         switch store {
         case .session:
             check(state.hubContext.activeHubId != nil, "active hub")
@@ -330,7 +476,8 @@ final class IdentityRemovalTests: XCTestCase {
             check(!state.inviteEnrollment.input.isEmpty, "invite")
             check(state.apiService.baseURL != nil, "hub address")
             check(state.hubMembershipService.hasLoaded, "memberships")
-            check(state.accessEnded, "refused key")
+            // Not `accessEnded`, which is false whenever there is no key to compare.
+            check(state.refusedSigner != nil, "refused key")
         case .relay:
             check(state.webSocketService.connectionState != .disconnected, "relay connection")
             check(!state.webSocketService.memberHubIds.isEmpty, "member hubs")
@@ -345,6 +492,9 @@ final class IdentityRemovalTests: XCTestCase {
         case .wakeKey:
             check((try? WakeKeyStore(accessGroup: nil).readKey()) != nil, "wake key")
             check(state.wakeKeyService.publicKeyHex != nil, "wake public key")
+        case .notifications:
+            check(!notifications.delivered.isEmpty, "delivered notifications")
+            check(!notifications.pending.isEmpty, "pending notifications")
         case .offlineQueue:
             check(state.offlineQueue.pendingCount != 0, "queued writes")
             check(OfflineQueue(apiService: state.apiService).pendingCount != 0, "queued writes on disk")
@@ -365,7 +515,7 @@ final class IdentityRemovalTests: XCTestCase {
         case .cryptoSession:
             check(state.cryptoService.isUnlocked, "device secrets in memory")
         }
-        return found
+        return (found, empty)
     }
 
     private func assertEveryStoreIsClear(file: StaticString = #filePath, line: UInt = #line) throws {

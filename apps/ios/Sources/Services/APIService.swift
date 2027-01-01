@@ -286,9 +286,11 @@ final class APIService: @unchecked Sendable {
     /// Each server answer to a signed request is reported to `accessMonitor`, which
     /// notices when the server stops accepting this device (#3945).
     ///
-    /// `identity` is the session the request began with, for a request sent as the signed-in user.
+    /// `identity` is the session the request began with. A signed request always passes it: an
+    /// answer that lands after the identity was removed must not be recorded for it. Nil only for
+    /// a request that carries no signature. No default, so each caller says which it is.
     private func data(
-        for request: URLRequest, on session: URLSession, identity: Int? = nil
+        for request: URLRequest, on session: URLSession, identity: Int?
     ) async throws -> (Data, URLResponse) {
         #if DEBUG
         let label = "\(request.httpMethod ?? "GET") \(request.url?.path ?? "?")"
@@ -588,7 +590,7 @@ final class APIService: @unchecked Sendable {
         var request = URLRequest(url: healthURL, timeoutInterval: 5)
         request.httpMethod = "GET"
         do {
-            let (_, response) = try await self.data(for: request, on: session)
+            let (_, response) = try await self.data(for: request, on: session, identity: nil)
             if let httpResponse = response as? HTTPURLResponse {
                 return (200...499).contains(httpResponse.statusCode)
             }
@@ -787,7 +789,7 @@ final class APIService: @unchecked Sendable {
         let data: Data
         let response: URLResponse
         do {
-            (data, response) = try await self.data(for: urlRequest, on: session)
+            (data, response) = try await self.data(for: urlRequest, on: session, identity: nil)
         } catch {
             throw APIError.networkError(error)
         }
@@ -942,7 +944,7 @@ final class APIService: @unchecked Sendable {
         request.httpMethod = "GET"
         request.setValue("application/json", forHTTPHeaderField: "Accept")
 
-        let (data, response) = try await self.data(for: request, on: bootstrapSession)
+        let (data, response) = try await self.data(for: request, on: bootstrapSession, identity: nil)
         guard let httpResponse = response as? HTTPURLResponse else {
             throw APIError.requestFailed(statusCode: 0, body: "Non-HTTP response")
         }
@@ -966,7 +968,9 @@ final class APIService: @unchecked Sendable {
     ///   - path: API path relative to the base URL.
     ///   - body: Pre-serialized JSON body string, or nil.
     /// - Returns: `(statusCode, responseBody)` tuple.
+    /// - Throws: `CancellationError` when the identity was removed before the answer came.
     func rawRequest(method: String, path: String, body: String?) async throws -> (Int, String) {
+        let identity = identitySession
         guard let baseURL else { throw APIError.noBaseURL }
 
         let target = try Self.resolve(path: path, against: baseURL)
@@ -992,7 +996,8 @@ final class APIService: @unchecked Sendable {
             urlRequest.httpBody = body.data(using: .utf8)
         }
 
-        let (data, response) = try await self.data(for: urlRequest, on: session)
+        let (data, response) = try await self.data(for: urlRequest, on: session, identity: identity)
+        guard identity == identitySession else { throw CancellationError() }
 
         guard let httpResponse = response as? HTTPURLResponse else {
             throw APIError.requestFailed(statusCode: 0, body: "Non-HTTP response")
@@ -1123,6 +1128,7 @@ extension APIService {
 
     /// PUT one chunk as raw bytes — the JSON request helpers cannot carry a binary body.
     private func putUploadChunk(_ chunk: Data, uploadID: String, index: Int) async throws {
+        let identity = identitySession
         guard let baseURL else { throw APIError.noBaseURL }
         let target = try Self.resolve(path: try activeHubPath("/api/uploads/\(uploadID)/chunks/\(index)"), against: baseURL)
         var urlRequest = URLRequest(url: target.url)
@@ -1138,7 +1144,8 @@ extension APIService {
         """
         urlRequest.setValue("Bearer \(authJSON)", forHTTPHeaderField: "Authorization")
 
-        let (data, response) = try await self.data(for: urlRequest, on: session)
+        let (data, response) = try await self.data(for: urlRequest, on: session, identity: identity)
+        guard identity == identitySession else { throw CancellationError() }
         guard let httpResponse = response as? HTTPURLResponse,
               (200...299).contains(httpResponse.statusCode) else {
             let bodyString = String(data: data, encoding: .utf8) ?? "<binary>"

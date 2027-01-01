@@ -17,11 +17,28 @@ private final class RegistrationStubURLProtocol: URLProtocol {
     private static let lock = NSLock()
     private static var statuses: [Int] = []
     private static var seen: [Seen] = []
+    private static var holding = false
+    private static var held: [() -> Void] = []
 
     static func reset(statuses: [Int]) {
         lock.lock(); defer { lock.unlock() }
         self.statuses = statuses
         seen = []
+        holding = false
+        held = []
+    }
+
+    /// Answer nothing until `release()`.
+    static func hold() {
+        lock.withLock { holding = true }
+    }
+
+    static func release() {
+        let answers = lock.withLock { () -> [() -> Void] in
+            defer { holding = false; held = [] }
+            return held
+        }
+        answers.forEach { $0() }
     }
 
     static func requests() -> [Seen] {
@@ -43,8 +60,13 @@ private final class RegistrationStubURLProtocol: URLProtocol {
             body: body
         ))
         let status = Self.statuses.isEmpty ? 204 : Self.statuses.removeFirst()
+        let isHeld = Self.holding
+        if isHeld { Self.held.append { self.answer(status) } }
         Self.lock.unlock()
+        if !isHeld { answer(status) }
+    }
 
+    private func answer(_ status: Int) {
         let response = HTTPURLResponse(
             url: request.url!,
             statusCode: status,
@@ -278,5 +300,46 @@ final class DeviceRegistrationTests: XCTestCase {
             RegistrationStubURLProtocol.requests().count, afterLock + 1,
             "no attempts may continue once the device is locked"
         )
+    }
+
+    // MARK: - Removal (#4295)
+
+    /// A wipe stops the attempt in flight, whose request then fails like any lost connection.
+    /// The banner that says so would outlive the identity it was about.
+    func testARemovalDuringRegistrationLeavesNoFailureBanner() async throws {
+        try unlock()
+        RegistrationStubURLProtocol.hold()
+        service.registerDeviceIfUnlocked()
+        await waitUntil("the request is on its way") { RegistrationStubURLProtocol.requests().count == 1 }
+
+        // What a removal runs, in its order: the session ends, then the wake key goes.
+        api.configure(baseURL: nil)
+        let stopped = try XCTUnwrap(service.cancelRegistration())
+        service.cleanup()
+        RegistrationStubURLProtocol.release()
+        await stopped.value
+
+        XCTAssertNil(service.registrationError)
+        XCTAssertFalse(service.isRegistered)
+    }
+
+    /// The server accepts the registration just after the identity went: that is neither a
+    /// registration nor a failure.
+    func testAnAcceptanceThatArrivesAfterARemovalIsACancellationNotAFailure() async throws {
+        try unlock()
+        RegistrationStubURLProtocol.hold()
+        let attempt = Task { try await service.registerDevice() }
+        await waitUntil("the request is on its way") { RegistrationStubURLProtocol.requests().count == 1 }
+
+        api.configure(baseURL: nil)
+        RegistrationStubURLProtocol.release()
+
+        do {
+            try await attempt.value
+            XCTFail("an answer for a removed identity is nobody's")
+        } catch is CancellationError {
+            // expected
+        }
+        XCTAssertFalse(service.isRegistered)
     }
 }
