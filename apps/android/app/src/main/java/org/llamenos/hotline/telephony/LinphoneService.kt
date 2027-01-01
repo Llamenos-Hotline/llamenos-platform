@@ -446,7 +446,7 @@ class LinphoneService @Inject constructor(
         try {
             step()
         } catch (e: Exception) {
-            AppLog.e(TAG, "Sign-out could not $what", cause = e)
+            AppLog.e(TAG, "A sign-out step failed", detail = what, cause = e)
         }
     }
 
