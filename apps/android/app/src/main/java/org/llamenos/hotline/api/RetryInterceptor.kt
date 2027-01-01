@@ -2,7 +2,10 @@ package org.llamenos.hotline.api
 
 import androidx.annotation.VisibleForTesting
 import okhttp3.Interceptor
+import okhttp3.Request
+import okhttp3.RequestBody
 import okhttp3.Response
+import okio.BufferedSink
 import java.io.IOException
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -48,7 +51,7 @@ class RetryInterceptor @Inject constructor() : Interceptor {
 
     override fun intercept(chain: Interceptor.Chain): Response {
         val request = chain.request()
-        if (request.method != "GET" && "blasts" in request.url.pathSegments) return chain.proceed(request)
+        if (request.method != "GET" && "blasts" in request.url.pathSegments) return chain.proceed(sentOnce(request))
 
         var lastResponse: Response? = null
         var waitedMs = 0L
@@ -82,6 +85,21 @@ class RetryInterceptor @Inject constructor() : Interceptor {
 
         // Should not reach here, but satisfy compiler
         return lastResponse ?: throw IOException("Retry exhausted with no response")
+    }
+
+    /**
+     * [request] with a body OkHttp may send once only. Without it OkHttp itself sends a POST again
+     * when a pooled connection drops before the answer, though the server may have acted on it.
+     */
+    private fun sentOnce(request: Request): Request {
+        val body = request.body ?: return request
+        val once = object : RequestBody() {
+            override fun contentType() = body.contentType()
+            override fun contentLength() = body.contentLength()
+            override fun writeTo(sink: BufferedSink) = body.writeTo(sink)
+            override fun isOneShot() = true
+        }
+        return request.newBuilder().method(request.method, once).build()
     }
 
     private fun isRetryable(code: Int): Boolean = code in RETRYABLE_CODES

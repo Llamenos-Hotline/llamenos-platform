@@ -15,6 +15,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.SocketPolicy
 import org.junit.After
@@ -32,6 +33,7 @@ import org.llamenos.hotline.InMemoryKeyValueStore
 import org.llamenos.hotline.MountedServer
 import org.llamenos.hotline.R
 import org.llamenos.hotline.api.NetworkMonitor
+import org.llamenos.hotline.api.RetryInterceptor
 import org.llamenos.hotline.service.OfflineQueue
 import org.llamenos.hotline.signedInAs
 import org.llamenos.protocol.BlastStatus
@@ -109,6 +111,9 @@ class BlastsRoutesTest {
             },
         )
         server = MountedServer(routes)
+        // The app's own retry rules: the server drops a pooled connection below, which is when
+        // OkHttp would send a write a second time by itself.
+        server.apiService.client = OkHttpClient.Builder().addInterceptor(RetryInterceptor()).build()
     }
 
     @After

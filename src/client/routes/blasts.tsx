@@ -2,7 +2,7 @@ import { createFileRoute } from '@tanstack/react-router'
 import { useTranslation } from 'react-i18next'
 import { useAuth } from '@/lib/auth'
 import { useState, useEffect, useRef, useCallback } from 'react'
-import { isNetworkError, listBlasts, deleteBlast, sendBlast, cancelBlast, getBlastStats, getBlastDeliveries, retryAllFailedDeliveries } from '@/lib/api'
+import { isOutcomeUnknown, listBlasts, deleteBlast, sendBlast, cancelBlast, getBlastStats, getBlastDeliveries, retryAllFailedDeliveries } from '@/lib/api'
 import type { Blast, BlastStats, BlastDelivery, BlastDeliveryStatus } from '@/lib/api'
 import { useToast } from '@/lib/toast'
 import { Megaphone, Plus, Send, XCircle, Trash2, Users, Settings2, ChevronDown, ChevronUp, RotateCcw, ExternalLink } from 'lucide-react'
@@ -94,7 +94,7 @@ function BlastsPage() {
       setSelectedBlast(res.blast)
       toast(t('blasts.sent'), 'success')
     } catch (err) {
-      if (!isNetworkError(err)) {
+      if (!isOutcomeUnknown(err)) {
         toast(t('common.error'), 'error')
         return
       }

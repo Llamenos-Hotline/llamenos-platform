@@ -6,7 +6,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cancelBlast, createBlast, retryAllFailedDeliveries, scheduleBlast, sendBlast } from './blasts'
-import { NetworkError, OfflineQueuedError, request, setActiveHub } from './client'
+import { ApiError, NetworkError, OfflineQueuedError, isOutcomeUnknown, request, setActiveHub } from './client'
 import { offlineQueue } from '../offline-queue'
 import * as keyManager from '../key-manager'
 
@@ -53,6 +53,12 @@ describe('a blast write is never queued offline (#4327)', () => {
       expect(offlineQueue.pendingCount).toBe(0)
     })
   }
+
+  it('says the outcome is unknown when the answer is lost or is the server failing, not when it is a refusal', () => {
+    expect(isOutcomeUnknown(new NetworkError('dropped'))).toBe(true)
+    for (const status of [408, 500, 502, 504]) expect(isOutcomeUnknown(new ApiError(status, '')), `${status}`).toBe(true)
+    for (const status of [400, 403, 429]) expect(isOutcomeUnknown(new ApiError(status, '')), `${status}`).toBe(false)
+  })
 
   it('still queues an ordinary write in the same state', async () => {
     await expect(request('/hubs/hub-1/notes', { method: 'POST', body: '{}' })).rejects.toBeInstanceOf(OfflineQueuedError)

@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { createBlast, isNetworkError } from '@/lib/api'
+import { createBlast, isOutcomeUnknown } from '@/lib/api'
 import type { Blast } from '@/lib/api'
 import type { CreateBlastBody } from '@protocol/schemas'
 import { useToast } from '@/lib/toast'
@@ -137,7 +137,7 @@ export function BlastComposer({ onCreated, onOutcomeUnknown, onCancel }: BlastCo
       onCreated(res.blast)
       toast(t('common.success'), 'success')
     } catch (err) {
-      if (isNetworkError(err)) {
+      if (isOutcomeUnknown(err)) {
         toast(t('blast.outcomeUnknown'), 'error')
         onOutcomeUnknown()
       } else {
