@@ -140,6 +140,8 @@ export function BlastComposer({ onCreated, onOutcomeUnknown, onCancel }: BlastCo
       if (isOutcomeUnknown(err)) {
         toast(t('blast.outcomeUnknown'), 'error')
         onOutcomeUnknown()
+        // A scheduled one that was stored will go out, and this form would send it again.
+        if (isScheduled) onCancel()
       } else {
         toast(t('common.error'), 'error')
       }

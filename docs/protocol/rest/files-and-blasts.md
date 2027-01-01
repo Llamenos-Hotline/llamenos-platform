@@ -191,8 +191,8 @@ time leaves no draft behind. A body with `scheduledAt` also needs `blasts:schedu
 
 **A blast write is sent once.** No client queues one for offline replay or retries it by
 itself: a second copy would message everyone it reaches again. When the answer to a send
-or a scheduled create is lost, or is a 408 or 5xx, the client reads the list again and says
-the outcome is unknown.
+or a scheduled create is lost, or is a 408 or 5xx, the client reads the list again, says
+the outcome is unknown, and closes the form a scheduled blast was written in.
 
 **Refusals a client can tell apart** carry a `code`: `blast_daily_limit` (429, the hub
 reached `maxBlastsPerDay`) and `blast_schedule_past` (400, the time has passed).

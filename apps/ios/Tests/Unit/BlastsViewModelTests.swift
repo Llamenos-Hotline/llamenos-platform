@@ -219,6 +219,24 @@ final class BlastsViewModelTests: XCTestCase {
         let reason = NSLocalizedString("blast_error_daily_limit", comment: "")
         XCTAssertEqual(viewModel.actionError, L10n.format("blast_not_sent_draft_kept", reason))
         XCTAssertEqual(viewModel.blasts.map(\.status), [.draft])
+        XCTAssertFalse(viewModel.showCreateSheet)
+
+        // SwiftUI reports the dismissal too, once the sheet is gone. That must not erase it.
+        viewModel.closeCreateSheet()
+        XCTAssertEqual(viewModel.actionError, L10n.format("blast_not_sent_draft_kept", reason))
+    }
+
+    /// Leaving a refusal behind in the sheet is not the same: the admin has read it there.
+    func testClosingTheSheetDropsTheRefusalItShowed() async throws {
+        let viewModel = try makeViewModel()
+        BlastServerURLProtocol.change { $0.refusals = [.init(method: "POST", suffix: "/blasts", status: 400, code: "blast_schedule_past")] }
+        await compose(viewModel, scheduledAt: Date())
+        await viewModel.confirmSend(try XCTUnwrap(viewModel.confirmation))
+        XCTAssertNotNil(viewModel.actionError)
+
+        viewModel.closeCreateSheet()
+
+        XCTAssertNil(viewModel.actionError)
     }
 
     /// A switch while composing: the sheet still writes to the hub it was opened in, and says so.
@@ -351,7 +369,8 @@ final class BlastsViewModelTests: XCTestCase {
         XCTAssertEqual(viewModel.blasts.map(\.status), [.scheduled], "The list was read again")
         XCTAssertEqual(writes, ["POST /api/hubs/hub-a/blasts"])
 
-        // Closing the sheet to look at the list keeps the warning on it.
+        // The filled-in form would invite a second copy, so it closes, and the list warns.
+        XCTAssertFalse(viewModel.showCreateSheet)
         viewModel.closeCreateSheet()
         XCTAssertEqual(viewModel.actionError, NSLocalizedString("blast_outcome_unknown", comment: ""))
     }
@@ -366,6 +385,7 @@ final class BlastsViewModelTests: XCTestCase {
 
         XCTAssertEqual(queue?.pendingCount, 0)
         XCTAssertEqual(viewModel.actionError, NSLocalizedString("errors_server_unavailable", comment: ""))
+        XCTAssertTrue(viewModel.showCreateSheet, "Nothing was sent, so trying again is safe")
         XCTAssertEqual(writes, ["POST /api/hubs/hub-a/blasts"])
     }
 

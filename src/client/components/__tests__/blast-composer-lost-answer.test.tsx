@@ -14,11 +14,16 @@ vi.mock('@/lib/toast', () => ({ useToast: () => ({ toast }) }))
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }))
 
 const onOutcomeUnknown = vi.fn()
+const onCancel = vi.fn()
 
-function submit() {
-  render(<BlastComposer onCreated={vi.fn()} onOutcomeUnknown={onOutcomeUnknown} onCancel={vi.fn()} />)
+function fill() {
+  render(<BlastComposer onCreated={vi.fn()} onOutcomeUnknown={onOutcomeUnknown} onCancel={onCancel} />)
   fireEvent.change(screen.getByTestId('blast-name'), { target: { value: 'Update' } })
   fireEvent.change(screen.getByTestId('blast-text'), { target: { value: 'Hello' } })
+}
+
+function submit() {
+  fill()
   fireEvent.click(screen.getByTestId('blast-send-btn'))
 }
 
@@ -31,6 +36,22 @@ describe('BlastComposer when the create fails', () => {
     submit()
     await waitFor(() => expect(toast).toHaveBeenCalledWith('blast.outcomeUnknown', 'error'))
     expect(onOutcomeUnknown).toHaveBeenCalledTimes(1)
+  })
+
+  it('closes a scheduled blast, which a second try could send twice', async () => {
+    createBlast.mockRejectedValue(new NetworkError('dropped'))
+    fill()
+    fireEvent.change(screen.getByTestId('blast-schedule-input'), { target: { value: '2099-01-01T10:00' } })
+    fireEvent.click(screen.getByTestId('blast-schedule-btn'))
+    await waitFor(() => expect(onCancel).toHaveBeenCalledTimes(1))
+    expect(onOutcomeUnknown).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps a draft, which sends nothing, open to try again', async () => {
+    createBlast.mockRejectedValue(new NetworkError('dropped'))
+    submit()
+    await waitFor(() => expect(onOutcomeUnknown).toHaveBeenCalledTimes(1))
+    expect(onCancel).not.toHaveBeenCalled()
   })
 
   it('reports a refusal as a failure', async () => {

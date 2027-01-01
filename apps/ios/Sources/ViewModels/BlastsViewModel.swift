@@ -115,8 +115,11 @@ final class BlastsViewModel {
     }
 
     /// Close the sheet, and drop what it had to say with it — except that a blast may have gone
-    /// through, which is for the list now showing to answer.
+    /// through, which is for the list now showing to answer. SwiftUI reports a dismissal the view
+    /// model made itself, and by then the message is what the send that followed had to say, so
+    /// closing a closed sheet changes nothing.
     func closeCreateSheet() {
+        guard showCreateSheet else { return }
         createHubId = nil
         confirmation = nil
         if actionError != Self.outcomeUnknown { actionError = nil }
@@ -275,9 +278,11 @@ final class BlastsViewModel {
             return envelope.blast
         } catch {
             // A plain create sends nothing, whether or not the draft was stored. A scheduled one
-            // that was stored will go out, so trying again could send it twice.
+            // that was stored will go out, so trying again could send it twice: the sheet closes
+            // on the list, which shows whether it is there.
             let mayGoOut = body.scheduledAt != nil && Self.isOutcomeUnknown(error)
             actionError = mayGoOut ? Self.outcomeUnknown : Self.reason(error)
+            if mayGoOut { closeCreateSheet() }
             await loadBlasts()
             return nil
         }

@@ -186,12 +186,13 @@ class BlastsViewModel @Inject constructor(
 
     /**
      * Say why a write failed — or, when the blast [mayGoOut] and its answer was lost or is the
-     * server's own failure, that it may have been done all the same.
+     * server's own failure, that it may have been done all the same. Then the create dialog
+     * closes too: its filled-in form would invite a second copy of a blast that goes out.
      */
     private fun showFailure(e: Exception, mayGoOut: Boolean, fallback: String) {
         val unanswered = e is IOException || (e is ApiException && (e.code >= 500 || e.code == 408))
         _uiState.update {
-            if (mayGoOut && unanswered) it.copy(errorRes = R.string.blast_outcome_unknown)
+            if (mayGoOut && unanswered) it.copy(errorRes = R.string.blast_outcome_unknown, showCreateDialog = false)
             else it.copy(error = e.message ?: fallback)
         }
     }

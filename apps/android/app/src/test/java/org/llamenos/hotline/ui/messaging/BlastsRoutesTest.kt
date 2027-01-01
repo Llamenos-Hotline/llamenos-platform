@@ -256,6 +256,7 @@ class BlastsRoutesTest {
         val queue = withOfflineQueue()
         val vm = newViewModel()
         advanceUntilIdle()
+        vm.showCreateDialog()
         losesAnswerTo = "/blasts"
 
         vm.createBlast("Later", "See you then", listOf("sms"), sendNow = false, scheduledAt = Instant.parse("2031-03-04T15:00:00Z"))
@@ -265,6 +266,21 @@ class BlastsRoutesTest {
         assertEquals(R.string.blast_outcome_unknown, vm.uiState.value.errorRes)
         assertEquals("the list was read again", BlastStatus.Scheduled, vm.uiState.value.blasts.single().status)
         assertEquals(1, routes.seen().count { it == "POST /api/hubs/hub-a/blasts" })
+        assertFalse("the filled-in form would invite a second copy", vm.uiState.value.showCreateDialog)
+    }
+
+    @Test
+    fun `a create that sends nothing keeps the dialog open when its answer is lost`() = runTest {
+        val vm = newViewModel()
+        advanceUntilIdle()
+        vm.showCreateDialog()
+        losesAnswerTo = "/blasts"
+
+        vm.createBlast("Draft", "Not yet", listOf("sms"), sendNow = false)
+        advanceUntilIdle()
+
+        assertNotNull(vm.uiState.value.error)
+        assertTrue(vm.uiState.value.showCreateDialog)
     }
 
     @Test
