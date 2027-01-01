@@ -5,7 +5,7 @@ import UIKit
 
 /// View model for the Reports feature. Fetches reports from the API,
 /// manages status filtering, and handles report creation with E2EE encryption.
-/// Supports both legacy category-based reports and template-driven typed reports.
+/// Supports both free-text reports and template-driven typed reports.
 ///
 /// `@MainActor` because this is `@Observable` state that SwiftUI reads on the main thread.
 /// Unannotated, every `async` method ran on the global executor and wrote `isLoading`,
@@ -30,14 +30,8 @@ final class ReportsViewModel {
     /// Available report categories from the server.
     var categories: [String] = []
 
-    /// Report type definitions fetched from CMS settings.
-    /// Populated from `GET /api/settings/cms/report-types` (preferred) with fallback
-    /// to `GET /api/reports/types` (legacy).
+    /// The active hub's report types (`GET /api/settings/cms/report-types`).
     var reportTypes: [CMSReportTypeListResponseReportType] = []
-
-    /// CMS report types fetched directly from the settings endpoint.
-    /// Includes full CMS-specific fields (hubId, isSystem, numberingEnabled, etc.).
-    var cmsReportTypes: [CMSReportTypeListResponseReportType] = []
 
     /// Current status filter.
     var selectedFilter: ReportStatusFilter = .all
@@ -51,8 +45,12 @@ final class ReportsViewModel {
     /// Whether a report action (create, claim, close) is in progress.
     var isActionInProgress: Bool = false
 
-    /// Error message from the last failed operation.
+    /// Why the list could not be loaded.
     var errorMessage: String?
+
+    /// Why the report types or categories could not be loaded. Until they are, the create
+    /// button cannot know which form this hub uses, so the screen says so.
+    var formOptionsError: String?
 
     /// Whether the report creation sheet is shown.
     var showCreateSheet: Bool = false
@@ -101,40 +99,17 @@ final class ReportsViewModel {
     // MARK: - Data Loading
 
     /// Load reports, categories, and report types from the API.
-    /// Fetches CMS report types first (preferred), falling back to legacy endpoint.
     func loadReports() async {
         guard !isLoading else { return }
         isLoading = true
         errorMessage = nil
 
         async let reportsResult: Void = fetchReports()
-        async let categoriesResult: Void = fetchCategories()
-        async let typesResult: Void = fetchReportTypes()
-        async let cmsTypesResult: Void = loadCmsReportTypes()
-
+        async let optionsResult: Void = fetchFormOptions()
         await reportsResult
-        await categoriesResult
-        await typesResult
-        await cmsTypesResult
-
-        // Prefer CMS report types over legacy if available
-        if !cmsReportTypes.isEmpty {
-            reportTypes = cmsReportTypes
-        }
+        await optionsResult
 
         isLoading = false
-    }
-
-    /// Load CMS report type definitions from `GET /api/settings/cms/report-types`.
-    /// This endpoint returns full definitions with CMS-specific fields.
-    func loadCmsReportTypes() async {
-        do {
-            let types = try await apiService.fetchCmsReportTypes()
-            cmsReportTypes = types
-        } catch {
-            // CMS endpoint may not be available — fall back to legacy types
-            cmsReportTypes = []
-        }
     }
 
     /// Refresh reports (pull-to-refresh).
@@ -143,193 +118,172 @@ final class ReportsViewModel {
         await loadReports()
     }
 
-    // MARK: - Report Creation (Legacy)
+    /// The hub's report types and free-text categories — what the create form is built from.
+    /// A failure is reported, never read as "this hub has none".
+    func fetchFormOptions() async {
+        // With no hub there is nothing to ask for, and the list already says why.
+        guard (try? apiService.activeHubIdOrThrow()) != nil else {
+            reportTypes = []
+            categories = []
+            formOptionsError = nil
+            return
+        }
 
-    /// Encrypt and create a new report (legacy category-based).
-    ///
-    /// - Parameters:
-    ///   - title: The report title.
-    ///   - category: Optional report category.
-    ///   - body: The report body text.
-    /// - Returns: `true` if creation succeeded.
-    @discardableResult
-    func createReport(title: String, category: String?, body: String) async -> Bool {
-        isActionInProgress = true
-        errorMessage = nil
-
+        async let types = apiService.fetchCmsReportTypes()
+        async let categoryNames = fetchCategories()
+        var failure: Error?
         do {
-            // Encrypt the body with HPKE envelope encryption (same pattern as notes)
-            var recipientPubkeys: [String] = []
-            if let ourPubkey = cryptoService.encryptionPubkeyHex {
-                recipientPubkeys.append(ourPubkey)
-            }
-            // Every admin of the hub, asked now; a hub with none refuses the report
-            // before anything is sealed (#1035).
-            for adminPubkey in try await HubAdminReaders.resolve(apiService: apiService)
-            where !recipientPubkeys.contains(adminPubkey) {
-                recipientPubkeys.append(adminPubkey)
-            }
-
-            let result = try cryptoService.encryptNote(payload: body, recipientPubkeys: recipientPubkeys)
-
-            guard let ourPubkey = cryptoService.encryptionPubkeyHex,
-                  let ours = result.envelopes.first(where: { $0.pubkey == ourPubkey }) else {
-                throw CryptoServiceError.noKeyLoaded
-            }
-            let authorEnvelope = KeyEnvelope(
-                ct: ours.envelope.ct,
-                enc: ours.envelope.enc
-            )
-
-            let request = CreateReportRequest(
-                title: title,
-                category: category,
-                encryptedContent: result.ciphertextHex,
-                authorEnvelope: authorEnvelope,
-                adminEnvelopes: result.envelopes
-                    .filter { $0.pubkey != ourPubkey }
-                    .map { env in
-                        RecipientEnvelope(
-                            ct: env.envelope.ct,
-                            enc: env.envelope.enc,
-                            pubkey: env.pubkey
-                        )
-                    }
-            )
-
-            let _: SharedConversation = try await apiService.request(
-                method: "POST",
-                path: apiService.activeHubPath("/api/reports"),
-                body: request
-            )
-
-            // Haptic feedback on success
-            let generator = UIImpactFeedbackGenerator(style: .medium)
-            generator.impactOccurred()
-
-            // Reload reports to include the new one
-            await refresh()
-            isActionInProgress = false
-            return true
+            reportTypes = try await types
         } catch {
-            errorMessage = error.localizedDescription
-            isActionInProgress = false
-            return false
+            reportTypes = []
+            failure = error
+        }
+        do {
+            categories = try await categoryNames
+        } catch {
+            categories = []
+            failure = error
+        }
+        formOptionsError = failure.map {
+            L10n.format("report_types_load_failed", comment: "Report options could not be loaded: %@", $0.localizedDescription)
         }
     }
 
-    // MARK: - Typed Report Creation
+    // MARK: - Report Creation
 
-    /// Encrypt and create a template-driven typed report.
-    ///
-    /// Field values are serialized as JSON, encrypted as a single E2EE payload,
-    /// and sent with the `reportTypeId` in metadata.
-    ///
-    /// - Parameters:
-    ///   - reportTypeId: The report type definition ID.
-    ///   - title: The report title (derived from type label or first text field).
-    ///   - fieldValues: Dictionary of field name to value, serialized as JSON for encryption.
-    /// - Returns: `true` if creation succeeded.
-    @discardableResult
-    func createTypedReport(reportTypeId: String, title: String, fieldValues: [String: AnyCodableValue]) async -> Bool {
-        isActionInProgress = true
-        errorMessage = nil
-
-        do {
-            // Serialize field values as JSON for encryption
-            let encoder = JSONEncoder()
-            encoder.outputFormatting = .sortedKeys
-            let fieldsData = try encoder.encode(fieldValues)
-            let fieldsJSON = String(data: fieldsData, encoding: .utf8) ?? "{}"
-
-            // Encrypt the fields JSON with per-message forward secrecy
-            let encrypted = try cryptoService.encryptMessage(
-                plaintext: fieldsJSON,
-                readerPubkeys: try await HubAdminReaders.resolve(apiService: apiService)
+    /// Submit a free-text report. Throws what stopped it, for the form to show.
+    func createReport(title: String, category: String?, body: String) async throws {
+        try await submit { adminReaders in
+            try Self.makeReportBody(
+                title: title,
+                category: category,
+                reportTypeId: nil,
+                plaintext: body,
+                adminReaders: adminReaders,
+                cryptoService: cryptoService
             )
-
-            let body = CreateReportBody(
-                category: nil,
-                encryptedContent: encrypted.encryptedContent,
-                readerEnvelopes: encrypted.envelopes.map { env in
-                    SharedAdminEnvelope(ct: env.ct, enc: env.enc, pubkey: env.pubkey)
-                },
-                reportTypeID: reportTypeId,
-                title: title
-            )
-
-            // #1633: the shared encoder applies no key conversion, so the plain-encoder
-            // `rawBody:` detour this used to need is gone.
-            let _: SharedConversation = try await apiService.request(
-                method: "POST",
-                path: apiService.activeHubPath("/api/reports"),
-                body: body
-            )
-
-            // Haptic feedback on success
-            let generator = UIImpactFeedbackGenerator(style: .medium)
-            generator.impactOccurred()
-
-            // Reload reports to include the new one
-            await refresh()
-            isActionInProgress = false
-            return true
-        } catch {
-            errorMessage = error.localizedDescription
-            isActionInProgress = false
-            return false
         }
+    }
+
+    /// Submit a template-driven report. Throws what stopped it, for the form to show.
+    func createTypedReport(
+        reportType: CMSReportTypeListResponseReportType,
+        title: String,
+        fieldValues: [String: AnyCodableValue]
+    ) async throws {
+        try await submit { adminReaders in
+            try Self.makeTypedReportBody(
+                reportType: reportType,
+                title: title,
+                fieldValues: fieldValues,
+                adminReaders: adminReaders,
+                cryptoService: cryptoService
+            )
+        }
+    }
+
+    /// A typed report's request. The answers go only into the sealed content: the title is
+    /// what the reporter typed into the title field, or the report type and date.
+    static func makeTypedReportBody(
+        reportType: CMSReportTypeListResponseReportType,
+        title: String,
+        fieldValues: [String: AnyCodableValue],
+        adminReaders: [String],
+        cryptoService: CryptoService,
+        date: Date = Date()
+    ) throws -> CreateReportBody {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        let answers = String(decoding: try encoder.encode(fieldValues), as: UTF8.self)
+
+        var unsealedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        if unsealedTitle.isEmpty {
+            let formatter = DateFormatter()
+            formatter.dateStyle = .short
+            formatter.timeStyle = .short
+            unsealedTitle = "\(reportType.label) - \(formatter.string(from: date))"
+        }
+
+        return try makeReportBody(
+            title: unsealedTitle,
+            category: nil,
+            reportTypeId: reportType.id,
+            plaintext: answers,
+            adminReaders: adminReaders,
+            cryptoService: cryptoService
+        )
+    }
+
+    /// Seal `plaintext` as a message (`LABEL_MESSAGE`) for this device and the hub's admins,
+    /// which is what the server, desktop and Android open a report's content with.
+    static func makeReportBody(
+        title: String,
+        category: String?,
+        reportTypeId: String?,
+        plaintext: String,
+        adminReaders: [String],
+        cryptoService: CryptoService
+    ) throws -> CreateReportBody {
+        let sealed = try cryptoService.encryptMessage(plaintext: plaintext, readerPubkeys: adminReaders)
+        return CreateReportBody(
+            category: category,
+            encryptedContent: sealed.encryptedContent,
+            readerEnvelopes: sealed.envelopes.map {
+                SharedAdminEnvelope(ct: $0.ct, enc: $0.enc, pubkey: $0.pubkey)
+            },
+            reportTypeID: reportTypeId,
+            title: title
+        )
+    }
+
+    private func submit(_ makeBody: ([String]) throws -> CreateReportBody) async throws {
+        isActionInProgress = true
+        defer { isActionInProgress = false }
+
+        // Read once: the readers asked for and the hub written to must be the same one.
+        let hubId = try apiService.activeHubIdOrThrow()
+        let adminReaders = try await HubAdminReaders.resolve(apiService: apiService, hubId: hubId)
+        try await apiService.request(
+            method: "POST",
+            path: APIService.hubPath(hubId, "/api/reports"),
+            body: try makeBody(adminReaders)
+        )
+
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        await refresh()
     }
 
     // MARK: - Report Actions
 
     /// Claim a waiting report by assigning it to the current user.
-    func claimReport(id: String) async {
-        guard let signingPubkey = cryptoService.signingPubkeyHex else { return }
+    func claimReport(id: String) async throws {
+        guard let signingPubkey = cryptoService.signingPubkeyHex else { throw CryptoServiceError.noKeyLoaded }
         isActionInProgress = true
-        errorMessage = nil
+        defer { isActionInProgress = false }
 
-        do {
-            let request = ReportAssignRequest(assignedTo: signingPubkey)
-            let _: SharedConversation = try await apiService.request(
-                method: "POST",
-                path: apiService.activeHubPath("/api/reports/\(id)/assign"),
-                body: request
-            )
+        try await apiService.request(
+            method: "POST",
+            path: apiService.activeHubPath("/api/reports/\(id)/assign"),
+            body: AssignReportBody(assignedTo: signingPubkey)
+        )
 
-            let generator = UINotificationFeedbackGenerator()
-            generator.notificationOccurred(.success)
-
-            await refresh()
-        } catch {
-            errorMessage = error.localizedDescription
-        }
-
-        isActionInProgress = false
+        UINotificationFeedbackGenerator().notificationOccurred(.success)
+        await refresh()
     }
 
     /// Close an active report.
-    func closeReport(id: String) async {
+    func closeReport(id: String) async throws {
         isActionInProgress = true
-        errorMessage = nil
+        defer { isActionInProgress = false }
 
-        do {
-            let request = ReportUpdateRequest(status: "closed")
-            let _: SharedConversation = try await apiService.request(
-                method: "PATCH",
-                path: apiService.activeHubPath("/api/reports/\(id)"),
-                body: request
-            )
+        try await apiService.request(
+            method: "PATCH",
+            path: apiService.activeHubPath("/api/reports/\(id)"),
+            body: UpdateReportBody(conversionStatus: nil, status: .closed)
+        )
 
-            let generator = UINotificationFeedbackGenerator()
-            generator.notificationOccurred(.success)
-
-            await refresh()
-        } catch {
-            errorMessage = error.localizedDescription
-        }
-
-        isActionInProgress = false
+        UINotificationFeedbackGenerator().notificationOccurred(.success)
+        await refresh()
     }
 
     // MARK: - Private Helpers
@@ -345,29 +299,16 @@ final class ReportsViewModel {
         }
     }
 
-    private func fetchCategories() async {
+    /// The free-text form's categories. Someone who may not create reports has none.
+    private func fetchCategories() async throws -> [String] {
         do {
             let response: ReportCategoriesResponse = try await apiService.request(
                 method: "GET",
                 path: apiService.activeHubPath("/api/reports/categories")
             )
-            categories = response.categories
-        } catch {
-            // Categories are optional — silently continue without them
-            categories = []
-        }
-    }
-
-    private func fetchReportTypes() async {
-        do {
-            let response: CMSReportTypeListResponse = try await apiService.request(
-                method: "GET",
-                path: apiService.activeHubPath("/api/reports/types")
-            )
-            reportTypes = response.reportTypes
-        } catch {
-            // Report types are optional — hub may not have any configured
-            reportTypes = []
+            return response.categories
+        } catch APIError.requestFailed(statusCode: 403, body: _) {
+            return []
         }
     }
 }

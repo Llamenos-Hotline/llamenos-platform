@@ -3446,7 +3446,9 @@
     "fileE2ee": "Files are encrypted before upload",
     "fileAccessDenied": "Cannot access this file",
     "bodyHint": "घटना का विस्तार से वर्णन करें...",
-    "closeConfirmMessage": "क्या आप वाकई इस रिपोर्ट को बंद करना चाहते हैं? इसे पूर्ववत नहीं किया जा सकता।"
+    "closeConfirmMessage": "क्या आप वाकई इस रिपोर्ट को बंद करना चाहते हैं? इसे पूर्ववत नहीं किया जा सकता।",
+    "titleNotEncrypted": "शीर्षक एन्क्रिप्ट नहीं होता। नाम या ऐसी कोई जानकारी न लिखें जिससे किसी की पहचान हो सके।",
+    "typesLoadFailed": "रिपोर्ट के विकल्प लोड नहीं हो सके: {{reason}}"
   },
   "reportLinks": {
     "alreadyLinked": "यह रिपोर्ट पहले से इस मामले से जुड़ी है।",
@@ -4660,9 +4662,6 @@
     "converted": "Converted to entity",
     "convertError": "Failed to convert report",
     "convertToEntity": "Convert to Entity",
-    "statusReviewing": "Reviewing",
-    "statusConverted": "Converted",
-    "statusDismissed": "Dismissed",
     "noReportsHint": "No reports match this filter.",
     "reportDetail": "Report Detail",
     "filter": "Filter",

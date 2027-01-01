@@ -3710,9 +3710,6 @@
     "converted": "Converted to entity",
     "convertError": "Failed to convert report",
     "convertToEntity": "Convert to Entity",
-    "statusReviewing": "Reviewing",
-    "statusConverted": "Converted",
-    "statusDismissed": "Dismissed",
     "noReportsHint": "No reports match this filter.",
     "reportDetail": "Report Detail",
     "filter": "Filter",
@@ -4150,7 +4147,9 @@
     },
     "validationErrors": "Please fix the errors above before submitting.",
     "bodyHint": "Si faahfaahsan u sharax dhacdada...",
-    "closeConfirmMessage": "Ma hubtaa inaad xirto warbixintan? Tan dib looma celin karo."
+    "closeConfirmMessage": "Ma hubtaa inaad xirto warbixintan? Tan dib looma celin karo.",
+    "titleNotEncrypted": "Cinwaanka lama sirin. Ha ku darin magacyo ama faahfaahin kale oo qof lagu aqoonsan karo.",
+    "typesLoadFailed": "Lama soo rari karin xulashooyinka warbixinta: {{reason}}"
   },
   "gettingStarted": {
     "setupWizard": "Setup Wizard",

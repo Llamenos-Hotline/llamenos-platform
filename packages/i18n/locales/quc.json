@@ -2933,7 +2933,9 @@
     },
     "validationErrors": "Please fix the errors above before submitting.",
     "bodyHint": "Describe the incident in detail...",
-    "closeConfirmMessage": "Are you sure you want to close this report? This cannot be undone."
+    "closeConfirmMessage": "Are you sure you want to close this report? This cannot be undone.",
+    "titleNotEncrypted": "Ri rub'i' man ewan ta. Matz'ib'aj ri b'i' o nik'aj chik ruch'ab'al ri kuya' ketamax jun winaq.",
+    "typesLoadFailed": "Man xtikir ta xeqasax ri taq cha'oj rech rutzijol: {{reason}}"
   },
   "events": {
     "eventType": "Ruwach B'antajik",
@@ -3280,9 +3282,6 @@
     "converted": "Converted to entity",
     "convertError": "Failed to convert report",
     "convertToEntity": "Convert to Entity",
-    "statusReviewing": "Reviewing",
-    "statusConverted": "Converted",
-    "statusDismissed": "Dismissed",
     "noReportsHint": "No reports match this filter.",
     "reportDetail": "Report Detail",
     "filter": "Filter",

@@ -33,8 +33,12 @@ Response: { "linkedRecordId": string | null, "linkedRecordNumber": string | null
 
 POST   /api/records/convert-from-report
 Permission: reports:triage
-Body: { "reportId": string, "entityTypeId": string }
+Body: { "reportId": string, "entityTypeId": string, "additionalFields"?: object,
+        "encryptedSummary"?: string, "summaryEnvelopes"?: RecipientEnvelope[] }
 Response: { "recordId": string, "caseNumber"?: string, "autoAssigned": boolean, "assignedTo": string[] } (201)
+The client seals the new case's summary, as for POST /api/records. The two summary fields are
+sent together, and an envelope must name an admin reader of the hub (422 otherwise). Without
+them the case has no summary and does not satisfy the Record contract.
 
 GET    /api/records/:id
 Permission: cases:read-* (access-checked)

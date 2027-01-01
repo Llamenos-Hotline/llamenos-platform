@@ -2063,7 +2063,9 @@
     },
     "validationErrors": "Please fix the errors above before submitting.",
     "bodyHint": "رویداد را با جزئیات شرح دهید...",
-    "closeConfirmMessage": "آیا مطمئن هستید که می‌خواهید این گزارش را ببندید؟ این کار قابل بازگشت نیست."
+    "closeConfirmMessage": "آیا مطمئن هستید که می‌خواهید این گزارش را ببندید؟ این کار قابل بازگشت نیست.",
+    "titleNotEncrypted": "عنوان رمزگذاری نمی‌شود. نام‌ها یا جزئیات دیگری را که می‌تواند کسی را شناسایی کند ننویسید.",
+    "typesLoadFailed": "گزینه‌های گزارش بارگیری نشد: {{reason}}"
   },
   "help": {
     "adminAuditDetail": "Every action is logged in a tamper-evident chain. View who answered calls, created notes, and made changes. The hash chain ensures logs cannot be modified after the fact.",
@@ -3064,9 +3066,6 @@
     "converted": "Converted to entity",
     "convertError": "Failed to convert report",
     "convertToEntity": "Convert to Entity",
-    "statusReviewing": "Reviewing",
-    "statusConverted": "Converted",
-    "statusDismissed": "Dismissed",
     "noReportsHint": "No reports match this filter.",
     "reportDetail": "Report Detail",
     "filter": "Filter",

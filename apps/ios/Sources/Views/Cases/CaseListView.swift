@@ -696,47 +696,19 @@ private struct CreateCaseSheet: View {
         do {
             let cryptoService = appState.cryptoService
             guard cryptoService.isUnlocked,
-                  let encPubkey = cryptoService.encryptionPubkeyHex,
                   let accountPubkey = cryptoService.accountPubkey else {
                 errorMessage = NSLocalizedString("cases_error_no_key", comment: "Encryption key not available")
                 isSubmitting = false
                 return
             }
 
-            // The summary is sealed to the `summary` tier the server names for
-            // this entity type and the intended assignee (the creator): every
-            // member who may see the case exists, plus this device and an
-            // admin. A failed lookup falls back to just this device + the
-            // hub's admins, and a hub with no admin able to read refuses the
-            // write (RecordReaders.swift, HubAdminReaders.swift).
-            let apiService = appState.apiService
-            let readers = try await RecordReaderSet.creationReaders(
-                author: encPubkey,
-                adminReaders: { try await HubAdminReaders.resolve(apiService: apiService) }
-            ) {
-                try await RecordReaderSet.lookupCreationTiers(
-                    apiService: apiService,
-                    entityTypeId: entityType.id,
-                    assignedTo: cryptoService.accountPubkey.map { [$0] } ?? []
-                )
-            }
-
-            // Build summary JSON
-            // The status and severity are the entity type's VALUES and live only here: the
-            // server never receives them (#2779).
-            var summary: [String: Any] = [
-                "title": trimmedTitle,
-                "description": description.trimmingCharacters(in: .whitespacesAndNewlines),
-                "status": entityType.defaultStatus,
-            ]
-            if let severity = entityType.defaultSeverity { summary["severity"] = severity }
-            let summaryJSON = String(data: try JSONSerialization.data(withJSONObject: summary), encoding: .utf8)!
-
-            // Encrypt summary with HPKE envelopes for each reader
-            let encrypted = try cryptoService.sealCase(
-                purpose: .summary,
-                plaintext: summaryJSON,
-                readerPubkeys: readers.summary
+            let encrypted = try await SealedCaseSummary.seal(
+                title: trimmedTitle,
+                description: description.trimmingCharacters(in: .whitespacesAndNewlines),
+                entityType: entityType,
+                assignedTo: [accountPubkey],
+                apiService: appState.apiService,
+                cryptoService: cryptoService
             )
 
             // Build envelopes in the format the API expects

@@ -441,7 +441,7 @@ const unscannedKey = ({ file, literal }: Unmatched) => `${file}  "${literal}"`
 const CALL_FLOORS: Record<Platform, { total: number; scoped: Record<string, number> }> = {
   iOS: {
     total: 162,
-    scoped: { notes: 2, reports: 6, contacts: 2, audit: 1, records: 13, events: 5, calls: 6, shifts: 14, 'ring-groups': 7 },
+    scoped: { notes: 2, reports: 5, contacts: 2, audit: 1, records: 13, events: 5, calls: 6, shifts: 14, 'ring-groups': 7 },
   },
   Android: {
     total: 131,

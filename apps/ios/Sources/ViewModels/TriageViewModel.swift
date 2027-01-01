@@ -1,26 +1,32 @@
 import Foundation
 
-// MARK: - TriageStatus
+// MARK: - TriageStatusFilter
 
-/// Conversion status for triage reports.
-enum TriageStatusFilter: String, CaseIterable, Sendable {
+/// The triage queue's filter: everything, or one of the protocol's conversion statuses
+/// (`conversionStatusEnum`, packages/protocol/schemas/reports.ts — the generated
+/// `SharedConversionStatus`). The server refuses any other value.
+enum TriageStatusFilter: Hashable, Sendable, CaseIterable {
     case all
-    case pending
-    case reviewing
-    case converted
-    case dismissed
-    case inProgress = "in_progress"
-    case completed
+    case status(SharedConversionStatus)
 
+    static let allCases: [TriageStatusFilter] = [
+        .all, .status(.pending), .status(.inProgress), .status(.completed),
+    ]
+
+    /// The `conversionStatus` query value, or nil for no filter.
+    var queryValue: String? {
+        if case .status(let status) = self { return status.rawValue }
+        return nil
+    }
+
+    // Exhaustive over the generated enum: a status added to the contract fails to compile
+    // here until it has a name (and is added to `allCases`).
     var displayName: String {
         switch self {
         case .all: return NSLocalizedString("triage_filter_all", comment: "All")
-        case .pending: return NSLocalizedString("triage_status_pending", comment: "Pending")
-        case .reviewing: return NSLocalizedString("triage_status_reviewing", comment: "Reviewing")
-        case .converted: return NSLocalizedString("triage_status_converted", comment: "Converted")
-        case .dismissed: return NSLocalizedString("triage_status_dismissed", comment: "Dismissed")
-        case .inProgress: return NSLocalizedString("triage_filter_in_progress", comment: "In Progress")
-        case .completed: return NSLocalizedString("triage_filter_completed", comment: "Completed")
+        case .status(.pending): return NSLocalizedString("triage_status_pending", comment: "Pending")
+        case .status(.inProgress): return NSLocalizedString("triage_filter_in_progress", comment: "In Progress")
+        case .status(.completed): return NSLocalizedString("triage_filter_completed", comment: "Completed")
         }
     }
 }
@@ -45,21 +51,14 @@ final class TriageViewModel {
     var total: Int = 0
     var isLoading = false
     var isActionInProgress = false
+    /// Why the queue could not be loaded.
     var errorMessage: String?
 
     /// There was no hub to ask, so an empty `reports` is not an empty queue (#4183).
     var noActiveHub = false
 
-    /// Current conversion status filter.
-    var selectedFilter: TriageStatusFilter = .pending
-
-    /// Filtered reports based on selected conversion status.
-    var filteredReports: [ReportConversation] {
-        guard selectedFilter != .all else { return reports }
-        // The conversionStatus filter is applied server-side, but for client-side
-        // filtering of already-loaded data:
-        return reports
-    }
+    /// Current conversion status filter, applied by the server.
+    var selectedFilter: TriageStatusFilter = .status(.pending)
 
     /// Report type definitions for resolving labels.
     var reportTypes: [CMSReportTypeListResponseReportType] = []
@@ -86,10 +85,11 @@ final class TriageViewModel {
     }
 
     private func fetchReports() async {
+        errorMessage = nil
         do {
             var path = "/api/reports?conversionEnabled=true&limit=50"
-            if selectedFilter != .all {
-                path += "&conversionStatus=\(selectedFilter.rawValue)"
+            if let status = selectedFilter.queryValue {
+                path += "&conversionStatus=\(status)"
             }
             // No hub is an empty queue — never the last hub's (#2461, #2478).
             let read = try await apiService.getHubOwned(path, as: ReportListResponse.self)
@@ -118,7 +118,9 @@ final class TriageViewModel {
         selectedFilter = status
         reports = []
         total = 0
+        isLoading = true
         await fetchReports()
+        isLoading = false
     }
 
     // MARK: - Refresh
@@ -130,38 +132,44 @@ final class TriageViewModel {
 
     // MARK: - Convert to Case
 
-    /// Convert a triage report to a case record.
-    ///
-    /// Convert a triage report to a full entity record using the atomic conversion endpoint.
-    ///
-    /// - Parameters:
-    ///   - report: The report to convert.
-    ///   - entityTypeId: The target entity type ID selected by the user.
-    /// - Returns: `true` if conversion succeeded.
-    @discardableResult
-    func convertToEntity(report: ReportConversation, entityTypeId: String) async -> Bool {
-        isActionInProgress = true
-        errorMessage = nil
+    /// The hub's case types a report can be converted into. Throws why they are not known.
+    func fetchCaseTypes() async throws -> [EntityType] {
+        try await apiService.fetchEntityTypes().entityTypes
+            .filter { $0.category == .categoryCase && !$0.isArchived }
+    }
 
-        do {
-            let body = ConvertFromReportBody(
+    /// Convert a triage report to a case of `entityType`, atomically
+    /// (`POST /api/records/convert-from-report`). The case's summary — the report's title —
+    /// is sealed here: the server cannot make one, and a case without one cannot be opened.
+    /// Throws why it was not converted.
+    ///
+    /// The queue is not reloaded here: the report leaves it, and the caller is still
+    /// showing that report until it has closed its screen.
+    func convertToCase(report: ReportConversation, entityType: EntityType) async throws {
+        isActionInProgress = true
+        defer { isActionInProgress = false }
+
+        let summary = try await SealedCaseSummary.seal(
+            title: report.metadata.reportTitle ?? reportTypeLabel(for: report.metadata.reportTypeID) ?? entityType.label,
+            description: "",
+            entityType: entityType,
+            assignedTo: [],
+            apiService: apiService,
+            cryptoService: cryptoService
+        )
+        try await apiService.request(
+            method: "POST",
+            path: try apiService.activeHubPath("/api/records/convert-from-report"),
+            body: ConvertFromReportBody(
                 additionalFields: [:],
-                entityTypeID: entityTypeId,
-                reportID: report.id
+                encryptedSummary: summary.encryptedContent,
+                entityTypeID: entityType.id,
+                reportID: report.id,
+                summaryEnvelopes: summary.envelopes.map {
+                    SharedAdminEnvelope(ct: $0.ct, enc: $0.enc, pubkey: $0.pubkey)
+                }
             )
-            let _: ConvertFromReportResponse = try await apiService.request(
-                method: "POST",
-                path: try apiService.activeHubPath("/api/records/convert-from-report"),
-                body: body
-            )
-            await refresh()
-            isActionInProgress = false
-            return true
-        } catch {
-            errorMessage = error.localizedDescription
-            isActionInProgress = false
-            return false
-        }
+        )
     }
 
     // MARK: - Helpers
@@ -171,7 +179,3 @@ final class TriageViewModel {
         return reportTypes.first { $0.id == typeId }?.label
     }
 }
-
-// MARK: - Request/Response Types
-// Convert-from-report uses the generated `ConvertFromReportBody` /
-// `ConvertFromReportResponse` (packages/protocol/schemas/records.ts).

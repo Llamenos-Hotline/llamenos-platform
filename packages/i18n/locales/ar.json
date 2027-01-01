@@ -3446,7 +3446,9 @@
     "fileE2ee": "Files are encrypted before upload",
     "fileAccessDenied": "Cannot access this file",
     "bodyHint": "صف الحادثة بالتفصيل...",
-    "closeConfirmMessage": "هل أنت متأكد من أنك تريد إغلاق هذا التقرير؟ لا يمكن التراجع عن هذا الإجراء."
+    "closeConfirmMessage": "هل أنت متأكد من أنك تريد إغلاق هذا التقرير؟ لا يمكن التراجع عن هذا الإجراء.",
+    "titleNotEncrypted": "العنوان غير مشفّر. لا تذكر أسماء أو تفاصيل أخرى قد تكشف هوية أي شخص.",
+    "typesLoadFailed": "تعذّر تحميل خيارات التقرير: {{reason}}"
   },
   "reportLinks": {
     "alreadyLinked": "هذا التقرير مرتبط بالفعل بهذه القضية.",
@@ -4660,9 +4662,6 @@
     "converted": "Converted to entity",
     "convertError": "Failed to convert report",
     "convertToEntity": "Convert to Entity",
-    "statusReviewing": "Reviewing",
-    "statusConverted": "Converted",
-    "statusDismissed": "Dismissed",
     "noReportsHint": "No reports match this filter.",
     "reportDetail": "Report Detail",
     "filter": "Filter",

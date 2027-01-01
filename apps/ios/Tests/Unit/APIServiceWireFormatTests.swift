@@ -305,7 +305,17 @@ final class APIServiceWireFormatTests: XCTestCase {
             )),
 
             // POST /api/reports/:id/assign — assignReportBodySchema requires `assignedTo`.
-            ("assignReport", ReportAssignRequest(assignedTo: Self.pubkey)),
+            ("assignReport", AssignReportBody(assignedTo: Self.pubkey)),
+
+            // POST /api/records/convert-from-report — convertFromReportBodySchema needs the
+            // report, the id of the case type the user picked, and the sealed summary.
+            ("convertFromReport", ConvertFromReportBody(
+                additionalFields: [:],
+                encryptedSummary: Self.ct,
+                entityTypeID: "44444444-4444-4444-8444-444444444444",
+                reportID: "55555555-5555-4555-8555-555555555555",
+                summaryEnvelopes: [Self.admin]
+            )),
 
             // PATCH /api/records/:id — updateRecordBodySchema is `.partial()` and strict.
             // A status change re-seals the summary; the server is told only that one

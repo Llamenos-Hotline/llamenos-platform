@@ -2582,9 +2582,6 @@
     "converted": "Converted to entity",
     "convertError": "Failed to convert report",
     "convertToEntity": "Convert to Entity",
-    "statusReviewing": "Reviewing",
-    "statusConverted": "Converted",
-    "statusDismissed": "Dismissed",
     "noReportsHint": "No reports match this filter.",
     "reportDetail": "Report Detail",
     "filter": "Filter",
@@ -3526,7 +3523,9 @@
     },
     "validationErrors": "Please fix the errors above before submitting.",
     "bodyHint": "Детально опишіть інцидент...",
-    "closeConfirmMessage": "Ви впевнені, що хочете закрити цей звіт? Цю дію неможливо скасувати."
+    "closeConfirmMessage": "Ви впевнені, що хочете закрити цей звіт? Цю дію неможливо скасувати.",
+    "titleNotEncrypted": "Заголовок не шифрується. Не вказуйте імена та інші відомості, за якими можна впізнати людину.",
+    "typesLoadFailed": "Не вдалося завантажити параметри звіту: {{reason}}"
   },
   "notificationChannelCalls": "Дзвінки",
   "permissions": {

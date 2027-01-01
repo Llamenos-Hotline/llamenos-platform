@@ -378,9 +378,13 @@ export const reportTypeDefinitions = pgTable('report_type_definitions', {
     .array()
     .notNull()
     .default(sql`'{}'::text[]`),
+  numberPrefix: text('number_prefix'),
+  numberingEnabled: boolean('numbering_enabled').notNull().default(false),
+  allowFileAttachments: boolean('allow_file_attachments').notNull().default(true),
   allowCaseConversion: boolean('allow_case_conversion').default(false),
   mobileOptimized: boolean('mobile_optimized').default(false),
   templateId: text('template_id'),
+  templateVersion: text('template_version'),
   isArchived: boolean('is_archived').default(false),
   isSystem: boolean('is_system').default(false),
   createdAt: timestamp('created_at', { withTimezone: true })
