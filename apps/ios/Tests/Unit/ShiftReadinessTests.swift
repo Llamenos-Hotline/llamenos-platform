@@ -255,12 +255,15 @@ final class ShiftReadinessTests: XCTestCase {
     }
 
     func testResetForgetsTheStateOfTheUserWhoLeft() async throws {
-        let (service, _) = try makeService([
+        var dropped: [String] = []
+        let (_, api) = try makeService([
             myStatus("hub-A"): (200, status(onShift: true, clockedIn: true)),
             "GET /api/auth/me": (200, me(onBreak: true)),
         ])
+        let service = ShiftClockService(apiService: api, onClockInLost: { dropped.append($0) })
         await service.refresh(hubIds: ["hub-A"])
         service.reset()
+        XCTAssertEqual(dropped, ["hub-A"], "the departed user's phone registration is dropped")
         XCTAssertNil(service.readiness(for: "hub-A"))
         XCTAssertNil(service.onBreak)
         XCTAssertEqual(service.clockedInHubIds, [], "the next user's device beats nothing of this one's")

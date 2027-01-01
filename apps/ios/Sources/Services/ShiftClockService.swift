@@ -70,8 +70,8 @@ final class ShiftClockService {
     private var revisions: [String: Int] = [:]
     private var breakRevision = 0
 
-    /// - Parameter onClockInLost: called with a hub whose clock-in ended without this device
-    ///   clocking out of it.
+    /// - Parameter onClockInLost: called with a hub whose clock-in this device stops holding
+    ///   without the user clocking out of it: refused, lapsed, logged out or wiped.
     init(
         apiService: APIService,
         onClockInLost: @escaping (String) -> Void = { _ in },
@@ -162,11 +162,12 @@ final class ShiftClockService {
         return firstFailure
     }
 
-    /// Forget everything — on logout or wipe, so the next user never sees this one's state.
+    /// Forget everything — on logout or wipe, so the next user never sees this one's state,
+    /// and stop being registered to ring for the clock-ins this one held.
     func reset() {
+        clockedInHubIds.forEach(lose)
         statuses = [:]
         onBreak = nil
-        clockedInHubIds = []
         refusedHubIds = []
     }
 
