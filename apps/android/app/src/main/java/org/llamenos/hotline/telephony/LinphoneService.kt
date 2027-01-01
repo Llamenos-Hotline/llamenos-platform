@@ -426,6 +426,45 @@ class LinphoneService @Inject constructor(
         }
     }
 
+    /**
+     * The identity is being removed (#4295): end every call, forget every call announced or
+     * ringing, clear every notification, and unregister every account, so the PBX stops ringing
+     * this device and nothing of the identity is left for the next one. A liblinphone failure
+     * never stops the removal it is part of: each step runs whatever the one before it did.
+     */
+    fun signOut() {
+        bestEffort("end calls") { core?.terminateAllCalls() }
+        bestEffort("unregister") { unregisterAll() }
+        replaceCoreIfAnchored()
+        ringingCallHandle = null
+        ringingCallHubIds.clear()
+        pushedCallHubIds.clear()
+        incomingCallTracker.clear()
+        bestEffort("clear the notifications") { incomingCallNotifier.cancelAll() }
+    }
+
+    /**
+     * Start a new Core when this one holds a server's trust anchor. liblinphone cannot return to
+     * its bundled anchors, so the next identity's server would be checked against the last one's:
+     * one that publishes no anchor would never register, and the last server's CA could stand in
+     * for it.
+     */
+    private fun replaceCoreIfAnchored() {
+        if (appliedTrustAnchor == null) return
+        bestEffort("stop the core") { core?.stop() }
+        core = null
+        appliedTrustAnchor = null
+        initialize()
+    }
+
+    private fun bestEffort(what: String, step: () -> Unit) {
+        try {
+            step()
+        } catch (e: Exception) {
+            AppLog.e(TAG, "A sign-out step failed", detail = what, cause = e)
+        }
+    }
+
     /** Hub IDs currently bound to a SIP registration. */
     fun registeredHubIds(): Set<String> = synchronized(lock) { identityByHub.keys.toSet() }
 

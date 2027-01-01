@@ -28,6 +28,7 @@ import org.llamenos.hotline.logging.AppLog
 import org.llamenos.hotline.model.InviteCodeParser
 import org.llamenos.hotline.service.DeviceRegistrationManager
 import org.llamenos.hotline.service.OfflineQueue
+import org.llamenos.hotline.telephony.SipRegistrar
 import org.llamenos.hotline.service.PushRegistrationManager
 import java.io.IOException
 import javax.inject.Inject
@@ -201,6 +202,7 @@ class AuthViewModel @Inject constructor(
     private val pushRegistrationManager: PushRegistrationManager,
     private val webSocketService: WebSocketService,
     private val offlineQueue: OfflineQueue,
+    private val sipRegistrar: SipRegistrar,
 ) : ViewModel() {
 
     private val json = Json { ignoreUnknownKeys = true }
@@ -505,7 +507,7 @@ class AuthViewModel @Inject constructor(
                     }
                     is PinLockoutState.Wiped, is PinLockoutState.WipeIncomplete -> {
                         val incomplete = lockout is PinLockoutState.WipeIncomplete
-                        offlineQueue.clear()
+                        stopWorkingForIdentity()
                         _uiState.update {
                             it.copy(
                                 isLoading = false,
@@ -564,8 +566,7 @@ class AuthViewModel @Inject constructor(
                 // Record failed attempt for lockout tracking
                 val lockoutState = ks?.recordFailedAttempt()
                 val failedCount = ks?.getFailedAttemptCount() ?: 0
-                // The lockout wiped the store this identity's queued writes live in (#3695).
-                if (lockoutState is PinLockoutState.Wiped || lockoutState is PinLockoutState.WipeIncomplete) offlineQueue.clear()
+                if (lockoutState is PinLockoutState.Wiped || lockoutState is PinLockoutState.WipeIncomplete) stopWorkingForIdentity()
 
                 val errorMsg = when (lockoutState) {
                     is PinLockoutState.LockedOut -> "Incorrect PIN. Locked out."
@@ -654,11 +655,21 @@ class AuthViewModel @Inject constructor(
         clearLocalIdentity()
     }
 
-    private fun clearLocalIdentity() {
+    /**
+     * Stop what still acts for an identity that is being, or has just been, destroyed: the relay,
+     * its SIP accounts and calls (#4295), and the writes it queued, which would otherwise be
+     * written back to disk and replayed under the next identity (#3695). Log out, the panic wipe
+     * and the PIN lockout all run this; a remote wipe does the same in `DeviceWipeEffect`.
+     */
+    private fun stopWorkingForIdentity() {
         webSocketService.disconnect()
-        // The writes this identity queued go before the store does: a queue left standing would
-        // write itself back to disk on its next change and replay under the next identity (#3695).
+        sipRegistrar.signOut()
         offlineQueue.clear()
+    }
+
+    private fun clearLocalIdentity() {
+        // Before the store is cleared: a queue left standing would write itself back into it.
+        stopWorkingForIdentity()
         // The store is cleared (synchronously) before the lock: a lock whose native clear fails
         // ends the process (#4065). lock() also clears the server event keys. A clear that did
         // not reach the disk is not reported here as done: the store's own notice

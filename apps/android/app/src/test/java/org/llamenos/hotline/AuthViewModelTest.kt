@@ -32,6 +32,7 @@ import org.llamenos.hotline.crypto.KeystoreService
 import org.llamenos.hotline.crypto.PinLockoutState
 import org.llamenos.hotline.service.DeviceRegistrationManager
 import org.llamenos.hotline.service.OfflineQueue
+import org.llamenos.hotline.telephony.SipRegistrar
 import org.llamenos.hotline.service.PushRegistrationManager
 import org.llamenos.hotline.ui.auth.AuthUiState
 import org.llamenos.hotline.ui.auth.AuthViewModel
@@ -97,6 +98,7 @@ class AuthViewModelTest {
             deviceRegistrationManager,
             pushRegistrationManager,
             webSocketService,
+            mockk(relaxed = true),
             mockk(relaxed = true),
         )
     }
@@ -608,6 +610,7 @@ class AuthViewModelTest {
             pushRegistrationManager,
             webSocketService,
             mockk(relaxed = true),
+            mockk(relaxed = true),
         )
 
         vm.unlockWithPin("123456")
@@ -635,6 +638,7 @@ class AuthViewModelTest {
         val vm = AuthViewModel(
             mockCrypto, keyValueStore, biometricKeyStore, inviteRepository,
             deviceRegistrationManager, pushRegistrationManager, webSocketService,
+            mockk(relaxed = true),
             mockk(relaxed = true),
         )
 
@@ -664,6 +668,7 @@ class AuthViewModelTest {
         val vm = AuthViewModel(
             mockCrypto, keyValueStore, biometricKeyStore, inviteRepository,
             deviceRegistrationManager, pushRegistrationManager, webSocketService,
+            mockk(relaxed = true),
             mockk(relaxed = true),
         )
 
@@ -700,6 +705,7 @@ class AuthViewModelTest {
             cryptoService, ks, biometricKeyStore, inviteRepository,
             deviceRegistrationManager, pushRegistrationManager, webSocketService,
             mockk(relaxed = true),
+            mockk(relaxed = true),
         )
 
         vm.unlockWithPin("123456")
@@ -716,9 +722,13 @@ class AuthViewModelTest {
         verify(exactly = 0) { ks.recordFailedAttempt() }
     }
 
-    /** #3695: the lockout wipe empties the store the queued writes are kept in, so it empties the queue. */
+    /**
+     * #3695: the lockout wipe empties the store the queued writes are kept in, so it empties the
+     * queue. #4295: and it signs the calling account out, or this device keeps ringing.
+     */
     @Test
-    fun `the PIN lockout wipe forgets the queued writes`() = runTest {
+    fun `the PIN lockout wipe forgets the queued writes and the calling account`() = runTest {
+        val sipRegistrar = mockk<SipRegistrar>(relaxed = true)
         val ks = lockoutTrackingKeystore()
         every { ks.recordFailedAttempt() } returns PinLockoutState.Wiped
         val queue = mockk<OfflineQueue>(relaxed = true)
@@ -726,6 +736,7 @@ class AuthViewModelTest {
             cryptoService, ks, biometricKeyStore, inviteRepository,
             deviceRegistrationManager, pushRegistrationManager, webSocketService,
             queue,
+            sipRegistrar,
         )
         // A wrong PIN against the stored blob, with the native library absent, would be the
         // missing-library path; the wipe state comes from a lockout seen before decrypting.
@@ -735,6 +746,32 @@ class AuthViewModelTest {
 
         assertTrue(vm.uiState.value.isWiped)
         verify(exactly = 1) { queue.clear() }
+        verify(exactly = 1) { sipRegistrar.signOut() }
+    }
+
+    /** The tenth wrong PIN itself, rather than a lockout found before the PIN was tried. */
+    @Test
+    fun `the wrong PIN that reaches the limit forgets the queued writes and the calling account`() = runTest {
+        val ks = lockoutTrackingKeystore()
+        every { ks.recordFailedAttempt() } returns PinLockoutState.Wiped
+        val mockCrypto = mockk<CryptoService>()
+        coEvery { mockCrypto.unlockWithPin(any(), any()) } throws
+            org.llamenos.hotline.crypto.CryptoException("Decryption failed: incorrect PIN")
+        val queue = mockk<OfflineQueue>(relaxed = true)
+        val sipRegistrar = mockk<SipRegistrar>(relaxed = true)
+        val vm = AuthViewModel(
+            mockCrypto, ks, biometricKeyStore, inviteRepository,
+            deviceRegistrationManager, pushRegistrationManager, webSocketService,
+            queue,
+            sipRegistrar,
+        )
+
+        vm.unlockWithPin("000000")
+
+        assertTrue(vm.uiState.value.isWiped)
+        verify(exactly = 1) { queue.clear() }
+        verify(exactly = 1) { sipRegistrar.signOut() }
+        verify(exactly = 1) { webSocketService.disconnect() }
     }
 
     @Test
@@ -748,6 +785,7 @@ class AuthViewModelTest {
         val vm = AuthViewModel(
             mockCrypto, ks, biometricKeyStore, inviteRepository,
             deviceRegistrationManager, pushRegistrationManager, webSocketService,
+            mockk(relaxed = true),
             mockk(relaxed = true),
         )
 
@@ -783,6 +821,7 @@ class AuthViewModelTest {
             deviceRegistrationManager,
             pushRegistrationManager,
             webSocketService,
+            mockk(relaxed = true),
             mockk(relaxed = true),
         )
 

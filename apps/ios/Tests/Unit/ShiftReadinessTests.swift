@@ -9,6 +9,8 @@ import XCTest
 private final class ShiftStubURLProtocol: URLProtocol {
     static var responses: [String: (Int, String)] = [:]
     static var requested: [String] = []
+    /// Runs while a request is on its way, before it is answered.
+    static var beforeAnswer: (() -> Void)?
     private static let lock = NSLock()
 
     static func reset(_ responses: [String: (Int, String)]) {
@@ -37,6 +39,7 @@ private final class ShiftStubURLProtocol: URLProtocol {
         let canned = Self.responses[key]
         Self.lock.unlock()
 
+        Self.beforeAnswer?()
         let (status, body) = canned ?? (404, #"{"error":"Not Found"}"#)
         let response = HTTPURLResponse(
             url: request.url!,
@@ -93,6 +96,22 @@ final class ShiftReadinessTests: XCTestCase {
     }
 
     private func myStatus(_ hubId: String) -> String { "GET /api/hubs/\(hubId)/shifts/my-status" }
+
+    // MARK: - An answer for a removed identity
+
+    /// #4295: the next identity may use the same hub, and would be shown as on shift in it.
+    func testAnAnswerForARemovedIdentityIsDropped() async throws {
+        let (service, api) = try makeService([myStatus("hub-A"): (200, status(onShift: true, clockedIn: true))])
+        ShiftStubURLProtocol.beforeAnswer = {
+            api.configure(baseURL: nil)
+            api.configure(baseURL: URL(string: "https://hub.example.org"))
+        }
+        defer { ShiftStubURLProtocol.beforeAnswer = nil }
+
+        await service.refresh(hubIds: ["hub-A"])
+
+        XCTAssertNil(service.readiness(for: "hub-A"))
+    }
 
     // MARK: - The readiness matrix (mirrors src/client/lib/call-readiness.ts)
 
