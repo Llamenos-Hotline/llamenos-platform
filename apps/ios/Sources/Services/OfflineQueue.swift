@@ -219,7 +219,8 @@ final class OfflineQueue {
 
     /// Attempt to replay all queued operations in FIFO order.
     ///
-    /// Operations are removed on success (HTTP 2xx).
+    /// Operations are removed on success (HTTP 2xx), and the removal is saved before the next
+    /// request: an app that dies mid-pass must not send an applied write again.
     /// A permanent client error (4xx except 401/408/426/429) moves the operation to
     /// `rejected` straight away — the server will answer the same way every time. A 409 is one
     /// of them (#4297): it says the write was not applied, and its author has to know.
@@ -232,7 +233,6 @@ final class OfflineQueue {
         guard !isReplaying, apiService.canSign, !queue.isEmpty else { return }
 
         isReplaying = true
-        var toRemove: Set<String> = []
 
         // Iterate a snapshot and write results back by id: `clear()` (logout, wipe) and
         // `remove(id:)` can run while this is suspended on a request, so indices taken
@@ -243,7 +243,7 @@ final class OfflineQueue {
             // A never-queued write stored by an earlier build is dropped, never sent: its
             // author was told it failed, and its moment has passed.
             if Self.isNeverQueued(op.path) {
-                toRemove.insert(op.id)
+                remove(id: op.id)
                 continue
             }
 
@@ -251,7 +251,7 @@ final class OfflineQueue {
                 let (statusCode, _) = try await executeRequest(op)
 
                 if (200...299).contains(statusCode) {
-                    toRemove.insert(op.id)
+                    remove(id: op.id)
                 } else if APIError.isPermanentRefusal(status: statusCode) {
                     // Refused for good — stop replaying it and tell the author.
                     op.attempts += 1
@@ -279,8 +279,7 @@ final class OfflineQueue {
             }
         }
 
-        queue.removeAll { toRemove.contains($0.id) }
-        pendingCount = queue.count
+        // The attempt counts; what was applied or refused is saved already.
         saveToDisk()
         isReplaying = false
 
@@ -456,8 +455,12 @@ final class OfflineQueue {
     /// purge would delete what the hub was told it keeps (#3507); merging records or contacts, and
     /// emptying a firehose buffer; anything that sends to people outside the hub, who get it whenever
     /// it runs (every blast write, since creating one with a date schedules it, Signal retries,
-    /// notifying a record's contacts); and roles, team members, invites, pending members and who a
-    /// record or report is assigned to, where an old copy would give back access taken away since.
+    /// notifying a record's contacts); roles, team members, invites, pending members and who a
+    /// record, report or conversation is assigned to, where an old copy would give back access taken
+    /// away since (`/conversations/*$` is the update that reassigns, releases, closes or reopens a
+    /// thread; the messages below it stay queueable); and setting up a provider or a hub's channels
+    /// (`/provider-setup`, `/onboard`), which buys phone numbers, registers with carriers and Signal,
+    /// and creates a sub-account each time it runs.
     nonisolated static let neverQueuedIrreversiblePaths: [String] = [
         "/erasure",
         "/users",
@@ -476,12 +479,16 @@ final class OfflineQueue {
         "/records/*/assign",
         "/records/*/unassign",
         "/reports/*/assign",
+        "/conversations/*$",
+        "/provider-setup",
+        "/onboard",
     ]
 
     /// Whether `path`'s route starts with one of `patterns`. Each entry is matched segment by
     /// segment against the start of the route, with the query, `/api` and a `/hubs/<id>` scope in
-    /// front of a route below it removed; `*` matches any one segment. So `/hubs` holds back the
-    /// hub writes themselves, and `/chain` is a hub's chain.
+    /// front of a route below it removed; `*` matches any one segment, and a trailing `$` holds
+    /// back the route itself but nothing below it. So `/hubs` holds back the hub writes
+    /// themselves, and `/chain` is a hub's chain.
     private nonisolated static func matchesAny(_ path: String, _ patterns: [String]) -> Bool {
         var route = path.components(separatedBy: "?").first ?? path
         let api = "/api"
@@ -489,8 +496,9 @@ final class OfflineQueue {
         var segments = route.split(separator: "/").map(String.init)
         if segments.count >= 3, segments[0] == "hubs" { segments.removeFirst(2) }
         return patterns.contains { pattern in
-            let want = pattern.split(separator: "/").map(String.init)
-            guard want.count <= segments.count else { return false }
+            let exact = pattern.hasSuffix("$")
+            let want = (exact ? String(pattern.dropLast()) : pattern).split(separator: "/").map(String.init)
+            guard exact ? want.count == segments.count : want.count <= segments.count else { return false }
             return zip(want, segments).allSatisfy { part, segment in part == "*" || part == segment }
         }
     }
@@ -599,14 +607,15 @@ final class OfflineQueue {
     }
 
     /// Save the queue, sealed. While the app is locked, or the saved queue has not been read, the
-    /// change stays in memory and is saved by the next change or unlock.
+    /// change stays in memory and is saved by the next change or unlock. Another identity may have
+    /// signed in during a replay: its key must not seal what this one queued.
     private func saveToDisk() {
         guard let owner, isLoaded, !isUnreadable else { return }
         if queue.isEmpty && rejected.isEmpty {
             deleteFile()
             return
         }
-        guard apiService.canSign else {
+        guard apiService.canSign, apiService.signingIdentity == owner else {
             hasUnsavedChanges = true
             return
         }

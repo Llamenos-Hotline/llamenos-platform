@@ -94,8 +94,10 @@ function coveredByList(route: string, list: readonly string[] = desktop): boolea
   let segments = route.split('/').filter(Boolean).map(s => (s.startsWith(':') ? '*' : s))
   if (segments.length >= 3 && segments[0] === 'hubs') segments = segments.slice(2)
   return list.some(pattern => {
-    const want = pattern.split('/').filter(Boolean)
-    return want.length <= segments.length && want.every((part, i) => part === '*' || part === segments[i])
+    const exact = pattern.endsWith('$')
+    const want = pattern.replace(/\$$/, '').split('/').filter(Boolean)
+    return (exact ? want.length === segments.length : want.length <= segments.length)
+      && want.every((part, i) => part === '*' || part === segments[i])
   })
 }
 
@@ -211,6 +213,26 @@ describe('the irreversible list: sends and access (#4247)', () => {
       'POST /hubs/:hubId/reports/:id/assign',
     ]) expect(access).toContain(named)
     expect(uncovered(access)).toEqual([])
+  })
+
+  it('covers the conversation update, which reassigns a thread, and no message below it', () => {
+    const update = mountedWriteRoutes().filter(r => /\/conversations\/:[^/]+$/.test(r.split(' ')[1]))
+    expect(update).toEqual(['PATCH /hubs/:hubId/conversations/:id'])
+    expect(uncovered(update)).toEqual([])
+    expect(mountedWriteRoutes()).toContain('POST /hubs/:hubId/conversations/:id/messages')
+    expect(coveredByList('/hubs/:hubId/conversations/:id/messages', irreversible)).toBe(false)
+  })
+
+  it('covers every provider and hub channel setup write: numbers, carriers, Signal, sub-accounts', () => {
+    const setup = mountedWriteRoutes().filter(r => /\/(provider-setup|onboard)(\/|$)/.test(r.split(' ')[1]))
+    for (const named of [
+      'POST /hubs/:hubId/provider-setup/phone-numbers/provision',
+      'POST /provider-setup/configure',
+      'POST /provider-setup/a2p/brand',
+      'POST /provider-setup/signal/register',
+      'POST /hubs/:hubId/onboard/sub-account',
+    ]) expect(setup).toContain(named)
+    expect(uncovered(setup)).toEqual([])
   })
 
   it('leaves editing a team, writing a record or report and other hub settings queueable', () => {

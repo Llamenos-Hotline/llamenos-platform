@@ -122,8 +122,15 @@ describe('useCalls with the user in two hubs and hub A active', () => {
     await act(async () => { await expect(result.current.reportSpam('CA-on-hub-B')).rejects.toThrow('refused') })
     expect(result.current.currentCall).toMatchObject({ id: 'CA-on-hub-B' })
 
-    // The server refusing it means the call is already over: nothing to report, nothing to keep.
+    // Nor was the report made when the server answers it with anything but a 404.
     refused.clear()
+    for (const status of [401, 403, 429, 500]) {
+      answeredWith.set('/hubs/hub-B/calls/CA-on-hub-B/spam', status)
+      await act(async () => { await expect(result.current.reportSpam('CA-on-hub-B')).rejects.toMatchObject({ status }) })
+      expect(result.current.currentCall, `after a ${status}`).toMatchObject({ id: 'CA-on-hub-B' })
+    }
+
+    // A 404 means the call is already over: nothing to report, nothing to keep.
     answeredWith.set('/hubs/hub-B/calls/CA-on-hub-B/spam', 404)
     await act(async () => { await result.current.reportSpam('CA-on-hub-B') })
     expect(result.current.currentCall).toBeNull()

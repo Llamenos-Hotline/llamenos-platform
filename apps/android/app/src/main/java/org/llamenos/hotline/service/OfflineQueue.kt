@@ -96,7 +96,11 @@ data class QueuedOperation(
  * wipe [clear] the queue, and an operation queued by another identity than the one now signed in
  * is dropped, never replayed and never shown.
  *
- * Injected as a singleton via Hilt. The offline banner observes [pendingCount] and [refused].
+ * A stored queue that cannot be read is kept as it is and reported ([unreadable]); nothing is queued
+ * or written until the user discards it, so writes nobody has read are never written over.
+ *
+ * Injected as a singleton via Hilt. The offline banner observes [pendingCount], [refused] and
+ * [unreadable].
  */
 @Singleton
 class OfflineQueue @Inject constructor(
@@ -132,6 +136,11 @@ class OfflineQueue @Inject constructor(
 
     /** Operations the server refused, oldest first. Observable by UI. */
     val refused: StateFlow<List<QueuedOperation>> = _refused.asStateFlow()
+
+    private val _unreadable = MutableStateFlow(false)
+
+    /** The stored queue could not be read. It is left as it is until [discardUnreadable]. Observable by UI. */
+    val unreadable: StateFlow<Boolean> = _unreadable.asStateFlow()
 
     private val _isReplaying = MutableStateFlow(false)
 
@@ -185,7 +194,8 @@ class OfflineQueue @Inject constructor(
      *   sent). A request that failed after another identity signed in is not that identity's to
      *   queue.
      * @return The queued operation ID, or null when the write is one no offline queue may
-     *   hold (see [isNeverQueued]), or one nobody is signed in to own
+     *   hold (see [isNeverQueued]), one nobody is signed in to own, or the stored queue
+     *   cannot be read ([unreadable])
      */
     fun enqueue(path: String, method: String, body: String?, signedBy: String? = currentIdentity()): String? {
         // The queue itself refuses, whoever the caller (#4083, #4247, #4297).
@@ -203,7 +213,7 @@ class OfflineQueue @Inject constructor(
             identity = owner,
         )
         synchronized(queue) {
-            if (owner == destroyedIdentity) return null
+            if (owner == destroyedIdentity || _unreadable.value) return null
             change { it.add(op) }
         }
         return op.id
@@ -289,11 +299,29 @@ class OfflineQueue @Inject constructor(
         synchronized(queue) {
             destroyedIdentity = cryptoService.signingPubkeyHex
             queue.clear()
+            _unreadable.value = false
             publish()
             try {
                 keystoreService.delete(STORAGE_KEY)
             } catch (_: Exception) {
                 // The caller wipes the whole store next; the memory is already empty.
+            }
+        }
+    }
+
+    /**
+     * Delete a stored queue that cannot be read, because the user chose to: writes can be queued
+     * again afterwards. Unlike [clear] it ends nobody's session. If the delete fails, the queue
+     * stays [unreadable].
+     */
+    fun discardUnreadable() {
+        synchronized(queue) {
+            if (!_unreadable.value) return
+            try {
+                keystoreService.delete(STORAGE_KEY)
+                _unreadable.value = false
+            } catch (_: Exception) {
+                // Still there, and still reported.
             }
         }
     }
@@ -365,6 +393,8 @@ class OfflineQueue @Inject constructor(
 
     /** Called with [queue]'s lock held, so a save and a [clear] cannot interleave. */
     private fun saveToDisk() {
+        // What is stored has not been read: it must not be written over.
+        if (_unreadable.value) return
         try {
             keystoreService.store(STORAGE_KEY, json.encodeToString(queue.toList()))
         } catch (_: Exception) {
@@ -377,7 +407,7 @@ class OfflineQueue @Inject constructor(
             val data = keystoreService.retrieve(STORAGE_KEY) ?: return
             queue.addAll(json.decodeFromString<List<QueuedOperation>>(data))
         } catch (_: Exception) {
-            // Unreadable stored queue — start empty
+            _unreadable.value = true
         }
     }
 
@@ -461,9 +491,13 @@ class OfflineQueue @Inject constructor(
          * window back and the next purge would delete what the hub was told it keeps (#3507);
          * merging records or contacts, and emptying a firehose buffer; anything that sends to
          * people outside the hub, who get it whenever it runs (every blast write, since creating
-         * one with a date schedules it, Signal retries, notifying a record's contacts); and roles,
-         * team members, invites, pending members and who a record or report is assigned to, where
-         * an old copy would give back access taken away since.
+         * one with a date schedules it, Signal retries, notifying a record's contacts); roles,
+         * team members, invites, pending members and who a record, report or conversation is
+         * assigned to, where an old copy would give back access taken away since (the entry ending
+         * in a dollar sign is the update that reassigns, releases, closes or reopens a thread; the
+         * messages below it stay queueable); and setting up a provider or a hub's channels
+         * (`/provider-setup`, `/onboard`), which buys phone numbers, registers with carriers and
+         * Signal, and creates a sub-account each time it runs.
          */
         val NEVER_QUEUED_IRREVERSIBLE_PATHS: List<String> = listOf(
             "/erasure",
@@ -483,13 +517,17 @@ class OfflineQueue @Inject constructor(
             "/records/*/assign",
             "/records/*/unassign",
             "/reports/*/assign",
+            "/conversations/*$",
+            "/provider-setup",
+            "/onboard",
         )
 
         /**
          * Whether [path]'s route starts with one of [patterns]. Each entry is matched segment by
          * segment against the start of the route, with the query, `/api`
          * and a `/hubs/<id>` scope in front of a route below it removed; `*` matches any one
-         * segment. So `/hubs` holds back the hub writes themselves, and `/chain` is a hub's chain.
+         * segment, and a trailing `$` holds back the route itself but nothing below it. So `/hubs`
+         * holds back the hub writes themselves, and `/chain` is a hub's chain.
          */
         private fun matchesAny(path: String, patterns: List<String>): Boolean {
             var route = path.substringBefore('?')
@@ -498,8 +536,9 @@ class OfflineQueue @Inject constructor(
             var segments = route.split('/').filter { it.isNotEmpty() }
             if (segments.size >= 3 && segments[0] == "hubs") segments = segments.drop(2)
             return patterns.any { pattern ->
-                val want = pattern.split('/').filter { it.isNotEmpty() }
-                want.size <= segments.size && want.indices.all { i -> want[i] == "*" || want[i] == segments[i] }
+                val exact = pattern.endsWith('$')
+                val want = pattern.removeSuffix("$").split('/').filter { it.isNotEmpty() }
+                (if (exact) want.size == segments.size else want.size <= segments.size) && want.indices.all { i -> want[i] == "*" || want[i] == segments[i] }
             }
         }
 

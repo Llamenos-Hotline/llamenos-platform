@@ -44,9 +44,10 @@ import org.llamenos.hotline.service.Refusal
  * - "X operations waiting to sync" when the offline queue has pending items
  * - A spinning indicator during active replay
  * - Each refused operation, why, and a button that discards it — it stays until then (#3661)
+ * - That the saved queue cannot be read, and a button that discards it: until then nothing is saved
  *
- * Automatically observes [NetworkMonitor.isOnline], [OfflineQueue.pendingCount] and
- * [OfflineQueue.refused].
+ * Automatically observes [NetworkMonitor.isOnline], [OfflineQueue.pendingCount],
+ * [OfflineQueue.refused] and [OfflineQueue.unreadable].
  */
 @Composable
 fun OfflineBanner(
@@ -58,7 +59,9 @@ fun OfflineBanner(
     val replaying = offlineQueue?.isReplaying?.collectAsState()?.value ?: false
     val refused = offlineQueue?.refused?.collectAsState()?.value.orEmpty()
 
-    val showBanner = !isOnline || pending > 0 || refused.isNotEmpty()
+    val unreadable = offlineQueue?.unreadable?.collectAsState()?.value ?: false
+
+    val showBanner = !isOnline || pending > 0 || refused.isNotEmpty() || unreadable
 
     AnimatedVisibility(
         visible = showBanner,
@@ -80,6 +83,29 @@ fun OfflineBanner(
                     color = MaterialTheme.colorScheme.onError,
                     style = MaterialTheme.typography.labelMedium,
                 )
+            }
+
+            if (offlineQueue != null && unreadable) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("offline-queue-unreadable"),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = stringResource(R.string.offline_queue_unreadable),
+                        color = MaterialTheme.colorScheme.onError,
+                        style = MaterialTheme.typography.labelMedium,
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextButton(
+                        onClick = { offlineQueue.discardUnreadable() },
+                        colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onError),
+                        modifier = Modifier.testTag("offline-queue-discard"),
+                    ) {
+                        Text(stringResource(R.string.offline_discard_queue))
+                    }
+                }
             }
 
             if (pending > 0) {

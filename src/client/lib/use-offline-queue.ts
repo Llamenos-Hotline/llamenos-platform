@@ -10,9 +10,9 @@ import { offlineQueue, type QueuedOperation } from './offline-queue'
 import { getAuthHeadersForReplay } from './api'
 
 export interface OfflineQueueState {
-  /** Current queued operations */
+  /** Current queued operations, the ones the server refused included */
   queue: QueuedOperation[]
-  /** Number of pending operations */
+  /** Number of operations waiting to be sent */
   pendingCount: number
   /** Whether the device is online */
   isOnline: boolean
@@ -57,7 +57,7 @@ export function useOfflineQueue(): OfflineQueueState {
 
   return {
     queue,
-    pendingCount: queue.length,
+    pendingCount: queue.filter(op => !op.refusal).length,
     isOnline,
     isReplaying,
     replay,

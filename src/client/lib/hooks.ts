@@ -260,10 +260,10 @@ export function useCallFeed() {
     try {
       await apiReportSpam(callId, hubId)
     } catch (err) {
-      // A refusal means the call already ended, which is safe to ignore. A report
-      // that never reached the server is not queued (#4297): it throws with the
-      // call still on screen, so the volunteer is told and can report it again.
-      if (!(err instanceof ApiError)) throw err
+      // A 404 means the call already ended, which is safe to ignore. Any other answer,
+      // or none, means the report was not made, and it is not queued (#4297): it throws
+      // with the call still on screen, so the volunteer is told and can report it again.
+      if (!(err instanceof ApiError && err.status === 404)) throw err
     }
     const current = currentCallRef.current
     if (current?.id === callId) endCurrentCall(current)
