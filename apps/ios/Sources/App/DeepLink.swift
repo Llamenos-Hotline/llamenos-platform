@@ -14,10 +14,14 @@ enum DeepLink: Hashable, Sendable, Identifiable {
     case shifts
     case settings
     case admin
+    /// The open incidents of every member hub. Only the incident push and banner lead here:
+    /// there is no link to it.
+    case incidents
 
     var id: Self { self }
 
-    var tab: Tab {
+    /// The tab the destination belongs to. Nil for the incident view, which is over any tab.
+    var tab: Tab? {
         switch self {
         case .dashboard, .reports, .calls: return .dashboard
         case .notes: return .notes
@@ -25,15 +29,17 @@ enum DeepLink: Hashable, Sendable, Identifiable {
         case .conversations: return .conversations
         case .shifts: return .shifts
         case .settings, .admin: return .settings
+        case .incidents: return nil
         }
     }
 
-    /// Whether the destination is a screen over its tab rather than the tab itself.
+    /// Whether the destination is a ``LinkedScreenView`` over its tab. The incident view is
+    /// not one: it is a sheet of its own.
     var presentsScreen: Bool {
         switch self {
         case .notes(let id), .cases(let id), .conversations(let id): return id != nil
         case .reports, .calls, .admin: return true
-        case .dashboard, .shifts, .settings: return false
+        case .dashboard, .shifts, .settings, .incidents: return false
         }
     }
 
@@ -45,7 +51,7 @@ enum DeepLink: Hashable, Sendable, Identifiable {
         case .conversations: return .conversations(id: nil)
         case .reports: return .reports(id: nil)
         case .calls: return .calls(id: nil)
-        case .dashboard, .shifts, .settings, .admin: return self
+        case .dashboard, .shifts, .settings, .admin, .incidents: return self
         }
     }
 
@@ -99,29 +105,22 @@ enum DeepLink: Hashable, Sendable, Identifiable {
 // MARK: - PendingDeepLink
 
 /// A tap or link that has not been shown yet. It waits here while the app is locked.
-struct PendingDeepLink: Equatable, Sendable {
+struct PendingDeepLink: Hashable, Sendable {
     let link: DeepLink
     /// The hub a tapped notification named. Only a tap carries one: a link never does.
     var hubId: String?
+}
 
-    /// The destination to open, after switching to the tapped hub if this user belongs to it.
-    ///
-    /// The one place a tap changes the active hub. For a hub the user does not belong to (or
-    /// that cannot be confirmed) the hub stays, and the item — which lives in the other hub —
-    /// is dropped from the destination.
-    @MainActor
-    func follow(hubContext: HubContext, membership: HubMembershipService) async -> DeepLink {
-        guard let hubId, hubId != hubContext.activeHubId else { return link }
-        // The list may not have loaded yet, or may predate the hub.
-        if !membership.memberHubs.contains(where: { $0.id == hubId }) {
-            await membership.loadMembership()
-        }
-        guard !Task.isCancelled, membership.memberHubs.contains(where: { $0.id == hubId }) else {
-            return link.withoutItem
-        }
-        hubContext.setActiveHub(hubId)
-        return link
-    }
+// MARK: - FollowedDeepLink
+
+/// What following a ``PendingDeepLink`` leads to (`Router.followPendingDeepLink`).
+enum FollowedDeepLink: Hashable, Sendable, Identifiable {
+    case link(DeepLink)
+    /// The hub list could not be loaded, so the tapped hub could not be confirmed. The hub
+    /// stays, and the tap is kept whole to be tried again.
+    case hubUnconfirmed(PendingDeepLink)
+
+    var id: Self { self }
 }
 
 // MARK: - LinkedItemLoadFailure

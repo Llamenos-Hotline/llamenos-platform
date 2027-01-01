@@ -456,7 +456,7 @@ extension AppDelegate: UNUserNotificationCenterDelegate {
 
     /// Routing logic for notification tap responses. Extracted for testability.
     /// Hands the destination, and the hub the notification named, to the router; the hub is
-    /// switched when the destination is shown (``PendingDeepLink/follow(hubContext:membership:)``).
+    /// switched when the destination is shown (``Router/followPendingDeepLink(hubContext:membership:)``).
     ///
     /// With no identity on the device the tap only opens the app: the notification was for one
     /// that has been removed, and its hub must not become the next one's (#4295).
@@ -468,10 +468,9 @@ extension AppDelegate: UNUserNotificationCenterDelegate {
         guard appState.authStatus != .unauthenticated,
               let type = userInfo["deepLinkType"] as? String else { return }
         // The incident push opens the incident view, which lists every member hub: there
-        // is no hub to switch to, and none is switched.
+        // is no hub to switch to, and none is named.
         if type == PushNotificationContent.incidentDeepLinkType {
-            // Presenting the view is what fetches (IncidentsView's .task).
-            appState.incidentService.isIncidentViewPresented = true
+            router.open(.incidents)
             return
         }
         let entityId = userInfo["deepLinkEntityId"] as? String

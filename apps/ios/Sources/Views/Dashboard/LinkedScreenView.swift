@@ -3,12 +3,14 @@ import SwiftUI
 // MARK: - LinkedScreenView
 
 /// What a notification tap or `llamenos://` link opens over its tab (#4301): one item,
-/// loaded by id from the active hub, or a screen that no tab shows.
+/// loaded by id from the active hub, a screen that no tab shows, or that the tapped hub
+/// could not be confirmed.
 struct LinkedScreenView: View {
-    let link: DeepLink
+    let followed: FollowedDeepLink
 
     @Environment(AppState.self) private var appState
     @Environment(HubContext.self) private var hubContext
+    @Environment(Router.self) private var router
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -21,7 +23,7 @@ struct LinkedScreenView: View {
             .padding(.horizontal, 16)
             .padding(.vertical, 10)
 
-            screen
+            content
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .accessibilityElement(children: .contain)
@@ -29,7 +31,33 @@ struct LinkedScreenView: View {
     }
 
     @ViewBuilder
-    private var screen: some View {
+    private var content: some View {
+        switch followed {
+        case .link(let link): screen(link)
+        case .hubUnconfirmed(let tap): hubUnconfirmed(tap)
+        }
+    }
+
+    /// Retrying follows the tap again; this screen stays up until that has answered.
+    @ViewBuilder
+    private func hubUnconfirmed(_ tap: PendingDeepLink) -> some View {
+        if router.pendingDeepLink == nil {
+            BrandEmptyState(
+                icon: "exclamationmark.triangle",
+                title: NSLocalizedString("common_error", comment: "Error"),
+                message: NSLocalizedString("errors_server_unavailable", comment: "Can't reach the server"),
+                action: { router.open(tap.link, hubId: tap.hubId) },
+                actionLabel: NSLocalizedString("common_retry", comment: "Retry"),
+                actionAccessibilityID: "linked-hub-retry",
+                accessibilityID: "linked-hub-unavailable"
+            )
+        } else {
+            ProgressView()
+        }
+    }
+
+    @ViewBuilder
+    private func screen(_ link: DeepLink) -> some View {
         switch link {
         case .conversations(let id?):
             NavigationStack { ConversationDetailView(conversationId: id) }
@@ -48,8 +76,8 @@ struct LinkedScreenView: View {
             CallHistoryView()
         case .admin:
             admin
-        // These lead to a tab, and are never presented.
-        case .dashboard, .shifts, .settings, .notes(nil), .cases(nil), .conversations(nil):
+        // These lead to a tab or to the incident sheet, and are never presented here.
+        case .dashboard, .shifts, .settings, .incidents, .notes(nil), .cases(nil), .conversations(nil):
             EmptyView()
         }
     }
@@ -119,7 +147,8 @@ struct LinkedScreenView: View {
 
 // MARK: - LinkedItemView
 
-/// Loads one item, then shows it — or says that it is gone, or why it could not be loaded.
+/// Loads one item, then shows it — or says that it is gone, or why it could not be loaded,
+/// with a retry.
 private struct LinkedItemView<Item, Content: View>: View {
     let load: @MainActor () async throws -> Item?
     @ViewBuilder let content: (Item) -> Content
@@ -143,15 +172,19 @@ private struct LinkedItemView<Item, Content: View>: View {
         case .success(nil):
             unavailable(NSLocalizedString("errors_not_found", comment: "This no longer exists."))
         case .failure(let error):
-            unavailable(error.localizedDescription)
+            // No result is the loading state, whose task loads again.
+            unavailable(error.localizedDescription, retry: { result = nil })
         }
     }
 
-    private func unavailable(_ message: String) -> some View {
+    private func unavailable(_ message: String, retry: (() -> Void)? = nil) -> some View {
         BrandEmptyState(
             icon: "exclamationmark.triangle",
             title: NSLocalizedString("common_error", comment: "Error"),
             message: message,
+            action: retry,
+            actionLabel: NSLocalizedString("common_retry", comment: "Retry"),
+            actionAccessibilityID: "linked-item-retry",
             accessibilityID: "linked-item-unavailable"
         )
     }

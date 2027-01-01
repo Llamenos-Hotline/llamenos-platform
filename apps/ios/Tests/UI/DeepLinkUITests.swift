@@ -206,10 +206,9 @@ final class DeepLinkUITests: BaseUITest {
         typeText("12345678\n", into: find("pin-input"))
     }
 
-    /// A tap or link while locked opens after unlock, and shows nothing before it.
-    func testATapOrLinkWhileLockedOpensAfterUnlock() {
-        // A real identity: only one with a stored PIN can be unlocked again. Its hub is a
-        // URL nothing answers, which onboarding accepts only when told to.
+    /// A real identity on a hub URL nothing answers, which onboarding accepts only when told
+    /// to: only an identity with a stored PIN can be unlocked again, and every request fails.
+    private func onboardAgainstAnUnreachableHub() {
         app.launchArguments.append("--test-skip-hub-validation")
         launchClean()
         // Every field here is submitted with Return: the link field takes height above the
@@ -219,22 +218,59 @@ final class DeepLinkUITests: BaseUITest {
         submitCredential() // set
         submitCredential() // confirm
         XCTAssertTrue(find("dashboard-title").waitForExistence(timeout: Self.eventBackstop))
+    }
+
+    private func lock() {
+        // Lock lives on the dashboard.
+        tapNotification("incoming_call")
+        tapWhenSettled(find("lock-app"))
+        XCTAssertTrue(find("pin-input").waitForExistence(timeout: Self.eventBackstop))
+    }
+
+    /// A tap or link while locked opens after unlock, and shows nothing before it.
+    func testATapOrLinkWhileLockedOpensAfterUnlock() {
+        onboardAgainstAnUnreachableHub()
 
         for (destination, identifiers) in [
             ("llamenos://settings", ["settings-account-link"]),
             ("llamenos://test-notification-tap?deepLinkType=shift_reminder",
              ["clock-in-button", "clock-out-button"]),
         ] {
-            // Lock lives on the dashboard.
-            tapNotification("incoming_call")
-            tapWhenSettled(find("lock-app"))
-            XCTAssertTrue(find("pin-input").waitForExistence(timeout: Self.eventBackstop))
+            lock()
 
             follow(destination)
             XCTAssertFalse(find("main-tab-view").exists, "\(destination): nothing opens while locked")
 
             submitCredential()
             assertShows(identifiers, "\(destination): should open after unlock")
+        }
+
+        then("the newest of two taps is the one that opens") {
+            lock()
+            tapNotification("message", entity: "conversation-1")
+            tapNotification("incident")
+            submitCredential()
+            assertShows(["incidents-empty", "incidents-list"], "The incident tap was the newer one")
+            tapWhenSettled(find("incidents-close"))
+            assertGone("incidents-close")
+            XCTAssertFalse(find("linked-screen").exists, "The older tap should be gone")
+        }
+    }
+
+    // MARK: - What cannot be loaded
+
+    func testWhatCannotBeLoadedSaysSoAndOffersARetry() {
+        onboardAgainstAnUnreachableHub()
+
+        then("a linked item that fails to load can be tried again") {
+            follow("llamenos://reports/report-1")
+            tapWhenSettled(find("linked-item-retry"))
+            assertLinkedScreen(["linked-item-retry"], "The retry should fail and be offered again")
+        }
+        then("a tap for another hub that cannot be confirmed says so, and can be tried again") {
+            follow("llamenos://test-notification-tap?deepLinkType=message&deepLinkEntityId=c-1&hubId=another-hub")
+            tapWhenSettled(find("linked-hub-retry"))
+            assertLinkedScreen(["linked-hub-retry"], "The retry should fail and be offered again")
         }
     }
 }

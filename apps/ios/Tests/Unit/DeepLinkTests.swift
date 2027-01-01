@@ -7,13 +7,16 @@ import Foundation
 /// Answers the hub-list request with the hubs it was given, or fails it.
 private final class StubHubListAPI: HubAPIServiceProtocol {
     /// Nil fails the request.
-    let hubIds: [String]?
+    var hubIds: [String]?
+    /// Runs while the request is in flight.
+    var whileLoading: (@MainActor () -> Void)?
 
     init(_ hubIds: [String]?) { self.hubIds = hubIds }
 
     func hp(_ path: String) -> String { path }
     func activeHubPath(_ path: String) throws -> String { throw APIError.noActiveHub }
     func request<T: Decodable>(method: String, path: String, body: (any Encodable)?) async throws -> T {
+        await whileLoading?()
         guard let hubIds else { throw URLError(.cannotConnectToHost) }
         let hubs = hubIds.map { id in
             #"{"createdAt":"2026-01-01T00:00:00Z","createdBy":"pub001","description":null,"id":"\#(id)","name":"Hub","phoneNumber":null,"slug":"\#(id)","status":"active","timezone":"UTC","updatedAt":"2026-01-01T00:00:00Z"}"#
@@ -109,45 +112,79 @@ final class DeepLinkTests: XCTestCase {
 
     // MARK: - The hub a tap named
 
-    private func follow(
-        _ pending: PendingDeepLink, memberOf hubIds: [String]?
-    ) async -> DeepLink {
-        await pending.follow(
+    /// Follow what `router` holds, as the tab view does.
+    private func follow(_ router: Router, api: StubHubListAPI) async -> FollowedDeepLink? {
+        await router.followPendingDeepLink(
             hubContext: hubContext,
-            membership: HubMembershipService(apiService: StubHubListAPI(hubIds), hubContext: hubContext)
+            membership: HubMembershipService(apiService: api, hubContext: hubContext)
         )
+    }
+
+    /// A router holding a tap or link that has not been followed yet.
+    private func routerHolding(_ link: DeepLink, hubId: String? = nil) -> Router {
+        let router = Router()
+        router.open(link, hubId: hubId)
+        return router
     }
 
     func testFollowingATapSwitchesToAHubTheUserBelongsTo() async {
-        let opened = await follow(
-            PendingDeepLink(link: .conversations(id: "c-1"), hubId: "hub-B"), memberOf: ["hub-A", "hub-B"]
-        )
+        let router = routerHolding(.conversations(id: "c-1"), hubId: "hub-B")
 
-        XCTAssertEqual(opened, .conversations(id: "c-1"))
+        let followed = await follow(router, api: StubHubListAPI(["hub-A", "hub-B"]))
+
+        XCTAssertEqual(followed, .link(.conversations(id: "c-1")))
         XCTAssertEqual(hubContext.activeHubId, "hub-B")
+        XCTAssertNil(router.pendingDeepLink)
     }
 
     func testATapNamingAnotherHubKeepsTheHubAndDropsItsItem() async {
-        let opened = await follow(
-            PendingDeepLink(link: .conversations(id: "c-1"), hubId: "hub-C"), memberOf: ["hub-A", "hub-B"]
+        let followed = await follow(
+            routerHolding(.conversations(id: "c-1"), hubId: "hub-C"), api: StubHubListAPI(["hub-A", "hub-B"])
         )
 
-        XCTAssertEqual(opened, .conversations(id: nil))
+        XCTAssertEqual(followed, .link(.conversations(id: nil)))
         XCTAssertEqual(hubContext.activeHubId, "hub-A")
     }
 
-    /// Membership that cannot be confirmed is not membership.
-    func testATapIsNotFollowedIntoAHubWhenTheHubListCannotBeLoaded() async {
-        let opened = await follow(PendingDeepLink(link: .notes(id: "n-1"), hubId: "hub-B"), memberOf: nil)
+    /// Membership that cannot be confirmed is not membership, and it is not "not a member"
+    /// either: the hub stays, and the tap can be tried again with its item.
+    func testAHubListThatCannotBeLoadedKeepsTheHubAndTheTapForARetry() async {
+        let api = StubHubListAPI(nil)
+        let router = routerHolding(.notes(id: "n-1"), hubId: "hub-B")
+        let tap = PendingDeepLink(link: .notes(id: "n-1"), hubId: "hub-B")
 
-        XCTAssertEqual(opened, .notes(id: nil))
+        let followed = await follow(router, api: api)
+
+        XCTAssertEqual(followed, .hubUnconfirmed(tap))
         XCTAssertEqual(hubContext.activeHubId, "hub-A")
+        XCTAssertNil(router.pendingDeepLink)
+
+        api.hubIds = ["hub-A", "hub-B"]
+        router.open(tap.link, hubId: tap.hubId)
+        let retried = await follow(router, api: api)
+
+        XCTAssertEqual(retried, .link(.notes(id: "n-1")))
+        XCTAssertEqual(hubContext.activeHubId, "hub-B")
+    }
+
+    /// The newest tap wins: one that arrives while the hub list loads replaces the older.
+    func testATapDuringTheHubListLoadWins() async {
+        let api = StubHubListAPI(["hub-A", "hub-B"])
+        let router = routerHolding(.conversations(id: "c-1"), hubId: "hub-B")
+        api.whileLoading = { router.open(.incidents) }
+
+        let followed = await follow(router, api: api)
+
+        XCTAssertNil(followed, "The older tap is dropped")
+        XCTAssertEqual(hubContext.activeHubId, "hub-A")
+        let newer = await follow(router, api: api)
+        XCTAssertEqual(newer, .link(.incidents))
     }
 
     func testALinkNeverChangesTheHub() async {
-        let opened = await follow(PendingDeepLink(link: .cases(id: "r-1")), memberOf: ["hub-B"])
+        let followed = await follow(routerHolding(.cases(id: "r-1")), api: StubHubListAPI(["hub-B"]))
 
-        XCTAssertEqual(opened, .cases(id: "r-1"))
+        XCTAssertEqual(followed, .link(.cases(id: "r-1")))
         XCTAssertEqual(hubContext.activeHubId, "hub-A")
     }
 

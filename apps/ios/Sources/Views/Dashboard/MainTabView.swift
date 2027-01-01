@@ -51,8 +51,9 @@ struct MainTabView: View {
     @State private var conversationsViewModel: ConversationsViewModel?
     /// The one-time dictation / keyboard privacy notice (#3168), shown until dismissed.
     @State private var showDictationNotice = !DictationNoticeStore().isAcknowledged
-    /// The item or screen a tap or link opened over its tab.
-    @State private var linkedScreen: DeepLink?
+    /// What a tap or link opened over its tab: an item, a screen, or that its hub could not
+    /// be confirmed.
+    @State private var linkedScreen: FollowedDeepLink?
 
     var body: some View {
         @Bindable var incidentService = appState.incidentService
@@ -78,7 +79,7 @@ struct MainTabView: View {
             .holdHeightWhilePressed()
             tabs
                 .accessibilityIdentifier("main-tab-view")
-                .sheet(item: $linkedScreen) { LinkedScreenView(link: $0) }
+                .sheet(item: $linkedScreen) { LinkedScreenView(followed: $0) }
         }
         .sheet(isPresented: $incidentService.isIncidentViewPresented) {
             IncidentsView()
@@ -97,15 +98,19 @@ struct MainTabView: View {
     }
 
     private func openPendingDeepLink() async {
-        guard let pending = router.pendingDeepLink else { return }
-        let link = await pending.follow(
+        guard let followed = await router.followPendingDeepLink(
             hubContext: appState.hubContext, membership: appState.hubMembershipService
-        )
-        guard !Task.isCancelled, router.pendingDeepLink == pending else { return }
-        appState.incidentService.isIncidentViewPresented = false
-        selectedTab = link.tab
-        linkedScreen = link.presentsScreen ? link : nil
-        router.pendingDeepLink = nil
+        ) else { return }
+        switch followed {
+        case .link(let link):
+            // Presenting the incident view is what fetches (IncidentsView's .task).
+            appState.incidentService.isIncidentViewPresented = link == .incidents
+            if let tab = link.tab { selectedTab = tab }
+            linkedScreen = link.presentsScreen ? followed : nil
+        case .hubUnconfirmed:
+            appState.incidentService.isIncidentViewPresented = false
+            linkedScreen = followed
+        }
     }
 
     private var tabs: some View {
