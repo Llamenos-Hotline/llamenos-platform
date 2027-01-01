@@ -103,23 +103,26 @@ final class AdminSettingsUITests: BaseUITest {
     func testTelephonySaveStoresTheProvider() throws {
         try openAdminScreen("admin-telephony-settings", renderedWhenLoaded: "telephony-phone-number")
 
-        // A save replaces the whole credential set, so the screen saves only with both filled in.
-        try replaceFieldText("telephony-account-sid", with: "ACuitest")
-        let token = scrollToVisible("telephony-auth-token")
-        typeText("uitesttoken", into: token)
-
-        // A value the server cannot already be holding, so a save that quietly
-        // does nothing cannot satisfy the assertion below. Digits only: the
-        // field carries `.phonePad`, and a leading "+" is not reliably typeable
-        // through it. The server stores whatever string it is given here —
-        // `configureProviderRequestSchema.phoneNumber` is a plain
-        // `z.string().optional()`, with no E.164 shape of its own.
-        let wanted = "555\(Int(Date().timeIntervalSince1970) % 1_000_000)"
-        try replaceFieldText("telephony-phone-number", with: wanted)
+        // A value the server cannot already be holding, so a save that quietly does nothing
+        // cannot satisfy the assertion below. The server stores a hub's number only in E.164
+        // form, and the field carries `.phonePad`, where a "+" is not reliably typeable: it
+        // reads the international prefix "00" as "+".
+        let subscriber = String(format: "%07d", Int(Date().timeIntervalSince1970) % 10_000_000)
+        let typed = "001555\(subscriber)"
+        let wanted = "+1555\(subscriber)"
+        try replaceFieldText("telephony-phone-number", with: typed)
         XCTAssertEqual(
-            try fieldText("telephony-phone-number"), wanted,
+            try fieldText("telephony-phone-number"), typed,
             "The phone number field must hold the new value, or the save assertion proves nothing"
         )
+
+        // A save replaces the whole credential set, so the screen saves only with both filled
+        // in. Each ends with Return, which closes the keyboard: its Passwords bar covers the
+        // field below and lies outside the keyboard's frame, so `scrollToVisible` cannot tell
+        // that the form has to move.
+        try replaceFieldText("telephony-account-sid", with: "ACuitest\n")
+        let token = scrollToVisible("telephony-auth-token")
+        typeText("uitesttoken\n", into: token)
 
         tapSave("telephony-save-button")
 
