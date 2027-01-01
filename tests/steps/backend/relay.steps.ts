@@ -50,6 +50,8 @@ interface RelayStepState {
   serverEventKeys?: RelayEventKey[]
   /** A user who belongs to a different hub only (never to the scenario hub) */
   otherHubMember?: { seedHex: string; hubId: string }
+  /** A user of the scenario hub, before they join a second one */
+  lateHubMember?: { seedHex: string; pubkey: string }
   /** A user who belongs to BOTH the scenario hub and a second hub */
   twoHubMember?: { seedHex: string; pubkey: string; secondHubId: string }
   /** That user's channel subscribed to the scenario hub */
@@ -251,6 +253,29 @@ Given("that volunteer's second channel is subscribed to the second hub", async (
     seedHex: rs.twoHubMember!.seedHex,
     hubId: rs.twoHubMember!.secondHubId,
   })
+})
+
+Given('a volunteer whose channel is subscribed to the scenario hub', async ({ request, world }) => {
+  const state = getScenarioState(world)
+  const rs = getRelayState(world)
+  const vol = await createVolunteerViaApi(request, { name: uniqueName('BDD Late-Hub Vol') })
+  await addHubMemberViaApi(request, state.hubId, vol.pubkey, ['role-volunteer'])
+  rs.lateHubMember = { seedHex: vol.seedHex, pubkey: vol.pubkey }
+  rs.firstChannel = await RelayCapture.connect(RELAY_URL, { seedHex: vol.seedHex, hubId: state.hubId })
+})
+
+When('that volunteer joins a second hub', async ({ request, world }) => {
+  const rs = getRelayState(world)
+  expect(rs.lateHubMember).toBeTruthy()
+  const secondHubId = await createHubViaApi(request, uniqueName('bdd-late-hub'))
+  await addHubMemberViaApi(request, secondHubId, rs.lateHubMember!.pubkey, ['role-volunteer'])
+  rs.twoHubMember = { ...rs.lateHubMember!, secondHubId }
+})
+
+When("that volunteer's channel subscribes to the second hub", async ({ world }) => {
+  const rs = getRelayState(world)
+  expect(rs.twoHubMember).toBeTruthy()
+  await rs.firstChannel!.subscribe(rs.twoHubMember!.secondHubId)
 })
 
 When('an incoming call arrives in the second hub', async ({ request, world }) => {

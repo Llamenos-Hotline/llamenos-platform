@@ -153,7 +153,12 @@ private struct WsChallengeFields: Decodable {
 /// Multi-hub routing axiom: the client receives events from EVERY hub the user is a
 /// member of, whichever hub is active in the UI. `subscribeToMemberHubs(kinds:)`
 /// subscribes to each hub the server lists in its `authenticated` reply — the
-/// server-authoritative membership — on every (re)connect.
+/// server-authoritative membership — on every (re)connect. A hub gained while the socket
+/// is up is subscribed on it by `syncMemberHubs(_:)` (#4299).
+///
+/// Event keys change each UTC day, and a hub gained mid-session has keys this device has
+/// not fetched. A frame with no key held for its hub and epoch is kept, the keys are asked
+/// for once (`refreshEventKeys`, rate-limited), and the kept frames are opened (#4298).
 ///
 /// Readiness (#2428): `connectionState` is `.connected` only once the server has
 /// acknowledged (`subscribed`) a subscription covering the requested kinds on EVERY member
@@ -193,8 +198,9 @@ final class WebSocketService {
     /// Count of events received since last connect (for diagnostics).
     private(set) var eventCount: Int = 0
 
-    /// Hubs the server says this user is a member of, from the last `authenticated`
-    /// reply. Excludes the server's `global` pseudo-hub. Empty until authenticated.
+    /// Hubs the server says this user is a member of: those of the last `authenticated`
+    /// reply, and any it has admitted a subscription for since. Excludes the server's
+    /// `global` pseudo-hub. Empty until authenticated.
     private(set) var memberHubIds: [String] = []
 
     /// Kinds the server has acknowledged (`subscribed`) per hub on the current connection.
@@ -267,6 +273,19 @@ final class WebSocketService {
     /// Kinds to subscribe on every member hub after each authentication, or nil when
     /// `subscribeToMemberHubs(kinds:)` has not been called.
     private var memberHubKinds: [Int]?
+    /// The hubs the app's own hub list names (`syncMemberHubs(_:)`). One the socket does
+    /// not yet know as a membership is asked for; the server decides.
+    private var listedHubIds: Set<String> = []
+
+    /// Asks the server for the current event keys and stores them. False when it could not.
+    @ObservationIgnored var refreshEventKeys: (@MainActor () async -> Bool)?
+    /// The shortest time between two of those requests.
+    private let eventKeyRefreshInterval: Duration
+    private var lastEventKeyRefresh: ContinuousClock.Instant?
+    private var eventKeyRefreshTask: Task<Void, Never>?
+    /// Frames that arrived with no key held, oldest first, waiting for the next refresh.
+    private var framesAwaitingKeys: [WsEventMessage] = []
+    private static let maxFramesAwaitingKeys = 64
 
     private let logger = Logger(subsystem: "org.llamenos.hotline", category: "Relay")
 
@@ -284,8 +303,9 @@ final class WebSocketService {
     /// Certificate pinning delegate retained by the WebSocket URLSession (NS-2).
     private let pinningDelegate = CertificatePinningDelegate()
 
-    init(cryptoService: CryptoService) {
+    init(cryptoService: CryptoService, eventKeyRefreshInterval: Duration = .seconds(30)) {
         self.cryptoService = cryptoService
+        self.eventKeyRefreshInterval = eventKeyRefreshInterval
         let config = URLSessionConfiguration.default
         // #1915: the relay owns its own retry policy (`handleDisconnect`: exponential
         // backoff with jitter, surfaced as `.reconnecting(attempt:)`). With
@@ -367,13 +387,29 @@ final class WebSocketService {
 
     /// Subscribe to `kinds` on every hub the user is a member of — the hubs the server
     /// lists in its `authenticated` reply — now (if already authenticated) and after
-    /// every reconnect. Membership changes are picked up on the next authentication.
+    /// every reconnect.
     func subscribeToMemberHubs(kinds: [Int]) {
         memberHubKinds = kinds
         if authenticated {
             for hubId in memberHubIds {
                 subscribe(hubId: hubId, kinds: kinds)
             }
+        }
+    }
+
+    /// The app's hub list was (re)read. A hub on it that this socket does not yet know as a
+    /// membership — one just created, or one an admin has just confirmed the user into — is
+    /// subscribed on the open socket (#4299). The server re-checks membership before it
+    /// admits one, so a listed hub the user is no member of stays unsubscribed.
+    func syncMemberHubs(_ hubIds: [String]) {
+        listedHubIds = Set(hubIds).subtracting([Self.globalPseudoHubId])
+        subscribeToListedHubs()
+    }
+
+    private func subscribeToListedHubs() {
+        guard authenticated, let kinds = memberHubKinds else { return }
+        for hubId in listedHubIds.subtracting(memberHubIds).sorted() {
+            sendSubscription(hubId: hubId, kinds: kinds)
         }
     }
 
@@ -439,6 +475,11 @@ final class WebSocketService {
         desiredSubscriptions = [:]
         pendingSubscriptions = []
         memberHubKinds = nil
+        listedHubIds = []
+        eventKeyRefreshTask?.cancel()
+        eventKeyRefreshTask = nil
+        framesAwaitingKeys = []
+        lastEventKeyRefresh = nil
         connectionState = .disconnected
     }
 
@@ -586,6 +627,8 @@ final class WebSocketService {
         }
         refreshReadiness()
         flushPendingSubscriptions()
+        // Listed since the server read this connection's memberships.
+        subscribeToListedHubs()
     }
 
     // MARK: - Remote Wipe (#4294)
@@ -617,6 +660,12 @@ final class WebSocketService {
         // A `subscribed` is only meaningful on an authenticated socket; the server sends
         // it in reply to a `subscribe` it accepted, which it does only after auth.
         guard authenticated else { return }
+        // The server admits a subscription only for a member: a listed hub it admitted
+        // is one this device now receives from.
+        if let wanted = memberHubKinds, listedHubIds.contains(hubId), !memberHubIds.contains(hubId) {
+            memberHubIds.append(hubId)
+            desiredSubscriptions[hubId] = wanted
+        }
         acknowledgedKinds[hubId, default: []].formUnion(kinds)
         refreshReadiness()
     }
@@ -630,6 +679,7 @@ final class WebSocketService {
             memberHubIds.removeAll { $0 == hubId }
             desiredSubscriptions.removeValue(forKey: hubId)
             pendingSubscriptions.removeAll { $0.hubId == hubId }
+            listedHubIds.remove(hubId)
         }
         refreshReadiness()
     }
@@ -688,8 +738,44 @@ final class WebSocketService {
 
     private func handleEvent(_ msg: WsEventMessage) {
         eventCount += 1
-        if let attributed = decryptPayload(msg.payload, epoch: Int(msg.epoch), hubId: msg.hubID, kind: Int(msg.kind)) {
-            emit(attributed)
+        switch open(msg.payload, epoch: Int(msg.epoch), hubId: msg.hubID, kind: Int(msg.kind)) {
+        case .event(let attributed): emit(attributed)
+        case .noKey: awaitKeys(msg)
+        case .dropped: break
+        }
+    }
+
+    // MARK: - Event Keys (#4298)
+
+    /// Keep a frame no key opens, and ask for the keys: at once, or when the interval since
+    /// the last request has passed. Frames arriving meanwhile wait for the same request.
+    private func awaitKeys(_ msg: WsEventMessage) {
+        guard refreshEventKeys != nil else { return }
+        framesAwaitingKeys.append(msg)
+        if framesAwaitingKeys.count > Self.maxFramesAwaitingKeys { framesAwaitingKeys.removeFirst() }
+        guard eventKeyRefreshTask == nil else { return }
+        let due = lastEventKeyRefresh.map { $0.advanced(by: eventKeyRefreshInterval) }
+        eventKeyRefreshTask = Task { [weak self] in
+            if let due { try? await Task.sleep(until: due, clock: .continuous) }
+            await self?.refreshKeysAndOpenWaiting()
+        }
+    }
+
+    private func refreshKeysAndOpenWaiting() async {
+        guard !Task.isCancelled, let refreshEventKeys else { return }
+        lastEventKeyRefresh = .now
+        _ = await refreshEventKeys()
+        // `disconnect()` cancels this task and has already dropped the frames.
+        guard !Task.isCancelled else { return }
+        let waiting = framesAwaitingKeys
+        framesAwaitingKeys = []
+        eventKeyRefreshTask = nil
+        // Tried even after a failed request: another `/auth/me` may have stored the keys.
+        // A frame that still has none is dropped.
+        for msg in waiting {
+            if case .event(let attributed) = open(msg.payload, epoch: Int(msg.epoch), hubId: msg.hubID, kind: Int(msg.kind)) {
+                emit(attributed)
+            }
         }
     }
 
@@ -701,32 +787,52 @@ final class WebSocketService {
     var decryptionHandler: (String, Int) -> String? = { _, _ in nil }
     #endif
 
+    /// What came of opening a frame.
+    private enum OpenedFrame {
+        case event(AttributedHubEvent)
+        /// No key is held for the frame's hub and epoch.
+        case noKey
+        case dropped
+    }
+
     /// Decrypt an event payload and return a typed attributed event.
     /// In DEBUG builds, `decryptionHandler` is tried first to allow test injection.
     internal func decryptPayload(_ payload: String, epoch: Int, hubId: String, kind: Int? = nil) -> AttributedHubEvent? {
-        let json: String?
+        guard case .event(let attributed) = open(payload, epoch: epoch, hubId: hubId, kind: kind) else { return nil }
+        return attributed
+    }
+
+    private func open(_ payload: String, epoch: Int, hubId: String, kind: Int?) -> OpenedFrame {
+        var json: String?
         #if DEBUG
         json = decryptionHandler(payload, epoch)
-            ?? kind.flatMap { cryptoService.openServerEvent(hubId: hubId, kind: $0, epoch: epoch, payloadHex: payload) }
-        #else
-        json = kind.flatMap { cryptoService.openServerEvent(hubId: hubId, kind: $0, epoch: epoch, payloadHex: payload) }
         #endif
-        guard let json else { return nil }
+        if json == nil, let kind {
+            do {
+                json = try cryptoService.openServerEvent(hubId: hubId, kind: kind, epoch: epoch, payloadHex: payload)
+            } catch CryptoError.NoEventKey {
+                return .noKey
+            } catch {
+                return .dropped
+            }
+        }
+        guard let json else { return .dropped }
         if kind == Self.kindHubIncident {
             guard Self.isIncidentDoorbell(json) else {
                 logger.warning("Dropped a hub incident event that does not match its schema")
-                return nil
+                return .dropped
             }
-            return AttributedHubEvent(hubId: hubId, event: .hubIncident)
+            return .event(AttributedHubEvent(hubId: hubId, event: .hubIncident))
         }
         if kind == Self.kindHubKeys {
             guard Self.isHubKeysDoorbell(json) else {
                 logger.warning("Dropped a hub keys event that does not match its schema")
-                return nil
+                return .dropped
             }
-            return AttributedHubEvent(hubId: hubId, event: .hubKeys)
+            return .event(AttributedHubEvent(hubId: hubId, event: .hubKeys))
         }
-        return Self.parseHubEvent(json, hubId: hubId)
+        guard let attributed = Self.parseHubEvent(json, hubId: hubId) else { return .dropped }
+        return .event(attributed)
     }
 
     /// `KIND_HUB_INCIDENT` (packages/shared/event-kinds.ts).

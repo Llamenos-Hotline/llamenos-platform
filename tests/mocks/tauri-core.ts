@@ -1801,6 +1801,7 @@ const commands: Record<TauriIpcCommand | MockOnlyCommand, CommandHandler> = {
   // Mirrors apps/desktop/src/crypto.rs set_server_event_keys / open_server_event.
 
   set_server_event_keys: (a) => {
+    if (!mockSecrets) throw new Error('Device key is locked. Enter PIN to unlock.')
     const keys = a.keys as Array<{ hubId: string; epoch: number; keyHex: string }>
     mockServerEventKeys = keys.map(k => {
       if (!/^[0-9a-f]{64}$/.test(k.keyHex)) throw new Error('invalid_format: event key must be 32 bytes of lowercase hex')

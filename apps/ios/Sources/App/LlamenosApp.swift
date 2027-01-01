@@ -95,11 +95,7 @@ struct LlamenosApp: App {
                             }
 
                             if appState.authStatus == .unlocked {
-                                PendingAccessBanner(
-                                    apiService: appState.apiService,
-                                    cryptoService: appState.cryptoService,
-                                    deviceIdentityService: appState.deviceIdentityService
-                                )
+                                PendingAccessBanner(appState: appState)
                             }
 
                             #if UI_TESTING

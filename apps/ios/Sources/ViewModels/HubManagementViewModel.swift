@@ -17,6 +17,9 @@ final class HubManagementViewModel {
     private let hubContext: HubContext
     /// Hub authority chain (#2963): founding a hub, and verifying the chain on switch.
     private let hubChain: HubChainService?
+    /// Told the hub list whenever this screen reads or adds to it, so the session follows a
+    /// hub gained here (#4299).
+    private let onHubsListed: @MainActor ([SharedHub]) -> Void
     private let feedbackGenerator = UINotificationFeedbackGenerator()
 
     // MARK: - State
@@ -48,11 +51,13 @@ final class HubManagementViewModel {
     init(
         apiService: any HubAPIServiceProtocol,
         hubContext: HubContext,
-        hubChain: HubChainService? = nil
+        hubChain: HubChainService? = nil,
+        onHubsListed: @escaping @MainActor ([SharedHub]) -> Void = { _ in }
     ) {
         self.apiService = apiService
         self.hubContext = hubContext
         self.hubChain = hubChain
+        self.onHubsListed = onHubsListed
         feedbackGenerator.prepare()
     }
 
@@ -70,6 +75,7 @@ final class HubManagementViewModel {
                 method: "GET", path: "/api/hubs", body: nil
             )
             hubs = response.hubs
+            onHubsListed(hubs)
 
             // Verify every hub's chain, which loads its keyring (#2961). A hub this
             // device holds no epoch in is still listed and still selectable — only
@@ -211,6 +217,7 @@ final class HubManagementViewModel {
             let founded = try await hubChain.foundHub(fields: fields)
             let response = try JSONDecoder().decode(AppHubResponse.self, from: Data(founded.created.utf8))
             hubs.append(response.hub)
+            onHubsListed(hubs)
             successMessage = NSLocalizedString("hubs_created_success", comment: "Hub created successfully")
             keptNotice = (try? JSONDecoder().decode(HubWriteAssignments.self, from: Data(founded.created.utf8)))?
                 .assignments?.kept.map { kept in
@@ -236,6 +243,35 @@ final class HubManagementViewModel {
             feedbackGenerator.notificationOccurred(.error)
             return false
         }
+    }
+}
+
+// MARK: - HubSlugDraft
+
+/// The name and slug of a hub being created. The slug follows the name until the admin
+/// writes their own (#2035).
+struct HubSlugDraft: Equatable {
+    var name = "" {
+        didSet {
+            if !slugWritten { slug = Self.slug(for: name) }
+        }
+    }
+    private(set) var slug = ""
+    private var slugWritten = false
+
+    /// An edit made in the slug field. The field writing its own value back is not one.
+    mutating func writeSlug(_ value: String) {
+        guard value != slug else { return }
+        slug = value
+        slugWritten = true
+    }
+
+    /// A URL-safe slug from a hub name.
+    static func slug(for name: String) -> String {
+        name.lowercased()
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "[^a-z0-9]+", with: "-", options: .regularExpression)
+            .trimmingCharacters(in: CharacterSet(charactersIn: "-"))
     }
 }
 

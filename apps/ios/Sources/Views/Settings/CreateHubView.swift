@@ -7,11 +7,9 @@ struct CreateHubView: View {
     let viewModel: HubManagementViewModel
     let onDismiss: () -> Void
 
-    @State private var name: String = ""
-    @State private var slug: String = ""
+    @State private var draft = HubSlugDraft()
     @State private var description: String = ""
     @State private var phoneNumber: String = ""
-    @State private var slugEdited: Bool = false
     /// The zone the hub's shift schedule is written in. Starts on this device's zone —
     /// the admin is most likely creating the hub where they are — and is theirs to change.
     @State private var timezone: String = HubManagementViewModel.deviceTimezone()
@@ -24,15 +22,10 @@ struct CreateHubView: View {
                 Section {
                     TextField(
                         NSLocalizedString("hubs_name_placeholder", comment: "Hub name"),
-                        text: $name
+                        text: $draft.name
                     )
                     .textInputAutocapitalization(.words)
                     .accessibilityIdentifier("hub-name-field")
-                    .onChange(of: name) { _, newValue in
-                        if !slugEdited {
-                            slug = generateSlug(from: newValue)
-                        }
-                    }
 
                     HStack {
                         Text("/")
@@ -40,15 +33,12 @@ struct CreateHubView: View {
                             .foregroundStyle(Color.brandMutedForeground)
                         TextField(
                             NSLocalizedString("hubs_slug_placeholder", comment: "url-slug"),
-                            text: $slug
+                            text: Binding(get: { draft.slug }, set: { draft.writeSlug($0) })
                         )
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                         .font(.brandMono(.body))
                         .accessibilityIdentifier("hub-slug-field")
-                        .onChange(of: slug) { _, _ in
-                            slugEdited = true
-                        }
                     }
                 } header: {
                     Text(NSLocalizedString("hubs_name_section", comment: "Name"))
@@ -120,8 +110,8 @@ struct CreateHubView: View {
                     Button(NSLocalizedString("common_create", comment: "Create")) {
                         Task {
                             let success = await viewModel.createHub(
-                                name: name,
-                                slug: slug.isEmpty ? nil : slug,
+                                name: draft.name,
+                                slug: draft.slug.isEmpty ? nil : draft.slug,
                                 description: description.isEmpty ? nil : description,
                                 phoneNumber: phoneNumber.isEmpty ? nil : phoneNumber,
                                 timezone: timezone
@@ -132,7 +122,7 @@ struct CreateHubView: View {
                             }
                         }
                     }
-                    .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || viewModel.isSaving)
+                    .disabled(draft.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || viewModel.isSaving)
                     .accessibilityIdentifier("hub-create-submit")
                 }
             }
@@ -145,20 +135,6 @@ struct CreateHubView: View {
     /// list (`deviceTimezone()` falls back to "UTC" for a zone outside it), so the picker
     /// never holds a value with no row.
     private static let timezoneChoices = TimeZone.knownTimeZoneIdentifiers.sorted()
-
-    // MARK: - Slug Generation
-
-    /// Generate a URL-safe slug from a hub name.
-    private func generateSlug(from name: String) -> String {
-        name.lowercased()
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-            .replacingOccurrences(
-                of: "[^a-z0-9]+",
-                with: "-",
-                options: .regularExpression
-            )
-            .trimmingCharacters(in: CharacterSet(charactersIn: "-"))
-    }
 }
 
 // MARK: - Preview
