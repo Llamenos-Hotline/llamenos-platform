@@ -94,6 +94,27 @@ describe('subscribing to a hub gained after authentication', () => {
     expect(c.replies('subscribed')).toEqual(['hub-2'])
   })
 
+  it('reads again when a membership is revoked while it is reading', async () => {
+    let revoked = false
+    const c = connect(['hub-1'], async () => {
+      // What the first read saw, before the revocation landed mid-read.
+      const hubs = revoked ? ['hub-1'] : ['hub-1', 'hub-2']
+      if (!revoked) {
+        revoked = true
+        manager.evictMember(PUBKEY, 'hub-2')
+      }
+      return { hubs }
+    })
+
+    c.subscribe('hub-2')
+    await c.settle()
+    manager.publishToHub('hub-2', KIND_CALL_RING, 'payload', 1)
+
+    expect(c.lookupUser).toHaveBeenCalledTimes(2)
+    expect(c.replies('subscribed')).toEqual([])
+    expect(c.replies('event')).toEqual([])
+  })
+
   it('subscribes nothing when the read finds the account gone', async () => {
     const c = connect(['hub-1'], async () => null)
 

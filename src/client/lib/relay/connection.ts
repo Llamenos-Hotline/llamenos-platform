@@ -12,7 +12,7 @@
  * - Time-bucketed event deduplication
  */
 
-import { signWsChallenge, ed25519Verify, openServerEvent, type ServerEventOpening } from '../platform'
+import { signWsChallenge, ed25519Verify, openServerEvent, setServerEventKeys, type ServerEventOpening } from '../platform'
 import { createRelaySocket } from '../net'
 import { bytesToHex, utf8ToBytes } from '@shared/encoding'
 import { wsServerMessageSchema } from '@protocol/schemas/ws-messages'
@@ -20,6 +20,7 @@ import { hubIncidentRelayEventSchema } from '@protocol/schemas/incidents'
 import { hubKeysRelayEventSchema } from '@protocol/schemas/hub-chain'
 import { KIND_HUB_INCIDENT, KIND_HUB_KEYS } from '@shared/event-kinds'
 import type { WsEventMessage, WsServerMessage } from '@protocol/schemas/ws-messages'
+import type { RelayEventKey } from '@protocol/schemas/auth'
 import type { HubIncidentChangedEvent, HubKeysChangedEvent, LlamenosEvent, RelayState, RelayEventHandler } from './types'
 import { executeDeviceWipe, isDeviceWipeFrame, verifyDeviceWipe } from './device-wipe'
 
@@ -28,8 +29,8 @@ export interface RelayConnectionOptions {
   serverPubkey: string
   /** Device signing pubkey (Ed25519 hex) from CryptoState */
   devicePubkey: string
-  /** Fetch the current relay-event keys from the server and hold them in Rust CryptoState */
-  refreshEventKeys: () => Promise<void>
+  /** Fetch the current relay-event keys from the server */
+  fetchEventKeys: () => Promise<readonly RelayEventKey[]>
   onStateChange?: (state: RelayState) => void
 }
 
@@ -101,7 +102,7 @@ export class RelayConnection {
   private devicePubkey: string
   private relayUrl: string
   private onStateChange?: (state: RelayState) => void
-  private refreshEventKeys: () => Promise<void>
+  private fetchEventKeys: () => Promise<readonly RelayEventKey[]>
   /** Events that arrived with no key held, oldest first, waiting for the next request */
   private eventsAwaitingKeys: WsEventMessage[] = []
   private keyRefreshScheduled = false
@@ -124,7 +125,7 @@ export class RelayConnection {
     this.serverPubkey = options.serverPubkey
     this.devicePubkey = options.devicePubkey
     this.onStateChange = options.onStateChange
-    this.refreshEventKeys = options.refreshEventKeys
+    this.fetchEventKeys = options.fetchEventKeys
   }
 
   getState(): RelayState {
@@ -364,7 +365,10 @@ export class RelayConnection {
   private async refreshKeysAndOpenWaiting(): Promise<void> {
     this.lastKeyRefresh = Date.now()
     try {
-      await this.refreshEventKeys()
+      const keys = await this.fetchEventKeys()
+      // An answer that lands after close (sign-out, lock, wipe) stores nothing.
+      if (this.destroyed) return
+      await setServerEventKeys(keys)
     } catch (err) {
       console.error('[relay] Event key refresh failed:', err)
     }

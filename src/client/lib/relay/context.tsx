@@ -11,13 +11,11 @@ import { createContext, useContext, useEffect, useRef, useState, type ReactNode 
 import { RelayConnection } from './connection'
 import { deriveWsBase } from '../api-config'
 import { getMe } from '../api'
-import { setServerEventKeys } from '../platform'
 import type { RelayState } from './types'
 
 /** The server's keys for today and yesterday, refetched when the relay meets an event they do not open. */
-async function refetchEventKeys(): Promise<void> {
-  const { serverEventKeys } = await getMe()
-  await setServerEventKeys(serverEventKeys)
+async function fetchEventKeys() {
+  return (await getMe()).serverEventKeys
 }
 
 interface RelayContextValue {
@@ -85,7 +83,7 @@ export function RelayProvider({
       relayUrl: wsUrl,
       serverPubkey,
       devicePubkey,
-      refreshEventKeys: refetchEventKeys,
+      fetchEventKeys,
       onStateChange: setState,
     })
 

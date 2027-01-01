@@ -35,6 +35,10 @@ vi.mock('../platform', async importOriginal => ({
   }),
   // The scripted server sends event payloads in the clear: "decryption" is the
   // identity, so a test controls exactly what content the client sees.
+  // The mocked keyring holds the epochs of the keys stored in it.
+  setServerEventKeys: vi.fn(async (keys: ReadonlyArray<{ epoch: number }>) => {
+    for (const key of keys) heldEpochs.add(key.epoch)
+  }),
   openServerEvent: vi.fn(async (_hubId: string, _kind: number, epoch: number, payload: string) =>
     heldEpochs.has(epoch) ? { status: 'opened', json: payload } : { status: 'no_event_key' }),
 }))
@@ -127,11 +131,12 @@ async function settle(): Promise<void> {
 let wipedEvents: Array<{ reason: string }>
 const onWiped = (e: Event) => wipedEvents.push((e as CustomEvent<{ reason: string }>).detail)
 
-const refreshEventKeys = vi.fn(async () => {})
+const fetchEventKeys = vi.fn(async (): Promise<Array<{ hubId: string; epoch: number; keyHex: string }>> => [])
+const keysFor = (epoch: number) => [{ hubId: 'hub-1', epoch, keyHex: '00'.repeat(32) }]
 
 async function connectAuthenticated() {
   const connection = new RelayConnection({
-    relayUrl: 'ws://relay.test/ws', serverPubkey, devicePubkey, refreshEventKeys,
+    relayUrl: 'ws://relay.test/ws', serverPubkey, devicePubkey, fetchEventKeys,
   })
   await connection.connect()
   const socket = sockets[sockets.length - 1]
@@ -147,7 +152,8 @@ beforeEach(() => {
   wipeKey.mockClear()
   heldEpochs.clear()
   heldEpochs.add(1)
-  refreshEventKeys.mockReset()
+  fetchEventKeys.mockReset()
+  fetchEventKeys.mockResolvedValue([])
   wipedEvents = []
   window.addEventListener('device:wiped', onWiped)
   localStorage.setItem('wipe-test-sentinel', '1')
@@ -252,7 +258,7 @@ describe('RelayConnection remote wipe', () => {
 
   it('ignores a wipe that arrives before the socket authenticated', async () => {
     const connection = new RelayConnection({
-      relayUrl: 'ws://relay.test/ws', serverPubkey, devicePubkey, refreshEventKeys,
+      relayUrl: 'ws://relay.test/ws', serverPubkey, devicePubkey, fetchEventKeys,
     })
     await connection.connect()
     const socket = sockets[sockets.length - 1]
@@ -361,13 +367,13 @@ describe('RelayConnection event keys', () => {
 
   it('delivers rings under the next day\'s key after one refetch', async () => {
     const { connection, socket, rung } = await connectSubscribed()
-    refreshEventKeys.mockImplementation(async () => { heldEpochs.add(2) })
+    fetchEventKeys.mockResolvedValue(keysFor(2))
 
     socket.receive(ring('CA-1', 2))
     socket.receive(ring('CA-2', 2))
 
     await vi.waitFor(() => expect(rung).toEqual(['CA-1', 'CA-2']))
-    expect(refreshEventKeys).toHaveBeenCalledTimes(1)
+    expect(fetchEventKeys).toHaveBeenCalledTimes(1)
     connection.close()
   })
 
@@ -375,18 +381,18 @@ describe('RelayConnection event keys', () => {
     const { connection, socket, rung } = await connectSubscribed()
     vi.useFakeTimers()
     // The first answer lacks the day's key; the second has it.
-    refreshEventKeys.mockImplementationOnce(async () => {})
-    refreshEventKeys.mockImplementation(async () => { heldEpochs.add(2) })
+    fetchEventKeys.mockResolvedValueOnce([])
+    fetchEventKeys.mockResolvedValue(keysFor(2))
 
     socket.receive(ring('CA-1', 2))
     await vi.advanceTimersByTimeAsync(0)
     socket.receive(ring('CA-2', 2))
     await vi.advanceTimersByTimeAsync(EVENT_KEY_REFRESH_INTERVAL_MS - 1)
-    expect(refreshEventKeys).toHaveBeenCalledTimes(1)
+    expect(fetchEventKeys).toHaveBeenCalledTimes(1)
     expect(rung).toEqual([])
 
     await vi.advanceTimersByTimeAsync(1)
-    expect(refreshEventKeys).toHaveBeenCalledTimes(2)
+    expect(fetchEventKeys).toHaveBeenCalledTimes(2)
     expect(rung).toEqual(['CA-2'])
     connection.close()
   })
@@ -402,6 +408,20 @@ describe('RelayConnection event keys', () => {
     socket.receive(ring('CA-2', 2))
     connection.close()
     await vi.advanceTimersByTimeAsync(EVENT_KEY_REFRESH_INTERVAL_MS)
-    expect(refreshEventKeys).not.toHaveBeenCalled()
+    expect(fetchEventKeys).not.toHaveBeenCalled()
+  })
+
+  it('stores nothing when the answer lands after close', async () => {
+    const { connection, socket } = await connectSubscribed()
+    let answer: (keys: ReturnType<typeof keysFor>) => void = () => {}
+    fetchEventKeys.mockImplementation(() => new Promise(resolve => { answer = resolve }))
+
+    socket.receive(ring('CA-1', 2))
+    await vi.waitFor(() => expect(fetchEventKeys).toHaveBeenCalledTimes(1))
+    connection.close()
+    answer(keysFor(2))
+    await settle()
+
+    expect(heldEpochs.has(2)).toBe(false)
   })
 })

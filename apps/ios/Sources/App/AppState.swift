@@ -865,9 +865,12 @@ final class AppState {
 
     /// Hold the relay-event keys per (hub, epoch), for every hub this user belongs to
     /// (#2999), in Rust CryptoState. False when the answer carried none or they were refused.
+    ///
+    /// Locking wipes them, so an answer that lands after a lock stores nothing.
     @discardableResult
     private func storeEventKeys(_ response: AuthMeResponse) -> Bool {
-        guard let keys = response.serverEventKeys, !keys.isEmpty else { return false }
+        guard cryptoService.isUnlocked,
+              let keys = response.serverEventKeys, !keys.isEmpty else { return false }
         do {
             try cryptoService.setServerEventKeys(keys.map {
                 ServerEventKey(hubId: $0.hubID, epoch: UInt64($0.epoch), keyHex: $0.keyHex)

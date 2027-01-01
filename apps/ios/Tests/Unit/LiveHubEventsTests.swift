@@ -11,9 +11,26 @@ private final class LiveEventsStubURLProtocol: URLProtocol {
     private static let lock = NSLock()
     private static var responses: [String: String] = [:]
     private static var requested: [String] = []
+    private static var holding: String?
+    private static var held: [LiveEventsStubURLProtocol] = []
 
     static func reset(_ responses: [String: String]) {
-        lock.withLock { self.responses = responses; requested = [] }
+        lock.withLock { self.responses = responses; requested = []; holding = nil; held = [] }
+    }
+
+    /// Answer nothing for `path` until `release()`.
+    static func hold(_ path: String) {
+        lock.withLock { holding = path }
+    }
+
+    static var isHolding: Bool { lock.withLock { !held.isEmpty } }
+
+    static func release() {
+        let waiting = lock.withLock { () -> [LiveEventsStubURLProtocol] in
+            defer { holding = nil; held = [] }
+            return held
+        }
+        waiting.forEach { $0.answer() }
     }
 
     static func set(_ path: String, _ body: String) {
@@ -30,10 +47,16 @@ private final class LiveEventsStubURLProtocol: URLProtocol {
     override func startLoading() {
         let path = request.url?.path ?? ""
         let method = request.httpMethod ?? "GET"
-        let body = Self.lock.withLock { () -> String? in
+        let isHeld = Self.lock.withLock { () -> Bool in
             Self.requested.append("\(method) \(path)")
-            return Self.responses[path]
+            if Self.holding == path { Self.held.append(self) }
+            return Self.holding == path
         }
+        if !isHeld { answer() }
+    }
+
+    private func answer() {
+        let body = Self.lock.withLock { Self.responses[request.url?.path ?? ""] }
         let response = HTTPURLResponse(
             url: request.url!, statusCode: body == nil ? 404 : 200, httpVersion: "HTTP/1.1",
             headerFields: ["Content-Type": "application/json"]
@@ -184,6 +207,24 @@ final class LiveHubEventsTests: XCTestCase {
         XCTAssertEqual(delivered.events.map(\.event), [.callRing, .presenceSummary])
         XCTAssertEqual(delivered.events.first?.hubId, hubA)
         XCTAssertEqual(LiveEventsStubURLProtocol.count("GET /api/auth/me"), 1, "A burst asks for the keys once")
+    }
+
+    func testAKeyAnswerThatLandsAfterALockStoresNothing() async throws {
+        let state = try unlockedApp()
+        let tomorrow = SealedRelay(hubId: hubA, epoch: 20_001)
+        LiveEventsStubURLProtocol.reset(["/api/auth/me": authMe([tomorrow])])
+        LiveEventsStubURLProtocol.hold("/api/auth/me")
+        let refresh = try XCTUnwrap(state.webSocketService.refreshEventKeys)
+
+        let stored = Task { await refresh() }
+        let asked = await waitForCondition { LiveEventsStubURLProtocol.isHolding }
+        XCTAssertTrue(asked)
+        state.lockApp()
+        LiveEventsStubURLProtocol.release()
+
+        let didStore = await stored.value
+        XCTAssertFalse(didStore)
+        XCTAssertFalse(state.cryptoService.isUnlocked)
     }
 
     func testAFrameThatFailsUnderAHeldKeyAsksForNothing() async throws {

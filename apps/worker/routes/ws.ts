@@ -341,7 +341,14 @@ async function revalidateMembership(
   if (!data.authenticated || !data.connState) return
 
   const pubkey = data.connState.pubkey
-  const updated = await data.lookupUser(pubkey)
+  const manager = getConnectionManager()
+  let revocations: number | undefined
+  let updated: { hubs: string[] } | null
+  // A read that a revocation overtook may still list the revoked hub: read again.
+  do {
+    revocations = manager?.revocationCount(pubkey)
+    updated = await data.lookupUser(pubkey)
+  } while (manager?.revocationCount(pubkey) !== revocations)
 
   if (!updated) {
     // User account deactivated or deleted — terminate connection
@@ -350,7 +357,6 @@ async function revalidateMembership(
     return
   }
 
-  const manager = getConnectionManager()
   const newHubs = new Set(updated.hubs)
   const currentHubs = data.connState.hubs
 
