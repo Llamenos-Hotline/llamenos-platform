@@ -452,15 +452,37 @@ final class LinphoneService: LinphoneServiceProtocol {
         #endif
     }
 
-    /// Stop and release the Core. Safe to call when none is running, and present in a
+    /// Stop and release the Core, and forget everything it was registered with: every hub's
+    /// SIP account, password and relay credential, the trust anchor, and the calls in flight.
+    /// Stopping ends a call and unregisters the accounts, so the PBX stops ringing this device.
+    ///
+    /// Every removal of an identity runs this (``WipeService``, #4295); ``restart()`` brings a
+    /// clean Core back for the next one. Safe to call when none is running, and present in a
     /// build without the SDK so that callers — including the tests whose whole job is to
     /// FAIL when the SDK is missing — still compile and reach their assertion.
     func shutdown() {
+        pendingCallLock.withLock {
+            pushedCallHubIds.removeAll()
+            ringingCallHubIds.removeAll()
+            registeredHubIds.removeAll()
+        }
         #if canImport(linphonesw)
         core?.stop()
         core = nil
         hubAccounts.removeAll()
+        hubAuthInfos.removeAll()
+        registeredIdentities.removeAll()
+        // The next Core starts with the SDK's own anchors: one remembered here would be
+        // taken as installed on it, and its first registration would then fail.
+        appliedTrustAnchor = nil
         #endif
+    }
+
+    /// Start the Core again after ``shutdown()``, for the identity that has just signed in.
+    /// Does nothing while one is running, or before the app has started the first.
+    func restart() throws {
+        guard let hubContext else { return }
+        try initialize(hubContext: hubContext)
     }
 
     #if canImport(linphonesw)
@@ -835,6 +857,20 @@ final class LinphoneService: LinphoneServiceProtocol {
     /// The hub a push recorded for `pushRef`, without consuming it. For unit tests only.
     func pushedCallHubIdForTesting(_ pushRef: String) -> String? {
         pendingCallLock.withLock { pushedCallHubIds[pushRef] }
+    }
+
+    /// Whether the service still holds anything of an identity: an account, a credential, a
+    /// trust anchor, a registered hub or a call. For unit tests only.
+    var holdsIdentityForTesting: Bool {
+        let calls = pendingCallLock.withLock {
+            !pushedCallHubIds.isEmpty || !ringingCallHubIds.isEmpty || !registeredHubIds.isEmpty
+        }
+        #if canImport(linphonesw)
+        return calls || core != nil || !hubAccounts.isEmpty || !hubAuthInfos.isEmpty
+            || !registeredIdentities.isEmpty || appliedTrustAnchor != nil
+        #else
+        return calls
+        #endif
     }
 
     /// The hub held for a ringing call's SIP Call-ID. For unit tests only.

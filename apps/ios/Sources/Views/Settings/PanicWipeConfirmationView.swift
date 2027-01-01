@@ -89,18 +89,8 @@ struct PanicWipeConfirmationView: View {
         let generator = UINotificationFeedbackGenerator()
         generator.notificationOccurred(.warning)
 
-        // Delegate all cleanup to the centralized WipeService. A wipe whose Keychain delete
-        // did not take is never shown as done: the keys remain, and the user is told (#4065).
-        guard appState.wipeService.wipeAll() else {
-            appState.wipeDidNotComplete()
-            return
-        }
-
-        // Reset UI state
-        appState.isLocked = false
-        appState.authStatus = .unauthenticated
-        appState.userRole = .volunteer
-        appState.unreadConversationCount = 0
+        // The one removal every path runs: it signs the app out, or says the keys remain.
+        appState.removeIdentity()
     }
 }
 

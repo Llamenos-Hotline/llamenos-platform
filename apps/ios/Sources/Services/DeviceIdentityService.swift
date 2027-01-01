@@ -103,8 +103,17 @@ final class DeviceIdentityService {
         if let inFlight { return try await inFlight.value }
         let task = Task { try await self.run() }
         inFlight = task
-        defer { inFlight = nil }
+        defer { if inFlight == task { inFlight = nil } }
         try await task.value
+    }
+
+    /// Stop the work in flight and forget what was verified, when the identity is removed:
+    /// a chain read that lands afterwards must not record the removed identity's head again.
+    func reset() {
+        inFlight?.cancel()
+        inFlight = nil
+        verifiedKemKey = nil
+        setupState = nil
     }
 
     private func run() async throws {
@@ -131,7 +140,7 @@ final class DeviceIdentityService {
             do {
                 links = try await initialiseIdentity(user: user, kem: kem, from: links)
             } catch {
-                setupState = .unfinished
+                if !Task.isCancelled { setupState = .unfinished }
                 throw error
             }
         }
@@ -142,6 +151,7 @@ final class DeviceIdentityService {
         // Rust reads the claim from the signed payloads and owes nothing before one, so the
         // check runs on every verification, holding nothing between runs (#4086).
         try await checkServedPukEnvelope(user: user, links: links)
+        try Task.checkCancellation()
         verifiedKemKey = kem
         if holdsPukEpoch(links) { setupState = .complete }
     }
@@ -388,6 +398,7 @@ final class DeviceIdentityService {
     /// device's own append, is checked, so a server cannot move the held head to a
     /// fork or back below it between two fetches.
     private func recordHead(user: String, _ verified: SigchainVerifiedState, links: [SigchainResponseLink]) throws {
+        try Task.checkCancellation()
         try assertExtendsVerifiedHead(user: user, links)
         try keychainService.storeString("\(user):\(verified.headSeq):\(verified.headHash)", key: KeychainKey.sigchainHead)
     }

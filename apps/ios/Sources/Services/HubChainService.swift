@@ -104,13 +104,13 @@ final class HubChainService: @unchecked Sendable {
     private func recordRestoreHold(_ hubId: String, page: [String: Any]) {
         let held = page["restoreHoldUntil"].map { !($0 is NSNull) } ?? false
         lock.lock(); defer { lock.unlock() }
+        guard !Task.isCancelled else { return }
         if held { restoreHolds.insert(hubId) } else { restoreHolds.remove(hubId) }
     }
 
     private func record(_ hubId: String, _ status: Status) -> Status {
-        lock.lock()
-        statuses[hubId] = status
-        lock.unlock()
+        // Work `reset()` cancelled answers its caller and leaves nothing behind.
+        lock.withLock { if !Task.isCancelled { statuses[hubId] = status } }
         NotificationCenter.default.post(name: Self.statusDidChange, object: hubId)
         return status
     }
@@ -153,6 +153,7 @@ final class HubChainService: @unchecked Sendable {
     /// the read-verify-write it belongs to never interleaves with another.
     func advanceAnchor(hubId: String, head: Head) throws {
         lock.lock(); defer { lock.unlock() }
+        try Task.checkCancellation()
         var all = try anchors()
         guard try Self.advances(all[hubId], to: head) else { return }
         all[hubId] = head
@@ -226,6 +227,7 @@ final class HubChainService: @unchecked Sendable {
         let verified = verifiedPrefixes(links: links, userChains: userChains)
         let own = try heldOwnUserChain()
         lock.lock(); defer { lock.unlock() }
+        try Task.checkCancellation()
         var all = try anchors()
         let forward = try Self.advances(all[hubId], to: head)
         // Each user chain is kept as far as it was verified; where a served one diverges
@@ -248,7 +250,10 @@ final class HubChainService: @unchecked Sendable {
             // This device signed `link` on its own user chain's verified head: that chain
             // is held with it, so a restore that loses both is proved behind (#3729).
             let userChains = Self.mergeUserChains(held: current.userChains, served: try heldOwnUserChain()).chains
-            try storeHeld(hubId: hubId, head: head, links: current.links + [link], userChains: userChains)
+            try lock.withLock {
+                try Task.checkCancellation()
+                try storeHeld(hubId: hubId, head: head, links: current.links + [link], userChains: userChains)
+            }
         }
         try advanceAnchor(hubId: hubId, head: head)
     }
@@ -257,19 +262,42 @@ final class HubChainService: @unchecked Sendable {
 
     private var queues: [String: Task<Void, Never>] = [:]
     private var inFlight: [String: Task<Status, Error>] = [:]
+    /// How to cancel each piece of chain work still queued or running.
+    private var running: [UUID: @Sendable () -> Void] = [:]
+
+    /// Stop all chain work and forget every hub, when the identity is removed (#4295). The
+    /// chains name every member of each hub: work that lands after this must not store one
+    /// again. Every store checks for cancellation under `lock`, so once this returns none can.
+    func reset() {
+        lock.withLock {
+            running.values.forEach { $0() }
+            running = [:]
+            queues = [:]
+            inFlight = [:]
+            statuses = [:]
+            restoreHolds = []
+            verifiedStates = [:]
+            resubmits = [:]
+        }
+        groupKeys.forgetIdentity()
+    }
 
     /// Run `step` after everything already queued for `hubId`: a verification
     /// and every append that moves the anchor are one critical section per hub.
     private func serialised<T: Sendable>(_ hubId: String, _ step: @escaping @Sendable () async throws -> T) async throws -> T {
+        let id = UUID()
         let task: Task<T, Error> = lock.withLock {
             let prior = queues[hubId]
             let task = Task<T, Error> {
                 await prior?.value
+                try Task.checkCancellation()
                 return try await step()
             }
+            running[id] = { task.cancel() }
             queues[hubId] = Task { _ = try? await task.value }
             return task
         }
+        defer { lock.withLock { running[id] = nil } }
         return try await task.value
     }
 
@@ -502,7 +530,10 @@ final class HubChainService: @unchecked Sendable {
             }
             let head = Head(seq: verified.head.seq, hash: verified.head.hash)
             try rememberVerified(hubId: hubId, links: links, head: head, userChains: known.chains)
-            lock.withLock { verifiedStates[hubId] = verified }
+            try lock.withLock {
+                try Task.checkCancellation()
+                verifiedStates[hubId] = verified
+            }
             // The keyring follows every verification: a new epoch is adopted on the
             // chain event, not at the next unlock (#2831). A key failure is logged and
             // retried on the next verification; it never turns a verified chain into a
@@ -580,7 +611,7 @@ final class HubChainService: @unchecked Sendable {
                   let resubmit = object["resubmit"] as? [Any] else {
                 return record(hubId, .refused(code: "chain_hub_mismatch", detail: "the held chain is hub \(behind.verified.hub)'s"))
             }
-            lock.withLock { resubmits[hubId] = resubmit }
+            lock.withLock { if !Task.isCancelled { resubmits[hubId] = resubmit } }
             return record(hubId, .behind(servedSeq: behind.servedHead.seq, missing: resubmit.count))
         } catch is DecodingError {
             return record(hubId, .refused(code: "invalid_input", detail: "unreadable crate answer"))

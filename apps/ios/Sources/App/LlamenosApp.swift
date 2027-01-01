@@ -191,6 +191,18 @@ struct LlamenosApp: App {
                 Button(NSLocalizedString("common_ok", comment: "OK")) {}
                     .accessibilityIdentifier("wipe-incomplete-notice-ok")
             }
+            // The PIN limit, or a wipe still owed, removed the identity: the PIN screen is gone,
+            // so the signed-out screen says why (#4295).
+            .alert(
+                Text(appState.wipeNotice ?? ""),
+                isPresented: Binding(
+                    get: { appState.wipeNotice != nil },
+                    set: { if !$0 { appState.wipeNotice = nil } }
+                )
+            ) {
+                Button(NSLocalizedString("common_ok", comment: "OK")) {}
+                    .accessibilityIdentifier("identity-wiped-notice-ok")
+            }
             .environment(pressHold)
             .background(PressHoldInstaller(pressHold: pressHold))
         }

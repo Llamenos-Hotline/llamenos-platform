@@ -157,6 +157,13 @@ final class GroupKeysService: @unchecked Sendable {
         }
     }
 
+    /// Forget everything ``reset()`` does, and the grants still to be stored: their record
+    /// goes with the identity, where a lock keeps both.
+    func forgetIdentity() {
+        reset()
+        lock.withLock { awaiting.removeAll() }
+    }
+
     /// One recipient the crate could not grant an epoch to, and why (`unreachable` in the
     /// crate's `pendingGrants` and `rotateGroup` answers, #1105). `user` is empty for the
     /// escrow key. `no_device_key`: the member has no device that supports the current

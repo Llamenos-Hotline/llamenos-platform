@@ -200,7 +200,7 @@ enum VersionStatus: Equatable {
 // MARK: - App Config Response
 
 /// Response from `GET /api/config` — only the fields the client reads before login:
-/// version compatibility and the relay endpoint.
+/// version compatibility, the relay endpoint and the server's signing key.
 struct AppConfig: Decodable {
     let hotlineName: String
     let apiVersion: Int
@@ -209,6 +209,9 @@ struct AppConfig: Decodable {
     /// May be a path relative to the hub URL or an absolute URL. `nil` when the server
     /// has no relay configured.
     let wsRelayUrl: String?
+    /// The server's Ed25519 public key (hex), which its remote wipes are signed with. `nil`
+    /// when the server has no signing key configured: no remote wipe can be verified then.
+    let serverPubkey: String?
 }
 
 // MARK: - Recovery Group Response Types
@@ -435,8 +438,9 @@ final class APIService: @unchecked Sendable {
         bootstrapSession.finishTasksAndInvalidate()
     }
 
-    /// Set or update the hub base URL.
-    func configure(baseURL: URL) {
+    /// Set or update the hub base URL, or clear it once the identity that used it is gone:
+    /// with none, every request fails before it is sent.
+    func configure(baseURL: URL?) {
         self.baseURL = baseURL
     }
 
