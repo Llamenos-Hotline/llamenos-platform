@@ -104,6 +104,7 @@ struct LlamenosApp: App {
 
                             #if UI_TESTING
                             TestLateBanner()
+                            TestLinkField { handleDeepLink($0) }
                             #endif
                         }
                         .holdHeightWhilePressed()
