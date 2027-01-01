@@ -35,24 +35,44 @@ final class ContactsViewModel {
     /// The hub the rows were read from: another hub's are never shown under this one (#4309).
     private var loadedHubId: String?
 
+    /// One read of the list. Only the newest may write it, and only while its hub is browsed.
+    private struct ListRead {
+        let hubId: String?
+        let generation: Int
+    }
+
+    @ObservationIgnored private var generation = 0
+
     init(apiService: APIService) {
         self.apiService = apiService
     }
 
-    // MARK: - Load Contacts
-
-    func loadContacts() async {
+    /// Starts a read, dropping the rows of any other hub first.
+    private func beginRead() -> ListRead {
         let hubId = apiService.activeHubId
         if hubId != loadedHubId {
             loadedHubId = hubId
             contacts = []
             total = 0
             currentPage = 1
-        } else if isLoading {
-            return
         }
+        generation += 1
         isLoading = true
         errorMessage = nil
+        return ListRead(hubId: hubId, generation: generation)
+    }
+
+    /// Whether `read` may still write the list. When not, the read that replaced it, or the
+    /// reload a hub change starts, owns the list and the spinner.
+    private func isCurrent(_ read: ListRead) -> Bool {
+        read.generation == generation && read.hubId == apiService.activeHubId
+    }
+
+    // MARK: - Load Contacts
+
+    func loadContacts() async {
+        if isLoading, apiService.activeHubId == loadedHubId { return }
+        let listRead = beginRead()
 
         do {
             var path = "/api/contacts?page=1&limit=50"
@@ -62,13 +82,12 @@ final class ContactsViewModel {
             }
             // No hub is no contacts — never the last hub's (#2461, #2478).
             let read = try await apiService.getHubOwned(path, as: ContactTimelineListResponse.self)
-            // A read for a hub browsed since owns the list and the spinner.
-            guard hubId == apiService.activeHubId else { return }
+            guard isCurrent(listRead) else { return }
             contacts = read.rows(\.contacts)
             total = read.response.map { Int($0.total) } ?? 0
             currentPage = 1
         } catch {
-            guard hubId == apiService.activeHubId else { return }
+            guard isCurrent(listRead) else { return }
             if contacts.isEmpty {
                 errorMessage = error.localizedDescription
             }
@@ -80,8 +99,9 @@ final class ContactsViewModel {
     // MARK: - Load More (Pagination)
 
     func loadMore() async {
-        guard hasMore, !isLoading else { return }
-        isLoading = true
+        // The next page of what is on screen: never the browsed hub's page under another's rows.
+        guard hasMore, !isLoading, apiService.activeHubId == loadedHubId else { return }
+        let listRead = beginRead()
 
         let nextPage = currentPage + 1
         do {
@@ -94,11 +114,13 @@ final class ContactsViewModel {
                 method: "GET",
                 path: path
             )
+            guard isCurrent(listRead) else { return }
             contacts.append(contentsOf: response.contacts)
             total = Int(response.total)
             currentPage = nextPage
         } catch {
             // Silently fail for pagination
+            guard isCurrent(listRead) else { return }
         }
 
         isLoading = false
@@ -114,16 +136,17 @@ final class ContactsViewModel {
     /// held only as a hash, which is in every list row, so the search reads the
     /// whole list and matches the start of the hash here.
     func search() async {
-        isLoading = true
-        errorMessage = nil
+        let listRead = beginRead()
 
         do {
-            let all = try await fetchAllContacts()
+            let all = try await fetchAllContacts(for: listRead)
+            guard isCurrent(listRead) else { return }
             let matched = all.filter { $0.matches(searchQuery) }
             contacts = matched
             total = matched.count
             currentPage = 1
         } catch {
+            guard isCurrent(listRead) else { return }
             if contacts.isEmpty {
                 errorMessage = error.localizedDescription
             }
@@ -136,7 +159,8 @@ final class ContactsViewModel {
     ///
     /// Each contact once: the server appends the contacts known only from
     /// conversations to every page of the list, so pages overlap.
-    private func fetchAllContacts() async throws -> [SharedContactTimelineListResponseContact] {
+    /// Stops once `listRead` is out of date, so one search never mixes two hubs' pages.
+    private func fetchAllContacts(for listRead: ListRead) async throws -> [SharedContactTimelineListResponseContact] {
         let pageSize = 200
         var all: [SharedContactTimelineListResponseContact] = []
         var seen = Set<String>()
@@ -151,6 +175,7 @@ final class ContactsViewModel {
             guard let response = try await apiService.getHubOwned(path, as: ContactTimelineListResponse.self).response else {
                 return []
             }
+            guard isCurrent(listRead) else { throw CancellationError() }
             let fresh = response.contacts.filter { seen.insert($0.contactHash).inserted }
             all.append(contentsOf: fresh)
             if fresh.isEmpty || Double(all.count) >= response.total { return all }

@@ -139,6 +139,12 @@ struct TelephonySettingsView: View {
             )
         } header: {
             Text(NSLocalizedString("admin_telephony_credentials_header", comment: "Credentials"))
+        } footer: {
+            if !viewModel.canSaveTelephony {
+                Text(NSLocalizedString("admin_telephony_twilio_only", comment: "This screen can only save Twilio"))
+                    .font(.brand(.caption))
+                    .accessibilityIdentifier("telephony-twilio-only")
+            }
         }
     }
 
@@ -187,7 +193,7 @@ struct TelephonySettingsView: View {
                     Spacer()
                 }
             }
-            .disabled(viewModel.isSavingTelephony)
+            .disabled(viewModel.isSavingTelephony || !viewModel.canSaveTelephony)
             .accessibilityIdentifier("telephony-save-button")
         }
     }

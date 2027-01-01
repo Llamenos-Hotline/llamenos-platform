@@ -103,6 +103,11 @@ final class AdminSettingsUITests: BaseUITest {
     func testTelephonySaveStoresTheProvider() throws {
         try openAdminScreen("admin-telephony-settings", renderedWhenLoaded: "telephony-phone-number")
 
+        // A save replaces the whole credential set, so the screen saves only with both filled in.
+        try replaceFieldText("telephony-account-sid", with: "ACuitest")
+        let token = scrollToVisible("telephony-auth-token")
+        typeText("uitesttoken", into: token)
+
         // A value the server cannot already be holding, so a save that quietly
         // does nothing cannot satisfy the assertion below. Digits only: the
         // field carries `.phonePad`, and a leading "+" is not reliably typeable

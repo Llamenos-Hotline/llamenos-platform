@@ -10,6 +10,8 @@ private final class ContactsStubURLProtocol: URLProtocol {
     private static let lock = NSLock()
     private static var responses: [String: String] = [:]
     private static var seen: [String] = []
+    private static var holds: [String: () -> Void] = [:]
+    private static var held: [String: () -> Void] = [:]
 
     /// Keys are `"METHOD /path"` or `"METHOD /path?query"`; the query form wins.
     static func reset(responses: [String: String]) {
@@ -17,6 +19,23 @@ private final class ContactsStubURLProtocol: URLProtocol {
         defer { lock.unlock() }
         self.responses = responses
         seen = []
+        holds = [:]
+        held = [:]
+    }
+
+    /// Leave `request` unanswered until ``release(_:)``; `onArrival` runs once it is in flight.
+    static func hold(_ request: String, onArrival: @escaping () -> Void) {
+        lock.lock()
+        defer { lock.unlock() }
+        holds[request] = onArrival
+    }
+
+    /// Answer the held `request` now.
+    static func release(_ request: String) {
+        lock.lock()
+        let answer = held.removeValue(forKey: request)
+        lock.unlock()
+        answer?()
     }
 
     /// Every request the client made, as `"METHOD /path?query"`.
@@ -36,11 +55,18 @@ private final class ContactsStubURLProtocol: URLProtocol {
         let method = request.httpMethod ?? "GET"
         let path = request.url?.path ?? ""
         let query = request.url?.query.map { "?\($0)" } ?? ""
+        let key = "\(method) \(path)\(query)"
         Self.lock.lock()
-        Self.seen.append("\(method) \(path)\(query)")
-        let body = Self.responses["\(method) \(path)\(query)"] ?? Self.responses["\(method) \(path)"]
+        Self.seen.append(key)
+        let body = Self.responses[key] ?? Self.responses["\(method) \(path)"]
+        let onArrival = Self.holds.removeValue(forKey: key)
+        if onArrival != nil { Self.held[key] = { self.answer(body) } }
         Self.lock.unlock()
 
+        if let onArrival { onArrival() } else { answer(body) }
+    }
+
+    private func answer(_ body: String?) {
         let response = HTTPURLResponse(
             url: request.url!,
             statusCode: body == nil ? 404 : 200,
@@ -59,11 +85,10 @@ private final class ContactsStubURLProtocol: URLProtocol {
 final class ContactsViewModelTests: XCTestCase {
     private let hubId = "hub-contacts-001"
 
-    private func makeAPI(responses: [String: String]) throws -> APIService {
+    private func makeAPI(responses: [String: String], hubContext: HubContext = HubContext()) throws -> APIService {
         ContactsStubURLProtocol.reset(responses: responses)
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [ContactsStubURLProtocol.self]
-        let hubContext = HubContext()
         hubContext.setActiveHub(hubId)
         addTeardownBlock { UserDefaults.standard.removeObject(forKey: "activeHubId") }
         let api = APIService(
@@ -113,6 +138,78 @@ final class ContactsViewModelTests: XCTestCase {
 
         XCTAssertTrue(viewModel.contacts.isEmpty)
         XCTAssertNotNil(viewModel.errorMessage)
+    }
+
+    /// Hub A's second page, answered after hub B's list is on screen, is not added to it (#4347).
+    func testAPageAnsweredAfterAHubChangeIsNotAddedToTheNextHubsList() async throws {
+        let page2 = "GET /api/hubs/\(hubId)/contacts?page=2&limit=50"
+        let hubContext = HubContext()
+        let viewModel = ContactsViewModel(apiService: try makeAPI(responses: [
+            "GET /api/hubs/\(hubId)/contacts?page=1&limit=50": #"{"contacts":[\#(summaryJSON("aaaa1111"))],"total":2}"#,
+            page2: #"{"contacts":[\#(summaryJSON("aaaa2222"))],"total":2}"#,
+            "GET /api/hubs/hub-other/contacts?page=1&limit=50": #"{"contacts":[\#(summaryJSON("bbbb1111"))],"total":1}"#,
+        ], hubContext: hubContext))
+        await viewModel.loadContacts()
+
+        try await answeredAfterSwitching(hubContext, page2, viewModel) { await viewModel.loadMore() }
+
+        XCTAssertEqual(viewModel.contacts.map(\.contactHash), ["bbbb1111"])
+        XCTAssertEqual(viewModel.total, 1)
+        XCTAssertFalse(viewModel.isLoading)
+    }
+
+    /// A search of hub A, answered after hub B's list is on screen, neither replaces that list
+    /// nor goes on to read hub B's pages as its own (#4347).
+    func testASearchAnsweredAfterAHubChangeLeavesTheNextHubsList() async throws {
+        let searched = "GET /api/hubs/\(hubId)/contacts?page=1&limit=200"
+        let hubContext = HubContext()
+        let viewModel = ContactsViewModel(apiService: try makeAPI(responses: [
+            searched: #"{"contacts":[\#(summaryJSON("aaaa1111"))],"total":2}"#,
+            "GET /api/hubs/hub-other/contacts?page=1&limit=50": #"{"contacts":[\#(summaryJSON("bbbb1111"))],"total":1}"#,
+            "GET /api/hubs/hub-other/contacts?page=2&limit=200": #"{"contacts":[\#(summaryJSON("bbbb2222"))],"total":2}"#,
+        ], hubContext: hubContext))
+
+        try await answeredAfterSwitching(hubContext, searched, viewModel) { await viewModel.search() }
+
+        XCTAssertEqual(viewModel.contacts.map(\.contactHash), ["bbbb1111"])
+        XCTAssertEqual(viewModel.total, 1)
+        XCTAssertFalse(viewModel.isLoading)
+        XCTAssertNil(viewModel.errorMessage)
+        XCTAssertEqual(ContactsStubURLProtocol.requests(), [
+            searched, "GET /api/hubs/hub-other/contacts?page=1&limit=50",
+        ])
+    }
+
+    /// Reaching the end of hub A's rows once hub B is browsed asks for no page of hub B.
+    func testNoPageIsAskedForUnderAnotherHubsRows() async throws {
+        let hubContext = HubContext()
+        let viewModel = ContactsViewModel(apiService: try makeAPI(responses: [
+            "GET /api/hubs/\(hubId)/contacts": #"{"contacts":[\#(summaryJSON("aaaa1111"))],"total":2}"#,
+        ], hubContext: hubContext))
+        await viewModel.loadContacts()
+
+        hubContext.setActiveHub("hub-other")
+        await viewModel.loadMore()
+
+        XCTAssertEqual(ContactsStubURLProtocol.requests(), ["GET /api/hubs/\(hubId)/contacts?page=1&limit=50"])
+    }
+
+    /// Runs `read`, and while `request` is unanswered switches hub and loads that hub's list.
+    private func answeredAfterSwitching(
+        _ hubContext: HubContext, _ request: String, _ viewModel: ContactsViewModel,
+        read: @escaping @MainActor () async -> Void
+    ) async throws {
+        let inFlight = expectation(description: "the request is in flight")
+        ContactsStubURLProtocol.hold(request) { inFlight.fulfill() }
+        let reading = Task { await read() }
+        await fulfillment(of: [inFlight], timeout: 10)
+
+        hubContext.setActiveHub("hub-other")
+        await viewModel.loadContacts()
+        XCTAssertEqual(viewModel.contacts.map(\.contactHash), ["bbbb1111"])
+
+        ContactsStubURLProtocol.release(request)
+        await reading.value
     }
 
     // MARK: - Search

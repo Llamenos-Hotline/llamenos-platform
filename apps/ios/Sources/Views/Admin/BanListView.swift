@@ -26,7 +26,7 @@ struct BanListView: View {
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Button {
-                    viewModel.showAddBanSheet = true
+                    viewModel.openAddBanSheet()
                 } label: {
                     Image(systemName: "plus.circle.fill")
                         .font(.body)
@@ -41,6 +41,10 @@ struct BanListView: View {
         }
         .refreshable {
             await viewModel.loadBans()
+        }
+        .onChange(of: hubContext.browsing) {
+            // A question about the last hub's ban must not be answered in this one.
+            pendingDeletion = nil
         }
         .task(id: hubContext.browsing) {
             await viewModel.loadBans()
@@ -137,9 +141,7 @@ struct BanListView: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button(NSLocalizedString("cancel", comment: "Cancel")) {
-                        viewModel.newBanPhone = ""
-                        viewModel.newBanReason = ""
-                        viewModel.showAddBanSheet = false
+                        viewModel.closeAddBanSheet()
                     }
                     .accessibilityIdentifier("cancel-add-ban")
                 }
@@ -175,7 +177,7 @@ struct BanListView: View {
             ))
         } actions: {
             Button {
-                viewModel.showAddBanSheet = true
+                viewModel.openAddBanSheet()
             } label: {
                 Text(NSLocalizedString("admin_add_first_ban", comment: "Add First Ban"))
             }

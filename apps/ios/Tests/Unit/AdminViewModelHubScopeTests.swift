@@ -10,8 +10,13 @@ final class AdminViewModelHubScopeTests: XCTestCase {
 
     private let server = SettingsServer()
 
+    /// `APIService.hubChain` is weak, as `AppState` owns the service; the test owns it here.
+    private var hubChain: HubChainService?
+
     override func tearDown() {
         MockURLProtocol.reset()
+        if hubChain != nil { KeychainService().delete(key: KeychainKey.hubChainAnchors) }
+        hubChain = nil
         UserDefaults.standard.removeObject(forKey: "activeHubId")
         super.tearDown()
     }
@@ -66,13 +71,78 @@ final class AdminViewModelHubScopeTests: XCTestCase {
         XCTAssertEqual(viewModel.telephonyPhoneNumber, "+15550101")
 
         viewModel.telephonyPhoneNumber = "+15550199"
+        viewModel.telephonyAuthToken = "token-new"
         await viewModel.saveTelephonySettings()
 
         XCTAssertNil(viewModel.errorMessage)
         XCTAssertEqual(server.string("/api/hubs/hub-a/settings/telephony-provider", "phoneNumber"), "+15550199")
+        XCTAssertEqual(server.string("/api/hubs/hub-a/settings/telephony-provider", "accountSid"), "AC-hub")
+        XCTAssertEqual(server.string("/api/hubs/hub-a/settings/telephony-provider", "authToken"), "token-new")
         XCTAssertEqual(server.string("/api/hubs/hub-b/settings/telephony-provider", "phoneNumber"), "+15550102")
         XCTAssertEqual(server.string("/api/settings/telephony-provider", "phoneNumber"), "+15550100")
         XCTAssertFalse(server.paths.contains { $0.hasPrefix("/api/settings/") || $0.hasPrefix("/api/provider-setup") })
+    }
+
+    /// A save replaces the whole credential set, so one this form cannot fill is never sent.
+    func testAProviderTheFormCannotFillIsNeverSaved() async throws {
+        let (viewModel, _) = try makeViewModel(hub: "hub-a")
+        await viewModel.loadTelephonySettings()
+        XCTAssertTrue(viewModel.canSaveTelephony)
+
+        for provider in ProviderInfo.all.map(\.id) where provider != .twilio {
+            viewModel.telephonyProvider = provider
+            XCTAssertFalse(viewModel.canSaveTelephony, "\(provider)")
+            await viewModel.saveTelephonySettings()
+        }
+        viewModel.telephonyProvider = .twilio
+        viewModel.telephonyAuthToken = " "
+        XCTAssertFalse(viewModel.canSaveTelephony)
+        await viewModel.saveTelephonySettings()
+
+        XCTAssertEqual(server.paths, ["/api/hubs/hub-a/settings/telephony-provider"], "only the read was sent")
+        XCTAssertEqual(server.string("/api/hubs/hub-a/settings/telephony-provider", "authToken"), "token-hub")
+    }
+
+    // MARK: - A ban belongs to the hub its sheet was opened in
+
+    /// The hub changes while the reason is being sealed: the ban is still sealed for, and sent
+    /// to, the hub it was written in.
+    func testABanIsSentToTheHubItsReasonWasSealedFor() async throws {
+        let hub = VerifiedHubFixture.hubId
+        let (viewModel, hubContext) = try makeViewModel(hub: hub, verified: true)
+        viewModel.openAddBanSheet()
+        viewModel.newBanPhone = "+15550123"
+        viewModel.newBanReason = "Threats"
+        server.onRequest { path in
+            if path.hasSuffix("/readers") { hubContext.setActiveHub("hub-b") }
+        }
+
+        await viewModel.addBan()
+
+        XCTAssertNil(viewModel.errorMessage)
+        XCTAssertEqual(hubContext.activeHubId, "hub-b", "the hub changed while the reason was being sealed")
+        XCTAssertEqual(server.bans.map(\.path), ["/api/hubs/\(hub)/bans"])
+        XCTAssertNotNil(server.bans.first?.body["encryptedReason"])
+        XCTAssertNil(viewModel.successMessage, "the other hub's ban is not announced in this one")
+    }
+
+    func testAHubChangeClosesTheBanSheetAndNothingIsSentFromIt() async throws {
+        let (viewModel, hubContext) = try makeViewModel(hub: "hub-a")
+        await viewModel.loadBans()
+        viewModel.openAddBanSheet()
+        viewModel.newBanPhone = "+15550123"
+        viewModel.newBanReason = "Threats"
+
+        hubContext.setActiveHub("hub-b")
+        await viewModel.loadBans()
+
+        XCTAssertFalse(viewModel.showAddBanSheet)
+        XCTAssertEqual(viewModel.newBanPhone, "")
+        XCTAssertEqual(viewModel.newBanReason, "")
+
+        viewModel.newBanPhone = "+15550123"
+        await viewModel.addBan()
+        XCTAssertEqual(server.bans.map(\.path), [])
     }
 
     func testMembersAreListedFromTheBrowsedHub() async throws {
@@ -236,7 +306,9 @@ final class AdminViewModelHubScopeTests: XCTestCase {
 
     // MARK: - Helpers
 
-    private func makeViewModel(hub: String) throws -> (AdminViewModel, HubContext) {
+    /// `verified` gives the device keys and the chain of ``VerifiedHubFixture``'s hub, without
+    /// which nothing is sealed.
+    private func makeViewModel(hub: String, verified: Bool = false) throws -> (AdminViewModel, HubContext) {
         UserDefaults.standard.removeObject(forKey: "activeHubId")
         MockURLProtocol.reset()
         MockURLProtocol.requestHandler = { [server] request in
@@ -253,6 +325,15 @@ final class AdminViewModelHubScopeTests: XCTestCase {
             sessionConfiguration: config
         )
         try apiService.configure(hubURLString: "https://hub-scope.test")
+        if verified {
+            _ = try cryptoService.generateDeviceKeys(deviceId: UUID().uuidString, pin: "12345678")
+            server.setAdminReader(try XCTUnwrap(cryptoService.encryptionPubkeyHex))
+            let keychain = KeychainService()
+            keychain.delete(key: KeychainKey.hubChainAnchors)
+            let chain = HubChainService(apiService: apiService, cryptoService: cryptoService, keychainService: keychain)
+            apiService.hubChain = chain
+            hubChain = chain
+        }
         return (AdminViewModel(apiService: apiService, cryptoService: cryptoService), hubContext)
     }
 }
@@ -266,6 +347,9 @@ private final class SettingsServer: @unchecked Sendable {
     private var documents: [String: [String: Any]] = [:]
     private var seen: [String] = []
     private var refused: Set<String> = []
+    private var adminReader = ""
+    private var postedBans: [(path: String, body: [String: Any])] = []
+    private var observer: ((String) -> Void)?
 
     init() {
         let scopes: [(prefix: String, call: Int, spam: Int, language: String, number: String)] = [
@@ -280,11 +364,22 @@ private final class SettingsServer: @unchecked Sendable {
                 "voiceCaptchaEnabled": false, "overLimitAction": "reject",
             ]
             documents["\(scope.prefix)/ivr-languages"] = ["enabledLanguages": [scope.language]]
-            documents["\(scope.prefix)/telephony-provider"] = ["type": "twilio", "phoneNumber": scope.number]
+            documents["\(scope.prefix)/telephony-provider"] = [
+                "type": "twilio", "phoneNumber": scope.number, "accountSid": "AC-hub", "authToken": "token-hub",
+            ]
         }
     }
 
     var paths: [String] { lock.withLock { seen } }
+
+    /// Every ban posted: where to, and its body.
+    var bans: [(path: String, body: [String: Any])] { lock.withLock { postedBans } }
+
+    /// Run `observer` with each request's path before it is answered.
+    func onRequest(_ observer: @escaping (String) -> Void) { lock.withLock { self.observer = observer } }
+
+    /// The one admin able to read what is sealed in any hub.
+    func setAdminReader(_ pubkey: String) { lock.withLock { adminReader = pubkey } }
 
     /// Refuse these methods from now on, as the server refuses a caller without the permission.
     func refuse(methods: Set<String> = ["GET", "POST", "PATCH", "PUT", "DELETE"]) {
@@ -296,6 +391,7 @@ private final class SettingsServer: @unchecked Sendable {
     func strings(_ path: String, _ key: String) -> [String]? { lock.withLock { documents[path]?[key] as? [String] } }
 
     func answer(_ request: URLRequest, body: Data?) -> (Int, Data) {
+        lock.withLock { observer }?(request.url?.path ?? "")
         lock.lock()
         defer { lock.unlock() }
         let method = request.httpMethod ?? "GET"
@@ -309,8 +405,24 @@ private final class SettingsServer: @unchecked Sendable {
             let target = path == "/api/provider-setup/configure"
                 ? "/api/settings/telephony-provider"
                 : path.replacingOccurrences(of: "/provider-setup/configure", with: "/settings/telephony-provider")
-            documents[target]?["phoneNumber"] = sent["phoneNumber"]
+            // `ProviderSetupService.configure` replaces the whole stored set, never merging.
+            var stored = sent["credentials"] as? [String: Any] ?? [:]
+            stored["type"] = sent["provider"]
+            stored["phoneNumber"] = sent["phoneNumber"]
+            documents[target] = stored
             return (200, Data(#"{"ok":true}"#.utf8))
+        }
+        if path.hasSuffix("/bans"), method == "POST" {
+            postedBans.append((path, sent))
+            return (200, Data(#"{"ban":{}}"#.utf8))
+        }
+        if path.hasSuffix("/readers") { return json(["hubId": hub(of: path), "purpose": "admin", "recipients": [adminReader]]) }
+        if path == "/api/hubs/\(VerifiedHubFixture.hubId)/chain" {
+            return json(["links": VerifiedHubFixture.links, "hasMore": false])
+        }
+        if path.hasPrefix("/api/users/"), path.hasSuffix("/sigchain") {
+            let links = VerifiedHubFixture.userChain(String(path.split(separator: "/")[2]))
+            return json(["links": links.map(servedSigchainRecord)])
         }
         if path.hasSuffix("/identity/members") { return (200, Data(#"{"members":[]}"#.utf8)) }
         if path.hasSuffix("/bans"), method == "GET" {
@@ -326,6 +438,12 @@ private final class SettingsServer: @unchecked Sendable {
             document.merge(sent) { _, new in new }
             documents[path] = document
         }
-        return (200, (try? JSONSerialization.data(withJSONObject: document)) ?? Data())
+        return json(document)
     }
+
+    private func json(_ object: [String: Any]) -> (Int, Data) {
+        (200, (try? JSONSerialization.data(withJSONObject: object)) ?? Data())
+    }
+
+    private func hub(of path: String) -> String { String(path.split(separator: "/")[2]) }
 }

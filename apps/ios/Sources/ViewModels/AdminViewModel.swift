@@ -104,6 +104,9 @@ final class AdminViewModel {
     /// Whether the add ban sheet is showing.
     var showAddBanSheet: Bool = false
 
+    /// The hub the add ban sheet was opened in: the one its ban is sealed for and sent to.
+    private var newBanHubId: String?
+
     /// Input for new ban identifier hash.
     var newBanPhone: String = ""
 
@@ -201,6 +204,15 @@ final class AdminViewModel {
     var telephonyAccountSid: String = ""
     var telephonyAuthToken: String = ""
     var telephonyPhoneNumber: String = ""
+
+    /// A save replaces every credential the hub has stored, and this form holds only Twilio's
+    /// two. Any other provider, or one left blank, would be saved with credentials missing.
+    var canSaveTelephony: Bool {
+        telephonyProvider == .twilio
+            && ![telephonyAccountSid, telephonyAuthToken].contains {
+                $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            }
+    }
 
     /// The read of the browsed hub's telephony provider.
     private(set) var telephonyLoad = ScreenLoad()
@@ -525,9 +537,26 @@ final class AdminViewModel {
 
     // MARK: - Bans
 
+    /// Open the add ban sheet for the browsed hub.
+    func openAddBanSheet() {
+        newBanHubId = apiService.activeHubId
+        showAddBanSheet = true
+    }
+
+    /// Close the add ban sheet and forget what was typed in it.
+    func closeAddBanSheet() {
+        newBanPhone = ""
+        newBanReason = ""
+        newBanHubId = nil
+        showAddBanSheet = false
+    }
+
     /// Load the ban list from the API.
     func loadBans() async {
-        await read(\.bansLoad, hubOwned: true, clear: { bans = [] }, fetch: {
+        await read(\.bansLoad, hubOwned: true, clear: {
+            bans = []
+            closeAddBanSheet()
+        }, fetch: {
             try await apiService.request(
                 method: "GET",
                 path: apiService.activeHubPath("/api/bans")
@@ -539,8 +568,9 @@ final class AdminViewModel {
         })
     }
 
-    /// Add a new ban entry. The reason, when there is one, is sealed in Rust to this
-    /// device and the hub's admins; the server only ever sees ciphertext (#2191).
+    /// Add a new ban entry to the hub the sheet was opened in, which need not be the one browsed
+    /// by the time the reason is sealed (#4309). The reason, when there is one, is sealed in Rust
+    /// to this device and the hub's admins; the server only ever sees ciphertext (#2191).
     func addBan() async {
         let phone = newBanPhone.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !phone.isEmpty else {
@@ -550,28 +580,32 @@ final class AdminViewModel {
 
         errorMessage = nil
         successMessage = nil
+        guard showAddBanSheet else { return }
+        let openedIn = newBanHubId
 
         do {
+            guard let hubId = openedIn else { throw APIError.noActiveHub }
             let apiService = self.apiService
             let sealed = try await BanReason.seal(newBanReason, crypto: cryptoService) {
-                try await HubAdminReaders.resolve(apiService: apiService)
+                try await HubAdminReaders.resolve(apiService: apiService, hubId: hubId)
             }
             let request = CreateBanBody(encryptedReason: sealed, phone: phone)
             try await apiService.request(
                 method: "POST",
-                path: apiService.activeHubPath("/api/bans"),
+                path: APIService.hubPath(hubId, "/api/bans"),
                 wireBody: request
             )
+            // The ban is the other hub's: nothing about it is said, or closed, under this one.
+            guard hubId == apiService.activeHubId else { return }
 
             let generator = UINotificationFeedbackGenerator()
             generator.notificationOccurred(.success)
 
-            newBanPhone = ""
-            newBanReason = ""
-            showAddBanSheet = false
+            closeAddBanSheet()
             successMessage = NSLocalizedString("admin_ban_added", comment: "Ban entry added")
             await loadBans()
         } catch {
+            guard openedIn == apiService.activeHubId else { return }
             errorMessage = error.localizedDescription
         }
     }
@@ -999,12 +1033,12 @@ final class AdminViewModel {
     /// The route answers `{ ok: true }` rather than the stored provider, so the
     /// screen re-reads it and shows what the server actually holds — which for
     /// this screen is the only way to see that a credential was accepted.
+    ///
+    /// It replaces the whole stored set, so nothing is sent unless ``canSaveTelephony``.
     func saveTelephonySettings() async {
-        var credentials: [String: String] = [:]
-        if !telephonyAccountSid.isEmpty { credentials["accountSid"] = telephonyAccountSid }
-        if !telephonyAuthToken.isEmpty { credentials["authToken"] = telephonyAuthToken }
+        guard canSaveTelephony else { return }
         let body = ConfigureProviderRequest(
-            credentials: credentials.isEmpty ? nil : credentials,
+            credentials: ["accountSid": telephonyAccountSid, "authToken": telephonyAuthToken],
             hubID: nil,
             phoneNumber: telephonyPhoneNumber.isEmpty ? nil : telephonyPhoneNumber,
             phoneNumbers: nil,

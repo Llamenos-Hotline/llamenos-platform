@@ -79,6 +79,7 @@ final class TriageViewModel {
         if hubId != loadedHubId {
             loadedHubId = hubId
             reports = []
+            reportTypes = []
             total = 0
         } else if isLoading {
             return
@@ -118,8 +119,10 @@ final class TriageViewModel {
     }
 
     private func fetchReportTypes() async {
+        let hubId = apiService.activeHubId
         do {
             let types = try await apiService.fetchCmsReportTypes()
+            guard hubId == apiService.activeHubId else { return }
             reportTypes = types
         } catch {
             // Report types are optional
