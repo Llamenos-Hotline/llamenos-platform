@@ -79,6 +79,14 @@ class IncomingCallNotifier @Inject constructor(
         notificationManager().cancel(NOTIFICATION_ID_INCOMING_CALL)
     }
 
+    /**
+     * Take down every notification this app shows, the ones `PushService` posted included: the
+     * identity they were for is being removed (#4295).
+     */
+    fun cancelAll() {
+        notificationManager().cancelAll()
+    }
+
     private fun notificationManager(): NotificationManager =
         context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
 

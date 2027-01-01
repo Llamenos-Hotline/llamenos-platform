@@ -2,6 +2,31 @@ import Foundation
 import XCTest
 @testable import Llamenos
 
+// MARK: - HeldFailureURLProtocol
+
+/// Holds the one request it gets, then fails it as a lost connection when told to.
+/// Registered per-session (protocolClasses), never globally.
+private final class HeldFailureURLProtocol: URLProtocol {
+    private static let lock = NSLock()
+    private static var held: HeldFailureURLProtocol?
+
+    static var isHolding: Bool { lock.withLock { held != nil } }
+
+    static func failHeldRequest() {
+        let request = lock.withLock { () -> HeldFailureURLProtocol? in
+            defer { held = nil }
+            return held
+        }
+        guard let request else { return }
+        request.client?.urlProtocol(request, didFailWithError: URLError(.networkConnectionLost))
+    }
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() { Self.lock.withLock { Self.held = self } }
+    override func stopLoading() {}
+}
+
 /// `@MainActor`: `OfflineQueue` is main-actor isolated (#1920 audit).
 @MainActor
 final class OfflineQueueTests: XCTestCase {
@@ -33,6 +58,46 @@ final class OfflineQueueTests: XCTestCase {
         crypto = nil
         deviceKeys = nil
         super.tearDown()
+    }
+
+    // MARK: - A write that fails after its identity was removed (#4295)
+
+    private static let hub = URL(string: "https://offline-queue.test")!
+
+    /// Send a write that fails on the network only after `meanwhile` has run.
+    private func failAWrite(after meanwhile: (APIService) -> Void) async {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [HeldFailureURLProtocol.self]
+        let api = APIService(cryptoService: CryptoService(), hubContext: HubContext(), sessionConfiguration: config)
+        api.configure(baseURL: Self.hub)
+        api.offlineQueue = queue
+        let write = Task {
+            let _: [String: String] = try await api.request(method: "POST", path: "/api/hubs/1/notes", body: ["a": "b"])
+        }
+        let sent = await waitForCondition { HeldFailureURLProtocol.isHolding }
+        XCTAssertTrue(sent, "the write is on its way")
+
+        meanwhile(api)
+        HeldFailureURLProtocol.failHeldRequest()
+
+        if case .success = await write.result { XCTFail("the write must fail") }
+    }
+
+    func testAWriteThatFailsOnTheNetworkIsQueued() async {
+        await failAWrite { _ in }
+
+        XCTAssertEqual(queue.getQueue().map(\.path), ["/api/hubs/1/notes"])
+    }
+
+    /// Queued now, it would be replayed as the next identity, which may use the same hub.
+    func testAWriteThatFailsAfterItsIdentityWasRemovedIsNotQueued() async {
+        await failAWrite { api in
+            api.configure(baseURL: nil)
+            api.configure(baseURL: Self.hub)
+        }
+
+        XCTAssertEqual(queue.getQueue().map(\.path), [])
+        XCTAssertEqual(queue.pendingCount, 0)
     }
 
     // MARK: - classifyOperation
