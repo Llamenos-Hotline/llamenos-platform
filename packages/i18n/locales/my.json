@@ -2381,6 +2381,7 @@
     "telephonyProviderHeader": "Voice Provider",
     "telephonySave": "Save Telephony Settings",
     "telephonySaved": "Telephony settings saved",
+    "telephonyTwilioOnly": "ဤဖန်သားပြင်တွင် Account SID နှင့် Auth Token နှစ်ခုလုံး ဖြည့်ထားသော Twilio ကိုသာ သိမ်းနိုင်သည်။ အခြားဝန်ဆောင်မှုပေးသူများအတွက် Provider Setup ကို အသုံးပြုပါ။",
     "totalMembers": "{{count}} total members",
     "transcriptionEnabledDesc": "Automatically transcribe calls using on-device Whisper",
     "transcriptionOptout": "Allow Volunteer Opt-Out",

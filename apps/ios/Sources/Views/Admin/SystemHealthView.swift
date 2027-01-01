@@ -10,9 +10,11 @@ struct SystemHealthView: View {
 
     var body: some View {
         ScrollView {
-            if viewModel.isLoadingHealth && viewModel.systemHealth == nil {
+            if viewModel.healthLoad.isLoading && viewModel.systemHealth == nil {
                 loadingState
             } else if let health = viewModel.systemHealth {
+                LoadFailureSection(message: viewModel.healthLoad.failure) { await viewModel.loadSystemHealth() }
+                    .padding(.horizontal)
                 healthGrid(health)
             } else {
                 errorState
@@ -29,7 +31,7 @@ struct SystemHealthView: View {
                         .font(.body)
                         .foregroundStyle(Color.brandPrimary)
                 }
-                .disabled(viewModel.isLoadingHealth)
+                .disabled(viewModel.healthLoad.isLoading)
                 .accessibilityIdentifier("health-refresh-button")
                 .accessibilityLabel(NSLocalizedString("admin_health_refresh", comment: "Refresh"))
             }
@@ -186,7 +188,7 @@ struct SystemHealthView: View {
                 systemImage: "exclamationmark.triangle"
             )
         } description: {
-            if let error = viewModel.errorMessage {
+            if let error = viewModel.healthLoad.failure {
                 Text(error)
             } else {
                 Text(NSLocalizedString(

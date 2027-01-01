@@ -7,17 +7,19 @@ import SwiftUI
 ///
 /// The provider list is the generated `SharedProviderType`, so it is exactly
 /// the eight providers `telephonyProviderTypeSchema` accepts. Reading is
-/// `GET /api/settings/telephony-provider` and writing is
-/// `POST /api/provider-setup/configure` — the paths the server mounts and the
-/// desktop client uses. This screen used to read and write
+/// `GET /api/hubs/{id}/settings/telephony-provider` and writing is
+/// `POST /api/hubs/{id}/provider-setup/configure`, the browsed hub's own
+/// routes, as the desktop client uses (#4309). This screen used to read and write
 /// `/api/settings/telephony`, which answers 404 on every verb, over a
 /// hand-written type matching neither the read nor the write shape (#1724).
 struct TelephonySettingsView: View {
     @Bindable var viewModel: AdminViewModel
+    @Environment(HubContext.self) private var hubContext
 
     var body: some View {
         Form {
-            if viewModel.isLoadingTelephony {
+            switch viewModel.telephonyLoad.formPhase {
+            case .loading, .empty:
                 Section {
                     HStack {
                         Spacer()
@@ -25,7 +27,11 @@ struct TelephonySettingsView: View {
                         Spacer()
                     }
                 }
-            } else {
+            case .failed(let message):
+                LoadFailureSection(message: message) { await viewModel.loadTelephonySettings() }
+            case .content:
+                LoadFailureSection(message: viewModel.telephonyLoad.failure) { await viewModel.loadTelephonySettings() }
+
                 providerSection
                 credentialsSection
                 saveSection
@@ -51,7 +57,8 @@ struct TelephonySettingsView: View {
         }
         .navigationTitle(NSLocalizedString("admin_telephony_settings", comment: "Telephony"))
         .navigationBarTitleDisplayMode(.inline)
-        .task {
+        .task(id: hubContext.browsing) {
+            viewModel.clearActionMessages()
             await viewModel.loadTelephonySettings()
         }
         .accessibilityIdentifier("telephony-settings-view")
@@ -132,6 +139,12 @@ struct TelephonySettingsView: View {
             )
         } header: {
             Text(NSLocalizedString("admin_telephony_credentials_header", comment: "Credentials"))
+        } footer: {
+            if !viewModel.canSaveTelephony {
+                Text(NSLocalizedString("admin_telephony_twilio_only", comment: "This screen can only save Twilio"))
+                    .font(.brand(.caption))
+                    .accessibilityIdentifier("telephony-twilio-only")
+            }
         }
     }
 
@@ -180,7 +193,7 @@ struct TelephonySettingsView: View {
                     Spacer()
                 }
             }
-            .disabled(viewModel.isSavingTelephony)
+            .disabled(viewModel.isSavingTelephony || !viewModel.canSaveTelephony)
             .accessibilityIdentifier("telephony-save-button")
         }
     }

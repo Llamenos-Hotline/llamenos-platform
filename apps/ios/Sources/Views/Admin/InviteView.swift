@@ -10,14 +10,18 @@ struct InviteView: View {
 
     var body: some View {
         ZStack {
-            if viewModel.isLoadingInvites && viewModel.invites.isEmpty {
+            switch viewModel.invitesPhase {
+            case .loading:
                 loadingState
-            } else if viewModel.invites.isEmpty && viewModel.pendingReviews.isEmpty {
+            case .failed(let message):
+                LoadFailedView(message: message) { await reload() }
+            case .empty:
                 emptyState
-            } else {
+            case .content:
                 inviteList
             }
         }
+        .actionFailureAlert($viewModel.errorMessage, isSuppressed: viewModel.showCreateInviteSheet)
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Button {
@@ -31,12 +35,11 @@ struct InviteView: View {
                 .accessibilityLabel(NSLocalizedString("admin_create_invite", comment: "Create Invite"))
             }
         }
-        .sheet(isPresented: $viewModel.showCreateInviteSheet) {
+        .sheet(isPresented: $viewModel.showCreateInviteSheet, onDismiss: { viewModel.errorMessage = nil }) {
             createInviteSheet
         }
         .refreshable {
-            viewModel.isLoadingInvites = false
-            await viewModel.loadInvites()
+            await reload()
         }
         .task(id: hubContext.browsing) {
             await viewModel.loadInvites()
@@ -51,10 +54,17 @@ struct InviteView: View {
         }
     }
 
+    private func reload() async {
+        await viewModel.loadInvites()
+        await viewModel.loadPendingReviews()
+    }
+
     // MARK: - Invite List
 
     private var inviteList: some View {
         List {
+            LoadFailureSection(message: viewModel.invitesLoad.failure) { await reload() }
+
             pendingMembersSection
 
             // Active invites
@@ -118,7 +128,9 @@ struct InviteView: View {
     /// signed can be approved; one with no valid inviter signature can only be rejected.
     @ViewBuilder
     private var pendingMembersSection: some View {
-        if !viewModel.pendingReviews.isEmpty {
+        LoadFailureSection(message: viewModel.pendingLoadError) { await viewModel.loadPendingReviews() }
+
+        if !viewModel.pendingReviews.isEmpty || viewModel.pendingError != nil {
             Section {
                 ForEach(viewModel.pendingReviews, id: \.member.pubkey) { review in
                     PendingMemberRow(

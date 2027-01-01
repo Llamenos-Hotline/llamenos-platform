@@ -7,6 +7,8 @@ struct CustomFieldEditView: View {
 
     let field: CustomFieldsBodyField?
     let existingCount: Int
+    /// Why the last save was refused; the editor stays open with what was typed.
+    let saveError: String?
     let onSave: (CustomFieldsBodyField) async -> Void
 
     @State private var label: String = ""
@@ -31,6 +33,15 @@ struct CustomFieldEditView: View {
     var body: some View {
         NavigationStack {
             Form {
+                if let saveError {
+                    Section {
+                        Text(saveError)
+                            .font(.brand(.footnote))
+                            .foregroundStyle(Color.brandDestructive)
+                            .accessibilityIdentifier("field-save-error")
+                    }
+                }
+
                 // Label
                 Section {
                     TextField(

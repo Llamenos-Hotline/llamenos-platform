@@ -14,10 +14,12 @@ import SwiftUI
 /// Save button posted to a route that answered 404 (#1717).
 struct CallSettingsView: View {
     @Bindable var viewModel: AdminViewModel
+    @Environment(HubContext.self) private var hubContext
 
     var body: some View {
         Form {
-            if viewModel.isLoadingCallSettings {
+            switch viewModel.callSettingsLoad.formPhase {
+            case .loading, .empty:
                 Section {
                     HStack {
                         Spacer()
@@ -25,7 +27,11 @@ struct CallSettingsView: View {
                         Spacer()
                     }
                 }
-            } else {
+            case .failed(let message):
+                LoadFailureSection(message: message) { await viewModel.loadCallSettings() }
+            case .content:
+                LoadFailureSection(message: viewModel.callSettingsLoad.failure) { await viewModel.loadCallSettings() }
+
                 queueTimeoutSection
                 voicemailMaxSection
                 saveSection
@@ -51,7 +57,8 @@ struct CallSettingsView: View {
         }
         .navigationTitle(NSLocalizedString("admin_call_settings", comment: "Call Settings"))
         .navigationBarTitleDisplayMode(.inline)
-        .task {
+        .task(id: hubContext.browsing) {
+            viewModel.clearActionMessages()
             await viewModel.loadCallSettings()
         }
         .accessibilityIdentifier("call-settings-view")

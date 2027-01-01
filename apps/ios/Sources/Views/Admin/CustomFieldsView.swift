@@ -5,17 +5,22 @@ import SwiftUI
 struct CustomFieldsView: View {
     @Bindable var viewModel: AdminViewModel
     @State private var pendingDeletion: PendingDeletion?
+    @Environment(HubContext.self) private var hubContext
 
     var body: some View {
         ZStack {
-            if viewModel.isLoadingFields && viewModel.customFields.isEmpty {
+            switch viewModel.fieldsPhase {
+            case .loading:
                 loadingState
-            } else if viewModel.customFields.isEmpty {
+            case .failed(let message):
+                LoadFailedView(message: message) { await viewModel.loadCustomFields() }
+            case .empty:
                 emptyState
-            } else {
+            case .content:
                 fieldsList
             }
         }
+        .actionFailureAlert($viewModel.errorMessage, isSuppressed: viewModel.showFieldEditor)
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Button {
@@ -26,18 +31,23 @@ struct CustomFieldsView: View {
                         .font(.brand(.body))
                 }
                 .accessibilityIdentifier("add-field-button")
+                .disabled(!viewModel.fieldsLoad.isLoaded)
             }
         }
-        .sheet(isPresented: $viewModel.showFieldEditor) {
+        .sheet(isPresented: $viewModel.showFieldEditor, onDismiss: { viewModel.errorMessage = nil }) {
             CustomFieldEditView(
                 field: viewModel.editingField,
                 existingCount: viewModel.customFields.count,
+                saveError: viewModel.errorMessage,
                 onSave: { field in
                     await viewModel.saveField(field)
                 }
             )
         }
-        .task {
+        .refreshable {
+            await viewModel.loadCustomFields()
+        }
+        .task(id: hubContext.browsing) {
             await viewModel.loadCustomFields()
         }
         .deletionConfirmation($pendingDeletion) { confirmed in
@@ -49,6 +59,8 @@ struct CustomFieldsView: View {
 
     private var fieldsList: some View {
         List {
+            LoadFailureSection(message: viewModel.fieldsLoad.failure) { await viewModel.loadCustomFields() }
+
             ForEach(viewModel.customFields) { field in
                 FieldRowView(field: field)
                     .accessibilityIdentifier("field-row-\(field.name)")

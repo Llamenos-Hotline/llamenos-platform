@@ -2247,6 +2247,7 @@
     "telephonyProviderHeader": "Voice Provider",
     "telephonySave": "Save Telephony Settings",
     "telephonySaved": "Telephony settings saved",
+    "telephonyTwilioOnly": "Ev dîmen tenê dikare Twilio tomar bike, dema ku hem Account SID hem jî Auth Token hatine dagirtin. Ji bo pêşkêşkerên din Provider Setup bi kar bîne.",
     "totalMembers": "{{count}} total members",
     "transcriptionEnabledDesc": "Automatically transcribe calls using on-device Whisper",
     "transcriptionOptout": "Allow Volunteer Opt-Out",

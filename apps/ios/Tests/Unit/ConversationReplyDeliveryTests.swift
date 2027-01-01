@@ -7,7 +7,7 @@ import XCTest
 /// it. Sealing hub content requires this device to have VERIFIED the hub's chain in
 /// Rust (`ThreadKeysService` → `HubChainService.assertSealable`), so a reply can only
 /// be sealed in a hub that has one.
-private enum VerifiedHubFixture {
+enum VerifiedHubFixture {
     static let vector: [String: Any] = {
         var dir = URL(fileURLWithPath: #filePath)
         for _ in 0..<5 { dir.deleteLastPathComponent() }   // Unit, Tests, ios, apps, <repo>

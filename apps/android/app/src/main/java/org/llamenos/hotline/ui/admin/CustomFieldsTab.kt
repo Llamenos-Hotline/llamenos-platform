@@ -79,11 +79,11 @@ fun CustomFieldsTab(
     fieldToDelete?.let { field ->
         DeletionConfirmed.Dialog(
             action = AdminDeletion.CUSTOM_FIELD,
-            targetId = field.id,
+            targetId = field.name,
             subject = field.label,
             onConfirmed = {
                 fieldToDelete = null
-                viewModel.deleteCustomField(field.id, it)
+                viewModel.deleteCustomField(field.name, it)
             },
             onDismiss = { fieldToDelete = null },
         )

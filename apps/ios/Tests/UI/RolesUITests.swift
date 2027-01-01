@@ -10,12 +10,10 @@ final class RolesUITests: BaseUITest {
     private func navigateToRoles() {
         navigateToAdminPanel()
 
-        let rolesLink = scrollToFind("admin-roles")
-        guard rolesLink.waitForExistence(timeout: 5) else {
-            XCTFail("Roles link should exist in admin panel")
+        guard scrollAndTapPrecisely("admin-roles") else {
+            XCTFail("Roles link should be on screen in the admin panel")
             return
         }
-        rolesLink.tap()
 
         _ = anyElementExists([
             "roles-list", "roles-loading", "roles-error",
