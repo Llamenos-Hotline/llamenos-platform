@@ -202,15 +202,20 @@ final class DeepLinkUITests: BaseUITest {
 
     // MARK: - Locked
 
+    private func submitCredential() {
+        typeText("12345678\n", into: find("pin-input"))
+    }
+
     /// A tap or link while locked opens after unlock, and shows nothing before it.
     func testATapOrLinkWhileLockedOpensAfterUnlock() {
         // A real identity: only one with a stored PIN can be unlocked again.
         launchClean()
-        typeText("https://test.example.org", into: find("hub-url-input"))
-        dismissKeyboard()
-        tapWhenSettled(find("create-identity"))
-        enterPIN("12345678")
-        enterPIN("12345678")
+        // Every field here is submitted with Return: the link field takes height above the
+        // screen, so what a button or a tap outside a field would reach is not the same.
+        typeText("https://test.example.org\n", into: find("hub-url-input"))
+        scrollAndTap("create-identity")
+        submitCredential() // set
+        submitCredential() // confirm
         XCTAssertTrue(find("dashboard-title").waitForExistence(timeout: Self.eventBackstop))
 
         for (destination, identifiers) in [
@@ -226,7 +231,7 @@ final class DeepLinkUITests: BaseUITest {
             follow(destination)
             XCTAssertFalse(find("main-tab-view").exists, "\(destination): nothing opens while locked")
 
-            enterPIN("12345678")
+            submitCredential()
             assertShows(identifiers, "\(destination): should open after unlock")
         }
     }
