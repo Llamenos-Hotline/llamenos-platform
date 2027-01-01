@@ -64,6 +64,7 @@ struct TriageDetailView: View {
             // Report status badge
             HStack(spacing: 4) {
                 Image(systemName: report.statusEnum.icon)
+                    .accessibilityHidden(true)
                     .font(.brand(.caption))
                 Text(report.statusEnum.displayName)
                     .font(.brand(.caption))
@@ -75,12 +76,14 @@ struct TriageDetailView: View {
             .background(
                 Capsule().fill(report.statusEnum.color.opacity(0.12))
             )
+            .accessibilityElement(children: .combine)
             .accessibilityIdentifier("triage-report-status")
 
             // Report type badge
             if let typeLabel = viewModel.reportTypeLabel(for: report.reportTypeId) {
                 HStack(spacing: 4) {
                     Image(systemName: "doc.text.fill")
+                        .accessibilityHidden(true)
                         .font(.brand(.caption))
                     Text(typeLabel)
                         .font(.brand(.caption))
@@ -92,6 +95,7 @@ struct TriageDetailView: View {
                 .background(
                     Capsule().fill(Color.brandPrimary.opacity(0.12))
                 )
+                .accessibilityElement(children: .combine)
                 .accessibilityIdentifier("triage-report-type")
             }
 
@@ -170,6 +174,7 @@ struct TriageDetailView: View {
             RoundedRectangle(cornerRadius: 12)
                 .stroke(Color.brandBorder, lineWidth: 1)
         )
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("triage-metadata")
     }
 

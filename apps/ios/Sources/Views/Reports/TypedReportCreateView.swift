@@ -327,6 +327,9 @@ struct TypedReportCreateView: View {
                 }
             }
         }
+        // A container: without it SwiftUI stamps this identifier on every element in the
+        // field, replacing the dictation button's and the options' own.
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("field-\(field.name)")
     }
 

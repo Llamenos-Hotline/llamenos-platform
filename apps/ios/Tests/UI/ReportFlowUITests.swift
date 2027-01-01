@@ -321,25 +321,55 @@ final class ReportFlowUITests: BaseUITest {
 
     // MARK: - Scenario: Audio input button visible on textarea fields
 
-    /// Only textarea fields that opt in (`supportAudioInput`) get a dictation button:
-    /// lo_arrest_report's arrestee_details does, its notes field does not.
+    /// Both of lo_arrest_report's textareas opt in to dictation (`supportAudioInput`), and each
+    /// gets a button of its own.
     func testAudioInputButtonVisibleOnTextareaFields() {
         given("I am authenticated as admin on a hub with report types, and open an arrest report") {
             launchOnHubWithReportTypes()
             openTypedForm(type: "lo_arrest_report")
         }
-        then("exactly one dictation button is offered") {
-            _ = scrollToFind("field-notes", maxSwipes: 6)
-            let buttons = app.descendants(matching: .any).matching(identifier: "audio-input-button")
-            XCTAssertTrue(buttons.firstMatch.waitForExistence(timeout: 5), "arrestee_details supports audio input")
+        then("each field that opts in offers one dictation button") {
+            for field in ["arrestee_details", "notes"] {
+                XCTAssertTrue(scrollToFind("field-\(field)", maxSwipes: 6).exists, "The form should have \(field)")
+                XCTAssertTrue(
+                    audioInputButtons(in: field).firstMatch.waitForExistence(timeout: 5),
+                    "\(field) supports audio input"
+                )
+                XCTAssertEqual(audioInputButtons(in: field).count, 1, "\(field) needs only one dictation button")
+            }
+        }
+    }
+
+    /// A textarea that does not opt in gets no dictation button: lo_misconduct_report's
+    /// badge_numbers does not, its description does.
+    func testAudioInputButtonAbsentWhereNotSupported() {
+        given("I am authenticated as admin on a hub with report types, and open a misconduct report") {
+            launchOnHubWithReportTypes()
+            openTypedForm(type: "lo_misconduct_report")
+        }
+        then("the badge numbers textarea offers no dictation, and the description does") {
+            let badgeNumbers = scrollToFind("field-badge_numbers", maxSwipes: 6)
+            XCTAssertTrue(
+                badgeNumbers.textViews.firstMatch.waitForExistence(timeout: 5),
+                "badge_numbers should be a textarea on the form"
+            )
             XCTAssertEqual(
-                buttons.count, 1,
-                "Only the field with supportAudioInput should offer dictation, not every textarea"
+                audioInputButtons(in: "badge_numbers").count, 0,
+                "Only a field with supportAudioInput should offer dictation, not every textarea"
+            )
+            XCTAssertTrue(scrollToFind("field-description", maxSwipes: 6).exists, "The form should have a description")
+            XCTAssertTrue(
+                audioInputButtons(in: "description").firstMatch.waitForExistence(timeout: 5),
+                "description supports audio input"
             )
         }
     }
 
     // MARK: - Helpers
+
+    private func audioInputButtons(in field: String) -> XCUIElementQuery {
+        find("field-\(field)").descendants(matching: .any).matching(identifier: "audio-input-button")
+    }
 
     private func reportRow(titled title: String) -> XCUIElement {
         app.descendants(matching: .any)

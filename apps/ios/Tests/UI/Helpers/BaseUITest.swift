@@ -699,6 +699,11 @@ class BaseUITest: XCTestCase {
     /// Clearance kept between a scrolled-to element's centre and the bar it was scrolled from under.
     private static let bandMargin: CGFloat = 40
 
+    /// The shortest drag `bringIntoBand` makes. A scroll view ignores the first ~10pt of a
+    /// drag, so a shorter one is not a scroll but a press on whatever is under the finger: a
+    /// 9pt correction opened the report form's agency menu, and the next one chose an agency.
+    private static let shortestDrag: CGFloat = 60
+
     /// The vertical stretch of the window a tap can reach: below the lowest navigation bar in the
     /// top third, above the tab bar when it is on screen (a sheet covers it, and then it is not
     /// hittable) and above the keyboard when one is up.
@@ -727,6 +732,10 @@ class BaseUITest: XCTestCase {
     /// A slow drag rather than a swipe, so the list does not fling past where it was aimed, and
     /// confined to the band itself: a drag that starts on a bar scrolls nothing. A shortfall
     /// larger than the band is covered over several calls.
+    ///
+    /// The element can also be inside the band and covered: the keyboard's frame leaves out its
+    /// suggestion bar. The shortfall is then only a few points, and `shortestDrag` is what
+    /// carries the element clear.
     private func bringIntoBand(_ element: XCUIElement) {
         let band = visibleBand()
         let window = app.windows.firstMatch.frame
@@ -735,7 +744,8 @@ class BaseUITest: XCTestCase {
             ? band.top - midY + Self.bandMargin
             : band.bottom - midY - Self.bandMargin
         let reach = (band.bottom - band.top) * 0.8
-        let step = max(-reach, min(reach, wanted))
+        let distance = min(reach, max(Self.shortestDrag, abs(wanted)))
+        let step = wanted < 0 ? -distance : distance
         let centre = (band.top + band.bottom) / 2
         let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: (centre - step / 2) / window.height))
         let to = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: (centre + step / 2) / window.height))
