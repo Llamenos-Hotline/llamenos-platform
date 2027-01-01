@@ -1601,8 +1601,8 @@
       "statusApproved": "Approved",
       "statusDenied": "Denied",
       "title": "Shift Requests",
-      "typeJoin": "Join request",
-      "typeLeave": "Leave request"
+      "typeJoin": "የመቀላቀል ጥያቄ",
+      "typeLeave": "የመውጣት ጥያቄ"
     },
     "active": {
       "empty": "No volunteers currently clocked in",
@@ -1627,7 +1627,10 @@
     "clockOutMessage": "You will stop receiving incoming calls.",
     "deleteConfirmTitle": "ይህ ፈረቃ ይሰረዝ?",
     "deleteConfirmMessage": "በዚህ ፈረቃ ላይ ያሉ ፈቃደኞች በፈረቃው ሰዓታት ጥሪ መቀበል ያቆማሉ። ሌላ ፈረቃ እነዚያን ሰዓታት ካልሸፈነ፣ ጥሪዎች ወደ ተተኪ ቡድን ይሄዳሉ፤ ተተኪ ቡድን ካልተመደበ ደግሞ ያለ መልስ ይቀራሉ። ይህ ሊመለስ አይችልም።",
-    "noAdminReader": "ይህን ጽሑፍ ማስቀመጥ አይቻልም፦ የዚህ ማዕከል አስተዳዳሪ የተመዘገበ መሣሪያ የለውም፣ ስለዚህ ማንም አስተዳዳሪ ሊያነበው አይችልም። የማዕከሉን አስተዳዳሪ በአንድ መሣሪያ እንዲገባ ይጠይቁ።"
+    "noAdminReader": "ይህን ጽሑፍ ማስቀመጥ አይቻልም፦ የዚህ ማዕከል አስተዳዳሪ የተመዘገበ መሣሪያ የለውም፣ ስለዚህ ማንም አስተዳዳሪ ሊያነበው አይችልም። የማዕከሉን አስተዳዳሪ በአንድ መሣሪያ እንዲገባ ይጠይቁ።",
+    "askToLeave": "ለመውጣት ጠይቅ",
+    "askedToLeave": "ከ {{shift}} ለመውጣት ተጠይቋል",
+    "keepAppOpen": "በፈረቃ ላይ ለመቆየት Llamenos ክፍት ይሁን። መተግበሪያው ለረጅም ጊዜ ከተዘጋ ወይም ከቆመ የፈረቃ መግቢያዎ ያበቃል።"
   },
   "shortcuts": {
     "answerCall": "ጥሪ መልስ",

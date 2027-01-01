@@ -193,7 +193,10 @@ final class AppState {
         self.permissionService = permission
         let authMe = AuthMeLoader(apiService: api, permissionService: permission)
         self.authMeLoader = authMe
-        self.shiftClockService = ShiftClockService(apiService: api)
+        self.shiftClockService = ShiftClockService(
+            apiService: api,
+            onClockInLost: { linphone.unregisterHubAccount(hubId: $0) }
+        )
         self.inviteEnrollment = InviteEnrollmentService(apiService: api, cryptoService: crypto)
         let wipe = WipeService(
             keychainService: keychain,

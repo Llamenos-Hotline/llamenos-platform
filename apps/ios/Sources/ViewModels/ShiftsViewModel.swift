@@ -60,8 +60,14 @@ final class ShiftsViewModel {
         return shiftClockService.clockedInAt(for: hubId)
     }
 
-    /// Shifts with a join/leave request awaiting admin review, submitted from this screen.
-    private(set) var pendingRequestShiftIds: Set<String> = []
+    /// The join or leave request awaiting admin review, submitted from this screen, by shift id.
+    private(set) var pendingRequests: [String: SharedCreateShiftJoinRequestBodyType] = [:]
+
+    /// Whether the server has this volunteer on break, or nil when it has not answered.
+    var onBreak: Bool? { shiftClockService.onBreak }
+
+    /// Whether starting or ending a break is in progress.
+    private(set) var isTogglingBreak: Bool = false
 
     /// My availability blocks (dates I cannot take calls), from `GET /shifts/availability/my`.
     var myAvailabilityBlocks: [Block] = []
@@ -252,12 +258,41 @@ final class ShiftsViewModel {
         isTogglingShift = false
     }
 
-    /// Sign up for a shift by submitting a join request for admin review.
+    // MARK: - Break
+
+    /// Start a break, or end the one the server says this volunteer is on.
+    func toggleBreak() async {
+        guard let onBreak else { return }
+        isTogglingBreak = true
+        errorMessage = nil
+        successMessage = nil
+        do {
+            try await shiftClockService.setOnBreak(!onBreak)
+        } catch {
+            errorMessage = NSLocalizedString("dashboard_error_break", comment: "Failed to update break status")
+        }
+        isTogglingBreak = false
+    }
+
+    // MARK: - Join / Leave Requests
+
+    /// What this volunteer can ask of `shift`: to leave one they are on, to join one they are not.
+    func requestType(for shift: Shift) -> SharedCreateShiftJoinRequestBodyType {
+        guard let me = cryptoService.signingPubkeyHex, shift.userPubkeys.contains(me) else { return .join }
+        return .leave
+    }
+
+    /// Whether the request `shift` offers is already awaiting review. A join request that was
+    /// approved does not hold back the later request to leave.
+    func isRequestPending(for shift: Shift) -> Bool {
+        pendingRequests[shift.id] == requestType(for: shift)
+    }
+
+    /// Ask an admin to add this volunteer to `shift`, or to take them off it.
     ///
-    /// There is no `POST /shifts/{id}/signup` on the server — volunteers never edit a
-    /// shift's roster directly. The volunteer path is a join/leave request
+    /// Volunteers never edit a shift's roster directly: they file a request
     /// (`POST /hubs/{hubId}/shifts/requests`), which an admin approves or rejects.
-    func signUp(for shift: Shift) async {
+    func submitRequest(for shift: Shift) async {
         guard let hubId = hubContext.activeHubId else {
             errorMessage = NSLocalizedString("error_no_hub_selected", comment: "No hub selected")
             return
@@ -265,24 +300,28 @@ final class ShiftsViewModel {
 
         errorMessage = nil
         successMessage = nil
+        let type = requestType(for: shift)
 
         do {
-            let body = CreateShiftJoinRequestBody(shiftID: shift.id, type: .join)
+            let body = CreateShiftJoinRequestBody(shiftID: shift.id, type: type)
             let _: ShiftJoinRequestResponse = try await apiService.request(
                 method: "POST",
                 path: APIService.hubPath(hubId, "/api/shifts/requests"),
                 body: body
             )
 
-            pendingRequestShiftIds.insert(shift.id)
+            pendingRequests[shift.id] = type
 
             let generator = UINotificationFeedbackGenerator()
             generator.notificationOccurred(.success)
 
-            successMessage = L10n.format("shifts_signed_up", comment: "Signed up for %@", shift.encryptedName.isEmpty ? shift.timeRangeDisplay : shift.encryptedName)
+            let name = shift.encryptedName.isEmpty ? shift.timeRangeDisplay : shift.encryptedName
+            successMessage = type == .leave
+                ? L10n.format("shifts_asked_to_leave", comment: "Asked to leave %@", name)
+                : L10n.format("shifts_signed_up", comment: "Signed up for %@", name)
         } catch APIError.requestFailed(let statusCode, _) where statusCode == 409 {
             // A request for this shift is already awaiting review.
-            pendingRequestShiftIds.insert(shift.id)
+            pendingRequests[shift.id] = type
         } catch {
             errorMessage = error.localizedDescription
         }

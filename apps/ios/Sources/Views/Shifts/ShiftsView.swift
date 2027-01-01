@@ -166,6 +166,35 @@ struct ShiftsView: View {
                     .font(.brand(.caption))
                     .fontWeight(.semibold)
                     .foregroundStyle(vm.isClockedIn ? Color.brandDestructive : Color.statusActive)
+
+                    // The clock-in lapses if the app cannot beat it (ShiftClockService).
+                    if vm.isClockedIn {
+                        Text(NSLocalizedString("shifts_keep_app_open", comment: "Keep the app open to stay on shift"))
+                            .font(.brand(.footnote))
+                            .foregroundStyle(Color.brandMutedForeground)
+                            .multilineTextAlignment(.center)
+                            .accessibilityIdentifier("shift-keep-open-hint")
+                    }
+
+                    // Shown once the server has answered, so it never offers the wrong action.
+                    if let onBreak = vm.onBreak {
+                        Button {
+                            Haptics.impact(.light)
+                            Task { await vm.toggleBreak() }
+                        } label: {
+                            Label(
+                                onBreak
+                                    ? NSLocalizedString("dashboard_end_break", comment: "End Break")
+                                    : NSLocalizedString("dashboard_go_on_break", comment: "Take a Break"),
+                                systemImage: onBreak ? "play.circle" : "pause.circle"
+                            )
+                            .font(.brand(.subheadline))
+                        }
+                        .buttonStyle(.bordered)
+                        .tint(Color.brandPrimary)
+                        .disabled(vm.isTogglingBreak)
+                        .accessibilityIdentifier("break-toggle-button")
+                    }
                 }
                 .frame(maxWidth: .infinity)
             }
@@ -375,28 +404,32 @@ struct ShiftsView: View {
                 style: .subtle
             )
 
-            if vm.pendingRequestShiftIds.contains(shift.id) {
+            let leaving = vm.requestType(for: shift) == .leave
+            let requestIdentifier = "\(leaving ? "leave" : "signup")-shift-\(shift.id)"
+            if vm.isRequestPending(for: shift) {
                 Text(NSLocalizedString("shifts_requests_status_pending", comment: "Pending"))
                     .font(.brand(.caption))
                     .fontWeight(.semibold)
                     .foregroundStyle(Color.brandMutedForeground)
-                    .accessibilityIdentifier("signup-shift-\(shift.id)")
+                    .accessibilityIdentifier(requestIdentifier)
             } else {
                 Button {
                     Haptics.impact(.light)
-                    Task { await vm.signUp(for: shift) }
+                    Task { await vm.submitRequest(for: shift) }
                 } label: {
-                    Text(NSLocalizedString("shifts_sign_up", comment: "Sign Up"))
+                    Text(leaving
+                        ? NSLocalizedString("shifts_ask_to_leave", comment: "Ask to Leave")
+                        : NSLocalizedString("shifts_sign_up", comment: "Sign Up"))
                         .font(.brand(.caption))
                         .fontWeight(.semibold)
                 }
                 .buttonStyle(.bordered)
                 .tint(Color.brandPrimary)
                 .controlSize(.small)
-                .accessibilityIdentifier("signup-shift-\(shift.id)")
+                .accessibilityIdentifier(requestIdentifier)
             }
         }
-        // Keep the Sign Up button's own identifier: without this the row's
+        // Keep the request button's own identifier: without this the row's
         // identifier is pushed onto every child, the button included.
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("shift-card-\(shift.id)")

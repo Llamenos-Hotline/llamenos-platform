@@ -1847,7 +1847,7 @@
     "contactsSubtitle": "View caller interaction history",
     "currentShift": "Turno Actual",
     "endBreak": "Terminar Descanso",
-    "errorBreak": "Failed to update break status",
+    "errorBreak": "No se pudo actualizar el estado de descanso",
     "errorClockIn": "Failed to clock in",
     "errorClockOut": "Failed to clock out",
     "errorInAppCallsUnavailable": "Turno iniciado, pero este dispositivo no puede recibir llamadas en la app. Intenta iniciar el turno de nuevo.",
@@ -4167,10 +4167,10 @@
       "reject": "Reject",
       "statusApproved": "Approved",
       "statusDenied": "Denied",
-      "statusPending": "Pending",
+      "statusPending": "Pendiente",
       "title": "Shift Requests",
-      "typeJoin": "Join request",
-      "typeLeave": "Leave request"
+      "typeJoin": "Solicitud para unirse",
+      "typeLeave": "Solicitud para salir"
     },
     "ringGroups": {
       "addMembers": "Add Members",
@@ -4191,8 +4191,8 @@
     "searchUsers": "Buscar voluntarios...",
     "selectedCount": "{{count}} seleccionados",
     "shiftName": "Nombre del Turno",
-    "signUp": "Sign Up",
-    "signedUp": "Signed up for {{shift}}",
+    "signUp": "Apuntarse",
+    "signedUp": "Te apuntaste a {{shift}}",
     "since": "Since",
     "startTime": "Hora de Inicio",
     "startsAt": "comienza a las",
@@ -4205,7 +4205,10 @@
     "clockOutMessage": "Dejarás de recibir llamadas entrantes.",
     "deleteConfirmTitle": "¿Eliminar este turno?",
     "deleteConfirmMessage": "Los voluntarios de este turno dejarán de recibir llamadas durante su horario. Si ningún otro turno cubre esas horas, las llamadas irán al grupo de reserva o quedarán sin atender si no hay ninguno. Esta acción no se puede deshacer.",
-    "noAdminReader": "No se puede guardar este texto: ningún administrador de este centro tiene un dispositivo registrado, por lo que ningún administrador podría leerlo nunca. Pida a un administrador del centro que inicie sesión en un dispositivo."
+    "noAdminReader": "No se puede guardar este texto: ningún administrador de este centro tiene un dispositivo registrado, por lo que ningún administrador podría leerlo nunca. Pida a un administrador del centro que inicie sesión en un dispositivo.",
+    "askToLeave": "Pedir salir",
+    "askedToLeave": "Se pidió salir de {{shift}}",
+    "keepAppOpen": "Mantén Llamenos abierto para seguir en turno. Tu entrada termina si la app permanece cerrada o suspendida."
   },
   "shortcuts": {
     "answerCall": "Contestar llamada",

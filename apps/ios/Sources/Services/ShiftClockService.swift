@@ -22,6 +22,18 @@ import Foundation
 /// State is held per member hub — rings come from all of them — so switching the active
 /// hub (browsing context) never loses or alters the state of any other hub.
 ///
+/// ## Keeping a clock-in alive (#2885)
+///
+/// The server stops ringing a clock-in whose heartbeat stopped, and a heartbeat does not revive
+/// it (`docs/protocol/PROTOCOL.md`, "Clock-in, heartbeat and who rings"). ``holdClockIns()``
+/// beats every hub this user is clocked into, active or not, while the app is unlocked and the
+/// process is running.
+///
+/// A suspended app is **allowed to let the clock-in lapse**: a phone nobody is holding must not
+/// be rung, nor keep the hub's fallback group from being tried. No background task, silent push
+/// or audio session exists to prevent suspension. The next return to the foreground reads the
+/// server's state back, so the screen says the shift ended instead of claiming it is live.
+///
 /// `@MainActor` (#1920 audit): SwiftUI reads this `@Observable` state on the main thread,
 /// so every write has to land there too. Unisolated, each `async` method ran on the global
 /// executor under Swift 5.9 and wrote state from a GCD worker mid-render — the data race
@@ -30,25 +42,51 @@ import Foundation
 @MainActor
 @Observable
 final class ShiftClockService {
+    /// `ACTIVE_SHIFT_HEARTBEAT_INTERVAL_MS` in `packages/shared/active-shift-liveness.ts`.
+    static let heartbeatInterval: Duration = .milliseconds(30_000)
+
     private let apiService: APIService
+    private let onClockInLost: (String) -> Void
+    private let interval: Duration
 
     /// hubId → the server's answer for this user in that hub. A hub whose request failed
     /// has no entry: unknown is shown as unknown, never as the last answer.
     private(set) var statuses: [String: MyStatusResponse] = [:]
 
-    /// Whether the server has this user on break (`GET /api/auth/me` → `onBreak`). Global,
-    /// not per hub: a break excludes the user from ringing everywhere.
-    private(set) var onBreak: Bool = false
+    /// Whether the server has this user on break (`GET /api/auth/me` → `onBreak`), or nil when
+    /// it has not answered. Global, not per hub: a break excludes the user from ringing everywhere.
+    private(set) var onBreak: Bool?
 
-    init(apiService: APIService) {
+    /// The hubs heartbeats are sent to. A hub whose status request failed stays in it: an
+    /// unanswered question is not a clock-out.
+    private(set) var clockedInHubIds: Set<String> = []
+
+    /// Hubs that refused a heartbeat. Not beaten again until the server reports no clock-in
+    /// there, or the user clocks in again.
+    private var refusedHubIds: Set<String> = []
+
+    /// Bumped by every clock-in/out and break change, so an answer to an older question
+    /// cannot undo it.
+    private var revisions: [String: Int] = [:]
+    private var breakRevision = 0
+
+    /// - Parameter onClockInLost: called with a hub whose clock-in ended without this device
+    ///   clocking out of it.
+    init(
+        apiService: APIService,
+        onClockInLost: @escaping (String) -> Void = { _ in },
+        heartbeatInterval: Duration = ShiftClockService.heartbeatInterval
+    ) {
         self.apiService = apiService
+        self.onClockInLost = onClockInLost
+        self.interval = heartbeatInterval
     }
 
     // MARK: - Reading state
 
     /// The readiness the server implies for `hubId`, or nil when it has not answered.
     func readiness(for hubId: String) -> ShiftReadiness? {
-        statuses[hubId].map { ShiftReadiness(status: $0, onBreak: onBreak) }
+        statuses[hubId].map { ShiftReadiness(status: $0, onBreak: onBreak == true) }
     }
 
     /// The most informative readiness across `hubIds`, or nil when no hub has answered.
@@ -84,6 +122,8 @@ final class ShiftClockService {
     /// callers that surface one; the others are not lost to the user, only to the return.
     @discardableResult
     func refresh(hubIds: [String]) async -> Error? {
+        let asked = revisions
+        let askedBreak = breakRevision
         async let breakResult: Bool? = fetchOnBreak()
         let answers = await withTaskGroup(of: (hubId: String, result: Result<MyStatusResponse, Error>).self) { group in
             for hubId in hubIds {
@@ -95,16 +135,28 @@ final class ShiftClockService {
             for await answer in group { collected.append(answer) }
             return collected
         }
-        if let onBreak = await breakResult { self.onBreak = onBreak }
+        let breakAnswer = await breakResult
+        // A cancelled request is not the server failing to answer.
+        guard !Task.isCancelled else { return CancellationError() }
+        if let breakAnswer, breakRevision == askedBreak { onBreak = breakAnswer }
 
         var firstFailure: Error?
-        for answer in answers {
+        for answer in answers where revisions[answer.hubId] == asked[answer.hubId] {
             switch answer.result {
             case .success(let status):
                 statuses[answer.hubId] = status
+                if status.clockedIn {
+                    if !refusedHubIds.contains(answer.hubId) { clockedInHubIds.insert(answer.hubId) }
+                } else {
+                    refusedHubIds.remove(answer.hubId)
+                    lose(answer.hubId)
+                }
             case .failure(let error):
                 statuses[answer.hubId] = nil
                 firstFailure = firstFailure ?? error
+                if case APIError.requestFailed(let code, _) = error, code == 403 || code == 404 {
+                    lose(answer.hubId)
+                }
             }
         }
         return firstFailure
@@ -113,7 +165,85 @@ final class ShiftClockService {
     /// Forget everything — on logout or wipe, so the next user never sees this one's state.
     func reset() {
         statuses = [:]
-        onBreak = false
+        onBreak = nil
+        clockedInHubIds = []
+        refusedHubIds = []
+    }
+
+    // MARK: - Heartbeat
+
+    /// Beat every clock-in until the calling task is cancelled: read the member hubs' state,
+    /// beat at once (so a relaunch mid-shift re-asserts its clock-in), then once per interval.
+    ///
+    /// Reads the member hubs directly rather than through `HubMembershipService`, which also
+    /// chooses the active hub — nothing running on a timer may do that.
+    func holdClockIns() async {
+        var synced = false
+        while !Task.isCancelled {
+            if !synced { synced = await syncMemberHubs() }
+            await sendHeartbeats()
+            try? await Task.sleep(for: interval)
+        }
+    }
+
+    /// One heartbeat to every hub in ``clockedInHubIds``. A 404 (not clocked in, or already
+    /// stale) and a 403 are final; anything else is tried again at the next interval. Sent
+    /// through `rawRequest`, which never queues: a heartbeat replayed later would assert a
+    /// moment that has passed.
+    func sendHeartbeats() async {
+        let sent = revisions
+        let refused = await withTaskGroup(of: String?.self) { group in
+            for hubId in clockedInHubIds {
+                group.addTask { [apiService] in
+                    let answer = try? await apiService.rawRequest(
+                        method: "POST",
+                        path: APIService.hubPath(hubId, "/api/shifts/heartbeat"),
+                        body: nil
+                    )
+                    return answer?.0 == 403 || answer?.0 == 404 ? hubId : nil
+                }
+            }
+            var collected: [String] = []
+            for await hubId in group.compactMap({ $0 }) { collected.append(hubId) }
+            return collected
+        }
+        let lost = refused.filter { revisions[$0] == sent[$0] }
+        guard !lost.isEmpty else { return }
+        for hubId in lost {
+            refusedHubIds.insert(hubId)
+            lose(hubId)
+        }
+        await refresh(hubIds: lost)
+    }
+
+    /// Read every member hub's clock state. False when any of it went unanswered, to be asked again.
+    private func syncMemberHubs() async -> Bool {
+        guard let response: HubsListResponse = try? await apiService.request(method: "GET", path: "/api/hubs") else {
+            return false
+        }
+        let hubIds = response.hubs.map(\.id)
+        for hubId in clockedInHubIds.subtracting(hubIds) {
+            statuses[hubId] = nil
+            lose(hubId)
+        }
+        return await refresh(hubIds: hubIds) == nil
+    }
+
+    private func lose(_ hubId: String) {
+        if clockedInHubIds.remove(hubId) != nil { onClockInLost(hubId) }
+    }
+
+    // MARK: - Break
+
+    /// Start or end a break, then read back what the server holds.
+    func setOnBreak(_ value: Bool) async throws {
+        let _: OkResponse = try await apiService.request(
+            method: "PATCH",
+            path: "/api/auth/me/availability",
+            body: AvailabilityBody(onBreak: value)
+        )
+        breakRevision += 1
+        onBreak = await fetchOnBreak() ?? value
     }
 
     // MARK: - Clock in / out
@@ -125,6 +255,9 @@ final class ShiftClockService {
             method: "POST",
             path: APIService.hubPath(hubId, "/api/shifts/clock-in")
         )
+        revisions[hubId, default: 0] += 1
+        refusedHubIds.remove(hubId)
+        clockedInHubIds.insert(hubId)
         await refresh(hubIds: [hubId])
     }
 
@@ -140,6 +273,8 @@ final class ShiftClockService {
         } catch APIError.requestFailed(let statusCode, _) where statusCode == 404 {
             // Already clocked out server-side — the end state the caller asked for.
         }
+        revisions[hubId, default: 0] += 1
+        clockedInHubIds.remove(hubId)
         await refresh(hubIds: [hubId])
     }
 

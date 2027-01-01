@@ -7,6 +7,7 @@ import SwiftUI
 /// Parity with the desktop Requests tab (`src/client/routes/shifts.tsx`).
 struct ShiftRequestsView: View {
     @Bindable var viewModel: ShiftAdminViewModel
+    @Environment(AppState.self) private var appState
     @Environment(HubContext.self) private var hubContext
 
     var body: some View {
@@ -59,6 +60,9 @@ struct ShiftRequestsView: View {
         .task(id: hubContext.browsing) {
             await viewModel.loadRequests()
             await viewModel.loadShifts()
+            if appState.hasPermission("users:read") {
+                await viewModel.loadUsers()
+            }
         }
     }
 
@@ -86,9 +90,18 @@ struct ShiftRequestsView: View {
                     .font(.brand(.subheadline))
                     .foregroundStyle(Color.brandForeground)
 
-                Text(request.userPubkey.truncatedHash(16, suffixLen: 8))
-                    .font(.brandMono(.caption))
-                    .foregroundStyle(Color.brandMutedForeground)
+                // Who is asking: their name, or their key when this admin cannot read names.
+                if let name = viewModel.memberNames[request.userPubkey], !name.isEmpty {
+                    Text(name)
+                        .font(.brand(.caption))
+                        .foregroundStyle(Color.brandForeground)
+                        .accessibilityIdentifier("request-member-\(request.id)")
+                } else {
+                    Text(request.userPubkey.truncatedHash(16, suffixLen: 8))
+                        .font(.brandMono(.caption))
+                        .foregroundStyle(Color.brandMutedForeground)
+                        .accessibilityIdentifier("request-member-\(request.id)")
+                }
             }
 
             Spacer()
