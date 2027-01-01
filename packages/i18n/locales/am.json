@@ -2184,6 +2184,7 @@
     "interactionMessage": "Message",
     "interactionNote": "Note",
     "interactionReferral": "Referral",
+    "interactionReportConversion": "ከሪፖርት የተቀየረ",
     "interactionStatus": "Status change",
     "interactionUpload": "Upload",
     "loadError": "Failed to load cases",

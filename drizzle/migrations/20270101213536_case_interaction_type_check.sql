@@ -1,0 +1,2 @@
+-- migration-safety: constrain column public.case_interactions.interaction_type because every writer in the previous release writes one of these nine: the request body is held to the contract's eight, and the server's own writes are literals among them or report_conversion (#4324)
+ALTER TABLE "case_interactions" ADD CONSTRAINT "case_interactions_interaction_type_check" CHECK ("case_interactions"."interaction_type" IN ('note', 'call', 'message', 'status_change', 'referral', 'assessment', 'file_upload', 'comment', 'report_conversion'));

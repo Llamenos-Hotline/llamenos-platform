@@ -1154,6 +1154,7 @@
     "interactionMessage": "Message",
     "interactionNote": "Note",
     "interactionReferral": "Referral",
+    "interactionReportConversion": "由报告转换",
     "interactionStatus": "Status change",
     "interactionUpload": "Upload",
     "loadError": "加载案件失败",

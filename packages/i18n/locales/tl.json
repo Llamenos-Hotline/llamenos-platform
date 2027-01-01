@@ -1154,6 +1154,7 @@
     "interactionMessage": "Message",
     "interactionNote": "Note",
     "interactionReferral": "Referral",
+    "interactionReportConversion": "Na-convert mula sa ulat",
     "interactionStatus": "Status change",
     "interactionUpload": "Upload",
     "loadError": "Nabigong mag-load ng mga kaso",

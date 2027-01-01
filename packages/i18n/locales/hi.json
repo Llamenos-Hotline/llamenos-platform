@@ -1154,6 +1154,7 @@
     "interactionMessage": "Message",
     "interactionNote": "Note",
     "interactionReferral": "Referral",
+    "interactionReportConversion": "रिपोर्ट से बनाया गया",
     "interactionStatus": "Status change",
     "interactionUpload": "Upload",
     "loadError": "मामले लोड करने में विफल",

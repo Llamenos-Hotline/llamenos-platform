@@ -2227,6 +2227,7 @@
     "interactionMessage": "Message",
     "interactionNote": "Note",
     "interactionReferral": "Referral",
+    "interactionReportConversion": "Nasama nuu reporte",
     "interactionStatus": "Status change",
     "interactionUpload": "Upload",
     "loadError": "Failed to load cases",

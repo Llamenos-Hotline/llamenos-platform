@@ -1154,6 +1154,7 @@
     "interactionMessage": "Message",
     "interactionNote": "Note",
     "interactionReferral": "Referral",
+    "interactionReportConversion": "محوّلة من تقرير",
     "interactionStatus": "Status change",
     "interactionUpload": "Upload",
     "loadError": "فشل تحميل القضايا",

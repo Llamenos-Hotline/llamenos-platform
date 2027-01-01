@@ -30,17 +30,18 @@ import { HelpTooltip } from '@/components/ui/help-tooltip'
 
 // --- Filter types for dropdown ---
 
-const FILTER_TYPES = [
-  { value: 'all', label: 'All Types' },
-  { value: 'note', label: 'Notes' },
-  { value: 'call', label: 'Calls' },
-  { value: 'status_change', label: 'Status Changes' },
-  { value: 'comment', label: 'Comments' },
-  { value: 'file_upload', label: 'Files' },
-  { value: 'message', label: 'Messages' },
-  { value: 'referral', label: 'Referrals' },
-  { value: 'assessment', label: 'Assessments' },
-] as const
+const FILTER_TYPES: ReadonlyArray<{ value: InteractionType | 'all'; labelKey: string }> = [
+  { value: 'all', labelKey: 'cases.timeline.filter.all' },
+  { value: 'note', labelKey: 'cases.timeline.filter.note' },
+  { value: 'call', labelKey: 'cases.timeline.filter.call' },
+  { value: 'status_change', labelKey: 'cases.timeline.filter.statusChange' },
+  { value: 'comment', labelKey: 'cases.timeline.filter.comment' },
+  { value: 'file_upload', labelKey: 'cases.timeline.filter.fileUpload' },
+  { value: 'message', labelKey: 'cases.timeline.filter.message' },
+  { value: 'referral', labelKey: 'cases.timeline.filter.referral' },
+  { value: 'assessment', labelKey: 'cases.timeline.filter.assessment' },
+  { value: 'report_conversion', labelKey: 'cases.interactionReportConversion' },
+]
 
 export interface CaseTimelineProps {
   /** Record ID to load interactions for */
@@ -206,7 +207,7 @@ export function CaseTimeline({
           <SelectContent>
             {FILTER_TYPES.map(ft => (
               <SelectItem key={ft.value} value={ft.value}>
-                {t(`cases.timeline.filter.${ft.value}`, { defaultValue: ft.label })}
+                {t(ft.labelKey)}
               </SelectItem>
             ))}
           </SelectContent>

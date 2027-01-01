@@ -1154,6 +1154,7 @@
     "interactionMessage": "Message",
     "interactionNote": "Note",
     "interactionReferral": "Referral",
+    "interactionReportConversion": "Chuyển đổi từ báo cáo",
     "interactionStatus": "Status change",
     "interactionUpload": "Upload",
     "loadError": "Tải hồ sơ thất bại",

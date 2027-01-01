@@ -1154,6 +1154,7 @@
     "interactionMessage": "Message",
     "interactionNote": "Note",
     "interactionReferral": "Referral",
+    "interactionReportConversion": "Créé à partir d’un rapport",
     "interactionStatus": "Status change",
     "interactionUpload": "Upload",
     "loadError": "Échec du chargement des dossiers",
