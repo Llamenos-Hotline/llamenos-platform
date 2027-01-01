@@ -1,8 +1,8 @@
 import CryptoKit
 import XCTest
 
-/// XCUITest suite for the iOS shift admin surfaces (#752): ring groups, the
-/// fallback ring group, shift overrides, join/leave request review, and
+/// XCUITest suite for the iOS shift admin surfaces (#752, #2206): the schedule,
+/// ring groups, the fallback ring group, shift overrides, join/leave request review, and
 /// availability blocks.
 ///
 /// Every mutation test drives the UI and then asserts the SERVER state via
@@ -115,8 +115,8 @@ final class ShiftAdminUITests: BaseUITest {
         }
     }
 
-    /// An admin sees the Manage entry and, inside it, all four shift admin
-    /// surfaces: ring groups, fallback group, overrides, requests.
+    /// An admin sees the Manage entry and, inside it, all five shift admin
+    /// surfaces: schedule, ring groups, fallback group, overrides, requests.
     func testAdminSeesAllShiftAdminSurfaces() {
         given("I am authenticated as an admin") {
             launchAsAdminWithAPI()
@@ -127,8 +127,9 @@ final class ShiftAdminUITests: BaseUITest {
             XCTAssertTrue(manageLink.waitForExistence(timeout: 10), "Admin should see the Manage button")
             manageLink.tap()
         }
-        then("all four shift admin surfaces are listed") {
+        then("all five shift admin surfaces are listed") {
             for identifier in [
+                "shift-admin-schedule-link",
                 "shift-admin-ring-groups-link",
                 "shift-admin-fallback-link",
                 "shift-admin-overrides-link",
@@ -139,6 +140,136 @@ final class ShiftAdminUITests: BaseUITest {
                     "\(identifier) should be listed in shift admin"
                 )
             }
+        }
+    }
+
+    // MARK: - Schedule
+
+    /// The hub's shift named `name`, as the server holds it.
+    private func serverShift(named name: String) -> [String: Any]? {
+        jsonObject(
+            TestAdminAPI.send("GET", "/api/hubs/\(testHubId)/shifts", baseURL: testHubURL),
+            "shifts"
+        ).first { $0["encryptedName"] as? String == name }
+    }
+
+    /// Create a 09:00-17:00 weekday shift through the API and return its id.
+    private func seedShift(named name: String) -> String {
+        let id = UUID().uuidString.lowercased()
+        XCTAssertNotNil(TestAdminAPI.send(
+            "POST", "/api/hubs/\(testHubId)/shifts",
+            [
+                "id": id,
+                "encryptedName": name,
+                "startTime": "09:00",
+                "endTime": "17:00",
+                "days": [1, 2, 3, 4, 5],
+                "userPubkeys": [],
+            ],
+            baseURL: testHubURL
+        ), "Could not create shift via API")
+        return id
+    }
+
+    private func openShiftSchedule() {
+        navigateToShifts()
+        find("shifts-admin-link").tap()
+        find("shift-admin-schedule-link").tap()
+    }
+
+    /// An admin stands up a schedule from iOS alone: the server must hold the shift with the
+    /// hours, weekdays and roster chosen in the form.
+    func testCreateShiftPersistedOnServer() {
+        let name = "Weekend Cover \(UUID().uuidString.prefix(8))"
+        var appPubkey = ""
+
+        given("I am an admin on the shift schedule") {
+            appPubkey = launchAsAdminReturningPubkey()
+            openShiftSchedule()
+        }
+        when("I create a shift, add Saturday and put myself on it") {
+            let create = find("shift-create-button")
+            XCTAssertTrue(create.waitForExistence(timeout: 10), "Admin should be offered a new shift")
+            create.tap()
+            let nameInput = find("shift-form-name")
+            XCTAssertTrue(nameInput.waitForExistence(timeout: 5))
+            typeText(name, into: nameInput)
+            scrollAndTap("shift-form-day-6")
+            scrollAndTap("shift-form-user-\(appPubkey)")
+            find("shift-form-save").tap()
+        }
+        then("the server schedules it with me on it") {
+            waitForServerState {
+                guard let shift = self.serverShift(named: name) else { return false }
+                return shift["startTime"] as? String == "09:00"
+                    && shift["endTime"] as? String == "17:00"
+                    && shift["days"] as? [Int] == [1, 2, 3, 4, 5, 6]
+                    && shift["userPubkeys"] as? [String] == [appPubkey]
+            }
+        }
+    }
+
+    /// Editing changes what was changed and nothing else: the start hour and a weekday.
+    func testEditShiftPersistedOnServer() {
+        let name = "Day Desk \(UUID().uuidString.prefix(8))"
+        var shiftId = ""
+
+        given("a shift exists and I am an admin on the schedule") {
+            shiftId = seedShift(named: name)
+            launchAsAdminWithAPI()
+            openShiftSchedule()
+        }
+        when("I move its start an hour later and drop Monday") {
+            let edit = scrollToFind("shift-edit-\(shiftId)", maxSwipes: 8)
+            XCTAssertTrue(edit.exists, "The shift should offer editing")
+            edit.tap()
+            let startTime = app.datePickers["shift-form-start-time"]
+            XCTAssertTrue(startTime.waitForExistence(timeout: 10))
+            startTime.buttons.firstMatch.tap()
+            let hourWheel = app.pickerWheels.element(boundBy: 0)
+            XCTAssertTrue(hourWheel.waitForExistence(timeout: 5), "The time wheels should open")
+            hourWheel.adjust(toPickerWheelValue: "10")
+            // Closes the time popover. The dismiss region is a full-screen button: its
+            // centre lies under the popover, and a tap low down reaches the weekday row
+            // behind it, so tap the empty strip between the sheet's toolbar and the form.
+            app.buttons["PopoverDismissRegion"]
+                .coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.16))
+                .tap()
+            XCTAssertTrue(hourWheel.waitForNonExistence(timeout: 5), "The time wheels should close")
+            scrollAndTap("shift-form-day-1")
+            find("shift-form-save").tap()
+        }
+        then("the server holds the new hour and days, and the same end time") {
+            waitForServerState {
+                guard let shift = self.serverShift(named: name) else { return false }
+                return shift["startTime"] as? String == "10:00"
+                    && shift["endTime"] as? String == "17:00"
+                    && shift["days"] as? [Int] == [2, 3, 4, 5]
+            }
+        }
+    }
+
+    /// Deleting asks first, and only the confirmation removes the shift from the server.
+    func testDeleteShiftRemovesItFromServer() {
+        let name = "Retired Shift \(UUID().uuidString.prefix(8))"
+        var shiftId = ""
+
+        given("a shift exists and I am an admin on the schedule") {
+            shiftId = seedShift(named: name)
+            launchAsAdminWithAPI()
+            openShiftSchedule()
+        }
+        when("I delete it and confirm") {
+            let delete = scrollToFind("shift-delete-\(shiftId)", maxSwipes: 8)
+            XCTAssertTrue(delete.exists, "The shift should offer deletion")
+            delete.tap()
+            let confirm = find("confirm-delete-shift-button")
+            XCTAssertTrue(confirm.waitForExistence(timeout: 5), "Deletion should ask first")
+            XCTAssertNotNil(serverShift(named: name), "Nothing is deleted before the confirmation")
+            confirm.tap()
+        }
+        then("the server no longer schedules it") {
+            waitForServerState { self.serverShift(named: name) == nil }
         }
     }
 

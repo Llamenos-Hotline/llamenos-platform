@@ -101,6 +101,71 @@ extension RingGroupDetailResponseMember: Identifiable {
     var id: String { pubkey }
 }
 
+// MARK: - ShiftDraft
+
+/// What the shift editor holds before it is saved, in the shape the server stores: wall-clock
+/// times as `HH:mm` strings in the hub's zone, weekdays as 0 (Sunday) to 6 (Saturday).
+struct ShiftDraft: Equatable, Sendable {
+    var name = ""
+    var startTime = "09:00"
+    var endTime = "17:00"
+    var days: Set<Int> = [1, 2, 3, 4, 5]
+    var userPubkeys: Set<String> = []
+
+    /// A new shift: weekdays, office hours, nobody on it yet (the desktop form's defaults).
+    init() {}
+
+    init(_ shift: Shift) {
+        name = shift.encryptedName
+        startTime = shift.startTime
+        endTime = shift.endTime
+        days = Set(shift.daysAsInt)
+        userPubkeys = Set(shift.userPubkeys)
+    }
+
+    private var trimmedName: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    /// A shift with no name cannot be told apart, and one with no days never rings anyone.
+    /// Equal start and end is valid: it is the 24-hour shift.
+    var canSave: Bool { !trimmedName.isEmpty && !days.isEmpty }
+
+    /// The client generates the id, like desktop's `crypto.randomUUID()`.
+    func createBody(id: String) -> CreateShiftBody {
+        CreateShiftBody(
+            days: days.sorted(),
+            encryptedName: trimmedName,
+            endTime: endTime,
+            id: id,
+            ringGroupID: nil,
+            startTime: startTime,
+            userPubkeys: userPubkeys.sorted()
+        )
+    }
+
+    /// Only the fields that differ from `shift`, or nil when none does. An omitted field is
+    /// left as the server holds it, so a rename cannot put back a roster that a join request
+    /// changed meanwhile, and the ring group, which this editor does not offer, is never sent.
+    func updateBody(from shift: Shift) -> UpdateShiftBody? {
+        let old = ShiftDraft(shift)
+        let newName = trimmedName == old.name ? nil : trimmedName
+        let newStart = startTime == old.startTime ? nil : startTime
+        let newEnd = endTime == old.endTime ? nil : endTime
+        let newDays = days == old.days ? nil : days.sorted()
+        let newRoster = userPubkeys == old.userPubkeys ? nil : userPubkeys.sorted()
+        if newName == nil, newStart == nil, newEnd == nil, newDays == nil, newRoster == nil {
+            return nil
+        }
+        return UpdateShiftBody(
+            days: newDays,
+            encryptedName: newName,
+            endTime: newEnd,
+            ringGroupID: nil,
+            startTime: newStart,
+            userPubkeys: newRoster
+        )
+    }
+}
+
 // MARK: - ShiftDay
 
 /// Helper for grouping shifts by day in the calendar view.
