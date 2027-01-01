@@ -24,112 +24,18 @@ Secure crisis response
 
 ## App Store Listing
 
-### Description (4000 chars max)
+The listing text has one copy, the files the `release` lane uploads from `apps/ios/fastlane/metadata/en-US/`:
 
-```
-Llamenos is open-source software for operating secure crisis response hotlines — built for organizations that need to protect caller and volunteer identities against serious adversaries.
+| Field | File | Apple's limit |
+|---|---|---|
+| Description | `description.txt` | 4000 characters |
+| Keywords | `keywords.txt` | 100 characters |
+| Promotional text (can change without a new review) | `promotional_text.txt` | 170 characters |
+| What's New | `release_notes.txt` | 4000 characters |
+| Privacy policy and support URLs | `privacy_url.txt`, `support_url.txt` | — |
 
-END-TO-END ENCRYPTED BY DESIGN
-
-Every note, transcript, report, and message is end-to-end encrypted. The server stores only ciphertext — your hosting provider, your hub administrator, and Llamenos itself cannot read the content of your calls. Encryption happens on your device. Decryption happens only on authenticated volunteer devices.
-
-Each note uses a unique random key with forward secrecy: compromising one note does not compromise others. Keys are wrapped separately for the volunteer and each admin using HPKE (RFC 9180), a modern standard used in TLS 1.3.
-
-HOW IT WORKS
-
-When someone calls your organization's hotline number, all on-shift volunteers receive simultaneous push notifications. The first volunteer to answer takes the call. Other notifications are cleared automatically.
-
-During the call, volunteers write encrypted notes in real-time. Optional on-device transcription uses AI running entirely within the app — audio never leaves your device. After the call, notes are sealed and stored as ciphertext on your self-hosted server.
-
-FOR VOLUNTEER TEAMS
-
-• Shift scheduling — admins define recurring shifts and ring groups
-• Parallel ringing — all on-shift volunteers ring simultaneously
-• Encrypted notes — per-call forward-secret note encryption
-• Case management — template-driven reports with custom fields
-• Contact records — encrypted caller contact directory
-• Multi-hub support — volunteers can be members of multiple hubs, receiving calls from all simultaneously
-
-FOR ADMINISTRATORS
-
-• Volunteer management — invite, assign roles, manage shifts
-• Real-time ban lists — block abusive callers instantly
-• Spam mitigation — rate limiting, voice bot detection
-• Audit logs — tamper-evident hash-chained activity log
-• Configurable telephony — works with Twilio, SignalWire, Vonage, Plivo, Telnyx, Bandwidth, Asterisk, or FreeSWITCH
-
-PRIVACY FIRST
-
-• Server cannot read encrypted content (zero-knowledge design)
-• On-device transcription — audio never transmitted to any server
-• No advertising, no tracking, no behavioral profiling
-• GDPR-compliant — EU organization, data processing agreements available
-• Reproducible builds — verify the published app matches the public source code
-• iOS Keychain-backed encryption keys — device private keys never leave secure hardware
-
-SELF-HOSTED INFRASTRUCTURE
-
-Your organization runs its own hub. There is no central Llamenos cloud. Your data stays on infrastructure you control, in the jurisdiction you choose. Deploy via Docker Compose on any Linux VPS.
-
-13 LANGUAGES
-
-The app is available in English, Spanish, Chinese, Tagalog, Vietnamese, Arabic, French, Haitian Creole, Korean, Russian, Hindi, Portuguese, and German — designed for multilingual volunteer teams serving diverse communities.
-
-OPEN SOURCE
-
-Llamenos is fully open source under the AGPL-3.0 license. Audit the code, run your own instance, or contribute at github.com/rhonda-rodododo/llamenos-platform.
-
----
-
-Llamenos is software for organizations that operate crisis response services. The app requires an invitation from an administrator of a self-hosted hub to use. It is not a consumer crisis service — if you are in crisis, please contact your local emergency services or a crisis helpline in your region.
-```
-
-*(Character count: approximately 2,870 — well within the 4,000 character limit)*
-
----
-
-### Keywords (100 chars max)
-
-```
-crisis,hotline,volunteer,encrypted,secure,E2EE,notes,shifts,response,coordination
-```
-
-*(82 characters)*
-
-**Alternate keyword sets to A/B test:**
-- `crisis line,hotline,E2EE,volunteer,secure,shifts,notes,encrypted,response`
-- `crisis,hotline,encrypted,volunteer,secure,nonprofit,shifts,coordination,response`
-
----
-
-### Promotional Text (170 chars max)
-
-*(Promotional text can be updated at any time without a new app review — use this for timely messaging.)*
-
-```
-Secure crisis hotline coordination. E2EE notes, parallel call routing, and shift management. Your data, your infrastructure.
-```
-*(125 characters)*
-
-**Alternates:**
-- `End-to-end encrypted crisis response coordination for volunteer organizations. Self-hosted. Open source. 13 languages.` (118 chars)
-- `The secure backbone for your crisis hotline. E2EE notes, shift management, and call routing — running on your own server.` (121 chars)
-
----
-
-### What's New (first release)
-
-```
-Initial release of Llamenos for iOS.
-
-• End-to-end encrypted call notes and reports
-• Shift management and parallel call routing
-• Template-driven case management
-• On-device transcription (audio never leaves your device)
-• Support for 13 languages
-• iOS Keychain-backed encryption keys
-• Self-hosted — your data stays on your infrastructure
-```
+State only what the build being submitted does. The app's languages are the ones in `packages/i18n/languages.ts`;
+do not write a count or a list into the listing.
 
 ---
 
@@ -232,16 +138,6 @@ The app does not use data to track users across apps or websites owned by other 
 | Used for Tracking | No |
 | Purpose | App Functionality — app stability and performance monitoring |
 
-#### Location
-
-| Attribute | Value |
-|-----------|-------|
-| Data Type | Precise Location (`NSPrivacyCollectedDataTypePreciseLocation`) |
-| Collected | Yes — optional, used to autofill location fields in case reports |
-| Linked to Identity | Yes — stored within E2EE case report content |
-| Used for Tracking | No |
-| Purpose | App Functionality — report autofill, with explicit user permission |
-
 #### Sensitive Info
 
 | Attribute | Value |
@@ -269,6 +165,19 @@ The app does not use data to track users across apps or websites owned by other 
 | API | Reason Code | Purpose |
 |-----|-------------|---------|
 | NSUserDefaults (`@AppStorage`) | CA92.1 | Storing user preferences (language, auto-lock timeout, theme) |
+| File timestamps | C617.1 | Ordering the crash logs in the app's own container |
+
+The bundled Linphone frameworks have their own manifests in `apps/ios/FrameworkPrivacy/`, which the build copies into
+each framework. `apps/ios/scripts/release-readiness.py` checks a built app's binaries against all of them.
+
+---
+
+### Permission prompts
+
+The English text is in `apps/ios/Sources/App/Info.plist`; every locale is generated from `packages/i18n`
+(`packages/i18n/tools/ios-permission-prompts.json` maps each key). The app neither asks for nor uses location. Its
+location purpose string is there because the bundled calling library refers to location services, and App Store Connect
+requires a string for that. The app does not use the camera and declares no camera permission.
 
 ---
 
@@ -282,15 +191,17 @@ The app uses non-exempt encryption for protecting user-generated content. The co
 
 | Algorithm | Usage | Key Length |
 |-----------|-------|------------|
-| HPKE (RFC 9180) — X25519-HKDF-SHA256 + AES-256-GCM | Key encapsulation for E2EE note/report/message encryption | 256-bit symmetric |
-| AES-256-GCM | Symmetric encryption for notes, reports, messages | 256-bit |
-| XChaCha20-Poly1305 | Alternative symmetric encryption for some payloads | 256-bit |
-| Ed25519 | Digital signatures for authentication (Schnorr/BIP-340) | 256-bit |
-| X25519 | ECDH key agreement for device linking | 256-bit |
-| PBKDF2-SHA256 | Key derivation for PIN-based device key encryption | — |
-| HKDF-SHA256 | Key derivation for various domain-separated contexts | — |
+| HPKE (RFC 9180): X25519, HKDF-SHA256, AES-256-GCM | Wrapping content keys for E2EE notes, reports, messages | 256-bit |
+| X-Wing (ML-KEM-768 with X25519) | Hybrid key encapsulation suite in the crypto crate | 256-bit |
+| AES-256-GCM | Symmetric encryption of content and stored keys | 256-bit |
+| Ed25519 | Digital signatures (authentication, device records) | 256-bit |
+| X25519 | Key agreement | 256-bit |
+| Argon2id | Deriving the key that protects device keys from the PIN | — |
+| HKDF-SHA256, SHA-256, HMAC-SHA256 | Domain-separated key derivation and integrity | — |
+| TLS, SRTP | Transport, including the bundled Linphone SDK and its Mbed TLS | — |
 
-All cryptographic implementations are from the `packages/crypto` Rust crate using auditable open-source libraries (`ring`, `hpke`, `ed25519-dalek`, `x25519-dalek`). No proprietary or government-restricted algorithms.
+The application-level cryptography is the `packages/crypto` Rust crate, built on public libraries (`hpke`, `x-wing`,
+`aes-gcm`, `ed25519-dalek`, `x25519-dalek`, `argon2`, `hkdf`, `sha2`, `hmac`). No proprietary algorithms.
 
 ### EAR Classification
 
@@ -298,10 +209,10 @@ All cryptographic implementations are from the `packages/crypto` Rust crate usin
 
 **License Exception ENC (740.17(b)(1)):**
 The app qualifies for License Exception ENC as:
-- Uses only standard, publicly-available cryptographic algorithms (AES, HKDF, HPKE, Ed25519, X25519)
+- Uses only standard, publicly-available cryptographic algorithms (the table above)
 - Intended for mass-market distribution (App Store)
 - Not for military or government restricted use
-- Full source code is publicly available (AGPL-3.0 at github.com/rhonda-rodododo/llamenos-platform)
+- Full source code is publicly available (AGPL-3.0 at github.com/Llamenos-Hotline/llamenos-platform)
 - Encryption is for protecting user data, not for circumventing government access
 
 **Self-classification report recipients:**
@@ -312,7 +223,7 @@ Include in the report:
 - Product name: Llamenos
 - ECCN: 5D002.c.1
 - License Exception: ENC (740.17(b)(1))
-- Algorithms: AES-256-GCM, XChaCha20-Poly1305, X25519-HKDF, HPKE (RFC 9180), Ed25519, PBKDF2
+- Algorithms: as in the table above
 - Purpose: End-to-end encryption of crisis hotline coordination data
 - Distribution: iOS App Store (public, mass-market)
 
@@ -328,7 +239,7 @@ When completing the export compliance questionnaire in App Store Connect:
 | Is your app classified under EAR Category 5 Part 2? | Yes — ECCN 5D002 |
 | Does your app qualify for License Exception ENC? | Yes — 740.17(b)(1) |
 
-**`ITSAppUsesNonExemptEncryption`** must be set to `YES` in `apps/ios/project.yml` (which `xcodegen generate` writes into `apps/ios/Sources/App/Info.plist`). This is already done per the compliance fixes in commit `feat(ios): code signing config, Privacy Manifest, VoIP removal, and compliance fixes`.
+**`ITSAppUsesNonExemptEncryption`** is set to `YES` in `apps/ios/Sources/App/Info.plist`.
 
 **`ITSEncryptionExportComplianceCode`**: Enter the ERN (Encryption Registration Number) or self-classification reference once the BIS filing is acknowledged.
 
@@ -343,7 +254,7 @@ WHAT THIS APP DOES
 
 Llamenos is a secure crisis response coordination app for nonprofit and community organizations
 that operate telephone hotlines. It allows volunteers to:
-  - Receive push notifications when a call arrives at their organization's hotline number
+  - Answer calls to their organization's hotline number while the app is open
   - Write end-to-end encrypted notes during and after calls
   - Submit structured case reports (also E2EE)
   - Manage shifts and availability
@@ -388,23 +299,18 @@ in modern TLS. The server receives and stores only ciphertext. This is why the a
 a PIN on first launch: the PIN protects the device's encryption key stored in iOS Keychain.
 The app developer cannot read the content of any encrypted data.
 
-VOIP / CALLKIT USAGE
+CALLS AND THE MICROPHONE
 
-The app uses VoIP push notifications (PushKit) and CallKit to present incoming hotline calls
-to volunteers in the native iOS incoming call UI. This allows:
-  - Incoming call alerts even when the app is backgrounded or the phone is locked
-  - Native call screen (like a regular phone call) for professional appearance
-  - Immediate reporting to CallKit upon VoIP push receipt (iOS 13+ requirement)
+Calls ring while the app is open. This build does not use PushKit or CallKit.
 
-The RECORD_AUDIO permission is requested when a VoIP call is answered. Audio is used for:
-  1. The live SIP voice call between caller and volunteer
-  2. Optional on-device transcription (audio never transmitted off-device; WASM Whisper)
+The microphone permission is requested for calls and for optional speech-to-text:
+  "Llamenos uses the microphone for calls, and to turn speech into text on this device."
+Speech recognition runs on the device; audio is not sent to a speech recognition server.
 
-We do not record calls without explicit user consent. Transcription is opt-in per-call.
+LOCATION
 
-MICROPHONE USAGE
-
-NSMicrophoneUsageDescription: "Llamenos needs access to your microphone to connect VoIP calls from your hotline and to enable optional on-device transcription. Audio is not recorded unless you explicitly start transcription. Audio is never transmitted to any server — transcription runs entirely on your device."
+The app does not ask for or use location. A location purpose string is present only because the
+bundled calling library refers to location services.
 
 NETWORK ACCESS
 
@@ -413,7 +319,7 @@ configures. It does not make requests to any Llamenos-operated servers.
 
 OPEN SOURCE
 
-Full source code: https://github.com/rhonda-rodododo/llamenos-platform
+Full source code: https://github.com/Llamenos-Hotline/llamenos-platform
 
 Contact during review: support@llamenos.org
 ```
@@ -442,7 +348,7 @@ Contact during review: support@llamenos.org
 2. **Dashboard (on-shift)** — Hero card showing active shift, activity metrics, quick actions grid
    - Overlay text: "Always ready when your community calls"
 
-3. **Incoming Call** — CallKit native call screen or the VoIP ring notification
+3. **Incoming Call** — the in-app incoming call screen
    - Overlay text: "Calls routed to all on-shift volunteers simultaneously"
 
 4. **Note-taking** — Encrypted note editor during or after a call, showing the lock/encryption indicator
@@ -468,6 +374,7 @@ Contact during review: support@llamenos.org
 - Dark mode recommended for most screens (matches app branding)
 - Do NOT include personally identifiable information in sample data
 - All sample note content should be placeholder crisis response text
+- `ScreenshotAuditTests` takes the screens; `scripts/extract-ios-screenshots.sh` documents the command
 
 ---
 
@@ -485,7 +392,8 @@ Contact during review: support@llamenos.org
 
 ## Fastlane Metadata
 
-Fastlane Deliver metadata is maintained at `apps/ios/fastlane/metadata/en-US/`. Run `fastlane deliver download_metadata` to pull existing metadata from App Store Connect, or push with `fastlane deliver`.
+`bundle exec fastlane release` uploads the files in `apps/ios/fastlane/metadata/en-US/` with the binary; see the
+[iOS release runbook](runbooks/ios-release.md).
 
 ---
 
@@ -499,9 +407,8 @@ Fastlane Deliver metadata is maintained at `apps/ios/fastlane/metadata/en-US/`. 
 - [ ] Enter ECCN 5D002 and License Exception ENC in App Store Connect export compliance
 - [ ] Confirm test hub URL and credentials are ready for App Review team
 - [ ] Confirm AGPL-3.0 license acknowledgment in Settings → About links to full license text
-- [ ] Verify `ITSAppUsesNonExemptEncryption = YES` is in Info.plist / project.yml
+- [ ] Verify `ITSAppUsesNonExemptEncryption = YES` is in `Info.plist`
 - [ ] Verify app icon has no alpha channel (1024×1024, fully opaque, sRGB/P3)
-- [ ] Verify all 13 localized strings display correctly in simulator
+- [ ] Check the permission prompts and main screens in the languages your testers use
 - [ ] Test full app flow on physical iOS device (not just simulator)
-- [ ] Verify PushKit/CallKit flow works end-to-end on real device with real VoIP push
 - [ ] Ensure test hub instance will remain running for 2–4 weeks during review

@@ -8,9 +8,9 @@ Each note uses a unique random key with forward secrecy: compromising one note d
 
 HOW IT WORKS
 
-When someone calls your organization's hotline number, all on-shift volunteers receive simultaneous push notifications. The first volunteer to answer takes the call. Other notifications are cleared automatically.
+When someone calls your organization's hotline number, all on-shift volunteers ring at the same time. The first volunteer to answer takes the call.
 
-During the call, volunteers write encrypted notes in real-time. Optional on-device transcription uses AI running entirely within the app — audio never leaves your device. After the call, notes are sealed and stored as ciphertext on your self-hosted server.
+During the call, volunteers write encrypted notes in real-time. Optional transcription uses speech recognition on your device: your audio is not sent to a speech recognition server. After the call, notes are sealed and stored as ciphertext on your self-hosted server.
 
 FOR VOLUNTEER TEAMS
 
@@ -32,23 +32,22 @@ FOR ADMINISTRATORS
 PRIVACY FIRST
 
 • Server cannot read encrypted content (zero-knowledge design)
-• On-device transcription — audio never transmitted to any server
+• On-device transcription — no speech recognition server
 • No advertising, no tracking, no behavioral profiling
 • GDPR-compliant — EU organization, data processing agreements available
-• Reproducible builds — verify the published app matches the public source code
-• iOS Keychain-backed encryption keys — device private keys never leave secure hardware
+• Device keys are stored in the iOS Keychain, encrypted under your PIN
 
 SELF-HOSTED INFRASTRUCTURE
 
 Your organization runs its own hub. There is no central Llamenos cloud. Your data stays on infrastructure you control, in the jurisdiction you choose. Deploy via Docker Compose on any Linux VPS.
 
-13 LANGUAGES
+MULTILINGUAL
 
-The app is available in English, Spanish, Chinese, Tagalog, Vietnamese, Arabic, French, Haitian Creole, Korean, Russian, Hindi, Portuguese, and German — designed for multilingual volunteer teams serving diverse communities.
+The app is translated for multilingual volunteer teams serving diverse communities, and follows your phone's language where a translation exists.
 
 OPEN SOURCE
 
-Llamenos is fully open source under the AGPL-3.0 license. Audit the code, run your own instance, or contribute at github.com/rhonda-rodododo/llamenos-platform.
+Llamenos is fully open source under the AGPL-3.0 license. Audit the code, run your own instance, or contribute at github.com/Llamenos-Hotline/llamenos-platform.
 
 ---
 
