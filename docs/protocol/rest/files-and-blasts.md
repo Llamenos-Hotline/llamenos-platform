@@ -144,7 +144,11 @@ A STOP on Signal also carries the account id and not the username, so it cannot 
 ```
 GET /api/blasts
 Auth: Required
-Response: { "blasts": Blast[] }
+Response: { "blasts": Blast[], "total", "page", "limit" }
+
+GET /api/hubs/:hubId/blasts/audience?channels=sms,whatsapp,signal
+Auth: Required (blasts:send)
+Response: { "recipients": integer }
 
 POST /api/blasts
 Auth: Required
@@ -177,6 +181,16 @@ POST /api/blasts/:id/cancel
 Auth: Required
 Response: { "blast": Blast }
 ```
+
+**The audience** is the number of the hub's subscribers a send on those channels would
+reach now: active, confirmed, and verified on at least one of them. It is what a client
+shows before it asks for confirmation. It needs a hub in the path.
+
+**Scheduling at create** stores the blast as `scheduled` in the same write, so a refused
+time leaves no draft behind. A body with `scheduledAt` also needs `blasts:schedule`.
+
+**Refusals a client can tell apart** carry a `code`: `blast_daily_limit` (429, the hub
+reached `maxBlastsPerDay`) and `blast_schedule_past` (400, the time has passed).
 
 **Blast content has one shape, in requests and in every response.** `BlastContent` is
 either a single message `{ "body": string, "mediaUrl"?: string }` or a record of those
