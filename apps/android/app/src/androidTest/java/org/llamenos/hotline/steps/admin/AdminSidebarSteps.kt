@@ -12,8 +12,10 @@ import io.cucumber.java.en.Given
 import io.cucumber.java.en.Then
 import io.cucumber.java.en.When
 import kotlin.math.abs
+import org.junit.Assert.assertEquals
 import org.llamenos.hotline.helpers.SimulationClient
 import org.llamenos.hotline.steps.BaseSteps
+import org.llamenos.hotline.steps.ScenarioHooks
 
 /**
  * Step definitions for admin-sidebar.feature.
@@ -147,44 +149,46 @@ class AdminSidebarSteps : BaseSteps() {
 
     // ---- Then (settings persistence — behaviour assertions, #1743) ----
 
+    // Call and spam settings are the browsed hub's own (#4309). A hub reads the
+    // deployment's value until it stores one, so a save to the deployment row would
+    // show in the hub read too: each step also requires that row not to have moved.
+
     @Then("a call setting saved through that section is persisted by the server")
     fun callSettingSavedThroughSectionPersists() {
-        val before = SimulationClient.getCallSettings()
+        val hubId = scenarioHubId()
+        val deploymentBefore = SimulationClient.getCallSettings()
+        val before = SimulationClient.getCallSettings(hubId)
         val target = if (before.queueTimeoutSeconds != CALL_PROBE_A) CALL_PROBE_A else CALL_PROBE_B
-        try {
-            setSliderSeconds("queue-timeout-slider", target)
-            clickSave("call-settings-save-button")
-            SimulationClient.awaitServerState(
-                what = "queueTimeoutSeconds=$target saved through the call settings section",
-                fetch = { SimulationClient.getCallSettings() },
-            ) { it.queueTimeoutSeconds == target }
-        } finally {
-            // Platform-wide setting: put back what the scenario found, or the
-            // next scenario's starting state is whatever this one probed.
-            SimulationClient.authorizedPatch(
-                "/api/settings/call",
-                """{"queueTimeoutSeconds":${before.queueTimeoutSeconds},"voicemailMaxSeconds":${before.voicemailMaxSeconds}}""",
-            )
-        }
+        setSliderSeconds("queue-timeout-slider", target)
+        clickSave("call-settings-save-button")
+        SimulationClient.awaitServerState(
+            what = "queueTimeoutSeconds=$target saved for hub $hubId through the call settings section",
+            fetch = { SimulationClient.getCallSettings(hubId) },
+        ) { it.queueTimeoutSeconds == target }
+        assertEquals(
+            "Saving a hub's call settings must leave the deployment's unchanged",
+            deploymentBefore,
+            SimulationClient.getCallSettings(),
+        )
     }
 
     @Then("a spam setting saved through that section is persisted by the server")
     fun spamSettingSavedThroughSectionPersists() {
-        val before = SimulationClient.getSpamSettings()
+        val hubId = scenarioHubId()
+        val deploymentBefore = SimulationClient.getSpamSettings()
+        val before = SimulationClient.getSpamSettings(hubId)
         val target = if (before.maxCallsPerMinute != SPAM_PROBE_A) SPAM_PROBE_A else SPAM_PROBE_B
-        try {
-            setSliderValue("max-calls-per-minute-slider", target.toFloat())
-            clickSave("spam-settings-save-button")
-            SimulationClient.awaitServerState(
-                what = "maxCallsPerMinute=$target saved through the spam protection section",
-                fetch = { SimulationClient.getSpamSettings() },
-            ) { it.maxCallsPerMinute == target }
-        } finally {
-            SimulationClient.authorizedPatch(
-                "/api/settings/spam",
-                """{"voiceCaptchaEnabled":${before.voiceCaptchaEnabled},"rateLimitEnabled":${before.rateLimitEnabled},"maxCallsPerMinute":${before.maxCallsPerMinute},"blockDurationMinutes":${before.blockDurationMinutes}}""",
-            )
-        }
+        setSliderValue("max-calls-per-minute-slider", target.toFloat())
+        clickSave("spam-settings-save-button")
+        SimulationClient.awaitServerState(
+            what = "maxCallsPerMinute=$target saved for hub $hubId through the spam protection section",
+            fetch = { SimulationClient.getSpamSettings(hubId) },
+        ) { it.maxCallsPerMinute == target }
+        assertEquals(
+            "Saving a hub's spam settings must leave the deployment's unchanged",
+            deploymentBefore,
+            SimulationClient.getSpamSettings(),
+        )
     }
 
     @Then("a transcription setting saved through that section is persisted by the server")
@@ -206,6 +210,10 @@ class AdminSidebarSteps : BaseSteps() {
     }
 
     // ---- Settings control drivers ----
+
+    private fun scenarioHubId(): String = ScenarioHooks.currentHubId.also {
+        check(it.isNotEmpty()) { "No scenario hub — ScenarioHooks.createScenarioHub() must run first" }
+    }
 
     /**
      * Drive a seconds-grid slider (30..300, 15s steps) to [seconds] and prove
