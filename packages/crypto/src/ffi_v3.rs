@@ -24,6 +24,7 @@ use crate::encryption::{self, RecipientKeyEnvelope};
 use crate::errors::CryptoError;
 use crate::events::{EventKeyring, ServerEventKey};
 use crate::hpke_envelope::{self, HpkeEnvelope};
+use crate::labels::LABEL_OFFLINE_QUEUE;
 use crate::puk::{self, RotatePukResult};
 use crate::shape::{self, Shape};
 use crate::sigchain::{self, SigchainLink, SigchainVerifiedState};
@@ -441,6 +442,30 @@ pub fn mobile_shape_open(
     with_secrets(|secrets, _| {
         let pt = shape::open_from(&secrets.encryption_seed, shape, &aad_fields, &envelope)?;
         Ok(hex::encode(&*pt))
+    })
+}
+
+// ── Device-local sealing: the offline write queue (#4296) ──────────
+
+/// Seal the offline write queue for this device only, under the key desktop uses
+/// (`encryption::seal_device_local`, `LABEL_OFFLINE_QUEUE`, from the loaded device's
+/// X25519 seed). Returns `nonce_12 ‖ ciphertext ‖ tag_16` as bytes. Needs the device
+/// unlocked; the caller names no label, so it cannot seal under another purpose.
+#[uniffi::export]
+pub fn mobile_seal_offline_queue(plaintext: Vec<u8>) -> Result<Vec<u8>, CryptoError> {
+    let plaintext = Zeroizing::new(plaintext);
+    with_secrets(|secrets, _| {
+        encryption::seal_device_local(&plaintext, LABEL_OFFLINE_QUEUE, &secrets.encryption_seed)
+    })
+}
+
+/// Open an offline write queue sealed by [`mobile_seal_offline_queue`]. Fails for
+/// another device's queue, and for a truncated or altered one.
+#[uniffi::export]
+pub fn mobile_open_offline_queue(packed: Vec<u8>) -> Result<Vec<u8>, CryptoError> {
+    with_secrets(|secrets, _| {
+        encryption::open_device_local(&packed, LABEL_OFFLINE_QUEUE, &secrets.encryption_seed)
+            .map(|plaintext| plaintext.to_vec())
     })
 }
 
@@ -2260,6 +2285,31 @@ mod tests {
         assert_eq!(decrypted, plaintext);
         // A shape with no content layer is refused.
         assert!(mobile_content_seal(Shape::HubKey, plaintext).is_err());
+    }
+
+    /// The queue opens for the device that sealed it, across a lock, and for no other;
+    /// a locked device neither seals nor opens one (#4296).
+    #[test]
+    fn the_offline_queue_is_sealed_to_this_device() {
+        let keys = mobile_generate_and_load("queue-device".into(), "12345678".into()).unwrap();
+        let sealed = mobile_seal_offline_queue(b"[{\"id\":\"op\"}]".to_vec()).unwrap();
+        assert!(!sealed.windows(4).any(|w| w == b"\"op\""));
+
+        mobile_lock();
+        assert!(mobile_seal_offline_queue(b"x".to_vec()).is_err());
+        assert!(mobile_open_offline_queue(sealed.clone()).is_err());
+
+        mobile_unlock(keys, "12345678".into()).unwrap();
+        assert_eq!(
+            mobile_open_offline_queue(sealed.clone()).unwrap(),
+            b"[{\"id\":\"op\"}]"
+        );
+        let mut altered = sealed.clone();
+        altered[20] ^= 1;
+        assert!(mobile_open_offline_queue(altered).is_err());
+
+        mobile_generate_and_load("another-device".into(), "12345678".into()).unwrap();
+        assert!(mobile_open_offline_queue(sealed).is_err());
     }
 
     /// A file's content layer is the RAW BYTES of the file, on every client (#3003).

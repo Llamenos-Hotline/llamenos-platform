@@ -797,6 +797,7 @@
     "recording": "Recording",
     "reportSpam": "Báo cáo spam",
     "resume": "Tiếp tục",
+    "spamFailed": "Không thể gửi báo cáo spam. Vui lòng thử lại.",
     "transcription": "Transcription",
     "transferToVoicemail": "Chuyển đến hộp thư thoại",
     "unknown": "Số không xác định",

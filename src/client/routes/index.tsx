@@ -287,7 +287,9 @@ function DashboardPage() {
           onHangup={() => {
             hangupCall(currentCall.id).catch(() => toast(t('calls.hangupFailed'), 'error'))
           }}
-          onReportSpam={() => reportSpam(currentCall.id)}
+          onReportSpam={() => {
+            reportSpam(currentCall.id).catch(() => toast(t('calls.spamFailed'), 'error'))
+          }}
           onBanNumber={reason => banCallerAndHangUp(currentCall, reason)}
           authorPubkey={publicKey}
         />

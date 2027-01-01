@@ -11,6 +11,8 @@ const subscribed: { hubIds: readonly string[]; kinds: number[]; handler: RelayEv
 const requested: { path: string; method: string }[] = []
 /** Paths the mocked server refuses (a call someone else answered, an unreachable hub). */
 const refused = new Set<string>()
+/** Paths the mocked server answers with a status, as `ApiError`. */
+const answeredWith = new Map<string, number>()
 const ringing = vi.hoisted(() => ({ startRinging: vi.fn(), stopRinging: vi.fn() }))
 
 vi.mock('./relay/hooks', () => ({
@@ -32,6 +34,8 @@ vi.mock('./api/client', async (importActual) => ({
   request: vi.fn(async (path: string, options?: RequestInit) => {
     requested.push({ path, method: options?.method ?? 'GET' })
     if (refused.has(path)) throw new Error('refused')
+    const status = answeredWith.get(path)
+    if (status) throw new ApiError(status, '{}')
     // The membership endpoint ConfigProvider reads. Not reached from here —
     // these hooks take membership from the mocked context above — but the
     // server-side truth it states is the same: hub-public-only is not the
@@ -48,7 +52,7 @@ vi.mock('./api/client', async (importActual) => ({
   }),
 }))
 
-import { setActiveHub, createNote } from './api'
+import { ApiError, setActiveHub, createNote } from './api'
 import { useConversations } from './hooks'
 import { CallsProvider, useCalls } from './calls-context'
 import { rememberedCallHub, clearRememberedCallHubs } from './call-hubs'
@@ -64,6 +68,7 @@ describe('useCalls with the user in two hubs and hub A active', () => {
     subscribed.length = 0
     requested.length = 0
     refused.clear()
+    answeredWith.clear()
     ringing.startRinging.mockClear()
     ringing.stopRinging.mockClear()
     setActiveHub('hub-A')
@@ -106,6 +111,22 @@ describe('useCalls with the user in two hubs and hub A active', () => {
     requested.length = 0
     await act(async () => { await result.current.reportSpam('CA-on-hub-B') })
     expect(requested).toEqual([{ path: '/hubs/hub-B/calls/CA-on-hub-B/spam', method: 'POST' }])
+  })
+
+  it('keeps the call on screen and throws when a spam report never reaches the server (#4297)', async () => {
+    const { result } = renderHook(() => useCalls(), { wrapper: CallsProvider })
+    await waitFor(() => expect(result.current.ringingCalls).toHaveLength(1))
+    await act(async () => { await result.current.answerCall('CA-on-hub-B') })
+    refused.add('/hubs/hub-B/calls/CA-on-hub-B/spam')
+
+    await act(async () => { await expect(result.current.reportSpam('CA-on-hub-B')).rejects.toThrow('refused') })
+    expect(result.current.currentCall).toMatchObject({ id: 'CA-on-hub-B' })
+
+    // The server refusing it means the call is already over: nothing to report, nothing to keep.
+    refused.clear()
+    answeredWith.set('/hubs/hub-B/calls/CA-on-hub-B/spam', 404)
+    await act(async () => { await result.current.reportSpam('CA-on-hub-B') })
+    expect(result.current.currentCall).toBeNull()
   })
 
   it('stops showing and ringing a call whose caller left the queue for voicemail (#2753)', async () => {

@@ -184,18 +184,12 @@ class OfflineQueue @Inject constructor(
      * @param signedBy the identity the request was made as ([currentIdentity] read before it was
      *   sent). A request that failed after another identity signed in is not that identity's to
      *   queue.
-     * @return The queued operation ID, or null when the operation is a liveness signal that
-     *   must not be replayed (see [isLivenessSignal]), an identity-class write no offline
-     *   queue may hold (see [isIdentityPath]), or one nobody is signed in to own
+     * @return The queued operation ID, or null when the write is one no offline queue may
+     *   hold (see [isNeverQueued]), or one nobody is signed in to own
      */
     fun enqueue(path: String, method: String, body: String?, signedBy: String? = currentIdentity()): String? {
-        // A heartbeat says "still here, now". Replayed after a reconnect it would say it about a
-        // moment that has passed, and against a clock-in that has since gone stale it can only be
-        // refused (#2886). The sender simply beats again on its next tick.
-        if (isLivenessSignal(path)) return null
-        // The queue itself refuses, whoever the caller: an identity-class write is never held
-        // for a later replay (#4083).
-        if (isIdentityPath(path)) return null
+        // The queue itself refuses, whoever the caller (#4083, #4247, #4297).
+        if (isNeverQueued(path)) return null
         // Bound to the identity that signs it: replay signs with whoever is signed in then.
         val owner = signedBy ?: return null
         if (owner != currentIdentity()) return null
@@ -240,9 +234,9 @@ class OfflineQueue @Inject constructor(
                     remove(op.id)
                     continue
                 }
-                // An identity-class write stored by an earlier build is dropped, never sent:
-                // replayed now it would run out of order with the protocol steps since (#4083).
-                if (isIdentityPath(op.path)) {
+                // A never-queued write stored by an earlier build is dropped, never sent: its
+                // author was told it failed, and its moment has passed.
+                if (isNeverQueued(op.path)) {
                     remove(op.id)
                     continue
                 }
@@ -398,9 +392,6 @@ class OfflineQueue @Inject constructor(
         /** Write methods eligible for offline queueing. */
         private val QUEUEABLE_METHODS = setOf("POST", "PUT", "PATCH", "DELETE")
 
-        /** Whether [path] is a shift heartbeat (`POST /api/hubs/{hubId}/shifts/heartbeat`), which is never queued. */
-        fun isLivenessSignal(path: String): Boolean = path.endsWith("/shifts/heartbeat")
-
         /** Whether an HTTP method is a write operation eligible for queueing. */
         fun isQueueableMethod(method: String): Boolean =
             method.uppercase() in QUEUEABLE_METHODS
@@ -416,14 +407,9 @@ class OfflineQueue @Inject constructor(
          * its seed — so a copy replayed later runs out of order with the steps after it. Such a
          * request fails instead, and the step that sent it is retried from the server's state.
          *
-         * Retention writes are on the list too (#3507), though they are not identity steps: a
-         * save the admin was told had failed, replayed after a longer window was saved, would
-         * put the shorter one back and the next purge would delete what the hub was told it
-         * keeps.
-         *
-         * Mirrored, entry for entry, from desktop `NEVER_QUEUED_IDENTITY_PATHS`
-         * (`src/client/lib/offline-queue.ts`) and iOS `OfflineQueue.neverQueuedIdentityPaths`;
-         * `tests/offline-queue-identity-paths.test.ts` fails when the three drift.
+         * This list and the two below are mirrored, entry for entry, from desktop
+         * (`src/client/lib/offline-queue.ts`) and iOS `OfflineQueue`;
+         * `tests/offline-queue-identity-paths.test.ts` fails when the three clients drift.
          */
         val NEVER_QUEUED_IDENTITY_PATHS: List<String> = listOf(
             "/auth",
@@ -445,30 +431,78 @@ class OfflineQueue @Inject constructor(
             "/files/*/share",
             "/mls",
             "/account/lockdown",
-            "/retention",
         )
 
         /**
-         * Whether [path] is an identity-class route ([NEVER_QUEUED_IDENTITY_PATHS]). Each entry
-         * is matched segment by segment against the start of the route, with the query, `/api`
+         * Real-time actions, which mean something only at the moment they are made (#4297):
+         * everything on a live call (answer, hang up, ban, report spam), clocking in and out, and
+         * the heartbeat that says "still here, now" (#2886). Replayed after a reconnect, a
+         * clock-in would ring a volunteer who has left, and a clock-out would end a shift started
+         * since. Setup steps and file uploads are here too: each is a sequence that resumes from
+         * the server's state.
+         */
+        val NEVER_QUEUED_REALTIME_PATHS: List<String> = listOf(
+            "/calls",
+            "/telephony",
+            "/shifts/clock-in",
+            "/shifts/clock-out",
+            "/shifts/heartbeat",
+            "/setup",
+            "/uploads",
+            "/files",
+        )
+
+        /**
+         * Writes that cannot be taken back (#4247). Each was reported to its author as failed, so
+         * they may have decided against it, or done it again, by the time a copy is replayed:
+         * account erasure, its configuration and wiping a device (`/erasure`); account writes,
+         * because deleting one runs the same erasure and an old edit would give back access taken
+         * away since (`/users`, `/volunteers`); retention, because a late copy would put a shorter
+         * window back and the next purge would delete what the hub was told it keeps (#3507);
+         * merging records or contacts, and emptying a firehose buffer; and sending a blast, which
+         * reaches its subscribers whenever it runs.
+         */
+        val NEVER_QUEUED_IRREVERSIBLE_PATHS: List<String> = listOf(
+            "/erasure",
+            "/users",
+            "/volunteers",
+            "/retention",
+            "/records/merge",
+            "/directory/merge",
+            "/firehose/*/buffer",
+            "/blasts/*/send",
+        )
+
+        /**
+         * Whether [path]'s route starts with one of [patterns]. Each entry is matched segment by
+         * segment against the start of the route, with the query, `/api`
          * and a `/hubs/<id>` scope in front of a route below it removed; `*` matches any one
          * segment. So `/hubs` holds back the hub writes themselves, and `/chain` is a hub's chain.
          */
-        fun isIdentityPath(path: String): Boolean {
+        private fun matchesAny(path: String, patterns: List<String>): Boolean {
             var route = path.substringBefore('?')
             val api = "/api"
             if (route == api || route.startsWith("$api/")) route = route.removePrefix(api)
             var segments = route.split('/').filter { it.isNotEmpty() }
             if (segments.size >= 3 && segments[0] == "hubs") segments = segments.drop(2)
-            return NEVER_QUEUED_IDENTITY_PATHS.any { pattern ->
+            return patterns.any { pattern ->
                 val want = pattern.split('/').filter { it.isNotEmpty() }
                 want.size <= segments.size && want.indices.all { i -> want[i] == "*" || want[i] == segments[i] }
             }
         }
 
+        /** Whether [path] is an identity-class route ([NEVER_QUEUED_IDENTITY_PATHS]). */
+        fun isIdentityPath(path: String): Boolean = matchesAny(path, NEVER_QUEUED_IDENTITY_PATHS)
+
+        /** Whether [path] is on one of the three never-queue lists: a write to it fails at once. */
+        fun isNeverQueued(path: String): Boolean =
+            isIdentityPath(path) ||
+                matchesAny(path, NEVER_QUEUED_REALTIME_PATHS) ||
+                matchesAny(path, NEVER_QUEUED_IRREVERSIBLE_PATHS)
+
         /** Whether a write to [path] with [method] may be held for replay. */
         fun isQueueable(path: String, method: String): Boolean =
-            isQueueableMethod(method) && !isIdentityPath(path)
+            isQueueableMethod(method) && !isNeverQueued(path)
     }
 }
 

@@ -56,20 +56,15 @@ import * as platform from './platform'
  * the chain names). Such a request fails instead, and the step that sent it is
  * retried from the server's current state.
  *
- * Retention writes are on the list too (#3507), though they are not identity
- * steps: a save the admin was told had failed, replayed after a longer window
- * was saved, would put the shorter one back and the next purge would delete
- * what the hub was told it keeps.
- *
  * Each entry is matched segment by segment against the start of the route, with
  * `/api` and a `/hubs/<id>` scope in front of a route below it removed; `*`
  * matches any one segment. So `/hubs` holds back the hub writes themselves
  * (`POST /hubs` carries the hub chain's genesis) while everything under a hub
  * is judged by its route below the scope, and `/chain` is a hub's chain.
  *
- * The list is mirrored, entry for entry, in iOS `OfflineQueue.neverQueuedIdentityPaths`
- * and Android `OfflineQueue.NEVER_QUEUED_IDENTITY_PATHS`;
- * `tests/offline-queue-identity-paths.test.ts` fails when the three drift.
+ * This list and the two below are mirrored, entry for entry, in iOS and Android
+ * `OfflineQueue`; `tests/offline-queue-identity-paths.test.ts` fails when the
+ * three clients drift.
  */
 export const NEVER_QUEUED_IDENTITY_PATHS: readonly string[] = [
   '/auth',
@@ -91,7 +86,6 @@ export const NEVER_QUEUED_IDENTITY_PATHS: readonly string[] = [
   '/files/*/share',
   '/mls',
   '/account/lockdown',
-  '/retention',
 ]
 
 /**
@@ -106,39 +100,67 @@ function routeSegments(path: string): string[] {
   return segments.length >= 3 && segments[0] === 'hubs' ? segments.slice(2) : segments
 }
 
-/** Whether `path` is an identity-class route ({@link NEVER_QUEUED_IDENTITY_PATHS}). */
-export function isIdentityPath(path: string): boolean {
+/**
+ * Real-time actions, which mean something only at the moment they are made
+ * (#4297): everything on a live call (answer, hang up, ban, report spam),
+ * clocking in and out, and the heartbeat that says "still here, now". Replayed
+ * after a reconnect, a clock-in would ring a volunteer who has left, and a
+ * clock-out would end a shift started since. Setup steps and file uploads are
+ * here too: each is a sequence that resumes from the server's state.
+ */
+export const NEVER_QUEUED_REALTIME_PATHS: readonly string[] = [
+  '/calls',
+  '/telephony',
+  '/shifts/clock-in',
+  '/shifts/clock-out',
+  '/shifts/heartbeat',
+  '/setup',
+  '/uploads',
+  '/files',
+]
+
+/**
+ * Writes that cannot be taken back (#4247). Each was reported to its author as
+ * failed, so they may have decided against it, or done it again, by the time a
+ * copy is replayed:
+ * - account erasure, its configuration, and wiping a device (`/erasure`);
+ * - account writes: deleting one runs the same erasure, and an old edit would
+ *   give back access that was taken away since (`/users`, `/volunteers`);
+ * - retention: a late copy would put a shorter window back, and the next purge
+ *   would delete what the hub was told it keeps (#3507);
+ * - merging records or contacts, and emptying a firehose buffer;
+ * - sending a blast, which reaches its subscribers whenever it runs.
+ */
+export const NEVER_QUEUED_IRREVERSIBLE_PATHS: readonly string[] = [
+  '/erasure',
+  '/users',
+  '/volunteers',
+  '/retention',
+  '/records/merge',
+  '/directory/merge',
+  '/firehose/*/buffer',
+  '/blasts/*/send',
+]
+
+/** Whether `path`'s route starts with one of `patterns`, matched segment by segment. */
+function matchesAny(path: string, patterns: readonly string[]): boolean {
   const segments = routeSegments(path)
-  return NEVER_QUEUED_IDENTITY_PATHS.some(pattern => {
+  return patterns.some(pattern => {
     const want = pattern.split('/').filter(Boolean)
     return want.length <= segments.length && want.every((part, i) => part === '*' || part === segments[i])
   })
 }
 
-/**
- * Other routes whose writes are never queued: real-time actions a late replay
- * would make harmful (answering a call), reads, and uploads with retry logic of
- * their own. Matched as a prefix of the route under any `/hubs/<id>` scope.
- */
-const NEVER_QUEUED_REALTIME_PATHS = [
-  '/config',
-  '/setup/',
-  '/calls/active',
-  '/calls/today-count',
-  '/calls/presence',
-  '/calls/', // Call answer/hangup must be real-time — stale actions are harmful
-  '/telephony/',
-  '/uploads/', // Chunked uploads have their own retry logic
-  '/files/',
-]
+/** Whether `path` is an identity-class route ({@link NEVER_QUEUED_IDENTITY_PATHS}). */
+export function isIdentityPath(path: string): boolean {
+  return matchesAny(path, NEVER_QUEUED_IDENTITY_PATHS)
+}
 
-/** Whether a write to `path` may be queued for replay. */
+/** Whether a write to `path` may be queued for replay: it is on none of the three never-queue lists. */
 export function isQueueablePath(path: string): boolean {
-  if (isIdentityPath(path)) return false
-  // Hub-scoped paths (`/hubs/<id>/calls/…`) are judged by the path under the hub prefix,
-  // otherwise `/calls/` would never match and an offline answer/hangup would be queued.
-  const unscoped = path.replace(/^\/hubs\/[^/]+/, '')
-  return !NEVER_QUEUED_REALTIME_PATHS.some(prefix => unscoped.startsWith(prefix))
+  return !isIdentityPath(path)
+    && !matchesAny(path, NEVER_QUEUED_REALTIME_PATHS)
+    && !matchesAny(path, NEVER_QUEUED_IRREVERSIBLE_PATHS)
 }
 
 /** {@link OfflineQueue.enqueue} was handed a write that must never be queued ({@link isQueueablePath}). */
@@ -353,8 +375,8 @@ export class OfflineQueue {
    * operation out of the queue — if it could not be persisted.
    */
   async enqueue(path: string, method: string, body: string | null): Promise<string> {
-    // The queue itself refuses, whoever the caller: no route of the identity
-    // class is ever held for a later replay (#4083).
+    // The queue itself refuses, whoever the caller: no route on a never-queue
+    // list is ever held for a later replay (#4083, #4247, #4297).
     if (!isQueueablePath(path)) throw new NotQueueableError(path, method)
     if (this.bind() === null) {
       // No device identity has unlocked, so there is no key to seal this under.
@@ -464,9 +486,8 @@ export class OfflineQueue {
 
     for (const op of [...this.queue]) {
       if (!navigator.onLine) break
-      // An identity-class write stored by an earlier build is dropped, never
-      // sent: replayed now it would run out of order with the protocol steps
-      // that have run since (#4083).
+      // A never-queued write stored by an earlier build is dropped, never sent:
+      // its author was told it failed, and its moment has passed.
       if (!isQueueablePath(op.path)) {
         console.warn(`[offline-queue] dropped a stored ${op.method} ${op.path}: it is never replayed`)
         toRemove.push(op.id)

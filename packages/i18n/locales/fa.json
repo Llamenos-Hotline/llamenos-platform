@@ -395,6 +395,7 @@
     "recording": "ضبط",
     "reportSpam": "گزارش هرزنامه",
     "resume": "ادامه",
+    "spamFailed": "ارسال گزارش هرزنامه ممکن نشد. دوباره تلاش کنید.",
     "transcription": "رونویسی",
     "transferToVoicemail": "انتقال به پیام صوتی",
     "unknown": "شماره ناشناس",

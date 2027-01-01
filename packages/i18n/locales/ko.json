@@ -797,6 +797,7 @@
     "recording": "Recording",
     "reportSpam": "스팸으로 신고",
     "resume": "재개",
+    "spamFailed": "스팸 신고를 보내지 못했습니다. 다시 시도해 주세요.",
     "transcription": "Transcription",
     "transferToVoicemail": "음성 사서함으로 전환",
     "unknown": "알 수 없는 번호",

@@ -54,10 +54,11 @@ enum APIError: LocalizedError {
 
     /// Whether a replayed write answered with this status can never succeed on a later
     /// attempt: a 4xx the server gave for this exact request. 401 (the device may be
-    /// registered by the next replay), 408 and 429 (transient) are retried, and 409 is
-    /// an idempotent "already applied", handled by the caller as success.
+    /// registered by the next replay), 408 and 429 (transient) and 426 (the app may be
+    /// updated by then) are retried. 409 is a refusal like any other (#4297): the record
+    /// changed under the write, so it was not applied. The same set as on Android.
     static func isPermanentRefusal(status: Int) -> Bool {
-        (400..<500).contains(status) && ![401, 408, 409, 429].contains(status)
+        (400..<500).contains(status) && ![401, 408, 426, 429].contains(status)
     }
 
     /// Whether `error` means there is no hub to browse: none is configured, or none is
@@ -314,6 +315,16 @@ final class APIService: @unchecked Sendable {
     /// When a write request fails with a network error, the operation is
     /// automatically enqueued for replay when connectivity is restored.
     var offlineQueue: OfflineQueue?
+
+    // What the offline queue needs of the identity its requests are signed with (#4296).
+
+    /// The identity signed in on this device. Kept while locked, and after a logout until the
+    /// next identity is unlocked.
+    var signingIdentity: String? { cryptoService.signingPubkeyHex }
+    /// Whether a request made now would be signed: the device keys are in memory.
+    var canSign: Bool { cryptoService.isUnlocked }
+    func sealOfflineQueue(_ plaintext: Data) throws -> Data { try cryptoService.sealOfflineQueue(plaintext) }
+    func openOfflineQueue(_ sealed: Data) throws -> Data { try cryptoService.openOfflineQueue(sealed) }
 
     /// Certificate pinning delegate (H14). Retained by the URLSession.
     private let pinningDelegate = CertificatePinningDelegate()
@@ -589,6 +600,12 @@ final class APIService: @unchecked Sendable {
         var urlRequest = URLRequest(url: target.url)
         urlRequest.httpMethod = method.uppercased()
 
+        // Whose write this is, read before it is signed: by the time it fails, the user may have
+        // logged out or another identity may have signed in, and it must not be queued for them.
+        let queueable = OfflineQueue.isQueueable(path: path, method: method)
+        var author: QueueAuthor?
+        if queueable { author = await offlineQueue?.author() }
+
         // Attach Ed25519 auth token as Bearer header
         if cryptoService.isUnlocked {
             do {
@@ -617,16 +634,16 @@ final class APIService: @unchecked Sendable {
         do {
             (data, response) = try await self.data(for: urlRequest, on: session)
         } catch {
-            // On network error for write operations, enqueue for offline replay — never an
-            // identity-class write, which fails and is retried from the server's state (#4083).
-            if OfflineQueue.isQueueable(path: path, method: method) {
+            // On network error for write operations, enqueue for offline replay — never one on a
+            // never-queue list (identity, real-time, irreversible), which fails here and now.
+            if queueable {
                 let bodyString: String?
                 if let httpBody = urlRequest.httpBody {
                     bodyString = String(data: httpBody, encoding: .utf8)
                 } else {
                     bodyString = nil
                 }
-                await offlineQueue?.enqueue(path: path, method: method.uppercased(), body: bodyString)
+                await offlineQueue?.enqueue(path: path, method: method.uppercased(), body: bodyString, author: author)
             }
             throw APIError.networkError(error)
         }
@@ -677,6 +694,12 @@ final class APIService: @unchecked Sendable {
         var urlRequest = URLRequest(url: target.url)
         urlRequest.httpMethod = method.uppercased()
 
+        // Whose write this is, read before it is signed: by the time it fails, the user may have
+        // logged out or another identity may have signed in, and it must not be queued for them.
+        let queueable = OfflineQueue.isQueueable(path: path, method: method)
+        var author: QueueAuthor?
+        if queueable { author = await offlineQueue?.author() }
+
         // Attach Ed25519 auth token as Bearer header
         if cryptoService.isUnlocked {
             do {
@@ -701,11 +724,11 @@ final class APIService: @unchecked Sendable {
         do {
             (data, response) = try await self.data(for: urlRequest, on: session)
         } catch {
-            // On network error for write operations, enqueue for offline replay — never an
-            // identity-class write, which fails and is retried from the server's state (#4083).
-            if OfflineQueue.isQueueable(path: path, method: method) {
+            // On network error for write operations, enqueue for offline replay — never one on a
+            // never-queue list (identity, real-time, irreversible), which fails here and now.
+            if queueable {
                 let bodyString = String(data: rawBody, encoding: .utf8)
-                await offlineQueue?.enqueue(path: path, method: method.uppercased(), body: bodyString)
+                await offlineQueue?.enqueue(path: path, method: method.uppercased(), body: bodyString, author: author)
             }
             throw APIError.networkError(error)
         }
@@ -937,8 +960,10 @@ final class APIService: @unchecked Sendable {
     ///   - method: HTTP method (POST, PUT, PATCH, DELETE).
     ///   - path: API path relative to the base URL.
     ///   - body: Pre-serialized JSON body string, or nil.
+    ///   - signedAs: the identity the request must be signed by. Given one, the request is not
+    ///     sent at all while the app is locked or another identity is signed in (#4296).
     /// - Returns: `(statusCode, responseBody)` tuple.
-    func rawRequest(method: String, path: String, body: String?) async throws -> (Int, String) {
+    func rawRequest(method: String, path: String, body: String?, signedAs: String? = nil) async throws -> (Int, String) {
         guard let baseURL else { throw APIError.noBaseURL }
 
         let target = try Self.resolve(path: path, against: baseURL)
@@ -947,9 +972,10 @@ final class APIService: @unchecked Sendable {
         urlRequest.setValue("application/json", forHTTPHeaderField: "Content-Type")
         urlRequest.setValue("application/json", forHTTPHeaderField: "Accept")
 
-        if cryptoService.isUnlocked {
+        if signedAs != nil || cryptoService.isUnlocked {
             do {
                 let token = try cryptoService.createAuthToken(method: method.uppercased(), path: target.signedPath)
+                if let signedAs, token.pubkey != signedAs { throw CryptoServiceError.noKeyLoaded }
                 let nonceField = token.nonce.map { ",\"nonce\":\"\($0)\"" } ?? ""
                 let authJSON = """
                 {"pubkey":"\(token.pubkey)","timestamp":\(token.timestamp),"token":"\(token.token)"\(nonceField)}

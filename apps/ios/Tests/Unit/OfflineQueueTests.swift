@@ -8,10 +8,15 @@ final class OfflineQueueTests: XCTestCase {
 
     private var queue: OfflineQueue!
     private var api: APIService!
+    private var crypto: CryptoService!
+    private var deviceKeys: EncryptedDeviceKeys!
+    private let pin = "123456"
 
-    override func setUp() {
-        super.setUp()
-        let crypto = CryptoService()
+    override func setUpWithError() throws {
+        try super.setUpWithError()
+        // The queue belongs to an identity, and is sealed by its device key.
+        crypto = CryptoService()
+        deviceKeys = try crypto.generateDeviceKeys(deviceId: UUID().uuidString, pin: pin)
         let hubContext = HubContext()
         api = APIService(cryptoService: crypto, hubContext: hubContext)
         queue = OfflineQueue(apiService: api)
@@ -24,6 +29,9 @@ final class OfflineQueueTests: XCTestCase {
         queue.clear()
         queue = nil
         api = nil
+        crypto.lock()
+        crypto = nil
+        deviceKeys = nil
         super.tearDown()
     }
 
@@ -118,6 +126,225 @@ final class OfflineQueueTests: XCTestCase {
         for path in held { XCTAssertTrue(OfflineQueue.isIdentityPath(path), path) }
         let queued = ["/api/hubs/h1/conversations/c1/messages", "/api/hubs/h1/reports/r1/messages", "/api/hubs/h1/reports", "/api/account"]
         for path in queued { XCTAssertFalse(OfflineQueue.isIdentityPath(path), path) }
+    }
+
+    // MARK: - real-time and irreversible routes (#4297, #4247)
+
+    func testTheQueueRefusesEveryRealtimeAndIrreversibleRouteWhoeverEnqueuesIt() {
+        for pattern in OfflineQueue.neverQueuedRealtimePaths + OfflineQueue.neverQueuedIrreversiblePaths {
+            let route = pattern.replacingOccurrences(of: "*", with: "x")
+            for path in [route, "/api" + route + "/more", "/api/hubs/hub-1" + route, "/api" + route + "?hub=h1"] {
+                XCTAssertNil(queue.enqueue(path: path, method: "POST", body: "{}"), path)
+                XCTAssertFalse(OfflineQueue.isQueueable(path: path, method: "DELETE"), path)
+            }
+        }
+        XCTAssertEqual(queue.pendingCount, 0)
+    }
+
+    func testCallActionsErasureAndDeviceWipeAreHeldBackAndNotTheirSiblings() {
+        let held = [
+            "/api/hubs/h1/calls/c1/answer", "/api/hubs/h1/calls/c1/hangup", "/api/hubs/h1/calls/c1/ban",
+            "/api/hubs/h1/calls/c1/spam", "/api/hubs/h1/shifts/clock-in", "/api/hubs/h1/shifts/clock-out",
+            "/api/hubs/h1/erasure/u1/wipe-device/d1", "/api/hubs/h1/erasure/u1", "/api/erasure/me/emergency", "/api/users/u1",
+            "/api/hubs/h1/retention", "/api/hubs/h1/blasts/b1/send",
+        ]
+        for path in held { XCTAssertTrue(OfflineQueue.isNeverQueued(path), path) }
+        let queued = [
+            "/api/hubs/h1/notes", "/api/hubs/h1/bans", "/api/hubs/h1/shifts", "/api/hubs/h1/blasts/b1",
+            "/api/hubs/h1/records/r1", "/api/hubs/h1/conversations/c1/messages",
+        ]
+        for path in queued { XCTAssertFalse(OfflineQueue.isNeverQueued(path), path) }
+    }
+
+    func testACallActionThatFailsOfflineFailsAtOnceAndIsNotQueued() async throws {
+        let (offlineQueue, offlineAPI) = try makeQueue(answering: StatusURLProtocol.offline)
+        offlineAPI.offlineQueue = offlineQueue
+
+        for path in ["/api/hubs/h1/calls/c1/hangup", "/api/hubs/h1/erasure/u1/wipe-device/d1"] {
+            do {
+                let _: OkResponse = try await offlineAPI.request(method: "POST", path: path)
+                XCTFail("\(path) did not reach the server")
+            } catch APIError.networkError {}
+        }
+        XCTAssertEqual(offlineQueue.pendingCount, 0)
+
+        // The same failure does queue an ordinary write.
+        do {
+            let _: OkResponse = try await offlineAPI.request(method: "POST", path: "/api/hubs/h1/notes", rawBody: Data("{}".utf8))
+            XCTFail("the note did not reach the server")
+        } catch APIError.networkError {}
+        XCTAssertEqual(offlineQueue.getQueue().map(\.path), ["/api/hubs/h1/notes"])
+    }
+
+    // MARK: - The queue belongs to one identity (#4296)
+
+    func testAnotherIdentityNeitherSeesNorReplaysWhatThisOneQueued() async throws {
+        let (statusQueue, statusAPI) = try makeQueue(answering: 201)
+        statusQueue.enqueue(path: "/api/notes", method: "POST", body: #"{"n":1}"#)
+
+        _ = try crypto.generateDeviceKeys(deviceId: UUID().uuidString, pin: pin)
+        await statusQueue.replay()
+
+        XCTAssertEqual(StatusURLProtocol.requestCount(), 0, "nothing may be sent signed as someone else")
+        XCTAssertEqual(statusQueue.pendingCount, 0)
+        let relaunched = OfflineQueue(apiService: statusAPI)
+        XCTAssertEqual(relaunched.pendingCount, 0)
+        XCTAssertFalse(relaunched.isUnreadable, "another identity's queue is dropped, not reported as this one's")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: OfflineQueue.fileURL.path))
+    }
+
+    func testARefusedWriteIsNotShownToAnotherIdentity() async throws {
+        let (refusingQueue, refusingAPI) = try makeQueue(answering: 403)
+        refusingQueue.enqueue(path: "/api/notes", method: "POST", body: #"{"n":1}"#)
+        await refusingQueue.replay()
+        XCTAssertEqual(refusingQueue.rejected.count, 1)
+
+        _ = try crypto.generateDeviceKeys(deviceId: UUID().uuidString, pin: pin)
+        refusingQueue.startMonitoring()
+        defer { refusingQueue.stopMonitoring() }
+
+        XCTAssertTrue(refusingQueue.rejected.isEmpty)
+        XCTAssertTrue(OfflineQueue(apiService: refusingAPI).rejected.isEmpty)
+    }
+
+    func testARequestIsNotSentSignedAsAnyoneButTheIdentityNamed() async throws {
+        let (_, statusAPI) = try makeQueue(answering: 200)
+        let author = try XCTUnwrap(crypto.signingPubkeyHex)
+        _ = try await statusAPI.rawRequest(method: "POST", path: "/api/notes", body: nil, signedAs: author)
+        XCTAssertEqual(StatusURLProtocol.requestCount(), 1)
+
+        _ = try crypto.generateDeviceKeys(deviceId: UUID().uuidString, pin: pin)
+        await assertNotSent(statusAPI, signedAs: author)
+        crypto.lock()
+        await assertNotSent(statusAPI, signedAs: try XCTUnwrap(crypto.signingPubkeyHex))
+        XCTAssertEqual(StatusURLProtocol.requestCount(), 1)
+    }
+
+    private func assertNotSent(_ api: APIService, signedAs identity: String) async {
+        do {
+            _ = try await api.rawRequest(method: "POST", path: "/api/notes", body: nil, signedAs: identity)
+            XCTFail("the request went out")
+        } catch {}
+    }
+
+    /// The write is in flight when the user logs out, and fails afterwards.
+    func testAWriteThatFailsAfterLogoutIsNeverQueued() async throws {
+        let gatedQueue = try await failAWrite { queue in
+            queue.clear()
+            self.crypto.lock()
+        }
+        XCTAssertEqual(gatedQueue.pendingCount, 0)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: OfflineQueue.fileURL.path))
+    }
+
+    func testAWriteThatFailsAfterTheSameIdentitySignedInAgainIsNotQueued() async throws {
+        let gatedQueue = try await failAWrite { queue in
+            queue.clear()
+            self.crypto.lock()
+            _ = try self.crypto.unlockWithPin(data: self.deviceKeys, pin: self.pin)
+        }
+        XCTAssertEqual(gatedQueue.pendingCount, 0)
+    }
+
+    func testAWriteThatFailsAfterAnotherIdentitySignedInIsNotQueued() async throws {
+        let gatedQueue = try await failAWrite { _ in
+            _ = try self.crypto.generateDeviceKeys(deviceId: UUID().uuidString, pin: self.pin)
+        }
+        XCTAssertEqual(gatedQueue.pendingCount, 0)
+    }
+
+    /// A lock is not a logout: the write is held in memory, and saved and sendable at the unlock.
+    func testAWriteThatFailsWhileLockedIsSavedAtTheNextUnlock() async throws {
+        let gatedQueue = try await failAWrite { _ in self.crypto.lock() }
+        XCTAssertEqual(gatedQueue.pendingCount, 1)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: OfflineQueue.fileURL.path), "a locked app cannot seal it")
+
+        _ = try crypto.unlockWithPin(data: deviceKeys, pin: pin)
+        gatedQueue.startMonitoring()
+        gatedQueue.stopMonitoring()
+
+        XCTAssertEqual(OfflineQueue(apiService: api).getQueue().map(\.path), ["/api/notes"])
+    }
+
+    /// Send a note, run `meanwhile` while the request is out, then let the request fail.
+    private func failAWrite(meanwhile: (OfflineQueue) throws -> Void) async throws -> OfflineQueue {
+        let (gatedQueue, gatedAPI) = try makeGatedQueue(failingWith: URLError(.notConnectedToInternet))
+        gatedAPI.offlineQueue = gatedQueue
+        let write = Task {
+            let _: OkResponse = try await gatedAPI.request(method: "POST", path: "/api/notes", rawBody: Data(#"{"n":1}"#.utf8))
+        }
+        let arrived = await Task.detached { GatedReplayURLProtocol.firstRequestArrived.wait(timeout: .now() + 10) }.value
+        XCTAssertEqual(arrived, .success, "the write was never sent")
+        let outcome = Result { try meanwhile(gatedQueue) }
+        GatedReplayURLProtocol.releaseFirstRequest.signal()
+        do {
+            try await write.value
+            XCTFail("the write was answered")
+        } catch APIError.networkError {}
+        try outcome.get()
+        return gatedQueue
+    }
+
+    // MARK: - At rest (#4296)
+
+    func testQueuedAndRefusedWritesAreSealedAndKeptOutOfBackups() async throws {
+        let (refusingQueue, _) = try makeQueue(answering: 403)
+        refusingQueue.enqueue(path: "/api/notes", method: "POST", body: #"{"marker":"refused-marker"}"#)
+        await refusingQueue.replay()
+        refusingQueue.enqueue(path: "/api/messages", method: "POST", body: #"{"marker":"queued-marker"}"#)
+
+        let saved = try XCTUnwrap(String(data: Data(contentsOf: OfflineQueue.fileURL), encoding: .utf8))
+        for plaintext in ["marker", "/api/", "notes", "messages"] {
+            XCTAssertFalse(saved.contains(plaintext), "\(plaintext) is readable in the saved queue")
+        }
+        let onDisk = try FileManager.default.contentsOfDirectory(atPath: OfflineQueue.directory.path)
+        XCTAssertEqual(onDisk, [OfflineQueue.fileURL.lastPathComponent], "nothing is written beside the sealed file")
+        // A fresh URL: resource values are cached on the one the queue set them through.
+        let directory = URL(fileURLWithPath: OfflineQueue.directory.path, isDirectory: true)
+        XCTAssertEqual(try directory.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup, true)
+    }
+
+    func testAQueueThatWillNotOpenIsKeptAndReportedUntilItIsDiscarded() throws {
+        queue.enqueue(path: "/api/notes", method: "POST", body: #"{"n":1}"#)
+        var file = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: OfflineQueue.fileURL)) as? [String: Any])
+        file["sealed"] = Data("not what this device sealed".utf8).base64EncodedString()
+        let damaged = try JSONSerialization.data(withJSONObject: file)
+        try damaged.write(to: OfflineQueue.fileURL)
+
+        let relaunched = OfflineQueue(apiService: api)
+        XCTAssertTrue(relaunched.isUnreadable)
+        XCTAssertNil(relaunched.enqueue(path: "/api/notes", method: "POST", body: #"{"n":2}"#))
+        XCTAssertEqual(relaunched.pendingCount, 0)
+        XCTAssertEqual(try Data(contentsOf: OfflineQueue.fileURL), damaged, "what could not be read must not be written over")
+
+        relaunched.clear()
+        XCTAssertFalse(relaunched.isUnreadable)
+        XCTAssertNotNil(relaunched.enqueue(path: "/api/notes", method: "POST", body: #"{"n":3}"#))
+        XCTAssertEqual(OfflineQueue(apiService: api).pendingCount, 1)
+    }
+
+    func testASavedQueueIsReadAtTheUnlockWhenTheAppLaunchesLocked() throws {
+        queue.enqueue(path: "/api/notes", method: "POST", body: #"{"n":1}"#)
+        crypto.lock()
+        let relaunched = OfflineQueue(apiService: api)
+        XCTAssertEqual(relaunched.pendingCount, 0)
+        XCTAssertFalse(relaunched.isUnreadable, "a locked app has not failed to open it")
+
+        _ = try crypto.unlockWithPin(data: deviceKeys, pin: pin)
+        relaunched.startMonitoring()
+        relaunched.stopMonitoring()
+        XCTAssertEqual(relaunched.pendingCount, 1)
+    }
+
+    func testTheUnsealedFilesOfAnEarlierBuildAreDeleted() throws {
+        let appDirectory = OfflineQueue.directory.deletingLastPathComponent()
+        try FileManager.default.createDirectory(at: appDirectory, withIntermediateDirectories: true)
+        let files = ["offline-queue.json", "offline-rejected.json"].map { appDirectory.appendingPathComponent($0) }
+        for file in files { try Data("[]".utf8).write(to: file) }
+
+        _ = OfflineQueue(apiService: api)
+
+        for file in files { XCTAssertFalse(FileManager.default.fileExists(atPath: file.path), file.lastPathComponent) }
     }
 
     // MARK: - enqueue / pendingCount
@@ -241,13 +468,7 @@ final class OfflineQueueTests: XCTestCase {
     /// took before the first `await` — so a clear that landed mid-request trapped with an
     /// out-of-range index, and an operation the user had just cleared was still sent.
     func testClearDuringReplayNeitherTrapsNorSendsTheClearedOperations() async throws {
-        let config = URLSessionConfiguration.ephemeral
-        config.protocolClasses = [GatedReplayURLProtocol.self]
-        let gatedAPI = APIService(cryptoService: CryptoService(), hubContext: HubContext(), sessionConfiguration: config)
-        try gatedAPI.configure(hubURLString: "https://offline-queue.test")
-        let gatedQueue = OfflineQueue(apiService: gatedAPI)
-        gatedQueue.clear()
-        GatedReplayURLProtocol.reset()
+        let (gatedQueue, _) = try makeGatedQueue()
 
         gatedQueue.enqueue(path: "/api/notes", method: "POST", body: #"{"n":1}"#)
         gatedQueue.enqueue(path: "/api/notes", method: "POST", body: #"{"n":2}"#)
@@ -273,9 +494,11 @@ final class OfflineQueueTests: XCTestCase {
         for status in [400, 403, 404, 410, 413, 422] {
             XCTAssertTrue(APIError.isPermanentRefusal(status: status), "\(status) can never succeed on replay")
         }
-        // 401 may clear once the device is registered; 408/429 are transient; 409 means
-        // the write already landed; 5xx is the server's problem, not the request's.
-        for status in [200, 201, 401, 408, 409, 429, 500, 502, 503] {
+        // A 409 was not applied either: the record changed under it (#4297).
+        XCTAssertTrue(APIError.isPermanentRefusal(status: 409))
+        // 401 may clear once the device is registered, 426 once the app is updated; 408/429 are
+        // transient; 5xx is the server's problem, not the request's.
+        for status in [200, 201, 401, 408, 426, 429, 500, 502, 503] {
             XCTAssertFalse(APIError.isPermanentRefusal(status: status), "\(status) must not be rejected")
         }
     }
@@ -297,6 +520,19 @@ final class OfflineQueueTests: XCTestCase {
         await refusingQueue.replay()
         XCTAssertEqual(StatusURLProtocol.requestCount(), 1, "a refused write must not be re-sent on the next replay")
         refusingQueue.clear()
+    }
+
+    func testAConflictIsKeptAndShownAsARefusedWrite() async throws {
+        let (conflictingQueue, _) = try makeQueue(answering: 409)
+        let body = #"{"encryptedContent":"edited-elsewhere"}"#
+        let id = conflictingQueue.enqueue(path: "/api/notes/n1", method: "PATCH", body: body)!
+
+        await conflictingQueue.replay()
+
+        XCTAssertEqual(conflictingQueue.rejected.map(\.id), [id])
+        XCTAssertEqual(conflictingQueue.rejected.first?.body, body)
+        XCTAssertEqual(conflictingQueue.rejected.first?.rejectedStatus, 409)
+        XCTAssertEqual(conflictingQueue.pendingCount, 0)
     }
 
     func testRejectedWritesSurviveRelaunchAndClearPurgesThem() async throws {
@@ -349,13 +585,7 @@ final class OfflineQueueTests: XCTestCase {
     }
 
     func testAWriteClearedWhileInFlightIsNotResurrectedAsRejected() async throws {
-        let config = URLSessionConfiguration.ephemeral
-        config.protocolClasses = [GatedReplayURLProtocol.self]
-        let gatedAPI = APIService(cryptoService: CryptoService(), hubContext: HubContext(), sessionConfiguration: config)
-        try gatedAPI.configure(hubURLString: "https://offline-queue.test")
-        let gatedQueue = OfflineQueue(apiService: gatedAPI)
-        gatedQueue.clear()
-        GatedReplayURLProtocol.reset()
+        let (gatedQueue, _) = try makeGatedQueue()
 
         gatedQueue.enqueue(path: "/api/notes", method: "POST", body: #"{"n":1}"#)
         let replay = Task { await gatedQueue.replay() }
@@ -371,11 +601,24 @@ final class OfflineQueueTests: XCTestCase {
 
     // MARK: - Helpers
 
+    /// A queue whose first request is held until the test releases it, then fails with `error`,
+    /// or is answered 400.
+    private func makeGatedQueue(failingWith error: URLError? = nil) throws -> (OfflineQueue, APIService) {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [GatedReplayURLProtocol.self]
+        let gatedAPI = APIService(cryptoService: crypto, hubContext: HubContext(), sessionConfiguration: config)
+        try gatedAPI.configure(hubURLString: "https://offline-queue.test")
+        let gatedQueue = OfflineQueue(apiService: gatedAPI)
+        gatedQueue.clear()
+        GatedReplayURLProtocol.reset(failingWith: error)
+        return (gatedQueue, gatedAPI)
+    }
+
     /// A queue whose every request is answered with `status`.
     private func makeQueue(answering status: Int) throws -> (OfflineQueue, APIService) {
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [StatusURLProtocol.self]
-        let statusAPI = APIService(cryptoService: CryptoService(), hubContext: HubContext(), sessionConfiguration: config)
+        let statusAPI = APIService(cryptoService: crypto, hubContext: HubContext(), sessionConfiguration: config)
         try statusAPI.configure(hubURLString: "https://offline-queue.test")
         let statusQueue = OfflineQueue(apiService: statusAPI)
         statusQueue.clear()
@@ -384,15 +627,26 @@ final class OfflineQueueTests: XCTestCase {
     }
 }
 
+private extension OfflineQueue {
+    /// Queue a write as whoever is signed in now, which is how `APIService` names its author.
+    @discardableResult
+    func enqueue(path: String, method: String, body: String?) -> String? {
+        enqueue(path: path, method: method, body: body, author: author())
+    }
+}
+
 // MARK: - StatusURLProtocol
 
-/// Answers every request with a fixed status and records how many arrived and the last
+/// Answers every request with a fixed status (or, for `offline`, no answer) and records how many arrived and the last
 /// body. Registered per-session through `protocolClasses`, never globally.
 private final class StatusURLProtocol: URLProtocol {
     private static let lock = NSLock()
     private static var _status = 200
     private static var count = 0
     private static var _lastBody: String?
+
+    /// The request fails as it does with no network.
+    static let offline = 0
 
     static var status: Int {
         get { lock.withLock { _status } }
@@ -431,6 +685,10 @@ private final class StatusURLProtocol: URLProtocol {
             Self._lastBody = body.flatMap { String(data: $0, encoding: .utf8) }
             return Self._status
         }
+        if code == Self.offline {
+            client?.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet))
+            return
+        }
         let response = HTTPURLResponse(url: request.url!, statusCode: code, httpVersion: "HTTP/1.1", headerFields: nil)!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: Data("{}".utf8))
@@ -443,7 +701,8 @@ private final class StatusURLProtocol: URLProtocol {
 // MARK: - GatedReplayURLProtocol
 
 /// Holds the first request until the test releases it, then answers 400 — a permanent
-/// client error, which `replay()` moves to `rejected` (unless it was cleared meanwhile).
+/// client error, which `replay()` moves to `rejected` (unless it was cleared meanwhile) — or
+/// fails with the network error it was given.
 /// Registered per-session through `protocolClasses`, never globally.
 private final class GatedReplayURLProtocol: URLProtocol {
     static let firstRequestArrived = DispatchSemaphore(value: 0)
@@ -451,8 +710,13 @@ private final class GatedReplayURLProtocol: URLProtocol {
     private static let lock = NSLock()
     private static var count = 0
 
-    static func reset() {
-        lock.withLock { count = 0 }
+    private static var error: URLError?
+
+    static func reset(failingWith error: URLError? = nil) {
+        lock.withLock {
+            count = 0
+            self.error = error
+        }
     }
 
     static func requestCount() -> Int {
@@ -470,6 +734,10 @@ private final class GatedReplayURLProtocol: URLProtocol {
         if ordinal == 1 {
             Self.firstRequestArrived.signal()
             Self.releaseFirstRequest.wait()
+        }
+        if let error = Self.lock.withLock({ Self.error }) {
+            client?.urlProtocol(self, didFailWithError: error)
+            return
         }
         let response = HTTPURLResponse(url: request.url!, statusCode: 400, httpVersion: "HTTP/1.1", headerFields: nil)!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
