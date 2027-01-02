@@ -176,6 +176,7 @@ class IdentityWritesNeverQueuedTest {
             "POST" to "/api/hubs/hub-a/erasure/user-1/wipe-device/${"ab".repeat(32)}",
             "DELETE" to "/api/erasure/me",
             "DELETE" to "/api/users/user-1",
+            "DELETE" to "/api/hubs/hub-a/users/user-1",
             "PATCH" to "/api/hubs/hub-a/retention",
             "POST" to "/api/hubs/hub-a/blasts/b1/send",
             "POST" to "/api/hubs/hub-a/records/r1/notify-contacts",

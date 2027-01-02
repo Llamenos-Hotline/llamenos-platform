@@ -274,7 +274,7 @@ final class AdminJobRunner: @unchecked Sendable {
     /// and declare the weekly rotation of `admin` and `members`
     /// (``GroupKeysService/missingRotationPolicies(_:)``). A removal or a first member's
     /// grant also rotates in the signing admin's own action
-    /// (``HubChainService/setMemberBundles(hubId:user:bundleIds:)``,
+    /// (``HubChainService/changeMemberBundles(hubId:user:change:)``,
     /// ``HubChainService/signMemberIn(hubId:member:intents:)``); this catches what that
     /// missed. ``grantPendingEpochs`` then hands out what is left.
     static let maintainGroups = Job(

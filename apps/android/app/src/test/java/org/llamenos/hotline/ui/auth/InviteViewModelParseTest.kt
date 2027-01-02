@@ -1,5 +1,6 @@
 package org.llamenos.hotline.ui.auth
 
+import org.llamenos.hotline.model.InviteCodeParser
 import android.app.Application
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -74,6 +75,20 @@ class InviteViewModelParseTest {
     @Test
     fun `hierarchical link without a code parses to null`() {
         assertNull(InviteViewModel.parseInvite("https://hub.example.org/enroll"))
+    }
+
+    // The same link iOS and desktop share (#4312), written and read back.
+    @Test
+    fun `a shared invite link parses to its code, hub and anchor`() {
+        val code = "123e4567-e89b-42d3-a456-426614174000"
+        val anchor = InviteAnchor(hash = "a".repeat(64), hub = "hub-a", seq = 7)
+        val link = InviteCodeParser.link(code, "https://hub.example.org:8443", anchor)
+
+        assertEquals("https://hub.example.org:8443/onboarding?code=$code&anchor=hub-a.7.${"a".repeat(64)}", link)
+        assertEquals(
+            InviteViewModel.ParsedInvite(code, "https://hub.example.org:8443", anchor),
+            InviteViewModel.parseInvite(link!!),
+        )
     }
 
     @Test

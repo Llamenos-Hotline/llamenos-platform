@@ -6,18 +6,20 @@
  * in the clear (#2780). There are two kinds of role (#2177), and each keeps its
  * name somewhere different:
  *
- * - **Seeded roles** (`isDefault`): public constants shipped in
- *   `packages/shared/permissions.ts`, so the server holds them in plaintext.
- *   They are the only deployment-wide roles.
+ * - **Seeded roles**: public constants shipped in `packages/shared/permissions.ts`
+ *   and read from there, by id. They are the only deployment-wide roles.
  * - **Hub-owned roles** (`hubId` set): `{ name, description }` is one `hub`-tier
  *   document (type `hub-role`) sealed to the hub's `members` group (#2961), so
  *   exactly the hub's members can read them.
  *
- * A role this device cannot open shows its id — never a guess, and never an
- * empty string that would read as "unnamed".
+ * A plaintext name in a listing is never shown (#4311): the name labels a role
+ * this device signs, so it must say which one that is. A role this device cannot
+ * open shows its id — never a guess, and never an empty string that would read as
+ * "unnamed".
  */
 import { getActiveHub, listHubRoles, listRoles, type RoleDefinition } from '@/lib/api'
 import { HUB_VALUE_TYPE, type HubTier } from '@protocol/schemas/sealed'
+import { DEFAULT_ROLES } from '@shared/permissions'
 import { openHubValueOrNull, sealHubValue } from '@/lib/group-keys'
 
 /** A role with its name and description resolved for this device. */
@@ -57,8 +59,9 @@ async function openHubRole(hubId: string, role: RoleDefinition): Promise<HubRole
 /** Resolve every role's name and description for display on this device. */
 export async function readableRoles(roles: readonly RoleDefinition[]): Promise<ReadableRole[]> {
   return Promise.all(roles.map(async (role): Promise<ReadableRole> => {
-    if (role.name !== null) {
-      return { ...role, displayName: role.name, displayDescription: role.description, readable: true }
+    const shipped = DEFAULT_ROLES.find(r => r.id === role.id)
+    if (shipped) {
+      return { ...role, displayName: shipped.name ?? shipped.id, displayDescription: shipped.description, readable: true }
     }
     const opened = role.hubId ? await openHubRole(role.hubId, role) : null
     return opened

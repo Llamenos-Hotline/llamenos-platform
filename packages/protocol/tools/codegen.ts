@@ -1100,6 +1100,11 @@ function generateSwiftShippedRoles(roles: ShippedRoleBundles): string {
     '',
     '    /// Whether this client ships `bundle` as a default role.',
     '    static func isShipped(_ bundle: String) -> Bool { bundles[bundle] != nil }',
+    '',
+    '    /// What each shipped role is called on screen: these constants, never the name in a server\'s listing (#4311).',
+    '    static let labels: [String: (name: String, description: String)] = [',
+    ...DEFAULT_ROLES.map(r => `        "${r.id}": (name: ${JSON.stringify(r.name ?? r.id)}, description: ${JSON.stringify(r.description)}),`),
+    '    ]',
     '}',
     '',
   )

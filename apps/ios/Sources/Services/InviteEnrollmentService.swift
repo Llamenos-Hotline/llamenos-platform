@@ -68,6 +68,20 @@ enum InviteCodeParser {
         }
     }
 
+    /// The link an admin hands a volunteer, the shape `parse` reads back and desktop's
+    /// `buildInviteLink` writes: the hub's own address, the code, and — out of band from
+    /// the server — the inviter's anchor (`anchor=<hub>.<seq>.<hash>`, §5.7).
+    static func link(code: String, hubURL: URL, anchor: InviteAnchor?) -> String? {
+        guard var components = URLComponents(url: hubURL, resolvingAgainstBaseURL: false) else { return nil }
+        components.path = "/onboarding"
+        var items = [URLQueryItem(name: "code", value: code)]
+        if let anchor {
+            items.append(URLQueryItem(name: "anchor", value: "\(anchor.hub).\(anchor.seq).\(anchor.hash)"))
+        }
+        components.queryItems = items
+        return components.string
+    }
+
     /// What a link's `anchor` parameter holds: none, a well-formed anchor, or one that
     /// does not parse (empty, repeated, or not the shape).
     private enum LinkAnchor {

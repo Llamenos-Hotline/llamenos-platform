@@ -17,7 +17,7 @@ import { loadReadableRoles, type ReadableRole } from '@/lib/role-vocabulary'
 import { requestAdminJobs } from '@/lib/admin-jobs'
 import { getHubOrigin } from '@/lib/api-config'
 import { buildInviteLink } from '@/lib/invite-code'
-import { createAnchoredInvite, setMemberBundles } from '@/lib/hub-chain'
+import { changeMemberBundles, createAnchoredInvite, LastRoleError, setMemberBundles, type MemberBundlesChange } from '@/lib/hub-chain'
 import { PendingMembersReview } from '@/components/pending-members-review'
 import { CatalogUpgradeReview } from '@/components/catalog-upgrade-review'
 import { FoundingReview } from '@/components/founding-review'
@@ -29,6 +29,8 @@ import { PinChallengeDialog } from '@/components/pin-challenge-dialog'
 import { usePinChallenge } from '@/lib/use-pin-challenge'
 import { Button } from '@/components/ui/button'
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '@/components/ui/select'
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
+import { Checkbox } from '@/components/ui/checkbox'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
 import { Input } from '@/components/ui/input'
@@ -353,28 +355,51 @@ function UserRow({ user, roles, onUpdate, onDelete }: {
   // until the fingerprint the admin compares is on screen.
   const fingerprint = useMemberFingerprints([user.pubkey])(user.pubkey)
 
+  const [showRoles, setShowRoles] = useState(false)
+  // The hub in which taking a role away turned out to remove the member: asked about first.
+  const [removingFrom, setRemovingFrom] = useState<string | null>(null)
+
   // A member may hold no role (the hub template named no default), and roles are
   // user-definable permission bundles: "admin" is what the roles grant, never
   // which id or name they carry.
-  const primaryRoleId = user.roles[0] ?? ''
-  const primaryRole = roles.find(r => r.id === primaryRoleId)
+  const heldRoleNames = user.roles.map(id => roles.find(r => r.id === id)?.displayName ?? id)
   const isAdminRole = rolesConferHubAdmin(user.roles, roles)
 
-  async function changeRole(newRoleId: string) {
-    if (newRoleId === primaryRoleId || fingerprint.kind !== 'ok') return
+  async function toggleRole(roleId: string) {
+    if (fingerprint.kind !== 'ok') return
+    const held = user.roles.includes(roleId)
+    setShowRoles(false)
     try {
       // A hub role is a link this device signs on the hub's chain (#3133).
       const hubId = getActiveHub()
       if (!hubId || !publicKey) throw new Error('no hub or device key')
-      await setMemberBundles(hubId, publicKey, user.pubkey, [newRoleId])
-      onUpdate({ ...user, roles: [newRoleId] })
-      // The role change has landed. A revoke's re-key goes on in the hub's
-      // queue (setMemberBundles' `rekeyed`), and the jobs, asked of the
-      // session's scheduler, pick up whatever it could not.
-      requestAdminJobs([hubId])
+      try {
+        rolesChanged(hubId, await changeMemberBundles(hubId, publicKey, user.pubkey,
+          bundles => held ? [...bundles].filter(b => b !== roleId) : [...bundles, roleId]))
+      } catch (err) {
+        if (!(err instanceof LastRoleError)) throw err
+        onUpdate({ ...user, roles: [...err.held] })
+        setRemovingFrom(hubId)
+      }
     } catch {
       toast(t('common.error'), 'error')
     }
+  }
+
+  async function removeFromHub() {
+    try {
+      if (!removingFrom || !publicKey) throw new Error('no hub or device key')
+      rolesChanged(removingFrom, await setMemberBundles(removingFrom, publicKey, user.pubkey, []))
+    } catch {
+      toast(t('common.error'), 'error')
+    }
+  }
+
+  /** The role change has landed. A revoke's re-key goes on in the hub's queue (`rekeyed`),
+      and the jobs, asked of the session's scheduler, pick up whatever it could not. */
+  function rolesChanged(hubId: string, { verified }: MemberBundlesChange) {
+    onUpdate({ ...user, roles: verified.state.members.find(m => m.user === user.pubkey)?.bundles ?? [] })
+    requestAdminJobs([hubId])
   }
 
   async function toggleActive() {
@@ -442,10 +467,7 @@ function UserRow({ user, roles, onUpdate, onDelete }: {
       <div className="flex flex-wrap items-center gap-2 sm:ml-auto">
         <Badge data-testid="volunteer-row-role-badge" variant={isAdminRole ? 'default' : 'secondary'}>
           {isAdminRole && <ShieldCheck className="h-3 w-3" />}
-          {primaryRole?.displayName || primaryRoleId || '\u2014'}
-          {user.roles.length > 1 && (
-            <span className="ml-1 text-xs opacity-70">+{user.roles.length - 1}</span>
-          )}
+          {heldRoleNames.join(', ') || '\u2014'}
         </Badge>
         <button onClick={toggleActive} aria-pressed={user.active}>
           <Badge variant="outline" className={
@@ -463,17 +485,30 @@ function UserRow({ user, roles, onUpdate, onDelete }: {
           </Badge>
         )}
         <div className="flex items-center gap-1">
-          <Select value={primaryRoleId} onValueChange={changeRole} disabled={fingerprint.kind !== 'ok'}>
-            <SelectTrigger data-testid="volunteer-row-role-select" className="h-7 w-auto gap-1 border-none bg-transparent px-2 text-xs shadow-none" aria-label={t('users.changeRole')}>
-              <Shield className="h-3 w-3" />
-              <SelectValue placeholder={'\u2014'} />
-            </SelectTrigger>
-            <SelectContent>
+          {/* Each role is added or removed on its own (#4311). The last one
+              stays: taking it would remove the member, which is not a pick. Where
+              the hub's chain finds it was the last one, the dialog below asks. */}
+          <Popover open={showRoles} onOpenChange={setShowRoles}>
+            <PopoverTrigger asChild>
+              <Button data-testid="volunteer-row-role-select" variant="ghost" size="sm" className="h-7 gap-1 px-2 text-xs" disabled={fingerprint.kind !== 'ok'} aria-label={t('users.changeRole')}>
+                <Shield className="h-3 w-3" />
+              </Button>
+            </PopoverTrigger>
+            <PopoverContent align="end" className="w-56 space-y-1 p-2">
               {roles.map(role => (
-                <SelectItem key={role.id} value={role.id} data-testid="volunteer-row-role-option" data-role-id={role.id}>{role.displayName}</SelectItem>
+                <label key={role.id} className="flex items-center gap-2 rounded-sm px-2 py-1.5 text-sm hover:bg-accent">
+                  <Checkbox
+                    data-testid="volunteer-row-role-option"
+                    data-role-id={role.id}
+                    checked={user.roles.includes(role.id)}
+                    disabled={user.roles.length === 1 && user.roles[0] === role.id}
+                    onCheckedChange={() => { void toggleRole(role.id) }}
+                  />
+                  {role.displayName}
+                </label>
               ))}
-            </SelectContent>
-          </Select>
+            </PopoverContent>
+          </Popover>
           <Button data-testid="volunteer-delete-btn" variant="ghost" size="icon-xs" onClick={() => setShowDeleteConfirm(true)} className="text-destructive hover:text-destructive" aria-label={t('a11y.deleteItem')}>
             <Trash2 className="h-3 w-3" />
           </Button>
@@ -487,6 +522,14 @@ function UserRow({ user, roles, onUpdate, onDelete }: {
         description={`${user.name} (${maskedPhone(user.phone)})`}
         confirmLabel={t('common.delete')}
         onConfirm={handleDelete}
+      />
+      <ConfirmDialog
+        open={removingFrom !== null}
+        onOpenChange={open => { if (!open) setRemovingFrom(null) }}
+        title={t('admin.memberRemove')}
+        description={t('admin.memberRemoveMessage')}
+        confirmLabel={t('admin.memberRemove')}
+        onConfirm={removeFromHub}
       />
       <PinChallengeDialog
         open={pinChallenge.isOpen}

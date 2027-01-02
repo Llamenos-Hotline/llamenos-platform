@@ -66,8 +66,8 @@ enum AdminTab: String, CaseIterable, Sendable {
 @MainActor
 @Observable
 final class AdminViewModel {
-    private let apiService: APIService
-    private let cryptoService: CryptoService
+    let apiService: APIService
+    let cryptoService: CryptoService
 
     // MARK: - Users State
 
@@ -92,6 +92,31 @@ final class AdminViewModel {
 
     /// The read of the browsed hub's members.
     private(set) var usersLoad = ScreenLoad()
+
+    // MARK: - Member Management State (#4311)
+
+    /// The roles an admin may give in the browsed hub: the deployment's and the hub's own
+    /// that the hub's chain can grant, by name.
+    var hubRoles: [DecryptedRole] = []
+
+    /// The read of ``hubRoles``.
+    var rolesLoad = ScreenLoad()
+
+    /// What each member holds in the browsed hub, from the chain this device verified.
+    var memberRoles: [String: Set<String>] = [:]
+
+    /// Whether this device may sign role links in the browsed hub.
+    var canManageRoles = false
+
+    /// The hub ``memberRoles`` were read from.
+    @ObservationIgnored var memberRolesHubId: String?
+
+    /// The key rotation that followed taking a member's roles in a hub. A removal can finish
+    /// after the admin has switched hubs, so each is kept under the hub it happened in.
+    var keyRotation: [HubMember: KeyRotationState] = [:]
+
+    /// The member a role change, removal or deactivation is running for.
+    var busyMember: String?
 
     // MARK: - Ban List State
 
@@ -146,8 +171,11 @@ final class AdminViewModel {
     /// Whether the create invite sheet is showing.
     var showCreateInviteSheet: Bool = false
 
-    /// Selected role for new invite.
-    var newInviteRole: UserRole = .volunteer
+    /// The roles the new invite grants, starting from the hub's defaults.
+    var newInviteRoleIds: Set<String> = []
+
+    /// Whether the admin has chosen: the hub's defaults never replace a choice.
+    private var inviteRolesChosen = false
 
     /// Name of the person being invited (required by the server).
     var newInviteName: String = ""
@@ -423,7 +451,7 @@ final class AdminViewModel {
     /// Runs one screen's read. A `hubOwned` read belongs to the browsed hub: on another hub
     /// `clear` drops what was held before anything is asked, and an answer for a hub no longer
     /// browsed, or overtaken by a newer read, is dropped.
-    private func read<Value>(
+    func read<Value>(
         _ load: ReferenceWritableKeyPath<AdminViewModel, ScreenLoad>,
         hubOwned: Bool = false,
         clear: () -> Void = {},
@@ -506,33 +534,6 @@ final class AdminViewModel {
     /// (#3971); `nil` for a listed key the crate refuses.
     func memberFingerprint(_ pubkey: String) -> String? {
         try? cryptoService.memberKeyFingerprint(signingPubkeyHex: pubkey)
-    }
-
-    /// Update a user's role.
-    func updateUserRole(pubkey: String, newRole: UserRole) async {
-        errorMessage = nil
-        successMessage = nil
-
-        do {
-            // A hub role is a link this device signs on the hub's authority
-            // chain (#3133) — the server has no unsigned role write.
-            guard let hubChain = apiService.hubChain else { throw HubChainService.ChainError.sealingStopped(hubId: "") }
-            // The hub the row was read from: a hub switch meanwhile must not sign for another.
-            let hubId = try usersLoad.hubId ?? apiService.activeHubIdOrThrow()
-            // A revoke re-keys in the same action; what it could not finish is said.
-            let unfinished = try await hubChain.setMemberBundles(hubId: hubId, user: pubkey, bundleIds: [newRole.roleId])
-
-            let generator = UINotificationFeedbackGenerator()
-            generator.notificationOccurred(.success)
-
-            successMessage = NSLocalizedString("admin_role_updated", comment: "Role updated successfully")
-            if unfinished > 0 {
-                errorMessage = L10n.format("group_keys_admin_rotation_pending", comment: "Key rotation pending", unfinished)
-            }
-            await loadUsers()
-        } catch {
-            errorMessage = error.localizedDescription
-        }
     }
 
     // MARK: - Bans
@@ -794,6 +795,34 @@ final class AdminViewModel {
         await loadPendingReviews()
     }
 
+    /// The roles the hub template designates for a new member, chosen to begin with
+    /// (#3142): the device signs them, so the server never fills one in.
+    func loadInviteDefaults() async {
+        // Nothing chosen for an earlier sheet, or another hub, is signed by this one.
+        newInviteRoleIds = []
+        inviteRolesChosen = false
+        guard let hubId = apiService.activeHubId else { return }
+        await loadHubRoles()
+        do {
+            let query = hubId.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? hubId
+            let defaults: InviteDefaultRolesResponse = try await apiService.request(
+                method: "GET", path: "/api/invites/default-roles?hubId=\(query)"
+            )
+            // The admin may have chosen while the defaults were on their way.
+            guard hubId == apiService.activeHubId, !inviteRolesChosen else { return }
+            newInviteRoleIds = Set(defaults.roleIDS).intersection(hubRoles.map(\.id))
+        } catch {
+            guard hubId == apiService.activeHubId else { return }
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    /// Choose a role for the new invite, or take it back.
+    func toggleInviteRole(_ roleId: String) {
+        inviteRolesChosen = true
+        newInviteRoleIds.formSymmetricDifference([roleId])
+    }
+
     /// Generate a new invite code.
     func createInvite() async {
         errorMessage = nil
@@ -804,13 +833,18 @@ final class AdminViewModel {
             // route is not hub-scoped, so the hub travels in the body — without
             // it the server 400s once it has several hubs (#1037).
             // ...and it carries this device's verified anchor for the hub, after
-            // the invite's bundle is defined on the chain (#3133, wire spec §5.7).
+            // the invite's bundles are defined on the chain (#3133, wire spec §5.7).
             guard let hubChain = apiService.hubChain else { throw HubChainService.ChainError.sealingStopped(hubId: "") }
             let hubId = try apiService.activeHubIdOrThrow()
+            let roleIds = newInviteRoleIds.sorted()
+            guard !roleIds.isEmpty else {
+                errorMessage = NSLocalizedString("admin_invite_role_required", comment: "Choose at least one role")
+                return
+            }
             // ...and the invite is signed by this device (#3142): the crate signs
             // {hub, inviteCodeHash, bundles, anchor, inviter} under the code this
             // device chose, so a server can neither fabricate nor widen it.
-            let signed = try await hubChain.signInvite(hubId: hubId, bundleIds: [newInviteRole.roleId])
+            let signed = try await hubChain.signInvite(hubId: hubId, bundleIds: roleIds)
             let request = CreateInviteBody(
                 anchor: signed.anchor,
                 code: signed.code,
@@ -818,12 +852,12 @@ final class AdminViewModel {
                 inviterSignature: signed.signature,
                 name: newInviteName.trimmingCharacters(in: .whitespacesAndNewlines),
                 phone: newInvitePhone.trimmingCharacters(in: .whitespacesAndNewlines),
-                roleIDS: [newInviteRole.roleId]
+                roleIDS: roleIds
             )
             let _: CreateInviteResponse = try await apiService.request(
                 method: "POST",
                 path: "/api/invites",
-                body: request
+                wireBody: request
             )
 
             let generator = UINotificationFeedbackGenerator()
@@ -833,6 +867,39 @@ final class AdminViewModel {
             newInviteName = ""
             newInvitePhone = ""
             successMessage = NSLocalizedString("admin_invite_created", comment: "Invite code created")
+            await loadInvites()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    /// The link an invite is shared as: the hub's own address, the code and an anchor, in
+    /// the shape desktop copies. The anchor is this device's own verified head of the
+    /// invite's hub, never the one the listing serves: the link is what tells the invitee
+    /// which chain to trust. `nil` with no hub address, or no verified head for that hub.
+    func inviteLink(for invite: Invite) -> String? {
+        guard let url = apiService.baseURL, let hubId = invite.hubID,
+              let head = try? apiService.hubChain?.anchor(hubId: hubId) else { return nil }
+        return InviteCodeParser.link(
+            code: invite.code, hubURL: url,
+            anchor: InviteAnchor(hash: head.hash, hub: hubId, seq: head.seq)
+        )
+    }
+
+    /// Revoke an unused invite: its link stops working. Needs the confirmation only its
+    /// dialog mints (#2575).
+    func revokeInvite(code: String, confirmed: DeletionConfirmed) async {
+        guard confirmed.authorises(.invite, code) else {
+            errorMessage = DeletionConfirmed.mismatchMessage
+            return
+        }
+        errorMessage = nil
+        successMessage = nil
+        do {
+            let encoded = code.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? code
+            try await apiService.request(method: "DELETE", path: "/api/invites/\(encoded)")
+            UINotificationFeedbackGenerator().notificationOccurred(.success)
+            successMessage = NSLocalizedString("users_invite_revoked", comment: "Invite revoked")
             await loadInvites()
         } catch {
             errorMessage = error.localizedDescription

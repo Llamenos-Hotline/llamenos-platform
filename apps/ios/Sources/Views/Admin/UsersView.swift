@@ -9,6 +9,12 @@ struct UsersView: View {
     @Environment(HubContext.self) private var hubContext
     @Environment(AppState.self) private var appState
 
+    /// The member whose page is open.
+    @State private var openedMember: ClientUser?
+
+    /// The member whose effective permissions are open.
+    @State private var permissionsMember: ClientUser?
+
     var body: some View {
         ZStack {
             switch viewModel.usersPhase {
@@ -27,7 +33,25 @@ struct UsersView: View {
                 }
             }
         }
-        .actionFailureAlert($viewModel.errorMessage)
+        // A member page opened in one hub never changes a role in another.
+        .onChange(of: hubContext.browsing) {
+            openedMember = nil
+            permissionsMember = nil
+        }
+        // The member page says its own failures.
+        .actionFailureAlert($viewModel.errorMessage, isSuppressed: openedMember != nil)
+        .navigationDestination(item: $openedMember) { member in
+            MemberDetailView(viewModel: viewModel, member: member)
+        }
+        .navigationDestination(item: $permissionsMember) { member in
+            EffectivePermissionsView(
+                viewModel: EffectivePermissionsViewModel(
+                    rolesAPI: RolesAPIService(apiService: appState.apiService),
+                    userId: member.id
+                ),
+                displayName: member.displayLabel
+            )
+        }
         .searchable(
             text: $viewModel.userSearchText,
             placement: .navigationBarDrawer(displayMode: .always),
@@ -35,9 +59,11 @@ struct UsersView: View {
         )
         .refreshable {
             await viewModel.loadUsers()
+            await viewModel.loadRoleData()
         }
         .task(id: hubContext.browsing) {
             await viewModel.loadUsers()
+            await viewModel.loadRoleData()
         }
     }
 
@@ -80,16 +106,9 @@ struct UsersView: View {
                 ForEach(viewModel.filteredUsers) { user in
                     UserRowView(
                         user: user,
-                        appState: appState,
-                        onRoleChange: { change in
-                            Task {
-                                await viewModel.updateUserRole(
-                                    pubkey: change.pubkey,
-                                    newRole: change.requested
-                                )
-                            }
-                        },
-                        canViewPermissions: appState.hasPermission("users:read")
+                        viewModel: viewModel,
+                        onOpen: { openedMember = user },
+                        onPermissions: appState.hasPermission("users:read") ? { permissionsMember = user } : nil
                     )
                     // `.contain` keeps the row's own controls addressable. A bare
                     // identifier here is applied to every child that has none of
@@ -153,27 +172,59 @@ struct UsersView: View {
 
 // MARK: - RoleChangeConfirmation
 
-/// A role change waiting for the admin to compare the member's key fingerprint (#3971).
-/// Changing a role signs a grant for the member's key, so the change is confirmed only
-/// with that key's fingerprint on screen: there is none to confirm for the role the
-/// member already holds, or for a key the crate refuses (`fingerprintOf` answers nil).
-/// The change carries the key it shows the fingerprint of, and confirming it signs for
-/// that key: never for whatever key the row holds by the time the admin confirms.
+/// One role to give or take, waiting for the admin to confirm. A grant signs for the
+/// member's key, so it is confirmed only with that key's fingerprint on screen (#3971):
+/// there is none to confirm for a key the crate refuses (`fingerprintOf` answers nil).
+/// Taking a role away signs nothing for that key, so it is always possible. The change
+/// carries the key it shows the fingerprint of, and confirming it signs for that key:
+/// never for whatever key the row holds by the time the admin confirms.
 struct RoleChangeConfirmation: Sendable {
     let pubkey: String
-    let requested: UserRole
-    let fingerprint: String
+    let roleId: String
+    let roleName: String
+    /// Whether confirming gives the role (they do not hold it) or takes it away.
+    let grants: Bool
+    /// Whether confirming leaves them with no role, which removes them from the hub.
+    let removesFromHub: Bool
+    let fingerprint: String?
 
-    init?(pubkey: String, current: UserRole, requested: UserRole, fingerprintOf: (String) -> String?) {
-        guard requested != current, let fingerprint = fingerprintOf(pubkey) else { return nil }
+    init?(pubkey: String, roleId: String, roleName: String, held: Set<String>, fingerprintOf: (String) -> String?) {
+        let grants = !held.contains(roleId)
+        let fingerprint = grants ? fingerprintOf(pubkey) : nil
+        if grants && fingerprint == nil { return nil }
         self.pubkey = pubkey
-        self.requested = requested
+        self.roleId = roleId
+        self.roleName = roleName
+        self.grants = grants
+        self.removesFromHub = !grants && held == [roleId]
         self.fingerprint = fingerprint
     }
 
-    /// The fingerprint under its label, then what to do with it.
+    /// The same change, asked again as what it turned out to be: their removal from the hub.
+    var asRemoval: RoleChangeConfirmation? {
+        RoleChangeConfirmation(pubkey: pubkey, roleId: roleId, roleName: roleName, held: [roleId], fingerprintOf: { _ in nil })
+    }
+
+    var title: String {
+        grants
+            ? L10n.format("admin_role_add_title", comment: "Add role %@", roleName)
+            : L10n.format("admin_role_remove_title", comment: "Remove role %@", roleName)
+    }
+
+    var confirmLabel: String {
+        grants
+            ? NSLocalizedString("admin_role_add", comment: "Add role")
+            : NSLocalizedString("admin_role_remove", comment: "Remove role")
+    }
+
+    /// For a grant, the fingerprint under its label, then what to do with it.
     var message: String {
-        [
+        guard let fingerprint else {
+            return removesFromHub
+                ? NSLocalizedString("admin_member_remove_message", comment: "Removing from the hub rotates its keys")
+                : NSLocalizedString("admin_role_remove_message", comment: "The hub's keys rotate")
+        }
+        return [
             NSLocalizedString("hub_chain_fingerprint_label", comment: "Key fingerprint"),
             fingerprint,
             "",
@@ -185,24 +236,49 @@ struct RoleChangeConfirmation: Sendable {
     }
 }
 
+extension View {
+    /// Asks before a role is given or taken, then changes it — or asks again, when the hub's
+    /// chain says the change removes them and that is not what was confirmed.
+    func roleChangeConfirmation(
+        _ pending: Binding<RoleChangeConfirmation?>, viewModel: AdminViewModel
+    ) -> some View {
+        alert(
+            pending.wrappedValue?.title ?? "",
+            isPresented: Binding(
+                get: { pending.wrappedValue != nil },
+                set: { if !$0 { pending.wrappedValue = nil } }
+            ),
+            presenting: pending.wrappedValue
+        ) { change in
+            Button(change.confirmLabel, role: change.grants ? nil : .destructive) {
+                Task {
+                    if let removal = await viewModel.apply(change) { pending.wrappedValue = removal }
+                }
+            }
+            .accessibilityIdentifier("confirm-role-change")
+            Button(NSLocalizedString("common_cancel", comment: "Cancel"), role: .cancel) {}
+        } message: { change in
+            Text(change.message)
+        }
+    }
+}
+
 // MARK: - UserRowView
 
-/// A single user row showing display name, pubkey, role badge, and status.
+/// A member row: name, key, status, and a menu of the hub's roles with those they hold.
 struct UserRowView: View {
     let user: ClientUser
-    let appState: AppState
-    let onRoleChange: (RoleChangeConfirmation) -> Void
-    var canViewPermissions = false
+    let viewModel: AdminViewModel
+    let onOpen: () -> Void
+    var onPermissions: (() -> Void)?
+
+    /// The role change the admin picked and has not yet confirmed.
+    @State private var pendingRoleChange: RoleChangeConfirmation?
 
     /// The listed key's fingerprint (#3971); nil for a key the crate refuses.
-    private var fingerprint: String? { keyFingerprint(user.pubkey) }
+    private var fingerprint: String? { viewModel.memberFingerprint(user.pubkey) }
 
-    private func keyFingerprint(_ pubkey: String) -> String? {
-        try? appState.cryptoService.memberKeyFingerprint(signingPubkeyHex: pubkey)
-    }
-
-    /// The role change the admin picked and has not yet confirmed against the fingerprint.
-    @State private var pendingRoleChange: RoleChangeConfirmation?
+    private var held: Set<String> { viewModel.memberRoles[user.pubkey] ?? [] }
 
     var body: some View {
         HStack(spacing: 12) {
@@ -219,101 +295,90 @@ struct UserRowView: View {
                         )
                 )
 
-            // Info
-            VStack(alignment: .leading, spacing: 4) {
-                Text(user.displayLabel)
-                    .font(.brand(.body))
-                    .fontWeight(.medium)
-                    .foregroundStyle(Color.brandForeground)
-                    .lineLimit(1)
-
-                HStack(spacing: 6) {
-                    Text(user.truncatedPubkey)
-                        .font(.brandMono(.caption))
-                        .foregroundStyle(Color.brandMutedForeground)
+            // Info: opens the member's page.
+            Button(action: onOpen) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(user.displayLabel)
+                        .font(.brand(.body))
+                        .fontWeight(.medium)
+                        .foregroundStyle(Color.brandForeground)
                         .lineLimit(1)
 
-                    statusBadge
-                }
+                    HStack(spacing: 6) {
+                        Text(user.truncatedPubkey)
+                            .font(.brandMono(.caption))
+                            .foregroundStyle(Color.brandMutedForeground)
+                            .lineLimit(1)
 
-                // A key the crate refuses is said to be one in the row (#3971). A valid key's
-                // fingerprint is shown where it is compared: in the confirmation of a role
-                // change, the moment its grant is signed. In every row, it and its hint
-                // tripled the row's height and hid most of a large hub's list.
-                if fingerprint == nil {
-                    MemberFingerprintView(fingerprint: nil)
+                        statusBadge
+                    }
+
+                    // A key the crate refuses is said to be one in the row (#3971). A valid key's
+                    // fingerprint is shown where it is compared: on the member's page and in the
+                    // confirmation of a grant. In every row, it and its hint tripled the row's
+                    // height and hid most of a large hub's list.
+                    if fingerprint == nil {
+                        MemberFingerprintView(fingerprint: nil)
+                    }
                 }
+                .contentShape(Rectangle())
             }
+            .buttonStyle(.borderless)
+            .accessibilityIdentifier("open-member-\(user.id)")
 
             Spacer()
 
-            if canViewPermissions {
-                NavigationLink {
-                    EffectivePermissionsView(
-                        viewModel: EffectivePermissionsViewModel(
-                            rolesAPI: RolesAPIService(apiService: appState.apiService),
-                            userId: user.id
-                        ),
-                        displayName: user.displayLabel
-                    )
-                } label: {
+            if let onPermissions {
+                Button(action: onPermissions) {
                     Image(systemName: "key.fill")
                         .font(.caption)
                         .foregroundStyle(Color.brandPrimary)
                         .frame(width: 28, height: 28)
                         .background(Circle().fill(Color.brandPrimary.opacity(0.1)))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.borderless)
                 .accessibilityLabel(NSLocalizedString("roles_effective_permissions", comment: "Effective Permissions"))
                 .accessibilityIdentifier("effective-permissions-\(user.id)")
             }
 
-            // Role menu
+            // Role menu: each role is added or removed on its own.
             Menu {
-                ForEach(UserRole.allCases, id: \.self) { role in
+                ForEach(viewModel.hubRoles) { role in
                     Button {
                         pendingRoleChange = RoleChangeConfirmation(
-                            pubkey: user.pubkey, current: user.userRole, requested: role,
-                            fingerprintOf: keyFingerprint
+                            pubkey: user.pubkey, roleId: role.id, roleName: role.name, held: held,
+                            fingerprintOf: viewModel.memberFingerprint
                         )
                     } label: {
-                        HStack {
-                            Text(role.displayName)
-                            if role == user.userRole {
-                                Image(systemName: "checkmark")
-                            }
+                        if held.contains(role.id) {
+                            Label(role.name, systemImage: "checkmark")
+                        } else {
+                            Text(role.name)
                         }
                     }
+                    .disabled(!held.contains(role.id) && fingerprint == nil)
+                    .accessibilityIdentifier("role-option-\(role.id)")
                 }
             } label: {
                 roleBadge
             }
-            // A role change signs a grant for this key: only for a key with a fingerprint
-            // to compare, never for one the crate refuses (#3971).
-            .disabled(fingerprint == nil)
+            .disabled(!viewModel.canManageRoles || viewModel.busyMember != nil)
             .accessibilityIdentifier("role-menu-\(user.id)")
         }
-        // Changing a role signs a grant for this key (#3971): the number to compare first.
-        .alert(
-            NSLocalizedString("users_change_role", comment: "Change role"),
-            isPresented: Binding(
-                get: { pendingRoleChange != nil },
-                set: { if !$0 { pendingRoleChange = nil } }
-            ),
-            presenting: pendingRoleChange
-        ) { change in
-            Button(change.requested.displayName) { onRoleChange(change) }
-                .accessibilityIdentifier("confirm-role-change")
-            Button(NSLocalizedString("common_cancel", comment: "Cancel"), role: .cancel) {}
-        } message: { change in
-            Text(change.message)
-        }
+        .roleChangeConfirmation($pendingRoleChange, viewModel: viewModel)
     }
 
     // MARK: - Badges
 
+    /// The roles the member holds, by name; the directory's word where this device has
+    /// not verified the hub's chain.
+    private var roleSummary: String {
+        held.isEmpty ? user.userRole.displayName : held.map(viewModel.roleName).sorted().joined(separator: ", ")
+    }
+
     private var roleBadge: some View {
-        Text(user.userRole.displayName)
+        Text(roleSummary)
+            .lineLimit(2)
             .font(.brand(.caption2))
             .fontWeight(.semibold)
             .foregroundStyle(user.userRole == .admin ? Color.brandDarkTeal : Color.brandPrimary)

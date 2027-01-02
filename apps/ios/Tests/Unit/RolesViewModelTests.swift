@@ -67,30 +67,44 @@ struct RolesViewModelTests {
     @Test func loadRolesPopulatesSortedList() async {
         let mock = MockRolesAPIService()
         mock.listRolesResult = .success(RoleListResponse(roles: [
-            makeSystemRole(id: "r1", slug: "viewer", name: "Viewer", isSystem: false),
-            makeSystemRole(id: "r2", slug: "volunteer", name: "Volunteer", isSystem: false, isDefault: true),
-            makeSystemRole(id: "r3", slug: "admin", name: "Admin"),
-            makeSystemRole(id: "r4", slug: "auditor", name: "Auditor", isSystem: false),
+            makeSystemRole(id: "role-b", slug: "role-b", isSystem: false),
+            makeSystemRole(id: "role-volunteer", slug: "volunteer", isSystem: false, isDefault: true),
+            makeSystemRole(id: "role-super-admin", slug: "super-admin"),
+            makeSystemRole(id: "role-a", slug: "role-a", isSystem: false),
         ]))
         let vm = RolesViewModel(rolesAPI: mock, crypto: StubHubValueCrypto(), hubIdProvider: { nil })
         await vm.loadRoles(includeCatalog: false)
         #expect(vm.roles.count == 4)
         #expect(vm.isLoading == false)
         // System roles first, then the default role, then alphabetical by name
-        #expect(vm.roles.map(\.slug) == ["admin", "volunteer", "auditor", "viewer"])
+        #expect(vm.roles.map(\.slug) == ["super-admin", "volunteer", "role-a", "role-b"])
     }
 
-    @Test func systemRoleUsesPlaintextName() async {
+    /// The name labels a role this device signs (#4311): a shipped one's is this client's own.
+    @Test func shippedRoleIsNamedByThisClientNotTheListing() async {
         let mock = MockRolesAPIService()
         mock.listRolesResult = .success(RoleListResponse(roles: [
-            makeSystemRole(name: "System Admin"),
+            makeSystemRole(id: "role-hub-admin", slug: "hub-admin", name: "Volunteer"),
         ]))
         let vm = RolesViewModel(rolesAPI: mock, crypto: StubHubValueCrypto(), hubIdProvider: { nil })
         await vm.loadRoles(includeCatalog: false)
-        #expect(vm.roles[0].name == "System Admin")
+        #expect(vm.roles[0].name == "Hub Admin")
+        #expect(vm.roles[0].roleDescription == ShippedRoles.labels["role-hub-admin"]?.description)
     }
 
-    @Test func customRoleFallsBackToSlugWhenNothingOpensIt() async {
+    /// A custom role's name is sealed: one in the clear beside it is not shown.
+    @Test func customRoleShowsItsIdWhateverTheListingCallsIt() async {
+        let mock = MockRolesAPIService()
+        mock.listRolesResult = .success(RoleListResponse(roles: [
+            makeSystemRole(id: Self.hubRoleId, slug: "volunteer", name: "Volunteer", isSystem: false),
+        ]))
+        let vm = RolesViewModel(rolesAPI: mock, crypto: StubHubValueCrypto(), hubIdProvider: { "hub-1" })
+        await vm.loadRoles(includeCatalog: false)
+        #expect(vm.roles[0].name == Self.hubRoleId)
+        #expect(vm.roles[0].roleDescription.isEmpty)
+    }
+
+    @Test func customRoleFallsBackToItsIdWhenNothingOpensIt() async {
         let mock = MockRolesAPIService()
         let role = RoleResponse(
             assignedUserCount: nil,
@@ -109,7 +123,7 @@ struct RolesViewModelTests {
         mock.listRolesResult = .success(RoleListResponse(roles: [role]))
         let vm = RolesViewModel(rolesAPI: mock, crypto: StubHubValueCrypto(), hubIdProvider: { nil })
         await vm.loadRoles(includeCatalog: false)
-        #expect(vm.roles[0].name == "custom-role")
+        #expect(vm.roles[0].name == "r1")
     }
 
     @Test func activeHubScopesTheListing() async {
