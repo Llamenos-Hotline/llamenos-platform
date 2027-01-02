@@ -290,6 +290,7 @@ struct EventDetailView: View {
                         .clipShape(RoundedRectangle(cornerRadius: 8))
                     }
                     .accessibilityIdentifier("event-tab-\(tab.rawValue)")
+                    .accessibilityAddTraits(activeTab == tab ? .isSelected : [])
                 }
             }
             .padding(.horizontal, 16)
