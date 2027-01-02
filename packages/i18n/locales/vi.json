@@ -5079,5 +5079,11 @@
     "banNotStarted": "Chưa mở Chặn và gác máy. Hãy nhấn lại lần nữa.",
     "lockFailedClosed": "Ứng dụng đã đóng trong khi đang khóa nên có thể chưa khóa được. Việc đóng đã xóa khóa của bạn khỏi bộ nhớ.",
     "wipeIncomplete": "Việc xóa chưa hoàn tất. Các khóa được bảo vệ bằng PIN của bạn vẫn đang được lưu trên thiết bị này. Hãy mở khóa thiết bị và thử lại. Nếu vẫn chưa hoàn tất, hãy liên hệ với quản trị viên của bạn."
+  },
+  "iosPermission": {
+    "microphone": "Llamenos dùng micrô cho cuộc gọi và để chuyển giọng nói thành văn bản ngay trên thiết bị này.",
+    "speechRecognition": "Llamenos chuyển giọng nói thành văn bản ngay trên thiết bị này, cho bản ghi cuộc gọi và các trường trong báo cáo. Âm thanh của bạn không được gửi đến máy chủ nhận dạng giọng nói.",
+    "location": "Llamenos không yêu cầu và không sử dụng vị trí của bạn. iOS bắt buộc có nội dung này vì thư viện gọi điện trong ứng dụng có tham chiếu đến dịch vụ định vị.",
+    "faceId": "Llamenos dùng Face ID để mở khóa ứng dụng."
   }
 }

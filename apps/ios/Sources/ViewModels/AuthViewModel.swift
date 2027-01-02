@@ -116,10 +116,12 @@ final class AuthViewModel {
             return false
         }
 
+        #if UI_TESTING
         // Skip connectivity check in test mode (XCUITests use fake hub URLs)
         if ProcessInfo.processInfo.arguments.contains("--test-skip-hub-validation") {
             return true
         }
+        #endif
 
         // Test actual connectivity
         isLoading = true

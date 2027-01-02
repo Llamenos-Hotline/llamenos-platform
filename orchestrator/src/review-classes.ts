@@ -49,6 +49,8 @@ const SECURITY_PATHS: readonly string[] = [
   // The gate scripts and the orchestrator's own tests: a PR that weakens the
   // check judging it must never be approved by the loop it feeds.
   'scripts/',
+  // The iOS gate scripts and their tests, the release-readiness check among them.
+  'apps/ios/scripts/',
   'tests/orchestrator/',
   '.github/',
   // The root configs the test runners, linters, type checker and bundler load:

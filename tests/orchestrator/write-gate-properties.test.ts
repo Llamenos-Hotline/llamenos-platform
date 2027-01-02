@@ -504,6 +504,7 @@ describe('#3069 — the trust snapshot in the gate: shown, never signed per PR',
   const MANIFEST = 'apps/android/app/src/main/AndroidManifest.xml'
   const NSC = 'apps/android/app/src/main/res/xml/network_security_config.xml'
   const PROJECT = 'apps/ios/project.yml'
+  const INFO_PLIST = 'apps/ios/Sources/App/Info.plist'
   const NEG = (rep: VerifyReport) => {
     expect(rep.reasons).toEqual([])
     expect(rep.passed).toBe(true)
@@ -552,7 +553,7 @@ describe('#3069 — the trust snapshot in the gate: shown, never signed per PR',
       ['a wrong pin base64', () => edit(NSC, /(<pin digest="SHA-256">)C5/, '$1D5'), /pins\.android\.osPinSets\[\]/],
       ['a root removed from the set', () => edit(NSC, /<pin digest="SHA-256">sCkq5UWXjg[^<]*<\/pin>/, ''), /pins\.android\.osPinSets\[\]|pinSet/],
       ['usesCleartextTraffic flipped to true', () => edit(MANIFEST, '<application', '<application android:usesCleartextTraffic="true"'), /usesCleartextTraffic/],
-      ['App Transport Security weakened', () => edit(PROJECT, 'NSAllowsArbitraryLoads: false', 'NSAllowsArbitraryLoads: true'), /appTransportSecurity/],
+      ['App Transport Security weakened', () => edit(INFO_PLIST, /(<key>NSAllowsArbitraryLoads<\/key>\s*)<false\/>/, '$1<true/>'), /ios\.infoPlists\..*NSAllowsArbitraryLoads/],
       ['a new HTTP client built without the pinner', () => ({ 'apps/android/app/src/main/java/org/llamenos/hotline/api/Telemetry.kt': 'package x\nval c = okhttp3.OkHttpClient.Builder().build()\n' }), /Telemetry\.kt/],
       ['the localhost exemption widened to a suffix match', () => edit(PINS, 'hostname == "localhost"', 'hostname.endsWith("localhost")'), /loopbackExemptions/],
     ]

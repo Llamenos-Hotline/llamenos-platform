@@ -5079,5 +5079,11 @@
     "banNotStarted": "Sperren und Auflegen wurde nicht geöffnet. Tippen Sie erneut darauf.",
     "lockFailedClosed": "Die App wurde beim Sperren beendet und ist daher möglicherweise nicht gesperrt worden. Das Beenden hat Ihre Schlüssel aus dem Speicher gelöscht.",
     "wipeIncomplete": "Das Löschen wurde nicht abgeschlossen. Ihre mit PIN geschützten Schlüssel sind noch auf diesem Gerät gespeichert. Entsperren Sie Ihr Gerät und versuchen Sie es erneut. Wenn es weiterhin nicht abgeschlossen wird, wenden Sie sich an Ihre Administration."
+  },
+  "iosPermission": {
+    "microphone": "Llamenos nutzt das Mikrofon für Anrufe und um Sprache auf diesem Gerät in Text umzuwandeln.",
+    "speechRecognition": "Llamenos wandelt Sprache auf diesem Gerät in Text um, für Anrufmitschriften und Berichtsfelder. Deine Audiodaten werden an keinen Spracherkennungsserver gesendet.",
+    "location": "Llamenos fragt deinen Standort weder ab noch verwendet es ihn. iOS verlangt diesen Text, weil die in der App enthaltene Anrufbibliothek auf die Ortungsdienste verweist.",
+    "faceId": "Llamenos nutzt Face ID, um die App zu entsperren."
   }
 }

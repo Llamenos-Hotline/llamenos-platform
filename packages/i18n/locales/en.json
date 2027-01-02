@@ -5072,5 +5072,11 @@
     "banNotStarted": "Ban and hang up did not open. Tap it again.",
     "lockFailedClosed": "The app closed while it was locking, so it may not have locked. Closing cleared your keys from memory.",
     "wipeIncomplete": "The wipe did not finish. Your PIN-protected keys are still stored on this device. Unlock your device and try again. If it still does not finish, contact your admin."
+  },
+  "iosPermission": {
+    "microphone": "Llamenos uses the microphone for calls, and to turn speech into text on this device.",
+    "speechRecognition": "Llamenos turns speech into text on this device, for call transcripts and report fields. Your audio is not sent to a speech recognition server.",
+    "location": "Llamenos does not ask for or use your location. iOS requires this text because the calling library inside the app refers to location services.",
+    "faceId": "Llamenos uses Face ID to unlock the app."
   }
 }

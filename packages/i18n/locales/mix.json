@@ -5083,5 +5083,11 @@
     "banNotStarted": "Ñá ni̱ núna Ban ta sandíꞌi. Kida tuku.",
     "lockFailedClosed": "Nakasi app tá bloquear-ña, saá va̱sa ña̱ ni̱ bloquear-ña. Ña̱ ni̱ nakasi-ña ni̱ kúnaa llave-ún nu̱ memoria.",
     "wipeIncomplete": "Ñá ni̱ kúu xíta ndiꞌi. Llave miíún ña proteger PIN táká íyo nu̱ú dispositivo yóꞌo. Nune dispositivo miíún ta náku̱ún inka vuelta. Tú ñá kúu ndiꞌi, ka̱ꞌa̱n xíꞌín administrador miíún."
+  },
+  "iosPermission": {
+    "microphone": "Llamenos kuniñúꞌú micrófono ña llamada, ta ña ndasaa tu̱ꞌun ka̱ꞌa̱n ña tu̱ꞌun tee nuu dispositivo yóꞌo.",
+    "speechRecognition": "Llamenos ndasaa tu̱ꞌun ka̱ꞌa̱n ña tu̱ꞌun tee nuu dispositivo yóꞌo, ña transcripción llamada ta ña campo informe. Audio miíún ña kúu chindaa nuu servidor reconocimiento de voz.",
+    "location": "Llamenos ña ndúkú ni ña kuniñúꞌú ubicación miíún. iOS ndúkú tu̱ꞌun yóꞌo chi biblioteca llamada ña íyo ini app ka̱ꞌa̱n xa̱ꞌa̱ servicios ubicación.",
+    "faceId": "Llamenos kuniñúꞌú Face ID ña desbloquear app."
   }
 }

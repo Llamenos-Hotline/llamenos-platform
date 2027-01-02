@@ -1,0 +1,6 @@
+{
+  "NSFaceIDUsageDescription": "iosPermission.faceId",
+  "NSLocationWhenInUseUsageDescription": "iosPermission.location",
+  "NSMicrophoneUsageDescription": "iosPermission.microphone",
+  "NSSpeechRecognitionUsageDescription": "iosPermission.speechRecognition"
+}

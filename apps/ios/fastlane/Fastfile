@@ -4,11 +4,6 @@ default_platform(:ios)
 
 # ── Helpers ──────────────────────────────────────────────────────────────────
 
-# Generates the Xcode project from project.yml (xcodegen required)
-def regenerate_xcodeproj
-  sh("xcodegen generate", chdir: "../")
-end
-
 # The App Store Connect API key, read from the environment (ASC_KEY is the
 # contents of the .p8 key, not a path).
 def asc_api_key
@@ -90,32 +85,6 @@ platform :ios do
       submission_information: {
         add_id_info_uses_idfa: false
       }
-    )
-  end
-
-  # ── screenshots ───────────────────────────────────────────────────────────
-  desc "Capture App Store screenshots via snapshot"
-  lane :screenshots do
-    regenerate_xcodeproj
-
-    capture_screenshots(
-      scheme: "LlamenosUITests",
-      project: "../Llamenos.xcodeproj",
-      devices: [
-        "iPhone 16 Pro Max",
-        "iPhone 16 Pro",
-        "iPhone SE (3rd generation)",
-        "iPad Pro 13-inch (M4)"
-      ],
-      languages: ["en-US", "es-419", "fr-FR", "de-DE", "zh-Hans"],
-      output_directory: "./screenshots",
-      clear_previous_screenshots: true,
-      stop_after_first_error: false
-    )
-
-    frame_screenshots(
-      white: false,
-      path: "./screenshots"
     )
   end
 

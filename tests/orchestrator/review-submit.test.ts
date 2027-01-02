@@ -129,6 +129,8 @@ describe('review classes', () => {
     ['src/client/lib/permission-check.ts', 'security'],
     ['packages/protocol/trust.snapshot.json', 'security'],
     ['scripts/check-codegen-drift.ts', 'security'],
+    ['apps/ios/scripts/release-readiness.py', 'security'],
+    ['apps/ios/scripts/test_release_readiness.py', 'security'],
     ['tests/orchestrator/guards.test.ts', 'security'],
     ['sip-bridge/src/index.ts', 'security'],
     ['.github/workflows/ci.yml', 'supply-chain'],

@@ -5081,5 +5081,11 @@
     "banNotStarted": "Hindi nagbukas ang I-ban at ibaba. I-tap ito muli.",
     "lockFailedClosed": "Nagsara ang app habang nagla-lock, kaya maaaring hindi ito na-lock. Nabura ng pagsasara ang iyong mga key sa memory.",
     "wipeIncomplete": "Hindi natapos ang pagbura. Naka-store pa rin sa device na ito ang iyong mga key na protektado ng PIN. I-unlock ang iyong device at subukang muli. Kung hindi pa rin ito matapos, makipag-ugnayan sa iyong admin."
+  },
+  "iosPermission": {
+    "microphone": "Ginagamit ng Llamenos ang mikropono para sa mga tawag, at para gawing teksto ang pananalita sa device na ito.",
+    "speechRecognition": "Ginagawang teksto ng Llamenos ang pananalita sa device na ito, para sa mga transcript ng tawag at mga field ng ulat. Hindi ipinapadala ang iyong audio sa server ng speech recognition.",
+    "location": "Hindi hinihingi o ginagamit ng Llamenos ang iyong lokasyon. Kinakailangan ng iOS ang tekstong ito dahil may tumutukoy sa serbisyo ng lokasyon ang calling library sa loob ng app.",
+    "faceId": "Ginagamit ng Llamenos ang Face ID para i-unlock ang app."
   }
 }

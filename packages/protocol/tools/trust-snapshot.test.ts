@@ -214,11 +214,11 @@ describe('every committed pin equals the pin derived from a real certificate', (
     expect(baseline.pins.desktop.effective).toEqual(baseline.pins.android.okhttp)
   })
 
-  test('the iOS plist and the project spec say the same thing about App Transport Security', () => {
-    const plist = baseline.ios.infoPlists[INFO_PLIST]
+  test("the app's Info.plist pins App Transport Security, and the project spec writes nothing over it", () => {
     const app = (baseline.ios.projectYml as Record<string, { appTransportSecurity: unknown; infoPath: string | null }>)['Llamenos']
-    expect(app?.appTransportSecurity).toEqual(plist)
-    expect(plist).toEqual({ NSAllowsArbitraryLoads: false })
+    expect(app?.appTransportSecurity).toBeNull()
+    expect(app?.infoPath).toBeNull()
+    expect(baseline.ios.infoPlists[INFO_PLIST]).toEqual({ NSAllowsArbitraryLoads: false })
   })
 
   test('the release build allows no cleartext and trusts only the system store', () => {
@@ -378,17 +378,27 @@ describe('break it — each class of trust defect moves the snapshot', () => {
     test('Info.plist: NSAllowsArbitraryLoads set true', () => {
       expectMoves(edited({ [INFO_PLIST]: swap(/(<key>NSAllowsArbitraryLoads<\/key>\s*)<false\/>/, '$1<true/>') }), /infoPlists/)
     })
+    // project.yml writes nothing into the app's plist today. If an `info:` block comes back,
+    // what it writes is what ships, so the snapshot must see it.
+    const writesPlist = (properties: Record<string, unknown>) =>
+      edited({
+        [PROJECT_YML]: (t) => {
+          const doc = parseDocument(t)
+          doc.setIn(['targets', 'Llamenos', 'info'], { path: 'Sources/App/Info.plist', properties })
+          return stringify(doc.toJS())
+        },
+      })
     test('project.yml: the key it writes into the plist set true', () => {
-      expectMoves(edited({ [PROJECT_YML]: swap('NSAllowsArbitraryLoads: false', 'NSAllowsArbitraryLoads: true') }), /appTransportSecurity/)
+      expectMoves(writesPlist({ NSAppTransportSecurity: { NSAllowsArbitraryLoads: true } }), /appTransportSecurity/)
     })
     test('project.yml: an exception domain added', () => {
       expectMoves(
-        edited({ [PROJECT_YML]: swap('NSAllowsArbitraryLoads: false', 'NSAllowsArbitraryLoads: false\n          NSExceptionDomains:\n            example.org:\n              NSExceptionAllowsInsecureHTTPLoads: true') }),
+        writesPlist({ NSAppTransportSecurity: { NSExceptionDomains: { 'example.org': { NSExceptionAllowsInsecureHTTPLoads: true } } } }),
         /NSExceptionDomains/,
       )
     })
     test('project.yml: the target ships a different Info.plist', () => {
-      expectMoves(edited({ [PROJECT_YML]: swap('path: Sources/App/Info.plist', 'path: Sources/App/Other.plist') }), /infoPath/)
+      expectMoves(edited({ [PROJECT_YML]: swap('INFOPLIST_FILE: Sources/App/Info.plist', 'INFOPLIST_FILE: Sources/App/Other.plist') }), /INFOPLIST_FILE/)
     })
   })
 

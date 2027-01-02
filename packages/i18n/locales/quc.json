@@ -5083,5 +5083,11 @@
     "banNotStarted": "Man xjaqataj ta ri Tq'atex xuquje' tiq'at. Tapitz'a' chi jumul.",
     "lockFailedClosed": "Ri app xtz'apix toq xutz'apij rib', rumal ri' rajawaxik man xtz'apix ta. Ri utz'apixik xusach ri awe laweem pa ri na'tab'al.",
     "wipeIncomplete": "Man xkꞌis ta ri ruyujik. Ri awetal chajital rikꞌ ri PIN kꞌa kꞌo na pa re kꞌuxlabꞌal reꞌ. Chajaqa ri akꞌuxlabꞌal xuqujeʼ tatojtobꞌej chik. We man kꞌis ta na, chachʼabꞌej ri awajchak ri administrador."
+  },
+  "iosPermission": {
+    "microphone": "Ri Llamenos kokisaj ri micrófono rech ri taq oyonik, xuquje' rech kutz'ib'aj ri ch'ab'al pa we k'uxlab'al re'.",
+    "speechRecognition": "Ri Llamenos kutz'ib'aj ri ch'ab'al pa we k'uxlab'al re', rech ri rutz'ib'axik ri taq oyonik xuquje' ri taq k'olb'al re ri taq tzijol. Ri ach'ab'al man kataq ta che jun servidor re ch'ab'alqaxik.",
+    "location": "Ri Llamenos man kuta ta xuquje' man kokisaj ta ri ak'olib'al. iOS kuta' we tzij re' rumal chi ri biblioteca re oyonik k'o pa ri app kuch'a' pa ri taq patan re k'olib'al.",
+    "faceId": "Ri Llamenos kokisaj Face ID rech kujaq ri app."
   }
 }

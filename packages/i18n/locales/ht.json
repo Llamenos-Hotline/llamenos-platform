@@ -5079,5 +5079,11 @@
     "banNotStarted": "Bloke epi rakwoche pa t louvri. Tape l ankò.",
     "lockFailedClosed": "Aplikasyon an fèmen pandan l t ap fèmen ak kle, kidonk li ka pa t fèmen ak kle. Lè l fèmen an, kle ou yo efase nan memwa a.",
     "wipeIncomplete": "Efasman an pa t fini. Kle ou yo ki pwoteje ak PIN toujou anrejistre sou aparèy sa a. Debloke aparèy ou a epi eseye ankò. Si li toujou pa fini, kontakte administratè ou."
+  },
+  "iosPermission": {
+    "microphone": "Llamenos sèvi ak mikwofòn nan pou apèl, ak pou tounen pawòl an tèks sou aparèy sa a.",
+    "speechRecognition": "Llamenos tounen pawòl an tèks sou aparèy sa a, pou transkripsyon apèl ak chan rapò yo. Odyo ou pa voye bay okenn sèvè rekonesans vwa.",
+    "location": "Llamenos pa mande ni itilize kote ou ye a. iOS egzije tèks sa a paske bibliyotèk apèl ki nan aplikasyon an fè referans ak sèvis lokalizasyon.",
+    "faceId": "Llamenos sèvi ak Face ID pou debloke aplikasyon an."
   }
 }

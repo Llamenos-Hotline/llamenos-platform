@@ -495,12 +495,20 @@ jobs:
           else
             VERSION="$(jq -r .version package.json)"
           fi
-          # The version becomes part of a release tag name — refuse anything
-          # that is not plain semver before it gets near `gh release`.
-          if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9.]+)?$ ]]; then
-            echo "::error::Invalid version format: $VERSION (expected semver)"
+          # The version becomes part of a release tag name and of the app itself:
+          # Apple takes three integers only, so a prerelease has no iOS build.
+          if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Invalid iOS version: $VERSION (expected MAJOR.MINOR.PATCH; Apple accepts no prerelease suffix)"
             exit 1
           fi
+          # The app's version is the tracked one (knope), not the input: a mismatch
+          # would fail the archive check after the whole build.
+          TREE_VERSION="$(jq -r .version package.json)"
+          if [ "$VERSION" != "$TREE_VERSION" ]; then
+            echo "::error::Version $VERSION was requested, but this ref is $TREE_VERSION"
+            exit 1
+          fi
+          python3 apps/ios/scripts/release-readiness.py source
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
 
       # Immutable releases: once `v<version>-ios` is published its assets can
@@ -602,7 +610,9 @@ jobs:
 
           # CFBundleShortVersionString is managed by knope — do not patch here.
           # CFBundleVersion (build number) is monotonic (GitHub run_number) so store submission never collides.
-          sed -i '' "s|<key>CFBundleVersion</key>[[:space:]]*<string>[^<]*</string>|<key>CFBundleVersion</key>\n\t<string>${RUN_NUMBER}</string>|" apps/ios/Sources/App/Info.plist
+          # PlistBuddy, not sed: the key and its value are on separate lines, so a
+          # line-based substitution matches nothing and the build ships number 1.
+          /usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${RUN_NUMBER}" apps/ios/Sources/App/Info.plist
 
       - name: Setup Apple signing
         if: env.HAS_APPLE_CERTIFICATE == 'true'
@@ -712,6 +722,27 @@ jobs:
             LLAMENOS_NSE_PROFILE="$NSE_PROFILE" \
             CODE_SIGN_IDENTITY="$SIGNING_IDENTITY" \
             2>&1 | "$FORMATTER"
+
+      # Read back from the archive: it carries the version being released and this
+      # run's build number, its privacy manifests and permission prompts match what
+      # its binaries use (#4342, #2794), and every signature still verifies after the
+      # build phase that adds manifests to the Linphone frameworks and re-signs them.
+      - name: Verify the archive's signatures, version, privacy manifests and prompts
+        working-directory: apps/ios
+        env:
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          set -euo pipefail
+          APP="build/Llamenos.xcarchive/Products/Applications/Llamenos.app"
+          codesign --verify --deep --strict --verbose=2 "$APP"
+          for pair in "CFBundleShortVersionString=${VERSION}" "CFBundleVersion=${RUN_NUMBER}"; do
+            built=$(/usr/libexec/PlistBuddy -c "Print :${pair%%=*}" "${APP}/Info.plist")
+            if [ "$built" != "${pair#*=}" ]; then
+              echo "::error::the archive has ${pair%%=*} '${built}', this release needs '${pair#*=}'"
+              exit 1
+            fi
+          done
+          python3 scripts/release-readiness.py app "$APP"
 
       # The extension is what keeps a locked phone's notification generic, and its keychain
       # access group is what keeps the device identity keys out of its reach (#747). Both
@@ -882,9 +913,7 @@ jobs:
           # already refused near the top of this job. The draft is created empty and
           # the assets attached separately, so a retry re-sends only a file that did
           # not land intact (verified against GitHub's sha256).
-          PRERELEASE=false
-          case "$VERSION" in *-*) PRERELEASE=true ;; esac
-          if ! ra_create_draft "$TAG" "v${VERSION} iOS" release-body.md "$(git rev-parse HEAD)" "$PRERELEASE" \
+          if ! ra_create_draft "$TAG" "v${VERSION} iOS" release-body.md "$(git rev-parse HEAD)" false \
             || ! ra_upload "$TAG" "${ASSETS[@]}"; then
             echo "::error::The draft GitHub Release ${TAG} could not be built; nothing was published."
             exit 1

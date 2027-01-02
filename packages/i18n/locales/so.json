@@ -5077,5 +5077,11 @@
     "banNotStarted": "Mamnuuc oo dejiso lama furin. Mar kale taabo.",
     "lockFailedClosed": "Abku wuu xirmay intii uu is-xirayay, sidaa darteed waxaa laga yaabaa inuusan xirmin. Xiridda ayaa furayaashaada ka tirtirtay xusuusta.",
     "wipeIncomplete": "Tirtiriddu ma dhammaystirmin. Furayaashaada PIN-ka lagu ilaaliyo weli waxay ku kaydsan yihiin qalabkan. Fur qalabkaaga oo isku day mar kale. Haddii uusan weli dhammaystirmin, la xiriir maamulahaaga."
+  },
+  "iosPermission": {
+    "microphone": "Llamenos wuxuu makarafoonka u isticmaalaa wicitaannada, iyo inuu hadalka qoraal ugu beddelo qalabkan.",
+    "speechRecognition": "Llamenos wuxuu hadalka qoraal ugu beddelaa qalabkan, qoraallada wicitaannada iyo meelaha warbixinta. Codkaaga looma diro server aqoonsiga hadalka.",
+    "location": "Llamenos ma weydiisto mana isticmaalo goobta aad joogto. iOS wuxuu qoraalkan u baahan yahay sababtoo ah maktabadda wicitaanka ee app-ka ku jirta waxay tixraacdaa adeegyada goobta.",
+    "faceId": "Llamenos wuxuu Face ID u isticmaalaa inuu furo app-ka."
   }
 }

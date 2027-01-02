@@ -5079,5 +5079,11 @@
     "banNotStarted": "Banir e desligar não abriu. Toque novamente.",
     "lockFailedClosed": "O app fechou enquanto bloqueava, então talvez não tenha bloqueado. Ao fechar, suas chaves foram apagadas da memória.",
     "wipeIncomplete": "A limpeza não terminou. Suas chaves protegidas por PIN ainda estão armazenadas neste dispositivo. Desbloqueie o dispositivo e tente de novo. Se ainda não terminar, entre em contato com seu administrador."
+  },
+  "iosPermission": {
+    "microphone": "O Llamenos usa o microfone para chamadas e para converter fala em texto neste dispositivo.",
+    "speechRecognition": "O Llamenos converte fala em texto neste dispositivo, para transcrições de chamadas e campos de relatórios. Seu áudio não é enviado a nenhum servidor de reconhecimento de fala.",
+    "location": "O Llamenos não pede nem usa sua localização. O iOS exige este texto porque a biblioteca de chamadas incluída no app faz referência aos serviços de localização.",
+    "faceId": "O Llamenos usa o Face ID para desbloquear o app."
   }
 }

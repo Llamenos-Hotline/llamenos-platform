@@ -5078,5 +5078,11 @@
     "banNotStarted": "“封禁并挂断”未打开。请再点按一次。",
     "lockFailedClosed": "应用在锁定过程中关闭，因此可能没有锁定。关闭已从内存中清除你的密钥。",
     "wipeIncomplete": "清除未完成。受 PIN 保护的密钥仍存储在此设备上。请解锁设备后重试。如果仍未完成，请联系你的管理员。"
+  },
+  "iosPermission": {
+    "microphone": "Llamenos 使用麦克风进行通话，并在本设备上将语音转为文字。",
+    "speechRecognition": "Llamenos 在本设备上将语音转为文字，用于通话记录和报告字段。您的音频不会发送到语音识别服务器。",
+    "location": "Llamenos 不会请求或使用您的位置。iOS 要求提供此说明，是因为应用内的通话库引用了定位服务。",
+    "faceId": "Llamenos 使用面容 ID 解锁应用。"
   }
 }

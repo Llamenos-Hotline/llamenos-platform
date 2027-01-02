@@ -5080,5 +5080,11 @@
     "banNotStarted": "No se abrió Bloquear y colgar. Tócalo de nuevo.",
     "lockFailedClosed": "La app se cerró mientras se bloqueaba, así que puede que no se haya bloqueado. Al cerrarse, tus claves se borraron de la memoria.",
     "wipeIncomplete": "El borrado no terminó. Tus claves protegidas con PIN siguen guardadas en este dispositivo. Desbloquea tu dispositivo e inténtalo de nuevo. Si sigue sin terminar, contacta a tu administrador."
+  },
+  "iosPermission": {
+    "microphone": "Llamenos usa el micrófono para las llamadas y para convertir la voz en texto en este dispositivo.",
+    "speechRecognition": "Llamenos convierte la voz en texto en este dispositivo, para transcripciones de llamadas y campos de informes. Su audio no se envía a ningún servidor de reconocimiento de voz.",
+    "location": "Llamenos no pide ni usa su ubicación. iOS exige este texto porque la biblioteca de llamadas incluida en la aplicación hace referencia a los servicios de ubicación.",
+    "faceId": "Llamenos usa Face ID para desbloquear la aplicación."
   }
 }

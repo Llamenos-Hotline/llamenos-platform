@@ -5078,5 +5078,11 @@
     "banNotStarted": "Engelle ve kapat açılmadı. Yeniden dokunun.",
     "lockFailedClosed": "Uygulama kilitlenirken kapandı, bu yüzden kilitlenmemiş olabilir. Kapanma, anahtarlarınızı bellekten sildi.",
     "wipeIncomplete": "Silme işlemi tamamlanmadı. PIN ile korunan anahtarlarınız hâlâ bu cihazda kayıtlı. Cihazınızın kilidini açıp tekrar deneyin. Yine de tamamlanmazsa yöneticinizle iletişime geçin."
+  },
+  "iosPermission": {
+    "microphone": "Llamenos mikrofonu aramalar için ve konuşmayı bu cihazda metne dönüştürmek için kullanır.",
+    "speechRecognition": "Llamenos, arama dökümleri ve rapor alanları için konuşmayı bu cihazda metne dönüştürür. Sesiniz bir konuşma tanıma sunucusuna gönderilmez.",
+    "location": "Llamenos konumunuzu istemez ve kullanmaz. Uygulamadaki arama kitaplığı konum servislerine başvurduğu için iOS bu metni zorunlu tutuyor.",
+    "faceId": "Llamenos uygulamanın kilidini açmak için Face ID kullanır."
   }
 }

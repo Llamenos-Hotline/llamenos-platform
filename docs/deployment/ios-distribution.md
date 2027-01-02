@@ -5,6 +5,7 @@ document states what this repo is configured to do, what that means for a person
 holding a downloaded iOS build, and the alternatives that were considered. CI never
 submits to a store: it signs and publishes the IPA, and the operator uploads that same
 IPA with fastlane from the Mac. See [the one signing and upload path](#the-one-signing-and-upload-path).
+The release procedure, step by step, is [the iOS release runbook](../runbooks/ios-release.md).
 
 Every claim is tagged where it matters:
 
@@ -65,7 +66,7 @@ An iOS release ships a TLS trust decision (certificate pins, cleartext and loopb
 moved since the last release, the release check says so. **Until M3** it only records what changed (`RECORDED`, exit 0, written into the
 release record); **from M3** (`"enforcement": "enforce"` in `docs/security/trust-signoffs.json`) **no client artifact is produced** until the approver has
 recorded a sign-off naming the new snapshot's digest, merged to `main` **before** the release tag is cut.
-(iOS's decision is App Transport Security in `Info.plist` and `project.yml`, plus the pinner `APIService.swift` hands to each connection.)
+(iOS's decision is App Transport Security in `Info.plist` (and anything `project.yml` would write over it), plus the pinner `APIService.swift` hands to each connection.)
 
 ```bash
 git fetch origin --tags
@@ -127,7 +128,9 @@ fastlane does not build, archive or sign anything, and there is no `match`
    different file, or a digest that does not match stops the lane with an error and
    nothing is sent to Apple. `IPA_PATH` may be set instead of `ipa:`.
 
-`bundle exec fastlane lanes` lists what exists: `beta`, `release` and `screenshots`.
+`bundle exec fastlane lanes` lists what exists: `beta` and `release`.
+Screenshots are not a lane: `ScreenshotAuditTests` takes them and
+`scripts/extract-ios-screenshots.sh` copies them out (its header has the command).
 
 ## Notification service extension (#747)
 
@@ -193,7 +196,7 @@ and entitled to the wake group and nothing else.
 | Profile name the export asks for (extension) | `org.llamenos.hotline.NotificationService AppStore` (the profile's internal `Name`) | `ExportOptions.plist` |
 | Archive profiles / identity | read from `ExportOptions.plist` and passed per target as `LLAMENOS_APP_PROFILE` / `LLAMENOS_NSE_PROFILE`, plus `CODE_SIGN_IDENTITY` (`Apple Distribution`) | `mobile-release.yml` |
 | Keychain access groups | app: `<team>.org.llamenos.hotline` then `<team>.org.llamenos.hotline.wake`; extension: `<team>.org.llamenos.hotline.wake` only | `Sources/App/Llamenos.{Debug,Release}.entitlements`, `NotificationService/NotificationService.entitlements` |
-| Supported orientations | iPhone: portrait + both landscapes; iPad: all four | `project.yml` (`UISupportedInterfaceOrientations`, `~ipad`) |
+| Supported orientations | iPhone: portrait + both landscapes; iPad: all four | `Sources/App/Info.plist` (`UISupportedInterfaceOrientations`, `~ipad`) |
 | Push entitlement | Debug `development`, Release `production` | `Sources/App/Llamenos.{Debug,Release}.entitlements` |
 
 ### The Apple account is active (Verified, Mac)
@@ -254,7 +257,7 @@ Four defects are now fixed. The rest are recorded; the operator has chosen
    in the archive (including Swift package targets) is only provable on the Mac with
    the secrets — #745.
 5. ~~**No `UISupportedInterfaceOrientations`**~~ — **Fixed (unexercised).** Declared in
-   `project.yml` and the generated `Info.plist`; App Store Connect's upload validation
+   `Sources/App/Info.plist`; App Store Connect's upload validation
    is the proof.
 
 **Still open**
