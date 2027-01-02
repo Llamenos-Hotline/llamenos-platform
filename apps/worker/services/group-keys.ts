@@ -91,6 +91,9 @@ function docScope(scope: DocScope) {
   return and(eq(sealedDocumentHeaders.hubId, scope.hub), eq(sealedDocumentHeaders.typeRef, scope.typeRef))
 }
 
+/** A total order within a hub (the rest of the primary key), so no query plan decides it (#4382). */
+const GRANT_ORDER = [asc(groupGrants.groupId), asc(groupGrants.epoch), asc(groupGrants.rkeyId)]
+
 export class GroupKeysService {
   constructor(private readonly db: Database) {}
 
@@ -252,7 +255,7 @@ export class GroupKeysService {
       .select()
       .from(groupGrants)
       .where(and(eq(groupGrants.hubId, hubId), eq(groupGrants.ownerUser, owner)))
-      .orderBy(asc(groupGrants.groupId), asc(groupGrants.epoch))
+      .orderBy(...GRANT_ORDER)
     return rows.map(rowToGrant)
   }
 
@@ -262,6 +265,7 @@ export class GroupKeysService {
       .select({ group: groupGrants.groupId, epoch: groupGrants.epoch, rkeyId: groupGrants.rkeyId })
       .from(groupGrants)
       .where(eq(groupGrants.hubId, hubId))
+      .orderBy(...GRANT_ORDER)
     return rows
   }
 

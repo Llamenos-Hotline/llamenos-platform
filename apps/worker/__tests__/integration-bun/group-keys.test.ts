@@ -205,6 +205,24 @@ describe('grants (§2.8)', () => {
     expect(adopted).toEqual({ adopted: [{ group: mine[0]!.group, epoch: 1 }], alerts: [] })
   })
 
+  // Without a total order the plan Postgres picks decides it, and the plan
+  // changes with the table's statistics: two reads of the same rows differ (#4382).
+  it('lists grants in key order, whatever order they were stored in', async () => {
+    const admin = await makeClient('admin')
+    const vol = await makeClient('vol')
+    const { hubId } = await hubWithMembers(admin, vol)
+    const [stored] = await db.select().from(groupGrants).where(eq(groupGrants.hubId, hubId)).limit(1)
+    // Each stored after the one that follows it by (group, epoch, recipient key).
+    for (const [group, rkey] of [['ff', 'ff'], ['00', 'ff'], ['00', '00']] as const) {
+      await db.insert(groupGrants).values({ ...stored!, groupId: group.repeat(16), rkeyId: rkey.repeat(32) })
+    }
+    const key = (g: { group: string; epoch: number; rkeyId: string }) => `${g.group}:${g.epoch}:${g.rkeyId}`
+    for (const list of [await keys.grantIndex(hubId), await keys.grantsFor(hubId, stored!.ownerUser)]) {
+      expect(list.length).toBeGreaterThanOrEqual(3)
+      expect(list.map(key)).toEqual(list.map(key).sort())
+    }
+  })
+
   it('refuses a grant that fails a check, by its code, and stores nothing of the batch', async () => {
     const admin = await makeClient('admin')
     const vol = await makeClient('vol')
