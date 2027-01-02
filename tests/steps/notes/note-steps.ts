@@ -64,14 +64,10 @@ Given('custom fields are configured for notes', async ({ backendRequest: request
   // Verify custom fields exist via API — create a default one if none exist
   const fields = await getCustomFieldsViaApi(request)
   if (fields.length === 0) {
-    const { updateCustomFieldsViaApi } = await import('../../api-helpers')
-    await updateCustomFieldsViaApi(request, [{
-      id: `cf-${Date.now()}`,
-      name: 'priority_level',
-      label: 'Priority Level',
-      type: 'text',
-      context: 'call-notes',
-    }])
+    const { updateCustomFieldsViaApi, newCustomField } = await import('../../api-helpers')
+    await updateCustomFieldsViaApi(request, [
+      newCustomField('priority_level', 'Priority Level', { context: 'call-notes' }),
+    ])
   }
 })
 

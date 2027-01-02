@@ -237,7 +237,7 @@ deployment.put('/custom-fields',
     const pubkey = c.get('pubkey')
     const body = c.req.valid('json')
     const services = c.get('services')
-    const result = await services.customFields.updateCustomFields(body as unknown as Parameters<typeof services.customFields.updateCustomFields>[0])
+    const result = await services.customFields.updateCustomFields(body)
     await audit(services.audit, 'customFieldsUpdated', pubkey, {}, undefined, null)
     return c.json(result)
   },

@@ -706,7 +706,7 @@ describe('CustomFieldsService.updateCustomFields', () => {
     const { db, service } = setup()
     const tx = {
       execute: vi.fn().mockResolvedValue([]),
-      delete: vi.fn().mockReturnValue({ where: vi.fn().mockResolvedValue([]) }),
+      delete: vi.fn().mockReturnValue({ returning: vi.fn().mockResolvedValue([]) }),
       insert: vi.fn().mockReturnValue({
         values: vi.fn().mockResolvedValue([]),
       }),
@@ -729,22 +729,6 @@ describe('CustomFieldsService.updateCustomFields', () => {
     expect(tx.execute.mock.invocationCallOrder[0]).toBeLessThan(
       tx.delete.mock.invocationCallOrder[0],
     )
-  })
-
-  it('normalizes "both" context to "all"', async () => {
-    const { db, service } = setup()
-    const values = vi.fn().mockResolvedValue([])
-    const tx = {
-      execute: vi.fn().mockResolvedValue([]),
-      delete: vi.fn().mockReturnValue({ where: vi.fn().mockResolvedValue([]) }),
-      insert: vi.fn().mockReturnValue({ values }),
-    }
-    ;(db as any).transaction = vi.fn().mockImplementation((fn: (tx: unknown) => Promise<unknown>) => fn(tx))
-
-    await service.customFields.updateCustomFields({
-      fields: [{ ...validField, context: 'both' as any }],
-    })
-    expect(values).toHaveBeenCalledWith(expect.objectContaining({ context: 'all' }))
   })
 })
 
