@@ -58,7 +58,28 @@ python3 apps/ios/scripts/release-readiness.py source
 A new Linphone SDK version can change which frameworks need a manifest. Their manifests are in
 `apps/ios/FrameworkPrivacy/`, one per framework, and the check names the framework and the category that is missing.
 
-### 3. The version
+### 3. The device slice
+
+Pull request CI builds for the simulator only. The bundled libraries' device slices link APIs their simulator slices do
+not (`linphone.framework` refers to location services only there), so a privacy manifest or purpose string can pass CI
+and still fail the release job, after the tag exists. Before you tag, build for a device on your Mac and check that
+build. No certificate or provisioning profile is needed:
+
+```bash
+bun run codegen && bun run i18n:codegen
+bun run ios:xcframework
+cd apps/ios
+xcodegen generate
+xcodebuild build -project Llamenos.xcodeproj -scheme Llamenos -configuration Release \
+  -sdk iphoneos -destination generic/platform=iOS -derivedDataPath build/device-check \
+  CODE_SIGNING_ALLOWED=NO
+python3 scripts/release-readiness.py app build/device-check/Build/Products/Release-iphoneos/Llamenos.app
+```
+
+It must end with `iOS release readiness (app): OK`. An unsigned build says nothing about signatures: the release job
+verifies those on the signed archive.
+
+### 4. The version
 
 knope sets `CFBundleShortVersionString` in `apps/ios/Sources/App/Info.plist`. Never edit it by hand. The build number
 (`CFBundleVersion`) is the workflow's run number, set during the build. App Store Connect refuses a build number it has
@@ -75,13 +96,15 @@ gh workflow run mobile-release.yml --ref v<version> -f version=<version> -f plat
 
 The job, in order:
 
-1. Refuses a version whose `v<version>-ios` release is already published.
+1. Refuses, before building anything, a version that is not `MAJOR.MINOR.PATCH` (Apple accepts no prerelease
+   suffix), that is not the one in `package.json` and `Info.plist` at that ref, or whose `v<version>-ios` release is
+   already published.
 2. Builds the crypto XCFramework from `packages/crypto` (`./scripts/build-mobile.sh ios`) and copies it into `apps/ios/`.
    The Swift bindings and the XCFramework come from the same build; mixing builds crashes the app at launch.
 3. Runs codegen (protocol types, strings, permission prompts) and `xcodegen generate`.
 4. Archives and exports with `apps/ios/ExportOptions.plist`.
-5. Reads the signed archive back: the extension and its keychain groups (#747), the version and build number, and the
-   privacy manifests and permission prompts.
+5. Reads the signed archive back: every signature (`codesign --verify --deep --strict`), the version and build number,
+   the privacy manifests and permission prompts, and the extension and its keychain groups (#747).
 6. Publishes `Llamenos.ipa`, its `.sha256` and `ios-build-meta.json` to `v<version>-ios`. The dSYMs are a workflow
    artifact kept for 30 days: download them if you want to symbolicate crashes later.
 
@@ -150,7 +173,9 @@ that the app version people already have still works against the older server.
 | "is already published" | `v<version>-ios` exists | Release a new version |
 | "iOS signing credential missing" | A repository secret is empty | Add the secret it names |
 | "holds a profile named X, but ExportOptions.plist asks for Y" | Profile and export settings disagree | Change `ExportOptions.plist` or install the right profile |
-| "the archive has CFBundleShortVersionString X" | The dispatched version is not the one at that ref | Dispatch from `v<version>` with the matching `version` |
+| "Invalid iOS version" | A prerelease or malformed version | Release a `MAJOR.MINOR.PATCH` version |
+| "Version X was requested, but this ref is Y" | The dispatched version is not the one at that ref | Dispatch from `v<version>` with the matching `version` |
+| "a sealed resource is missing or invalid" (`codesign`) | Something changed a bundle after it was signed | Check the build phase that adds the framework privacy manifests (`apps/ios/project.yml`) |
 | "uses NSPrivacyAccessedAPICategory…, which its privacy manifest does not declare" | New code or a new SDK version uses such an API | Add the category, with Apple's reason code, to that bundle's manifest |
 | "links X but Info.plist has no NS…UsageDescription" | Same, for a permission | Add the string to `Info.plist`, `packages/i18n/locales/en.json` and `packages/i18n/tools/ios-permission-prompts.json` |
 | The app crashes at launch with a UniFFI checksum error | XCFramework and bindings are from different builds | Rebuild both with `build-mobile.sh ios` |
