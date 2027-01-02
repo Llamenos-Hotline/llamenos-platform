@@ -432,12 +432,12 @@ Then('I should see the {string} tab', async ({ page }, tabName: string) => {
 
 Then('the {string} tab is active', async ({ page }, tabName: string) => {
   const tabKey = tabName.toLowerCase()
-  // Case detail tabs render case-tab-<key> (bg-card when active), contact profile
-  // tabs render contact-tab-<key> (border-primary when active). This is an
-  // assertion step — never click here to force the state.
+  // Case detail tabs render case-tab-<key>, contact profile tabs
+  // contact-tab-<key>; both expose the open one as pressed. This is an assertion
+  // step — never click here to force the state.
   const tab = page.getByTestId(`case-tab-${tabKey}`).or(page.getByTestId(`contact-tab-${tabKey}`))
   await expect(tab).toBeVisible({ timeout: Timeouts.ELEMENT })
-  await expect(tab).toHaveClass(/bg-card|border-primary/, { timeout: Timeouts.ELEMENT })
+  await expect(tab).toHaveAttribute('aria-pressed', 'true', { timeout: Timeouts.ELEMENT })
 })
 
 When('I click the {string} tab', async ({ page }, tabName: string) => {

@@ -6,9 +6,6 @@ import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import {
   listRecords,
   listEntityTypes,
-  listRecordContacts,
-  listChildRecords,
-  getRecord,
   assignRecord as apiAssignRecord,
   unassignRecord as apiUnassignRecord,
   getCaseManagementEnabled,
@@ -16,7 +13,6 @@ import {
   setAutoAssignment,
   type CaseRecord,
   type EntityTypeDefinition,
-  type RecordContact,
   type EnumOption,
 } from '@/lib/api'
 import { formatRelativeTime } from '@/lib/format'
@@ -24,6 +20,9 @@ import { StatusPill } from '@/components/cases/status-pill'
 import { SchemaForm, type SchemaFieldValues } from '@/components/cases/schema-form'
 import { CreateRecordDialog } from '@/components/cases/create-record-dialog'
 import { CaseTimeline } from '@/components/cases/case-timeline'
+import { ContactsTab } from '@/components/cases/contacts-tab'
+import { RelatedTab } from '@/components/cases/related-tab'
+import { LoadFailed } from '@/components/cases/load-failed'
 import { EvidenceTab } from '@/components/cases/evidence-tab'
 import { AssignmentDialog } from '@/components/cases/assignment-dialog'
 import { Button } from '@/components/ui/button'
@@ -130,7 +129,7 @@ function CasesPage() {
     const matched = scan.matches.map(m => m.record)
     return { records: pageOf(matched, page, pageSize), total: matched.length, bounded: scan.bounded }
   }, [entityTypeFilter, statusFilter, page, crossHub])
-  const { data: recordsPage, setData: setRecordsPage, noHub, loading, reload: fetchRecords } = useHubOwned(loadRecords, {
+  const { data: recordsPage, setData: setRecordsPage, noHub, loading, failed, reload: fetchRecords } = useHubOwned(loadRecords, {
     empty: EMPTY_RECORDS_PAGE,
     onError: () => toast(t('cases.loadError', { defaultValue: 'Failed to load cases' }), 'error'),
   })
@@ -241,7 +240,8 @@ function CasesPage() {
   }, [entityTypes])
 
   const totalPages = Math.ceil(total / pageSize)
-  const showEmptyState = !noHub && !loading && records.length === 0 && entityTypeFilter === 'all' && statusFilter === 'all'
+  const showLoadFailed = !loading && failed
+  const showEmptyState = !noHub && !loading && !failed && records.length === 0 && entityTypeFilter === 'all' && statusFilter === 'all'
 
   // CMS not enabled
   if (cmsEnabled === false) {
@@ -374,6 +374,7 @@ function CasesPage() {
             type="button"
             data-testid="case-tab-all"
             onClick={() => { setEntityTypeFilter('all'); setPage(1) }}
+            aria-pressed={entityTypeFilter === 'all'}
             className={`rounded-md px-3 py-1.5 text-sm transition-colors ${
               entityTypeFilter === 'all'
                 ? 'bg-primary text-primary-foreground font-medium'
@@ -388,6 +389,7 @@ function CasesPage() {
               type="button"
               data-testid={`case-tab-${et.name}`}
               onClick={() => { setEntityTypeFilter(et.id); setPage(1) }}
+              aria-pressed={entityTypeFilter === et.id}
               className={`flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm transition-colors ${
                 entityTypeFilter === et.id
                   ? 'bg-primary text-primary-foreground font-medium'
@@ -406,7 +408,11 @@ function CasesPage() {
         </div>
       )}
 
-      {showEmptyState ? (
+      {showLoadFailed ? (
+        <Card>
+          <LoadFailed message={t('cases.loadError', { defaultValue: 'Failed to load cases' })} onRetry={() => fetchRecords()} />
+        </Card>
+      ) : showEmptyState ? (
         <Card data-testid="empty-state">
           <CardContent className="flex flex-col items-center justify-center py-16 text-center">
             <FolderOpen className="mb-3 h-10 w-10 text-muted-foreground/40" />
@@ -742,8 +748,6 @@ function RecordDetail({
 }) {
   const { t } = useTranslation()
   const [activeTab, setActiveTab] = useState<DetailTab>('details')
-  const [contacts, setContacts] = useState<RecordContact[]>([])
-  const [contactsLoading, setContactsLoading] = useState(false)
 
   // Who may read this record's working content — the server decides, from the
   // entity type's roles, the record's assignees and each member's permissions.
@@ -759,16 +763,6 @@ function RecordDetail({
     : undefined
 
   const isAssigned = publicKey ? record.assignedTo.includes(publicKey) : false
-
-  // Load contacts when tab is active
-  useEffect(() => {
-    if (activeTab !== 'contacts') return
-    setContactsLoading(true)
-    listRecordContacts(record.id)
-      .then(({ contacts: c }) => setContacts(c))
-      .catch(() => {})
-      .finally(() => setContactsLoading(false))
-  }, [activeTab, record.id])
 
   const tabs: Array<{ key: DetailTab; label: string; icon: typeof FileText }> = [
     { key: 'details', label: t('cases.tabDetails', { defaultValue: 'Details' }), icon: FileText },
@@ -913,6 +907,7 @@ function RecordDetail({
               type="button"
               data-testid={`case-tab-${tab.key}`}
               onClick={() => setActiveTab(tab.key)}
+              aria-pressed={activeTab === tab.key}
               className={`flex items-center gap-1.5 rounded-t-md px-3 py-2 text-xs font-medium transition-colors ${
                 activeTab === tab.key
                   ? 'bg-card border border-b-0 border-border text-foreground'
@@ -953,11 +948,7 @@ function RecordDetail({
           />
         )}
         {activeTab === 'contacts' && (
-          <ContactsTab
-            contacts={contacts}
-            loading={contactsLoading}
-            entityType={entityType}
-          />
+          <ContactsTab record={record} entityType={entityType} />
         )}
         {activeTab === 'evidence' && (
           <EvidenceTab
@@ -1096,184 +1087,6 @@ function DetailsTab({
         showAccessIndicators
         hubId={record.hubId}
       />
-    </div>
-  )
-}
-
-// --- Contacts tab ---
-
-function ContactsTab({
-  contacts,
-  loading,
-  entityType,
-}: {
-  contacts: RecordContact[]
-  loading: boolean
-  entityType: EntityTypeDefinition
-}) {
-  const { t } = useTranslation()
-
-  if (loading) {
-    return (
-      <div className="flex items-center justify-center py-12">
-        <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
-      </div>
-    )
-  }
-
-  if (contacts.length === 0) {
-    return (
-      <div data-testid="case-contacts-empty" className="flex flex-col items-center justify-center py-12 text-muted-foreground">
-        <Users className="h-8 w-8 mb-2 text-muted-foreground/40" />
-        <p className="text-sm">{t('cases.noContacts', { defaultValue: 'No contacts linked to this case.' })}</p>
-      </div>
-    )
-  }
-
-  return (
-    <div data-testid="case-contacts-tab" className="space-y-2">
-      {contacts.map(contact => {
-        const roleDef = entityType.contactRoles?.find(r => r.value === contact.role)
-        return (
-          <div
-            key={`${contact.recordId}-${contact.contactId}`}
-            data-testid="case-contact-card"
-            className="flex items-center gap-3 rounded-md border border-border px-3 py-2"
-          >
-            <div className="flex h-8 w-8 items-center justify-center rounded-full bg-muted text-xs font-medium text-muted-foreground">
-              <Users className="h-4 w-4" />
-            </div>
-            <div className="flex-1 min-w-0">
-              <p className="text-sm font-medium truncate">{contact.contactId.slice(0, 12)}...</p>
-              <p className="text-xs text-muted-foreground">
-                {t('cases.addedAt', {
-                  defaultValue: 'Added {{time}}',
-                  time: formatRelativeTime(contact.addedAt, t),
-                })}
-              </p>
-            </div>
-            {roleDef && (
-              <Badge
-                variant="secondary"
-                className="text-[10px]"
-                style={{
-                  borderColor: roleDef.color ?? undefined,
-                  color: roleDef.color ?? undefined,
-                }}
-              >
-                {roleDef.label}
-              </Badge>
-            )}
-          </div>
-        )
-      })}
-    </div>
-  )
-}
-
-// --- Related tab: shows parent, children, and sibling records ---
-
-function RelatedTab({ record }: { record: CaseRecord }) {
-  const { t } = useTranslation()
-  const [parentRecord, setParentRecord] = useState<CaseRecord | null>(null)
-  const [childRecords, setChildRecords] = useState<CaseRecord[]>([])
-  const [loading, setLoading] = useState(true)
-
-  useEffect(() => {
-    setLoading(true)
-    const tasks: Promise<void>[] = []
-
-    if (record.parentRecordId) {
-      tasks.push(
-        getRecord(record.parentRecordId)
-          .then(r => setParentRecord(r))
-          .catch(() => setParentRecord(null)),
-      )
-    } else {
-      setParentRecord(null)
-    }
-
-    tasks.push(
-      listChildRecords(record.id)
-        .then(({ records }) => setChildRecords(records))
-        .catch(() => setChildRecords([])),
-    )
-
-    Promise.all(tasks).finally(() => setLoading(false))
-  }, [record.id, record.parentRecordId])
-
-  if (loading) {
-    return (
-      <div className="flex items-center justify-center py-12">
-        <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
-      </div>
-    )
-  }
-
-  const hasRelated = parentRecord || childRecords.length > 0
-
-  if (!hasRelated) {
-    return (
-      <div data-testid="case-related-tab" className="flex flex-col items-center justify-center py-12 text-muted-foreground">
-        <Link2 className="h-8 w-8 mb-2 text-muted-foreground/40" />
-        <p className="text-sm font-medium">{t('cases.noRelated', { defaultValue: 'No related records' })}</p>
-        <p className="text-xs mt-1">{t('cases.noRelatedHint', { defaultValue: 'Child and parent records will appear here.' })}</p>
-      </div>
-    )
-  }
-
-  return (
-    <div data-testid="case-related-tab" className="space-y-4">
-      {parentRecord && (
-        <div className="space-y-2">
-          <h4 className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">
-            {t('cases.parentRecord', { defaultValue: 'Parent Record' })}
-          </h4>
-          <RelatedRecordCard record={parentRecord} />
-        </div>
-      )}
-
-      {childRecords.length > 0 && (
-        <div className="space-y-2">
-          <h4 className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">
-            {t('cases.childRecords', { defaultValue: 'Child Records' })} ({childRecords.length})
-          </h4>
-          {childRecords.map(child => (
-            <RelatedRecordCard key={child.id} record={child} />
-          ))}
-        </div>
-      )}
-    </div>
-  )
-}
-
-function RelatedRecordCard({ record }: { record: CaseRecord }) {
-  const { t } = useTranslation()
-  const triage = useTriage(record)
-  return (
-    <div
-      data-testid="related-record-card"
-      className="flex items-center gap-3 rounded-md border border-border px-3 py-2 hover:bg-accent/30 transition-colors"
-    >
-      <div className="flex h-8 w-8 items-center justify-center rounded-full bg-muted text-xs font-medium text-muted-foreground">
-        <FileText className="h-4 w-4" />
-      </div>
-      <div className="flex-1 min-w-0">
-        <p className="text-sm font-medium truncate">
-          {record.caseNumber || record.id.slice(0, 8)}
-        </p>
-        <p className="text-xs text-muted-foreground">
-          {t('cases.createdAt', {
-            defaultValue: 'Created {{time}}',
-            time: formatRelativeTime(record.createdAt, t),
-          })}
-        </p>
-      </div>
-      {triage?.status && (
-        <Badge variant="secondary" className="text-[10px]">
-          {triage.status}
-        </Badge>
-      )}
     </div>
   )
 }

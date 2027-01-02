@@ -23,8 +23,9 @@ export async function listRecords(params?: {
   return request<RecordListResponse>(activeHubPath(`/records?${qs}`))
 }
 
-export async function getRecord(id: string) {
-  return request<CaseRecord>(activeHubPath(`/records/${id}`))
+/** `hubId` is the record's own hub (`record.hubId`), not necessarily the browsed one. */
+export async function getRecord(id: string, hubId: string) {
+  return request<CaseRecord>(hubPath(hubId, `/records/${id}`))
 }
 
 export async function createRecord(body: CreateRecordBody) {
@@ -78,15 +79,15 @@ export async function linkReportToEvent(eventId: string, reportId: string) {
   })
 }
 
-export async function listChildRecords(parentId: string) {
+export async function listChildRecords(parentId: string, hubId: string) {
   const qs = new URLSearchParams()
   qs.set('parentRecordId', parentId)
   qs.set('limit', '50')
-  return request<RecordListResponse>(activeHubPath(`/records?${qs}`))
+  return request<RecordListResponse>(hubPath(hubId, `/records?${qs}`))
 }
 
-export async function listRecordContacts(id: string) {
-  return request<RecordContactListResponse>(activeHubPath(`/records/${id}/contacts`))
+export async function listRecordContacts(id: string, hubId: string) {
+  return request<RecordContactListResponse>(hubPath(hubId, `/records/${id}/contacts`))
 }
 
 export async function linkContactToRecord(id: string, contactId: string, role: string) {

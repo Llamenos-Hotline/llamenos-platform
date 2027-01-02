@@ -279,29 +279,29 @@ Server mount targets that could not be statically resolved: **0**
 | `assignChannel` | src/client/lib/api/provider-setup.ts:293 | PUT | `/provider-setup/channel-assignments` | BOUND | BOUND |  |
 | `assignNumber` | src/client/lib/api/provider-setup.ts:301 | PUT | `/provider-setup/number-assignments` | BOUND | BOUND |  |
 | `listRecords` | src/client/lib/api/records.ts:12 | GET | `/records` | N/A | BOUND |  |
-| `getRecord` | src/client/lib/api/records.ts:26 | GET | `/records/:param` | N/A | BOUND |  |
-| `createRecord` | src/client/lib/api/records.ts:30 | POST | `/records` | BOUND | BOUND |  |
-| `updateRecord` | src/client/lib/api/records.ts:43 | GET | `?` | UNRESOLVED | UNRESOLVED | path argument is not a string/template literal: `hubId ? hubPath(hubId, `/records/${id}`) : activeHubPath(`/records/${id}`)` |
-| `deleteRecord` | src/client/lib/api/records.ts:50 | DELETE | `/records/:param` | N/A | BOUND |  |
-| `listEventLinkedRecords` | src/client/lib/api/records.ts:59 | GET | `/events/:param/records` | N/A | BOUND |  |
-| `listEventLinkedReports` | src/client/lib/api/records.ts:63 | GET | `/events/:param/reports` | N/A | BOUND |  |
-| `linkRecordToEvent` | src/client/lib/api/records.ts:67 | POST | `/events/:param/records` | UNRESOLVED | BOUND | server validates/returns a schema here but no client type could be statically determined<br>body is constructed from an inline object literal or non-identifier expression — no single declared body type |
-| `linkReportToEvent` | src/client/lib/api/records.ts:74 | POST | `/events/:param/reports` | UNRESOLVED | BOUND | server validates/returns a schema here but no client type could be statically determined<br>body is constructed from an inline object literal or non-identifier expression — no single declared body type |
-| `listChildRecords` | src/client/lib/api/records.ts:81 | GET | `/records` | N/A | BOUND |  |
-| `listRecordContacts` | src/client/lib/api/records.ts:88 | GET | `/records/:param/contacts` | N/A | BOUND |  |
-| `linkContactToRecord` | src/client/lib/api/records.ts:92 | POST | `/records/:param/contacts` | UNRESOLVED | BOUND | server validates/returns a schema here but no client type could be statically determined<br>body is constructed from an inline object literal or non-identifier expression — no single declared body type |
-| `unlinkContactFromRecord` | src/client/lib/api/records.ts:99 | DELETE | `/records/:param/contacts/:param` | N/A | BOUND |  |
-| `assignRecord` | src/client/lib/api/records.ts:103 | POST | `/records/:param/assign` | UNRESOLVED | BOUND | server validates/returns a schema here but no client type could be statically determined<br>body is constructed from an inline object literal or non-identifier expression — no single declared body type |
-| `unassignRecord` | src/client/lib/api/records.ts:110 | POST | `/records/:param/unassign` | UNRESOLVED | BOUND | server validates/returns a schema here but no client type could be statically determined<br>body is constructed from an inline object literal or non-identifier expression — no single declared body type |
-| `getAssignmentSuggestions` | src/client/lib/api/records.ts:119 | GET | `/records/:param/suggest-assignees` | N/A | BOUND |  |
-| `getAutoAssignmentStatus` | src/client/lib/api/records.ts:123 | GET | `/settings/cms/auto-assignment` | N/A | BOUND |  |
-| `setAutoAssignment` | src/client/lib/api/records.ts:127 | PUT | `/settings/cms/auto-assignment` | UNRESOLVED | BOUND | server validates/returns a schema here but no client type could be statically determined<br>body is constructed from an inline object literal or non-identifier expression — no single declared body type |
-| `convertReportToEntity` | src/client/lib/api/records.ts:151 | POST | `/records/convert-from-report` | UNRESOLVED | BOUND | server validates/returns a schema here but no client type could be statically determined<br>body is constructed from an inline object literal or non-identifier expression — no single declared body type |
-| `notifyContacts` | src/client/lib/api/records.ts:173 | POST | `/records/:param/notify-contacts` | UNRESOLVED | BOUND | server validates/returns a schema here but no client type could be statically determined<br>body is constructed from an inline object literal or non-identifier expression — no single declared body type |
-| `getRecordEnvelopeRecipients` | src/client/lib/api/records.ts:188 | GET | `?` | UNRESOLVED | UNRESOLVED | path argument is not a string/template literal: `params.hubId ? hubPath(params.hubId, path) : activeHubPath(path)` |
-| `getRecordEnvelopeRecipients [call site 2]` | src/client/lib/api/records.ts:188 | GET | `/records/envelope-recipients` | N/A | BOUND |  |
-| `mergeEntities` | src/client/lib/api/records.ts:209 | POST | `/records/merge` | BOUND | BOUND |  |
-| `listEntitiesCrossHub` | src/client/lib/api/records.ts:218 | GET | `/records` | N/A | BOUND |  |
+| `getRecord` | src/client/lib/api/records.ts:27 | GET | `/records/:param` | N/A | BOUND |  |
+| `createRecord` | src/client/lib/api/records.ts:31 | POST | `/records` | BOUND | BOUND |  |
+| `updateRecord` | src/client/lib/api/records.ts:44 | GET | `?` | UNRESOLVED | UNRESOLVED | path argument is not a string/template literal: `hubId ? hubPath(hubId, `/records/${id}`) : activeHubPath(`/records/${id}`)` |
+| `deleteRecord` | src/client/lib/api/records.ts:51 | DELETE | `/records/:param` | N/A | BOUND |  |
+| `listEventLinkedRecords` | src/client/lib/api/records.ts:60 | GET | `/events/:param/records` | N/A | BOUND |  |
+| `listEventLinkedReports` | src/client/lib/api/records.ts:64 | GET | `/events/:param/reports` | N/A | BOUND |  |
+| `linkRecordToEvent` | src/client/lib/api/records.ts:68 | POST | `/events/:param/records` | UNRESOLVED | BOUND | server validates/returns a schema here but no client type could be statically determined<br>body is constructed from an inline object literal or non-identifier expression — no single declared body type |
+| `linkReportToEvent` | src/client/lib/api/records.ts:75 | POST | `/events/:param/reports` | UNRESOLVED | BOUND | server validates/returns a schema here but no client type could be statically determined<br>body is constructed from an inline object literal or non-identifier expression — no single declared body type |
+| `listChildRecords` | src/client/lib/api/records.ts:82 | GET | `/records` | N/A | BOUND |  |
+| `listRecordContacts` | src/client/lib/api/records.ts:89 | GET | `/records/:param/contacts` | N/A | BOUND |  |
+| `linkContactToRecord` | src/client/lib/api/records.ts:93 | POST | `/records/:param/contacts` | UNRESOLVED | BOUND | server validates/returns a schema here but no client type could be statically determined<br>body is constructed from an inline object literal or non-identifier expression — no single declared body type |
+| `unlinkContactFromRecord` | src/client/lib/api/records.ts:100 | DELETE | `/records/:param/contacts/:param` | N/A | BOUND |  |
+| `assignRecord` | src/client/lib/api/records.ts:104 | POST | `/records/:param/assign` | UNRESOLVED | BOUND | server validates/returns a schema here but no client type could be statically determined<br>body is constructed from an inline object literal or non-identifier expression — no single declared body type |
+| `unassignRecord` | src/client/lib/api/records.ts:111 | POST | `/records/:param/unassign` | UNRESOLVED | BOUND | server validates/returns a schema here but no client type could be statically determined<br>body is constructed from an inline object literal or non-identifier expression — no single declared body type |
+| `getAssignmentSuggestions` | src/client/lib/api/records.ts:120 | GET | `/records/:param/suggest-assignees` | N/A | BOUND |  |
+| `getAutoAssignmentStatus` | src/client/lib/api/records.ts:124 | GET | `/settings/cms/auto-assignment` | N/A | BOUND |  |
+| `setAutoAssignment` | src/client/lib/api/records.ts:128 | PUT | `/settings/cms/auto-assignment` | UNRESOLVED | BOUND | server validates/returns a schema here but no client type could be statically determined<br>body is constructed from an inline object literal or non-identifier expression — no single declared body type |
+| `convertReportToEntity` | src/client/lib/api/records.ts:152 | POST | `/records/convert-from-report` | UNRESOLVED | BOUND | server validates/returns a schema here but no client type could be statically determined<br>body is constructed from an inline object literal or non-identifier expression — no single declared body type |
+| `notifyContacts` | src/client/lib/api/records.ts:174 | POST | `/records/:param/notify-contacts` | UNRESOLVED | BOUND | server validates/returns a schema here but no client type could be statically determined<br>body is constructed from an inline object literal or non-identifier expression — no single declared body type |
+| `getRecordEnvelopeRecipients` | src/client/lib/api/records.ts:189 | GET | `?` | UNRESOLVED | UNRESOLVED | path argument is not a string/template literal: `params.hubId ? hubPath(params.hubId, path) : activeHubPath(path)` |
+| `getRecordEnvelopeRecipients [call site 2]` | src/client/lib/api/records.ts:189 | GET | `/records/envelope-recipients` | N/A | BOUND |  |
+| `mergeEntities` | src/client/lib/api/records.ts:210 | POST | `/records/merge` | BOUND | BOUND |  |
+| `listEntitiesCrossHub` | src/client/lib/api/records.ts:219 | GET | `/records` | N/A | BOUND |  |
 | `getRecoveryGroup` | src/client/lib/api/recovery.ts:20 | GET | `/recovery-group/:param` | N/A | BOUND |  |
 | `enrollRecoveryGroup` | src/client/lib/api/recovery.ts:29 | POST | `/recovery-group/enroll` | BOUND | BOUND |  |
 | `getMyShareEnvelope` | src/client/lib/api/recovery.ts:41 | GET | `/recovery-group/shares/my` | N/A | BOUND |  |

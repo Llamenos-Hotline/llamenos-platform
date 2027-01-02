@@ -1,4 +1,5 @@
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useMemo } from 'react'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { useAuth } from '@/lib/auth'
 import { useToast } from '@/lib/toast'
@@ -11,6 +12,7 @@ import { openCase } from '@/lib/platform'
 import { postCaseComment } from '@/lib/case-writes'
 import * as keyManager from '@/lib/key-manager'
 import { TimelineItem } from './timeline-item'
+import { LoadFailed } from './load-failed'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
 import {
@@ -43,6 +45,8 @@ const FILTER_TYPES: ReadonlyArray<{ value: InteractionType | 'all'; labelKey: st
   { value: 'report_conversion', labelKey: 'cases.interactionReportConversion' },
 ]
 
+const NO_INTERACTIONS: CaseInteraction[] = []
+
 export interface CaseTimelineProps {
   /** Record ID to load interactions for */
   recordId: string
@@ -71,8 +75,6 @@ export function CaseTimeline({
   const { toast } = useToast()
 
   // --- State ---
-  const [interactions, setInteractions] = useState<CaseInteraction[]>([])
-  const [loading, setLoading] = useState(true)
   const [newestFirst, setNewestFirst] = useState(true)
   const [typeFilter, setTypeFilter] = useState<string>('all')
   const [decryptedMap, setDecryptedMap] = useState<Map<string, string>>(new Map())
@@ -80,31 +82,17 @@ export function CaseTimeline({
   const [sending, setSending] = useState(false)
 
   // --- Load interactions ---
-  const loadInteractions = useCallback(async () => {
-    try {
-      const result = await listInteractions(recordId, { limit: 200 }, hubId)
-      setInteractions(result.interactions)
-    } catch {
-      toast(t('cases.timeline.loadError', { defaultValue: 'Failed to load timeline' }), 'error')
-    } finally {
-      setLoading(false)
-    }
-  }, [recordId, hubId, t, toast])
-
-  useEffect(() => {
-    setLoading(true)
-    loadInteractions()
-  }, [loadInteractions])
-
-  // Poll for updates
-  useEffect(() => {
-    const interval = setInterval(() => {
-      listInteractions(recordId, { limit: 200 }, hubId)
-        .then(result => setInteractions(result.interactions))
-        .catch(() => { /* silent background refresh */ })
-    }, 15_000)
-    return () => clearInterval(interval)
-  }, [recordId, hubId])
+  // Keyed by record, so one record's timeline is never shown under another's,
+  // and polled: a failed poll leaves what is on screen.
+  const queryClient = useQueryClient()
+  const queryKey = useMemo(() => ['record-timeline', hubId, recordId], [hubId, recordId])
+  const query = useQuery({
+    queryKey,
+    queryFn: () => listInteractions(recordId, { limit: 200 }, hubId),
+    refetchInterval: 15_000,
+    gcTime: 0,
+  })
+  const interactions = query.data?.interactions ?? NO_INTERACTIONS
 
   // --- Decrypt interaction content ---
   useEffect(() => {
@@ -155,7 +143,10 @@ export function CaseTimeline({
         computeTypeHash?.('comment') ?? '',
       )
 
-      setInteractions(prev => [newInteraction, ...prev])
+      queryClient.setQueryData<typeof query.data>(queryKey, prev =>
+        prev && { ...prev, interactions: [newInteraction, ...prev.interactions] })
+      // Posted onto a timeline that never loaded: ask for it again.
+      if (!query.data) void query.refetch()
       setDecryptedMap(prev => {
         const next = new Map(prev)
         next.set(newInteraction.id, commentText.trim())
@@ -167,11 +158,11 @@ export function CaseTimeline({
     } finally {
       setSending(false)
     }
-  }, [commentText, hasDeviceKey, publicKey, readerPubkeys, recordId, hubId, computeTypeHash, t, toast])
+  }, [commentText, hasDeviceKey, publicKey, readerPubkeys, recordId, hubId, computeTypeHash, t, toast, queryClient, queryKey, query])
 
   // --- Render ---
 
-  if (loading) {
+  if (query.isPending) {
     return (
       <div data-testid="timeline-loading" className="flex items-center justify-center py-12">
         <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
@@ -216,7 +207,12 @@ export function CaseTimeline({
 
       {/* Timeline items */}
       <div className="flex-1 overflow-y-auto px-4 py-4">
-        {sortedInteractions.length === 0 ? (
+        {!query.data ? (
+          <LoadFailed
+            message={t('cases.timeline.loadError', { defaultValue: 'Failed to load timeline' })}
+            onRetry={() => void query.refetch()}
+          />
+        ) : sortedInteractions.length === 0 ? (
           <div data-testid="timeline-empty" className="flex flex-col items-center justify-center py-12 text-muted-foreground">
             <History className="h-8 w-8 mb-2" />
             <p className="text-sm">

@@ -123,6 +123,7 @@ export function CaseDetail({ record, entityType, onStatusChange, onBack }: CaseD
               type="button"
               data-testid={`case-tab-${tab.key}`}
               onClick={() => setActiveTab(tab.key)}
+              aria-pressed={activeTab === tab.key}
               className={`flex items-center gap-1.5 rounded-t-md px-3 py-2 text-xs font-medium transition-colors ${
                 activeTab === tab.key
                   ? 'bg-card border border-b-0 border-border text-foreground'
@@ -167,7 +168,7 @@ export function CaseDetail({ record, entityType, onStatusChange, onBack }: CaseD
           />
         )}
         {activeTab === 'cases' && isEvent && (
-          <EventLinkedCasesTab eventId={record.id} />
+          <EventLinkedCasesTab eventId={record.id} hubId={record.hubId} />
         )}
         {activeTab === 'reports' && isEvent && (
           <EventLinkedReportsTab eventId={record.id} />
@@ -179,7 +180,7 @@ export function CaseDetail({ record, entityType, onStatusChange, onBack }: CaseD
 
 // --- Event Linked Cases Tab ---
 
-function EventLinkedCasesTab({ eventId }: { eventId: string }) {
+function EventLinkedCasesTab({ eventId, hubId }: { eventId: string; hubId: string }) {
   const { t } = useTranslation()
   const { toast } = useToast()
   const [linkedCases, setLinkedCases] = useState<CaseRecord[]>([])
@@ -191,14 +192,14 @@ function EventLinkedCasesTab({ eventId }: { eventId: string }) {
   const load = useCallback(async () => {
     setLoading(true)
     try {
-      const res = await listChildRecords(eventId)
+      const res = await listChildRecords(eventId, hubId)
       setLinkedCases(res.records)
     } catch {
       toast(t('common.error'), 'error')
     } finally {
       setLoading(false)
     }
-  }, [eventId, t, toast])
+  }, [eventId, hubId, t, toast])
 
   useEffect(() => { load() }, [load])
 
