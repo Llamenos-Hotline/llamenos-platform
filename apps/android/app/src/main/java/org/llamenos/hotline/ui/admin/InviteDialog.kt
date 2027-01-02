@@ -79,7 +79,7 @@ fun InvitesTab(
     val sensitiveCopy = rememberSensitiveCopy()
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
-    val inviteCodeCopiedMsg = stringResource(R.string.invite_code_copied)
+    val inviteLinkCopiedMsg = stringResource(R.string.setup_invite_copied)
     val context = LocalContext.current
 
     // Create invite dialog
@@ -96,7 +96,7 @@ fun InvitesTab(
                 viewModel.createInvite(name, phone, listOf("role-hub-admin"))
             },
             onCopyCode = { code ->
-                val announcement = sensitiveCopy.copy(code, inviteCodeCopiedMsg)
+                val announcement = sensitiveCopy.copy(code, inviteLinkCopiedMsg)
                 scope.launch {
                     snackbarHostState.showSnackbar(announcement)
                 }
@@ -182,7 +182,7 @@ fun InvitesTab(
                                 link = uiState.inviteLinks[invite.code],
                                 onShare = { link -> shareText(context, link) },
                                 onCopyCode = { code ->
-                                    val announcement = sensitiveCopy.copy(code, inviteCodeCopiedMsg)
+                                    val announcement = sensitiveCopy.copy(code, inviteLinkCopiedMsg)
                                     scope.launch {
                                         snackbarHostState.showSnackbar(announcement)
                                     }
@@ -331,6 +331,8 @@ private fun InviteCard(
 
             // Copy + revoke actions (only for unclaimed invites)
             if (!isClaimed) {
+                // Without a verified head there is no link, and the bare code is not offered
+                // in its place: it would have the invitee trust whatever chain it is served.
                 if (link != null) {
                     IconButton(
                         onClick = { onShare(link) },
@@ -342,16 +344,16 @@ private fun InviteCard(
                             modifier = Modifier.size(20.dp),
                         )
                     }
-                }
-                IconButton(
-                    onClick = { onCopyCode(link ?: invite.code) },
-                    modifier = Modifier.testTag("copy-invite-${invite.id}"),
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.ContentCopy,
-                        contentDescription = stringResource(R.string.invite_share),
-                        modifier = Modifier.size(20.dp),
-                    )
+                    IconButton(
+                        onClick = { onCopyCode(link) },
+                        modifier = Modifier.testTag("copy-invite-${invite.id}"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.ContentCopy,
+                            contentDescription = stringResource(R.string.admin_invite_copy_link),
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
                 }
                 IconButton(
                     onClick = onRevoke,
@@ -431,16 +433,16 @@ private fun CreateInviteDialog(
                                         modifier = Modifier.size(20.dp),
                                     )
                                 }
-                            }
-                            IconButton(
-                                onClick = { onCopyCode(createdLink ?: createdCode) },
-                                modifier = Modifier.testTag("copy-created-invite"),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.ContentCopy,
-                                    contentDescription = stringResource(R.string.invite_share),
-                                    modifier = Modifier.size(20.dp),
-                                )
+                                IconButton(
+                                    onClick = { onCopyCode(createdLink) },
+                                    modifier = Modifier.testTag("copy-created-invite"),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.ContentCopy,
+                                        contentDescription = stringResource(R.string.admin_invite_copy_link),
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                }
                             }
                         }
                     }
