@@ -164,8 +164,8 @@
         },
         {
           "file": "apps/ios/Sources/ViewModels/CaseManagementViewModel.swift",
-          "match": "comment_hash",
-          "why": "iOS sends a constant (#3118)."
+          "match": "\"comment\"",
+          "why": "iOS sends the plain type (#3118)."
         },
         {
           "file": "apps/android/app/src/main/java/org/llamenos/hotline/ui/cases/CaseManagementViewModel.kt",
