@@ -99,21 +99,28 @@ final class DeepLinkUITests: BaseUITest {
 
     // MARK: - Items
 
-    func testLinksAndTapsOpenTheirItem() {
-        guard let hubId = TestAdminAPI.createHub(
-            name: "ios-links-\(UUID().uuidString.prefix(8))", baseURL: testHubURL
-        ) else { return }
+    // One test per kind of item (#4378): each creates only what its links open.
+
+    /// A hub of the test's own, so that the row it creates is the only one of its kind.
+    private func linksHub() -> String? {
+        TestAdminAPI.createHub(name: "ios-links-\(UUID().uuidString.prefix(8))", baseURL: testHubURL)
+    }
+
+    /// Leave for another tab, so that what follows has to select the item's tab itself.
+    private func startFromAnotherTab() {
+        follow("llamenos://settings")
+        assertShows(["settings-account-link"], "Start from another tab")
+    }
+
+    func testNoteLinkOpensTheNote() {
+        guard let hubId = linksHub() else { return }
         launchAsAdminWithAPI(hubId: hubId)
-        let conversationId = simulateIncomingMessage(hubId: hubId).conversationId
         let callId = simulateIncomingCall(callerNumber: "+15551230001", hubId: hubId).callId
-        XCTAssertFalse(conversationId.isEmpty, "The conversation should be created")
         XCTAssertFalse(callId.isEmpty, "The call should be created")
 
         let noteText = "Linked note \(UUID().uuidString.prefix(8))"
-        let reportTitle = "Linked report \(UUID().uuidString.prefix(8))"
         var noteId = ""
-        var reportId = ""
-        given("a note and a report in the hub") {
+        given("a note in the hub") {
             follow("llamenos://notes")
             tapWhenSettled(find("create-note-button"))
             typeText(noteText, into: find("note-text-editor"))
@@ -121,8 +128,23 @@ final class DeepLinkUITests: BaseUITest {
             tapWhenSettled(find("save-note"))
             assertGone("note-text-editor")
             noteId = rowId("note-row-")
+        }
+        startFromAnotherTab()
 
-            tapNotification("incoming_call")
+        follow("llamenos://notes/\(noteId)")
+
+        XCTAssertTrue(find("note-detail-text").waitForExistence(timeout: Self.eventBackstop))
+        XCTAssertEqual(find("note-detail-text").label, noteText)
+        assertLinkedScreen(["note-detail-view"], "The note link should open the note")
+    }
+
+    func testReportLinkOpensTheReport() {
+        guard let hubId = linksHub() else { return }
+        launchAsAdminWithAPI(hubId: hubId)
+
+        let reportTitle = "Linked report \(UUID().uuidString.prefix(8))"
+        var reportId = ""
+        given("a report in the hub") {
             scrollAndTap("dashboard-reports-action")
             tapWhenSettled(find("create-report-button"))
             typeText(reportTitle, into: find("report-title-input"))
@@ -133,37 +155,46 @@ final class DeepLinkUITests: BaseUITest {
             assertGone("report-body-input")
             reportId = rowId("report-row-")
         }
-        XCTAssertEqual(simulateVoicemail(callId: callId), "unanswered", "The call should be left as a voicemail")
-        follow("llamenos://settings")
-        assertShows(["settings-account-link"], "Start from another tab")
+        startFromAnotherTab()
 
-        then("each link and tap opens that item") {
-            follow("llamenos://notes/\(noteId)")
-            XCTAssertTrue(find("note-detail-text").waitForExistence(timeout: Self.eventBackstop))
-            XCTAssertEqual(find("note-detail-text").label, noteText)
-            assertLinkedScreen(["note-detail-view"], "The note link should open the note")
+        follow("llamenos://reports/\(reportId)")
 
-            follow("llamenos://reports/\(reportId)")
-            XCTAssertTrue(find("report-title").waitForExistence(timeout: Self.eventBackstop))
-            XCTAssertEqual(find("report-title").label, reportTitle)
-            assertLinkedScreen(["report-detail-view"], "The report link should open the report")
+        XCTAssertTrue(find("report-title").waitForExistence(timeout: Self.eventBackstop))
+        XCTAssertEqual(find("report-title").label, reportTitle)
+        assertLinkedScreen(["report-detail-view"], "The report link should open the report")
+    }
 
-            for type in ["message", "assignment"] {
-                tapNotification(type, entity: conversationId)
-                // The header appears only once the conversation itself has loaded.
-                assertLinkedScreen(["conversation-channel-header"], "A \(type) tap should open the conversation")
-            }
-            follow("llamenos://conversations/\(conversationId)")
-            assertLinkedScreen(["conversation-channel-header"], "The conversation link should open it")
+    func testConversationTapsAndLinkOpenTheConversation() {
+        guard let hubId = linksHub() else { return }
+        launchAsAdminWithAPI(hubId: hubId)
+        let conversationId = simulateIncomingMessage(hubId: hubId).conversationId
+        XCTAssertFalse(conversationId.isEmpty, "The conversation should be created")
+        startFromAnotherTab()
 
-            tapNotification("voicemail", entity: callId)
-            assertLinkedScreen(["call-detail-view"], "A voicemail tap should open the call")
-            follow("llamenos://calls/\(callId)")
-            assertLinkedScreen(["call-detail-view"], "The call link should open the call")
-
-            follow("llamenos://calls/no-such-call")
-            assertLinkedScreen(["linked-item-unavailable"], "An item that does not exist should say so")
+        for type in ["message", "assignment"] {
+            tapNotification(type, entity: conversationId)
+            // The header appears only once the conversation itself has loaded.
+            assertLinkedScreen(["conversation-channel-header"], "A \(type) tap should open the conversation")
         }
+        follow("llamenos://conversations/\(conversationId)")
+        assertLinkedScreen(["conversation-channel-header"], "The conversation link should open it")
+    }
+
+    func testVoicemailTapAndCallLinkOpenTheCall() {
+        guard let hubId = linksHub() else { return }
+        launchAsAdminWithAPI(hubId: hubId)
+        let callId = simulateIncomingCall(callerNumber: "+15551230001", hubId: hubId).callId
+        XCTAssertFalse(callId.isEmpty, "The call should be created")
+        XCTAssertEqual(simulateVoicemail(callId: callId), "unanswered", "The call should be left as a voicemail")
+        startFromAnotherTab()
+
+        tapNotification("voicemail", entity: callId)
+        assertLinkedScreen(["call-detail-view"], "A voicemail tap should open the call")
+        follow("llamenos://calls/\(callId)")
+        assertLinkedScreen(["call-detail-view"], "The call link should open the call")
+
+        follow("llamenos://calls/no-such-call")
+        assertLinkedScreen(["linked-item-unavailable"], "An item that does not exist should say so")
     }
 
     func testCaseLinkOpensTheCase() {
