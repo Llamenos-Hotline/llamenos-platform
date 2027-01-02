@@ -354,6 +354,7 @@ struct CaseListView: View {
                         .clipShape(Capsule())
                 }
                 .accessibilityIdentifier("case-status-filter-all")
+                .accessibilityAddTraits(vm.statusFilter == nil ? .isSelected : [])
 
                 ForEach(vm.allStatuses) { status in
                     Button {
@@ -372,6 +373,7 @@ struct CaseListView: View {
                         .clipShape(Capsule())
                     }
                     .accessibilityIdentifier("case-status-filter-\(status.value)")
+                    .accessibilityAddTraits(vm.statusFilter == status.value ? .isSelected : [])
                 }
             }
             .padding(.horizontal, 16)
