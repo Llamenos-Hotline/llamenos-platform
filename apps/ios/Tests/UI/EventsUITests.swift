@@ -308,7 +308,11 @@ final class EventsUITests: BaseUITest {
                 NSPredicate(format: "identifier == 'event-status-button' AND label CONTAINS 'Completed'")
             ).firstMatch
             XCTAssertTrue(button.waitForExistence(timeout: 15), "The detail should show the saved status")
-            tapWhenSettled(app.navigationBars.buttons.element(boundBy: 0))
+            // Events sits under More, so two bars are on screen and the first back button is
+            // More's, which leaves the events list behind. The detail's own bar is the one
+            // carrying its sub-event button.
+            let detailBar = app.navigationBars.containing(.button, identifier: "event-create-sub-event")
+            tapWhenSettled(detailBar.buttons["BackButton"].firstMatch)
             let row = app.descendants(matching: .any).matching(NSPredicate(
                 format: "identifier BEGINSWITH 'event-row-' AND label CONTAINS %@ AND label CONTAINS 'Completed'", title
             )).firstMatch
