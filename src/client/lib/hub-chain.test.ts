@@ -294,7 +294,7 @@ vi.mock('./user-identity', () => ({
 // imports '@tauri-apps/api/core' as it loads, and an import made while a mock
 // factory runs resolves to the real package, which has no IPC to talk to.
 await import('@tauri-apps/api/core')
-const { appendIntents, appendKeyringLinks, assertHubSealable, completeFounding, foundHub, signGenesis, HubChainResubmitStalledError, HubChainUncheckedError, HubChainWriteIncompleteError, HubSealingStoppedError, hubChainsSettled, hubChainStatus, hubRestoreHeld, liftRestoreHold, loadHubChain, resubmitHeldLinks, setMemberBundles, changeMemberBundles, signMemberIn, ensureBundlesDefined, createAnchoredInvite, verifyInviteRecords } = await import('./hub-chain')
+const { appendIntents, appendKeyringLinks, assertHubSealable, completeFounding, foundHub, signGenesis, HubChainResubmitStalledError, HubChainUncheckedError, HubChainWriteIncompleteError, HubSealingStoppedError, hubChainsSettled, hubChainStatus, hubRestoreHeld, liftRestoreHold, loadHubChain, resubmitHeldLinks, setMemberBundles, changeMemberBundles, LastRoleError, signMemberIn, ensureBundlesDefined, createAnchoredInvite, verifyInviteRecords } = await import('./hub-chain')
 const { ApiError } = await import('./api/client')
 mocks.ApiError = ApiError
 const { getHubChainAnchor, getHubChainHeld, setHubChainAnchor, setHubChainHeld, v2Call, v2SealTier, wipeVaultFile } = await import('./platform')
@@ -678,6 +678,23 @@ describe('role writes are signed links built from intent (#3133)', () => {
     const hub = newHub()
     chainAt(hub, 4, ['hubs:manage-members'], ['role-reviewer', 'role-volunteer'], ['role-reviewer', 'role-volunteer'])
     await changeMemberBundles(hub, SIGNER, MEMBER, held => [...held].filter(b => b !== 'role-volunteer'))
+    expect(intents()).toEqual([{ type: 'roleRevoke', user: MEMBER, bundle: 'role-volunteer' }])
+  })
+
+  // The screen that asked may have shown another role beside this one, so nobody
+  // has confirmed that the member leaves the hub (#4311).
+  it('signs nothing when taking one role away would leave the member with none', async () => {
+    const hub = newHub()
+    chainAt(hub, 4, ['hubs:manage-members'], ['role-volunteer'], ['role-volunteer'])
+    await expect(changeMemberBundles(hub, SIGNER, MEMBER, held => [...held].filter(b => b !== 'role-volunteer')))
+      .rejects.toBeInstanceOf(LastRoleError)
+    expect(intents()).toEqual([])
+  })
+
+  it('removes the member when that is what was asked for', async () => {
+    const hub = newHub()
+    chainAt(hub, 4, ['hubs:manage-members'], ['role-volunteer'], ['role-volunteer'])
+    await setMemberBundles(hub, SIGNER, MEMBER, [])
     expect(intents()).toEqual([{ type: 'roleRevoke', user: MEMBER, bundle: 'role-volunteer' }])
   })
 

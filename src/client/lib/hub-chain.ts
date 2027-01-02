@@ -1641,16 +1641,40 @@ export interface MemberBundlesChange {
  * rotates them on its next run — on every admin client, from the next unlock.
  */
 export function setMemberBundles(hubId: string, signer: string, user: string, bundleIds: readonly string[]): Promise<MemberBundlesChange> {
-  return changeMemberBundles(hubId, signer, user, () => bundleIds)
+  return writeMemberBundles(hubId, signer, user, () => bundleIds)
 }
 
 /**
  * {@link setMemberBundles}, with what `user` is to hold decided by `change` from
  * what the verified chain says they hold as it is signed: one role added or taken
- * away leaves the others alone, whatever a screen last read (#4311). iOS's
- * `changeMemberBundles` does the same.
+ * away leaves the others alone, whatever a screen last read (#4311). A change that
+ * would leave them with none signs nothing and rejects with {@link LastRoleError}:
+ * removing them is `setMemberBundles` with no bundles, once the admin has confirmed
+ * it. iOS's `changeMemberBundles` does the same.
  */
 export function changeMemberBundles(
+  hubId: string,
+  signer: string,
+  user: string,
+  change: (held: ReadonlySet<string>) => Iterable<string>,
+): Promise<MemberBundlesChange> {
+  return writeMemberBundles(hubId, signer, user, held => {
+    const wanted = new Set(change(held))
+    if (held.size > 0 && wanted.size === 0) throw new LastRoleError([...held])
+    return wanted
+  })
+}
+
+/** Taking this role away would remove the member from the hub, which nobody confirmed. */
+export class LastRoleError extends Error {
+  /** @param held what the verified chain says they hold. */
+  constructor(readonly held: readonly string[]) {
+    super('This is the only role the member holds: taking it away removes them from the hub')
+    this.name = 'LastRoleError'
+  }
+}
+
+function writeMemberBundles(
   hubId: string,
   signer: string,
   user: string,
