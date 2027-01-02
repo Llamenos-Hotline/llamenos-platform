@@ -348,6 +348,9 @@ object SimulationClient {
             put("label", label)
             put("type", "text")
             put("context", "all")
+            put("required", false)
+            put("visibleToUsers", true)
+            put("editableByUsers", true)
             put("order", fields.size)
         }
         authorizedRequest("PUT", path, buildJsonObject { put("fields", JsonArray(fields + added)) }.toString())

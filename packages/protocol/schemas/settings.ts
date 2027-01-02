@@ -103,20 +103,25 @@ export type ReportTypeResponse = z.infer<typeof reportTypeResponseSchema>
 // --- Input schemas ---
 
 /**
- * One field of a PUT /settings/custom-fields body: the subset of a stored
- * `customFieldDefinitionSchema` row an admin writes. Named (rather than inline
- * in `customFieldsBodySchema`) so codegen emits it as `CustomFieldsBodyField`
- * whatever else holds a `fields` array — the iOS admin editor imports that name.
+ * One field of a PUT /settings/custom-fields body. The write replaces the whole
+ * list, so a field carries every setting of the stored definition: derived from
+ * `customFieldDefinitionSchema`, so that a setting added there cannot be left out
+ * here and reset by the next save. A required setting that is missing is refused
+ * rather than defaulted; an optional one that is missing is removed. Only `id`
+ * (absent for a new field) and `order` (the list position is what is stored) may
+ * be left out, and `createdAt` is the server's.
+ *
+ * Named (rather than inline in `customFieldsBodySchema`) so codegen emits it as
+ * `CustomFieldsBodyField` whatever else holds a `fields` array.
  */
-export const customFieldsBodyFieldSchema = z.object({
+export const customFieldsBodyFieldSchema = customFieldDefinitionSchema.omit({ createdAt: true }).extend({
+  id: z.string().min(1).optional(),
   name: z.string().min(1).max(200),
   label: z.string().min(1).max(200),
-  type: z.enum(['text', 'number', 'select', 'checkbox', 'textarea', 'file', 'location']),
-  required: z.boolean().optional(),
   options: z.array(z.string().max(200)).optional(),
+  maxFileSize: z.number().int().optional(),
+  maxFiles: z.number().int().optional(),
   order: z.number().int().optional(),
-  context: z.string().optional(),
-  visibleToUsers: z.boolean().optional(),
 })
 export type CustomFieldsBodyField = z.input<typeof customFieldsBodyFieldSchema>
 

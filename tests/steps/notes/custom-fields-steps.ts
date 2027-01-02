@@ -13,7 +13,7 @@ import { TestIds } from '../../test-ids'
 import { Timeouts, fillCallId } from '../../helpers'
 import { simulateCallForNote } from '../../simulation-helpers'
 import { Navigation } from '../../pages/index'
-import { getCustomFieldsViaApi, updateCustomFieldsViaApi, listNotesViaApi } from '../../api-helpers'
+import { getCustomFieldsViaApi, updateCustomFieldsViaApi, newCustomField, listNotesViaApi } from '../../api-helpers'
 
 // --- Custom fields in note form ---
 
@@ -24,13 +24,7 @@ Given('a text custom field {string} exists', async ({ request }, fieldLabel: str
     const name = fieldLabel.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '')
     await updateCustomFieldsViaApi(request, [
       ...fields,
-      {
-        id: crypto.randomUUID(),
-        name,
-        label: fieldLabel,
-        type: 'text',
-        required: false,
-      },
+      newCustomField(name, fieldLabel),
     ])
   }
 })
@@ -262,13 +256,7 @@ Given('a custom field {string} exists', async ({ page, request }, fieldLabel: st
     const name = fieldLabel.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '')
     await updateCustomFieldsViaApi(request, [
       ...fields,
-      {
-        id: crypto.randomUUID(),
-        name,
-        label: fieldLabel,
-        type: 'text',
-        required: false,
-      },
+      newCustomField(name, fieldLabel),
     ])
   }
   // Navigate away and back so the page re-fetches fresh data from the API.

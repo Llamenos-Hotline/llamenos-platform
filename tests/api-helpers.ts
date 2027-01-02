@@ -17,6 +17,7 @@ import { devSurfaceSecret, devSurfaceHeaders, harnessClientHeaders } from './dev
 import { commitFounding, setHubMemberBundlesViaChain, signFounding } from './hub-chain-helpers'
 import { sealHubValueViaApi } from './v2-keyring-helpers'
 import { HUB_VALUE_TYPE } from '@protocol/schemas/sealed'
+import type { CustomFieldDefinition, CustomFieldsBodyField } from '@protocol/schemas/settings'
 import { simulateCallForNote } from './simulation-helpers'
 import { ed25519 } from '@noble/curves/ed25519.js'
 import { hexToBytes, bytesToHex, utf8ToBytes } from '@shared/encoding'
@@ -1407,14 +1408,25 @@ export async function updateReportStatusViaApi(
 
 // ── Custom Fields ─────────────────────────────────────────────────
 
-export interface CustomFieldDefinition {
-  id: string
-  name: string
-  label: string
-  type: 'text' | 'select' | 'number' | 'boolean'
-  context?: 'call-notes' | 'conversation-notes' | 'reports' | 'all'
-  options?: string[]
-  required?: boolean
+/**
+ * A new custom field with every setting the write requires: a plain text field
+ * everyone can see and fill in, on every record type.
+ */
+export function newCustomField(
+  name: string,
+  label: string,
+  settings: Partial<CustomFieldsBodyField> = {},
+): CustomFieldsBodyField {
+  return {
+    name,
+    label,
+    type: 'text',
+    required: false,
+    visibleToUsers: true,
+    editableByUsers: true,
+    context: 'all',
+    ...settings,
+  }
 }
 
 export async function getCustomFieldsViaApi(
@@ -1427,7 +1439,7 @@ export async function getCustomFieldsViaApi(
 
 export async function updateCustomFieldsViaApi(
   request: APIRequestContext,
-  fields: CustomFieldDefinition[],
+  fields: CustomFieldsBodyField[],
 ): Promise<CustomFieldDefinition[]> {
   const { status, data } = await apiPut<{ fields: CustomFieldDefinition[] }>(request, '/settings/custom-fields', { fields })
   if (status !== 200) throw new Error(`Failed to update custom fields: ${status}`)

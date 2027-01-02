@@ -963,7 +963,7 @@ PUT /api/settings/custom-fields
 **Body:**
 
 ```json
-{ "fields": [{ "id": "uuid", "name": "severity", "label": "Severity Rating", "type": "select", "required": true, "options": ["low", "medium", "high"], "visibleToVolunteers": true, "editableByVolunteers": true, "context": "call-notes", "order": 0 }] }
+{ "fields": [{ "id": "uuid", "name": "severity", "label": "Severity Rating", "type": "select", "required": true, "options": ["low", "medium", "high"], "visibleToUsers": true, "editableByUsers": true, "context": "call-notes", "order": 0 }] }
 ```
 
 ### WebAuthn settings

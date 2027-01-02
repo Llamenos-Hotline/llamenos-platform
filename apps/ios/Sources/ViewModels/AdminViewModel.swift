@@ -158,7 +158,7 @@ final class AdminViewModel {
     // MARK: - Custom Fields State
 
     /// All custom field definitions.
-    var customFields: [CustomFieldsBodyField] = []
+    var customFields: [ProtocolCustomFieldDefinition] = []
 
     /// The read of the custom fields, made under the browsed hub.
     private(set) var fieldsLoad = ScreenLoad()
@@ -167,7 +167,7 @@ final class AdminViewModel {
     var showFieldEditor: Bool = false
 
     /// The field being edited (nil for create).
-    var editingField: CustomFieldsBodyField?
+    var editingField: ProtocolCustomFieldDefinition?
 
     // MARK: - Report Categories State
 
@@ -854,36 +854,36 @@ final class AdminViewModel {
                 path: apiService.activeHubPath("/api/settings/custom-fields?role=admin")
             ) as CustomFieldsListResponse
         }, adopt: { response in
-            customFields = Self.editable(response)
+            customFields = Self.ordered(response)
         })
     }
 
-    /// `GET` returns whole stored rows; the editor works in the PUT shape, which is the
-    /// subset `customFieldsBodySchema` accepts.
-    private static func editable(_ response: CustomFieldsListResponse) -> [CustomFieldsBodyField] {
-        response.fields.sorted { $0.order < $1.order }.map(\.bodyField)
+    private static func ordered(_ response: CustomFieldsListResponse) -> [ProtocolCustomFieldDefinition] {
+        response.fields.sorted { $0.order < $1.order }
     }
 
     /// Applies one change to the deployment's field list and saves it. The custom fields are
     /// the deployment's, and `PUT` replaces them all, so the change is made to a fresh read of
     /// the route that is written: never to a list a hub's permissions filtered or a failed
     /// load left empty. What is on screen changes only once the server has accepted it.
-    private func changeCustomFields(_ change: (inout [CustomFieldsBodyField]) -> Void) async -> Bool {
+    private func changeCustomFields(
+        _ change: ([ProtocolCustomFieldDefinition]) -> [CustomFieldsBodyField]
+    ) async -> Bool {
         errorMessage = nil
         successMessage = nil
 
         do {
-            var fields = Self.editable(try await apiService.request(
+            let stored = Self.ordered(try await apiService.request(
                 method: "GET",
                 path: "/api/settings/custom-fields"
             ) as CustomFieldsListResponse)
-            change(&fields)
-            try await apiService.request(
+            // The answer is the list as stored, with the id of any new field.
+            let saved = try await apiService.request(
                 method: "PUT",
                 path: "/api/settings/custom-fields",
-                body: CustomFieldsBody(fields: fields)
-            )
-            customFields = fields
+                body: CustomFieldsBody(fields: change(stored))
+            ) as CustomFieldsListResponse
+            customFields = Self.ordered(saved)
 
             UINotificationFeedbackGenerator().notificationOccurred(.success)
 
@@ -895,28 +895,32 @@ final class AdminViewModel {
         }
     }
 
-    /// Add or update a field, then save. The editor stays open, with why, when the save fails.
-    func saveField(_ field: CustomFieldsBodyField) async {
-        let saved = await changeCustomFields { fields in
-            if let index = fields.firstIndex(where: { $0.name == field.name }) {
-                fields[index] = field
+    /// Add a field, or change `original`, then save. The edit is applied to the field as the
+    /// server holds it now, so a setting changed elsewhere since it was opened stays. The
+    /// editor stays open, with why, when the save fails.
+    func saveField(_ edit: CustomFieldEdit, over original: ProtocolCustomFieldDefinition?) async {
+        let saved = await changeCustomFields { stored in
+            var fields = stored.map(\.bodyField)
+            if let index = stored.firstIndex(where: { $0.id == original?.id }) {
+                fields[index] = edit.bodyField(over: stored[index], position: index)
             } else {
-                fields.append(field)
+                fields.append(edit.bodyField(over: original, position: fields.count))
             }
+            return fields
         }
         guard saved else { return }
         showFieldEditor = false
         editingField = nil
     }
 
-    /// Delete a field by name, then save to server. Needs the confirmation only its dialog mints (#2575).
-    func deleteField(name: String, confirmed: DeletionConfirmed) async {
-        guard confirmed.authorises(.customField, name) else {
+    /// Delete a field, then save. Needs the confirmation only its dialog mints (#2575).
+    func deleteField(id: String, confirmed: DeletionConfirmed) async {
+        guard confirmed.authorises(.customField, id) else {
             errorMessage = DeletionConfirmed.mismatchMessage
             return
         }
-        _ = await changeCustomFields { fields in
-            fields.removeAll { $0.name == name }
+        _ = await changeCustomFields { stored in
+            stored.filter { $0.id != id }.map(\.bodyField)
         }
     }
 

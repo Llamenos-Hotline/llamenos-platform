@@ -213,9 +213,18 @@ Response: { "fields": CustomFieldDefinition[] }
 
 PUT /api/settings/custom-fields
 Permission: settings:manage-fields
-Body: { "fields": CustomFieldDefinition[] }
-Response: { "ok": true }
+Body: { "fields": CustomFieldsBodyField[] }
+Response: { "fields": CustomFieldDefinition[] }
 ```
+
+The `PUT` replaces the whole list, so each field is sent with every setting it
+has: a `CustomFieldDefinition` without `createdAt`. Send a field's `id` to keep
+it the same field (its id and creation time are kept); leave `id` out for a new
+one. `required`, `visibleToUsers`, `editableByUsers` and `context` must be
+present, and a field without one is refused with `400`. An optional setting that
+is left out (`options`, `validation`, `maxFileSize`, `allowedMimeTypes`) is
+removed, and `maxFiles` goes back to 1. Fields are stored in the order they are
+listed.
 
 #### WebAuthn Settings
 

@@ -5,29 +5,23 @@ import SwiftUI
 struct CustomFieldEditView: View {
     @Environment(\.dismiss) private var dismiss
 
-    let field: CustomFieldsBodyField?
-    let existingCount: Int
+    let field: ProtocolCustomFieldDefinition?
     /// Why the last save was refused; the editor stays open with what was typed.
     let saveError: String?
-    let onSave: (CustomFieldsBodyField) async -> Void
+    let onSave: (CustomFieldEdit) async -> Void
 
-    @State private var label: String = ""
-    @State private var fieldType: SharedCustomFieldDefinitionType = .text
-    @State private var context: String = "call-notes"
-    @State private var isRequired: Bool = false
-    @State private var visibleToVolunteers: Bool = true
-    @State private var options: [String] = []
+    @State private var edit = CustomFieldEdit()
     @State private var newOption: String = ""
     @State private var isSaving = false
 
     private var isEditing: Bool { field != nil }
 
     private var isFormValid: Bool {
-        !label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        !edit.label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     private var showsOptions: Bool {
-        fieldType == .select
+        edit.type == .select
     }
 
     var body: some View {
@@ -46,7 +40,7 @@ struct CustomFieldEditView: View {
                 Section {
                     TextField(
                         NSLocalizedString("field_label_placeholder", comment: "Field label"),
-                        text: $label
+                        text: $edit.label
                     )
                     .accessibilityIdentifier("field-label-input")
                 }
@@ -55,7 +49,7 @@ struct CustomFieldEditView: View {
                 Section {
                     Picker(
                         NSLocalizedString("field_type", comment: "Type"),
-                        selection: $fieldType
+                        selection: $edit.type
                     ) {
                         Text(NSLocalizedString("field_type_text", comment: "Text")).tag(SharedCustomFieldDefinitionType.text)
                         Text(NSLocalizedString("field_type_number", comment: "Number")).tag(SharedCustomFieldDefinitionType.number)
@@ -70,11 +64,11 @@ struct CustomFieldEditView: View {
                 Section {
                     Picker(
                         NSLocalizedString("field_context", comment: "Context"),
-                        selection: $context
+                        selection: $edit.context
                     ) {
-                        Text(NSLocalizedString("field_context_notes", comment: "Notes")).tag("call-notes")
-                        Text(NSLocalizedString("field_context_reports", comment: "Reports")).tag("reports")
-                        Text(NSLocalizedString("field_context_both", comment: "Both")).tag("all")
+                        Text(NSLocalizedString("field_context_notes", comment: "Notes")).tag(SharedContext.callNotes)
+                        Text(NSLocalizedString("field_context_reports", comment: "Reports")).tag(SharedContext.reports)
+                        Text(NSLocalizedString("field_context_both", comment: "Both")).tag(SharedContext.all)
                     }
                     .accessibilityIdentifier("field-context-picker")
                 }
@@ -82,12 +76,12 @@ struct CustomFieldEditView: View {
                 // Options (for select type)
                 if showsOptions {
                     Section(NSLocalizedString("field_options", comment: "Options")) {
-                        ForEach(options.indices, id: \.self) { index in
+                        ForEach(edit.options.indices, id: \.self) { index in
                             HStack {
-                                Text(options[index])
+                                Text(edit.options[index])
                                 Spacer()
                                 Button {
-                                    options.remove(at: index)
+                                    edit.options.remove(at: index)
                                 } label: {
                                     Image(systemName: "minus.circle.fill")
                                         .foregroundStyle(Color.brandDestructive)
@@ -104,7 +98,7 @@ struct CustomFieldEditView: View {
                             Button {
                                 let trimmed = newOption.trimmingCharacters(in: .whitespacesAndNewlines)
                                 guard !trimmed.isEmpty else { return }
-                                options.append(trimmed)
+                                edit.options.append(trimmed)
                                 newOption = ""
                             } label: {
                                 Image(systemName: "plus.circle.fill")
@@ -120,13 +114,13 @@ struct CustomFieldEditView: View {
                 Section {
                     Toggle(
                         NSLocalizedString("field_required_toggle", comment: "Required"),
-                        isOn: $isRequired
+                        isOn: $edit.isRequired
                     )
                     .accessibilityIdentifier("field-required-toggle")
 
                     Toggle(
                         NSLocalizedString("field_visible_users", comment: "Visible to volunteers"),
-                        isOn: $visibleToVolunteers
+                        isOn: $edit.visibleToUsers
                     )
 
                 }
@@ -153,12 +147,7 @@ struct CustomFieldEditView: View {
             }
             .onAppear {
                 if let field {
-                    label = field.label
-                    fieldType = field.type
-                    context = field.context ?? "call-notes"
-                    isRequired = field.fieldRequired ?? false
-                    visibleToVolunteers = field.visibleToUsers ?? true
-                    options = field.options ?? []
+                    edit = CustomFieldEdit(field)
                 }
             }
         }
@@ -168,22 +157,8 @@ struct CustomFieldEditView: View {
         isSaving = true
         defer { isSaving = false }
 
-        let trimmedLabel = label.trimmingCharacters(in: .whitespacesAndNewlines)
-        let slug = trimmedLabel.lowercased()
-            .replacingOccurrences(of: " ", with: "_")
-            .filter { $0.isLetter || $0.isNumber || $0 == "_" }
-
-        let definition = CustomFieldsBodyField(
-            context: context,
-            label: trimmedLabel,
-            name: field?.name ?? slug,
-            options: showsOptions ? options : nil,
-            order: field?.order ?? existingCount,
-            fieldRequired: isRequired,
-            type: fieldType,
-            visibleToUsers: visibleToVolunteers
-        )
-
-        await onSave(definition)
+        var saved = edit
+        saved.label = edit.label.trimmingCharacters(in: .whitespacesAndNewlines)
+        await onSave(saved)
     }
 }

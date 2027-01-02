@@ -45,7 +45,7 @@ interface CustomFieldDefinition {
   id: string                // UUID
   name: string              // machine-readable key (e.g., "severity")
   label: string             // display label (e.g., "Severity Rating")
-  type: 'text' | 'number' | 'select' | 'checkbox' | 'textarea'
+  type: 'text' | 'number' | 'select' | 'checkbox' | 'textarea' | 'file' | 'location'
   required: boolean
   options?: string[]         // for 'select' type
   validation?: {
@@ -54,11 +54,12 @@ interface CustomFieldDefinition {
     min?: number             // number
     max?: number             // number
   }
-  visibleToVolunteers: boolean
-  editableByVolunteers: boolean
-  context: 'call-notes' | 'reports' | 'both'
-  allowFileUpload?: boolean
-  acceptedFileTypes?: string[]
+  visibleToUsers: boolean
+  editableByUsers: boolean
+  context: 'call-notes' | 'conversation-notes' | 'reports' | 'all'
+  maxFileSize?: number       // for 'file' type
+  allowedMimeTypes?: string[] // for 'file' type
+  maxFiles?: number          // for 'file' type
   order: number
   createdAt: string
 }
