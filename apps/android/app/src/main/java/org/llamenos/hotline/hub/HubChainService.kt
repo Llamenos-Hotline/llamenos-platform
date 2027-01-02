@@ -81,6 +81,12 @@ class SignedInviteFields(val anchor: InviteAnchor, val code: String, val signatu
  */
 fun interface InviteSigner {
     suspend fun signInvite(hubId: String, bundleIds: List<String>): SignedInviteFields
+
+    /**
+     * This device's own verified head of [hubId], which an invite link carries; null when it
+     * has verified none, and then no link is shared.
+     */
+    fun verifiedAnchor(hubId: String): InviteAnchor? = null
 }
 
 /**
@@ -1070,6 +1076,9 @@ class HubChainService @Inject constructor(
      * crate builds the record from the intent and hashes the code; nothing is
      * assembled here.
      */
+    override fun verifiedAnchor(hubId: String): InviteAnchor? =
+        anchor(hubId)?.let { InviteAnchor(hash = it.hash, hub = hubId, seq = it.seq) }
+
     override suspend fun signInvite(hubId: String, bundleIds: List<String>): SignedInviteFields {
         val signer = cryptoService.signingPubkeyHex ?: error("Device is locked")
         val anchor = inviteAnchor(hubId, bundleIds)

@@ -41,6 +41,7 @@ import org.llamenos.protocol.CustomFieldsBody
 import org.llamenos.protocol.CustomFieldsBodyField
 import org.llamenos.hotline.model.CustomFieldsResponse
 import org.llamenos.hotline.model.Invite
+import org.llamenos.hotline.model.InviteCodeParser
 import org.llamenos.hotline.model.InvitesListResponse
 import org.llamenos.hotline.R
 import org.llamenos.hotline.model.IvrLanguages
@@ -221,6 +222,9 @@ data class AdminUiState(
     val invitesError: String? = null,
     val showCreateInviteDialog: Boolean = false,
     val createdInviteCode: String? = null,
+    val createdInviteLink: String? = null,
+    /** The link each listed invite is shared as, by code. */
+    val inviteLinks: Map<String, String> = emptyMap(),
 
     // Custom fields
     val customFields: List<CustomFieldDef> = emptyList(),
@@ -851,6 +855,9 @@ class AdminViewModel @Inject constructor(
                 _uiState.update {
                     it.copy(
                         invites = response.invites,
+                        inviteLinks = response.invites.mapNotNull { invite ->
+                            inviteLink(invite.code, invite.hubID)?.let { link -> invite.code to link }
+                        }.toMap(),
                         isLoadingInvites = false,
                     )
                 }
@@ -865,12 +872,21 @@ class AdminViewModel @Inject constructor(
         }
     }
 
+    /**
+     * The link an invite is shared as, anchored on this device's own verified head of its
+     * hub — never on the anchor the listing serves. Null with no verified head.
+     */
+    private fun inviteLink(code: String, hubId: String?): String? {
+        val anchor = hubId?.let(inviteSigner::verifiedAnchor) ?: return null
+        return InviteCodeParser.link(code, apiService.getBaseUrl(), anchor)
+    }
+
     fun showCreateInviteDialog() {
-        _uiState.update { it.copy(showCreateInviteDialog = true, createdInviteCode = null) }
+        _uiState.update { it.copy(showCreateInviteDialog = true, createdInviteCode = null, createdInviteLink = null) }
     }
 
     fun dismissCreateInviteDialog() {
-        _uiState.update { it.copy(showCreateInviteDialog = false, createdInviteCode = null) }
+        _uiState.update { it.copy(showCreateInviteDialog = false, createdInviteCode = null, createdInviteLink = null) }
     }
 
     fun createInvite(name: String, phone: String, roleIds: List<String>) {
@@ -905,7 +921,10 @@ class AdminViewModel @Inject constructor(
                     request,
                 )
                 _uiState.update {
-                    it.copy(createdInviteCode = response.invite.code)
+                    it.copy(
+                        createdInviteCode = response.invite.code,
+                        createdInviteLink = InviteCodeParser.link(signed.code, apiService.getBaseUrl(), signed.anchor),
+                    )
                 }
                 loadInvites()
             } catch (e: Exception) {
@@ -919,7 +938,7 @@ class AdminViewModel @Inject constructor(
     }
 
     fun clearCreatedInviteCode() {
-        _uiState.update { it.copy(createdInviteCode = null) }
+        _uiState.update { it.copy(createdInviteCode = null, createdInviteLink = null) }
     }
 
     /**
@@ -1000,7 +1019,7 @@ class AdminViewModel @Inject constructor(
                 val hubId = apiService.activeHubIdOrThrow()
                 // The account first, while they are still a member; then off the hub's
                 // chain, which re-keys what they could read in the same action.
-                apiService.requestNoContent("DELETE", "/api/users/$volunteerId")
+                apiService.requestNoContent("DELETE", apiService.hubPath(hubId, "/api/users/$volunteerId"))
                 val pending = memberBundles.setMemberBundles(hubId, volunteerId, emptyList())
                 _uiState.update { it.copy(rotationPendingGroups = pending) }
                 loadVolunteers()

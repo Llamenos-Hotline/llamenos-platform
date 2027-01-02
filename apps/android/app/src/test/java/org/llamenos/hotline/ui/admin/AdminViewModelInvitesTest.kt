@@ -248,6 +248,27 @@ class AdminViewModelInvitesTest {
             assertTrue(vm.uiState.value.invitesError != null)
         }
 
+    // #4312: the link is what tells the invitee which chain to trust.
+    @Test
+    fun `the shared invite link is the signed link, with this device's head and never the listed anchor`() =
+        runTest(UnconfinedTestDispatcher()) {
+            val code = "11111111-2222-3333-4444-555555555555"
+            invitesListBody = """{"invites":[{"code":"$code","name":"New Volunteer","phone":"+15551234567","roleIds":["role-volunteer"],"hubId":"hub-a","anchor":{"hub":"hub-a","seq":99,"hash":"${"9".repeat(64)}"},"createdBy":"aa11","createdAt":"2026-10-10T00:00:00.000Z","expiresAt":"2026-10-17T00:00:00.000Z"}]}"""
+            val vm = newViewModel()
+            advanceUntilIdle()
+            vm.createInvite("New Volunteer", "+15551234567", listOf("role-volunteer"))
+            advanceUntilIdle()
+
+            val hub = server.url("/").toString().trimEnd('/')
+            val anchor = "hub-a.1.${"c".repeat(64)}"
+            assertEquals("$hub/onboarding?code=$code&anchor=$anchor", vm.uiState.value.inviteLinks[code])
+            // The one just made carries the code this device chose and signed.
+            assertEquals(
+                "$hub/onboarding?code=00000000-0000-4000-8000-000000000001&anchor=$anchor",
+                vm.uiState.value.createdInviteLink,
+            )
+        }
+
     @Test
     fun `the dead admin-prefixed route answers 404, exactly as the real server`() {
         // Pins the reproduction from #1047: the dispatcher mirrors the real
@@ -262,9 +283,13 @@ class AdminViewModelInvitesTest {
 }
 
 /** The invite anchor the view model asks for (#3133): the crate is not loaded on the JVM. */
-private val TEST_INVITE_ANCHORS = InviteSigner { hubId, _ ->
-    SignedInviteFields(
-        anchor = InviteAnchor(hash = "c".repeat(64), hub = hubId, seq = 1),
+private val TEST_INVITE_ANCHORS = object : InviteSigner {
+    private fun head(hubId: String) = InviteAnchor(hash = "c".repeat(64), hub = hubId, seq = 1)
+
+    override fun verifiedAnchor(hubId: String) = head(hubId)
+
+    override suspend fun signInvite(hubId: String, bundleIds: List<String>) = SignedInviteFields(
+        anchor = head(hubId),
         code = "00000000-0000-4000-8000-000000000001",
         signature = InviterSignature(inviterDevice = "d".repeat(64), inviterUserHead = ChainHead(hash = "e".repeat(64), seq = 1), sig = "f".repeat(128)),
     )

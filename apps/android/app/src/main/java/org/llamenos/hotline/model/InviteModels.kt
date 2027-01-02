@@ -1,5 +1,6 @@
 package org.llamenos.hotline.model
 
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import kotlinx.serialization.Serializable
 import org.llamenos.protocol.InviteAnchor
 
@@ -62,6 +63,16 @@ object InviteCodeParser {
             else -> parseAnchor(given[0].groupValues[1])?.let(LinkAnchor::Given) ?: LinkAnchor.Malformed
         }
     }
+
+    /**
+     * The invite link all three clients write and share (#4312): the hub's own address, the
+     * code, and the inviter's anchor. Null for a hub address that is not a URL.
+     */
+    fun link(code: String, hubUrl: String, anchor: InviteAnchor): String? =
+        hubUrl.toHttpUrlOrNull()?.resolve("/onboarding")?.newBuilder()
+            ?.addQueryParameter("code", code)
+            ?.addQueryParameter("anchor", "${anchor.hub}.${anchor.seq}.${anchor.hash}")
+            ?.build()?.toString()
 
     /**
      * `<hub>.<seq>.<hash>`, the inviter's verified hub-chain head (wire spec §5.7): the shape
