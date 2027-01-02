@@ -23,7 +23,7 @@ struct MemberDetailView: View {
         List {
             identitySection
             rolesSection
-            if let rotation = viewModel.keyRotation[member.pubkey] {
+            if let rotation = viewModel.keyRotation(of: member.pubkey) {
                 rotationSection(rotation)
             }
             if !isSelf {
@@ -102,20 +102,23 @@ struct MemberDetailView: View {
                 )
                 .foregroundStyle(Color.statusActive)
             case .pending(let groups):
-                Label(
-                    L10n.format("group_keys_admin_rotation_pending", comment: "Key rotation pending", groups),
-                    systemImage: "clock.badge.exclamationmark"
-                )
-                .foregroundStyle(Color.brandDestructive)
-            case .rolesNotRevoked:
-                Label(
-                    NSLocalizedString("admin_member_rotation_waiting", comment: "Roles not yet removed"),
-                    systemImage: "clock.badge.exclamationmark"
-                )
-                .foregroundStyle(Color.brandDestructive)
+                unfinished(L10n.format("group_keys_admin_rotation_pending", comment: "Key rotation pending", groups))
+            case .unconfirmed:
+                unfinished(NSLocalizedString("admin_member_rotation_unconfirmed", comment: "Roles removed, rotation not confirmed"))
+            case .waitingForAdminDevice:
+                unfinished(NSLocalizedString("admin_member_rotation_waiting", comment: "Roles not yet removed"))
+            case .notRemoved:
+                unfinished(NSLocalizedString("admin_member_not_removed", comment: "Still a member: try again"))
+            case .unknown:
+                unfinished(NSLocalizedString("admin_member_change_unknown", comment: "Could not check the change: try again"))
             }
         }
         .accessibilityIdentifier("member-key-rotation")
+    }
+
+    private func unfinished(_ text: String) -> some View {
+        Label(text, systemImage: "clock.badge.exclamationmark")
+            .foregroundStyle(Color.brandDestructive)
     }
 
     private var actionsSection: some View {

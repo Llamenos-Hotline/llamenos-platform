@@ -2295,7 +2295,7 @@
     "memberRemoveMessage": "Bu merkezdeki tüm rollerini kaybeder ve okuyabildiği anahtarlar yenilenir. Hesabı silinmez.",
     "memberRemoved": "Üye bu merkezden kaldırıldı",
     "memberDeactivate": "Hesabı devre dışı bırak",
-    "memberDeactivateMessage": "Artık giriş yapamaz, bu merkezdeki tüm rollerini kaybeder ve okuyabildiği anahtarlar yenilenir.",
+    "memberDeactivateMessage": "Artık giriş yapamaz, bu merkezdeki tüm rollerini kaybeder ve okuyabildiği anahtarlar yenilenir. Merkez yöneticisi bunu geri alamaz. Süper yöneticiyseniz bu, üyenin bulunduğu tüm merkezleri etkiler.",
     "memberDeactivated": "Üye devre dışı bırakıldı",
     "memberReactivate": "Hesabı yeniden etkinleştir",
     "memberReactivated": "Üye yeniden etkinleştirildi",
@@ -2305,7 +2305,10 @@
     "roleRemove": "Rolü kaldır",
     "roleAddTitle": "{{role}} rolü eklensin mi?",
     "roleRemoveTitle": "{{role}} rolü kaldırılsın mı?",
-    "roleRemoveMessage": "Bu rolün okuyabildiği anahtarlar yenilenir. Diğer rolleri korunur."
+    "roleRemoveMessage": "Bu rolün okuyabildiği anahtarlar yenilenir. Diğer rolleri korunur.",
+    "memberNotRemoved": "Kaldırılmadı: bu merkezde hâlâ bir rolü var. Tekrar deneyin.",
+    "memberRotationUnconfirmed": "Roller kaldırıldı ancak bu cihaz anahtarların yenilendiğini doğrulayamadı. Kalan yenilemeyi bir yönetici cihazı tamamlar.",
+    "memberChangeUnknown": "Bu cihaz değişikliğin kaydedilip kaydedilmediğini kontrol edemedi. Tekrar deneyin."
   },
   "capturePolicy": {
     "hiddenWhileCaptured": "Ekranınız kaydedilirken, yansıtılırken veya paylaşılırken içerik gizlenir.",

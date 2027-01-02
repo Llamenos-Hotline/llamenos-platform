@@ -1070,15 +1070,15 @@ class HubChainService @Inject constructor(
         return InviteAnchor(hash = verified.head.hash, hub = hubId, seq = verified.head.seq)
     }
 
+    override fun verifiedAnchor(hubId: String): InviteAnchor? =
+        anchor(hubId)?.let { InviteAnchor(hash = it.hash, hub = hubId, seq = it.seq) }
+
     /**
      * Define [bundleIds] in the chain, take this device's verified head as the
      * invite's anchor, and sign the invite record with this device (#3142). The
      * crate builds the record from the intent and hashes the code; nothing is
      * assembled here.
      */
-    override fun verifiedAnchor(hubId: String): InviteAnchor? =
-        anchor(hubId)?.let { InviteAnchor(hash = it.hash, hub = hubId, seq = it.seq) }
-
     override suspend fun signInvite(hubId: String, bundleIds: List<String>): SignedInviteFields {
         val signer = cryptoService.signingPubkeyHex ?: error("Device is locked")
         val anchor = inviteAnchor(hubId, bundleIds)

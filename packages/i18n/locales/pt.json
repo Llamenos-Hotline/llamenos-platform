@@ -316,7 +316,7 @@
     "memberRemoveMessage": "A pessoa perde todas as funções neste hub, e as chaves que podia ler são renovadas. A conta não é excluída.",
     "memberRemoved": "Membro removido deste hub",
     "memberDeactivate": "Desativar conta",
-    "memberDeactivateMessage": "A pessoa não poderá mais entrar, perde todas as funções neste hub, e as chaves que podia ler são renovadas.",
+    "memberDeactivateMessage": "A pessoa não poderá mais entrar, perde todas as funções neste hub, e as chaves que podia ler são renovadas. Um administrador do hub não pode desfazer isso. Se você é superadministrador, isso afeta todos os hubs de que a pessoa participa.",
     "memberDeactivated": "Membro desativado",
     "memberReactivate": "Reativar conta",
     "memberReactivated": "Membro reativado",
@@ -326,7 +326,10 @@
     "roleRemove": "Remover função",
     "roleAddTitle": "Adicionar a função {{role}}?",
     "roleRemoveTitle": "Remover a função {{role}}?",
-    "roleRemoveMessage": "As chaves que esta função podia ler são renovadas. As outras funções são mantidas."
+    "roleRemoveMessage": "As chaves que esta função podia ler são renovadas. As outras funções são mantidas.",
+    "memberNotRemoved": "A pessoa não foi removida: ainda tem uma função neste hub. Tente novamente.",
+    "memberRotationUnconfirmed": "As funções foram removidas, mas este dispositivo não conseguiu confirmar que as chaves foram renovadas. Um dispositivo de administrador conclui qualquer renovação pendente.",
+    "memberChangeUnknown": "Este dispositivo não conseguiu verificar se a alteração foi salva. Tente novamente."
   },
   "adminEntityType": {
     "edit": "Edit Entity Type",

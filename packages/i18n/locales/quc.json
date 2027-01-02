@@ -2772,7 +2772,7 @@
     "memberRemoveMessage": "Kusach ronojel ri uchak pa we hub, xuquje' kek'ex ri lawe' ri kukwin kusik'ij. Man kesax ta ri ucuenta.",
     "memberRemoved": "Ri ajk'amal xesax pa we hub",
     "memberDeactivate": "Tichup ri cuenta",
-    "memberDeactivateMessage": "Man kukwin ta chik koki', kusach ronojel ri uchak pa we hub, xuquje' kek'ex ri lawe' ri kukwin kusik'ij.",
+    "memberDeactivateMessage": "They can no longer sign in, lose every role in this hub, and the keys they could read are rotated. A hub admin cannot undo this. If you are a super-admin, it affects every hub they belong to.",
     "memberDeactivated": "Ri ajk'amal xchupik",
     "memberReactivate": "Tatzij chi jumul ri cuenta",
     "memberReactivated": "Ri ajk'amal xtzij chi jumul",
@@ -2782,7 +2782,10 @@
     "roleRemove": "Tesax chak",
     "roleAddTitle": "¿Katz'aqatisax ri chak {{role}}?",
     "roleRemoveTitle": "¿Kesax ri chak {{role}}?",
-    "roleRemoveMessage": "Kek'ex ri lawe' ri kukwin kusik'ij we chak ri'. Ri nik'aj chik uchak kekanaj kanoq."
+    "roleRemoveMessage": "Kek'ex ri lawe' ri kukwin kusik'ij we chak ri'. Ri nik'aj chik uchak kekanaj kanoq.",
+    "memberNotRemoved": "They were not removed: they still hold a role in this hub. Try again.",
+    "memberRotationUnconfirmed": "The roles were removed, but this device could not confirm that the keys were rotated. An admin device finishes any rotation still due.",
+    "memberChangeUnknown": "This device could not check whether the change was saved. Try again."
   },
   "badge": {
     "onShift": "Pa Samaj",

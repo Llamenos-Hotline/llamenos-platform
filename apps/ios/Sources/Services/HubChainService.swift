@@ -1059,34 +1059,40 @@ final class HubChainService: @unchecked Sendable {
     /// re-key did not finish: still rotation
     /// pending, or rotated with the new epoch's grants not yet stored. Android's
     /// `HubChainService.setMemberBundles` and desktop's `changeMemberBundles` do the same.
+    ///
+    /// A change that would leave them with no role signs nothing and throws
+    /// ``LastRoleError``, unless the caller says it is a `removal` the admin confirmed.
     @discardableResult
     func changeMemberBundles(
-        hubId: String, user: String, change: @escaping @Sendable (Set<String>) -> Set<String>
+        hubId: String, user: String, removal: Bool = false, change: @escaping @Sendable (Set<String>) -> Set<String>
     ) async throws -> Int {
         guard let signer = cryptoService.signingPubkeyHex else { throw CryptoServiceError.noKeyLoaded }
         return try await serialised(hubId) {
             let revoked = DecisionFlag()
             let granted = DecisionFlag()
-            let emptied = DecisionFlag()
             _ = try await self.appendIntentsNow(hubId: hubId, signer: signer) { verified in
                 let held = Set(verified.state.members.first { $0.user == user }?.bundles ?? [])
                 let wanted = change(held)
+                if wanted.isEmpty && !held.isEmpty && !removal { throw LastRoleError() }
                 let added = wanted.subtracting(held).sorted()
                 let policies = try await self.missingBundlePolicies(hubId: hubId, signer: signer, state: verified.state, bundleIds: added)
                 let grants: [[String: Any]] = added.map { ["type": "roleGrant", "user": user, "bundle": $0] }
                 let revokes: [[String: Any]] = held.subtracting(wanted).sorted().map { ["type": "roleRevoke", "user": user, "bundle": $0] }
                 revoked.set(!revokes.isEmpty)
                 granted.set(!grants.isEmpty)
-                emptied.set(wanted.isEmpty)
                 return policies + grants + revokes
             }
-            // A member left with no role is asked about again even when there was nothing
-            // to revoke: an earlier removal's rotation may still be waiting.
-            if revoked.value || emptied.value { return try await self.rotateAfterRemovalNow(hubId: hubId, signer: signer, removed: user) }
-            if granted.value { return try await self.rotateForFirstMemberNow(hubId: hubId, signer: signer, member: user) }
-            return 0
+            if granted.value && !revoked.value {
+                return try await self.rotateForFirstMemberNow(hubId: hubId, signer: signer, member: user)
+            }
+            // Asked even when there was nothing to revoke: the rotation an earlier
+            // revoke made due may still be waiting.
+            return try await self.rotateAfterRemovalNow(hubId: hubId, signer: signer, removed: user)
         }
     }
+
+    /// Taking this role away would remove the member from the hub, which nobody confirmed.
+    struct LastRoleError: Error {}
 
     /// Sign `member` into the hub: append the `role_grant`s `intents` decides
     /// (``appendIntents(hubId:intents:)``), then, in the same hold of the hub's queue,

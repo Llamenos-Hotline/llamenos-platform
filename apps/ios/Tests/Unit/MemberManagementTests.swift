@@ -17,6 +17,7 @@ final class MemberManagementTests: XCTestCase {
     /// `APIService.hubChain` is weak, as `AppState` owns the service; the test owns it here.
     private var hubChain: HubChainService!
     private var api: APIService!
+    private let hubContext = HubContext()
     private var hubId = ""
     /// The member every test manages.
     private var member = ""
@@ -25,7 +26,6 @@ final class MemberManagementTests: XCTestCase {
         try await super.setUp()
         clearKeychain()
         let crypto = CryptoService()
-        let hubContext = HubContext()
         // The member first: the crate holds one device's keys, the last ones generated.
         let other = try FoundingHarness.makeService()
         member = other.signer
@@ -87,9 +87,11 @@ final class MemberManagementTests: XCTestCase {
     // MARK: - Roles (#4311)
 
     func testTheRoleMenuListsTheRolesTheHubCanGiveByName() {
-        // The server lists a role the hub cannot grant (no bundle for it) too.
+        // The server lists a role the hub cannot grant (no bundle for it) too, and calls the
+        // two it can by each other's names: a shipped role's name is this client's own.
         XCTAssertEqual(viewModel.hubRoles.map(\.id).sorted(), [Self.reporter, Self.volunteer])
         XCTAssertEqual(viewModel.roleName(Self.volunteer), "Volunteer")
+        XCTAssertEqual(viewModel.roleName(Self.reporter), "Reporter")
         XCTAssertTrue(viewModel.canManageRoles)
     }
 
@@ -123,6 +125,80 @@ final class MemberManagementTests: XCTestCase {
         XCTAssertEqual(try chainRoles(member), [Self.reporter])
     }
 
+    /// The screen shows two roles and the chain holds one: what was confirmed keeps the
+    /// member, what would be signed removes them.
+    func testTakingTheOnlyRoleLeftAsksAgainBeforeItRemovesTheMember() async throws {
+        try await give([Self.volunteer, Self.reporter])
+        try await hubChain.changeMemberBundles(hubId: hubId, user: member) { $0.subtracting([Self.reporter]) }
+        let confirmed = try XCTUnwrap(RoleChangeConfirmation(
+            pubkey: member, roleId: Self.volunteer, roleName: "Volunteer",
+            held: try XCTUnwrap(viewModel.memberRoles[member]), fingerprintOf: viewModel.memberFingerprint
+        ))
+        XCTAssertFalse(confirmed.removesFromHub)
+
+        let again = await viewModel.apply(confirmed)
+
+        XCTAssertEqual(try chainRoles(member), [Self.volunteer], "nothing is signed until the removal is confirmed")
+        XCTAssertNil(viewModel.keyRotation(of: member))
+        XCTAssertNil(viewModel.errorMessage)
+        let removal = try XCTUnwrap(again)
+        XCTAssertTrue(removal.removesFromHub)
+
+        let after = await viewModel.apply(removal)
+
+        XCTAssertNil(after)
+        XCTAssertEqual(try chainRoles(member), [])
+    }
+
+    // MARK: - Key rotation (#4311)
+
+    /// "Keys rotated" is about the last change: a grant ends it, and a revoke says its own.
+    func testEachRoleChangeReplacesWhatWasSaidOfTheLastRotation() async throws {
+        try await give([Self.volunteer, Self.reporter])
+        await viewModel.setMemberRole(pubkey: member, roleId: Self.volunteer, held: false)
+        XCTAssertEqual(viewModel.keyRotation(of: member), .done)
+
+        try await give([Self.volunteer])
+        XCTAssertNil(viewModel.keyRotation(of: member))
+
+        await viewModel.setMemberRole(pubkey: member, roleId: Self.volunteer, held: false)
+        XCTAssertEqual(viewModel.keyRotation(of: member), .done)
+        try await hubChain.changeMemberBundles(hubId: hubId, user: member) { $0.union([Self.volunteer]) }
+        FoundingStubURLProtocol.refuseNextKeyringAppends(.max)
+        await viewModel.setMemberRole(pubkey: member, roleId: Self.volunteer, held: false)
+        guard case .pending = viewModel.keyRotation(of: member) else {
+            return XCTFail("\(String(describing: viewModel.keyRotation(of: member)))")
+        }
+    }
+
+    /// Another device took the role and its rotation still waits: there is nothing left to
+    /// revoke here, and the keys are not rotated.
+    func testARoleAlreadyTakenElsewhereIsNotCalledRotatedWhileItWaits() async throws {
+        try await give([Self.volunteer, Self.reporter])
+        FoundingStubURLProtocol.refuseNextKeyringAppends(.max)
+        try await hubChain.changeMemberBundles(hubId: hubId, user: member) { $0.subtracting([Self.volunteer]) }
+
+        await viewModel.setMemberRole(pubkey: member, roleId: Self.volunteer, held: false)
+
+        guard case .pending = viewModel.keyRotation(of: member) else {
+            return XCTFail("\(String(describing: viewModel.keyRotation(of: member)))")
+        }
+    }
+
+    /// The admin switched hubs while the removal ran: it says nothing of the hub they are in now.
+    func testARemovalThatFinishesAfterAHubSwitchIsRecordedInItsOwnHub() async throws {
+        try await give([Self.volunteer])
+        hubContext.setActiveHub("another-hub")
+        await viewModel.loadMemberRoles()
+
+        await viewModel.removeMember(pubkey: member, confirmed: .mintedForTesting(.removeMember, member))
+
+        XCTAssertEqual(try chainRoles(member), [])
+        XCTAssertNil(viewModel.keyRotation(of: member))
+        hubContext.setActiveHub(hubId)
+        XCTAssertEqual(viewModel.keyRotation(of: member), .done)
+    }
+
     // MARK: - Removal and deactivation (#4311)
 
     func testARemovedMemberHoldsNothingAndTheRotationIsReported() async throws {
@@ -132,7 +208,7 @@ final class MemberManagementTests: XCTestCase {
 
         XCTAssertNil(viewModel.errorMessage)
         XCTAssertEqual(try chainRoles(member), [])
-        XCTAssertNotNil(viewModel.keyRotation[member], "whether the keys were rotated is said")
+        XCTAssertNotNil(viewModel.keyRotation(of: member), "whether the keys were rotated is said")
         XCTAssertFalse(server.patched, "removing from the hub does not touch the account")
     }
 
@@ -145,10 +221,65 @@ final class MemberManagementTests: XCTestCase {
             await viewModel.removeMember(pubkey: member, confirmed: .mintedForTesting(.removeMember, member))
 
             XCTAssertEqual(try chainRoles(member), [])
-            guard case .pending = viewModel.keyRotation[member] else {
-                return XCTFail("attempt \(attempt): \(String(describing: viewModel.keyRotation[member]))")
+            guard case .pending = viewModel.keyRotation(of: member) else {
+                return XCTFail("attempt \(attempt): \(String(describing: viewModel.keyRotation(of: member)))")
             }
         }
+    }
+
+    /// Their account is active, so no admin device will take their roles: the admin must retry.
+    func testARefusedRemovalSaysTheyAreStillAMember() async throws {
+        try await give([Self.volunteer])
+        server.refuseRevokes = true
+
+        await viewModel.removeMember(pubkey: member, confirmed: .mintedForTesting(.removeMember, member))
+
+        XCTAssertNotNil(viewModel.errorMessage)
+        XCTAssertNil(viewModel.successMessage)
+        XCTAssertEqual(try chainRoles(member), [Self.volunteer])
+        XCTAssertEqual(viewModel.keyRotation(of: member), .notRemoved)
+    }
+
+    /// The revoke landed and what followed failed: they are gone, and only the rotation is in doubt.
+    func testARemovalThatLandedBeforeItFailedIsNotCalledFailed() async throws {
+        try await give([Self.volunteer])
+        server.failChainReadsAfterRevoke = 1
+
+        await viewModel.removeMember(pubkey: member, confirmed: .mintedForTesting(.removeMember, member))
+
+        XCTAssertNotNil(viewModel.errorMessage)
+        XCTAssertEqual(try chainRoles(member), [])
+        XCTAssertEqual(viewModel.keyRotation(of: member), .unconfirmed)
+    }
+
+    func testARemovalThatCannotBeCheckedClaimsNothing() async throws {
+        try await give([Self.volunteer])
+        server.failChainReadsAfterRevoke = .max
+
+        await viewModel.removeMember(pubkey: member, confirmed: .mintedForTesting(.removeMember, member))
+
+        XCTAssertEqual(viewModel.keyRotation(of: member), .unknown)
+    }
+
+    /// A deactivated account's roles are taken by the admin jobs; a reactivated one's are not.
+    func testOnlyADeactivatedMembersRolesAreLeftToAnAdminDevice() async throws {
+        try await give([Self.volunteer])
+        server.refuseRevokes = true
+
+        await viewModel.deactivateMember(pubkey: member, confirmed: .mintedForTesting(.deactivateMember, member))
+
+        XCTAssertEqual(server.patches, [["active": false]])
+        XCTAssertEqual(viewModel.keyRotation(of: member), .waitingForAdminDevice)
+
+        await viewModel.reactivateMember(pubkey: member)
+
+        XCTAssertNil(viewModel.keyRotation(of: member))
+    }
+
+    func testTheDeactivationDialogSaysWhoCannotUndoItAndHowFarItReaches() {
+        let message = AdminDeletion.deactivateMember.message
+        XCTAssertTrue(message.contains("A hub admin cannot undo this"), message)
+        XCTAssertTrue(message.contains("every hub they belong to"), message)
     }
 
     func testAConfirmationForAnotherMemberRemovesNobody() async throws {
@@ -168,7 +299,7 @@ final class MemberManagementTests: XCTestCase {
         XCTAssertNil(viewModel.errorMessage)
         XCTAssertEqual(server.patches, [["active": false]])
         XCTAssertEqual(try chainRoles(member), [])
-        XCTAssertNotNil(viewModel.keyRotation[member])
+        XCTAssertNotNil(viewModel.keyRotation(of: member))
     }
 
     func testARefusedDeactivationSignsNothing() async throws {
@@ -179,7 +310,7 @@ final class MemberManagementTests: XCTestCase {
 
         XCTAssertNotNil(viewModel.errorMessage)
         XCTAssertEqual(try chainRoles(member), [Self.volunteer])
-        XCTAssertNil(viewModel.keyRotation[member])
+        XCTAssertNil(viewModel.keyRotation(of: member))
     }
 
     // MARK: - Invites (#4312)
@@ -189,6 +320,25 @@ final class MemberManagementTests: XCTestCase {
 
         XCTAssertEqual(viewModel.newInviteRoleIds, [Self.volunteer])
         XCTAssertEqual(viewModel.hubRoles.count, 2)
+    }
+
+    /// The defaults arrive after the admin chose: the choice stands, an emptied one included.
+    func testDefaultRolesThatArriveLateNeverReplaceAChoice() async throws {
+        let viewModel = try XCTUnwrap(self.viewModel)
+        let choose: @MainActor @Sendable (Int) -> Void = { times in
+            for _ in 0..<times { viewModel.toggleInviteRole(Self.reporter) }
+        }
+        for (times, chosen) in [(1, [Self.reporter] as Set), (2, [])] {
+            server.onDefaultRoles = { DispatchQueue.main.sync { MainActor.assumeIsolated { choose(times) } } }
+
+            await viewModel.loadInviteDefaults()
+
+            XCTAssertEqual(viewModel.newInviteRoleIds, chosen)
+        }
+
+        server.onDefaultRoles = nil
+        await viewModel.loadInviteDefaults()
+        XCTAssertEqual(viewModel.newInviteRoleIds, [Self.volunteer], "a new sheet starts from the defaults again")
     }
 
     func testAnInviteLinkMadeHereRedeemsOnAnotherDeviceWhichPinsTheHub() async throws {
@@ -275,6 +425,13 @@ private final class MemberServer: @unchecked Sendable {
     var member = ""
     var founder = ""
     var refusePatch = false
+    /// Refuse every `role_revoke` link.
+    var refuseRevokes = false
+    /// How many reads of the chain fail once a `role_revoke` has been stored.
+    var failChainReadsAfterRevoke = 0
+    private var chainReadsToFail = 0
+    /// Called as the invite defaults are asked for, before they are answered.
+    var onDefaultRoles: (@Sendable () -> Void)?
     var invites: [[String: Any]] = []
     private(set) var revoked: [String] = []
     private(set) var patches: [[String: Bool]] = []
@@ -303,6 +460,15 @@ private final class MemberServer: @unchecked Sendable {
         lock.lock(); defer { lock.unlock() }
         let hub = "/api/hubs/\(hubId)"
         switch (method, path) {
+        case ("POST", "\(hub)/chain"):
+            let link = (body["link"] as? [String: Any])?["body"] as? [String: Any]
+            guard link?["type"] as? String == "role_revoke" else { return nil }
+            if refuseRevokes { return (503, ["error": "unavailable"]) }
+            chainReadsToFail = failChainReadsAfterRevoke
+            return nil
+        case ("GET", "\(hub)/chain") where chainReadsToFail > 0:
+            chainReadsToFail -= 1
+            return (503, ["error": "unavailable"])
         case ("GET", "\(hub)/identity/members"):
             return (200, ["members": [[
                 "id": member, "pubkey": member, "displayName": "Member", "role": "volunteer",
@@ -310,7 +476,7 @@ private final class MemberServer: @unchecked Sendable {
             ]]])
         case ("GET", "\(hub)/settings/roles"):
             return (200, ["roles": [
-                role("role-volunteer", "Volunteer"), role("role-reporter", "Reporter"),
+                role("role-volunteer", "Reporter"), role("role-reporter", "Volunteer"),
                 role("role-super-admin", "Super Admin"),
             ]])
         case ("PATCH", "\(hub)/users/\(member)"):
@@ -320,6 +486,7 @@ private final class MemberServer: @unchecked Sendable {
         case ("GET", "/api/invites"):
             return (200, ["invites": invites])
         case ("GET", "/api/invites/default-roles"):
+            onDefaultRoles?()
             return (200, ["roleIds": ["role-volunteer"]])
         case ("POST", "/api/invites"):
             let created = invite(

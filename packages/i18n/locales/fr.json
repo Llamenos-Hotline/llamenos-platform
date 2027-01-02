@@ -316,7 +316,7 @@
     "memberRemoveMessage": "Cette personne perd tous ses rôles dans ce hub et les clés qu'elle pouvait lire sont renouvelées. Son compte n'est pas supprimé.",
     "memberRemoved": "Membre retiré de ce hub",
     "memberDeactivate": "Désactiver le compte",
-    "memberDeactivateMessage": "Cette personne ne pourra plus se connecter, perd tous ses rôles dans ce hub et les clés qu'elle pouvait lire sont renouvelées.",
+    "memberDeactivateMessage": "Cette personne ne pourra plus se connecter, perd tous ses rôles dans ce hub et les clés qu'elle pouvait lire sont renouvelées. Un administrateur de hub ne peut pas annuler cette action. Si vous êtes super-administrateur, elle concerne tous les hubs dont cette personne fait partie.",
     "memberDeactivated": "Membre désactivé",
     "memberReactivate": "Réactiver le compte",
     "memberReactivated": "Membre réactivé",
@@ -326,7 +326,10 @@
     "roleRemove": "Retirer le rôle",
     "roleAddTitle": "Ajouter le rôle {{role}} ?",
     "roleRemoveTitle": "Retirer le rôle {{role}} ?",
-    "roleRemoveMessage": "Les clés que ce rôle pouvait lire sont renouvelées. Ses autres rôles sont conservés."
+    "roleRemoveMessage": "Les clés que ce rôle pouvait lire sont renouvelées. Ses autres rôles sont conservés.",
+    "memberNotRemoved": "Cette personne n'a pas été retirée : elle a encore un rôle dans ce hub. Réessayez.",
+    "memberRotationUnconfirmed": "Les rôles ont été retirés, mais cet appareil n'a pas pu confirmer que les clés ont été renouvelées. Un appareil administrateur terminera tout renouvellement restant.",
+    "memberChangeUnknown": "Cet appareil n'a pas pu vérifier si la modification a été enregistrée. Réessayez."
   },
   "adminEntityType": {
     "edit": "Edit Entity Type",

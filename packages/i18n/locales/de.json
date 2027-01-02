@@ -316,7 +316,7 @@
     "memberRemoveMessage": "Die Person verliert alle Rollen in diesem Hub, und die Schlüssel, die sie lesen konnte, werden erneuert. Ihr Konto wird nicht gelöscht.",
     "memberRemoved": "Mitglied aus diesem Hub entfernt",
     "memberDeactivate": "Konto deaktivieren",
-    "memberDeactivateMessage": "Die Person kann sich nicht mehr anmelden, verliert alle Rollen in diesem Hub, und die Schlüssel, die sie lesen konnte, werden erneuert.",
+    "memberDeactivateMessage": "Die Person kann sich nicht mehr anmelden, verliert alle Rollen in diesem Hub, und die Schlüssel, die sie lesen konnte, werden erneuert. Ein Hub-Admin kann das nicht rückgängig machen. Wenn Sie Super-Admin sind, betrifft es jeden Hub, dem die Person angehört.",
     "memberDeactivated": "Mitglied deaktiviert",
     "memberReactivate": "Konto reaktivieren",
     "memberReactivated": "Mitglied reaktiviert",
@@ -326,7 +326,10 @@
     "roleRemove": "Rolle entfernen",
     "roleAddTitle": "Rolle {{role}} hinzufügen?",
     "roleRemoveTitle": "Rolle {{role}} entfernen?",
-    "roleRemoveMessage": "Die Schlüssel, die diese Rolle lesen konnte, werden erneuert. Die anderen Rollen bleiben erhalten."
+    "roleRemoveMessage": "Die Schlüssel, die diese Rolle lesen konnte, werden erneuert. Die anderen Rollen bleiben erhalten.",
+    "memberNotRemoved": "Die Person wurde nicht entfernt: Sie hat noch eine Rolle in diesem Hub. Versuchen Sie es erneut.",
+    "memberRotationUnconfirmed": "Die Rollen wurden entfernt, aber dieses Gerät konnte nicht bestätigen, dass die Schlüssel erneuert wurden. Ein Admin-Gerät schließt eine noch ausstehende Erneuerung ab.",
+    "memberChangeUnknown": "Dieses Gerät konnte nicht prüfen, ob die Änderung gespeichert wurde. Versuchen Sie es erneut."
   },
   "adminEntityType": {
     "edit": "Edit Entity Type",

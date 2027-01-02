@@ -316,7 +316,7 @@
     "memberRemoveMessage": "Li pèdi tout wòl li nan hub sa a, epi kle li te ka li yo ap chanje. Kont li pa efase.",
     "memberRemoved": "Manm nan retire nan hub sa a",
     "memberDeactivate": "Dezaktive kont lan",
-    "memberDeactivateMessage": "Li p ap ka konekte ankò, li pèdi tout wòl li nan hub sa a, epi kle li te ka li yo ap chanje.",
+    "memberDeactivateMessage": "Li p ap ka konekte ankò, li pèdi tout wòl li nan hub sa a, epi kle li te ka li yo ap chanje. Yon administratè hub pa ka defè sa. Si ou se sipè-administratè, sa afekte tout hub li ladan yo.",
     "memberDeactivated": "Manm nan dezaktive",
     "memberReactivate": "Reaktive kont lan",
     "memberReactivated": "Manm nan reaktive",
@@ -326,7 +326,10 @@
     "roleRemove": "Retire wòl",
     "roleAddTitle": "Ajoute wòl {{role}} la?",
     "roleRemoveTitle": "Retire wòl {{role}} la?",
-    "roleRemoveMessage": "Kle wòl sa a te ka li yo ap chanje. Lòt wòl li yo rete."
+    "roleRemoveMessage": "Kle wòl sa a te ka li yo ap chanje. Lòt wòl li yo rete.",
+    "memberNotRemoved": "Yo pa retire li: li toujou gen yon wòl nan hub sa a. Eseye ankò.",
+    "memberRotationUnconfirmed": "Wòl yo retire, men aparèy sa a pa t ka konfime kle yo chanje. Yon aparèy administratè ap fini nenpòt chanjman ki rete.",
+    "memberChangeUnknown": "Aparèy sa a pa t ka verifye si chanjman an anrejistre. Eseye ankò."
   },
   "adminEntityType": {
     "edit": "Edit Entity Type",

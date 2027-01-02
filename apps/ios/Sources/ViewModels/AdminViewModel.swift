@@ -111,8 +111,9 @@ final class AdminViewModel {
     /// The hub ``memberRoles`` were read from.
     @ObservationIgnored var memberRolesHubId: String?
 
-    /// The key rotation that followed a member's removal, by pubkey.
-    var keyRotation: [String: KeyRotationState] = [:]
+    /// The key rotation that followed taking a member's roles in a hub. A removal can finish
+    /// after the admin has switched hubs, so each is kept under the hub it happened in.
+    var keyRotation: [HubMember: KeyRotationState] = [:]
 
     /// The member a role change, removal or deactivation is running for.
     var busyMember: String?
@@ -172,6 +173,9 @@ final class AdminViewModel {
 
     /// The roles the new invite grants, starting from the hub's defaults.
     var newInviteRoleIds: Set<String> = []
+
+    /// Whether the admin has chosen: the hub's defaults never replace a choice.
+    private var inviteRolesChosen = false
 
     /// Name of the person being invited (required by the server).
     var newInviteName: String = ""
@@ -796,6 +800,7 @@ final class AdminViewModel {
     func loadInviteDefaults() async {
         // Nothing chosen for an earlier sheet, or another hub, is signed by this one.
         newInviteRoleIds = []
+        inviteRolesChosen = false
         guard let hubId = apiService.activeHubId else { return }
         await loadHubRoles()
         do {
@@ -803,12 +808,19 @@ final class AdminViewModel {
             let defaults: InviteDefaultRolesResponse = try await apiService.request(
                 method: "GET", path: "/api/invites/default-roles?hubId=\(query)"
             )
-            guard hubId == apiService.activeHubId else { return }
+            // The admin may have chosen while the defaults were on their way.
+            guard hubId == apiService.activeHubId, !inviteRolesChosen else { return }
             newInviteRoleIds = Set(defaults.roleIDS).intersection(hubRoles.map(\.id))
         } catch {
             guard hubId == apiService.activeHubId else { return }
             errorMessage = error.localizedDescription
         }
+    }
+
+    /// Choose a role for the new invite, or take it back.
+    func toggleInviteRole(_ roleId: String) {
+        inviteRolesChosen = true
+        newInviteRoleIds.formSymmetricDifference([roleId])
     }
 
     /// Generate a new invite code.

@@ -316,7 +316,7 @@
     "memberRemoveMessage": "이 허브의 모든 역할을 잃고, 읽을 수 있었던 키가 교체됩니다. 계정은 삭제되지 않습니다.",
     "memberRemoved": "이 허브에서 구성원을 제거했습니다",
     "memberDeactivate": "계정 비활성화",
-    "memberDeactivateMessage": "더 이상 로그인할 수 없고, 이 허브의 모든 역할을 잃으며, 읽을 수 있었던 키가 교체됩니다.",
+    "memberDeactivateMessage": "더 이상 로그인할 수 없고, 이 허브의 모든 역할을 잃으며, 읽을 수 있었던 키가 교체됩니다. 허브 관리자는 이 작업을 되돌릴 수 없습니다. 최고 관리자라면 이 구성원이 속한 모든 허브에 영향을 줍니다.",
     "memberDeactivated": "구성원이 비활성화되었습니다",
     "memberReactivate": "계정 다시 활성화",
     "memberReactivated": "구성원이 다시 활성화되었습니다",
@@ -326,7 +326,10 @@
     "roleRemove": "역할 제거",
     "roleAddTitle": "{{role}} 역할을 추가할까요?",
     "roleRemoveTitle": "{{role}} 역할을 제거할까요?",
-    "roleRemoveMessage": "이 역할이 읽을 수 있었던 키가 교체됩니다. 다른 역할은 유지됩니다."
+    "roleRemoveMessage": "이 역할이 읽을 수 있었던 키가 교체됩니다. 다른 역할은 유지됩니다.",
+    "memberNotRemoved": "제거되지 않았습니다. 이 허브에 아직 역할이 있습니다. 다시 시도하세요.",
+    "memberRotationUnconfirmed": "역할은 제거되었지만 이 기기에서 키가 교체되었는지 확인하지 못했습니다. 남은 교체는 관리자 기기에서 마칩니다.",
+    "memberChangeUnknown": "이 기기에서 변경 사항이 저장되었는지 확인하지 못했습니다. 다시 시도하세요."
   },
   "adminEntityType": {
     "edit": "Edit Entity Type",

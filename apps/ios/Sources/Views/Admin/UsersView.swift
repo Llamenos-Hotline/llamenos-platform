@@ -200,6 +200,11 @@ struct RoleChangeConfirmation: Sendable {
         self.fingerprint = fingerprint
     }
 
+    /// The same change, asked again as what it turned out to be: their removal from the hub.
+    var asRemoval: RoleChangeConfirmation? {
+        RoleChangeConfirmation(pubkey: pubkey, roleId: roleId, roleName: roleName, held: [roleId], fingerprintOf: { _ in nil })
+    }
+
     var title: String {
         grants
             ? L10n.format("admin_role_add_title", comment: "Add role %@", roleName)
@@ -232,7 +237,8 @@ struct RoleChangeConfirmation: Sendable {
 }
 
 extension View {
-    /// Asks before a role is given or taken, then changes it.
+    /// Asks before a role is given or taken, then changes it — or asks again, when the hub's
+    /// chain says the change removes them and that is not what was confirmed.
     func roleChangeConfirmation(
         _ pending: Binding<RoleChangeConfirmation?>, viewModel: AdminViewModel
     ) -> some View {
@@ -246,7 +252,7 @@ extension View {
         ) { change in
             Button(change.confirmLabel, role: change.grants ? nil : .destructive) {
                 Task {
-                    await viewModel.setMemberRole(pubkey: change.pubkey, roleId: change.roleId, held: change.grants)
+                    if let removal = await viewModel.apply(change) { pending.wrappedValue = removal }
                 }
             }
             .accessibilityIdentifier("confirm-role-change")

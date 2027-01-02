@@ -316,7 +316,7 @@
     "memberRemoveMessage": "Mawawala ang lahat ng tungkulin niya sa hub na ito, at papalitan ang mga key na nababasa niya. Hindi buburahin ang account niya.",
     "memberRemoved": "Inalis ang miyembro sa hub na ito",
     "memberDeactivate": "I-deactivate ang account",
-    "memberDeactivateMessage": "Hindi na siya makaka-sign in, mawawala ang lahat ng tungkulin niya sa hub na ito, at papalitan ang mga key na nababasa niya.",
+    "memberDeactivateMessage": "Hindi na siya makaka-sign in, mawawala ang lahat ng tungkulin niya sa hub na ito, at papalitan ang mga key na nababasa niya. Hindi ito maibabalik ng admin ng hub. Kung super-admin ka, maaapektuhan nito ang lahat ng hub na kinabibilangan niya.",
     "memberDeactivated": "Na-deactivate ang miyembro",
     "memberReactivate": "I-activate muli ang account",
     "memberReactivated": "Na-activate muli ang miyembro",
@@ -326,7 +326,10 @@
     "roleRemove": "Alisin ang tungkulin",
     "roleAddTitle": "Idagdag ang tungkuling {{role}}?",
     "roleRemoveTitle": "Alisin ang tungkuling {{role}}?",
-    "roleRemoveMessage": "Papalitan ang mga key na nababasa ng tungkuling ito. Mananatili ang iba niyang tungkulin."
+    "roleRemoveMessage": "Papalitan ang mga key na nababasa ng tungkuling ito. Mananatili ang iba niyang tungkulin.",
+    "memberNotRemoved": "Hindi siya naalis: may tungkulin pa siya sa hub na ito. Subukan muli.",
+    "memberRotationUnconfirmed": "Naalis ang mga tungkulin, pero hindi nakumpirma ng device na ito na napalitan ang mga key. Tatapusin ng device ng admin ang anumang natitirang pagpapalit.",
+    "memberChangeUnknown": "Hindi nasuri ng device na ito kung na-save ang pagbabago. Subukan muli."
   },
   "adminEntityType": {
     "edit": "Edit Entity Type",

@@ -326,7 +326,7 @@
     "memberRemoveMessage": "They lose every role in this hub, and the keys they could read are rotated. Their account is not deleted.",
     "memberRemoved": "Member removed from this hub",
     "memberDeactivate": "Deactivate account",
-    "memberDeactivateMessage": "They can no longer sign in, lose every role in this hub, and the keys they could read are rotated.",
+    "memberDeactivateMessage": "They can no longer sign in, lose every role in this hub, and the keys they could read are rotated. A hub admin cannot undo this. If you are a super-admin, it affects every hub they belong to.",
     "memberDeactivated": "Member deactivated",
     "memberReactivate": "Reactivate account",
     "memberReactivated": "Member reactivated",
@@ -336,7 +336,10 @@
     "roleRemove": "Remove role",
     "roleAddTitle": "Add the role {{role}}?",
     "roleRemoveTitle": "Remove the role {{role}}?",
-    "roleRemoveMessage": "The keys this role could read are rotated. Their other roles are kept."
+    "roleRemoveMessage": "The keys this role could read are rotated. Their other roles are kept.",
+    "memberNotRemoved": "They were not removed: they still hold a role in this hub. Try again.",
+    "memberRotationUnconfirmed": "The roles were removed, but this device could not confirm that the keys were rotated. An admin device finishes any rotation still due.",
+    "memberChangeUnknown": "This device could not check whether the change was saved. Try again."
   },
   "adminNav": {
     "groups": {

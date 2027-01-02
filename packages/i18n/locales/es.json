@@ -316,7 +316,7 @@
     "memberRemoveMessage": "Pierde todos los roles en este hub y se rotan las claves que podía leer. Su cuenta no se elimina.",
     "memberRemoved": "Miembro quitado de este hub",
     "memberDeactivate": "Desactivar cuenta",
-    "memberDeactivateMessage": "Ya no podrá iniciar sesión, pierde todos los roles en este hub y se rotan las claves que podía leer.",
+    "memberDeactivateMessage": "Ya no podrá iniciar sesión, pierde todos los roles en este hub y se rotan las claves que podía leer. Un administrador del hub no puede deshacerlo. Si eres superadministrador, afecta a todos los hubs a los que pertenece.",
     "memberDeactivated": "Miembro desactivado",
     "memberReactivate": "Reactivar cuenta",
     "memberReactivated": "Miembro reactivado",
@@ -326,7 +326,10 @@
     "roleRemove": "Quitar rol",
     "roleAddTitle": "¿Añadir el rol {{role}}?",
     "roleRemoveTitle": "¿Quitar el rol {{role}}?",
-    "roleRemoveMessage": "Se rotan las claves que este rol podía leer. Conserva sus otros roles."
+    "roleRemoveMessage": "Se rotan las claves que este rol podía leer. Conserva sus otros roles.",
+    "memberNotRemoved": "No se le ha quitado: todavía tiene un rol en este hub. Inténtalo de nuevo.",
+    "memberRotationUnconfirmed": "Se quitaron los roles, pero este dispositivo no pudo confirmar que las claves se hayan rotado. Un dispositivo de administrador completará cualquier rotación pendiente.",
+    "memberChangeUnknown": "Este dispositivo no pudo comprobar si el cambio se guardó. Inténtalo de nuevo."
   },
   "adminEntityType": {
     "edit": "Edit Entity Type",

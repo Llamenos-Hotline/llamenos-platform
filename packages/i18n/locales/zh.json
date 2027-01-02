@@ -316,7 +316,7 @@
     "memberRemoveMessage": "对方将失去在此中心的所有角色，其可读取的密钥将被轮换。其账户不会被删除。",
     "memberRemoved": "已将成员从此中心移除",
     "memberDeactivate": "停用账户",
-    "memberDeactivateMessage": "对方将无法再登录，失去在此中心的所有角色，其可读取的密钥将被轮换。",
+    "memberDeactivateMessage": "对方将无法再登录，失去在此中心的所有角色，其可读取的密钥将被轮换。中心管理员无法撤销此操作。如果您是超级管理员，这会影响对方所属的每个中心。",
     "memberDeactivated": "成员已停用",
     "memberReactivate": "重新启用账户",
     "memberReactivated": "成员已重新启用",
@@ -326,7 +326,10 @@
     "roleRemove": "移除角色",
     "roleAddTitle": "添加角色“{{role}}”？",
     "roleRemoveTitle": "移除角色“{{role}}”？",
-    "roleRemoveMessage": "该角色可读取的密钥将被轮换。对方的其他角色会保留。"
+    "roleRemoveMessage": "该角色可读取的密钥将被轮换。对方的其他角色会保留。",
+    "memberNotRemoved": "未能移除：对方在此中心仍有角色。请重试。",
+    "memberRotationUnconfirmed": "角色已移除，但此设备无法确认密钥是否已轮换。管理员设备会完成剩余的轮换。",
+    "memberChangeUnknown": "此设备无法确认更改是否已保存。请重试。"
   },
   "adminEntityType": {
     "edit": "Edit Entity Type",

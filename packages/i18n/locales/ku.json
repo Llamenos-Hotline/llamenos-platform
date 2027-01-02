@@ -2295,7 +2295,7 @@
     "memberRemoveMessage": "Hemû rolên xwe yên di vê navendê de winda dike, û kilîtên ku dikarîbû bixwîne tên guherandin. Hesabê wî nayê jêbirin.",
     "memberRemoved": "Endam ji vê navendê hat rakirin",
     "memberDeactivate": "Hesabê neçalak bike",
-    "memberDeactivateMessage": "Êdî nikare têkeve, hemû rolên xwe yên di vê navendê de winda dike, û kilîtên ku dikarîbû bixwîne tên guherandin.",
+    "memberDeactivateMessage": "Êdî nikare têkeve, hemû rolên xwe yên di vê navendê de winda dike, û kilîtên ku dikarîbû bixwîne tên guherandin. Rêveberê navendê nikare vê paşve vegerîne. Heke tu rêveberê sereke bî, ev bandorê li hemû navendên wî dike.",
     "memberDeactivated": "Endam hat neçalakkirin",
     "memberReactivate": "Hesabê dîsa çalak bike",
     "memberReactivated": "Endam dîsa hat çalakkirin",
@@ -2305,7 +2305,10 @@
     "roleRemove": "Rol rake",
     "roleAddTitle": "Rola {{role}} were zêdekirin?",
     "roleRemoveTitle": "Rola {{role}} were rakirin?",
-    "roleRemoveMessage": "Kilîtên ku vê rolê dikarîbû bixwîne tên guherandin. Rolên wî yên din dimînin."
+    "roleRemoveMessage": "Kilîtên ku vê rolê dikarîbû bixwîne tên guherandin. Rolên wî yên din dimînin.",
+    "memberNotRemoved": "Nehat rakirin: hîn jî di vê navendê de rolek wî heye. Dîsa biceribîne.",
+    "memberRotationUnconfirmed": "Rol hatin rakirin, lê vê amûrê nikarîbû piştrast bike ku kilît hatine guherandin. Amûreke rêveberê guherandina mayî diqedîne.",
+    "memberChangeUnknown": "Vê amûrê nikarîbû kontrol bike ka guherîn hatiye tomarkirin. Dîsa biceribîne."
   },
   "help": {
     "adminAuditDetail": "Every action is logged in a tamper-evident chain. View who answered calls, created notes, and made changes. The hash chain ensures logs cannot be modified after the fact.",

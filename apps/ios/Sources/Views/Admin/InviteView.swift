@@ -202,7 +202,7 @@ struct InviteView: View {
                 Section {
                     ForEach(viewModel.hubRoles) { role in
                         Button {
-                            viewModel.newInviteRoleIds.formSymmetricDifference([role.id])
+                            viewModel.toggleInviteRole(role.id)
                         } label: {
                             HStack {
                                 Text(role.name)

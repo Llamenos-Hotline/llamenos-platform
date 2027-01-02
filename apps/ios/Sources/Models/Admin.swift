@@ -49,14 +49,27 @@ enum ClientUserStatus: String, Codable, Sendable, CaseIterable {
 
 // MARK: - KeyRotationState
 
-/// Where the key rotation that follows a member's removal stands (#4311).
+/// One member of one hub: a person can belong to several, and each has its own keys.
+struct HubMember: Hashable, Sendable {
+    let hubId: String
+    let pubkey: String
+}
+
+/// Where taking a member's roles, and the key rotation that follows it, stands (#4311).
 enum KeyRotationState: Equatable, Sendable {
     /// Every group they could read has new keys.
     case done
     /// This many groups are still rotation pending, or their new keys are not yet shared.
     case pending(groups: Int)
-    /// Their roles are still on the hub's chain, so no key was rotated.
-    case rolesNotRevoked
+    /// The roles are gone, and this device could not find out whether the keys were rotated.
+    case unconfirmed
+    /// The removal failed and they are still a member. Nothing finishes it but trying again.
+    case notRemoved
+    /// Their account is deactivated and their roles are still on the hub's chain: an admin
+    /// device's jobs take the roles of a deactivated account.
+    case waitingForAdminDevice
+    /// The change failed and the hub's chain could not be read to see whether it landed.
+    case unknown
 }
 
 // MARK: - ClientUser

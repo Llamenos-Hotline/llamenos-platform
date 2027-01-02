@@ -316,7 +316,7 @@
     "memberRemoveMessage": "Họ mất mọi vai trò trong hub này và các khóa họ từng đọc được sẽ được thay mới. Tài khoản của họ không bị xóa.",
     "memberRemoved": "Đã xóa thành viên khỏi hub này",
     "memberDeactivate": "Vô hiệu hóa tài khoản",
-    "memberDeactivateMessage": "Họ không thể đăng nhập nữa, mất mọi vai trò trong hub này và các khóa họ từng đọc được sẽ được thay mới.",
+    "memberDeactivateMessage": "Họ không thể đăng nhập nữa, mất mọi vai trò trong hub này và các khóa họ từng đọc được sẽ được thay mới. Quản trị viên hub không thể hoàn tác việc này. Nếu bạn là siêu quản trị viên, việc này ảnh hưởng đến mọi hub mà họ tham gia.",
     "memberDeactivated": "Đã vô hiệu hóa thành viên",
     "memberReactivate": "Kích hoạt lại tài khoản",
     "memberReactivated": "Đã kích hoạt lại thành viên",
@@ -326,7 +326,10 @@
     "roleRemove": "Gỡ vai trò",
     "roleAddTitle": "Thêm vai trò {{role}}?",
     "roleRemoveTitle": "Gỡ vai trò {{role}}?",
-    "roleRemoveMessage": "Các khóa vai trò này đọc được sẽ được thay mới. Các vai trò khác của họ được giữ nguyên."
+    "roleRemoveMessage": "Các khóa vai trò này đọc được sẽ được thay mới. Các vai trò khác của họ được giữ nguyên.",
+    "memberNotRemoved": "Họ chưa bị xóa: họ vẫn còn vai trò trong hub này. Hãy thử lại.",
+    "memberRotationUnconfirmed": "Các vai trò đã được gỡ, nhưng thiết bị này không thể xác nhận khóa đã được thay. Thiết bị quản trị viên sẽ hoàn tất phần thay khóa còn lại.",
+    "memberChangeUnknown": "Thiết bị này không thể kiểm tra liệu thay đổi đã được lưu hay chưa. Hãy thử lại."
   },
   "adminEntityType": {
     "edit": "Edit Entity Type",

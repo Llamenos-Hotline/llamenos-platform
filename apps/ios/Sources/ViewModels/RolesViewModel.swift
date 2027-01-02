@@ -55,16 +55,13 @@ final class RolesAPIService: RolesAPIServiceProtocol, @unchecked Sendable {
 
 // MARK: - DecryptedRole
 
-/// A role with its E2EE name/description resolved for display. Mirrors the
-/// desktop `role-vocabulary.ts`; there are three kinds of role (#2780):
-/// - seeded defaults carry a plaintext `name` (public constants);
-/// - hub-owned roles (`hubId` set) are sealed under that hub's key with
-///   LABEL_HUB_ROLE_ENCRYPT — opened in Rust by hub id, the key never enters Swift;
-/// - platform roles keep them in per-admin HPKE envelopes
-///   (the platform-role-name / -description shapes, bound to the role id —
-///   "{roleId}:description").
-/// A role this device cannot open shows its slug, which for a custom role IS its
-/// id — never an empty string that would read as "unnamed".
+/// A role with its name and description resolved for display. Mirrors the
+/// desktop `role-vocabulary.ts`; there are two kinds of role (#2177):
+/// - shipped roles are named by this client's own constants (``ShippedRoles``), by id;
+/// - a hub's own roles are sealed to its `members` group and opened in Rust.
+/// A plaintext name in a listing is never shown (#4311): the name labels a role this
+/// device signs, so it must say which one that is. A role this device cannot open shows
+/// its id — never an empty string that would read as "unnamed".
 struct DecryptedRole: Identifiable, Sendable {
     let id: String
     let slug: String
@@ -94,25 +91,19 @@ struct DecryptedRole: Identifiable, Sendable {
 // MARK: - Opening role names
 
 extension DecryptedRole {
-    /// A seeded role's name is a public constant; every custom role is a hub role
+    /// A shipped role's name is this client's constant; every custom role is a hub role
     /// (#2177), whose `{ name, description }` is sealed to the hub's `members` group
-    /// (#2961). A role this device cannot open shows its slug.
+    /// (#2961). A role this device cannot open shows its id.
     @MainActor
     static func opening(_ role: RoleResponse, with crypto: (any HubValueCrypting)?) -> DecryptedRole {
-        var name = role.name
-        var description = role.description
-        if name == nil {
-            let value = role.hubID.flatMap { hubId in
-                role.sealed.flatMap { sealed in
-                    crypto?.openHubValue(HubRoleValue.self, hubId: hubId, valueType: .role, docId: role.id, sealed: sealed)
-                }
-            }
-            name = value?.name ?? role.slug
-            description = value?.description ?? ""
+        var label = ShippedRoles.labels[role.id]
+        if label == nil, let hubId = role.hubID, let sealed = role.sealed,
+           let value = crypto?.openHubValue(HubRoleValue.self, hubId: hubId, valueType: .role, docId: role.id, sealed: sealed) {
+            label = (name: value.name, description: value.description)
         }
         return DecryptedRole(
-            id: role.id, slug: role.slug, name: name ?? role.slug,
-            roleDescription: description,
+            id: role.id, slug: role.slug, name: label?.name ?? role.id,
+            roleDescription: label?.description ?? "",
             permissions: role.permissions,
             isSystem: role.isSystem, isDefault: role.isDefault,
             assignedUserCount: role.assignedUserCount.map(Int.init)

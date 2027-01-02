@@ -2873,7 +2873,7 @@
     "memberRemoveMessage": "Ndi̱ʼi ndiʼi rol na nu̱ú hub yóʼo, tá nasama llave ña ni̱ kúvi ka̱ʼvi na. Ñá ndoñúʼú cuenta na.",
     "memberRemoved": "Ni̱ tava ña̱yivi nuu hub yóʼo",
     "memberDeactivate": "Ndaʼvi cuenta",
-    "memberDeactivateMessage": "Ñá kúvi kívi ga na, ndi̱ʼi ndiʼi rol na nu̱ú hub yóʼo, tá nasama llave ña ni̱ kúvi ka̱ʼvi na.",
+    "memberDeactivateMessage": "They can no longer sign in, lose every role in this hub, and the keys they could read are rotated. A hub admin cannot undo this. If you are a super-admin, it affects every hub they belong to.",
     "memberDeactivated": "Ni̱ ndaʼvi ña̱yivi",
     "memberReactivate": "Kunaʼa tuku cuenta",
     "memberReactivated": "Ni̱ kunaʼa tuku ña̱yivi",
@@ -2883,7 +2883,10 @@
     "roleRemove": "Tava rol",
     "roleAddTitle": "¿Chikaa rol {{role}}?",
     "roleRemoveTitle": "¿Tava rol {{role}}?",
-    "roleRemoveMessage": "Nasama llave ña ni̱ kúvi ka̱ʼvi rol yóʼo. Kindoo inka rol na."
+    "roleRemoveMessage": "Nasama llave ña ni̱ kúvi ka̱ʼvi rol yóʼo. Kindoo inka rol na.",
+    "memberNotRemoved": "They were not removed: they still hold a role in this hub. Try again.",
+    "memberRotationUnconfirmed": "The roles were removed, but this device could not confirm that the keys were rotated. An admin device finishes any rotation still due.",
+    "memberChangeUnknown": "This device could not check whether the change was saved. Try again."
   },
   "recovery": {
     "title": "Account Recovery",

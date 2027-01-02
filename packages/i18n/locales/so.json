@@ -3021,7 +3021,7 @@
     "memberRemoveMessage": "Wuxuu waayayaa dhammaan doorarkiisa xaruntan, furayaashii uu akhrin karayna waa la beddelayaa. Akoonkiisa lama tirtirayo.",
     "memberRemoved": "Xubinta waa laga saaray xaruntan",
     "memberDeactivate": "Dami akoonka",
-    "memberDeactivateMessage": "Mar dambe ma geli karo, wuxuu waayayaa dhammaan doorarkiisa xaruntan, furayaashii uu akhrin karayna waa la beddelayaa.",
+    "memberDeactivateMessage": "Mar dambe ma geli karo, wuxuu waayayaa dhammaan doorarkiisa xaruntan, furayaashii uu akhrin karayna waa la beddelayaa. Maamulaha xaruntu kama noqon karo tan. Haddii aad tahay maamulaha sare, waxay saamaynaysaa xarun kasta oo uu ka tirsan yahay.",
     "memberDeactivated": "Xubinta waa la damiyay",
     "memberReactivate": "Dib u shid akoonka",
     "memberReactivated": "Xubinta dib ayaa loo shiday",
@@ -3031,7 +3031,10 @@
     "roleRemove": "Ka saar door",
     "roleAddTitle": "Ma ku darnaa doorka {{role}}?",
     "roleRemoveTitle": "Ma ka saarnaa doorka {{role}}?",
-    "roleRemoveMessage": "Furayaashii doorkan akhrin karay waa la beddelayaa. Doorarkiisa kale waa la hayaa."
+    "roleRemoveMessage": "Furayaashii doorkan akhrin karay waa la beddelayaa. Doorarkiisa kale waa la hayaa.",
+    "memberNotRemoved": "Lama saarin: weli door ayuu ku leeyahay xaruntan. Isku day mar kale.",
+    "memberRotationUnconfirmed": "Doorarkii waa la saaray, laakiin qalabkani ma xaqiijin karin in furayaasha la beddelay. Qalabka maamulaha ayaa dhammaystiraya beddelka haray.",
+    "memberChangeUnknown": "Qalabkani ma hubin karin in isbeddelka la kaydiyay. Isku day mar kale."
   },
   "permissions": {
     "groups": {
