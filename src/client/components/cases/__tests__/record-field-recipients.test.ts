@@ -99,6 +99,7 @@ async function openTimeline() {
   const view = render(createElement(CaseDetail, {
     record,
     entityType,
+    entityTypes: new Map(),
     onStatusChange: vi.fn(),
     onBack: vi.fn(),
   }))

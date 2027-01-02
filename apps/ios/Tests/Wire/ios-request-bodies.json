@@ -182,13 +182,27 @@
       ]
     },
     {
+      "id": "createRecord",
+      "method": "POST",
+      "path": "/api/records",
+      "module": "@protocol/schemas/records",
+      "schema": "createRecordBodySchema",
+      "swiftType": "CreateRecordBody",
+      "callSite": "apps/ios/Sources/ViewModels/EventsViewModel.swift",
+      "optionalKeys": [
+        "assignedTo",
+        "blindIndexes",
+        "parentRecordId"
+      ]
+    },
+    {
       "id": "updateRecord",
       "method": "PATCH",
       "path": "/api/records/:id",
       "module": "@protocol/schemas/records",
       "schema": "updateRecordBodySchema",
       "swiftType": "UpdateRecordRequest",
-      "callSite": "apps/ios/Sources/ViewModels/CaseManagementViewModel.swift",
+      "callSite": "apps/ios/Sources/Services/RecordStatusChange.swift",
       "optionalKeys": [
         "encryptedSummary",
         "summaryEnvelopes",
@@ -610,6 +624,40 @@
         "encryptedSummary": "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90",
         "entityTypeId": "44444444-4444-4444-8444-444444444444",
         "reportId": "55555555-5555-4555-8555-555555555555",
+        "summaryEnvelopes": [
+          {
+            "ct": "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90",
+            "enc": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+            "pubkey": "abababababababababababababababababababababababababababababababab"
+          }
+        ]
+      }
+    },
+    "createRecord": {
+      "legacySnakeCase": {
+        "assigned_to": [
+          "abababababababababababababababababababababababababababababababab"
+        ],
+        "blind_indexes": {},
+        "encrypted_summary": "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90",
+        "entity_type_id": "44444444-4444-4444-8444-444444444444",
+        "parent_record_id": "55555555-5555-4555-8555-555555555555",
+        "summary_envelopes": [
+          {
+            "ct": "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90",
+            "enc": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+            "pubkey": "abababababababababababababababababababababababababababababababab"
+          }
+        ]
+      },
+      "wire": {
+        "assignedTo": [
+          "abababababababababababababababababababababababababababababababab"
+        ],
+        "blindIndexes": {},
+        "encryptedSummary": "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90",
+        "entityTypeId": "44444444-4444-4444-8444-444444444444",
+        "parentRecordId": "55555555-5555-4555-8555-555555555555",
         "summaryEnvelopes": [
           {
             "ct": "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90",

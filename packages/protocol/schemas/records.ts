@@ -153,6 +153,11 @@ export const recordSummarySchema = z.object({
   status: z.string(),
   severity: z.string().optional(),
   category: z.string().optional(),
+  // An event's own facts (a case carries none). ISO 8601 instants, and a free-text
+  // place — implicating data, so they travel only inside the sealed summary.
+  startDate: z.string().optional(),
+  endDate: z.string().optional(),
+  location: z.string().optional(),
 })
 
 export type RecordSummary = z.infer<typeof recordSummarySchema>

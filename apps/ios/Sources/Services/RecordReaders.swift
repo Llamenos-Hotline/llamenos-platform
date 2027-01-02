@@ -109,21 +109,23 @@ enum RecordReaderSet {
     /// re-seal (a status change replaces the summary) keeps every co-assignee a reader.
     static func lookupRecordTiers(
         apiService: APIService,
+        hubId: String,
         recordId: String
     ) async throws -> EnvelopeRecipientsResponse {
         try await apiService.request(
             method: "GET",
-            path: try apiService.activeHubPath("/api/records/\(recordId)/envelope-recipients")
+            path: APIService.hubPath(hubId, "/api/records/\(recordId)/envelope-recipients")
         )
     }
 
     /// The hub-scoped request for the by-entity-type variant.
     static func lookupCreationTiers(
         apiService: APIService,
+        hubId: String,
         entityTypeId: String,
         assignedTo: [AccountPubkey]
     ) async throws -> EnvelopeRecipientsResponse {
-        var path = try apiService.activeHubPath("/api/records/envelope-recipients") + "?entityTypeId=\(entityTypeId)"
+        var path = APIService.hubPath(hubId, "/api/records/envelope-recipients") + "?entityTypeId=\(entityTypeId)"
         if !assignedTo.isEmpty { path += "&assignedTo=\(assignedTo.map(\.hex).joined(separator: ","))" }
         return try await apiService.request(method: "GET", path: path)
     }

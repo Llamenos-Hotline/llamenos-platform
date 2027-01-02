@@ -283,4 +283,73 @@ final class EventsUITests: BaseUITest {
             )
         }
     }
+
+    // MARK: - Scenario: Status change
+
+    /// A status change is re-sealed and saved: the list, read back from the server, shows it.
+    func testEventStatusCanBeChanged() {
+        let title = uniqueEventTitle()
+        given("an event exists and its detail is open") {
+            launchWithEventsEnabled()
+            navigateToEvents()
+            createEvent(titled: title)
+            let row = eventRow(titled: title)
+            XCTAssertTrue(row.waitForExistence(timeout: 10), "The created event should appear in the list")
+            tapWhenSettled(row)
+        }
+        when("I change its status") {
+            tapWhenSettled(app.buttons["event-status-button"].firstMatch)
+            let option = app.buttons["status-option-completed"].firstMatch
+            XCTAssertTrue(option.waitForExistence(timeout: 5), "The status sheet should offer the type's statuses")
+            tapWhenSettled(option)
+        }
+        then("the event shows the new status, on the detail and on the list") {
+            let button = app.buttons.matching(
+                NSPredicate(format: "identifier == 'event-status-button' AND label CONTAINS 'Completed'")
+            ).firstMatch
+            XCTAssertTrue(button.waitForExistence(timeout: 15), "The detail should show the saved status")
+            // Events sits under More, so two bars are on screen and the first back button is
+            // More's, which leaves the events list behind. The detail's own bar is the one
+            // carrying its sub-event button.
+            let detailBar = app.navigationBars.containing(.button, identifier: "event-create-sub-event")
+            tapWhenSettled(detailBar.buttons["BackButton"].firstMatch)
+            let row = app.descendants(matching: .any).matching(NSPredicate(
+                format: "identifier BEGINSWITH 'event-row-' AND label CONTAINS %@ AND label CONTAINS 'Completed'", title
+            )).firstMatch
+            XCTAssertTrue(row.waitForExistence(timeout: 10), "The list should show the saved status")
+        }
+    }
+
+    // MARK: - Scenario: Sub-event
+
+    func testSubEventIsListedUnderItsParent() {
+        let parentTitle = uniqueEventTitle()
+        let childTitle = uniqueEventTitle()
+        given("an event exists and its detail is open") {
+            launchWithEventsEnabled()
+            navigateToEvents()
+            createEvent(titled: parentTitle)
+            let row = eventRow(titled: parentTitle)
+            XCTAssertTrue(row.waitForExistence(timeout: 10), "The created event should appear in the list")
+            tapWhenSettled(row)
+        }
+        when("I create a sub-event from it") {
+            tapWhenSettled(app.buttons["event-create-sub-event"].firstMatch)
+            let titleField = find("event-title-field")
+            XCTAssertTrue(titleField.waitForExistence(timeout: 5), "The create sheet should open")
+            typeText(childTitle, into: titleField)
+            tapWhenSettled(app.buttons["event-create-submit"].firstMatch)
+            XCTAssertTrue(
+                find("event-title-field").waitForNonExistence(timeout: 20),
+                "The create sheet should close once the sub-event is created"
+            )
+            tapWhenSettled(find("event-tab-sub_events"))
+        }
+        then("the sub-event sits under its parent") {
+            let child = app.descendants(matching: .any).matching(NSPredicate(
+                format: "identifier BEGINSWITH 'event-child-row-' AND label CONTAINS %@", childTitle
+            )).firstMatch
+            XCTAssertTrue(child.waitForExistence(timeout: 10), "The sub-event should be listed under its parent")
+        }
+    }
 }
