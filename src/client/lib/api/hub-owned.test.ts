@@ -15,7 +15,7 @@ import { listTriageQueue } from './triage'
 import { listNotes, createNote, listNoteReplies } from './notes'
 import { listContacts, getContactTimeline } from './contacts'
 import { listAuditLog, listPlatformAuditLog } from './audit'
-import { listRecords, getRecord, listChildRecords, listRecordContacts, createRecord, deleteRecord, listEventLinkedRecords } from './records'
+import { listRecords, getRecord, listChildRecords, listRecordContacts, createRecord, deleteRecord, listEventLinkedRecords, listEventLinkedReports } from './records'
 import { listInteractions } from './interactions'
 import { listEvidence, getEvidenceMetadata } from './evidence'
 import { getCallHistory, getCallsTodayCount, getUserPresence } from './calls'
@@ -100,6 +100,7 @@ describe("a record's own lists (#4310)", () => {
     ['getRecord', () => getRecord('rec-1', 'hub-2'), '/records/rec-1'],
     ['listChildRecords', () => listChildRecords('rec-1', 'hub-2'), '/records'],
     ['listRecordContacts', () => listRecordContacts('rec-1', 'hub-2'), '/records/rec-1/contacts'],
+    ['listEventLinkedReports', () => listEventLinkedReports('ev-1', 'hub-2'), '/events/ev-1/reports'],
   ])('%s reads the hub it names, whatever hub is active', async (_name, call, path) => {
     setActiveHub('hub-1')
     await call()

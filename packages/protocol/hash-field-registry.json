@@ -68,24 +68,12 @@
       ]
     },
     "eventTypeHash": {
-      "derivation": "Meant to be an HMAC of the event type; iOS sends the entity type's id, which the server joins to the type's plaintext name (db/schema/entity-type-templates.ts).",
+      "derivation": "Meant to be an HMAC of the event type. No client sends it: every client writes events as case records (#3468). The events route still accepts and stores whatever string it is given.",
       "producer": {
         "kind": "debt",
         "issue": 2191,
-        "why": "Holds an entity type id the server can join to the type's plaintext name: hub-level disclosure, already decided: #3025 E1 says the server never stores a type name, and #2191 (D-A) removes it."
-      },
-      "plainValueSites": [
-        {
-          "file": "apps/ios/Sources/ViewModels/EventsViewModel.swift",
-          "match": "entityType\\.id",
-          "why": "Writes the entity type id (#2191)."
-        },
-        {
-          "file": "apps/ios/Sources/Views/Events/EventDetailView.swift",
-          "match": "\"protest\"",
-          "why": "SwiftUI preview fixture (#2191)."
-        }
-      ]
+        "why": "An unclassified column on the events table, which no client writes; #2191 (D-A) removes it."
+      }
     },
     "headHash": {
       "derivation": "The hash of the head link of a user's sigchain, as the crate's verifier reports it (SigchainVerifiedState.head_hash); or, in sealed_document_headers, the hub-chain head a format-2 header binds in its AAD (wire spec §2.4), forwarded from the header the crate built (`head.hash`); or, in thread_key_generations, the hub-chain head a client-minted generation record pins and signs (wire spec §2.7), forwarded from the record the crate built (`record.head?.hash`).",
@@ -357,7 +345,7 @@
           "why": "Desktop sends the plain constant 'status_change' to mark a status change (#3118)."
         },
         {
-          "file": "apps/ios/Sources/ViewModels/CaseManagementViewModel.swift",
+          "file": "apps/ios/Sources/Services/RecordStatusChange.swift",
           "match": "CaseTriage\\.statusChangeType",
           "why": "iOS sends the plain constant 'status_change' (#3118)."
         },

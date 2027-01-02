@@ -148,6 +148,26 @@ struct EventListView: View {
 
     private func eventListContent(vm: EventsViewModel) -> some View {
         List {
+            // The rows are from the last fetch that worked; this one did not.
+            if let eventsError = vm.eventsLoadError {
+                Section {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(NSLocalizedString("events_load_error", comment: "Failed to load events"))
+                            .font(.brand(.subheadline))
+                            .fontWeight(.semibold)
+                        Text(eventsError)
+                            .font(.brand(.caption))
+                            .foregroundStyle(Color.brandMutedForeground)
+                        Button(NSLocalizedString("common_retry", comment: "Retry")) {
+                            Task { await vm.loadEvents() }
+                        }
+                        .accessibilityIdentifier("events-refresh-retry")
+                    }
+                    .foregroundStyle(Color.brandDestructive)
+                    .accessibilityIdentifier("events-refresh-error")
+                }
+            }
+
             // Search bar section
             Section {
                 HStack {
@@ -254,11 +274,11 @@ struct EventListView: View {
 
     // MARK: - Filtering
 
-    private func filteredEvents(vm: EventsViewModel) -> [EventListResponseEvent] {
+    private func filteredEvents(vm: EventsViewModel) -> [SharedRecordListResponseRecord] {
         guard !vm.searchQuery.isEmpty else { return vm.events }
         let query = vm.searchQuery.lowercased()
         return vm.events.filter { event in
-            if let title = vm.decryptedTitle(for: event.id),
+            if let title = vm.summaries[event.id]?.title,
                title.lowercased().contains(query) {
                 return true
             }
@@ -266,7 +286,7 @@ struct EventListView: View {
                caseNumber.lowercased().contains(query) {
                 return true
             }
-            if let location = vm.decryptedLocation(for: event.id),
+            if let location = vm.summaries[event.id]?.location,
                location.lowercased().contains(query) {
                 return true
             }
@@ -278,7 +298,7 @@ struct EventListView: View {
 // MARK: - EventRow
 
 private struct EventRow: View {
-    let event: EventListResponseEvent
+    let event: SharedRecordListResponseRecord
     let viewModel: EventsViewModel
 
     var body: some View {
@@ -290,7 +310,7 @@ private struct EventRow: View {
 
             VStack(alignment: .leading, spacing: 4) {
                 // Title
-                Text(displayTitle)
+                Text(viewModel.displayTitle(for: event))
                     .font(.brand(.body))
                     .fontWeight(.medium)
                     .foregroundStyle(Color.brandForeground)
@@ -298,15 +318,17 @@ private struct EventRow: View {
 
                 // Date and location
                 HStack(spacing: 8) {
-                    HStack(spacing: 3) {
-                        Image(systemName: "calendar")
-                            .font(.system(size: 10))
-                        Text(formattedDate)
-                            .font(.brand(.caption))
+                    if let startDate = viewModel.summaries[event.id]?.startDate {
+                        HStack(spacing: 3) {
+                            Image(systemName: "calendar")
+                                .font(.system(size: 10))
+                            Text(EventDate.formatted(startDate, time: .none))
+                                .font(.brand(.caption))
+                        }
+                        .foregroundStyle(Color.brandMutedForeground)
                     }
-                    .foregroundStyle(Color.brandMutedForeground)
 
-                    if let location = viewModel.decryptedLocation(for: event.id), !location.isEmpty {
+                    if let location = viewModel.summaries[event.id]?.location, !location.isEmpty {
                         HStack(spacing: 3) {
                             Image(systemName: "mappin")
                                 .font(.system(size: 10))
@@ -329,16 +351,6 @@ private struct EventRow: View {
                         )
                     }
 
-                    if event.caseCount > 0 {
-                        HStack(spacing: 2) {
-                            Image(systemName: "folder.fill")
-                                .font(.system(size: 9))
-                            Text("\(Int(event.caseCount))")
-                                .font(.brand(.caption2))
-                        }
-                        .foregroundStyle(Color.brandMutedForeground)
-                    }
-
                     if event.reportCount > 0 {
                         HStack(spacing: 2) {
                             Image(systemName: "doc.text.fill")
@@ -354,27 +366,6 @@ private struct EventRow: View {
             Spacer()
         }
         .padding(.vertical, 4)
-    }
-
-    private var displayTitle: String {
-        if let title = viewModel.decryptedTitle(for: event.id) {
-            return title
-        }
-        return event.caseNumber ?? event.id.prefix(8).description
-    }
-
-    private var formattedDate: String {
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        guard let date = formatter.date(from: event.startDate) else {
-            // Try without fractional seconds
-            formatter.formatOptions = [.withInternetDateTime]
-            guard let date = formatter.date(from: event.startDate) else {
-                return event.startDate
-            }
-            return DateFormatter.localizedString(from: date, dateStyle: .medium, timeStyle: .none)
-        }
-        return DateFormatter.localizedString(from: date, dateStyle: .medium, timeStyle: .none)
     }
 
     private var statusColor: Color {

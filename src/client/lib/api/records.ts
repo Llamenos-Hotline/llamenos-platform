@@ -61,8 +61,9 @@ export async function listEventLinkedRecords(eventId: string) {
   return request<CaseEventListResponse>(activeHubPath(`/events/${eventId}/records`))
 }
 
-export async function listEventLinkedReports(eventId: string) {
-  return request<ReportEventListResponse>(activeHubPath(`/events/${eventId}/reports`))
+/** `hubId` is the event record's own hub, as for {@link getRecord}. */
+export async function listEventLinkedReports(eventId: string, hubId: string) {
+  return request<ReportEventListResponse>(hubPath(hubId, `/events/${eventId}/reports`))
 }
 
 export async function linkRecordToEvent(eventId: string, recordId: string) {

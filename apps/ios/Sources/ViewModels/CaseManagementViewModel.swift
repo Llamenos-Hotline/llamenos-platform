@@ -449,39 +449,8 @@ final class CaseManagementViewModel {
     /// Decrypt the encrypted summary of each record to extract title/description.
     /// This runs on the list view to show titles in case cards.
     private func decryptRecordSummaries(_ records: [SharedRecordListResponseRecord]) async {
-        guard cryptoService.isUnlocked, let ourPubkey = cryptoService.pubkey else { return }
-
-        for record in records {
-            // Skip if already decrypted
-            if decryptedSummaries[record.id] != nil { continue }
-
-            let encryptedSummary = record.encryptedSummary
-            let envelopes = record.summaryEnvelopes
-            guard !envelopes.isEmpty else { continue }
-
-            // Not addressed to this device: not a reader.
-            guard envelopes.contains(where: { $0.pubkey == ourPubkey }) else { continue }
-
-            do {
-                let plaintext = try cryptoService.openCase(
-                    purpose: .summary,
-                    encryptedContent: encryptedSummary,
-                    envelopes: envelopes.map { RecipientEnvelope(ct: $0.ct, enc: $0.enc, pubkey: $0.pubkey) }
-                )
-                if let data = plaintext.data(using: .utf8),
-                   let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
-                    let summary = DecryptedSummary(
-                        title: json["title"] as? String,
-                        description: json["description"] as? String,
-                        status: json["status"] as? String,
-                        severity: json["severity"] as? String,
-                        plaintext: plaintext
-                    )
-                    decryptedSummaries[record.id] = summary
-                }
-            } catch {
-                // Decryption failed — skip this record
-            }
+        for record in records where decryptedSummaries[record.id] == nil {
+            decryptedSummaries[record.id] = DecryptedSummary.open(record, cryptoService: cryptoService)
         }
     }
 
@@ -588,59 +557,26 @@ final class CaseManagementViewModel {
 
     // MARK: - Actions
 
-    /// Change a record's status: re-seal its summary with the new status VALUE and file the
-    /// transition as a sealed status-change entry. Nothing about the status travels in the
-    /// clear (#2779).
-    ///
-    /// A status change REPLACES the summary, so the title, description and severity it carries
-    /// come from the current ciphertext. A summary this device cannot open is refused, never
-    /// overwritten with a blank one.
+    /// Change a record's status (``RecordStatusChange``), in the record's own hub.
     func updateStatus(record: SharedRecordListResponseRecord, newStatus: String) async {
         isActionInProgress = true
         defer { isActionInProgress = false }
         errorMessage = nil
 
         do {
-            guard let current = decryptedSummaries[record.id],
-                  let encryptionPubkey = cryptoService.encryptionPubkeyHex else {
+            guard let current = decryptedSummaries[record.id] else {
                 errorMessage = NSLocalizedString("cases_error_no_key", comment: "Encryption key not available")
                 UINotificationFeedbackGenerator().notificationOccurred(.error)
                 return
             }
 
-            let apiService = self.apiService
-            let readers = try await RecordReaderSet.existingRecordReaders(
-                author: encryptionPubkey,
-                adminReaders: { try await HubAdminReaders.resolve(apiService: apiService, hubId: record.hubID) }
-            ) {
-                try await RecordReaderSet.lookupRecordTiers(
-                    apiService: apiService, hubId: record.hubID, recordId: record.id
-                )
-            }
-
-            var summary = current.json
-            summary["status"] = newStatus
-            let summaryJSON = String(decoding: try JSONSerialization.data(withJSONObject: summary), as: UTF8.self)
-            let sealedSummary = try cryptoService.sealCase(
-                purpose: .summary,
-                plaintext: summaryJSON,
-                readerPubkeys: readers.summary
-            )
-            let sealedChange = try cryptoService.sealCase(
-                purpose: .comment,
-                plaintext: try CaseTriage.statusChangePlaintext(previous: current.status, next: newStatus),
-                readerPubkeys: readers.summary
-            )
-
-            let _: SharedRecordListResponseRecord = try await apiService.request(
-                method: "PATCH", path: APIService.hubPath(record.hubID, "/api/records/\(record.id)"),
-                wireBody: UpdateRecordRequest(
-                    encryptedSummary: sealedSummary.encryptedContent,
-                    summaryEnvelopes: Self.wire(sealedSummary.envelopes),
-                    statusChangeTypeHash: CaseTriage.statusChangeType,
-                    statusChangeContent: sealedChange.encryptedContent,
-                    statusChangeEnvelopes: Self.wire(sealedChange.envelopes)
-                )
+            try await RecordStatusChange.apply(
+                newStatus: newStatus,
+                to: record.id,
+                inHub: record.hubID,
+                current: current,
+                apiService: apiService,
+                cryptoService: cryptoService
             )
             // The cached summary is the old ciphertext's; reading it again is the point.
             decryptedSummaries[record.id] = nil
@@ -868,28 +804,6 @@ enum DetailTab: String, CaseIterable, Sendable {
     case timeline = "Timeline"
     case contacts = "Contacts"
     case evidence = "Evidence"
-}
-
-// MARK: - DecryptedSummary
-
-/// Decrypted case record summary containing title and description.
-struct DecryptedSummary {
-    let title: String?
-    let description: String?
-    /// The status VALUE (the entity type's `statuses[].value`), sealed with the summary.
-    let status: String?
-    /// The severity VALUE (the entity type's `severities[].value`), sealed with the summary.
-    let severity: String?
-    /// The summary exactly as opened. A status change re-seals the WHOLE summary, so keys this
-    /// client does not read must survive it.
-    let plaintext: String
-
-    /// The summary's JSON object; empty when the plaintext is not one.
-    var json: [String: Any] {
-        guard let data = plaintext.data(using: .utf8),
-              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return [:] }
-        return object
-    }
 }
 
 // MARK: - Request Bodies

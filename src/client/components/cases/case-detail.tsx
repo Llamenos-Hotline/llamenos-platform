@@ -4,6 +4,7 @@ import { formatRelativeTime } from '@/lib/format'
 import { StatusPill } from '@/components/cases/status-pill'
 import { SchemaForm, type SchemaFieldValues } from '@/components/cases/schema-form'
 import { CaseTimeline } from '@/components/cases/case-timeline'
+import { LoadFailed } from '@/components/cases/load-failed'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { Card, CardContent } from '@/components/ui/card'
@@ -17,7 +18,7 @@ import {
 } from '@/components/ui/dialog'
 import {
   ArrowLeft, Clock, FileText, AlertTriangle, Link2, Loader2,
-  ClipboardList,
+  ClipboardList, Layers,
 } from 'lucide-react'
 import type {
   CaseRecord, EntityTypeDefinition, EventReportLink,
@@ -33,16 +34,18 @@ import { useToast } from '@/lib/toast'
 import { useRecordFieldRecipients } from '@/lib/record-recipients'
 import { useTriage } from '@/lib/case-triage'
 
-type DetailTab = 'details' | 'timeline' | 'cases' | 'reports'
+type DetailTab = 'details' | 'timeline' | 'subevents' | 'cases' | 'reports'
 
 interface CaseDetailProps {
   record: CaseRecord
   entityType: EntityTypeDefinition
+  /** Every entity type of the hub: an event's children are sorted into sub-events and cases by theirs. */
+  entityTypes: ReadonlyMap<string, EntityTypeDefinition>
   onStatusChange: (id: string, newStatus: string) => void
   onBack: () => void
 }
 
-export function CaseDetail({ record, entityType, onStatusChange, onBack }: CaseDetailProps) {
+export function CaseDetail({ record, entityType, entityTypes, onStatusChange, onBack }: CaseDetailProps) {
   const { t } = useTranslation()
   const [activeTab, setActiveTab] = useState<DetailTab>('details')
   const [fieldValues] = useState<SchemaFieldValues>({})
@@ -64,6 +67,7 @@ export function CaseDetail({ record, entityType, onStatusChange, onBack }: CaseD
     { key: 'details', label: t('cases.tabDetails', { defaultValue: 'Details' }), icon: FileText },
     { key: 'timeline', label: t('cases.tabTimeline', { defaultValue: 'Timeline' }), icon: Clock },
     ...(isEvent ? [
+      { key: 'subevents' as const, label: t('events.tabSubEvents', { defaultValue: 'Sub-Events' }), icon: Layers },
       { key: 'cases' as const, label: t('events.tabCases', { defaultValue: 'Cases' }), icon: ClipboardList },
       { key: 'reports' as const, label: t('events.tabReports', { defaultValue: 'Reports' }), icon: FileText },
     ] : []),
@@ -167,41 +171,114 @@ export function CaseDetail({ record, entityType, onStatusChange, onBack }: CaseD
             )}
           />
         )}
+        {activeTab === 'subevents' && isEvent && (
+          <EventSubEventsTab eventId={record.id} hubId={record.hubId} entityTypes={entityTypes} />
+        )}
         {activeTab === 'cases' && isEvent && (
-          <EventLinkedCasesTab eventId={record.id} hubId={record.hubId} />
+          <EventLinkedCasesTab eventId={record.id} hubId={record.hubId} entityTypes={entityTypes} />
         )}
         {activeTab === 'reports' && isEvent && (
-          <EventLinkedReportsTab eventId={record.id} />
+          <EventLinkedReportsTab eventId={record.id} hubId={record.hubId} />
         )}
       </div>
     </>
   )
 }
 
-// --- Event Linked Cases Tab ---
+// --- Event children: sub-events and linked cases ---
 
-function EventLinkedCasesTab({ eventId, hubId }: { eventId: string; hubId: string }) {
-  const { t } = useTranslation()
-  const { toast } = useToast()
-  const [linkedCases, setLinkedCases] = useState<CaseRecord[]>([])
+/**
+ * An event's child records, read from the event's own hub and split by what they are: a child
+ * whose entity type is an event is a sub-event, any other is a case linked to the event.
+ */
+function useEventChildren(eventId: string, hubId: string, entityTypes: ReadonlyMap<string, EntityTypeDefinition>) {
+  const [children, setChildren] = useState<CaseRecord[]>([])
   const [loading, setLoading] = useState(true)
-  const [showLinkDialog, setShowLinkDialog] = useState(false)
+  const [failed, setFailed] = useState(false)
 
   // Record-based events link cases via record parent/child — the /events API
   // operates on the separate events table, which record-based events never enter.
   const load = useCallback(async () => {
     setLoading(true)
+    setFailed(false)
     try {
       const res = await listChildRecords(eventId, hubId)
-      setLinkedCases(res.records)
+      setChildren(res.records)
     } catch {
-      toast(t('common.error'), 'error')
+      setFailed(true)
     } finally {
       setLoading(false)
     }
-  }, [eventId, hubId, t, toast])
+  }, [eventId, hubId])
 
   useEffect(() => { load() }, [load])
+
+  const isSubEvent = (rec: CaseRecord) => entityTypes.get(rec.entityTypeId)?.category === 'event'
+
+  return {
+    subEvents: children.filter(isSubEvent),
+    linkedCases: children.filter(rec => !isSubEvent(rec)),
+    loading,
+    failed,
+    load,
+  }
+}
+
+function SubEventCard({ record }: { record: CaseRecord }) {
+  const title = useTriage(record)?.title
+  return (
+    <Card data-testid="event-sub-event-card">
+      <CardContent className="flex items-center gap-3 py-3">
+        <Layers className="h-4 w-4 text-muted-foreground shrink-0" />
+        <p className="text-sm font-medium">{title || record.caseNumber || record.id.slice(0, 8)}</p>
+      </CardContent>
+    </Card>
+  )
+}
+
+function EventSubEventsTab({ eventId, hubId, entityTypes }: {
+  eventId: string
+  hubId: string
+  entityTypes: ReadonlyMap<string, EntityTypeDefinition>
+}) {
+  const { t } = useTranslation()
+  const { subEvents, loading, failed, load } = useEventChildren(eventId, hubId, entityTypes)
+
+  if (loading) {
+    return (
+      <div className="flex items-center justify-center py-12">
+        <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
+      </div>
+    )
+  }
+  if (failed) {
+    return <LoadFailed message={t('events.loadError', { defaultValue: 'Failed to load events' })} onRetry={load} />
+  }
+  if (subEvents.length === 0) {
+    return (
+      <div className="flex flex-col items-center justify-center py-12 text-center text-muted-foreground">
+        <Layers className="h-8 w-8 mb-2 opacity-40" />
+        <p className="text-sm">{t('events.noSubEvents', { defaultValue: 'No sub-events for this event.' })}</p>
+      </div>
+    )
+  }
+  return (
+    <div data-testid="event-sub-events-list" className="space-y-2">
+      {subEvents.map(rec => <SubEventCard key={rec.id} record={rec} />)}
+    </div>
+  )
+}
+
+// --- Event Linked Cases Tab ---
+
+function EventLinkedCasesTab({ eventId, hubId, entityTypes }: {
+  eventId: string
+  hubId: string
+  entityTypes: ReadonlyMap<string, EntityTypeDefinition>
+}) {
+  const { t } = useTranslation()
+  const { linkedCases, loading, failed, load } = useEventChildren(eventId, hubId, entityTypes)
+  const [showLinkDialog, setShowLinkDialog] = useState(false)
 
   return (
     <div className="space-y-3">
@@ -225,6 +302,8 @@ function EventLinkedCasesTab({ eventId, hubId }: { eventId: string; hubId: strin
         <div className="flex items-center justify-center py-12">
           <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
         </div>
+      ) : failed ? (
+        <LoadFailed message={t('cases.loadError', { defaultValue: 'Failed to load cases' })} onRetry={load} />
       ) : linkedCases.length === 0 ? (
         <div className="flex flex-col items-center justify-center py-12 text-center text-muted-foreground">
           <ClipboardList className="h-8 w-8 mb-2 opacity-40" />
@@ -265,24 +344,25 @@ function EventLinkedCasesTab({ eventId, hubId }: { eventId: string; hubId: strin
 
 // --- Event Linked Reports Tab ---
 
-function EventLinkedReportsTab({ eventId }: { eventId: string }) {
+function EventLinkedReportsTab({ eventId, hubId }: { eventId: string; hubId: string }) {
   const { t } = useTranslation()
-  const { toast } = useToast()
   const [links, setLinks] = useState<EventReportLink[]>([])
   const [loading, setLoading] = useState(true)
+  const [failed, setFailed] = useState(false)
   const [showLinkDialog, setShowLinkDialog] = useState(false)
 
   const load = useCallback(async () => {
     setLoading(true)
+    setFailed(false)
     try {
-      const res = await listEventLinkedReports(eventId)
+      const res = await listEventLinkedReports(eventId, hubId)
       setLinks(res.links)
     } catch {
-      toast(t('common.error'), 'error')
+      setFailed(true)
     } finally {
       setLoading(false)
     }
-  }, [eventId, t, toast])
+  }, [eventId, hubId])
 
   useEffect(() => { load() }, [load])
 
@@ -308,6 +388,8 @@ function EventLinkedReportsTab({ eventId }: { eventId: string }) {
         <div className="flex items-center justify-center py-12">
           <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
         </div>
+      ) : failed ? (
+        <LoadFailed message={t('reports.loadError', { defaultValue: 'Failed to load reports' })} onRetry={load} />
       ) : links.length === 0 ? (
         <div className="flex flex-col items-center justify-center py-12 text-center text-muted-foreground">
           <FileText className="h-8 w-8 mb-2 opacity-40" />

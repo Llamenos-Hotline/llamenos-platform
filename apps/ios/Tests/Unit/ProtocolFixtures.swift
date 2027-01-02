@@ -7,11 +7,16 @@ import Foundation
 /// every field the server always sends — a trimmed body fails to decode.
 enum ProtocolFixtures {
     /// One entity type as `GET /api/settings/cms/entity-types` returns it.
-    static func entityTypeJSON(id: String, name: String, category: String) -> String {
+    static func entityTypeJSON(
+        id: String,
+        name: String,
+        category: String,
+        statuses: String = #"[{"label":"Open","order":0,"value":"open"}]"#
+    ) -> String {
         """
         {"id":"\(id)","hubId":"hub-1","name":"\(name)","label":"\(name.capitalized)",\
         "labelPlural":"\(name.capitalized)s","description":"","category":"\(category)",\
-        "fields":[],"statuses":[{"label":"Open","order":0,"value":"open"}],\
+        "fields":[],"statuses":\(statuses),\
         "defaultStatus":"open","closedStatuses":[],"piiFields":[],"requiredSpecializations":[],\
         "defaultAccessLevel":"hub","allowSubRecords":false,"allowFileAttachments":false,\
         "allowInteractionLinks":false,"autoAssign":false,"autoAssignThreshold":0,\
@@ -26,5 +31,4 @@ enum ProtocolFixtures {
     }
 
     static let emptyRecordList = #"{"records":[],"total":0,"page":1,"limit":50,"hasMore":false}"#
-    static let emptyEventList = #"{"events":[],"total":0,"page":1,"limit":50,"hasMore":false}"#
 }

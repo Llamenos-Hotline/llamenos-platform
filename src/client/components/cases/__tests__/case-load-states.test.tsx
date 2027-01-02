@@ -174,6 +174,7 @@ describe('the open tab', () => {
     render(createElement(QueryClientProvider, { client }, createElement(CaseDetail, {
       record: record('rec-1', HUB_A) as never,
       entityType: entityType as never,
+      entityTypes: new Map(),
       onStatusChange: () => {},
       onBack: () => {},
     })))
