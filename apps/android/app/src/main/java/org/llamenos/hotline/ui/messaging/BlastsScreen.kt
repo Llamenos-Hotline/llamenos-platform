@@ -63,6 +63,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import org.llamenos.hotline.R
+import org.llamenos.protocol.BlastResponse
+import org.llamenos.protocol.BlastStatus
 import java.time.Instant
 import java.time.LocalDateTime
 import java.time.LocalTime
@@ -87,9 +89,11 @@ fun BlastsScreen(
 ) {
     val uiState by viewModel.uiState.collectAsState()
 
+    val failure = uiState.errorRes?.let { stringResource(it) } ?: uiState.error
     if (uiState.showCreateDialog) {
         CreateBlastDialog(
             isSaving = uiState.isSaving,
+            failure = failure,
             onDismiss = { viewModel.dismissCreateDialog() },
             onCreate = { name, message, channels, sendNow, scheduledAt ->
                 viewModel.createBlast(name, message, channels, sendNow, scheduledAt)
@@ -199,7 +203,7 @@ fun BlastsScreen(
                 }
             }
 
-            if (uiState.error != null) {
+            if (failure != null) {
                 Card(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -210,7 +214,7 @@ fun BlastsScreen(
                     ),
                 ) {
                     Text(
-                        text = uiState.error ?: "",
+                        text = failure,
                         modifier = Modifier.padding(16.dp),
                         color = MaterialTheme.colorScheme.onErrorContainer,
                     )
@@ -221,13 +225,12 @@ fun BlastsScreen(
 }
 
 @Composable
-private fun blastStatusLabel(status: String): String = when (status) {
-    "draft" -> stringResource(R.string.blasts_status_draft)
-    "scheduled" -> stringResource(R.string.blasts_status_scheduled)
-    "sending" -> stringResource(R.string.blasts_status_sending)
-    "sent" -> stringResource(R.string.blasts_status_sent)
-    "cancelled" -> stringResource(R.string.blasts_status_cancelled)
-    else -> status
+private fun blastStatusLabel(status: BlastStatus): String = when (status) {
+    BlastStatus.Draft -> stringResource(R.string.blasts_status_draft)
+    BlastStatus.Scheduled -> stringResource(R.string.blasts_status_scheduled)
+    BlastStatus.Sending -> stringResource(R.string.blasts_status_sending)
+    BlastStatus.Sent -> stringResource(R.string.blasts_status_sent)
+    BlastStatus.Cancelled -> stringResource(R.string.blasts_status_cancelled)
 }
 
 @Composable
@@ -254,7 +257,7 @@ private fun defaultScheduleTime(): LocalDateTime =
 
 @Composable
 private fun BlastCard(
-    blast: BlastItem,
+    blast: BlastResponse,
     sendEnabled: Boolean,
     onSend: () -> Unit,
     modifier: Modifier = Modifier,
@@ -289,7 +292,7 @@ private fun BlastCard(
                     modifier = Modifier.testTag("blast-message-${blast.id}"),
                 )
                 blast.scheduledAt?.let { scheduledAt ->
-                    if (blast.status == "scheduled") {
+                    if (blast.status == BlastStatus.Scheduled) {
                         Text(
                             text = stringResource(R.string.blasts_scheduled_at, formatBlastInstant(scheduledAt)),
                             style = MaterialTheme.typography.bodySmall,
@@ -302,9 +305,9 @@ private fun BlastCard(
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     Badge(
                         containerColor = when (blast.status) {
-                            "sent" -> MaterialTheme.colorScheme.primary
-                            "scheduled" -> MaterialTheme.colorScheme.tertiary
-                            "cancelled" -> MaterialTheme.colorScheme.error
+                            BlastStatus.Sent -> MaterialTheme.colorScheme.primary
+                            BlastStatus.Scheduled -> MaterialTheme.colorScheme.tertiary
+                            BlastStatus.Cancelled -> MaterialTheme.colorScheme.error
                             else -> MaterialTheme.colorScheme.outline
                         },
                         modifier = Modifier.testTag("blast-status-${blast.id}"),
@@ -332,7 +335,7 @@ private fun BlastCard(
             }
 
             when (blast.status) {
-                "draft" -> IconButton(
+                BlastStatus.Draft -> IconButton(
                     onClick = onSend,
                     enabled = sendEnabled,
                     modifier = Modifier.testTag("blast-send-${blast.id}"),
@@ -342,7 +345,7 @@ private fun BlastCard(
                         contentDescription = stringResource(R.string.blasts_send_now),
                     )
                 }
-                "sent" -> Icon(
+                BlastStatus.Sent -> Icon(
                     imageVector = Icons.Filled.CheckCircle,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.primary,
@@ -350,12 +353,13 @@ private fun BlastCard(
                         .size(20.dp)
                         .testTag("blast-delivery-${blast.id}"),
                 )
-                "scheduled" -> Icon(
+                BlastStatus.Scheduled -> Icon(
                     imageVector = Icons.Filled.Schedule,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.tertiary,
                     modifier = Modifier.size(20.dp),
                 )
+                BlastStatus.Sending, BlastStatus.Cancelled -> Unit
             }
         }
     }
@@ -369,6 +373,7 @@ private fun BlastCard(
 @Composable
 private fun CreateBlastDialog(
     isSaving: Boolean,
+    failure: String?,
     onDismiss: () -> Unit,
     onCreate: (name: String, message: String, channels: List<String>, sendNow: Boolean, scheduledAt: Instant?) -> Unit,
 ) {
@@ -479,6 +484,16 @@ private fun CreateBlastDialog(
 
                 scheduleTime?.let { time ->
                     BlastSchedulePicker(time = time, onChange = { scheduleTime = it })
+                }
+
+                // The dialog covers the screen's own message.
+                failure?.let {
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        text = it,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.testTag("blast-create-error"),
+                    )
                 }
             }
         },

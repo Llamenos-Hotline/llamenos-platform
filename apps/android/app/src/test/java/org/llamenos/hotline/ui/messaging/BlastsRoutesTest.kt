@@ -1,7 +1,10 @@
 package org.llamenos.hotline.ui.messaging
 
+import io.mockk.every
+import io.mockk.mockk
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
@@ -12,8 +15,12 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import okhttp3.OkHttpClient
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.SocketPolicy
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -22,7 +29,14 @@ import org.junit.Test
 import org.llamenos.hotline.MountedRoutes
 import org.llamenos.hotline.MountedRoutes.Companion.json
 import org.llamenos.hotline.MountedRoutes.Route
+import org.llamenos.hotline.InMemoryKeyValueStore
 import org.llamenos.hotline.MountedServer
+import org.llamenos.hotline.R
+import org.llamenos.hotline.api.NetworkMonitor
+import org.llamenos.hotline.api.RetryInterceptor
+import org.llamenos.hotline.service.OfflineQueue
+import org.llamenos.hotline.signedInAs
+import org.llamenos.protocol.BlastStatus
 import java.time.Instant
 
 /**
@@ -48,6 +62,16 @@ class BlastsRoutesTest {
 
     /** What the fake server holds, shaped exactly as `blastResponseSchema`. */
     private val stored = mutableListOf<JsonObject>()
+
+    /** Do what is asked on a path ending so, then drop the connection instead of answering. */
+    private var losesAnswerTo: String? = null
+
+    private fun answer(call: MountedRoutes.Call, response: MockResponse): MockResponse =
+        if (losesAnswerTo?.let { call.request.path.orEmpty().endsWith(it) } == true) {
+            MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST)
+        } else {
+            response
+        }
 
     private fun blastRow(id: String, name: String, body: JsonObject, channels: String, status: String): JsonObject =
         Json.parseToJsonElement(
@@ -76,17 +100,20 @@ class BlastsRoutesTest {
                     JsonObject(row + ("scheduledAt" to at))
                 }
                 stored += row
-                json("""{"blast":$row}""", code = 201)
+                answer(call, json("""{"blast":$row}""", code = 201))
             },
             Route("POST", "/api/hubs/:hubId/blasts/:id/send") { call ->
                 val index = stored.indexOfFirst { it.getValue("id").jsonPrimitive.content == call.params.getValue("id") }
                 if (index < 0) return@Route json("""{"error":"Blast not found"}""", code = 404)
                 val sent = JsonObject(stored[index] + ("status" to Json.parseToJsonElement("\"sending\"")))
                 stored[index] = sent
-                json("""{"blast":$sent}""")
+                answer(call, json("""{"blast":$sent}"""))
             },
         )
         server = MountedServer(routes)
+        // The app's own retry rules: the server drops a pooled connection below, which is when
+        // OkHttp would send a write a second time by itself.
+        server.apiService.client = OkHttpClient.Builder().addInterceptor(RetryInterceptor()).build()
     }
 
     @After
@@ -115,7 +142,7 @@ class BlastsRoutesTest {
         val blast = state.blasts.single()
         assertEquals("Multi-language", blast.name)
         assertEquals("Hola", blast.messagePreview)
-        assertEquals("sent", blast.status)
+        assertEquals(BlastStatus.Sent, blast.status)
         assertTrue(routes.seen().contains("GET /api/hubs/hub-a/blasts"))
     }
 
@@ -138,7 +165,7 @@ class BlastsRoutesTest {
         val listed = state.blasts.single()
         assertEquals("Shift update", listed.name)
         assertEquals("Evening shift starts at 6", listed.messagePreview)
-        assertEquals("sending", listed.status)
+        assertEquals(BlastStatus.Sending, listed.status)
     }
 
     @Test
@@ -150,12 +177,12 @@ class BlastsRoutesTest {
         advanceUntilIdle()
 
         assertTrue(routes.seen().none { it.endsWith("/send") })
-        assertEquals("draft", vm.uiState.value.blasts.single().status)
+        assertEquals(BlastStatus.Draft, vm.uiState.value.blasts.single().status)
 
         vm.sendBlast("blast-1")
         advanceUntilIdle()
 
-        assertEquals("sending", vm.uiState.value.blasts.single().status)
+        assertEquals(BlastStatus.Sending, vm.uiState.value.blasts.single().status)
     }
 
     @Test
@@ -174,7 +201,7 @@ class BlastsRoutesTest {
         val state = vm.uiState.value
         assertNull(state.error)
         val listed = state.blasts.single()
-        assertEquals("scheduled", listed.status)
+        assertEquals(BlastStatus.Scheduled, listed.status)
         assertEquals("2031-03-04T15:00:00Z", listed.scheduledAt)
     }
 
@@ -199,5 +226,73 @@ class BlastsRoutesTest {
         advanceUntilIdle()
 
         assertNotNull(vm.uiState.value.error)
+    }
+
+    /** The queue a write the network drops would go to, were it one that may be replayed. */
+    private fun withOfflineQueue(): OfflineQueue {
+        val monitor = mockk<NetworkMonitor> { every { isOnline } returns MutableStateFlow(false) }
+        return OfflineQueue(InMemoryKeyValueStore(), monitor, signedInAs("identity-a"))
+            .also { server.apiService.offlineQueue = it }
+    }
+
+    @Test
+    fun `a send whose answer is lost is not queued, and is said to be unknown`() = runTest {
+        val queue = withOfflineQueue()
+        val vm = newViewModel()
+        advanceUntilIdle()
+        losesAnswerTo = "/send"
+
+        vm.createBlast("Now", "Right away", listOf("sms"), sendNow = true)
+        advanceUntilIdle()
+
+        assertEquals(0, queue.pendingCount.value)
+        assertEquals(R.string.blast_outcome_unknown, vm.uiState.value.errorRes)
+        assertEquals("the list was read again", BlastStatus.Sending, vm.uiState.value.blasts.single().status)
+        assertEquals(1, routes.seen().count { it.endsWith("/send") })
+    }
+
+    @Test
+    fun `a scheduled create whose answer is lost is not queued, and is said to be unknown`() = runTest {
+        val queue = withOfflineQueue()
+        val vm = newViewModel()
+        advanceUntilIdle()
+        vm.showCreateDialog()
+        losesAnswerTo = "/blasts"
+
+        vm.createBlast("Later", "See you then", listOf("sms"), sendNow = false, scheduledAt = Instant.parse("2031-03-04T15:00:00Z"))
+        advanceUntilIdle()
+
+        assertEquals(0, queue.pendingCount.value)
+        assertEquals(R.string.blast_outcome_unknown, vm.uiState.value.errorRes)
+        assertEquals("the list was read again", BlastStatus.Scheduled, vm.uiState.value.blasts.single().status)
+        assertEquals(1, routes.seen().count { it == "POST /api/hubs/hub-a/blasts" })
+        assertFalse("the filled-in form would invite a second copy", vm.uiState.value.showCreateDialog)
+    }
+
+    @Test
+    fun `a create that sends nothing keeps the dialog open when its answer is lost`() = runTest {
+        val vm = newViewModel()
+        advanceUntilIdle()
+        vm.showCreateDialog()
+        losesAnswerTo = "/blasts"
+
+        vm.createBlast("Draft", "Not yet", listOf("sms"), sendNow = false)
+        advanceUntilIdle()
+
+        assertNotNull(vm.uiState.value.error)
+        assertTrue(vm.uiState.value.showCreateDialog)
+    }
+
+    @Test
+    fun `switching hubs closes the create dialog, so its blast cannot go to the other hub`() = runTest {
+        val vm = newViewModel()
+        advanceUntilIdle()
+        vm.showCreateDialog()
+        assertTrue(vm.uiState.value.showCreateDialog)
+
+        server.hubFlow.value = "hub-b"
+        advanceUntilIdle()
+
+        assertFalse(vm.uiState.value.showCreateDialog)
     }
 }

@@ -2876,11 +2876,19 @@
     "namePlaceholder": "Blast name",
     "noContent": "No message content",
     "progressLabel": "Delivery Progress",
-    "recipientCount": "{{count}} recipients",
+    "recipientCount": "{{count}} wergir",
     "retryFailed": "Retry Failed",
     "retryingAll": "Retrying all failed...",
     "scheduleDate": "Send at",
-    "statPaused": "Paused"
+    "statPaused": "Paused",
+    "sendConfirmTitle": "Vê peyama komî niha bişînin?",
+    "outcomeUnknown": "Server bersiv neda, ji ber vê yekê dibe ku çêbûbe an jî çênebûbe. Berî ku dîsa biceribînin lîsteyê kontrol bikin.",
+    "scheduleConfirmMessage": "{{hub}}: niha {{audience}} bi {{channels}}. Şandin di {{date}} de dest pê dike.",
+    "scheduleConfirmTitle": "Vê peyama komî plan bikin?",
+    "sendConfirmMessage": "{{hub}}: {{audience}} bi {{channels}}. Gava hûn piştrast bikin şandin dest pê dike.",
+    "notSentDraftKept": "Wek reşnivîs hate tomarkirin lê nehate şandin. {{reason}}",
+    "errorDailyLimit": "Ev navend gihîştiye sînorê peyamên komî yên îro. Sibê dîsa biceribînin an sînor di mîhengan de bilind bikin.",
+    "errorSchedulePast": "Ew dem derbas bûye. Demeke paştir hilbijêrin."
   },
   "erasure": {
     "admin": {

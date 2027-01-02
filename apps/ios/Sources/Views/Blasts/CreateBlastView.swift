@@ -5,6 +5,7 @@ import SwiftUI
 struct CreateBlastView: View {
     @Environment(\.dismiss) private var dismiss
     @Bindable var viewModel: BlastsViewModel
+    let canSchedule: Bool
 
     @State private var name: String = ""
     @State private var message: String = ""
@@ -20,13 +21,17 @@ struct CreateBlastView: View {
             && (smsEnabled || whatsappEnabled || signalEnabled)
     }
 
-    private var selectedChannels: [String] {
-        var channels: [String] = []
-        if smsEnabled { channels.append("sms") }
-        if whatsappEnabled { channels.append("whatsapp") }
-        if signalEnabled { channels.append("signal") }
+    private var selectedChannels: [ChannelEnum] {
+        var channels: [ChannelEnum] = []
+        if smsEnabled { channels.append(.sms) }
+        if whatsappEnabled { channels.append(.whatsapp) }
+        if signalEnabled { channels.append(.signal) }
         return channels
     }
+
+    private var trimmedName: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    private var trimmedMessage: String { message.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     var body: some View {
         NavigationStack {
@@ -84,14 +89,17 @@ struct CreateBlastView: View {
 
                 // Actions
                 Section {
+                    if let failure = viewModel.actionError {
+                        BlastFailureBanner(message: failure)
+                    }
+
                     Button {
                         Task {
-                            let success = await viewModel.createBlast(
-                                name: name.trimmingCharacters(in: .whitespacesAndNewlines),
-                                message: message.trimmingCharacters(in: .whitespacesAndNewlines),
+                            await viewModel.requestSend(
+                                name: trimmedName,
+                                message: trimmedMessage,
                                 channels: selectedChannels
                             )
-                            if success { dismiss() }
                         }
                     } label: {
                         Label(
@@ -103,34 +111,30 @@ struct CreateBlastView: View {
                     .disabled(!isFormValid || viewModel.isSending)
                     .accessibilityIdentifier("blast-send-button")
 
-                    Button {
-                        showSchedulePicker.toggle()
-                    } label: {
-                        Label(
-                            showSchedulePicker
-                                ? NSLocalizedString("blast_hide_schedule", comment: "Hide Schedule")
-                                : NSLocalizedString("blast_schedule", comment: "Schedule for Later"),
-                            systemImage: "clock.fill"
-                        )
-                        .frame(maxWidth: .infinity)
+                    if canSchedule {
+                        Button {
+                            showSchedulePicker.toggle()
+                        } label: {
+                            Label(
+                                showSchedulePicker
+                                    ? NSLocalizedString("blast_hide_schedule", comment: "Hide Schedule")
+                                    : NSLocalizedString("blast_schedule", comment: "Schedule for Later"),
+                                systemImage: "clock.fill"
+                            )
+                            .frame(maxWidth: .infinity)
+                        }
+                        .accessibilityIdentifier("blast-schedule-button")
                     }
-                    .accessibilityIdentifier("blast-schedule-button")
 
                     if showSchedulePicker {
                         Button {
                             Task {
-                                let success = await viewModel.createBlast(
-                                    name: name.trimmingCharacters(in: .whitespacesAndNewlines),
-                                    message: message.trimmingCharacters(in: .whitespacesAndNewlines),
-                                    channels: selectedChannels
+                                await viewModel.requestSend(
+                                    name: trimmedName,
+                                    message: trimmedMessage,
+                                    channels: selectedChannels,
+                                    scheduledAt: scheduledDate
                                 )
-                                if success {
-                                    // Schedule the created blast
-                                    if let blast = viewModel.blasts.first(where: { $0.name == name.trimmingCharacters(in: .whitespacesAndNewlines) }) {
-                                        await viewModel.scheduleBlast(id: blast.id, at: scheduledDate)
-                                    }
-                                    dismiss()
-                                }
                             }
                         } label: {
                             Label(
@@ -155,5 +159,6 @@ struct CreateBlastView: View {
                 }
             }
         }
+        .blastSendConfirmationAlert(viewModel, isActive: true)
     }
 }

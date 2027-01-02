@@ -9,36 +9,48 @@ struct BlastsView: View {
     var body: some View {
         let vm = resolvedViewModel
 
-        ZStack {
-            if vm.isLoading && vm.blasts.isEmpty {
-                loadingState
-            } else if let error = vm.errorMessage, vm.blasts.isEmpty {
-                errorState(error, vm: vm)
-            } else if vm.blasts.isEmpty {
-                emptyState(vm: vm)
-            } else {
-                blastsList(vm: vm)
+        VStack(spacing: 0) {
+            // A failed action, or a failed re-read of a list that still shows what it held.
+            if let failure = vm.actionError ?? (vm.blasts.isEmpty ? nil : vm.errorMessage) {
+                BlastFailureBanner(message: failure)
             }
+
+            ZStack {
+                if vm.isLoading && vm.blasts.isEmpty {
+                    loadingState
+                } else if let error = vm.errorMessage, vm.blasts.isEmpty {
+                    errorState(error, vm: vm)
+                } else if vm.blasts.isEmpty {
+                    emptyState(vm: vm)
+                } else {
+                    blastsList(vm: vm)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .navigationTitle(NSLocalizedString("blasts_title", comment: "Message Blasts"))
         .navigationBarTitleDisplayMode(.large)
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
-                Button {
-                    vm.showCreateSheet = true
-                } label: {
-                    Image(systemName: "plus.circle.fill")
-                        .font(.brand(.body))
+                if canSend {
+                    Button {
+                        vm.openCreateSheet()
+                    } label: {
+                        Image(systemName: "plus.circle.fill")
+                            .font(.brand(.body))
+                    }
+                    .accessibilityIdentifier("create-blast-button")
                 }
-                .accessibilityIdentifier("create-blast-button")
             }
         }
         .sheet(isPresented: Binding(
             get: { vm.showCreateSheet },
-            set: { vm.showCreateSheet = $0 }
+            set: { if !$0 { vm.closeCreateSheet() } }
         )) {
-            CreateBlastView(viewModel: vm)
+            CreateBlastView(viewModel: vm, canSchedule: appState.hasPermission("blasts:schedule"))
         }
+        // The sheet presents its own copy while it is up.
+        .blastSendConfirmationAlert(vm, isActive: !vm.showCreateSheet)
         .refreshable {
             await vm.refresh()
         }
@@ -46,6 +58,8 @@ struct BlastsView: View {
             await vm.refresh()
         }
     }
+
+    private var canSend: Bool { appState.hasPermission("blasts:send") }
 
     // MARK: - Blasts List
 
@@ -58,31 +72,36 @@ struct BlastsView: View {
                     HStack(spacing: 16) {
                         statBadge(
                             label: NSLocalizedString("blast_stat_active", comment: "Active"),
-                            count: stats.active,
-                            color: .statusActive
+                            count: Int(stats.byStatus["active"] ?? 0),
+                            color: .statusActive,
+                            identifier: "blast-stat-active"
                         )
                         statBadge(
                             label: NSLocalizedString("blast_stat_total", comment: "Total"),
-                            count: stats.total,
-                            color: Color.brandPrimary
+                            count: Int(stats.total),
+                            color: Color.brandPrimary,
+                            identifier: "blast-stat-total"
                         )
                         statBadge(
                             label: NSLocalizedString("blast_stat_paused", comment: "Paused"),
-                            count: stats.paused,
-                            color: Color.brandAccent
+                            count: Int(stats.byStatus["paused"] ?? 0),
+                            color: Color.brandAccent,
+                            identifier: "blast-stat-paused"
                         )
                     }
                     .frame(maxWidth: .infinity)
+                    .accessibilityElement(children: .contain)
+                    .accessibilityIdentifier("blast-subscriber-stats")
                 }
-                .accessibilityIdentifier("blast-subscriber-stats")
             }
 
             // Blasts
             Section {
                 ForEach(vm.blasts) { blast in
-                    BlastRowView(blast: blast, onSend: {
-                        Task { await vm.sendBlast(id: blast.id) }
+                    BlastRowView(blast: blast, canSend: canSend, isSending: vm.isSending, onSend: {
+                        Task { await vm.requestSend(draft: blast) }
                     })
+                    .accessibilityElement(children: .contain)
                     .accessibilityIdentifier("blast-row-\(blast.id)")
                 }
             }
@@ -106,13 +125,15 @@ struct BlastsView: View {
                 comment: "Create a message blast to reach all subscribers at once."
             ))
         } actions: {
-            Button {
-                vm.showCreateSheet = true
-            } label: {
-                Text(NSLocalizedString("blasts_create_first", comment: "Create First Blast"))
+            if canSend {
+                Button {
+                    vm.openCreateSheet()
+                } label: {
+                    Text(NSLocalizedString("blasts_create_first", comment: "Create First Blast"))
+                }
+                .buttonStyle(.bordered)
+                .accessibilityIdentifier("create-first-blast")
             }
-            .buttonStyle(.bordered)
-            .accessibilityIdentifier("create-first-blast")
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("blasts-empty-state")
@@ -157,7 +178,7 @@ struct BlastsView: View {
     // MARK: - Stat Badge
 
     @ViewBuilder
-    private func statBadge(label: String, count: Int, color: Color) -> some View {
+    private func statBadge(label: String, count: Int, color: Color, identifier: String) -> some View {
         VStack(spacing: 4) {
             Text("\(count)")
                 .font(.brand(.title3))
@@ -168,13 +189,18 @@ struct BlastsView: View {
                 .foregroundStyle(.secondary)
         }
         .frame(maxWidth: .infinity)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier(identifier)
     }
 
     // MARK: - ViewModel Resolution
 
     private var resolvedViewModel: BlastsViewModel {
         if let existing = viewModelBox.value { return existing }
-        let vm = BlastsViewModel(apiService: appState.apiService)
+        let membership = appState.hubMembershipService
+        let vm = BlastsViewModel(apiService: appState.apiService) { hubId in
+            membership.memberHubs.first { $0.id == hubId }?.name
+        }
         viewModelBox.value = vm
         return vm
     }
@@ -183,7 +209,9 @@ struct BlastsView: View {
 // MARK: - BlastRowView
 
 struct BlastRowView: View {
-    let blast: AppBlast
+    let blast: BlastResponse
+    let canSend: Bool
+    let isSending: Bool
     let onSend: () -> Void
 
     var body: some View {
@@ -196,7 +224,9 @@ struct BlastRowView: View {
 
                 Spacer()
 
-                statusBadge(blast.statusEnum)
+                statusBadge(blast.status)
+                    .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier("blast-status-\(blast.id)")
             }
 
             // Message preview
@@ -208,7 +238,7 @@ struct BlastRowView: View {
             // Channels + date
             HStack(spacing: 8) {
                 ForEach(blast.targetChannels, id: \.self) { channel in
-                    Text(channel)
+                    Text(ChannelEnum(rawValue: channel)?.displayName ?? channel)
                         .font(.brand(.caption))
                         .fontWeight(.medium)
                         .foregroundStyle(Color.brandAccent)
@@ -226,8 +256,19 @@ struct BlastRowView: View {
                 }
             }
 
+            if blast.status == .scheduled, let at = blast.scheduledAt.flatMap(DateFormatting.parseISO) {
+                Text(L10n.format(
+                    "blasts_scheduled_at",
+                    comment: "Scheduled for a date and time",
+                    at.formatted(date: .abbreviated, time: .shortened)
+                ))
+                .font(.brand(.footnote))
+                .foregroundStyle(.secondary)
+                .accessibilityIdentifier("blast-scheduled-at-\(blast.id)")
+            }
+
             // Send button for drafts
-            if blast.statusEnum == .draft {
+            if blast.status == .draft && canSend {
                 Button {
                     onSend()
                 } label: {
@@ -239,6 +280,7 @@ struct BlastRowView: View {
                 }
                 .buttonStyle(.bordered)
                 .tint(.brandPrimary)
+                .disabled(isSending)
                 .accessibilityIdentifier("send-blast-\(blast.id)")
             }
         }
@@ -246,7 +288,7 @@ struct BlastRowView: View {
     }
 
     @ViewBuilder
-    private func statusBadge(_ status: SharedBlastListResponseStatus) -> some View {
+    private func statusBadge(_ status: BlastStatus) -> some View {
         HStack(spacing: 4) {
             Image(systemName: status.icon)
                 .font(.brand(.caption))
@@ -259,5 +301,47 @@ struct BlastRowView: View {
         .padding(.vertical, 2)
         .background(Capsule().fill(status.color.opacity(0.12)))
     }
+}
 
+// MARK: - BlastFailureBanner
+
+/// Why something did not happen, above whatever the screen still shows.
+struct BlastFailureBanner: View {
+    let message: String
+
+    var body: some View {
+        Label(message, systemImage: "exclamationmark.triangle")
+            .font(.brand(.footnote))
+            .foregroundStyle(Color.brandDestructive)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("blast-action-error")
+    }
+}
+
+// MARK: - Send confirmation
+
+extension View {
+    /// Asks before anything is sent or scheduled, naming the hub and how many it reaches.
+    func blastSendConfirmationAlert(_ viewModel: BlastsViewModel, isActive: Bool) -> some View {
+        alert(
+            viewModel.confirmation?.title ?? "",
+            isPresented: Binding(
+                get: { isActive && viewModel.confirmation != nil },
+                set: { if !$0 { viewModel.cancelSend() } }
+            ),
+            presenting: viewModel.confirmation
+        ) { pending in
+            Button(pending.confirmLabel) {
+                Task { await viewModel.confirmSend(pending) }
+            }
+            Button(NSLocalizedString("cancel", comment: "Cancel"), role: .cancel) {
+                viewModel.cancelSend()
+            }
+        } message: { pending in
+            Text(pending.message)
+        }
+    }
 }

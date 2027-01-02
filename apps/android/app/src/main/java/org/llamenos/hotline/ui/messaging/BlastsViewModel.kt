@@ -1,5 +1,6 @@
 package org.llamenos.hotline.ui.messaging
 
+import androidx.annotation.StringRes
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -12,66 +13,30 @@ import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
+import org.llamenos.hotline.R
+import org.llamenos.hotline.api.ApiException
 import org.llamenos.hotline.api.ApiService
 import org.llamenos.hotline.hub.ActiveHubState
+import org.llamenos.protocol.BlastContentResponseValue
+import org.llamenos.protocol.BlastEnvelopeResponse
+import org.llamenos.protocol.BlastListResponse
+import org.llamenos.protocol.BlastResponse
+import java.io.IOException
 import java.time.Instant
 import javax.inject.Inject
 
 /**
- * Per-status delivery counts the server attaches to a blast (`blastResponseSchema.stats`).
+ * The text a blast list shows: the single-language body, or the first language's body.
+ * `content` is `{body, mediaUrl?}` or `{<lang>: {body, mediaUrl?}}`, which codegen types as
+ * one map whose values are either shape.
  */
-@Serializable
-data class BlastStats(
-    val totalRecipients: Int = 0,
-    val sent: Int = 0,
-    val delivered: Int = 0,
-    val failed: Int = 0,
-    val optedOut: Int = 0,
-)
+val BlastResponse.messagePreview: String
+    get() = (content["body"] as? BlastContentResponseValue.StringValue)?.value
+        ?: content.values.firstNotNullOfOrNull {
+            (it as? BlastContentResponseValue.BlastContentResponseClassValue)?.value?.body
+        }.orEmpty()
 
-/**
- * One blast, as `GET /api/hubs/:hubId/blasts` returns it (`blastResponseSchema`).
- *
- * Hand-decoded rather than the generated `org.llamenos.protocol.Blast`: `content` is a
- * union — `{body, mediaUrl?}` for one language, or `{<lang>: {body, mediaUrl?}}` — and
- * quicktype emits it as a sealed class with no serializer, which cannot decode either
- * shape. It is kept as raw JSON here and read by [messagePreview].
- */
-@Serializable
-data class BlastItem(
-    val id: String,
-    val name: String,
-    val content: JsonObject,
-    val status: String,
-    val targetChannels: List<String> = emptyList(),
-    val createdAt: String = "",
-    val scheduledAt: String? = null,
-    val sentAt: String? = null,
-    val stats: BlastStats? = null,
-) {
-    /** The single-language body, or the first language's body for multi-language content. */
-    val messagePreview: String
-        get() {
-            content.bodyText()?.let { return it }
-            return content.values.firstNotNullOfOrNull { (it as? JsonObject)?.bodyText() }.orEmpty()
-        }
-
-    val recipientCount: Int get() = stats?.totalRecipients ?: 0
-
-    private fun JsonObject.bodyText(): String? = (this["body"] as? JsonPrimitive)?.takeIf { it.isString }?.content
-}
-
-@Serializable
-data class BlastsListResponse(
-    val blasts: List<BlastItem>,
-    val total: Int = 0,
-)
-
-/** `{ blast }` — what create, send, schedule and cancel all return. */
-@Serializable
-data class BlastEnvelope(val blast: BlastItem)
+val BlastResponse.recipientCount: Int get() = stats?.totalRecipients?.toInt() ?: 0
 
 /** Single-language blast content (`singleBlastContentSchema`). */
 @Serializable
@@ -94,10 +59,12 @@ data class CreateBlastRequest(
 val BLAST_CHANNELS: List<String> = listOf("sms", "whatsapp", "signal")
 
 data class BlastsUiState(
-    val blasts: List<BlastItem> = emptyList(),
+    val blasts: List<BlastResponse> = emptyList(),
     val isLoading: Boolean = false,
     val isSaving: Boolean = false,
     val error: String? = null,
+    /** Shown instead of [error]: nobody knows whether the last write was done. */
+    @StringRes val errorRes: Int? = null,
     val showCreateDialog: Boolean = false,
 )
 
@@ -120,13 +87,17 @@ class BlastsViewModel @Inject constructor(
     init {
         activeHubState.activeHubId
             .filterNotNull()
-            .onEach { loadBlasts() }
+            .onEach {
+                // A blast composed for one hub must not go to the one browsed next.
+                dismissCreateDialog()
+                loadBlasts()
+            }
             .launchIn(viewModelScope)
     }
 
     fun loadBlasts() {
         viewModelScope.launch {
-            _uiState.update { it.copy(isLoading = true, error = null) }
+            _uiState.update { it.copy(isLoading = true, error = null, errorRes = null) }
             fetchBlasts()
         }
     }
@@ -137,7 +108,7 @@ class BlastsViewModel @Inject constructor(
      */
     private suspend fun fetchBlasts() {
         try {
-            val response = apiService.request<BlastsListResponse>(
+            val response = apiService.request<BlastListResponse>(
                 "GET", apiService.hp("/api/blasts"),
             )
             _uiState.update { it.copy(blasts = response.blasts, isLoading = false) }
@@ -149,7 +120,7 @@ class BlastsViewModel @Inject constructor(
     }
 
     fun showCreateDialog() {
-        _uiState.update { it.copy(showCreateDialog = true) }
+        _uiState.update { it.copy(showCreateDialog = true, error = null, errorRes = null) }
     }
 
     fun dismissCreateDialog() {
@@ -159,8 +130,8 @@ class BlastsViewModel @Inject constructor(
     /**
      * Create a blast as a draft, and — when [sendNow] — send it straight away, or — when
      * [scheduledAt] is given — have the server schedule it for then (it must be in the future;
-     * the server refuses a past time and the blast stays a draft). A failed send leaves the
-     * draft listed, so it can be retried from its card.
+     * the server refuses a past time and creates nothing). A failed send leaves the draft
+     * listed, so it can be retried from its card.
      */
     fun createBlast(
         name: String,
@@ -169,12 +140,16 @@ class BlastsViewModel @Inject constructor(
         sendNow: Boolean,
         scheduledAt: Instant? = null,
     ) {
+        // One hub for both calls, whatever is browsed by the second.
+        val blastsPath = apiService.hp("/api/blasts")
         viewModelScope.launch {
-            _uiState.update { it.copy(isSaving = true, error = null) }
+            _uiState.update { it.copy(isSaving = true, error = null, errorRes = null) }
+            // A plain create sends nothing even if it was stored; a scheduled one goes out.
+            var mayGoOut = scheduledAt != null
             try {
-                val created = apiService.request<BlastEnvelope>(
+                val created = apiService.request<BlastEnvelopeResponse>(
                     "POST",
-                    apiService.hp("/api/blasts"),
+                    blastsPath,
                     CreateBlastRequest(
                         name = name.trim(),
                         content = BlastMessageContent(body = message),
@@ -184,12 +159,11 @@ class BlastsViewModel @Inject constructor(
                 )
                 _uiState.update { it.copy(showCreateDialog = false) }
                 if (sendNow) {
-                    apiService.request<BlastEnvelope>(
-                        "POST", apiService.hp("/api/blasts/${created.blast.id}/send"),
-                    )
+                    mayGoOut = true
+                    apiService.request<BlastEnvelopeResponse>("POST", "$blastsPath/${created.blast.id}/send")
                 }
             } catch (e: Exception) {
-                _uiState.update { it.copy(error = e.message ?: "Failed to create blast") }
+                showFailure(e, mayGoOut, "Failed to create blast")
             }
             fetchBlasts()
             _uiState.update { it.copy(isSaving = false) }
@@ -199,14 +173,27 @@ class BlastsViewModel @Inject constructor(
     /** Send an existing draft. */
     fun sendBlast(id: String) {
         viewModelScope.launch {
-            _uiState.update { it.copy(isSaving = true, error = null) }
+            _uiState.update { it.copy(isSaving = true, error = null, errorRes = null) }
             try {
-                apiService.request<BlastEnvelope>("POST", apiService.hp("/api/blasts/$id/send"))
+                apiService.request<BlastEnvelopeResponse>("POST", apiService.hp("/api/blasts/$id/send"))
             } catch (e: Exception) {
-                _uiState.update { it.copy(error = e.message ?: "Failed to send blast") }
+                showFailure(e, mayGoOut = true, "Failed to send blast")
             }
             fetchBlasts()
             _uiState.update { it.copy(isSaving = false) }
+        }
+    }
+
+    /**
+     * Say why a write failed — or, when the blast [mayGoOut] and its answer was lost or is the
+     * server's own failure, that it may have been done all the same. Then the create dialog
+     * closes too: its filled-in form would invite a second copy of a blast that goes out.
+     */
+    private fun showFailure(e: Exception, mayGoOut: Boolean, fallback: String) {
+        val unanswered = e is IOException || (e is ApiException && (e.code >= 500 || e.code == 408))
+        _uiState.update {
+            if (mayGoOut && unanswered) it.copy(errorRes = R.string.blast_outcome_unknown, showCreateDialog = false)
+            else it.copy(error = e.message ?: fallback)
         }
     }
 }

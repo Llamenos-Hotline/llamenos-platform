@@ -2,7 +2,7 @@ import { createFileRoute } from '@tanstack/react-router'
 import { useTranslation } from 'react-i18next'
 import { useAuth } from '@/lib/auth'
 import { useState, useEffect, useRef, useCallback } from 'react'
-import { listBlasts, deleteBlast, sendBlast, cancelBlast, getBlastStats, getBlastDeliveries, retryAllFailedDeliveries } from '@/lib/api'
+import { isOutcomeUnknown, listBlasts, deleteBlast, sendBlast, cancelBlast, getBlastStats, getBlastDeliveries, retryAllFailedDeliveries } from '@/lib/api'
 import type { Blast, BlastStats, BlastDelivery, BlastDeliveryStatus } from '@/lib/api'
 import { useToast } from '@/lib/toast'
 import { Megaphone, Plus, Send, XCircle, Trash2, Users, Settings2, ChevronDown, ChevronUp, RotateCcw, ExternalLink } from 'lucide-react'
@@ -68,6 +68,7 @@ function BlastsPage() {
     try {
       const res = await listBlasts()
       setBlasts(res.blasts)
+      setSelectedBlast(prev => res.blasts.find(b => b.id === prev?.id) ?? prev)
     } catch {
       toast(t('common.error'), 'error')
     } finally {
@@ -92,8 +93,14 @@ function BlastsPage() {
       setBlasts(prev => prev.map(b => b.id === id ? res.blast : b))
       setSelectedBlast(res.blast)
       toast(t('blasts.sent'), 'success')
-    } catch {
-      toast(t('common.error'), 'error')
+    } catch (err) {
+      if (!isOutcomeUnknown(err)) {
+        toast(t('common.error'), 'error')
+        return
+      }
+      // The answer was lost, not the send: show what the server holds.
+      toast(t('blast.outcomeUnknown'), 'error')
+      await loadBlasts()
     }
   }
 
@@ -222,6 +229,7 @@ function BlastsPage() {
                 setShowComposer(false)
                 setSelectedBlast(blast)
               }}
+              onOutcomeUnknown={loadBlasts}
               onCancel={() => setShowComposer(false)}
             />
           ) : selectedBlast ? (

@@ -288,6 +288,14 @@ const REFERENCED_BY_NAME = new Set([
   // `reportListResponse.conversations` it no longer matched the conversation list's item and
   // quicktype named it a bare `Conversation`; it is `ReportConversation`, its own schema's name.
   'ReportConversation',
+  // #3138 — the blast list, the mutation envelope and the single read all hold
+  // one blast. By name they are one type, `BlastResponse`, which is what the
+  // mobile clients decode.
+  'BlastResponse',
+  'BlastStats',
+  'BlastStatus',
+  'BlastMessage',
+  'BlastContentResponse',
 ])
 
 /**
@@ -1255,9 +1263,6 @@ function stripSwiftConvenienceExtensions(lines: string[]): string {
   // shapes from the local models (iOS app uses the local versions for API decoding).
   // Rename to Protocol-prefixed names so both can coexist in the same Swift module.
 
-  // `BlastStatus` conflicts with local Blast.swift — same enum, local adds icon/color helpers.
-  output = output.replace(/\bBlastStatus\b/g, 'ProtocolBlastStatus')
-
   // `ConversationStatus` conflicts with local Conversation.swift — same cases, local adds displayName.
   output = output.replace(/\bConversationStatus\b/g, 'ProtocolConversationStatus')
 
@@ -1329,6 +1334,55 @@ function assertNoSwiftShadowing(swift: string): void {
       'Name the schema (export it and add it to REFERENCED_BY_NAME) or add a rename above.',
     )
   }
+}
+
+/**
+ * Serializers for the unions of "a string or one object".
+ *
+ * quicktype declares them as sealed classes with no serializer, so kotlinx
+ * cannot read or write them: blast content (`Map<String, …>` of exactly this
+ * union) failed to decode, and Android carried a hand-written blast model
+ * instead (#3138). The JSON kind decides the variant. Other union shapes are
+ * left as they are.
+ */
+export function addKotlinStringOrObjectSerializers(source: string): string {
+  return source.replace(
+    /^@Serializable\nsealed class (\w+) \{\n([\s\S]*?)\n\}$/gm,
+    (declaration: string, name: string, body: string) => {
+      const variants = [...body.matchAll(/class (\w+)\(val value: ([\w<>]+)\)/g)]
+      const text = variants.find(([, , type]) => type === 'String')
+      const object = variants.find(([, , type]) => type !== 'String')
+      if (variants.length !== 2 || !text || !object || /[<>]|^(Boolean|Double|Long)$/.test(object[2])) {
+        return declaration
+      }
+      const serializer = `${name}Serializer`
+      return `@Serializable(with = ${serializer}::class)
+sealed class ${name} {
+${body}
+}
+
+object ${serializer} : KSerializer<${name}> {
+    override val descriptor: SerialDescriptor = JsonElement.serializer().descriptor
+
+    override fun deserialize(decoder: Decoder): ${name} {
+        val input = decoder as JsonDecoder
+        val element = input.decodeJsonElement()
+        return if (element is JsonPrimitive && element.isString) {
+            ${name}.${text[1]}(element.content)
+        } else {
+            ${name}.${object[1]}(input.json.decodeFromJsonElement(${object[2]}.serializer(), element))
+        }
+    }
+
+    override fun serialize(encoder: Encoder, value: ${name}) {
+        when (value) {
+            is ${name}.${text[1]} -> encoder.encodeString(value.value)
+            is ${name}.${object[1]} -> encoder.encodeSerializableValue(${object[2]}.serializer(), value.value)
+        }
+    }
+}`
+    },
+  )
 }
 
 /**
@@ -1493,7 +1547,7 @@ function postProcessKotlin(
 
   // Reorder data class constructor params: fields without defaults before fields with defaults.
   // Kotlin requires non-default params to precede default params in constructors.
-  return reorderKotlinConstructorParams(result.join('\n'))
+  return addKotlinStringOrObjectSerializers(reorderKotlinConstructorParams(result.join('\n')))
 }
 
 /**

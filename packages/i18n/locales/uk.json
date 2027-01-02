@@ -3691,11 +3691,19 @@
     "namePlaceholder": "Blast name",
     "noContent": "No message content",
     "progressLabel": "Delivery Progress",
-    "recipientCount": "{{count}} recipients",
+    "recipientCount": "Отримувачів: {{count}}",
     "retryFailed": "Retry Failed",
     "retryingAll": "Retrying all failed...",
     "scheduleDate": "Send at",
-    "statPaused": "Paused"
+    "statPaused": "Paused",
+    "sendConfirmTitle": "Надіслати цю розсилку зараз?",
+    "outcomeUnknown": "Сервер не відповів, тому невідомо, чи дію виконано. Перевірте список, перш ніж спробувати знову.",
+    "scheduleConfirmMessage": "{{hub}}: зараз {{audience}}, канали: {{channels}}. Надсилання почнеться {{date}}.",
+    "scheduleConfirmTitle": "Запланувати цю розсилку?",
+    "sendConfirmMessage": "{{hub}}: {{audience}}, канали: {{channels}}. Надсилання почнеться одразу після підтвердження.",
+    "notSentDraftKept": "Збережено як чернетку, але не надіслано. {{reason}}",
+    "errorDailyLimit": "Цей центр вичерпав сьогоднішній ліміт розсилок. Спробуйте завтра або збільште ліміт у налаштуваннях розсилок.",
+    "errorSchedulePast": "Цей час уже минув. Виберіть пізніший."
   },
   "erasure": {
     "status": {

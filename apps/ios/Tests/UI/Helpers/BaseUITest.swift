@@ -745,25 +745,35 @@ class BaseUITest: XCTestCase {
         return element.frame.midY >= band.top && element.frame.midY <= band.bottom
     }
 
-    /// Bring `element`, which exists but is outside the band, into it.
+    /// Bring `element`, which exists but a tap cannot reach, to where one can.
+    ///
+    /// Outside the band it is moved just inside. Inside the band and still not hittable, something
+    /// the band does not know about covers it, and the bar's edge is no guide to how far to go: the
+    /// keyboard's prediction bar is drawn above the keys but is not part of the keyboard's frame.
+    /// A blast's Send Now, brought to 40pt above the keys, sat under it, and was then dragged the
+    /// 8pt it was "short" — less than a scroll view takes for a pan — ten times over without moving
+    /// (CI run 53100524577). So a covered element goes to the middle of the band.
     ///
     /// A slow drag rather than a swipe, so the list does not fling past where it was aimed, and
     /// confined to the band itself: a drag that starts on a bar scrolls nothing. A shortfall
     /// larger than the band is covered over several calls.
-    ///
-    /// The element can also be inside the band and still not hittable, under something the band
-    /// does not know about. `shortestDrag` keeps that small correction a scroll.
+    /// No drag is shorter than `shortestDrag`.
     private func bringIntoBand(_ element: XCUIElement) {
         let band = visibleBand()
         let window = app.windows.firstMatch.frame
         let midY = element.frame.midY
-        let wanted = midY < band.top
-            ? band.top - midY + Self.bandMargin
-            : band.bottom - midY - Self.bandMargin
+        let centre = (band.top + band.bottom) / 2
+        let wanted: CGFloat
+        if midY < band.top {
+            wanted = band.top - midY + Self.bandMargin
+        } else if midY > band.bottom {
+            wanted = band.bottom - midY - Self.bandMargin
+        } else {
+            wanted = centre - midY
+        }
         let reach = (band.bottom - band.top) * 0.8
         let distance = min(reach, max(Self.shortestDrag, abs(wanted)))
         let step = wanted < 0 ? -distance : distance
-        let centre = (band.top + band.bottom) / 2
         let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: (centre - step / 2) / window.height))
         let to = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: (centre + step / 2) / window.height))
         from.press(forDuration: 0.05, thenDragTo: to, withVelocity: .slow, thenHoldForDuration: 0.2)
