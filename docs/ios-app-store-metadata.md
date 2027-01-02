@@ -90,7 +90,7 @@ The app does not use data to track users across apps or websites owned by other 
 | Used for Tracking | No |
 | Purpose | App Functionality — volunteers write encrypted call notes and case reports |
 
-**Important note for App Store Connect:** Although user content (notes, reports, messages) is collected and linked to identity, it is **end-to-end encrypted**. The app developer and server operator cannot read the content. This should be disclosed in the app's description and privacy policy. Apple does not currently have a "E2EE" exemption for this label, so mark as "Linked to Identity: Yes" and add an explanatory note in the privacy policy URL.
+**Important note for App Store Connect:** Although user content (notes, reports, messages) is collected and linked to identity, it is **stored encrypted to its readers**: the author or assigned volunteer, the hub's administrators, and any role the organization gives access. The app developer has no key, and the server keeps none. Text messages exchanged with outside services pass through the server and the provider in readable form. This should be disclosed in the app's description and privacy policy. Apple does not currently have a "E2EE" exemption for this label, so mark as "Linked to Identity: Yes" and add an explanatory note in the privacy policy URL.
 
 #### Identifiers
 
@@ -125,7 +125,7 @@ The app does not use data to track users across apps or websites owned by other 
 | Attribute | Value |
 |-----------|-------|
 | Data Type | Crash Data (`NSPrivacyCollectedDataTypeCrashData`) |
-| Collected | Yes — crash reports sent to crash reporting service |
+| Collected | Only if the user turns crash reporting on (off by default) — reports go to the host named in the hub's Sentry DSN |
 | Linked to Identity | No — crash reports are anonymized |
 | Used for Tracking | No |
 | Purpose | App Functionality — crash diagnosis and stability improvements |
@@ -143,10 +143,10 @@ The app does not use data to track users across apps or websites owned by other 
 | Attribute | Value |
 |-----------|-------|
 | Data Type | Audio Data (`NSPrivacyCollectedDataTypeAudioData`) |
-| Collected | Yes — call audio processed for on-device transcription |
+| Collected | Yes — live call audio travels over the call, and speech recognition turns microphone audio into text |
 | Linked to Identity | Yes — transcripts associated with call records |
 | Used for Tracking | No |
-| Purpose | App Functionality — on-device transcription; audio never transmitted off-device |
+| Purpose | App Functionality — calls, and speech-to-text on the device; audio is not sent to a speech recognition server |
 
 | Attribute | Value |
 |-----------|-------|
@@ -293,11 +293,16 @@ fully testable. The review instance has sample notes and case records pre-loaded
 
 END-TO-END ENCRYPTION EXPLANATION
 
-All note content, transcripts, case reports, and messages are encrypted on-device before
-being sent to the server. The encryption uses HPKE (RFC 9180) — the same standard used
-in modern TLS. The server receives and stores only ciphertext. This is why the app requires
-a PIN on first launch: the PIN protects the device's encryption key stored in iOS Keychain.
-The app developer cannot read the content of any encrypted data.
+Notes, transcripts, case reports and in-app messages written in the app are encrypted on the
+device before they are sent to the server, using HPKE (RFC 9180) — the same standard used
+in modern TLS. They are encrypted to their readers, including the hub's administrators, and
+the server stores ciphertext it holds no key for. This is why the app requires a PIN on first
+launch: the PIN protects the device's encryption key stored in iOS Keychain. The app developer
+cannot read the content of any encrypted data.
+
+Phone calls are not end-to-end encrypted. Text messages exchanged with outside services, and
+voicemail that the hub transcribes, are readable by the server before it encrypts or
+forwards them.
 
 CALLS AND THE MICROPHONE
 
@@ -314,8 +319,11 @@ bundled calling library refers to location services.
 
 NETWORK ACCESS
 
-The app communicates exclusively with the hub URL that the organization's administrator
-configures. It does not make requests to any Llamenos-operated servers.
+The app talks to the hub URL that the organization's administrator configures, and to the
+call servers (SIP, STUN and TURN) that the hub names for it. Notifications arrive through
+Apple's push service. If the user turns on crash reporting (off by default), crash reports
+may be sent to the host named in the hub's Sentry DSN. No request goes to a server run by
+the Llamenos project unless the organization configures one.
 
 OPEN SOURCE
 
@@ -358,7 +366,7 @@ Contact during review: support@llamenos.org
    - Overlay text: "Template-driven case records with custom fields"
 
 6. **Conversations** — E2EE messaging thread between volunteer and admin
-   - Overlay text: "Encrypted messaging — server sees only ciphertext"
+   - Overlay text: "Encrypted messaging with your team"
 
 7. **Settings / Security** — Showing encryption status, auto-lock, emergency wipe options
    - Overlay text: "Military-grade security built for crisis response"
