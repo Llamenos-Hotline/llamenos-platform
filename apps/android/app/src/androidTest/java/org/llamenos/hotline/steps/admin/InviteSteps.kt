@@ -82,9 +82,16 @@ class InviteSteps : BaseSteps() {
 
     @When("I dismiss the invite link card")
     fun iDismissTheInviteLinkCard() {
-        waitForNode("close-invite-dialog")
+        // The card first, not the button: `close-invite-dialog` is there from the moment the
+        // dialog opens, as Cancel. Pressed while the create is still in flight, the card can
+        // replace the form under the press, which then misses and leaves the dialog open (#4381).
+        waitForNode("created-invite-code", 10_000)
         clickTag("close-invite-dialog")
-        composeRule.waitForIdle()
+        try {
+            composeRule.waitUntil(5_000) { !tagExists("create-invite-dialog") }
+        } catch (e: ComposeTimeoutException) {
+            throw AssertionError("The invite dialog is still open after pressing Done. On screen: ${tagsOnScreen()}", e)
+        }
     }
 
     @Then("the volunteer name should appear in the pending invites list")
