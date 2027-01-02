@@ -1,6 +1,7 @@
 package org.llamenos.hotline.model
 
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import java.net.URLEncoder
 import kotlinx.serialization.Serializable
 import org.llamenos.protocol.InviteAnchor
 
@@ -69,10 +70,10 @@ object InviteCodeParser {
      * code, and the inviter's anchor. Null for a hub address that is not a URL.
      */
     fun link(code: String, hubUrl: String, anchor: InviteAnchor): String? =
-        hubUrl.toHttpUrlOrNull()?.resolve("/onboarding")?.newBuilder()
-            ?.addQueryParameter("code", code)
-            ?.addQueryParameter("anchor", "${anchor.hub}.${anchor.seq}.${anchor.hash}")
-            ?.build()?.toString()
+        hubUrl.toHttpUrlOrNull()
+            // The code comes from a listing, so it is encoded; the anchor is this device's own.
+            ?.resolve("/onboarding?code=${URLEncoder.encode(code, "UTF-8")}&anchor=${anchor.hub}.${anchor.seq}.${anchor.hash}")
+            ?.toString()
 
     /**
      * `<hub>.<seq>.<hash>`, the inviter's verified hub-chain head (wire spec §5.7): the shape
