@@ -9,10 +9,10 @@ against the same source produces byte-identical output. Do not hand-edit; regene
 |---|---|
 | BOUND | 421 |
 | N/A | 232 |
-| UNRESOLVED | 161 |
+| UNRESOLVED | 163 |
 | NO_SERVER_ROUTE | 2 |
 
-Client functions analyzed: **408**
+Client functions analyzed: **409**
 Server mount targets that could not be statically resolved: **0**
 
 ## Per-function bindings
@@ -91,14 +91,15 @@ Server mount targets that could not be statically resolved: **0**
 | `isHubNotFound` | src/client/lib/api/client.ts:328 | GET | `?` | UNRESOLVED | UNRESOLVED | no request() call in function body (custom fetch, pure helper, or delegates elsewhere) |
 | `getApiErrorCode` | src/client/lib/api/client.ts:339 | GET | `?` | UNRESOLVED | UNRESOLVED | no request() call in function body (custom fetch, pure helper, or delegates elsewhere) |
 | `isNetworkError` | src/client/lib/api/client.ts:380 | GET | `?` | UNRESOLVED | UNRESOLVED | no request() call in function body (custom fetch, pure helper, or delegates elsewhere) |
-| `isDeferredRequest` | src/client/lib/api/client.ts:392 | GET | `?` | UNRESOLVED | UNRESOLVED | no request() call in function body (custom fetch, pure helper, or delegates elsewhere) |
-| `setActiveHub` | src/client/lib/api/client.ts:411 | GET | `?` | UNRESOLVED | UNRESOLVED | no request() call in function body (custom fetch, pure helper, or delegates elsewhere) |
-| `getActiveHub` | src/client/lib/api/client.ts:416 | GET | `?` | UNRESOLVED | UNRESOLVED | no request() call in function body (custom fetch, pure helper, or delegates elsewhere) |
-| `subscribeActiveHub` | src/client/lib/api/client.ts:423 | GET | `?` | UNRESOLVED | UNRESOLVED | no request() call in function body (custom fetch, pure helper, or delegates elsewhere) |
-| `hp` | src/client/lib/api/client.ts:429 | GET | `?` | UNRESOLVED | UNRESOLVED | no request() call in function body (custom fetch, pure helper, or delegates elsewhere) |
-| `activeHubPath` | src/client/lib/api/client.ts:447 | GET | `?` | UNRESOLVED | UNRESOLVED | no request() call in function body (custom fetch, pure helper, or delegates elsewhere) |
-| `hubPath` | src/client/lib/api/client.ts:457 | GET | `?` | UNRESOLVED | UNRESOLVED | no request() call in function body (custom fetch, pure helper, or delegates elsewhere) |
-| `getConfig` | src/client/lib/api/client.ts:468 | GET | `?` | UNRESOLVED | UNRESOLVED | no request() call in function body (custom fetch, pure helper, or delegates elsewhere) |
+| `isOutcomeUnknown` | src/client/lib/api/client.ts:388 | GET | `?` | UNRESOLVED | UNRESOLVED | no request() call in function body (custom fetch, pure helper, or delegates elsewhere) |
+| `isDeferredRequest` | src/client/lib/api/client.ts:400 | GET | `?` | UNRESOLVED | UNRESOLVED | no request() call in function body (custom fetch, pure helper, or delegates elsewhere) |
+| `setActiveHub` | src/client/lib/api/client.ts:419 | GET | `?` | UNRESOLVED | UNRESOLVED | no request() call in function body (custom fetch, pure helper, or delegates elsewhere) |
+| `getActiveHub` | src/client/lib/api/client.ts:424 | GET | `?` | UNRESOLVED | UNRESOLVED | no request() call in function body (custom fetch, pure helper, or delegates elsewhere) |
+| `subscribeActiveHub` | src/client/lib/api/client.ts:431 | GET | `?` | UNRESOLVED | UNRESOLVED | no request() call in function body (custom fetch, pure helper, or delegates elsewhere) |
+| `hp` | src/client/lib/api/client.ts:437 | GET | `?` | UNRESOLVED | UNRESOLVED | no request() call in function body (custom fetch, pure helper, or delegates elsewhere) |
+| `activeHubPath` | src/client/lib/api/client.ts:455 | GET | `?` | UNRESOLVED | UNRESOLVED | no request() call in function body (custom fetch, pure helper, or delegates elsewhere) |
+| `hubPath` | src/client/lib/api/client.ts:465 | GET | `?` | UNRESOLVED | UNRESOLVED | no request() call in function body (custom fetch, pure helper, or delegates elsewhere) |
+| `getConfig` | src/client/lib/api/client.ts:476 | GET | `?` | UNRESOLVED | UNRESOLVED | no request() call in function body (custom fetch, pure helper, or delegates elsewhere) |
 | `listCmsReportTypes` | src/client/lib/api/cms-report-types.ts:11 | GET | `/settings/cms/report-types` | N/A | BOUND |  |
 | `getCmsReportType` | src/client/lib/api/cms-report-types.ts:15 | GET | `/settings/cms/report-types/:param` | N/A | BOUND |  |
 | `createCmsReportType` | src/client/lib/api/cms-report-types.ts:19 | POST | `/settings/cms/report-types` | BOUND | BOUND |  |

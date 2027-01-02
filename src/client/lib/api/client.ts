@@ -382,6 +382,14 @@ export function isNetworkError(err: unknown): err is NetworkError {
 }
 
 /**
+ * Whether a write that failed with `err` may have been done all the same: its
+ * answer was lost, or is the server's own failure rather than a refusal.
+ */
+export function isOutcomeUnknown(err: unknown): boolean {
+  return isNetworkError(err) || (err instanceof ApiError && (err.status === 408 || err.status >= 500))
+}
+
+/**
  * Whether `err` says only that a request was never answered: the server could
  * not be reached (offline, a dropped connection) or no session holds. Background
  * work that retries on its own treats this as a deferral, not a failure — it

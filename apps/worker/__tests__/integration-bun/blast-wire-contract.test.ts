@@ -22,12 +22,17 @@ import { eq } from 'drizzle-orm'
 import { Hono } from 'hono'
 import '../../db/pg-array-patch'
 import { createDatabase } from '../../db'
-import { blasts, hubs } from '../../db/schema'
+import { blasts, blastSettings, hubs, subscribers } from '../../db/schema'
 import { BlastsService } from '../../services/blasts'
-import { ServiceError } from '../../services/service-error'
+import { ServiceError, serviceErrorBody } from '../../services/service-error'
 import blastsRoutes from '../../routes/blasts'
 import type { AppEnv } from '../../types'
-import { blastEnvelopeResponseSchema, blastListResponseSchema, blastResponseSchema } from '@protocol/schemas/blasts'
+import {
+  blastAudienceResponseSchema,
+  blastEnvelopeResponseSchema,
+  blastListResponseSchema,
+  blastResponseSchema,
+} from '@protocol/schemas/blasts'
 import { requireDatabaseUrl } from '../helpers/database-url'
 
 const db = createDatabase(requireDatabaseUrl())
@@ -40,7 +45,7 @@ const ADMIN = `ad${suite.replace(/\D/g, '')}`.padEnd(64, '0')
 function app() {
   const app = new Hono<AppEnv>()
   app.onError((err, c) => {
-    if (err instanceof ServiceError) return c.json({ error: err.message }, err.status as 400 | 403 | 404 | 409)
+    if (err instanceof ServiceError) return c.json(serviceErrorBody(err), err.status as 400 | 403 | 404 | 409 | 429)
     throw err
   })
   const hubScoped = new Hono<AppEnv>()
@@ -71,6 +76,8 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await db.delete(blasts).where(eq(blasts.hubId, HUB))
+  await db.delete(subscribers).where(eq(subscribers.hubId, HUB))
+  await db.delete(blastSettings).where(eq(blastSettings.hubId, HUB))
   await db.delete(hubs).where(eq(hubs.id, HUB))
 })
 
@@ -108,5 +115,74 @@ describe('blast content on the wire (#2572)', () => {
     const updated = await call('PATCH', `/${blast.id}`, { content: { body: 'Edited' } })
     expect(updated.status).toBe(200)
     expect(blastEnvelopeResponseSchema.parse(updated.json).blast.content).toEqual({ body: 'Edited' })
+  })
+})
+
+describe('what a client is told before and after it sends (#4327)', () => {
+  type Channel = { type: 'sms' | 'whatsapp' | 'signal'; verified: boolean }
+  const subscriber = (name: string, channels: Channel[], overrides: Partial<typeof subscribers.$inferInsert> = {}) => ({
+    hubId: HUB,
+    identifierHash: `${suite}-${name}`,
+    channels,
+    status: 'active',
+    doubleOptInConfirmed: true,
+    ...overrides,
+  })
+
+  it('counts exactly the subscribers a send would expand to', async () => {
+    const sms: Channel = { type: 'sms', verified: true }
+    await db.insert(subscribers).values([
+      subscriber('sms', [sms]),
+      subscriber('signal', [{ type: 'signal', verified: true }]),
+      subscriber('whatsapp-only', [{ type: 'whatsapp', verified: true }]),
+      subscriber('unverified', [{ type: 'sms', verified: false }]),
+      subscriber('unconfirmed', [sms], { doubleOptInConfirmed: false }),
+      subscriber('paused', [sms], { status: 'paused' }),
+    ])
+
+    const counted = await call('GET', '/audience?channels=sms,signal')
+    expect(counted.status).toBe(200)
+    expect(blastAudienceResponseSchema.parse(counted.json).recipients).toBe(2)
+
+    const created = await call('POST', '', { name: 'audience', content: { body: 'Hi' }, channels: ['sms', 'signal'] })
+    const { blast } = blastEnvelopeResponseSchema.parse(created.json)
+    expect(await service.expandBlast(await sending(blast.id))).toBe(2)
+  })
+
+  /** `expandBlast` takes a blast that `send` has already moved to `sending`. */
+  async function sending(id: string): Promise<string> {
+    expect((await call('POST', `/${id}/send`)).status).toBe(200)
+    return id
+  }
+
+  async function names(): Promise<string[]> {
+    return blastListResponseSchema.parse((await call('GET', '')).json).blasts.map((b) => b.name)
+  }
+
+  it('creates a scheduled blast in one call, and nothing when the time has passed', async () => {
+    const at = '2099-01-01T00:00:00.000Z'
+    const created = await call('POST', '', { name: 'later', content: { body: 'Hi' }, channels: ['sms'], scheduledAt: at })
+    expect(created.status).toBe(201)
+    const { blast } = blastEnvelopeResponseSchema.parse(created.json)
+    expect([blast.status, blast.scheduledAt]).toEqual(['scheduled', at])
+
+    const refused = await call('POST', '', {
+      name: 'too late', content: { body: 'Hi' }, channels: ['sms'], scheduledAt: '2000-01-01T00:00:00.000Z',
+    })
+    expect(refused.status).toBe(400)
+    expect(refused.json).toMatchObject({ code: 'blast_schedule_past' })
+    expect(await names()).not.toContain('too late')
+  })
+
+  it('names the daily limit when it refuses a send, and keeps the draft', async () => {
+    await service.updateBlastSettings(HUB, { maxBlastsPerDay: 1 })
+    const created = await call('POST', '', { name: 'over the limit', content: { body: 'Hi' }, channels: ['sms'] })
+    const { blast } = blastEnvelopeResponseSchema.parse(created.json)
+
+    const refused = await call('POST', `/${blast.id}/send`)
+
+    expect(refused.status).toBe(429)
+    expect(refused.json).toMatchObject({ code: 'blast_daily_limit' })
+    expect(blastResponseSchema.parse((await call('GET', `/${blast.id}`)).json).status).toBe('draft')
   })
 })

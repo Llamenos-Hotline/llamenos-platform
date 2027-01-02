@@ -8,6 +8,10 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.llamenos.hotline.api.WebSocketService
 import org.llamenos.hotline.model.ActiveCall
+import org.llamenos.protocol.BlastContentResponseValue
+import org.llamenos.protocol.BlastResponse
+import org.llamenos.protocol.BlastStats
+import org.llamenos.protocol.BlastStatus
 import org.llamenos.protocol.SharedConversation
 import org.llamenos.protocol.SharedEntry
 import org.llamenos.protocol.SharedReportResponseStatus
@@ -48,8 +52,6 @@ import org.llamenos.hotline.ui.events.EventListScreen
 import org.llamenos.hotline.ui.events.EventsUiState
 import org.llamenos.hotline.ui.events.EventsViewModel
 import org.llamenos.hotline.ui.messaging.BlastsScreen
-import org.llamenos.hotline.ui.messaging.BlastItem
-import org.llamenos.hotline.ui.messaging.BlastStats
 import org.llamenos.hotline.ui.messaging.BlastsUiState
 import org.llamenos.hotline.ui.messaging.BlastsViewModel
 import org.llamenos.hotline.ui.notes.DecryptedNote
@@ -72,8 +74,6 @@ import org.llamenos.hotline.ui.triage.TriageUiState
 import org.llamenos.hotline.ui.triage.TriageViewModel
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.put
 import org.llamenos.protocol.CallRecordStatus
 import org.llamenos.hotline.model.CallHistoryResponseCall
 import org.llamenos.protocol.Record
@@ -912,7 +912,16 @@ class ScreenshotTests {
     // Blasts
     // ─────────────────────────────────────────────────────────────────────────
 
-    private fun blastBody(text: String) = buildJsonObject { put("body", text) }
+    private fun blastBody(text: String): Map<String, BlastContentResponseValue> =
+        mapOf("body" to BlastContentResponseValue.StringValue(text))
+
+    private fun blastStats(totalRecipients: Int, sent: Int = 0, delivered: Int = 0) = BlastStats(
+        totalRecipients = totalRecipients.toDouble(),
+        sent = sent.toDouble(),
+        delivered = delivered.toDouble(),
+        failed = 0.0,
+        optedOut = 0.0,
+    )
 
     @Test
     fun blastsScreen() {
@@ -920,31 +929,34 @@ class ScreenshotTests {
         every { vm.uiState } returns MutableStateFlow(
             BlastsUiState(
                 blasts = listOf(
-                    BlastItem(
+                    BlastResponse(
                         id = "blast-001",
                         name = "Evening shift reminder",
                         content = blastBody("Important shift reminder: Evening shift starts at 6 PM today. Please confirm availability."),
-                        status = "sent",
+                        status = BlastStatus.Sent,
                         targetChannels = listOf("sms", "signal"),
-                        stats = BlastStats(totalRecipients = 8, sent = 8, delivered = 7),
+                        stats = blastStats(totalRecipients = 8, sent = 8, delivered = 7),
                         createdAt = sampleTimestamp2,
+                        updatedAt = sampleTimestamp2,
                     ),
-                    BlastItem(
+                    BlastResponse(
                         id = "blast-002",
                         name = "Training session",
                         content = blastBody("Training session tomorrow at 10 AM via video call. Link sent via email."),
-                        status = "scheduled",
+                        status = BlastStatus.Scheduled,
                         targetChannels = listOf("whatsapp"),
-                        stats = BlastStats(totalRecipients = 12),
+                        stats = blastStats(totalRecipients = 12),
                         createdAt = "2026-04-28T16:00:00Z",
+                        updatedAt = "2026-04-28T16:00:00Z",
                     ),
-                    BlastItem(
+                    BlastResponse(
                         id = "blast-003",
                         name = "Availability update",
                         content = blastBody("Please update your availability for next week in the scheduling system."),
-                        status = "draft",
+                        status = BlastStatus.Draft,
                         targetChannels = listOf("sms"),
                         createdAt = "2026-04-27T09:00:00Z",
+                        updatedAt = "2026-04-27T09:00:00Z",
                     ),
                 ),
             )

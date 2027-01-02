@@ -195,6 +195,27 @@ describe('blasts routes', () => {
       )
     })
 
+    it('refuses a scheduled create without blasts:schedule, and stores nothing', async () => {
+      const createBlast = vi.fn().mockResolvedValue(makeBlast())
+      const { app } = createTestApp({
+        permissions: ['blasts:send'],
+        hubId: 'hub-1',
+        serviceMock: { blasts: { createBlast } },
+      })
+      const res = await app.request('/blasts', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: 'Later',
+          content: { body: 'Hello' },
+          channels: ['sms'],
+          scheduledAt: '2099-01-01T00:00:00.000Z',
+        }),
+      })
+      expect(res.status).toBe(403)
+      expect(createBlast).not.toHaveBeenCalled()
+    })
+
     it('requires blasts:send permission', async () => {
       const { app } = createTestApp({ permissions: ['blasts:read'] })
       const res = await app.request('/blasts', {
@@ -207,6 +228,38 @@ describe('blasts routes', () => {
         }),
       })
       expect(res.status).toBe(403)
+    })
+  })
+
+  describe('GET /blasts/audience', () => {
+    it('counts the named channels of the hub in the path', async () => {
+      const countAudience = vi.fn().mockResolvedValue(3)
+      const { app } = createTestApp({
+        permissions: ['blasts:send'],
+        hubId: 'hub-1',
+        serviceMock: { blasts: { countAudience } },
+      })
+
+      const res = await app.request('/blasts/audience?channels=sms,signal')
+
+      expect(res.status).toBe(200)
+      expect(await res.json()).toEqual({ recipients: 3 })
+      expect(countAudience).toHaveBeenCalledWith('hub-1', { targetChannels: ['sms', 'signal'] })
+    })
+
+    it('requires blasts:send', async () => {
+      const { app } = createTestApp({ permissions: ['blasts:read'], hubId: 'hub-1' })
+      expect((await app.request('/blasts/audience?channels=sms')).status).toBe(403)
+    })
+
+    it('refuses without a hub and for a channel it does not know', async () => {
+      const countAudience = vi.fn()
+      const noHub = createTestApp({ serviceMock: { blasts: { countAudience } } })
+      expect((await noHub.app.request('/blasts/audience?channels=sms')).status).toBe(400)
+
+      const inHub = createTestApp({ hubId: 'hub-1', serviceMock: { blasts: { countAudience } } })
+      expect((await inHub.app.request('/blasts/audience?channels=pigeon')).status).toBe(400)
+      expect(countAudience).not.toHaveBeenCalled()
     })
   })
 

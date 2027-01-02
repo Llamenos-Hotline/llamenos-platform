@@ -2660,11 +2660,19 @@
     "namePlaceholder": "Blast name",
     "noContent": "No message content",
     "progressLabel": "Delivery Progress",
-    "recipientCount": "{{count}} recipients",
+    "recipientCount": "{{count}} alıcı",
     "retryFailed": "Retry Failed",
     "retryingAll": "Retrying all failed...",
     "scheduleDate": "Send at",
-    "statPaused": "Paused"
+    "statPaused": "Paused",
+    "sendConfirmTitle": "Bu toplu mesaj şimdi gönderilsin mi?",
+    "outcomeUnknown": "Sunucudan yanıt gelmedi; işlem gerçekleşmiş de olabilir, gerçekleşmemiş de. Yeniden denemeden önce listeyi kontrol edin.",
+    "scheduleConfirmMessage": "{{hub}}: şu an {{audience}}, {{channels}} üzerinden. Gönderim başlangıcı: {{date}}.",
+    "scheduleConfirmTitle": "Bu toplu mesaj zamanlansın mı?",
+    "sendConfirmMessage": "{{hub}}: {{audience}}, {{channels}} üzerinden. Onayladığınız anda gönderim başlar.",
+    "notSentDraftKept": "Taslak olarak kaydedildi ama gönderilmedi. {{reason}}",
+    "errorDailyLimit": "Bu merkez bugünkü toplu mesaj sınırına ulaştı. Yarın tekrar deneyin veya ayarlardan sınırı yükseltin.",
+    "errorSchedulePast": "Bu zaman geçmiş. Daha ileri bir zaman seçin."
   },
   "connectionFailed": "Bağlantı başarısız",
   "providerSetup": {

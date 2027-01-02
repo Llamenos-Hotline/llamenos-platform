@@ -44,15 +44,18 @@ export const blastContentSchema = z.union([singleBlastContentSchema, multiBlastC
 export type BlastContentInput = z.infer<typeof blastContentSchema>
 
 /** Response content uses relaxed string types (no refinement on read) */
-const singleBlastContentResponseSchema = z.object({
+export const blastMessageSchema = z.object({
   body: z.string(),
   mediaUrl: z.string().optional(),
 })
 
-const blastContentResponseSchema = z.union([
-  singleBlastContentResponseSchema,
-  z.record(z.string(), singleBlastContentResponseSchema),
+/** One message, or one message per language code. */
+export const blastContentResponseSchema = z.union([
+  blastMessageSchema,
+  z.record(z.string(), blastMessageSchema),
 ])
+
+export const blastStatusSchema = z.enum(['draft', 'scheduled', 'sending', 'sent', 'cancelled'])
 
 // --- Response schemas ---
 
@@ -76,7 +79,7 @@ export const blastResponseSchema = z.object({
   name: z.string(),
   content: blastContentResponseSchema,
   defaultLanguage: z.string().optional(),
-  status: z.enum(['draft', 'scheduled', 'sending', 'sent', 'cancelled']),
+  status: blastStatusSchema,
   targetChannels: z.array(z.string()),
   targetTags: z.array(z.string()).optional(),
   targetLanguages: z.array(z.string()).optional(),
@@ -177,6 +180,18 @@ export const blastDeliveryResponseSchema = z.object({
 
 export type BlastDelivery = z.infer<typeof blastDeliveryResponseSchema>
 
+/** What `GET /blasts/audience` answers: how many subscribers a blast would reach now. */
+export const blastAudienceResponseSchema = z.object({
+  recipients: z.number().int(),
+})
+export type BlastAudienceResponse = z.infer<typeof blastAudienceResponseSchema>
+
+/**
+ * Refusals a client words for itself. `blast_daily_limit`: the hub reached
+ * `maxBlastsPerDay`. `blast_schedule_past`: the scheduled time has passed.
+ */
+export const blastErrorCodeSchema = z.enum(['blast_daily_limit', 'blast_schedule_past'])
+
 export const blastDeliveryListResponseSchema = z.object({
   deliveries: z.array(blastDeliveryResponseSchema),
   ...paginatedMeta,
@@ -193,7 +208,7 @@ export type ImportSubscribersResponse = z.infer<typeof importSubscribersResponse
 // --- Input schemas ---
 
 export const listBlastsQuerySchema = paginationSchema.extend({
-  status: z.enum(['draft', 'scheduled', 'sending', 'sent', 'cancelled']).optional(),
+  status: blastStatusSchema.optional(),
 })
 
 export const listSubscribersQuerySchema = paginationSchema.extend({
@@ -204,6 +219,11 @@ export const listSubscribersQuerySchema = paginationSchema.extend({
 
 export const listDeliveriesQuerySchema = paginationSchema.extend({
   status: z.enum(['pending', 'sent', 'delivered', 'failed', 'opted_out', 'skipped']).optional(),
+})
+
+/** `GET /blasts/audience?channels=sms,signal` — the channels of the blast being composed. */
+export const blastAudienceQuerySchema = z.object({
+  channels: z.string().regex(/^(sms|whatsapp|signal)(,(sms|whatsapp|signal))*$/),
 })
 
 export const createBlastBodySchema = z.object({

@@ -5,12 +5,15 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.llamenos.hotline.api.RetryInterceptor
+import java.io.IOException
 
 /**
  * Unit tests for RetryInterceptor retry logic.
@@ -94,6 +97,34 @@ class RetryInterceptorTest {
         assertEquals(2, server.callCount)
     }
 
+    @Test
+    fun `a blast write is sent once, because a second copy is a second message`() {
+        val failing = FakeServer(listOf(502, 200))
+        val post = Request.Builder().post("{}".toRequestBody())
+
+        assertEquals(502, call(failing, post.url("https://hub.example.com/api/hubs/h1/blasts").build()).code)
+        assertEquals(1, failing.callCount)
+
+        val dropping = FakeServer(emptyList(), dropsConnection = true)
+        assertThrows(IOException::class.java) {
+            call(dropping, post.url("https://hub.example.com/api/hubs/h1/blasts/b1/send").build())
+        }
+        assertEquals(1, dropping.callCount)
+    }
+
+    @Test
+    fun `reading blasts, and any other write, is still retried`() {
+        for (request in listOf(
+            Request.Builder().url("https://hub.example.com/api/hubs/h1/blasts").build(),
+            Request.Builder().url("https://hub.example.com/api/hubs/h1/notes").post("{}".toRequestBody()).build(),
+        )) {
+            val server = FakeServer(listOf(502, 200))
+            recordWaits()
+            assertEquals(200, call(server, request).code)
+            assertEquals(2, server.callCount)
+        }
+    }
+
     // ─── Retry-After, and the wait budget ───────────────────────────────────
     //
     // The server's own rate limiters answer 429 with `Retry-After: 60`
@@ -170,11 +201,14 @@ class RetryInterceptorTest {
     }
 
     /** One call through a real chain: [interceptor], then [server] in place of the network. */
-    private fun call(server: FakeServer): Response = OkHttpClient.Builder()
+    private fun call(
+        server: FakeServer,
+        request: Request = Request.Builder().url("https://hub.example.com/api/test").build(),
+    ): Response = OkHttpClient.Builder()
         .addInterceptor(interceptor)
         .addInterceptor(server)
         .build()
-        .newCall(Request.Builder().url("https://hub.example.com/api/test").build())
+        .newCall(request)
         .execute()
 
     /**
@@ -184,13 +218,15 @@ class RetryInterceptorTest {
     private class FakeServer(
         private val statusCodes: List<Int>,
         private val responseHeaders: Map<String, String> = emptyMap(),
+        private val dropsConnection: Boolean = false,
     ) : Interceptor {
         var callCount = 0
             private set
 
         override fun intercept(chain: Interceptor.Chain): Response {
-            val code = statusCodes.getOrElse(callCount) { statusCodes.last() }
             callCount++
+            if (dropsConnection) throw IOException("connection reset")
+            val code = statusCodes.getOrElse(callCount - 1) { statusCodes.last() }
             return Response.Builder()
                 .request(chain.request())
                 .protocol(Protocol.HTTP_2)

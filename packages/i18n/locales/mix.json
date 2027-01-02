@@ -3095,11 +3095,19 @@
     "namePlaceholder": "Blast name",
     "noContent": "No message content",
     "progressLabel": "Delivery Progress",
-    "recipientCount": "{{count}} recipients",
+    "recipientCount": "{{count}} ña̱yivi kúni̱ñúꞌú",
     "retryFailed": "Retry Failed",
     "retryingAll": "Retrying all failed...",
     "scheduleDate": "Send at",
-    "statPaused": "Paused"
+    "statPaused": "Paused",
+    "sendConfirmTitle": "¿Tají mensaje masivo yóꞌo vichi?",
+    "outcomeUnknown": "Ko̱ ní nda̱kuii̱n servidor, sana ni̱ xi̱nu ña yóꞌo á ko̱ó. Koto lista tá ko̱ma̱ní ka̱sa ndoꞌo tuku.",
+    "scheduleConfirmMessage": "{{hub}}: {{audience}} xíꞌin {{channels}} vichi. Kíxáꞌá tají {{date}}.",
+    "scheduleConfirmTitle": "¿Programar mensaje masivo yóꞌo?",
+    "sendConfirmMessage": "{{hub}}: {{audience}} xíꞌin {{channels}}. Kíxáꞌá tají tá na kachiún ꞌuu̱n.",
+    "notSentDraftKept": "Ni̱ chuva̱ꞌa náꞌaún borrador, su̱va ni̱ tajíá. {{reason}}",
+    "errorDailyLimit": "Centro yóꞌo ni̱ xi̱nu̱ ka̱a mensaje masivo ña ki̱vi̱ vichi. Kíꞌvi tuku tie̱en.",
+    "errorSchedulePast": "Hora kán ni̱ ya̱ꞌa. Ka̱ji iin hora ña kixi."
   },
   "no": "Ñaꞌá",
   "report": {
