@@ -489,8 +489,6 @@ private final class HubACaseSchemaStubURLProtocol: URLProtocol {
             body = #"{"reportTypes":[]}"#
         case "/api/hubs/hub-A/records":
             body = ProtocolFixtures.emptyRecordList
-        case "/api/hubs/hub-A/events":
-            body = ProtocolFixtures.emptyEventList
         default:
             body = nil
         }

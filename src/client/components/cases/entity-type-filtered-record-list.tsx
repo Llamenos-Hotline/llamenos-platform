@@ -91,7 +91,7 @@ export function EntityTypeFilteredRecordList({
       .catch(() => setCmsEnabled(false))
 
     listEntityTypes()
-      .then(({ entityTypes: types }) => setEntityTypes(types.filter(et => !et.isArchived)))
+      .then(({ entityTypes: types }) => setEntityTypes(types))
       .catch(() => {})
   }, [])
 
@@ -223,6 +223,7 @@ export function EntityTypeFilteredRecordList({
               <CaseDetail
                 record={selectedRecord}
                 entityType={selectedEntityType}
+                entityTypes={entityTypeMap}
                 onStatusChange={handleStatusChange}
                 onBack={() => setSelectedId(null)}
               />

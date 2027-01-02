@@ -327,6 +327,21 @@ final class APIServiceWireFormatTests: XCTestCase {
                 summaryEnvelopes: [Self.admin]
             )),
 
+            // POST /api/records — createRecordBodySchema, strict. An event, filed under another.
+            ("createRecord", CreateRecordBody(
+                assignedTo: [Self.pubkey],
+                blindIndexes: [:],
+                contactLinks: nil,
+                encryptedFields: nil,
+                encryptedPII: nil,
+                encryptedSummary: Self.ct,
+                entityTypeID: "44444444-4444-4444-8444-444444444444",
+                fieldEnvelopes: nil,
+                parentRecordID: "55555555-5555-4555-8555-555555555555",
+                piiEnvelopes: nil,
+                summaryEnvelopes: [Self.admin]
+            )),
+
             // PATCH /api/records/:id — updateRecordBodySchema is `.partial()` and strict.
             // A status change re-seals the summary; the server is told only that one
             // happened. Snake-cased, the body validated as `{}` and the change silently

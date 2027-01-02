@@ -3,17 +3,17 @@ import UIKit
 
 // MARK: - EventsViewModel
 
-/// View model for the Events screen. Loads events (CMS records with category='event'),
-/// handles pagination, search, and detail selection.
+/// View model for the Events screen.
+///
+/// An event is a case record whose entity type has category `event` — the same rows desktop
+/// and Android read and write, sealed the same way (the record's summary tier, whose label
+/// and AAD the crypto crate chooses). A sub-event is a child record of its parent event.
 ///
 /// Main-actor isolated for the same reason as `CaseManagementViewModel` (#1918):
 /// SwiftUI reads every property here on the main thread, and without the isolation
 /// each `async` method ran on the global executor and wrote `@Observable` state from a
-/// GCD worker. Thread Sanitizer reports `loadInitial()` writing `loadState` on a worker
-/// while the main thread reads it; `decryptEventDetails` filling `decryptedDetails`
-/// while `EventListView` reads it through `decryptedTitle(for:)` is the same
-/// dictionary pattern that crashed the Cases screen. Network calls still suspend off
-/// the main thread inside `APIService`; only the state changes are pinned here.
+/// GCD worker. Network calls still suspend off the main thread inside `APIService`;
+/// only the state changes are pinned here.
 @MainActor
 @Observable
 final class EventsViewModel {
@@ -22,46 +22,47 @@ final class EventsViewModel {
 
     // MARK: - State
 
-    var events: [EventListResponseEvent] = []
+    var events: [SharedRecordListResponseRecord] = []
     var totalEvents: Int = 0
     var currentPage: Int = 1
     let pageSize: Int = 50
 
-    var selectedEvent: EventListResponseEvent?
-    var selectedEntityType: EntityType?
+    /// The event whose detail is shown; the links below are its own.
+    private(set) var selectedEvent: SharedRecordListResponseRecord?
 
-    /// Entity types with category='event' only.
-    var eventEntityTypes: [EntityType] = []
-
-    /// All entity types (for reference).
+    /// Every entity type of the hub, archived ones too: an existing event keeps its type.
     var allEntityTypes: [EntityType] = []
+
+    /// Entity types a new event can be created of.
+    var eventEntityTypes: [EntityType] = []
 
     /// Where the screen is in establishing what it can show. Starts `.loading`, and
     /// `loadInitial()` always settles it on one of the other three — a failed request
     /// is `.failed`, never mistaken for "case management is off".
     var loadState: EventListLoadState = .loading
 
-    /// Why the last events fetch failed, while there are no events to show instead.
-    /// Cleared by the next successful fetch.
+    /// Why the last events fetch failed. Cleared by the next successful fetch.
     var eventsLoadError: String?
 
     /// The hub `loadInitial()` established the screen for: its entity types are that hub's.
     private var loadedHubId: String?
 
-    /// Decrypted event details keyed by event ID.
-    var decryptedDetails: [String: DecryptedEventDetails] = [:]
+    /// Opened summaries keyed by record id — events, sub-events and linked cases.
+    var summaries: [String: DecryptedSummary] = [:]
 
-    // Loading states
     var isLoading: Bool = false
-    var isLoadingDetail: Bool = false
     var isSaving: Bool = false
 
-    // Linked data for detail view
-    var linkedCases: [CaseEventListResponseLink] = []
+    // Links of `selectedEvent`. Each request has its own state, so a failed load is never
+    // drawn as "no sub-events" (#4310).
+    var subEvents: [SharedRecordListResponseRecord] = []
+    var linkedCases: [SharedRecordListResponseRecord] = []
     var linkedReports: [ReportEventListResponseLink] = []
-    var subEvents: [EventListResponseEvent] = []
-    var isLoadingLinks: Bool = false
+    /// Sub-events and linked cases: both are the event's child records.
+    var childrenState: EventLinksState = .loading
+    var reportsState: EventLinksState = .loading
 
+    /// Why the last action (create, status change) did not happen.
     var errorMessage: String?
     var searchQuery: String = ""
 
@@ -81,25 +82,30 @@ final class EventsViewModel {
         max(1, Int(ceil(Double(totalEvents) / Double(pageSize))))
     }
 
+    /// The entity types whose records are events.
+    private var listedEntityTypes: [EntityType] {
+        allEntityTypes.filter { $0.category == .event }
+    }
+
     func entityType(for id: String) -> EntityType? {
         allEntityTypes.first { $0.id == id }
     }
 
-    /// The event's status, read from its sealed details: the server holds none (#2779).
-    func statusDef(for event: EventListResponseEvent) -> SharedStatus? {
-        guard let status = decryptedDetails[event.id]?.status else { return nil }
+    /// The event's status, read from its sealed summary: the server holds none (#2779).
+    func statusDef(for event: SharedRecordListResponseRecord) -> SharedStatus? {
+        guard let status = summaries[event.id]?.status else { return nil }
         return entityType(for: event.entityTypeID)?.statuses.first { $0.value == status }
     }
 
-    func decryptedTitle(for eventId: String) -> String? {
-        decryptedDetails[eventId]?.title
+    /// The newest copy of `event` this screen holds (a status change replaces the record).
+    func latest(_ event: SharedRecordListResponseRecord) -> SharedRecordListResponseRecord {
+        if let selectedEvent, selectedEvent.id == event.id { return selectedEvent }
+        return events.first { $0.id == event.id } ?? event
     }
 
-    /// The event's location, read from the sealed details. The server never receives it
-    /// in the clear (#1683): `locationApproximate` is a cleartext column, and a location
-    /// is implicating data.
-    func decryptedLocation(for eventId: String) -> String? {
-        decryptedDetails[eventId]?.location
+    /// The title from the sealed summary, else what the server can name the record by.
+    func displayTitle(for record: SharedRecordListResponseRecord) -> String {
+        summaries[record.id]?.title ?? record.caseNumber ?? String(record.id.prefix(8))
     }
 
     // MARK: - Init
@@ -127,6 +133,7 @@ final class EventsViewModel {
         events = []
         totalEvents = 0
         eventsLoadError = nil
+        summaries = [:]
 
         // Each request resolves its hub path as its own argument, so with no hub active
         // neither sends anything (#4183): `activeHubPath` throws before `request` is
@@ -160,8 +167,8 @@ final class EventsViewModel {
         do {
             let response = try await typesRequest
             guard !Task.isCancelled else { return }
-            allEntityTypes = response.entityTypes.filter { !$0.isArchived }
-            eventEntityTypes = allEntityTypes.filter { $0.category == .event }
+            allEntityTypes = response.entityTypes
+            eventEntityTypes = listedEntityTypes.filter { !$0.isArchived }
         } catch {
             guard !Task.isCancelled else { return }
             loadState = .failed(error.localizedDescription)
@@ -197,11 +204,13 @@ final class EventsViewModel {
 
     // MARK: - Load Events
 
-    /// Fetch events with current pagination.
-    func loadEvents() async {
-        guard !eventEntityTypes.isEmpty else {
+    /// Fetch the current page of events. Returns `false` when it did not arrive; the rows
+    /// already held stay, and `eventsLoadError` says why.
+    @discardableResult
+    func loadEvents() async -> Bool {
+        guard !listedEntityTypes.isEmpty else {
             isLoading = false
-            return
+            return true
         }
 
         isLoading = true
@@ -209,30 +218,75 @@ final class EventsViewModel {
         let hubId = activeHubId
 
         do {
-            let response: EventListResponse = try await apiService.request(
-                method: "GET",
-                path: try apiService.activeHubPath("/api/events") + "?page=\(currentPage)&limit=\(pageSize)"
-            )
+            let page = try await fetchPage(hubId: try apiService.activeHubIdOrThrow())
             // A hub switched away from while this was in flight must not fill the list.
-            guard hubId == activeHubId else { return }
-            events = response.events
-            totalEvents = Int(response.total)
+            guard hubId == activeHubId else { return false }
+            events = page.records
+            totalEvents = page.total
             eventsLoadError = nil
-
-            // Decrypt details for display
-            await decryptEventDetails(response.events)
+            openSummaries(page.records)
+            return true
         } catch {
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, hubId == activeHubId else { return false }
             // No hub to browse is an empty list, not a failure to load one (#2405, #2461).
             if APIError.isNoHub(error) {
                 events = []
                 totalEvents = 0
                 eventsLoadError = nil
-                return
+                return true
             }
-            errorMessage = error.localizedDescription
             eventsLoadError = error.localizedDescription
+            return false
         }
+    }
+
+    /// The current page, newest first. The records route filters by one entity type at a
+    /// time, so with several event types each one's newest records are read up to the end of
+    /// this page, merged and paged here.
+    private func fetchPage(hubId: String) async throws -> (records: [SharedRecordListResponseRecord], total: Int) {
+        let types = listedEntityTypes
+        if types.count == 1 {
+            let response = try await fetchRecords(
+                hubId: hubId, query: "entityTypeId=\(types[0].id)", page: currentPage, limit: pageSize
+            )
+            return (response.records, Int(response.total))
+        }
+
+        var merged: [SharedRecordListResponseRecord] = []
+        var total = 0
+        for type in types {
+            let newest = try await fetchAllRecords(
+                hubId: hubId, query: "entityTypeId=\(type.id)", atMost: currentPage * pageSize
+            )
+            merged += newest.records
+            total += newest.total
+        }
+        merged.sort { $0.updatedAt > $1.updatedAt }
+        return (CaseTriage.page(of: merged, page: currentPage, pageSize: pageSize), total)
+    }
+
+    private func fetchRecords(hubId: String, query: String, page: Int, limit: Int) async throws -> RecordListResponse {
+        try await apiService.request(
+            method: "GET",
+            path: APIService.hubPath(hubId, "/api/records") + "?\(query)&page=\(page)&limit=\(limit)"
+        )
+    }
+
+    /// Records matching `query`, read page by page until `atMost` are held or none are left.
+    private func fetchAllRecords(
+        hubId: String, query: String, atMost: Int
+    ) async throws -> (records: [SharedRecordListResponseRecord], total: Int) {
+        var records: [SharedRecordListResponseRecord] = []
+        var total = 0
+        var page = 1
+        while records.count < atMost {
+            let response = try await fetchRecords(hubId: hubId, query: query, page: page, limit: CaseTriage.batchSize)
+            records += response.records
+            total = Int(response.total)
+            guard response.hasMore else { break }
+            page += 1
+        }
+        return (records, total)
     }
 
     // MARK: - Refresh
@@ -250,107 +304,80 @@ final class EventsViewModel {
 
     // MARK: - Selection
 
-    func selectEvent(_ event: EventListResponseEvent) async {
-        selectedEvent = event
-        selectedEntityType = entityType(for: event.entityTypeID)
-        await loadLinkedData(for: event)
-    }
+    func selectEvent(_ event: SharedRecordListResponseRecord) async {
+        let current = latest(event)
+        if selectedEvent?.id != event.id {
+            subEvents = []
+            linkedCases = []
+            linkedReports = []
+            childrenState = .loading
+            reportsState = .loading
+            errorMessage = nil
+        }
+        selectedEvent = current
+        if summaries[current.id] == nil { openSummaries([current]) }
 
-    func clearSelection() {
-        selectedEvent = nil
-        selectedEntityType = nil
-        linkedCases = []
-        linkedReports = []
-        subEvents = []
+        async let children: Void = loadChildren(of: current)
+        async let reports: Void = loadReports(of: current)
+        _ = await (children, reports)
     }
 
     // MARK: - Linked Data
 
-    private func loadLinkedData(for event: EventListResponseEvent) async {
-        isLoadingLinks = true
-        defer { isLoadingLinks = false }
+    /// Load the event's child records: its sub-events and the cases linked under it.
+    func loadChildren(of event: SharedRecordListResponseRecord) async {
+        guard selectedEvent?.id == event.id else { return }
+        if childrenState != .loaded { childrenState = .loading }
 
-        // Load linked records (cases)
         do {
-            let response: CaseEventListResponse = try await apiService.request(
-                method: "GET", path: try apiService.activeHubPath("/api/events/\(event.id)/records")
-            )
-            linkedCases = response.links
+            let children = try await fetchAllRecords(
+                hubId: event.hubID, query: "parentRecordId=\(event.id)", atMost: CaseTriage.scanLimit
+            ).records
+            guard selectedEvent?.id == event.id else { return }
+            openSummaries(children)
+            subEvents = children.filter { entityType(for: $0.entityTypeID)?.category == .event }
+            linkedCases = children.filter { entityType(for: $0.entityTypeID)?.category != .event }
+            childrenState = .loaded
         } catch {
-            linkedCases = []
+            guard !Task.isCancelled, selectedEvent?.id == event.id else { return }
+            childrenState = .failed(error.localizedDescription)
         }
+    }
 
-        // Load linked reports
+    func loadReports(of event: SharedRecordListResponseRecord) async {
+        guard selectedEvent?.id == event.id else { return }
+        if reportsState != .loaded { reportsState = .loading }
+
         do {
             let response: ReportEventListResponse = try await apiService.request(
-                method: "GET", path: try apiService.activeHubPath("/api/events/\(event.id)/reports")
+                method: "GET", path: APIService.hubPath(event.hubID, "/api/events/\(event.id)/reports")
             )
+            guard selectedEvent?.id == event.id else { return }
             linkedReports = response.links
+            reportsState = .loaded
         } catch {
-            linkedReports = []
-        }
-
-        // Load sub-events
-        do {
-            let response: EventListResponse = try await apiService.request(
-                method: "GET",
-                path: try apiService.activeHubPath("/api/events/\(event.id)/subevents")
-            )
-            subEvents = response.events
-        } catch {
-            subEvents = []
+            guard !Task.isCancelled, selectedEvent?.id == event.id else { return }
+            reportsState = .failed(error.localizedDescription)
         }
     }
 
     // MARK: - Decryption
 
-    /// Decrypt event details for display (title, description).
-    private func decryptEventDetails(_ events: [EventListResponseEvent]) async {
-        guard cryptoService.isUnlocked, let ourPubkey = cryptoService.pubkey else { return }
-
-        for event in events {
-            if decryptedDetails[event.id] != nil { continue }
-
-            let encrypted = event.encryptedDetails
-            let envelopes = event.detailEnvelopes
-            guard !envelopes.isEmpty else { continue }
-
-            // Rust picks this device's envelope; none of ours means not a reader.
-            guard envelopes.contains(where: { $0.pubkey == ourPubkey }) else { continue }
-
-            do {
-                // The generated list item carries `SharedAdminEnvelope`s; the message
-                // reader takes the same three fields as `RecipientEnvelope`s.
-                let plaintext = try cryptoService.decryptMessage(
-                    encryptedContent: encrypted,
-                    readerEnvelopes: envelopes.map { RecipientEnvelope(ct: $0.ct, enc: $0.enc, pubkey: $0.pubkey) }
-                )
-                if let data = plaintext.data(using: .utf8),
-                   let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
-                    let details = DecryptedEventDetails(
-                        title: json["title"] as? String ?? json["name"] as? String,
-                        description: json["description"] as? String,
-                        location: json["location"] as? String,
-                        status: json["status"] as? String
-                    )
-                    decryptedDetails[event.id] = details
-                }
-            } catch {
-                // Decryption failed — skip
-            }
+    /// Open each record's summary. Opened again on every load: another device may have
+    /// re-sealed it since.
+    private func openSummaries(_ records: [SharedRecordListResponseRecord]) {
+        for record in records {
+            summaries[record.id] = DecryptedSummary.open(record, cryptoService: cryptoService)
         }
     }
 
     // MARK: - Create Event
 
-    /// Create a new event. Returns true on success.
+    /// Create an event, under `parent` when it is a sub-event. Returns true on success.
     ///
-    /// - Parameter adminPubkeys: X25519 admin decryption pubkeys that must also
-    ///   be able to read the event details. The event route stores
-    ///   `detailEnvelopes` verbatim (`CasesService.createEvent`) and never adds
-    ///   readers of its own, so every reader has to be wrapped for here or
-    ///   admin accountability access is lost — see
-    ///   `docs/security/CRYPTO_ARCHITECTURE.md`.
+    /// The title, description, dates, place and status are sealed into the record's summary
+    /// for this device, every hub admin and whoever the server names as a reader of the
+    /// entity type; the server receives none of them in the clear.
     func createEvent(
         entityTypeId: String,
         title: String,
@@ -358,7 +385,7 @@ final class EventsViewModel {
         startDate: Date,
         endDate: Date?,
         location: String?,
-        adminPubkeys: [String]
+        parent: SharedRecordListResponseRecord? = nil
     ) async -> Bool {
         isSaving = true
         defer { isSaving = false }
@@ -369,74 +396,84 @@ final class EventsViewModel {
             return false
         }
 
-        // Build plaintext details JSON. The status is sealed here and nowhere else: the
-        // server never receives it (#2779).
-        var detailsDict: [String: Any] = ["title": title, "status": entityType.defaultStatus]
-        if let desc = description, !desc.isEmpty {
-            detailsDict["description"] = desc
-        }
-        if let loc = location, !loc.isEmpty {
-            detailsDict["location"] = loc
-        }
-
-        guard let detailsData = try? JSONSerialization.data(withJSONObject: detailsDict),
-              let detailsString = String(data: detailsData, encoding: .utf8) else {
-            errorMessage = NSLocalizedString("events_encode_error", comment: "Failed to encode event details")
-            return false
-        }
-
-        // Encrypt the details for the author and every admin reader.
-        let encryptedContent: String
-        let envelopes: [SharedAdminEnvelope]
-        do {
-            let result = try cryptoService.encryptMessage(
-                plaintext: detailsString,
-                readerPubkeys: adminPubkeys
-            )
-            encryptedContent = result.encryptedContent
-            envelopes = result.envelopes.map { env in
-                SharedAdminEnvelope(
-                    ct: env.ct,
-                    enc: env.enc,
-                    pubkey: env.pubkey
-                )
-            }
-        } catch {
-            errorMessage = error.localizedDescription
-            return false
-        }
-
         let isoFormatter = ISO8601DateFormatter()
         isoFormatter.formatOptions = [.withInternetDateTime]
 
-        // The server requires eventTypeHash (the entity type's id; registered as known
-        // debt, #2191). It receives no status.
-        let body = CreateEventBody(
-            blindIndexes: [:],
-            detailEnvelopes: envelopes,
-            encryptedDetails: encryptedContent,
-            endDate: endDate.map { isoFormatter.string(from: $0) },
-            entityTypeID: entityTypeId,
-            eventTypeHash: entityType.id,
-            // The location travels only inside `encryptedDetails`. The server stores
-            // `locationApproximate` as a plaintext column, so nothing is sent there and the
-            // precision says so (an omitted precision defaults to `neighborhood`) (#1683).
-            locationApproximate: nil,
-            locationPrecision: .none,
-            parentEventID: nil,
-            startDate: isoFormatter.string(from: startDate)
-        )
+        do {
+            guard let account = cryptoService.accountPubkey else { throw CryptoServiceError.noKeyLoaded }
+            let hubId = try parent?.hubID ?? apiService.activeHubIdOrThrow()
+            let sealed = try await SealedCaseSummary.seal(
+                title: title,
+                description: description ?? "",
+                entityType: entityType,
+                assignedTo: [account],
+                startDate: isoFormatter.string(from: startDate),
+                endDate: endDate.map { isoFormatter.string(from: $0) },
+                location: location.flatMap { $0.isEmpty ? nil : $0 },
+                hubId: hubId,
+                apiService: apiService,
+                cryptoService: cryptoService
+            )
+
+            // `wireBody:` and not `body:` — `createRecordBodySchema` is strict and camelCase.
+            let _: SharedRecordListResponseRecord = try await apiService.request(
+                method: "POST",
+                path: APIService.hubPath(hubId, "/api/records"),
+                wireBody: CreateRecordBody(
+                    assignedTo: [account.hex],
+                    blindIndexes: [:],
+                    contactLinks: nil,
+                    encryptedFields: nil,
+                    encryptedPII: nil,
+                    encryptedSummary: sealed.encryptedContent,
+                    entityTypeID: entityType.id,
+                    fieldEnvelopes: nil,
+                    parentRecordID: parent?.id,
+                    piiEnvelopes: nil,
+                    summaryEnvelopes: sealed.envelopes.map {
+                        SharedAdminEnvelope(ct: $0.ct, enc: $0.enc, pubkey: $0.pubkey)
+                    }
+                )
+            )
+        } catch {
+            errorMessage = error.localizedDescription
+            UINotificationFeedbackGenerator().notificationOccurred(.error)
+            return false
+        }
+
+        UINotificationFeedbackGenerator().notificationOccurred(.success)
+        await loadEvents()
+        if let parent { await loadChildren(of: parent) }
+        return true
+    }
+
+    // MARK: - Status
+
+    /// Change an event's status. Returns true once the server holds the re-sealed summary.
+    @discardableResult
+    func updateStatus(of event: SharedRecordListResponseRecord, to newStatus: String) async -> Bool {
+        isSaving = true
+        defer { isSaving = false }
+        errorMessage = nil
+
+        guard let current = summaries[event.id] else {
+            errorMessage = NSLocalizedString("events_status_error", comment: "Failed to update status")
+            return false
+        }
 
         do {
-            // `wireBody:` and not `body:` — `createEventBodySchema` requires
-            // camelCase keys (`entityTypeId`, `detailEnvelopes`, `encryptedDetails`),
-            // which the default encoder's `.convertToSnakeCase` would rewrite into
-            // keys the route validator rejects.
-            let _: ProtocolEvent = try await apiService.request(
-                method: "POST", path: try apiService.activeHubPath("/api/events"), wireBody: body
+            let updated = try await RecordStatusChange.apply(
+                newStatus: newStatus,
+                to: event.id,
+                inHub: event.hubID,
+                current: current,
+                apiService: apiService,
+                cryptoService: cryptoService
             )
+            openSummaries([updated])
+            if let index = events.firstIndex(where: { $0.id == updated.id }) { events[index] = updated }
+            if selectedEvent?.id == updated.id { selectedEvent = updated }
             UINotificationFeedbackGenerator().notificationOccurred(.success)
-            await loadEvents()
             return true
         } catch {
             errorMessage = error.localizedDescription
@@ -450,13 +487,14 @@ final class EventsViewModel {
     func nextPage() async {
         guard hasMorePages else { return }
         currentPage += 1
-        await loadEvents()
+        // A page that did not arrive is not the page being shown.
+        if !(await loadEvents()) { currentPage -= 1 }
     }
 
     func previousPage() async {
         guard currentPage > 1 else { return }
         currentPage -= 1
-        await loadEvents()
+        if !(await loadEvents()) { currentPage += 1 }
     }
 }
 
@@ -477,12 +515,11 @@ enum EventListLoadState: Equatable, Sendable {
     case failed(String)
 }
 
-// MARK: - DecryptedEventDetails
+// MARK: - EventLinksState
 
-struct DecryptedEventDetails {
-    let title: String?
-    let description: String?
-    let location: String?
-    /// The status VALUE (the entity type's `statuses[].value`), sealed with the details.
-    let status: String?
+/// One of the detail screen's link requests: still out, answered, or failed.
+enum EventLinksState: Equatable, Sendable {
+    case loading
+    case loaded
+    case failed(String)
 }

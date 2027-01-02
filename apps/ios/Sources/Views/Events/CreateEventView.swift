@@ -6,10 +6,10 @@ import SwiftUI
 /// and location, then encrypts and submits to the API.
 struct CreateEventView: View {
     let viewModel: EventsViewModel
-    var parentEventId: String? = nil
+    /// The event this one is created under; nil for a top-level event.
+    var parent: SharedRecordListResponseRecord? = nil
     let onDismiss: () -> Void
 
-    @Environment(AppState.self) private var appState
     @Environment(\.dismiss) private var dismiss
 
     @State private var title: String = ""
@@ -118,7 +118,7 @@ struct CreateEventView: View {
                 }
             }
             .navigationTitle(
-                parentEventId != nil
+                parent != nil
                     ? NSLocalizedString("events_create_sub_event", comment: "Create Sub-Event")
                     : NSLocalizedString("events_new_event", comment: "New Event")
             )
@@ -161,17 +161,6 @@ struct CreateEventView: View {
             return
         }
 
-        // Resolve the hub's admins before encrypting: the server stores
-        // `detailEnvelopes` verbatim, so details wrapped only for the author stay
-        // permanently unreadable to admins. A hub with none refuses the save (#1035).
-        let adminPubkeys: [String]
-        do {
-            adminPubkeys = try await HubAdminReaders.resolve(apiService: appState.apiService)
-        } catch {
-            submitError = error.localizedDescription
-            return
-        }
-
         let success = await viewModel.createEvent(
             entityTypeId: entityTypeId,
             title: title.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -183,7 +172,7 @@ struct CreateEventView: View {
             location: location.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 ? nil
                 : location.trimmingCharacters(in: .whitespacesAndNewlines),
-            adminPubkeys: adminPubkeys
+            parent: parent
         )
 
         if success {
@@ -208,6 +197,5 @@ struct CreateEventView: View {
         ),
         onDismiss: {}
     )
-    .environment(AppState(hubContext: HubContext()))
 }
 #endif
