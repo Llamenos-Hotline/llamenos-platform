@@ -57,16 +57,10 @@ final class CaseManagementViewModel {
     /// Active detail tab.
     var activeTab: DetailTab = .details
 
-    /// Interactions (timeline) for the selected record.
-    /// Uses the generated `Interaction` type from protocol codegen (list endpoint response).
-    var interactions: [Interaction] = []
-
-    /// Contacts linked to the selected record.
-    var contacts: [RecordContactLink] = []
-
-    /// Evidence items for the selected record.
-    /// Uses the generated `Evidence` type from protocol codegen.
-    var evidence: [Evidence] = []
+    /// Timeline entries, linked contacts and evidence of the record on the detail screen.
+    var timeline = RecordDetailList<Interaction>()
+    var contacts = RecordDetailList<RecordContactLink>()
+    var evidence = RecordDetailList<Evidence>()
 
     // Filters
     var entityTypeFilter: String? = nil
@@ -80,13 +74,9 @@ final class CaseManagementViewModel {
 
     // Loading states
     var isLoading: Bool = false
-    var isLoadingDetail: Bool = false
-    var isLoadingInteractions: Bool = false
-    var isLoadingContacts: Bool = false
-    var isLoadingEvidence: Bool = false
     var isActionInProgress: Bool = false
 
-    /// Error message from last failed operation.
+    /// Why the last status or assignment change failed; the detail screen shows it.
     var errorMessage: String?
 
     /// Whether the status sheet is shown.
@@ -117,9 +107,9 @@ final class CaseManagementViewModel {
     /// Sorted interactions based on the current sort order.
     var sortedInteractions: [Interaction] {
         if timelineSortNewestFirst {
-            return interactions.sorted { $0.createdAt > $1.createdAt }
+            return timeline.rows.sorted { $0.createdAt > $1.createdAt }
         } else {
-            return interactions.sorted { $0.createdAt < $1.createdAt }
+            return timeline.rows.sorted { $0.createdAt < $1.createdAt }
         }
     }
 
@@ -351,7 +341,6 @@ final class CaseManagementViewModel {
             await decryptRecordSummaries(response.records)
         } catch {
             guard epoch == recordsLoadEpoch, !Task.isCancelled else { return }
-            errorMessage = error.localizedDescription
             recordsLoadError = error.localizedDescription
         }
     }
@@ -406,7 +395,6 @@ final class CaseManagementViewModel {
             recordsLoadError = nil
         } catch {
             guard epoch == recordsLoadEpoch, !Task.isCancelled else { return }
-            errorMessage = error.localizedDescription
             recordsLoadError = error.localizedDescription
         }
     }
@@ -421,7 +409,7 @@ final class CaseManagementViewModel {
         await decryptRecordFields(record)
 
         // Preload timeline
-        await loadInteractions(for: record.id)
+        await loadInteractions(for: record)
     }
 
     /// Select the active hub's case `id`, for a link to one case (#4301). Answers it with
@@ -544,48 +532,57 @@ final class CaseManagementViewModel {
 
     // MARK: - Detail Tab Data
 
-    /// Load interactions (timeline) for a record.
-    func loadInteractions(for recordId: String) async {
-        isLoadingInteractions = true
-        defer { isLoadingInteractions = false }
+    // Every read and write of one record goes to THAT record's hub, never the hub being
+    // browsed: a record opened from the all-hubs list belongs to another hub.
 
-        do {
+    /// Load interactions (timeline) for a record.
+    func loadInteractions(for record: SharedRecordListResponseRecord) async {
+        await read(\.timeline, of: record) {
             let response: InteractionListResponse = try await apiService.request(
-                method: "GET", path: try apiService.activeHubPath("/api/records/\(recordId)/interactions") + "?limit=100"
+                method: "GET",
+                path: APIService.hubPath(record.hubID, "/api/records/\(record.id)/interactions") + "?limit=100"
             )
-            interactions = response.interactions
-        } catch {
-            interactions = []
+            return response.interactions
         }
     }
 
     /// Load contacts linked to a record.
-    func loadContacts(for recordId: String) async {
-        isLoadingContacts = true
-        defer { isLoadingContacts = false }
-
-        do {
+    func loadContacts(for record: SharedRecordListResponseRecord) async {
+        await read(\.contacts, of: record) {
             let response: RecordContactsResponse = try await apiService.request(
-                method: "GET", path: try apiService.activeHubPath("/api/records/\(recordId)/contacts")
+                method: "GET", path: APIService.hubPath(record.hubID, "/api/records/\(record.id)/contacts")
             )
-            contacts = response.contacts
-        } catch {
-            contacts = []
+            return response.contacts
         }
     }
 
     /// Load evidence for a record.
-    func loadEvidence(for recordId: String) async {
-        isLoadingEvidence = true
-        defer { isLoadingEvidence = false }
-
-        do {
+    func loadEvidence(for record: SharedRecordListResponseRecord) async {
+        await read(\.evidence, of: record) {
             let response: EvidenceListResponse = try await apiService.request(
-                method: "GET", path: try apiService.activeHubPath("/api/records/\(recordId)/evidence") + "?limit=100"
+                method: "GET",
+                path: APIService.hubPath(record.hubID, "/api/records/\(record.id)/evidence") + "?limit=100"
             )
-            evidence = response.evidence
+            return response.evidence
+        }
+    }
+
+    /// Read one of `record`'s lists. The newest read wins, rows of another record are
+    /// dropped before it starts, and a failure is kept as a failure.
+    private func read<Row>(
+        _ list: ReferenceWritableKeyPath<CaseManagementViewModel, RecordDetailList<Row>>,
+        of record: SharedRecordListResponseRecord,
+        _ fetch: () async throws -> [Row]
+    ) async {
+        // The read is scoped by record id, which also fixes its hub.
+        let (ticket, recordChanged) = self[keyPath: list].load.begin(hubId: record.id)
+        if recordChanged { self[keyPath: list].rows = [] }
+        do {
+            let rows = try await fetch()
+            guard self[keyPath: list].load.finish(ticket, failure: nil) else { return }
+            self[keyPath: list].rows = rows
         } catch {
-            evidence = []
+            _ = self[keyPath: list].load.finish(ticket, failure: error.localizedDescription)
         }
     }
 
@@ -598,13 +595,13 @@ final class CaseManagementViewModel {
     /// A status change REPLACES the summary, so the title, description and severity it carries
     /// come from the current ciphertext. A summary this device cannot open is refused, never
     /// overwritten with a blank one.
-    func updateStatus(recordId: String, newStatus: String) async {
+    func updateStatus(record: SharedRecordListResponseRecord, newStatus: String) async {
         isActionInProgress = true
         defer { isActionInProgress = false }
         errorMessage = nil
 
         do {
-            guard let current = decryptedSummaries[recordId],
+            guard let current = decryptedSummaries[record.id],
                   let encryptionPubkey = cryptoService.encryptionPubkeyHex else {
                 errorMessage = NSLocalizedString("cases_error_no_key", comment: "Encryption key not available")
                 UINotificationFeedbackGenerator().notificationOccurred(.error)
@@ -614,9 +611,11 @@ final class CaseManagementViewModel {
             let apiService = self.apiService
             let readers = try await RecordReaderSet.existingRecordReaders(
                 author: encryptionPubkey,
-                adminReaders: { try await HubAdminReaders.resolve(apiService: apiService) }
+                adminReaders: { try await HubAdminReaders.resolve(apiService: apiService, hubId: record.hubID) }
             ) {
-                try await RecordReaderSet.lookupRecordTiers(apiService: apiService, recordId: recordId)
+                try await RecordReaderSet.lookupRecordTiers(
+                    apiService: apiService, hubId: record.hubID, recordId: record.id
+                )
             }
 
             var summary = current.json
@@ -632,33 +631,24 @@ final class CaseManagementViewModel {
                 plaintext: try CaseTriage.statusChangePlaintext(previous: current.status, next: newStatus),
                 readerPubkeys: readers.summary
             )
-            func wire(_ envelopes: [RecipientEnvelope]) -> [SharedAdminEnvelope] {
-                envelopes.map { SharedAdminEnvelope(ct: $0.ct, enc: $0.enc, pubkey: $0.pubkey) }
-            }
 
             let _: SharedRecordListResponseRecord = try await apiService.request(
-                method: "PATCH", path: try apiService.activeHubPath("/api/records/\(recordId)"),
+                method: "PATCH", path: APIService.hubPath(record.hubID, "/api/records/\(record.id)"),
                 wireBody: UpdateRecordRequest(
                     encryptedSummary: sealedSummary.encryptedContent,
-                    summaryEnvelopes: wire(sealedSummary.envelopes),
+                    summaryEnvelopes: Self.wire(sealedSummary.envelopes),
                     statusChangeTypeHash: CaseTriage.statusChangeType,
                     statusChangeContent: sealedChange.encryptedContent,
-                    statusChangeEnvelopes: wire(sealedChange.envelopes)
+                    statusChangeEnvelopes: Self.wire(sealedChange.envelopes)
                 )
             )
             // The cached summary is the old ciphertext's; reading it again is the point.
-            decryptedSummaries[recordId] = nil
+            decryptedSummaries[record.id] = nil
             await loadRecords()
-            if selectedRecord?.id == recordId {
-                // Refresh selected record
-                do {
-                    let fresh: SharedRecordListResponseRecord = try await apiService.request(
-                        method: "GET", path: try apiService.activeHubPath("/api/records/\(recordId)")
-                    )
-                    selectedRecord = fresh
-                    // Reload timeline to reflect status change interaction
-                    await loadInteractions(for: recordId)
-                } catch { /* keep stale */ }
+            if selectedRecord?.id == record.id {
+                await refreshSelected(record)
+                // The status change is a new timeline entry.
+                await loadInteractions(for: record)
             }
             UINotificationFeedbackGenerator().notificationOccurred(.success)
         } catch {
@@ -667,50 +657,36 @@ final class CaseManagementViewModel {
         }
     }
 
-    /// Add a comment interaction to a record.
+    /// Post a comment on a case, sealed for everyone who works it (#4325): this device, the
+    /// `fields` tier the server names for the record (its assignees, admins and `editRoles`
+    /// holders) and every admin of the record's hub, as Android and desktop seal it. The
+    /// server stores `contentEnvelopes` verbatim and never adds a reader. A failed tier
+    /// lookup costs the co-assignees, never the comment; a hub with no admin able to read
+    /// refuses it.
     ///
-    /// - Parameters:
-    ///   - recordId: The record the comment belongs to.
-    ///   - text: Comment plaintext. Never leaves the device unencrypted.
-    ///   - adminPubkeys: X25519 admin decryption pubkeys that must also be able
-    ///     to read the comment. The server stores `contentEnvelopes` verbatim
-    ///     (`CasesService.createInteraction`) and never adds readers of its own,
-    ///     so every reader has to be wrapped for here or admin accountability
-    ///     access is lost — see `docs/security/CRYPTO_ARCHITECTURE.md`.
-    ///
-    /// Returns whether the comment was saved. On failure `errorMessage` says why and
-    /// the caller must keep the text and show it: a comment that silently vanished is
-    /// one the volunteer believes is on the record (#2478).
-    @discardableResult
-    func addComment(recordId: String, text: String, adminPubkeys: [String]) async -> Bool {
+    /// Answers nil once the comment is saved, or the error to show: a comment that silently
+    /// vanished is one the volunteer believes is on the record (#2478).
+    func addComment(record: SharedRecordListResponseRecord, text: String) async -> String? {
         isActionInProgress = true
         defer { isActionInProgress = false }
-        errorMessage = nil
 
         do {
-            // Sealed as a case comment for this device and every admin reader;
-            // the crate supplies the label and AAD (#2499). It used to be sealed
-            // as a conversation message (LABEL_MESSAGE, no AAD).
-            let encrypted = try cryptoService.sealCase(
-                purpose: .comment,
-                plaintext: text,
-                readerPubkeys: adminPubkeys
-            )
-
-            let envelopes = encrypted.envelopes.map { env in
-                SharedAdminEnvelope(
-                    ct: env.ct,
-                    enc: env.enc,
-                    pubkey: env.pubkey
+            guard let author = cryptoService.encryptionPubkeyHex else { throw CryptoServiceError.noKeyLoaded }
+            let apiService = self.apiService
+            let readers = try await RecordReaderSet.creationReaders(
+                author: author,
+                adminReaders: { try await HubAdminReaders.resolve(apiService: apiService, hubId: record.hubID) }
+            ) {
+                try await RecordReaderSet.lookupRecordTiers(
+                    apiService: apiService, hubId: record.hubID, recordId: record.id
                 )
             }
 
-            let body = CreateInteractionBody(
-                contentEnvelopes: envelopes,
-                encryptedContent: encrypted.encryptedContent,
-                interactionType: .comment,
-                interactionTypeHash: "comment_hash",
-                sourceID: nil
+            // Sealed as a case comment; the crate supplies the label and AAD (#2499).
+            let encrypted = try cryptoService.sealCase(
+                purpose: .comment,
+                plaintext: text,
+                readerPubkeys: readers.fields
             )
 
             // `wireBody:` and not `body:` — `createInteractionBodySchema` requires
@@ -718,42 +694,39 @@ final class CaseManagementViewModel {
             // encoder's `.convertToSnakeCase` would rewrite them (and
             // `contentEnvelopes`) into keys the route validator rejects.
             let _: CaseInteraction = try await apiService.request(
-                method: "POST", path: try apiService.activeHubPath("/api/records/\(recordId)/interactions"),
-                wireBody: body
+                method: "POST", path: APIService.hubPath(record.hubID, "/api/records/\(record.id)/interactions"),
+                wireBody: CreateInteractionBody(
+                    contentEnvelopes: Self.wire(encrypted.envelopes),
+                    encryptedContent: encrypted.encryptedContent,
+                    interactionType: .comment,
+                    interactionTypeHash: "comment",
+                    sourceID: nil
+                )
             )
 
-            // Reload timeline
-            await loadInteractions(for: recordId)
+            await loadInteractions(for: record)
             UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-            return true
+            return nil
         } catch {
-            errorMessage = error.localizedDescription
             UINotificationFeedbackGenerator().notificationOccurred(.error)
-            return false
+            return error.localizedDescription
         }
     }
 
     /// Assign the current user to a record.
-    func assignToMe(recordId: String) async {
+    func assignToMe(record: SharedRecordListResponseRecord) async {
         guard let pubkey = cryptoService.accountPubkey else { return }
         isActionInProgress = true
         defer { isActionInProgress = false }
+        errorMessage = nil
 
         do {
             try await apiService.request(
-                method: "POST", path: try apiService.activeHubPath("/api/records/\(recordId)/assign"),
+                method: "POST", path: APIService.hubPath(record.hubID, "/api/records/\(record.id)/assign"),
                 body: AssignRecordRequest(pubkeys: [pubkey])
             )
             await loadRecords()
-            // Refresh selected record if it's the one we assigned
-            if selectedRecord?.id == recordId {
-                do {
-                    let fresh: SharedRecordListResponseRecord = try await apiService.request(
-                        method: "GET", path: try apiService.activeHubPath("/api/records/\(recordId)")
-                    )
-                    selectedRecord = fresh
-                } catch { /* keep stale */ }
-            }
+            await refreshSelected(record)
             UINotificationFeedbackGenerator().notificationOccurred(.success)
         } catch {
             errorMessage = error.localizedDescription
@@ -761,30 +734,39 @@ final class CaseManagementViewModel {
     }
 
     /// Unassign the current user from a record.
-    func unassignFromMe(recordId: String) async {
+    func unassignFromMe(record: SharedRecordListResponseRecord) async {
         guard let pubkey = cryptoService.accountPubkey else { return }
         isActionInProgress = true
         defer { isActionInProgress = false }
+        errorMessage = nil
 
         do {
             try await apiService.request(
-                method: "POST", path: try apiService.activeHubPath("/api/records/\(recordId)/unassign"),
+                method: "POST", path: APIService.hubPath(record.hubID, "/api/records/\(record.id)/unassign"),
                 body: UnassignRecordRequest(pubkey: pubkey)
             )
             await loadRecords()
-            // Refresh selected record
-            if selectedRecord?.id == recordId {
-                do {
-                    let fresh: SharedRecordListResponseRecord = try await apiService.request(
-                        method: "GET", path: try apiService.activeHubPath("/api/records/\(recordId)")
-                    )
-                    selectedRecord = fresh
-                } catch { /* keep stale */ }
-            }
+            await refreshSelected(record)
             UINotificationFeedbackGenerator().notificationOccurred(.success)
         } catch {
             errorMessage = error.localizedDescription
         }
+    }
+
+    /// Read `record` again if it is the one on screen. The change it follows has happened,
+    /// so a failure here keeps the held copy rather than reporting the change as failed.
+    private func refreshSelected(_ record: SharedRecordListResponseRecord) async {
+        guard selectedRecord?.id == record.id else { return }
+        do {
+            let fresh: SharedRecordListResponseRecord = try await apiService.request(
+                method: "GET", path: APIService.hubPath(record.hubID, "/api/records/\(record.id)")
+            )
+            selectedRecord = fresh
+        } catch { /* keep stale */ }
+    }
+
+    private static func wire(_ envelopes: [RecipientEnvelope]) -> [SharedAdminEnvelope] {
+        envelopes.map { SharedAdminEnvelope(ct: $0.ct, enc: $0.enc, pubkey: $0.pubkey) }
     }
 
     /// Toggle timeline sort order.
@@ -816,6 +798,22 @@ final class CaseManagementViewModel {
         statusFilter = hash
         currentPage = 1
         await loadRecords()
+    }
+}
+
+// MARK: - RecordDetailList
+
+/// One of the case-detail lists: its rows, and how the read of them for ONE record ended.
+/// A read that failed is not a case with nothing on it (#4310).
+struct RecordDetailList<Row> {
+    fileprivate(set) var rows: [Row] = []
+    /// Scoped by record id (`ScreenLoad.hubId`).
+    fileprivate(set) var load = ScreenLoad()
+
+    /// What to show for `recordId`'s list. Rows read for another record are never it.
+    func phase(for recordId: String) -> ListPhase {
+        guard load.hubId == recordId else { return .loading }
+        return load.phase(isEmpty: rows.isEmpty)
     }
 }
 

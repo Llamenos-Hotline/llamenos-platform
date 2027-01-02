@@ -155,6 +155,28 @@ extension RecordContact: Identifiable {
     var contactId: String { contactID }
 }
 
+// MARK: - CaseMonth
+
+/// The cases created in one month of the viewer's calendar and time zone.
+struct CaseMonth: Identifiable, Sendable {
+    /// The month's first instant; nil for cases whose creation date cannot be read.
+    let start: Date?
+    let records: [SharedRecordListResponseRecord]
+
+    var id: Date { start ?? .distantPast }
+
+    /// Newest month first, unreadable dates last. Cases keep their order within a month.
+    static func group(
+        _ records: [SharedRecordListResponseRecord], calendar: Calendar = .current
+    ) -> [CaseMonth] {
+        Dictionary(grouping: records) { record in
+            DateFormatting.parseISO(record.createdAt).flatMap { calendar.dateInterval(of: .month, for: $0)?.start }
+        }
+        .map { CaseMonth(start: $0.key, records: $0.value) }
+        .sorted { $0.id > $1.id }
+    }
+}
+
 // MARK: - API Response Wrappers
 
 // Record/evidence/interaction list responses decode directly to the generated

@@ -9,7 +9,8 @@ struct SealedCaseSummary: Sendable {
     /// Seal `title` and `description` to the `summary` tier the server names for this case
     /// type and `assignedTo`: every member who may see the case exists, plus this device and
     /// an admin. A failed lookup falls back to this device and the hub's admins, and a hub
-    /// with no admin able to read refuses the write (RecordReaders.swift).
+    /// with no admin able to read refuses the write (RecordReaders.swift). `hubId` is the hub
+    /// the case will be filed in: the caller reads it once and posts the case there.
     ///
     /// The status and severity are the entity type's VALUES and live only here: the server
     /// never receives them (#2779).
@@ -19,6 +20,7 @@ struct SealedCaseSummary: Sendable {
         description: String,
         entityType: EntityType,
         assignedTo: [AccountPubkey],
+        hubId: String,
         apiService: APIService,
         cryptoService: CryptoService
     ) async throws -> SealedCaseSummary {
@@ -27,10 +29,11 @@ struct SealedCaseSummary: Sendable {
         }
         let readers = try await RecordReaderSet.creationReaders(
             author: author,
-            adminReaders: { try await HubAdminReaders.resolve(apiService: apiService) }
+            adminReaders: { try await HubAdminReaders.resolve(apiService: apiService, hubId: hubId) }
         ) {
             try await RecordReaderSet.lookupCreationTiers(
                 apiService: apiService,
+                hubId: hubId,
                 entityTypeId: entityType.id,
                 assignedTo: assignedTo
             )

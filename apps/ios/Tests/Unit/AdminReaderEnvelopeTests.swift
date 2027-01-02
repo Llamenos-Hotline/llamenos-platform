@@ -2,25 +2,21 @@ import Foundation
 import XCTest
 @testable import Llamenos
 
-/// Regression coverage for the admin reader envelopes on the two client-side
-/// encryption paths that had none: case comments
-/// (`CaseManagementViewModel.addComment`) and event details
-/// (`EventsViewModel.createEvent`).
+/// Regression coverage for the admin reader envelopes on event details
+/// (`EventsViewModel.createEvent`). Who reads a case comment is `CaseCommentReaderTests`.
 ///
-/// Both call sites used to pass `readerPubkeys: []` with the comment "Server
-/// adds admin pubkeys". The server does no such thing: `CasesService`
-/// persists `contentEnvelopes` / `detailEnvelopes` exactly as submitted, so a
-/// payload wrapped only for the author's own device key is permanently
-/// unreadable to every admin — breaking the accountability guarantee in
+/// Event details and case comments used to be sealed with `readerPubkeys: []`, on the
+/// belief that the server adds admin keys. It does not: `detailEnvelopes` are persisted
+/// exactly as submitted, so a payload wrapped only for the author's own device key is
+/// permanently unreadable to every admin — breaking the accountability guarantee in
 /// `docs/security/CRYPTO_ARCHITECTURE.md` with no visible symptom.
 ///
-/// These tests assert the wire envelope set, which is the only place the defect
-/// was observable, and pin the camelCase body shape the route validators
-/// (`createInteractionBodySchema`, `createEventBodySchema`) require.
+/// These tests assert the wire envelope set, which is the only place the defect was
+/// observable, and pin the camelCase body shape `createEventBodySchema` requires.
 final class AdminReaderEnvelopeTests: XCTestCase {
 
     private let testBaseURL = URL(string: "https://hub.example.org")!
-    /// Records and events are hub-owned (#2461): with no active hub the write has no
+    /// Events are hub-owned (#2461): with no active hub the write has no
     /// path to go to, so every test below writes into this one explicitly — never into
     /// whatever `activeHubId` an earlier test left in `UserDefaults`.
     private let hubId = "hub-envelopes"
@@ -36,62 +32,6 @@ final class AdminReaderEnvelopeTests: XCTestCase {
         MockURLProtocol.reset()
         UserDefaults.standard.removeObject(forKey: "activeHubId")
         super.tearDown()
-    }
-
-    // MARK: - Case comments
-
-    @MainActor
-    func testAddCommentWrapsTheCommentForEveryAdminReader() async throws {
-        let (crypto, authorPubkey, adminPubkey) = try makeAuthorAndAdminKeys()
-        let apiService = makeAPIService(cryptoService: crypto)
-
-        MockURLProtocol.requestHandler = { request in
-            // The timeline reload after a successful comment must not fail the path.
-            if request.httpMethod == "GET" {
-                return (200, Data(#"{"interactions":[],"total":0}"#.utf8))
-            }
-            return (201, Data(#"{"id":"int-1","caseId":"rec-1","interactionType":"comment","interactionTypeHash":"comment_hash","authorPubkey":"x","createdAt":"2026-01-01T00:00:00Z"}"#.utf8))
-        }
-
-        let viewModel = CaseManagementViewModel(apiService: apiService, cryptoService: crypto)
-        await viewModel.addComment(recordId: "rec-1", text: "handled, caller safe", adminPubkeys: [adminPubkey])
-
-        let json = try onlyPostedBody(path: "/api/hubs/\(hubId)/records/rec-1/interactions")
-
-        // camelCase keys, or `createInteractionBodySchema` rejects the request.
-        XCTAssertEqual(json["interactionType"] as? String, "comment", "got \(json.keys.sorted())")
-        XCTAssertNotNil(json["interactionTypeHash"], "got \(json.keys.sorted())")
-        XCTAssertNil(json["interaction_type"], "body must not be snake_cased: \(json.keys.sorted())")
-
-        let pubkeys = try envelopePubkeys(json["contentEnvelopes"])
-        XCTAssertTrue(
-            pubkeys.contains(authorPubkey),
-            "the author must keep access to their own comment; envelopes: \(pubkeys)"
-        )
-        XCTAssertTrue(
-            pubkeys.contains(adminPubkey),
-            "every admin reader must be wrapped for client-side — the server never adds one; envelopes: \(pubkeys)"
-        )
-    }
-
-    @MainActor
-    func testAddCommentWithNoAdminStillWrapsForTheAuthor() async throws {
-        let (crypto, authorPubkey, _) = try makeAuthorAndAdminKeys()
-        let apiService = makeAPIService(cryptoService: crypto)
-
-        MockURLProtocol.requestHandler = { request in
-            if request.httpMethod == "GET" {
-                return (200, Data(#"{"interactions":[],"total":0}"#.utf8))
-            }
-            return (201, Data(#"{"id":"int-1"}"#.utf8))
-        }
-
-        let viewModel = CaseManagementViewModel(apiService: apiService, cryptoService: crypto)
-        await viewModel.addComment(recordId: "rec-1", text: "note to self", adminPubkeys: [])
-
-        let json = try onlyPostedBody(path: "/api/hubs/\(hubId)/records/rec-1/interactions")
-        let pubkeys = try envelopePubkeys(json["contentEnvelopes"])
-        XCTAssertEqual(pubkeys, [authorPubkey], "with no admin configured the author is the only reader")
     }
 
     // MARK: - Event details
@@ -156,29 +96,7 @@ final class AdminReaderEnvelopeTests: XCTestCase {
 
     // MARK: - No active hub
 
-    /// A comment with no hub to write into must fail where the volunteer can see it.
-    /// Before #2461 the write went to the unscoped path; now there is no path, and a
-    /// write that silently never fired would be a note the volunteer believes is saved.
-    @MainActor
-    func testAddCommentWithNoActiveHubSurfacesAnErrorAndSendsNothing() async throws {
-        let (crypto, _, adminPubkey) = try makeAuthorAndAdminKeys()
-        let apiService = makeAPIService(cryptoService: crypto, withActiveHub: false)
-        MockURLProtocol.requestHandler = { _ in (201, Data(#"{"id":"int-1"}"#.utf8)) }
-
-        let viewModel = CaseManagementViewModel(apiService: apiService, cryptoService: crypto)
-        await viewModel.addComment(recordId: "rec-1", text: "handled, caller safe", adminPubkeys: [adminPubkey])
-
-        XCTAssertEqual(
-            MockURLProtocol.capturedRequests.map { $0.url?.path ?? "?" }, [],
-            "with no hub there is no hub-owned path to write to"
-        )
-        XCTAssertEqual(
-            viewModel.errorMessage, APIError.noActiveHub.errorDescription,
-            "a comment that was not saved must say so, never no-op"
-        )
-    }
-
-    /// The same for an event: `createEvent` reports failure and says why.
+    /// An event with no hub to write into is reported as not saved, and says why.
     @MainActor
     func testCreateEventWithNoActiveHubSurfacesAnErrorAndSendsNothing() async throws {
         let (crypto, _, adminPubkey) = try makeAuthorAndAdminKeys()

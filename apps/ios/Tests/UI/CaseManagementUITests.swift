@@ -465,6 +465,26 @@ final class CaseManagementUITests: BaseUITest {
             for body in ["case-timeline-tab", "case-contacts-tab", "case-evidence-tab"] {
                 XCTAssertFalse(find(body).exists, "\(body) should not be showing on the Details tab")
             }
+            assertOnlySelectedTab("details")
+        }
+        when("I open the Timeline tab") {
+            find("case-tab-timeline").tap()
+        }
+        then("Timeline is the tab announced as selected") {
+            XCTAssertTrue(
+                find("case-timeline-tab").waitForExistence(timeout: Self.eventBackstop),
+                "The Timeline tab should show"
+            )
+            assertOnlySelectedTab("timeline")
+        }
+    }
+
+    private func assertOnlySelectedTab(_ selected: String, file: StaticString = #filePath, line: UInt = #line) {
+        for name in ["details", "timeline", "contacts", "evidence"] {
+            XCTAssertEqual(
+                find("case-tab-\(name)").isSelected, name == selected,
+                "\(name) tab selected state, with \(selected) open", file: file, line: line
+            )
         }
     }
 

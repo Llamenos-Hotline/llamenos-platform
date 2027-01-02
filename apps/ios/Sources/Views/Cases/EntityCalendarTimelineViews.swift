@@ -9,21 +9,11 @@ struct EntityCalendarView: View {
     var statusByRecord: [String: String] = [:]
     let onSelectRecord: (SharedRecordListResponseRecord) -> Void
 
-    private var grouped: [(String, [SharedRecordListResponseRecord])] {
-        let formatter = DateFormatter()
-        formatter.dateFormat = "yyyy-MM"
-
-        let dict = Dictionary(grouping: records) { record -> String in
-            formatter.string(from: ISO8601DateFormatter().date(from: record.createdAt) ?? Date())
-        }
-        return dict.sorted { $0.key > $1.key }
-    }
-
     var body: some View {
         List {
-            ForEach(grouped, id: \.0) { month, recs in
-                Section(header: monthHeader(month)) {
-                    ForEach(recs) { record in
+            ForEach(CaseMonth.group(records)) { month in
+                Section(header: monthHeader(month.start)) {
+                    ForEach(month.records) { record in
                         Button { onSelectRecord(record) } label: {
                             CalendarRecordRow(record: record, status: statusByRecord[record.id])
                         }
@@ -44,13 +34,8 @@ struct EntityCalendarView: View {
         }
     }
 
-    private func monthHeader(_ monthKey: String) -> some View {
-        let parts = monthKey.split(separator: "-")
-        let year = parts.first.map(String.init) ?? ""
-        let month = parts.count > 1 ? Int(parts[1]) ?? 1 : 1
-        let date = Calendar.current.date(from: DateComponents(year: Int(year), month: month)) ?? Date()
-        let label = date.formatted(.dateTime.month(.wide).year())
-        return Text(label)
+    private func monthHeader(_ start: Date?) -> some View {
+        Text(start?.formatted(.dateTime.month(.wide).year()) ?? "\u{2014}")
     }
 }
 
@@ -60,7 +45,7 @@ private struct CalendarRecordRow: View {
     var body: some View {
         HStack {
             VStack(alignment: .leading, spacing: 2) {
-                Text(ISO8601DateFormatter().date(from: record.createdAt)?.formatted(date: .abbreviated, time: .omitted) ?? record.createdAt)
+                Text(DateFormatting.parseISO(record.createdAt)?.formatted(date: .abbreviated, time: .omitted) ?? record.createdAt)
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 Text(record.id.prefix(8) + "…")
@@ -133,7 +118,7 @@ private struct TimelineRecordRow: View {
             Button(action: onTap) {
                 VStack(alignment: .leading, spacing: 4) {
                     HStack {
-                        Text(ISO8601DateFormatter().date(from: record.createdAt)?.formatted(.dateTime.month().day().hour().minute()) ?? record.createdAt)
+                        Text(DateFormatting.parseISO(record.createdAt)?.formatted(.dateTime.month().day().hour().minute()) ?? record.createdAt)
                             .font(.caption)
                             .foregroundStyle(.secondary)
                         Spacer()

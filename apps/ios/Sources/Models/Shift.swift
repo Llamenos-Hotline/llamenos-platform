@@ -53,18 +53,12 @@ extension Shift: Identifiable {
 
     private static func parseTime(_ timeString: String) -> Date? {
         // Try ISO 8601 first
-        let isoFormatter = ISO8601DateFormatter()
-        isoFormatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        if let date = isoFormatter.date(from: timeString) {
-            return date
-        }
-        // Fallback: try without fractional seconds
-        isoFormatter.formatOptions = [.withInternetDateTime]
-        if let date = isoFormatter.date(from: timeString) {
+        if let date = DateFormatting.parseISO(timeString) {
             return date
         }
         // Fallback: HH:mm format (shift schedules may just have times)
         let timeFormatter = DateFormatter()
+        timeFormatter.locale = Locale(identifier: "en_US_POSIX")
         timeFormatter.dateFormat = "HH:mm"
         if let date = timeFormatter.date(from: timeString) {
             return date

@@ -72,12 +72,13 @@ enum RecordReaderSet {
         )
     }
 
-    /// Readers of a record that does not exist yet.
+    /// Readers of content that does not exist yet: a new record, or a new comment on one.
     ///
-    /// `adminReaders` resolves the hub's admin set and `lookup` asks
-    /// `GET /api/records/envelope-recipients?entityTypeId=&assignedTo=` with the
-    /// intended assignees' account keys. The admin set is resolved first: with no
-    /// admin reader the write is refused without spending the second round trip.
+    /// `adminReaders` resolves the hub's admin set and `lookup` asks the server who may
+    /// read — ``lookupCreationTiers(apiService:hubId:entityTypeId:assignedTo:)`` for a new
+    /// record, ``lookupRecordTiers(apiService:hubId:recordId:)`` for an existing one. The
+    /// admin set is resolved first: with no admin reader the write is refused without
+    /// spending the second round trip. A failed lookup is not an error (see ``compose``).
     static func creationReaders(
         author: String,
         adminReaders: () async throws -> [String],
@@ -109,21 +110,23 @@ enum RecordReaderSet {
     /// re-seal (a status change replaces the summary) keeps every co-assignee a reader.
     static func lookupRecordTiers(
         apiService: APIService,
+        hubId: String,
         recordId: String
     ) async throws -> EnvelopeRecipientsResponse {
         try await apiService.request(
             method: "GET",
-            path: try apiService.activeHubPath("/api/records/\(recordId)/envelope-recipients")
+            path: APIService.hubPath(hubId, "/api/records/\(recordId)/envelope-recipients")
         )
     }
 
     /// The hub-scoped request for the by-entity-type variant.
     static func lookupCreationTiers(
         apiService: APIService,
+        hubId: String,
         entityTypeId: String,
         assignedTo: [AccountPubkey]
     ) async throws -> EnvelopeRecipientsResponse {
-        var path = try apiService.activeHubPath("/api/records/envelope-recipients") + "?entityTypeId=\(entityTypeId)"
+        var path = APIService.hubPath(hubId, "/api/records/envelope-recipients") + "?entityTypeId=\(entityTypeId)"
         if !assignedTo.isEmpty { path += "&assignedTo=\(assignedTo.map(\.hex).joined(separator: ","))" }
         return try await apiService.request(method: "GET", path: path)
     }
