@@ -24,21 +24,24 @@ final class CustomFieldSaveTests: XCTestCase {
     ]
 
     private var stored: [[String: Any]] = []
+    /// The screen's load is made under the browsed hub, so there is one.
+    private let hubContext = HubContext()
 
     override func setUp() {
         super.setUp()
         stored = [Self.evidence, Self.summary]
+        hubContext.setActiveHub("hub-a")
         MockURLProtocol.reset()
-        MockURLProtocol.requestHandler = { [unowned self] request in
-            // The list as the server holds it; a PUT's answer is not re-derived here,
-            // the assertions read what was sent.
-            _ = request
+        // Every request is answered with the list as the server holds it: the
+        // assertions read what was sent, not what came back.
+        MockURLProtocol.requestHandler = { [unowned self] _ in
             let data = try? JSONSerialization.data(withJSONObject: ["fields": stored])
             return (200, data ?? Data())
         }
     }
 
     override func tearDown() {
+        hubContext.clearActiveHub()
         MockURLProtocol.reset()
         super.tearDown()
     }
@@ -48,7 +51,7 @@ final class CustomFieldSaveTests: XCTestCase {
         config.protocolClasses = [MockURLProtocol.self]
         let cryptoService = CryptoService()
         let apiService = APIService(
-            cryptoService: cryptoService, hubContext: HubContext(), sessionConfiguration: config
+            cryptoService: cryptoService, hubContext: hubContext, sessionConfiguration: config
         )
         apiService.configure(baseURL: URL(string: "https://hub.example.test")!)
         return AdminViewModel(apiService: apiService, cryptoService: cryptoService)
@@ -71,16 +74,12 @@ final class CustomFieldSaveTests: XCTestCase {
         return out as NSDictionary
     }
 
-    private func edit(of field: ProtocolCustomFieldDefinition) -> CustomFieldEdit {
-        CustomFieldEdit(field)
-    }
-
     func testChangingOneLabelSendsBothFieldsBackWhole() async throws {
         let viewModel = makeViewModel()
         await viewModel.loadCustomFields()
         let summary = try XCTUnwrap(viewModel.customFields.last)
 
-        var change = edit(of: summary)
+        var change = CustomFieldEdit(summary)
         change.label = "Short summary"
         await viewModel.saveField(change, over: summary)
 
@@ -102,7 +101,7 @@ final class CustomFieldSaveTests: XCTestCase {
         widened["validation"] = ["minLength": 3, "maxLength": 500]
         stored = [Self.evidence, widened]
 
-        await viewModel.saveField(edit(of: opened), over: opened)
+        await viewModel.saveField(CustomFieldEdit(opened), over: opened)
 
         let sent = try XCTUnwrap(try sentFields().last)
         XCTAssertEqual(sent["validation"] as? NSDictionary, ["minLength": 3, "maxLength": 500])

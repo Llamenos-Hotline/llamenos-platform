@@ -50,7 +50,7 @@ extension ProtocolCustomFieldDefinition: Identifiable {
 
 /// What the custom-field editor's controls set. Every other setting of a stored
 /// field is left as it is.
-struct CustomFieldEdit: Equatable {
+struct CustomFieldEdit {
     var label = ""
     var type: SharedCustomFieldDefinitionType = .text
     var context: SharedContext = .callNotes
