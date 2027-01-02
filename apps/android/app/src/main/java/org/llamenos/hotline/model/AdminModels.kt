@@ -96,19 +96,11 @@ data class CreateUserResponse(
 // ---- Custom Fields ----
 
 /**
- * Response from GET /api/admin/custom-fields.
+ * Response from GET /api/settings/custom-fields.
  * CustomFieldDef is a typealias for the protocol-generated CustomFieldDefinition.
  */
 @Serializable
 data class CustomFieldsResponse(
-    val fields: List<org.llamenos.hotline.model.CustomFieldDef>,
-)
-
-/**
- * Request body for updating all custom fields via PUT /api/admin/custom-fields.
- */
-@Serializable
-data class UpdateCustomFieldsRequest(
     val fields: List<org.llamenos.hotline.model.CustomFieldDef>,
 )
 

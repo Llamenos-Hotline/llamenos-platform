@@ -62,8 +62,9 @@ final class AdminViewModelDeleteConfirmationTests: XCTestCase {
     func testConfirmedCustomFieldDeletionRemovesItAndSavesTheDefinitions() async throws {
         stubAnyRequest()
         MockURLProtocol.requestHandler = { request in
-            guard request.httpMethod == "GET" else { return (200, Data(#"{"ok":true}"#.utf8)) }
-            let rows = ["keep", "drop"].map { name in
+            // The PUT answers with the list as stored, which no longer holds "drop".
+            let names = request.httpMethod == "GET" ? ["keep", "drop"] : ["keep"]
+            let rows = names.map { name in
                 #"{"id":"\#(name)","name":"\#(name)","label":"\#(name)","type":"text","required":false,"order":0,"# +
                     #""context":"call-notes","visibleToUsers":true,"editableByUsers":true,"createdAt":"2026-01-01T00:00:00Z"}"#
             }
@@ -72,7 +73,7 @@ final class AdminViewModelDeleteConfirmationTests: XCTestCase {
         let (viewModel, _) = makeAdminViewModel()
         viewModel.customFields = [Self.field("keep"), Self.field("drop")]
 
-        await viewModel.deleteField(name: "drop", confirmed: .mintedForTesting(.customField, "drop"))
+        await viewModel.deleteField(id: "drop", confirmed: .mintedForTesting(.customField, "drop"))
 
         XCTAssertEqual(viewModel.customFields.map(\.name), ["keep"])
         let puts = MockURLProtocol.capturedRequests.filter { $0.httpMethod == "PUT" }
@@ -132,7 +133,7 @@ final class AdminViewModelDeleteConfirmationTests: XCTestCase {
         await viewModel.removePlatformBan(id: "p", confirmed: .mintedForTesting(.ban, "p"))
         XCTAssertEqual(viewModel.errorMessage, DeletionConfirmed.mismatchMessage)
         viewModel.errorMessage = nil
-        await viewModel.deleteField(name: "keep", confirmed: .mintedForTesting(.reportCategory, "keep"))
+        await viewModel.deleteField(id: "keep", confirmed: .mintedForTesting(.reportCategory, "keep"))
         XCTAssertEqual(viewModel.errorMessage, DeletionConfirmed.mismatchMessage)
         XCTAssertEqual(viewModel.customFields.map(\.name), ["keep"], "a refused deletion removes nothing locally")
         viewModel.errorMessage = nil
@@ -195,12 +196,8 @@ final class AdminViewModelDeleteConfirmationTests: XCTestCase {
         }
     }
 
-    private static func field(_ name: String) -> CustomFieldsBodyField {
-        CustomFieldsBodyField(
-            context: "call-notes", label: name, name: name,
-            options: nil, order: 0, fieldRequired: false,
-            type: .text, visibleToUsers: true
-        )
+    private static func field(_ name: String) -> ProtocolCustomFieldDefinition {
+        ProtocolCustomFieldDefinition(name: name, label: name, type: .text, required: false, id: name)
     }
 
     private func makeAPIService(hubContext: HubContext) -> (APIService, CryptoService) {

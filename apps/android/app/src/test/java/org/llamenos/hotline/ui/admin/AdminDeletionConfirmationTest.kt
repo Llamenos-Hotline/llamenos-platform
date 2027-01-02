@@ -96,12 +96,8 @@ class AdminDeletionConfirmationTest {
             Route("GET", "/api/hubs/:hubId/settings/custom-fields") { json("""{"fields":$fields}""") },
             Route("GET", "/api/settings/custom-fields") { json("""{"fields":$fields}""") },
             Route("PUT", "/api/settings/custom-fields") { call ->
-                // As the server stores them: the body's `id` is dropped and a new one is made (#4320).
-                fields = JsonArray(
-                    Json.parseToJsonElement(call.body).jsonObject.getValue("fields").jsonArray.map {
-                        JsonObject(it.jsonObject + ("id" to JsonPrimitive("new-${it.jsonObject["name"]}")))
-                    },
-                )
+                // The server stores the list it is sent, under the ids it is sent.
+                fields = Json.parseToJsonElement(call.body).jsonObject.getValue("fields").jsonArray
                 json("""{"fields":$fields}""")
             },
             Route("GET", "/api/settings/report-types") { json("""{"reportTypes":${JsonArray(reportTypes)}}""") },
@@ -342,18 +338,20 @@ class AdminDeletionConfirmationTest {
     }
 
     @Test
-    fun `a field is deleted though another save has given it a new id since the list was read`() {
+    fun `a field is deleted though another admin renamed it since the list was read`() {
         seedFields()
         val vm = viewModel().also { it.loadCustomFields() }
         composeRule.setContent { LlamenosTheme { CustomFieldsTab(viewModel = vm) } }
         fields = JsonArray(
-            fields.map { JsonObject(it.jsonObject + ("id" to JsonPrimitive("new-${it.jsonObject["name"]}"))) },
+            fields.map {
+                JsonObject(it.jsonObject + ("name" to JsonPrimitive("renamed_${it.jsonObject.getValue("id").jsonPrimitive.content}")))
+            },
         )
 
         composeRule.onNodeWithTag("delete-field-f1").performClick()
         composeRule.onNodeWithTag("confirm-delete-field-button").performClick()
 
-        assertEquals(listOf("city"), fieldNames())
+        assertEquals(listOf("renamed_f2"), fieldNames())
     }
 
     // ── report category ──────────────────────────────────────────────────────

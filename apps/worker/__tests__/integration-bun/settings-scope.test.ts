@@ -206,7 +206,7 @@ const CASES: DeploymentCase[] = [
     route: 'PUT /custom-fields',
     method: 'PUT',
     path: () => '/custom-fields',
-    body: () => ({ fields: [{ id: crypto.randomUUID(), name: `hijack_${rand}`, label: MARK, type: 'text', required: false, visibleToUsers: true, editableByUsers: true, order: 0 }] }),
+    body: () => ({ fields: [{ id: crypto.randomUUID(), name: `hijack_${rand}`, label: MARK, type: 'text', required: false, visibleToUsers: true, editableByUsers: true, context: 'all', order: 0 }] }),
     read: customFieldRows,
   },
   {
@@ -340,7 +340,7 @@ describe('the custom-field vocabulary stays readable inside a hub (#2367)', () =
   // Load-bearing: iOS loads a note's custom fields through the hub mount, and a
   // hub-only member has no global role for the unscoped route to accept.
   it("a hub-only member reads the deployment's fields under their hub, and cannot write them", async () => {
-    await svc.customFields.updateCustomFields({ fields: [{ id: crypto.randomUUID(), name: `shared_${rand}`, label: 'Shared', type: 'text', required: false, visibleToUsers: true, editableByUsers: true, order: 0 }] } as Parameters<SettingsDomainServices['customFields']['updateCustomFields']>[0])
+    await svc.customFields.updateCustomFields({ fields: [{ id: crypto.randomUUID(), name: `shared_${rand}`, label: 'Shared', type: 'text', required: false, visibleToUsers: true, editableByUsers: true, context: 'all', order: 0 }] } as Parameters<SettingsDomainServices['customFields']['updateCustomFields']>[0])
     const read = await call(VOLUNTEER_A, 'GET', `/api/hubs/${HUB_A}/settings/custom-fields`)
     expect(read.status).toBe(200)
     expect((JSON.parse(read.text) as { fields: { name: string }[] }).fields.map(f => f.name)).toContain(`shared_${rand}`)

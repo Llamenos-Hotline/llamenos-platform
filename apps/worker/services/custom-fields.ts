@@ -2,6 +2,7 @@ import { sql } from 'drizzle-orm'
 import type { Database } from '../db'
 import { customFieldDefinitions } from '../db/schema'
 import type { CustomFieldDefinition } from '@shared/types'
+import type { CustomFieldsBodyField } from '@protocol/schemas/settings'
 import {
   MAX_CUSTOM_FIELDS,
   MAX_SELECT_OPTIONS,
@@ -38,7 +39,7 @@ export class CustomFieldsService {
       type: r.fieldType as CustomFieldDefinition['type'],
       required: r.required ?? false,
       options: r.options ?? undefined,
-      validation: r.validation as CustomFieldDefinition['validation'],
+      validation: (r.validation ?? undefined) as CustomFieldDefinition['validation'],
       visibleToUsers: r.visibleToUsers ?? true,
       editableByUsers: r.editableByUsers ?? true,
       context: r.context as CustomFieldDefinition['context'],
@@ -52,8 +53,13 @@ export class CustomFieldsService {
     return { fields }
   }
 
+  /**
+   * Replaces the whole list. A field sent with its `id` is the same field
+   * afterwards (#4320): it keeps that id and its creation time, and is stored with
+   * the settings sent. A field sent without one is new.
+   */
   async updateCustomFields(data: {
-    fields: CustomFieldDefinition[]
+    fields: CustomFieldsBodyField[]
   }): Promise<{ fields: CustomFieldDefinition[] }> {
     if (!data || !Array.isArray(data.fields)) {
       throw new ServiceError(
@@ -73,6 +79,7 @@ export class CustomFieldsService {
 
     // Validate each field
     const names = new Set<string>()
+    const ids = new Set<string>()
     for (const field of fields) {
       if (!field.name || !field.label || !field.type) {
         throw new ServiceError(
@@ -105,6 +112,15 @@ export class CustomFieldsService {
         )
       }
       names.add(field.name)
+      if (field.id) {
+        if (ids.has(field.id)) {
+          throw new ServiceError(
+            400,
+            `Duplicate field id: ${field.id}`,
+          )
+        }
+        ids.add(field.id)
+      }
       if (
         !['text', 'number', 'select', 'checkbox', 'textarea', 'file'].includes(
           field.type,
@@ -139,18 +155,6 @@ export class CustomFieldsService {
       }
     }
 
-    const validContexts = ['call-notes', 'conversation-notes', 'reports', 'all']
-    const normalized = fields.map((f, i) => ({
-      ...f,
-      order: i,
-      context:
-        (f.context as string) === 'both'
-          ? 'all'
-          : validContexts.includes(f.context)
-            ? f.context
-            : 'all',
-    }))
-
     // Replace all custom fields in a transaction, serialized across writers.
     // DELETE-all + INSERT under READ COMMITTED is not safe on its own: a
     // concurrent writer's DELETE blocks on our row locks, then skips the rows
@@ -162,19 +166,24 @@ export class CustomFieldsService {
       await tx.execute(
         sql`SELECT pg_advisory_xact_lock(hashtext('custom_field_definitions:replace'))`,
       )
-      await tx.delete(customFieldDefinitions)
-      for (const [i, f] of normalized.entries()) {
+      const replaced = await tx.delete(customFieldDefinitions).returning({
+        id: customFieldDefinitions.id,
+        createdAt: customFieldDefinitions.createdAt,
+      })
+      const createdAt = new Map(replaced.map((r) => [r.id, r.createdAt]))
+      for (const [i, f] of fields.entries()) {
         await tx.insert(customFieldDefinitions).values({
           id: f.id || crypto.randomUUID(),
+          createdAt: f.id ? createdAt.get(f.id) : undefined,
           name: f.name,
           label: f.label,
           fieldType: f.type,
-          required: f.required ?? false,
+          required: f.required,
           options: f.options,
           validation: f.validation,
-          visibleToUsers: f.visibleToUsers ?? true,
-          editableByUsers: f.editableByUsers ?? true,
-          context: f.context ?? 'all',
+          visibleToUsers: f.visibleToUsers,
+          editableByUsers: f.editableByUsers,
+          context: f.context,
           maxFileSize: f.maxFileSize,
           allowedMimeTypes: f.allowedMimeTypes,
           maxFiles: f.maxFiles ?? 1,

@@ -56,6 +56,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import org.llamenos.hotline.R
 import org.llamenos.hotline.model.CustomFieldDef
+import org.llamenos.hotline.model.CustomFieldEdit
+import org.llamenos.hotline.model.customFieldSlug
 import org.llamenos.hotline.ui.components.fabListContentPadding
 import org.llamenos.protocol.SharedContext
 import org.llamenos.hotline.model.CustomFieldDefinitionType
@@ -79,11 +81,11 @@ fun CustomFieldsTab(
     fieldToDelete?.let { field ->
         DeletionConfirmed.Dialog(
             action = AdminDeletion.CUSTOM_FIELD,
-            targetId = field.name,
+            targetId = field.id,
             subject = field.label,
             onConfirmed = {
                 fieldToDelete = null
-                viewModel.deleteCustomField(field.name, it)
+                viewModel.deleteCustomField(field.id, it)
             },
             onDismiss = { fieldToDelete = null },
         )
@@ -93,7 +95,7 @@ fun CustomFieldsTab(
         CustomFieldDialog(
             existingField = uiState.editingField,
             onDismiss = { viewModel.dismissFieldDialog() },
-            onSave = { field -> viewModel.saveCustomField(field) },
+            onSave = { edit -> viewModel.saveCustomField(edit) },
         )
     }
 
@@ -292,7 +294,7 @@ private fun CustomFieldCard(
 private fun CustomFieldDialog(
     existingField: CustomFieldDef?,
     onDismiss: () -> Unit,
-    onSave: (CustomFieldDef) -> Unit,
+    onSave: (CustomFieldEdit) -> Unit,
 ) {
     var label by remember { mutableStateOf(existingField?.label ?: "") }
     var type by remember { mutableStateOf(existingField?.type?.value ?: "text") }
@@ -465,26 +467,19 @@ private fun CustomFieldDialog(
         confirmButton = {
             TextButton(
                 onClick = {
-                    val slug = customFieldSlug(label)
-                    val fieldType = CustomFieldDefinitionType.entries.find { it.value == type }
-                        ?: CustomFieldDefinitionType.Text
-                    val fieldContext = SharedContext.entries.find { it.value == context }
-                        ?: SharedContext.All
-                    val field = CustomFieldDef(
-                        id = existingField?.id ?: slug,
-                        name = existingField?.name ?: slug,
-                        label = label,
-                        type = fieldType,
-                        required = required,
-                        options = if (type == "select") options.toList() else null,
-                        validation = null,
-                        visibleToUsers = visibleToUsers,
-                        editableByUsers = editableByUsers,
-                        context = fieldContext,
-                        order = existingField?.order ?: 0.0,
-                        createdAt = existingField?.createdAt ?: "",
+                    onSave(
+                        CustomFieldEdit(
+                            label = label,
+                            type = CustomFieldDefinitionType.entries.find { it.value == type }
+                                ?: CustomFieldDefinitionType.Text,
+                            context = SharedContext.entries.find { it.value == context }
+                                ?: SharedContext.All,
+                            required = required,
+                            visibleToUsers = visibleToUsers,
+                            editableByUsers = editableByUsers,
+                            options = if (type == "select") options.toList() else null,
+                        ),
                     )
-                    onSave(field)
                 },
                 enabled = label.isNotBlank(),
                 modifier = Modifier.testTag("confirm-field-save"),
@@ -499,7 +494,3 @@ private fun CustomFieldDialog(
         },
     )
 }
-
-/** The stored name of a field: its label lower-cased, runs of anything else collapsed to a hyphen. */
-internal fun customFieldSlug(label: String): String =
-    label.lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-')

@@ -267,10 +267,9 @@ final class AdminViewModelHubScopeTests: XCTestCase {
         server.refuse(methods: ["PUT"])
         viewModel.showFieldEditor = true
 
-        await viewModel.saveField(CustomFieldsBodyField(
-            context: "call-notes", label: "New", name: "new", options: nil,
-            order: 1, fieldRequired: false, type: .text, visibleToUsers: true
-        ))
+        var edit = CustomFieldEdit()
+        edit.label = "New"
+        await viewModel.saveField(edit, over: nil)
 
         XCTAssertTrue(viewModel.showFieldEditor, "the editor holds what was typed")
         XCTAssertEqual(viewModel.customFields.map(\.name), ["kept"])
@@ -281,10 +280,9 @@ final class AdminViewModelHubScopeTests: XCTestCase {
         let (viewModel, _) = try makeViewModel(hub: "hub-a")
         server.refuse(methods: ["GET"])
 
-        await viewModel.saveField(CustomFieldsBodyField(
-            context: "call-notes", label: "New", name: "new", options: nil,
-            order: 0, fieldRequired: false, type: .text, visibleToUsers: true
-        ))
+        var edit = CustomFieldEdit()
+        edit.label = "New"
+        await viewModel.saveField(edit, over: nil)
 
         XCTAssertFalse(MockURLProtocol.capturedRequests.contains { $0.httpMethod == "PUT" })
         XCTAssertNotNil(viewModel.errorMessage)

@@ -37,10 +37,9 @@ struct CustomFieldsView: View {
         .sheet(isPresented: $viewModel.showFieldEditor, onDismiss: { viewModel.errorMessage = nil }) {
             CustomFieldEditView(
                 field: viewModel.editingField,
-                existingCount: viewModel.customFields.count,
                 saveError: viewModel.errorMessage,
-                onSave: { field in
-                    await viewModel.saveField(field)
+                onSave: { [original = viewModel.editingField] edit in
+                    await viewModel.saveField(edit, over: original)
                 }
             )
         }
@@ -51,7 +50,7 @@ struct CustomFieldsView: View {
             await viewModel.loadCustomFields()
         }
         .deletionConfirmation($pendingDeletion) { confirmed in
-            Task { await viewModel.deleteField(name: confirmed.targetId, confirmed: confirmed) }
+            Task { await viewModel.deleteField(id: confirmed.targetId, confirmed: confirmed) }
         }
     }
 
@@ -71,7 +70,7 @@ struct CustomFieldsView: View {
                     }
                     .swipeActions(edge: .trailing) {
                         Button(role: .destructive) {
-                            pendingDeletion = PendingDeletion(.customField, targetId: field.name, subject: field.label)
+                            pendingDeletion = PendingDeletion(.customField, targetId: field.id, subject: field.label)
                         } label: {
                             Label(
                                 NSLocalizedString("delete", comment: "Delete"),
@@ -120,7 +119,7 @@ struct CustomFieldsView: View {
 // MARK: - FieldRowView
 
 struct FieldRowView: View {
-    let field: CustomFieldsBodyField
+    let field: ProtocolCustomFieldDefinition
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -163,13 +162,11 @@ struct FieldRowView: View {
     }
 
     @ViewBuilder
-    private func contextBadge(_ context: String?) -> some View {
-        // Wire contexts (packages/protocol/schemas/settings.ts):
-        // call-notes, conversation-notes, reports, all.
+    private func contextBadge(_ context: SharedContext) -> some View {
         let label: String = switch context {
-        case "call-notes": NSLocalizedString("field_context_notes", comment: "Notes")
-        case "reports": NSLocalizedString("field_context_reports", comment: "Reports")
-        default: NSLocalizedString("field_context_both", comment: "Both")
+        case .callNotes: NSLocalizedString("field_context_notes", comment: "Notes")
+        case .reports: NSLocalizedString("field_context_reports", comment: "Reports")
+        case .all, .conversationNotes: NSLocalizedString("field_context_both", comment: "Both")
         }
         Text(label)
             .font(.brand(.caption2))

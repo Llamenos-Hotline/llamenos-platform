@@ -35,6 +35,10 @@ import org.llamenos.hotline.model.CreateReportCategoryRequest
 import org.llamenos.hotline.model.CreateUserRequest
 import org.llamenos.hotline.model.CreateUserResponse
 import org.llamenos.hotline.model.CustomFieldDef
+import org.llamenos.hotline.model.CustomFieldEdit
+import org.llamenos.hotline.model.toBodyField
+import org.llamenos.protocol.CustomFieldsBody
+import org.llamenos.protocol.CustomFieldsBodyField
 import org.llamenos.hotline.model.CustomFieldsResponse
 import org.llamenos.hotline.model.Invite
 import org.llamenos.hotline.model.InvitesListResponse
@@ -61,7 +65,6 @@ import org.llamenos.hotline.model.ConfigureProviderRequest
 import org.llamenos.hotline.model.TelephonyProviderConfig
 import org.llamenos.hotline.model.TelephonyProviderType
 import org.llamenos.hotline.model.TranscriptionSettings
-import org.llamenos.hotline.model.UpdateCustomFieldsRequest
 import org.llamenos.protocol.CreateBanBody
 import org.llamenos.protocol.PromoteBanBody
 import org.llamenos.protocol.BanDigestEvaluateBody
@@ -1083,22 +1086,25 @@ class AdminViewModel @Inject constructor(
     }
 
     /**
-     * A field is its `name`: the server gives every field a new `id` on each save (#4320), so an id
-     * read before someone's last save matches nothing. A new field is always appended, so one whose
-     * name is taken is refused by the server instead of replacing the field that has it.
+     * Add a field, or change the one the dialog was opened on, then save. The edit is applied to
+     * the field as the server holds it now, so a setting changed elsewhere since it was opened
+     * stays. A new field is always appended, so one whose name is taken is refused by the server
+     * instead of replacing the field that has it.
      */
-    fun saveCustomField(field: CustomFieldDef) {
-        val edited = _uiState.value.editingField?.name
+    fun saveCustomField(edit: CustomFieldEdit) {
+        val original = _uiState.value.editingField
         viewModelScope.launch {
             _uiState.update {
                 it.copy(showCreateFieldDialog = false, editingField = null, fieldsError = null, fieldsSaved = false)
             }
             try {
-                changeCustomFields { current ->
-                    if (edited == null || current.none { it.name == edited }) {
-                        current + field
+                changeCustomFields { stored ->
+                    val fields = stored.map { it.toBodyField() }
+                    val index = stored.indexOfFirst { it.id == original?.id }
+                    if (index < 0) {
+                        fields + edit.bodyField(original, fields.size)
                     } else {
-                        current.map { if (it.name == edited) field else it }
+                        fields.mapIndexed { i, field -> if (i == index) edit.bodyField(stored[i], i) else field }
                     }
                 }
                 _uiState.update { it.copy(fieldsSaved = true) }
@@ -1111,13 +1117,13 @@ class AdminViewModel @Inject constructor(
         }
     }
 
-    /** Delete a field by its `name`, for the reason [saveCustomField] gives. */
-    fun deleteCustomField(name: String, confirmation: DeletionConfirmed) {
-        confirmation.requireFor(AdminDeletion.CUSTOM_FIELD, name)
+    /** Delete the field with this [id]. */
+    fun deleteCustomField(id: String, confirmation: DeletionConfirmed) {
+        confirmation.requireFor(AdminDeletion.CUSTOM_FIELD, id)
         viewModelScope.launch {
             _uiState.update { it.copy(fieldsError = null, fieldsSaved = false) }
             try {
-                changeCustomFields { current -> current.filter { it.name != name } }
+                changeCustomFields { stored -> stored.filter { it.id != id }.map { it.toBodyField() } }
                 _uiState.update { it.copy(fieldsSaved = true) }
                 loadCustomFields()
             } catch (e: Exception) {
@@ -1133,12 +1139,12 @@ class AdminViewModel @Inject constructor(
      * a fresh read of the route that is written: never to a list a hub's permissions filtered or
      * a failed load left empty.
      */
-    private suspend fun changeCustomFields(change: (List<CustomFieldDef>) -> List<CustomFieldDef>) {
+    private suspend fun changeCustomFields(change: (List<CustomFieldDef>) -> List<CustomFieldsBodyField>) {
         val current = apiService.request<CustomFieldsResponse>("GET", "/api/settings/custom-fields").fields
         apiService.requestNoContent(
             "PUT",
             "/api/settings/custom-fields",
-            UpdateCustomFieldsRequest(fields = change(current)),
+            CustomFieldsBody(fields = change(current)),
         )
     }
 

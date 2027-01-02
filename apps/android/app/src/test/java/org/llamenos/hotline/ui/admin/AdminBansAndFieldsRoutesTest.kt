@@ -22,7 +22,6 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -37,6 +36,9 @@ import org.llamenos.hotline.MountedRoutes.Companion.json
 import org.llamenos.hotline.MountedRoutes.Route
 import org.llamenos.hotline.MountedServer
 import org.llamenos.hotline.model.id
+import org.llamenos.hotline.model.CustomFieldEdit
+import org.llamenos.protocol.SharedContext
+import org.llamenos.protocol.SharedCustomFieldDefinitionType
 import org.llamenos.hotline.hub.InviteSigner
 import org.llamenos.hotline.hub.SignedInviteFields
 import org.llamenos.protocol.ChainHead
@@ -168,10 +170,15 @@ class AdminBansAndFieldsRoutesTest {
                 } else if (sent!!.map { it.jsonObject.getValue("name") }.let { it.size != it.toSet().size }) {
                     json("""{"error":"Duplicate field name"}""", 400)
                 } else {
-                    // As the server stores them: the body's `id` is dropped and a new one is made (#4320).
+                    // As the server stores them: a sent id is kept, a new field is given one, and
+                    // the creation time is the server's.
                     fields = JsonArray(
                         sent.mapIndexed { i, f ->
-                            JsonObject(f.jsonObject + ("id" to JsonPrimitive("save-$saves-$i")))
+                            val id = f.jsonObject["id"] ?: JsonPrimitive("save-$saves-$i")
+                            JsonObject(
+                                f.jsonObject + ("id" to id) +
+                                    ("createdAt" to JsonPrimitive("2026-10-20T10:00:00.000Z")),
+                            )
                         },
                     )
                     json("""{"fields":$fields}""")
@@ -353,25 +360,31 @@ class AdminBansAndFieldsRoutesTest {
 
     // ── Custom fields ────────────────────────────────────────────────────────
 
-    private fun sampleField(id: String, name: String): org.llamenos.hotline.model.CustomFieldDef =
-        Json.decodeFromString(
-            """{"id":"$id","name":"$name","label":"${name.replaceFirstChar { it.uppercase() }}",
-            |"type":"text","required":false,"visibleToUsers":true,"editableByUsers":true,
-            |"context":"all","order":0,"createdAt":"2026-10-20T10:00:00.000Z"}""".trimMargin(),
-        )
+    private fun newField(label: String) = CustomFieldEdit(
+        label = label,
+        type = SharedCustomFieldDefinitionType.Text,
+        context = SharedContext.All,
+        required = false,
+        visibleToUsers = true,
+        editableByUsers = true,
+        options = null,
+    )
 
     @Test
     fun `a saved custom field is stored by the server and reloaded from it`() =
         runTest(UnconfinedTestDispatcher()) {
             val vm = viewModel()
 
-            vm.saveCustomField(sampleField("f1", "age"))
+            vm.saveCustomField(newField("Age"))
             advanceUntilIdle()
 
             assertTrue(
                 "expected PUT /api/settings/custom-fields, saw ${routes.seen()}",
                 routes.seen().contains("PUT /api/settings/custom-fields"),
             )
+            val sent = Json.parseToJsonElement(routes.bodiesSentTo("PUT /api/settings/custom-fields").single())
+                .jsonObject.getValue("fields").jsonArray.single().jsonObject
+            assertTrue("the server gives a new field its id: $sent", "id" !in sent)
             assertNull(vm.uiState.value.fieldsError)
             assertEquals(1, fields.size)
             assertEquals("age", fields.single().jsonObject.getValue("name").jsonPrimitive.content)
@@ -379,43 +392,89 @@ class AdminBansAndFieldsRoutesTest {
             assertEquals(listOf("age"), vm.uiState.value.customFields.map { it.name })
         }
 
-    /** Another admin saves the list after this screen read it, so every id it holds is out of date. */
-    private fun TestScope.fieldsReadThenSavedElsewhere(): AdminViewModel {
-        fields = JsonArray(listOf("age", "city").map { Json.encodeToJsonElement(sampleField("old-$it", it)) })
+    /** A field with settings the dialog has no control for (#4320). */
+    private val evidence = Json.parseToJsonElement(
+        """{"id":"f-evidence","name":"evidence","label":"Evidence","type":"file","required":true,
+        |"visibleToUsers":true,"editableByUsers":false,"context":"reports","maxFileSize":5000000,
+        |"allowedMimeTypes":["image/png"],"maxFiles":3,"validation":{"minLength":3,"maxLength":80},
+        |"order":0,"createdAt":"2026-10-20T10:00:00.000Z"}""".trimMargin(),
+    ).jsonObject
+
+    /** The dialog opened on the one stored field, [evidence]. */
+    private fun TestScope.editingEvidence(): Pair<AdminViewModel, CustomFieldEdit> {
+        fields = JsonArray(listOf(evidence))
         val vm = viewModel()
         vm.loadCustomFields()
         advanceUntilIdle()
-        fields = JsonArray(fields.map { JsonObject(it.jsonObject + ("id" to JsonPrimitive("new-${it.jsonObject["name"]}"))) })
-        return vm
+        val field = vm.uiState.value.customFields.single()
+        vm.showEditFieldDialog(field)
+        return vm to CustomFieldEdit(
+            label = field.label,
+            type = field.type,
+            context = field.context,
+            required = field.required,
+            visibleToUsers = field.visibleToUsers,
+            editableByUsers = field.editableByUsers,
+            options = null,
+        )
     }
+
+    private fun sentField() = Json.parseToJsonElement(routes.bodiesSentTo("PUT /api/settings/custom-fields").single())
+        .jsonObject.getValue("fields").jsonArray.single().jsonObject
+
+    @Test
+    fun `changing a label sends every other setting of the field back, and its id`() =
+        runTest(UnconfinedTestDispatcher()) {
+            val (vm, edit) = editingEvidence()
+
+            vm.saveCustomField(edit.copy(label = "Attachment"))
+            advanceUntilIdle()
+
+            assertNull(vm.uiState.value.fieldsError)
+            val expected = JsonObject(evidence - "createdAt" + ("label" to JsonPrimitive("Attachment")))
+            val sent = sentField()
+            assertEquals(expected.keys, sent.keys)
+            for (key in expected.keys - setOf("validation", "order")) {
+                assertEquals(key, expected.getValue(key), sent.getValue(key))
+            }
+            assertEquals(
+                mapOf("minLength" to 3.0, "maxLength" to 80.0),
+                sent.getValue("validation").jsonObject.mapValues { it.value.jsonPrimitive.content.toDouble() },
+            )
+        }
+
+    @Test
+    fun `an edit keeps what another admin changed since the dialog was opened`() =
+        runTest(UnconfinedTestDispatcher()) {
+            val (vm, edit) = editingEvidence()
+            fields = JsonArray(
+                listOf(JsonObject(evidence + ("name" to JsonPrimitive("proof")) + ("maxFiles" to JsonPrimitive(7)))),
+            )
+
+            vm.saveCustomField(edit.copy(label = "Attachment"))
+            advanceUntilIdle()
+
+            assertNull(vm.uiState.value.fieldsError)
+            val sent = sentField()
+            assertEquals("proof", sent.getValue("name").jsonPrimitive.content)
+            assertEquals("7", sent.getValue("maxFiles").jsonPrimitive.content)
+            assertEquals("Attachment", sent.getValue("label").jsonPrimitive.content)
+        }
 
     private fun stored(key: String) = fields.map { it.jsonObject.getValue(key).jsonPrimitive.content }
 
     @Test
-    fun `an edit replaces the field of that name though the server has given it a new id`() =
-        runTest(UnconfinedTestDispatcher()) {
-            val vm = fieldsReadThenSavedElsewhere()
-            val age = vm.uiState.value.customFields.first { it.name == "age" }
-
-            vm.showEditFieldDialog(age)
-            vm.saveCustomField(age.copy(label = "Age range"))
-            advanceUntilIdle()
-
-            assertNull(vm.uiState.value.fieldsError)
-            assertEquals(listOf("age", "city"), stored("name"))
-            assertEquals(listOf("Age range", "City"), stored("label"))
-        }
-
-    @Test
     fun `a new field with a taken name is refused and replaces nothing`() =
         runTest(UnconfinedTestDispatcher()) {
-            val vm = fieldsReadThenSavedElsewhere()
+            fields = JsonArray(listOf(evidence))
+            val vm = viewModel()
 
             vm.showCreateFieldDialog()
-            vm.saveCustomField(sampleField("age", "age").copy(label = "Another"))
+            vm.saveCustomField(newField("Evidence"))
             advanceUntilIdle()
 
-            assertEquals(listOf("Age", "City"), stored("label"))
+            assertEquals(listOf("Evidence"), stored("label"))
+            assertEquals(listOf("f-evidence"), stored("id"))
             assertTrue(vm.uiState.value.fieldsError?.isNotBlank() == true)
         }
 }

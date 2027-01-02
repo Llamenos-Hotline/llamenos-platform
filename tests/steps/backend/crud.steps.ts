@@ -30,6 +30,7 @@ import {
   getSpamSettingsViaApi,
   getCustomFieldsViaApi,
   updateCustomFieldsViaApi,
+  newCustomField,
   listPlatformAuditLogViaApi,
   listAuditLogViaApi,
   hubOwnedPath,
@@ -493,12 +494,9 @@ Then('the system {string} role should still be listed', async ({ request }, role
 // ─── Custom Fields ──────────────────────────────────────────────────
 
 When('an admin sets custom fields with a {string} text field', async ({request}, fieldName: string) => {
-  await updateCustomFieldsViaApi(request, [{
-    id: `field-${Date.now()}`,
-    name: fieldName,
-    label: fieldName.charAt(0).toUpperCase() + fieldName.slice(1),
-    type: 'text',
-  }])
+  await updateCustomFieldsViaApi(request, [
+    newCustomField(fieldName, fieldName.charAt(0).toUpperCase() + fieldName.slice(1)),
+  ])
 })
 
 Then('the custom fields should include {string}', async ({request}, fieldName: string) => {
@@ -510,13 +508,10 @@ When('the admin updates custom fields adding a {string} select field', async ({r
   const existing = await getCustomFieldsViaApi(request)
   await updateCustomFieldsViaApi(request, [
     ...existing,
-    {
-      id: `field-${Date.now()}`,
-      name: fieldName,
-      label: fieldName.charAt(0).toUpperCase() + fieldName.slice(1),
+    newCustomField(fieldName, fieldName.charAt(0).toUpperCase() + fieldName.slice(1), {
       type: 'select',
       options: ['low', 'medium', 'high'],
-    },
+    }),
   ])
 })
 
