@@ -12,9 +12,16 @@ export const interactionTypeSchema = z.enum([
   'assessment',      // Assessment conducted (lethality, triage, etc.)
   'file_upload',     // Evidence or file attached
   'comment',         // Inline comment on the case timeline
+  'report_conversion', // The report this case was made from (written by the server only)
 ])
 
 export type InteractionType = z.infer<typeof interactionTypeSchema>
+
+/**
+ * The types a client may write. `report_conversion` records something the server did, so only
+ * converting a report creates one.
+ */
+export const clientInteractionTypeSchema = interactionTypeSchema.exclude(['report_conversion'])
 
 // --- CaseInteraction (stored in CaseDO) ---
 
@@ -41,7 +48,7 @@ export type CaseInteraction = z.infer<typeof caseInteractionSchema>
 // --- Create Interaction Body ---
 
 export const createInteractionBodySchema = z.object({
-  interactionType: interactionTypeSchema,
+  interactionType: clientInteractionTypeSchema,
   sourceId: z.string().optional(),
   encryptedContent: z.string().max(65536).optional(),
   contentEnvelopes: z.array(recipientEnvelopeSchema).optional(),

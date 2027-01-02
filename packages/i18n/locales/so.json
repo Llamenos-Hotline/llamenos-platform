@@ -3477,6 +3477,7 @@
     "interactionMessage": "Message",
     "interactionNote": "Note",
     "interactionReferral": "Referral",
+    "interactionReportConversion": "Laga beddelay warbixin",
     "interactionStatus": "Status change",
     "interactionUpload": "Upload",
     "loadError": "Failed to load cases",

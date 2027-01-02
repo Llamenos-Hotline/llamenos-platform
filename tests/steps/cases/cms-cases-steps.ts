@@ -24,6 +24,8 @@ import {
   uploadEvidenceViaApi,
   createContactByNameViaApi,
   linkContactToRecordViaApi,
+  createReportViaApi,
+  apiPost,
 } from '../../api-helpers'
 
 // State is now in casesWorld fixture (casesWorld.createdCaseTitle, casesWorld.lastCreatedRecordId, casesWorld.volunteerPubkey)
@@ -551,6 +553,19 @@ Given('an arrest case with a comment interaction exists', async ({ backendReques
   const recordId = (record as { id: string }).id
   casesWorld.lastCreatedRecordId = recordId
   await createInteractionViaApi(request, recordId, { interactionType: 'comment', hubId: workerHub })
+})
+
+Given('an arrest case converted from a report exists', async ({ backendRequest: request, casesWorld, workerHub }) => {
+  const entityTypes = await listEntityTypesViaApi(request, workerHub)
+  const arrestType = entityTypes.find(et => (et as { name?: string }).name === 'arrest_case')
+  expect(arrestType, 'the jail-support template has an arrest_case type').toBeDefined()
+  const report = await createReportViaApi(request, { title: `Converted report ${Date.now()}`, hubId: workerHub })
+  const { status, data } = await apiPost<{ recordId: string }>(request, `/hubs/${workerHub}/records/convert-from-report`, {
+    reportId: report.id,
+    entityTypeId: (arrestType as { id: string }).id,
+  })
+  expect(status).toBe(201)
+  casesWorld.lastCreatedRecordId = data.recordId
 })
 
 Given('an arrest case with multiple interactions exists', async ({ backendRequest: request, casesWorld, workerHub }) => {

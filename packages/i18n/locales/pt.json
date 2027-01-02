@@ -1162,6 +1162,7 @@
     "interactionMessage": "Message",
     "interactionNote": "Note",
     "interactionReferral": "Referral",
+    "interactionReportConversion": "Convertido a partir de um relatório",
     "interactionStatus": "Status change",
     "interactionUpload": "Upload",
     "loadError": "Falha ao carregar casos",

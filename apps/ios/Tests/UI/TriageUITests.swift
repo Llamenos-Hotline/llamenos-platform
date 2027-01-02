@@ -35,7 +35,12 @@ final class TriageUITests: BaseUITest {
     }
 
     /// Launch on a triage hub holding one arrest report, submitted through the typed form
-    /// like any reporter's, then start again on the dashboard.
+    /// like any reporter's, then start again on the dashboard as another admin's new device.
+    ///
+    /// The second launch holds no epoch of the hub's reader groups (the first one founded
+    /// them), so the "waiting for an admin" notice lands above the tabs once the keyring has
+    /// loaded the hub, and moves every dashboard card down. That can be seconds after the
+    /// dashboard is up: wait for it here, or a tap aimed at the triage card opens Contacts.
     private func launchOnTriageHubWithReport(titled title: String = "Arrests at the march") {
         guard let hubId = launchOnTriageHub() else { return }
         scrollAndTap("dashboard-reports-action")
@@ -60,6 +65,10 @@ final class TriageUITests: BaseUITest {
         )
         app.terminate()
         launchAsAdminWithAPI(hubId: hubId)
+        XCTAssertTrue(
+            find("group-keys-alert-waiting-for-admin").waitForExistence(timeout: Self.eventBackstop),
+            "A new device with no key grant should be told it is waiting for an admin"
+        )
     }
 
     private func firstTriageRow() -> XCUIElement {

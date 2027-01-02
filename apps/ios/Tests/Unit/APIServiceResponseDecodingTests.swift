@@ -355,6 +355,28 @@ final class APIServiceResponseDecodingTests: XCTestCase {
         XCTAssertEqual(response.contacts[0].role, "legal_observer")
     }
 
+    // MARK: - Case timeline (#4324)
+
+    /// A live server's timeline for a case made from a report. One entry type outside the
+    /// generated enum fails the whole list, which iOS showed as an empty timeline.
+    func testTheTimelineOfACaseMadeFromAReportDecodes() throws {
+        let response = try decoder.decode(InteractionListResponse.self, from: try payload("interactionList"))
+
+        XCTAssertEqual(response.interactions.map(\.interactionType), [.reportConversion, .comment])
+    }
+
+    func testEveryTimelineEntryTypeHasALabelOfItsOwn() {
+        let types: [SharedInteractionType] = [
+            .assessment, .call, .comment, .fileUpload, .message, .note, .referral,
+            .reportConversion, .statusChange,
+        ]
+
+        let labels = types.map(\.timelineLabel)
+
+        XCTAssertEqual(Set(labels).count, types.count)
+        XCTAssertFalse(labels.contains { $0.hasPrefix("cases_") }, "a label is not in the strings table: \(labels)")
+    }
+
     // MARK: - Reports (#2033)
 
     /// The rows are a live server's answer for the `jail-support` template. Every key the

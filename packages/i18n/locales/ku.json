@@ -2789,6 +2789,7 @@
     "interactionMessage": "Message",
     "interactionNote": "Note",
     "interactionReferral": "Referral",
+    "interactionReportConversion": "Ji raporê hat veguherandin",
     "interactionStatus": "Status change",
     "interactionUpload": "Upload",
     "loadError": "Failed to load cases",

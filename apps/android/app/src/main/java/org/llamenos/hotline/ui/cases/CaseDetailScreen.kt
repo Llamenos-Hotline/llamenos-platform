@@ -15,9 +15,11 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.annotation.StringRes
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Comment
+import androidx.compose.material.icons.automirrored.filled.NoteAdd
 import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.Circle
 import androidx.compose.material.icons.filled.Description
@@ -970,6 +972,21 @@ private fun TimelineTab(
     }
 }
 
+/** What a timeline entry of this type is called. */
+@get:StringRes
+internal val InteractionType.labelRes: Int
+    get() = when (this) {
+        InteractionType.Comment -> R.string.cases_interaction_comment
+        InteractionType.StatusChange -> R.string.cases_interaction_status
+        InteractionType.Note -> R.string.cases_interaction_note
+        InteractionType.Call -> R.string.cases_interaction_call
+        InteractionType.Message -> R.string.cases_interaction_message
+        InteractionType.FileUpload -> R.string.cases_interaction_upload
+        InteractionType.Referral -> R.string.cases_interaction_referral
+        InteractionType.Assessment -> R.string.cases_interaction_assessment
+        InteractionType.ReportConversion -> R.string.cases_interaction_report_conversion
+    }
+
 /**
  * A single timeline interaction item.
  * Shows type icon, author pubkey prefix, timestamp, and content preview.
@@ -990,18 +1007,10 @@ private fun TimelineItem(
         InteractionType.Referral -> Icons.Filled.LinkOff
         InteractionType.Assessment -> Icons.Filled.Description
         InteractionType.Message -> Icons.AutoMirrored.Filled.Comment
+        InteractionType.ReportConversion -> Icons.AutoMirrored.Filled.NoteAdd
     }
 
-    val typeLabel = when (interaction.interactionType) {
-        InteractionType.Comment -> "Comment"
-        InteractionType.StatusChange -> "Status changed"
-        InteractionType.Note -> "Note linked"
-        InteractionType.Call -> "Call linked"
-        InteractionType.Message -> "Message"
-        InteractionType.FileUpload -> "File uploaded"
-        InteractionType.Referral -> "Referral"
-        InteractionType.Assessment -> "Assessment"
-    }
+    val typeLabel = stringResource(interaction.interactionType.labelRes)
 
     // For status changes, show the status transition
     // The transition is sealed with the entry: {text, previousStatus, newStatus}, the statuses

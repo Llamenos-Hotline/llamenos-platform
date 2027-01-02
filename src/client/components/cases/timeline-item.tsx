@@ -11,6 +11,7 @@ import {
   Paperclip,
   ClipboardList,
   Stethoscope,
+  FileInput,
 } from 'lucide-react'
 
 // --- Type icon mapping ---
@@ -24,17 +25,19 @@ const INTERACTION_ICONS: Record<InteractionType, React.ComponentType<{ className
   file_upload: Paperclip,
   referral: ClipboardList,
   assessment: Stethoscope,
+  report_conversion: FileInput,
 }
 
-const INTERACTION_TYPE_LABELS: Record<InteractionType, string> = {
-  note: 'Note',
-  call: 'Call',
-  message: 'Message',
-  status_change: 'Status Change',
-  comment: 'Comment',
-  file_upload: 'File Uploaded',
-  referral: 'Referral',
-  assessment: 'Assessment',
+const INTERACTION_TYPE_LABEL_KEYS: Record<InteractionType, string> = {
+  note: 'cases.interactionNote',
+  call: 'cases.interactionCall',
+  message: 'cases.interactionMessage',
+  status_change: 'cases.interactionStatus',
+  comment: 'cases.interactionComment',
+  file_upload: 'cases.interactionUpload',
+  referral: 'cases.interactionReferral',
+  assessment: 'cases.interactionAssessment',
+  report_conversion: 'cases.interactionReportConversion',
 }
 
 // --- Type-specific content renderers ---
@@ -183,6 +186,11 @@ function AssessmentContent({ decryptedText }: TypeContentProps) {
   )
 }
 
+/** The entry a conversion writes carries no content: its label is all it says. */
+function ReportConversionContent() {
+  return null
+}
+
 const CONTENT_RENDERERS: Record<InteractionType, React.ComponentType<TypeContentProps>> = {
   note: NoteContent,
   call: CallContent,
@@ -192,6 +200,7 @@ const CONTENT_RENDERERS: Record<InteractionType, React.ComponentType<TypeContent
   file_upload: FileUploadContent,
   referral: ReferralContent,
   assessment: AssessmentContent,
+  report_conversion: ReportConversionContent,
 }
 
 // --- Main TimelineItem component ---
@@ -217,7 +226,7 @@ export function TimelineItem({
 }: TimelineItemProps) {
   const { t } = useTranslation()
   const Icon = INTERACTION_ICONS[interaction.interactionType] ?? FileText
-  const typeLabel = INTERACTION_TYPE_LABELS[interaction.interactionType] ?? interaction.interactionType
+  const typeLabel = t(INTERACTION_TYPE_LABEL_KEYS[interaction.interactionType])
   const ContentRenderer = CONTENT_RENDERERS[interaction.interactionType] ?? NoteContent
 
   return (

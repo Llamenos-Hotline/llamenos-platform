@@ -1162,6 +1162,7 @@
     "interactionMessage": "Message",
     "interactionNote": "Note",
     "interactionReferral": "Referral",
+    "interactionReportConversion": "Создано из отчёта",
     "interactionStatus": "Status change",
     "interactionUpload": "Upload",
     "loadError": "Не удалось загрузить дела",

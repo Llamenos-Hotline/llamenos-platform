@@ -92,11 +92,14 @@ Response: Record
 GET    /api/records/:id/interactions
 Permission: cases:read-*
 Query: ?page=&limit=&interactionTypeHash=&after=&before=
-Response: { "interactions": CaseInteraction[], "total": number }
+Response: { "interactions": CaseInteraction[], "total": number, "page": number, "limit": number, "hasMore": boolean }
+interactionType: note | call | message | status_change | referral | assessment | file_upload | comment | report_conversion
+A field an entry does not use (sourceId, encryptedContent, contentEnvelopes) is absent, not null.
+report_conversion is written by POST /api/records/convert-from-report; its sourceId is the report.
 
 POST   /api/records/:id/interactions
 Permission: cases:update | cases:update-own
-Body: CreateInteractionBody
+Body: CreateInteractionBody (interactionType: any of the above except report_conversion)
 Response: CaseInteraction (201)
 
 DELETE /api/records/:id/interactions/:interactionId

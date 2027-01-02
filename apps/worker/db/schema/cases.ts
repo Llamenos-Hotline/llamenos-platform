@@ -4,6 +4,7 @@
  */
 import { sql } from 'drizzle-orm'
 import {
+  check,
   index,
   integer,
   pgTable,
@@ -13,6 +14,8 @@ import {
   unique,
   uniqueIndex,
 } from 'drizzle-orm/pg-core'
+import type { RecipientEnvelope } from '@protocol/schemas/common'
+import type { InteractionType } from '@protocol/schemas/interactions'
 import { jsonb } from '../bun-jsonb'
 import { files } from './conversations'
 import { cryptoFormatCheck, cryptoFormatColumn, CRYPTO_FORMAT_V1 } from '../crypto-format'
@@ -206,6 +209,23 @@ export const reportCases = pgTable(
 // case_interactions
 // ---------------------------------------------------------------------------
 
+/**
+ * The contract's interaction types, for the CHECK below. Keyed by the contract's type, so one
+ * added or removed there fails the typecheck here. Spelled out rather than read off the zod
+ * schema: the migration tooling loads this schema without the protocol's modules.
+ */
+const CONTRACT_INTERACTION_TYPES: Record<InteractionType, true> = {
+  note: true,
+  call: true,
+  message: true,
+  status_change: true,
+  referral: true,
+  assessment: true,
+  file_upload: true,
+  comment: true,
+  report_conversion: true,
+}
+
 export const caseInteractions = pgTable(
   'case_interactions',
   {
@@ -213,10 +233,10 @@ export const caseInteractions = pgTable(
       .primaryKey()
       .$defaultFn(() => crypto.randomUUID()),
     caseId: text('case_id').notNull(),
-    interactionType: text('interaction_type').notNull(),
+    interactionType: text('interaction_type').$type<InteractionType>().notNull(),
     sourceId: text('source_id'),
     encryptedContent: text('encrypted_content'),
-    contentEnvelopes: jsonb('content_envelopes'),
+    contentEnvelopes: jsonb('content_envelopes').$type<RecipientEnvelope[]>(),
     authorPubkey: text('author_pubkey').notNull(),
     interactionTypeHash: text('interaction_type_hash').notNull(),
     createdAt: timestamp('created_at', { withTimezone: true })
@@ -226,6 +246,12 @@ export const caseInteractions = pgTable(
   },
   (table) => [
     cryptoFormatCheck('case_interactions', table.cryptoFormat),
+    // The contract's list, held by the database: clients decode the type into an enum, so one
+    // row outside it fails a case's whole timeline (#4324).
+    check(
+      'case_interactions_interaction_type_check',
+      sql`${table.interactionType} IN (${sql.raw(Object.keys(CONTRACT_INTERACTION_TYPES).map((type) => `'${type}'`).join(', '))})`,
+    ),
     index('case_interactions_case_id_created_at_idx').on(
       table.caseId,
       table.createdAt,

@@ -1162,6 +1162,7 @@
     "interactionMessage": "Message",
     "interactionNote": "Note",
     "interactionReferral": "Referral",
+    "interactionReportConversion": "Aus Bericht erstellt",
     "interactionStatus": "Status change",
     "interactionUpload": "Upload",
     "loadError": "Fälle konnten nicht geladen werden",

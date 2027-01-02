@@ -852,6 +852,26 @@ struct CaseDetailView: View {
     }
 }
 
+// MARK: - Timeline entry labels
+
+extension SharedInteractionType {
+    /// What a timeline entry of this type is called.
+    var timelineLabel: String {
+        switch self {
+        case .comment: return NSLocalizedString("cases_interaction_comment", comment: "Comment")
+        case .statusChange: return NSLocalizedString("cases_interaction_status", comment: "Status Change")
+        case .note: return NSLocalizedString("cases_interaction_note", comment: "Note")
+        case .call: return NSLocalizedString("cases_interaction_call", comment: "Call")
+        case .message: return NSLocalizedString("cases_interaction_message", comment: "Message")
+        case .fileUpload: return NSLocalizedString("cases_interaction_upload", comment: "File Upload")
+        case .assessment: return NSLocalizedString("cases_interaction_assessment", comment: "Assessment")
+        case .referral: return NSLocalizedString("cases_interaction_referral", comment: "Referral")
+        case .reportConversion:
+            return NSLocalizedString("cases_interaction_report_conversion", comment: "Converted from report")
+        }
+    }
+}
+
 // MARK: - TimelineItemRow
 
 private struct TimelineItemRow: View {
@@ -874,7 +894,7 @@ private struct TimelineItemRow: View {
 
             VStack(alignment: .leading, spacing: 4) {
                 HStack {
-                    Text(typeLabel)
+                    Text(interaction.interactionType.timelineLabel)
                         .font(.brand(.caption))
                         .fontWeight(.medium)
                         .accessibilityIdentifier("timeline-item-type")
@@ -998,19 +1018,7 @@ private struct TimelineItemRow: View {
         case .fileUpload: return "arrow.up.doc"
         case .assessment: return "clipboard"
         case .referral: return "arrow.right.arrow.left"
-        }
-    }
-
-    private var typeLabel: String {
-        switch interaction.interactionType {
-        case .comment: return NSLocalizedString("cases_interaction_comment", comment: "Comment")
-        case .statusChange: return NSLocalizedString("cases_interaction_status", comment: "Status Change")
-        case .note: return NSLocalizedString("cases_interaction_note", comment: "Note")
-        case .call: return NSLocalizedString("cases_interaction_call", comment: "Call")
-        case .message: return NSLocalizedString("cases_interaction_message", comment: "Message")
-        case .fileUpload: return NSLocalizedString("cases_interaction_upload", comment: "File Upload")
-        case .assessment: return NSLocalizedString("cases_interaction_assessment", comment: "Assessment")
-        case .referral: return NSLocalizedString("cases_interaction_referral", comment: "Referral")
+        case .reportConversion: return "doc.badge.plus"
         }
     }
 
@@ -1024,6 +1032,7 @@ private struct TimelineItemRow: View {
         case .fileUpload: return .indigo
         case .assessment: return .cyan
         case .referral: return .pink
+        case .reportConversion: return .brown
         }
     }
 

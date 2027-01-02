@@ -47,7 +47,8 @@ import { destructiveResetRefusal, type DevSurfacesEnv } from '../lib/dev-surface
 import type { CreateRecordBody, RecordContact } from '@protocol/schemas/records'
 import type { MergeRecordsResponse } from '@protocol/schemas/entity-merge'
 import type { CaseEvent, CreateEventBody } from '@protocol/schemas/events'
-import type { CreateInteractionBody } from '@protocol/schemas/interactions'
+import type { CaseInteraction, CreateInteractionBody } from '@protocol/schemas/interactions'
+import type { RecipientEnvelope } from '@protocol/schemas/common'
 
 
 // ---------------------------------------------------------------------------
@@ -83,6 +84,23 @@ export function toCaseEvent(row: CaseEventRow): CaseEvent {
     eventId: row.eventId,
     linkedAt: row.linkedAt.toISOString(),
     linkedBy: row.linkedBy,
+  }
+}
+
+/**
+ * A timeline entry in its wire shape: a column the entry does not use is absent, never null.
+ */
+export function toCaseInteraction(row: InteractionRow): CaseInteraction {
+  return {
+    id: row.id,
+    caseId: row.caseId,
+    interactionType: row.interactionType,
+    authorPubkey: row.authorPubkey,
+    interactionTypeHash: row.interactionTypeHash,
+    createdAt: row.createdAt.toISOString(),
+    ...(row.sourceId !== null && { sourceId: row.sourceId }),
+    ...(row.encryptedContent !== null && { encryptedContent: row.encryptedContent }),
+    ...(row.contentEnvelopes !== null && { contentEnvelopes: row.contentEnvelopes }),
   }
 }
 
@@ -282,7 +300,7 @@ export class CasesService {
     input: Partial<CreateRecordBody> & {
       statusChangeTypeHash?: string
       statusChangeContent?: string
-      statusChangeEnvelopes?: unknown
+      statusChangeEnvelopes?: RecipientEnvelope[]
       closedAt?: string
       authorPubkey?: string
     },
@@ -1525,7 +1543,7 @@ export class CasesService {
     input: CreateInteractionBody,
     /** Explicit creation time — only for seeding the historical sample dataset. */
     opts?: { createdAt?: Date },
-  ): Promise<InteractionRow> {
+  ): Promise<CaseInteraction> {
     const record = await this.db
       .select({ id: caseRecords.id })
       .from(caseRecords)
@@ -1557,7 +1575,7 @@ export class CasesService {
       })
       .where(eq(caseRecords.id, caseId))
 
-    return interaction
+    return toCaseInteraction(interaction)
   }
 
   async deleteInteraction(caseId: string, interactionId: string): Promise<void> {
@@ -1589,7 +1607,7 @@ export class CasesService {
   }
 
   async listInteractions(input: ListInteractionsInput): Promise<{
-    interactions: InteractionRow[]
+    interactions: CaseInteraction[]
     total: number
     page: number
     limit: number
@@ -1639,7 +1657,7 @@ export class CasesService {
       .offset(offset)
 
     return {
-      interactions: rows,
+      interactions: rows.map(toCaseInteraction),
       total,
       page,
       limit,

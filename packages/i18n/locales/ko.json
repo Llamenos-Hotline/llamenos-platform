@@ -1162,6 +1162,7 @@
     "interactionMessage": "Message",
     "interactionNote": "Note",
     "interactionReferral": "Referral",
+    "interactionReportConversion": "보고서에서 전환됨",
     "interactionStatus": "Status change",
     "interactionUpload": "Upload",
     "loadError": "사건 로드 실패",

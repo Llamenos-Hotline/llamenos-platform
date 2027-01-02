@@ -25,7 +25,6 @@ import {
   type CaseInteraction,
   type EvidenceMetadata,
   type EvidenceClassification,
-  type InteractionType,
 } from './api'
 
 /** The identity of a record: its id and — read off the row — its hub. */
@@ -124,9 +123,8 @@ export async function postCaseComment(
 ): Promise<CaseInteraction> {
   const readers = await recipientsFor(record, authorPubkey, readerPubkeys)
   const sealed = await sealCase('comment', text, readers)
-  const type: InteractionType = 'comment'
   return createInteraction(record.id, record.hubId, {
-    interactionType: type,
+    interactionType: 'comment',
     encryptedContent: sealed.encryptedContent,
     contentEnvelopes: sealed.readerEnvelopes,
     interactionTypeHash,

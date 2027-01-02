@@ -158,6 +158,22 @@
         "total"
       ],
       "absentFromServer": []
+    },
+    {
+      "id": "interactionList",
+      "endpoint": "GET /api/hubs/:hubId/records/:id/interactions",
+      "module": "@protocol/schemas/interactions",
+      "schema": "interactionListResponseSchema",
+      "swiftType": "InteractionListResponse",
+      "swiftFile": "packages/protocol/generated/swift/Types.swift",
+      "requiredSwiftKeys": [
+        "interactions",
+        "total",
+        "page",
+        "limit",
+        "hasMore"
+      ],
+      "absentFromServer": []
     }
   ],
   "responses": {
@@ -449,6 +465,39 @@
         }
       ],
       "total": 1
+    },
+    "interactionList": {
+      "interactions": [
+        {
+          "id": "7ee9b5d6-a0ea-4504-8df7-836fbcced3ad",
+          "caseId": "29debaf4-29b2-45f3-96a2-e5f9c8aea68f",
+          "interactionType": "report_conversion",
+          "authorPubkey": "d0f05ff9cdb6ab2bf5a6515491136458698ade9b8256c4270b88f1c9c5a61936",
+          "interactionTypeHash": "report_conversion:0248b3f3-30af-46c0-bed1-d78b7362ede1",
+          "createdAt": "2027-01-01T22:13:11.487Z",
+          "sourceId": "0248b3f3-30af-46c0-bed1-d78b7362ede1"
+        },
+        {
+          "id": "e3edcd8c-cd23-4d53-96d2-e2be5c3b9b1a",
+          "caseId": "29debaf4-29b2-45f3-96a2-e5f9c8aea68f",
+          "interactionType": "comment",
+          "authorPubkey": "d0f05ff9cdb6ab2bf5a6515491136458698ade9b8256c4270b88f1c9c5a61936",
+          "interactionTypeHash": "comment",
+          "createdAt": "2027-01-01T22:13:12.116Z",
+          "encryptedContent": "a43f42180c7dbea830834d5331e1c00073ec55ed305e23a489ec02e8ac130d746bb5fcaa51634666dd8aec86",
+          "contentEnvelopes": [
+            {
+              "ct": "3812952cd1b99a8cc6b4a3fd6fc2fefe7f4a41a7a74cf8fd472773c0145017ed84b416a6e41275250ad8e728271a1367",
+              "enc": "36c8499b8b22fb13c3919f6a3c05def18bdd46abfb56eae4d3f5dc268fc47443",
+              "pubkey": "251d11ecf3af9f77c0b013e41fbc9f072e7ed5a37ff6761ea8c1b818d9e8f470"
+            }
+          ]
+        }
+      ],
+      "total": 2,
+      "page": 1,
+      "limit": 50,
+      "hasMore": false
     }
   }
 }
