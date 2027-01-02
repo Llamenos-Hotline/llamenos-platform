@@ -7,6 +7,10 @@ import SwiftUI
 struct InviteView: View {
     @Bindable var viewModel: AdminViewModel
     @Environment(HubContext.self) private var hubContext
+    @Environment(AppState.self) private var appState
+
+    /// The invite the admin asked to revoke and has not yet confirmed.
+    @State private var pendingDeletion: PendingDeletion?
 
     var body: some View {
         ZStack {
@@ -41,8 +45,12 @@ struct InviteView: View {
         .refreshable {
             await reload()
         }
+        .deletionConfirmation($pendingDeletion) { confirmed in
+            Task { await viewModel.revokeInvite(code: confirmed.targetId, confirmed: confirmed) }
+        }
         .task(id: hubContext.browsing) {
             await viewModel.loadInvites()
+            await viewModel.loadRoleData()
         }
         .task(id: hubContext.browsing) {
             // The members the admin job will not sign in on its own (#3142); re-asked
@@ -72,8 +80,7 @@ struct InviteView: View {
             if !activeInvites.isEmpty {
                 Section {
                     ForEach(activeInvites) { invite in
-                        InviteRowView(invite: invite)
-                            .accessibilityIdentifier("invite-row-\(invite.id)")
+                        row(invite)
                     }
                 } header: {
                     Text(L10n.format(
@@ -89,8 +96,7 @@ struct InviteView: View {
             if !claimedInvites.isEmpty {
                 Section {
                     ForEach(claimedInvites) { invite in
-                        InviteRowView(invite: invite)
-                            .accessibilityIdentifier("invite-row-\(invite.id)")
+                        row(invite)
                     }
                 } header: {
                     Text(L10n.format(
@@ -106,8 +112,7 @@ struct InviteView: View {
             if !expiredInvites.isEmpty {
                 Section {
                     ForEach(expiredInvites) { invite in
-                        InviteRowView(invite: invite)
-                            .accessibilityIdentifier("invite-row-\(invite.id)")
+                        row(invite)
                     }
                 } header: {
                     Text(L10n.format(
@@ -120,6 +125,19 @@ struct InviteView: View {
         }
         .listStyle(.insetGrouped)
         .accessibilityIdentifier("invites-list")
+    }
+
+    private func row(_ invite: Invite) -> some View {
+        InviteRowView(
+            invite: invite,
+            roleNames: invite.roleIDS.map(viewModel.roleName),
+            link: viewModel.inviteLink(for: invite),
+            onRevoke: invite.isActive && appState.hasPermission("invites:revoke")
+                ? { pendingDeletion = PendingDeletion(.invite, targetId: invite.code, subject: invite.name) }
+                : nil
+        )
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("invite-row-\(invite.id)")
     }
 
     // MARK: - Pending members (#3142)
@@ -177,22 +195,29 @@ struct InviteView: View {
                 }
 
                 Section {
-                    Picker(
-                        NSLocalizedString("admin_invite_role", comment: "Role"),
-                        selection: $viewModel.newInviteRole
-                    ) {
-                        ForEach(UserRole.allCases, id: \.self) { role in
-                            Text(role.displayName).tag(role)
+                    ForEach(viewModel.hubRoles) { role in
+                        Button {
+                            viewModel.newInviteRoleIds.formSymmetricDifference([role.id])
+                        } label: {
+                            HStack {
+                                Text(role.name)
+                                    .foregroundStyle(Color.brandForeground)
+                                Spacer()
+                                if viewModel.newInviteRoleIds.contains(role.id) {
+                                    Image(systemName: "checkmark")
+                                        .foregroundStyle(Color.brandPrimary)
+                                }
+                            }
                         }
+                        .accessibilityIdentifier("invite-role-\(role.id)")
+                        .accessibilityAddTraits(viewModel.newInviteRoleIds.contains(role.id) ? .isSelected : [])
                     }
-                    .pickerStyle(.segmented)
-                    .accessibilityIdentifier("invite-role-picker")
                 } header: {
                     Text(NSLocalizedString("admin_invite_role_header", comment: "Invite Role"))
                 } footer: {
                     Text(NSLocalizedString(
-                        "admin_invite_role_footer",
-                        comment: "Choose the role for the person being invited. Admins have full management access."
+                        "admin_invite_roles_footer",
+                        comment: "Choose the roles for the person being invited."
                     ))
                     .font(.brand(.caption))
                 }
@@ -205,6 +230,7 @@ struct InviteView: View {
                     }
                 }
             }
+            .task { await viewModel.loadInviteDefaults() }
             .navigationTitle(NSLocalizedString("admin_create_invite_title", comment: "Create Invite"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -220,7 +246,10 @@ struct InviteView: View {
                         Task { await viewModel.createInvite() }
                     }
                     .fontWeight(.semibold)
-                    .disabled(viewModel.newInviteName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .disabled(
+                        viewModel.newInviteName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                            || viewModel.newInviteRoleIds.isEmpty
+                    )
                     .accessibilityIdentifier("submit-create-invite")
                 }
             }
@@ -270,60 +299,76 @@ struct InviteView: View {
 
 // MARK: - InviteRowView
 
-/// A single invite row showing the code, role, status, and sharing option.
+/// One invite: who it is for, the roles it grants, its status, and — while it can still
+/// be used — sharing or copying its link and revoking it.
 struct InviteRowView: View {
     let invite: Invite
+    let roleNames: [String]
+    /// The signed link (#4312); nil with no hub address configured.
+    let link: String?
+    var onRevoke: (() -> Void)?
 
     @State private var showCopied: Bool = false
+    @State private var showShare: Bool = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            // Code and share button
-            HStack {
-                Text(invite.code)
-                    .font(.brandMono(.body))
+            // Invitee and actions
+            HStack(spacing: 16) {
+                Text(invite.name)
+                    .font(.brand(.body))
                     .fontWeight(.medium)
                     .foregroundStyle(Color.brandForeground)
                     .lineLimit(1)
+                    .accessibilityIdentifier("invite-name-\(invite.id)")
 
                 Spacer()
 
-                if invite.isActive {
+                if invite.isActive, let link {
                     Button {
-                        SensitivePasteboard.copyAndAnnounce(invite.code)
+                        showShare = true
+                    } label: {
+                        Image(systemName: "square.and.arrow.up")
+                            .foregroundStyle(Color.brandPrimary)
+                    }
+                    .buttonStyle(.borderless)
+                    .accessibilityIdentifier("share-invite-\(invite.id)")
+                    .accessibilityLabel(NSLocalizedString("admin_invite_share", comment: "Share invite link"))
+                    .sheet(isPresented: $showShare) { ShareSheet(text: link) }
+
+                    Button {
+                        SensitivePasteboard.copyAndAnnounce(link)
                         showCopyFeedback()
                     } label: {
-                        if showCopied {
-                            Image(systemName: "checkmark.circle.fill")
-                                .foregroundStyle(Color.statusActive)
-                        } else {
-                            Image(systemName: "doc.on.doc")
-                                .foregroundStyle(Color.brandPrimary)
-                        }
+                        Image(systemName: showCopied ? "checkmark.circle.fill" : "doc.on.doc")
+                            .foregroundStyle(showCopied ? Color.statusActive : Color.brandPrimary)
                     }
-                    .font(.caption)
-                    .buttonStyle(.plain)
+                    .buttonStyle(.borderless)
                     .accessibilityIdentifier("copy-invite-\(invite.id)")
-                    .accessibilityLabel(NSLocalizedString("admin_copy_invite", comment: "Copy invite code"))
+                    .accessibilityLabel(NSLocalizedString("admin_invite_copy_link", comment: "Copy invite link"))
+                }
+
+                if let onRevoke {
+                    Button(role: .destructive, action: onRevoke) {
+                        Image(systemName: "trash")
+                            .foregroundStyle(Color.brandDestructive)
+                    }
+                    .buttonStyle(.borderless)
+                    .accessibilityIdentifier("revoke-invite-\(invite.id)")
+                    .accessibilityLabel(NSLocalizedString("users_revoke_invite", comment: "Revoke"))
                 }
             }
 
             // Status badges
             HStack(spacing: 8) {
-                // Role badge
-                Text(invite.inviteRole.displayName)
+                Text(roleNames.sorted().joined(separator: ", "))
                     .font(.brand(.caption2))
                     .fontWeight(.medium)
-                    .foregroundStyle(invite.inviteRole == .admin ? Color.brandDarkTeal : Color.brandPrimary)
+                    .foregroundStyle(Color.brandPrimary)
                     .padding(.horizontal, 6)
                     .padding(.vertical, 2)
-                    .background(
-                        Capsule()
-                            .fill(
-                                (invite.inviteRole == .admin ? Color.brandDarkTeal : Color.brandPrimary)
-                                    .opacity(0.12)
-                            )
-                    )
+                    .background(Capsule().fill(Color.brandPrimary.opacity(0.12)))
+                    .accessibilityIdentifier("invite-roles-\(invite.id)")
 
                 // Status badge
                 statusBadge

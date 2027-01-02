@@ -1043,8 +1043,11 @@ final class HubChainService: @unchecked Sendable {
         }
     }
 
-    /// Make `user` hold exactly `bundleIds` in `hubId`: define what the chain lacks,
-    /// grant what they lack, revoke what they hold beyond it. `[]` removes them.
+    /// Change the bundles `user` holds in `hubId`: `change` is given what the chain says
+    /// they hold NOW (on every head it is decided on) and answers what they should hold.
+    /// Define what the chain lacks, grant what they lack, revoke what they hold beyond it.
+    /// A screen's own copy of the held roles is never signed, so a role another admin
+    /// gave meanwhile survives. Answering `[]` removes them from the hub.
     ///
     /// A revoke re-keys in the same action (``rotateAfterRemovalNow(hubId:signer:removed:)``):
     /// removing someone IS the authorisation to rotate what they could hold. A grant
@@ -1055,18 +1058,21 @@ final class HubChainService: @unchecked Sendable {
     /// (``rotateForFirstMemberNow(hubId:signer:member:)``). Returns how many groups the
     /// re-key did not finish: still rotation
     /// pending, or rotated with the new epoch's grants not yet stored. Android's
-    /// `HubChainService.setMemberBundles` and desktop's `setMemberBundles` are the same.
+    /// `HubChainService.setMemberBundles` and desktop's `changeMemberBundles` do the same.
     @discardableResult
-    func setMemberBundles(hubId: String, user: String, bundleIds: [String]) async throws -> Int {
+    func changeMemberBundles(
+        hubId: String, user: String, change: @escaping @Sendable (Set<String>) -> Set<String>
+    ) async throws -> Int {
         guard let signer = cryptoService.signingPubkeyHex else { throw CryptoServiceError.noKeyLoaded }
         return try await serialised(hubId) {
             let revoked = DecisionFlag()
             let granted = DecisionFlag()
             _ = try await self.appendIntentsNow(hubId: hubId, signer: signer) { verified in
                 let held = Set(verified.state.members.first { $0.user == user }?.bundles ?? [])
-                let wanted = Set(bundleIds)
-                let policies = try await self.missingBundlePolicies(hubId: hubId, signer: signer, state: verified.state, bundleIds: bundleIds)
-                let grants: [[String: Any]] = wanted.subtracting(held).sorted().map { ["type": "roleGrant", "user": user, "bundle": $0] }
+                let wanted = change(held)
+                let added = wanted.subtracting(held).sorted()
+                let policies = try await self.missingBundlePolicies(hubId: hubId, signer: signer, state: verified.state, bundleIds: added)
+                let grants: [[String: Any]] = added.map { ["type": "roleGrant", "user": user, "bundle": $0] }
                 let revokes: [[String: Any]] = held.subtracting(wanted).sorted().map { ["type": "roleRevoke", "user": user, "bundle": $0] }
                 revoked.set(!revokes.isEmpty)
                 granted.set(!grants.isEmpty)
@@ -1082,7 +1088,7 @@ final class HubChainService: @unchecked Sendable {
     /// (``appendIntents(hubId:intents:)``), then, in the same hold of the hub's queue,
     /// rotate every group those grants gave its first member
     /// (``rotateForFirstMemberNow(hubId:signer:member:)``). An admin's approval of a
-    /// pending member (``AdminJobRunner``'s `approve`) signs through here, as ``setMemberBundles(hubId:user:bundleIds:)`` does for a role change.
+    /// pending member (``AdminJobRunner``'s `approve`) signs through here, as ``changeMemberBundles(hubId:user:change:)`` does for a role change.
     /// Throws only if the grants do not land; the rotation stays pending for
     /// `maintain-groups` if it cannot.
     @discardableResult

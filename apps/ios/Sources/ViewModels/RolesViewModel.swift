@@ -91,6 +91,35 @@ struct DecryptedRole: Identifiable, Sendable {
     }
 }
 
+// MARK: - Opening role names
+
+extension DecryptedRole {
+    /// A seeded role's name is a public constant; every custom role is a hub role
+    /// (#2177), whose `{ name, description }` is sealed to the hub's `members` group
+    /// (#2961). A role this device cannot open shows its slug.
+    @MainActor
+    static func opening(_ role: RoleResponse, with crypto: (any HubValueCrypting)?) -> DecryptedRole {
+        var name = role.name
+        var description = role.description
+        if name == nil {
+            let value = role.hubID.flatMap { hubId in
+                role.sealed.flatMap { sealed in
+                    crypto?.openHubValue(HubRoleValue.self, hubId: hubId, valueType: .role, docId: role.id, sealed: sealed)
+                }
+            }
+            name = value?.name ?? role.slug
+            description = value?.description ?? ""
+        }
+        return DecryptedRole(
+            id: role.id, slug: role.slug, name: name ?? role.slug,
+            roleDescription: description,
+            permissions: role.permissions,
+            isSystem: role.isSystem, isDefault: role.isDefault,
+            assignedUserCount: role.assignedUserCount.map(Int.init)
+        )
+    }
+}
+
 // MARK: - RolesViewModel
 
 /// `@MainActor` because this is `@Observable` state that SwiftUI reads on the main thread.
@@ -137,7 +166,7 @@ final class RolesViewModel {
         errorMessage = nil
         do {
             let response = try await rolesAPI.listRoles(hubId: hubIdProvider())
-            roles = Self.sortRoles(response.roles.map(decryptRole))
+            roles = Self.sortRoles(response.roles.map { DecryptedRole.opening($0, with: crypto) })
             if includeCatalog, let catalog = try? await rolesAPI.getPermissionsCatalog() {
                 catalogLabels = catalog.permissions
             }
@@ -150,45 +179,6 @@ final class RolesViewModel {
     /// Human label for a permission key from the catalog, else the raw key.
     func label(for permissionKey: String) -> String {
         catalogLabels[permissionKey] ?? permissionKey
-    }
-
-    // MARK: - Opening role names
-
-    /// A seeded role's name is a public constant; every custom role is a hub
-    /// role (#2177), whose `{ name, description }` is sealed to the hub's
-    /// `members` group (#2961). A role this device cannot open shows its slug.
-    private func decryptRole(_ role: RoleResponse) -> DecryptedRole {
-        if let name = role.name {
-            return DecryptedRole(
-                id: role.id, slug: role.slug, name: name,
-                roleDescription: role.description,
-                permissions: role.permissions,
-                isSystem: role.isSystem, isDefault: role.isDefault,
-                assignedUserCount: role.assignedUserCount.map(Int.init)
-            )
-        }
-        guard let hubId = role.hubID, let sealed = role.sealed,
-              let value = crypto.openHubValue(HubRoleValue.self, hubId: hubId, valueType: .role, docId: role.id, sealed: sealed)
-        else {
-            return fallback(role)
-        }
-        return DecryptedRole(
-            id: role.id, slug: role.slug, name: value.name,
-            roleDescription: value.description,
-            permissions: role.permissions,
-            isSystem: role.isSystem, isDefault: role.isDefault,
-            assignedUserCount: role.assignedUserCount.map(Int.init)
-        )
-    }
-
-    private func fallback(_ role: RoleResponse) -> DecryptedRole {
-        DecryptedRole(
-            id: role.id, slug: role.slug, name: role.slug,
-            roleDescription: "",
-            permissions: role.permissions,
-            isSystem: role.isSystem, isDefault: role.isDefault,
-            assignedUserCount: role.assignedUserCount.map(Int.init)
-        )
     }
 }
 

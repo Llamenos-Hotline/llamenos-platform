@@ -23,6 +23,12 @@ enum AdminDeletion: CaseIterable, Sendable {
     case shiftOverride
     /// Delete a ring group: its members stop being rung as that group.
     case ringGroup
+    /// Revoke an unused invite: its link stops working.
+    case invite
+    /// Remove a member from the hub: they lose every role in it and its keys rotate.
+    case removeMember
+    /// Deactivate a member's account: they can no longer sign in anywhere.
+    case deactivateMember
 
     /// Localisation keys of the dialog title, the consequence, and the destructive button.
     var copyKeys: (title: String, message: String, confirm: String) {
@@ -41,6 +47,12 @@ enum AdminDeletion: CaseIterable, Sendable {
             return ("shifts_overrides_delete", "shifts_overrides_delete_confirm", "shifts_overrides_delete")
         case .ringGroup:
             return ("shifts_ring_groups_delete", "shifts_ring_groups_delete_confirm", "shifts_ring_groups_delete")
+        case .invite:
+            return ("admin_invite_revoke_title", "admin_invite_revoke_message", "users_revoke_invite")
+        case .removeMember:
+            return ("admin_member_remove", "admin_member_remove_message", "admin_member_remove")
+        case .deactivateMember:
+            return ("admin_member_deactivate", "admin_member_deactivate_message", "admin_member_deactivate")
         }
     }
 
@@ -58,6 +70,9 @@ enum AdminDeletion: CaseIterable, Sendable {
         case .shift: return "delete-shift"
         case .shiftOverride: return "delete-override"
         case .ringGroup: return "delete-ring-group"
+        case .invite: return "revoke-invite"
+        case .removeMember: return "remove-member"
+        case .deactivateMember: return "deactivate-member"
         }
     }
 }

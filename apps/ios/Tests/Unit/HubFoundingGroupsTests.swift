@@ -5,7 +5,7 @@ import XCTest
 /// genesis, extends the chain with each append whose seq is the next one (anything else
 /// loses the head race, 409), stores the grants sent with an append, and serves the
 /// chain, the grants and the founder's user chain back. Registered per-session.
-private final class FoundingStubURLProtocol: URLProtocol {
+final class FoundingStubURLProtocol: URLProtocol {
     private static let lock = NSLock()
     private static var userChains: [String: [Any]] = [:]
     private static var bundles: [[String: Any]] = []
@@ -23,6 +23,8 @@ private final class FoundingStubURLProtocol: URLProtocol {
     static var onKeyringAppend: (@Sendable () -> Void)?
     /// Called as the create request arrives, before the hub is stored.
     static var onCreate: (@Sendable () -> Void)?
+    /// Routes a suite serves beside the founding ones, asked first: the status and body, or nil.
+    static var routes: ((_ method: String, _ path: String, _ body: [String: Any]) -> (Int, [String: Any])?)?
 
     static func reset(userChains: [String: [Any]], bundles: [[String: Any]], catalogVersion: Int, refuseKeyringAppends: Int = 0) {
         lock.lock(); defer { lock.unlock() }
@@ -36,6 +38,7 @@ private final class FoundingStubURLProtocol: URLProtocol {
         hubBundles = nil
         onKeyringAppend = nil
         onCreate = nil
+        routes = nil
     }
 
     /// Serve `bundles`, said to be expanded at `catalogVersion`, from the created hub's
@@ -72,11 +75,14 @@ private final class FoundingStubURLProtocol: URLProtocol {
     override func startLoading() {
         let path = request.url?.path ?? ""
         let method = request.httpMethod ?? "GET"
-        let sent = method == "POST" ? body() : [:]
+        let sent = method == "GET" ? [:] : body()
         var status = 200
         var reply: [String: Any]
+        let extra = Self.routes?(method, path, sent)
         Self.lock.lock()
-        if path == "/api/hubs/founding" {
+        if let extra {
+            (status, reply) = extra
+        } else if path == "/api/hubs/founding" {
             reply = ["bundles": Self.bundles, "catalogVersion": Self.catalogVersion]
         } else if path == "/api/hubs", method == "POST" {
             Self.onCreate?()
@@ -127,6 +133,42 @@ private final class FoundingStubURLProtocol: URLProtocol {
     override func stopLoading() {}
 }
 
+/// A device that can found and run a hub against ``FoundingStubURLProtocol``.
+enum FoundingHarness {
+    /// A fresh device that is its own user: it signs its user chain's genesis in the crate,
+    /// as onboarding does (`DeviceIdentityService`), and the stub serves that chain.
+    static func makeService(
+        crypto: CryptoService = CryptoService(), hubContext: HubContext = HubContext()
+    ) throws -> (service: HubChainService, api: APIService, signer: String, userChains: [String: [Any]]) {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [FoundingStubURLProtocol.self]
+        _ = try crypto.generateDeviceKeys(deviceId: UUID().uuidString.lowercased(), pin: "12345678")
+        let signer = try XCTUnwrap(crypto.signingPubkeyHex)
+        let id = UUID().uuidString.lowercased()
+        let timestamp = ISO8601DateFormatter().string(from: Date())
+        let payload = try crypto.userInitPayload()
+        let genesis = try crypto.createSigchainLink(id: id, seq: 1, prevHash: nil, timestamp: timestamp, payloadJson: payload)
+        let link: [String: Any] = [
+            "id": id, "seq": 1, "prevHash": NSNull(), "timestamp": timestamp, "payloadJson": payload,
+            "entryHash": genesis.entryHash, "signature": genesis.signature,
+            "signerPubkey": genesis.signerPubkey, "signerDeviceId": genesis.signerDeviceId,
+        ]
+        let api = APIService(cryptoService: crypto, hubContext: hubContext, sessionConfiguration: config)
+        try api.configure(hubURLString: "https://hub-founding-groups.test")
+        let service = HubChainService(apiService: api, cryptoService: crypto, keychainService: KeychainService())
+        return (service, api, signer, [signer: [link]])
+    }
+
+    /// The founder role as this client ships it, at the catalogue the crate's genesis pins:
+    /// it confers role management, the permission that authorises a purpose group.
+    static func founderBundles(_ service: HubChainService, extra: [String] = []) throws -> [[String: Any]] {
+        let version = try service.vocabulary().catalogVersion
+        let shipped = try XCTUnwrap(ShippedRoles.permissions(of: "role-hub-admin", at: version))
+        XCTAssertTrue(shipped.contains(try service.vocabulary().roleManagement))
+        return [["bundle": "role-hub-admin", "permissions": shipped + extra]]
+    }
+}
+
 /// A hub's creator must not be told they are waiting for an admin (#3247 review). Founding
 /// signed the genesis and the bundle policies and stopped, so the founder's device held no
 /// epoch in the hub it had just created, and the group-keys banner said "waiting for an
@@ -151,38 +193,6 @@ final class HubFoundingGroupsTests: XCTestCase {
             keychain.delete(key: KeychainKey.hubChainHeldPrefix + FoundingStubURLProtocol.hubId)
         }
         keychain.delete(key: KeychainKey.groupKeyGrantOutbox)
-    }
-
-    /// A fresh device that is its own user: it signs its user chain's genesis in the crate,
-    /// as onboarding does (`DeviceIdentityService`), and the stub serves that chain.
-    private func makeService() throws -> (service: HubChainService, api: APIService, signer: String, userChains: [String: [Any]]) {
-        let config = URLSessionConfiguration.ephemeral
-        config.protocolClasses = [FoundingStubURLProtocol.self]
-        let crypto = CryptoService()
-        _ = try crypto.generateDeviceKeys(deviceId: UUID().uuidString.lowercased(), pin: "12345678")
-        let signer = try XCTUnwrap(crypto.signingPubkeyHex)
-        let id = UUID().uuidString.lowercased()
-        let timestamp = ISO8601DateFormatter().string(from: Date())
-        let payload = try crypto.userInitPayload()
-        let genesis = try crypto.createSigchainLink(id: id, seq: 1, prevHash: nil, timestamp: timestamp, payloadJson: payload)
-        let link: [String: Any] = [
-            "id": id, "seq": 1, "prevHash": NSNull(), "timestamp": timestamp, "payloadJson": payload,
-            "entryHash": genesis.entryHash, "signature": genesis.signature,
-            "signerPubkey": genesis.signerPubkey, "signerDeviceId": genesis.signerDeviceId,
-        ]
-        let api = APIService(cryptoService: crypto, hubContext: HubContext(), sessionConfiguration: config)
-        try api.configure(hubURLString: "https://hub-founding-groups.test")
-        let service = HubChainService(apiService: api, cryptoService: crypto, keychainService: KeychainService())
-        return (service, api, signer, [signer: [link]])
-    }
-
-    /// The founder role as this client ships it, at the catalogue the crate's genesis pins:
-    /// it confers role management, the permission that authorises a purpose group.
-    private func founderBundles(_ service: HubChainService, extra: [String] = []) throws -> [[String: Any]] {
-        let version = try service.vocabulary().catalogVersion
-        let shipped = try XCTUnwrap(ShippedRoles.permissions(of: "role-hub-admin", at: version))
-        XCTAssertTrue(shipped.contains(try service.vocabulary().roleManagement))
-        return [["bundle": "role-hub-admin", "permissions": shipped + extra]]
     }
 
     /// The founding progress observed at each `group_epoch` append, from the stub's thread.
@@ -213,8 +223,8 @@ final class HubFoundingGroupsTests: XCTestCase {
     }
 
     func testTheFoundersDeviceHoldsEveryPurposeGroupsFirstEpochOnceTheHubExists() async throws {
-        let (service, _, _, userChains) = try makeService()
-        FoundingStubURLProtocol.reset(userChains: userChains, bundles: try founderBundles(service), catalogVersion: try service.vocabulary().catalogVersion)
+        let (service, _, _, userChains) = try FoundingHarness.makeService()
+        FoundingStubURLProtocol.reset(userChains: userChains, bundles: try FoundingHarness.founderBundles(service), catalogVersion: try service.vocabulary().catalogVersion)
 
         let founded = try await service.foundHub(fields: ["name": "New hub", "timezone": "UTC"])
         let hubId = FoundingStubURLProtocol.hubId
@@ -247,9 +257,9 @@ final class HubFoundingGroupsTests: XCTestCase {
     }
 
     func testAFoundingWhoseGroupsCouldNotBeMadeStillFoundsTheHubAndSaysTheSetupIsUnfinished() async throws {
-        let (service, api, signer, userChains) = try makeService()
+        let (service, api, signer, userChains) = try FoundingHarness.makeService()
         FoundingStubURLProtocol.reset(
-            userChains: userChains, bundles: try founderBundles(service),
+            userChains: userChains, bundles: try FoundingHarness.founderBundles(service),
             catalogVersion: try service.vocabulary().catalogVersion, refuseKeyringAppends: 1
         )
 
@@ -293,9 +303,9 @@ final class HubFoundingGroupsTests: XCTestCase {
     /// The identity goes while the server is creating the hub. The founding is not in any hub's
     /// queue yet, so it must find out for itself that it may not record the new chain.
     func testAFoundingWhoseIdentityWasRemovedMeanwhileStoresNothing() async throws {
-        let (service, _, _, userChains) = try makeService()
+        let (service, _, _, userChains) = try FoundingHarness.makeService()
         FoundingStubURLProtocol.reset(
-            userChains: userChains, bundles: try founderBundles(service),
+            userChains: userChains, bundles: try FoundingHarness.founderBundles(service),
             catalogVersion: try service.vocabulary().catalogVersion
         )
         FoundingStubURLProtocol.onCreate = { Self.remove(service) }
@@ -312,9 +322,9 @@ final class HubFoundingGroupsTests: XCTestCase {
     /// The identity goes while the new hub's reader groups are being made: neither the chain nor
     /// a grant still to upload is written back.
     func testReaderGroupWorkCutShortByARemovalStoresNothing() async throws {
-        let (service, _, _, userChains) = try makeService()
+        let (service, _, _, userChains) = try FoundingHarness.makeService()
         FoundingStubURLProtocol.reset(
-            userChains: userChains, bundles: try founderBundles(service),
+            userChains: userChains, bundles: try FoundingHarness.founderBundles(service),
             catalogVersion: try service.vocabulary().catalogVersion
         )
         let founded = try await service.foundHub(fields: ["name": "New hub", "timezone": "UTC"])
@@ -337,7 +347,7 @@ final class HubFoundingGroupsTests: XCTestCase {
     // MARK: - #3949: founding signs only the crate's catalogue and the shipped role's own set
 
     func testFoundingRefusesBundlesExpandedAtACatalogueTheCratesGenesisDoesNotPin() async throws {
-        let (service, _, _, userChains) = try makeService()
+        let (service, _, _, userChains) = try FoundingHarness.makeService()
         let pinned = try service.vocabulary().catalogVersion
         XCTAssertGreaterThan(pinned, 1)
         let older = try XCTUnwrap(ShippedRoles.permissions(of: "role-hub-admin", at: 1))
@@ -355,7 +365,7 @@ final class HubFoundingGroupsTests: XCTestCase {
     }
 
     func testFoundingRefusesAShippedFounderRoleWhoseSetIsNotItsOwn() async throws {
-        let (service, _, _, userChains) = try makeService()
+        let (service, _, _, userChains) = try FoundingHarness.makeService()
         FoundingStubURLProtocol.reset(
             userChains: userChains, bundles: try founderBundles(service, extra: ["system:manage-instance"]),
             catalogVersion: try service.vocabulary().catalogVersion
@@ -389,7 +399,7 @@ final class HubFoundingGroupsTests: XCTestCase {
         XCTAssertNoThrow(try HubChainService.assertSignable([custom], servedAt: 1, catalogVersion: 1))
     }
 
-    // MARK: - #3949: setMemberBundles signs a server-named set only at the verified chain's catalogue
+    // MARK: - #3949: changeMemberBundles signs a server-named set only at the verified chain's catalogue
 
     /// The founded hub's chain did not verify, so there is no verified state to drive.
     private struct FoundedChainNotVerified: Error { let status: HubChainService.Status }
@@ -399,9 +409,9 @@ final class HubFoundingGroupsTests: XCTestCase {
     /// Founding records the held chain and the anchor, not a verified state: that is the
     /// crate's answer to a verification, so the hub is loaded, as the hub list does.
     private func foundedHub() async throws -> (service: HubChainService, hubId: String, pinned: Int, links: [String]) {
-        let (service, _, _, userChains) = try makeService()
+        let (service, _, _, userChains) = try FoundingHarness.makeService()
         let pinned = try service.vocabulary().catalogVersion
-        FoundingStubURLProtocol.reset(userChains: userChains, bundles: try founderBundles(service), catalogVersion: pinned)
+        FoundingStubURLProtocol.reset(userChains: userChains, bundles: try FoundingHarness.founderBundles(service), catalogVersion: pinned)
         let founded = try await service.foundHub(fields: ["name": "New hub", "timezone": "UTC"])
         let hubId = FoundingStubURLProtocol.hubId
         XCTAssertEqual(founded.hubId, hubId)
@@ -413,7 +423,7 @@ final class HubFoundingGroupsTests: XCTestCase {
         return (service, hubId, pinned, FoundingStubURLProtocol.linkTypes)
     }
 
-    func testSetMemberBundlesNeverSignsABundleExpandedAtACatalogueTheVerifiedChainIsNotAt() async throws {
+    func testChangeMemberBundlesNeverSignsABundleExpandedAtACatalogueTheVerifiedChainIsNotAt() async throws {
         let (service, hubId, pinned, before) = try await foundedHub()
         // The server answers at an older catalogue than the chain this device verified.
         let older = pinned - 1
@@ -421,7 +431,7 @@ final class HubFoundingGroupsTests: XCTestCase {
         FoundingStubURLProtocol.serveHubBundles([["bundle": "role-reporter", "permissions": reporter]], catalogVersion: older)
 
         do {
-            try await service.setMemberBundles(hubId: hubId, user: String(repeating: "d", count: 64), bundleIds: ["role-reporter"])
+            try await service.changeMemberBundles(hubId: hubId, user: String(repeating: "d", count: 64)) { $0.union(["role-reporter"]) }
             XCTFail("A bundle expanded at a catalogue the verified chain is not at must not be signed")
         } catch HubChainService.RoleWriteError.catalogMismatch(let served, let expected) {
             XCTAssertEqual(served, older)
@@ -430,7 +440,7 @@ final class HubFoundingGroupsTests: XCTestCase {
         XCTAssertEqual(FoundingStubURLProtocol.linkTypes, before, "No link is appended")
     }
 
-    func testSetMemberBundlesNeverSignsAShippedRoleWidenedBeyondItsOwnSet() async throws {
+    func testChangeMemberBundlesNeverSignsAShippedRoleWidenedBeyondItsOwnSet() async throws {
         let (service, hubId, pinned, before) = try await foundedHub()
         // The server answers at the chain's catalogue, but widens the shipped role.
         let reporter = try XCTUnwrap(ShippedRoles.permissions(of: "role-reporter", at: pinned))
@@ -438,7 +448,7 @@ final class HubFoundingGroupsTests: XCTestCase {
         FoundingStubURLProtocol.serveHubBundles([["bundle": "role-reporter", "permissions": reporter + ["notes:read-all"]]], catalogVersion: pinned)
 
         do {
-            try await service.setMemberBundles(hubId: hubId, user: String(repeating: "d", count: 64), bundleIds: ["role-reporter"])
+            try await service.changeMemberBundles(hubId: hubId, user: String(repeating: "d", count: 64)) { $0.union(["role-reporter"]) }
             XCTFail("A shipped role's set beyond its own must not be signed")
         } catch HubChainService.RoleWriteError.notTheRolesOwn(let bundle) {
             XCTAssertEqual(bundle, "role-reporter")
