@@ -96,8 +96,13 @@ class AdminDeletionConfirmationTest {
             Route("GET", "/api/hubs/:hubId/settings/custom-fields") { json("""{"fields":$fields}""") },
             Route("GET", "/api/settings/custom-fields") { json("""{"fields":$fields}""") },
             Route("PUT", "/api/settings/custom-fields") { call ->
-                // The server stores the list it is sent, under the ids it is sent.
-                fields = Json.parseToJsonElement(call.body).jsonObject.getValue("fields").jsonArray
+                // The server stores the list it is sent, under the ids it is sent, and answers
+                // with whole rows: the creation time is its own, never the client's.
+                fields = JsonArray(
+                    Json.parseToJsonElement(call.body).jsonObject.getValue("fields").jsonArray.map {
+                        JsonObject(it.jsonObject + ("createdAt" to JsonPrimitive("2026-10-20T10:00:00.000Z")))
+                    },
+                )
                 json("""{"fields":$fields}""")
             },
             Route("GET", "/api/settings/report-types") { json("""{"reportTypes":${JsonArray(reportTypes)}}""") },
