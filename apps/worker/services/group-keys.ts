@@ -175,7 +175,9 @@ export class GroupKeysService {
    * member, for a signer not in the group) and the escrow key whenever the
    * epoch names one (`epoch_unheld`, naming the part missing). An epoch nobody
    * holds therefore cannot be on the chain: the rule is the server's, not a
-   * client convention. Each grant is of that link's group and epoch and made
+   * client convention. A rotation a mere member signed (#3609) lands under the
+   * same rule; the crate counts it unheld (`chainView().unheld`) until every
+   * member it was made for holds a grant, however its grants arrive. Each grant is of that link's group and epoch and made
    * by its signer; the checks are {@link putGrants}', against the chain the
    * link has just extended. `HubChainService.appendInTx` runs this for every
    * `group_epoch` it stores.

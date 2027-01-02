@@ -24,7 +24,12 @@ export const chainHeadSchema = z.object({
 })
 export type ChainHead = z.infer<typeof chainHeadSchema>
 
-/** The ten link body types (§5.6). */
+/**
+ * The eleven link body types (§5.6). `grant_report` (#3609): a member of a
+ * purpose group says, with a link its own device signs, that its grant of the
+ * group's current epoch — an epoch a mere member signed — does not open; the
+ * crate then counts that epoch unheld, and a role manager rotates it.
+ */
 export const hubChainBodyTypeSchema = z.enum([
   'genesis',
   'role_grant',
@@ -36,6 +41,7 @@ export const hubChainBodyTypeSchema = z.enum([
   'policy',
   'recovery_group',
   'checkpoint',
+  'grant_report',
 ])
 export type HubChainBodyType = z.infer<typeof hubChainBodyTypeSchema>
 

@@ -321,7 +321,11 @@ export type PostGroupGrantsBody = z.infer<typeof postGroupGrantsBodySchema>
  * group) and the escrow key whenever the epoch names one. The grants route's
  * limit applies: a larger rotation sends the signer's own and the escrow
  * grants here (the crate orders them first) and the rest through
- * `POST …/keys/grants`.
+ * `POST …/keys/grants`. That holds for a rotation a mere member of the group
+ * signed after a removal (#3609) too, so no hub is too large for one: such an
+ * epoch is unheld — nothing is sealed to it and it stays rotation pending —
+ * until an active device of every member it was made for holds a grant,
+ * whichever request carried them (the crate's `unheld_epochs`).
  */
 export const appendHubChainLinkBodySchema = z.object({
   link: hubChainLinkSchema,
@@ -752,6 +756,18 @@ export interface V2RotationPending {
    * this and never chooses one itself.
    */
   reason: Exclude<GroupEpochReason, 'create' | 'schedule'>
+  /**
+   * A purpose group due a `removal` rotation: the seq of the hub-chain link at
+   * which someone who could hold its epoch left it (#3609). The rotation a
+   * mere member signs cites it; the crate adds it, no client does.
+   */
+  trigger?: number
+  /**
+   * This rotation is the signed-in user's to sign as a MEMBER of the group
+   * (#3609): a removal no role manager's client rotated for. Set by the crate
+   * for the user `rotationPending` was asked about, never for a role manager.
+   */
+  memberSignable?: boolean
 }
 
 /**
@@ -833,6 +849,11 @@ export interface V2ClientOps {
     /** Append `link` WITH `grants` (`appendHubChainLinkBodySchema`): the epoch is then never held by this keyring alone. */
     answer: V2Rotation
   }
+  /**
+   * The next `grant_report` link this device appends (#3609 ruling), shaped as a rotation with no grants, or `null`:
+   * one per member-signed current epoch whose grant to this device did not open. Append `link` as a rotation's.
+   */
+  grantReport: { request: { hub: string; signerUserHead: { seq: number; hash: string } }; answer: V2Rotation | null }
   pendingGrants: { request: { hub: string; existing: GroupGrantIndex[] }; answer: { grants: GroupGrant[]; unreachable: V2Unreachable[] } }
   mintThread: { request: { hub: string; thread: string; gen: number; readers: GroupRef[] }; answer: ThreadGeneration }
   adoptThread: { request: { hub: string; generation: ThreadGeneration }; answer: { gen: number } }

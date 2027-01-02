@@ -101,6 +101,18 @@ pub struct RotationPending {
     /// verifier refuses any other reason for (#3725). Every platform's
     /// pending-rotation job signs this, never a reason of its own.
     pub reason: String,
+    /// The seq of the link a member's removal rotation cites (#3609): present
+    /// for a purpose group due a `removal` rotation, when someone who could
+    /// hold its epoch has left it
+    /// ([`crate::hub_chain::HubChainVerified::removal_trigger`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub trigger: Option<u64>,
+    /// Set for the user [`Keyring::rotation_pending_for`] was asked about:
+    /// this removal rotation is theirs to sign as a member of the group, not
+    /// being a role manager (#3609). A role manager signs it without a
+    /// trigger, so it is never set for one.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub member_signable: bool,
 }
 
 /// Every group whose current epoch must not be written to, whether or not
@@ -127,6 +139,10 @@ fn stale_epochs(ctx: &HubContext) -> impl Iterator<Item = (&GroupState, Rotation
             device: !causes.device.is_empty(),
             first_members: causes.first_members,
             reason: reason.to_string(),
+            trigger: (reason == "removal" && g.kind == KIND_PURPOSE)
+                .then(|| ctx.verified.removal_trigger(g))
+                .flatten(),
+            member_signable: false,
         };
         Some((g, pending))
     })
@@ -288,7 +304,12 @@ fn check_provable_target(
 /// signer has since removed the device it was granted to is still held by
 /// the other members, and sealing to it stays open. The escrow grant is the
 /// one part of that rule kept: an epoch that names an escrow key is unheld
-/// without a grant to it. A memberless epoch, and a
+/// without a grant to it. An epoch a mere member of the group signed (#3609)
+/// is held only by the rule it was appended under: every member it was made
+/// for who is still in the group and has an active device holds a grant
+/// ([`members_left_out_of_member_signed_epoch`]), whichever path its link and
+/// grants arrived by; a member who joined since counts for nothing either
+/// way. A memberless epoch, and a
 /// group none of whose members has an active device of the epoch's format,
 /// is left out: there is nobody to hold it either way, and nothing is sealed
 /// to a memberless one anyway.
@@ -348,7 +369,12 @@ pub fn unheld_epochs(
             .escrow
             .as_ref()
             .is_none_or(|named| granted.iter().any(|i| crate::ct_hex_eq(named, &i.rkey_id)));
-        if (!devices.is_empty() && !held) || !escrowed {
+        // A member-signed epoch is held by the stricter rule it is appended
+        // under (#3609): one member's device is not enough.
+        let ids: BTreeSet<String> = granted.iter().map(|i| i.rkey_id.clone()).collect();
+        let left_out =
+            !members_left_out_of_member_signed_epoch(ctx, &g.group, g.epoch, &ids)?.is_empty();
+        if (!devices.is_empty() && !held) || !escrowed || left_out {
             out.insert((g.group.clone(), g.epoch));
         }
     }
@@ -380,6 +406,8 @@ fn pending_epochs(ctx: &HubContext) -> impl Iterator<Item = (&GroupState, Rotati
                 device: false,
                 first_members: vec![],
                 reason: "restore".to_string(),
+                trigger: None,
+                member_signable: false,
             };
             (g, pending)
         })
@@ -602,8 +630,18 @@ fn epoch_grants<R: CryptoRng>(
         user: user.to_string(),
         reason: reason.to_string(),
     };
+    // The member who signed a removal rotation grants it only to the members
+    // it was made for (#3609); whoever joined since is a role manager's.
+    let made_for = ctx
+        .verified
+        .member_epoch(group, u64::from(epoch))
+        .filter(|m| m.signer == signer_user && !ctx.verified.may_manage_groups(signer_user))
+        .map(|m| m.made_for.as_slice());
     let mut targets: Vec<GrantRecipient> = Vec::new();
     for user in &g.members {
+        if made_for.is_some_and(|f| !f.iter().any(|m| m == user)) {
+            continue;
+        }
         let st = users_cache
             .entry(user.clone())
             .or_insert_with(|| ctx.user_state(user).ok())
@@ -676,11 +714,17 @@ fn epoch_grants<R: CryptoRng>(
 /// - the escrow key, whenever the epoch names one.
 ///
 /// Answers each part that `granted` — the recipient key ids `(group, epoch)`
-/// is granted to — lacks; empty when it lacks neither. The one rule three
-/// places apply: the server refuses a `group_epoch` link whose grants lack a
-/// part (`verifyRotationGrants`, `epoch_unheld`), [`Keyring::rotate_group`]
-/// refuses to build one, and the pending-grant job audits every current epoch
-/// against the server's grant index with it.
+/// is granted to — lacks; empty when it lacks neither. The server refuses a
+/// `group_epoch` link whose grants lack a part (`verifyRotationGrants`,
+/// `epoch_unheld`); [`Keyring::rotate_group`] and the pending-grant job's
+/// audit apply it as part of [`missing_for_held`].
+///
+/// An epoch a mere member signed (#3609) lands under this same rule, so a
+/// rotation too large for one request lands with its signer's and the escrow
+/// grants and sends the rest after it, whoever signed it. Until every member
+/// it was made for holds a grant it is unheld ([`unheld_epochs`]): nothing is
+/// sealed to it and it is rotation pending, by whatever path its link and
+/// grants arrived.
 pub(crate) fn missing_epoch_holders(
     ctx: &HubContext,
     group: &str,
@@ -734,6 +778,75 @@ pub(crate) fn missing_epoch_holders(
     Ok(missing)
 }
 
+/// Each part `granted` lacks for `(group, epoch)` to count as held: what it
+/// must carry to land ([`missing_epoch_holders`]), and for an epoch a mere
+/// member signed, a grant to every member it was made for
+/// ([`members_left_out_of_member_signed_epoch`]). [`Keyring::rotate_group`]
+/// refuses to build an epoch lacking a part, and the pending-grant job audits
+/// every current epoch against the server's grant index with it.
+pub(crate) fn missing_for_held(
+    ctx: &HubContext,
+    group: &str,
+    epoch: u64,
+    granted: &BTreeSet<String>,
+) -> Result<Vec<MissingHolder>, CryptoError> {
+    let mut missing = missing_epoch_holders(ctx, group, epoch, granted)?;
+    missing.extend(members_left_out_of_member_signed_epoch(
+        ctx, group, epoch, granted,
+    )?);
+    Ok(missing)
+}
+
+/// An epoch a mere member of its group signed (#3609) is held only once an
+/// active device of every member it was made for — the group's members at its
+/// link — has a grant, not only its signer and the escrow key as a role
+/// manager's is: a grant is stored once and never replaced, so a member left
+/// out by whoever signed would otherwise stay out. A member who has left the
+/// group since is not counted (the rotation their departure calls for answers
+/// them), nor one with no active device of the epoch's format (nobody can
+/// grant them), nor anyone who joined after the link (a role manager grants
+/// them, as for any epoch; [`crate::grants`]). Empty for any other epoch.
+///
+/// The one rule for such an epoch wherever it is judged held: by the device
+/// that builds it ([`require_epoch_held`]), in the pending-grant job's audit,
+/// and in [`unheld_epochs`], which the server and every client ask before
+/// sealing. So the path a link arrives by — a new append, a replay, grants
+/// uploaded later — cannot leave it counted as held while a member it was made
+/// for has no grant.
+fn members_left_out_of_member_signed_epoch(
+    ctx: &HubContext,
+    group: &str,
+    epoch: u64,
+    granted: &BTreeSet<String>,
+) -> Result<Vec<MissingHolder>, CryptoError> {
+    let Some(made) = ctx.verified.member_epoch(group, epoch) else {
+        return Ok(Vec::new());
+    };
+    let record = ctx.epoch(group, epoch)?;
+    let format = u32::try_from(record.format).map_err(|_| rej("unknown_format", "format > u32"))?;
+    let mut missing = Vec::new();
+    for member in &made.made_for {
+        if !ctx.is_member(group, member)? {
+            continue;
+        }
+        let ids: Vec<String> = ctx
+            .user_state(member)
+            .map(|s| s.active_device_keys)
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|k| u32::from(k.format) == format)
+            .filter_map(|k| grants::rkey_id(format, &k.encryption_pubkey).ok())
+            .collect();
+        if !ids.is_empty() && !ids.iter().any(|id| granted.contains(id)) {
+            missing.push(MissingHolder {
+                user: member.clone(),
+                part: format!("a grant to an active device of member {member}, as a member-signed epoch is granted to every member it was made for"),
+            });
+        }
+    }
+    Ok(missing)
+}
+
 /// A party [`missing_epoch_holders`] found an epoch not granted to.
 pub(crate) struct MissingHolder {
     /// The signer; empty for the escrow key, as on a [`Grant`].
@@ -743,14 +856,33 @@ pub(crate) struct MissingHolder {
 }
 
 /// [`missing_epoch_holders`] as a refusal, `epoch_unheld`, naming each part
-/// the grants lack.
+/// the grants lack: what a link must carry to land.
 pub(crate) fn require_epoch_holders(
     ctx: &HubContext,
     group: &str,
     epoch: u64,
     granted: &BTreeSet<String>,
 ) -> Result<(), CryptoError> {
-    let missing = missing_epoch_holders(ctx, group, epoch, granted)?;
+    refuse_missing(
+        group,
+        epoch,
+        missing_epoch_holders(ctx, group, epoch, granted)?,
+    )
+}
+
+/// [`missing_for_held`] as a refusal, `epoch_unheld`: what the device that
+/// makes an epoch grants before it keeps the secret, so it never builds one
+/// that lands unheld.
+pub(crate) fn require_epoch_held(
+    ctx: &HubContext,
+    group: &str,
+    epoch: u64,
+    granted: &BTreeSet<String>,
+) -> Result<(), CryptoError> {
+    refuse_missing(group, epoch, missing_for_held(ctx, group, epoch, granted)?)
+}
+
+fn refuse_missing(group: &str, epoch: u64, missing: Vec<MissingHolder>) -> Result<(), CryptoError> {
     if missing.is_empty() {
         return Ok(());
     }
@@ -766,6 +898,10 @@ pub(crate) fn require_epoch_holders(
         ),
     ))
 }
+
+/// The codes of a grant that verified but does not open to the secret its
+/// epoch's link names (§2.8 check 4, or the HPKE open itself).
+const UNOPENABLE_GRANT: [&str; 2] = ["grant_pk_mismatch", "decryption_failed"];
 
 /// An alert from adopting grants or thread generations: the code is the
 /// closed rejection code, shown to the user (#2961 A2).
@@ -943,11 +1079,13 @@ impl Keyring {
                     .is_some_and(|pk| crate::ct_hex_eq(&pk, &r.pk))
             })
         });
-        // The unheld pairs the last grant index gave carry over: they name
-        // `(group, epoch)`, so a rotation since then simply leaves them behind.
+        // The unheld pairs the last grant index gave carry over, and so do the
+        // epochs whose grant to this device did not open: they name `(group,
+        // epoch)`, so a rotation since then simply leaves them behind.
         let mut ctx = ctx;
         if let Some(prev) = entry.ctx.as_ref() {
             ctx.set_unheld(prev.unheld_pairs().clone());
+            ctx.set_unopenable(prev.unopenable_pairs().clone());
         }
         entry.ctx = Some(ctx);
         entry.input = Some(input.clone());
@@ -1037,6 +1175,26 @@ impl Keyring {
             adopted.push((g.clone(), e));
             h.epochs.insert((g, e), sk);
         }
+        // A grant of a member-signed current epoch that does not open (#3609
+        // ruling): this device cannot hold that epoch, and a stored grant is
+        // never replaced, so it treats the epoch as unheld — nothing sealed to
+        // it, rotation pending, which a role manager's device rotates — and
+        // reports it on the chain so that role managers outside the group
+        // learn of it too ([`Self::grant_report`]).
+        if let Some(ctx) = h.ctx.as_mut() {
+            for a in &alerts {
+                let current = ctx
+                    .verified
+                    .group(&a.group)
+                    .is_some_and(|g| g.epoch == a.epoch);
+                if current
+                    && UNOPENABLE_GRANT.contains(&a.code.as_str())
+                    && ctx.verified.member_epoch(&a.group, a.epoch).is_some()
+                {
+                    ctx.mark_unopenable(&a.group, a.epoch);
+                }
+            }
+        }
         Ok((adopted, alerts))
     }
 
@@ -1097,8 +1255,23 @@ impl Keyring {
                         // The rotation's own link pins the removal: the
                         // verifier takes `device` for that (#3725).
                         reason: "device".to_string(),
+                        trigger: None,
+                        member_signable: false,
                     }),
                 }
+            }
+        }
+        // A removal rotation no role manager's client signed is any member's
+        // to sign (#3609); the crate says which, so no client decides.
+        // Never one the verifier would refuse this user for: a member whose
+        // user chain removed a device signs only once its PUK has rotated
+        // since (DL-2), so until then the rotation is not theirs to sign.
+        if !ctx.verified.may_manage_groups(user)
+            && ctx.puk_rotated_since_device_removal(user).unwrap_or(false)
+        {
+            for p in &mut pending {
+                p.member_signable =
+                    p.trigger.is_some() && ctx.is_member(&p.group, user).unwrap_or(false);
             }
         }
         Ok(pending)
@@ -1527,6 +1700,59 @@ impl Keyring {
         Ok(header)
     }
 
+    /// The next `grant_report` link this device should append (#3609
+    /// ruling), or `None`: one per member-signed current epoch whose grant to
+    /// this device did not open ([`HubContext::mark_unopenable`]), that this
+    /// user did not sign, is in the group of, and has not reported yet. The
+    /// link says so on the chain, so every role manager's device learns the
+    /// epoch is unheld ([`HubChainVerified::reported`]) and rotates it,
+    /// whether or not they are in the group. Answered in the shape of a
+    /// rotation (no grants) so that hosts append it as they append one.
+    pub fn grant_report(
+        &self,
+        device: &DeviceSecrets,
+        signer_user: &str,
+        signer_user_head: &ChainHead,
+        hub: &str,
+    ) -> Result<Option<Rotation>, CryptoError> {
+        let ctx = self.ctx(hub)?;
+        let due = ctx.unopenable_pairs().iter().find(|(group, epoch)| {
+            ctx.verified.group(group).is_some_and(|g| g.epoch == *epoch)
+                && ctx
+                    .verified
+                    .member_epoch(group, *epoch)
+                    .is_some_and(|m| m.signer != signer_user)
+                && ctx.is_member(group, signer_user).unwrap_or(false)
+                && !ctx.verified.reported_by(group, *epoch, signer_user)
+        });
+        let Some((group, epoch)) = due else {
+            return Ok(None);
+        };
+        let head = ctx.head().clone();
+        let unsigned = UnsignedHubLink {
+            hub: hub.to_string(),
+            seq: head.seq + 1,
+            prev_hash: Some(head.hash.clone()),
+            signer_user: signer_user.to_string(),
+            signer_user_head: signer_user_head.clone(),
+            body: json!({"type": "grant_report", "group": group, "epoch": epoch}),
+        };
+        let link = sign_hub_link_with_key(&device.signing_key(), &unsigned)?;
+        // Refused here whenever the server would refuse it.
+        let mut extended = self
+            .hub(hub)?
+            .input
+            .clone()
+            .ok_or_else(|| rej("hub_not_loaded", format!("hub {hub} has not been loaded")))?;
+        extended.links.push(link.clone());
+        HubContext::verify(&extended)?;
+        Ok(Some(Rotation {
+            link,
+            grants: Vec::new(),
+            unreachable: Vec::new(),
+        }))
+    }
+
     /// Build and sign a `group_epoch` link: a NEW group (`group = None`, epoch
     /// 1, reason `create`) of `kind` / `subject`, or the next epoch of an
     /// existing one. The keypair is fresh randomness (A3).
@@ -1657,6 +1883,31 @@ impl Keyring {
         if let Some(ix) = index {
             body["index"] = serde_json::to_value(ix)?;
         }
+        // A mere member of a purpose group signs only a removal rotation, and
+        // cites the removal it answers (#3609); a role manager cites nothing.
+        if kind == KIND_PURPOSE && epoch > 1 && !ctx.verified.may_manage_groups(signer_user) {
+            let trigger = ctx
+                .verified
+                .group(&group)
+                .and_then(|g| ctx.verified.removal_trigger(g))
+                .ok_or_else(|| {
+                    rej(
+                        "chain_unauthorised_signer",
+                        format!(
+                            "{signer_user} may not rotate group {group}: no removal is pending"
+                        ),
+                    )
+                })?;
+            body["trigger"] = json!(trigger);
+            // The commitment in force, whatever the caller passed (a member
+            // may not change it).
+            if let Some(b) = body.as_object_mut() {
+                b.remove("index");
+            }
+            if let Some(ix) = ctx.verified.group(&group).and_then(|g| g.index.clone()) {
+                body["index"] = serde_json::to_value(ix)?;
+            }
+        }
         let head = ctx.head().clone();
         let unsigned = UnsignedHubLink {
             hub: hub.to_string(),
@@ -1698,11 +1949,12 @@ impl Keyring {
             )
         })?;
         // The server refuses the link unless these grants reach an active
-        // device of this signer and the escrow key it names; refuse it here
-        // first, before the secret is kept, so a device never holds an epoch
-        // the chain will not sign.
+        // device of this signer and the escrow key it names, and a member's
+        // epoch is unheld until they reach every member it was made for;
+        // refuse it here first, before the secret is kept, so a device never
+        // holds an epoch the chain will not sign or that would land unheld.
         let granted: BTreeSet<String> = grants.iter().map(|g| g.rkey_id.clone()).collect();
-        require_epoch_holders(&ext, &group, epoch, &granted)?;
+        require_epoch_held(&ext, &group, epoch, &granted)?;
         // This user's own devices first, then the escrow key: what a host that
         // must split the grants keeps with the link.
         grants.sort_by_key(|g| {
@@ -1772,6 +2024,8 @@ impl Keyring {
                 g.subject == signer_user
             } else {
                 ctx.verified.may_manage_groups(signer_user)
+                    || (ctx.verified.signed_as_member(group, *epoch, signer_user)
+                        && g.members.iter().any(|m| m == signer_user))
             };
             if !may {
                 continue;
@@ -1791,10 +2045,11 @@ impl Keyring {
                 &mut unreachable,
             )?;
         }
-        // The audit of the server's index against the rule the server enforces
-        // at append (#3247): every current epoch is granted to an active device
-        // of its signer and to the escrow key it names — counting the grants
-        // this run is about to upload. One that is not is reported, never
+        // The audit of the server's index against the rule an epoch is held
+        // by (#3247): every current epoch is granted to an active device of
+        // its signer and to the escrow key it names, and a member-signed one
+        // to every member it was made for (#3609) — counting the grants this
+        // run is about to upload. One that is not is reported, never
         // skipped (#1105). A group awaiting rotation is already reported as
         // such: its signer or escrow key may be what departed.
         let stale: BTreeSet<String> = stale_epochs(ctx).map(|(g, _)| g.group.clone()).collect();
@@ -1815,7 +2070,7 @@ impl Keyring {
                         .map(|o| o.rkey_id.clone()),
                 )
                 .collect();
-            for m in missing_epoch_holders(ctx, &g.group, g.epoch, &granted)? {
+            for m in missing_for_held(ctx, &g.group, g.epoch, &granted)? {
                 unreachable.push(Unreachable {
                     group: g.group.clone(),
                     epoch: g.epoch,
@@ -2023,6 +2278,10 @@ struct SnapshotHub {
     /// The `(group, epoch)` pairs the last grant index left unheld (#3729).
     #[serde(default)]
     unheld: Vec<(String, u64)>,
+    /// The member-signed `(group, epoch)` pairs whose grant to this device did
+    /// not open (#3609 ruling).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    unopenable: Vec<(String, u64)>,
 }
 
 /// `(thread, gen, readers)`, each reader a group and the epoch it stood at when the generation was minted.
@@ -2060,6 +2319,11 @@ impl Keyring {
                         .as_ref()
                         .map(|c| c.unheld_pairs().iter().cloned().collect())
                         .unwrap_or_default(),
+                    unopenable: k
+                        .ctx
+                        .as_ref()
+                        .map(|c| c.unopenable_pairs().iter().cloned().collect())
+                        .unwrap_or_default(),
                 })
                 .collect(),
         }
@@ -2085,6 +2349,7 @@ impl Keyring {
             if let Some(input) = h.chain {
                 let mut ctx = HubContext::verify(&input)?;
                 ctx.set_unheld(h.unheld.into_iter().collect());
+                ctx.set_unopenable(h.unopenable.into_iter().collect());
                 entry.ctx = Some(ctx);
                 entry.input = Some(input);
             }
@@ -2272,6 +2537,7 @@ struct OpenReq {
 /// | `rewrap` | `{format, doc, tier, header, to, via?, generation?}` | [`Header`] — `to` is the header's own group (`rewrap_new_reader`); opened through `header`, or with `via` through that other header of the tier (#3716 ruling 2), which reaches `to` only when it is `admin` or `generation` (`{record, sealed}`, the generation whose `thread_key` tier this is) verifies, `via` opens its blob, its secret commits to the record (`decryption_failed` otherwise, as on adoption) and its signed reader set names `to` (`reader_not_declared` otherwise, and for `via` on a tier that is not thread content; `thread_readers_mismatch` for a served header outside the set, #4035); a `toThread` (a message moved to a later generation, #3716 ruling 3) is refused `invalid_format`; `epoch_memberless` / `rotation_pending` as the server's route |
 /// | `addReader` | `{format, doc, tier, headers, to, generation?}` | [`Header`] — a header for `to`, a group none of `headers` names (`reader_present`), opened through the first held of `headers`; `to` is the `admin` group, or a group the signed reader set of `generation` (`{record, sealed}`) names when the tier is that generation's own and the secret the opener opens commits to the record (`decryption_failed` otherwise, #3716 ruling 4, #4035); `reader_not_declared` for any other |
 /// | `rotateGroup` | `{hub, signerUserHead, target, reason}` | [`Rotation`]: `{link, grants, unreachable}` — append `link` WITH `grants` |
+/// | `grantReport` | `{hub, signerUserHead}` | [`Rotation`] with no grants, or `null`: the next `grant_report` link this device appends, for a member-signed current epoch whose grant to it did not open ([`Keyring::grant_report`]) |
 /// | `pendingGrants` | `{hub, existing}` | `{grants, unreachable}` |
 /// | `mintThread` | `{hub, thread, gen, readers}` | [`Generation`] |
 /// | `adoptThread` | `{hub, generation}` | `{gen}` — the secret opened is the record's key and, for a signed generation, commits to the record (`decryption_failed` otherwise, #4035) |
@@ -2425,6 +2691,21 @@ pub fn call(
                 &r.target,
                 &r.reason,
                 r.index,
+            )?)?
+        }
+        "grantReport" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase", deny_unknown_fields)]
+            struct R {
+                hub: String,
+                signer_user_head: ChainHead,
+            }
+            let r: R = parse(request, op)?;
+            serde_json::to_value(keyring.grant_report(
+                device,
+                user,
+                &r.signer_user_head,
+                &r.hub,
             )?)?
         }
         "pendingGrants" => {
@@ -2637,7 +2918,7 @@ impl ThreadAssignee {
 /// |---|---|---|
 /// | `verifyGrant` | `{chain, grant}` | `{ok: true}` — checks 1–3 and the signature |
 /// | `verifyGrants` | `{chain, grants}` | `{ok: true}` — `verifyGrant` for each, against one verified chain |
-/// | `verifyRotationGrants` | `{chain, group, epoch, grants}` | `{ok: true}` — the grants a `group_epoch` link is appended with, against the chain that link heads: each is of that epoch and passes `verifyGrant`, and together they reach an active device of its signer and the escrow key it names (`epoch_unheld` otherwise, [`missing_epoch_holders`]) |
+/// | `verifyRotationGrants` | `{chain, group, epoch, grants}` | `{ok: true}` — the grants a `group_epoch` link is appended with, against the chain that link heads: each is of that epoch and passes `verifyGrant`, and together they reach an active device of its signer and the escrow key it names (`epoch_unheld` otherwise, [`missing_epoch_holders`]); a member-signed epoch lands under the same rule and is unheld until every member it was made for holds a grant ([`unheld_epochs`]) |
 /// | `currentEpochs` | `{chain, existing?}` | `{head, groups: [{group, kind, subject, epoch, format, members}], pendingRotation, memberless, lapsed, unheld}` — `pendingRotation` is `pendingRotationGroups`' `groups`, from the same verification; `memberless` the groups whose current epoch is memberless, which a tier carries no header for; `lapsed` the groups whose subject has left (a user group of someone holding no role, a revoked connector's group), whose epoch nobody can rotate and nobody current reads; `unheld` the groups whose current epoch the grant index `existing` leaves unheld ([`unheld_epochs`], #3729), which no header may name |
 /// | `sealFor` | `{chain, doc, tier, plaintextHex, groups, threads, inbound?, existing?}` | [`SealedTier`] — no header for a group whose current epoch is memberless; `epoch_memberless` if that leaves no reader, and for every seal while `admin`'s current epoch is memberless except `inbound` (a caller's message on its thread, `message` tier only; `tier_mismatch` otherwise); `epoch_unheld` for a group whose current epoch the grant index `existing` leaves unheld (#3729), and while `admin`'s is, except `inbound`, which leaves such a group out like a memberless one |
 /// | `mintThreadGen1` | `{chain, thread, readers, existing?}` | [`thread_key::MintedGeneration1`] |
@@ -6280,6 +6561,8 @@ pub(crate) mod tests {
                 device: false,
                 first_members: vec![],
                 reason: "removal".into(),
+                trigger: Some(j.kr.ctx(HUB).unwrap().head().seq),
+                member_signable: false,
             }]
         );
         let seal = |kr: &Keyring, id: &str| {
@@ -6314,6 +6597,684 @@ pub(crate) mod tests {
                 .code(),
             "no_held_epoch"
         );
+    }
+
+    /// #3609: an admin removes `c` and the rotation the removal calls for is
+    /// withheld. `b`, a plain member, signs it; the chain, the server's grant
+    /// check and the keyrings accept it, and `c` opens nothing written after.
+    #[test]
+    fn a_member_signs_the_rotation_a_removal_left_pending() {
+        let (admin, b, c) = (device(1), device(3), device(5));
+        let (ca, cb, cc) = (user_chain(&admin), user_chain(&b), user_chain(&c));
+        let (a, bp, cp) = (pk(&admin), pk(&b), pk(&c));
+        let mut w = World {
+            b: Builder::new(HUB),
+            users: vec![ca.clone(), cb.clone(), cc.clone()],
+        };
+        w.b.push(&admin, head_of(&ca), current_genesis_body(&a))
+            .push(
+                &admin,
+                head_of(&ca),
+                bundle_body("role-hub-admin", ADMIN_PERMS),
+            )
+            .push(
+                &admin,
+                head_of(&ca),
+                bundle_body("role-volunteer", &["calls:answer"]),
+            );
+        for user in [&bp, &cp] {
+            w.b.push(
+                &admin,
+                head_of(&ca),
+                json!({"type": "role_grant", "user": user, "bundle": "role-volunteer"}),
+            );
+        }
+        let mut kr_a = Keyring::new();
+        kr_a.load_hub(&w.input()).unwrap();
+        let link = kr_a
+            .rotate_group(
+                &admin,
+                &a,
+                &head_of(&ca),
+                HUB,
+                &purpose("members"),
+                "create",
+                None,
+            )
+            .unwrap()
+            .link;
+        let members = link.body["group"].as_str().unwrap().to_string();
+        w.b.links.push(link);
+        kr_a.load_hub(&w.input()).unwrap();
+        let (granted, _) = kr_a.pending_grants(&admin, &a, HUB, &[]).unwrap();
+        let mut kr_b = Keyring::new();
+        kr_b.load_hub(&w.input()).unwrap();
+        kr_b.adopt_grants(&b, HUB, &granted).unwrap();
+        let mut kr_c = Keyring::new();
+        kr_c.load_hub(&w.input()).unwrap();
+        kr_c.adopt_grants(&c, HUB, &granted).unwrap();
+        assert_eq!(kr_c.held_epochs(HUB), [(members.clone(), 1)]);
+
+        // The admin removes `c` and the client goes no further.
+        w.b.push(
+            &admin,
+            head_of(&ca),
+            json!({"type": "role_revoke", "user": cp, "bundle": "role-volunteer"}),
+        );
+        let removed_at = w.b.links.len() as u64;
+        for kr in [&mut kr_a, &mut kr_b, &mut kr_c] {
+            kr.load_hub(&w.input()).unwrap();
+        }
+
+        // `b`'s client is told the rotation is its to sign; `c`'s is not, and
+        // refuses to build one, as does the crate for anyone outside the group.
+        let pending = kr_b.rotation_pending_for(HUB, &bp).unwrap();
+        assert_eq!(pending.len(), 1);
+        assert_eq!(pending[0].reason, "removal");
+        assert_eq!(pending[0].trigger, Some(removed_at));
+        assert!(pending[0].member_signable);
+        assert!(!kr_a.rotation_pending_for(HUB, &a).unwrap()[0].member_signable);
+        assert!(!kr_c.rotation_pending_for(HUB, &cp).unwrap()[0].member_signable);
+        assert_eq!(
+            kr_c.rotate_group(
+                &c,
+                &cp,
+                &head_of(&cc),
+                HUB,
+                &by_id(&members),
+                "removal",
+                None
+            )
+            .unwrap_err()
+            .code(),
+            "chain_unauthorised_signer"
+        );
+        // Nor may `b` pass it off as a schedule.
+        assert_eq!(
+            kr_b.rotate_group(
+                &b,
+                &bp,
+                &head_of(&cb),
+                HUB,
+                &by_id(&members),
+                "schedule",
+                None
+            )
+            .unwrap_err()
+            .code(),
+            "chain_unauthorised_signer"
+        );
+
+        let rotation = kr_b
+            .rotate_group(
+                &b,
+                &bp,
+                &head_of(&cb),
+                HUB,
+                &by_id(&members),
+                "removal",
+                None,
+            )
+            .unwrap();
+        assert_eq!(rotation.link.body["trigger"], json!(removed_at));
+        assert_eq!(rotation.link.body["reason"], "removal");
+        // The server's own check of the grants the link is appended with.
+        let mut chain = w.input();
+        chain.links.push(rotation.link.clone());
+        server_call(
+            "verifyRotationGrants",
+            json!({"chain": chain, "group": members, "epoch": 2, "grants": rotation.grants}),
+        )
+        .unwrap();
+        // A member-signed epoch lands under a role manager's rule (its
+        // signer's grant), so no rotation is too large for one request; it is
+        // held only once every member it was made for holds a grant, however
+        // the rest arrive: the admin's grant cannot be left out.
+        let own: Vec<&Grant> = rotation
+            .grants
+            .iter()
+            .filter(|g| g.owner_user == bp)
+            .collect();
+        server_call(
+            "verifyRotationGrants",
+            json!({"chain": chain, "group": members, "epoch": 2, "grants": own}),
+        )
+        .unwrap();
+        let unheld_with = |grants: &[&Grant]| {
+            let existing: Vec<Value> = grants
+                .iter()
+                .map(|g| json!({"group": g.group, "epoch": g.epoch, "rkeyId": g.rkey_id}))
+                .collect();
+            server_call(
+                "currentEpochs",
+                json!({"chain": chain, "existing": existing}),
+            )
+            .unwrap()["unheld"]
+                .clone()
+        };
+        assert_eq!(unheld_with(&own), json!([members]));
+        let all: Vec<&Grant> = rotation.grants.iter().collect();
+        assert_eq!(unheld_with(&all), json!([]));
+        let theirs = |g: &&Grant| g.owner_user == a;
+        assert_eq!(
+            unheld_with(&rotation.grants.iter().filter(theirs).collect::<Vec<_>>()),
+            json!([members])
+        );
+        w.b.links.push(rotation.link.clone());
+        for kr in [&mut kr_a, &mut kr_b, &mut kr_c] {
+            kr.load_hub(&w.input()).unwrap();
+        }
+        assert!(kr_b.rotation_pending(HUB).unwrap().is_empty());
+        assert!(rotation.grants.iter().all(|g| g.granter_user == bp));
+        let owners: BTreeSet<&str> = rotation
+            .grants
+            .iter()
+            .map(|g| g.owner_user.as_str())
+            .collect();
+        assert_eq!(owners, BTreeSet::from([a.as_str(), bp.as_str()]));
+
+        // Everyone left in the group holds the new epoch; what is written to it
+        // opens for them and not for `c`.
+        kr_a.adopt_grants(&admin, HUB, &rotation.grants).unwrap();
+        let after = kr_b
+            .seal_tier(&doc("t"), Tier::Hub, b"after", &[purpose("members")], &[])
+            .unwrap();
+        assert_eq!(
+            kr_a.open_tier(2, &doc("t"), Tier::Hub, &after.blob, &after.headers)
+                .unwrap()
+                .as_slice(),
+            b"after"
+        );
+        assert_eq!(kr_c.held_epochs(HUB), [(members.clone(), 1)]);
+        assert_eq!(
+            kr_c.open_tier(2, &doc("t"), Tier::Hub, &after.blob, &after.headers)
+                .unwrap_err()
+                .code(),
+            "no_held_epoch"
+        );
+        // `b` made the epoch, so it is `b`'s to grant on to the members it was
+        // made for: with the admin's grant missing from the index, `b`'s
+        // pending-grant run makes exactly that one, and the server takes it.
+        let own_only: Vec<Grant> = rotation
+            .grants
+            .iter()
+            .filter(|g| g.owner_user == bp)
+            .cloned()
+            .collect();
+        let (refill, _) = kr_b
+            .pending_grants(&b, &bp, HUB, &index(&own_only))
+            .unwrap();
+        assert_eq!(
+            refill
+                .iter()
+                .map(|g| (g.owner_user.as_str(), g.epoch))
+                .collect::<Vec<_>>(),
+            [(a.as_str(), 2)]
+        );
+        grants::verify_grant(&HubContext::verify(&w.input()).unwrap(), &refill[0]).unwrap();
+        let (more, _) = kr_b
+            .pending_grants(&b, &bp, HUB, &index(&rotation.grants))
+            .unwrap();
+        assert!(more.is_empty());
+
+        // Someone who joins after is a role manager's to grant, not `b`'s:
+        // `b` makes them no grant, and one `b` signs anyway is refused.
+        let d = device(7);
+        let dp = pk(&d);
+        w.users.push(user_chain(&d));
+        w.b.push(
+            &admin,
+            head_of(&ca),
+            json!({"type": "role_grant", "user": dp, "bundle": "role-volunteer"}),
+        );
+        for kr in [&mut kr_a, &mut kr_b] {
+            kr.load_hub(&w.input()).unwrap();
+        }
+        let (later, _) = kr_b
+            .pending_grants(&b, &bp, HUB, &index(&rotation.grants))
+            .unwrap();
+        assert!(later.is_empty(), "{later:?}");
+        let (by_admin, _) = kr_a
+            .pending_grants(&admin, &a, HUB, &index(&rotation.grants))
+            .unwrap();
+        let to_d = by_admin
+            .iter()
+            .find(|g| g.owner_user == dp && g.epoch == 2)
+            .unwrap()
+            .clone();
+        let ctx = HubContext::verify(&w.input()).unwrap();
+        grants::verify_grant(&ctx, &to_d).unwrap();
+        let by_b = grants::tests_support::resign(
+            &ctx,
+            &Grant {
+                granter_user: bp.clone(),
+                ..to_d.clone()
+            },
+            &b,
+            ctx.head(),
+            &head_of(&cb),
+        );
+        let e = grants::verify_grant(&ctx, &by_b).unwrap_err();
+        assert_eq!(e.code(), "grant_unauthorised_granter", "{e}");
+        let sk = kr_b
+            .hub(HUB)
+            .unwrap()
+            .epochs
+            .get(&(members.clone(), 2))
+            .unwrap()
+            .clone();
+        let to = GrantRecipient {
+            rkind: RecipientKeyKind::Device as u8,
+            rkey: hex::encode(d.kem_pubkey()),
+            owner_user: dp.clone(),
+            puk_generation: 0,
+        };
+        assert_eq!(
+            grants::seal_grant(&ctx, &bp, &b.signing_key(), &members, 2, &sk, &to)
+                .unwrap_err()
+                .code(),
+            "grant_unauthorised_granter"
+        );
+
+        // Once `b` is removed too, `b` writes no new grant of it, even to a
+        // member it was made for.
+        w.b.push(
+            &admin,
+            head_of(&ca),
+            json!({"type": "role_revoke", "user": bp, "bundle": "role-volunteer"}),
+        );
+        let after = HubContext::verify(&w.input()).unwrap();
+        let e = grants::verify_grant(&after, &refill[0]).unwrap_err();
+        assert_eq!(e.code(), "grant_unauthorised_granter", "{e}");
+    }
+
+    /// #3609 ruling: a member who signs a removal rotation uploads, for one
+    /// reader, a grant that verifies but does not open. That reader's device
+    /// treats the epoch as unheld and reports it with a link the chain
+    /// verifies; a role manager who is not in the group learns of it from the
+    /// chain alone and rotates it away with `restore`, and the reader reads
+    /// again. The report is bounded: once per member, only of a member-signed
+    /// current epoch, never by its signer.
+    #[test]
+    fn a_grant_that_does_not_open_is_reported_and_a_role_manager_rotates_it_away() {
+        let (admin, b, c, r) = (device(1), device(3), device(5), device(7));
+        let (ca, cb, cr) = (user_chain(&admin), user_chain(&b), user_chain(&r));
+        let (a, bp, cp, rp) = (pk(&admin), pk(&b), pk(&c), pk(&r));
+        let mut w = World {
+            b: Builder::new(HUB),
+            users: vec![ca.clone(), cb.clone(), user_chain(&c), cr.clone()],
+        };
+        w.b.push(&admin, head_of(&ca), current_genesis_body(&a))
+            .push(
+                &admin,
+                head_of(&ca),
+                bundle_body("role-hub-admin", ADMIN_PERMS),
+            )
+            .push(
+                &admin,
+                head_of(&ca),
+                bundle_body("role-volunteer", &["calls:answer"]),
+            );
+        for user in [&bp, &cp, &rp] {
+            w.b.push(
+                &admin,
+                head_of(&ca),
+                json!({"type": "role_grant", "user": user, "bundle": "role-volunteer"}),
+            );
+        }
+        // The answering group: the volunteers. The admin manages it and is not in it.
+        let mut kr_a = Keyring::new();
+        kr_a.load_hub(&w.input()).unwrap();
+        let created = kr_a
+            .rotate_group(
+                &admin,
+                &a,
+                &head_of(&ca),
+                HUB,
+                &purpose("perm:calls:answer"),
+                "create",
+                None,
+            )
+            .unwrap();
+        let answer = created.link.body["group"].as_str().unwrap().to_string();
+        w.b.links.push(created.link.clone());
+        let ctx = HubContext::verify(&w.input()).unwrap();
+        assert!(!ctx.is_member(&answer, &a).unwrap());
+        let mut kr_b = Keyring::new();
+        kr_b.load_hub(&w.input()).unwrap();
+        kr_b.adopt_grants(&b, HUB, &created.grants).unwrap();
+
+        // The admin removes `c` and goes no further; `b` signs the rotation,
+        // and swaps the ciphertext of `r`'s grant for that of its own,
+        // re-signing it: a grant the server's checks pass, which `r` cannot
+        // open.
+        w.b.push(
+            &admin,
+            head_of(&ca),
+            json!({"type": "role_revoke", "user": cp, "bundle": "role-volunteer"}),
+        );
+        kr_b.load_hub(&w.input()).unwrap();
+        let rotation = kr_b
+            .rotate_group(
+                &b,
+                &bp,
+                &head_of(&cb),
+                HUB,
+                &by_id(&answer),
+                "removal",
+                None,
+            )
+            .unwrap();
+        w.b.links.push(rotation.link.clone());
+        let ctx = HubContext::verify(&w.input()).unwrap();
+        let own = rotation.grants.iter().find(|g| g.owner_user == bp).unwrap();
+        let to_r = rotation.grants.iter().find(|g| g.owner_user == rp).unwrap();
+        let junk = grants::tests_support::resign(
+            &ctx,
+            &Grant {
+                ct: own.ct.clone(),
+                ..to_r.clone()
+            },
+            &b,
+            &to_r.granter_head,
+            &to_r.granter_user_head,
+        );
+        grants::verify_grant(&ctx, &junk).unwrap();
+        let stored: Vec<Grant> = vec![own.clone(), junk.clone()];
+        let index_now = index(&stored);
+        // Held by the index: every member it was made for has a grant.
+        let unheld = |w: &World| {
+            server_call(
+                "currentEpochs",
+                json!({"chain": w.input(), "existing": index_now}),
+            )
+            .unwrap()["unheld"]
+                .clone()
+        };
+        assert_eq!(unheld(&w), json!([]));
+        kr_a.load_hub(&w.input()).unwrap();
+        kr_a.judge_grant_index(HUB, &index_now).unwrap();
+        assert!(kr_a.rotation_pending(HUB).unwrap().is_empty());
+
+        // `r`'s device cannot open it: it treats the epoch as unheld at once.
+        let mut kr_r = Keyring::new();
+        kr_r.load_hub(&w.input()).unwrap();
+        kr_r.adopt_grants(&r, HUB, &created.grants).unwrap();
+        let (adopted, alerts) = kr_r
+            .adopt_grants(&r, HUB, std::slice::from_ref(&junk))
+            .unwrap();
+        assert!(adopted.is_empty());
+        assert_eq!(
+            alerts.iter().map(|x| x.code.as_str()).collect::<Vec<_>>(),
+            ["decryption_failed"]
+        );
+        assert_eq!(
+            kr_r.rotation_pending(HUB)
+                .unwrap()
+                .iter()
+                .map(|p| (p.group.as_str(), p.reason.as_str()))
+                .collect::<Vec<_>>(),
+            [(answer.as_str(), "restore")]
+        );
+        // It may not sign the rotation (`restore` is a role manager's)...
+        assert!(!kr_r.rotation_pending_for(HUB, &rp).unwrap()[0].member_signable);
+        // ...so it reports, with a link the chain verifies.
+        let report = kr_r
+            .grant_report(&r, &rp, &head_of(&cr), HUB)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            report.link.body,
+            json!({"type": "grant_report", "group": answer, "epoch": 2})
+        );
+        assert!(report.grants.is_empty());
+        // The epoch's signer has nothing to report, and may not.
+        assert!(kr_b
+            .grant_report(&b, &bp, &head_of(&cb), HUB)
+            .unwrap()
+            .is_none());
+        let mut by_signer = Builder {
+            hub: HUB.into(),
+            links: w.b.links.clone(),
+        };
+        by_signer.push(
+            &b,
+            head_of(&cb),
+            json!({"type": "grant_report", "group": answer, "epoch": 2}),
+        );
+        assert_eq!(
+            HubContext::verify(
+                &World {
+                    b: by_signer,
+                    users: w.users.clone()
+                }
+                .input()
+            )
+            .unwrap_err()
+            .code(),
+            "chain_unauthorised_signer"
+        );
+        w.b.links.push(report.link.clone());
+
+        // The admin, outside the group, learns it from the chain alone, as
+        // does the server.
+        assert_eq!(unheld(&w), json!([answer]));
+        kr_a.load_hub(&w.input()).unwrap();
+        kr_a.judge_grant_index(HUB, &index_now).unwrap();
+        let pending = kr_a.rotation_pending(HUB).unwrap();
+        assert_eq!(
+            pending
+                .iter()
+                .map(|p| (p.group.as_str(), p.reason.as_str()))
+                .collect::<Vec<_>>(),
+            [(answer.as_str(), "restore")]
+        );
+        // Reported once per member.
+        kr_r.load_hub(&w.input()).unwrap();
+        assert!(kr_r
+            .grant_report(&r, &rp, &head_of(&cr), HUB)
+            .unwrap()
+            .is_none());
+        let mut twice = Builder {
+            hub: HUB.into(),
+            links: w.b.links.clone(),
+        };
+        twice.push(
+            &r,
+            head_of(&cr),
+            json!({"type": "grant_report", "group": answer, "epoch": 2}),
+        );
+        assert_eq!(
+            HubContext::verify(
+                &World {
+                    b: twice,
+                    users: w.users.clone()
+                }
+                .input()
+            )
+            .unwrap_err()
+            .code(),
+            "chain_invalid_body"
+        );
+
+        // The admin rotates it away, and `r` reads what is sealed after.
+        let next = kr_a
+            .rotate_group(
+                &admin,
+                &a,
+                &head_of(&ca),
+                HUB,
+                &by_id(&answer),
+                &pending[0].reason,
+                None,
+            )
+            .unwrap();
+        w.b.links.push(next.link.clone());
+        for kr in [&mut kr_a, &mut kr_b, &mut kr_r] {
+            kr.load_hub(&w.input()).unwrap();
+        }
+        let mut index_after = index_now.clone();
+        index_after.extend(index(&next.grants));
+        assert_eq!(
+            server_call(
+                "currentEpochs",
+                json!({"chain": w.input(), "existing": index_after}),
+            )
+            .unwrap()["unheld"],
+            json!([])
+        );
+        kr_r.adopt_grants(&r, HUB, &next.grants).unwrap();
+        assert!(kr_r.rotation_pending(HUB).unwrap().is_empty());
+        kr_b.adopt_grants(&b, HUB, &next.grants).unwrap();
+        let after = kr_b
+            .seal_tier(&doc("t"), Tier::Hub, b"after", &[by_id(&answer)], &[])
+            .unwrap();
+        assert_eq!(
+            kr_r.open_tier(2, &doc("t"), Tier::Hub, &after.blob, &after.headers)
+                .unwrap()
+                .as_slice(),
+            b"after"
+        );
+        // A report names a current, member-signed epoch: the old one, and
+        // the admin's new one, are refused.
+        for (epoch, code) in [(2, "chain_epoch"), (3, "chain_invalid_body")] {
+            let mut late = Builder {
+                hub: HUB.into(),
+                links: w.b.links.clone(),
+            };
+            late.push(
+                &r,
+                head_of(&cr),
+                json!({"type": "grant_report", "group": answer, "epoch": epoch}),
+            );
+            assert_eq!(
+                HubContext::verify(
+                    &World {
+                        b: late,
+                        users: w.users.clone()
+                    }
+                    .input()
+                )
+                .unwrap_err()
+                .code(),
+                code
+            );
+        }
+    }
+
+    /// #3609 review: a member whose user chain removed a device and has not
+    /// rotated its PUK since is not told a removal rotation is theirs to sign,
+    /// since the verifier would refuse it (DL-2); once the PUK has rotated, it
+    /// is.
+    #[test]
+    fn a_member_is_offered_the_rotation_only_once_its_puk_follows_a_device_removal() {
+        let (admin, b1, b2, c) = (device(1), device(3), device(4), device(5));
+        let mut cb = with_second_device(&b1, &b2);
+        let (ca, cc) = (user_chain(&admin), user_chain(&c));
+        let (a, bp, cp) = (pk(&admin), pk(&b1), pk(&c));
+        let then = |chain: &mut Vec<SigchainLink>, payload: Value| {
+            let prev = chain.last().unwrap().clone();
+            let seq = prev.seq + 1;
+            chain.push(
+                create_sigchain_link(
+                    &b2,
+                    &format!("l{seq}"),
+                    "dev-2",
+                    seq,
+                    Some(prev.entry_hash),
+                    "2026-11-28T00:00:02Z",
+                    &payload.to_string(),
+                )
+                .unwrap(),
+            );
+        };
+        then(
+            &mut cb,
+            json!({"type": "device_remove", "deviceId": "dev", "devicePubkey": pk(&b1)}),
+        );
+        let mut w = World {
+            b: Builder::new(HUB),
+            users: vec![ca.clone(), cb.clone(), cc],
+        };
+        w.b.push(&admin, head_of(&ca), current_genesis_body(&a))
+            .push(
+                &admin,
+                head_of(&ca),
+                bundle_body("role-hub-admin", ADMIN_PERMS),
+            )
+            .push(
+                &admin,
+                head_of(&ca),
+                bundle_body("role-volunteer", &["calls:answer"]),
+            );
+        for user in [&bp, &cp] {
+            w.b.push(
+                &admin,
+                head_of(&ca),
+                json!({"type": "role_grant", "user": user, "bundle": "role-volunteer"}),
+            );
+        }
+        let mut kr_a = Keyring::new();
+        kr_a.load_hub(&w.input()).unwrap();
+        let link = kr_a
+            .rotate_group(
+                &admin,
+                &a,
+                &head_of(&ca),
+                HUB,
+                &purpose("members"),
+                "create",
+                None,
+            )
+            .unwrap()
+            .link;
+        let members = link.body["group"].as_str().unwrap().to_string();
+        w.b.links.push(link);
+        w.b.push(
+            &admin,
+            head_of(&ca),
+            json!({"type": "role_revoke", "user": cp, "bundle": "role-volunteer"}),
+        );
+        let mut kr_b = Keyring::new();
+        kr_b.load_hub(&w.input()).unwrap();
+        let pending = kr_b.rotation_pending_for(HUB, &bp).unwrap();
+        assert_eq!(pending.len(), 1);
+        assert!(pending[0].trigger.is_some());
+        assert!(!pending[0].member_signable);
+        // The crate refuses to build it, as the verifier would.
+        assert_eq!(
+            kr_b.rotate_group(
+                &b2,
+                &bp,
+                &head_of(&cb),
+                HUB,
+                &by_id(&members),
+                "removal",
+                None
+            )
+            .unwrap_err()
+            .code(),
+            "chain_puk_not_rotated"
+        );
+
+        then(
+            &mut cb,
+            json!({"type": "puk_epoch", "generation": 2,
+                "signPubkey": "aa".repeat(32), "dhPubkey": "bb".repeat(32)}),
+        );
+        w.users[1] = cb.clone();
+        kr_b.load_hub(&w.input()).unwrap();
+        assert!(kr_b.rotation_pending_for(HUB, &bp).unwrap()[0].member_signable);
+        kr_b.rotate_group(
+            &b2,
+            &bp,
+            &head_of(&cb),
+            HUB,
+            &by_id(&members),
+            "removal",
+            None,
+        )
+        .unwrap();
     }
 
     /// The pending state as the server computes it from the chain alone —
@@ -6531,6 +7492,8 @@ pub(crate) mod tests {
                 device: false,
                 first_members: vec![j.v.clone()],
                 reason: "first_member".into(),
+                trigger: None,
+                member_signable: false,
             }]
         );
         assert_eq!(
@@ -8112,6 +9075,8 @@ pub(crate) mod tests {
                     device: false,
                     first_members: vec![],
                     reason: p["reason"].as_str().unwrap().into(),
+                    trigger: None,
+                    member_signable: false,
                 })
                 .collect()
         };

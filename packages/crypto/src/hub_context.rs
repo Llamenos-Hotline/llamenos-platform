@@ -40,6 +40,10 @@ pub struct HubContext {
     /// Computed from the index each time, never stored as a mark on a link:
     /// nothing is sealed to one, and its group is rotation pending.
     unheld: BTreeSet<(String, u64)>,
+    /// The member-signed `(group, epoch)` pairs whose grant to this device
+    /// did not open (#3609 ruling; [`Self::mark_unopenable`]). A client's own
+    /// verdict, never the server's: it holds until the epoch is rotated.
+    unopenable: BTreeSet<(String, u64)>,
 }
 
 /// What this context has already verified, keyed by everything the answer
@@ -95,6 +99,7 @@ impl HubContext {
             user_chains: input.user_chains.clone(),
             memo: Memo::default(),
             unheld: BTreeSet::new(),
+            unopenable: BTreeSet::new(),
         })
     }
 
@@ -109,13 +114,40 @@ impl HubContext {
         &self.unheld
     }
 
-    /// Whether `g`'s current epoch is unheld (#3729 rule 2): no grant in the
-    /// index reaches an active device of its signer (of a member, for a signer
-    /// outside the group) or the escrow key it names — the rule the server
-    /// enforces at every append, so after a restore it marks an epoch whose
-    /// link came back through a replay and whose grants did not.
+    /// Record that this device's grant of member-signed epoch `(group,
+    /// epoch)` did not open to the secret its link names (#3609 ruling): the
+    /// device treats that epoch as unheld until it is rotated, and reports it
+    /// on the chain ([`crate::group_keys::Keyring::grant_report`]).
+    pub fn mark_unopenable(&mut self, group: &str, epoch: u64) {
+        self.unopenable.insert((group.to_string(), epoch));
+    }
+
+    /// The pairs [`Self::mark_unopenable`] recorded.
+    pub fn unopenable_pairs(&self) -> &BTreeSet<(String, u64)> {
+        &self.unopenable
+    }
+
+    /// Carry [`Self::mark_unopenable`]'s pairs over from an earlier context.
+    pub fn set_unopenable(&mut self, unopenable: BTreeSet<(String, u64)>) {
+        self.unopenable = unopenable;
+    }
+
+    /// Whether `g`'s current epoch is unheld, so that nothing is sealed to it
+    /// and it is rotation pending until a role manager rotates it:
+    ///
+    /// - the grant index leaves it unheld (#3729 rule 2,
+    ///   [`crate::group_keys::unheld_epochs`]): no grant reaches an active
+    ///   device of its signer (of a member, for a signer outside the group) or
+    ///   the escrow key it names — so after a restore it marks an epoch whose
+    ///   link came back through a replay and whose grants did not — or, for an
+    ///   epoch a mere member signed, a member it was made for (#3609);
+    /// - a member of the group reported on the chain that their grant of it
+    ///   does not open ([`HubChainVerified::reported`]; #3609 ruling); or
+    /// - this device's own grant of it, signed by a member, did not open
+    ///   ([`Self::mark_unopenable`]).
     pub fn unheld(&self, g: &GroupState) -> bool {
-        self.unheld.contains(&(g.group.clone(), g.epoch))
+        let key = (g.group.clone(), g.epoch);
+        self.unheld.contains(&key) || self.unopenable.contains(&key) || self.verified.reported(g)
     }
 
     /// Why a seal naming `g` writes it no header, by the closed code a seal
@@ -177,6 +209,21 @@ impl HubContext {
             .map(|(_, removal)| *removal)
             .unwrap_or(0);
         Ok(latest > acknowledged)
+    }
+
+    /// Whether `user`'s verified user chain, at its head, has rotated the PUK
+    /// since its last device removal (DL-2): what the verifier requires of a
+    /// member who signs a removal rotation (#3609) at the head the link pins,
+    /// asked here of the head a client of `user`'s would pin.
+    pub fn puk_rotated_since_device_removal(&self, user: &str) -> Result<bool, CryptoError> {
+        let head = self.own_user_head(user)?;
+        let chain = self
+            .user_chains
+            .iter()
+            .find(|chain| chain.first().is_some_and(|link| link.signer_pubkey == user))
+            .map(Vec::as_slice)
+            .unwrap_or_default();
+        Ok(crate::hub_chain::puk_follows_device_removal(chain, &head))
     }
 
     /// `user`'s verified user chain at exactly `head`.

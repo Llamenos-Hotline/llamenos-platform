@@ -1168,7 +1168,7 @@ pub fn hub_chain_sign_from_state(
 
 /// One format-2 operation on this device's keyring (`group_keys::call`): the
 /// request is `{"op": "loadHub" | "adoptGrants" | "heldEpochs" |
-/// "rotationPending" | "rewrap" | "addReader" | "rotateGroup" | "pendingGrants" |
+/// "rotationPending" | "rewrap" | "addReader" | "rotateGroup" | "grantReport" | "pendingGrants" |
 /// "mintThread" | "adoptThread" | "threadRid" | "openIndexKey", …}`; `user` is
 /// this device's user. Sealing and opening a tier carry record content and are
 /// their own commands, in bytes ([`v2_seal_tier`], [`v2_open_tier`]). Epoch and
@@ -2661,7 +2661,7 @@ mod v2_vector_tests {
             assert_eq!(v["stateHash"], p["expect"]["stateHash"], "{}", p["name"]);
         }
         let negatives = f["negatives"].as_array().unwrap();
-        assert_eq!(negatives.len(), 48);
+        assert_eq!(negatives.len(), 61);
         for n in negatives {
             let err = hub_chain_call(input(n)).unwrap_err();
             assert_eq!(

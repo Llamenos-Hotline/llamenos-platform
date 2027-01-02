@@ -505,6 +505,14 @@ final class GroupKeysService: @unchecked Sendable {
         /// member's device holds and the chain derives no cause for (#3729). The
         /// verifier refuses any other, so this app never chooses one itself.
         let reason: String
+        /// A purpose group due a `removal` rotation: the seq of the hub-chain link at which
+        /// someone who could hold its epoch left it (#3609). The rotation a member signs
+        /// cites it; the crate adds it, never this app.
+        let trigger: Int?
+        /// This rotation is the signed-in user's to sign as a MEMBER of the group (#3609): a
+        /// removal no role manager's client rotated for. Set by the crate for the user it was
+        /// asked about, never for a role manager.
+        let memberSignable: Bool?
 
         /// An admin's to rotate: any group but a user group, which only its subject signs.
         var awaitsAdmin: Bool { kind != SealedConstants.userKind }
@@ -594,6 +602,41 @@ final class GroupKeysService: @unchecked Sendable {
     ) async throws -> Any? {
         guard let first = try await refreshRotationPending(hubId: hubId).first(where: { $0.awaitsAdmin && due($0) }) else { return nil }
         return try rotate(hubId: hubId, signerUserHead: signerUserHead, target: ["group": first.group], reason: first.reason)
+    }
+
+    /// The next removal rotation this device signs as a MEMBER of the group, or nil (#3609).
+    /// After a removal any member of the group may sign the rotation when the removing
+    /// admin's client did not: the crate lists the ones that are this user's to sign
+    /// (`RotationPending.memberSignable`, never for a role manager, who signs them in
+    /// ``nextRemovalEpochLink(hubId:signerUserHead:due:)``) and adds the trigger it cites.
+    /// Desktop's `nextMemberRemovalEpochLink`.
+    func nextMemberRemovalEpochLink(
+        hubId: String,
+        signerUserHead: HubChainService.Head
+    ) async throws -> Any? {
+        guard let first = try await refreshRotationPending(hubId: hubId).first(where: { $0.memberSignable == true }) else { return nil }
+        return try rotate(hubId: hubId, signerUserHead: signerUserHead, target: ["group": first.group], reason: first.reason)
+    }
+
+    /// The next `grant_report` link this device appends, or nil (#3609 ruling). When this
+    /// device's grant of a group's current epoch — an epoch a mere member of the group signed
+    /// — does not open, the crate treats that epoch as unheld here and builds a report the
+    /// chain verifies, so a role manager's device learns the epoch is unheld and rotates it,
+    /// in the group or not. The crate decides when one is due; it carries no grants.
+    /// Desktop's `nextGrantReportLink`.
+    func nextGrantReportLink(
+        hubId: String,
+        signerUserHead: HubChainService.Head
+    ) async throws -> Any? {
+        let answer = try JSONSerialization.jsonObject(
+            with: try cryptoService.v2Call([
+                "op": "grantReport",
+                "hub": hubId,
+                "signerUserHead": ["seq": signerUserHead.seq, "hash": signerUserHead.hash],
+            ]),
+            options: .fragmentsAllowed
+        )
+        return answer is NSNull ? nil : answer
     }
 
     /// Every purpose group an admin's app keeps in a hub: each reader purpose the crate's

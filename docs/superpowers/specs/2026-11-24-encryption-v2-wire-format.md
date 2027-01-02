@@ -901,6 +901,7 @@ A link at `seq = n` is valid iff all of these hold:
      `policy`, `checkpoint` and `recovery_group`;
    - the escrow-management permission for `escrow_set`;
    - **the subject user themselves** for a user-group `group_epoch`.
+   - a member of the group for a `grant_report` (§5.4, #3609).
 4. The body is valid for its type (§5.6).
 
 *Amended by #3133.* **The escrow-management permission is every reader purpose's permissions
@@ -917,6 +918,73 @@ subject user: a user the chain does not list cannot open a user group in the hub
 
 Authority races resolve by construction: an admin revoked at `n` cannot land a link built on
 `n − 1` (#2963 §1).
+
+*Amended by #3609 (§5.4, member-signed removal rotation), effective once #3609 merges.* **After a
+removal, any member of the affected group may sign its rotation.** Normally the removing admin's own
+client rotates in the same action, so no window remains. This covers the case where it did not: the
+client crashed, went offline mid-action, or the removal came by another path. Until a rotation is
+accepted, sensitive types refuse writes to the group and writers see "rotation pending" (§5.6). A
+`purpose` group's `group_epoch` is otherwise a role manager's; a link whose signer holds role
+management is judged as before, and one whose signer does not is valid iff **all** of these hold:
+
+1. The signer is a member of the group in the chain-derived state at `n − 1` (checked as of the
+   link's position, so a member removed by an earlier link is out).
+2. It is rotation-only: the group already exists (a member never creates one), the `reason` is
+   `removal` and is the cause the chain derives (§5.6), and the link carries the group's current
+   `index` commitment unchanged, so a member cannot swap the key search is committed to.
+3. It carries **`trigger`**: the seq of a link at which someone who could hold the current epoch
+   stopped being listed in the group. The verifier tracks, per group and epoch window, the seq of
+   the first link whose state lacked each such user; a user who is back has none. A new epoch opens a
+   new window, so a trigger an epoch has cited is in no later window: **each trigger is cited once**
+   (`chain_trigger_reused` when it predates the epoch it would replace, `chain_trigger_unknown` when
+   it names no departure). A role manager's rotation names no trigger, and a link that names one
+   without being member-signed is `chain_invalid_body`.
+4. **DL-2 ordering.** If the signer's own user chain, at the head the link pins, holds a
+   `device_remove`, a `puk_epoch` must follow it (`chain_puk_not_rotated`): the signer's PUK step
+   comes before any group epoch it signs (device-linking spec §7).
+5. The new secret is committed in the link: its `pk` is the epoch key, every grant is checked against
+   it (§2.8 check 4), and a grant that does not open to the secret that key names is the recipient's
+   alert (`grant_pk_mismatch`, `decryption_failed`), never skipped. The link lands with the grants
+   to the signer's device and the escrow key (`epoch_unheld` without them). The epoch counts as
+   **held** only once an active device of every member it was made for holds a grant to it, by any
+   path: the grants in the append request, a later grants upload, a restore replay. "Made for" is
+   the group at the link's position; a member who has left since counts for nothing, and so does a
+   later joiner, so a join never turns a granted epoch unheld. Until then the crate's held answer
+   (`currentEpochs`, `HubContext::unheld`) lists the group, sealing to it is refused (`epoch_unheld`)
+   and a role manager's pending-grant job, or the signer's, tops it up. A request too large for one
+   append (the 500-grant cap on the server's grants upload) therefore lands the link with the
+   signer's and escrow grants and sends the rest after it. A member who replaces their only granted
+   device leaves the epoch unheld until someone grants the new device: the server deletes grants to
+   a removed device, and that device held the secret.
+
+A refusal of 1 or 2 is `chain_unauthorised_signer`; of 3, `chain_invalid_body`,
+`chain_trigger_reused` or `chain_trigger_unknown`. The member who signed the epoch holds its secret,
+so it may grant it on (§2.8 check 3) while the state still lists them in the group, but only to
+the members the epoch was made for and to the escrow key (`grant_unauthorised_granter` otherwise); a
+later joiner is a role manager's to grant. The crate offers a member a removal rotation to sign
+(`memberSignable`) only when it would accept the link: never to a role manager (who signs it as one),
+and never while the member's own user chain holds a device removal no PUK step follows (rule 4).
+A group may still be rotation pending afterwards for another cause
+(a `device` cause ranks first, so a member cannot sign over one; the holder's own device or a role
+manager does). The crate says which pending rotations are a member's to sign
+(`RotationPending.memberSignable`, with its `trigger`); no client decides.
+
+**A grant that does not open.** A grant passes §2.8 on its signature and its `pk`, but only its
+recipient can tell whether it opens. When a member's device cannot open its own grant to the
+current epoch of a member-signed rotation (`grant_pk_mismatch` or `decryption_failed`), the crate
+marks the group unheld on that device (kept in the keyring snapshot), and the device signs a
+**`grant_report`** link `{group, epoch}` (the member job `report-unopenable-grant`, desktop, Android
+and iOS; the crate's `grantReport` op picks the epoch and builds the link). The verifier accepts it
+iff the group exists, `epoch` is its current epoch and was member-signed, the signer is in the group
+at `n − 1` and is not the epoch's signer, and the signer has not reported this epoch before
+(`chain_epoch` for an earlier epoch; `chain_unauthorised_signer` for the epoch's signer or a
+non-member; `chain_invalid_body` for a role manager's epoch, an unknown group or a second report).
+Every device reading the chain then treats the group as unheld, whatever the server says, so a role
+manager outside the group learns of it from the chain, not from a server flag, and its
+`maintain-groups` job rotates the group with reason `restore`. This covers every purpose group. A
+member can report an epoch that does open: the cost is one rotation, once per member per epoch, and
+the report names its signer. A manager's own epochs and earlier epochs cannot be reported.
+
 
 **D13: stale signer heads — OPERATOR DECISION.** A device removed from its user chain at user seq
 `s` could still sign a hub link that references an older user head `< s`, where it was active.
@@ -984,6 +1052,7 @@ All ids follow §2.1. Every set is sorted and unique (§5.2).
 | `policy` | `kind` plus fields per kind: `bundle` (D12); `rotation` with `group` and `periodDays`; `catalog` with `version` (*amended by #3648*); `recovery_quorum` (optional, off by default; #2963 §6) | role management |
 | `recovery_group` | `format`, `groupPk` (KEM public key of that format's suite), `threshold` (2–5, matching `hub_recovery_groups.threshold`), `holders: [user]`, `commitments` (H of the share commitments), `delayHours`, `emergencyFloorHours` | role management |
 | `checkpoint` | `state` = `H(canonical(chain-derived state at n − 1))` | role management |
+| `grant_report` | `group`, `epoch` (the group's current, member-signed epoch; *amended by #3609*) | a member of the group other than the epoch's signer, once per epoch (§5.4) |
 
 *Revised 2026-11-27 (no real data; see the note under §3).* **Only the new-hub genesis is built.** `migration` is always `0` and `members` names the founder alone. A verifier refuses `migration: 1` with a named code until a migration is ever needed; the field stays so that one can be added without a format change.
 
@@ -1513,6 +1582,16 @@ against it proves nothing (#2947). Each negative vector names a **closed rejecti
 
 *Amended by #4024 (§6.2), effective once #4024 merges.* `sealed-document.json` and `hub-chain.json` add the padding-bucket,
 header-kind, memberless-admin and rotation-reason cases below.
+
+*Amended by #3609 (§6.2).* `hub-chain.json` adds the member-signed removal rotation: a positive for a
+member's rotation and for a member's `grant_report`; and the negatives a member rotation signed by
+the removed member, with a `schedule` reason or changing the index (`chain_unauthorised_signer`),
+without a trigger (`chain_invalid_body`), citing no departure (`chain_trigger_unknown`) or a trigger
+already answered (`chain_trigger_reused`), before its signer's PUK step
+(`chain_puk_not_rotated`), a role manager's rotation citing a trigger (`chain_invalid_body`), and a
+`grant_report` by the epoch's signer or a removed member (`chain_unauthorised_signer`), of a role
+manager's epoch or made twice (`chain_invalid_body`), or of an earlier epoch (`chain_epoch`). Cases
+are appended only; no existing case's bytes move.
 
 | File | Pins | Negative cases |
 |---|---|---|

@@ -58,6 +58,8 @@ vi.mock('./group-keys', () => ({
   grantPendingEpochs: vi.fn(async (hub: string) => { mocks.ran.push(`grant:${hub}`); return 0 }),
   rewrapStaleHeaders: vi.fn(async (hub: string, opts?: { adminOnly?: string }) => { mocks.ran.push(opts?.adminOnly ? `rewrap-admin-add:${opts.adminOnly}:${hub}` : `rewrap:${hub}`); return { replaced: 0, pending: 0 } }),
   nextGroupEpochLink: vi.fn(async () => { mocks.ran.push('nextGroupEpochLink'); return null }),
+  nextMemberRemovalEpochLink: vi.fn(async () => { mocks.ran.push('nextMemberRemovalEpochLink'); return null }),
+  nextGrantReportLink: vi.fn(async () => { mocks.ran.push('nextGrantReportLink'); return null }),
   nextOwnUserGroupLink: vi.fn(async () => { mocks.ran.push('nextOwnUserGroupLink'); return null }),
   missingRotationPolicies: vi.fn(() => [{ type: 'rotationPolicy', group: 'c'.repeat(32), periodDays: 7 }]),
   noteErasureRevoked: vi.fn(async (hub: string, user: string) => { mocks.noticed.push(`${hub}:${user}`) }),
@@ -99,7 +101,7 @@ async function decideAndSign(decide: (v: { state: HubChainState }) => LinkIntent
   return signed
 }
 
-const { ADMIN_JOBS, adoptCatalog, approvePendingMember, completeFounding, maintainOwnUserGroup, grantPendingEpochsJob, maintainGroups, reviewPendingMembers, rewrapStaleHeadersJob, revokeErasedMembers, runAdminJobs: runAll, adminJobsSettled, requestAdminJobs, startAdminJobScheduler } = await import('./admin-jobs')
+const { ADMIN_JOBS, adoptCatalog, approvePendingMember, completeFounding, maintainOwnUserGroup, grantPendingEpochsJob, maintainGroups, reviewPendingMembers, reportUnopenableGrant, rotateAfterRemoval, rewrapStaleHeadersJob, revokeErasedMembers, runAdminJobs: runAll, adminJobsSettled, requestAdminJobs, startAdminJobScheduler } = await import('./admin-jobs')
 const { ApiError, NetworkError, NoSessionError } = await import('./api/client')
 
 let codes = 0
@@ -303,7 +305,7 @@ describe('the stage-2 jobs (#2961)', () => {
 
   it('run in production order: founding and catalog, removals, groups, grants, then re-wrap', () => {
     expect(ADMIN_JOBS.map(j => j.id)).toEqual([
-      completeFounding.id, adoptCatalog.id, revokeErasedMembers.id, maintainGroups.id, maintainOwnUserGroup.id, grantPendingEpochsJob.id, rewrapStaleHeadersJob.id,
+      completeFounding.id, adoptCatalog.id, revokeErasedMembers.id, maintainGroups.id, rotateAfterRemoval.id, reportUnopenableGrant.id, maintainOwnUserGroup.id, grantPendingEpochsJob.id, rewrapStaleHeadersJob.id,
     ])
   })
 
@@ -317,8 +319,30 @@ describe('the stage-2 jobs (#2961)', () => {
   it('a member without role management creates only its own user group and grants only what it may', async () => {
     mocks.state = stateFor(['calls:answer'])
     await runAll(['hub-1'], MEMBER, ADMIN_JOBS)
-    expect(mocks.ran).toEqual(['nextOwnUserGroupLink', 'grant:hub-1'])
+    // It also looks for a removal rotation that is its to sign as a member of
+    // the group (#3609): the crate names those, and signs no other.
+    expect(mocks.ran).toEqual(['nextMemberRemovalEpochLink', 'nextGrantReportLink', 'nextOwnUserGroupLink', 'grant:hub-1'])
     expect(mocks.decided).toEqual([])
+  })
+
+  it('any member looks for the removal rotation a removal left pending (#3609)', async () => {
+    mocks.state = stateFor(['calls:answer'])
+    await runAll(['hub-1'], MEMBER, [rotateAfterRemoval])
+    expect(mocks.ran).toEqual(['nextMemberRemovalEpochLink'])
+    mocks.ran.length = 0
+    mocks.state = stateFor([], false)
+    await runAll(['hub-1'], MEMBER, [rotateAfterRemoval])
+    expect(mocks.ran).toEqual([])
+  })
+
+  it('any member looks for a grant of theirs that did not open, to report it (#3609 ruling)', async () => {
+    mocks.state = stateFor(['calls:answer'])
+    await runAll(['hub-1'], MEMBER, [reportUnopenableGrant])
+    expect(mocks.ran).toEqual(['nextGrantReportLink'])
+    mocks.ran.length = 0
+    mocks.state = stateFor([], false)
+    await runAll(['hub-1'], MEMBER, [reportUnopenableGrant])
+    expect(mocks.ran).toEqual([])
   })
 
   it("a responder runs the re-wrap pass for the mirror case's admin add only, never as a role manager (#3716)", async () => {
