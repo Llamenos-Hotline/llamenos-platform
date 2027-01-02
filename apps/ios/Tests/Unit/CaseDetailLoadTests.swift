@@ -141,8 +141,8 @@ final class CaseDetailLoadTests: XCTestCase {
         _ = try crypto.generateDeviceKeys(deviceId: UUID().uuidString, pin: "12345678")
         let viewModel = try makeViewModel(crypto: crypto)
         CaseServer.serve(CaseServer.Answers())
-        viewModel.decryptedSummaries[CaseServer.recordId] = DecryptedSummary(
-            title: "t", description: nil, status: "open", severity: nil, plaintext: #"{"title":"t","status":"open"}"#
+        viewModel.decryptedSummaries[CaseServer.recordId] = try XCTUnwrap(
+            DecryptedSummary(plaintext: #"{"title":"t","status":"open"}"#)
         )
 
         await viewModel.updateStatus(record: try CaseServer.record(), newStatus: "closed")
