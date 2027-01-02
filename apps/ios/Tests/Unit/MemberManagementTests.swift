@@ -26,9 +26,10 @@ final class MemberManagementTests: XCTestCase {
         clearKeychain()
         let crypto = CryptoService()
         let hubContext = HubContext()
-        let founder = try FoundingHarness.makeService(crypto: crypto, hubContext: hubContext)
+        // The member first: the crate holds one device's keys, the last ones generated.
         let other = try FoundingHarness.makeService()
         member = other.signer
+        let founder = try FoundingHarness.makeService(crypto: crypto, hubContext: hubContext)
         hubChain = founder.service
         api = founder.api
         api.hubChain = hubChain

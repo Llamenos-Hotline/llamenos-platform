@@ -117,6 +117,9 @@ final class FoundingStubURLProtocol: URLProtocol {
             reply = ["hubId": Self.hubId, "links": Self.links, "head": NSNull(), "hasMore": false]
         } else if path == "/api/hubs/\(Self.hubId)/bundles", let served = Self.hubBundles {
             reply = served
+        } else if path == "/api/hubs/\(Self.hubId)/keys/grants/index" {
+            let index = ["group", "epoch", "rkeyId"]
+            reply = ["existing": Self.grants.compactMap { ($0 as? [String: Any])?.filter { index.contains($0.key) } }]
         } else if path == "/api/hubs/\(Self.hubId)/keys/grants" {
             reply = ["grants": Self.grants]
         } else if path.hasPrefix("/api/users/"), path.hasSuffix("/sigchain") {
@@ -373,7 +376,7 @@ final class HubFoundingGroupsTests: XCTestCase {
     func testFoundingRefusesAShippedFounderRoleWhoseSetIsNotItsOwn() async throws {
         let (service, _, _, userChains) = try FoundingHarness.makeService()
         FoundingStubURLProtocol.reset(
-            userChains: userChains, bundles: try founderBundles(service, extra: ["system:manage-instance"]),
+            userChains: userChains, bundles: try FoundingHarness.founderBundles(service, extra: ["system:manage-instance"]),
             catalogVersion: try service.vocabulary().catalogVersion
         )
 
