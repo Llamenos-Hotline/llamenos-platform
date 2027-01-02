@@ -198,6 +198,9 @@ final class EventsUITests: BaseUITest {
                 find("event-sub-events-tab").waitForExistence(timeout: 3),
                 "Sub-events content should render when Sub-Events tab is selected"
             )
+            // The open tab is exposed as selected, not only painted (#2032).
+            XCTAssertTrue(find("event-tab-sub_events").isSelected, "The open tab should be selected")
+            XCTAssertFalse(find("event-tab-details").isSelected, "Only the open tab should be selected")
 
             tapWhenSettled(find("event-tab-linked_cases"))
             XCTAssertTrue(

@@ -1,4 +1,5 @@
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useCallback, useMemo } from 'react'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { useToast } from '@/lib/toast'
 import {
@@ -9,6 +10,7 @@ import {
 import { formatRelativeTime } from '@/lib/format'
 import { EvidenceDetailDialog } from './evidence-detail-dialog'
 import { EvidenceUploadDialog } from './evidence-upload-dialog'
+import { LoadFailed } from './load-failed'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import {
@@ -180,42 +182,35 @@ export function EvidenceTab({
   const { t } = useTranslation()
   const { toast } = useToast()
 
-  const [evidence, setEvidence] = useState<EvidenceMetadata[]>([])
-  const [loading, setLoading] = useState(true)
   const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid')
   const [classificationFilter, setClassificationFilter] = useState<string>('all')
   const [selectedEvidence, setSelectedEvidence] = useState<EvidenceMetadata | null>(null)
   const [showUpload, setShowUpload] = useState(false)
 
   // --- Load evidence ---
-  const loadEvidence = useCallback(async () => {
-    try {
-      const classification = classificationFilter !== 'all'
-        ? classificationFilter as EvidenceClassification
-        : undefined
-      const result = await listEvidence(recordId, { classification, limit: 100 }, hubId)
-      setEvidence(result.evidence)
-    } catch {
-      toast(t('cases.evidence.loadError', { defaultValue: 'Failed to load evidence' }), 'error')
-    } finally {
-      setLoading(false)
-    }
-  }, [recordId, hubId, classificationFilter, t, toast])
-
-  useEffect(() => {
-    setLoading(true)
-    loadEvidence()
-  }, [loadEvidence])
+  const queryClient = useQueryClient()
+  const queryKey = useMemo(() => ['record-evidence', hubId, recordId, classificationFilter], [hubId, recordId, classificationFilter])
+  const query = useQuery({
+    queryKey,
+    queryFn: () => listEvidence(recordId, {
+      classification: classificationFilter !== 'all' ? classificationFilter as EvidenceClassification : undefined,
+      limit: 100,
+    }, hubId),
+    gcTime: 0,
+  })
+  const evidence = query.data?.evidence ?? []
 
   const handleUploadComplete = useCallback((newEvidence: EvidenceMetadata) => {
-    setEvidence(prev => [newEvidence, ...prev])
+    queryClient.setQueryData<typeof query.data>(queryKey, prev =>
+      prev && { ...prev, evidence: [newEvidence, ...prev.evidence] })
+    if (!query.data) void query.refetch()
     setShowUpload(false)
     toast(t('cases.evidence.uploadSuccess', { defaultValue: 'Evidence uploaded successfully' }))
-  }, [t, toast])
+  }, [t, toast, queryClient, queryKey, query])
 
   // --- Render ---
 
-  if (loading) {
+  if (query.isPending) {
     return (
       <div data-testid="evidence-loading" className="flex items-center justify-center py-12">
         <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
@@ -282,7 +277,12 @@ export function EvidenceTab({
 
       {/* Evidence list/grid */}
       <div className="flex-1 overflow-y-auto p-4">
-        {evidence.length === 0 ? (
+        {!query.data ? (
+          <LoadFailed
+            message={t('cases.evidence.loadError', { defaultValue: 'Failed to load evidence' })}
+            onRetry={() => void query.refetch()}
+          />
+        ) : evidence.length === 0 ? (
           <div data-testid="evidence-empty" className="flex flex-col items-center justify-center py-12 text-muted-foreground">
             <Package className="h-8 w-8 mb-2" />
             <p className="text-sm">

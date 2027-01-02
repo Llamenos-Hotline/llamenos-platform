@@ -60,6 +60,37 @@ describe('useHubOwned', () => {
     await waitFor(() => expect(result.current.data).toEqual(['row-of-hub-B']))
   })
 
+  it('says a load failed until one succeeds, and never carries it to another hub', async () => {
+    let refuse = true
+    const load = () => (refuse ? Promise.reject(new Error('no')) : rowsOfActiveHub())
+    setActiveHub('hub-A')
+    const { result } = renderHook(() => useHubOwned(load, { empty: EMPTY, onError: noop }))
+    await waitFor(() => expect(result.current.failed).toBe(true))
+    expect(result.current.loading).toBe(false)
+
+    // A poll that fails too changes nothing.
+    await act(async () => { result.current.reload({ background: true }) })
+    expect(result.current.failed).toBe(true)
+
+    refuse = false
+    await act(async () => { result.current.reload({ background: true }) })
+    await waitFor(() => expect(result.current.failed).toBe(false))
+    expect(result.current.data).toEqual(['row-of-hub-A'])
+
+    // Rows already on screen stay when a poll fails.
+    refuse = true
+    await act(async () => { result.current.reload({ background: true }) })
+    expect(result.current.failed).toBe(false)
+    expect(result.current.data).toEqual(['row-of-hub-A'])
+
+    // A foreground load that fails is said; the next hub does not inherit it.
+    await act(async () => { result.current.reload() })
+    expect(result.current.failed).toBe(true)
+    refuse = false
+    act(() => setActiveHub('hub-B'))
+    expect(result.current.failed).toBe(false)
+  })
+
   it("drops an answer that arrives after its hub stopped being active", async () => {
     let resolveA: (rows: string[]) => void = () => {}
     const slow = () => {

@@ -290,6 +290,7 @@ struct EventDetailView: View {
                         .clipShape(RoundedRectangle(cornerRadius: 8))
                     }
                     .accessibilityIdentifier("event-tab-\(tab.rawValue)")
+                    .accessibilityAddTraits(activeTab == tab ? .isSelected : [])
                 }
             }
             .padding(.horizontal, 16)
@@ -579,17 +580,8 @@ struct EventDetailView: View {
 /// writes it; anything else is shown as it is.
 enum EventDate {
     static func formatted(_ isoString: String, time: DateFormatter.Style) -> String {
-        let formatter = ISO8601DateFormatter()
-        for options: ISO8601DateFormatter.Options in [
-            [.withInternetDateTime, .withFractionalSeconds],
-            [.withInternetDateTime],
-        ] {
-            formatter.formatOptions = options
-            if let date = formatter.date(from: isoString) {
-                return DateFormatter.localizedString(from: date, dateStyle: .medium, timeStyle: time)
-            }
-        }
-        return isoString
+        guard let date = DateFormatting.parseISO(isoString) else { return isoString }
+        return DateFormatter.localizedString(from: date, dateStyle: .medium, timeStyle: time)
     }
 }
 

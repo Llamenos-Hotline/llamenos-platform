@@ -169,17 +169,20 @@ final class TriageViewModel {
         isActionInProgress = true
         defer { isActionInProgress = false }
 
+        // Read once: the summary's readers and the case are the same hub's.
+        let hubId = try apiService.activeHubIdOrThrow()
         let summary = try await SealedCaseSummary.seal(
             title: report.metadata.reportTitle ?? reportTypeLabel(for: report.metadata.reportTypeID) ?? entityType.label,
             description: "",
             entityType: entityType,
             assignedTo: [],
+            hubId: hubId,
             apiService: apiService,
             cryptoService: cryptoService
         )
         try await apiService.request(
             method: "POST",
-            path: try apiService.activeHubPath("/api/records/convert-from-report"),
+            path: APIService.hubPath(hubId, "/api/records/convert-from-report"),
             body: ConvertFromReportBody(
                 additionalFields: [:],
                 encryptedSummary: summary.encryptedContent,

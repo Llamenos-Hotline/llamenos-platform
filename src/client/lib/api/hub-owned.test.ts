@@ -15,7 +15,7 @@ import { listTriageQueue } from './triage'
 import { listNotes, createNote, listNoteReplies } from './notes'
 import { listContacts, getContactTimeline } from './contacts'
 import { listAuditLog, listPlatformAuditLog } from './audit'
-import { listRecords, getRecord, createRecord, deleteRecord, listEventLinkedRecords } from './records'
+import { listRecords, getRecord, listChildRecords, listRecordContacts, createRecord, deleteRecord, listEventLinkedRecords, listEventLinkedReports } from './records'
 import { listInteractions } from './interactions'
 import { listEvidence, getEvidenceMetadata } from './evidence'
 import { getCallHistory, getCallsTodayCount, getUserPresence } from './calls'
@@ -58,7 +58,6 @@ const hubOwnedReads: Array<[string, () => Promise<unknown>, string]> = [
   // through `hp()` too, and the server's unscoped mount wrote them into hub ''
   // and read any hub's row by id.
   ['listRecords', () => listRecords(), '/records'],
-  ['getRecord', () => getRecord('rec-1'), '/records/rec-1'],
   ['listEventLinkedRecords', () => listEventLinkedRecords('ev-1'), '/events/ev-1/records'],
   ['listInteractions', () => listInteractions('rec-1'), '/records/rec-1/interactions'],
   ['listEvidence', () => listEvidence('rec-1'), '/records/rec-1/evidence'],
@@ -92,6 +91,20 @@ describe('sendHeartbeat (#1142)', () => {
   it('does not need an active hub', async () => {
     await sendHeartbeat('hub-2')
     expect(urls).toEqual(['/api/hubs/hub-2/shifts/heartbeat'])
+  })
+})
+
+describe("a record's own lists (#4310)", () => {
+  // A record opened from the cross-hub list is not in the browsed hub.
+  it.each([
+    ['getRecord', () => getRecord('rec-1', 'hub-2'), '/records/rec-1'],
+    ['listChildRecords', () => listChildRecords('rec-1', 'hub-2'), '/records'],
+    ['listRecordContacts', () => listRecordContacts('rec-1', 'hub-2'), '/records/rec-1/contacts'],
+    ['listEventLinkedReports', () => listEventLinkedReports('ev-1', 'hub-2'), '/events/ev-1/reports'],
+  ])('%s reads the hub it names, whatever hub is active', async (_name, call, path) => {
+    setActiveHub('hub-1')
+    await call()
+    expect(urls).toEqual([`/api/hubs/hub-2${path}`])
   })
 })
 

@@ -28,6 +28,11 @@ export interface HubOwned<T> {
   noHub: boolean
   loading: boolean
   /**
+   * The last foreground load for this hub failed and nothing has succeeded
+   * since, so `data` is not an answer: say so rather than showing it as empty.
+   */
+  failed: boolean
+  /**
    * Ask again, in whichever hub is active now. `background` is a poll: it does not
    * flip `loading`, and its error reaches `onError` flagged as background.
    */
@@ -67,6 +72,8 @@ export function useHubOwned<T>(
   const owner = ownedBy === 'platform' ? PLATFORM : hubId
   const [loaded, setLoaded] = useState<Loaded<T> | null>(null)
   const [loading, setLoading] = useState(owner !== null)
+  // Whose last foreground load failed, with nothing newer having succeeded.
+  const [failedFor, setFailedFor] = useState<string | null>(null)
   const generation = useRef(0)
   const onErrorRef = useRef(onError)
   onErrorRef.current = onError
@@ -81,12 +88,16 @@ export function useHubOwned<T>(
       setLoading(false)
       return
     }
-    if (!background) setLoading(true)
+    if (!background) {
+      setLoading(true)
+      setFailedFor(null)
+    }
     load().then(
       (value) => {
         // An answer for a hub that is no longer active is not this view's answer.
         if (gen !== generation.current || currentOwner() !== askedIn) return
         setLoaded({ owner: askedIn, value })
+        setFailedFor(null)
       },
       (err: unknown) => {
         if (gen !== generation.current) return
@@ -94,6 +105,8 @@ export function useHubOwned<T>(
           setLoaded(null)
           return
         }
+        // A failed poll leaves what is on screen as it was.
+        if (!background) setFailedFor(askedIn)
         onErrorRef.current(err, { background })
       },
     ).finally(() => {
@@ -111,7 +124,8 @@ export function useHubOwned<T>(
   // Bound at render, not only when the next load settles: the frame after the hub
   // changes must not show the previous hub's rows either.
   const current = owner !== null && loaded?.owner === owner ? loaded.value : empty
-  return { data: current, noHub: owner === null, loading: owner !== null && loading, reload, setData }
+  const failed = owner !== null && failedFor === owner
+  return { data: current, noHub: owner === null, loading: owner !== null && loading, failed, reload, setData }
 }
 
 /**

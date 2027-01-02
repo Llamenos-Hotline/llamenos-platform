@@ -4489,7 +4489,7 @@
     {
       "functionName": "getRecord",
       "file": "src/client/lib/api/records.ts",
-      "line": 26,
+      "line": 27,
       "method": "GET",
       "pathPattern": "/records/:param",
       "serverPath": "/api/hubs/:hubId/records/:id",
@@ -4506,7 +4506,7 @@
     {
       "functionName": "createRecord",
       "file": "src/client/lib/api/records.ts",
-      "line": 30,
+      "line": 31,
       "method": "POST",
       "pathPattern": "/records",
       "serverPath": "/api/hubs/:hubId/records",
@@ -4526,7 +4526,7 @@
     {
       "functionName": "updateRecord",
       "file": "src/client/lib/api/records.ts",
-      "line": 43,
+      "line": 44,
       "method": "GET",
       "pathPattern": "",
       "body": {
@@ -4540,7 +4540,7 @@
     {
       "functionName": "deleteRecord",
       "file": "src/client/lib/api/records.ts",
-      "line": 50,
+      "line": 51,
       "method": "DELETE",
       "pathPattern": "/records/:param",
       "serverPath": "/api/hubs/:hubId/records/:id",
@@ -4557,7 +4557,7 @@
     {
       "functionName": "listEventLinkedRecords",
       "file": "src/client/lib/api/records.ts",
-      "line": 59,
+      "line": 60,
       "method": "GET",
       "pathPattern": "/events/:param/records",
       "serverPath": "/api/hubs/:hubId/events/:id/records",
@@ -4574,7 +4574,7 @@
     {
       "functionName": "listEventLinkedReports",
       "file": "src/client/lib/api/records.ts",
-      "line": 63,
+      "line": 65,
       "method": "GET",
       "pathPattern": "/events/:param/reports",
       "serverPath": "/api/hubs/:hubId/events/:id/reports",
@@ -4591,7 +4591,7 @@
     {
       "functionName": "linkRecordToEvent",
       "file": "src/client/lib/api/records.ts",
-      "line": 67,
+      "line": 69,
       "method": "POST",
       "pathPattern": "/events/:param/records",
       "serverPath": "/api/hubs/:hubId/events/:id/records",
@@ -4612,7 +4612,7 @@
     {
       "functionName": "linkReportToEvent",
       "file": "src/client/lib/api/records.ts",
-      "line": 74,
+      "line": 76,
       "method": "POST",
       "pathPattern": "/events/:param/reports",
       "serverPath": "/api/hubs/:hubId/events/:id/reports",
@@ -4633,7 +4633,7 @@
     {
       "functionName": "listChildRecords",
       "file": "src/client/lib/api/records.ts",
-      "line": 81,
+      "line": 83,
       "method": "GET",
       "pathPattern": "/records",
       "serverPath": "/api/hubs/:hubId/records",
@@ -4650,7 +4650,7 @@
     {
       "functionName": "listRecordContacts",
       "file": "src/client/lib/api/records.ts",
-      "line": 88,
+      "line": 90,
       "method": "GET",
       "pathPattern": "/records/:param/contacts",
       "serverPath": "/api/hubs/:hubId/records/:id/contacts",
@@ -4667,7 +4667,7 @@
     {
       "functionName": "linkContactToRecord",
       "file": "src/client/lib/api/records.ts",
-      "line": 92,
+      "line": 94,
       "method": "POST",
       "pathPattern": "/records/:param/contacts",
       "serverPath": "/api/hubs/:hubId/records/:id/contacts",
@@ -4688,7 +4688,7 @@
     {
       "functionName": "unlinkContactFromRecord",
       "file": "src/client/lib/api/records.ts",
-      "line": 99,
+      "line": 101,
       "method": "DELETE",
       "pathPattern": "/records/:param/contacts/:param",
       "serverPath": "/api/hubs/:hubId/records/:id/contacts/:contactId",
@@ -4705,7 +4705,7 @@
     {
       "functionName": "assignRecord",
       "file": "src/client/lib/api/records.ts",
-      "line": 103,
+      "line": 105,
       "method": "POST",
       "pathPattern": "/records/:param/assign",
       "serverPath": "/api/hubs/:hubId/records/:id/assign",
@@ -4726,7 +4726,7 @@
     {
       "functionName": "unassignRecord",
       "file": "src/client/lib/api/records.ts",
-      "line": 110,
+      "line": 112,
       "method": "POST",
       "pathPattern": "/records/:param/unassign",
       "serverPath": "/api/hubs/:hubId/records/:id/unassign",
@@ -4747,7 +4747,7 @@
     {
       "functionName": "getAssignmentSuggestions",
       "file": "src/client/lib/api/records.ts",
-      "line": 119,
+      "line": 121,
       "method": "GET",
       "pathPattern": "/records/:param/suggest-assignees",
       "serverPath": "/api/hubs/:hubId/records/:id/suggest-assignees",
@@ -4764,7 +4764,7 @@
     {
       "functionName": "getAutoAssignmentStatus",
       "file": "src/client/lib/api/records.ts",
-      "line": 123,
+      "line": 125,
       "method": "GET",
       "pathPattern": "/settings/cms/auto-assignment",
       "serverPath": "/api/hubs/:hubId/settings/cms/auto-assignment",
@@ -4781,7 +4781,7 @@
     {
       "functionName": "setAutoAssignment",
       "file": "src/client/lib/api/records.ts",
-      "line": 127,
+      "line": 129,
       "method": "PUT",
       "pathPattern": "/settings/cms/auto-assignment",
       "serverPath": "/api/hubs/:hubId/settings/cms/auto-assignment",
@@ -4801,7 +4801,7 @@
     {
       "functionName": "convertReportToEntity",
       "file": "src/client/lib/api/records.ts",
-      "line": 151,
+      "line": 153,
       "method": "POST",
       "pathPattern": "/records/convert-from-report",
       "serverPath": "/api/hubs/:hubId/records/convert-from-report",
@@ -4822,7 +4822,7 @@
     {
       "functionName": "notifyContacts",
       "file": "src/client/lib/api/records.ts",
-      "line": 173,
+      "line": 175,
       "method": "POST",
       "pathPattern": "/records/:param/notify-contacts",
       "serverPath": "/api/hubs/:hubId/records/:id/notify-contacts",
@@ -4843,7 +4843,7 @@
     {
       "functionName": "getRecordEnvelopeRecipients",
       "file": "src/client/lib/api/records.ts",
-      "line": 188,
+      "line": 190,
       "method": "GET",
       "pathPattern": "",
       "body": {
@@ -4857,7 +4857,7 @@
     {
       "functionName": "getRecordEnvelopeRecipients [call site 2]",
       "file": "src/client/lib/api/records.ts",
-      "line": 188,
+      "line": 190,
       "method": "GET",
       "pathPattern": "/records/envelope-recipients",
       "serverPath": "/api/hubs/:hubId/records/envelope-recipients",
@@ -4874,7 +4874,7 @@
     {
       "functionName": "mergeEntities",
       "file": "src/client/lib/api/records.ts",
-      "line": 209,
+      "line": 211,
       "method": "POST",
       "pathPattern": "/records/merge",
       "serverPath": "/api/hubs/:hubId/records/merge",
@@ -4894,7 +4894,7 @@
     {
       "functionName": "listEntitiesCrossHub",
       "file": "src/client/lib/api/records.ts",
-      "line": 218,
+      "line": 220,
       "method": "GET",
       "pathPattern": "/records",
       "serverPath": "/api/hubs/:hubId/records",

@@ -9,12 +9,11 @@ struct SealedCaseSummary: Sendable {
     /// Seal `title` and `description` to the `summary` tier the server names for this entity
     /// type and `assignedTo`: every member who may see the record exists, plus this device and
     /// an admin. A failed lookup falls back to this device and the hub's admins, and a hub
-    /// with no admin able to read refuses the write (RecordReaders.swift).
+    /// with no admin able to read refuses the write (RecordReaders.swift). `hubId` is the hub
+    /// the record will be filed in: the caller reads it once and posts the record there.
     ///
     /// The status and severity are the entity type's VALUES and live only here: the server
     /// never receives them (#2779). So do an event's dates and place.
-    ///
-    /// - Parameter hubId: The hub the record is written to; `nil` is the hub being browsed.
     @MainActor
     static func seal(
         title: String,
@@ -24,21 +23,20 @@ struct SealedCaseSummary: Sendable {
         startDate: String? = nil,
         endDate: String? = nil,
         location: String? = nil,
-        hubId: String? = nil,
+        hubId: String,
         apiService: APIService,
         cryptoService: CryptoService
     ) async throws -> SealedCaseSummary {
         guard cryptoService.isUnlocked, let author = cryptoService.encryptionPubkeyHex else {
             throw CryptoServiceError.noKeyLoaded
         }
-        let hub = try hubId ?? apiService.activeHubIdOrThrow()
         let readers = try await RecordReaderSet.creationReaders(
             author: author,
-            adminReaders: { try await HubAdminReaders.resolve(apiService: apiService, hubId: hub) }
+            adminReaders: { try await HubAdminReaders.resolve(apiService: apiService, hubId: hubId) }
         ) {
             try await RecordReaderSet.lookupCreationTiers(
                 apiService: apiService,
-                hubId: hub,
+                hubId: hubId,
                 entityTypeId: entityType.id,
                 assignedTo: assignedTo
             )

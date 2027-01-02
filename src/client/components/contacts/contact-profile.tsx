@@ -115,6 +115,7 @@ export function ContactProfile({ contact, onContactMerged }: ContactProfileProps
             type="button"
             data-testid={`contact-tab-${tab.key}`}
             onClick={() => setActiveTab(tab.key)}
+            aria-pressed={activeTab === tab.key}
             className={`px-4 py-2 text-sm font-medium transition-colors ${
               activeTab === tab.key
                 ? 'border-b-2 border-primary text-primary'

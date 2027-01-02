@@ -39,8 +39,12 @@ struct CaseDetailView: View {
             }
             .task {
                 // Load timeline on appear
-                await viewModel.loadInteractions(for: record.id)
+                await viewModel.loadInteractions(for: record)
             }
+            .actionFailureAlert(
+                Binding(get: { viewModel.errorMessage }, set: { viewModel.errorMessage = $0 }),
+                isSuppressed: viewModel.showStatusSheet
+            )
         }
     }
 
@@ -146,7 +150,7 @@ struct CaseDetailView: View {
 
             if !isAssigned {
                 Button {
-                    Task { await viewModel.assignToMe(recordId: record.id) }
+                    Task { await viewModel.assignToMe(record: record) }
                 } label: {
                     Label(
                         NSLocalizedString("cases_assign_to_me", comment: "Assign to me"),
@@ -159,7 +163,7 @@ struct CaseDetailView: View {
                 .accessibilityIdentifier("case-assign-btn")
             } else {
                 Button {
-                    Task { await viewModel.unassignFromMe(recordId: record.id) }
+                    Task { await viewModel.unassignFromMe(record: record) }
                 } label: {
                     Label(
                         NSLocalizedString("cases_unassign", comment: "Unassign"),
@@ -216,7 +220,7 @@ struct CaseDetailView: View {
                 statuses: entityType.statuses,
                 onSelect: { newStatus in
                     Task {
-                        await viewModel.updateStatus(recordId: record.id, newStatus: newStatus)
+                        await viewModel.updateStatus(record: record, newStatus: newStatus)
                         viewModel.showStatusSheet = false
                     }
                 }
@@ -286,13 +290,14 @@ struct CaseDetailView: View {
         }
         .foregroundStyle(isActive ? Color.brandPrimary : Color.secondary)
         .accessibilityIdentifier("case-tab-\(tab.rawValue.lowercased())")
+        .accessibilityAddTraits(isActive ? .isSelected : [])
     }
 
     private func loadTabData(_ tab: DetailTab) async {
         switch tab {
-        case .timeline: await viewModel.loadInteractions(for: record.id)
-        case .contacts: await viewModel.loadContacts(for: record.id)
-        case .evidence: await viewModel.loadEvidence(for: record.id)
+        case .timeline: await viewModel.loadInteractions(for: record)
+        case .contacts: await viewModel.loadContacts(for: record)
+        case .evidence: await viewModel.loadEvidence(for: record)
         case .details: break
         }
     }
@@ -502,9 +507,10 @@ struct CaseDetailView: View {
     // MARK: - Timeline Tab
 
     private var timelineTab: some View {
-        VStack(spacing: 0) {
+        let phase = viewModel.timeline.phase(for: record.id)
+        return VStack(spacing: 0) {
             // Sort toggle header
-            if !viewModel.interactions.isEmpty {
+            if phase == .content {
                 HStack {
                     Text(NSLocalizedString("timeline_title", comment: "Timeline"))
                         .font(.brand(.caption))
@@ -532,13 +538,17 @@ struct CaseDetailView: View {
                 .padding(.vertical, 8)
             }
 
-            if viewModel.isLoadingInteractions {
+            switch phase {
+            case .loading:
                 Spacer()
                 ProgressView()
                     .padding()
                     .accessibilityIdentifier("timeline-loading")
                 Spacer()
-            } else if viewModel.interactions.isEmpty {
+            case .failed(let message):
+                LoadFailedView(message: message) { await viewModel.loadInteractions(for: record) }
+                    .frame(maxHeight: .infinity)
+            case .empty:
                 Spacer()
                 VStack(spacing: 8) {
                     Image(systemName: "clock")
@@ -555,9 +565,12 @@ struct CaseDetailView: View {
                 .frame(maxWidth: .infinity)
                 .accessibilityIdentifier("timeline-empty")
                 Spacer()
-            } else {
+            case .content:
                 ScrollView {
                     LazyVStack(spacing: 12) {
+                        LoadFailureSection(message: viewModel.timeline.load.failure) {
+                            await viewModel.loadInteractions(for: record)
+                        }
                         ForEach(viewModel.sortedInteractions, id: \.id) { interaction in
                             TimelineItemRow(
                                 interaction: interaction,
@@ -607,7 +620,7 @@ struct CaseDetailView: View {
                         Task {
                             // The field is cleared only once the comment is saved; on a
                             // failure the text stays and the reason shows below it.
-                            if let error = await submitComment(text) {
+                            if let error = await viewModel.addComment(record: record, text: text) {
                                 inlineCommentError = error
                             } else if inlineCommentText.trimmingCharacters(in: .whitespacesAndNewlines) == text {
                                 inlineCommentText = ""
@@ -663,7 +676,7 @@ struct CaseDetailView: View {
             // the TextEditor, and UIKit sometimes never finished that animation (#4257).
             AddCommentSheet(
                 onSubmit: { text in
-                    let error = await submitComment(text)
+                    let error = await viewModel.addComment(record: record, text: text)
                     if error == nil { viewModel.showCommentSheet = false }
                     return error
                 }
@@ -671,42 +684,19 @@ struct CaseDetailView: View {
         }
     }
 
-    /// Encrypt and post a case comment.
-    ///
-    /// The hub's admin readers are resolved here, at submit time, because the
-    /// server stores the envelopes it is given verbatim — a comment wrapped only
-    /// for the author would be permanently unreadable to admins, breaking the
-    /// accountability guarantee in `docs/security/CRYPTO_ARCHITECTURE.md`. A hub
-    /// with no admin able to read refuses the comment (#1035).
-    ///
-    /// Answers nil once the comment is saved, or the error to show — never nothing at
-    /// all, so a comment that was not saved cannot be mistaken for one that was.
-    private func submitComment(_ text: String) async -> String? {
-        let adminPubkeys: [String]
-        do {
-            adminPubkeys = try await HubAdminReaders.resolve(apiService: appState.apiService)
-        } catch {
-            return error.localizedDescription
-        }
-        let saved = await viewModel.addComment(
-            recordId: record.id,
-            text: text,
-            adminPubkeys: adminPubkeys
-        )
-        if saved { return nil }
-        return viewModel.errorMessage
-            ?? NSLocalizedString("error_boundary_title", comment: "Something went wrong")
-    }
-
     // MARK: - Contacts Tab
 
     private var contactsTab: some View {
         Group {
-            if viewModel.isLoadingContacts {
+            switch viewModel.contacts.phase(for: record.id) {
+            case .loading:
                 ProgressView()
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .accessibilityIdentifier("case-contacts-loading")
-            } else if viewModel.contacts.isEmpty {
+            case .failed(let message):
+                LoadFailedView(message: message) { await viewModel.loadContacts(for: record) }
+                    .frame(maxHeight: .infinity)
+            case .empty:
                 VStack(spacing: 8) {
                     Image(systemName: "person.2.slash")
                         .font(.system(size: 30))
@@ -717,33 +707,38 @@ struct CaseDetailView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .accessibilityIdentifier("case-contacts-empty")
-            } else {
-                List(viewModel.contacts) { contact in
-                    HStack {
-                        Image(systemName: "person.circle")
-                            .font(.title3)
-                            .foregroundStyle(.secondary)
-                        VStack(alignment: .leading) {
-                            Text(String(contact.contactId.prefix(12)) + "...")
-                                .font(.brand(.body))
-                                .fontDesign(.monospaced)
-                            Text(NSLocalizedString("cases_added", comment: "Added") + " " + relativeTime(contact.addedAt))
-                                .font(.brand(.caption2))
-                                .foregroundStyle(.secondary)
-                        }
-                        Spacer()
-                        // Role badge with color from entity type contactRoles
-                        let roleDef = entityType.contactRoles?.first { $0.value == contact.role }
-                        Text(roleDef?.label ?? contact.role)
-                            .font(.brand(.caption2))
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 3)
-                            .foregroundStyle(roleDef?.color.flatMap { Color(hex: $0) } ?? .primary)
-                            .background((roleDef?.color.flatMap { Color(hex: $0) } ?? Color.brandMuted).opacity(0.12))
-                            .clipShape(Capsule())
-                            .accessibilityIdentifier("contact-role-badge")
+            case .content:
+                List {
+                    LoadFailureSection(message: viewModel.contacts.load.failure) {
+                        await viewModel.loadContacts(for: record)
                     }
-                    .accessibilityIdentifier("case-contact-card")
+                    ForEach(viewModel.contacts.rows) { contact in
+                        HStack {
+                            Image(systemName: "person.circle")
+                                .font(.title3)
+                                .foregroundStyle(.secondary)
+                            VStack(alignment: .leading) {
+                                Text(String(contact.contactId.prefix(12)) + "...")
+                                    .font(.brand(.body))
+                                    .fontDesign(.monospaced)
+                                Text(NSLocalizedString("cases_added", comment: "Added") + " " + relativeTime(contact.addedAt))
+                                    .font(.brand(.caption2))
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            // Role badge with color from entity type contactRoles
+                            let roleDef = entityType.contactRoles?.first { $0.value == contact.role }
+                            Text(roleDef?.label ?? contact.role)
+                                .font(.brand(.caption2))
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .foregroundStyle(roleDef?.color.flatMap { Color(hex: $0) } ?? .primary)
+                                .background((roleDef?.color.flatMap { Color(hex: $0) } ?? Color.brandMuted).opacity(0.12))
+                                .clipShape(Capsule())
+                                .accessibilityIdentifier("contact-role-badge")
+                        }
+                        .accessibilityIdentifier("case-contact-card")
+                    }
                 }
                 .listStyle(.plain)
             }
@@ -759,11 +754,15 @@ struct CaseDetailView: View {
 
     private var evidenceTab: some View {
         Group {
-            if viewModel.isLoadingEvidence {
+            switch viewModel.evidence.phase(for: record.id) {
+            case .loading:
                 ProgressView()
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .accessibilityIdentifier("case-evidence-loading")
-            } else if viewModel.evidence.isEmpty {
+            case .failed(let message):
+                LoadFailedView(message: message) { await viewModel.loadEvidence(for: record) }
+                    .frame(maxHeight: .infinity)
+            case .empty:
                 VStack(spacing: 8) {
                     Image(systemName: "doc.text.magnifyingglass")
                         .font(.system(size: 30))
@@ -774,48 +773,53 @@ struct CaseDetailView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .accessibilityIdentifier("case-evidence-empty")
-            } else {
-                List(viewModel.evidence, id: \.id) { item in
-                    HStack {
-                        Image(systemName: evidenceIcon(item.mimeType))
-                            .font(.title3)
-                            .foregroundStyle(evidenceColor(item.classification))
-                        VStack(alignment: .leading) {
-                            Text(item.filename)
-                                .font(.brand(.body))
-                                .lineLimit(1)
-                            HStack(spacing: 8) {
-                                Text(item.classification.rawValue.capitalized)
-                                    .font(.brand(.caption2))
-                                    .foregroundStyle(.secondary)
-                                if item.sizeBytes > 0 {
-                                    Text(formatBytes(Int(item.sizeBytes)))
+            case .content:
+                List {
+                    LoadFailureSection(message: viewModel.evidence.load.failure) {
+                        await viewModel.loadEvidence(for: record)
+                    }
+                    ForEach(viewModel.evidence.rows, id: \.id) { item in
+                        HStack {
+                            Image(systemName: evidenceIcon(item.mimeType))
+                                .font(.title3)
+                                .foregroundStyle(evidenceColor(item.classification))
+                            VStack(alignment: .leading) {
+                                Text(item.filename)
+                                    .font(.brand(.body))
+                                    .lineLimit(1)
+                                HStack(spacing: 8) {
+                                    Text(item.classification.rawValue.capitalized)
                                         .font(.brand(.caption2))
                                         .foregroundStyle(.secondary)
+                                    if item.sizeBytes > 0 {
+                                        Text(formatBytes(Int(item.sizeBytes)))
+                                            .font(.brand(.caption2))
+                                            .foregroundStyle(.secondary)
+                                    }
+                                }
+                            }
+                            Spacer()
+                            VStack(alignment: .trailing, spacing: 2) {
+                                Text(item.classification.rawValue.capitalized)
+                                    .font(.brand(.caption2))
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 3)
+                                    .background(Color.brandMuted)
+                                    .clipShape(Capsule())
+                                    .accessibilityIdentifier("evidence-classification-badge")
+                                if Int(item.custodyEntryCount) > 0 {
+                                    HStack(spacing: 2) {
+                                        Image(systemName: "link")
+                                            .font(.system(size: 8))
+                                        Text("\(Int(item.custodyEntryCount))")
+                                            .font(.brand(.caption2))
+                                    }
+                                    .foregroundStyle(.secondary)
                                 }
                             }
                         }
-                        Spacer()
-                        VStack(alignment: .trailing, spacing: 2) {
-                            Text(item.classification.rawValue.capitalized)
-                                .font(.brand(.caption2))
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 3)
-                                .background(Color.brandMuted)
-                                .clipShape(Capsule())
-                                .accessibilityIdentifier("evidence-classification-badge")
-                            if Int(item.custodyEntryCount) > 0 {
-                                HStack(spacing: 2) {
-                                    Image(systemName: "link")
-                                        .font(.system(size: 8))
-                                    Text("\(Int(item.custodyEntryCount))")
-                                        .font(.brand(.caption2))
-                                }
-                                .foregroundStyle(.secondary)
-                            }
-                        }
+                        .accessibilityIdentifier("evidence-item-\(item.id)")
                     }
-                    .accessibilityIdentifier("evidence-item-\(item.id)")
                 }
                 .listStyle(.plain)
             }

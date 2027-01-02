@@ -189,6 +189,11 @@ struct CaseListView: View {
                 filterNotice(vm: vm)
             }
 
+            // A re-read that failed with rows on screen: they are the last ones read, and
+            // may not match the filter or page just asked for.
+            LoadFailureSection(message: vm.recordsLoadError) { await vm.refresh() }
+                .padding(.horizontal, 16)
+
             // Records list — display type determines rendering
             switch vm.displayType {
             case .calendar:
@@ -349,6 +354,7 @@ struct CaseListView: View {
                         .clipShape(Capsule())
                 }
                 .accessibilityIdentifier("case-status-filter-all")
+                .accessibilityAddTraits(vm.statusFilter == nil ? .isSelected : [])
 
                 ForEach(vm.allStatuses) { status in
                     Button {
@@ -367,6 +373,7 @@ struct CaseListView: View {
                         .clipShape(Capsule())
                     }
                     .accessibilityIdentifier("case-status-filter-\(status.value)")
+                    .accessibilityAddTraits(vm.statusFilter == status.value ? .isSelected : [])
                 }
             }
             .padding(.horizontal, 16)
@@ -702,11 +709,14 @@ private struct CreateCaseSheet: View {
                 return
             }
 
+            // Read once: the summary's readers and the case are the same hub's.
+            let hubId = try appState.apiService.activeHubIdOrThrow()
             let encrypted = try await SealedCaseSummary.seal(
                 title: trimmedTitle,
                 description: description.trimmingCharacters(in: .whitespacesAndNewlines),
                 entityType: entityType,
                 assignedTo: [accountPubkey],
+                hubId: hubId,
                 apiService: appState.apiService,
                 cryptoService: cryptoService
             )
@@ -730,7 +740,7 @@ private struct CreateCaseSheet: View {
             let jsonData = try JSONSerialization.data(withJSONObject: body)
             let response: SharedRecordListResponseRecord = try await appState.apiService.request(
                 method: "POST",
-                path: try appState.apiService.activeHubPath("/api/records"),
+                path: APIService.hubPath(hubId, "/api/records"),
                 rawBody: jsonData
             )
 
