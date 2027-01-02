@@ -5,6 +5,43 @@ All notable changes to this project are documented in this file.
 Entries are generated for each release, newest first, and versions follow
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 0.25.0 (2027-01-02)
+
+### Breaking Changes
+
+- only the notifier can hash or open a stored Signal contact (#4271)
+- users and blast subscribers are reached on Signal by username only (#4285)
+
+### Features
+
+- the recovery drill proves the backed-up secrets open the backed-up data (#4286)
+- a hub admin can create, edit and delete the shift schedule (#4292)
+- shift heartbeats, breaks and leave requests (#4355)
+
+### Fixes
+
+- comment sheet opens at full height so the keyboard cannot stall it (#4263)
+- keep ended calls off the dashboard and make the M1 probe wait for call-over (#4264)
+- every audited action is in one audit log filter category (#4246)
+- store a fixed failure code, not provider error text (#4269)
+- upgrade js-yaml to 5.6.2 and ws to 8.23.4 for new advisories (#4274)
+- the app reaches the Signal bridge only through an allowlisting filter (#4284)
+- registering a Signal contact reaches the notifier from a packaged desktop build (#4282) (#4290)
+- a remote wipe works on iOS, and removing an identity clears everything (#4348)
+- the offline queue keeps to its identity and never holds a live or irreversible action (#4350)
+- iOS reports save and decode, and convert to a case that opens (#4349)
+- live events survive the day change and follow hubs gained mid-session (#4363)
+- admin settings reach the browsed hub, and failed loads are shown (#4347)
+- notifications say what they are, and taps and links open their destination (#4364)
+- Send Now sends the blast, and blast errors are shown (#4351)
+- release readiness: privacy manifests, permission prompts, one Info.plist, release runbook (#4367)
+- the report conversion timeline entry is in the contract and labelled on every client (#4368)
+- saving a custom field keeps its id and settings, on every client (#4320) (#4371)
+
+### Security
+
+- upgrade zbus to 5.19.3 for RUSTSEC-2026-0752 (#4291)
+
 ## 0.24.1 (2026-12-30)
 
 ### Features
