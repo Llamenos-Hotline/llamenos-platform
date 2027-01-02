@@ -143,11 +143,11 @@ export const VolunteerPage = {
   },
 
   /**
-   * Change a volunteer's primary role through the row's role Select, and wait for the
-   * PATCH to succeed and the row badge to reflect it. Fails loudly at every stage — never
+   * Give a volunteer a role through the row's role picker, and wait for the chain
+   * append to succeed and the row badge to show it. Fails loudly at every stage — never
    * silently skips the write.
    */
-  async changeRole(page: Page, row: Locator, pubkey: string, role: { id: string; name: string }): Promise<void> {
+  async addRole(page: Page, row: Locator, pubkey: string, role: { id: string; name: string }): Promise<void> {
     const trigger = row.getByTestId(TestIds.VOLUNTEER_ROW_ROLE_SELECT)
     await expect(trigger).toBeVisible({ timeout: Timeouts.ELEMENT })
     await trigger.click()

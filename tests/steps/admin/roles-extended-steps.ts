@@ -253,7 +253,7 @@ When('I change their role to {string} via the dropdown', async ({ page, request,
   // and skipped the write whenever it lost the race (or the volunteer name was unset).
   const row = VolunteerPage.getRowById(page, pubkey)
   await expect(row).toBeVisible({ timeout: Timeouts.ELEMENT })
-  await VolunteerPage.changeRole(page, row, pubkey, role!)
+  await VolunteerPage.addRole(page, row, pubkey, role!)
 })
 
 Then('the volunteer should display the {string} badge', async ({ page, rolesWorld }, roleName: string) => {

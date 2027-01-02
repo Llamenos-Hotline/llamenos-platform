@@ -294,7 +294,7 @@ vi.mock('./user-identity', () => ({
 // imports '@tauri-apps/api/core' as it loads, and an import made while a mock
 // factory runs resolves to the real package, which has no IPC to talk to.
 await import('@tauri-apps/api/core')
-const { appendIntents, appendKeyringLinks, assertHubSealable, completeFounding, foundHub, signGenesis, HubChainResubmitStalledError, HubChainUncheckedError, HubChainWriteIncompleteError, HubSealingStoppedError, hubChainsSettled, hubChainStatus, hubRestoreHeld, liftRestoreHold, loadHubChain, resubmitHeldLinks, setMemberBundles, signMemberIn, ensureBundlesDefined, createAnchoredInvite, verifyInviteRecords } = await import('./hub-chain')
+const { appendIntents, appendKeyringLinks, assertHubSealable, completeFounding, foundHub, signGenesis, HubChainResubmitStalledError, HubChainUncheckedError, HubChainWriteIncompleteError, HubSealingStoppedError, hubChainsSettled, hubChainStatus, hubRestoreHeld, liftRestoreHold, loadHubChain, resubmitHeldLinks, setMemberBundles, changeMemberBundles, signMemberIn, ensureBundlesDefined, createAnchoredInvite, verifyInviteRecords } = await import('./hub-chain')
 const { ApiError } = await import('./api/client')
 mocks.ApiError = ApiError
 const { getHubChainAnchor, getHubChainHeld, setHubChainAnchor, setHubChainHeld, v2Call, v2SealTier, wipeVaultFile } = await import('./platform')
@@ -663,6 +663,22 @@ describe('role writes are signed links built from intent (#3133)', () => {
     ])
     expect((mocks.appended[0] as { seq: number }).seq).toBe(5)
     expect(await getHubChainAnchor(hub)).toEqual({ seq: 6, hash: H(6) })
+  })
+
+  // Adding or removing one role leaves the others alone (#4311), whatever the
+  // screen that asked had last read.
+  it('applies a change to the roles the verified chain says the member holds', async () => {
+    const hub = newHub()
+    chainAt(hub, 4, ['hubs:manage-members'], ['role-reviewer'], ['role-reviewer', 'role-volunteer'])
+    await changeMemberBundles(hub, SIGNER, MEMBER, held => [...held, 'role-volunteer'])
+    expect(intents()).toEqual([{ type: 'roleGrant', user: MEMBER, bundle: 'role-volunteer' }])
+  })
+
+  it('removes one role and keeps the rest', async () => {
+    const hub = newHub()
+    chainAt(hub, 4, ['hubs:manage-members'], ['role-reviewer', 'role-volunteer'], ['role-reviewer', 'role-volunteer'])
+    await changeMemberBundles(hub, SIGNER, MEMBER, held => [...held].filter(b => b !== 'role-volunteer'))
+    expect(intents()).toEqual([{ type: 'roleRevoke', user: MEMBER, bundle: 'role-volunteer' }])
   })
 
   it('defines an undefined bundle first, with the permissions the client ships for a default role', async () => {
@@ -1685,6 +1701,20 @@ describe('invites are signed by the inviter (#3142)', () => {
     expect(body.roleIds).toEqual(['role-volunteer'])
     expect(body.anchor).toEqual({ hub, seq: 4, hash: H(4) })
     expect(body.inviterSignature).toEqual({ inviterDevice: SIGNER, inviterUserHead: { seq: 1, hash: 'e'.repeat(64) }, sig: 's'.repeat(128) })
+  })
+
+  // The invite link is what tells the invitee which chain to trust, so it is
+  // built from what this device signed, never from the server's echo of it.
+  it('returns the anchor and code this device signed, whatever the server echoes', async () => {
+    const hub = newHub()
+    chainWith(hub, ['role-volunteer'])
+    const { createInvite } = await import('./api')
+    vi.mocked(createInvite).mockImplementationOnce(async () => ({
+      invite: { code: 'another-code', anchor: { hub, seq: 99, hash: 'f'.repeat(64) } },
+    }) as Awaited<ReturnType<typeof createInvite>>)
+    const invite = await createAnchoredInvite(SIGNER, { name: 'n', phone: '', roleIds: ['role-volunteer'], hubId: hub })
+    expect(invite.anchor).toEqual({ hub, seq: 4, hash: H(4) })
+    expect(invite.code).toMatch(/^[0-9a-f-]{36}$/)
   })
 
   it('signs the hub template\'s default role when none is chosen, never an empty set', async () => {

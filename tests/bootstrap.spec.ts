@@ -367,11 +367,18 @@ async function createRoleAccount(
       await adminPage.getByTestId(TestIds.NAV_VOLUNTEERS).click()
       const row = adminPage.locator(`[data-testid="volunteer-row"][data-volunteer-id="${pubkey.slice(0, 8)}"]`)
       await row.waitFor({ state: 'visible', timeout: 20000 })
+      const pickRole = async (roleId: string) => {
+        await row.getByTestId('volunteer-row-role-select').click()
+        await adminPage.locator(`[data-testid="volunteer-row-role-option"][data-role-id="${roleId}"]`).click()
+      }
+      // Roles are added and removed one at a time: give the wanted one, then
+      // take the one the invite named.
       const granted = chainAppended(adminPage, 'role_grant')
+      await pickRole(opts.roleId)
+      await granted
       const revoked = chainAppended(adminPage, 'role_revoke')
-      await row.getByTestId('volunteer-row-role-select').click()
-      await adminPage.locator(`[data-testid="volunteer-row-role-option"][data-role-id="${opts.roleId}"]`).click()
-      await Promise.all([granted, revoked])
+      await pickRole(inviteRoleId)
+      await revoked
       console.log(`[SETUP] ${opts.name}: given ${opts.roleId} on the users page`)
     }
 
