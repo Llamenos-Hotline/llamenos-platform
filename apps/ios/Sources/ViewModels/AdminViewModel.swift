@@ -794,6 +794,8 @@ final class AdminViewModel {
     /// The roles the hub template designates for a new member, chosen to begin with
     /// (#3142): the device signs them, so the server never fills one in.
     func loadInviteDefaults() async {
+        // Nothing chosen for an earlier sheet, or another hub, is signed by this one.
+        newInviteRoleIds = []
         guard let hubId = apiService.activeHubId else { return }
         await loadHubRoles()
         do {
@@ -859,10 +861,17 @@ final class AdminViewModel {
         }
     }
 
-    /// The link an invite is shared as: the hub's own address, the code and the inviter's
-    /// anchor, the same one desktop copies. `nil` with no hub address configured.
+    /// The link an invite is shared as: the hub's own address, the code and an anchor, in
+    /// the shape desktop copies. The anchor is this device's own verified head of the
+    /// invite's hub, never the one the listing serves: the link is what tells the invitee
+    /// which chain to trust. `nil` with no hub address, or no verified head for that hub.
     func inviteLink(for invite: Invite) -> String? {
-        apiService.baseURL.flatMap { InviteCodeParser.link(code: invite.code, hubURL: $0, anchor: invite.anchor) }
+        guard let url = apiService.baseURL, let hubId = invite.hubID,
+              let head = try? apiService.hubChain?.anchor(hubId: hubId) else { return nil }
+        return InviteCodeParser.link(
+            code: invite.code, hubURL: url,
+            anchor: InviteAnchor(hash: head.hash, hub: hubId, seq: head.seq)
+        )
     }
 
     /// Revoke an unused invite: its link stops working. Needs the confirmation only its

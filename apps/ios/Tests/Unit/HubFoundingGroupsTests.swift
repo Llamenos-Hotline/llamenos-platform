@@ -43,6 +43,12 @@ final class FoundingStubURLProtocol: URLProtocol {
 
     /// Serve `bundles`, said to be expanded at `catalogVersion`, from the created hub's
     /// `GET /api/hubs/:hubId/bundles` — the sets a bundle policy is signed from.
+    /// Refuse the next `count` `group_epoch` appends.
+    static func refuseNextKeyringAppends(_ count: Int) {
+        lock.lock(); defer { lock.unlock() }
+        refuseKeyringAppends = count
+    }
+
     static func serveHubBundles(_ bundles: [[String: Any]], catalogVersion: Int) {
         lock.lock(); defer { lock.unlock() }
         hubBundles = ["bundles": bundles, "catalogVersion": catalogVersion]

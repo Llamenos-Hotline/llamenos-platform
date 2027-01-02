@@ -135,6 +135,21 @@ final class MemberManagementTests: XCTestCase {
         XCTAssertFalse(server.patched, "removing from the hub does not touch the account")
     }
 
+    /// Removing again, with nothing left to revoke, does not call a waiting rotation done.
+    func testARotationThatStillWaitsIsNeverCalledDone() async throws {
+        try await give([Self.volunteer, Self.reporter])
+        FoundingStubURLProtocol.refuseNextKeyringAppends(.max)
+
+        for attempt in 1...2 {
+            await viewModel.removeMember(pubkey: member, confirmed: .mintedForTesting(.removeMember, member))
+
+            XCTAssertEqual(try chainRoles(member), [])
+            guard case .pending = viewModel.keyRotation[member] else {
+                return XCTFail("attempt \(attempt): \(String(describing: viewModel.keyRotation[member]))")
+            }
+        }
+    }
+
     func testAConfirmationForAnotherMemberRemovesNobody() async throws {
         try await give([Self.volunteer])
 
@@ -192,6 +207,15 @@ final class MemberManagementTests: XCTestCase {
             link,
             "https://hub-founding-groups.test/onboarding?code=\(invite.code)&anchor=\(anchor.hub).\(anchor.seq).\(anchor.hash)"
         )
+
+        // The anchor in the link is the one this device verified, whatever the listing says.
+        let forged = Invite(
+            anchor: InviteAnchor(hash: String(repeating: "f", count: 64), hub: hubId, seq: anchor.seq + 1),
+            code: invite.code, createdAt: invite.createdAt, createdBy: invite.createdBy,
+            expiresAt: invite.expiresAt, hubID: invite.hubID, name: invite.name, phone: invite.phone,
+            roleIDS: invite.roleIDS, usedAt: nil, usedBy: nil
+        )
+        XCTAssertEqual(viewModel.inviteLink(for: forged), link)
 
         // Another device, which has never verified this hub, opens the link.
         clearKeychain()

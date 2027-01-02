@@ -1067,6 +1067,7 @@ final class HubChainService: @unchecked Sendable {
         return try await serialised(hubId) {
             let revoked = DecisionFlag()
             let granted = DecisionFlag()
+            let emptied = DecisionFlag()
             _ = try await self.appendIntentsNow(hubId: hubId, signer: signer) { verified in
                 let held = Set(verified.state.members.first { $0.user == user }?.bundles ?? [])
                 let wanted = change(held)
@@ -1076,9 +1077,12 @@ final class HubChainService: @unchecked Sendable {
                 let revokes: [[String: Any]] = held.subtracting(wanted).sorted().map { ["type": "roleRevoke", "user": user, "bundle": $0] }
                 revoked.set(!revokes.isEmpty)
                 granted.set(!grants.isEmpty)
+                emptied.set(wanted.isEmpty)
                 return policies + grants + revokes
             }
-            if revoked.value { return try await self.rotateAfterRemovalNow(hubId: hubId, signer: signer, removed: user) }
+            // A member left with no role is asked about again even when there was nothing
+            // to revoke: an earlier removal's rotation may still be waiting.
+            if revoked.value || emptied.value { return try await self.rotateAfterRemovalNow(hubId: hubId, signer: signer, removed: user) }
             if granted.value { return try await self.rotateForFirstMemberNow(hubId: hubId, signer: signer, member: user) }
             return 0
         }

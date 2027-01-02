@@ -33,6 +33,11 @@ struct UsersView: View {
                 }
             }
         }
+        // A member page opened in one hub never changes a role in another.
+        .onChange(of: hubContext.browsing) {
+            openedMember = nil
+            permissionsMember = nil
+        }
         // The member page says its own failures.
         .actionFailureAlert($viewModel.errorMessage, isSuppressed: openedMember != nil)
         .navigationDestination(item: $openedMember) { member in

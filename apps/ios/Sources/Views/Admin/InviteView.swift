@@ -45,6 +45,11 @@ struct InviteView: View {
         .refreshable {
             await reload()
         }
+        // A sheet or a confirmation opened in one hub never acts in another.
+        .onChange(of: hubContext.browsing) {
+            viewModel.showCreateInviteSheet = false
+            pendingDeletion = nil
+        }
         .deletionConfirmation($pendingDeletion) { confirmed in
             Task { await viewModel.revokeInvite(code: confirmed.targetId, confirmed: confirmed) }
         }
