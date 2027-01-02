@@ -54,7 +54,8 @@ class AdminViewModelRemovalTest {
         Dispatchers.setMain(UnconfinedTestDispatcher())
         server = MountedServer(
             MountedRoutes(
-                Route("DELETE", "/api/users/:id") {
+                // The hub's mount: the unscoped one is refused to a hub admin (#4311).
+                Route("DELETE", "/api/hubs/:hubId/users/:id") {
                     events += "delete"
                     json("""{"ok":true}""").setResponseCode(deleteStatus)
                 },

@@ -1,5 +1,7 @@
 package org.llamenos.hotline.ui.admin
 
+import android.content.Context
+import android.content.Intent
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -44,6 +46,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import org.llamenos.hotline.ui.components.fabListContentPadding
 import org.llamenos.hotline.ui.components.rememberSensitiveCopy
 import androidx.compose.ui.platform.testTag
@@ -76,12 +79,15 @@ fun InvitesTab(
     val sensitiveCopy = rememberSensitiveCopy()
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
-    val inviteCodeCopiedMsg = stringResource(R.string.invite_code_copied)
+    val inviteLinkCopiedMsg = stringResource(R.string.setup_invite_copied)
+    val context = LocalContext.current
 
     // Create invite dialog
     if (uiState.showCreateInviteDialog) {
         CreateInviteDialog(
             createdCode = uiState.createdInviteCode,
+            createdLink = uiState.createdInviteLink,
+            onShare = { link -> shareText(context, link) },
             onDismiss = { viewModel.dismissCreateInviteDialog() },
             onCreateVolunteer = { name, phone ->
                 viewModel.createInvite(name, phone, listOf("role-volunteer"))
@@ -90,7 +96,7 @@ fun InvitesTab(
                 viewModel.createInvite(name, phone, listOf("role-hub-admin"))
             },
             onCopyCode = { code ->
-                val announcement = sensitiveCopy.copy(code, inviteCodeCopiedMsg)
+                val announcement = sensitiveCopy.copy(code, inviteLinkCopiedMsg)
                 scope.launch {
                     snackbarHostState.showSnackbar(announcement)
                 }
@@ -173,8 +179,10 @@ fun InvitesTab(
                         ) { invite ->
                             InviteCard(
                                 invite = invite,
+                                link = uiState.inviteLinks[invite.code],
+                                onShare = { link -> shareText(context, link) },
                                 onCopyCode = { code ->
-                                    val announcement = sensitiveCopy.copy(code, inviteCodeCopiedMsg)
+                                    val announcement = sensitiveCopy.copy(code, inviteLinkCopiedMsg)
                                     scope.launch {
                                         snackbarHostState.showSnackbar(announcement)
                                     }
@@ -214,6 +222,8 @@ fun InvitesTab(
 @Composable
 private fun InviteCard(
     invite: Invite,
+    link: String?,
+    onShare: (String) -> Unit,
     onCopyCode: (String) -> Unit,
     onRevoke: () -> Unit,
     modifier: Modifier = Modifier,
@@ -321,15 +331,29 @@ private fun InviteCard(
 
             // Copy + revoke actions (only for unclaimed invites)
             if (!isClaimed) {
-                IconButton(
-                    onClick = { onCopyCode(invite.code) },
-                    modifier = Modifier.testTag("copy-invite-${invite.id}"),
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.ContentCopy,
-                        contentDescription = stringResource(R.string.invite_share),
-                        modifier = Modifier.size(20.dp),
-                    )
+                // Without a verified head there is no link, and the bare code is not offered
+                // in its place: it would have the invitee trust whatever chain it is served.
+                if (link != null) {
+                    IconButton(
+                        onClick = { onShare(link) },
+                        modifier = Modifier.testTag("share-invite-${invite.id}"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Share,
+                            contentDescription = stringResource(R.string.admin_invite_share),
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                    IconButton(
+                        onClick = { onCopyCode(link) },
+                        modifier = Modifier.testTag("copy-invite-${invite.id}"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.ContentCopy,
+                            contentDescription = stringResource(R.string.admin_invite_copy_link),
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
                 }
                 IconButton(
                     onClick = onRevoke,
@@ -355,6 +379,8 @@ private fun InviteCard(
 @Composable
 private fun CreateInviteDialog(
     createdCode: String?,
+    createdLink: String?,
+    onShare: (String) -> Unit,
     onDismiss: () -> Unit,
     onCreateVolunteer: (name: String, phone: String) -> Unit,
     onCreateAdmin: (name: String, phone: String) -> Unit,
@@ -396,15 +422,27 @@ private fun CreateInviteDialog(
                                 fontWeight = FontWeight.Bold,
                                 modifier = Modifier.weight(1f),
                             )
-                            IconButton(
-                                onClick = { onCopyCode(createdCode) },
-                                modifier = Modifier.testTag("copy-created-invite"),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.ContentCopy,
-                                    contentDescription = stringResource(R.string.invite_share),
-                                    modifier = Modifier.size(20.dp),
-                                )
+                            if (createdLink != null) {
+                                IconButton(
+                                    onClick = { onShare(createdLink) },
+                                    modifier = Modifier.testTag("share-created-invite"),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Share,
+                                        contentDescription = stringResource(R.string.admin_invite_share),
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                }
+                                IconButton(
+                                    onClick = { onCopyCode(createdLink) },
+                                    modifier = Modifier.testTag("copy-created-invite"),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.ContentCopy,
+                                        contentDescription = stringResource(R.string.admin_invite_copy_link),
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                }
                             }
                         }
                     }
@@ -472,3 +510,8 @@ private fun CreateInviteDialog(
     )
 }
 
+/** The system share sheet, for an invite link (#4312). */
+private fun shareText(context: Context, text: String) {
+    val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text)
+    context.startActivity(Intent.createChooser(send, null))
+}

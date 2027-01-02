@@ -150,7 +150,7 @@ Then('the deletion should fail with a {int} error', async ({ rolesWorld }, statu
 
 When('I assign the {string} role to the volunteer', async ({ page, request, rolesWorld }, roleName: string) => {
   // The old probe chain (an "assign" button, then a native <select>) matched neither:
-  // users.tsx renders role changes as a Radix Select, so both isVisible() checks silently
+  // users.tsx renders a member's roles as a checkbox picker, so both isVisible() checks silently
   // returned false and no role was ever assigned. Drive the real control on the row of the
   // volunteer created by "a volunteer exists", and wait for the PATCH to succeed.
   const pubkey = existingVolunteerPubkey(rolesWorld)
@@ -160,7 +160,7 @@ When('I assign the {string} role to the volunteer', async ({ page, request, role
 
   const volunteerRow = VolunteerPage.getRowById(page, pubkey)
   await expect(volunteerRow).toBeVisible({ timeout: Timeouts.ELEMENT })
-  await VolunteerPage.changeRole(page, volunteerRow, pubkey, targetRole!)
+  await VolunteerPage.addRole(page, volunteerRow, pubkey, targetRole!)
 })
 
 Then('the volunteer should have the {string} role', async ({ page, rolesWorld }, roleName: string) => {

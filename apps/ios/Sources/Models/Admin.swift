@@ -2,6 +2,8 @@ import Foundation
 
 // MARK: - UserRole
 // Client-only: UI display properties (displayName, badgeColor) not in protocol codegen.
+// Display only: what a user may do comes from permissions, and what a member holds
+// from the hub's chain.
 // Generated `UserListResponseUser` uses `roles: [String]` (array of role names) —
 // fundamentally different shape from this single-role enum.
 
@@ -22,23 +24,6 @@ enum UserRole: String, Codable, Sendable, CaseIterable {
         case .volunteer: return "blue"
         case .admin: return "purple"
         }
-    }
-
-    /// The server role this choice grants. The server takes role IDs, never
-    /// this two-way display enum — `PATCH /api/users/:pubkey` sets `roles`, and
-    /// `POST /api/invites` sets `roleIds`. "Admin" is the hub-scoped admin role,
-    /// the same one the Android and desktop clients grant.
-    var roleId: String {
-        switch self {
-        case .volunteer: return "role-volunteer"
-        case .admin: return "role-hub-admin"
-        }
-    }
-
-    /// The display role for a set of server role IDs: admin when any of them is
-    /// an admin role, volunteer otherwise.
-    init(roleIds: [String]) {
-        self = roleIds.contains { $0 == "role-hub-admin" || $0 == "role-super-admin" } ? .admin : .volunteer
     }
 }
 
@@ -62,6 +47,31 @@ enum ClientUserStatus: String, Codable, Sendable, CaseIterable {
     }
 }
 
+// MARK: - KeyRotationState
+
+/// One member of one hub: a person can belong to several, and each has its own keys.
+struct HubMember: Hashable, Sendable {
+    let hubId: String
+    let pubkey: String
+}
+
+/// Where taking a member's roles, and the key rotation that follows it, stands (#4311).
+enum KeyRotationState: Equatable, Sendable {
+    /// Every group they could read has new keys.
+    case done
+    /// This many groups are still rotation pending, or their new keys are not yet shared.
+    case pending(groups: Int)
+    /// The roles are gone, and this device could not find out whether the keys were rotated.
+    case unconfirmed
+    /// The removal failed and they are still a member. Nothing finishes it but trying again.
+    case notRemoved
+    /// Their account is deactivated and their roles are still on the hub's chain: an admin
+    /// device's jobs take the roles of a deactivated account.
+    case waitingForAdminDevice
+    /// The change failed and the hub's chain could not be read to see whether it landed.
+    case unknown
+}
+
 // MARK: - ClientUser
 // Client-only: different shape from generated `UserListResponseUser` which has
 // `active: Bool`, `roles: [String]`, `name: String` (non-optional) — our client
@@ -69,7 +79,7 @@ enum ClientUserStatus: String, Codable, Sendable, CaseIterable {
 
 /// A user/admin member from the API (client-side model with UI properties).
 /// Named `ClientUser` to avoid conflict with generated `User`.
-struct ClientUser: Codable, Identifiable, Sendable {
+struct ClientUser: Codable, Identifiable, Hashable, Sendable {
     let id: String
     let pubkey: String
     let displayName: String?
@@ -225,9 +235,6 @@ extension Invite: Identifiable {
 
     /// Whether this invite is currently usable (not claimed and not expired).
     var isActive: Bool { !isClaimed && !isExpired }
-
-    /// The display role of the roles this invite grants.
-    var inviteRole: UserRole { UserRole(roleIds: roleIDS) }
 
     /// Parsed expiry date.
     var expiresDate: Date? {
