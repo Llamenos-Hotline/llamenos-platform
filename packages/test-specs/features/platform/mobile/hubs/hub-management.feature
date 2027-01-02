@@ -4,19 +4,19 @@ Feature: Hub Management (Mobile)
   Hub list shows connected hubs with active indicator and details.
 
   Background:
-    Given the app is launched
+    Given I am logged in as an admin
 
   Scenario: Hub management is accessible from settings
     When I navigate to hub management
     Then I should see the hubs screen
 
-  Scenario: Hub list shows hub cards
+  Scenario: Hub list shows the hub's card
     When I navigate to hub management
-    Then I should see hub cards or the empty state
+    Then I should see the scenario hub in the hub list
 
   Scenario: Active hub has indicator
     When I navigate to hub management
-    Then the active hub should have an indicator
+    Then the scenario hub should have the active indicator
 
   Scenario: Create hub button is visible
     When I navigate to hub management
